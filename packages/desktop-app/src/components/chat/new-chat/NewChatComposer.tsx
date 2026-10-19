@@ -171,6 +171,8 @@ export const NewChatComposer = React.memo(function NewChatComposer({
       root.classList.contains('aglit-mobile-webview-embed') || 'ReactNativeWebView' in window;
     const initialViewportHeight = Math.max(window.innerHeight, window.visualViewport?.height ?? 0);
     let refocusing = false;
+    let keyboardDismissed = false;
+    let keyboardWasVisible = false;
     let lastNativeKeyboardRequestAt = 0;
     const isKeyboardVisible = () =>
       root.dataset.aglitNewChatKeyboardVisible === 'true' ||
@@ -190,7 +192,7 @@ export const NewChatComposer = React.memo(function NewChatComposer({
       bridge.postMessage(JSON.stringify({ type: 'mobileNewChatKeyboardRequest' }));
     };
     const focusComposer = (retry = false) => {
-      if (acceptingTranscriptRef.current) return;
+      if (acceptingTranscriptRef.current || keyboardDismissed) return;
       const input = inputRef.current;
       if (!input || document.visibilityState === 'hidden') return;
       if (input.closest('[aria-hidden="true"], [inert]')) return;
@@ -254,21 +256,22 @@ export const NewChatComposer = React.memo(function NewChatComposer({
         focusComposer(true);
       }, 80);
     };
-    const onDocumentClick = (event: MouseEvent) => {
-      const target = event.target instanceof Element ? event.target : null;
-      if (
-        target?.closest(
-          '.aglit-new-chat-composer, .aglit-new-chat-stream-stage, .aglit-new-chat-composer-actions'
-        )
-      )
-        return;
-      // A direct focus request in the tap's activation frame opens Android's
-      // keyboard; the retry handles React navigation and closing dialogs.
-      if (!target?.closest('button, a, [role="button"]')) focusComposer(true);
-      scheduleFocus();
-    };
+    // Native Done/Back can blur the editor, or leave DOM focus in place while
+    // expanding the visual viewport. Both are dismissal, not a failed autofocus.
     const onInputBlur = () => {
-      if (!refocusing) scheduleFocus();
+      if (!refocusing) keyboardDismissed = true;
+    };
+    const onViewportResize = () => {
+      // Read current geometry, not the previous resize's dataset flag.
+      const visible =
+        initialViewportHeight - window.innerHeight > 160 ||
+        initialViewportHeight - (window.visualViewport?.height ?? window.innerHeight) > 160;
+      if (keyboardWasVisible && !visible) keyboardDismissed = true;
+      keyboardWasVisible = visible;
+    };
+    const onComposerPointerDown = () => {
+      keyboardDismissed = false;
+      scheduleFocus();
     };
     const onPageShow = () => {
       window.clearTimeout(resumeRetry);
@@ -278,7 +281,9 @@ export const NewChatComposer = React.memo(function NewChatComposer({
       if (document.visibilityState === 'visible') onPageShow();
     };
     inputRef.current?.addEventListener('blur', onInputBlur);
-    document.addEventListener('click', onDocumentClick, true);
+    inputRef.current?.addEventListener('pointerdown', onComposerPointerDown);
+    window.visualViewport?.addEventListener('resize', onViewportResize);
+    window.addEventListener('resize', onViewportResize);
     window.addEventListener('pageshow', onPageShow);
     window.addEventListener('aglitMobileBridgeReady', onPageShow);
     document.addEventListener('visibilitychange', onVisibilityChange);
@@ -289,7 +294,9 @@ export const NewChatComposer = React.memo(function NewChatComposer({
       window.clearTimeout(resumeRetry);
       window.clearTimeout(interactionRetry);
       inputRef.current?.removeEventListener('blur', onInputBlur);
-      document.removeEventListener('click', onDocumentClick, true);
+      inputRef.current?.removeEventListener('pointerdown', onComposerPointerDown);
+      window.visualViewport?.removeEventListener('resize', onViewportResize);
+      window.removeEventListener('resize', onViewportResize);
       window.removeEventListener('pageshow', onPageShow);
       window.removeEventListener('aglitMobileBridgeReady', onPageShow);
       document.removeEventListener('visibilitychange', onVisibilityChange);
