@@ -22,7 +22,7 @@ async function main() {
   const args = process.argv.slice(2).filter(arg => arg !== '--');
   const action = args.shift();
   if (args.includes('--help') || action === '--help') {
-    console.log('build [--ios|--android|--all]: signed native artifacts at the current version/build; deploy [--ios|--android|--all]: upload those exact artifacts. macOS defaults to iOS; other hosts default to Android. deploy:testflight, deploy:internal, deploy:production select store stages. Build never uploads; deploy never compiles or deploys public-api.');
+    console.log('build [--ios|--android|--all]: signed native artifacts at the current version/build; deploy [--ios|--android|--all]: upload those exact artifacts. Every command defaults to iOS on macOS and Android on other hosts. deploy:testflight and deploy:internal select iOS and Android explicitly; deploy:production/review keep the native default unless --all is requested. Explicit --all verifies both saved artifacts before uploading either. Build never uploads; deploy never compiles or deploys public-api.');
     return;
   }
   if (!['build', 'deploy', 'testflight', 'internal', 'production'].includes(action)) throw Error('Unknown mobile package action.');
@@ -34,6 +34,18 @@ async function main() {
   const source = git('rev-parse', 'HEAD');
   const version = JSON.parse(fs.readFileSync(path.join(pkg, 'package.json'))).version;
   const stateDir = path.join(root, '.deploy-state');
+  const builds = new Map();
+  if (action !== 'build') {
+    if (git('status', '--porcelain', '--untracked-files=no')) throw Error('A committed source checkout is required.');
+    // Validate the entire selected batch before the first irreversible store upload.
+    for (const platform of targets) {
+      const state = path.join(stateDir, `mobile-app-${platform}-package.json`);
+      if (!fs.existsSync(state)) throw Error(`Run pnpm run build -- --${platform} first in this checkout.`);
+      const built = JSON.parse(fs.readFileSync(state, 'utf8'));
+      if (built.source !== source || built.version !== version || built.platform !== platform || !path.isAbsolute(built.artifact) || await digest(built.artifact) !== built.sha256) throw Error('Mobile source/version/artifact changed; run pnpm run build again.');
+      builds.set(platform, built);
+    }
+  }
   for (const platform of targets) {
     const state = path.join(stateDir, `mobile-app-${platform}-package.json`);
     if (action === 'build') {
@@ -56,10 +68,7 @@ async function main() {
       console.log(`Built mobile-app ${platform}: ${artifact}`);
       continue;
     }
-    if (!fs.existsSync(state)) throw Error(`Run pnpm run build -- --${platform} first in this checkout.`);
-    const built = JSON.parse(fs.readFileSync(state, 'utf8'));
-    if (built.source !== source || built.version !== version || built.platform !== platform || !path.isAbsolute(built.artifact) || await digest(built.artifact) !== built.sha256) throw Error('Mobile source/version/artifact changed; run pnpm run build again.');
-    if (git('status', '--porcelain', '--untracked-files=no')) throw Error('A committed source checkout is required.');
+    const built = builds.get(platform);
     if (platform === 'ios') run('ios', ['--upload-only', '--skip-git', '--output-dir', built.directory, ...(action === 'production' ? ['--submit-for-review'] : ['--no-submit-for-review']), '--testflight']);
     else run('android', ['--android-only', '--submit-only', '--no-bump', '--skip-git', '--artifact', built.artifact, '--track', action === 'production' ? 'production' : 'internal', ...(action === 'production' ? ['--send-for-review'] : [])]);
   }

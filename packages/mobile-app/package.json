@@ -29,7 +29,7 @@
     "ios:device:native": "node ./scripts/run-ios-device.js",
     "web": "expo start --web",
     "deploy": "node scripts/package-commands.cjs deploy",
-    "deploy:review": "node scripts/package-commands.cjs production --all",
+    "deploy:review": "node scripts/package-commands.cjs production",
     "deploy:ios": "node scripts/package-commands.cjs deploy --ios",
     "deploy:ios:review": "node scripts/package-commands.cjs production --ios",
     "deploy:ios:cleanup": "node scripts/deploy-ios.js --clear-superseded-releases",
@@ -41,7 +41,7 @@
     "deploy:legacy": "node scripts/deploy.js",
     "deploy:testflight": "node scripts/package-commands.cjs testflight --ios",
     "deploy:internal": "node scripts/package-commands.cjs internal --android",
-    "deploy:production": "node scripts/package-commands.cjs production --all"
+    "deploy:production": "node scripts/package-commands.cjs production"
   },
   "dependencies": {
     "@aglit-ai/public-api-client": "workspace:*",

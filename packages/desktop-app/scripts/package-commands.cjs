@@ -17,7 +17,7 @@ function run(script, args) {
 async function main() {
   const [action, ...args] = process.argv.slice(2).filter(arg => arg !== '--');
   if (args.includes('--help') || action === '--help') {
-    console.log('build: signed native installers at the current version; deploy: publish the last successful build; deploy:milly/agle/team: install its ZIP on registered same-platform VMs. No version bump. Run on the native Mac ARM64 or Windows x64 builder.');
+    console.log('build: signed native installers at the current version; deploy: publish the last successful build through the verified GitHub release workflow. deploy:milly/agle/team: install its ZIP on registered same-platform employee VMs. Team is the enabled collaboration group for this native platform only; queue Mac and Windows targets separately for the full team. No version bump. Run on the native Mac ARM64 or Windows x64 builder, in the same persistent checkout for build and deploy.');
     return;
   }
   if (!platform || !['build', 'deploy', 'milly', 'agle', 'team'].includes(action) || args.length) throw Error('Use build, deploy, milly, agle or team without extra arguments; package version and native platform select the artifact.');
