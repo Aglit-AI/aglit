@@ -13,7 +13,7 @@ export function pipelineShell(nonce: string, cleanupCompleted: PipelineCleanupCo
     command: external('/pipeline/commands'), control: external('/pipeline/controls') };
   return managementDocument(nonce, {
     title: 'Aglit Pipelines', eyebrow: 'Aglit / Release operations',
-    headingHtml: '<span id="pipeline-title">Pipelines</span> <span id="cd-badge" class="status good" hidden>Full CD</span>',
+    headingHtml: '<span id="pipeline-title">Pipelines</span> <span id="cd-badge" class="status">Continuous Deployment</span>',
     descriptionHtml: 'Manage cleanup, checks and release workflows. <span id="cd-progress"></span>',
     refreshHtml: '<div id="refresh"></div>', initialStatus: 'Connecting…', style: appStyle,
     beforeMessageHtml: '<details id="cd-details"><summary>Continuous Deployment status</summary><ul id="cd-reasons"></ul></details>',

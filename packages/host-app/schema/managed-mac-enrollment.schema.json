@@ -11,6 +11,7 @@
     "physicalHostUuid": {"type": "string", "pattern": "^[A-Fa-f0-9]{8}-[A-Fa-f0-9]{4}-[A-Fa-f0-9]{4}-[A-Fa-f0-9]{4}-[A-Fa-f0-9]{12}$"},
     "vmDirectory": {"$ref": "#/$defs/absolutePath"},
     "vmConfigSha256": {"type": "string", "pattern": "^[a-f0-9]{64}$"},
+    "vmConfigCanonicalSha256": {"type": "string", "pattern": "^[a-f0-9]{64}$", "description": "SHA-256 of native plutil -convert xml1 output for the original Tart JSON configuration. Legacy records retain exact-byte validation."},
     "deviceId": {"type": "string", "pattern": "^[a-f0-9]{16}$"},
     "devicePublicKey": {"type": "string", "minLength": 1, "maxLength": 8192},
     "options": {

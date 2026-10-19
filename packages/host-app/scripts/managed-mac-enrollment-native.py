@@ -33,7 +33,7 @@ def main():
     raw = sys.stdin.buffer.read(32769)
     if len(raw) > 32768: raise RuntimeError('Bounded request required')
     request = json.loads(raw)
-    if sorted(request) != ['deviceId','devicePublicKey','guestIdentityFile','guestKnownHostsFile','guestUser','hostDns','install','vmName']:
+    if sorted(k for k in request if k != 'upgradeConfigPin') != ['deviceId','devicePublicKey','guestIdentityFile','guestKnownHostsFile','guestUser','hostDns','install','vmName'] or not isinstance(request.get('upgradeConfigPin', False), bool):
         raise RuntimeError('Closed enrollment request required')
     step('native-host')
     uid = os.getuid()
@@ -67,6 +67,8 @@ def main():
     canonical(config, uid)
     config_bytes = config.read_bytes()
     if len(config_bytes) > 65536: raise RuntimeError('Bounded original VM config required')
+    canonical_config = run(['/usr/bin/plutil','-convert','xml1','-o','-','-'],config_bytes,262144)
+    config_canonical_digest = hashlib.sha256(canonical_config).hexdigest()
     step('tart-publisher')
     tart = None
     apps = [home/'Applications/tart.app', pathlib.Path('/Applications/tart.app'),
@@ -196,7 +198,7 @@ print(base)
     current_alias = vm_alias.lstat()
     if vm_alias.resolve(strict=True) != vm_directory or current_alias.st_uid != uid or current_alias.st_ino != alias_stat.st_ino or current_alias.st_dev != alias_stat.st_dev or config.read_bytes() != config_bytes:
         raise RuntimeError('Original VM changed during enrollment')
-    record = {'kind':'aglit-managed-mac-host-enrollment-v1','uid':uid,'physicalHostUuid':uuids[0].upper(),'vmDirectory':str(vm_directory),'vmConfigSha256':hashlib.sha256(config_bytes).hexdigest(),'deviceId':request['deviceId'],'devicePublicKey':request['devicePublicKey'],'options':{'vmId':request['vmName'],'sshUser':request['guestUser'],'sshIdentityFile':request['guestIdentityFile'],'sshKnownHostsFile':request['guestKnownHostsFile'],'guestApiPort':runtime.port}}
+    record = {'kind':'aglit-managed-mac-host-enrollment-v1','uid':uid,'physicalHostUuid':uuids[0].upper(),'vmDirectory':str(vm_directory),'vmConfigSha256':hashlib.sha256(config_bytes).hexdigest(),'vmConfigCanonicalSha256':config_canonical_digest,'deviceId':request['deviceId'],'devicePublicKey':request['devicePublicKey'],'options':{'vmId':request['vmName'],'sshUser':request['guestUser'],'sshIdentityFile':request['guestIdentityFile'],'sshKnownHostsFile':request['guestKnownHostsFile'],'guestApiPort':runtime.port}}
     target = pathlib.Path('/Library/Application Support/Aglit AI/managed/host-vm-enrollment.json')
     encoded = (json.dumps(record,sort_keys=True,indent=2)+'\n').encode()
     if request['install']:
@@ -209,7 +211,43 @@ print(base)
         step('install-record')
         if target.exists() or target.is_symlink():
             canonical(target,0)
-            if json.loads(target.read_bytes()) != record: raise RuntimeError('Differing enrollment preserved; explicit reviewed replacement required')
+            previous_bytes = target.read_bytes()
+            previous = json.loads(previous_bytes)
+            if previous != record:
+                if previous.get('vmConfigCanonicalSha256') == config_canonical_digest and {k:v for k,v in previous.items() if k != 'vmConfigSha256'} == {k:v for k,v in record.items() if k != 'vmConfigSha256'}:
+                    record = previous  # Already enrolled: preserve the original raw-byte pin.
+                else:
+                    # Only an explicit additive upgrade of the exact legacy record
+                    # is admitted. Changed raw config/identity/options remain denied.
+                    legacy = {k:v for k,v in record.items() if k != 'vmConfigCanonicalSha256'}
+                    if not request.get('upgradeConfigPin', False) or previous != legacy:
+                        raise RuntimeError('Differing enrollment preserved; explicit reviewed replacement required')
+                    replacement = r"""
+import hashlib,json,os,pathlib,stat,sys,tempfile
+request=json.loads(sys.stdin.buffer.read(65537));p=pathlib.Path('/Library/Application Support/Aglit AI/managed/host-vm-enrollment.json')
+expected=request['previousSha256'];new=request['record'];s=p.lstat()
+assert os.getuid()==0 and stat.S_ISREG(s.st_mode) and s.st_uid==0 and s.st_nlink==1 and not s.st_mode&0o022 and p.resolve()==p
+raw=p.read_bytes();old=json.loads(raw)
+assert hashlib.sha256(raw).hexdigest()==expected and old=={k:v for k,v in new.items() if k!='vmConfigCanonicalSha256'}
+config=pathlib.Path(old['vmDirectory'])/'config.json';cs=config.lstat()
+assert config.resolve()==config and stat.S_ISREG(cs.st_mode) and cs.st_uid==old['uid'] and cs.st_nlink==1 and not cs.st_mode&0o022 and cs.st_size<=65536
+current=config.read_bytes();assert hashlib.sha256(current).hexdigest()==old['vmConfigSha256']
+import subprocess
+canonical=subprocess.check_output(['/usr/bin/plutil','-convert','xml1','-o','-','-'],input=current,timeout=12)
+assert hashlib.sha256(canonical).hexdigest()==new['vmConfigCanonicalSha256']
+fd,name=tempfile.mkstemp(prefix='.config-pin-upgrade-',dir=p.parent)
+try:
+ os.fchmod(fd,0o644);os.write(fd,(json.dumps(new,sort_keys=True,indent=2)+chr(10)).encode());os.fsync(fd);os.close(fd);fd=None
+ after=p.lstat();assert (s.st_dev,s.st_ino,s.st_mtime_ns,s.st_ctime_ns)==(after.st_dev,after.st_ino,after.st_mtime_ns,after.st_ctime_ns) and p.read_bytes()==raw
+ assert config.read_bytes()==current
+ os.replace(name,p);d=os.open(p.parent,os.O_RDONLY);os.fsync(d);os.close(d)
+finally:
+ if fd is not None:os.close(fd)
+ if os.path.exists(name):os.unlink(name)
+"""
+                    run(['/usr/bin/sudo','-n','/usr/bin/python3','-I','-S','-c',replacement],json.dumps({'previousSha256':hashlib.sha256(previous_bytes).hexdigest(),'record':record}).encode(),256)
+                    canonical(target,0)
+                    if json.loads(target.read_bytes()) != record: raise RuntimeError('Config pin upgrade differs')
         else:
             # Root-only directory and atomic exclusive link prevent replacement of
             # an existing artifact. No password or privileged credential is input.

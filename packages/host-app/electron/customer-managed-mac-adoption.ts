@@ -23,6 +23,7 @@ interface Enrollment {
   physicalHostUuid: string;
   vmDirectory: string;
   vmConfigSha256: string;
+  vmConfigCanonicalSha256?: string;
   deviceId: string;
   devicePublicKey: string;
   options: LocalMacGuestOptions;
@@ -75,7 +76,7 @@ export class ManagedMacGuestAuthority implements CustomerGuestAuthority {
     const bytes = fileBytes(enrollmentFile, 0, 32768);
     const value = JSON.parse(bytes.toString('utf8')) as Enrollment;
     if (!value || typeof value !== 'object' || Array.isArray(value) ||
-        Object.keys(value).sort().join(',') !== 'deviceId,devicePublicKey,kind,options,physicalHostUuid,uid,vmConfigSha256,vmDirectory' ||
+        Object.keys(value).filter(key => key !== 'vmConfigCanonicalSha256').sort().join(',') !== 'deviceId,devicePublicKey,kind,options,physicalHostUuid,uid,vmConfigSha256,vmDirectory' ||
         value.kind !== 'aglit-managed-mac-host-enrollment-v1' || value.uid !== process.getuid?.() ||
         typeof value.physicalHostUuid !== 'string' || !/^[A-Fa-f0-9-]{36}$/.test(value.physicalHostUuid) ||
         value.physicalHostUuid.toUpperCase() !== hardwareUuid() ||
@@ -83,6 +84,7 @@ export class ManagedMacGuestAuthority implements CustomerGuestAuthority {
         typeof value.vmDirectory !== 'string' || value.vmDirectory.length < 2 || value.vmDirectory.length > 4096 ||
         !path.isAbsolute(value.vmDirectory) || path.resolve(value.vmDirectory) !== value.vmDirectory || /[\x00-\x1f\x7f]/.test(value.vmDirectory) ||
         typeof value.vmConfigSha256 !== 'string' || !/^[a-f0-9]{64}$/.test(value.vmConfigSha256) ||
+        (Object.hasOwn(value, 'vmConfigCanonicalSha256') && (typeof value.vmConfigCanonicalSha256 !== 'string' || !/^[a-f0-9]{64}$/.test(value.vmConfigCanonicalSha256))) ||
         typeof value.devicePublicKey !== 'string' || value.devicePublicKey.length > 8192)
       throw new Error('Original registered host and managed device binding required');
     const key = createPublicKey(value.devicePublicKey);
@@ -128,6 +130,22 @@ export class ManagedMacGuestAuthority implements CustomerGuestAuthority {
       enrollmentSha256:this.enrollmentSha256};
   }
 
+  private acceptedConfigSha256?: string;
+
+  private matchesConfig(bytes: Buffer): boolean {
+    const raw = digest(bytes);
+    if (raw === this.acceptedConfigSha256) return true;
+    const expected = this.enrollment.vmConfigCanonicalSha256;
+    if (!expected) return raw === this.enrollment.vmConfigSha256;
+    // Native plist serialization sorts dictionary keys and retains every value.
+    // The root-owned enrollment, never a guest/renderer claim, supplies the pin.
+    const result = spawnSync('/usr/bin/plutil', ['-convert', 'xml1', '-o', '-', '-'],
+      { input: bytes, timeout: 12000, maxBuffer: 262144, env: { PATH: '/usr/bin:/bin:/usr/sbin:/sbin' } });
+    if (result.error || result.status !== 0 || !result.stdout.length || digest(result.stdout) !== expected) return false;
+    this.acceptedConfigSha256 = raw;
+    return true;
+  }
+
   private assertBinding(): void {
     this.assertRuntime();
     const enrollment = this.enrollment;
@@ -148,7 +166,7 @@ export class ManagedMacGuestAuthority implements CustomerGuestAuthority {
         (directory.mode & 0o022) !== 0 || fs.realpathSync(enrollment.vmDirectory) !== enrollment.vmDirectory)
       throw new Error('Original canonical managed VM directory required');
     const config = path.join(enrollment.vmDirectory, 'config.json');
-    if (digest(fileBytes(config, enrollment.uid, 65536)) !== enrollment.vmConfigSha256)
+    if (!this.matchesConfig(fileBytes(config, enrollment.uid, 65536)))
       throw new Error('Original managed VM configuration changed');
     const after = fs.lstatSync(alias), afterDirectory = fs.lstatSync(enrollment.vmDirectory);
     if (before.dev !== after.dev || before.ino !== after.ino || before.uid !== after.uid || before.mode !== after.mode ||

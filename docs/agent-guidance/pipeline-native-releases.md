@@ -295,3 +295,50 @@ Original guest health inspection uses the same loopback HTTP fallback as invento
 when legacy SDK metadata has no `httpBaseUrl`. This compatibility does not repair
 or replace SDK socket credentials: a refused socket or denied handshake remains
 explicitly blocked even when the authenticated supervisor reports a healthy runtime.
+
+Legacy website publication may finish successfully with an acknowledged native
+receipt while its lifecycle still says `pending` because Worker settlement does
+not apply to Pages. Keep that historical record immutable. A new, distinct-source
+website production lease can reuse its canonical site lane only after checking
+its completion ACK and retained receipt digest, exact source/tree/owner, closed
+native owner and children, no output/source users, and exclusive current lane
+ownership. Both fixed HTTPS endpoints (`aglit.ai/release.json` and
+`aglit-home.pages.dev/release.json`) must still identify that original website
+revision. A fresh authorization and unchanged custody are required after those
+reads. No Worker, app Pages, App Store or Play uncertainty is relaxed.
+
+The website retry that stopped before obtaining a source lane can use the normal
+read-only reconciliation: only its finished acknowledged failure, empty outputs,
+absent native owner and descendants, and null source/lane/publication settlement
+qualify. This closes failed preparation without claiming publication or deleting
+its original evidence. Adopt the listener containing these guards before retrying.
+
+```mermaid
+sequenceDiagram
+  participant P as Pipeline
+  participant N as Native website lane
+  participant H as Both fixed website origins
+  P->>N: New authenticated production lease
+  N->>N: Verify old ACK, receipt, closure and exclusive source custody
+  N->>H: Read original release revision
+  H-->>N: Both match the old source
+  N->>P: Reauthorize current lease
+  N->>N: Recheck custody, then prepare the new source
+```
+
+A Mac build-listener handoff can stop after its authenticated preparation ticket
+is saved but before any selector copy or native attempt exists. Its original
+`staging-build` revision 1 may use the same explicit read-only unmutated inspection
+as an attempted handoff. The native inspector requires the original live PID,
+birth, selected executable, selector digest, credentials, configuration, frozen
+source and ticket-bound plan, no original/next selector copies, no command-stage
+files, no successor occurrence and idle original owners. The canonical backend
+still verifies the exact expired target and its single original stage ticket.
+Historical files and records remain untouched; the inspection records a separate
+proof and never replays the prepared ticket. Windows preparation is unchanged.
+
+The updater waits for two native idle samples before attempting its prepared
+handoff. After the attempt is recorded it verifies custody without requiring an
+instant idle sample, saves both selector copies, then obtains the existing stable
+idle proof before replacing the selector. Short-lived native work can settle
+inside the bounded idle wait; unknown ownership and custody changes still fail.

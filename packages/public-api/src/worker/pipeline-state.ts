@@ -1285,8 +1285,10 @@ export class PipelineState {
         // SQL triggers retain launch receipts and reconcile all writers atomically.
         const cursor=[...this.ctx.storage.sql.exec<{created_at:number;job_id:string}>('SELECT created_at,job_id FROM maintenance_poll_cursor WHERE id=1')][0]??{created_at:0,job_id:''};
         type Waiter={created_at:number;id:string;data:string};
-        const selected=[...this.ctx.storage.sql.exec<Waiter>('SELECT jobs.created_at,jobs.id,jobs.data FROM maintenance_waiters JOIN jobs ON jobs.id=maintenance_waiters.job_id WHERE jobs.created_at>? OR (jobs.created_at=? AND jobs.id>?) ORDER BY jobs.created_at,jobs.id LIMIT 20',cursor.created_at,cursor.created_at,cursor.job_id)];
-        if(selected.length<20)selected.push(...this.ctx.storage.sql.exec<Waiter>('SELECT jobs.created_at,jobs.id,jobs.data FROM maintenance_waiters JOIN jobs ON jobs.id=maintenance_waiters.job_id WHERE jobs.created_at<? OR (jobs.created_at=? AND jobs.id<=?) ORDER BY jobs.created_at,jobs.id LIMIT ?',cursor.created_at,cursor.created_at,cursor.job_id,20-selected.length));
+        // Keep the pending queue as the outer loop. An ordinary JOIN can
+        // scan all historical jobs twice to sort even an empty queue.
+        const selected=[...this.ctx.storage.sql.exec<Waiter>('SELECT jobs.created_at,jobs.id,jobs.data FROM maintenance_waiters CROSS JOIN jobs ON jobs.id=maintenance_waiters.job_id WHERE jobs.created_at>? OR (jobs.created_at=? AND jobs.id>?) ORDER BY jobs.created_at,jobs.id LIMIT 20',cursor.created_at,cursor.created_at,cursor.job_id)];
+        if(selected.length<20)selected.push(...this.ctx.storage.sql.exec<Waiter>('SELECT jobs.created_at,jobs.id,jobs.data FROM maintenance_waiters CROSS JOIN jobs ON jobs.id=maintenance_waiters.job_id WHERE jobs.created_at<? OR (jobs.created_at=? AND jobs.id<=?) ORDER BY jobs.created_at,jobs.id LIMIT ?',cursor.created_at,cursor.created_at,cursor.job_id,20-selected.length));
         // Advance when work is handed out, including receipts whose guest remains unreachable.
         const last=selected.at(-1);if(last)this.ctx.storage.sql.exec('INSERT INTO maintenance_poll_cursor VALUES (1,?,?) ON CONFLICT(id) DO UPDATE SET created_at=excluded.created_at,job_id=excluded.job_id',last.created_at,last.id);
         const jobs=selected.map(r=>JSON.parse(r.data) as PipelineJob).map(j=>({id:j.id,deviceIds:j.deviceIds,maintenance:j.maintenance}));return Response.json({jobs});
