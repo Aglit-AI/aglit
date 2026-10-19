@@ -395,6 +395,7 @@ export class LocalMacGuestController {
         ...sshOptions,
         '-o',
         'ExitOnForwardFailure=yes',
+        '-o', 'ServerAliveInterval=10', '-o', 'ServerAliveCountMax=2',
         '-L',
         `${socketPath}:127.0.0.1:${options.guestApiPort}`,
         `${options.sshUser}@${guestIp}`,
@@ -441,7 +442,7 @@ export class LocalMacGuestController {
                 } catch {}
                 response.statusCode === 200 && (managed ? health.status === 'ok' : health.localGuestSafe === true)
                   ? resolve()
-                  : reject(new Error('Guest is not an isolated, remote-disabled local guest'));
+                  : reject(new Error(managed&&response.statusCode===503?'Guest API did not become healthy':'Guest is not an isolated, remote-disabled local guest'));
               });
             });
             request.on('error', reject);
@@ -494,11 +495,12 @@ export class LocalMacGuestController {
       const upstream = http.request(
         { socketPath, path: request.url, method: request.method, headers },
         guestResponse => {
+          if(managed&&guestResponse.statusCode===401&&typeof headers['x-aglit-sdk-authorization']==='string')denyViewerConnection();
           response.writeHead(guestResponse.statusCode || 502, guestResponse.headers);
           guestResponse.pipe(response);
         }
       );
-      upstream.on('error', () => {if(!response.headersSent)response.writeHead(502);response.end();});
+      upstream.on('error', () => {if(managed&&!response.destroyed)denyViewerConnection();if(!response.headersSent)response.writeHead(502);response.end();});
       response.once('close',()=>upstream.destroy());
       request.pipe(upstream);
     });
@@ -537,10 +539,11 @@ export class LocalMacGuestController {
         socket.on('close', () => guestSocket.destroy());
         guestSocket.pipe(socket).pipe(guestSocket);
       });
-      upstream.on('response', () =>
-        socket.end('HTTP/1.1 502 Bad Gateway\r\nConnection: close\r\n\r\n')
-      );
-      upstream.on('error', () => socket.destroy());
+      upstream.on('response', response => {
+        if(managed&&response.statusCode===401&&typeof headers['x-aglit-sdk-authorization']==='string')denyViewerConnection();
+        response.resume();socket.end('HTTP/1.1 502 Bad Gateway\r\nConnection: close\r\n\r\n');
+      });
+      upstream.on('error', () => {if(managed&&!socket.destroyed)denyViewerConnection();socket.destroy();});
       upstream.end();
     });
     const port = await new Promise<number>((resolve, reject) => {
