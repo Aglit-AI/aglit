@@ -14,7 +14,7 @@ param(
 )
 $ErrorActionPreference = 'Stop'
 $deployRoot = Join-Path ([IO.Path]::GetFullPath($AppRoot)) '.aglit-deploys'
-if ($ProgramCompressionOnly -and ($OrphanRenderersOnly -or -not $CandidatePaths.Count -or
+if ($ProgramCompressionOnly -and ($OrphanRenderersOnly -or -not $CandidatePaths.Count -or $CandidatePaths.Count -gt 8 -or
     [IO.Path]::GetFullPath($AppRoot).TrimEnd('\') -ine (Join-Path $env:USERPROFILE 'Apps\Aglit AI Prod'))) {
   throw 'Program compression requires an exact selected managed bundle and cannot remove it.'
 }
@@ -63,7 +63,9 @@ if ($ResourcesInstallLock) {
   $ownedLock = [IO.File]::Open($lockPath, [IO.FileMode]::Open, [IO.FileAccess]::ReadWrite, [IO.FileShare]::None)
 }
 try {
-# Only immutable managed bundles are eligible. Never walk user data or backups.
+# Deletion retains its producer-name admission. Explicit program compression also
+# accepts a selected legacy generation, preserving its entire bundle and data.
+$selected = @($CandidatePaths | ForEach-Object { [IO.Path]::GetFullPath($_) })
 $candidates = @()
 foreach ($container in @('controllers', 'generations')) {
   $parent = Join-Path $deployRoot $container
@@ -71,14 +73,15 @@ foreach ($container in @('controllers', 'generations')) {
     if ((Get-Item -LiteralPath $parent).Attributes -band [IO.FileAttributes]::ReparsePoint) { throw 'Deployment container is a reparse point.' }
     $candidates += @(Get-ChildItem -LiteralPath $parent -Directory | Where-Object {
       ($_.Name -cmatch '^deploy-[0-9]{8}-[0-9]{6}-[a-f0-9]{8}$' -or
-       ($container -ceq 'generations' -and $_.Name -cmatch '^idle-probe-recovery-[a-f0-9]{32}$')) -and
+       ($container -ceq 'generations' -and $_.Name -cmatch '^idle-probe-recovery-[a-f0-9]{32}$') -or
+       ($ProgramCompressionOnly -and $container -ceq 'generations' -and
+        $_.Name -cmatch '^[a-z][a-z0-9-]{0,127}$' -and $selected -icontains $_.FullName)) -and
       $_.CreationTime -lt $ObservedBefore
     })
   }
 }
 if ((Get-Item -LiteralPath $deployRoot).Attributes -band [IO.FileAttributes]::ReparsePoint) { throw 'Deployment root is a reparse point.' }
 $candidates += @(Get-ChildItem -LiteralPath $deployRoot -Directory | Where-Object { $_.Name -match '^deploy-[0-9]{8}-[0-9]{6}-[a-f0-9]{8}\.stage$' -and $_.CreationTime -lt $ObservedBefore })
-$selected = @($CandidatePaths | ForEach-Object { [IO.Path]::GetFullPath($_) })
 foreach ($selection in $selected) {
   if (@($candidates | Where-Object { $_.FullName -ieq $selection }).Count -ne 1) { throw 'Selected bundle is not an exact inventoried managed candidate.' }
 }
