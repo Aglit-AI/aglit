@@ -32,16 +32,15 @@
     "deploy:review": "node scripts/package-commands.cjs production",
     "deploy:ios": "node scripts/package-commands.cjs deploy --ios",
     "deploy:ios:review": "node scripts/package-commands.cjs production --ios",
-    "deploy:ios:cleanup": "node scripts/deploy-ios.js --clear-superseded-releases",
     "deploy:android": "node scripts/package-commands.cjs deploy --android",
     "deploy:android:review": "node scripts/package-commands.cjs production --android",
     "status:play": "node scripts/play-status.js",
     "status:asc": "node scripts/asc-status.js",
     "build": "node scripts/package-commands.cjs build",
-    "deploy:legacy": "node scripts/deploy.js",
     "deploy:testflight": "node scripts/package-commands.cjs testflight --ios",
     "deploy:internal": "node scripts/package-commands.cjs internal --android",
-    "deploy:production": "node scripts/package-commands.cjs production"
+    "deploy:production": "node scripts/package-commands.cjs production",
+    "maintenance:ios:cleanup": "node scripts/deploy-ios.js --clear-superseded-releases"
   },
   "dependencies": {
     "@aglit-ai/public-api-client": "workspace:*",
