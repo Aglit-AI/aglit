@@ -77,7 +77,7 @@ const candidateReplies=(chat.messages||[]).filter(x=>{
 const replyArtifacts=new Map(),replies=[];
 for(const message of candidateReplies){
  const m=message.metadata||{};
- if(m.provider===harnessProvider&&m.source===undefined&&(m.providerExitAutoFinalized===true||m.providerEventType==='session_finalized')){
+ if(m.provider===harnessProvider&&m.source===undefined&&m.providerExitAutoFinalized===true){
   replies.push({message,producer:'provider-finalization',dispatchSha256});continue;
  }
  // The flag alone is not proof. Join the exact canonical completed tool-use
