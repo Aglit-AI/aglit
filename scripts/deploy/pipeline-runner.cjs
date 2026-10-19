@@ -572,10 +572,10 @@ async function execute(job,supervision=null){
    await completeJob({action:'complete',jobId:job.id,lease:job.lease,success:true,results:[],listenerHandoffInspection});return;
   }
   if(job.action==='reconcile'&&job.reconciliationTargetAction==='build'&&job.deploymentTarget==='host-controller'){
-   if(buildPlatform!=='mac')throw Error('Stopped host build inspection requires the canonical Mac listener');
+   if(buildPlatform!==(job.listenerPlatform??'mac'))throw Error('Original qualified native build listener required');
    await authorize();
-   const raw=await run(process.execPath,[path.join(__dirname,'pipeline-host-build-recovery.cjs')],{capture:true,input:JSON.stringify(job),timeout:60000});
-   await completeJob({action:'complete',jobId:job.id,lease:job.lease,success:true,results:[],reconciliation:JSON.parse(raw)});return;
+   const reconciliation=buildPlatform==='win'?await require('./pipeline-windows-host-build-recovery.cjs').inspect(config,configPath,job):JSON.parse(await run(process.execPath,[path.join(__dirname,'pipeline-host-build-recovery.cjs')],{capture:true,input:JSON.stringify(job),timeout:60000}));
+   await completeJob({action:'complete',jobId:job.id,lease:job.lease,success:true,results:[],reconciliation});return;
   }
   if(job.action==='reconcile'&&job.reconciliationTargetAction==='resource-release'){
    if(buildPlatform!=='mac')throw Error('Resource inspection requires the native Mac build listener');
@@ -953,7 +953,7 @@ async function execute(job,supervision=null){
   // Resource inspections use the same authenticated native build claim. They
   // may need reviewed inspection code before an older listener is replaced.
   const resourceInspection=job.action==='reconcile'&&job.reconciliationTargetAction==='resource-release'&&buildPlatform==='mac'&&['public-worker','testflight','google-play','website','web-app'].includes(job.resourceId)&&Array.isArray(job.deviceIds)&&job.deviceIds.length===0&&/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/.test(job.targetJobId)&&Number.isSafeInteger(job.expectedUpdatedAt)&&job.expectedUpdatedAt>=0;
-  const hostBuildInspection=job.action==='reconcile'&&job.reconciliationTargetAction==='build'&&job.deploymentTarget==='host-controller'&&buildPlatform==='mac'&&Array.isArray(job.deviceIds)&&job.deviceIds.length===0&&/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/.test(job.targetJobId)&&Number.isSafeInteger(job.expectedUpdatedAt)&&job.expectedUpdatedAt>=0;
+  const hostBuildInspection=job.action==='reconcile'&&job.reconciliationTargetAction==='build'&&job.deploymentTarget==='host-controller'&&buildPlatform===(job.listenerPlatform??'mac')&&Array.isArray(job.deviceIds)&&job.deviceIds.length===0&&/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/.test(job.targetJobId)&&Number.isSafeInteger(job.expectedUpdatedAt)&&job.expectedUpdatedAt>=0;
   if(!['build','resource-release'].includes(job.action)&&!resourceInspection&&!hostBuildInspection||!/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/.test(job.id)||!/^[a-f0-9]{40}$/.test(job.sha)||typeof job.lease!=='string')throw Error('Invalid claimed build assignment');
   const supervision=process.env.AGLIT_PIPELINE_LEASE_SUPERVISOR_PID?await require('./pipeline-build-lease-supervisor.cjs').acceptBuildLeaseSupervisor(job):null;
   try{await api({action:'authorize',jobId:job.id,lease:job.lease});await execute(job,supervision);}finally{supervision?.close();}return;
