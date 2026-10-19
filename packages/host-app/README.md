@@ -158,3 +158,8 @@ use the same private viewer capability. Actual desktop/video/input compatibility
 remains a required device acceptance check.
 
 Administrative Mac enrollment requires an explicit `--remote-python` path to an already installed interpreter. `/usr/bin/python3` is rejected because it may be an Apple developer-tools launcher. This operator-only tool is separate from customer installation, which requires neither Python nor developer tools.
+
+Console sign-in follows the ordinary Aglit login page in the same host window,
+with its return URL pinned to the Console origin. Pipeline login preserves that
+origin and its code-owned flow fragment. The sign-in page has no native guest
+IPC authority; the bridge still requires the original Console main frame.

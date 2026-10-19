@@ -143,6 +143,14 @@ and the existing main-frame bridge. An older installed wrapper needs a normal
 host artifact to gain that menu. Do not inject renderer code or replace the
 bridge; external Chrome or a guest admin command does not create host audit proof.
 
+If the native release page stays on “Continue to Aglit sign-in” without issuing
+an email challenge, inspect the wrapper's navigation allowlist before changing
+credentials or OS permissions. The same window must admit the ordinary
+`https://aglit.ai/?login=1&redirectTo=...` page with a Console return origin;
+Pipeline must return to that origin and preserve the known flow fragment.
+The login origin does not gain native IPC authority. Verify the ordinary native
+sign-in and return after installing the corrected signed host artifact.
+
 For an existing Codex login, reuse the canonical existing-login importer and its
 normalized private copy. A measured control returned CLI login status 0 for both
 the copy and a symlink, but the app correctly rejected the symlink through its
