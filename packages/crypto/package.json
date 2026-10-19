@@ -155,7 +155,6 @@
     }
   },
   "scripts": {
-    "preinstall": "node ../../scripts/install/ensure-pnpm.js",
     "build": "tsc && tsc -p tsconfig.esm.json && node scripts/write-esm-package.cjs",
     "dev": "tsc",
     "watch": "tsc --watch --preserveWatchOutput",
