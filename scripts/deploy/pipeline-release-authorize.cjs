@@ -57,7 +57,7 @@ async function authorizeNativeRecovery(){
     resolve(data);
    }catch{reject(Error('Native Pipeline repair authorization denied or unconfirmed'));}});
   });
-  const timer=setTimeout(()=>request.destroy(Error('Native authorization deadline exceeded')),20000);
+  const timer=setTimeout(()=>request.destroy(Error('Native authorization deadline exceeded')),80000);
   request.once('error',()=>{clearTimeout(timer);reject(Error('Native authorization transport unavailable'));});
   request.end(body);
  });
