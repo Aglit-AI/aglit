@@ -79,8 +79,8 @@ async function startController() {
   const origin = 'http://127.0.0.1:' + address.port, entry = origin + '/setup/local-employee';
   const window = new BrowserWindow({ title: 'Aglit AI', width: 1000, height: 800, show: false,
     titleBarStyle: 'hidden', autoHideMenuBar: true,
-    ...(process.platform === 'darwin' ? { trafficLightPosition: { x: 16, y: 20 } } :
-      { titleBarOverlay: { color: '#00000000', symbolColor: '#171717', height: 56 } }),
+    ...(process.platform === 'darwin' ? { trafficLightPosition: { x: 16, y: 28 } } :
+      { titleBarOverlay: { color: '#ffffff', symbolColor: '#171717', height: 64 } }),
     backgroundColor: '#ffffff', webPreferences: { contextIsolation: true, nodeIntegration: false, sandbox: true, webSecurity: true,
       preload: path.join(__dirname, 'setup-preload.cjs') } });
   window.webContents.on('dom-ready', () => {
