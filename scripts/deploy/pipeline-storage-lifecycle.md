@@ -303,3 +303,14 @@ or an incomplete unindexed migration defer; no admission history is deleted.
 Use `inspectPolicyCatalog(config)` for bounded read-only original-device diagnosis.
 A source observation and a merged migration do not prove listener update or release
 adoption; verify the fresh change report and installed listener separately.
+
+For the original Agle listener bootstrap after the legacy admission limit,
+`pipeline-source-observer.cjs --source-metadata-only` performs the existing
+native authenticated GitHub source and exact complete CD comparison observations.
+It requires the current canonical cursor and advertises no new host admission,
+model route or native qualification. Existing host gates therefore remain
+unqualified until the updated listener observes its own supported catalog.
+Normal resource release policies and disabled switches still govern scheduling.
+Use this recovery once to restore the genuine change report, then update the
+listeners through Pipeline and verify their ordinary full observer. Never insert
+a fabricated source report or bypass a disabled deployment switch.

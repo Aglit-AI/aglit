@@ -21,15 +21,34 @@ async function completeGitPaths(config,baseSha,headSha,headTree){
  if(!Buffer.from(decoded,'utf8').equals(bytes)||decoded&&!decoded.endsWith('\0'))throw Error('Incomplete Git comparison paths');
  return decoded?decoded.slice(0,-1).split('\0'):[];
 }
-function createSourceObserver({config,buildPlatform,api,mobileSourceSha}){
+function createSourceObserver({config,buildPlatform,api,mobileSourceSha,sourceMetadataOnly=false}){
+ if(typeof sourceMetadataOnly!=='boolean'||sourceMetadataOnly&&buildPlatform!=='mac')throw Error('Mac-only source metadata recovery required');
  if(mobileSourceSha!==undefined&&!/^[a-f0-9]{40}$/.test(mobileSourceSha))throw Error('Exact mobile source revision required');
  let capabilities=new Map();
+ const reportChanges=async(source,cursor,head)=>{
+    if(cursor&&cursor.version===1&&(cursor.headSha===null||/^[a-f0-9]{40}$/.test(cursor.headSha))&&cursor.headSha!==source.headSha){
+     let paths=[],truncated=false;
+     if(cursor.headSha){
+      const raw=execFileSync(config.githubExecutable||'gh',['api','repos/Aglit-AI/monorepo/compare/'+cursor.headSha+'...'+source.headSha],{cwd:config.repo,encoding:'utf8',timeout:30000,maxBuffer:4000000});
+      const comparison=JSON.parse(raw);
+      if(comparison.status!=='ahead'||comparison.merge_base_commit?.sha!==cursor.headSha||!Array.isArray(comparison.files))throw Error('GitHub CD comparison is not an exact forward master range');
+      paths=[...new Set(comparison.files.flatMap(file=>file.status==='renamed'&&file.previous_filename?[file.previous_filename,file.filename]:[file.filename]))];
+      if(comparison.files.length>=300||paths.length>500)paths=await completeGitPaths(config,cursor.headSha,source.headSha,head.commit.tree.sha);
+      truncated=paths.length>2000;
+      if(truncated)paths=[];
+     }
+     const report={action:'cd-report',baseSha:cursor.headSha,headSha:source.headSha,checkedAt:Date.now(),paths,truncated};
+     if(Buffer.byteLength(JSON.stringify(report),'utf8')>127000)throw Error('Complete Git comparison exceeds runner payload bound');
+     await api(report);
+    }
+ };
  const reportSource=async()=>{
    let cursor;if(buildPlatform==='mac')try{cursor=await api({action:'cd-cursor'});}catch{/* Older Worker: no automatic release claim. */}
    if(buildPlatform==='win'){
     cursor=await api({action:'cd-cursor'});
     if(cursor?.version!==1||cursor.platformHostSourceObservationSupported!==true)throw Error('Windows host source observation isolation is unavailable; source unchanged');
    }
+   if(sourceMetadataOnly&&(!cursor||cursor.version!==1||cursor.headSha!==null&&!/^[a-f0-9]{40}$/.test(cursor.headSha)))throw Error('Current canonical CD cursor required for metadata recovery');
    const github=route=>JSON.parse(execFileSync(config.githubExecutable||'gh',['api','repos/Aglit-AI/monorepo/'+route],{cwd:config.repo,encoding:'utf8',timeout:20000,maxBuffer:4000000}));
    const latest=github('commits?sha=master&per_page=20');
    const pins=buildPlatform==='mac'?(cursor?.mobileSourceShas??[]):[];
@@ -79,6 +98,12 @@ function createSourceObserver({config,buildPlatform,api,mobileSourceSha}){
    }
    // Publish the legacy shape first so an older API can still admit its own update.
    const observed=await api({action:'source',source});
+   if(sourceMetadataOnly){
+    // Bootstrap a stopped change report without advertising admissions that an
+    // older serving listener cannot materialize. Host gates stay unqualified.
+    await reportChanges(source,cursor,verifiedCommits[0]);
+    return {headSha:source.headSha,sourceMetadataOnly:true,hostProducerObservationDeferred:true};
+   }
    let modelProxy;
    if(buildPlatform==='mac'&&observed.modelProxyServiceSupported===true)modelProxy=await require('./pipeline-model-proxy.cjs').observe(config);
    const enriched={...source,checkedAt:Date.now(),commits,...(modelProxy?{modelProxy,resourceAdapters:[...source.resourceAdapters,'model-proxy']}:{})};let publish=Boolean(modelProxy);
@@ -100,25 +125,8 @@ function createSourceObserver({config,buildPlatform,api,mobileSourceSha}){
     enriched.hostProducers=[{platform:buildPlatform,observedAt:enriched.checkedAt,count:producers.length,producers}];publish=true;
    }
    if(publish)await api({action:'source',source:enriched});
-   // The CD cursor lives in the state service, not in this listener's checkout.
-   // An older Worker has no cursor action and retains the existing manual path.
-   if(buildPlatform==='mac'){
-    if(cursor&&cursor.version===1&&(cursor.headSha===null||/^[a-f0-9]{40}$/.test(cursor.headSha))&&cursor.headSha!==source.headSha){
-     let paths=[],truncated=false;
-     if(cursor.headSha){
-      const raw=execFileSync(config.githubExecutable||'gh',['api','repos/Aglit-AI/monorepo/compare/'+cursor.headSha+'...'+source.headSha],{cwd:config.repo,encoding:'utf8',timeout:30000,maxBuffer:4000000});
-      const comparison=JSON.parse(raw);
-      if(comparison.status!=='ahead'||comparison.merge_base_commit?.sha!==cursor.headSha||!Array.isArray(comparison.files))throw Error('GitHub CD comparison is not an exact forward master range');
-      paths=[...new Set(comparison.files.flatMap(file=>file.status==='renamed'&&file.previous_filename?[file.previous_filename,file.filename]:[file.filename]))];
-      if(comparison.files.length>=300||paths.length>500)paths=await completeGitPaths(config,cursor.headSha,source.headSha,verifiedCommits[0].commit.tree.sha);
-      truncated=paths.length>2000;
-      if(truncated)paths=[];
-     }
-     const report={action:'cd-report',baseSha:cursor.headSha,headSha:source.headSha,checkedAt:Date.now(),paths,truncated};
-     if(Buffer.byteLength(JSON.stringify(report),'utf8')>127000)throw Error('Complete Git comparison exceeds runner payload bound');
-     await api(report);
-    }
-   }
+   // Source changes have their own exact GitHub proof, independent of native host admissions.
+   if(buildPlatform==='mac')await reportChanges(source,cursor,verifiedCommits[0]);
    return {headSha:source.headSha,mobileSourceSha:mobileSource.sha,iosReviewSubmissionSupported:observed.iosReviewSubmissionSupported===true,iosReviewSubmissionObserved:observed.iosReviewSubmissionSupported===true&&selected.review,iosAutomaticPublicationObserved:observed.iosAutomaticPublicationSupported===true&&selected.automaticPublication,iosCompileOnlyObserved:observed.iosCompileOnlySupported===true&&selected.compileOnly};
   };
  return reportSource;
@@ -128,7 +136,7 @@ if(require.main===module){
  (async()=>{
   const args=process.argv.slice(2);
   const platform=process.platform==='darwin'&&process.arch==='arm64'?'mac':process.platform==='win32'&&process.arch==='x64'?'win':null;
-  if(!platform||!(args.length===0||platform==='mac'&&args.length===2&&args[0]==='--verify-mobile-source'&&/^[a-f0-9]{40}$/.test(args[1])))throw Error('Native source observer and exact optional Mac mobile revision required');
+  if(!platform||!(args.length===0||platform==='mac'&&(args.length===1&&args[0]==='--source-metadata-only'||args.length===2&&args[0]==='--verify-mobile-source'&&/^[a-f0-9]{40}$/.test(args[1]))))throw Error('Native source observer and exact optional Mac mobile revision required');
   const configFile=process.env.AGLIT_PIPELINE_RUNNER_CONFIG;
   const custody=platform==='win'?require('./customer-controller-windows-custody.cjs'):null;
   const config=JSON.parse(custody?custody.heldProtectedWindowsFileBytes(configFile,65536):fs.readFileSync(configFile,'utf8'));
@@ -140,7 +148,7 @@ if(require.main===module){
    const response=await fetch('https://pipeline.aglit.ai/api/pipeline/runner',{method:'POST',headers:{Authorization:'Bearer '+token,'x-aglit-pipeline-ingress':ingress,'Content-Type':'application/json'},body:JSON.stringify(body),signal:AbortSignal.timeout(20000)});
    if(!response.ok)throw Error('Source observation denied');return response.json();
   };
-  const observed=await createSourceObserver({config,buildPlatform:platform,api,mobileSourceSha:args[1]})();
+  const observed=await createSourceObserver({config,buildPlatform:platform,api,mobileSourceSha:args[0]==='--verify-mobile-source'?args[1]:undefined,sourceMetadataOnly:args[0]==='--source-metadata-only'})();
   console.log(JSON.stringify({...observed,buildLeaseChanged:false}));
  })().catch(()=>{console.error('Source observation unavailable; release gates unchanged');process.exitCode=1;});
 }
