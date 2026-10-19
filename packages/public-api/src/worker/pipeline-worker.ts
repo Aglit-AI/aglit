@@ -44,11 +44,13 @@ pipelineApp.use('*',async(c,next)=>{const url=new URL(c.req.url);if(c.req.method
 pipelineApp.get('/pipeline/login', c => {
   const nonce=crypto.randomUUID();c.header('Content-Security-Policy',`default-src 'none'; script-src 'nonce-${nonce}'; base-uri 'none'; frame-ancestors 'none'`);
   const consoleOrigin=new URL(c.req.url).origin==='https://console.aglit.ai';
-  const returnBase=consoleOrigin?'https://console.aglit.ai/pipeline':'https://pipeline.aglit.ai';
-  const signIn='https://aglit.ai/?login=1&redirectTo='+encodeURIComponent(returnBase+(consoleOrigin?'':'/'));
+  // Keep the management return compatible with the currently deployed login
+  // page while clean-path support rolls out independently on the website.
+  const returnBase=consoleOrigin?'https://console.aglit.ai/pipeline':'https://pipeline.aglit.ai/pipeline';
+  const signIn='https://aglit.ai/?login=1&redirectTo='+encodeURIComponent(returnBase);
   // Fragments never reach the server. Preserve legacy deep links through the
   // existing login handoff, accepting only code-owned package/flow names.
-  return c.html(`<!doctype html><html lang="en"><meta charset="utf-8"><title>Sign in to Pipeline</title><p>Continue to Aglit sign-in.</p><a href="${signIn.replaceAll('&','&amp;')}">Sign in</a><script nonce="${nonce}">const pages=${JSON.stringify(pipelinePageRoutes)},consoleOrigin=${consoleOrigin},returnBase=${JSON.stringify(returnBase)};let name='';try{name=decodeURIComponent(location.hash.slice(1));}catch{}const page=pages.find(page=>page.name===name||page.aliases.includes('/'+name));location.replace('https://aglit.ai/?login=1&redirectTo='+encodeURIComponent(returnBase+(consoleOrigin?(page?'#'+page.name:''):(page?.path||'/'))));</script></html>`);
+  return c.html(`<!doctype html><html lang="en"><meta charset="utf-8"><title>Sign in to Pipeline</title><p>Continue to Aglit sign-in.</p><a href="${signIn.replaceAll('&','&amp;')}">Sign in</a><script nonce="${nonce}">const pages=${JSON.stringify(pipelinePageRoutes)},returnBase=${JSON.stringify(returnBase)};let name='';try{name=decodeURIComponent(location.hash.slice(1));}catch{}const page=pages.find(page=>page.name===name||page.aliases.includes('/'+name));location.replace('https://aglit.ai/?login=1&redirectTo='+encodeURIComponent(returnBase+(page?'#'+page.name:'')));</script></html>`);
 });
 pipelineApp.get('/pipeline',renderPipelinePage);
 pipelineApp.get('/api/pipeline', c => state(c,'snapshot'));
