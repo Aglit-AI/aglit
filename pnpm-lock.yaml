@@ -1318,6 +1318,9 @@ importers:
 
   packages/public-api:
     dependencies:
+      '@aglit-ai/shared-ui':
+        specifier: workspace:*
+        version: link:../shared-ui
       '@aglit-ai/pipeline-app':
         specifier: workspace:*
         version: link:../pipeline-app
