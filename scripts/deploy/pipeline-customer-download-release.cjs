@@ -41,6 +41,7 @@ function assetNames(platform,version){
 function keyAllowed(key,platform,version){
  const prefix=`desktop/customer-releases/${platform}`;
  if(key===prefix+'/latest.json')return true;
+ if(key===prefix+'/versions/v'+version+'/publication.json')return true;
  const assets=prefix+'/versions/v'+version+'/assets/';if(!key.startsWith(assets))return false;
  const name=key.slice(assets.length);
  return assetNames(platform,version).some(asset=>name===asset||name===asset+'.parts/manifest.json'||name.startsWith(asset+'.parts/')&&/^[0-9]{6}$/.test(name.slice((asset+'.parts/').length)));

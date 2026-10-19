@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto';
 import { Hono, type Context, type MiddlewareHandler } from 'hono';
 import type { R2Bucket, R2ObjectBody } from '@cloudflare/workers-types';
 import { validCustomerInstaller as validCustomerInstallerManifest } from '../../../../scripts/deploy/github-package-contract.cjs';
+import { parsePublication, type CustomerReleasePublication } from '../../../../scripts/deploy/customer-release-publication.cjs';
 import { fetchGitHubCustomerRelease, usesGitHubCustomerReleases } from './customer-github-release';
 import { createCustomerFactoryDownloadWorker } from './customer-factory-download';
 import {
@@ -431,8 +432,9 @@ const rewriteManifestAssetUrls = (
 const buildR2MetadataFromRaw = (
   platform: DesktopPlatform,
   prefix: string,
-  raw: Partial<DesktopReleaseMetadata> & {
+  raw: Omit<Partial<DesktopReleaseMetadata>, 'assets' | 'managedUpdateAsset'> & {
     assets?: Array<Partial<DesktopReleaseAssetMetadata> & { name?: string }>;
+    managedUpdateAsset?: Partial<DesktopReleaseAssetMetadata>;
   },
   requestUrl: string
 ): DesktopReleaseMetadata | null => {
@@ -1011,15 +1013,34 @@ export const createPublicCustomerDownloadWorker = (): Hono<{ Bindings: DesktopRe
       return github ? {env: c.env, metadata: github.metadata, manifest: github.manifest, github} : null;
     }
     const env = envForCustomer(c.env);
-    const metadata = await fetchR2ReleaseMetadata(env, target, c.req.url);
+    const requestedVersion = c.req.param('version');
+    let publication: CustomerReleasePublication | undefined;
+    if (requestedVersion !== undefined) {
+      // Only the qualified publisher commits this record. Stray staged assets
+      // and a later channel promotion cannot admit or replace this version.
+      const record = await fetchR2Object(env, buildR2Key(releasePrefix, 'versions', requestedVersion, 'publication.json'));
+      if (!record) return null;
+      if (record.size < 1 || record.size > 65536) { await record.body.cancel(); return null; }
+      try { publication = parsePublication(await readR2Json<unknown>(record)); } catch { return null; }
+      if (publication.platform !== target || `v${publication.versionString}` !== requestedVersion) return null;
+    }
+    const metadata = publication
+      ? buildR2MetadataFromRaw(target, releasePrefix, publication.metadata, c.req.url)
+      : await fetchR2ReleaseMetadata(env, target, c.req.url);
     if (!metadata || !(await hasValidCustomerInstaller(env, metadata))) return null;
     const prefix = buildR2Key(releasePrefix, 'versions', metadata.tagName!, 'assets');
     const object = await fetchR2Object(env, buildR2Key(prefix, manifestName));
-    if (!object) return null;
-    const manifest = await readR2Json<Record<string, unknown>>(object);
+    if (!object || object.size < 1 || object.size > 16384) return null;
+    if (publication && object.size !== publication.metadata.assets.find(asset => asset.name === manifestName)?.size) return null;
+    const manifestBytes = new Uint8Array(await object.arrayBuffer());
+    if (manifestBytes.byteLength !== object.size || (publication &&
+        createHash('sha256').update(manifestBytes).digest('hex') !== publication.manifestSha256)) return null;
+    let manifest: Record<string, unknown>;
+    try { manifest = JSON.parse(new TextDecoder().decode(manifestBytes)); } catch { return null; }
     // Recheck the snapshot rather than accepting a replaced manifest after admission.
     if (!validCustomerInstallerManifest(manifest, windows) || manifest.version !== metadata.tagName!.slice(1) ||
         manifest.fileName !== metadata.assetName || manifest.size !== metadata.assetSizeBytes ||
+        (publication && manifest.sourceCommit !== publication.sourceCommit) ||
         typeof manifest.sha256 !== 'string' || !/^[0-9a-f]{64}$/.test(manifest.sha256) ||
         manifest.kind !== 'aglit-customer-installer' || manifest.platform !== (windows ? 'windows' : 'mac') ||
         manifest.arch !== (windows ? 'x64' : 'arm64')) return null;

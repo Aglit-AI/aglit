@@ -3,6 +3,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const crypto = require('node:crypto');
 const { resolveCloudflareDeployToken } = require('./cloudflare-deploy-auth.cjs');
+const { createPublication } = require('./customer-release-publication.cjs');
 const ACCOUNT = '8ccd8a0c0c37fbe50594937c55680004';
 const BUCKET = 'aglit-package-artifacts';
 
@@ -132,6 +133,11 @@ async function stageR2CustomerRelease({ releaseDir, sourceCommit, version, putOb
   const root = 'desktop/customer-releases/mac';
   const tagName = `v${manifest.version}`;
   const prefix = `${root}/versions/${tagName}/assets`;
+  const publicationKey = `${root}/versions/${tagName}/publication.json`;
+  const metadata = { tagName, releaseName: `Aglit Customer ${manifest.version}`, publishedAt: new Date().toISOString(), assetName: manifest.fileName, managedUpdateAsset: assets.find(asset => asset.name === `${stem}.zip`), manifestName: 'customer-installer.json', assets };
+  const publication = createPublication({ platform: 'mac', sourceCommit, versionString: version,
+    manifestSha256: fingerprints.get('customer-installer.json').sha256, metadata });
+  if (await get(publicationKey, true) !== null) throw new Error('Customer version already published; preserve its immutable record');
   const entries = [];
   for (const asset of assets) {
     const direct = asset.size <= chunkSize;
@@ -144,10 +150,12 @@ async function stageR2CustomerRelease({ releaseDir, sourceCommit, version, putOb
     }
     entries.push({ asset, key, partKeys });
   }
+  const remoteReceipts = new Map();
   const uploadVerified = async (key, body, contentType) => {
     await put(key, body, contentType);
     const readback = await get(key);
     if (!readback || !Buffer.from(readback).equals(body)) throw new Error('Customer upload readback mismatch');
+    remoteReceipts.set(key, { size: body.length, sha256: crypto.createHash('sha256').update(body).digest('hex') });
   };
   for (const { asset, key, partKeys } of entries) {
     const file = path.join(releaseDir, asset.name);
@@ -167,11 +175,20 @@ async function stageR2CustomerRelease({ releaseDir, sourceCommit, version, putOb
     if (hash.digest('hex') !== original.sha256) throw new Error('Customer asset changed during upload');
     if (partKeys.length) await uploadVerified(key, Buffer.from(JSON.stringify({ ...asset, assetName: asset.name, partKeys, partCount: partKeys.length })), 'application/json');
   }
-  const metadata = { tagName, releaseName: `Aglit Customer ${manifest.version}`, publishedAt: new Date().toISOString(), assetName: manifest.fileName, managedUpdateAsset: assets.find(asset => asset.name === `${stem}.zip`), manifestName: 'customer-installer.json', assets };
+  let publicationAttempted = false;
   return {
-    tagName, manifest, metadata, staged: true, published: false,
+    tagName, manifest, metadata: publication.metadata, staged: true, published: false,
     async publish() {
-      await uploadVerified(`${root}/latest.json`, Buffer.from(JSON.stringify(metadata)), 'application/json');
+      if (publicationAttempted) throw new Error('Customer publication cannot be replayed');
+      publicationAttempted = true;
+      for (const [key, receipt] of remoteReceipts) {
+        const bytes = await get(key);
+        if (!bytes || bytes.length !== receipt.size || crypto.createHash('sha256').update(bytes).digest('hex') !== receipt.sha256)
+          throw new Error('Staged customer bytes changed before publication');
+      }
+      if (await get(publicationKey, true) !== null) throw new Error('Customer immutable publication record already exists');
+      await uploadVerified(publicationKey, Buffer.from(JSON.stringify(publication)), 'application/json');
+      await uploadVerified(`${root}/latest.json`, Buffer.from(JSON.stringify(publication.metadata)), 'application/json');
       return { published: true, tagName, url: '/api/downloads/customer/mac' };
     },
   };
@@ -198,9 +215,15 @@ async function stageR2CustomerWindowsRelease(options) {
     const root = 'desktop/customer-releases/win';
     const tagName = `v${manifest.version}`;
     const prefix = `${root}/versions/${tagName}/assets`;
+    const publicationKey = `${root}/versions/${tagName}/publication.json`;
     const assets = Object.freeze(files.map(file => Object.freeze({
       name: file.name, size: file.before.size, contentType: file.contentType,
     })));
+    const metadata = Object.freeze({ tagName, releaseName: `Aglit Customer ${manifest.version}`, publishedAt: new Date().toISOString(),
+      assetName: manifest.fileName, managedUpdateAsset: assets.find(asset => asset.name === manifest.fileName),
+      manifestName: 'customer-installer-windows.json', assets });
+    const publication = createPublication({ platform: 'win', sourceCommit: options.sourceCommit, versionString: options.version,
+      manifestSha256: files.find(file => file.name === 'customer-installer-windows.json').sha256, metadata });
     const entries = files.map((file, index) => {
       const count = file.before.size > chunkSize ? Math.ceil(file.before.size / chunkSize) : 0;
       if (count > 128) throw new Error('Customer installer exceeds the public download part limit');
@@ -211,6 +234,7 @@ async function stageR2CustomerWindowsRelease(options) {
     const remote = customerR2Transport(chunkSize);
     const put = options.putObject || ((key, body, type) => remote('PUT', key, body, type));
     const get = options.getObject || ((key, existenceOnly = false) => remote('GET', key, undefined, undefined, existenceOnly));
+    if (await get(publicationKey, true) !== null) throw new Error('Customer Windows version already published; preserve its immutable record');
     // Check the entire immutable allowlist before any upload. A partial previous
     // stage is preserved for its owner; this command never overwrites or retries it.
     for (const { file, key, partKeys } of entries) {
@@ -244,12 +268,9 @@ async function stageR2CustomerWindowsRelease(options) {
         ...asset, assetName: asset.name, partKeys, partCount: partKeys.length,
       })), 'application/json');
     }
-    const metadata = Object.freeze({ tagName, releaseName: `Aglit Customer ${manifest.version}`, publishedAt: new Date().toISOString(),
-      assetName: manifest.fileName, managedUpdateAsset: assets.find(asset => asset.name === manifest.fileName),
-      manifestName: 'customer-installer-windows.json', assets });
     let publicationAttempted = false;
     return {
-      tagName, manifest, metadata, staged: true, published: false,
+      tagName, manifest, metadata: publication.metadata, staged: true, published: false,
       async publish(acceptance) {
         if (!acceptance || typeof acceptance !== 'object' || Array.isArray(acceptance) ||
             Object.keys(acceptance).join(',') !== 'nativeAcceptance' ||
@@ -264,7 +285,9 @@ async function stageR2CustomerWindowsRelease(options) {
               crypto.createHash('sha256').update(bytes).digest('hex') !== receipt.sha256)
             throw new Error('Staged customer Windows bytes changed before publication');
         }
-        await uploadVerified(`${root}/latest.json`, Buffer.from(JSON.stringify(metadata)), 'application/json');
+        if (await get(publicationKey, true) !== null) throw new Error('Customer Windows immutable publication record already exists');
+        await uploadVerified(publicationKey, Buffer.from(JSON.stringify(publication)), 'application/json');
+        await uploadVerified(`${root}/latest.json`, Buffer.from(JSON.stringify(publication.metadata)), 'application/json');
         return { published: true, tagName, sourceCommit: manifest.sourceCommit,
           installerSha256: manifest.sha256, unsignedWindows: true, url: '/api/downloads/customer/windows' };
       },
