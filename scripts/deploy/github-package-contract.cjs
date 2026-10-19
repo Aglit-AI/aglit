@@ -22,7 +22,9 @@ function assetNames(version,platform,packageName='desktop-app'){
  return platform==='mac'?[stem+'.dmg',stem+'.zip',stem+'.zip.blockmap']:[stem+'.exe',stem+'.exe.blockmap',stem+'.zip'];
 }
 function parseReceipt(value){
- if(!fields(value,receiptSchema)||Object.hasOwn(value,'publisher')!==(value.package==='host-app'&&value.platform==='win')||JSON.stringify(value.assets.map(a=>a.name))!==JSON.stringify(assetNames(value.version,value.platform,value.package)))throw Error('closed-inspection-receipt');
+ if(!fields(value,receiptSchema))throw Error('closed-inspection-receipt');
+ const windowsHost=value.package==='host-app'&&value.platform==='win',unsigned=value.windowsSigningPolicy==='unsigned-user-accepted';
+ if(unsigned&&!windowsHost||Object.hasOwn(value,'publisher')!==(windowsHost&&!unsigned)||JSON.stringify(value.assets.map(a=>a.name))!==JSON.stringify(assetNames(value.version,value.platform,value.package)))throw Error('closed-inspection-receipt');
  for(const row of value.assets)Object.freeze(row);Object.freeze(value.assets);if(value.publisher)Object.freeze(value.publisher);return Object.freeze(value);
 }
 function updater(receipt,assetPath=name=>name){
@@ -38,7 +40,8 @@ function validCustomerInstaller(value,windows){
 function customerInstaller(receipt){
  parseReceipt(receipt);if(receipt.package!=='host-app')throw Error('host-release-required');
  const asset=receipt.assets[0],windows=receipt.platform==='win';
- const value={kind:'aglit-customer-installer',version:receipt.version,platform:windows?'windows':'mac',arch:windows?'x64':'arm64',sourceCommit:receipt.sourceCommit,fileName:asset.name,sha256:asset.sha256,size:asset.size,signed:true,notarized:!windows,...(windows?{publisher:receipt.publisher}:{})};
+ const signed=receipt.windowsSigningPolicy!=='unsigned-user-accepted';
+ const value={kind:'aglit-customer-installer',version:receipt.version,platform:windows?'windows':'mac',arch:windows?'x64':'arm64',sourceCommit:receipt.sourceCommit,fileName:asset.name,sha256:asset.sha256,size:asset.size,signed,notarized:!windows,...(windows&&signed?{publisher:receipt.publisher}:{})};
  if(!validCustomerInstaller(value,windows))throw Error('customer-installer-contract');return Object.freeze(value);
 }
 module.exports={assetNames,parseReceipt,updater,customerInstaller,validCustomerInstaller};

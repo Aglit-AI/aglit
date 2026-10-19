@@ -23,6 +23,11 @@ function releaseTag(packageName,version) {
   need(['desktop-app','host-app'].includes(packageName) && /^\d+\.\d+\.\d+$/.test(version),'package-version');
   return packageName === 'host-app' ? `host-v${version}` : `v${version}`;
 }
+function windowsSigningPolicy(packageName,platform,value='signed') {
+  need(['signed','unsigned-user-accepted'].includes(value) &&
+    (value === 'signed' || packageName === 'host-app' && platform === 'win'), 'windows-signing-policy');
+  return value;
+}
 function sourceAdmission(packageName, version, source) {
   need(/^\d+\.\d+\.\d+$/.test(version) && /^[a-f0-9]{40}$/.test(source), 'source-version');
   need(!command('git',['status','--porcelain','--untracked-files=normal']).trim(), 'clean-release-tooling-required');
@@ -40,13 +45,14 @@ function sourceAdmission(packageName, version, source) {
 function privateRepository(repo) {
   need(api(`repos/${repo}`).private === true, 'private-release-repository-required');
 }
-function inspect(directory, packageName, platform, version, source) {
+function inspect(directory, packageName, platform, version, source, policy='signed') {
+  const unsigned = windowsSigningPolicy(packageName,platform,policy) === 'unsigned-user-accepted';
   // The inspector and its native subprocesses receive no GitHub/signing tokens.
   const env = Object.fromEntries(['PATH', 'SystemRoot', 'ProgramFiles', 'TEMP', 'TMP', 'TMPDIR', 'LANG', 'LC_ALL'].filter(k => process.env[k] !== undefined).map(k => [k, process.env[k]]));
   const python = process.platform === 'win32' ? 'python' : 'python3';
   let output;
   try {
-    output = command(python, [path.join(__dirname, 'scan-github-release.py'), directory, packageName, platform, version, source], { env, timeout: 1800000 });
+    output = command(python, [path.join(__dirname, 'scan-github-release.py'), directory, packageName, platform, version, source, ...(unsigned?['--allow-unsigned-windows']:[])], { env, timeout: 1800000 });
   } catch (error) {
     // Only the local inspector owns these categories. Never echo a category
     // parsed from GitHub, native tool, or other remote subprocess diagnostics.
@@ -54,6 +60,7 @@ function inspect(directory, packageName, platform, version, source) {
     throw Error(category ?? 'inspection-incomplete');
   }
   const receipt = parseReceipt(JSON.parse(output));
+  need((receipt.windowsSigningPolicy === 'unsigned-user-accepted') === unsigned, 'windows-signing-policy');
   need(receipt.kind === 'aglit-github-release-v1' && receipt.package === packageName && receipt.platform === platform && receipt.sourceCommit === source && receipt.version === version && JSON.stringify(receipt.assets.map(a => a.name)) === JSON.stringify(assetNames(version, platform, packageName)), 'closed-inspection-receipt');
   return receipt;
 }
@@ -77,20 +84,22 @@ function parse(argv) {
   need(['desktop-app','host-app'].includes(packageName), 'package');
   while (argv.length) {
     const key = argv.shift();
-    need(['--platform','--release-dir','--source','--version','--candidate','--mode'].includes(key) && !Object.hasOwn(options,key), 'option');
+    need(['--platform','--release-dir','--source','--version','--candidate','--mode','--windows-signing-policy'].includes(key) && !Object.hasOwn(options,key), 'option');
     const value = argv.shift();need(value && !value.startsWith('--'), 'option-value');options[key] = value;
   }
   const platform = options['--platform'];repository(packageName,platform);
+  windowsSigningPolicy(packageName,platform,options['--windows-signing-policy']);
   return {packageName, platform, options};
 }
 async function stage(packageName, platform, options) {
+  const policy = windowsSigningPolicy(packageName,platform,options['--windows-signing-policy']);
   const source = options['--source'] ?? command('git',['rev-parse','HEAD']).trim();
   need(!command('git',['status','--porcelain','--untracked-files=no']).trim(), 'clean-source-required');
   const manifest = JSON.parse(command('git',['show',`${source}:packages/${packageName}/package.json`]));
   const version = options['--version'] ?? manifest.version;
   sourceAdmission(packageName,version,source);
   const repo = repository(packageName,platform);privateRepository(repo);
-  const directory = options['--release-dir'] ?? require('./build-github-package.cjs').build(packageName,platform);
+  const directory = options['--release-dir'] ?? require('./build-github-package.cjs').build(packageName,platform,policy);
   need(typeof directory === 'string' && path.isAbsolute(directory) && fs.realpathSync(directory) === directory, 'absolute-release-directory-required');
   const workspace = path.join(root,'release','github-build-'+crypto.randomUUID());fs.mkdirSync(workspace,{recursive:true,mode:0o700});
   const stageRoot = path.join(workspace,'artifacts');fs.mkdirSync(stageRoot,{mode:0o700});
@@ -105,23 +114,24 @@ async function stage(packageName, platform, options) {
     const input = path.join(directory,inputName);immutableFile(input);
     fs.copyFileSync(input,path.join(stageRoot,name),fs.constants.COPYFILE_EXCL);
   }
-  const receipt = timing.measureSync('privacy',()=>inspect(stageRoot,packageName,platform,version,source));
+  const receipt = timing.measureSync('privacy',()=>inspect(stageRoot,packageName,platform,version,source,policy));
   const updateName = platform === 'mac' ? 'latest-mac.yml' : 'latest.yml';
   fs.writeFileSync(path.join(stageRoot,updateName),updater(receipt),{flag:'wx',mode:0o400});
   fs.writeFileSync(path.join(stageRoot,'github-release.json'),JSON.stringify(receipt)+'\n',{flag:'wx',mode:0o400});
   await assertAssets(stageRoot,receipt);
   // Every byte is inspected before the first GitHub write, including draft assets.
   const candidate = `candidate-${packageName}-${platform}-${crypto.randomUUID()}`;
-  gh(['release','create',candidate,'--repo',repo,'--draft','--title',`${packageName} verified candidate`,'--notes','Installer candidate awaiting the independent release workflow.']);
+  gh(['release','create',candidate,'--repo',repo,'--draft','--title',`${packageName} verified candidate${policy==='unsigned-user-accepted'?' (unsigned Windows)':''}`,'--notes','Installer candidate awaiting the independent release workflow.']);
   for (const name of [...names,updateName,'github-release.json']) {
     await assertAssets(stageRoot,receipt);
     timing.measureSync('upload',()=>gh(['release','upload',candidate,path.join(stageRoot,name),'--repo',repo],{timeout:1800000}));
   }
-  gh(['workflow','run','package-github-release.yml','--repo',SOURCE_REPO,'--ref','master','-f',`package=${packageName}`,'-f',`platform=${platform}`,'-f',`candidate=${candidate}`,'-f',`source=${source}`,'-f',`version=${version}`]);
+  gh(['workflow','run','package-github-release.yml','--repo',SOURCE_REPO,'--ref','master','-f',`package=${packageName}`,'-f',`platform=${platform}`,'-f',`candidate=${candidate}`,'-f',`source=${source}`,'-f',`version=${version}`,'-f',`windows_signing_policy=${policy}`]);
   const timings=timing.summarize(timingFile);fs.writeFileSync(path.join(workspace,'timing-summary.json'),JSON.stringify({package:packageName,platform,sourceCommit:source,timings},null,2)+'\n',{flag:'wx',mode:0o600});
   console.log(JSON.stringify({package:packageName,platform,version,candidate,repository:repo,workflowDispatched:true,published:false,timings}));
 }
 async function promote(packageName, platform, options) {
+  const policy = windowsSigningPolicy(packageName,platform,options['--windows-signing-policy']);
   const source = options['--source'], version = options['--version'], candidate = options['--candidate'];
   need(new RegExp(`^candidate-${packageName}-${platform}-[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$`).test(candidate??''), 'candidate-tag');
   sourceAdmission(packageName,version,source);
@@ -134,7 +144,7 @@ async function promote(packageName, platform, options) {
   try {
     for (const name of names) gh(['release','download',candidate,'--repo',repo,'--pattern',name,'--dir',temporary],{timeout:1800000});
     need(immutableFile(path.join(temporary,'github-release.json')).size <= 65536 && immutableFile(path.join(temporary,updateName)).size <= 16384, 'bounded-release-metadata');
-    const receipt = inspect(temporary,packageName,platform,version,source);
+    const receipt = inspect(temporary,packageName,platform,version,source,policy);
     need(fs.readFileSync(path.join(temporary,'github-release.json'),'utf8') === JSON.stringify(receipt)+'\n', 'candidate-receipt');
     need(fs.readFileSync(path.join(temporary,updateName),'utf8') === updater(receipt), 'updater-integrity');
     await assertAssets(temporary,receipt);
@@ -145,7 +155,8 @@ async function promote(packageName, platform, options) {
     need(!existing.error && existing.status === 1 && /^HTTP\/\S+\s+404\b/m.test(existing.stdout), 'version-already-exists-or-unverifiable');
     if (options['--mode'] === 'verify') { console.log('Verified installer, ZIP, privacy, source and updater.');return; }
     need(options['--mode'] === 'publish','mode');
-    gh(['release','edit',candidate,'--repo',repo,'--tag',releaseTag(packageName,version),'--title',`${packageName} v${version}`,'--notes',`${packageName} installer and updater assets. Source: ${source}.`,'--draft=false',`--latest=${packageName==='desktop-app'}`]);
+    const unsignedLabel = policy === 'unsigned-user-accepted' ? ' (unsigned Windows)' : '';
+    gh(['release','edit',candidate,'--repo',repo,'--tag',releaseTag(packageName,version),'--title',`${packageName} v${version}${unsignedLabel}`,'--notes',`${packageName} installer and updater assets${unsignedLabel}. Source: ${source}.`,'--draft=false',`--latest=${packageName==='desktop-app'}`]);
     const published = JSON.parse(gh(['release','view',releaseTag(packageName,version),'--repo',repo,'--json','isDraft,assets,url']));
     need(published.isDraft === false && JSON.stringify(published.assets.map(a=>a.name).sort()) === JSON.stringify([...names].sort()),'publication-unverified');
     console.log(JSON.stringify({published:true,url:published.url,package:packageName,platform,version}));
