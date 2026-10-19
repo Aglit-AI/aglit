@@ -16,9 +16,14 @@ const policyChangedAt = Date.parse('2026-10-15T19:15:31.000Z');
 export async function existingLegacyAccount(env: LegacyAccountBindings, email: string): Promise<LegacyAccount | null> {
   if (!env.EMAIL_TO_USER_ID || !env.USER_REGISTRY) return null;
   const id = await env.EMAIL_TO_USER_ID.get(email, 'text');
-  if (!id || !/^google_[0-9]+$/.test(id)) return null;
+  // The original email-code identities predate this policy too. Match the
+  // canonical registry identity and provider together; a newly claimed email
+  // or a provider mismatch cannot establish an old account.
+  const provider = id && /^google_[0-9]+$/.test(id) ? 'google' :
+    id && /^email_[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/.test(id) ? 'email' : null;
+  if (!id || !provider) return null;
   const user = await env.USER_REGISTRY.get<Record<string, unknown>>(`user:${id}`, 'json');
-  if (!user || user.id !== id || user.email !== email || user.provider !== 'google' ||
+  if (!user || user.id !== id || user.email !== email || user.provider !== provider ||
       typeof user.userId !== 'string' || !/^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/.test(user.userId) ||
       typeof user.createdAt !== 'string' || !Number.isFinite(Date.parse(user.createdAt)) ||
       Date.parse(user.createdAt) >= policyChangedAt) return null;
