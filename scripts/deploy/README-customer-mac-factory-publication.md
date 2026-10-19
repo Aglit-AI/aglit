@@ -32,7 +32,11 @@ native host/owner and enrollment, checks both distinct first/cold boots with GUI
 SecureToken, volume ownership and security policies, and admits the actual signed,
 notarized app and helpers. The archive remains under held-file/hash custody.
 The producer must come from the same clean frozen source as that qualification's
-build input. Failed or missing native observations reject before credentials or
+build input. The canonical builder also writes `qualification-build-receipt.json`
+beside the candidate: transfer that exact native receipt with the signed app.
+Publication binds its source/material/ASAR/archive/helper pins to the actual files;
+it never substitutes a receipt from a reconstructed source claim.
+Failed or missing native observations reject before credentials or
 output creation. Plan performs native admission and hashing without cloud writes.
 
 `--stage` uploads fixed parts privately through existing machine Cloudflare

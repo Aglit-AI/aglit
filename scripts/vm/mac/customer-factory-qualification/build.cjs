@@ -383,7 +383,10 @@ async function main(argv, worker = false) {
       notarizerVersion: notarizer.version, asarVersion: asar.version, protobufVersion: protobuf.version,
       signedApp: finalApp, notarized: true, qualificationExecuted: false, distributionEligible: false }, 'receipt');
     writeNew(path.join(buildDirectory, 'build-receipt.json'), JSON.stringify(receipt, null, 2) + '\n');
-    packageGate('qualification-final-receipt-sync', () => { custody.sync(buildDirectory); custody.stable(); }); return receipt;
+    // Fixed native output accompanies the same candidate when the signed app is
+    // transported to its original physical qualification host.
+    writeNew(path.join(candidate, 'qualification-build-receipt.json'), JSON.stringify(receipt, null, 2) + '\n');
+    packageGate('qualification-final-receipt-sync', () => { custody.sync(buildDirectory); custody.sync(candidate); custody.stable(); }); return receipt;
   } finally {
     try { if (esbuild) esbuild.module.stop(); staging.close(); custody.close(); }
     finally {

@@ -77,7 +77,10 @@ async function publish(options) {
     for(const folder of [app,path.join(app,'Contents'),resources,path.join(app,'Contents/MacOS'),profile])custody.directory(folder);
     const buildInput=c.buildInput(custody.small(custody.file(path.join(candidate,'qualification-build-input.json'),65536,true)).toString('utf8'));
     need(buildInput.candidateDirectory===candidate);
+    const buildReceipt=c.result(c.parse(custody.small(custody.file(path.join(candidate,'qualification-build-receipt.json'),65536,true)).toString('utf8')),'receipt');
     const source=buildInput.toolingSourceCommit;
+    need(buildReceipt.sourceCommit===source && buildReceipt.materialSha256===buildInput.materialSha256 &&
+      path.basename(path.dirname(buildReceipt.signedApp))===path.basename(candidate) && path.basename(buildReceipt.signedApp)==='Aglit AI.app');
     const frozen=()=>{need(c.native('/usr/bin/git',['-C',repo,'rev-parse','HEAD'])===source && !c.native('/usr/bin/git',['-C',repo,'status','--porcelain','--untracked-files=normal']));custody.stable();};
     const materialFile=custody.file(path.join(resources,'customer-mac-factory-qualification.json'),65536);
     const materialRaw=custody.small(materialFile),inputSha256=c.sha(materialRaw),material=c.materialInput(materialRaw.toString('utf8'));
@@ -91,8 +94,10 @@ async function publish(options) {
     frozen();
     custody.file(path.join(app,'Contents/Info.plist'),65536);custody.file(path.join(app,'Contents/MacOS/Aglit AI'),256*1024**2);
     const asar=custody.file(path.join(resources,'app.asar'),1024**3),asarSha256=custody.hash(asar);
+    need(asarSha256===buildReceipt.asarSha256 && material.archive.sha256===buildReceipt.archiveSha256);
     const helperNames=['customer-tart-channel','customer-mac-vnc-client','customer-guest-desktop-observer','customer-tart-lifetime'];
     const helpers=helperNames.map(name=>{const item=custody.file(path.join(resources,name),1048576);return{name,item,sha256:custody.hash(item)};});
+    for(const helper of helpers)need(buildReceipt.helpers[helper.name].sha256===helper.sha256 && buildReceipt.helpers[helper.name].bytes===helper.item.size);
     need(helpers[0].sha256===material.transportHelperSha256 && helpers[1].sha256===material.desktopPayload.vncHelperSha256 &&
       helpers[2].sha256===material.desktopPayload.observerSha256 && helpers[2].item.size===material.desktopPayload.observerBytes &&
       helpers[3].sha256===material.lifetimeHelper.sha256 && helpers[3].item.size===material.lifetimeHelper.bytes);
