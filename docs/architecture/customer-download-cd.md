@@ -74,6 +74,8 @@ may retain absent or source-only preparation without inventing an intent. Only
 full, fresh native and serving evidence for the
 same original publication can settle it as succeeded. Drafts, partial writes and
 unknown observations stay quarantined; no dispatch or cloud write is replayed.
+A truthful unknown observation may omit an unavailable intent only while both
+inspection and preparation remain unknown, with no completion evidence.
 
 The CD status reports actual desired-source receipts for both resources. It does
 not manufacture success by removing the previous disconnected-download message.
