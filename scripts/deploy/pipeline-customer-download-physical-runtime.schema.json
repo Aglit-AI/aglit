@@ -1,0 +1,176 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Reviewed original physical qualification runtime",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "version",
+    "kind",
+    "physicalHost",
+    "hostBinding",
+    "uid",
+    "node",
+    "libraries",
+    "dependencies",
+    "systemLibraryBoundary",
+    "observedAt"
+  ],
+  "properties": {
+    "version": {
+      "const": 1
+    },
+    "kind": {
+      "const": "aglit-original-physical-qualification-runtime-v1"
+    },
+    "physicalHost": {
+      "const": "allens-macbook-pro.tailnet.ts.net"
+    },
+    "hostBinding": {
+      "const": "5945f500-1e21-577a-b356-ac3c6654a236"
+    },
+    "uid": {
+      "const": 501
+    },
+    "node": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "path",
+        "version",
+        "size",
+        "sha256",
+        "uid",
+        "mode"
+      ],
+      "properties": {
+        "path": {
+          "const": "/opt/homebrew/Cellar/node/25.6.0/bin/node"
+        },
+        "version": {
+          "const": "v25.6.0"
+        },
+        "size": {
+          "const": 68384
+        },
+        "sha256": {
+          "const": "9fbe4071d7f0e9b7043f130ec6cfdc08c0e005e04fd34189f97ef7af689df6e8"
+        },
+        "uid": {
+          "const": 501
+        },
+        "mode": {
+          "const": 365
+        }
+      }
+    },
+    "libraries": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 128,
+      "x-aglit-max-total-bytes": 1073741824,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "path",
+          "size",
+          "sha256",
+          "uid",
+          "mode"
+        ],
+        "properties": {
+          "path": {
+            "type": "string",
+            "maxLength": 1024,
+            "pattern": "^/opt/homebrew/(?:Cellar|lib)/[A-Za-z0-9._+/@-]+\\.dylib$"
+          },
+          "size": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 268435456
+          },
+          "sha256": {
+            "type": "string",
+            "pattern": "^[a-f0-9]{64}$"
+          },
+          "uid": {
+            "const": 501
+          },
+          "mode": {
+            "const": 292
+          }
+        }
+      }
+    },
+    "systemLibraryBoundary": {
+      "const": "authenticated-root-enabled"
+    },
+    "observedAt": {
+      "type": "integer",
+      "minimum": 1
+    },
+    "dependencies": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 256,
+      "items": {
+        "oneOf": [
+          {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "from",
+              "installName",
+              "system"
+            ],
+            "properties": {
+              "from": {
+                "type": "string",
+                "maxLength": 1024,
+                "pattern": "^/opt/homebrew/Cellar/"
+              },
+              "installName": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 1024
+              },
+              "system": {
+                "const": true
+              }
+            }
+          },
+          {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "from",
+              "installName",
+              "system",
+              "resolvedPath"
+            ],
+            "properties": {
+              "from": {
+                "type": "string",
+                "maxLength": 1024,
+                "pattern": "^/opt/homebrew/Cellar/"
+              },
+              "installName": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 1024
+              },
+              "system": {
+                "const": false
+              },
+              "resolvedPath": {
+                "type": "string",
+                "maxLength": 1024,
+                "pattern": "^/opt/homebrew/Cellar/"
+              }
+            }
+          }
+        ]
+      }
+    }
+  }
+}

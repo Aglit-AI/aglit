@@ -110,7 +110,8 @@ function acceptanceProducer({root,config,job,selected,releaseDir,inspection}){
  const file=path.join(root,'scripts/deploy/pipeline-customer-download-acceptance.cjs');
  need(producer.adapterAvailable(root),'Final installer native acceptance producer is not connected');
  // Fixed reviewed source module, never a caller command/hook or supplied JSON.
- const native=require(file);need(typeof native.admit==='function','Canonical final installer acceptance admission required');
+ const physical=require(path.join(root,'scripts/deploy/pipeline-customer-download-physical.cjs'));
+ const native=physical.shouldUse(config)?physical:require(file);need(typeof native.admit==='function','Canonical final installer acceptance admission required');
  return{native,args:{config,job,qualificationDirectory:selected.profile.qualificationDirectory,producer:selected.producer,inputSha256:selected.inputSha256,releaseDirectory:releaseDir,inspectionReceipt:inspection.receipt}};
 }
 async function collectCandidate(options){
