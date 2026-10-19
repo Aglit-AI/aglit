@@ -41,7 +41,26 @@ function runtimeRecord(app){
  if(!Array.isArray(info.files)||typeof info.fingerprint!=='string')throw Error('Controller baseline manifest is unavailable');
  return {root,info};
 }
-function assembleControllerRevision(options){
+async function controllerCandidate(directory,source,receiptDigest){
+ const file=path.join(directory,'receipt.json'),bytes=fs.readFileSync(file);
+ if(sha(bytes)!==receiptDigest)throw Error('Controller source receipt changed');
+ const receipt=JSON.parse(bytes);
+ if(receipt.version===1)return {payload:readCandidate(directory,source,['mac']).mac,dispose(){},admission:null};
+ // Normal managed guest builds retain admitted v2 ZIPs. Consume their existing
+ // native admission; never manufacture a legacy candidate receipt or re-sign it.
+ const release=path.dirname(directory),state=path.dirname(path.dirname(release)),releaseId=path.basename(release);
+ if(receipt.version!==2||receipt.sha!==source||path.basename(directory)!=='payload'||path.basename(path.dirname(release))!=='candidates'||
+    !/^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/.test(releaseId)||fs.realpathSync(directory)!==directory)throw Error('Original canonical archive candidate required');
+ const archive=require('./pipeline-archive-candidate.cjs').readArchiveCandidate(directory,source,'mac');
+ const admitted=await require('./pipeline-release-admission.cjs').readAdmittedRelease({stateDirectory:state,releaseId,platform:'mac',source,parentReceiptDigest:receiptDigest,allowUnnotarizedManagedMac:true});
+ if(admitted.sha256!==archive.sha256||sha(fs.readFileSync(file))!==receiptDigest)throw Error('Controller admitted archive binding changed');
+ const prepared=require('./shared-release-payload.cjs').prepareSharedReleasePayload({archive:admitted.archive,sha256:admitted.sha256,source,platform:'mac',allowUnnotarizedManagedMac:admitted.admission==='signed-managed-vm'});
+ try{
+  if(sha(fs.readFileSync(file))!==receiptDigest)throw Error('Controller source receipt changed during native preparation');
+  return {...prepared,admission:{version:2,releaseId,source,parentReceiptDigest:receiptDigest,archiveSha256:admitted.sha256,nativeAdmission:admitted.admission}};
+ }catch(error){prepared.dispose();throw error;}
+}
+async function assembleControllerRevision(options){
  const keys=['baselineDirectory','baselineSource','baselineSha','baselineReceiptDigest','controllerDirectory','controllerSha','controllerReceiptDigest','outputDirectory','signingIdentity','signingKeychain'];
  if(!options||typeof options!=='object'||Object.keys(options).some(k=>!keys.includes(k))||keys.some(k=>typeof options[k]!=='string'))throw Error('Invalid controller assembly inputs');
  for(const k of ['baselineSha','controllerSha'])if(!/^[a-f0-9]{40}$/.test(options[k]))throw Error('Controller assembly requires exact source revisions');
@@ -56,8 +75,11 @@ function assembleControllerRevision(options){
  for(const [directory,digest] of [[options.baselineDirectory,options.baselineReceiptDigest],[options.controllerDirectory,options.controllerReceiptDigest]]){
   if(sha(fs.readFileSync(path.join(directory,'receipt.json')))!==digest)throw Error('Controller source receipt changed');
  }
- const baseline=readCandidate(options.baselineDirectory,options.baselineSha,['mac']).mac;
- const controller=readCandidate(options.controllerDirectory,options.controllerSha,['mac']).mac;
+ const preparations=[];
+ try{
+ const baselinePrepared=await controllerCandidate(options.baselineDirectory,options.baselineSha,options.baselineReceiptDigest);preparations.push(baselinePrepared);
+ const controllerPrepared=await controllerCandidate(options.controllerDirectory,options.controllerSha,options.controllerReceiptDigest);preparations.push(controllerPrepared);
+ const baseline=baselinePrepared.payload,controller=controllerPrepared.payload;
  const before=runtimeRecord(baseline.sourceApp),replacement=runtimeRecord(controller.sourceApp);
  if(before.info.gitCommit!==options.baselineSha||replacement.info.gitCommit!==options.controllerSha)throw Error('Controller source manifest revision mismatch');
  const sourceSha=execFileSync('git',['rev-parse','HEAD'],{cwd:options.baselineSource,encoding:'utf8'}).trim();
@@ -105,8 +127,10 @@ function assembleControllerRevision(options){
  }
  if(runtimeRecord(app).info.fingerprint!==after.fingerprint)throw Error('Signing changed controller manifest identity');
  // Installation remains the baseline application, with separately declared controller provenance.
+ for(const [directory,digest]of[[options.baselineDirectory,options.baselineReceiptDigest],[options.controllerDirectory,options.controllerReceiptDigest]])if(sha(fs.readFileSync(path.join(directory,'receipt.json')))!==digest)throw Error('Controller source receipt changed before sealing');
  const receipt={version:2,kind:'controller-service',baselineRevision:options.baselineSha,controllerRevision:options.controllerSha,
   baselineReceiptDigest:options.baselineReceiptDigest,controllerReceiptDigest:options.controllerReceiptDigest,
+  ...(baselinePrepared.admission?{baselineAdmission:baselinePrepared.admission}:{}),...(controllerPrepared.admission?{controllerAdmission:controllerPrepared.admission}:{}),
   baselineFingerprint:before.info.fingerprint,baselineNormalizedFingerprint:normalized.fingerprint,baselineFingerprintReproduced:normalized.fingerprint===before.info.fingerprint,
   fingerprint:after.fingerprint,supervisorFingerprint:after.supervisorFingerprint,
   service:{path:service,sha256:sha(bytes),bytes:bytes.length},retainedArtifacts:retained,
@@ -117,5 +141,6 @@ function assembleControllerRevision(options){
   error.controllerAssemblyCleanup=cleanupFailedAssembly(output,owned);
   throw error;
  }
+ }finally{try{preparations[1]?.dispose();}finally{preparations[0]?.dispose();}}
 }
 module.exports={assembleControllerRevision,runtimeRecord};
