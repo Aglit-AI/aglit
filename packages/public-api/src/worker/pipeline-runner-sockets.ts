@@ -66,6 +66,9 @@ export class PipelineRunnerSockets {
     const actual=this.qualifiedWindowsBuild;return Boolean(actual&&actual.platform==='win'&&proof.platform==='win'&&matchingNativeDesktopPair(actual,proof)&&
       actual.pid===proof.pid&&actual.birthDigest===proof.birthDigest&&actual.planDigest===proof.planDigest);
   }
+  matchesQualifiedWindowsBuildReceipt(proof: Pick<Qualification,'jobId'|'source'|'pid'|'birthDigest'|'planDigest'>): boolean {
+    const actual=this.qualifiedWindowsBuild;return Boolean(actual&&actual.platform==='win'&&['jobId','source','pid','birthDigest','planDigest'].every(key=>actual[key as keyof Qualification]===proof[key as keyof typeof proof]));
+  }
   async hasBuildRunner(): Promise<boolean> {
     for (const socket of this.ctx.getWebSockets('build-runner')) if (await this.current(socket)) return true;
     return false;
