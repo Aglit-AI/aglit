@@ -267,8 +267,11 @@ reconstruct a verified wrapper or acknowledge a successor on its behalf.
    PID, birth and task XML; actual native reads must match. The plan freezes both
    old/next XML, the exact existing task DACL and engine PID, config, source and
    publisher. It writes a new private operation directory only after both native
-   idle checks succeed. Record the returned plan SHA256. Busy/unknown children
-   remain a hard failure; repeating this command is not a drain mechanism.
+   idle checks succeed. Record the returned plan SHA256. The native probe returns
+   a distinct no-proof busy exit while children remain; the owner waits
+   asynchronously for at most 90 seconds for actual closure. It returns a full
+   idle proof only when both child checks are empty. Unknown errors fail
+   immediately and children are never stopped by this wait.
 2. From that same standard token and immutable source, run
    `node scripts/deploy/pipeline-windows-listener-owner.cjs --execute JOB_ID SOURCE_SHA PLAN_SHA256`.
    The owner admits the source/profile and private plan, claims only the exact
@@ -308,5 +311,6 @@ process that removed its own lock during shutdown is recorded as absent. The
 standard owner creates and admits private atomic files under its unchanged
 original SID/SYSTEM namespace. After any uncertain outcome, retain all files and
 original records and inspect; do not reconstruct a phase or rerun an attempt.
-The current strict native idle contract still needs a genuinely child-free
-original listener; these commands do not ignore background verification probes.
+The strict native idle contract still needs a genuinely child-free original
+listener. Background verification probes are allowed to finish within the
+bounded wait; their presence is never treated as an idle proof or ignored.
