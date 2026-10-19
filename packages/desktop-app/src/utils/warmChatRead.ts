@@ -73,7 +73,9 @@ export function rememberNativeWarmChatRead(
 const currentLocalReceipt = (owned: LocalReceipt, conversation: SessionConversation, device: string): boolean =>
   sameLocalScope(owned.receipt) && owned.current() &&
   receiptDeviceMatches(owned.receipt, device) && owned.receipt.sessionId === conversation.id && owned.receipt.agentId === conversation.agentId &&
-  owned.workspace === (conversation.sessionContext?.workspaceId ?? null) && conversation.sessionContext?.deviceId === device &&
+  owned.workspace === (conversation.sessionContext?.workspaceId ?? null) &&
+  (conversation.sessionContext?.deviceId === owned.receipt.deviceId ||
+    conversation.sessionContext?.deviceId === device) &&
   !conversation.sessionContext?.__aglitPlaceholderSnapshot;
 const responseReceipts = new WeakMap<SessionConversation, { id: string; receipt: Receipt }>();
 const listeners = new Set<() => void>();
