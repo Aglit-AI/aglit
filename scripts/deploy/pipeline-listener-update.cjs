@@ -143,10 +143,13 @@ async function inspectUnmutatedListenerHandoff({config,configPath,job,authorize}
  await authorize();
  const directory=path.join(config.stateDirectory,'listener-handoffs');privateDirectory(directory);
  const file=path.join(directory,job.targetJobId+'-build.json'),handoff=readHandoff(file),p=handoff.plan;
- if(handoff.phase!=='attempted'||p.listenerKind!=='build'||p.jobId!==job.targetJobId||p.configurationPath!==configPath||p.oldPid===process.pid||p.selector!==path.join(os.homedir(),'Library/LaunchAgents/ai.aglit.pipeline.build.plist')||!/^[a-f0-9]{40}$/.test(p.source))throw Error('One attempted unmutated build handoff required');
+ if(!['prepared','attempted'].includes(handoff.phase)||p.listenerKind!=='build'||p.jobId!==job.targetJobId||p.configurationPath!==configPath||p.oldPid===process.pid||p.selector!==path.join(os.homedir(),'Library/LaunchAgents/ai.aglit.pipeline.build.plist')||!/^[a-f0-9]{40}$/.test(p.source))throw Error('One prepared or attempted unmutated build handoff required');
  for(const name of ['-commands.json','-commands-original.plist','-commands-next.plist'])if(fs.existsSync(path.join(directory,job.targetJobId+name)))throw Error('Command handoff evidence must remain untouched');
  const originalFile=path.join(directory,job.targetJobId+'-build-original.plist'),nextFile=path.join(directory,job.targetJobId+'-build-next.plist');
- const original=regular(originalFile),next=regular(nextFile),configuration=regular(configPath),credentials=credentialFiles(config);
+ const preparedOnly=handoff.phase==='prepared';
+ const noPreparedSelectors=()=>{if(fs.existsSync(originalFile)||fs.existsSync(nextFile))throw Error('Prepared-only handoff has unexpected selector copies');};
+ if(preparedOnly)noPreparedSelectors();
+ const original=regular(preparedOnly?p.selector:originalFile,{privateFile:!preparedOnly}),next=preparedOnly?null:regular(nextFile),configuration=regular(configPath),credentials=credentialFiles(config);
  const oldSource=path.resolve(path.dirname(p.oldScript),'../..');
  const oldCommit=native('git',['-C',oldSource,'rev-parse','HEAD']);
  if(hash(original.bytes)!==p.selectorSha256||hash(configuration.bytes)!==p.configurationSha256||credentials.length!==p.credentials.length||credentials.some((c,i)=>c.file!==p.credentials[i].file||JSON.stringify(c.stat)!==JSON.stringify(p.credentials[i].stat))||sourceIdentity(config,p.sourceRoot,p.source)!==p.sourceTree||hash(regular(p.newScript,{privateFile:false}).bytes)!==p.newScriptSha256||p.newScript!==path.join(p.sourceRoot,'scripts/deploy/pipeline-runner.cjs')||p.oldScript!==path.join(oldSource,'scripts/deploy/pipeline-runner.cjs'))throw Error('Original listener inspection custody changed');
@@ -157,9 +160,10 @@ async function inspectUnmutatedListenerHandoff({config,configPath,job,authorize}
  const nativePath=[...new Set([...priorPath.split(':'),'/usr/sbin','/sbin'])].join(':');
  const expected={...before.plist,ProgramArguments:[p.nodeExecutable,p.newScript,'listen-builds'],EnvironmentVariables:{...before.plist.EnvironmentVariables,PATH:nativePath,AGLIT_PIPELINE_LISTENER_HANDOFF:file}};
  const expectedNext=Buffer.from(native('/usr/bin/plutil',['-convert','xml1','-o','-','-'],JSON.stringify(expected))+'\n');
- if(!next.bytes.equals(expectedNext))throw Error('Prepared next listener selector differs from its original plan');
+ if(next&&!next.bytes.equals(expectedNext))throw Error('Prepared next listener selector differs from its original plan');
  const assertUnmutated=()=>{
-  if(fs.existsSync(path.join(directory,'.owner'))||!regular(file).bytes.equals(Buffer.from(JSON.stringify(handoff)+'\n'))||!regular(originalFile).bytes.equals(original.bytes)||!regular(nextFile).bytes.equals(next.bytes)||!regular(configPath).bytes.equals(configuration.bytes)||credentials.some(c=>!regular(c.file).bytes.equals(c.bytes)))throw Error('Original listener inspection owner or evidence changed');
+  if(preparedOnly)noPreparedSelectors();
+  if(fs.existsSync(path.join(directory,'.owner'))||!regular(file).bytes.equals(Buffer.from(JSON.stringify(handoff)+'\n'))||!preparedOnly&&(!regular(originalFile).bytes.equals(original.bytes)||!regular(nextFile).bytes.equals(next.bytes))||!regular(configPath).bytes.equals(configuration.bytes)||credentials.some(c=>!regular(c.file).bytes.equals(c.bytes)))throw Error('Original listener inspection owner or evidence changed');
   const current=selectorState(p.selector,'build');
   if(current.pid!==p.oldPid||current.birthDigest!==p.oldBirthDigest||current.plist.ProgramArguments[0]!==p.nodeExecutable||current.plist.ProgramArguments[1]!==p.oldScript||!current.original.bytes.equals(original.bytes)||hash(current.original.bytes)!==p.selectorSha256)throw Error('Original listener selection changed; mutation cannot be excluded');
   const commandSelector=path.join(os.homedir(),'Library/LaunchAgents/ai.aglit.pipeline.commands.plist'),command=selectorState(commandSelector,'commands');
@@ -289,11 +293,11 @@ async function updateOneListener({root,output,jobId,source,authorization,kind}){
   const planDigest=hash(JSON.stringify(plan));
   const prepared=await pipelineListenerOperation({action:'listener-prepare',listenerKind:kind,planDigest,oldPid:old.pid});
   const handoff={plan,planDigest,ticket:prepared.ticket,phase:'prepared'};writeHandoff(file,handoff,true);
-  const assertUnchanged=()=>{
+  const assertUnchanged=(requireIdle=true)=>{
    if(stopping)throw Error('Original listener handoff stopped');
    assertOriginalDevice(root,config);
    if(!regular(configurationPath).bytes.equals(configuration.bytes)||credentials.some(c=>!regular(c.file).bytes.equals(c.bytes))||!regular(selector,{privateFile:false}).bytes.equals(old.original.bytes))throw Error('Original listener custody changed before handoff');
-   const current=selectorState(selector,kind);if(current.pid!==old.pid||current.birthDigest!==old.birthDigest)throw Error('Original native listener owner changed');childless(current.pid,plan.oldScript,kind);
+   const current=selectorState(selector,kind);if(current.pid!==old.pid||current.birthDigest!==old.birthDigest)throw Error('Original native listener owner changed');if(requireIdle)childless(current.pid,plan.oldScript,kind);
    if(regular(path.join(config.stateDirectory,lockName),{privateFile:false,maximum:32}).bytes.toString().trim()!==String(old.pid))throw Error('Original command listener lock owner changed');
    if(sourceIdentity(config,sourceRoot,source)!==sourceTree||hash(regular(newScript,{privateFile:false}).bytes)!==plan.newScriptSha256)throw Error('Prepared listener source changed');
   };
@@ -301,9 +305,9 @@ async function updateOneListener({root,output,jobId,source,authorization,kind}){
   if(typeof priorPath!=='string'||!priorPath||priorPath.length>8192||/[\r\n]/.test(priorPath))throw Error('Original native listener PATH required');
   // Preserve existing tool selection; add the native macOS administration tools.
   const nativePath=[...new Set([...priorPath.split(':'),'/usr/sbin','/sbin'])].join(':');
-  await authorizePipelineListenerPreparation();assertUnchanged();
+  await authorizePipelineListenerPreparation();await stableListenerIdle(assertUnchanged);
   await pipelineListenerOperation({action:'listener-attempt',listenerKind:kind,planDigest,ticket:handoff.ticket});
-  writeHandoff(file,{...handoff,phase:'attempted'});assertUnchanged();
+  writeHandoff(file,{...handoff,phase:'attempted'});assertUnchanged(false);
   const next={...old.plist,ProgramArguments:[plan.nodeExecutable,newScript,...mode],EnvironmentVariables:{...old.plist.EnvironmentVariables,PATH:nativePath,AGLIT_PIPELINE_LISTENER_HANDOFF:file}};
   const bytes=Buffer.from(native('/usr/bin/plutil',['-convert','xml1','-o','-','-'],JSON.stringify(next))+'\n');
   fs.writeFileSync(path.join(directory,jobId+'-'+kind+'-original.plist'),old.original.bytes,{flag:'wx',mode:0o600});
