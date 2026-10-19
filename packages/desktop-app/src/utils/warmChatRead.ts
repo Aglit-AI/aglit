@@ -1,6 +1,6 @@
 import { useWebChatDockStore } from '../stores/webChatDockStore';
 import { getRemoteRuntime } from '../config/remote-runtime';
-import { isCustomerHostGuestView, customerHostChatReadScope, customerHostTransportGeneration, subscribeCustomerHostTransport } from '../api/customer-host-transport';
+import { isCustomerHostGuestView, customerHostChatDeviceMatches, customerHostChatReadScope, customerHostTransportGeneration, subscribeCustomerHostTransport } from '../api/customer-host-transport';
 import type {CustomerHostChatReadScope,CustomerHostChatReadReceipt} from '../../../host-setup-shared/src/contracts/customer-host-sdk';
 import type { NativeChatReadBridge, NativeChatReadReceipt, NativeChatReadScope } from '../../shared/native-chat-read';
 import type { SessionConversation } from '@aglit-ai/types';
@@ -39,13 +39,21 @@ const sameLocalScope = (receipt: NativeChatReadScope | CustomerHostChatReadScope
 };
 const localKey = (account: string | null, device: string, agent: string, session: string) =>
   JSON.stringify([account, device, agent, session]);
+// The host receipt names the original physical guest; native route state may use
+// its code-owned agent presentation alias. The response must still match the
+// physical receipt exactly before it can create a presentation hint.
+const receiptDeviceMatches = (
+  receipt: NativeChatReadReceipt | CustomerHostChatReadReceipt, device: string
+): boolean => receipt.deviceId === device ||
+  (receipt.kind === 'customer-host' && Boolean(receipt.deviceId) &&
+    customerHostChatDeviceMatches(device, receipt.deviceId, receipt.agentId));
 export function rememberNativeWarmChatRead(
   account: string | null, device: string, conversation: SessionConversation,
   receipt: NativeChatReadReceipt | CustomerHostChatReadReceipt, current: () => boolean
 ): void {
   if (!current() || !['native-local','customer-host'].includes(receipt.kind) || !sameLocalScope(receipt) ||
-      receipt.deviceId !== device || receipt.sessionId !== conversation.id || receipt.agentId !== conversation.agentId ||
-      conversation.sessionContext?.deviceId !== device || conversation.sessionContext?.__aglitPlaceholderSnapshot ||
+      !receiptDeviceMatches(receipt, device) || receipt.sessionId !== conversation.id || receipt.agentId !== conversation.agentId ||
+      conversation.sessionContext?.deviceId !== receipt.deviceId || conversation.sessionContext?.__aglitPlaceholderSnapshot ||
       receipt.kind==='customer-host'&&receipt.workspaceId!==(conversation.sessionContext?.workspaceId??null)) return;
   const id = localKey(account, device, conversation.agentId, conversation.id);
   const runtime = JSON.stringify(getRemoteRuntime());
@@ -64,7 +72,7 @@ export function rememberNativeWarmChatRead(
 }
 const currentLocalReceipt = (owned: LocalReceipt, conversation: SessionConversation, device: string): boolean =>
   sameLocalScope(owned.receipt) && owned.current() &&
-  owned.receipt.deviceId === device && owned.receipt.sessionId === conversation.id && owned.receipt.agentId === conversation.agentId &&
+  receiptDeviceMatches(owned.receipt, device) && owned.receipt.sessionId === conversation.id && owned.receipt.agentId === conversation.agentId &&
   owned.workspace === (conversation.sessionContext?.workspaceId ?? null) && conversation.sessionContext?.deviceId === device &&
   !conversation.sessionContext?.__aglitPlaceholderSnapshot;
 const responseReceipts = new WeakMap<SessionConversation, { id: string; receipt: Receipt }>();
