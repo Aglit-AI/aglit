@@ -44,22 +44,28 @@ async function sourceIdentity(config,p){
   return boundedChild(process.execPath,['-e',program],{input:JSON.stringify(input),env,timeout:170000,maximum:128});
  });
 }
-async function nativeSnapshot(p,{successor=false,requireIdle=false}={}){
+async function nativeSnapshot(p,{successor=false,requireIdle=false,inspectionEnginePid=null}={}){
  nativeOnly();const script=successor?p.newScript:p.oldScript,rows=[];
  try{
   const probe=readHeld(path.join(__dirname,'pipeline-windows-listener-native.ps1'),1048576);rows.push(probe);
   if(script!==null){rows.push(readHeld(script,1048576));if(rows[1].digest!==(successor?p.newScriptSha256:p.oldScriptSha256))throw Error('Frozen Windows listener script changed');}await admitWindowsFiles(rows,{privateFiles:false});
   await admitWindowsExecutable(p.nodeExecutable,p.nodeSha256);
-  const request={requesterPid:process.pid,targetPid:successor?process.pid:p.oldPid,listenerKind:p.listenerKind,taskXmlSha256:successor?p.nextTaskXmlSha256:p.taskXmlSha256,nodeExecutable:p.nodeExecutable,nodeSha256:p.nodeSha256,script:script??p.newScript,scriptSha256:successor||script===null?p.newScriptSha256:p.oldScriptSha256,requireIdle};
-  const program=probe.bytes.toString('utf8');
-  const output=await boundedChild('C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe',['-NoLogo','-NoProfile','-NonInteractive','-EncodedCommand',Buffer.from(program,'utf16le').toString('base64')],{input:JSON.stringify(request),env:cleanEnv(),timeout:90000,maximum:4096});
+  const request={requesterPid:process.pid,targetPid:successor?process.pid:p.oldPid,listenerKind:p.listenerKind,taskXmlSha256:successor?p.nextTaskXmlSha256:p.taskXmlSha256,nodeExecutable:p.nodeExecutable,nodeSha256:p.nodeSha256,script:script??p.newScript,scriptSha256:successor||script===null?p.newScriptSha256:p.oldScriptSha256,requireIdle,...(inspectionEnginePid!==null?{inspectionEnginePid}:{})};
+  // Keep the exact canonical program under a native no-write/delete handle
+  // throughout invocation, without encoding its full body into the command line.
+  const fileLiteral=probe.file.replaceAll("'","''"),launcher=`$ErrorActionPreference='Stop';$file='${fileLiteral}';$held=[IO.File]::Open($file,[IO.FileMode]::Open,[IO.FileAccess]::Read,[IO.FileShare]::Read);try{if($held.Length-lt1-or$held.Length-gt1048576){throw 'Bounded native listener source required'};$digest=[Security.Cryptography.SHA256]::Create();try{$actual=([BitConverter]::ToString($digest.ComputeHash($held))).Replace('-','').ToLowerInvariant()}finally{$digest.Dispose()};if($actual-cne'${probe.digest}'){throw 'Exact held native listener source required'};& $file}finally{$held.Dispose()}`;
+  const output=await boundedChild('C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe',['-NoLogo','-NoProfile','-NonInteractive','-EncodedCommand',Buffer.from(launcher,'utf16le').toString('base64')],{input:JSON.stringify(request),env:cleanEnv(),timeout:90000,maximum:4096});
   for(const row of rows)row.assert();const result=JSON.parse(output);
   if(p.initialCommandListener&&!successor){closed(result,['absent','physicalHardwareId','runtimeSid','checkedAt']);if(result.absent!==true||result.physicalHardwareId!==p.physicalHardwareId||result.runtimeSid!==p.runtimeSid||!Number.isSafeInteger(result.checkedAt)||Math.abs(Date.now()-result.checkedAt)>10000)throw Error('Initial command listener absence unconfirmed');return result;}
+  if(result.stoppedOriginal===true){
+   closed(result,['stoppedOriginal','oldPid','oldEnginePid','taskXmlSha256','taskDaclSha256','taskOwnerSid','nodeSha256','runtimeSid','physicalHardwareId','checkedAt']);
+   if(inspectionEnginePid===null||successor||!requireIdle||result.oldPid!==p.oldPid||result.oldEnginePid!==inspectionEnginePid||result.taskXmlSha256!==p.taskXmlSha256||!/^[a-f0-9]{64}$/.test(result.taskDaclSha256)||!/^S-1-/.test(result.taskOwnerSid)||result.nodeSha256!==p.nodeSha256||result.runtimeSid!==p.runtimeSid||result.physicalHardwareId!==p.physicalHardwareId||!Number.isSafeInteger(result.checkedAt)||Math.abs(Date.now()-result.checkedAt)>10000)throw Error('Closed original Windows listener proof differs');return result;
+  }
   closed(result,['pid','birthDigest','taskXmlSha256','nodeSha256','runtimeSid','physicalHardwareId','checkedAt']);
   if(result.pid!==request.targetPid||!/^[a-f0-9]{64}$/.test(result.birthDigest)||!successor&&result.birthDigest!==p.oldBirthDigest||result.taskXmlSha256!==request.taskXmlSha256||result.nodeSha256!==p.nodeSha256||result.runtimeSid!==p.runtimeSid||result.physicalHardwareId!==p.physicalHardwareId||!Number.isSafeInteger(result.checkedAt)||Math.abs(Date.now()-result.checkedAt)>10000)throw Error('Actual original Windows listener proof differs');return result;
  }finally{dispose(rows);}
 }
-async function bindProfile(h,{successor=false,requireIdle=false}={}){
+async function bindProfile(h,{successor=false,requireIdle=false,inspectionEnginePid=null}={}){
  const p=h.plan,files=[p.configurationPath,...p.credentials.map(c=>c.file)];
  return heldPrivate(files,async rows=>{
   if(rows[0].digest!==p.configurationDigest||p.credentials.some((c,i)=>rows[i+1].digest!==c.sha256))throw Error('Original Windows profile bytes changed');
@@ -70,7 +76,7 @@ async function bindProfile(h,{successor=false,requireIdle=false}={}){
    await admitWindowsFiles([script],{privateFiles:false});if(script.digest!==p.newScriptSha256)throw Error('Original Windows successor source changed');
    const publisher=await inspectWindowsRuntimePublisher({configurationPath:p.configurationPath,configurationDigest:p.configurationDigest});if(publisher.proof.keyId!==p.publisherKeyId)throw Error('Original Windows publisher changed');
    await publisher.assertUnchanged();if(await sourceIdentity(config,p)!==p.sourceTree)throw Error('Original Windows source changed after publisher custody');
-   script.assert();const snapshot=await nativeSnapshot(p,{successor,requireIdle});script.assert();for(const r of rows)r.assert();
+   script.assert();const snapshot=await nativeSnapshot(p,{successor,requireIdle,inspectionEnginePid});script.assert();for(const r of rows)r.assert();
    if(!Number.isSafeInteger(snapshot.checkedAt)||Math.abs(Date.now()-snapshot.checkedAt)>10000)throw Error('Actual Windows snapshot is no longer fresh');return{config,snapshot};
   }finally{dispose([script]);}
  },p.configurationPath);
@@ -151,7 +157,7 @@ async function inspectUnmutatedWindowsListenerHandoff({config,configPath,job,aut
  return heldPrivate(files,async rows=>{
   const handoff=parseHandoff(rows[0].bytes),p=handoff.plan,originalTask=JSON.parse(rows[2].bytes),bootstrap=JSON.parse(rows[3].bytes),next=JSON.parse(rows[4].bytes),protectedConfig=JSON.parse(rows[1].bytes);
   if(handoff.phase!=='attempted'||p.listenerKind!=='build'||p.initialCommandListener||p.jobId!==job.targetJobId||p.configurationPath!==configPath||p.configurationDigest!==rows[1].digest||expectedFile(protectedConfig,p)!==file||p.oldPid===process.pid||p.source===job.sha||sha(Buffer.from(bootstrap.bootstrapXml))!==p.taskXmlSha256||bootstrap.originalXml!==originalTask.xml||sha(Buffer.from(originalTask.xml))!==originalTask.xmlSha256||sha(Buffer.from(originalTask.dacl))!==originalTask.daclSha256||bootstrap.actualPredecessor?.pid!==p.oldPid||bootstrap.actualPredecessor.birthDigest!==p.oldBirthDigest||bootstrap.actualPredecessor.taskXmlSha256!==p.taskXmlSha256||next.sha256!==p.nextTaskXmlSha256||sha(Buffer.from(next.xml))!==p.nextTaskXmlSha256||next.sha256===p.taskXmlSha256)throw Error('Exact preserved original Windows attempt required');
-  closed(next,['xml','sha256']);
+  closed(next,['xml','sha256']);if(!Number.isSafeInteger(bootstrap.enginePid)||bootstrap.enginePid<2||bootstrap.enginePid===p.oldPid)throw Error('Original Windows task engine binding unavailable');
   const inspectorTree=await sourceIdentity(protectedConfig,{...p,sourceRoot:inspectorRoot,source:job.sha});
   const ancestryProgram=`'use strict';let s='';process.stdin.on('data',b=>{s+=b;if(s.length>16384)process.exit(1)});process.stdin.on('end',()=>{try{const r=JSON.parse(s);require('node:child_process').execFileSync('C:\\\\Program Files\\\\Git\\\\cmd\\\\git.exe',['-c','core.hooksPath=NUL','--no-optional-locks','-C',r.root,'merge-base','--is-ancestor',r.target,r.inspector],{timeout:5000,stdio:['ignore','ignore','ignore']});process.stdout.write('ancestor');}catch{process.exitCode=1;}});`;
   if(await boundedChild(process.execPath,['-e',ancestryProgram],{input:JSON.stringify({root:inspectorRoot,target:p.source,inspector:job.sha}),env:cleanEnv(),timeout:15000,maximum:16})!=='ancestor')throw Error('Original Windows inspector ancestry unavailable');
@@ -159,19 +165,22 @@ async function inspectUnmutatedWindowsListenerHandoff({config,configPath,job,aut
    for(const leaf of ['build-adopted.json','build-verified.json','commands-next-task.json','commands-adopted.json','commands-verified.json','resource-receipt.json'])if(fs.existsSync(path.win32.join(operation,leaf)))throw Error('Original Windows adoption evidence remains unresolved');
    if(fs.existsSync(path.win32.join(directory,job.targetJobId+'-commands.json'))||fs.existsSync(path.win32.join(config.stateDirectory,'command-runner.lock')))throw Error('Original Windows command stage remains unresolved');
   };
-  const noSuccessorProgram=`$ErrorActionPreference='Stop';$r=[Console]::In.ReadToEnd()|ConvertFrom-Json;Import-Module 'C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\Modules\\CimCmdlets\\CimCmdlets.psd1' -ErrorAction Stop;$self=Get-CimInstance Win32_Process -Filter ('ProcessId='+$PID) -OperationTimeoutSec 5;if($self.ParentProcessId-ne$r.requesterPid-or[Security.Principal.WindowsIdentity]::GetCurrent().User.Value-cne'${original.runtimeSid}'-or(Get-CimInstance Win32_ComputerSystemProduct -OperationTimeoutSec 5).UUID.ToLowerInvariant()-cne'${original.physicalHardwareId}'){throw 'Original native Windows inspector identity required'};$nodes=@(Get-CimInstance Win32_Process -Filter "Name='node.exe'" -OperationTimeoutSec 5);if($nodes.Count-gt64){throw 'Bounded native Windows listener occurrences required'};$matching=@($nodes|Where-Object{([string]$_.CommandLine).IndexOf([string]$r.script,[StringComparison]::OrdinalIgnoreCase)-ge0});if($matching.Count-ne$r.expectedCount-or($r.expectedCount-eq1-and[uint32]$matching[0].ProcessId-ne[uint32]$r.oldPid)){throw 'Original Windows successor absence unconfirmed'};@{noSuccessor=$true}|ConvertTo-Json -Compress`;
+  let stoppedOriginal=null;
+  const noSuccessorProgram=`$ErrorActionPreference='Stop';$r=[Console]::In.ReadToEnd()|ConvertFrom-Json;Import-Module 'C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\Modules\\CimCmdlets\\CimCmdlets.psd1' -ErrorAction Stop;$self=Get-CimInstance Win32_Process -Filter ('ProcessId='+$PID) -OperationTimeoutSec 5;if($self.ParentProcessId-ne$r.requesterPid-or[Security.Principal.WindowsIdentity]::GetCurrent().User.Value-cne'${original.runtimeSid}'-or(Get-CimInstance Win32_ComputerSystemProduct -OperationTimeoutSec 5).UUID.ToLowerInvariant()-cne'${original.physicalHardwareId}'){throw 'Original native Windows inspector identity required'};$nodes=@(Get-CimInstance Win32_Process -Filter "Name='node.exe'" -OperationTimeoutSec 5);if($nodes.Count-gt64){throw 'Bounded native Windows listener occurrences required'};$matching=@($nodes|Where-Object{([string]$_.CommandLine).IndexOf([string]$r.script,[StringComparison]::OrdinalIgnoreCase)-ge0-or($r.stopped-and([string]$_.CommandLine).IndexOf([string]$r.oldScript,[StringComparison]::OrdinalIgnoreCase)-ge0)});if($matching.Count-ne$r.expectedCount-or($r.expectedCount-eq1-and[uint32]$matching[0].ProcessId-ne[uint32]$r.oldPid)){throw 'Original Windows successor absence unconfirmed'};@{noSuccessor=$true}|ConvertTo-Json -Compress`;
   const assertActual=async()=>{
-   assertNoAdoption();const bound=await bindProfile(handoff,{requireIdle:true});
+   assertNoAdoption();const bound=await bindProfile(handoff,{requireIdle:true,inspectionEnginePid:bootstrap.enginePid});
+   const stopped=bound.snapshot.stoppedOriginal===true;if(stoppedOriginal!==null&&stoppedOriginal!==stopped)throw Error('Original Windows task state changed during inspection');stoppedOriginal=stopped;
+   if(stopped&&(bound.snapshot.taskDaclSha256!==originalTask.daclSha256||bound.snapshot.taskOwnerSid!==originalTask.ownerSid))throw Error('Original stopped Windows task security changed');
    const absent=await nativeSnapshot({...p,listenerKind:'commands',initialCommandListener:true,oldPid:null,oldBirthDigest:null,oldScript:null,oldScriptSha256:null,taskXmlSha256:null},{requireIdle:true});
-   if(absent.absent!==true||bound.snapshot.pid!==p.oldPid||bound.snapshot.birthDigest!==p.oldBirthDigest)throw Error('Original Windows listener or command absence changed');
-   const actual=JSON.parse(await boundedChild('C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe',['-NoLogo','-NoProfile','-NonInteractive','-EncodedCommand',Buffer.from(noSuccessorProgram,'utf16le').toString('base64')],{input:JSON.stringify({requesterPid:process.pid,script:p.newScript,oldPid:p.oldPid,expectedCount:p.oldScript.toLowerCase()===p.newScript.toLowerCase()?1:0}),env:cleanEnv(),timeout:15000,maximum:128}));
+   if(absent.absent!==true||(stopped?bound.snapshot.oldPid!==p.oldPid:bound.snapshot.pid!==p.oldPid||bound.snapshot.birthDigest!==p.oldBirthDigest))throw Error('Original Windows listener or command absence changed');
+   const actual=JSON.parse(await boundedChild('C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe',['-NoLogo','-NoProfile','-NonInteractive','-EncodedCommand',Buffer.from(noSuccessorProgram,'utf16le').toString('base64')],{input:JSON.stringify({requesterPid:process.pid,script:p.newScript,oldPid:p.oldPid,oldScript:p.oldScript,stopped,expectedCount:!stopped&&p.oldScript.toLowerCase()===p.newScript.toLowerCase()?1:0}),env:cleanEnv(),timeout:15000,maximum:128}));
    closed(actual,['noSuccessor']);if(actual.noSuccessor!==true)throw Error('Original Windows successor remains unresolved');
-   await nativeSnapshot(p,{requireIdle:true});for(const row of rows)row.assert();assertNoAdoption();
+   const final=await nativeSnapshot(p,{requireIdle:true,inspectionEnginePid:bootstrap.enginePid});if((final.stoppedOriginal===true)!==stopped||stopped&&(final.taskDaclSha256!==originalTask.daclSha256||final.taskOwnerSid!==originalTask.ownerSid))throw Error('Original Windows final task state/security changed');for(const row of rows)row.assert();assertNoAdoption();
   };
   await assertActual();await authorize();await assertActual();
   if(await sourceIdentity(protectedConfig,{...p,sourceRoot:inspectorRoot,source:job.sha})!==inspectorTree)throw Error('Reviewed Windows inspector source changed');
   if(process.hrtime.bigint()-started>110000000000n)throw Error('Original Windows inspection exceeded its bounded proof window');
-  return{kind:'aglit-listener-handoff-unmutated-v1',targetJobId:job.targetJobId,targetUpdatedAt:job.expectedUpdatedAt,source:p.source,listenerKind:'build',planDigest:handoff.planDigest,ticketSha256:sha(Buffer.from(handoff.ticket)),oldPid:p.oldPid,oldBirthDigest:p.oldBirthDigest,selectorSha256:p.taskXmlSha256,configurationSha256:p.configurationDigest,newScriptSha256:p.newScriptSha256,originalSelectorUnchanged:true,originalListenerLive:true,noSuccessor:true,ownedWorkIdle:true,checkedAt:Date.now()};
+  return{kind:stoppedOriginal?'aglit-windows-listener-handoff-stopped-v1':'aglit-listener-handoff-unmutated-v1',targetJobId:job.targetJobId,targetUpdatedAt:job.expectedUpdatedAt,source:p.source,listenerKind:'build',planDigest:handoff.planDigest,ticketSha256:sha(Buffer.from(handoff.ticket)),oldPid:p.oldPid,oldBirthDigest:p.oldBirthDigest,selectorSha256:p.taskXmlSha256,configurationSha256:p.configurationDigest,newScriptSha256:p.newScriptSha256,originalSelectorUnchanged:true,originalListenerLive:!stoppedOriginal,...(stoppedOriginal?{originalListenerClosed:true,originalTaskStopped:true,originalEngineClosed:true,oldEnginePid:bootstrap.enginePid}:{}),noSuccessor:true,ownedWorkIdle:true,checkedAt:Date.now()};
  },configPath);
 }
 // The native owner must atomically persist each returned wrapper using existing
