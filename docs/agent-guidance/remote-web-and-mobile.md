@@ -465,3 +465,5 @@ Verify dismissal stays closed past the initial 20-second focus window, text surv
 - Timeline tool preview thumbnails use one primary action to focus the saved target or open the larger preview. Keep the compact preview free of an extra Audit overlay; execution records remain available through the normal tool detail surface.
 
 The new-chat desktop frame clips hidden drawers without creating a scroll container. Focus must not move the whole frame sideways: a retained horizontal scroll offset can hide both the live stream and composer at phone widths.
+
+Task toolbar actions use one 8px gap and matching 36px phone / 40px larger-screen controls. The pending-approval action uses the same bordered neutral button surface and active state as search and filters.
