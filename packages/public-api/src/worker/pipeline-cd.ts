@@ -3,13 +3,13 @@ import type {PipelineJob} from './pipeline-contract';
  * Package ownership for the existing release adapters. An unmapped package
  * blocks the Full CD claim instead of silently disappearing from delivery.
  */
-export const cdResourceIds = ['public-worker', 'testflight', 'google-play', 'website', 'web-app', 'model-proxy'] as const;
+export const cdResourceIds = ['public-worker', 'testflight', 'google-play', 'website', 'web-app', 'model-proxy','customer-download-mac','customer-download-win'] as const;
 export type CdResourceId = typeof cdResourceIds[number];
 
 const packageResources: Record<string, readonly CdResourceId[]> = {
   // Host delivery has its own native recipe and acceptance state machine.
-  'host-app': [],
-  'host-setup-shared': [],
+  'host-app': ['customer-download-mac','customer-download-win'],
+  'host-setup-shared': ['customer-download-mac','customer-download-win'],
   'model-proxy-service': ['model-proxy'],
   'public-api': ['public-worker'],
   // Pipeline's hosted app shares the public Worker and its verified publication.
@@ -61,18 +61,18 @@ export function changedCdResources(paths: readonly string[], previousUnsupported
   return { resources: [...resources], unsupportedPackages: [...unsupportedPackages].sort() };
 }
 
-/** Mobile native caches belong to their exact package revision, not unrelated heads. */
-export const carryPendingCdTargetsSql = "UPDATE cd_targets SET desired_sha=?,reported_at=? WHERE resource_id NOT IN ('testflight','google-play') AND desired_sha!=? AND NOT EXISTS (SELECT 1 FROM jobs WHERE request_id='cd-'||cd_targets.resource_id||'-'||cd_targets.desired_sha AND state='succeeded')";
+/** Mobile caches and customer candidates retain their exact native revision across unrelated heads. */
+export const carryPendingCdTargetsSql = "UPDATE cd_targets SET desired_sha=?,reported_at=? WHERE resource_id NOT IN ('testflight','google-play','customer-download-mac','customer-download-win') AND desired_sha!=? AND NOT EXISTS (SELECT 1 FROM jobs WHERE request_id='cd-'||cd_targets.resource_id||'-'||cd_targets.desired_sha AND state='succeeded')";
 
 export function isMobileCdResource(resourceId: string): boolean {
   return resourceId === 'testflight' || resourceId === 'google-play';
 }
 
-/** Retain a previously verified pin only across a witnessed forward master history. */
+/** Retain at most two mobile and two customer source pins across witnessed forward master history. */
 export function retainPinnedMobileSources<T extends {sha:string}>(commits:T[],prior:readonly T[],pins:readonly string[],priorHead?:string):T[]{
   if(!priorHead||!commits.some(c=>c.sha===priorHead))return commits;
   const missing=[...new Set(pins)].filter(sha=>!commits.some(c=>c.sha===sha)).map(sha=>prior.find(c=>c.sha===sha)).filter((c):c is T=>Boolean(c));
-  if(missing.length>2)throw Error('Mobile source pin bound exceeded');
+  if(missing.length>4)throw Error('Versioned release source pin bound exceeded');
   return [...commits.slice(0,20-missing.length),...missing];
 }
 

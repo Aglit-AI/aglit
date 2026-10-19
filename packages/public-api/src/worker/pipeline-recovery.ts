@@ -2,6 +2,7 @@ import registry from '../../../pipeline-app/data/managed-device-registry.json';
 import { normalizeManagedDeviceRegistry } from './managed-device-registry-types';
 import { pipelineTargets } from './pipeline-targets';
 import type { components } from '@aglit-ai/types/generated/public-api-types';
+import {isDownloadResource} from './pipeline-download-release';
 import { idPattern, parseHostControllerReceipt, parseInventory, strictObject, pipelineOwnedDeviceIds, retainedWorkOnly, type PipelineInventory, type PipelineJob } from './pipeline-contract';
 
 export type Reconciliation = components['schemas']['PipelineReconciliation'];
@@ -38,7 +39,14 @@ export function parseReconciliation(value: unknown, target: PipelineJob, results
   }
   if(resourceTarget){
     const r=value.resource;
-    if(['public-worker','website','web-app','google-play'].includes(target.resourceId??'')){
+    if(isDownloadResource(target.resourceId)){
+      strictObject(r,['resourceId','sha','preparationState','downloadInspection']);
+      const d=r.downloadInspection;strictObject(d,['state','intentSha256','completionProof','completionReceiptSha256']);
+      if(Object.keys(r).length!==4||r.resourceId!==target.resourceId||r.sha!==target.sha||results.length||!['absent','source-only','present','unknown'].includes(String(r.preparationState))||!['no-write','draft','verifier-active','published','unknown'].includes(String(d.state)))throw Error('Closed original customer publication inspection required');
+      if(d.intentSha256===undefined?!(d.state==='no-write'&&r.preparationState==='absent'):typeof d.intentSha256!=='string'||!/^[a-f0-9]{64}$/.test(d.intentSha256))throw Error('Actual original publication intent required');
+      if(d.state==='no-write'&&!['absent','source-only'].includes(String(r.preparationState)))throw Error('No-write proof must preserve original preparation');
+      if(d.state==='published'?(d.completionProof===undefined||typeof d.completionReceiptSha256!=='string'||!/^[a-f0-9]{64}$/.test(d.completionReceiptSha256)||r.preparationState!=='present'||value.runnerState!=='idle'):(d.completionProof!==undefined||d.completionReceiptSha256!==undefined))throw Error('Customer publication observation phase differs');
+    }else if(['public-worker','website','web-app','google-play'].includes(target.resourceId??'')){
       strictObject(r,['resourceId','sha','preparationState','publicationState','retainedPreparation']);
       if(r.resourceId!==target.resourceId||r.sha!==target.sha||!['absent','source-only','present','unknown'].includes(String(r.preparationState))||r.publicationState!=='unknown'||results.length)throw Error('Invalid unconfirmed resource reconciliation');
       if(r.retainedPreparation!==undefined){
@@ -75,6 +83,13 @@ export function parseReconciliation(value: unknown, target: PipelineJob, results
 export function reconciliationOutcome(target: PipelineJob, receipt: Reconciliation, results: PipelineInventory[]): NonNullable<Reconciliation['outcome']> {
   if(target.deploymentTarget==='host-controller'&&['canary','promote'].includes(target.action))return receipt.runnerState==='idle'&&receipt.hostInstallations?.nativeChildrenClosed===true?'succeeded':'unknown';
   if(target.action==='resource-release'){
+    if(isDownloadResource(target.resourceId)){
+      const inspected=receipt.resource?.downloadInspection;
+      if(receipt.runnerState==='active'||inspected?.state==='verifier-active')return 'active';
+      if(receipt.runnerState!=='idle')return 'unknown';
+      if(inspected?.state==='published'&&inspected.completionProof)return 'succeeded';
+      return inspected?.state==='no-write'&&['absent','source-only'].includes(receipt.resource?.preparationState??'')?'failed':'unknown';
+    }
     if(['public-worker','website','web-app','google-play'].includes(target.resourceId??'')){
       // Release only the stopped attempt's ownership. Never infer what was published.
       if(receipt.runnerState==='active')return 'active';
