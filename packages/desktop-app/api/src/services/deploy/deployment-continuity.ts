@@ -129,7 +129,11 @@ export const getRuntimeDrainStatus = async (): Promise<RuntimeDrainStatus> => {
     ) providersByStreamId.set(invocation.streamId, invocation);
   }
   for (const invocation of getResidentProviderInvocations('runtime')) {
-    providersByStreamId.set(invocation.streamId, invocation);
+    const current = providersByStreamId.get(invocation.streamId);
+    providersByStreamId.set(invocation.streamId, {
+      agentId: current?.agentId ?? invocation.agentId,
+      sessionId: current?.sessionId ?? invocation.sessionId,
+    });
   }
   const providers = Array.from(providersByStreamId.values());
   const webRtcSessions = container.resolve(RemoteDesktopWebRtcService).listActiveSessions();
