@@ -1167,20 +1167,82 @@ function projectArchiveBuildPaths(derived) {
   return `SYMROOT=${quoteShellArg(path.join(derived, 'Build', 'Products'))} OBJROOT=${quoteShellArg(path.join(derived, 'Build', 'Intermediates.noindex'))} ARCHS=arm64 ONLY_ACTIVE_ARCH=NO`;
 }
 
+// The normal package release command shares the validated device resources
+// already used by unsigned builds. Native code and signing are rebuilt normally.
+function prepareCompiledIosResources() {
+  const helper = require('../../../scripts/deploy/ios-compiled-resources.cjs');
+  const manifestPath = process.env.AGLIT_IOS_COMPILED_RESOURCES_MANIFEST ||
+    path.join(os.homedir(), '.aglit-ai/release-artifacts/ios-compiled-resources/current/manifest.json');
+  if (!path.isAbsolute(manifestPath)) throw new Error('Absolute compiled resource cache required');
+  if (!fs.existsSync(manifestPath)) return null;
+  const source = execFileSync('git', ['rev-parse', 'HEAD'], { cwd: repoRoot, encoding: 'utf8' }).trim();
+  const receipt = helper.readCompiledResources(repoRoot, source, manifestPath);
+  if (!receipt) return null;
+  const names = ['AglitAI.xcodeproj/project.pbxproj', 'AglitAI/Info.plist', 'Pods/Pods.xcodeproj/project.pbxproj'];
+  const read = file => {
+    const stat = fs.lstatSync(file);
+    if (!stat.isFile() || stat.isSymbolicLink() || stat.uid !== process.getuid()) {
+      throw new Error('Original native resource inputs required');
+    }
+    return fs.readFileSync(file);
+  };
+  const inputs = names.map(name => {
+    const file = path.join(IOS_PROJECT_PATH, name);
+    return { file, original: read(file) };
+  });
+  const manifest = helper.applyCompiledResources(repoRoot, source, receipt, process.env);
+  for (const input of inputs) input.applied = read(input.file);
+  let restored = false;
+  return {
+    verify(archivePath) {
+      if (JSON.stringify(helper.readCompiledResources(repoRoot, source, receipt.manifest)) !== JSON.stringify(receipt)) {
+        throw new Error('Compiled resource receipt changed during archive');
+      }
+      const application = path.join(archivePath, 'Products/Applications/AglitAI.app');
+      for (const [name, expected] of Object.entries(manifest.files)) {
+        const actual = crypto.createHash('sha256').update(read(path.join(application, name))).digest('hex');
+        if (actual !== expected) throw new Error('Archived compiled resource changed: ' + name);
+      }
+      return { source, ...receipt };
+    },
+    restore() {
+      if (restored) return;
+      if (inputs.some(input => !read(input.file).equals(input.applied))) {
+        throw new Error('Native resource inputs changed after preparation; checkout preserved');
+      }
+      for (const input of inputs) fs.writeFileSync(input.file, input.original);
+      restored = true;
+    },
+  };
+}
+
 function buildArchive(exportPath, signingConfig, { clean = false } = {}) {
   if (fs.readdirSync(exportPath).some(name => name !== '.aglit-release-output.json')) {
     throw new Error('Archive output is not empty; select a new --output-dir');
   }
   const cache = require('./ios-native-compiler-cache.cjs').acquireCompilerCache(IOS_PROJECT_PATH);
+  const previousProjectArchive = process.env.AGLIT_IOS_PROJECT_ARCHIVE;
+  let resources;
   try {
     syncIosAppIcon();
+    resources = prepareCompiledIosResources();
+    if (resources) process.env.AGLIT_IOS_PROJECT_ARCHIVE = '1';
     if (clean) cleanBuild(cache.directory);
     const archive = buildArchiveWithCache(exportPath, signingConfig, cache.directory);
+    if (resources) {
+      const receipt = resources.verify(archive);
+      fs.writeFileSync(path.join(exportPath, 'compiled-resources.json'), JSON.stringify(receipt) + '\n', { flag: 'wx', mode: 0o600 });
+      resources.restore();
+    }
     cache.close();
     return archive;
   } catch (error) {
+    try { resources?.restore(); } catch (guard) { console.error(guard.message); }
     try { cache.closeAfterFailure(); } catch (guard) { console.error(guard.message); }
     throw error;
+  } finally {
+    if (previousProjectArchive === undefined) delete process.env.AGLIT_IOS_PROJECT_ARCHIVE;
+    else process.env.AGLIT_IOS_PROJECT_ARCHIVE = previousProjectArchive;
   }
 }
 
