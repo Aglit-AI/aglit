@@ -669,3 +669,11 @@ device label while checking every original inode/content record, original lane
 and private manifest, native closure and current volume binding. Use the bounded
 failed-host plan/recover entry points in the storage lifecycle guide. Never edit
 old manifests, clear interrupted intents or waive changed-file/native pin guards.
+
+A capacity stop can strand output without actual low disk space. Agle's reader
+rejected an old buffered host sample before draining a fresh sample behind it.
+Retain the exact five-second freshness and 25 GB floor; drain already queued
+authenticated pipe events before evaluating the latest frame. Keep immediate
+low-space and identity failures. Qualify with the real original-host stream,
+including exact owned-transport closure and stale/low-space negative probes;
+never raise the guard threshold or waive unavailable host evidence.
