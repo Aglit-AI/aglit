@@ -1,4 +1,5 @@
 /** Build-only, metadata-free diagnostics. No native text, paths, stack or error message is emitted. */
+import bootstrapDiagnostic from '../../../../packages/host-app/electron/customer-tart-bootstrap-diagnostic.schema.json';
 export const qualificationDiagnosticPhases = [
   'module-entry', 'runtime-entry', 'runtime-guard', 'candidate-binding', 'host-directory-custody',
   'candidate-directory-custody', 'app-directory-custody', 'qualification-input', 'qualification-input-read', 'app-file-custody',
@@ -64,6 +65,18 @@ export function qualificationGuard(errorClass: ErrorClass = 'guard'): Error {
   Error.captureStackTrace?.(error, qualificationGuard); recordQualificationFailure(error, errorClass); return error;
 }
 export function reportQualificationFailure(error: unknown, forcedClass?: ErrorClass): void {
+  // Ordinary consumers need no callback/plumbing change. Read only the closed
+  // data property authored by the transport; never serialize an arbitrary error.
+  try {
+    const value = error && typeof error === 'object' ? Object.getOwnPropertyDescriptor(error, 'nativeBootstrapDiagnostic')?.value : undefined;
+    const props = bootstrapDiagnostic.properties;
+    if (value && typeof value === 'object' && !Array.isArray(value) &&
+        Object.keys(value).sort().join(',') === bootstrapDiagnostic.required.slice().sort().join(',') &&
+        Object.values(Object.getOwnPropertyDescriptors(value)).every(descriptor => 'value' in descriptor) &&
+        value.kind === props.kind.const && props.phase.enum.includes(value.phase) && props.terminal.enum.includes(value.terminal) &&
+        (value.nativeExitCode === null || Number.isInteger(value.nativeExitCode) && value.nativeExitCode >= 0 && value.nativeExitCode <= 255))
+      process.stderr.write(JSON.stringify(value) + '\n');
+  } catch { /* Unknown fields/values and arbitrary native text are never diagnostics. */ }
   recordQualificationFailure(error, forcedClass);
   const detail = error && typeof error === 'object' ? failures.get(error) : undefined;
   emit(detail ?? current, forcedClass ?? detail?.errorClass ?? 'other');
