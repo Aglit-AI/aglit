@@ -68,6 +68,21 @@ packaged Node without changing the employee's global environment.
 - If packaged prod behavior differs from TypeScript source, inspect packaged `app.asar` and `dist-electron` output before changing runtime code.
 - Do not paper over packaged startup failures by creating ad hoc paths like `C:\\tmp`; remove the source write and rebuild cleanly.
 
+### Native paired listener handoffs
+
+Count the complete Windows command line before dispatch: one encoded native
+program alone reached 32,784 characters, exceeding CreateProcess's 32,767 limit.
+Use the existing protected CreateNew public-script transport, held hash admission,
+native parser and absolute PowerShell file invocation; preserve JSON stdin and
+the original deadline. Keep a failed pre-entry attempt distinct from an API claim.
+
+Task Scheduler Stop can close its engine while leaving the exact Node child
+alive. Require native birth, kernel closure and child-tree evidence for both;
+OpenProcess can still open a retained process object whose exit time proves it
+closed. Never replay Stop or declare the attempt untouched. An explicitly
+authorized exact-orphan recovery must preserve the selector, ticket and evidence,
+then use the normal stopped-original inspection before a new listener admission.
+
 ### Native memory exhaustion and orphaned SSH shells
 
 Before retrying `native-exit` during packaging custody, correlate the job window

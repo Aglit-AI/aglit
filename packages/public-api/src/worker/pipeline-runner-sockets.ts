@@ -10,6 +10,7 @@ type Attachment = { scope: PipelineRunnerScope; credential: string; ingress: str
 /** Metadata-free wakeups and existing strict runner operations over hibernating sockets. */
 export class PipelineRunnerSockets {
   private qualifiedMacBuild: Qualification | null = null;
+  private qualifiedWindowsBuild: Qualification | null = null;
   private ctx:DurableObjectState;
   private env:PipelineEnv;
   private qualifies:(proof:Qualification,channel:string,ticket?:string)=>boolean;
@@ -53,12 +54,17 @@ export class PipelineRunnerSockets {
       if (attachment && proof && proof.platform===platform && Date.now() >= proof.checkedAt && Date.now() - proof.checkedAt < 150000 && this.qualifies(proof, attachment.channel)) proofs.push({channel: attachment.channel, proof});
     }
     if(platform==='mac')this.qualifiedMacBuild=null;
+    if(platform==='win')this.qualifiedWindowsBuild=null;
     return proofs.some(a => a.channel === 'builds' && proofs.some(b => b.channel === 'commands' &&
-      matchingNativeDesktopPair(a.proof,b.proof) && (platform!=='mac'||Boolean(this.qualifiedMacBuild=a.proof))));
+      matchingNativeDesktopPair(a.proof,b.proof) && (platform==='mac'?Boolean(this.qualifiedMacBuild=a.proof):Boolean(this.qualifiedWindowsBuild=a.proof))));
   }
   matchesQualifiedMacBuild(proof: Pick<Qualification,'jobId'|'source'|'pid'|'birthDigest'|'planDigest'>&Partial<Pick<Qualification,'configurationDigest'>>): boolean {
     const actual=this.qualifiedMacBuild;return Boolean(actual&&['jobId','source','pid','birthDigest','planDigest'].every(key=>actual[key as keyof Qualification]===proof[key as keyof typeof proof])&&
       (proof.configurationDigest===undefined||proof.configurationDigest===actual.configurationDigest));
+  }
+  matchesQualifiedWindowsBuild(proof: Qualification): boolean {
+    const actual=this.qualifiedWindowsBuild;return Boolean(actual&&actual.platform==='win'&&proof.platform==='win'&&matchingNativeDesktopPair(actual,proof)&&
+      actual.pid===proof.pid&&actual.birthDigest===proof.birthDigest&&actual.planDigest===proof.planDigest);
   }
   async hasBuildRunner(): Promise<boolean> {
     for (const socket of this.ctx.getWebSockets('build-runner')) if (await this.current(socket)) return true;
