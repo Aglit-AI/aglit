@@ -25,7 +25,7 @@ function releaseTag(packageName,version) {
 }
 function windowsSigningPolicy(packageName,platform,value='signed') {
   need(['signed','unsigned-user-accepted'].includes(value) &&
-    (value === 'signed' || packageName === 'host-app' && platform === 'win'), 'windows-signing-policy');
+    (value === 'signed' || platform === 'win'), 'windows-signing-policy');
   return value;
 }
 function sourceAdmission(packageName, version, source) {

@@ -8,7 +8,7 @@ const root=path.resolve(__dirname,'../..');
 function need(value){if(!value)throw Error('Native GitHub package prerequisites are incomplete');}
 function signingPolicy(packageName,platform,policy='signed'){
  need(['signed','unsigned-user-accepted'].includes(policy)&&
-  (policy==='signed'||packageName==='host-app'&&platform==='win'));return policy;
+  (policy==='signed'||platform==='win'));return policy;
 }
 function buildInside(packageName,platform,policy='signed'){
  policy=signingPolicy(packageName,platform,policy);const unsigned=policy==='unsigned-user-accepted';
@@ -26,6 +26,11 @@ function buildInside(packageName,platform,policy='signed'){
  process.env.AGLIT_GITHUB_RELEASE_TIMINGS=timingFile;
  try{
   if(packageName==='desktop-app'){
+   if(unsigned){
+    const signerNames=['CSC_LINK','WIN_CSC_LINK','CSC_KEY_PASSWORD','WIN_CSC_KEY_PASSWORD','GCP_KMS_KEY_URI','GCP_SIGNING_CERT_PATH','WIN_CERT_SUBJECT','WIN_CERT_SHA1','WIN_CERTIFICATE_SUBJECT','WIN_CERTIFICATE_SHA1','AGLIT_WIN_CERT_SUBJECT','AGLIT_WIN_CERT_SHA1','AGLIT_CUSTOMER_WINDOWS_PUBLISHER_SUBJECT','AGLIT_CUSTOMER_WINDOWS_CERTIFICATE_THUMBPRINT'];
+    need(!signerNames.some(name=>Boolean(env[name])));
+    Object.assign(env,{AGLIT_GITHUB_WINDOWS_SIGNING_POLICY:policy,SKIP_CODE_SIGNING:'1',CSC_IDENTITY_AUTO_DISCOVERY:'false'});
+   }
    if(platform==='mac'){timing.skip('app-notarize');timing.skip('dmg-notarize');}
    run(['packages/desktop-app/scripts/deploy.js','--build-only','--no-bump','--no-pull','--skip-startup-cleanup','--skip-checks','--sign'],env);
    return env.AGLIT_RELEASE_DIR;

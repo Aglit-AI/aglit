@@ -32,6 +32,9 @@
       {"required": ["publisher"], "properties": {"windowsSigningPolicy": false}},
       {"required": ["windowsSigningPolicy"], "properties": {"publisher": false}}
     ]},
-    "else": {"properties": {"publisher": false, "windowsSigningPolicy": false}}
+    "else": {"properties": {"publisher": false}, "allOf": [{
+      "if": {"properties": {"platform": {"const": "mac"}}},
+      "then": {"properties": {"windowsSigningPolicy": false}}
+    }]}
   }]
 }
