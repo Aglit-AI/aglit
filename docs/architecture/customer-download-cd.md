@@ -68,7 +68,10 @@ manual GitHub release contracts remain independent; no serving backend is switch
 A failed or expired publication retains uncertain ownership. Read-only recovery
 distinguishes proven no-write, an owned draft, an active verifier, an observed
 publication and unknown state. Only closed no-write evidence releases the
-original attempt as failed. Only full, fresh native and serving evidence for the
+original attempt as failed. Prepared candidates retain their actual present state
+and require the original zero-write intent digest; an empty stopped preflight
+may retain absent or source-only preparation without inventing an intent. Only
+full, fresh native and serving evidence for the
 same original publication can settle it as succeeded. Drafts, partial writes and
 unknown observations stay quarantined; no dispatch or cloud write is replayed.
 

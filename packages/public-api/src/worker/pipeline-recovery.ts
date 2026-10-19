@@ -43,8 +43,8 @@ export function parseReconciliation(value: unknown, target: PipelineJob, results
       strictObject(r,['resourceId','sha','preparationState','downloadInspection']);
       const d=r.downloadInspection;strictObject(d,['state','intentSha256','completionProof','completionReceiptSha256']);
       if(Object.keys(r).length!==4||r.resourceId!==target.resourceId||r.sha!==target.sha||results.length||!['absent','source-only','present','unknown'].includes(String(r.preparationState))||!['no-write','draft','verifier-active','published','unknown'].includes(String(d.state)))throw Error('Closed original customer publication inspection required');
-      if(d.intentSha256===undefined?!(d.state==='no-write'&&r.preparationState==='absent'):typeof d.intentSha256!=='string'||!/^[a-f0-9]{64}$/.test(d.intentSha256))throw Error('Actual original publication intent required');
-      if(d.state==='no-write'&&!['absent','source-only'].includes(String(r.preparationState)))throw Error('No-write proof must preserve original preparation');
+      if(d.intentSha256===undefined?!(d.state==='no-write'&&['absent','source-only'].includes(String(r.preparationState))):typeof d.intentSha256!=='string'||!/^[a-f0-9]{64}$/.test(d.intentSha256))throw Error('Actual original publication intent required');
+      if(d.state==='no-write'&&!['absent','source-only','present'].includes(String(r.preparationState)))throw Error('No-write proof must preserve original preparation');
       if(d.state==='published'?(d.completionProof===undefined||typeof d.completionReceiptSha256!=='string'||!/^[a-f0-9]{64}$/.test(d.completionReceiptSha256)||r.preparationState!=='present'||value.runnerState!=='idle'):(d.completionProof!==undefined||d.completionReceiptSha256!==undefined))throw Error('Customer publication observation phase differs');
     }else if(['public-worker','website','web-app','google-play'].includes(target.resourceId??'')){
       strictObject(r,['resourceId','sha','preparationState','publicationState','retainedPreparation']);
@@ -88,7 +88,7 @@ export function reconciliationOutcome(target: PipelineJob, receipt: Reconciliati
       if(receipt.runnerState==='active'||inspected?.state==='verifier-active')return 'active';
       if(receipt.runnerState!=='idle')return 'unknown';
       if(inspected?.state==='published'&&inspected.completionProof)return 'succeeded';
-      return inspected?.state==='no-write'&&['absent','source-only'].includes(receipt.resource?.preparationState??'')?'failed':'unknown';
+      return inspected?.state==='no-write'&&['absent','source-only','present'].includes(receipt.resource?.preparationState??'')?'failed':'unknown';
     }
     if(['public-worker','website','web-app','google-play'].includes(target.resourceId??'')){
       // Release only the stopped attempt's ownership. Never infer what was published.
