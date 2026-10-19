@@ -42,7 +42,8 @@ function runtimeRecord(app){
  return {root,info};
 }
 function verifyRuntimeArtifacts(app,records){
- const {root}=runtimeRecord(app),archive=path.join(app,'Contents/Resources/app.asar');
+ const {root,info}=runtimeRecord(app),archive=path.join(app,'Contents/Resources/app.asar');
+ const manifest=fs.readFileSync(path.join(root,'build-info.json')),retainedInactiveRecords=[];let verifiedRecords=0;
  const stamp=s=>[s.dev,s.ino,s.uid,s.mode,s.nlink,s.size,s.mtimeMs,s.ctimeMs].join(':');
  let held,fd,asar,archiveDigest;
  const assertArchive=()=>{if(stamp(fs.fstatSync(fd))!==stamp(held)||stamp(fs.lstatSync(archive))!==stamp(held))throw Error('Controller ASAR custody changed');};
@@ -62,13 +63,28 @@ function verifyRuntimeArtifacts(app,records){
      fd=fs.openSync(archive,fs.constants.O_RDONLY|fs.constants.O_NOFOLLOW);assertArchive();archiveDigest=hashArchive();
      asar=require(require.resolve('@electron/asar',{paths:[path.resolve(__dirname,'../../packages/desktop-app')]}));
     }
-    assertArchive();const relative='dist-electron/desktop-app/'+record.path,metadata=asar.statFile(archive,relative,false);
+    assertArchive();const relative='dist-electron/desktop-app/'+record.path;let metadata;
+    try{metadata=asar.statFile(archive,relative,false);}
+    catch(error){
+     const original=info.files.filter(row=>row.path===record.path);
+     if(process.platform!=='darwin'||record.path!=='native/WindowsInputHelper.exe'||original.length!==1||original[0].sha256!==record.sha256||original[0].bytes!==record.bytes)throw error;
+     const entries=asar.listPackage(archive);if(entries.length>200000||entries.some(entry=>entry.replace(/^\//,'')===relative))throw error;
+     // Mac packaging omits this Windows executable but preserves its original
+     // cross-platform manifest metadata. Only a strict original-publisher app
+     // with no bytes in either location may retain that exact inactive record.
+     execFileSync('/usr/bin/codesign',['--verify','--deep','--strict','--test-requirement','=anchor apple generic and certificate leaf[subject.OU] = "8DVJD3J343" and certificate leaf[subject.CN] = "Developer ID Application: Aglit AI, Inc. (8DVJD3J343)"',app],{stdio:'pipe',timeout:30000});
+     assertArchive();if(!fs.readFileSync(path.join(root,'build-info.json')).equals(manifest))throw Error('Controller manifest changed');
+     retainedInactiveRecords.push({...record});continue;
+    }
     if(metadata.link||metadata.unpacked||metadata.size!==record.bytes)throw Error('Controller packed artifact metadata mismatch');
     bytes=asar.extractFile(archive,relative);assertArchive();
    }
    if(bytes.length!==record.bytes||sha(bytes)!==record.sha256)throw Error('Controller runtime artifact mismatch');
+   verifiedRecords++;
   }
   if(fd!==undefined){assertArchive();if(hashArchive()!==archiveDigest)throw Error('Controller ASAR bytes changed');assertArchive();}
+  if(!fs.readFileSync(path.join(root,'build-info.json')).equals(manifest))throw Error('Controller manifest changed');
+  return {verifiedRecords,retainedInactiveRecords};
  }finally{if(fd!==undefined)fs.closeSync(fd);}
 }
 async function controllerCandidate(directory,source,receiptDigest){
