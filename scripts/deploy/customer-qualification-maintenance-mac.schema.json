@@ -40,6 +40,7 @@
         "helperSourceSha256",
         "createdAt",
         "paths",
+        "renameParents",
         "profile",
         "app",
         "appAdmission",
@@ -314,6 +315,26 @@
                   "minimum": 1
                 }
               }
+            }
+          }
+        },
+        "renameParents": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "app",
+            "profile",
+            "enrollment"
+          ],
+          "properties": {
+            "app": {
+              "$ref": "#/$defs/identity"
+            },
+            "profile": {
+              "$ref": "#/$defs/identity"
+            },
+            "enrollment": {
+              "$ref": "#/$defs/identity"
             }
           }
         }

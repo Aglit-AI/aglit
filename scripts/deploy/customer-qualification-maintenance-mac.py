@@ -436,27 +436,127 @@ def same_request(a, b):
     return {k: v for k, v in a.items() if k != 'action'} == {k: v for k, v in b.items() if k != 'action'}
 
 
-def rename_exclusive(source, destination):
-    # Darwin SDK sys/stdio.h: RENAME_EXCL=0x00000004, no destination replacement.
-    native = ctypes.CDLL('/usr/lib/libSystem.B.dylib', use_errno=True)
-    operation = native.renamex_np
-    operation.argtypes = [ctypes.c_char_p, ctypes.c_char_p, ctypes.c_uint]
-    operation.restype = ctypes.c_int
-    need(operation(os.fsencode(source), os.fsencode(destination), 0x00000004) == 0)
+class HeldRenameParents:
+    """Only fixed same-parent leaves; root never resolves user ancestors to rename."""
+    def __init__(self, p, uid):
+        self.handles = {}
+        self.paths = {'app': p['app'].parent, 'profile': p['profile'].parent,
+                      'enrollment': ENROLLMENT.parent}
+        self.leaves = {}
+        self.edges = set()
+        try:
+            for kind, keys in [('app', ['app', 'appBackup', 'freshApp']),
+                               ('profile', ['profile', 'profileBackup', 'freshProfile'])]:
+                for key in keys:
+                    need(p[key].parent == self.paths[kind])
+                    self.leaves[p[key]] = (kind, p[key].name)
+                for source, destination in [(keys[0], keys[1]), (keys[1], keys[0]), (keys[0], keys[2])]:
+                    self.edges.add((p[source], p[destination]))
+            self.leaves[ENROLLMENT] = ('enrollment', ENROLLMENT.name)
+            self.leaves[p['enrollmentBackup']] = ('enrollment', p['enrollmentBackup'].name)
+            need(p['enrollmentBackup'].parent == ENROLLMENT.parent)
+            self.edges.update([(ENROLLMENT, p['enrollmentBackup']), (p['enrollmentBackup'], ENROLLMENT)])
+            for kind, parent in self.paths.items():
+                # Open each component relative to an already held directory. A
+                # symlink in any mutable ancestor rejects before its traversal.
+                fd = os.open('/', os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+                try:
+                    self.directory_identity(fd, 0)
+                    logical = pathlib.Path('/')
+                    for leaf in parent.parts[1:]:
+                        logical = logical / leaf
+                        expected_uid = uid if logical == p['home'] or p['home'] in logical.parents else 0
+                        child = os.open(leaf, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=fd)
+                        try:
+                            observed = self.directory_identity(child, expected_uid)
+                            linked = os.stat(leaf, dir_fd=fd, follow_symlinks=False)
+                            need(stat.S_ISDIR(linked.st_mode) and self.stamp(linked) == observed)
+                        except BaseException:
+                            os.close(child)
+                            raise
+                        os.close(fd)
+                        fd = child
+                    self.handles[kind] = fd
+                    fd = None
+                finally:
+                    if fd is not None:
+                        os.close(fd)
+            self.identities = {kind: self.directory_identity(fd, 0 if kind == 'enrollment' else uid)
+                               for kind, fd in self.handles.items()}
+            self.admit(self.identities)
+        except BaseException:
+            self.close()
+            raise
 
+    @staticmethod
+    def stamp(record):
+        return {'dev': record.st_dev, 'ino': record.st_ino, 'uid': record.st_uid,
+                'mode': stat.S_IMODE(record.st_mode)}
 
-def restore_move(source, destination, expected):
-    # Recovery observes the exact original inode on one side of a pending rename.
-    exists_source, exists_destination = os.path.lexists(source), os.path.lexists(destination)
-    need(exists_source != exists_destination)
-    selected = source if exists_source else destination
-    need(identity(selected, expected['uid'], directory=True, private=False) == expected)
-    if exists_source:
-        rename_exclusive(source, destination)
-        sync_directory(source.parent)
-        if destination.parent != source.parent:
-            sync_directory(destination.parent)
-    need(identity(destination, expected['uid'], directory=True, private=False) == expected)
+    @classmethod
+    def directory_identity(cls, fd, uid):
+        record = os.fstat(fd)
+        need(stat.S_ISDIR(record.st_mode) and record.st_uid == uid and not record.st_mode & 0o022)
+        return cls.stamp(record)
+
+    def admit(self, expected):
+        closed(expected, ['app', 'profile', 'enrollment'])
+        for kind, fd in self.handles.items():
+            bound = self.directory_identity(fd, expected[kind]['uid'])
+            need(bound == self.identities[kind] == expected[kind])
+            # Additional path visibility check fails if custody moved. The actual
+            # rename uses only the held FD even if an ancestor races this read.
+            need(identity(self.paths[kind], bound['uid'], directory=True, private=False) == bound)
+
+    def location(self, path):
+        need(path in self.leaves)
+        kind, leaf = self.leaves[path]
+        need(leaf not in ('', '.', '..') and '/' not in leaf)
+        return self.handles[kind], leaf
+
+    def exists(self, path):
+        fd, leaf = self.location(path)
+        try:
+            os.stat(leaf, dir_fd=fd, follow_symlinks=False)
+            return True
+        except FileNotFoundError:
+            return False
+
+    def entry_identity(self, path, uid, directory):
+        fd, leaf = self.location(path)
+        record = os.stat(leaf, dir_fd=fd, follow_symlinks=False)
+        need(record.st_uid == uid and not record.st_mode & 0o022
+             and (stat.S_ISDIR(record.st_mode) if directory else stat.S_ISREG(record.st_mode))
+             and (directory or record.st_nlink == 1))
+        return self.stamp(record)
+
+    def move(self, source, destination, expected, directory=True):
+        need((source, destination) in self.edges)
+        self.admit(self.identities)
+        fd, source_leaf = self.location(source)
+        destination_fd, destination_leaf = self.location(destination)
+        need(fd == destination_fd)
+        exists_source, exists_destination = self.exists(source), self.exists(destination)
+        need(exists_source != exists_destination)
+        selected = source if exists_source else destination
+        need(self.entry_identity(selected, expected['uid'], directory) == expected)
+        if exists_source:
+            # Darwin SDK sys/stdio.h: two directory FDs + leafnames, EXCL=0x4.
+            # Never pass an absolute user path to a privileged rename primitive.
+            native = ctypes.CDLL('/usr/lib/libSystem.B.dylib', use_errno=True)
+            operation = native.renameatx_np
+            operation.argtypes = [ctypes.c_int, ctypes.c_char_p, ctypes.c_int, ctypes.c_char_p, ctypes.c_uint]
+            operation.restype = ctypes.c_int
+            need(operation(fd, os.fsencode(source_leaf), fd, os.fsencode(destination_leaf), 0x00000004) == 0)
+        # A recovered rename may have completed before its earlier fsync.
+        os.fsync(fd)
+        need(self.entry_identity(destination, expected['uid'], directory) == expected)
+        self.admit(self.identities)
+
+    def close(self):
+        for fd in self.handles.values():
+            os.close(fd)
+        self.handles.clear()
 
 
 def publish(checkpoint, checkpoint_sha, phase, fresh=False, event_digest=None):
@@ -495,9 +595,11 @@ def main(raw):
             sync_directory(ROOT)
         identity(directory, 0, directory=True, private=name == 'scopes')
     lock = os.open(ROOT / 'maintenance.lock', os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW, 0o600)
+    rename_parents = None
     try:
         need(os.fstat(lock).st_uid == 0 and os.fstat(lock).st_nlink == 1 and not os.fstat(lock).st_mode & 0o077)
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        rename_parents = HeldRenameParents(p, value['owner']['uid'])
         directory = ROOT / 'scopes' / value['scopeId']
         checkpoint_file, journal_file = directory / 'checkpoint.json', directory / 'journal.json'
         if value['action'] == 'checkpoint':
@@ -524,7 +626,7 @@ def main(raw):
             sync_directory(directory.parent)
             checkpoint = {'version': 1, 'kind': 'aglit-customer-qualification-maintenance-checkpoint-v1',
                           'request': value, 'helperSourceSha256': source_hash, 'createdAt': int(time.time() * 1000),
-                          'paths': {k: str(v) for k, v in p.items()}, 'profile': profile,
+                          'paths': {k: str(v) for k, v in p.items()}, 'renameParents': rename_parents.identities, 'profile': profile,
                           'app': identity(p['app'], value['owner']['uid'], directory=True, private=False),
                           'appAdmission': app, 'vm': vm, 'originalTart': tart, 'originalVirtualization': virtualization, 'closedHost': host}
             checkpoint_sha = write(checkpoint_file, checkpoint, exclusive=True)
@@ -533,12 +635,11 @@ def main(raw):
             for key, backup in [('app', 'appBackup'), ('profile', 'profileBackup')]:
                 journal['phase'] = key + '-checkpoint-pending'
                 write(journal_file, journal)
-                restore_move(p[key], p[backup], checkpoint[key])
+                rename_parents.move(p[key], p[backup], checkpoint[key])
             journal['phase'] = 'enrollment-checkpoint-pending'
             write(journal_file, journal)
             need(file_bytes(ENROLLMENT) and sha(file_bytes(ENROLLMENT)) == vm['enrollmentSha256'])
-            rename_exclusive(ENROLLMENT, p['enrollmentBackup'])
-            sync_directory(ENROLLMENT.parent)
+            rename_parents.move(ENROLLMENT, p['enrollmentBackup'], vm['enrollment'], directory=False)
             need(identity(p['enrollmentBackup'], 0, private=False) == vm['enrollment'])
             journal['phase'] = 'active'
             write(journal_file, journal)
@@ -549,10 +650,11 @@ def main(raw):
         identity(directory, 0, directory=True)
         checkpoint_raw = file_bytes(checkpoint_file, maximum=65536, private=True)
         checkpoint = load(checkpoint_raw)
-        closed(checkpoint, ['version', 'kind', 'request', 'helperSourceSha256', 'createdAt', 'paths', 'profile', 'app', 'appAdmission', 'vm', 'originalTart', 'originalVirtualization', 'closedHost'])
+        closed(checkpoint, ['version', 'kind', 'request', 'helperSourceSha256', 'createdAt', 'paths', 'renameParents', 'profile', 'app', 'appAdmission', 'vm', 'originalTart', 'originalVirtualization', 'closedHost'])
         need(checkpoint['version'] == 1 and checkpoint['kind'] == 'aglit-customer-qualification-maintenance-checkpoint-v1'
              and same_request(value, checkpoint['request']) and checkpoint['helperSourceSha256'] == source_hash
              and checkpoint['paths'] == {k: str(v) for k, v in p.items()})
+        rename_parents.admit(checkpoint['renameParents'])
         pair = {'tart': checkpoint['originalTart'], 'virtualization': checkpoint['originalVirtualization']}
         checkpoint_sha = sha(checkpoint_raw)
         journal = load(file_bytes(journal_file, maximum=65536, private=True))
@@ -613,7 +715,7 @@ def main(raw):
                     journal['freshApp' if key == 'app' else 'freshProfile'] = found
                     journal['phase'] = key + '-preserve-pending'
                     write(journal_file, journal)
-                    restore_move(p[key], p[archive], found)
+                    rename_parents.move(p[key], p[archive], found)
                 else:
                     need(not os.path.lexists(p[key + 'Backup']))
             elif os.path.lexists(p[archive]):
@@ -634,12 +736,11 @@ def main(raw):
         need(identity(selected, 0, private=False) == checkpoint['vm']['enrollment']
              and sha(file_bytes(selected)) == checkpoint['vm']['enrollmentSha256'])
         if exists_backup:
-            rename_exclusive(p['enrollmentBackup'], ENROLLMENT)
-            sync_directory(ENROLLMENT.parent)
+            rename_parents.move(p['enrollmentBackup'], ENROLLMENT, checkpoint['vm']['enrollment'], directory=False)
         for key, backup in [('profile', 'profileBackup'), ('app', 'appBackup')]:
             journal['phase'] = key + '-restore-pending'
             write(journal_file, journal)
-            restore_move(p[backup], p[key], checkpoint[key])
+            rename_parents.move(p[backup], p[key], checkpoint[key])
         need(vm_admission(value, p) == checkpoint['vm']
              and app_admission(p['app'], value['original']['installedSourceCommit']) == checkpoint['appAdmission'])
         assert_consumers_closed([p[k] for k in ['profile', 'app', 'freshProfile', 'freshApp']], value['owner']['uid'], checkpoint['originalTart'], checkpoint['originalVirtualization'])
@@ -659,6 +760,8 @@ def main(raw):
         write(journal_file, journal)
         return receipt
     finally:
+        if rename_parents is not None:
+            rename_parents.close()
         os.close(lock)
 
 

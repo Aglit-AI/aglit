@@ -42,8 +42,17 @@ or a supplied path as authority. The only renamed objects are:
 | Native host profile | `~/Library/Application Support/Aglit Customer Host` | Same parent, `.Aglit Customer Host.<scopeId>.original` |
 | Original managed enrollment | `/Library/Application Support/Aglit AI/managed/host-vm-enrollment.json` | Same parent, `.host-vm-enrollment.<scopeId>.checkpoint.json` |
 
-Original app/profile checkpointing uses exclusive native `renamex_np(RENAME_EXCL)`;
-existing destinations reject. No user profile contents are traversed, merged,
+Original app/profile checkpointing and preservation/restoration use exclusive
+native `renameatx_np(RENAME_EXCL)` with one held parent directory FD and fixed
+source/destination leafnames. The enrollment uses the same bound primitive.
+Every parent is opened from `/` one component at a time with `O_DIRECTORY` and
+`O_NOFOLLOW`; native UID/device/inode/mode are admitted and retained in the private
+checkpoint. Each invocation holds these FDs throughout the transaction and checks
+restored parent custody against that checkpoint. A mutable home, Library or
+Applications ancestor cannot redirect the root rename: it never receives an
+absolute user path. Changed parent identity or unknown leaves reject. Every move,
+including recovery of an already-completed rename, fsyncs the held parent FD.
+Existing destinations reject. No user profile contents are traversed, merged,
 copied, reset or deleted. App signature/source/executable/ASAR/entry custody,
 profile top-level native inode/owner/mode, root enrollment inode/owner/mode/bytes,
 original enrolled VM alias/config canonical digest and disk inode are pinned.
@@ -106,7 +115,9 @@ reboot, unknown consumer or lost native evidence. Keep the physical host in its
 explicit maintenance scope and do not reopen another app until root's normal
 `restore` operation has completed. `checkpoint` never retries an existing scope.
 `restore` resolves only the exact original inode on one side of each pending
-rename. Both sides, an unknown inode, changed original VM/config/app, another Tart
+rename, relative to the retained original parent identity. A replaced or moved
+parent blocks automatic restoration rather than selecting another directory by
+its spelling. Both sides, an unknown inode, changed original VM/config/app, another Tart
 occurrence, or any live app/profile helper blocks; there is no force/relabel path.
 A new explicit native OS authorization may restore after the coordinator exits.
 
