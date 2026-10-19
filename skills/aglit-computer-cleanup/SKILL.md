@@ -795,3 +795,13 @@ bytes: APFS initially reported almost no recovery until reclamation settled.
 This is storage migration, not VM/profile retirement, qualification success or
 permission to replay a failed run. Keep normal package build/deploy ownership;
 no additional controller recovery machinery is required by this storage repair.
+
+
+The normal desktop deploy command has a separate committed-source installer from
+Pipeline's lane helper. Its authorized shared-store Mac path also explicitly used
+full copies. Qualify the actual hoisted native pnpm import, use explicit clone,
+and version the existing dependency scope so old copied donor trees are not moved
+forward and labelled fixed. Keep the original store authorization, workspace
+filters, scriptless public-API mode and integrity checks. Existing completed caches
+still transfer by same-volume rename; retain the original bounded cleanup and
+pending release protections. A lane-helper merge alone does not fix this caller.
