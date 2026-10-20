@@ -28,6 +28,9 @@ _shared_spec.loader.exec_module(shared_zip)
 _asar_spec = importlib.util.spec_from_file_location('asar_closed_inventory', pathlib.Path(__file__).with_name('asar-closed-inventory.py'))
 asar_closed = importlib.util.module_from_spec(_asar_spec)
 _asar_spec.loader.exec_module(asar_closed)
+_zip_envelope_spec = importlib.util.spec_from_file_location('public_zip_envelope', pathlib.Path(__file__).with_name('public_zip_envelope.py'))
+public_zip_envelope = importlib.util.module_from_spec(_zip_envelope_spec)
+_zip_envelope_spec.loader.exec_module(public_zip_envelope)
 _npm_spec = importlib.util.spec_from_file_location('release_public_npm', pathlib.Path(__file__).with_name('public_npm_provenance.py'))
 public_npm = importlib.util.module_from_spec(_npm_spec)
 _npm_spec.loader.exec_module(public_npm)
@@ -831,6 +834,7 @@ def inspection_context():
 
 
 def inspect_zip(stream, depth=0):
+    public_zip_envelope.inspect(stream, need, max_file=MAX_FILE, max_entries=MAX_ENTRIES, max_total=MAX_TOTAL)
     inventory = {}
     context = inspection_context()
     try:

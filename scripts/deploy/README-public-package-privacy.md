@@ -6,6 +6,12 @@ downloads the exact draft assets and runs the same native inspection again.
 Publication requires installer/update-ZIP payload equality, source binding,
 checksums and updater equality in addition to privacy admission.
 
+Before reading logical outer ZIP members, `public_zip_envelope.py` requires
+closed local/central/end records, supported metadata and complete compressed
+stream consumption with matching sizes and CRCs. Unreferenced records, gaps,
+trailing bytes and extra compressed streams reject. The same hook runs for
+native guest archive privacy inspection; it grants no vendor or content waiver.
+
 Inspect the bytes actually selected for release, including ASAR entries,
 unpacked files, installer extras and blockmaps. The
 same private-state path rules apply at every nesting level. Reject embedded
