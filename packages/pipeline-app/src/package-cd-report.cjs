@@ -1,4 +1,5 @@
 'use strict';
+const packageCdReportSources = Object.freeze([{key:'package-cd:agle',platform:'darwin'},{key:'package-cd:eglit',platform:'win32'}].map(Object.freeze));
 // Shared closed public shape. Never admit runner paths, logs, signatures or errors.
 const phases = ['not-run', 'idle', 'building', 'ready', 'deploying', 'paused', 'waiting', 'build-failed', 'attention'];
 const name = /^[a-z0-9][a-z0-9-]{0,63}$/;
@@ -45,4 +46,4 @@ function parsePackageCdReport(text) {
   }
   return report;
 }
-module.exports = { parsePackageCdReport, packageCdGateKey, parsePackageCdGate, parsePackageCdGateChange, packageCdGateStages };
+module.exports = { packageCdReportSources, parsePackageCdReport, packageCdGateKey, parsePackageCdGate, parsePackageCdGateChange, packageCdGateStages };

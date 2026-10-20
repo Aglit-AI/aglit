@@ -4,3 +4,6 @@ export function packageCdGateKey(key: string, targetId: string, stage: string): 
 export function parsePackageCdGate(text: string | null): components['schemas']['PipelinePackageCdGateValue'];
 export function parsePackageCdGateChange(value: unknown): components['schemas']['PipelinePackageCdGateChange'];
 export function packageCdGateStages(target: components['schemas']['PipelinePackageCdTarget']): string[];
+
+export type PackageCdReportSource = { key: 'package-cd:agle' | 'package-cd:eglit'; platform: 'darwin' | 'win32' };
+export const packageCdReportSources: readonly Readonly<PackageCdReportSource>[];

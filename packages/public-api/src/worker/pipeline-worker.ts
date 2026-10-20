@@ -1,5 +1,5 @@
 import type { KVNamespace } from '@cloudflare/workers-types';
-import { parsePackageCdReport, parsePackageCdGate, parsePackageCdGateChange, packageCdGateKey, packageCdGateStages } from '../../../pipeline-app/src/package-cd-report.cjs';
+import { packageCdReportSources, parsePackageCdReport, parsePackageCdGate, parsePackageCdGateChange, packageCdGateKey, packageCdGateStages } from '../../../pipeline-app/src/package-cd-report.cjs';
 import {parseStoreReviewNote} from './pipeline-mobile-stores';
 import { canonicalPipelinePagePath } from './pipeline-catalog';
 import { pipelineRunnerScope } from './pipeline-runner-auth';
@@ -55,7 +55,7 @@ pipelineApp.get('/api/pipeline/workflow-history',c=>{
 });
 pipelineApp.get('/api/pipeline/package-cd', async c => {
   const query = new URL(c.req.url).searchParams, key = query.get('key') ?? 'package-cd:agle';
-  if ([...query.keys()].some(name => name !== 'key') || query.getAll('key').length > 1 || !/^package-cd:[a-z0-9][a-z0-9-]{0,63}$/.test(key)) return c.json({error:'Invalid report key'},400);
+  if ([...query.keys()].some(name => name !== 'key') || query.getAll('key').length > 1 || !packageCdReportSources.some(source => source.key === key)) return c.json({error:'Invalid report key'},400);
   const kv = (c.env as PipelineEnv & {SCOPED_REMOTE_DEVICES?:KVNamespace}).SCOPED_REMOTE_DEVICES;
   if (!kv) return c.json({error:'Package status storage unavailable'},503);
   try {
@@ -76,6 +76,7 @@ pipelineApp.post('/api/pipeline/package-cd/gates', async c => {
   let input:ReturnType<typeof parsePackageCdGateChange>;
   try { const text=await c.req.text();if(text.length>2048)throw Error('Too large');input=parsePackageCdGateChange(JSON.parse(text)); }
   catch { return c.json({error:'Invalid package progression setting'},400); }
+  if(!packageCdReportSources.some(source=>source.key===input.key))return c.json({error:'Invalid report key'},400);
   const kv=(c.env as PipelineEnv & {SCOPED_REMOTE_DEVICES?:KVNamespace}).SCOPED_REMOTE_DEVICES;
   if(!kv)return c.json({error:'Package gate storage unavailable'},503);
   try {
