@@ -9,7 +9,7 @@ Individual bindings retain precedence, so local stacks and older configuration r
 compatible. Secrets, state bindings and settings used by Durable Objects retain their
 individual bindings; credentials must never be placed in this public configuration.
 
-Apply code and configuration together through the authorized Pipeline release. Keep the
+Apply code and configuration together through an authorized package release. Keep the
 allowlist in `src/worker/public-api-http-config.ts` synchronized when adding a grouped
 setting. The JSON value must fit Cloudflare's 5 KB variable limit, and the deployment's
 plain-text, JSON and secret variable count must fit the Free plan's 64-variable limit.
@@ -73,18 +73,29 @@ pnpm run dev:prod
 
 ## Production Deployment
 
-To deploy the public API workers to Cloudflare:
+From the PublicAPI package, build once and deploy the resulting artifacts:
 
 ```bash
+pnpm run build
 pnpm run deploy
 ```
 
-This will:
-1. Build the TypeScript code
-2. Bundle the workers
-3. Deploy both workers using Wrangler
+Build prepares the hosted UIs and Worker bundles. Deploy scans those artifacts,
+requires all three Worker bundles, uploads them with Wrangler `--no-bundle`, and
+checks that hosted UI entry assets match the built bytes. Deployment does not
+rebuild. Routes, state bindings and security settings remain in `wrangler*.toml`.
 
-Environment variables are loaded from `.env.production`.
+Both commands require a clean source checkout. Manual releases use exact current
+`origin/master`. Package CD supplies `AGLIT_PACKAGE_CD_SOURCE_COMMIT`, which must
+equal checkout HEAD and belong to fetched master history; newer merged commits do
+not change that queued revision. The deploy command checks source again before
+any upload. The retired Pipeline job, recovery, lease and publication-proof
+contracts are no longer part of this package path.
+
+Environment variables are loaded from `.env.production`. Cloudflare uploads use
+the existing machine deployment credential resolver; deployment never falls back
+to a personal interactive account. Configured APNs and notification identity
+secrets retain their existing upload behavior.
 
 ## Deployment Strategy
 

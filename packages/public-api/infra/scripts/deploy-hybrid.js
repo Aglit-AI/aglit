@@ -13,10 +13,7 @@ const { spawn } = require('child_process');
 const path = require('path');
 const fs = require('fs');
 const { snapshotRemoteUi, verifyRemoteUi } = require('./verify-remote-ui.cjs');
-const {workerBinding,writePublication}=require('../../../../scripts/deploy/pipeline-public-worker-publication.cjs');
-const publicationFile=process.env.AGLIT_PIPELINE_PUBLICATION_PROOF;
-const recoveryFile=process.env.AGLIT_PIPELINE_NATIVE_RECOVERY_PROOF;
-const publicationStartedAt=Date.now(),nativePublications=[];
+const { verifyReleaseSource } = require('../../../../scripts/deploy/verify-public-api-release-source.cjs');
 
 const WRANGLER_COMMAND = 'pnpm';
 const WRANGLER_BASE_ARGS = ['exec', 'wrangler'];
@@ -29,10 +26,7 @@ const workerBundles = {
 };
 
 function verifyBuiltWorkers() {
-  const configs = process.env.AGLIT_PUBLIC_API_MAIN_WORKER_ONLY === '1'
-    ? ['wrangler.toml']
-    : Object.keys(workerBundles);
-  for (const config of configs) {
+  for (const config of Object.keys(workerBundles)) {
     const file = path.resolve(__dirname, '../..', workerBundles[config]);
     const stat = fs.statSync(file, { throwIfNoEntry: false });
     if (!stat?.isFile() || stat.size === 0) {
@@ -83,54 +77,16 @@ function loadProductionEnv() {
   }
 }
 
-// Legacy helper retained for backwards compatibility.
-function loadDotEnvLocal() {
-  const envPath = path.resolve(__dirname, '..', '..', '.env.local');
-  if (!fs.existsSync(envPath)) {
-    return;
-  }
-
-  const contents = fs.readFileSync(envPath, 'utf8');
-  contents.split(/\r?\n/).forEach(line => {
-    const trimmed = line.trim();
-    if (!trimmed || trimmed.startsWith('#')) {
-      return;
-    }
-
-    const equalsIndex = trimmed.indexOf('=');
-    if (equalsIndex === -1) {
-      return;
-    }
-
-    const key = trimmed.slice(0, equalsIndex).trim();
-    if (!key || process.env[key]) {
-      return;
-    }
-
-    const rawValue = trimmed.slice(equalsIndex + 1).trim();
-    const unquoted = rawValue.replace(/^['"]|['"]$/g, '');
-    process.env[key] = unquoted;
-  });
-}
-
 function runCommand(command, args, options = {}) {
   return new Promise((resolve, reject) => {
     console.log(`\n> ${command} ${args.join(' ')}\n`);
-    const {publicationBinding,...spawnOptions}=options;
     const child = spawn(command, args, {
       stdio: 'inherit',
       ...SPAWN_SHELL_OPTIONS,
-      ...spawnOptions,
-      ...(publicationBinding?{stdio:['inherit','pipe','inherit']}:{}),
+      ...options,
     });
-    let nativeOutput='';
-    if(publicationBinding)child.stdout.on('data',bytes=>{process.stdout.write(bytes);nativeOutput=(nativeOutput+bytes.toString()).slice(-16000);});
     child.on('close', code => {
       if (code === 0) {
-        if(publicationBinding){
-          const id='([a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12})';
-          nativePublications.push({...publicationBinding,exitCode:0,completedAt:Date.now(),versionId:nativeOutput.match(new RegExp('Current Version ID:\\s*'+id,'i'))?.[1]?.toLowerCase()??null,deploymentId:nativeOutput.match(new RegExp('Deployment ID:\\s*'+id,'i'))?.[1]?.toLowerCase()??null});
-        }
         resolve();
       } else {
         reject(new Error(`${command} exited with code ${code}`));
@@ -142,23 +98,15 @@ function runCommand(command, args, options = {}) {
 }
 
 async function runWrangler(args, options = {}) {
-  await require('../../../../scripts/deploy/pipeline-release-authorize.cjs').authorizePipelineRelease();
-  const config=args[args.indexOf('--config')+1];
-  if(recoveryFile)await require('../../../../scripts/deploy/pipeline-release-authorize.cjs').authorizeNativeRecovery();
-  const publicationBinding=(publicationFile||recoveryFile)&&args[0]==='deploy'?workerBinding(path.resolve(__dirname,'../../../..'),config):undefined;
-  // Ordinary package deploy uploads the exact dry-run bundle produced by build.
-  // Historical native recovery keeps its original source/config execution path.
-  const deployArgs = args[0] === 'deploy' && !recoveryFile
-    ? ['deploy', workerBundles[config], '--no-bundle', ...args.slice(1)]
-    : args;
-  return runCommand(WRANGLER_COMMAND, [...WRANGLER_BASE_ARGS, ...deployArgs], {...options,publicationBinding});
+  const config = args[args.indexOf('--config') + 1];
+  const deployArgs = ['deploy', workerBundles[config], '--no-bundle', ...args.slice(1)];
+  return runCommand(WRANGLER_COMMAND, [...WRANGLER_BASE_ARGS, ...deployArgs], options);
 }
 
 /**
  * Upload a secret to Cloudflare Workers using Wrangler.
  */
 async function uploadSecret(secretName, secretValue, configFile = 'wrangler.toml') {
-  await require('../../../../scripts/deploy/pipeline-release-authorize.cjs').authorizePipelineRelease();
   return new Promise((resolve, reject) => {
     console.log(`  Uploading secret: ${secretName}`);
 
@@ -224,17 +172,9 @@ async function uploadAPNsSecrets() {
 }
 
 async function main() {
-  if(recoveryFile&&(!path.isAbsolute(recoveryFile)||publicationFile||process.env.AGLIT_PUBLIC_API_MAIN_WORKER_ONLY!=='1'))throw Error('Separate native main-Worker repair proof required');
-  if(publicationFile&&(!path.isAbsolute(publicationFile)||process.env.AGLIT_PUBLIC_API_MAIN_WORKER_ONLY==='1'))throw Error('Complete original Pipeline publication proof required');
-  if (!recoveryFile) verifyBuiltWorkers();
+  await verifyReleaseSource(path.resolve(__dirname, '../../../..'));
+  verifyBuiltWorkers();
   const uiSnapshot = snapshotRemoteUi(path.resolve(__dirname, '../../remote-access-dist'));
-  const heavyDeployReleaseSignal = String(
-    process.env.AGLIT_HEAVY_DEPLOY_RELEASE_SIGNAL_PATH || ''
-  ).trim();
-  if (heavyDeployReleaseSignal) {
-    fs.writeFileSync(heavyDeployReleaseSignal, 'public-api-local-build-complete\n');
-    console.log('Released the local heavy-deploy lease before Cloudflare uploads.');
-  }
   loadProductionEnv();
   process.env.CLOUDFLARE_API_TOKEN =
     require('../../../../scripts/deploy/cloudflare-deploy-auth.cjs').resolveCloudflareDeployToken();
@@ -251,20 +191,6 @@ async function main() {
   } catch (error) {
     console.error('Failed to deploy public API worker');
     throw error;
-  }
-
-  if (process.env.AGLIT_PUBLIC_API_MAIN_WORKER_ONLY === '1') {
-    await verifyRemoteUi(uiSnapshot);
-    if(recoveryFile){
-      const authorization=await require('../../../../scripts/deploy/pipeline-release-authorize.cjs').authorizeNativeRecovery();
-      require('../../../../scripts/deploy/pipeline-native-recovery-publication.cjs').writeProof({version:1,kind:'aglit-native-pipeline-recovery-publication-v1',jobId:authorization.jobId,source:authorization.sourceSha,resourceId:'public-worker',startedAt:publicationStartedAt,verifiedAt:Date.now(),workers:nativePublications,uiAssets:uiSnapshot},{root:path.resolve(__dirname,'../../../..'),file:recoveryFile});
-    }
-    console.log('Skipping unchanged notification and subdomain proxy workers.');
-    console.log('\n' + '='.repeat(60));
-    console.log('DEPLOYMENT COMPLETE');
-    console.log('='.repeat(60));
-    console.log('\nPublic API worker deployed successfully using Wrangler.');
-    return;
   }
 
   try {
@@ -296,11 +222,9 @@ async function main() {
   }
 
   await verifyRemoteUi(uiSnapshot);
-  const uiVerifiedAt=Date.now();
 
   console.log('\n[2/2] Uploading APNs push notification secrets...\n');
   await uploadAPNsSecrets();
-  if(publicationFile)writePublication({root:path.resolve(__dirname,'../../../..'),file:publicationFile,jobId:process.env.AGLIT_PIPELINE_RESOURCE_JOB_ID,source:process.env.AGLIT_DEPLOY_SOURCE_REVISION,startedAt:publicationStartedAt,verifiedAt:uiVerifiedAt,workers:nativePublications,uiAssets:uiSnapshot});
 
   console.log('\n' + '='.repeat(60));
   console.log('DEPLOYMENT COMPLETE');
