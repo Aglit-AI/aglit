@@ -54,14 +54,25 @@ function publicRepository(repo) {
 }
 function releaseAt(repo,tag,source=false) {
   const result=spawnSync('gh',['api','--include',`repos/${repo}/releases/tags/${tag}`],{encoding:'utf8',stdio:'pipe',timeout:30000,maxBuffer:4*1024**2,...(source?sourceReadOptions():{})});
-  if(!result.error && result.status===1 && /^HTTP\/\S+\s+404\b/m.test(result.stdout))return null;
+  if(!result.error && result.status===1 && /^HTTP\/\S+\s+404\b/m.test(result.stdout)) {
+    // REST by-tag lookup excludes drafts. Resolve their pending tag through
+    // GraphQL, then read the exact release ID (the same boundary gh uses).
+    const [owner,name]=repo.split('/');
+    const query='query($owner:String!,$name:String!,$tag:String!){repository(owner:$owner,name:$name){release(tagName:$tag){databaseId isDraft}}}';
+    const found=JSON.parse(gh(['api','graphql','-f','query='+query,'-f','owner='+owner,'-f','name='+name,'-f','tag='+tag],source?sourceReadOptions():{}));
+    need(!found.errors && found.data?.repository && Object.hasOwn(found.data.repository,'release'),'existing-version-unverifiable');
+    const draft=found.data.repository.release;
+    if(draft===null)return null;
+    need(draft.isDraft===true && Number.isSafeInteger(draft.databaseId),'existing-version-unverifiable');
+    return api(`repos/${repo}/releases/${draft.databaseId}`,source);
+  }
   need(!result.error && result.status===0,'existing-version-unverifiable');
   return api(`repos/${repo}/releases/tags/${tag}`,source);
 }
 function publishedAt(repo,version) { return releaseAt(repo,`v${version}`); }
 function candidateSnapshot(release) {
   need(Number.isSafeInteger(release.id) && Array.isArray(release.assets),'candidate-inventory');
-  return JSON.stringify({id:release.id,draft:release.draft,assets:release.assets.map(asset=>{
+  return JSON.stringify({id:release.id,draft:release.draft,prerelease:release.prerelease,assets:release.assets.map(asset=>{
     need(Number.isSafeInteger(asset.id) && asset.state==='uploaded','candidate-inventory');
     // Download counters change during our own inspection; immutable asset identity does not.
     return {id:asset.id,name:asset.name,size:asset.size,digest:asset.digest,updatedAt:asset.updated_at};
@@ -102,14 +113,14 @@ async function digest(file) {
 async function assertAssets(directory, receipt) {
   for (const asset of receipt.assets) need(await digest(path.join(directory, asset.name)) === asset.sha256, 'release-asset-changed');
 }
-function publication(release,receipt,draft=false) {
+function publication(release,receipt,draft=false,prerelease=false) {
   const metadata = Object.fromEntries([
     [receipt.platform==='mac'?'latest-mac.yml':'latest.yml',updater(receipt)],
     [`github-release-${receipt.platform}.json`,JSON.stringify(receipt)+'\n'],
   ].map(([name,bytes])=>[name,{size:Buffer.byteLength(bytes),sha256:crypto.createHash('sha256').update(bytes).digest('hex')}]));
   const expected = {...Object.fromEntries(receipt.assets.map(asset=>[asset.name,asset])),...metadata};
   const other = releaseAssetNames(receipt.version,receipt.platform==='mac'?'win':'mac',receipt.package);
-  need(release.draft===draft && release.prerelease===false && Array.isArray(release.assets),'publication-unverified');
+  need(release.draft===draft && release.prerelease===prerelease && Array.isArray(release.assets),'publication-unverified');
   const assets = new Map(release.assets.map(asset=>[asset.name,asset]));
   need(assets.size===release.assets.length && [...assets.keys()].every(name=>Object.hasOwn(expected,name)||other.includes(name)), 'publication-unverified');
   need(other.every(name=>!assets.has(name))||other.every(name=>assets.has(name)), 'publication-unverified');
@@ -177,12 +188,19 @@ async function stage(packageName, platform, options, wait=false) {
   }
   // Every byte is inspected before the first GitHub write, including draft assets.
   const candidate = `candidate-${packageName}-${platform}-${crypto.randomUUID()}`;
-  need(api(`repos/${SOURCE_REPO}`,true).private === true,'private-candidate-repository-required');
+  need(api(`repos/${SOURCE_REPO}`).private === true,'private-candidate-repository-required');
   gh(['release','create',candidate,'--repo',SOURCE_REPO,'--draft','--title',`${packageName} verified candidate${policy==='unsigned-user-accepted'?' (unsigned Windows)':''}`,'--notes','Private installer candidate awaiting the independent release workflow.']);
   for (const name of releaseAssetNames(version,platform,packageName)) {
     await assertAssets(stageRoot,receipt);
     timing.measureSync('upload',()=>gh(['release','upload',candidate,path.join(stageRoot,name),'--repo',SOURCE_REPO],{timeout:1800000}));
   }
+  const candidateDraft = releaseAt(SOURCE_REPO,candidate);
+  need(candidateDraft?.assets?.length === releaseAssetNames(version,platform,packageName).length,'candidate-inventory');
+  publication(candidateDraft,receipt,true);
+  // Contents-read workflow tokens can fetch a published PRIVATE prerelease;
+  // draft visibility requires push authority. This never makes the bytes public.
+  gh(['release','edit',candidate,'--repo',SOURCE_REPO,'--draft=false','--prerelease','--latest=false']);
+  publication(releaseAt(SOURCE_REPO,candidate),receipt,false,true);
   gh(['workflow','run','package-github-release.yml','--repo',SOURCE_REPO,'--ref','master','-f',`package=${packageName}`,'-f',`platform=${platform}`,'-f',`candidate=${candidate}`,'-f',`source=${source}`,'-f',`version=${version}`,'-f',`windows_signing_policy=${policy}`]);
   const timings=timing.summarize(timingFile);fs.writeFileSync(path.join(workspace,'timing-summary.json'),JSON.stringify({package:packageName,platform,sourceCommit:source,timings},null,2)+'\n',{flag:'wx',mode:0o600});
   if(wait){
@@ -209,7 +227,7 @@ async function promote(packageName, platform, options) {
   need(release,'candidate-unavailable');
   const updateName = platform === 'mac' ? 'latest-mac.yml' : 'latest.yml';
   const names = releaseAssetNames(version,platform,packageName);
-  need(release.draft === true && Array.isArray(release.assets) && JSON.stringify(release.assets.map(a=>a.name).sort()) === JSON.stringify([...names].sort()), 'candidate-inventory');
+  need(release.draft === !privateCandidate && release.prerelease === privateCandidate && Array.isArray(release.assets) && JSON.stringify(release.assets.map(a=>a.name).sort()) === JSON.stringify([...names].sort()), 'candidate-inventory');
   const snapshot = candidateSnapshot(release);
   const temporary = fs.mkdtempSync(path.join(os.tmpdir(),'aglit-github-release-'));
   try {
@@ -222,12 +240,9 @@ async function promote(packageName, platform, options) {
     // Refuse changed/replaced remote assets and never clobber an existing version.
     const current = releaseAt(candidateRepo,candidate,privateCandidate);
     need(current && candidateSnapshot(current) === snapshot, 'candidate-changed');
-    const existing = spawnSync('gh',['api','--include',`repos/${repo}/releases/tags/${releaseTag(packageName,version)}`],{encoding:'utf8',stdio:'pipe',timeout:30000});
-    const absent = !existing.error && existing.status === 1 && /^HTTP\/\S+\s+404\b/m.test(existing.stdout);
+    const final = publishedAt(repo,version);
     let previous;
-    if (!absent) {
-      need(!existing.error && existing.status === 0, 'existing-version-unverifiable');
-      const final=api(`repos/${repo}/releases/tags/${releaseTag(packageName,version)}`);
+    if (final !== null) {
       if(final.assets?.some(asset=>asset.name===`github-release-${platform}.json`)){
         const result=publication(final,receipt);
         if(options['--mode']==='verify'){console.log('Verified exact previously published platform.');return;}
@@ -256,7 +271,7 @@ async function promote(packageName, platform, options) {
         await assertAssets(temporary,receipt);
         gh(['release','upload',tag,path.join(temporary,name),'--repo',repo],{timeout:1800000});
       }
-      const draft = api(`repos/${repo}/releases/tags/${tag}`);
+      const draft = releaseAt(repo,tag);
       need(draft.assets?.length === names.length,'publication-unverified');
       publication(draft,receipt,true);
       gh(['release','edit',tag,'--repo',repo,'--draft=false','--latest=true']);
