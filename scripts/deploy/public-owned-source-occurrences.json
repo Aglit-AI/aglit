@@ -1,0 +1,60 @@
+{
+  "kind": "aglit-public-owned-source-occurrences-v1",
+  "version": 1,
+  "observationSource": "cb59042de7738fddaffdc3aa94ca47c2149af9f3",
+  "sourceAlsoVerifiedAt": "337adb2cc37b00408c9caf58eaa89b3196c5c6ae",
+  "logicalMembers": [
+    "resources/app.asar.unpacked/dist-electron/desktop-app/electron/main.js",
+    "Contents/Resources/app.asar.unpacked/dist-electron/desktop-app/electron/main.js"
+  ],
+  "rules": [
+    {
+      "role": "tool-git-author",
+      "category": "email-address",
+      "sourcePath": "packages/desktop-app/api/src/services/tool/shared/tool-git.ts",
+      "sourceBlobSha256": "58bee910965039e256a55e24bb5502132c6cd59560a7233cf1d9031d63bcd44a",
+      "sourceLine": 88,
+      "matchSha256": "3ca667fb1eb23c7e57b35c2e70a819be1ec4b3cd387fc1e241b6d0e5f69beb02",
+      "matchBytes": 21,
+      "context": "dir:r,filepath:c});let o=t||`Version ${e}`,s=new Date().toISOString(),a=await NG.default.commit({fs:NB,dir:r,message:o,author:{name:\"Aglit Tool Builder\",email:\"tool-builder@aglit.ai\",timestamp:Date.now()}});return console.log(`\\u{1F4DD} [tool-git] Created commit ${a} for version ${e} at ${r}`),{oid:a,timestamp:s}}var NB,iur,NG,wtt=L(()=>{\"",
+      "contextSha256": "35f530e9520a60dd585b78d0a971a8bf86eaac39d5baa70986732a1881df0881",
+      "matchOffset": 160
+    },
+    {
+      "role": "reserved-websocket-fallback",
+      "category": "email-address",
+      "sourcePath": "packages/desktop-app/api/src/remote-access-server.ts",
+      "sourceBlobSha256": "71fab9e45a24154d8d3d2ad8e014c5aa41b1493ba0754007f84863e239720b60",
+      "sourceLine": 3158,
+      "matchSha256": "ab5ce17225ea9b05323e1e91f97f91738ba9fafb5cc9b3beb9233f3a70543bb9",
+      "matchBytes": 31,
+      "context": "(y&&v&&w),b=m.searchParams.get(\"e2e\")===\"1\";try{let S=Ip.container.resolve(ns),I=d.headers[\"x-aglit-user-email\"]?.trim()||m.searchParams.get(\"email\")?.trim()||\"websocket-session@local.invalid\",P=d.headers[\"x-aglit-client-instance\"]?.trim()||m.searchParams.get(\"clientInstanceId\")?.trim()||void 0,k=null,E;if(h){let _=await S.validateSessionToken({sess",
+      "contextSha256": "608c6b6d1a216b51ced213358575e902acbb43bad601a8555a530789a94d025e",
+      "matchOffset": 160
+    },
+    {
+      "role": "telemetry-template-boundary",
+      "category": "developer-profile",
+      "sourcePath": "packages/desktop-app/api/src/services/core/telemetry-proxy-service.ts",
+      "sourceBlobSha256": "cf95490cf5a2dbb0b40bafa257f5d18ca3e3232a7b80b481b78f317cbae9d184",
+      "sourceLine": 61,
+      "matchSha256": "ccbb17dec64ee3f15cbad84ef8baeca00675186d6af5c4d08e2b444a467ea83f",
+      "matchBytes": 24,
+      "context": "s.RESPOND_TO_USER_MESSAGE_TAG=\"telemetry_kind:respond_to_user_message\"}buildTelemetryEndpoints(){let e=ake().replace(/\\/+$/,\"\");return Array.from(new Set([`${e}/users/telemetry`,`${e}/telemetry`]))}normalizeTelemetryValue(e,t=120){if(typeof e==\"string\"){let i=e.trim();if(i.length>0)return i.slice(0,t)}return typeof e==\"number\"||typeof e==\"boo",
+      "contextSha256": "9417bb8c90222ba4322216a05652bea56fa5dff0e891c15a840f56cc5e9f78a7",
+      "matchOffset": 160
+    },
+    {
+      "role": "startup-log-template-boundary",
+      "category": "developer-profile",
+      "sourcePath": "packages/desktop-app/electron/main.ts",
+      "sourceBlobSha256": "fb0ed329d45bacce7d41c0f7467df6288feda533d3b26193f00a265e4e744eef",
+      "sourceLine": 9472,
+      "matchSha256": "0809f6da265b7bfc27278a08a86898ab6c62c60ed0c7c111c047907fae87b1c1",
+      "matchBytes": 25,
+      "context": "eck: http://${Gi}:${fo}/health`),console.log(`\\u{1F916} Agent endpoints: http://${Gi}:${fo}/agents/*`),console.log(`\\u{1F464} User endpoints: http://${Gi}:${fo}/users/*`),console.log(`\\u{1F4AC} Chat endpoints: http://${Gi}:${fo}/chats/*`),console.log(`\\u{1F9E0} Model endpoints: http://${Gi}:${fo}/models/*`),console.log(`\\u{1F310} Proxy endpoin",
+      "contextSha256": "261b345310e647b811b333a54678ab53d732ea205f035e6b7b8cf4675a68541e",
+      "matchOffset": 160
+    }
+  ]
+}
