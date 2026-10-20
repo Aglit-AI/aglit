@@ -642,6 +642,17 @@ final class RetainedFactoryMaterial {
     func check() throws { for (fd, name, stamp) in held { try stable(fd, name, stamp) } }
 }
 
+func originalFactoryProfile(clone: String, vm: String) throws -> String {
+    guard let account = getpwuid(getuid()) else { throw rejectedLifetime() }
+    let profile = String(cString: account.pointee.pw_dir) + "/Library/Application Support/Aglit Customer Host"
+    let restore = URL(fileURLWithPath: clone).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+    let restoreId = restore.lastPathComponent
+    try need(matches(restoreId, "^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$") && matches(vm, "^aglit-[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$"))
+    try need(clone == profile + "/customer-mac-factory-v1/" + restoreId + "/tart/vms/" + vm)
+    for name in [profile, profile + "/customer-mac-factory-v1", restore.path] { _ = try directory(name) }
+    return profile
+}
+
 func runGuardian(parent: NativeProcess, bundle: String, ownPath: String, retained: Bool = false) throws {
     lifetimeDiagnosticPhase = .event_queue
     let queue = kqueue(); try need(queue >= 0); defer { close(queue) }; try need(fcntl(queue, F_SETFD, FD_CLOEXEC) == 0)
@@ -669,12 +680,13 @@ func runGuardian(parent: NativeProcess, bundle: String, ownPath: String, retaine
     let cloneURL = URL(fileURLWithPath: clone)
     try need(cloneURL.lastPathComponent == vm && cloneURL.deletingLastPathComponent().lastPathComponent == "vms" && cloneURL.deletingLastPathComponent().deletingLastPathComponent().lastPathComponent == "tart")
     let home = cloneURL.deletingLastPathComponent().deletingLastPathComponent().path
-    let profile = URL(fileURLWithPath: home).deletingLastPathComponent().path
+    let profile = try originalFactoryProfile(clone: clone, vm: vm)
+    let restoreDirectory = URL(fileURLWithPath: home).deletingLastPathComponent().path
     let retainedMaterial = retained ? try RetainedFactoryMaterial(profile: profile, currentBundle: bundle, catalogHash: catalogHash, vm: vm, clone: clone, configurationHash: configurationHash, parent: parent) : nil
     let materialBundle = retainedMaterial?.bundle ?? bundle
     let holdFile = URL(fileURLWithPath: home).deletingLastPathComponent().path + "/update-continuation.json"
     lifetimeDiagnosticPhase = .clone_directories
-    let heldDirectories = try [home, cloneURL.deletingLastPathComponent().path, clone].map { ($0, try directory($0)) }
+    let heldDirectories = try [profile, profile + "/customer-mac-factory-v1", restoreDirectory, home, cloneURL.deletingLastPathComponent().path, clone].map { ($0, try directory($0)) }
     lifetimeDiagnosticPhase = .config_file
     let config = clone + "/config.json"; let (configFD, configStamp) = try regular(config, maximum: 65536, privateFile: true); defer { close(configFD) }
     lifetimeDiagnosticPhase = .tart_file
@@ -905,7 +917,6 @@ func runGuardian(parent: NativeProcess, bundle: String, ownPath: String, retaine
                 let previous = try hostEntry(ownerBundle)
                 try need(frame["nextSourceCommit"] as? String != previous.0 && frame["nextVersion"] as? String != previous.1)
                 try custody(); try vmLive(); if endpoint == nil { endpoint = try UpdateEndpoint() }
-                let profile = URL(fileURLWithPath: home).deletingLastPathComponent().path
                 let originalMaterial = ["originalBundle": try originalBundle(), "catalogPath": try material(catalogFD, catalogPath, catalogStamp), "catalogSha256": catalogHash, "tartExecutable": try material(tartFD, executable, tartStamp)]
                 let handoff = try WarmHostHandoff(frame: frame, profile: profile, endpoint: endpoint!.path, owner: currentOwner, nonce: nonce, originalMaterial: originalMaterial)
                 // From the first external ledger write onward, uncertainty is a
@@ -994,8 +1005,9 @@ func runProxy(parent: NativeProcess, bundle: String, standby: Bool = false) thro
     let clone = input["cloneDirectory"] as! String; let nonce = input["nonce"] as! String; let config = input["configurationSha256"] as! String; let vm = input["vmId"] as! String
     try need(matches(nonce,"^[0-9a-f]{64}$") && matches(config,"^[0-9a-f]{64}$") && URL(fileURLWithPath:clone).lastPathComponent == vm && clone.hasSuffix("/tart/vms/"+vm))
     _ = try directory(clone)
-    let profile = URL(fileURLWithPath:clone).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent().path
-    let record = standby ? URL(fileURLWithPath: bundle).deletingLastPathComponent().path + "/guardian-warm-armed.json" : profile + "/update-continuation.json"
+    let restoreDirectory = URL(fileURLWithPath:clone).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent().path
+    let profile = standby ? try originalFactoryProfile(clone: clone, vm: vm) : restoreDirectory
+    let record = standby ? URL(fileURLWithPath: bundle).deletingLastPathComponent().path + "/guardian-warm-armed.json" : restoreDirectory + "/update-continuation.json"
     let (fd,stamp) = try regular(record,maximum:8192,privateFile:true); defer {close(fd)}
     guard let hold = try JSONSerialization.jsonObject(with:readHeld(fd,maximum:8192)) as? [String:Any], let endpoint = hold["endpoint"] as? String, let guardianPid = hold["guardianPid"] as? Int32, let session = hold["sessionId"] as? String else {throw rejectedLifetime()}
     let entry = try hostEntry(bundle)
