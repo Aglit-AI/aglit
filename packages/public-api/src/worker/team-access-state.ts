@@ -100,6 +100,7 @@ export type TeamOperation = {
     | 'reject_invite'
     | 'revoke'
     | 'retry_invitation'
+    | 'resend_invitation'
     | 'claim_delivery'
     | 'finish_delivery';
   email: string;
@@ -380,6 +381,18 @@ export function applyTeamOperation(
     return policy;
   }
   if (!target) throw new TeamPolicyError('Invitation not found', 400);
+  if (op.action === 'resend_invitation') {
+    if (target.status !== 'pending')
+      throw new TeamPolicyError('Only a pending invitation can be resent', 409);
+    if (target.delivery === 'sending' && now - (target.deliveryStartedAt ?? now) < 60_000)
+      throw new TeamPolicyError('This invitation is still sending. Refresh before trying again.', 409);
+    // An explicit resend keeps the acceptance link and membership unchanged.
+    // The subsequent atomic delivery claim prevents concurrent Gmail sends.
+    target.invitationId ??= crypto.randomUUID();
+    target.delivery = 'not_sent';
+    target.deliveryError = undefined;
+    return policy;
+  }
   if (op.action === 'retry_invitation') {
     if (target.status !== 'pending' || target.delivery !== 'failed')
       throw new TeamPolicyError(
@@ -656,7 +669,7 @@ export class TeamAccessState {
             requests.push(archived);
         }
         let result = applyTeamOperation(policy, body.team, body.operation);
-        if (['invite', 'revoke', 'retry_invitation'].includes(operation.action) && before !== JSON.stringify(policy))
+        if (['invite', 'revoke', 'retry_invitation', 'resend_invitation'].includes(operation.action) && before !== JSON.stringify(policy))
           await transaction.put(`access-audit:v1:${crypto.randomUUID()}`, {
             action: operation.action, actor: normalizedEmail(operation.email), at: new Date().toISOString(),
             previousPolicy: before ? JSON.parse(before) : null, nextPolicy: structuredClone(policy),

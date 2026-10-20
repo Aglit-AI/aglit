@@ -5,5 +5,6 @@ export const appStyle = `
 `;
 
 export const stageActivityStyle = `
+.stage-cd{display:inline-block;margin-top:14px;line-height:1.4;letter-spacing:0}
 .stage-activity{display:flex!important;align-items:center;gap:8px}.stage-activity:before{content:"";width:7px;height:7px;border-radius:50%;background:#16a34a;animation:stage-pulse 1.2s ease-in-out infinite}.release-stage.is-running{border-color:#86efac;background:#f0fdf4}.release-stage.is-running:after{content:"";position:absolute;bottom:0;left:0;width:36%;height:2px;background:#16a34a;animation:stage-sweep 1.6s ease-in-out infinite alternate}@keyframes stage-pulse{50%{opacity:.35;transform:scale(1.35)}}@keyframes stage-sweep{from{transform:translateX(-100%)}to{transform:translateX(280%)}}@media(prefers-reduced-motion:reduce){.release-stage.is-running:after,.stage-activity:before{animation:none}}
 `;

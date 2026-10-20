@@ -74,6 +74,25 @@ export async function teamManagementBrowser(management: typeof managementCompone
       append(card, heading, agents);
       const write = async (body: Record<string, unknown>, revision = team.revision) => request({ ...body, teamId: team.teamId, expectedRevision: revision }) as Promise<Team>;
       const finish = async (result: Team) => { await load(); if (current()) message.textContent = result.invitationWarning ?? ''; };
+      let sending = false;
+      const sendInvitation = async (recipient: string, action: 'invite' | 'resend_invitation') => {
+        if (sending) return;
+        sending = true;
+        message.textContent = 'Sending invitation to ' + recipient + '…';
+        try {
+          const result = await write({ action, email: recipient });
+          await load();
+          if (current()) {
+            const updated = result.members.find(member => member.email === recipient);
+            message.textContent = result.invitationWarning ?? (updated?.delivery === 'sent'
+              ? 'Invitation sent to ' + recipient + '. They can accept it using that email address.'
+              : 'The invitation email could not be confirmed. Refresh before using Resend.');
+          }
+        } catch (error) {
+          await load().catch(() => {});
+          message.textContent = error instanceof Error ? error.message : 'Invitation could not finish. Refresh before using Resend.';
+        } finally { sending = false; }
+      };
       if (team.canManage) {
         const form = el('form'); form.className = 'access-add';
         const email = el('input'); email.type = 'email'; email.required = true; email.maxLength = 254; email.placeholder = 'person@example.com'; email.setAttribute('aria-label', team.teamName + ' email');
@@ -84,41 +103,31 @@ export async function teamManagementBrowser(management: typeof managementCompone
           const recipient = email.value.trim().toLowerCase();
           const existing = team.members.find(member => member.email === recipient);
           if (existing?.status === 'accepted') { message.textContent = 'This person already has team access.'; return; }
-          if (existing?.status === 'pending' && existing.delivery === 'sent') { message.textContent = 'Invitation already sent. This person still needs to accept it.'; return; }
-          if (existing?.status === 'pending' && (existing.delivery === 'uncertain' || existing.delivery === 'sending')) {
-            message.textContent = 'Delivery may already be in progress. Check the sender’s Sent mail before trying again.'; return;
-          }
-          save.disabled = true; save.textContent = 'Sending…'; message.textContent = 'Sending invitation to ' + recipient + '…';
+          if (sending) return;
+          save.disabled = true; save.textContent = 'Sending…';
           try {
-            const result = await write({ action: existing?.status === 'pending' && existing.delivery === 'failed' ? 'retry_invitation' : 'invite', email: recipient });
-            await load();
-            if (current()) {
-              const updated = result.members.find(member => member.email === recipient);
-              message.textContent = result.invitationWarning ?? (updated?.delivery === 'sent'
-                ? 'Invitation sent to ' + recipient + '. They can accept it using that email address.'
-                : updated?.delivery === 'failed' ? 'Email delivery failed. Check the sender, then enter this email to retry.'
-                : updated?.delivery === 'uncertain' ? 'Delivery is uncertain. Check Sent before trying again.'
-                : 'Invitation saved, but email delivery is not confirmed. Refresh to check its status.');
-            }
-          } catch (error) { await load().catch(() => {}); message.textContent = error instanceof Error ? error.message : 'Invitation could not finish'; }
+            await sendInvitation(recipient, existing?.status === 'pending' ? 'resend_invitation' : 'invite');
+          }
           finally { save.disabled = false; save.textContent = 'Send invitation'; }
         };
       }
       const tableWrap = el('div'); tableWrap.className = 'access-table-wrap';
       const table = el('table'); table.className = 'access-table'; table.setAttribute('aria-label', team.teamName + ' members');
-      const head = el('tr'); append(head, el('th', 'Person'), el('th', 'Acceptance'), el('th', 'Invitation'), el('th', 'Actions'));
+      const head = el('tr'); append(head, el('th', 'Person'), el('th', 'Acceptance'), el('th', 'Actions'));
       const thead = el('thead'); append(thead, head); const tbody = el('tbody'); append(table, thead, tbody); append(tableWrap, table); append(card, tableWrap);
       const rows: { node: HTMLElement; text: string }[] = [];
       for (const member of team.members) {
         const row = el('tr'), person = el('td', member.email);
         if (member.role === 'team_admin') append(person, el('small', 'Administrator'));
         const status = member.status === 'accepted' ? 'Accepted' : member.status === 'pending' ? 'Not accepted' : 'Revoked';
-        const delivery = member.delivery === 'not_sent' ? 'Not sent yet' : member.delivery === 'sent' ? 'Sent' : member.delivery === 'failed' ? 'Delivery failed' : member.delivery === 'uncertain' ? 'Delivery uncertain · inspect first' : member.delivery === 'sending' ? 'Sending' : '—';
         const acceptance = el('td'), badge = statusBadge(status, 'access-status');
         append(acceptance, badge);
         if (member.acceptedAt && member.status === 'accepted') append(acceptance, el('small', new Date(member.acceptedAt).toLocaleDateString()));
-        append(row, person, acceptance, el('td', member.status !== 'pending' || delivery === '—' ? '' : delivery));
+        append(row, person, acceptance);
         const controls = el('td');
+        if (team.canManage && member.status === 'pending') append(controls, action('Resend', async () => {
+          await sendInvitation(member.email, 'resend_invitation');
+        }));
         if (team.canManage && member.status !== 'revoked' && !(member.role === 'team_admin' && team.members.filter(person => person.role === 'team_admin' && person.status === 'accepted').length === 1)) append(controls, action('Revoke', async () => {
           if (await confirm('Revoke team access?', el('p', 'Remove ' + member.email + ' from ' + team.teamName + ' and all its agents?'), 'Revoke access')) await finish(await write({ action: 'revoke', email: member.email }));
         }));

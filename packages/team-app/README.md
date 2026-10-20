@@ -23,6 +23,19 @@ Team definitions remain simple JSON at
 `packages/pipeline-app/workspaces/aglit/src/workspace.json`. Human grants and
 invitation status are live backend policy, never editable client configuration.
 
+## Invitations
+
+Submitting the email form adds the person and sends the invitation in the same
+request. The list shows Person, Acceptance and Actions; pending members have a
+Resend button. Delivery failures appear in the page message, rather than a
+separate sent-status column. Entering an existing pending email also resends it.
+
+The revision-bound `resend_invitation` operation requires accepted admin access,
+preserves the invitation ID and acceptance link, and rejects an active delivery.
+An explicit resend can recover an older unsent, failed or uncertain attempt.
+The existing atomic delivery claim and attempt-bound completion remain in place.
+Adding or resending never accepts the invitation or grants team access.
+
 ```mermaid
 flowchart LR
   Shared[shared-ui management] --> Teams[team-app renderer]
@@ -35,6 +48,9 @@ flowchart LR
   Read --> Audit[Monitor read audit]
   API --> Write[Fresh accepted-admin authorization]
   Write --> Policy
+  Policy --> Claim[Atomic invitation delivery claim]
+  Claim --> Gmail[Send invitation email]
+  Gmail --> Result[Persist attempt delivery result]
 ```
 
 `pnpm run build` delegates to Public API build, which includes this renderer
