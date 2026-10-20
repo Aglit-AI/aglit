@@ -4,6 +4,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { spawn, execFileSync } = require('node:child_process');
 const { DatabaseSync } = require('node:sqlite');
+const { installSnapshot, sameInstall } = require('./package-cd-install.cjs');
 const { parsePackageCdReport, parsePackageCdGate, packageCdGateKey } = require('../src/package-cd-report.cjs');
 const { resolveCloudflareDeployToken } = require('../../../scripts/deploy/cloudflare-deploy-auth.cjs');
 const { nativePackageManager } = require('../../../scripts/deploy/native-package-manager.cjs');
@@ -139,12 +140,17 @@ async function release(config, target, retry, stopped) {
     state = { ...state, observedSha: sha, signature, phase: 'idle', checkedAt: new Date().toISOString() };
     await save(); return;
   }
-  if (!resuming) state = { id: target.id, package: target.package, sha, signature, deployedSha: state.deployedSha, completedAt: state.completedAt, gateObservations: state.gateObservations, completedStages: [], phase: 'building', startedAt: new Date().toISOString() };
+  if (!resuming) state = { id: target.id, package: target.package, sha, signature, deployedSha: state.deployedSha, completedAt: state.completedAt, gateObservations: state.gateObservations, dependencyInstall: state.dependencyInstall, completedStages: [], phase: 'building', startedAt: new Date().toISOString() };
   await save();
   try {
     if (!resuming) {
-      // pnpm's persistent store handles dependency caching without a second cache protocol.
-      await run(directory, ['--filter', `${pkg.name}...`, 'install', '--frozen-lockfile'], sha);
+      const filter = `${pkg.name}...`;
+      if (!sameInstall(state.dependencyInstall, installSnapshot(directory, filter))) {
+        delete state.dependencyInstall; await save();
+        await run(directory, ['--filter', filter, 'install', '--frozen-lockfile'], sha);
+        const installed = installSnapshot(directory, filter);
+        if (installed) { state.dependencyInstall = installed; await save(); }
+      } else console.log(`${target.id}: dependency inputs and installed layout unchanged; reusing installation`);
       if (stopped()) return;
       console.log(`${target.id}: ${buildScript} ${sha}`);
       await run(directory, ['--dir', target.package, 'run', buildScript], sha);
