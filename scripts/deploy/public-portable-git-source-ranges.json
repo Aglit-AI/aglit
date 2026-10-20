@@ -1,0 +1,154 @@
+{
+  "kind": "aglit-public-portable-git-source-ranges-v1",
+  "version": 1,
+  "platform": "mac",
+  "arch": "arm64",
+  "source": {
+    "url": "https://www.kernel.org/pub/software/scm/git/git-2.56.0.tar.gz",
+    "bytes": 12765691,
+    "sha256": "826817fd3671b8565586d6d49f688298de8354ab11db829c02720e5c74b9b39f",
+    "entries": 5082,
+    "expandedBytes": 50416387
+  },
+  "build": {
+    "producerCommit": "934f072fe11b548901b3004c58f6c3e9fd883cc1",
+    "compileReceiptSha256": "4b3e8ca2650136479d0055852e6d8b02a1fc56711f7b11691e31505e866c2bd1",
+    "signingReceiptSha256": "8d21c1ea7b1c8ecfed40f3576c551e327e8fe306b02ec13157a70ddb7f2f2cc9",
+    "runtimeManifestSha256": "0c61341e9f8016e7dd73c73de020b227ca81017fdf7f2c3d2c742453eaa04829"
+  },
+  "files": [
+    {
+      "path": "bin/git",
+      "bytes": 3910544,
+      "sha256": "ec08e4cbdcffa1b0d63826efa2fcce35985112dc73e2d9d6eecd52ba6676cba0",
+      "emails": [
+        {
+          "offset": 2786424,
+          "bytes": 15,
+          "sha256": "53e6cdc30765aade0129f85e5aeb50124b1d3f5bb9a70373be31e4eb328371e0",
+          "sourcePath": "git-2.56.0/ident.c",
+          "sourceOffset": 10516,
+          "sourceSha256": "8b42255a5ab1eb80c55a0896a5e1f33aea7c2327f50e40101d7fc794f85abb1d"
+        },
+        {
+          "offset": 2861700,
+          "bytes": 21,
+          "sha256": "b88315f7c5b88d9f3c15c5a87623969b556de93326fb3b4284eda84fe10d06ea",
+          "sourcePath": "git-2.56.0/builtin/fast-export.c",
+          "sourceOffset": 15584,
+          "sourceSha256": "7640dd9c016f39c3b9a079e35233ddf213a43dc9175640919c2e6bbd1ce8eb5a"
+        },
+        {
+          "offset": 2861740,
+          "bytes": 18,
+          "sha256": "47beba8a7eb79c6027afe724b3300cf012d49ebfa4e559488785ea8d7ce35d49",
+          "sourcePath": "git-2.56.0/builtin/fast-export.c",
+          "sourceOffset": 14227,
+          "sourceSha256": "7640dd9c016f39c3b9a079e35233ddf213a43dc9175640919c2e6bbd1ce8eb5a"
+        },
+        {
+          "offset": 3118500,
+          "bytes": 15,
+          "sha256": "53e6cdc30765aade0129f85e5aeb50124b1d3f5bb9a70373be31e4eb328371e0",
+          "sourcePath": "git-2.56.0/ident.c",
+          "sourceOffset": 10516,
+          "sourceSha256": "8b42255a5ab1eb80c55a0896a5e1f33aea7c2327f50e40101d7fc794f85abb1d"
+        },
+        {
+          "offset": 3193658,
+          "bytes": 19,
+          "sha256": "6d8e18003313f8f4f32c31c8fde6d169d3afa4bf192c9ca960c4972895f29a45",
+          "sourcePath": "git-2.56.0/git-compat-util.h",
+          "sourceOffset": 542,
+          "sourceSha256": "48eff7dfde9977c73dced41b86a18afeb92373fe9c71a5bb3559804bc40e54a5"
+        },
+        {
+          "offset": 3244042,
+          "bytes": 19,
+          "sha256": "6d8e18003313f8f4f32c31c8fde6d169d3afa4bf192c9ca960c4972895f29a45",
+          "sourcePath": "git-2.56.0/git-compat-util.h",
+          "sourceOffset": 542,
+          "sourceSha256": "48eff7dfde9977c73dced41b86a18afeb92373fe9c71a5bb3559804bc40e54a5"
+        }
+      ]
+    },
+    {
+      "path": "libexec/git-core/git-remote-http",
+      "bytes": 2376592,
+      "sha256": "a8de15b3ccd30434841335b0a843d0b9e7a76fd5d0f95fa4b685547831f99bf8",
+      "emails": [
+        {
+          "offset": 1703544,
+          "bytes": 15,
+          "sha256": "53e6cdc30765aade0129f85e5aeb50124b1d3f5bb9a70373be31e4eb328371e0",
+          "sourcePath": "git-2.56.0/ident.c",
+          "sourceOffset": 10516,
+          "sourceSha256": "8b42255a5ab1eb80c55a0896a5e1f33aea7c2327f50e40101d7fc794f85abb1d"
+        },
+        {
+          "offset": 1789570,
+          "bytes": 15,
+          "sha256": "53e6cdc30765aade0129f85e5aeb50124b1d3f5bb9a70373be31e4eb328371e0",
+          "sourcePath": "git-2.56.0/ident.c",
+          "sourceOffset": 10516,
+          "sourceSha256": "8b42255a5ab1eb80c55a0896a5e1f33aea7c2327f50e40101d7fc794f85abb1d"
+        },
+        {
+          "offset": 1857430,
+          "bytes": 19,
+          "sha256": "6d8e18003313f8f4f32c31c8fde6d169d3afa4bf192c9ca960c4972895f29a45",
+          "sourcePath": "git-2.56.0/git-compat-util.h",
+          "sourceOffset": 542,
+          "sourceSha256": "48eff7dfde9977c73dced41b86a18afeb92373fe9c71a5bb3559804bc40e54a5"
+        },
+        {
+          "offset": 1907136,
+          "bytes": 19,
+          "sha256": "6d8e18003313f8f4f32c31c8fde6d169d3afa4bf192c9ca960c4972895f29a45",
+          "sourcePath": "git-2.56.0/git-compat-util.h",
+          "sourceOffset": 542,
+          "sourceSha256": "48eff7dfde9977c73dced41b86a18afeb92373fe9c71a5bb3559804bc40e54a5"
+        }
+      ]
+    },
+    {
+      "path": "libexec/git-core/git-remote-https",
+      "bytes": 2376592,
+      "sha256": "cc78f456045b7db5072727ba5e7c88f8f25aad89d7e43be42a1628ba27a72180",
+      "emails": [
+        {
+          "offset": 1703544,
+          "bytes": 15,
+          "sha256": "53e6cdc30765aade0129f85e5aeb50124b1d3f5bb9a70373be31e4eb328371e0",
+          "sourcePath": "git-2.56.0/ident.c",
+          "sourceOffset": 10516,
+          "sourceSha256": "8b42255a5ab1eb80c55a0896a5e1f33aea7c2327f50e40101d7fc794f85abb1d"
+        },
+        {
+          "offset": 1789570,
+          "bytes": 15,
+          "sha256": "53e6cdc30765aade0129f85e5aeb50124b1d3f5bb9a70373be31e4eb328371e0",
+          "sourcePath": "git-2.56.0/ident.c",
+          "sourceOffset": 10516,
+          "sourceSha256": "8b42255a5ab1eb80c55a0896a5e1f33aea7c2327f50e40101d7fc794f85abb1d"
+        },
+        {
+          "offset": 1857430,
+          "bytes": 19,
+          "sha256": "6d8e18003313f8f4f32c31c8fde6d169d3afa4bf192c9ca960c4972895f29a45",
+          "sourcePath": "git-2.56.0/git-compat-util.h",
+          "sourceOffset": 542,
+          "sourceSha256": "48eff7dfde9977c73dced41b86a18afeb92373fe9c71a5bb3559804bc40e54a5"
+        },
+        {
+          "offset": 1907136,
+          "bytes": 19,
+          "sha256": "6d8e18003313f8f4f32c31c8fde6d169d3afa4bf192c9ca960c4972895f29a45",
+          "sourcePath": "git-2.56.0/git-compat-util.h",
+          "sourceOffset": 542,
+          "sourceSha256": "48eff7dfde9977c73dced41b86a18afeb92373fe9c71a5bb3559804bc40e54a5"
+        }
+      ]
+    }
+  ]
+}
