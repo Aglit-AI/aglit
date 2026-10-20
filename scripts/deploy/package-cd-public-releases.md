@@ -28,6 +28,11 @@ The pipeline publishes releases; installed applications own fetching and applyin
 updates through their existing native updater. No pipeline device cohorts or native
 acceptance dispatch are required to publish a package.
 
+Supervised Desktop downloads live under the shared Aglit profile's
+`deploy/managed-updates` directory, matching the stable supervisor's activation
+boundary. A generation's separate Chromium profile is never the update root;
+that profile can change across promotions.
+
 Mac Host installers remain signed and notarized. The Desktop application runs
 inside the VM and requires its Aglit Developer ID signature, without a notary
 ticket. The public Desktop producer, independent publisher and native activation
