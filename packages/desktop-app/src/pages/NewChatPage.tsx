@@ -2761,10 +2761,11 @@ export const NewChatPage = React.memo(function NewChatPage() {
   const streamOnlySessionId = React.useMemo(() => {
     return buildRemoteDesktopStreamSessionId({
       agentId: stableSessionLaunchAgentId,
-      deviceId: effectiveRemoteDeviceId,
+      deviceId: nativeAgent ? null : effectiveRemoteDeviceId,
       remoteScoped: isRemoteScopedRoute,
     });
   }, [
+    nativeAgent,
     effectiveRemoteDeviceId,
     effectiveRemoteWorkspaceTaskScopeId,
     isRemoteScopedRoute,
@@ -2785,7 +2786,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
     [isRemoteScopedRoute]
   );
   const preferredStreamSessionId = activeRouteSessionId ?? draftSessionId ?? streamOnlySessionId;
-  const selectedLiveStreamDeviceId = effectiveRemoteDeviceId;
+  const selectedLiveStreamDeviceId = nativeAgent ? null : effectiveRemoteDeviceId;
   const previousRemoteDeviceIdRef = React.useRef<string | null>(selectedLiveStreamDeviceId);
   React.useEffect(() => {
     const previousDeviceId = previousRemoteDeviceIdRef.current;
@@ -4020,7 +4021,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
           sessionId: trimmedSessionId,
           mode,
           agentId: targetAgentId,
-          deviceId: effectiveRemoteDeviceId,
+          deviceId: nativeAgent ? null : effectiveRemoteDeviceId,
         });
         setCurrentView('new-chat');
         return;
@@ -4031,6 +4032,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
       agentId,
       canUseWindowedOverlay,
       desktopLiveStream,
+      nativeAgent,
       effectiveRemoteDeviceId,
       effectiveRemoteWorkspaceTaskScopeId,
       isCompactStreamViewport,
@@ -4469,7 +4471,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
     ) {
       return;
     }
-    const autostartDeviceId = effectiveRemoteDeviceId || '';
+    const autostartDeviceId = nativeAgent ? '' : effectiveRemoteDeviceId || '';
     const autostartAgentId = sessionLaunchAgentId || agentId;
     const autostartKey = [
       autostartAgentId,
@@ -4755,6 +4757,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
     remoteScopedChatAgentReady,
     remoteScopedAgentReady,
     remoteScopedDesktopStreamAuthReady,
+    nativeAgent,
     effectiveRemoteDeviceId,
     effectiveRemoteWorkspaceTaskScopeId,
     routeChatAgentId,
@@ -4822,7 +4825,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
           sessionLaunchAgentId ||
           agentId;
       if (!targetAgentId) return null;
-      const deviceId = effectiveRemoteDeviceId;
+      const deviceId = nativeAgent ? null : effectiveRemoteDeviceId;
       const shouldUseAutostartLease =
         shouldSuppressErrorToast && (!concreteRouteSessionId || isRemoteScopedRoute);
       const autostartLeaseKey = shouldUseAutostartLease
@@ -5023,6 +5026,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
       getCreatedSessionAgentId,
       isDefaultSelectedWorkspace,
       preservedStreamSessionId,
+      nativeAgent,
       effectiveRemoteDeviceId,
       effectiveRemoteWorkspaceTaskScopeId,
       isRemoteScopedRoute,

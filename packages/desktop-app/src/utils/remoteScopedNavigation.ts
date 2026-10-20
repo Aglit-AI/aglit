@@ -349,6 +349,22 @@ export function navigateToRemoteScopedChatSession(
   }
 ): void {
   const state = useRemoteRouteStore.getState();
+  if (isCustomerHostGuestView()) {
+    const trimmedSessionId = sessionId.trim();
+    if (!trimmedSessionId) return;
+    const trimmedAgentId = typeof options?.agentId === 'string' ? options.agentId.trim() : '';
+    // The native bridge owns the guest; its employee alias stays in chat state,
+    // while in-app navigation must not start remote device bootstrap.
+    state.pushRoute({
+      deviceId: null,
+      view: 'chat',
+      sessionId: trimmedSessionId,
+      mode: options?.mode === 'voice' ? 'voice' : 'text',
+      agentId: trimmedAgentId === ROOT_AGENT_ID ? null : trimmedAgentId || null,
+      sessionInitAgentId: trimmedAgentId || null,
+    });
+    return;
+  }
   const selection = useRemoteWorkspaceSelectionStore.getState();
   const optionDeviceId = typeof options?.deviceId === 'string' ? options.deviceId.trim() : '';
   const deviceId = optionDeviceId || state.deviceId || selection.deviceId;
