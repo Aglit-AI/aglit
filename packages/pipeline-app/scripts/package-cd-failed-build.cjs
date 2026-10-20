@@ -99,15 +99,17 @@ async function preserveClosedCommandFailure({config,target,stateFile,nextSource,
   const previousTarget=targetForSignature(config,target,state.signature);
   const stageIndex=previousTarget.stages.indexOf(state.stage);
   const completed=state.stage==='build'?[]:stageIndex>=0?previousTarget.stages.slice(0,stageIndex):undefined;
+  const historicalHost=process.platform==='darwin'&&target.package==='packages/host-app'&&state.failureCommandClosed===false;
   if (!['build-failed','attention','waiting'].includes(state.phase) || !completed ||
       JSON.stringify(state.completedStages)!==JSON.stringify(completed) || typeof state.error!=='string' || !state.error ||
-      state.failureCommandClosed!==true || state.nativeClosureUnconfirmed===true || state.id!==target.id || state.package!==target.package ||
+      state.failureCommandClosed!==true&&!historicalHost || state.nativeClosureUnconfirmed===true || state.id!==target.id || state.package!==target.package ||
       !commit.test(state.sha||'') || state.sha===nextSource || !instant(state.startedAt) || !instant(state.failedAt) ||
       Date.parse(state.startedAt)>Date.parse(state.failedAt) || state.capacityBeforeFetch===true ||
       state.legacyPublicationSettlement!==undefined || state.legacyStageMigrationRequired===true || !recoveryClosed(state)) return false;
   const signature=releaseSignature(config,target);
   if (typeof assertRecoveryClosed!=='function') throw Error('Original failed command configuration and recovery custody required');
   const owner=canonicalPackageOwner(target);
+  let originalPredecessor;
   function nativeClosure() {
     assertRecoveryClosed();
     if (process.platform==='win32') {
@@ -123,6 +125,7 @@ async function preserveClosedCommandFailure({config,target,stateFile,nextSource,
         Object.keys(previous.closed_predecessors).sort().join(',')!=='count,sha256' || !Number.isSafeInteger(previous.closed_predecessors.count) || previous.closed_predecessors.count<0 ||
         !/^[a-f0-9]{64}$/.test(previous.closed_predecessors.sha256||'') || !instant(previous.created_at) || !instant(previous.finished_at) ||
         Date.parse(previous.created_at)>Date.parse(state.failedAt) || Date.parse(state.failedAt)>Date.parse(previous.finished_at)) throw Error('Exact failed command closure required');
+    originalPredecessor=previous;
     return {kind:'package-dispatch-closed-v1',id:previous.id,owner,targetId:target.id,sourceCommit:admittedSource,packageSourceCommit:previous.source_commit,
       sourceEvidence:previous.target_source_evidence,sourceObservedAt:previous.target_source_observed_at,createdAt:previous.created_at,finishedAt:previous.finished_at,
       worker:{pid:previous.worker_pid,birth:previous.worker_birth,exitCode:previous.exit_code},closedPredecessors:previous.closed_predecessors};
@@ -133,6 +136,9 @@ async function preserveClosedCommandFailure({config,target,stateFile,nextSource,
     files.unchanged(stateFile,original);
   }
   const predecessor=nativeClosure();
+  const preparationProof=()=>historicalHost?require('./package-cd-host-prepackage-failure.cjs').admitHostPrePackageFailure({config,target:previousTarget,state,predecessor:originalPredecessor}):null;
+  const prePackageFailure=preparationProof();
+  if(historicalHost&&!prePackageFailure)return false;
   sourceUnchanged();
   const fingerprint=files.hash(Buffer.from(JSON.stringify([target.id,state.sha,state.stage,state.failedAt,original.sha256,signature])));
   const root=path.join(config.stateDirectory,'recovery','closed-commands',target.id,fingerprint);
@@ -147,13 +153,17 @@ async function preserveClosedCommandFailure({config,target,stateFile,nextSource,
   }
   // Different newer candidates retain separate admissions of the SAME exact
   // archived failure. Stable predecessor fields permit byte-identical restarts.
-  const receipt=Buffer.from(JSON.stringify({kind:'aglit-closed-command-successor-v1',targetId:target.id,package:target.package,sourceCommit:state.sha,
-    stage:state.stage,failedAt:state.failedAt,previousSignature:state.signature,signature,stateFile,stateSha256:original.sha256,nextSource,integration:'requires-normal-exact-fetch-and-fast-forward',predecessor})+'\n');
+  const receipt=Buffer.from(JSON.stringify({kind:prePackageFailure?'aglit-closed-host-prepackage-successor-v1':'aglit-closed-command-successor-v1',targetId:target.id,package:target.package,sourceCommit:state.sha,
+    stage:state.stage,failedAt:state.failedAt,previousSignature:state.signature,signature,stateFile,stateSha256:original.sha256,nextSource,integration:'requires-normal-exact-fetch-and-fast-forward',predecessor,...(prePackageFailure?{prePackageFailure}:{})})+'\n');
   if (receipt.length>65536) throw Error('Bounded closed command archive required');
   const stateArchive=path.join(root,'failed-state.json'),admissionArchive=path.join(root,nextSource+'.'+files.hash(receipt)+'.json');
   let archivedState,archivedAdmission;
   const assertUnchanged=(inspectSource=true)=>{
     if (JSON.stringify(nativeClosure())!==JSON.stringify(predecessor)) throw Error('Closed command predecessor changed');
+    // The original-source proof is archived before the authorized fast-forward.
+    // Afterwards the caller checks the exact newly admitted SHA, while native
+    // lane/predecessor and immutable original state/archive custody stay live.
+    if(inspectSource&&prePackageFailure&&JSON.stringify(preparationProof())!==JSON.stringify(prePackageFailure))throw Error('Historical Host pre-package proof changed');
     sourceUnchanged(inspectSource);
     if(archivedState)files.unchanged(stateArchive,archivedState);
     if(archivedAdmission)files.unchanged(admissionArchive,archivedAdmission);

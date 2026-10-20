@@ -20,7 +20,7 @@ async function prepareNativeBuild(source){
  if(process.platform!=='darwin'||process.arch!=='arm64'||typeof stateDirectory!=='string'||!path.isAbsolute(stateDirectory)||path.resolve(stateDirectory)!==stateDirectory)throw Error('Canonical native Host CD input and state paths are required');
  const native=require('./cd-native-inputs.cjs');
  const admission=await native.admit({package:'packages/host-app',platform:'darwin',buildScript:'build',nativeBuildInput:selector});
- const environment=await native.dependencies({source:root,revision:source,stateDirectory,environment:native.buildEnvironment(process.env,admission),run:async(command,args,options)=>{
+ const preparedTools=await native.dependencies({source:root,revision:source,stateDirectory,environment:native.buildEnvironment(process.env,admission),run:async(command,args,options)=>{
   await admission.verify();
   await new Promise((resolve,reject)=>{
    const child=spawn(command,args,options);child.once('error',reject);
@@ -30,9 +30,9 @@ async function prepareNativeBuild(source){
  await admission.verify();
  // The package command owns its native environment. The controller supplies
  // only the configured descriptor path, never individual input overrides.
- for(const key of Object.keys(process.env))if(!(key in environment))delete process.env[key];
- Object.assign(process.env,environment);
- return admission;
+ for(const key of Object.keys(process.env))if(!(key in preparedTools.environment))delete process.env[key];
+ Object.assign(process.env,preparedTools.environment);
+ return{identity:admission.identity,async verify(){await admission.verify();preparedTools.verify();}};
 }
 function nativeReceiptFile(built){return path.join(path.dirname(built.directory),'host-native-inputs.json');}
 function nativeReceipt(built,identity){return Buffer.from(JSON.stringify({source:built.source,buildReceiptSha256:receiptFiles.hash(Buffer.from(JSON.stringify(built)+'\n')),nativeBuildInputSha256:identity})+'\n');}
@@ -68,6 +68,7 @@ async function main(){
   const continuous=process.env.AGLIT_PACKAGE_CD_SOURCE_COMMIT===source,version=packageVersion(root,'host-app',source,continuous);
   const operation=await receiptCustody.begin({packageName:'host-app',platform,sourceRoot:root,source,version,stateFile:state});
   try{
+   if(nativeAdmission)await nativeAdmission.verify();
    const directory=require('../../../scripts/deploy/build-github-package.cjs').build('host-app',platform,policy,operation.reservation);
    const built={source,version,platform,directory,continuous,windowsSigningPolicy:policy,assets:await assets(directory,version)};
    await operation.publish(built);
