@@ -5,12 +5,15 @@ length and SHA-256. The public API serves that archive at
 `/api/downloads/customer/mac/factories/<sha256>.tvm`. It never redirects to a
 caller-selected URL or exposes general artifact storage access.
 
-The existing private `AGLIT_ARTIFACTS` bucket stores this archive in the fixed
-`desktop/customer-factories/mac/<sha256>/` namespace. The closed
-`customer-mac-factory-publication.schema.json` describes its `manifest.json`.
-Each fixed 64 MiB part lives under `parts/000000`, `parts/000001`, and so on; only
-the final part can be smaller. There is no latest pointer and no public upload
-route. A namespace without an admitted manifest is unavailable.
+GitHub Releases is the only public archive source. The fixed repository is
+`Aglit-AI/host-app-release`. Each archive uses the separate prerelease tag
+`factory-mac-<sha256>` so VM parts never enter an installer version's closed asset
+inventory or its updater feed. Its only assets are `factory-manifest.json` and
+`factory-000000.part`, `factory-000001.part`, and so on. Each part is 128 MiB;
+only the final part can be smaller. The unchanged 64 GiB archive bound fits at
+most 512 parts plus the manifest, within [GitHub’s 1,000-asset release limit](https://docs.github.com/en/repositories/releasing-projects-on-github/about-releases). The closed
+`customer-mac-factory-publication.schema.json` defines the manifest. There is no
+latest pointer or public upload route. Missing/unpublished manifests are unavailable.
 
 The manifest is the publisher's commit record. The release producer must admit
 the actual signed native qualification observation and its bound first/cold
@@ -45,15 +48,22 @@ failed cleanup remains evidence and cannot become publication readiness.
 Failed or missing native observations/completion reject before credentials or
 output creation. Plan performs native admission and hashing without cloud writes.
 
-`--stage` uploads fixed parts privately through existing machine Cloudflare
-authority and reads every part back. `--publish` performs the same work, repeats
-native admission, then commits the manifest with S3 `If-None-Match: *`. Existing
-objects are accepted only when their complete bytes are identical; a timeout is
-uncertain and preserves all inputs. This creates no IAM grants or credentials.
-The final record is never written ahead of verified parts. After commitment,
-the producer streams and hashes the real public HTTPS archive before recording
-`published-https-bytes-verified`. A missing deployment or interrupted readback
-leaves the committed record and original candidate available for exact resumption.
+`--stage` uploads parts to a private GitHub draft using the existing machine's
+GitHub login and reads every part back. `--publish` repeats the native admission,
+uploads and reads back the final manifest, then publishes that exact draft as a
+prerelease. It verifies the fixed repository identity and empty-source main tree;
+release tags point only to that public empty-tree commit. No source files, private
+history, identity material or helper binaries are uploaded. No credential or IAM
+grant is created. GitHub authentication is confined to its API/upload hosts and
+never sent to its public asset CDN.
+
+Existing assets are accepted only when their complete bytes are identical; they
+are never overwritten or deleted. A timeout preserves the original inputs and
+any draft/public release for exact resumption. The final manifest is never written
+ahead of verified parts. After publication the producer streams and hashes the
+real public HTTPS archive before recording `published-https-bytes-verified`.
+A missing API deployment or interrupted final readback cannot become a verified
+publication receipt. Plan remains read-only and requires no GitHub authentication.
 
 Stage/publish retain a new private `customer-factory-publication-<uuid>` directory
 with the catalog, exact admitted native helpers, build-only bundle manifest and
@@ -63,7 +73,7 @@ volume-owner evidence. No independent proof or runtime-readiness claim is invent
 The CLI uses the existing heavy-work lease and low-resource runner. It neither
 starts a VM nor modifies or deletes any original input.
 
-The handler reads at most 256 KiB of manifest data and streams one R2 body at a
+The handler reads at most 256 KiB of manifest data and streams one GitHub asset body at a
 time under consumer backpressure. It checks each part's byte length and SHA-256
 and the complete archive's length and SHA-256. A missing, truncated or corrupt
 part errors the stream. Disconnect cancels the active body, including a part
@@ -74,7 +84,8 @@ limits remain separate from the factory's 64 GiB bound.
 The OpenAPI contract declares this exact GET as a metadata-free exception. The
 consolidated parent authentication boundary admits only lowercase digest names
 and the `.tvm` suffix; other methods and arbitrary paths retain default-deny
-authentication. Unknown queries reject before storage reads.
+authentication. Unknown queries reject before GitHub reads. No R2 binding, fallback or arbitrary
+asset URL is used by this route.
 
 Validate with canonical public API generation, a focused TypeScript compilation
 of `customer-factory-download.ts`, CJS syntax checking, and actual public
