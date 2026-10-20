@@ -558,6 +558,16 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
           return;
         }
         if (!sourceChanged && errorName === 'NotAllowedError' && speakerAudioEnabledRef.current) {
+          // Audible autoplay can be denied after asynchronous renegotiation.
+          // Keep desktop video moving while the control resets for a user retry.
+          applyWebRtcMediaElementAudioState(video, false);
+          try {
+            void video.play().catch(error => {
+              console.warn('[WebRTCLiveStreamPlayer] Muted playback retry failed:', error);
+            });
+          } catch (error) {
+            console.warn('[WebRTCLiveStreamPlayer] Muted playback retry failed:', error);
+          }
           onAudioPlaybackBlocked?.();
         }
         console.warn(warningMessage, details);

@@ -42,7 +42,15 @@ Use this skill when desktop streams are frozen, black, delayed, not interactive,
 - Prefer high-quality text-legible streams with responsive input over aggressive CPU/GPU reduction.
 - Track initial connection latency separately from steady-state latency.
 
-## Playwright Assertions
+## Audio checks
+
+- Speaker preference must participate in both viewer negotiation and local capture keys, including the registered primary laptop. Unmuting a video-only stream cannot add sound.
+- Use native system loopback for speakers. An input named BlackHole may contain another viewer's forwarded microphone; neither a virtual label nor the default microphone proves system output.
+- A viewer mic must feed an explicit installed virtual cable output, with the remote app recording its paired input. Default speaker playback does not provide microphone redirection. Reject foreign-device targets before touching the primary laptop's output.
+- Keep media detached and muted until output routing succeeds. Recheck session ownership after async capture/routing and stop late captures. Audio warnings must preserve live video; if audible autoplay is denied, retry muted and require a user speaker retry.
+- Source and compiler checks cannot prove that sound reaches the viewer or that a remote app records the forwarded mic. Validate those directions on the actual built desktop and an authorized physical viewer before claiming live acceptance. Never use mobile simulators.
+
+## Viewer telemetry
 
 Use page evaluation to collect:
 

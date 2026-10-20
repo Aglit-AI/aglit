@@ -238,9 +238,10 @@ const VisibleWebRTCLiveStreamWindow = memo(function VisibleWebRTCLiveStreamWindo
     setViewerMicrophoneEnabled(false);
   }, []);
   const handleAudioPlaybackBlocked = useCallback(() => {
+    setSpeakerAudioEnabled(false);
     handleAudioWarning(
       'speaker',
-      'Audio playback was blocked. Turn speaker audio off and on to try again.'
+      'Audio playback was blocked. Turn speaker audio on to try again.'
     );
   }, [handleAudioWarning]);
   useEffect(() => {
