@@ -184,6 +184,8 @@ export function pipelineBrowser(cleanupCompleted: PipelineCleanupCompleted, inde
     const workflowSteps=(deployment:Job|undefined)=>{const latest=new Map<string,Job>();for(const job of deployment?observedJobs.filter(j=>j.workflowForDeploy===deployment.id):[]){const key=job.action+':'+job.deviceIds.join(',');if(!latest.has(key))latest.set(key,job);}return [...latest.values()];};
     const failedWorkflowSteps=(deployment:Job|undefined)=>deployment?.state==='queued'
       ? workflowSteps(deployment).filter(step=>!deployment.workflowBypasses?.some(bypass=>bypass.workflowId===step.id)&&workflowFailed(step)) : [];
+    const stageDisabled=(flow:typeof packages[number],channel:'canary'|'production')=>
+      data.policies?.some(policy=>policy.flowId===flow.id&&policy.channel===channel&&policy.revision>0&&policy.deployEnabled===false)===true;
     const flowCd=(flow:typeof packages[number])=>{
       const deployments=flow.id==='desktop'
         ? (flow.package.deploymentTarget==='host-controller'?hostJobs:observedJobs).filter(job=>!job.flowId&&
@@ -191,7 +193,8 @@ export function pipelineBrowser(cleanupCompleted: PipelineCleanupCompleted, inde
         : observedJobs.filter(job=>job.action==='resource-release'&&job.flowId===flow.id&&!job.compileOnly&&!job.listenerUpdateOnly);
       const failures=deployments.flatMap(failedWorkflowSteps);
       const reasons=failures.map(step=>'Workflow failed: '+step.action+' · '+step.deviceIds.map(id=>migrationDevices.find(device=>device.deviceId===id)?.name||id).join(', '));
-      return {blocked:failures.length>0,title:[...new Set(reasons)].join('\n')||'No failed workflow is blocking deployment.'};
+      for(const channel of ['canary','production'] as const)if(stageDisabled(flow,channel))reasons.push((channel==='canary'?'Staging':'Production')+' progression explicitly disabled');
+      return {blocked:reasons.length>0,title:[...new Set(reasons)].join('\n')||'No disabled progression or failed workflow is blocking deployment.'};
     };
     const hostPage=selectedFlow?.package.deploymentTarget==='host-controller';
     const deploymentTarget=selectedFlow?.package.deploymentTarget??'guest-desktop';
@@ -226,8 +229,9 @@ export function pipelineBrowser(cleanupCompleted: PipelineCleanupCompleted, inde
       const stages=element('div',undefined,'stages');append(stages,sourceRoot);append(row,stages);append(root,row);
       for(const channel of ['canary','production'] as const){
         const policy=data.policies?.find(p=>p.flowId===flow.id&&p.channel===channel)||{flowId:flow.id,channel,revision:0,deployEnabled:false,rollbackEnabled:false,autoRollbackEnabled:false,autoDeployEnabled:false,steps:[],approvals:[]};
-        const arrow=button('→',async()=>editTransition(policy,flow.id==='desktop'?releases:observedJobs.filter(j=>j.action==='resource-release'&&j.flowId===flow.id&&(j.channel===channel||flow.id==='mobile'&&(j.pairedMobileRelease||j.submitForReview))&&j.state==='queued'),devicesInChannel(channel),data,deploymentTarget));arrow.className='arrow '+(policy.deployEnabled?'enabled':'');arrow.setAttribute('aria-label',(channel==='canary'?'Source to Staging':'Staging to Production')+' transition — '+(policy.deployEnabled?'enabled':'disabled'));arrow.title='Enable / disable deploys and rollbacks';const connector=element('div',undefined,'connector');append(connector,arrow,element('small',policy.deployEnabled?'Enabled':'Disabled'));append(stages,connector);
-        const stage=element('div',undefined,'stage '+(channel==='production'?'production':''));const stageHeading=element('div',undefined,'stage-heading');append(stageHeading,element('h3',channel==='canary'?'Staging':'Production'),element('small',policy.deployEnabled?'Deploys enabled':'Deploys disabled'));const deployment=flow.id==='desktop'?deploymentFor(channel):observedJobs.find(j=>j.action==='resource-release'&&!j.compileOnly&&j.flowId===flow.id&&j.channel===channel);
+        const disabled=stageDisabled(flow,channel);
+        const arrow=button('→',async()=>editTransition(policy,flow.id==='desktop'?releases:observedJobs.filter(j=>j.action==='resource-release'&&j.flowId===flow.id&&(j.channel===channel||flow.id==='mobile'&&(j.pairedMobileRelease||j.submitForReview))&&j.state==='queued'),devicesInChannel(channel),data,deploymentTarget));arrow.className='arrow '+(policy.deployEnabled?'enabled':'');arrow.setAttribute('aria-label',(channel==='canary'?'Source to Staging':'Staging to Production')+' transition — '+(policy.deployEnabled?'enabled':'disabled'));arrow.title='Enable / disable deploys and rollbacks';const connector=element('div',undefined,'connector');append(connector,arrow,element('small',disabled?'Blocked':policy.deployEnabled?'Enabled':'Not configured',disabled?'status blocked':''));append(stages,connector);
+        const stage=element('div',undefined,'stage '+(channel==='production'?'production':''));const stageHeading=element('div',undefined,'stage-heading');append(stageHeading,element('h3',channel==='canary'?'Staging':'Production'),element('small',disabled?'Blocked':policy.deployEnabled?'Deploys enabled':'Not configured',disabled?'status blocked':''));const deployment=flow.id==='desktop'?deploymentFor(channel):observedJobs.find(j=>j.action==='resource-release'&&!j.compileOnly&&j.flowId===flow.id&&j.channel===channel);
         const failedWorkflow=failedWorkflowSteps(deployment).length>0;
         if(failedWorkflow)append(stageHeading,statusBadge('Workflow failed','status failed'));
         append(stage,stageHeading);const cards=element('div',undefined,'resources');append(stage,cards);const stageColumn=element('div',undefined,'stage-column '+(channel==='production'?'production':''));append(stageColumn,stage);append(stages,stageColumn);
