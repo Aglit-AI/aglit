@@ -4705,3 +4705,12 @@ html.aglit-mobile-webview-embed[data-aglit-mobile-chat-viewport="true"]:not(
   min-height: 0 !important;
   overflow: hidden !important;
 }
+
+/* The keyboard replaces the home-bar area already excluded by the visible
+   viewport. Keep its safe-area reserve only while the keyboard is closed. */
+html.aglit-mobile-webview-embed[data-aglit-mobile-chat-viewport='true'][data-aglit-new-chat-keyboard-visible='true']:not(
+    [data-aglit-mobile-stream-fullscreen='true']
+  )
+  .aglit-new-chat-main-shell-padded {
+  padding-bottom: 0;
+}
