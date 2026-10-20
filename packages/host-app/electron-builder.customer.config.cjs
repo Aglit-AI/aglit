@@ -31,6 +31,8 @@ if(trustBytes)require(path.join(controller.app,'controller/baseline-admission.cj
 const trustResources=trustPath?[{from:trustPath,to:'customer-guest-release-trust.json'}]:[];
 
 const baseline=managed?null:require(path.join(controller.app,'controller/baseline-admission.cjs')).parseCustomerGuestBaseline(JSON.parse(baselineBytes));
+const vendorBootstrap=vendor?require('../../scripts/deploy/customer-mac-vendor-bootstrap.cjs').admitCustomerMacVendorBootstrap(input('AGLIT_CUSTOMER_VENDOR_BOOTSTRAP_MANIFEST')):null;
+if(vendorBootstrap)process.once('exit',()=>vendorBootstrap.close());
 const guestArchive=Object.hasOwn(process.env,'AGLIT_CUSTOMER_MAC_GUEST_ARCHIVE')?admitCustomerMacBundledGuest(input('AGLIT_CUSTOMER_MAC_GUEST_ARCHIVE'),baseline):null;
 if(guestArchive)process.once('exit',()=>guestArchive.close());
 const exclusionsBytes=managed?null:read(exclusionsPath,262144),exclusions=managed?null:JSON.parse(exclusionsBytes);
@@ -42,8 +44,6 @@ for(const key of exclusions.publicKeys)if(typeof key!=='string'||!key.startsWith
 const {admitCustomerMacFactoryBundle,hasHardenedCodeDirectory,customerMacPublisherRequirement}=require('../../scripts/deploy/customer-mac-factory-bundle.cjs');
 const parsers=require(path.join(controller.app,'controller/factory-admission.cjs'));
 const factory=managed||vendor?null:admitCustomerMacFactoryBundle(input('AGLIT_CUSTOMER_MAC_FACTORY_BUNDLE_MANIFEST'),entry.sourceCommit,parsers);
-const vendorBootstrap=vendor?require('../../scripts/deploy/customer-mac-vendor-bootstrap.cjs').admitCustomerMacVendorBootstrap(input('AGLIT_CUSTOMER_VENDOR_BOOTSTRAP_MANIFEST')):null;
-if(vendorBootstrap)process.once('exit',()=>vendorBootstrap.close());
 const restoreManifest=managed?null:input('AGLIT_CUSTOMER_RESTORE_HELPER_MANIFEST'),restoreBytes=managed?null:read(restoreManifest,16384),restore=managed?null:validate(restoreSchema,JSON.parse(restoreBytes));
 const restorePath=managed?null:path.join(path.dirname(restoreManifest),'customer-restore-image');
 function prefix(bytes){if(bytes.length<32||bytes.readUInt32LE(0)!==0xfeedfacf||bytes.readUInt32LE(4)!==16777228||bytes.readUInt32LE(8)!==0||bytes.readUInt32LE(12)!==2)throw Error('Reviewed arm64 restore code required');

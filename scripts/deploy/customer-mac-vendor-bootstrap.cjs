@@ -7,6 +7,7 @@ const {spawnSync}=require('node:child_process');
 const {customerMacPublisherRequirement:publisher,hasHardenedCodeDirectory}=require('./customer-mac-factory-bundle.cjs');
 const repo=path.resolve(__dirname,'../..');
 const resource='customer-vendor-bootstrap',manifestResource=resource+'.json';
+const signatureResources=Object.freeze(['CodeDirectory','CodeRequirements','CodeResources','CodeSignature']);
 const hash=bytes=>crypto.createHash('sha256').update(bytes).digest('hex');
 const fail=()=>{throw Error('Sealed original vendor bootstrap resources required');};
 const stamp=s=>[s.dev,s.ino,s.uid,s.gid,s.mode,s.nlink,s.size,s.mtimeNs,s.ctimeNs].join(':');
@@ -82,8 +83,8 @@ function admitCustomerMacVendorBootstrap(manifestPath){
   for(let p=bundle;;p=path.dirname(p)){directories.push(directory(p));if(p===path.dirname(p))break;}
   for(const p of [contents,resources,signature])directories.push(directory(p));
   const entries=(p,names)=>{if(fs.readdirSync(p).sort().join(',')!==names.slice().sort().join(','))fail();};
-  entries(bundle,['Contents']);entries(contents,['Info.plist','Resources','_CodeSignature']);entries(resources,[resource,manifestResource,'compilation-receipt.json']);entries(signature,['CodeResources']);
-  for(const [p,max]of [[manifestPath,65536],[path.join(resources,resource),1048576],[path.join(resources,'compilation-receipt.json'),262144],[path.join(contents,'Info.plist'),16384],[path.join(signature,'CodeResources'),1048576]])files.push(held(p,max));
+  entries(bundle,['Contents']);entries(contents,['Info.plist','Resources','_CodeSignature']);entries(resources,[resource,manifestResource,'compilation-receipt.json']);entries(signature,signatureResources);
+  for(const [p,max]of [[manifestPath,65536],[path.join(resources,resource),1048576],[path.join(resources,'compilation-receipt.json'),262144],[path.join(contents,'Info.plist'),16384],...signatureResources.map(leaf=>[path.join(signature,leaf),1048576])])files.push(held(p,max));
   for(const check of directories)check();for(const file of files)file.verify();
   command('/usr/bin/codesign',['--verify','--strict','--all-architectures','-R',publisher,bundle]);
   for(const check of directories)check();for(const file of files)file.verify();
@@ -98,7 +99,7 @@ function admitCustomerMacVendorBootstrap(manifestPath){
   const info=JSON.parse(command('/usr/bin/plutil',['-convert','json','-o','-',infoFile.file]).stdout);
   const expectedInfo={CFBundleIdentifier:manifest.identifier,CFBundlePackageType:'BNDL',CFBundleVersion:'1',CFBundleShortVersionString:'1.0.0',AglitSourceCommit:manifest.sourceCommit};
   if(Object.keys(info).sort().join(',')!==Object.keys(expectedInfo).sort().join(',')||Object.entries(expectedInfo).some(([key,value])=>info[key]!==value))fail();
-  const verify=()=>{if(closed)fail();for(const check of directories)check();entries(bundle,['Contents']);entries(contents,['Info.plist','Resources','_CodeSignature']);entries(resources,[resource,manifestResource,'compilation-receipt.json']);entries(signature,['CodeResources']);for(const file of files)file.verify();};
+  const verify=()=>{if(closed)fail();for(const check of directories)check();entries(bundle,['Contents']);entries(contents,['Info.plist','Resources','_CodeSignature']);entries(resources,[resource,manifestResource,'compilation-receipt.json']);entries(signature,signatureResources);for(const file of files)file.verify();};
   const assertSource=()=>{verify();command('/usr/bin/codesign',['--verify','--strict','--all-architectures','-R',publisher,bundle]);native(helper.file,manifest);prefix(helper.bytes,manifest.codePrefixSha256);verify();};
   assertSource();
   return{manifest,resources:[{from:helper.file,to:resource},{from:manifestFile.file,to:manifestResource}],assertSource,signingIgnore,
