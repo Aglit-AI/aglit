@@ -5,11 +5,11 @@ type CustomerDownloadButtonProps = {
   className?: string;
 };
 
-/** Reuse the same admitted download in every navigation or home-page CTA. */
+/** Reuse the same public Host release link in every navigation or home-page CTA. */
 export function CustomerDownloadButton({ state, className }: CustomerDownloadButtonProps) {
   if (state.kind === 'ready') {
-    return <a href={state.url} download={state.installer.fileName} className={className}
-      aria-label={`Download for ${state.installer.platform === 'windows' ? 'Windows' : 'Mac'}`}>
+    return <a href={state.url} download={state.fileName} className={className}
+      aria-label={`Download for ${state.platform === 'windows' ? 'Windows' : 'Mac'}`}>
       Download
     </a>;
   }
