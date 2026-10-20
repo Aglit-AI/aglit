@@ -204,9 +204,11 @@ def inspect_owned_entry(name, stream, length):
     # A Mac ZIP has the one fixed application root; native directory inspection
     # starts at Contents. Both resolve to the verifier's closed logical member.
     logical = name.removeprefix('Aglit AI.app/')
-    if OWNED_SOURCE_PROVENANCE is None or logical not in (
-            'resources/app.asar.unpacked/dist-electron/desktop-app/electron/main.js',
-            'Contents/Resources/app.asar.unpacked/dist-electron/desktop-app/electron/main.js'):
+    fixed_main = OWNED_SOURCE_PROVENANCE is not None and logical in (
+        'resources/app.asar.unpacked/dist-electron/desktop-app/electron/main.js',
+        'Contents/Resources/app.asar.unpacked/dist-electron/desktop-app/electron/main.js')
+    api_member = API_ROUTE_PROVENANCE is not None and API_ROUTE_PROVENANCE.applies(logical, TARGET_PLATFORM)
+    if not fixed_main and not api_member:
         return None
     need(0 < length <= 64 * 1024**2 and count < MAX_ENTRIES and total + length <= MAX_TOTAL,
          'inspection-budget')
@@ -219,8 +221,9 @@ def inspect_owned_entry(name, stream, length):
         for found in pattern.finditer(body):
             matches += 1
             need(matches <= MAX_ENTRIES, 'inspection-budget')
-            proof = OWNED_SOURCE_PROVENANCE.prove(logical, body, found.start(), found.end(),
-                                                 category, TARGET_PLATFORM)
+            proof = (OWNED_SOURCE_PROVENANCE.prove(logical, body, found.start(), found.end(),
+                                                  category, TARGET_PLATFORM)
+                     if OWNED_SOURCE_PROVENANCE is not None else None)
             if proof is None and API_ROUTE_PROVENANCE is not None:
                 proof = API_ROUTE_PROVENANCE.prove(logical, body, found.start(), found.end(),
                                                    category, TARGET_PLATFORM)

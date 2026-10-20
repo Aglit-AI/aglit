@@ -150,3 +150,13 @@ remain unproved; those artifacts remain private. Native tooling-only snapshots
 admit only the two new named helper/data files, alongside the existing scanner
 and packer paths. CI publisher code is not an exception for a native runtime
 source difference.
+
+Complete API-route literal proof also applies to compiled first-party JavaScript
+under the fixed `dist-electron/desktop-app/api/src/` member root, either packed
+inside the closed ASAR or under the exact platform ASAR-unpacked prefix. Safe
+ASCII path segments and the `.js` extension are required; traversal, alternate
+roots and nested `node_modules` are rejected. This boundary selects only the
+existing complete static-literal proof from the selected release's two exact
+API schemas. Only the original developer-profile finding interval is projected;
+all other bytes, emails, private paths, file URIs and encoded views still scan.
+The four fixed main-owned roles and technical-literal proof remain unchanged.
