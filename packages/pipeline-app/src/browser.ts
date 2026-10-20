@@ -464,7 +464,10 @@ export function pipelineBrowser(pageRoutes: PipelinePageRoute[], management: typ
     for (const { queue, targets: owned } of groups) {
       const name = platformLabel(queue);
       const runner = queue.key === 'package-cd:agle' ? 'Agle (Mac)' : queue.key === 'package-cd:eglit' ? 'Eglit (Windows)' : name;
-      if (!fresh(queue)) { blockers.push('Original ' + runner + ' runner has not reported current status. Workflow progress is unknown.'); continue; }
+      if (!fresh(queue)) {
+        const status = !queue.available ? 'is unavailable' : !queue.report ? 'has not been reported' : 'is not current';
+        blockers.push('Current status from the original ' + runner + ' runner ' + status + '. Workflow progress is unknown.'); continue;
+      }
       if (selected.mobileRelease) {
         for (const platform of selected.mobileRelease.platforms) {
           const matching = owned.filter(target => target.mobileRelease ? target.mobileRelease.platform === platform.id && target.mobileRelease.sourceCommit === target.sourceCommit : target.stages?.includes(platform.stagingStage));
