@@ -99,6 +99,7 @@ STRIPE_BUSINESS_PRICE_ID = "price_1SDqBqEwtBHbiQViKLbgxrND"
 STRIPE_ENTERPRISE_PRICE_ID = "price_1SDqGkEwtBHbiQViEw0ty6rd"
 # Full app downloads: github bypasses R2; r2 serves only R2; unset reads R2 first.
 PUBLIC_API_DESKTOP_RELEASE_STORAGE = "github"
+PUBLIC_API_CUSTOMER_RELEASE_STORAGE = "github"
 PUBLIC_API_DESKTOP_RELEASE_ALLOW_GITHUB_FALLBACK = "1"
 MODEL_WORKER_BASE_URL = "https://models.aglit.ai"
 MODEL_WORKER_RESOLVE_OVERRIDE = "model-proxy-origin.aglit.ai"
