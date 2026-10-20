@@ -34,6 +34,12 @@ _npm_spec.loader.exec_module(public_npm)
 _renderer_spec = importlib.util.spec_from_file_location('release_renderer_literals', pathlib.Path(__file__).with_name('public_renderer_literal_provenance.py'))
 public_renderer = importlib.util.module_from_spec(_renderer_spec)
 _renderer_spec.loader.exec_module(public_renderer)
+_sdk_spec = importlib.util.spec_from_file_location('release_sdk_sources', pathlib.Path(__file__).with_name('public_sdk_source_provenance.py'))
+public_sdk = importlib.util.module_from_spec(_sdk_spec)
+_sdk_spec.loader.exec_module(public_sdk)
+_dotnet_spec = importlib.util.spec_from_file_location('release_dotnet_components', pathlib.Path(__file__).with_name('public_dotnet_component_provenance.py'))
+public_dotnet = importlib.util.module_from_spec(_dotnet_spec)
+_dotnet_spec.loader.exec_module(public_dotnet)
 _native_spec = importlib.util.spec_from_file_location('native_elicitation_contract', pathlib.Path(__file__).with_name('native_elicitation_contract.py'))
 native_elicitation = importlib.util.module_from_spec(_native_spec)
 _native_spec.loader.exec_module(native_elicitation)
@@ -77,6 +83,8 @@ OWNED_SOURCE_PROVENANCE = None
 API_ROUTE_PROVENANCE = None
 TECHNICAL_LITERAL_PROVENANCE = None
 RENDERER_LITERAL_PROVENANCE = None
+SDK_SOURCE_BLOBS = None
+DOTNET_SOURCE_BLOBS = None
 PUBLIC_BYTE_RANGES = {}
 OWNED_SOURCE_PATHS = (
     'packages/desktop-app/api/src/services/tool/shared/tool-git.ts',
@@ -94,7 +102,7 @@ OWNED_SOURCE_PATHS = (
     'packages/types/src/i18n/translations/en.ts',
     'packages/types/src/social-links.ts',
     'packages/public-api/src/worker/team-access-catalog-shared.ts',
-) + public_renderer.SOURCE_PATHS
+) + public_renderer.SOURCE_PATHS + public_sdk.SOURCE_PATHS + public_dotnet.SOURCE_PATHS
 PUBLIC_BYTE_PREFIXES = {}
 NATIVE_ELICITATION_CONTRACT = None
 
@@ -149,7 +157,7 @@ def read_source_input(raw, source):
 
 def configure_source(source, lock_bytes=None, owned_blobs=None, builder_patch=None):
     """Bind npm proof to the actual release source, never the verifier's lock."""
-    global SOURCE_PATCH_BYTES, SOURCE_COMMIT, NPM_PROVENANCE, CODEX_WINDOWS_PROVENANCE, SOURCE_LOCK_BYTES, OWNED_SOURCE_PROVENANCE, API_ROUTE_PROVENANCE, TECHNICAL_LITERAL_PROVENANCE, RENDERER_LITERAL_PROVENANCE
+    global SDK_SOURCE_BLOBS, DOTNET_SOURCE_BLOBS, SOURCE_PATCH_BYTES, SOURCE_COMMIT, NPM_PROVENANCE, CODEX_WINDOWS_PROVENANCE, SOURCE_LOCK_BYTES, OWNED_SOURCE_PROVENANCE, API_ROUTE_PROVENANCE, TECHNICAL_LITERAL_PROVENANCE, RENDERER_LITERAL_PROVENANCE
     NPM_PROVENANCE = None
     CODEX_WINDOWS_PROVENANCE = None
     SOURCE_LOCK_BYTES = None
@@ -157,6 +165,8 @@ def configure_source(source, lock_bytes=None, owned_blobs=None, builder_patch=No
     API_ROUTE_PROVENANCE = None
     TECHNICAL_LITERAL_PROVENANCE = None
     RENDERER_LITERAL_PROVENANCE = None
+    SDK_SOURCE_BLOBS = None
+    DOTNET_SOURCE_BLOBS = None
     PUBLIC_BYTE_PREFIXES.clear()
     PUBLIC_BYTE_RANGES.clear()
     need(isinstance(source, str) and re.fullmatch('[a-f0-9]{40}', source), 'source-lock-proof')
@@ -209,6 +219,12 @@ def configure_source(source, lock_bytes=None, owned_blobs=None, builder_patch=No
                 source, {name: owned_blobs[name] for name in public_renderer.SOURCE_PATHS})
         except Exception:
             raise Rejected('source-renderer-literal-proof') from None
+    if owned_blobs is not None:
+        need(all(name in owned_blobs and type(owned_blobs[name]) is bytes
+                 and 0 < len(owned_blobs[name]) <= 2 * 1024**2
+                 for name in public_sdk.SOURCE_PATHS + public_dotnet.SOURCE_PATHS), 'source-blob-proof')
+        SDK_SOURCE_BLOBS = {name: owned_blobs[name] for name in public_sdk.SOURCE_PATHS}
+        DOTNET_SOURCE_BLOBS = {name: owned_blobs[name] for name in public_dotnet.SOURCE_PATHS}
     TECHNICAL_LITERAL_PROVENANCE = technical_provenance
     API_ROUTE_PROVENANCE = route_provenance
     NPM_PROVENANCE = npm_provenance
@@ -226,7 +242,8 @@ def inspect_owned_entry(name, stream, length):
     fixed_member = (OWNED_SOURCE_PROVENANCE is not None and OWNED_SOURCE_PROVENANCE.applies(logical, TARGET_PLATFORM)
                     or TECHNICAL_LITERAL_PROVENANCE is not None and TECHNICAL_LITERAL_PROVENANCE.applies(logical, TARGET_PLATFORM)
                     or RENDERER_LITERAL_PROVENANCE is not None and RENDERER_LITERAL_PROVENANCE.applies(logical, TARGET_PLATFORM)
-                    or NPM_PROVENANCE is not None and public_npm.copied_literal_member(logical, TARGET_PLATFORM))
+                    or NPM_PROVENANCE is not None and public_npm.copied_literal_member(logical, TARGET_PLATFORM)
+                    or public_sdk.applies(logical, TARGET_PLATFORM))
     api_member = API_ROUTE_PROVENANCE is not None and API_ROUTE_PROVENANCE.applies(logical, TARGET_PLATFORM)
     if not fixed_member and not api_member:
         return None
@@ -253,6 +270,15 @@ def inspect_owned_entry(name, stream, length):
             if proof is None and RENDERER_LITERAL_PROVENANCE is not None:
                 proof = RENDERER_LITERAL_PROVENANCE.prove(logical, body, found.start(), found.end(),
                                                           category, TARGET_PLATFORM)
+            if proof is None and public_sdk.applies(logical, TARGET_PLATFORM):
+                try:
+                    sdk_role = public_sdk.prove(logical, category, body, found.start(), found.end(),
+                                                SOURCE_COMMIT, SDK_SOURCE_BLOBS, TARGET_PLATFORM)
+                except public_sdk.ProofUnavailable:
+                    raise Rejected('public-sdk-source-proof-unavailable') from None
+                if sdk_role is not None:
+                    need(type(sdk_role) is str and sdk_role, 'public-source-ranges')
+                    proof = {'role': sdk_role}
             if proof is None and NPM_PROVENANCE is not None:
                 try:
                     proof = NPM_PROVENANCE.prove_copied_literal(logical, body, found.start(), found.end(),
@@ -268,6 +294,35 @@ def inspect_owned_entry(name, stream, length):
     if ranges:
         PUBLIC_BYTE_RANGES[(name, length, digest)] = ranges
     return digest
+
+
+def inspect_dotnet_entry(name, stream, length):
+    if not public_dotnet.applies(name, TARGET_PLATFORM):
+        return None
+    need(count < MAX_ENTRIES and 0 < length <= MAX_FILE and total + length <= MAX_TOTAL,
+         'inspection-budget')
+    # Retain one actual occurrence. Component proof covers only structural public
+    # CodeView spans; every authored byte and every other representation is scanned.
+    with tempfile.TemporaryFile() as saved:
+        copied, held_digest = 0, hashlib.sha256()
+        while chunk := stream.read(1024 * 1024):
+            copied += len(chunk)
+            need(copied <= length, 'entry-size')
+            saved.write(chunk)
+            held_digest.update(chunk)
+        need(copied == length, 'entry-size')
+        saved.seek(0)
+        try:
+            ranges = public_dotnet.proved_ranges(name, saved, length, SOURCE_COMMIT,
+                                                  DOTNET_SOURCE_BLOBS, TARGET_PLATFORM)
+        except public_dotnet.ProofUnavailable:
+            raise Rejected('public-dotnet-component-proof-unavailable') from None
+        need(type(ranges) in (tuple, list) and len(ranges) == 6, 'public-source-ranges')
+        saved.seek(0)
+        digest = scan_stream(saved, length, public_ranges=ranges)
+        need(digest == held_digest.hexdigest(), 'entry-size')
+        PUBLIC_BYTE_RANGES[(name, length, digest)] = ranges
+        return digest
 
 
 def inspect_npm_entry(name, stream, length, force_public=False):
@@ -505,6 +560,9 @@ def inspect_entry(name, stream, length, depth, asar_context=None):
     public_path(name)
     if TARGET_PLATFORM == 'win' and asar_context is not None and name == 'Aglit AI.exe':
         return asar_context['windows_electron'].capture(stream, length)
+    component_digest = inspect_dotnet_entry(name, stream, length)
+    if component_digest is not None:
+        return component_digest
     owned_digest = inspect_owned_entry(name, stream, length)
     if owned_digest is not None:
         return owned_digest

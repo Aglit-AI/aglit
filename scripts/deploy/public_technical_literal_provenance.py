@@ -24,6 +24,9 @@ _WINDOWS_SCHEMA_SUPPORT_ROLES = frozenset((
 _WINDOWS_MEMBER_ROLES = {
     'resources/app.asar.unpacked/dist-electron/desktop-app/electron/customer-mac-guest-worker.js': _WINDOWS_SCHEMA_SUPPORT_ROLES,
     'resources/app.asar.unpacked/dist-electron/desktop-app/electron/customer-mac-model-admission.js': _WINDOWS_SCHEMA_SUPPORT_ROLES,
+    'resources/app.asar.unpacked/dist-electron/desktop-app/electron/runtime-supervisor.js': _WINDOWS_SCHEMA_SUPPORT_ROLES,
+    'resources/app.asar.unpacked/dist-electron/desktop-app/electron/runtime-generation-supervisor.js':
+        _WINDOWS_SCHEMA_SUPPORT_ROLES | frozenset(('public-tiktok-link',)),
 }
 
 
@@ -84,6 +87,9 @@ def _types_member(source_path, member, platform):
         return False
     root = 'Contents/Resources/app.asar.unpacked/' if platform == 'mac' else 'resources/app.asar.unpacked/'
     logical = member.removeprefix(root)
+    if (platform == 'win' and source_path == 'packages/types/schema/api.openapi.yaml'
+            and member == root + 'node_modules/@aglit-ai/sdk/dist/schema/api.openapi.yaml'):
+        return True
     members = {
         'packages/types/schema/api.openapi.yaml': (
             'dist/generated/tool-schemas.js', 'schema/api.openapi.yaml',
