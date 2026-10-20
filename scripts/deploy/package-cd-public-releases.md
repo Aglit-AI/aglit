@@ -5,22 +5,9 @@
 The full customer Mac Host queue uses its own dedicated checkout, package
 `packages/host-app`, platform `darwin`, and stages
 `["canary", "verify-canary", "default", "verify-production"]`. Its
-`nativeBuildInput` is an absolute path to an owner-held private JSON file matching
-`packages/pipeline-app/scripts/package-cd-host-mac.schema.json`. It contains only
-the existing Keychain notary profile name and actual path/SHA-256 pins for the
-guest baseline, fleet public keys, qualified factory bundle and signed restore
-helper manifests. The optional fifth input, `AGLIT_CUSTOMER_MAC_GUEST_ARCHIVE`,
-pins the actual public guest ZIP matching the baseline. This lets the ordinary
-signed Host include that ZIP without requiring its public URL to exist yet.
+`nativeBuildInput` is an absolute path to an owner-held private JSON file. The Host package owns admission through `packages/host-app/scripts/cd-native-inputs.cjs`: the original schema preserves qualified factory inputs; `cd-native-inputs-v2.schema.json` selects a fresh official vendor image with local native bootstrap. Both bind the existing Keychain notary profile, actual baseline/fleet/restore resources and the correct source-specific signed resource. The optional `AGLIT_CUSTOMER_MAC_GUEST_ARCHIVE` pins the public Guest ZIP matching that baseline, so the signed Host can include it before its public URL exists.
 
-The runner waits before fetching source or installing dependencies when this
-file or its genuine qualified resources are unavailable. It never creates a
-factory catalog, replaces qualification receipts, selects the managed existing-VM
-flavor, or substitutes environment markers for native custody. Resource names
-are closed; arbitrary environment settings are rejected. Real input and sibling
-resource hashes are checked again before each Host dependency/build command.
-The ordinary builder still independently admits native signatures, qualification,
-privacy, bundled ZIP contents, copied resources and notarization.
+The generic controller supplies only the descriptor path and private state directory. The package checks all real input and sibling resource hashes before dependency and build commands. Missing or changed resources fail closed; no factory receipt, existing employee VM or environment marker substitutes for native admission. The builder still independently checks signatures, privacy, copied resources, bundled ZIP contents and notarization.
 
 Only this target uses the existing frozen Host importer projection. Its own
 store uses native clone import with lifecycle hooks disabled; the pinned
@@ -31,24 +18,21 @@ normal publication/cohort checks. Changing a running runner's source or stopping
 active builds is not an installation shortcut: replace its registration only
 at the existing idle/native-owner boundary.
 
-Each native platform has a dedicated checkout in the serial package queue.
-`pnpm run build` packages once. `pnpm run deploy` uploads only that build to the
-package's public GitHub release repository and waits for the existing independent
-publication workflow. Deploy succeeds only after the workflow succeeds and GitHub
-reports the exact inspected asset sizes and SHA-256 digests, including the receipt
-and updater metadata. Dispatching a workflow alone is not a successful deployment.
+Each native platform has its dedicated original checkout. `pnpm run build` packages once. `pnpm run deploy` sends that exact local native output through the Pipeline's inspector and direct GitHub writer. Success requires complete public asset, receipt, updater and OS-pointer readback; an upload command alone is not release proof.
 
 ```mermaid
 sequenceDiagram
-    participant Queue
-    participant Package
+    participant Queue as Pipeline
+    participant Package as Native package
+    participant Owner as Publication owner
     participant GitHub
     participant App
     Queue->>Package: build at frozen source
-    Queue->>Package: deploy same artifact
-    Package->>GitHub: inspect, stage private source-repo candidate, dispatch verifier
-    GitHub-->>Package: successful public release with exact asset digests
-    Package-->>Queue: deployed
+    Queue->>Package: inspect same local artifact
+    Package->>Owner: claim package/channel after inspection
+    Owner->>GitHub: upload admitted five assets and OS pointer
+    GitHub-->>Owner: exact public download/hash readback
+    Owner-->>Queue: verified native closure and release
     loop Every five minutes
         App->>GitHub: check public release
         GitHub-->>App: receipt and updater assets
@@ -84,15 +68,12 @@ requires the complete reconstructed archive and its original signature gates.
 Continuous builds use `major.minor.(basePatch + ancestorCommitCount)` from their
 frozen Git source. Both platforms derive the same version without editing tracked
 marketing versions or allocating a clock-based build number. Native builds require full Git history. The publisher verifies the same count
-through GitHub’s commit history API without changing the existing workflow; all three version components must fit 0–65535 for Windows. Manual builds
+through GitHub’s commit history API; all three version components must fit 0–65535 for Windows. Manual builds
 retain the committed package version. Existing releases are immutable: an exact
 same-platform publication can be reused, while different bytes at the same version
 are refused. A second platform may add its disjoint assets to the same version.
 
-`release:github --mode stage` remains a manual candidate operation. Package deploy
-uses `--mode deploy`, which waits up to 75 minutes for its unique candidate's
-workflow, including queue time. Failure, missing digest, timeout or mismatched
-publication fails the deploy command and preserves the candidate for inspection.
+`release:github --mode deploy` requires the existing native output directory, source and version. It performs no build and dispatches no workflow. Failure, timeout, missing digest or mismatched readback fails publication and preserves its native output and central ownership for inspection. `--mode verify` inspects an explicit local output without publishing.
 
 Public Desktop builds explicitly enable the existing minified API/runtime
 preset, production UI minification and source-map suppression. These settings
@@ -156,25 +137,13 @@ It never retries or publishes that older source. Ordinary predecessor lookup
 uses bounded keyset pages down to the exact failure time, retaining every
 intervening closed metadata-only predicate and holding on uncertain native work.
 
-Candidates are verified private prereleases in `Aglit-AI/monorepo`, staged with the native builder's existing source-repository authority. The builder uploads a private draft, verifies its exact inventory/digests, then finalizes it as a private prerelease with `--latest=false`; this makes it readable by the workflow's existing contents-read token without exposing any bytes publicly. The unchanged publication workflow uses its existing `GITHUB_TOKEN` for source-repository reads and private candidate downloads; public release writes use its existing `RELEASE_REPO_TOKEN`. No credentials are copied or new grants required. An explicit private candidate HTTP 404 may select an older manually staged public candidate; permission errors and unknown outcomes fail closed.
+The native Pipeline builds and inspects the local release bytes, then uploads them directly to the selected public GitHub repository. GitHub is artifact storage; this path has no Actions workflow or private-candidate upload/download round trip. The native runner uses its existing GitHub credential and independently requires push permission on the public destination. No credential is copied from Actions.
 
-The workflow independently inspects the downloaded bytes before any public write. The first platform creates a new public version draft, uploads the exact inspected inventory, verifies all asset sizes/digests including receipt and updater metadata, then publishes it. The second platform appends only its disjoint assets, with its receipt last. Exact already-published bytes can be reused; changed bytes or existing incomplete drafts are held. Private candidates, unfinished private drafts and uncertain public drafts remain for inspection on failure and are never overwritten or deleted automatically.
+Inspection runs before acquiring the central publication owner, so native builds and inspection stay parallel. The existing authenticated Pipeline endpoint atomically excludes public writes for the same package and channel across both platforms. Its private nonce binds the native operation and inspected receipt; expired or uncertain owners stay held and are never reassigned just because time elapsed. An async native owner keeps heartbeats running while the fixed writer uploads. It authorizes immediately before the first mutation and settles only after positive writer/descendant closure and verified public readback.
 
-After independent inspection, the publisher checks the authenticated current
-master again before its first public mutation. The frozen package's workspace
-dependency graph and native producer inputs select relevant paths. A newer
-relevant tree change holds the old candidate; repository guidance and changes
-outside that package's inputs do not. Comparing the two trees also permits a
-revert with no net input change. Unknown source ancestry, a changing head or a
-capped GitHub comparison fails closed. GitHub's comparison supplies at most
-300 changed files, so a 300-file result cannot prove freshness.
+The first platform creates a public version draft, uploads the exact five-asset inventory, verifies it, then publishes it. The second appends only its disjoint platform assets, with its receipt last. Both paths update only that OS's monotonic update pointer and download/hash every public platform asset and pointer. Exact immutable bytes can be reconciled; changed bytes, incomplete drafts and uncertain writes remain held rather than being overwritten or replayed.
 
-The existing package-wide workflow serialization stays in place across both
-platforms and channels. Once this check admits the first write, the publisher
-finishes that platform's exact asset group and receipt without interrupting it
-for later source changes. An exact platform already published at that version
-still uses the original immutable-byte reconciliation path; it performs no new
-public mutation and does not need another freshness admission.
+After native inspection, the publisher checks authenticated master again before its first public mutation. The frozen package dependency graph and native inputs select relevant paths. A newer relevant tree change holds the old output; repository guidance, unrelated changes and a revert with no net input change do not. Unknown ancestry, a changing head or a capped comparison fails closed. Once the first write is authorized, that platform's complete asset group and pointer finish without interruption from later commits. Required native cohort verification still separates canary from stable.
 
 ## Canary before stable
 
@@ -187,14 +156,7 @@ stages `["canary", "verify-canary", "default", "verify-production"]`; all four s
 verifying its source/version/platform and payload hashes without rebuilding. Direct
 `release:github` calls accept `--channel canary|stable`, defaulting to stable.
 
-Canary candidates have a closed `canary-candidate-<package>-<platform>-<uuid>`
-tag in the existing private candidate repository. The unchanged workflow infers
-the canary destination from that prefix; an explicit conflicting channel is
-rejected. The existing closed stable candidate prefix retains the stable destination;
-unknown candidate tags are rejected. No workflow
-input, authorization or concurrency lane is added. Public canary releases are ordinary published releases, not prereleases, so
-`latest/download` works in that separate repository. Public receipt, updater and
-payload bytes have identical content in both repositories; only their URLs differ.
+Canary and stable use the same inspected asset bytes in separate public repositories. Public canary releases are ordinary published releases, so `latest/download` works there. Their updater metadata and platform receipts are identical; only the repository URLs differ. The normal Pipeline canary, cohort verification, stable and production verification stages remain in order.
 
 Agle squad client processes select their package's exact canary repository with
 `AGLIT_PUBLIC_RELEASE_URL=https://github.com/Aglit-AI/<package>-release-canary`.

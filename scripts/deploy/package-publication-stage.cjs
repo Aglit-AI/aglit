@@ -20,7 +20,7 @@ function capture(program, args, maximum = 8 * 1024 ** 2, timeout = 10000) {
 }
 function freeBytes(root) { const s = fs.statfsSync(root, { bigint: true }); return s.bavail * s.bsize; }
 function revision(root) { const value = capture('git', ['-C', root, 'rev-parse', 'HEAD'], 4096).trim(); need(/^[a-f0-9]{40}$/.test(value), 'publication-source-unavailable'); return value; }
-function tooling() { return Object.fromEntries(['package-publication-stage.cjs', 'clone-package-publication-asset.py', 'github-package-release.cjs', 'pipeline-output-volume.py', 'package-receipt-files.cjs'].map(name => [name, files.hash(fs.readFileSync(path.join(__dirname, name)))])); }
+function tooling() { return Object.fromEntries(['package-publication-stage.cjs', 'clone-package-publication-asset.py', 'github-package-release.cjs', 'pipeline-output-volume.py', 'package-receipt-files.cjs', 'package-publication-owner.cjs', 'package-publication-owner.schema.json', 'package-publication-windows-owner.ps1', 'package-native-publication.schema.json'].map(name => [name, files.hash(fs.readFileSync(path.join(__dirname, name)))])); }
 function processRows() {
   const rows = new Map();
   for (const line of capture('/bin/ps', ['-axo', 'pid=,ppid=,pgid=,uid=,lstart=,command=']).split('\n').filter(Boolean)) {
@@ -183,4 +183,4 @@ async function prepare({ sourceRoot, directory, packageName, platform, version, 
     };
   } finally { inputs.close(); if (unlock) unlock(); }
 }
-module.exports = { prepare, LIMIT };
+module.exports = { prepare, LIMIT, tooling };
