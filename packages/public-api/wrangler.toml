@@ -8,9 +8,6 @@ account_id = "8ccd8a0c0c37fbe50594937c55680004"
 routes = [
   { pattern = "teams.aglit.ai/*", zone_name = "aglit.ai" },
   { pattern = "pipelines.aglit.ai/*", zone_name = "aglit.ai" },
-  # Existing Windows listeners retain this private runner transport until their
-  # original-host handoff is verified. No singular management page is routed.
-  { pattern = "pipeline.aglit.ai/api/pipeline/runner*", zone_name = "aglit.ai" },
   # Installed managed publishers still call this legacy origin. Keep its API
   # on the same deny-by-default parent worker; do not restore a legacy app shell.
   { pattern = "app.aglit.ai/remote-access/api/*", zone_name = "aglit.ai" },

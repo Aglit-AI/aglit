@@ -12,7 +12,7 @@ export function pipelineShell(nonce: string, cleanupCompleted: PipelineCleanupCo
   const routes = { packageCd: external('/pipeline/package-cd'), packageCdGate: external('/pipeline/package-cd/gates'), snapshot: external('/pipeline'), commits: external('/pipeline/commits'),
     command: external('/pipeline/commands'), control: external('/pipeline/controls'), storeReviewNote: external('/pipeline/store-review-note'), serviceStatus:external('/pipeline/service-status'), serviceControl:external('/pipeline/service-controls') };
   return managementDocument(nonce, {
-    title: 'Aglit Pipelines', eyebrow: 'Aglit / Release operations',
+    title: 'Aglit Pipelines', favicon: 'pipelines', eyebrow: 'Aglit / Release operations',
     headingHtml: '<span id="pipeline-title">Pipelines</span> <span id="cd-badge" class="status cd-badge" hidden></span>',
     descriptionHtml: '<a id="pipeline-back" class="header-back" href="https://pipelines.aglit.ai/" hidden>← All pipelines</a><span>Manage cleanup, checks and release workflows.</span>',
     refreshHtml: '<div id="refresh"></div>', initialStatus: 'Connecting…', style: appStyle + stageActivityStyle,

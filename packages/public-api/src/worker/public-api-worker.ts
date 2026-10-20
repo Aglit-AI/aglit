@@ -601,7 +601,7 @@ app.use('*', async (c, next) => {
       if (!known) { c.res = c.json({ error: 'Not found' }, 404); return; }
       await next();
     });
-    if (result instanceof Response && result.status === 401 && isTeamManagementPage(url, c.req.path) && c.req.method === 'GET') return renderStandaloneSignIn(c,'Team',url.pathname==='/access'?'/access':'/');
+    if (result instanceof Response && result.status === 401 && isTeamManagementPage(url, c.req.path) && c.req.method === 'GET') return renderStandaloneSignIn(c,'Teams',url.pathname==='/access'?'/access':'/');
     return result;
   }
   if (isPipelineRequest(url,c.req.path)) {
@@ -620,7 +620,7 @@ app.use('*', async (c, next) => {
       if (denial) { c.res=denial; return; }
       await next();
     });
-    if (result instanceof Response && result.status === 401 && isPipelinePageRequest(url) && c.req.method === 'GET') return renderStandaloneSignIn(c,'Pipeline',canonicalPipelinePagePath(url.pathname)??'/');
+    if (result instanceof Response && result.status === 401 && isPipelinePageRequest(url) && c.req.method === 'GET') return renderStandaloneSignIn(c,'Pipelines',canonicalPipelinePagePath(url.pathname)??'/');
     return result;
   }
 

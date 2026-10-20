@@ -46,7 +46,7 @@ function renderPipelinePage(c:Context){
 // The parent has already enforced the same human/operator authentication.
 // These closed page aliases introduce no API or public authorization exception.
 pipelineApp.use('*',async(c,next)=>{const url=new URL(c.req.url);if(c.req.method==='GET'&&url.hostname==='pipelines.aglit.ai'&&url.pathname!=='/pipeline'&&isPipelinePageRequest(url))return renderPipelinePage(c);return next();});
-pipelineApp.get('/pipeline/login', c => renderStandaloneSignIn(c,'Pipeline','/'));
+pipelineApp.get('/pipeline/login', c => renderStandaloneSignIn(c,'Pipelines','/'));
 pipelineApp.get('/pipeline',renderPipelinePage);
 pipelineApp.get('/api/pipeline/package-cd', async c => {
   const query = new URL(c.req.url).searchParams, key = query.get('key') ?? 'package-cd:agle';

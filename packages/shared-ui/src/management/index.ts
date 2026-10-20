@@ -1,3 +1,5 @@
+import { managementFaviconLink, type ManagementFavicon } from './favicons';
+
 /** Lightweight shared components for nonce-protected administration pages. */
 export function managementComponents() {
   const element = <K extends keyof HTMLElementTagNameMap>(tag: K, text?: string, className?: string) => {
@@ -51,9 +53,10 @@ const escapeHtml = (value: string) => value.replace(/[&<>"']/g, character =>
 /** Shared, metadata-free corporate sign-in for standalone management sites. */
 export function managementSignInDocument(nonce: string, options: {
   title: string; returnPath: string; requestCodePath: string; verifyCodePath: string;
+  favicon?: ManagementFavicon;
 }) {
   return managementDocument(nonce, {
-    title: 'Sign in to '+options.title, eyebrow: 'Aglit / Sign in',
+    title: 'Sign in to '+options.title, eyebrow: 'Aglit / Sign in', favicon: options.favicon,
     headingHtml: 'Sign in to '+escapeHtml(options.title),
     descriptionHtml: 'Use your corporate email to continue.', refreshHtml: '',
     bodyHtml: '<form id="sign-in-email"><label>Email<input id="email" type="email" autocomplete="email" required maxlength="254"></label><button type="submit" class="primary">Send sign-in code</button></form><form id="sign-in-code" hidden><label>Sign-in code<input id="code" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9]{6}" maxlength="6" required></label><button type="submit" class="primary">Sign in</button><button id="change-email" type="button">Use another email</button></form>',
@@ -91,6 +94,7 @@ function managementSignInBrowser(options: { returnPath: string; requestCodePath:
 /** HTML fragments and scripts are authored application code, never request or API data. */
 export function managementDocument(nonce: string, options: {
   title: string;
+  favicon?: ManagementFavicon;
   eyebrow: string;
   headingHtml: string;
   descriptionHtml: string;
@@ -105,7 +109,7 @@ export function managementDocument(nonce: string, options: {
   const attribute = escapeHtml(nonce);
   const script = options.script.replace(/<\/script/gi, '<\\/script');
   const style = (managementStyle + (options.style ?? '')).replace(/<\/style/gi, '<\\/style');
-  return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${escapeHtml(options.title)}</title><style nonce="${attribute}">${style}</style></head><body class="${escapeHtml(options.bodyClass ?? '')}"><main><header><div><div class="eyebrow">${escapeHtml(options.eyebrow)}</div><h1>${options.headingHtml}</h1><p class="muted">${options.descriptionHtml}</p></div><div class="refresh-tools"><span id="sync-state" class="sync-state" role="status">${escapeHtml(options.initialStatus ?? '')}</span>${options.refreshHtml}</div></header>${options.beforeMessageHtml ?? ''}<p id="message" role="status"></p>${options.bodyHtml}</main><script nonce="${attribute}">${script}</script></body></html>`;
+  return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${escapeHtml(options.title)}</title>${managementFaviconLink(options.favicon)}<style nonce="${attribute}">${style}</style></head><body class="${escapeHtml(options.bodyClass ?? '')}"><main><header><div><div class="eyebrow">${escapeHtml(options.eyebrow)}</div><h1>${options.headingHtml}</h1><p class="muted">${options.descriptionHtml}</p></div><div class="refresh-tools"><span id="sync-state" class="sync-state" role="status">${escapeHtml(options.initialStatus ?? '')}</span>${options.refreshHtml}</div></header>${options.beforeMessageHtml ?? ''}<p id="message" role="status"></p>${options.bodyHtml}</main><script nonce="${attribute}">${script}</script></body></html>`;
 }
 
 // Populated from the existing administration theme; app-specific layout stays with each app.
