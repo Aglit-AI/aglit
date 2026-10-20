@@ -1,5 +1,22 @@
 #!/usr/bin/env node
 'use strict';
+// Source-only retirement: installed pinned workers and their records remain untouched.
+// Keep explicit observations and original reconciliation inspections available.
+let retainedBuildInput;
+if (require.main === module) {
+ const retire = () => {
+  console.error('Legacy Pipeline build/deploy starts are retired. Use pnpm --filter @aglit-ai/<package> run build, then run deploy (or deploy:<stage>).');
+  process.exit(1);
+ };
+ const mode = process.argv[2];
+ if (!['watch', 'inspect', 'inspect-listeners', 'execute-build'].includes(mode)) retire();
+ if (mode === 'execute-build') {
+  retainedBuildInput = require('node:fs').readFileSync(0, 'utf8');
+  if (Buffer.byteLength(retainedBuildInput) > 128000) throw Error('Build assignment exceeds limit');
+  let action; try { action = JSON.parse(retainedBuildInput)?.action; } catch { retire(); }
+  if (action !== 'reconcile') retire();
+ }
+}
 const fs=require('node:fs'),path=require('node:path'),crypto=require('node:crypto');
 const {spawn,spawnSync,execFileSync}=require('node:child_process');
 const {control}=require('./pipeline-guest-control.cjs');
@@ -963,7 +980,7 @@ async function execute(job,supervision=null){
   await run(process.execPath,[__filename,'execute-build'],{input:JSON.stringify(job),superviseLease:job});return;
  }
  if(executingBuild){
-  const input=fs.readFileSync(0,'utf8');if(Buffer.byteLength(input)>128000)throw Error('Build assignment exceeds limit');
+  const input=retainedBuildInput??fs.readFileSync(0,'utf8');if(Buffer.byteLength(input)>128000)throw Error('Build assignment exceeds limit');
   const job=JSON.parse(input);
   // Resource inspections use the same authenticated native build claim. They
   // may need reviewed inspection code before an older listener is replaced.

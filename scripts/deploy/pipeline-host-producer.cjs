@@ -1,4 +1,9 @@
 'use strict';
+// Imported parsers/cache helpers remain available to retained release inspection.
+if (require.main === module) {
+ console.error('Legacy host producer CLI is retired. Use pnpm --filter @aglit-ai/host-app run build:managed or run build, then the corresponding deploy command.');
+ process.exit(1);
+}
 // Pipeline uses the native host compiler/signing pipeline with an explicit artifact flavor.
 // No inferred factory qualification receipt or installation/publication here.
 const fs=require('node:fs'),path=require('node:path'),crypto=require('node:crypto');
