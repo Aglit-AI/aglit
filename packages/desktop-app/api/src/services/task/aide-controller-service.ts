@@ -65,6 +65,7 @@ const definitionHash = aideTaskDefinitionSha256;
 export function isAideTaskCandidate(task: Task): boolean {
   const node = task.sequence?.tool;
   return task.kind !== 'project' && task.source !== 'chat-session' &&
+    task.reportHandoffPolicy !== 'hourly_persistent_chat' &&
     !task.systemTaskKey?.startsWith('daily-device-maintenance:') &&
     task.delegatedExecution?.role !== 'manager' && node?.type === 'call-tool' &&
     ['p1_chat', 'p1_system_chat'].includes(node.config.toolId) &&
@@ -288,15 +289,21 @@ export class AideControllerService {
       }
     });
   }
-  /** Only a persisted authenticated chat amendment may replace criteria. Existing
-   * execution leaves settle first; pauses/failures are never bypassed by a new worker. */
-  async reconcileAcceptedChatGoal(task: Task, runId: string, occurrence: AideControllerHost['occurrence'], nativeRun: AideControllerHost['run']): Promise<boolean> {
+  /** Only the admission service's persisted authenticated chat amendment may replace
+   * criteria. Its acceptedManagedGoal preserves a package's immutable definition.
+   * Existing leaves settle first; pauses/failures never authorize a new worker. */
+  async reconcileAcceptedChatGoal(task: Task, runId: string, occurrence: AideControllerHost['occurrence'], nativeRun: AideControllerHost['run'], acceptedManagedGoal?: string): Promise<boolean> {
     return this.serialized(runId, async () => {
       const journal = await this.read(runId, task.id);
-      if (!journal || task.source !== 'aide-chat-request' || task.status !== 'active' ||
+      const managedSource = (task as Task & { managedSource?: unknown }).managedSource;
+      if (acceptedManagedGoal !== undefined &&
+          (!acceptedManagedGoal.trim() || !managedSource || typeof managedSource !== 'object' || Array.isArray(managedSource)))
+        throw new Error('Accepted managed chat goal requires its canonical package task');
+      if (!journal || acceptedManagedGoal === undefined && task.source !== 'aide-chat-request' || task.status !== 'active' ||
           journal.root.sessionId !== task.chatSessionId || journal.root.agentId !== task.sequence.tool.config.agentId)
         throw new Error('Chat goal amendment lost its canonical controller binding');
-      if (journal.definitionSha256 === definitionHash(task)) return true;
+      if (journal.definitionSha256 === definitionHash(task) &&
+          (acceptedManagedGoal === undefined || journal.goal === acceptedManagedGoal)) return true;
       const children = [journal.intent, journal.reviewer,
         ...journal.records.filter(record => !record.review && !record.generationError)];
       for (const child of children) {
@@ -316,7 +323,7 @@ export class AideControllerService {
         criteria: journal.criteria, records: journal.records, intent: journal.intent, reviewer: journal.reviewer,
         stoppedChild: journal.stoppedChild, failedChild: journal.failedChild, amendedAt: new Date().toISOString(),
       }];
-      journal.goal = aideTaskGoal(task);
+      journal.goal = acceptedManagedGoal ?? aideTaskGoal(task);
       journal.goalSha256 = digest({ goal: journal.goal, description: task.description });
       journal.definitionSha256 = definitionHash(task);
       journal.criteria = [{ id: 'goal', descriptionSha256: digest(journal.goal) }];

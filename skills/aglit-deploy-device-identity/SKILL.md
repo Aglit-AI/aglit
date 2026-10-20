@@ -13,6 +13,8 @@ For SSH transport failures, rejected guest credentials, blocked generation admis
 
 Use [the pipeline UI](https://pipelines.aglit.ai/) for new manual builds, deployments, promotions, workflow runs and rollbacks. An authorized human operator must sign in; never borrow their session or share runner credentials. Preserve disabled switches and QA/time gates. If a pipeline adapter is not connected, access is unavailable, or recovery requires CLI, report the limitation and obtain explicit scoped fallback authorization. Finish validation of an already running release before changing its control path. The runner's existing CLI adapters remain implementation details, not an alternative approval path.
 
+A signed-out in-app browser does not establish that operator access is unavailable. Use the user’s requested browser and its existing authorized profile before reporting a sign-in blocker; never extract or transfer session credentials.
+
 During app updates, resolve matching SecurityAgent keychain prompts using
 [the configured VM password](../aglit-managed-device-setup/references/machine-authentication.md#securityagent-during-app-updates).
 Record the scoped retry result in the update task.

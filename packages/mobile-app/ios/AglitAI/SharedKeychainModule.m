@@ -31,6 +31,10 @@ RCT_EXTERN_METHOD(setNotificationTrust:(NSString *)userEmail
 RCT_EXTERN_METHOD(clearNotificationTrust:(RCTPromiseResolveBlock)resolver
                   rejecter:(RCTPromiseRejectBlock)rejecter)
 
+RCT_EXTERN_METHOD(activateNotificationAccount:(NSString *)userEmail
+                  resolver:(RCTPromiseResolveBlock)resolver
+                  rejecter:(RCTPromiseRejectBlock)rejecter)
+
 RCT_EXTERN_METHOD(setNotificationKeyFingerprint:(NSString *)publicKeyBase64
                   resolver:(RCTPromiseResolveBlock)resolver
                   rejecter:(RCTPromiseRejectBlock)rejecter)

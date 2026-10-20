@@ -39,9 +39,35 @@ const phases = ['not-run', 'idle', 'building', 'ready', 'deploying', 'paused', '
 const name = /^[a-z0-9][a-z0-9-]{0,63}$/;
 const commit = /^[a-f0-9]{40}$/;
 const times = ['startedAt', 'completedAt', 'failedAt', 'checkedAt'];
-const fields = ['id', 'packageName', 'phase', 'completedStages', 'sourceCommit', 'deployedCommit', 'observedCommit', 'stage', 'stages', 'gateObservations', ...times];
+const fields = ['id', 'packageName', 'phase', 'completedStages', 'sourceCommit', 'deployedCommit', 'observedCommit', 'stage', 'stages', 'gateObservations', 'recoverySupported', 'recoveryVersion', 'recovery', ...times];
 const closed = (value, keys) => value && typeof value === 'object' && !Array.isArray(value) && Object.keys(value).every(key => keys.includes(key));
 const timestamp = value => typeof value === 'string' && value.length <= 32 && /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,3})?Z$/.test(value) && Number.isFinite(Date.parse(value));
+const recoveryId = /^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/;
+const recoveryReasons = ['interrupted', 'stale-state', 'source-changed', 'configuration-changed', 'retry-failed', 'publication-unconfirmed', 'native-work-active', 'reconciliation-unavailable'];
+function packageCdRecoveryKey(key, targetId) {
+  packageCdGateKey(key, targetId, 'build');
+  return 'package-cd-recovery:' + key.slice('package-cd:'.length) + ':' + targetId;
+}
+function parsePackageCdRecoveryRequest(text) {
+  if (typeof text !== 'string' || text.length > 4096) throw Error('Invalid package CD recovery request');
+  const value = JSON.parse(text);
+  if (value === null) return null;
+  const keys = ['requestId', 'action', 'targetId', 'sourceCommit', 'stage', 'failedAt', 'requestedAt'];
+  // This is a flat closed record; reject duplicate/escaped property spellings too.
+  const properties = [...text.matchAll(/("(?:[^"\\]|\\.)*")\s*:/g)].map(match => JSON.parse(match[1]));
+  if (!closed(value, keys) || Object.keys(value).length !== keys.length || new Set(properties).size !== properties.length ||
+      !recoveryId.test(value.requestId) || value.action !== 'retry' || typeof value.targetId !== 'string' || !name.test(value.targetId) ||
+      !commit.test(value.sourceCommit) || typeof value.stage !== 'string' || !name.test(value.stage) || !timestamp(value.failedAt) || !timestamp(value.requestedAt)) throw Error('Invalid package CD recovery request');
+  return value;
+}
+function parsePackageCdRecoveryStatus(value) {
+  if (!closed(value, ['requestId', 'status', 'requestedAt', 'reason', 'completedAt']) || !recoveryId.test(value.requestId) ||
+      !['running', 'deferred', 'completed', 'blocked'].includes(value.status) || !timestamp(value.requestedAt) ||
+      value.reason !== undefined && !recoveryReasons.includes(value.reason) ||
+      (value.status === 'running' ? value.completedAt !== undefined || value.reason !== undefined : !timestamp(value.completedAt)) ||
+      (value.status === 'blocked') !== (value.reason !== undefined)) throw Error('Invalid package CD recovery status');
+  return value;
+}
 function packageCdGateKey(key, targetId, stage) {
   if (typeof key !== 'string' || !/^package-cd:[a-z0-9][a-z0-9-]{0,63}$/.test(key) || typeof targetId !== 'string' || !name.test(targetId) || typeof stage !== 'string' || !name.test(stage)) throw Error('Invalid package CD gate scope');
   return 'package-cd-gate:' + key.slice('package-cd:'.length) + ':' + targetId + ':' + stage;
@@ -73,6 +99,9 @@ function parsePackageCdReport(text) {
       if (!Array.isArray(target.gateObservations) || target.gateObservations.length > 17 || new Set(target.gateObservations.map(gate => gate.stage)).size !== target.gateObservations.length) throw Error('Invalid package CD gate observations');
       for (const gate of target.gateObservations) if (!closed(gate, ['stage', 'observedAt', 'revision', 'enabled']) || typeof gate.stage !== 'string' || !name.test(gate.stage) || (gate.stage !== 'build' && !target.stages?.includes(gate.stage)) || !timestamp(gate.observedAt) || (gate.revision === undefined) !== (gate.enabled === undefined) || gate.revision !== undefined && (!Number.isSafeInteger(gate.revision) || gate.revision < 0 || gate.revision >= Number.MAX_SAFE_INTEGER || typeof gate.enabled !== 'boolean')) throw Error('Invalid package CD gate observation');
     }
+    if (target.recoverySupported !== undefined && target.recoverySupported !== true) throw Error('Invalid package CD recovery capability');
+    if (target.recoveryVersion !== undefined && (target.recoveryVersion !== 2 || target.recoverySupported !== true)) throw Error('Invalid package CD recovery version');
+    if (target.recovery !== undefined) parsePackageCdRecoveryStatus(target.recovery);
     for (const key of ['sourceCommit', 'deployedCommit', 'observedCommit']) if (target[key] !== undefined && (typeof target[key] !== 'string' || !commit.test(target[key]))) throw Error('Invalid package CD commit');
     if (target.stage !== undefined && (typeof target.stage !== 'string' || !name.test(target.stage))) throw Error('Invalid package CD stage');
     for (const key of times) if (target[key] !== undefined && !timestamp(target[key])) throw Error('Invalid package CD timestamp');
@@ -80,4 +109,4 @@ function parsePackageCdReport(text) {
   }
   return report;
 }
-module.exports = { packageCdRunner, packageCdRunnerToken, parsePackageCdRunnerReport, parsePackageCdRunnerGate, packageCdReportSources, parsePackageCdReport, packageCdGateKey, parsePackageCdGate, parsePackageCdGateChange, packageCdGateStages };
+module.exports = { packageCdRunner, packageCdRunnerToken, parsePackageCdRunnerReport, parsePackageCdRunnerGate, packageCdReportSources, parsePackageCdReport, packageCdGateKey, parsePackageCdGate, parsePackageCdGateChange, packageCdGateStages, packageCdRecoveryKey, parsePackageCdRecoveryRequest, parsePackageCdRecoveryStatus };

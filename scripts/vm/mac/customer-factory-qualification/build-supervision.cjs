@@ -58,8 +58,8 @@ async function reportBuildFailure(error,stage,component) {
 const failure = () => new Error('Native qualification build supervision rejected; original inputs are preserved');
 const need = value => { if (!value) throw failure(); };
 const sourcePins = Object.freeze({
-  'scripts/deploy/with-heavy-deploy-lease.js': 'd6442340bdb66b39717d9d219492367ed19b96a8ea43175adb5acba69ca8b086',
-  'scripts/dev/low-resource-run.js': '9d031c99ef118c5cb28319c0110a669af5c74a9e7b1a3254ebf4c65b3ec38a41',
+  'scripts/deploy/with-heavy-deploy-lease.js': 'c22263fc0877b12f8f7b1ecba32af10a161a2a6857088ccd0eed1556c5d10d08',
+  'scripts/dev/low-resource-run.js': 'f94f610ca2da7b9cf3e5adec49438740ffd7a400c4973b89a4081ba2e0a09f14',
   'scripts/dev/cpu-work-capacity.js': 'b1cba33cdba39493faeeaf153e2ea673c042f56443ad6da79b7854c587dfb537',
   'scripts/dev/process-owner-watchdog.js': '04e65dd870757dac408e5c2e67e2afac95ae93e63c51208291c6c1f292b3f7fb',
 });
@@ -129,15 +129,14 @@ function leasePid(file) {
   } finally { prefix.fill(0); fs.closeSync(fd); }
 }
 function admitCanonicalQueues(repo) {
-  need(repo === root && fs.realpathSync(repo) === repo && os.getPriority() === 19 && process.env.AGLIT_LOW_RESOURCE_ACTIVE === '1' &&
-    process.env.AGLIT_LOW_RESOURCE_SERIALIZE === '1');
+  need(repo === root && fs.realpathSync(repo) === repo && os.getPriority() === 19 && process.env.AGLIT_LOW_RESOURCE_ACTIVE === '1');
   const ancestors = new Set(); let pid = process.ppid;
   for (let count = 0; count < 32 && pid > 1 && !ancestors.has(pid); count++) { ancestors.add(pid); pid = processRecord(pid,false).parent; }
   const home = os.userInfo().homedir; directory(home);
   const deployment = path.join(home,'.aglit-ai/deploy/aglit-ai');
   const lane = process.env.AGLIT_PIPELINE_BUILD_LANE;
-  // Only the thin host compiler may use Pipeline's independent per-job CPU
-  // lease. Factory/native-helper builds retain their original finite queues.
+  // Pipeline retains its source/job binding. Other native producers carry an
+  // independently owned invocation record, without machine CPU admission.
   if (process.argv[1] === path.join(root,'packages/host-app/scripts/compile.cjs') && process.env.AGLIT_LOW_RESOURCE_ALLOW_CONCURRENT === '1' &&
       process.env.AGLIT_PIPELINE_SOURCE === root && typeof lane === 'string' && path.isAbsolute(lane) &&
       path.basename(lane) === 'darwin-arm64-node'+process.versions.node.split('.')[0]+'-host-source-v4' && path.join(lane,'reusable-v1/source') === root) {
@@ -156,8 +155,10 @@ function admitCanonicalQueues(repo) {
   }
   need(process.env.AGLIT_LOW_RESOURCE_LEASE_HELD === '1');
   need(process.env.AGLIT_DEPLOY_WORK_DIR === undefined || process.env.AGLIT_DEPLOY_WORK_DIR === deployment);
-  const heavyRoot = path.join(deployment,'.deploy-locks');
-  need(process.env.AGLIT_HEAVY_DEPLOY_LOCK_ROOT === undefined || process.env.AGLIT_HEAVY_DEPLOY_LOCK_ROOT === heavyRoot);
+  const sharedHeavyRoot = path.join(deployment,'.deploy-locks');
+  const heavyRoot = process.env.AGLIT_HEAVY_DEPLOY_LOCK_ROOT || sharedHeavyRoot;
+  need(heavyRoot === sharedHeavyRoot || (path.dirname(path.dirname(heavyRoot)) === sharedHeavyRoot &&
+    path.basename(path.dirname(heavyRoot)) === 'build-invocations' && /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/.test(path.basename(heavyRoot))));
   directory(heavyRoot); directory(path.join(heavyRoot,'build.lease'));
   const heavyFile = path.join(heavyRoot,'build.lease/owner.json'); const heavyPid = leasePid(heavyFile);
   need(ancestors.has(heavyPid) && Number(process.env.AGLIT_HEAVY_DEPLOY_LEASE_OWNER_PID) === heavyPid);
@@ -165,7 +166,10 @@ function admitCanonicalQueues(repo) {
   const heavy = lease(heavyFile); need(heavy.family === 'build' && heavy.pid === heavyPid);
   const temporary = fs.realpathSync(native('/usr/bin/getconf',['DARWIN_USER_TEMP_DIR']));
   const finiteRoot = fs.realpathSync(process.env.AGLIT_LOW_RESOURCE_LOCK_ROOT || os.tmpdir());
-  need(finiteRoot === temporary || finiteRoot === '/private/tmp'); directory(finiteRoot,true);
+  const finiteBase = path.dirname(finiteRoot);
+  need(finiteRoot === temporary || finiteRoot === '/private/tmp' ||
+    ((finiteBase === temporary || finiteBase === '/private/tmp') && /^aglit-work-invocation-[A-Za-z0-9]{6}$/.test(path.basename(finiteRoot))));
+  directory(finiteRoot,true);
   let finitePid;
   for (const slot of [0,1]) {
     const folder = path.join(finiteRoot,`aglit-low-resource-${uid()}-${slot}.lock`);
