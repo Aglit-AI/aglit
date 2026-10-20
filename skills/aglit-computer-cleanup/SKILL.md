@@ -361,6 +361,17 @@ Keep new worktrees sparse and dependency-free until a focused install is require
 Store generated output and proof in the owning session or external artifact storage.
 Never traverse all user data or caches to make a cleanup total.
 
+Manual dependency recovery must understand the installed native pnpm producer,
+not assume the pnpm 11 metadata shape forever. Native pnpm 12.6 omits empty
+optional fields and uses `hoistedDependencies`; recursive commands also write
+`.pnpm-task-run-state-v1`. Admit only the qualified producer schema and bounded
+owned completion records. Bind record identities, hashes and directory membership
+into the original plan, including interrupted recovery. Missing completion,
+unknown fields, nonempty marker payloads and symlinks remain protected. Keep
+frozen install-input, declared-package, native-use, configured-pin, heavy/store
+and original plan/intent checks. Producer support is not cleanup adoption or
+measured recovery; run the real guarded plan/apply and retain actual free bytes.
+
 For the explicitly selected manual-worktree dependency operation, retain its
 canonical heavy/store custody and every selected-source pin, provenance, registration
 and scoped native guard. Unrelated warm target lanes do not consume or mutate that
