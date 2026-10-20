@@ -57,8 +57,17 @@ export function pipelineBrowser(cleanupCompleted: PipelineCleanupCompleted, inde
   type GateState=components['schemas']['PipelinePackageCdGateState'];
   let currentReport:PackageReport|null=null,currentReportAvailable=false,currentReportKey='';
   let currentGates:GateState[]=[];
-  const requestedGates=new Map<string,GateState>();
+  const requestedGates=new Map<string,{state:GateState;requestedAt:number}>();
   const gateId=(gate:Pick<GateState,'targetId'|'stage'>)=>currentReportKey+':'+gate.targetId+':'+gate.stage;
+  const requestedGateState=(gate:GateState)=>{
+    const id=gateId(gate),pending=requestedGates.get(id),saved=pending?.state.value;
+    if(!pending||!saved)return gate;
+    const age=Date.now()-pending.requestedAt;
+    // Equal revisions acknowledge our exact record or expose a concurrent save.
+    // Either way, the observed GET value replaces the optimistic request.
+    if(age<0||age>=120000||gate.value&&gate.value.revision>=saved.revision){requestedGates.delete(id);return gate;}
+    return gate.available&&gate.value?pending.state:gate;
+  };
   const selectedPage=()=>pageRoutes.find(page=>cleanPaths?page.path===location.pathname:page.name===location.hash.slice(1));
   const currentCd=(packageName?:string,targetId?:string)=>{
     const age=currentReport?Date.now()-Date.parse(currentReport.reportedAt):Infinity;
@@ -91,7 +100,7 @@ export function pipelineBrowser(cleanupCompleted: PipelineCleanupCompleted, inde
         const toggle=button(value?.enabled===false?'Enable progression':'Disable progression',async()=>{
           if(!setting?.available||!value)throw Error('Refresh the current progression setting before editing.');
           const saved=await api('packageCdGate',{key:currentReportKey,targetId:target.id,stage,expectedRevision:value.revision,enabled:!value.enabled}) as GateState;
-          requestedGates.set(gateId(saved),saved);currentGates=currentGates.map(gate=>gate.targetId===saved.targetId&&gate.stage===saved.stage?saved:gate);renderCurrentReport();
+          requestedGates.set(gateId(saved),{state:saved,requestedAt:Date.now()});currentGates=currentGates.map(gate=>gate.targetId===saved.targetId&&gate.stage===saved.stage?saved:gate);renderCurrentReport();
         });
         toggle.disabled=!currentReportAvailable||!setting?.available||!value;append(gateRow,toggle);append(row,gateRow);
         append(row,element('small',observed?(observed.enabled===undefined?'Runner lookup unavailable':(observed.enabled?'Runner observed enabled':'Runner observed disabled')+' · revision '+observed.revision)+' · '+new Date(observed.observedAt).toLocaleString():'No runner observation yet'));
@@ -166,7 +175,7 @@ export function pipelineBrowser(cleanupCompleted: PipelineCleanupCompleted, inde
     if(!pageActive||document.visibilityState!=='visible')return;
     const startedRevision=actionRevision;
     syncState.textContent='Updating…';syncState.dataset.state='loading';
-    const reportRead=api('packageCd').then(value=>{const response=value as {key:string;report:PackageReport|null;gates:GateState[]};currentReport=response.report;currentReportKey=response.key;currentGates=response.gates.map(gate=>{const requested=requestedGates.get(gateId(gate));return requested?.value&&gate.value&&(requested.value.revision>gate.value.revision||requested.value.revision===gate.value.revision&&(requested.value.updatedAt||'')>(gate.value.updatedAt||''))?requested:gate;});currentReportAvailable=true;renderCurrentReport();}).catch(()=>{currentReportAvailable=false;renderCurrentReport();});
+    const reportRead=api('packageCd').then(value=>{const response=value as {key:string;report:PackageReport|null;gates:GateState[]};currentReport=response.report;currentReportKey=response.key;currentGates=response.gates.map(requestedGateState);currentReportAvailable=true;renderCurrentReport();}).catch(()=>{currentReportAvailable=false;renderCurrentReport();});
     let data:Snapshot;let source:Source|null;
     try{[data,source]=await Promise.all([api('snapshot') as Promise<Snapshot>,commits(forceCommits)]);}
     catch(error){await reportRead;if(!pageVisible()||error instanceof DOMException&&error.name==='AbortError')return;try{renderService(await api('serviceStatus') as ServiceStatus);}catch{}syncState.textContent='Historical view update failed · Retry refresh';syncState.dataset.state='error';throw error;}
