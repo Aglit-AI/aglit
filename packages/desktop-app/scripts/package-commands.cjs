@@ -29,12 +29,13 @@ async function assets(directory, version) {
 async function main() {
   const [action, ...args] = process.argv.slice(2).filter(arg => arg !== '--');
   if (args.includes('--help') || action === '--help') {
-    console.log('build: signed native installers once; deploy: publish that exact saved build to public Aglit-AI/desktop-app-release and wait for independent inspection/publication verification. Use deploy --channel canary|stable (default stable), or deploy:canary before deploy, without rebuilding. No device rollout. CD uses the shared source-derived numeric version; manual builds retain the committed version. Set AGLIT_GITHUB_WINDOWS_SIGNING_POLICY=unsigned-user-accepted only for approved unsigned Windows builds. Native Mac ARM64 or Windows x64, same persistent clean checkout for build and deploy.');
+    console.log('build: signed native installers once; deploy: publish that exact saved build to public Aglit-AI/desktop-app-release and wait for independent inspection/publication verification. Required stages: deploy:canary, deploy:verify-canary, deploy, deploy:verify-production, without rebuilding. Verify stages require actual cohort/runtime/tool proof. Use deploy --channel canary|stable (default stable). No device rollout. CD uses the shared source-derived numeric version; manual builds retain the committed version. Set AGLIT_GITHUB_WINDOWS_SIGNING_POLICY=unsigned-user-accepted only for approved unsigned Windows builds. Native Mac ARM64 or Windows x64, same persistent clean checkout for build and deploy.');
     return;
   }
-  if (!platform || !['build', 'deploy'].includes(action) || !(args.length===0 || args.length===2 && args[0]==='--channel')) throw Error('Use build or deploy with optional --channel canary|stable.');
-  const channel=args[1]??'stable';
-  if (!['canary','stable'].includes(channel)) throw Error('Use channel canary or stable.');
+  if (!platform || !['build', 'deploy', 'verify-canary', 'verify-production'].includes(action) || !(args.length===0 || args.length===2 && args[0]==='--channel')) throw Error('Use build, deploy, verify-canary or verify-production with optional --channel canary|stable.');
+  const verificationChannel=action==='verify-canary'?'canary':action==='verify-production'?'stable':null;
+  const channel=args[1]??verificationChannel??'stable';
+  if (!['canary','stable'].includes(channel) || verificationChannel && channel!==verificationChannel) throw Error('Use the required canary or stable verification channel.');
   const source = git('rev-parse', 'HEAD');
   if (action === 'build') {
     const continuous = process.env.AGLIT_PACKAGE_CD_SOURCE_COMMIT === source;
@@ -54,6 +55,11 @@ async function main() {
   if (built.source !== source || typeof built.continuous !== 'boolean' || built.version !== packageVersion(root, 'desktop-app', source, built.continuous) || built.platform !== platform || typeof built.directory !== 'string' || !path.isAbsolute(built.directory)) throw Error('The selected source/version/platform changed; run pnpm run build again.');
   const windowsSigningPolicy = policy(built.windowsSigningPolicy);
   if (JSON.stringify(built.assets) !== JSON.stringify(await assets(built.directory, built.version))) throw Error('Built artifact bytes changed; run pnpm run build again.');
+  if (verificationChannel) {
+    const verification = spawnSync(process.execPath, [path.join(root, 'scripts/deploy/verify-package-release-cohort.cjs'), '--package', 'desktop-app', '--channel', verificationChannel, '--build-receipt', state], { cwd: root, stdio: 'inherit', env: process.env });
+    if (verification.error || verification.status !== 0) throw Error(`Required Desktop ${verificationChannel} cohort verification failed; saved build is retained.`);
+    return;
+  }
   const result = spawnSync(process.execPath, [path.join(root, 'scripts/deploy/github-package-release.cjs'), 'desktop-app', '--mode', 'deploy', '--channel', channel, '--platform', platform, '--release-dir', built.directory, '--source', built.source, '--version', built.version, '--windows-signing-policy', windowsSigningPolicy], { cwd: root, stdio: 'inherit', env: process.env });
   if (result.error || result.status !== 0) throw Error(`Desktop publication failed (${result.status ?? 'start failure'}); retained build is available for inspection.`);
 }
