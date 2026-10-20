@@ -1567,7 +1567,7 @@ pathlib.Path(r['entitlements']).write_bytes(plistlib.dumps(e))
   log('Imported archive signed locally with source entitlements and exact provisioning profiles.');
 }
 
-function exportArchive(archivePath, exportPath, signingConfig) {
+function exportArchive(archivePath, exportPath, signingConfig, expectedIdentity) {
   log('Exporting IPA for App Store...');
   const manualProfileEntries = signingConfig.hasDistributionProfiles
     ? buildProvisioningProfilesPlistEntries(signingConfig.distributionProfiles)
@@ -1626,7 +1626,8 @@ ${manualProfileEntries}
   );
 
   const ipaPath = path.join(exportPath, `${SCHEME}.ipa`);
-  assertExportedIpaApnsEnvironment(ipaPath);
+  const identity=assertExportedIpaApnsEnvironment(ipaPath);
+  if(expectedIdentity&&(identity.version!==expectedIdentity.version||String(identity.build)!==String(expectedIdentity.build)))throw new Error('Exported IPA differs from its admitted native version');
   success(`IPA exported: ${ipaPath}`);
   return ipaPath;
 }
@@ -3780,11 +3781,7 @@ async function main() {
           await authorizePipelineRelease();
         } else archivePath = buildArchive(exportPath, signingConfig, { clean: !skipClean, nativeInputs });
         if (importedArchive) signImportedArchive(archivePath, exportPath, signingConfig);
-        ipaPath = exportArchive(archivePath, exportPath, signingConfig);
-        if(freshBuildNumber){
-          const identity=assertExportedIpaApnsEnvironment(ipaPath);
-          if(identity.version!==newVersion||String(identity.build)!==String(newBuild))throw new Error('Exported IPA differs from its admitted native version');
-        }
+        ipaPath = exportArchive(archivePath, exportPath, signingConfig,freshBuildNumber?{version:newVersion,build:newBuild}:undefined);
       } finally {
         nativeInputs?.restore();
       }
