@@ -54,8 +54,10 @@ function nativeReleasePlan(name: string): PipelinePageRoute['nativeRelease'] {
   if (name !== desktopPackage && name !== hostPackage) return undefined;
   const repository = 'https://github.com/Aglit-AI/' + packageName(name) + '-release';
   return { platforms: ['Mac', 'Windows'], canaryUrl: repository + '-canary', productionUrl: repository, stages: [
-    { id: 'canary', label: 'Publish canary' }, { id: 'verify-canary', label: 'Agle tool checks' },
-    { id: 'default', label: 'Publish production' }, { id: 'verify-production', label: 'Demo update checks' },
+    { id: 'canary', label: 'Canary release', description: 'Publish the built packages to the canary GitHub repository.' },
+    { id: 'verify-canary', label: 'Aglit team workflows', description: 'Verify the Aglit team received the update and its runtime and tools work.' },
+    { id: 'default', label: 'Production release', description: 'Publish the verified packages to the production GitHub repository.' },
+    { id: 'verify-production', label: 'Production workflows', description: 'Verify production demo devices received the update and run successfully.' },
   ] };
 }
 /** Previous workflow names are display metadata, never dispatch actions. */
