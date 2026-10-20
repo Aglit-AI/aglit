@@ -7,6 +7,7 @@ const {execFileSync}=require('node:child_process'),{createRequire}=require('node
 const custody=require('./customer-controller-windows-custody.cjs');
 const schema=require('./customer-windows-native-guest-archive-input.schema.json');
 const {computeBuildIdentity}=require('../../packages/desktop-app/scripts/utils/build-info-fingerprint.js');
+const {packageVersion}=require('./package-release-version.cjs');
 const {assertManagedWindowsNativeClosure}=require('./managed-windows-full-bundle.cjs');
 const repo=path.resolve(__dirname,'../..'),own=createRequire(path.join(repo,'packages/desktop-app/package.json'));
 const MAX_FILE=2147483647,unpacked='resources/app.asar.unpacked/',desktop=unpacked+'dist-electron/desktop-app/';
@@ -121,7 +122,8 @@ function pe64(file){
 }
 function buildInfo(app,source,files){
  const info=JSON.parse(custody.heldBytes(path.join(app,desktop,'build-info.json'),1048576)),asarFile=path.join(app,'resources/app.asar'),asar=own('@electron/asar');
- need(info.gitCommit===source&&info.dirty===false&&info.version===own('./package.json').version&&!Object.hasOwn(info,'runtimeReleaseFeedUrl')&&/^[a-f0-9]{64}$/.test(info.fingerprint)&&Array.isArray(info.files)&&info.files.length>0&&info.files.length<50000);
+ const expectedVersion=packageVersion(repo,'desktop-app',source,process.env.AGLIT_PACKAGE_CD_SOURCE_COMMIT===source);
+ need(info.gitCommit===source&&info.dirty===false&&info.version===expectedVersion&&!Object.hasOwn(info,'runtimeReleaseFeedUrl')&&/^[a-f0-9]{64}$/.test(info.fingerprint)&&Array.isArray(info.files)&&info.files.length>0&&info.files.length<50000);
  need(info.fingerprint===computeBuildIdentity(info).fingerprint&&info.buildId===info.fingerprint.slice(0,12));
  const extract=relative=>{need(typeof relative==='string'&&relative.length<=512&&!/[\\:\x00-\x1f\x7f]/.test(relative)&&relative.split('/').every(part=>part&&part!=='.'&&part!=='..'));const native=relative.split('/').join(path.sep),st=asar.statFile(asarFile,native);need(!st.link&&Number.isSafeInteger(st.size)&&st.size>0&&st.size<=134217728);const bytes=asar.extractFile(asarFile,native);need(bytes.length===st.size);return bytes;};
  const pkg=JSON.parse(extract('package.json'));need(pkg.version===info.version&&pkg.name==='@aglit-ai/desktop-app'&&pkg.main==='electron-bootstrap.js');extract(pkg.main);
