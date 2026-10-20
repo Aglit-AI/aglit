@@ -15,7 +15,7 @@ sequenceDiagram
     participant App
     Queue->>Package: build at frozen source
     Queue->>Package: deploy same artifact
-    Package->>GitHub: inspect, upload candidate, dispatch verifier
+    Package->>GitHub: inspect, stage private source-repo candidate, dispatch verifier
     GitHub-->>Package: successful public release with exact asset digests
     Package-->>Queue: deployed
     loop Every five minutes
@@ -40,3 +40,7 @@ are refused. A second platform may add its disjoint assets to the same version.
 uses `--mode deploy`, which waits up to 75 minutes for its unique candidate's
 workflow, including queue time. Failure, missing digest, timeout or mismatched
 publication fails the deploy command and preserves the candidate for inspection.
+
+Candidates are private draft releases in `Aglit-AI/monorepo`, staged with the native builder's existing source-repository authority. The unchanged publication workflow uses its existing `GITHUB_TOKEN` for source-repository reads and private candidate downloads; public release writes use its existing `RELEASE_REPO_TOKEN`. No credentials are copied or new grants required. An explicit private candidate HTTP 404 may select an older manually staged public candidate; permission errors and unknown outcomes fail closed.
+
+The workflow independently inspects the downloaded bytes before any public write. The first platform creates a new public version draft, uploads the exact inspected inventory, verifies all asset sizes/digests including receipt and updater metadata, then publishes it. The second platform appends only its disjoint assets, with its receipt last. Exact already-published bytes can be reused; changed bytes or existing incomplete drafts are held. Private candidates and uncertain public drafts remain for inspection on failure and are never overwritten or deleted automatically.
