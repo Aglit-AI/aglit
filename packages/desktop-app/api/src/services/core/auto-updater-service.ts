@@ -13,6 +13,8 @@ import { NodeHttpExecutor } from './node-http-executor';
 import { desktopReleaseRepository, desktopReleaseAssetUrl, publicDesktopRelease } from './public-desktop-release';
 import type { ReleaseReceipt } from '../../../../../../scripts/deploy/github-package-contract.cjs';
 import { FileStorageManager } from './file-storage-manager';
+import { getDesktopBuildInfo } from '../../build-info';
+import { writePublicUpdatePollEvent } from '../../../../../../scripts/deploy/public-update-poll-journal.cjs';
 
 const VERSION_FILE = 'last-version.txt';
 const DEFAULT_MAX_UPDATE_DOWNLOAD_BYTES = 3 * 1024 ** 3;
@@ -106,16 +108,30 @@ export class AutoUpdaterService extends EventEmitter {
   }
 
   public async checkForUpdates(): Promise<void> {
+    return this.checkForUpdatesForTrigger('manual', Date.now());
+  }
+
+  private async checkForUpdatesForTrigger(trigger: 'startup' | 'interval' | 'manual', scheduledAt: number): Promise<void> {
     if (!this.autoUpdaterEnabled || this.isDownloadingUpdate) return;
     if (this.currentCheckPromise) return this.currentCheckPromise;
-    const check = this.performUpdateCheck(); this.currentCheckPromise = check;
+    const check = this.performUpdateCheck(trigger, scheduledAt); this.currentCheckPromise = check;
     try { await check; } finally { this.currentCheckPromise = null; }
   }
 
-  private async performUpdateCheck(): Promise<void> {
-    this.emitCheckingForUpdate();
+  private async performUpdateCheck(trigger: 'startup' | 'interval' | 'manual', scheduledAt: number): Promise<void> {
+    const event = { package: 'desktop-app' as const, cycleId: crypto.randomUUID(), trigger, scheduledAt, startedAt: Date.now(),
+      installedVersion: app.getVersion(), installedSourceCommit: getDesktopBuildInfo()?.gitCommit,
+      repository: '' };
+    let lookupCompleted = false;
     try {
+      event.repository = desktopReleaseRepository();
+      void writePublicUpdatePollEvent(PathManager.getUserDataPath(), { ...event, outcome: 'started' });
+      this.emitCheckingForUpdate();
       const { metadata, receipt } = await this.fetchPublicRelease();
+      lookupCompleted = true;
+      void writePublicUpdatePollEvent(PathManager.getUserDataPath(), { ...event, completedAt: Date.now(),
+        outcome: this.isNewerThanCurrentVersion(receipt.version) ? 'available' : 'current', receiptVersion: receipt.version,
+        receiptSourceCommit: receipt.sourceCommit, receiptSha256: crypto.createHash('sha256').update(JSON.stringify(receipt)).digest('hex') });
       if (this.managedPublicUpdate && this.compareVersions(receipt.version, this.managedPublicUpdate.receipt.version) <= 0) {
         this.isChecking = false; return;
       }
@@ -128,7 +144,11 @@ export class AutoUpdaterService extends EventEmitter {
         releaseDate: metadata.publishedAt, files: [{ url: asset.url, size: asset.size ?? undefined }] });
       // A newer offer never discards an older verified pending download.
       this.updateDownloaded = this.managedPublicUpdate !== null;
-    } catch (error) { this.emitUpdateError(this.toError(error)); }
+    } catch (error) {
+      if (!lookupCompleted) void writePublicUpdatePollEvent(PathManager.getUserDataPath(), { ...event, completedAt: Date.now(), outcome: 'unavailable',
+        httpStatus: (error as { status?: number } | null)?.status });
+      this.emitUpdateError(this.toError(error));
+    }
   }
 
   public async downloadUpdate(_options?: { isRetry?: boolean }): Promise<void> {
@@ -320,13 +340,19 @@ export class AutoUpdaterService extends EventEmitter {
   public async checkForUpdatesOnStartup(): Promise<void> {
     if (!this.autoUpdaterEnabled || this.startupAutoUpdateTriggered) return;
     this.startupAutoUpdateTriggered = true;
-    const timer = setTimeout(() => { void this.runUpdateFlow().catch(error => this.emitUpdateError(this.toError(error))); }, 10000); timer.unref?.();
+    const due = Date.now() + 10000;
+    const timer = setTimeout(() => { void this.runUpdateFlow('startup', due).catch(error => this.emitUpdateError(this.toError(error))); }, 10000); timer.unref?.();
   }
 
-  private async runUpdateFlow(): Promise<void> {
-    if (this.isDownloadingUpdate || this.currentPromotionPromise) return;
-    if (!await this.isServingUpdaterOwner()) return;
-    await this.checkForUpdates();
+  private async runUpdateFlow(trigger: 'startup' | 'interval', scheduledAt: number): Promise<void> {
+    const deferred = (outcome: 'busy' | 'not-serving') => { void writePublicUpdatePollEvent(PathManager.getUserDataPath(), {
+      package: 'desktop-app', cycleId: crypto.randomUUID(), trigger, scheduledAt, startedAt: Date.now(), completedAt: Date.now(),
+      installedVersion: app.getVersion(), installedSourceCommit: getDesktopBuildInfo()?.gitCommit, repository: desktopReleaseRepository(), outcome,
+    }); };
+    if (this.isDownloadingUpdate || this.currentPromotionPromise) { deferred('busy'); return; }
+    if (!await this.isServingUpdaterOwner()) { deferred('not-serving'); return; }
+    if (this.currentCheckPromise) deferred('busy');
+    await this.checkForUpdatesForTrigger(trigger, scheduledAt);
     const offered = this.availableUpdateInfo?.version;
     const pending = this.managedPublicUpdate?.receipt.version;
     if (offered && (!pending || this.compareVersions(offered, pending) > 0) && this.shouldAllowAutoDownload()) await this.downloadUpdate();
@@ -336,7 +362,11 @@ export class AutoUpdaterService extends EventEmitter {
   public enableAutoUpdater(): void {
     if (!this.autoUpdaterEnabled) return;
     void this.checkForUpdatesOnStartup();
-    if (!this.updateCheckTimer) { this.updateCheckTimer = setInterval(() => { void this.runUpdateFlow().catch(error => this.emitUpdateError(this.toError(error))); }, UPDATE_INTERVAL_MS); this.updateCheckTimer.unref?.(); }
+    if (!this.updateCheckTimer) {
+      let due = Date.now() + UPDATE_INTERVAL_MS;
+      this.updateCheckTimer = setInterval(() => { const scheduledAt = due; due += UPDATE_INTERVAL_MS; void this.runUpdateFlow('interval', scheduledAt).catch(error => this.emitUpdateError(this.toError(error))); }, UPDATE_INTERVAL_MS);
+      this.updateCheckTimer.unref?.();
+    }
   }
 
   private async isServingUpdaterOwner(): Promise<boolean> {
