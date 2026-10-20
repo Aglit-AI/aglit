@@ -8,7 +8,7 @@ export function expectedDisableFastPriority(value) {
   throw new Error('Fast-priority disable policy must be an explicit boolean.');
 }
 
-export function promotionSmokeBody(model = 'gpt-6.1-sol', effort = 'medium') {
+export function promotionSmokeBody(model = 'gpt-6-sol', effort = 'medium') {
   if (!model.trim() || !['none', 'minimal', 'low', 'medium', 'high', 'xhigh'].includes(effort)) {
     throw new Error('Promotion smoke requires a model and supported reasoning effort.');
   }

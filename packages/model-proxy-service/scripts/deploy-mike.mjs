@@ -180,7 +180,7 @@ for name,digest in expected['files'].items():
 
   const expectedDisableFast = expectedDisableFastPriority(disableFastPriorityServiceTier);
   const smokeBody = promotionSmokeBody(
-    flagValue('--smoke-model') || process.env.MODEL_PROXY_SMOKE_MODEL || 'gpt-6.1-sol',
+    flagValue('--smoke-model') || process.env.MODEL_PROXY_SMOKE_MODEL || 'gpt-6-sol',
     flagValue('--smoke-reasoning-effort') ||
       process.env.MODEL_PROXY_SMOKE_REASONING_EFFORT ||
       'medium'
