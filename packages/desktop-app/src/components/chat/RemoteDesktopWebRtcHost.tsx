@@ -2917,6 +2917,9 @@ export function RemoteDesktopWebRtcHostProvider({
         mediaCleanup = captureLease.release;
         if (request.captureSpeakerAudio === true &&
             !displayStream.getAudioTracks().some(track => track.readyState === 'live')) {
+          // A concurrent viewer can keep this video-only capture alive. A sound
+          // retry must acquire fresh audio while those viewers retain their leases.
+          captureRegistryRef.current.retire(captureKey, displayStream);
           await reportHostError({
             code: 'speaker-audio-unavailable',
             recoverable: false,
@@ -3097,7 +3100,9 @@ export function RemoteDesktopWebRtcHostProvider({
           activeHostsRef.current.get(request.webrtcSessionId)?.peer === peer;
         for (const track of displayStream.getAudioTracks()) {
           track.addEventListener('ended', () => {
-            if (isCurrentHost() && request.captureSpeakerAudio === true) {
+            if (isCurrentHost() && request.captureSpeakerAudio === true &&
+                !connection.mediaStream.getAudioTracks().some(audioTrack => audioTrack.readyState === 'live')) {
+              captureRegistryRef.current.retire(captureKey, connection.mediaStream);
               void reportHostError({
                 code: 'speaker-audio-unavailable',
                 recoverable: false,
