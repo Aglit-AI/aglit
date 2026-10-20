@@ -10623,7 +10623,86 @@ function pruneCommittedSourcePayloads(committedSourceRoot, activeStageId) {
   if (removed) log(`Removed ${removed} stale committed-source payload(s) before continuing.`);
 }
 
-function pruneCommittedSourceCacheForDiskPressure(committedSourceRoot, completedEntriesToKeep = 1) {
+function canRetireCommittedSourceDependencies(stageRoot, manifest) {
+  // This narrow maintenance mode admits only the original native pipeline
+  // package graph. Source exports and every non-dependency payload remain.
+  const sourceRoot = path.join(stageRoot, 'source');
+  const modules = path.join(sourceRoot, 'node_modules');
+  const uid = process.getuid?.();
+  try {
+    if (process.platform !== 'darwin' || !Number.isInteger(uid) || manifest?.schemaVersion !== 2 ||
+        !/^[a-f0-9]{40}$/.test(manifest.sourceCommit || '') ||
+        !/^[a-f0-9]{64}$/.test(manifest.cacheProvenanceHash || '') ||
+        path.basename(stageRoot) !== `cache-${manifest.sourceCommit.slice(0, 12)}-${manifest.cacheProvenanceHash.slice(0, 16)}` ||
+        manifest.sourceRoot !== sourceRoot || fs.realpathSync(sourceRoot) !== sourceRoot ||
+        fs.realpathSync(modules) !== modules) return false;
+    const graph = fs.lstatSync(modules);
+    if (!graph.isDirectory() || graph.uid !== uid || graph.mode & 0o022) return false;
+    const readOwned = (file, maximum) => {
+      const fd = fs.openSync(file, fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW);
+      try {
+        const before = fs.fstatSync(fd);
+        if (!before.isFile() || before.uid !== uid || before.nlink !== 1 || before.mode & 0o022 ||
+            before.size <= 0 || before.size > maximum) throw Error('Unknown native dependency input');
+        const bytes = fs.readFileSync(fd), after = fs.fstatSync(fd);
+        if (bytes.length !== before.size || after.ino !== before.ino || after.size !== before.size ||
+            after.mtimeMs !== before.mtimeMs || after.ctimeMs !== before.ctimeMs) throw Error('Dependency input changed');
+        return bytes;
+      } finally { fs.closeSync(fd); }
+    };
+    const metadata = JSON.parse(readOwned(path.join(modules, '.modules.yaml'), 4 * 1024 ** 2).toString('utf8'));
+    if (!/^pnpm@(?:11|12)\.\d+\.\d+$/.test(metadata.packageManager || '') ||
+        !path.isAbsolute(metadata.storeDir || '') || path.basename(metadata.storeDir) !== 'v11' ||
+        path.basename(path.dirname(metadata.storeDir)) !== 'package-store' ||
+        fs.realpathSync(metadata.storeDir) !== metadata.storeDir) return false;
+    const store = fs.statSync(metadata.storeDir);
+    if (!store.isDirectory() || store.uid !== uid || store.mode & 0o022) return false;
+    if (!/^[a-f0-9]{64}$/.test(manifest.sourceLockfileSha256 || '') ||
+        crypto.createHash('sha256').update(readOwned(path.join(sourceRoot, 'pnpm-lock.yaml'), 32 * 1024 ** 2)).digest('hex') !== manifest.sourceLockfileSha256) return false;
+    return true;
+  } catch { return false; }
+}
+
+function committedSourceNativeReferencesClosed(stageRoot) {
+  // A stopped installer lock is insufficient: preserve any native source cwd,
+  // process argument, open file or mapping. Never print process/file inventories.
+  if (process.platform !== 'darwin') return false;
+  try {
+    const snapshot = spawnSync('/bin/ps', ['-axo', 'pid=,ppid=,command='], {
+      timeout: 10000, maxBuffer: 8 * 1024 ** 2, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'],
+    });
+    if (snapshot.error || snapshot.status !== 0 || snapshot.stderr || !snapshot.stdout) return false;
+    const rows = new Map();
+    for (const line of snapshot.stdout.trim().split('\n')) {
+      const match = /^\s*(\d+)\s+(\d+)\s+(.+)$/.exec(line);
+      if (!match) return false;
+      rows.set(Number(match[1]), { parent: Number(match[2]), command: match[3] });
+    }
+    const ancestors = new Set([process.pid]);
+    let parent = process.ppid;
+    while (parent > 0 && !ancestors.has(parent)) {
+      const row = rows.get(parent);
+      if (!row) return false;
+      ancestors.add(parent); parent = row.parent;
+    }
+    for (const [pid, row] of rows) if (!ancestors.has(pid) && row.command.includes(stageRoot)) return false;
+    const native = spawnSync('/usr/sbin/lsof', ['-nP', '-Fpn'], {
+      timeout: 45000, maxBuffer: 64 * 1024 ** 2, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'],
+    });
+    if (native.error || native.status !== 0 || native.stderr || !native.stdout) return false;
+    let pid;
+    for (const line of native.stdout.split('\n')) {
+      if (/^p\d+$/.test(line)) pid = Number(line.slice(1));
+      else if (line.startsWith('n')) {
+        const name = line.slice(1);
+        if (!ancestors.has(pid) && (name === stageRoot || name.startsWith(stageRoot + '/'))) return false;
+      }
+    }
+    return true;
+  } catch { return false; }
+}
+
+function pruneCommittedSourceCacheForDiskPressure(committedSourceRoot, completedEntriesToKeep = 1, { dependenciesOnly = false } = {}) {
   if (!fs.existsSync(committedSourceRoot)) {
     return { removed: 0, retained: 0, skippedLocked: 0, retainedArtifacts: 0, skippedUnsettled: 0 };
   }
@@ -10679,8 +10758,17 @@ function pruneCommittedSourceCacheForDiskPressure(committedSourceRoot, completed
         skippedUnsettled += 1;
         continue;
       }
+      const sourceRoot = path.join(stageRoot, 'source');
+      if (dependenciesOnly && !canRetireCommittedSourceDependencies(stageRoot, currentManifest)) {
+        skippedUnsettled += 1;
+        continue;
+      }
       if (hasReleaseArtifacts(stageRoot)) { retainedArtifacts += 1; continue; }
-      for (const unused of [
+      if (dependenciesOnly && !committedSourceNativeReferencesClosed(stageRoot)) {
+        skippedUnsettled += 1;
+        continue;
+      }
+      for (const unused of dependenciesOnly ? [] : [
         '.pnpm-install-store',
         'source.tar',
         'source/docs',
@@ -10688,7 +10776,6 @@ function pruneCommittedSourceCacheForDiskPressure(committedSourceRoot, completed
       ]) {
         fs.rmSync(path.join(stageRoot, unused), { recursive: true, force: true });
       }
-      const sourceRoot = path.join(stageRoot, 'source');
       const retainCompleted =
         (currentManifest?.status === 'completed' || currentManifest?.dependenciesStatus === 'completed') &&
         fs.existsSync(path.join(sourceRoot, 'node_modules')) &&
@@ -10697,11 +10784,36 @@ function pruneCommittedSourceCacheForDiskPressure(committedSourceRoot, completed
         retained += 1;
         continue;
       }
-      if (fs.existsSync(sourceRoot)) {
-        fs.rmSync(sourceRoot, { recursive: true, force: true });
+      const payload = dependenciesOnly ? path.join(sourceRoot, 'node_modules') : sourceRoot;
+      if (fs.existsSync(payload)) {
+        // Refresh custody immediately before unlinking this exact closed graph.
+        if (dependenciesOnly && (!canRetireCommittedSourceDependencies(stageRoot, currentManifest) ||
+            !committedSourceNativeReferencesClosed(stageRoot))) {
+          skippedUnsettled += 1;
+          continue;
+        }
+        if (dependenciesOnly) {
+          // Detach first so an interrupted unlink can never leave a partial
+          // graph advertised at node_modules. Existing stale-source cleanup
+          // already owns the .source-prune-* lifecycle after interruption.
+          const id = crypto.randomUUID();
+          const detached = path.join(stageRoot, `.source-prune-dependencies-${id}`);
+          const before = fs.lstatSync(payload);
+          const intent = { kind: 'committed-source-dependency-retirement-v1', sourceCommit: currentManifest.sourceCommit,
+            sourceLockfileSha256: currentManifest.sourceLockfileSha256, sourceRoot, payload, detached,
+            originalGraphInode: String(before.ino), originalGraphDevice: String(before.dev), ownerPid: process.pid };
+          fs.writeFileSync(path.join(stageRoot, `dependency-retirement-${id}.intent.json`), JSON.stringify(intent), { flag: 'wx', mode: 0o600 });
+          fs.renameSync(payload, detached);
+          const moved = fs.lstatSync(detached);
+          if (!moved.isDirectory() || moved.isSymbolicLink() || moved.ino !== before.ino || moved.dev !== before.dev) {
+            throw Error('Detached dependency custody changed; preserve and inspect');
+          }
+          fs.rmSync(detached, { recursive: true, force: true });
+          fs.writeFileSync(path.join(stageRoot, `dependency-retirement-${id}.completed.json`), JSON.stringify({ ...intent, completedAt: new Date().toISOString() }), { flag: 'wx', mode: 0o600 });
+        } else fs.rmSync(payload, { recursive: true, force: true });
         removed += 1;
       }
-      fs.rmSync(path.join(stageRoot, 'source.tar'), { force: true });
+      if (!dependenciesOnly) fs.rmSync(path.join(stageRoot, 'source.tar'), { force: true });
     } finally {
       fs.rmSync(lockPath, { recursive: true, force: true });
     }
@@ -11301,14 +11413,38 @@ async function main() {
   }
 
   if (args.includes('--prune-committed-source-cache')) {
+    const dependenciesOnly = args.includes('--committed-source-dependencies-only');
+    if (dependenciesOnly) {
+      // Use the original machine lease, not an independent worktree budget.
+      const ownerPath = path.join(os.homedir(), '.aglit-ai', 'deploy', 'aglit-ai', '.deploy-locks', 'build.lease', 'owner.json');
+      const ownerStat = fs.lstatSync(ownerPath);
+      if (!ownerStat.isFile() || ownerStat.isSymbolicLink() || ownerStat.uid !== process.getuid?.() ||
+          ownerStat.nlink !== 1 || ownerStat.mode & 0o022 || ownerStat.size > 16384 ||
+          fs.realpathSync(ownerPath) !== ownerPath) throw Error('Original machine maintenance lease required');
+      const owner = readCommittedSourceManifest(ownerPath);
+      const leasePid = Number(process.env.AGLIT_HEAVY_DEPLOY_LEASE_OWNER_PID);
+      if (!isPositiveInteger(leasePid) || owner?.pid !== leasePid || owner.family !== 'build') {
+        throw Error('Run dependency maintenance under with-heavy-deploy-lease.js');
+      }
+      let ancestor = process.ppid;
+      for (let depth = 0; ancestor > 0 && ancestor !== leasePid && depth < 32; depth += 1) {
+        const parent = spawnSync('/bin/ps', ['-p', String(ancestor), '-o', 'ppid='], {
+          timeout: 1000, maxBuffer: 4096, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'],
+        });
+        if (parent.error || parent.status !== 0 || parent.stderr || !/^\s*\d+\s*$/.test(parent.stdout)) break;
+        ancestor = Number(parent.stdout.trim());
+      }
+      if (ancestor !== leasePid || !processExists(leasePid)) throw Error('Native maintenance lease ancestry changed');
+    }
     const keepIndex = args.indexOf('--keep-completed-committed-source-cache');
     const keepCount = keepIndex >= 0 ? args[keepIndex + 1] : 1;
     const result = pruneCommittedSourceCacheForDiskPressure(
       path.join(DEPLOY_STATE_DIR, 'committed-source'),
-      keepCount
+      keepCount,
+      { dependenciesOnly }
     );
     success(
-      `Pruned ${result.removed} committed-source payload(s); retained ${result.retained} completed payload(s); skipped ${result.skippedLocked} locked payload(s); protected ${result.retainedArtifacts} release artifact stage(s).`
+      `Pruned ${result.removed} committed-source payload(s); retained ${result.retained} completed payload(s); skipped ${result.skippedLocked} locked payload(s); protected ${result.retainedArtifacts} release artifact stage(s); preserved ${result.skippedUnsettled} unsettled or unadmitted stage(s).`
     );
     return;
   }
