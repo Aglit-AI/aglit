@@ -36,6 +36,18 @@ and retain all canonical failed-owner, native, current/rollback and pin checks.
 Recheck the actual installed helper and an authorized next settlement; a merged
 count correction alone does not prove a pin was settled or space recovered.
 
+Closed failed BUILD tooling uses include native, managed-shell and managed-runtime
+as well as host-controller. The authenticated action and exact original failed
+manifest establish custody; an implementation mode is not evidence of a live
+use. Agle had twelve finished, child-free failed receipts and nine fresh canonical
+authorizations, but a host-only mode check stranded all of them. Keep the
+existing failed-owner freshness, PID, manifest/source/outputs, native references,
+resource-publication, current/previous and configured-source guards. Preserve
+unknown modes and missing receipts. Qualify original pin-byte archival through
+the existing plan/apply path; clearing a use is not source retirement or recovered
+space. Retire only through the separate original source/Git/native collector.
+
+
 For repeated native-provider failures, inspect the exact cleanup chat's bounded
 `provider-routing-debug.jsonl` and `codex-cli.log` before retrying. Iris's cleanup
 failed on a persisted Windows file ID outside JavaScript's safe integer range.
