@@ -78,6 +78,11 @@ const standaloneAllocatedCommonSource=Object.freeze({
 });
 const standaloneAllocatedIosSource=Object.freeze({...allocatedIosSource,...standaloneAllocatedCommonSource});
 const standaloneAllocatedAndroidSource=Object.freeze({...allocatedAndroidSource,...standaloneAllocatedCommonSource});
+// Repeated store submissions retain their original target receipt. Keep older
+// uploaded candidates admitted by their original recipe as well.
+const repeatableAllocatedIosSource=Object.freeze({...standaloneAllocatedIosSource,
+  'packages/mobile-app/scripts/deploy-ios.js':'15a9bb34f58c93a527e62815fccc4335b52fb54f1360fde82b7dc1c6eb562261',
+});
 function sourceCapability(target,sourceCommit,read){
   if (target.package !== 'packages/mobile-app' || !/^[a-f0-9]{40}$/.test(sourceCommit || '')) return undefined;
   const platform = target.buildScript === 'build:ios' ? 'ios' : target.buildScript === 'build:android' ? 'android' : undefined;
@@ -88,7 +93,7 @@ function sourceCapability(target,sourceCommit,read){
       pkg.scripts?.['deploy:' + stagingStage] !== 'node scripts/package-commands.cjs ' + stagingStage + ' --' + platform) return undefined;
   let productionSupported = false;
   if (process.platform === 'darwin' && pkg.scripts?.['deploy:production'] === 'node scripts/package-commands.cjs production') {
-    const closures=platform==='ios'?[iosSource,continuousIosSource,allocatedIosSource,standaloneAllocatedIosSource]:[androidSource,continuousAndroidSource,allocatedAndroidSource,standaloneAllocatedAndroidSource];
+    const closures=platform==='ios'?[iosSource,continuousIosSource,allocatedIosSource,standaloneAllocatedIosSource,repeatableAllocatedIosSource]:[androidSource,continuousAndroidSource,allocatedAndroidSource,standaloneAllocatedAndroidSource];
     productionSupported=closures.some(closure=>{try{return Object.entries(closure).every(([file,digest])=>hash(read(file))===digest);}catch{return false;}});
   }
   return {version:1,platform,sourceCommit,stagingStage,productionStage:'production',productionSupported};

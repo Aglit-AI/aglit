@@ -15,6 +15,24 @@ const { updateAppReviewNotes } = require('./app-review-notes');
 const { resolveReleaseOutput, reserveReleaseOutput } = require('./release-output.cjs');
 const { scanZip: scanReleaseZip } = require('./security-scan-release');
 const { startStage } = require('../../../scripts/deploy/build-stage.cjs');
+function prepareStoreTargetsReceipt(destination, version, build) {
+  const files=require('../../../scripts/deploy/package-receipt-files.cjs');
+  files.directory(destination);
+  const file=path.join(destination,'store-targets.json'),previous=files.read(file);
+  if(previous){
+    let saved;try{saved=JSON.parse(previous.bytes);}catch{throw Error('Existing iOS store target receipt is invalid; preserve it');}
+    if(!saved||Object.keys(saved).sort().join(',')!=='build,checkedAt,targets,version'||saved.version!==version||saved.build!==build||
+      !Number.isSafeInteger(saved.checkedAt)||saved.checkedAt<=0||saved.checkedAt>Date.now()||!Array.isArray(saved.targets)||saved.targets.length!==2||
+      saved.targets.some((target,index)=>target?.target!==['testflight','app-store'][index]||!['submitted','failed'].includes(target.state)))throw Error('Existing iOS store target receipt differs; preserve it');
+  }
+  return record=>{
+    files.unchanged(file,previous);
+    // Keep the original outcome, including a failed submission. A repeat is a
+    // separate observation of the same exact uploaded version and build.
+    files.exclusive(previous?path.join(destination,'store-targets-'+crypto.randomUUID()+'.json'):file,JSON.stringify(record)+'\n');
+    if(previous)files.unchanged(file,previous);
+  };
+}
 function timeNativeCommand(command) {
   if (!command.includes('xcodebuild') || !/(?:\barchive\b|\bbuild\b|-exportArchive)/.test(command)) return () => {};
   return startStage('mobile-ios', /-exportArchive/.test(command) ? 'export-sign' : 'compile');
@@ -3829,6 +3847,8 @@ async function main() {
         newBuild = uploadedArtifact.build;
       }
       if (submitToTestFlight && submitForReview) {
+        const destination=resolveReleaseOutput({args:rawArgs,repoRoot,uploadOnly:true});
+        const recordTargets=prepareStoreTargetsReceipt(destination,newVersion,String(newBuild??getCurrentBuildNumber()));
         const targets=[['testflight',()=>submitBuildToTestFlight({version:newVersion,build:newBuild??getCurrentBuildNumber(),groupSelectors:testFlightGroupSelectors,submitBetaReview,internalOnly})],['app-store',()=>submitAppStoreVersionForReview({version:newVersion,build:newBuild??getCurrentBuildNumber(),packageRelease:Boolean(packageReceipt)})]];
         const executeTarget=async([target,operation])=>{
           const finish=require('../../../scripts/deploy/build-stage.cjs').startStage('mobile-ios',target==='testflight'?'testflight-distribution':'app-store-review-submission');
@@ -3843,8 +3863,7 @@ async function main() {
           }
           while(outcomes.length<targets.length)outcomes.push({status:'rejected'});
         }else outcomes=await Promise.allSettled(targets.map(executeTarget));
-        const destination=resolveReleaseOutput({args:rawArgs,repoRoot,uploadOnly:true});
-        fs.writeFileSync(path.join(destination,'store-targets.json'),JSON.stringify({version:newVersion,build:String(newBuild??getCurrentBuildNumber()),checkedAt:Date.now(),targets:outcomes.map((r,i)=>({target:targets[i][0],state:r.status==='fulfilled'?'submitted':'failed',...(r.status==='fulfilled'?{result:r.value}:{})}))})+'\n',{flag:'wx',mode:0o600});
+        recordTargets({version:newVersion,build:String(newBuild??getCurrentBuildNumber()),checkedAt:Date.now(),targets:outcomes.map((r,i)=>({target:targets[i][0],state:r.status==='fulfilled'?'submitted':'failed',...(r.status==='fulfilled'?{result:r.value}:{})}))});
         if(outcomes.some(r=>r.status==='rejected'))throw new Error('One or more Store targets failed; preserve the uploaded build and target receipts');
       } else if (submitToTestFlight) {
         await submitBuildToTestFlight({version:newVersion,build:newBuild??getCurrentBuildNumber(),groupSelectors:testFlightGroupSelectors,submitBetaReview,internalOnly});
