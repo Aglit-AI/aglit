@@ -375,13 +375,19 @@ class Provenance:
             return renderer
         root = {'mac': 'Contents/Resources/app.asar.unpacked/',
                 'win': 'resources/app.asar.unpacked/'}.get(platform)
-        if (root is None or member != root + 'dist-electron/desktop-app/electron/main.js'
+        mcp = (platform == 'mac' and root is not None and member == root +
+               'dist-electron/desktop-app/standalone/mcp-stdio-server.bundle.js')
+        if (root is None or
+                (member != root + 'dist-electron/desktop-app/electron/main.js' and not mcp)
                 or category != 'email-address' or type(body) is not bytes
                 or not 0 < len(body) <= 64 * 1024**2
                 or type(start) is not int or type(end) is not int
                 or not 0 <= start < end <= len(body)):
             return None
         for role, package, version, relative, size, digest, context, match in _COPIED_LITERALS:
+            # Only the measured upstream MIT attribution is in this Mac bundle.
+            if mcp and role != 'undici-websocket-license-attribution':
+                continue
             offset = context.index(match)
             at = start - offset
             if (body[start:end] != match or at < 0 or

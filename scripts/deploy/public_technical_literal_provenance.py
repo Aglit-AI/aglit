@@ -133,10 +133,21 @@ def _contexts(rule, member, platform):
             yield context, offset - 1, b"'" + match, kind
 
 
-def _member_matches(source_path, member, platform):
+_MAC_MCP_ROLES = frozenset((
+    'schema-sender-email-pattern-example', 'schema-recipient-email-pattern-example',
+    'checkout-email-placeholder', 'public-support-question', 'public-support-billing',
+    'public-support-seat-upgrade', 'public-support-subscription-status',
+    'public-support-plan-change', 'public-tiktok-link',
+))
+
+
+def _member_matches(source_path, member, platform, role=None):
     if platform not in ('mac', 'win') or type(member) is not str:
         return False
     root = 'Contents/Resources/app.asar.unpacked/' if platform == 'mac' else 'resources/app.asar.unpacked/'
+    if (platform == 'mac' and member == root +
+            'dist-electron/desktop-app/standalone/mcp-stdio-server.bundle.js'):
+        return role in _MAC_MCP_ROLES
     if member == root + 'dist-electron/desktop-app/electron/main.js':
         return True
     if _types_member(source_path, member, platform) or _renderer_member(source_path, member, platform):
@@ -164,7 +175,7 @@ class Provenance:
                             if rule['_snippet'] in blobs[rule['sourcePath']])
 
     def applies(self, member, platform):
-        return any(_member_matches(rule['sourcePath'], member, platform) for rule in self._rules)
+        return any(_member_matches(rule['sourcePath'], member, platform, rule['role']) for rule in self._rules)
 
     def prove(self, member, body, start, end, category, platform):
         if (not self.applies(member, platform)
@@ -175,7 +186,7 @@ class Provenance:
             return None
         digest = _sha(body[start:end])
         for rule in self._rules:
-            if (not _member_matches(rule['sourcePath'], member, platform)
+            if (not _member_matches(rule['sourcePath'], member, platform, rule['role'])
                     or rule['category'] != category):
                 continue
             for context, offset, match, kind in _contexts(rule, member, platform):
