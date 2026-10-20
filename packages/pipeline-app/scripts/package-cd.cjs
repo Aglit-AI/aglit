@@ -10,6 +10,8 @@ const { resolveCloudflareDeployToken } = require('../../../scripts/deploy/cloudf
 const { nativePackageManager } = require('../../../scripts/deploy/native-package-manager.cjs');
 const storage = require('./package-cd-storage.cjs');
 const { createRecoveryJournal, reconcileRecovery, consumeRecovery, storedRequest } = require('./package-cd-recovery.cjs');
+const { retryAdmission } = require('./package-cd-retry-admission.cjs');
+const { reconcilePublicApi } = require('./package-cd-public-api-reconcile.cjs');
 
 function object(value, keys, label) {
   if (!value || typeof value !== 'object' || Array.isArray(value) || Object.keys(value).some(key => !keys.includes(key))) throw Error(`Invalid ${label}`);
@@ -61,8 +63,7 @@ function write(file, value) {
 }
 async function run(directory, args, sourceCommit, stateDirectory, onCommand) {
   const command = nativePackageManager('pnpm');
-  onCommand?.();
-  await storage.run(command.executable, [...command.args, ...args], { cwd: directory, stdio: 'inherit', shell: false, env: { ...process.env, AGLIT_PACKAGE_CD_SOURCE_COMMIT: sourceCommit } }, storage.configuration(directory, stateDirectory));
+  await storage.run(command.executable, [...command.args, ...args], { cwd: directory, stdio: 'inherit', shell: false, env: { ...process.env, AGLIT_PACKAGE_CD_SOURCE_COMMIT: sourceCommit } }, storage.configuration(directory, stateDirectory), onCommand);
 }
 function manifest(directory, packagePath, buildScript) {
   const pkg = JSON.parse(fs.readFileSync(path.join(directory, packagePath, 'package.json'), 'utf8'));
@@ -134,7 +135,7 @@ async function writeReport(config) {
       const file = path.join(config.stateDirectory, target.id + '.json');
       const state = fs.existsSync(file) ? JSON.parse(fs.readFileSync(file, 'utf8')) : {};
       const value = { id: target.id, packageName: reportPackageName(target, state), phase: state.phase || 'not-run', stages: target.stages, gateObservations: state.gateObservations || [], completedStages: state.completedStages || [] };
-      if (recoveryAvailable.has(target.id)) value.recoverySupported = true;
+      if (recoveryAvailable.has(target.id)) { value.recoverySupported = true; value.recoveryVersion = 2; }
       if (state.recovery !== undefined) value.recovery = state.recovery;
       for (const [output, input] of Object.entries({sourceCommit:'sha',deployedCommit:'deployedSha',observedCommit:'observedSha',stage:'stage',startedAt:'startedAt',completedAt:'completedAt',failedAt:'failedAt',checkedAt:'checkedAt'})) if (state[input] !== undefined) value[output] = state[input];
       return value;
@@ -227,7 +228,10 @@ async function release(config, target, retry, stopped, recovery = {}) {
   let state = fs.existsSync(statusFile) ? JSON.parse(fs.readFileSync(statusFile, 'utf8')) : {};
   let recoveredStage = false;
   const result = () => ({ completed: recoveredStage });
-  const onCommand = recovery.onCommand ? () => { state.recovery = recovery.onCommand(); } : undefined;
+  const onCommand = recovery.onCommand || recovery.expiresAt !== undefined ? () => {
+    if (recovery.expiresAt !== undefined && Date.now() >= recovery.expiresAt) throw Object.assign(Error('Publication reconciliation expired before command admission'), {capacityReason:'reconciliation',packageCommandStarted:false});
+    if (recovery.onCommand) state.recovery = recovery.onCommand();
+  } : undefined;
   const buildScript = target.buildScript ?? 'build';
   const rootScriptScope = target.rootScriptScope ?? 'all';
   // Preserve default build/scope receipts while binding explicit alternatives.
@@ -259,8 +263,8 @@ async function release(config, target, retry, stopped, recovery = {}) {
     throw Error(`Unfinished package outcome needs inspection; use --retry ${target.id} after checking the original build/deployment`);
   }
   const pendingFetch = state.phase === 'waiting' && state.stage === 'build' && state.capacityBeforeFetch === true;
-  const pendingBuild = !pendingFetch && (['paused', 'waiting'].includes(state.phase) || retry && state.phase === 'attention') && state.stage === 'build';
-  const resuming = !pendingFetch && ['ready', 'paused', 'waiting'].includes(state.phase) || retry && ['deploying', 'attention'].includes(state.phase);
+  const pendingBuild = !pendingFetch && (['paused', 'waiting'].includes(state.phase) || retry && ['attention','build-failed'].includes(state.phase)) && state.stage === 'build';
+  const resuming = !pendingFetch && ['ready', 'paused', 'waiting'].includes(state.phase) || retry && ['deploying', 'attention','build-failed'].includes(state.phase);
   if (resuming && state.signature !== signature) throw Error('Restore the original build script and stage list before retrying a deployment');
   // Observe even idle/unaffected targets, without creating a pending release.
   state.gateObservations = await Promise.all(['build', ...target.stages].map(stage => readGate(config, target, stage)));
@@ -351,7 +355,9 @@ async function release(config, target, retry, stopped, recovery = {}) {
     return result();
   } catch (error) {
     state.phase = error.nativeClosureUnconfirmed || state.phase === 'deploying' && error.packageCommandStarted !== false ? 'attention' : error.capacityReason ? 'waiting' : 'build-failed';
-    state.error = error.message; state.failedAt = new Date().toISOString(); await save();
+    state.error = error.message; state.failedAt = new Date().toISOString();
+    state.failureCommandClosed = error.nativeClosureUnconfirmed !== true && error.packageCommandClosed === true;
+    await save();
     if (recoveredStage) error.recoveryCompleted = true;
     throw error;
   }
@@ -418,14 +424,24 @@ async function main() {
           if (request && (deferred || !options['--retry'])) {
             const state = readState();
             const result = await consumeRecovery({ request, target, state, signature: releaseSignature(config, target),
-              sourceCommit: deferred || state.phase === 'attention' ? git(target.directory, ['rev-parse', 'HEAD']) : undefined,
+              sourceCommit: deferred || ['attention','build-failed'].includes(state.phase) ? git(target.directory, ['rev-parse', 'HEAD']) : undefined,
               journal: recoveryJournal, readState, report,
-              execute: onCommand => release(config, target, true, () => stopping, { onCommand, stage: request.stage }),
+              admit: input => retryAdmission({...input,reconcilePublicApi}),
+              execute: (onCommand, admission) => release(config, target, true, () => stopping, { onCommand, stage: request.stage, expiresAt:admission.expiresAt }),
             });
             if (result.failed) failed = true;
             if (result.retried || result.hold) continue;
           }
-          await release(config, target, options['--retry'] === target.id, () => stopping);
+          const current = readState();
+          if (current.recovery?.status === 'blocked' && ['publication-unconfirmed','native-work-active','reconciliation-unavailable'].includes(current.recovery.reason)) continue;
+          let cliAdmission;
+          if (options['--retry'] === target.id && ['attention','build-failed'].includes(current.phase)) {
+            const request = {targetId:target.id,sourceCommit:current.sha,stage:current.stage,failedAt:current.failedAt};
+            const failureFingerprint = require('node:crypto').createHash('sha256').update(JSON.stringify([request.targetId,request.sourceCommit,request.stage,request.failedAt])).digest('hex');
+            cliAdmission = await retryAdmission({target,state:current,request,failureFingerprint,reconcilePublicApi});
+            if (!cliAdmission.allowed) throw Error('Original package retry requires native/publication reconciliation: ' + cliAdmission.reason);
+          }
+          await release(config, target, options['--retry'] === target.id, () => stopping, {expiresAt:cliAdmission?.expiresAt});
         }
         catch (error) { failed = true; console.error(`${target.id}: ${error.message}`); }
       }
