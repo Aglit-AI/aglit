@@ -99,6 +99,10 @@ $reader=[Xml.XmlReader]::Create($r.config,$settings)
 try { $doc=New-Object Xml.XmlDocument; $doc.XmlResolver=$null; $doc.Load($reader) } finally { $reader.Dispose() }
 $m=$doc.SelectSingleNode('//*[local-name()="Machine"]')
 if (!$m -or $m.uuid.Trim('{}') -ne $r.vmId -or $m.executionEngine -ne 'NativeApi') { throw 'Native enrolled VM required' }
+if ($r.requireInitialAudio -eq $true) {
+ $audio=@($m.SelectNodes('./*[local-name()="Hardware"]/*[local-name()="AudioAdapter"]'))
+ if ($audio.Count -ne 1 -or $audio[0].GetAttribute('controller') -cne 'HDA') { throw 'New Windows guest requires HDA audio' }
+}
 if ($m.SelectNodes('.//*[local-name()="SharedFolder" or local-name()="HostDrive" or local-name()="DeviceFilter" or local-name()="Forwarding"]').Count -gt 0) { throw 'Host sharing or forwarding not allowed' }
 foreach ($node in $m.SelectNodes('.//*[local-name()="Clipboard" or local-name()="DragAndDrop"]')) {
  if ($node.mode -and $node.mode -ne 'Disabled') { throw 'Host clipboard sharing not allowed' }
@@ -361,7 +365,7 @@ export class CustomerWindowsGuestCustody {
       for(const file of auxiliary){const stat=await fs.promises.lstat(file);if(!stat.isFile()||stat.isSymbolicLink()||stat.nlink!==1||(await fs.promises.realpath(file)).toLowerCase()!==file.toLowerCase())throw new Error('Canonical auxiliary media required');}
     }
     if (await runCustomerWindowsVerification(vmBoundaryScript, { config:expected, vmId:record.vmId, disk:path.win32.join(folder,'system.vdi'), auxiliary,
-      image:path.win32.join(this.root,'installation.iso') }) !== 'bound') throw new Error('Local VM boundary changed');
+      image:path.win32.join(this.root,'installation.iso'), requireInitialAudio }) !== 'bound') throw new Error('Local VM boundary changed');
     const state = fields.get('VMState');
     if (!state || !['poweroff','running','saved','paused','aborted','stuck','starting','stopping','saving','restoring'].includes(state))
       throw new Error('VM state unavailable');
