@@ -147,3 +147,5 @@ must join those digests to actual installed bytes, current native ownership and
 the original VM/installation; the record alone is not running acceptance.
 
 The temporary current-customer provenance file is created with the actual runtime SID as owner and a protected SID+SYSTEM full-control DACL at CREATE_NEW. It uses the existing native build-custody creation primitive; no inherited default-token owner or later ACL repair is accepted. Existing destination validation and atomic replacement still preserve the prior receipt on failure.
+
+Current-customer VBox inspection uses only the fixed signed Oracle showvminfo command. Its owned child collects at most 64 KiB stdout and 4 KiB stderr as raw bytes; exit and both EOFs share a ten-second deadline. Success requires the same PID/birth, exit zero, empty stderr and strict UTF-8 stdout. Timeout cleanup targets only that retained query child and requires actual closure; it never signals a VM or server.

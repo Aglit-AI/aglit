@@ -29,7 +29,7 @@ function Assert-CurrentCustomerPreservation($proof) {
  }
  if(-not ('AglitCurrentCustomerFile' -as [type])){
   Add-Type -TypeDefinition @'
-using System; using System.IO; using System.ComponentModel; using System.Runtime.InteropServices; using Microsoft.Win32.SafeHandles;
+using System; using System.IO; using System.Text; using System.Diagnostics; using System.Threading.Tasks; using System.ComponentModel; using System.Runtime.InteropServices; using Microsoft.Win32.SafeHandles;
 public static class AglitCurrentCustomerFile {
  [StructLayout(LayoutKind.Sequential)] struct Info { public uint Attributes; public System.Runtime.InteropServices.ComTypes.FILETIME Created,Accessed,Written; public uint Volume,SizeHigh,SizeLow,Links,IdHigh,IdLow; }
  [DllImport("kernel32.dll",SetLastError=true)] static extern bool GetFileInformationByHandle(SafeFileHandle handle,out Info info);
@@ -50,6 +50,22 @@ public static class AglitCurrentCustomerFile {
    var stream=new FileStream(handle,FileAccess.Write,4096,false);handle=null;return stream;
   } finally {if(handle!=null)handle.Dispose();LocalFree(descriptor);}
  }
+ // Fixed read-only VBox query. Bound bytes while collecting, then admit only
+ // the same successfully exited occurrence with both pipes fully at EOF.
+ static async Task<byte[]> ReadBounded(Stream stream,int maximum){using(var bytes=new MemoryStream()){byte[] buffer=new byte[4096];while(true){int count=await stream.ReadAsync(buffer,0,buffer.Length).ConfigureAwait(false);if(count==0)return bytes.ToArray();if(bytes.Length+count>maximum)throw new InvalidOperationException("Native VM inspector output limit");bytes.Write(buffer,0,count);}}}
+ public static string Inspect(string file,string vmId,string engine){
+  if(file!=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles),@"Oracle\VirtualBox\VBoxManage.exe")||!System.Text.RegularExpressions.Regex.IsMatch(vmId,@"\A[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}\z"))throw new InvalidOperationException("Fixed native VM inspector required");
+  using(var process=new Process()){bool started=false;int pid=0;long birth=0;Task<byte[]> output=null,error=null;var deadline=Stopwatch.StartNew();
+   process.StartInfo=new ProcessStartInfo(file,"showvminfo "+vmId+" --machinereadable"){UseShellExecute=false,CreateNoWindow=true,RedirectStandardOutput=true,RedirectStandardError=true};
+   process.StartInfo.EnvironmentVariables["VBOX_USER_HOME"]=engine;
+   try{if(!process.Start())throw new InvalidOperationException("Native VM inspector unavailable");started=true;pid=process.Id;birth=process.StartTime.ToUniversalTime().Ticks;
+    output=ReadBounded(process.StandardOutput.BaseStream,65536);error=ReadBounded(process.StandardError.BaseStream,4096);
+    int remaining=Math.Max(0,10000-(int)deadline.ElapsedMilliseconds);if(remaining==0||!process.WaitForExit(remaining))throw new InvalidOperationException("Native VM inspection timed out");
+    remaining=Math.Max(0,10000-(int)deadline.ElapsedMilliseconds);if(remaining==0||!Task.WaitAll(new Task[]{output,error},remaining)||process.Id!=pid||process.StartTime.ToUniversalTime().Ticks!=birth||!process.HasExited||process.ExitCode!=0||error.Result.Length!=0||output.Result.Length==0)throw new InvalidOperationException("Native VM inspector not successfully closed");
+    return new UTF8Encoding(false,true).GetString(output.Result);
+   }finally{if(started&&!process.HasExited){if(process.Id!=pid||process.StartTime.ToUniversalTime().Ticks!=birth)throw new InvalidOperationException("Native VM inspector occurrence changed");process.Kill();if(!process.WaitForExit(5000))throw new InvalidOperationException("Owned native VM inspector closure not observed");}if(output!=null&&error!=null){try{Task.WaitAll(new Task[]{output,error},1000);}catch{}}}
+  }
+ }
  public static string Id(SafeFileHandle handle) { Info info;if(!GetFileInformationByHandle(handle,out info))throw new Win32Exception(Marshal.GetLastWin32Error());if(info.Links!=1)throw new Exception("Single native file required");return (((ulong)info.IdHigh<<32)|info.IdLow).ToString(System.Globalization.CultureInfo.InvariantCulture); }
 }
 '@
@@ -64,20 +80,7 @@ public static class AglitCurrentCustomerFile {
  $vbox=Join-Path ([Environment]::GetFolderPath('ProgramFiles')) 'Oracle\VirtualBox\VBoxManage.exe'
  $signature=Get-AuthenticodeSignature -LiteralPath $vbox
  if(((Get-Item -LiteralPath $vbox -Force).Attributes -band [IO.FileAttributes]::ReparsePoint) -or $signature.Status -ne 'Valid' -or !$signature.SignerCertificate -or $signature.SignerCertificate.Subject -notmatch '(^|,\s*)O=(Oracle Corporation|"Oracle America, Inc\.")(,|$)'){throw 'Existing signed native VM inspector required'}
- $start=[Diagnostics.ProcessStartInfo]::new();$start.FileName=$vbox;$start.Arguments='showvminfo '+$owner.vmId+' --machinereadable';$start.UseShellExecute=$false;$start.CreateNoWindow=$true;$start.RedirectStandardOutput=$true;$start.RedirectStandardError=$true;$start.EnvironmentVariables['VBOX_USER_HOME']=Join-Path $root 'engine'
- $probe=[Diagnostics.Process]::Start($start)
- try{
-  $stdout=$probe.StandardOutput.ReadToEndAsync();$stderr=$probe.StandardError.ReadToEndAsync()
-  if(!$probe.WaitForExit(10000)){
-   try{$probe.Kill()}catch{}
-   if(!$probe.WaitForExit(5000)){throw 'Owned native VM inspector did not close; update stopped'}
-   if(!$stdout.Wait(5000) -or !$stderr.Wait(5000)){throw 'Owned native VM inspector output did not settle; update stopped'}
-   throw 'Original native VM inspection timed out'
-  }
-  if(!$stdout.Wait(5000) -or !$stderr.Wait(5000)){throw 'Owned native VM inspector output did not settle; update stopped'}
-  $raw=$stdout.GetAwaiter().GetResult();$null=$stderr.GetAwaiter().GetResult()
-  if($probe.ExitCode -ne 0 -or $raw.Length -gt 65536){throw 'Original native VM inspection unavailable'}
- }finally{$probe.Dispose()}
+ $raw=[AglitCurrentCustomerFile]::Inspect($vbox,$owner.vmId,(Join-Path $root 'engine'))
  $fields=@{}
  foreach($line in ($raw -split '\r?\n')){if($line -cmatch '^(UUID|CfgFile|VMState)=(".*")$'){if($fields.ContainsKey($Matches[1])){throw 'Duplicate native VM scope'};$fields[$Matches[1]]=$Matches[2]|ConvertFrom-Json}}
  if($fields.UUID -cne $owner.vmId -or $fields.CfgFile -ine $config -or $fields.VMState -cne $proof.powerState){throw 'Original native VM/configuration/power changed'}
