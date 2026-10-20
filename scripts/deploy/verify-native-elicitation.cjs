@@ -28,16 +28,74 @@ function select(source, historical = false) {
   assert.equal(constructors.length, 1, 'unique-native-constructor');
   const starts = classes[0].members.filter(node => node.name?.getText(ast) === 'start');
   assert.ok(starts.length === 1 && ts.isMethodDeclaration(starts[0]) && starts[0].body, 'unique-native-start');
-  const statements = starts[0].body.statements;
-  const expected = historical ? ['child', 'runtime'] : ['vmNativePermissions', 'child', 'runtime'];
-  const positions = [];
-  for (const name of expected) {
-    const matches = statements.map((node, index) => ({node,index})).filter(({node}) => ts.isVariableStatement(node) && node.declarationList.declarations.some(item => item.name.getText(ast) === name));
-    assert.equal(matches.length, 1, `unique-start-${name}`); positions.push(matches[0].index);
+  // Production API minification preserves property/reflection names, but can
+  // rename and group local declarations. Follow the actual runtime object back
+  // to its unique policy snapshot and child rather than guessing local names.
+  const declarations = starts[0].body.statements.flatMap((statement, statementIndex) =>
+    ts.isVariableStatement(statement) ? [...statement.declarationList.declarations].map(declaration => ({ declaration, statementIndex })) : []);
+  const propertyName = node => ts.isIdentifier(node) || ts.isStringLiteral(node) ? node.text : undefined;
+  const property = (object, name) => {
+    const matches = object.properties.filter(node => node.name && propertyName(node.name) === name);
+    assert.equal(matches.length, 1, `unique-runtime-property-${name}`);
+    assert.ok(ts.isPropertyAssignment(matches[0]) || ts.isShorthandPropertyAssignment(matches[0]), 'plain-runtime-property');
+    return ts.isPropertyAssignment(matches[0]) ? matches[0].initializer : matches[0].name;
+  };
+  const runtimeObjects = declarations.filter(({declaration}) => declaration.initializer && ts.isObjectLiteralExpression(declaration.initializer) &&
+    ['child', 'threadId', 'nativeSessionId', 'pending', 'browserOnly', ...(historical ? [] : ['vmNativePermissions'])].every(name =>
+      declaration.initializer.properties.some(node => node.name && propertyName(node.name) === name)));
+  assert.equal(runtimeObjects.length, 1, 'unique-start-runtime-object');
+  const runtimeDeclaration = runtimeObjects[0].declaration, runtimeObject = runtimeDeclaration.initializer;
+  const identifier = (node, category) => { assert.ok(ts.isIdentifier(node), category); return node.text; };
+  const runtimeName = identifier(runtimeDeclaration.name, 'runtime-local-binding');
+  const childName = identifier(property(runtimeObject, 'child'), 'runtime-child-binding');
+  const policyName = historical ? null : identifier(property(runtimeObject, 'vmNativePermissions'), 'runtime-policy-binding');
+  const selectedNames = [...(policyName ? [policyName] : []), childName, runtimeName];
+  assert.equal(new Set(selectedNames).size, selectedNames.length, 'distinct-native-initializer-bindings');
+  const selectedDeclarations = selectedNames.map(name => {
+    const matches = declarations.map((row, index) => ({...row,index})).filter(({declaration}) => ts.isIdentifier(declaration.name) && declaration.name.text === name);
+    assert.equal(matches.length, 1, 'unique-start-initializer-binding'); return matches[0];
+  });
+  const first = selectedDeclarations[0], last = selectedDeclarations.at(-1);
+  assert.ok(selectedDeclarations.every((row, index) => row.index === first.index + index), 'ordered-native-initializer');
+  const between = starts[0].body.statements.slice(first.statementIndex, last.statementIndex + 1);
+  assert.ok(between.every(ts.isVariableStatement), 'closed-native-initializer-statements');
+  if (policyName) {
+    const snapshot = first.declaration.initializer;
+    assert.ok(snapshot && ts.isAwaitExpression(snapshot) && ts.isCallExpression(snapshot.expression) &&
+      ts.isIdentifier(snapshot.expression.expression) && snapshot.expression.expression.text === 'usesVmNativePermissionPolicy' &&
+      snapshot.expression.arguments.length === 0, 'actual-vm-policy-snapshot');
   }
-  const first = Math.min(...positions), last = Math.max(...positions);
-  assert.ok(last - first + 1 === expected.length && positions.every((position,index) => position === first + index), 'closed-native-initializer');
-  const initialization = statements.slice(first, last + 1).map(node => node.getText(ast)).join('\n');
+  const child = selectedDeclarations[policyName ? 1 : 0].declaration.initializer;
+  assert.ok(child && ts.isCallExpression(child) && child.arguments.length === 3 && ts.isObjectLiteralExpression(child.arguments[2]), 'actual-child-initializer');
+  const commandAccess = (node, name) => {
+    assert.ok(ts.isPropertyAccessExpression(node) && node.name.text === name && ts.isIdentifier(node.expression), 'actual-child-command');
+    return node.expression.text;
+  };
+  const commandName = commandAccess(child.arguments[0], 'command');
+  assert.equal(commandAccess(child.arguments[1], 'args'), commandName, 'same-child-command');
+  assert.equal(commandAccess(property(child.arguments[2], 'env'), 'env'), commandName, 'same-child-environment');
+  const sessionPathName = identifier(property(child.arguments[2], 'cwd'), 'child-working-directory');
+  const fixtureBindings = new Map([[commandName, "{command:'inert-native-child',args:[],env:{}}"], [sessionPathName, "'fixture-scope'"]]);
+  assert.equal(fixtureBindings.size, 2, 'distinct-child-fixture-bindings');
+  // Only the optional customer-browser liveness/cancellation operands may be
+  // unbound by this selected initializer. Derive them from the exact property.
+  for (const spread of runtimeObject.properties.filter(ts.isSpreadAssignment)) {
+    let expression = spread.expression;
+    while (ts.isParenthesizedExpression(expression)) expression = expression.expression;
+    assert.ok(ts.isConditionalExpression(expression) && ts.isBinaryExpression(expression.condition) &&
+      expression.condition.operatorToken.kind === ts.SyntaxKind.AmpersandAmpersandToken &&
+      ts.isObjectLiteralExpression(expression.whenTrue) && ts.isObjectLiteralExpression(expression.whenFalse) &&
+      expression.whenFalse.properties.length === 0, 'closed-customer-browser-spread');
+    const browser = identifier(expression.condition.left, 'customer-browser-binding');
+    const cancellation = identifier(expression.condition.right, 'customer-cancellation-binding');
+    const customer = property(expression.whenTrue, 'customerBrowser');
+    assert.ok(ts.isObjectLiteralExpression(customer), 'customer-browser-object');
+    assert.equal(commandAccess(property(customer, 'assertLive'), 'assertLive'), browser, 'customer-browser-liveness');
+    assert.equal(identifier(property(customer, 'cancellation'), 'customer-cancellation'), cancellation, 'customer-browser-cancellation');
+    for (const name of [browser, cancellation]) { assert.ok(!fixtureBindings.has(name) && !selectedNames.includes(name), 'distinct-fixture-binding'); fixtureBindings.set(name, 'undefined'); }
+  }
+  const fixtureInitialization = [...fixtureBindings].map(([name, value]) => `const ${name}=${value};`).join('\n');
+  const initialization = selectedDeclarations.map(({declaration}) => `const ${declaration.getText(ast)};`).join('\n');
   const helpers = ast.statements.filter(node => ts.isFunctionDeclaration(node) && node.name?.text === 'usesVmNativePermissionPolicy');
   assert.ok(helpers.length === 1 || historical && helpers.length === 0, 'unique-vm-policy-helper');
   const bindings = [];
@@ -82,13 +140,29 @@ function select(source, historical = false) {
       if (modules.length === 1 && ['child_process', 'path', 'crypto'].includes(modules[0])) addAlias(declaration.name.text, modules[0]);
     }
   }
+  // These module bindings must resolve exactly as in production start(). A
+  // shadowed helper/import outside the selected slice must never be replaced
+  // accidentally by the fixture's safe module alias.
+  const externalBindings = new Set(['usesVmNativePermissionPolicy', ...aliases.keys()]);
+  const localNames = node => {
+    if (ts.isIdentifier(node)) return [node.text];
+    if (ts.isObjectBindingPattern(node) || ts.isArrayBindingPattern(node)) return node.elements.flatMap(item => ts.isBindingElement(item) ? localNames(item.name) : []);
+    return [];
+  };
+  const inspectStartBindings = node => {
+    if (ts.isVariableDeclaration(node) || ts.isParameter(node) || ts.isFunctionDeclaration(node) || ts.isClassDeclaration(node)) {
+      if (node.name) assert.ok(localNames(node.name).every(name => !externalBindings.has(name)), 'unshadowed-native-start-import');
+    }
+    ts.forEachChild(node, inspectStartBindings);
+  };
+  inspectStartBindings(starts[0]);
   for (const [name, module] of aliases) {
     assert.match(name, /^[A-Za-z_$][\w$]*$/, 'closed-import-alias');
     assert.ok(['child_process', 'path', 'crypto', 'execFile', 'spawn', 'randomUUID'].includes(module));
   }
   const propertyHelpers = ast.statements.filter(node => ts.isFunctionDeclaration(node) && node.name?.text === '_define_property');
   assert.ok(propertyHelpers.length <= 1 && bindings.filter(name => name === '_define_property').length === propertyHelpers.length, 'unique-constructor-property-helper');
-  const selected = `${propertyHelpers[0]?.getText(ast) || ''}\n${helpers[0]?.getText(ast) || ''}\nclass NativeFixture {\n${constructors[0].getText(ast)}\n${Object.values(methods).join('\n')}\nasync initializeFixtureRuntime() {\nconst command={command:'inert-native-child',args:[],env:{}}; const sessionPath='fixture-scope'; const customerBrowser=undefined, customerCancellation=undefined;\n${initialization}\nreturn runtime;\n}\n}`;
+  const selected = `${propertyHelpers[0]?.getText(ast) || ''}\n${helpers[0]?.getText(ast) || ''}\nclass NativeFixture {\n${constructors[0].getText(ast)}\n${Object.values(methods).join('\n')}\nasync initializeFixtureRuntime() {\n${fixtureInitialization}\n${initialization}\nreturn ${runtimeName};\n}\n}`;
   const output = ts.transpileModule(selected, { reportDiagnostics: true, compilerOptions: {
     target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.None,
   } });
