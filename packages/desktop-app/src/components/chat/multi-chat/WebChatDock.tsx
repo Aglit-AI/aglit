@@ -180,9 +180,26 @@ function classifyChatHydrationFailure(error: unknown): ChatHydrationFailureReaso
 }
 
 function chatHydrationFailureDescription(failure: ChatHydrationFailure | null, scopeKey: string): string | undefined {
-  return failure?.scopeKey === scopeKey
-    ? `Chat history error. Stage: ${failure.stage}. Reason: ${failure.reason}.`
-    : undefined;
+  if (!failure || failure.scopeKey !== scopeKey) return undefined;
+  const stage = failure.stage === 'initial' ? 'Opening chat' : 'Refreshing latest messages';
+  const explanations: Record<ChatHydrationFailureReason, string> = {
+    'http-401': 'Sign in again to access this chat.',
+    'http-403': 'Access to this chat was denied.',
+    'http-404': 'This chat is unavailable.',
+    'http-410': 'This chat is no longer available.',
+    'http-4xx': 'The chat request could not be accepted.',
+    'http-5xx': 'The chat service is temporarily unavailable.',
+    timeout: 'The chat request took too long.',
+    cancelled: 'The chat request was interrupted.',
+    'invalid-json': 'The chat response could not be read.',
+    'missing-history': 'Chat history was missing from the response.',
+    'owner-mismatch': 'The returned history did not match this chat.',
+    'native-unavailable': 'The connected device is unavailable.',
+    'scope-changed': 'The connection changed while loading this chat.',
+    'invalid-response': 'The chat response could not be verified.',
+    unknown: 'This chat could not be loaded for an unknown reason.',
+  };
+  return `${stage}: ${explanations[failure.reason]}`;
 }
 
 type WebChatDockProps = {
