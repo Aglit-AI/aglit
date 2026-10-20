@@ -197,3 +197,11 @@ builder package and its exact reviewed transformer source. Artifact metadata is
 never cleaned before comparison: added fields (including underscore-prefixed
 fields), changed authors or any other changed byte retain their rejection.
 Unchanged files keep their original whole-file public-origin proof.
+
+
+A lock-SRI-verified public npm tarball can contain a redundant `./` regular-file
+copy, as agent-base 7.1.4 does. That copy never creates a public-origin member.
+Its full length/SHA256 must equal a separately present canonical file in the same
+archive. Missing or changed canonical copies, aliases of directories/links,
+traversal and duplicate raw names reject. Every copy still counts toward archive
+entry and expanded-byte limits. Release artifact path rules remain unchanged.
