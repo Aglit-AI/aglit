@@ -1159,16 +1159,35 @@ function isPidAlive(pid) {
   try {
     process.kill(numericPid, 0);
     return true;
-  } catch {
+  } catch (error) {
+    // Permission failures do not establish that another owner's process exited.
+    return error?.code !== 'ESRCH';
+  }
+}
+
+function isPublicApiDevProcess(commandLine, executable) {
+  const executableName = path.posix.basename(String(executable || '').replace(/\\/g, '/'));
+  if (!/^(?:node|nodejs)(?:\.exe)?$/i.test(executableName)) {
     return false;
   }
+  const argumentsList = String(commandLine || '').match(/"(?:\\.|[^"\\])*"|'[^']*'|\S+/g) || [];
+  // Diagnostic Node/Python/shell payloads can mention this filename without
+  // executing the launcher. Match a real Node script argument, never eval text.
+  if (argumentsList.some(argument => /^(?:-e|-p|--eval|--print)(?:=|$)/.test(argument))) {
+    return false;
+  }
+  return argumentsList.slice(1).some(argument =>
+    /(?:^|\/)infra\/scripts\/dev-local\.js$/.test(
+      argument.replace(/^(["'])([\s\S]*)\1$/, '$2').replace(/\\/g, '/')
+    )
+  );
 }
 
 function listRunningPublicApiDevPids() {
   if (process.platform === 'win32') {
     try {
       const psScript = [
-        '$rows = Get-CimInstance Win32_Process | Select-Object ProcessId,CommandLine;',
+        '$rows = Get-CimInstance Win32_Process | Select-Object ProcessId,Name,CommandLine;',
         '$rows | ConvertTo-Json -Compress',
       ].join(' ');
       const escaped = psScript.replace(/"/g, '\\"');
@@ -1184,21 +1203,33 @@ function listRunningPublicApiDevPids() {
       return rows
         .map(row => ({
           pid: Number.parseInt(row.ProcessId, 10),
+          executable: row.Name || '',
           commandLine: (row.CommandLine || '').replace(/\\/g, '/'),
         }))
         .filter(
           row =>
             Number.isFinite(row.pid) &&
             row.pid > 0 &&
-            row.commandLine.includes('packages/public-api/infra/scripts/dev-local.js')
+            isPublicApiDevProcess(row.commandLine, row.executable)
         )
         .map(row => row.pid);
     } catch {
-      return [];
+      throw new Error('Unable to inspect existing Public API dev owners; leaving them running.');
     }
   }
 
   try {
+    const executables = new Map(
+      execSync('ps -axo pid=,comm=', {
+        stdio: ['ignore', 'pipe', 'ignore'],
+        encoding: 'utf-8',
+      })
+        .trim()
+        .split('\n')
+        .map(row => row.trim().match(/^(\d+)\s+(.*)$/))
+        .filter(Boolean)
+        .map(match => [Number.parseInt(match[1], 10), match[2]])
+    );
     const rows = execSync('ps -axo pid=,command=', {
       stdio: ['ignore', 'pipe', 'ignore'],
       encoding: 'utf-8',
@@ -1218,14 +1249,14 @@ function listRunningPublicApiDevPids() {
       if (
         Number.isFinite(pid) &&
         pid > 0 &&
-        commandLine.includes('/packages/public-api/infra/scripts/dev-local.js')
+        isPublicApiDevProcess(commandLine, executables.get(pid))
       ) {
         pids.push(pid);
       }
     }
     return pids;
   } catch {
-    return [];
+    throw new Error('Unable to inspect existing Public API dev owners; leaving them running.');
   }
 }
 
@@ -1371,28 +1402,6 @@ function clearPublicApiDevLock() {
 function ensureSinglePublicApiDevInstance() {
   const current = readJsonFile(PUBLIC_API_DEV_LOCK_PATH);
   const existingPid = Number(current?.pid);
-  const existingPriority = Number(current?.priority) || 0;
-  const requestedPriority = Number(process.env.AGLIT_PUBLIC_API_DEV_PRIORITY) || 0;
-  if (
-    Number.isFinite(existingPid) &&
-    existingPid > 0 &&
-    existingPid !== process.pid &&
-    isPidAlive(existingPid) &&
-    existingPriority > requestedPriority
-  ) {
-    console.log(
-      `${YELLOW}Public API dev ports are owned by a higher-priority ${current?.mode || 'local'} stack (pid=${existingPid}); leaving it running.${RESET}`
-    );
-    return false;
-  }
-
-  for (const pid of listRunningPublicApiDevPids()) {
-    if (pid !== process.pid && isPidAlive(pid)) {
-      console.log(`${YELLOW}Stopping pre-existing public-api dev instance (pid=${pid})${RESET}`);
-      killProcessTree(pid);
-    }
-  }
-
   if (
     Number.isFinite(existingPid) &&
     existingPid > 0 &&
@@ -1400,9 +1409,18 @@ function ensureSinglePublicApiDevInstance() {
     isPidAlive(existingPid)
   ) {
     console.log(
-      `${YELLOW}Found existing public-api dev instance (pid=${existingPid}); stopping it${RESET}`
+      `${YELLOW}Public API dev startup is already owned by a ${current?.mode || 'local'} stack (pid=${existingPid}); leaving it running.${RESET}`
     );
-    killProcessTree(existingPid);
+    return false;
+  }
+
+  for (const pid of listRunningPublicApiDevPids()) {
+    if (pid !== process.pid && isPidAlive(pid)) {
+      console.log(
+        `${YELLOW}Public API dev startup is already owned by another launcher (pid=${pid}); leaving it running.${RESET}`
+      );
+      return false;
+    }
   }
   writePublicApiDevLock();
   return true;
