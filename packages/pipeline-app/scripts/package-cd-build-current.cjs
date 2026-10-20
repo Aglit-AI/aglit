@@ -203,9 +203,18 @@ function includes(directory, source, target) {
   if (!selected.has(target.package)) throw Error('Package source closure unavailable');
   const fixed = ['scripts','patches','assets/icons','skills/aglit-product-architecture','packages/pipeline-app','packages/chrome-extension','packages/desktop-app','packages/host-app','packages/host-setup-shared','packages/web-app/public'];
   for (const name of fixed) visit([...packages.values()].find(entry=>entry.directory===name));
+  // Desktop's shared Host Electron imports require these committed leaves,
+  // without materializing Host renderer, factory or native build outputs.
+  const desktopHostInputs = target.package === 'packages/desktop-app' ? [
+    'packages/host-app/src/managed-viewer-route-policy.ts',
+    'packages/host-app/schema/customer-windows-guest-credential-policy.schema.json',
+  ] : [];
+  for (const name of desktopHostInputs) {
+    if (!/^100644 blob [a-f0-9]{40}\t/.test(git(directory,['ls-tree',source,'--',name]))) throw Error('Desktop shared Host source closure unavailable');
+  }
   // All workspace manifests keep filtered frozen-lockfile resolution complete;
   // their unselected executable sources/dependencies are not materialized.
-  return [...new Set([...selected,...files,...fixed,...(target.inputs || [])])].filter(name => git(directory,['ls-tree',source,'--',name]));
+  return [...new Set([...selected,...files,...fixed,...desktopHostInputs,...(target.inputs || [])])].filter(name => git(directory,['ls-tree',source,'--',name]));
 }
 async function admitBuild({config,target,request,journal,signature,recoveryJournal,readState,publish,sourceCommit}) {
   request = parsePackageCdBuildRequest(JSON.stringify(request));
