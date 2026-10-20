@@ -1,6 +1,7 @@
 $defs:
   P1EmployeeListRunsInput:
     type: object
+    description: Discover recent run summaries. Read the exact fresh get_run before continuation, cleanup or any ownership-sensitive operation; omitted provider, wait and pending-interaction details never imply inactivity.
     additionalProperties: false
     required: [action, employee_id, taskId]
     properties:
@@ -12,5 +13,11 @@ $defs:
         minLength: 1
       taskId:
         type: string
+        minLength: 1
+        maxLength: 256
+      limit:
+        $ref: ../task/list_runs.yaml#/$defs/P1TaskListRunsInput/properties/limit
+      cursor:
+        $ref: ../task/list_runs.yaml#/$defs/P1TaskListRunsInput/properties/cursor
   P1EmployeeListRunsOutput:
     $ref: ../task/list_runs.yaml#/$defs/P1TaskListRunsOutput

@@ -36,7 +36,7 @@ function createRecoveryJournal(stateDirectory) {
   if (!info.isFile() || info.isSymbolicLink() || info.nlink !== 1 || canonical(fs.realpathSync(file)) !== canonical(file) ||
       process.platform !== 'win32' && (info.uid !== process.getuid() || (info.mode & 0o077))) throw Error('Private recovery journal required');
   const database = new DatabaseSync(file);
-  database.exec(`PRAGMA synchronous=FULL;
+  database.exec(`PRAGMA busy_timeout=5000; PRAGMA synchronous=FULL;
     CREATE TABLE IF NOT EXISTS requests (
       request_id TEXT PRIMARY KEY, target_id TEXT NOT NULL, request_bytes TEXT NOT NULL,
       status TEXT NOT NULL, reason TEXT, completed_at TEXT, resume_digest TEXT

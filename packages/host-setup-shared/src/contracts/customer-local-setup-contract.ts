@@ -141,6 +141,8 @@ export interface CustomerLocalSetupState {
     factoryCheckpoint?: 'preparing' | 'account-enrolled' | 'desktop-verified' | 'interrupted';
     guidedSteps?: readonly string[];
     selectionLocked?: boolean;
+    /** Native copy progress only. A host sign-in cannot replace this guest login. */
+    codexAccountCopy?: 'not-copied' | 'copying' | 'ready';
     nativeValidation?: CustomerLocalNativeValidation;
     runtime?: { state: 'stopped' | 'starting' | 'ready' | 'recovering' | 'error'; error?: string };
     configuration?: {

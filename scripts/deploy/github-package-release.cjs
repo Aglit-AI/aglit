@@ -100,7 +100,7 @@ function sourceBlob(source,relative,maximum) {
   return bytes;
 }
 function sourceLock(source) {return sourceBlob(source,'pnpm-lock.yaml',4*1024**2);}
-function sourceInspectionInput(source) {
+function sourceInspectionInput(source,platform) {
   const paths=[
     'packages/desktop-app/api/src/services/tool/shared/tool-git.ts',
     'packages/desktop-app/api/src/remote-access-server.ts',
@@ -125,7 +125,8 @@ function sourceInspectionInput(source) {
     'packages/desktop-app/src/components/settings/TeamAccessSettings.tsx',
   ];
   const owned=Object.fromEntries(paths.map(name=>[name,sourceBlob(source,name,2*1024**2).toString('base64')]));
-  const input=JSON.stringify({kind:'aglit-release-inspection-sources-v1',sourceCommit:source,lock:sourceLock(source).toString('base64'),owned});
+  const builderPatch=platform==='win'?sourceBlob(source,'patches/app-builder-lib@26.15.3.patch',65536).toString('base64'):null;
+  const input=JSON.stringify({kind:'aglit-release-inspection-sources-v2',sourceCommit:source,lock:sourceLock(source).toString('base64'),builderPatch,owned});
   need(Buffer.byteLength(input)<=16*1024**2,'source-lock-proof');
   return input;
 }
@@ -136,7 +137,9 @@ function inspect(directory, packageName, platform, version, source, policy='sign
   const python = process.platform === 'win32' ? 'python' : 'python3';
   let output;
   try {
-    output = command(python, [path.join(__dirname, 'scan-github-release.py'), directory, packageName, platform, version, source, ...(unsigned?['--allow-unsigned-windows']:[])], { env, input:sourceInspectionInput(source), stdio:['pipe','pipe','pipe'], timeout: 1800000 });
+    const args=[directory,packageName,platform,version,source,...(unsigned?['--allow-unsigned-windows']:[])], input=sourceInspectionInput(source,platform);
+    output = platform==='win' ? require('./windows-release-inspector.cjs').inspectSync('scan-github-release.py',args,{env,input}) :
+      command(python,[path.join(__dirname,'scan-github-release.py'),...args],{env,input,stdio:['pipe','pipe','pipe'],timeout:1800000});
   } catch (error) {
     // Only the local inspector owns these categories. Never echo a category
     // parsed from GitHub, native tool, or other remote subprocess diagnostics.

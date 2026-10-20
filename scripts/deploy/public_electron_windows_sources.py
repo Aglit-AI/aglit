@@ -197,7 +197,7 @@ def sibling_header(stream, length):
         stream.seek(old)
 
 
-def _prepare_request(candidate, length, sibling_asar, asar_length, source_commit):
+def _prepare_request(candidate, length, sibling_asar, asar_length, source_commit, source_lock, builder_patch):
     """Return (bounded binary frame iterator, context) for an ADMITTED Node runtime.
 
     Caller must supply the actual same-archive sibling ASAR and independently
@@ -208,9 +208,10 @@ def _prepare_request(candidate, length, sibling_asar, asar_length, source_commit
     _need(type(source_commit) is str and re.fullmatch('[a-f0-9]{40}', source_commit) and
           type(length) is int and length == packet()['electron']['memberBytes'])
     raw = sibling_header(sibling_asar, asar_length)
-    root = Path(__file__).resolve().parents[2]
-    lock = _source_bytes(root / 'pnpm-lock.yaml', MAX_LOCK)
-    patch = _source_bytes(root / packet()['builderPatch']['path'], 65536)
+    _need(type(source_lock) is bytes and 0 < len(source_lock) <= MAX_LOCK and
+          type(builder_patch) is bytes and len(builder_patch) == packet()['builderPatch']['bytes'] and
+          hashlib.sha256(builder_patch).hexdigest() == packet()['builderPatch']['sha256'])
+    lock, patch = source_lock, builder_patch
     official, modules = public_inputs()
     metadata = {'version': 1, 'sourceCommit': source_commit, 'candidateBytes': length,
                 'officialExeBytes': len(official), 'asarHeaderBytes': len(raw), 'sourceLockBytes': len(lock),
@@ -256,9 +257,9 @@ def _prepare_request(candidate, length, sibling_asar, asar_length, source_commit
     return frames(), context
 
 
-def prepare_request(candidate, length, sibling_asar, asar_length, source_commit):
+def prepare_request(candidate, length, sibling_asar, asar_length, source_commit, source_lock, builder_patch):
     """Prepare fixed proof inputs; all public failure details remain metadata-free."""
     try:
-        return _prepare_request(candidate, length, sibling_asar, asar_length, source_commit)
+        return _prepare_request(candidate, length, sibling_asar, asar_length, source_commit, source_lock, builder_patch)
     except Exception:
         raise ElectronProofUnavailable('windows-electron-provenance-unavailable') from None

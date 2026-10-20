@@ -1,4 +1,5 @@
 export declare const ROOT_ASSISTANT_SYSTEM_PROMPT: string;
+export declare const ROOT_PROMPT_INJECTION_GUIDANCE: string;
 export declare const ROOT_COMMIT_GUIDANCE: string;
 export declare const ROOT_TASK_CONTEXT_GUIDANCE: string;
 export declare const ROOT_WORKTREE_GUIDANCE: string;

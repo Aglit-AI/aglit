@@ -1,0 +1,21 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["kind", "sourceCommit", "restoreSelectorVersion", "prepareSelectorVersion", "signer"],
+  "properties": {
+    "kind": {"const": "aglit-managed-windows-vbox-assets-v1"},
+    "sourceCommit": {"type": "string", "pattern": "^[a-f0-9]{40}$"},
+    "restoreSelectorVersion": {"const": 1},
+    "prepareSelectorVersion": {"const": 1},
+    "signer": {
+      "type": "object", "additionalProperties": false,
+      "required": ["path", "sha256", "bytes"],
+      "properties": {
+        "path": {"const": "managed-windows/aglit-codex-signed-proxy.js"},
+        "sha256": {"type": "string", "pattern": "^[a-f0-9]{64}$"},
+        "bytes": {"type": "integer", "minimum": 1, "maximum": 4194304}
+      }
+    }
+  }
+}

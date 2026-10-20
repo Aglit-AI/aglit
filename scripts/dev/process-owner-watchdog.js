@@ -43,11 +43,11 @@ const poll = setInterval(() => {
   }
   signalGroup('SIGCONT');
   signalGroup('SIGTERM');
-  const forceTimer = setTimeout(() => {
+  // Keep escalation alive after polling stops, including when the child ignores SIGTERM.
+  setTimeout(() => {
     if (groupExists()) {
       signalGroup('SIGKILL');
     }
     process.exit(0);
   }, 5_000);
-  forceTimer.unref?.();
 }, 250);

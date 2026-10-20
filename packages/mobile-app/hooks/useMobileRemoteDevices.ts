@@ -210,6 +210,7 @@ const normalizeRemoteDesktopDevices = (
 export function useMobileRemoteDevices(props: any) {
   const {
     hasSession,
+    accountId = null,
     publicAuthReady = true,
     remoteAuthBootstrapReady = true,
     refreshKey,
@@ -225,8 +226,11 @@ export function useMobileRemoteDevices(props: any) {
   const [remoteDevices, setRemoteDevices] = useState<RemoteDesktopDevice[]>([]);
   const [remoteDevicesLoading, setRemoteDevicesLoading] = useState(false);
   const [remoteDevicesLoaded, setRemoteDevicesLoaded] = useState(false);
+  const [remoteDevicesAccountId, setRemoteDevicesAccountId] = useState<string | null>(null);
   const [remoteDevicesError, setRemoteDevicesError] = useState<string | null>(null);
   const remoteDevicesRequestGenerationRef = useRef(0);
+  const currentAccountRef = useRef<string | null>(accountId);
+  currentAccountRef.current = accountId;
   const publicApiClient = useMemo(
     () =>
       createMobilePublicApiClient(apiBaseUrl, {
@@ -242,6 +246,7 @@ export function useMobileRemoteDevices(props: any) {
     if (!hasSession) {
       setRemoteDevices([]);
       setRemoteDevicesLoaded(false);
+      setRemoteDevicesAccountId(null);
       return;
     }
     if (!publicAuthReady || !remoteAuthBootstrapReady) {
@@ -288,7 +293,8 @@ export function useMobileRemoteDevices(props: any) {
         throw new Error('Device inventory response is missing devices');
       }
       const fetchedDevices = normalizeRemoteDesktopDevices(payload.devices);
-      if (requestGeneration !== remoteDevicesRequestGenerationRef.current) {
+      if (requestGeneration !== remoteDevicesRequestGenerationRef.current ||
+          accountId !== currentAccountRef.current) {
         console.info('[remote-access] Ignoring stale devices response');
         return;
       }
@@ -296,6 +302,7 @@ export function useMobileRemoteDevices(props: any) {
       const availableDeviceIds = new Set(devices.map(device => device.deviceId));
       setRemoteDevices(devices);
       setRemoteDevicesLoaded(true);
+      setRemoteDevicesAccountId(accountId);
 
       const prunedSessionMap: Record<string, RemoteSessionRecord> = Object.fromEntries(
         Object.entries(remoteSessionByDeviceRef.current).filter(([deviceId]) =>
@@ -347,13 +354,15 @@ export function useMobileRemoteDevices(props: any) {
         applyRemoteSessionForDevice(resolvedNextActiveDeviceId, null, { reloadWebView: false });
       }
     } catch (error) {
-      if (requestGeneration !== remoteDevicesRequestGenerationRef.current) {
+      if (requestGeneration !== remoteDevicesRequestGenerationRef.current ||
+          accountId !== currentAccountRef.current) {
         console.info('[remote-access] Ignoring stale devices error');
         return;
       }
       console.warn('[remote-access] Failed to load devices:', error);
       setRemoteDevicesError('Failed to load devices');
       setRemoteDevicesLoaded(false);
+      setRemoteDevicesAccountId(null);
       setRemoteDevices([]);
     } finally {
       if (requestGeneration === remoteDevicesRequestGenerationRef.current) {
@@ -366,6 +375,7 @@ export function useMobileRemoteDevices(props: any) {
     buildAuthHeaders,
     apiBaseUrl,
     hasSession,
+    accountId,
     persistRemoteSessionMap,
     publicApiClient,
     publicAuthReady,
@@ -397,6 +407,7 @@ export function useMobileRemoteDevices(props: any) {
     setRemoteDevices,
     remoteDevicesLoading,
     remoteDevicesLoaded,
+    remoteDevicesAccountId,
     remoteDevicesError,
     loadRemoteDevices,
   };

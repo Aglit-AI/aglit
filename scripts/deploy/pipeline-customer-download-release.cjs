@@ -83,7 +83,9 @@ async function separateVerification({root,directory,platform,version,source,allo
  const environment=Object.fromEntries(['PATH','SystemRoot','ProgramFiles','TEMP','TMP','TMPDIR','LANG','LC_ALL'].filter(k=>process.env[k]!==undefined).map(k=>[k,process.env[k]]));
  let native;
  const receipt=await new Promise((resolve,reject)=>{
-  const child=spawn(platform==='win'?'python':'python3',[script,directory,'host-app',platform,version,source,...(allowUnsignedWindows?['--allow-unsigned-windows']:[])],{cwd:root,env:environment,stdio:['ignore','pipe','pipe'],windowsHide:true});
+  const args=[directory,'host-app',platform,version,source,...(allowUnsignedWindows?['--allow-unsigned-windows']:[])];
+  const owned=platform==='win'?require('./windows-release-inspector.cjs').spawnInspector('scan-github-release.py',args,{env:environment}):null;
+  const child=owned?owned.child:spawn('python3',[script,...args],{cwd:root,env:environment,stdio:['ignore','pipe','pipe'],windowsHide:true});
   let bytes=0,output='',failure;child.stderr.resume();
   child.once('spawn',()=>{
    try{
@@ -101,7 +103,7 @@ async function separateVerification({root,directory,platform,version,source,allo
   const timer=setTimeout(()=>{failure=Error('Native verification timed out; candidate retained');child.kill('SIGTERM');},1800000);
   child.once('error',()=>{failure=Error('Native byte verifier unavailable');});
   // The close event, not a signal or timeout, proves this owned verifier closed.
-  child.once('close',code=>{clearTimeout(timer);if(failure||code!==0)return reject(failure||Error('Native byte verification rejected the candidate'));try{resolve(parseReceipt(JSON.parse(output)));}catch{reject(Error('Closed native verification receipt required'));}});
+  child.once('close',code=>{clearTimeout(timer);try{owned?.close();}catch{failure=Error('Native verifier source/runtime custody changed');}if(failure||code!==0)return reject(failure||Error('Native byte verification rejected the candidate'));try{resolve(parseReceipt(JSON.parse(output)));}catch{reject(Error('Closed native verification receipt required'));}});
  });
  need(receipt.package==='host-app'&&receipt.platform===platform&&receipt.sourceCommit===source&&receipt.version===version,'Native verification candidate binding changed');
  need(native,'Actual native verifier custody required');
@@ -166,7 +168,7 @@ async function release({root,output,run}){
  persist(intentFile,intent,true);
  const authorize=async()=>{const a=await authorizePipelineRelease();need(a?.authorized===true&&a.jobId===jobId&&a.sourceSha===source&&a.resourceId===resource&&producer.canonical(a.customerDownloadProducer)===producer.canonical(frozen),'Original customer release lease changed');};
  await require('./pipeline-host-producer.cjs').admitInputs(selected.producer);await authorize();
- const resourceKeys=['AGLIT_CUSTOMER_GUEST_BASELINE_MANIFEST','AGLIT_CUSTOMER_FLEET_PUBLIC_KEYS','AGLIT_CUSTOMER_MAC_FACTORY_BUNDLE_MANIFEST','AGLIT_CUSTOMER_RESTORE_HELPER_MANIFEST','AGLIT_CUSTOMER_WINDOWS_GUEST_BASELINE_MANIFEST','AGLIT_CUSTOMER_WINDOWS_GUEST_ARCHIVE','AGLIT_CUSTOMER_GUEST_RELEASE_TRUST'];
+ const resourceKeys=['AGLIT_CUSTOMER_GUEST_BASELINE_MANIFEST','AGLIT_CUSTOMER_MAC_GUEST_ARCHIVE','AGLIT_CUSTOMER_FLEET_PUBLIC_KEYS','AGLIT_CUSTOMER_MAC_FACTORY_BUNDLE_MANIFEST','AGLIT_CUSTOMER_RESTORE_HELPER_MANIFEST','AGLIT_CUSTOMER_WINDOWS_GUEST_BASELINE_MANIFEST','AGLIT_CUSTOMER_WINDOWS_GUEST_ARCHIVE','AGLIT_CUSTOMER_GUEST_RELEASE_TRUST'];
  need(!resourceKeys.some(key=>process.env[key]&&!Object.hasOwn(selected.producer.inputs,key)),'Unbound inherited customer resource input denied');
  need(!['SKIP_CODE_SIGNING','APPLE_SKIP_NOTARIZE','AGLIT_MANAGED_PLAIN_FILES','AGLIT_DESKTOP_DIST_SOURCE'].some(key=>(process.env[key]||'').trim()),'Existing native signing policy cannot be bypassed');
  const env=Object.fromEntries(Object.entries(selected.producer.inputs).map(([k,v])=>[k,v.path]));

@@ -114,9 +114,101 @@ function createStorageRequestQueue(
 }
 
 // The queue is also exported for focused tests; requiring it does not open a runtime database.
+// A scalar page over canonical history, sharing its existing namespace/order index.
+// Never hydrate run payloads, import legacy files, compact history or mutate leases here.
+function readTaskRunSummaryPage(database, payload) {
+  if (!payload || typeof payload !== 'object' || Array.isArray(payload) ||
+      Object.keys(payload).some(key => !['taskId', 'limit', 'cursor'].includes(key)) ||
+      typeof payload.taskId !== 'string' || !payload.taskId || payload.taskId.length > 256) {
+    throw new Error('An exact canonical task is required for run summaries');
+  }
+  const limit = payload.limit === undefined ? 10 : payload.limit;
+  if (!Number.isInteger(limit) || limit < 1 || limit > 50)
+    throw new Error('Run summary limit must be an integer from 1 to 50');
+  const taskId = payload.taskId;
+  let cursor;
+  if (payload.cursor !== undefined) {
+    if (typeof payload.cursor !== 'string' || !/^[A-Za-z0-9_-]{1,1024}$/.test(payload.cursor))
+      throw new Error('Invalid run summary cursor');
+    const raw = Buffer.from(payload.cursor, 'base64url');
+    if (raw.toString('base64url') !== payload.cursor)
+      throw new Error('Invalid run summary cursor');
+    try { cursor = JSON.parse(raw.toString('utf8')); } catch { throw new Error('Invalid run summary cursor'); }
+    if (!cursor || typeof cursor !== 'object' || Array.isArray(cursor) ||
+        Object.keys(cursor).sort().join(',') !== 'key,startedAt,taskId,v' ||
+        cursor.v !== 1 || cursor.taskId !== taskId ||
+        typeof cursor.startedAt !== 'string' || !cursor.startedAt || cursor.startedAt.length > 64 ||
+        typeof cursor.key !== 'string' || !cursor.key.startsWith('run:') || cursor.key.length <= 4 || cursor.key.length > 260)
+      throw new Error('Run summary cursor does not match this task');
+  }
+  const namespace = `task-runs/${taskId}`;
+  if (cursor) {
+    const anchor = database.prepare(`SELECT json_extract(value, '$.startedAt') AS startedAt
+      FROM storage_entries WHERE namespace = ? AND key = ? AND deleted = 0`).get(namespace, cursor.key);
+    if (!anchor || anchor.startedAt !== cursor.startedAt)
+      throw new Error('Run summary cursor no longer matches its original run; restart the list');
+  }
+  const after = cursor ? `AND json_extract(history.value, '$.startedAt') <= ?
+    AND (json_extract(history.value, '$.startedAt') < ? OR
+      (json_extract(history.value, '$.startedAt') = ? AND history.key > ?))` : '';
+  const parameters = cursor
+    ? [taskId, namespace, cursor.startedAt, cursor.startedAt, cursor.startedAt, cursor.key, limit + 1]
+    : [taskId, namespace, limit + 1];
+  const rows = database.prepare(`
+    SELECT history.key, json_extract(history.value, '$.id') AS id,
+      json_extract(history.value, '$.taskId') AS taskId,
+      json_extract(history.value, '$.status') AS status,
+      json_extract(history.value, '$.startedAt') AS startedAt,
+      json_extract(history.value, '$.finishedAt') AS finishedAt,
+      json_extract(history.value, '$.sessionId') AS sessionId,
+      json_extract(history.value, '$.chatSessionId') AS chatSessionId,
+      json_extract(history.value, '$.agentId') AS agentId,
+      COALESCE(runtime.state, 'unknown') AS execution_state
+    FROM storage_entries AS history
+    LEFT JOIN task_runtime_runs AS runtime
+      ON runtime.id = json_extract(history.value, '$.id') AND runtime.task_id = ?
+    WHERE history.namespace = ? AND history.deleted = 0 AND substr(history.namespace, 1, 10) = 'task-runs/'
+      AND substr(history.key, 1, 4) = 'run:' ${after}
+    ORDER BY json_extract(history.value, '$.startedAt') DESC, history.key LIMIT ?
+  `).all(...parameters);
+  const hasMore = rows.length > limit;
+  const selected = rows.slice(0, limit);
+  const runs = selected.map(row => {
+    if (typeof row.id !== 'string' || !row.id || row.id.length > 256 ||
+        row.key !== `run:${row.id}` || row.taskId !== taskId ||
+        !['pending', 'running', 'succeeded', 'failed', 'cancelled'].includes(row.status) ||
+        typeof row.startedAt !== 'string' || !row.startedAt || row.startedAt.length > 64)
+      throw new Error('Canonical run summary is unavailable; read the exact run details');
+    if (!['waiting', 'starting', 'running', 'paused', 'succeeded', 'failed', 'cancelled', 'unknown'].includes(row.execution_state))
+      throw new Error('Canonical run execution state is unavailable; read the exact run details');
+    const summary = {
+      id: row.id, taskId, status: row.status, startedAt: row.startedAt,
+      execution_state: row.execution_state,
+      blocked_state: ['waiting', 'paused'].includes(row.execution_state) ? 'blocked' : 'unknown',
+    };
+    for (const field of ['finishedAt', 'sessionId', 'chatSessionId', 'agentId']) {
+      if (row[field] === null || row[field] === undefined) continue;
+      if (typeof row[field] !== 'string' || row[field].length > (field === 'finishedAt' ? 64 : 256))
+        throw new Error('Canonical run summary is unavailable; read the exact run details');
+      summary[field] = row[field];
+    }
+    return summary;
+  });
+  const last = selected[selected.length - 1];
+  const next = hasMore ? Buffer.from(JSON.stringify({
+    v: 1, taskId, startedAt: last.startedAt, key: last.key,
+  })).toString('base64url') : undefined;
+  if (next && next.length > 1024) throw new Error('Canonical run summary cursor exceeds its limit');
+  return {
+    runs, has_more: hasMore, detail_read_required: true, ...(next ? { next_cursor: next } : {}),
+    legacyImportMissing: !database.prepare('SELECT 1 FROM storage_migrations WHERE namespace = ?').get(namespace),
+  };
+}
+
 if (!parentPort) {
   module.exports = createStorageRequestQueue;
   module.exports.createLegacyImporter = createLegacyImporter;
+  module.exports.readTaskRunSummaryPage = readTaskRunSummaryPage;
   return;
 }
 
@@ -1646,6 +1738,7 @@ function executeTaskRuntime(action, payload) {
       )
       .all(limit);
   }
+  if (action === 'run.list-summaries') return readTaskRunSummaryPage(database, payload);
   if (action === 'run.get-latest-summaries') {
     const taskIds = Array.isArray(payload.taskIds) ? [...new Set(payload.taskIds)] : [];
     if (taskIds.length > 100) throw new Error('Execution reads are limited to 100 exact tasks');

@@ -4,6 +4,7 @@ const esbuild = require('esbuild');
 const path = require('path');
 const fs = require('fs');
 const { resolveElectronDistDir } = require('./utils/electron-dist-paths');
+const { desktopManagedDataPlugin, assertNoPrivateManagedData } = require('./utils/desktop-managed-data.cjs');
 
 const packageDir = path.resolve(__dirname, '..');
 const apiDir = path.join(packageDir, 'api');
@@ -52,8 +53,9 @@ async function copySchemaDirectoryAtomically(srcDir, destDir) {
 
 async function build() {
   try {
-    await esbuild.build({
+    const result = await esbuild.build({
       entryPoints: [srcFile],
+      metafile: true,
       bundle: true,
       platform: 'node',
       target: 'node20',
@@ -64,6 +66,7 @@ async function build() {
       sourcemap: false,
       logLevel: 'info',
       plugins: [
+        desktopManagedDataPlugin(packageDir),
         {
           name: 'aglit-sdk-source',
           setup(build) {
@@ -81,6 +84,7 @@ async function build() {
         'sharp',
       ],
     });
+    assertNoPrivateManagedData(result.metafile);
 
     // Keep the stable MCP entrypoint tiny so a supervisor-owned deploy canary can publish a
     // process identity before loading the bundled server and its dependency graph. Older active

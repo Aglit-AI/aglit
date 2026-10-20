@@ -8,7 +8,7 @@ const { createRequire, builtinModules } = require('node:module');
 const c = require('./build-contract.cjs');
 const repo = path.resolve(__dirname, '../../../..');
 const desktop = path.join(repo, 'packages/desktop-app');
-const helpers = ['customer-tart-channel', 'customer-mac-vnc-client', 'customer-guest-desktop-observer', 'customer-tart-lifetime'];
+const helpers = ['customer-tart-channel', 'customer-mac-vnc-client', 'customer-guest-desktop-observer', 'customer-tart-lifetime', 'customer-restore-image'];
 const names = ['customer-mac-factory-qualification.json', ...helpers];
 let qualificationStage = 'worker-owner-channel';
 const packageDiagnosticSchema = require('./build-diagnostic.schema.json');
@@ -169,7 +169,8 @@ function copiedResources(resources, admitted, site) {
       const item = packageGate(`qualification-${site}-resource-${role}-file`, () => custody.file(path.join(resources, row.name), row.size));
       packageGate(`qualification-${site}-resource-size`, () => c.need(item.size === row.size));
       packageGate(`qualification-${site}-resource-digest`, () => c.need(custody.hash(item) === row.sha256));
-      if (row.name !== names[0]) packageGate(`qualification-${site}-resource-helper-signature`, () => row.name === 'customer-tart-lifetime'
+      if (row.name !== names[0]) packageGate(`qualification-${site}-resource-helper-signature`, () => row.name === 'customer-restore-image'
+        ? c.signedRestoreHelper(item.file, row.restoreHelper) : row.name === 'customer-tart-lifetime'
         ? c.signedCurrentLifetimeHelper(item.file) : row.name === 'customer-tart-channel'
           ? c.signedCurrentArchiveCloneHelper(item.file) : c.signedHelper(item.file));
     }
@@ -218,6 +219,7 @@ async function main(argv, worker = false) {
     qualificationStage = 'qualification-inputs';
     custody.directory(path.dirname(cli.input));
     const input = c.buildInput(custody.small(custody.file(cli.input, 65536, true)).toString('utf8'));
+    c.need(input.kind === 'aglit-customer-mac-factory-qualification-build-input-v2');
     c.need(process.platform === 'darwin' && process.arch === 'arm64' && process.getuid() > 0);
     const base = path.join(os.userInfo().homedir, '.aglit-ai/purgeable-artifacts');
     const candidate = input.candidateDirectory;
@@ -229,12 +231,13 @@ async function main(argv, worker = false) {
     const sourceInput = custody.file(path.join(sourceDirectory, names[0]), 65536, true);
     const sourceRaw = custody.small(sourceInput); c.need(c.sha(sourceRaw) === input.materialSha256);
     const material = c.materialInput(sourceRaw.toString('utf8'));
-    const digests = [input.materialSha256, material.transportHelperSha256, material.desktopPayload.vncHelperSha256, material.desktopPayload.observerSha256, material.lifetimeHelper.sha256];
+    const digests = [input.materialSha256, material.transportHelperSha256, material.desktopPayload.vncHelperSha256, material.desktopPayload.observerSha256, material.lifetimeHelper.sha256, input.restoreHelper.sha256];
     const admitted = names.map((name, index) => {
       const item = index === 0 ? sourceInput : custody.file(path.join(sourceDirectory, name), 1048576);
       c.need(custody.hash(item) === digests[index]);
       if (index) {
-        if (name === 'customer-tart-lifetime') c.signedCurrentLifetimeHelper(item.file);
+        if (name === 'customer-restore-image') c.signedRestoreHelper(item.file, input.restoreHelper);
+        else if (name === 'customer-tart-lifetime') c.signedCurrentLifetimeHelper(item.file);
         else if (name === 'customer-tart-channel') {
           c.signedCurrentArchiveCloneHelper(item.file);
           c.need(digests[index] === material.transportHelperSha256);
@@ -242,7 +245,8 @@ async function main(argv, worker = false) {
       }
       if (index === 3) c.need(item.size === material.desktopPayload.observerBytes);
       if (name === 'customer-tart-lifetime') c.need(item.size === material.lifetimeHelper.bytes);
-      return { ...item, name, sha256: digests[index] };
+      if (name === 'customer-restore-image') c.need(item.size === input.restoreHelper.bytes);
+      return { ...item, name, sha256: digests[index], ...(name === 'customer-restore-image' ? { restoreHelper: input.restoreHelper } : {}) };
     });
     packageGate('qualification-native-archive-clone-capability', () => {
       const channel = admitted.find(row => row.name === 'customer-tart-channel');
@@ -251,6 +255,11 @@ async function main(argv, worker = false) {
     custody.stable();
     const archive = custody.file(path.join(candidate, 'factory.tvm'), material.archive.bytes, true);
     c.need(archive.size === material.archive.bytes && custody.hash(archive) === material.archive.sha256);
+    // Building signs code and binds the later physical VM's policy. It does
+    // not create/import that VM or claim capacity on the signing Mac.
+    const capacityPolicy = { basis: 'volume-available-capacity-for-important-usage',
+      requiredImportantBytes: material.archive.bytes + material.image.diskBytes + 32 * 1024 ** 3,
+      rawFloorBytes: 32 * 1024 ** 3, restoreHelper: input.restoreHelper };
     const tartBundle = path.join(candidate, 'tart.app'); custody.directory(tartBundle);
     c.native('/usr/bin/codesign', ['--verify', '--deep', '--strict', '--all-architectures', '-R',
       '=identifier "com.github.cirruslabs.tart" and anchor apple generic and certificate leaf[subject.OU] = "9M2P8L4D89"', tartBundle]);
@@ -259,9 +268,9 @@ async function main(argv, worker = false) {
     c.need(!fs.existsSync(path.join(candidate, 'Aglit AI.app')) && !fs.existsSync(path.join(candidate, 'qualification-build-receipt.json')) && !fs.existsSync(path.join(candidate, 'native-profile')) &&
       !fs.existsSync(path.join(candidate, 'qualification-observation.json')) && !fs.existsSync(path.join(candidate, 'qualification-completion.json')));
     frozen(input.toolingSourceCommit); custody.stable();
-    if (!cli.build) return c.result({ kind: 'aglit-customer-mac-factory-qualification-build-plan-v1', state: 'admitted-plan',
+    if (!cli.build) return c.result({ kind: 'aglit-customer-mac-factory-qualification-build-plan-v2', state: 'admitted-plan',
       sourceCommit: input.toolingSourceCommit, materialSha256: input.materialSha256,
-      qualificationExecuted: false, distributionEligible: false }, 'plan');
+      capacityPolicy, qualificationExecuted: false, distributionEligible: false }, 'plan');
 
     // Only the independent supervisor starts the actual native build worker.
     // Its environment is sanitized before any dependency tooling is imported.
@@ -296,6 +305,7 @@ async function main(argv, worker = false) {
     const bundled = await esbuild.module.build({ entryPoints: [path.join(__dirname, 'main.ts')],
       bundle: true, platform: 'node', target: 'node22', format: 'cjs', write: false,
       outfile: 'main.js', absWorkingDir: repo, external: ['electron', 'original-fs'], metafile: true,
+      define: { __AGLIT_QUALIFICATION_RESTORE_HELPER__: JSON.stringify(input.restoreHelper) },
       sourcemap: false, minify: false, logLevel: 'silent' });
     c.need(bundled.outputFiles.length === 1);
     const nativeModules = new Set(builtinModules.flatMap(name => [name, `node:${name}`]));
@@ -339,9 +349,10 @@ async function main(argv, worker = false) {
           packageGate('qualification-before-sign-staging', () => staging.stable());
           const pinned = new Set(helpers.map(name => path.join(resources, name)));
           // osx-sign1.3.3 needs a single ignore function; preserve every original
-          // ignore while skipping only the four already admitted signed bytes.
+          // ignore while skipping only the five already admitted signed bytes.
           qualificationStage = 'qualification-native-sign';
-          await sign({ ...options, ignore: file => pinned.has(file) || originalIgnore(options.ignore, file) });
+          await sign({ ...options, preEmbedProvisioningProfile: false,
+            ignore: file => pinned.has(file) || originalIgnore(options.ignore, file) });
           copiedResources(resources, admitted, 'after-signing'); packagedMain(options.app, asar.module, mainBytes, manifest, 'after-signing');
           packageGate('qualification-after-signing-custody', () => custody.stable());
           packageGate('qualification-after-signing-staging', () => staging.stable());
@@ -388,9 +399,10 @@ async function main(argv, worker = false) {
       signedApp, finalApp]);
     packageGate('qualification-final-sync', () => custody.sync(candidate));
     qualificationStage = 'qualification-final-receipt';
-    const receipt = c.result({ kind: 'aglit-customer-mac-factory-qualification-build-receipt-v1', sourceCommit: input.toolingSourceCommit,
+    const receipt = c.result({ kind: 'aglit-customer-mac-factory-qualification-build-receipt-v2', sourceCommit: input.toolingSourceCommit,
       materialSha256: input.materialSha256, mainSha256: packed.mainSha256, asarSha256: packed.asarSha256, archiveSha256: material.archive.sha256,
       helpers: Object.fromEntries(admitted.filter(row => row.name !== names[0]).map(row => [row.name, { sha256: row.sha256, bytes: row.size }])),
+      capacityPolicy,
       esbuildVersion: esbuild.version, builderVersion: builder.version, electronVersion: electron.version,
       notarizerVersion: notarizer.version, asarVersion: asar.version, protobufVersion: protobuf.version,
       signedApp: finalApp, notarized: true, qualificationExecuted: false, distributionEligible: false }, 'receipt');

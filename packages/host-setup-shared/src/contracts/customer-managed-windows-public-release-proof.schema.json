@@ -1,0 +1,53 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "aglit-windows-managed-public-release-proof-v1",
+  "description": "Tools-only observed public release evidence. This does not prove a model turn, remote access, or reopening. Original native admission and the actual backend tool records remain authoritative.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["kind", "selector", "requestId", "host", "artifact", "native", "guest", "startedAt", "completedAt"],
+  "properties": {
+    "kind": {"const": "aglit-windows-managed-public-release-proof-v1"},
+    "selector": {"$ref": "./customer-public-release-check.schema.json"},
+    "requestId": {"type": "string", "pattern": "^[a-f0-9]{64}$"},
+    "host": {"$ref": "#/$defs/host"},
+    "artifact": {"oneOf": [{"$ref": "#/$defs/desktopArtifact"}, {"$ref": "#/$defs/hostArtifact"}]},
+    "native": {"$ref": "../../../host-app/schema/managed-windows-vbox-enrollment.schema.json"},
+    "guest": {"type": "object", "description": "Must pass completeManagedPublicReleaseToolsProof(value, win32), match the admitted public artifact and native device, and retain the real task/chat/execution readback."},
+    "startedAt": {"type": "integer", "minimum": 1},
+    "completedAt": {"type": "integer", "minimum": 1}
+  },
+  "$defs": {
+    "sha": {"type": "string", "pattern": "^[a-f0-9]{64}$"},
+    "host": {
+      "type": "object", "additionalProperties": false,
+      "required": ["kind", "pid", "birthDigest", "executableSha256", "executable", "sourceCommit", "asarSha256", "entrySha256", "version", "sidSha256", "hostBinding"],
+      "properties": {
+        "kind": {"const": "aglit-windows-release-check-owner-v1"},
+        "pid": {"type": "integer", "minimum": 2}, "birthDigest": {"$ref": "#/$defs/sha"},
+        "executableSha256": {"$ref": "#/$defs/sha"}, "executable": {"type": "string", "minLength": 1, "maxLength": 32760},
+        "sourceCommit": {"type": "string", "pattern": "^[a-f0-9]{40}$"},
+        "asarSha256": {"$ref": "#/$defs/sha"}, "entrySha256": {"$ref": "#/$defs/sha"},
+        "version": {"type": "string", "pattern": "^\\d+\\.\\d+\\.\\d+$"},
+        "sidSha256": {"$ref": "#/$defs/sha"}, "hostBinding": {"type": "string", "minLength": 1, "maxLength": 256}
+      }
+    },
+    "desktopArtifact": {
+      "type": "object", "additionalProperties": false,
+      "required": ["receipt", "zipSha256", "zipBytes", "buildInfoSha256", "buildFingerprint"],
+      "properties": {
+        "receipt": {"$ref": "../../../../scripts/deploy/github-package-release.schema.json"},
+        "zipSha256": {"$ref": "#/$defs/sha"}, "zipBytes": {"type": "integer", "minimum": 1, "maximum": 8589934592},
+        "buildInfoSha256": {"$ref": "#/$defs/sha"}, "buildFingerprint": {"$ref": "#/$defs/sha"}
+      }
+    },
+    "hostArtifact": {
+      "type": "object", "additionalProperties": false,
+      "required": ["receipt", "zipSha256", "zipBytes", "hostFiles"],
+      "properties": {
+        "receipt": {"$ref": "../../../../scripts/deploy/github-package-release.schema.json"},
+        "zipSha256": {"$ref": "#/$defs/sha"}, "zipBytes": {"type": "integer", "minimum": 1, "maximum": 8589934592},
+        "hostFiles": {"$ref": "./managed-public-release-tools.schema.json#/$defs/windowsHostFiles"}
+      }
+    }
+  }
+}

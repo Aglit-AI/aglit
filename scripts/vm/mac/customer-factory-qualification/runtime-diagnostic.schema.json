@@ -65,7 +65,8 @@
         "cleanup-owned-vm",
         "cleanup-consumer",
         "cleanup-custody",
-        "finished"
+        "finished",
+        "capacity-admission"
       ]
     },
     "errorClass": {

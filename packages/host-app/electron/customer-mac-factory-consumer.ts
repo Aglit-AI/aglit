@@ -21,6 +21,8 @@ import { createPrivateTartVncCapture, CustomerMacFirstDesktop,
 import { CustomerMacFactoryDesktopSsh } from './customer-mac-factory-desktop-ssh';
 import { validateCustomerMacFactoryRuntimeProvenance, type NativeCustomerMacFactoryRuntime } from './customer-mac-factory-runtime-handoff';
 import { CustomerTartLifetime, customerTartLifetimeSchemaSha256, type CustomerTartUpdateTarget, type CustomerTartUpdatePreservation } from './customer-tart-lifetime';
+import type { BrowserWindow } from 'electron';
+import { CustomerMacFactoryLocalArchive } from './customer-mac-factory-local-archive';
 
 const namespace = 'customer-mac-factory-clones-v1';
 const unavailable = () => new Error('Mini computer setup is unavailable in this app release. Install the latest Aglit app and retry.');
@@ -74,6 +76,8 @@ export class CustomerMacFactoryConsumer {
   private readonly cancellation = new AbortController();
   private readonly signal: AbortSignal;
   private busy = false;
+  private choosingArchive = false;
+  private downloadedArchive?: { file: CustomerMacFactoryLocalArchive; owner: CustomerLocalOsPrincipal; catalogSha256: string };
   private readonly directories = new Map<string, { dev: number; ino: number }>();
   private pending?: { record: Record; publication?: { original: Record; next: Record; deadline: number }; assertLive(): Promise<void>;
     recoveryClosed?(settled: boolean): Promise<void> };
@@ -572,7 +576,7 @@ export class CustomerMacFactoryConsumer {
     if (!identifier.length || identifier.length > 8192 || identifier.toString('base64') !== v.ecid) throw new Error('Canonical native VZ machine identity required');
     return { sha256: file.sha256, mac: v.macAddress.toLowerCase(), vz: createHash('sha256').update(identifier).digest('hex') };
   }
-  private async importantUsageCapacity(destination: string, live: () => Promise<void>): Promise<number> {
+  protected async importantUsageCapacity(destination: string, live: () => Promise<void>): Promise<number> {
     await live(); await this.directory(this.root); await this.directory(destination);
     const helper = path.join(this.materialBundle, 'Contents/Resources/customer-restore-image');
     const admitted = await this.file(helper, 1048576, false);
@@ -586,8 +590,10 @@ export class CustomerMacFactoryConsumer {
       this.root, stable, 15000);
     const dataPath = '/System/Volumes/Data';
     const destinations = [this.root, destination, dataPath];
-    const initial = await Promise.all(destinations.map(directory => fs.promises.stat(directory)));
-    if (!initial.every(item => item.isDirectory() && Number.isSafeInteger(item.dev) && Number.isSafeInteger(item.ino)) ||
+    // Startup Data's native inode can exceed Number.MAX_SAFE_INTEGER on APFS.
+    // Keep directory identity exact rather than rounding it or rejecting this Mac.
+    const initial = await Promise.all(destinations.map(directory => fs.promises.stat(directory, { bigint: true })));
+    if (!initial.every(item => item.isDirectory()) ||
         initial.some(item => item.dev !== initial[2].dev)) throw new Error('Mini computer setup requires storage on this Mac’s startup Data volume');
     const volume = async (mount: '/' | '/System/Volumes/Data') => {
       const plist = await this.command('/usr/sbin/diskutil', ['info', '-plist', mount], this.root, stable, 15000);
@@ -612,11 +618,27 @@ export class CustomerMacFactoryConsumer {
     if (!/^(?:0|[1-9][0-9]{0,15})\n$/.test(raw)) throw new Error('Native storage capacity response unavailable');
     const available = Number(raw.slice(0, -1));
     if (!Number.isSafeInteger(available) || available < 0) throw new Error('Native storage capacity response unavailable');
-    const current = await Promise.all(destinations.map(directory => fs.promises.stat(directory)));
+    const current = await Promise.all(destinations.map(directory => fs.promises.stat(directory, { bigint: true })));
     if (current.some((item, index) => item.dev !== initial[index].dev || item.ino !== initial[index].ino))
       throw new Error('Native mini computer storage volume changed');
     await stable();
     return available;
+  }
+  /** Native-only action with no renderer-supplied path, digest or qualification claim. */
+  async chooseDownloadedArchive(parent?: BrowserWindow): Promise<{ selected: boolean }> {
+    if (this.busy || this.choosingArchive || this.revoked || this.signal.aborted || await this.deps.storage.get(namespace, 'current'))
+      throw new Error('Choose the setup image before starting mini computer setup');
+    this.choosingArchive = true;
+    try {
+      const owner = parseCustomerLocalOsPrincipal(await this.deps.localPrincipal());
+      const admitted = await this.catalog();
+      if (!isSharedAdmin(admitted.catalog)) throw unavailable();
+      const live = async () => { await this.scope(owner); if ((await this.catalog()).sha256 !== admitted.sha256) throw unavailable(); };
+      const file = await CustomerMacFactoryLocalArchive.choose(parent, admitted.catalog.archive, owner.uid,
+        AbortSignal.any([this.signal, AbortSignal.timeout(3600000)]), live);
+      if (file) { const previous = this.downloadedArchive; this.downloadedArchive = { file, owner, catalogSha256: admitted.sha256 }; await previous?.file.close(); }
+      return { selected: this.downloadedArchive !== undefined };
+    } finally { this.choosingArchive = false; }
   }
   protected async download(catalog: CustomerMacFactoryMaterial, file: string, live: () => Promise<void>, vmId: string) {
     const archive = catalog.archive as CustomerMacFactoryMaterial['archive'] & { url?: string };
@@ -625,6 +647,16 @@ export class CustomerMacFactoryConsumer {
     if (available < catalog.archive.bytes + catalog.image.diskBytes + 16 * 1024 ** 3)
       throw new Error('Free more space before setting up your mini computer');
     await live(); const signal = AbortSignal.any([this.signal, AbortSignal.timeout(3600000)]);
+    const local = this.downloadedArchive;
+    if (local) {
+      this.downloadedArchive = undefined;
+      try {
+        if (!this.operationOwner || !sameLocalOsSession(local.owner, this.operationOwner) ||
+            (await this.catalog()).sha256 !== local.catalogSha256) throw new Error('Choose the setup image again for this app session');
+        await local.file.copyTo(file, signal, live, bytes => this.deps.progress({ vmId, phase: 'Copying your downloaded mini computer', downloadedBytes: bytes }));
+        return;
+      } finally { await local.file.close(); }
+    }
     const response = await fetch(archive.url, { redirect: 'error', credentials: 'omit', signal });
     if (!response.ok || !response.body || (response.headers.get('content-encoding') ?? 'identity') !== 'identity' ||
         (response.headers.has('content-length') && response.headers.get('content-length') !== String(catalog.archive.bytes))) {
@@ -642,7 +674,7 @@ export class CustomerMacFactoryConsumer {
   async create(): Promise<{ vmId: string; restoreId: string }> {
     if (process.platform !== 'darwin' || process.arch !== 'arm64') throw new Error('Mini computer setup requires an Apple Silicon Mac');
     if (this.revoked || this.signal.aborted) throw new Error('Mini computer setup is closed or revoked');
-    if (this.busy || await this.deps.storage.get(namespace, 'current')) throw new Error('Finish the existing mini computer setup first');
+    if (this.busy || this.choosingArchive || await this.deps.storage.get(namespace, 'current')) throw new Error('Finish the existing mini computer setup first');
     this.busy = true; let record: Record | undefined;
     try {
       const owner = parseCustomerLocalOsPrincipal(await this.deps.localPrincipal());
@@ -1057,6 +1089,8 @@ export class CustomerMacFactoryConsumer {
     this.credential?.fill(0); this.credential = undefined;
     this.revoking = (async () => {
       let cleanupFailed = false;
+      const archive = this.downloadedArchive; this.downloadedArchive = undefined;
+      try { await archive?.file.close(); } catch { cleanupFailed = true; }
       const stopped = await Promise.allSettled([this.stopOwnedProcess(), firstDesktop?.closeOwnedDisplays()]);
       if (stopped.some(result => result.status === 'rejected')) cleanupFailed = true;
       try { await this.settleOwnedChildren(); } catch { cleanupFailed = true; }

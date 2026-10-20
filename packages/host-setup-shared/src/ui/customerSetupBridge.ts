@@ -50,6 +50,7 @@ export type CustomerLocalSetupBridge = {
   getState(): Promise<CustomerLocalSetupState>;
   detectAccounts(): Promise<unknown>;
   connectProvider?(input: CustomerLocalProviderConnection): Promise<unknown>;
+  chooseDownloadedFactory?(): Promise<{ selected: boolean }>;
   saveConfiguration(input: CustomerLocalDraft): Promise<unknown>;
   prepareWindows(): Promise<unknown>;
   installVmEngine(): Promise<unknown>;

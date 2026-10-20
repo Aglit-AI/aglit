@@ -11,6 +11,8 @@ export interface CustomerWindowsGuestUiLease {
   input: Writable;
   output: Readable;
   sdkToken: Buffer;
+  /** Native-only fresh authorization. Never supplied by renderer/HTTP input. */
+  renewSdkToken?():Promise<Buffer>;
   assertLive(): Promise<void>;
   close(): Promise<void>;
   isLive?(): boolean;
@@ -91,21 +93,44 @@ export async function openCustomerWindowsGuestUi(lease:CustomerWindowsGuestUiLea
   if(!Buffer.isBuffer(lease.sdkToken)||! /^[A-Za-z0-9._~-]{16,8190}$/.test(lease.sdkToken.toString('utf8'))) {
     lease.sdkToken.fill(0);await lease.close();throw new Error('Original guest viewer authorization unavailable');
   }
-  const capability=randomBytes(32),expiresAt=Date.now()+15*60*1000;
+  const capability=randomBytes(32);let expiresAt=Date.now()+15*60*1000,renewAt=Date.now()+10*60*1000;
   const sockets=new Set<Socket>();let detachPromise:Promise<void>|undefined;
   let server:ReturnType<typeof createServer>|undefined;
   const listeners=new Set<()=>void>();
   let revoked=false;
+  let renewing:Promise<void>|undefined;
+  let expiry:ReturnType<typeof setTimeout>|undefined;
+  let renewal:ReturnType<typeof setInterval>|undefined;
   const invalidate=()=>{if(revoked)return;revoked=true;for(const listener of listeners){try{listener();}catch{/* Presentation cannot interrupt relay closure. */}}};
   const unsubscribe=lease.onInvalidated?.(invalidate);
   const detach=()=>detachPromise??=(async()=>{
-    invalidate();unsubscribe?.();clearTimeout(expiry);capability.fill(0);lease.sdkToken.fill(0);channels.destroy();
+    invalidate();unsubscribe?.();clearTimeout(expiry);if(renewal)clearInterval(renewal);capability.fill(0);channels.destroy();
     for(const socket of sockets)socket.destroy();
     if(server?.listening)await new Promise<void>(resolve=>server!.close(()=>resolve()));
+    // Join an actual native reauthorization before closing its original lease.
+    // A late token must be erased, never published into a detached proxy.
+    await renewing;lease.sdkToken.fill(0);
     await lease.close();
   })();
   const channels=new GuestChannels(lease,()=>{void detach().catch(()=>{});});
-  const expiry=setTimeout(()=>{void detach().catch(()=>{});},15*60*1000);expiry.unref();
+  const armExpiry=()=>{clearTimeout(expiry);expiry=setTimeout(()=>{void detach().catch(()=>{});},Math.max(0,expiresAt-Date.now()));expiry.unref();};
+  armExpiry();
+  if(lease.renewSdkToken){
+    renewal=setInterval(()=>{
+      if(detachPromise||renewing||Date.now()<renewAt)return;
+      renewing=(async()=>{
+        let next:Buffer|undefined;
+        try{
+          await lease.assertLive();next=await lease.renewSdkToken!();
+          if(!Buffer.isBuffer(next)||!/^[A-Za-z0-9._~-]{16,8190}$/.test(next.toString('utf8')))throw Error('Fresh native guest viewer authorization required');
+          await lease.assertLive();
+          if(detachPromise||Date.now()>=expiresAt)return;
+          const previous=lease.sdkToken;lease.sdkToken=next;next=undefined;previous.fill(0);
+          expiresAt=Date.now()+15*60*1000;renewAt=Date.now()+10*60*1000;armExpiry();
+        }finally{next?.fill(0);}
+      })().catch(()=>{void detach().catch(()=>{});}).finally(()=>{renewing=undefined;});
+    },1000);renewal.unref();
+  }
   const authorize=async(headers:IncomingHttpHeaders)=>{
     if(detachPromise||Date.now()>=expiresAt)return false;
     const supplied=headers['x-aglit-local-guest-token'];

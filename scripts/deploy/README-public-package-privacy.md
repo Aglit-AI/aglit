@@ -174,6 +174,25 @@ Other standalone members receive no new admission. Exact schema provenance,
 complete literal matching, finding-span masks and every other privacy check remain
 unchanged.
 
+The exact platform ASAR-unpacked MCP bundle also uses the existing fixed public
+technical-expression proof used by the main bundle. A directed read of the retained
+`5.0.13064` MCP member found the authored schema sender-pattern example; its fixed
+compiled context and finding span were present in that release's source. The
+immutable packet, source-expression requirements and every other finding remain
+unchanged. This finding does not establish private managed-data leakage or qualify
+the complete artifact. New MCP builds separately use the shared managed-data
+plugin and reject private Pipeline data in their esbuild input closure, taking
+managed catalogs from the identity-bound runtime profile.
+
+The exact Windows ASAR-unpacked
+`dist-electron/desktop-app/electron/customer-mac-guest-worker.js` and
+`dist-electron/desktop-app/electron/customer-mac-model-admission.js` each use only
+the eight measured schema sender/recipient, checkout placeholder and public-support
+roles through an explicit member-to-role map. Their names do not grant Mac-platform
+scope. Each occurrence still requires its unchanged hash-pinned packet, actual
+release source expression and complete compiled context. Other roles and findings
+in either member reject.
+
 The fixed owned-source and technical roles may also prove their own source-derived
 API module: each reviewed `packages/desktop-app/api/src/<path>.ts` rule maps only
 to `dist-electron/desktop-app/api/src/<path>.js`, packed or under the exact
@@ -190,6 +209,21 @@ upstream source member size/SHA256, and a canonical registry tarball matching th
 actual release lock's SHA512. Only that email occurrence receives a byte range;
 all other bundle bytes and categories are still classified. Missing, changed or
 unavailable public-origin proof never permits publication.
+
+The exact Windows ASAR-unpacked
+`dist-electron/desktop-app/electron/customer-gemini-worker.js` has its own fixed
+copied-literal roles: the `systeminformation` 5.25.11 package author property,
+three `@google-cloud/logging` 11.2.1 ACL expressions and the existing undici
+attribution, plus the `google-gax` 4.6.1 client-certificate parser regex. The author
+proof includes the complete author property; logging
+proofs include the fixed `addGroup` call or complete `groupByEmail`/`members`
+property. The scanner and helper share one exact member/role predicate. Existing
+main roles stay restricted to main, and no other worker, platform, dependency
+string or finding gains admission. Every role has its own fixed category. The
+key-parser role requires the entire upstream regex, including its delimiters,
+and masks only its header-recognition span; actual PEM material remains rejected.
+Absolute developer paths require source
+removal and a fresh build; their presence in Git never makes them public proofs.
 
 
 Fixed types-package copies of UI strings and schema examples retain the same

@@ -1,0 +1,56 @@
+# Original-host headless Windows preparation
+
+The installed full Host may receive one canonical base64url selector through
+`--aglit-managed-windows-employee-prepare`. The selector schema and parsers are
+`packages/host-setup-shared/src/contracts/customer-managed-windows-factory.*`.
+The main process must hold its exclusive Electron single-instance lock before
+calling `prepareManagedWindowsEmployee`. It creates no Host window or HTTP server.
+An already running primary must ignore this selector and remain running.
+
+The main-owned native reader admits only the fixed protected operation directory
+`ProgramData/Aglit AI Host Controller/managed/employee-prepares/<operationId>`.
+It holds `plan.json`, `registry.json`, `windows11.iso`, the protected original
+retired enrollment, and their protected parent identities. The selector pins the
+plan digest; the plan pins the reviewed registry, retired record and Microsoft
+image digest/size. Original physical host, runtime SID, registered employee and
+successful native absence of the retired VM must agree. Missing/unreadable
+observations never establish absence. Existing enrollment, qualification or
+foreign customer VM state denies preparation. No source path, executable,
+command, password, model or account can appear in the selector or plan.
+
+The native source lease keeps the existing qualification maintenance lock and
+all original protected records open. It repeats successful retired-UUID absence
+after image hashing and throughout preparation. Native query errors or changes
+to a held parent's canonical identity or security descriptor revoke the lease
+and cancel only the owned setup operation. It joins that native helper before
+the exclusive headless Host exits; the guest remains preserved on failure.
+
+The existing unattended template contains `AcceptEula=true` and hides the EULA
+page. Reset or migration permission does not authorize that legal acknowledgment.
+Only after the actual human operator confirms the Windows terms and licensing
+prerequisite for the concrete image may the operator create the separate fixed
+protected `windows-license-acknowledgment.json`. Its closed fields are `version`,
+`kind`, `operationId`, `imageSha256`, and `windowsLicenseConfirmed:true`; operation
+and image must exactly match the admitted plan. Missing, false or mismatched
+acknowledgment denies before VM creation. Agents must not infer confirmation or
+create this record from reset permission. This record supplies no identity,
+device-access, account or SDK authority.
+
+The factory first checks native platform readiness, the already installed pinned
+Oracle engine and the exact existing `CUSTOMER_WINDOWS_ISO_SHA256`. It then reuses
+`createCustomerWindowsSetup.createVm`: native custody generates the original
+safeStorage owner, creates the VM, prepares the reviewed Windows installation,
+and opens that exact new VM through its existing native lifecycle. The factory
+does not install an engine, enable Windows features, download media, change an
+existing guest or accept any other consent action. Temporary fresh-guest account
+and sign-in behavior is the existing reviewed installation policy; no credential
+is returned or changed through a UI.
+
+Windows enrollment retries only the existing transport-unavailable category,
+bounded to 45 minutes. Native lease invalidation cancels the owned setup work.
+Failure retains native partial state for supported recovery; it never deletes,
+recreates or stops a VM to make a later attempt pass. Success reports only the
+actual `getConnection().enrollment` owner observation for subsequent independent
+administrative adoption. It creates no Desktop application, customer activation
+checkpoint, root configuration receipt, model selection or account grant, and
+does not claim restored employee identity, application readiness or continuity.

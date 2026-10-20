@@ -15,7 +15,7 @@ param(
 $ErrorActionPreference='Stop'
 # Only fixed phases and bounded native numbers may cross captured runner stderr.
 $installPhase='input';$installerExit='none'
-$currentProof=$null;$currentHolds=[Collections.Generic.List[IO.FileStream]]::new()
+$currentProof=$null;$managedVBoxProof=$null;$managedVBoxState=$null;$currentHolds=[Collections.Generic.List[IDisposable]]::new()
 trap {
  foreach($currentHeld in $currentHolds){$currentHeld.Dispose()}
  $nativeCode=0;$failure=$_.Exception
@@ -59,16 +59,31 @@ function Assert-CurrentCustomerWindowsExecutable([string]$Executable){
  # Existing unsigned NSIS policy permits Electron's retained vendor signature.
  if((Get-AuthenticodeSignature -LiteralPath $Executable).Status -notin @('Valid','NotSigned')){throw 'Current native executable signature invalid'}
 }
-if($CurrentCustomer -and ($managed -or $ExpectedDeviceId -or $ExpectedPublicKeyFingerprint -or $VerifyInstalled)){throw 'Current customer mode requires its full customer artifact and live native owner'}
 $nativeSignature=Assert-ExpectedWindowsSignature $Installer
 $target=Join-Path ([Environment]::GetFolderPath('LocalApplicationData')) 'Programs\Aglit AI'
 $enrollment=Join-Path ([Environment]::GetFolderPath('CommonApplicationData')) 'Aglit AI Host Controller\managed\host-vm-enrollment.json'
-$enrollmentHash=$null;$vmId=$null;$vmState=$null;$enrolledDevice=$null;$enrolledKey=$null
+$enrollmentHash=$null;$vmId=$null;$vmState=$null;$enrolledDevice=$null;$enrolledKey=$null;$managedVBox=$false
+function Assert-ManagedVBoxHostClosed {
+ # A VBox update handoff is not implemented. Do not contact a legacy descriptor
+ # or ask the app/broker to exit; defer until the real installed Host is closed.
+ if($managedVBox -and @(Get-CimInstance Win32_Process -OperationTimeoutSec 5 -ErrorAction Stop|Where-Object {$_.ExecutablePath -and $_.ExecutablePath.StartsWith($target+'\',[StringComparison]::OrdinalIgnoreCase) -or !$_.ExecutablePath -and $_.Name -ceq 'Aglit AI.exe'}).Count){throw 'Live or unobservable managed VBox Host has no native update handoff; preserve it and defer apply'}
+}
 if($ExpectedDeviceId -or $ExpectedPublicKeyFingerprint){if($ExpectedDeviceId -cnotmatch '^[a-f0-9]{16}$' -or $ExpectedPublicKeyFingerprint -cnotmatch '^[a-f0-9]{64}$' -or !(Test-Path -LiteralPath $enrollment)){throw 'Exact original enrolled host required'}}
-if(!$CurrentCustomer -and (Test-Path -LiteralPath $enrollment)){
- $item=Get-Item -LiteralPath $enrollment -Force;if($item.PSIsContainer -or ($item.Attributes -band [IO.FileAttributes]::ReparsePoint)){throw 'Original enrollment required'}
- $enrollmentHash=(Get-FileHash -LiteralPath $enrollment -Algorithm SHA256).Hash
+if(Test-Path -LiteralPath $enrollment){
+ $item=Get-Item -LiteralPath $enrollment -Force;if($item.PSIsContainer -or ($item.Attributes -band [IO.FileAttributes]::ReparsePoint) -or $item.Length -lt 1 -or $item.Length -gt 32768){throw 'Bounded original enrollment required'}
  $owner=Get-Content -LiteralPath $enrollment -Raw|ConvertFrom-Json
+ $managedVBox=$owner.kind -ceq 'aglit-managed-windows-vbox-enrollment-v1'
+ if($CurrentCustomer){throw 'An administrative enrollment cannot use the local-customer update protocol'}
+ if($managedVBox){
+  if($managed){throw 'Managed VBox requires the full customer Host artifact'}
+  # This must precede inspector invocation, pipe contact, staging and NSIS.
+  Assert-ManagedVBoxHostClosed
+  . (Join-Path $PSScriptRoot 'current-customer-host-preservation.ps1')
+  $managedVBoxProof=Read-ManagedVBoxInstallPreservation
+  $enrollmentHash=$managedVBoxProof.enrollmentSha256;$enrolledDevice=$managedVBoxState.binding.deviceId;$enrolledKey=$managedVBoxState.binding.publicKeyFingerprint
+  if($ExpectedDeviceId -and ($enrolledDevice -cne $ExpectedDeviceId -or $enrolledKey -cne $ExpectedPublicKeyFingerprint)){throw 'Original registered VBox enrollment differs'}
+ }else{
+ $enrollmentHash=(Get-FileHash -LiteralPath $enrollment -Algorithm SHA256).Hash
  if($owner.kind -cne 'aglit-managed-windows-hyperv-enrollment-v1' -or $owner.runtimeSid -cne [Security.Principal.WindowsIdentity]::GetCurrent().User.Value){throw 'Original enrolled runtime user required'}
  $enrolledDevice=$owner.deviceId;$enrolledKey=$owner.publicKeyFingerprint
  if($ExpectedDeviceId -and ($enrolledDevice -cne $ExpectedDeviceId -or $enrolledKey -cne $ExpectedPublicKeyFingerprint)){throw 'Original registered enrollment differs'}
@@ -77,7 +92,9 @@ if(!$CurrentCustomer -and (Test-Path -LiteralPath $enrollment)){
  foreach($path in @((Split-Path -Parent (Split-Path -Parent $enrollment)),(Split-Path -Parent $enrollment),$enrollment)){$acl=Get-Acl -LiteralPath $path;if(!$acl.AreAccessRulesProtected -or $acl.GetOwner([Security.Principal.SecurityIdentifier]).Value -notin @('S-1-5-32-544','S-1-5-18')){throw 'Administrator-owned original enrollment required'};foreach($rule in $acl.GetAccessRules($true,$true,[Security.Principal.SecurityIdentifier])){if($rule.AccessControlType -ne 'Allow' -or $rule.IdentityReference.Value -notin @('S-1-5-32-544','S-1-5-18',$sid) -or ($rule.IdentityReference.Value -eq $sid -and ([int]$rule.FileSystemRights -band 0xD0116))){throw 'Protected original enrollment required'}}}
  $vm=Get-VM -Id ([guid]$owner.vmId);if($vm.Name -cne $owner.vmName){throw 'Original VM binding changed'}
  $vmId=$vm.Id;$vmState=$vm.State
+ }
 }
+if($CurrentCustomer -and ($managed -or $ExpectedDeviceId -or $ExpectedPublicKeyFingerprint -or $VerifyInstalled)){throw 'Current customer mode requires its full customer artifact and live native owner'}
 function Read-InstalledHostController {
 # Signed mode requires our exact publisher on the installed app. Explicit internal
 # unsigned admission covers the NSIS installer only; Electron may retain its vendor signature.
@@ -95,12 +112,20 @@ if($CurrentCustomer){
  Write-CurrentCustomerPackageProvenance $receipt $installedExecutable (Join-Path $target 'resources\customer-host-entry.json') $Manifest
  return $receipt|ConvertTo-Json -Compress
 }
+ if($managedVBox){
+  Assert-CurrentCustomerWindowsExecutable $installedExecutable
+  Assert-ManagedVBoxInstallPreservation $managedVBoxProof
+  $receipt=[ordered]@{kind='aglit-managed-windows-vbox-host-install-v1';platform='win';sourceCommit=$Source;installerSha256=$Sha256;installedVersion=$m.version;nativeSignatureAdmitted=$nativeSignature;hostEntryAdmitted=$true;enrollmentPreserved=$true;nativeCustodyPreserved=$true;vmPreserved=$true;guestRuntimeModified=$false;desktopVerified=$false;modelAccountsVerified=$false;enrollmentSha256=$managedVBoxProof.enrollmentSha256;enrolledDeviceId=$enrolledDevice;enrolledPublicKeyFingerprint=$enrolledKey;vmId=$managedVBoxProof.owner.vmId;installationId=$managedVBoxProof.owner.installationId;powerState=$managedVBoxProof.powerState}
+  Write-CurrentCustomerPackageProvenance $receipt $installedExecutable (Join-Path $target 'resources\customer-host-entry.json') $Manifest -ManagedVBox
+  return $receipt|ConvertTo-Json -Compress
+ }
 if($enrollmentHash){if((Get-FileHash -LiteralPath $enrollment -Algorithm SHA256).Hash -cne $enrollmentHash){throw 'Original enrollment changed'};$vm=Get-VM -Id $vmId;if($vm.State -ne $vmState){throw 'Original VM power state changed'}}
 return [ordered]@{kind='aglit-shared-host-controller-install-v1';platform='win';checkedAt=[DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds();sourceCommit=$Source;installerSha256=$Sha256;installedVersion=$m.version;nativeSignatureAdmitted=$nativeSignature;hostEntryAdmitted=$true;enrollmentPreserved=$true;vmPreserved=$true;guestRuntimeModified=$false;desktopVerified=$false;modelAccountsVerified=$false;enrolledDeviceId=$enrolledDevice;enrolledPublicKeyFingerprint=$enrolledKey}|ConvertTo-Json -Compress
 
 }
-if($VerifyInstalled){$installPhase='verify';Read-InstalledHostController;exit}
+if($VerifyInstalled){$installPhase='verify';try{Read-InstalledHostController}finally{foreach($currentHeld in $currentHolds){$currentHeld.Dispose()}};exit}
 function Prepare-InstalledHostUpdate {
+ if($managedVBox){Assert-ManagedVBoxHostClosed;Assert-ManagedVBoxInstallPreservation $managedVBoxProof;return}
  $running=@(Get-CimInstance Win32_Process|Where-Object {$_.ExecutablePath -and $_.ExecutablePath.StartsWith($target+'\',[StringComparison]::OrdinalIgnoreCase)})
  if(!$running.Count){if($CurrentCustomer){throw 'Running current native owner required'};return}
  if(!$CurrentCustomer -and !$enrollmentHash){throw 'Running unadopted host must be closed before updating'}
@@ -176,6 +201,7 @@ public static class AglitHostUpdatePipePeer {
 $installPhase='detach'
 Prepare-InstalledHostUpdate
 $installPhase='backup'
+if($managedVBox){Assert-ManagedVBoxHostClosed;Assert-ManagedVBoxInstallPreservation $managedVBoxProof}
 $parent=Split-Path -Parent $target
 if(!(Test-Path -LiteralPath $parent)){New-Item -ItemType Directory -Path $parent|Out-Null}
 $parentItem=Get-Item -LiteralPath $parent -Force;if(!$parentItem.PSIsContainer -or ($parentItem.Attributes -band [IO.FileAttributes]::ReparsePoint)){throw 'Original installation parent required'}
@@ -194,8 +220,9 @@ try{
  $hash=[Security.Cryptography.SHA256]::Create()
  try{$digest=([BitConverter]::ToString($hash.ComputeHash($held))).Replace('-','').ToLowerInvariant()}finally{$hash.Dispose()}
  if($digest -cne $Sha256){throw 'Installer changed before execution'}
+  if($managedVBox){Assert-ManagedVBoxHostClosed;Assert-ManagedVBoxInstallPreservation $managedVBoxProof}
  $installPhase='launch'
- $process=Start-Process -FilePath $Installer -ArgumentList @('/S',('/D='+$target)) -PassThru
+  $process=Start-Process -FilePath $Installer -ArgumentList @('/S',('/D='+$target)) -PassThru -WindowStyle Hidden
  $installPhase='wait'
  if(!$process.WaitForExit(1200000)){throw 'Installer did not finish; retained candidate and backup require review'}
  $installPhase='installer-exit'

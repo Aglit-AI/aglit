@@ -14,6 +14,7 @@ const inputs={
  mac:['AGLIT_CUSTOMER_GUEST_BASELINE_MANIFEST','AGLIT_CUSTOMER_FLEET_PUBLIC_KEYS','AGLIT_CUSTOMER_MAC_FACTORY_BUNDLE_MANIFEST','AGLIT_CUSTOMER_RESTORE_HELPER_MANIFEST'],
  win:['AGLIT_CUSTOMER_WINDOWS_GUEST_BASELINE_MANIFEST','AGLIT_CUSTOMER_WINDOWS_GUEST_ARCHIVE','AGLIT_CUSTOMER_FLEET_PUBLIC_KEYS'],
 };
+const optionalMacInputs=['AGLIT_CUSTOMER_MAC_GUEST_ARCHIVE'];
 const hash=bytes=>crypto.createHash('sha256').update(bytes).digest('hex');
 function closed(value,keys){if(!value||typeof value!=='object'||Array.isArray(value)||Object.keys(value).sort().join(',')!==keys.slice().sort().join(','))throw Error('Unknown or missing host producer inputs');}
 function parse(value){
@@ -21,7 +22,7 @@ function parse(value){
  closed(value,[...schema.required,...(Object.hasOwn(value,'buildFlavor')?['buildFlavor']:[]),...(value.platform==='mac'?['publisherIdentity','notaryProfile']:Object.hasOwn(value,'windowsPublisher')?['windowsPublisher']:[])]);
  if(value.kind!==schema.properties.kind.const||typeof value.sourceCommit!=='string'||!/^[a-f0-9]{40}$/.test(value.sourceCommit)||!Array.isArray(value.deviceIds)||!value.deviceIds.length||value.deviceIds.length>32||new Set(value.deviceIds).size!==value.deviceIds.length||value.deviceIds.some(id=>typeof id!=='string'||!/^[a-f0-9]{16}$/.test(id)))throw Error('Explicit host producer source/targets required');
  if(Object.hasOwn(value,'buildFlavor')&&value.buildFlavor!=='managed-existing-vm')throw Error('Unknown managed host build flavor');
- closed(value.inputs,value.buildFlavor==='managed-existing-vm'?[]:inputs[value.platform]);
+ closed(value.inputs,value.buildFlavor==='managed-existing-vm'?[]:[...inputs[value.platform],...(value.platform==='mac'?optionalMacInputs.filter(key=>Object.hasOwn(value.inputs,key)):[])]);
  for(const input of Object.values(value.inputs)){
   closed(input,['path','sha256']);
   if(typeof input.path!=='string'||!path.isAbsolute(input.path)||path.resolve(input.path)!==input.path||/[\r\n]/.test(input.path)||typeof input.sha256!=='string'||!/^[a-f0-9]{64}$/.test(input.sha256))throw Error('Pinned canonical public host producer input required');
@@ -65,7 +66,7 @@ async function produce({producer,job,source,workspace,run,authorize,log,allowUns
  await admitInputs(producer);await authorize();
  const git=args=>require('node:child_process').execFileSync('git',['-C',source,...args],{encoding:'utf8',stdio:['ignore','pipe','ignore'],timeout:30000}).trim();
  if(git(['rev-parse','HEAD'])!==job.sha||git(['status','--porcelain','--untracked-files=no']))throw Error('Clean exact host source required before cache admission');
- if([...new Set([...inputs.mac,...inputs.win,'AGLIT_CUSTOMER_GUEST_RELEASE_TRUST'])].some(key=>process.env[key]&&!Object.hasOwn(producer.inputs,key)))throw Error('Unbound inherited host resource input denied');
+ if([...new Set([...inputs.mac,...optionalMacInputs,...inputs.win,'AGLIT_CUSTOMER_GUEST_RELEASE_TRUST'])].some(key=>process.env[key]&&!Object.hasOwn(producer.inputs,key)))throw Error('Unbound inherited host resource input denied');
  if(['SKIP_CODE_SIGNING','APPLE_SKIP_NOTARIZE','AGLIT_MANAGED_PLAIN_FILES','AGLIT_DESKTOP_DIST_SOURCE'].some(key=>(process.env[key]||'').trim()))throw Error('Host cache cannot bypass native signing policy');
  if(producer.sourceCommit!==job.sha||producer.platform!==(process.platform==='darwin'&&process.arch==='arm64'?'mac':process.platform==='win32'&&process.arch==='x64'?'win':null))throw Error('Native frozen host producer required');
  const startedAt=Date.now();

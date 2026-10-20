@@ -23,6 +23,7 @@ export function CustomerLocalSetupPage({ embedded = false }: { embedded?: boolea
   const [selectedStep, setSelectedStep] = useState<number | null>(embedded ? 1 : null);
   const [initializing, setInitializing] = useState(true);
   const [loadAttempt, setLoadAttempt] = useState(0);
+  const [downloadedFactorySelected, setDownloadedFactorySelected] = useState(false);
   const live = useRef(true);
   const actionBusy = useRef(false);
   const stopBusy = useRef(false);
@@ -133,6 +134,7 @@ export function CustomerLocalSetupPage({ embedded = false }: { embedded?: boolea
     draft.primaryProvider !== null && draft.providers.includes(draft.primaryProvider) &&
     PROVIDER_MODELS[draft.primaryProvider].some(model => model.id === draft.model);
   const codexDetection = state?.detectedAccounts.find(account => account.provider === 'codex');
+  const guestCodexPreserved = state?.vm.codexAccountCopy === 'copying' || state?.vm.codexAccountCopy === 'ready';
   const models = draft.primaryProvider ? PROVIDER_MODELS[draft.primaryProvider].map(model => model.id) : [];
   const requiresConfigurationSave = state?.requiresConfigurationSave === true;
   const currentStep = state?.vm.state === 'enrolled' ? requiresConfigurationSave ? 1 : state.vm.configuration ? 2 : 1 : 0;
@@ -186,6 +188,13 @@ export function CustomerLocalSetupPage({ embedded = false }: { embedded?: boolea
         </div>}
         {(!state || state.vm.state === 'new') && <button className={primaryButton}
           disabled={!bridge || busy || !state?.platform.supported || (state.platform.os === 'windows' && (state.platform.preparation !== 'ready' || state.engine !== 'ready'))} onClick={() => bridge && void run('Preparing your mini computer…', () => bridge.createVm())}>{state?.platform.os === 'windows' ? 'Choose downloaded Windows' : 'Set up mini computer'}</button>}
+        {state?.platform.supported && state.platform.os === 'mac' && state.vm.state === 'new' && bridge?.chooseDownloadedFactory && <div className="space-y-2 text-sm text-neutral-600">
+          <button className={button} disabled={busy} onClick={() => void run('Checking your download…', async () => {
+            const result = await bridge.chooseDownloadedFactory!();
+            if (live.current && result.selected) setDownloadedFactorySelected(true);
+          })}>Use downloaded mini computer</button>
+          {downloadedFactorySelected && <p role="status">Your download is verified. Choose Set up mini computer to continue.</p>}
+        </div>}
         {state?.vm.state === 'creating' && <p role="status">Preparing your mini computer…
           {typeof state.vm.downloadedBytes === 'number' ? ` · ${Math.max(0, Math.floor(state.vm.downloadedBytes / 1024 / 1024))} MB downloaded` : ''}</p>}
         {state?.vm.state === 'setup' && factorySetup && <div className="space-y-3">
@@ -264,8 +273,10 @@ export function CustomerLocalSetupPage({ embedded = false }: { embedded?: boolea
           <p>If you already signed in on this computer, Aglit can reuse the default Codex login. Custom login locations and API keys aren’t supported.</p>
         </div>}
         {state?.platform.os === 'mac' && bridge?.connectProvider && <div className="space-y-2 text-sm text-neutral-600">
-          <p>Sign in with ChatGPT to connect a new account or replace an expired login. Finish the OpenAI sign-in in your browser. The official Codex app must be installed in Applications on this computer.</p>
-          <button className={primaryButton} disabled={busy || !editable} onClick={() => void run('Signing in to Codex…', async () => {
+          <p>Before the first account copy, sign in with ChatGPT to connect Codex or repair a login for setup. Finish the OpenAI sign-in in your browser. The official Codex app must be installed in Applications on this computer.</p>
+          <p>A new sign-in here does not replace a login already copied into a mini computer.</p>
+          {guestCodexPreserved && <p role="status">Your mini computer keeps its original Codex login. Its account copy has already started, so signing in here is unavailable.</p>}
+          <button className={primaryButton} disabled={busy || !editable || guestCodexPreserved} onClick={() => void run('Signing in to Codex…', async () => {
             await bridge.connectProvider!({ provider: 'codex', source: 'new-login' });
             if (live.current) setDraft(current => ({ ...current, providers: [...customerLocalProviders], primaryProvider: 'codex',
               model: current.primaryProvider === 'codex' && PROVIDER_MODELS.codex.some(model => model.id === current.model)

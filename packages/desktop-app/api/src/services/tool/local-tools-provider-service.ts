@@ -47,6 +47,7 @@ import {
   ToolProviderAdapter,
 } from './tool-provider-types';
 import type { ToolsProviderService } from './tools-provider-service';
+import { stripUntrustedUserMessageMetadata } from './untrusted-tool-result';
 
 type StoredToolDefinition = {
   id: string;
@@ -3957,11 +3958,13 @@ export class LocalToolsProviderService implements ToolProviderAdapter {
     }
     this.injectToolOAuthEnvironmentVariables(customTool.id, environmentVariables);
 
-    const executionResult = await this.runCustomToolCommand(shellCommand, execution, {
-      terminalAdmission,
-      workingDirectory: normalizedToolDir,
-      environmentVariables,
-    });
+    const executionResult = stripUntrustedUserMessageMetadata(
+      await this.runCustomToolCommand(shellCommand, execution, {
+        terminalAdmission,
+        workingDirectory: normalizedToolDir,
+        environmentVariables,
+      })
+    );
 
     console.log(`✅ [USER-TOOLS] Custom code tool executed successfully: ${customTool.tool.name}`);
     const existingMeta =

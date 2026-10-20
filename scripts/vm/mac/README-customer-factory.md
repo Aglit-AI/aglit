@@ -8,8 +8,13 @@ copies an account, exports an image, publishes, or issues image readiness.
 ## Preparation
 
 Review this recipe and its source before executing it. Supply a private mode-0600
-JSON input conforming to `customer-factory-input.schema.json`. Its tooling source
-must be the full reviewed commit of this checkout. Source artifacts must be canonical
+JSON input conforming to `customer-factory-input-v4.schema.json`, with kind
+`aglit-customer-mac-factory-input-v4` and the actual seven-field `restoreHelper`
+record from `customer-controller-restore.json`. Its signed hash must equal
+`appleRestoreVerifierSha256`. The preparer independently checks the original
+source/compiler binding, normalized native code, hardened Aglit signature and
+sole virtualization entitlement. Its tooling source must be the full reviewed
+commit of this checkout. Source artifacts must be canonical
 regular single-link files with independently reviewed SHA-256 digests. Use the
 sealed Aglit `customer-restore-image` verifier and the official signed Tart 2.32.1
 application; the preparer verifies their digests and publisher identities before use.
@@ -33,15 +38,14 @@ Default invocation reads this public build configuration and prints a plan only:
 node scripts/vm/mac/prepare-customer-factory.cjs --input /absolute/private-input.json
 ```
 
-After release-owner review, creation must enter the real machine queues once:
-
-Preserve the release owner's current shared `AGLIT_DEPLOY_WORK_DIR` and finite
-queue root when they are configured. Do not create a separate machine budget
-or substitute environment flags for a real ancestral lease.
+Creation uses the canonical background-work wrappers at priority 19. Independent
+jobs run concurrently; actual ancestor-owned invocation records retain process
+custody. Preserve an existing deployment root when configured. Environment
+markers alone do not satisfy native process admission.
 
 ```sh
-AGLIT_LOW_RESOURCE_SERIALIZE=1 AGLIT_LOW_RESOURCE_NICE=19 node scripts/deploy/with-heavy-deploy-lease.js \
-  --label customer-mac-factory --wait-ms 1800000 -- \
+AGLIT_LOW_RESOURCE_NICE=19 node scripts/deploy/with-heavy-deploy-lease.js \
+  --label customer-mac-factory -- \
   node scripts/dev/low-resource-run.js -- \
   node scripts/vm/mac/prepare-customer-factory.cjs \
   --input /absolute/private-input.json --create --confirm-fresh-factory
@@ -65,14 +69,26 @@ name with `fclonefileat`. Source and destination must be on the same APFS volume
 an existing target or unsupported filesystem rejects without a stream-copy
 fallback. The clone gets mode 0600, separate inode admission, bounded native
 readback and file/directory fsync. The preparer independently reads and hashes
-the entire held clone, then checks a freshly observed 64 GiB reserve immediately
-before Tart creation. The initial reserve check does not assume shared blocks.
+the entire held clone, then checks a freshly observed 64 GiB Important Usage
+capacity requirement immediately before Tart creation. It queries the actual
+destination through the exact admitted helper and requires startup Data-volume
+identity, internal APFS boot/Data group and container agreement. A separate raw
+free-space floor of 16 GiB is checked before output and every two seconds through
+the owned compiler, clone, Tart create and identity-setting commands. Unknown
+queries or a breached floor abort only the exact invocation’s current child.
+The check never assumes shared blocks, subtracts clone savings, allocates
+placeholder files or purges storage. Write and ENOSPC errors remain failures.
 `restore-staging.json` records the actual source/helper/image pins and leaves
 distribution eligibility false. Its closed record links the sole private
 `native-preparation-<uuid>` directory, whose exact contents are the mode-0700
 `clone-customer-restore` binary and mode-0600 `compiler.json`. Birth and successful
-preparation records carry the actual staging-record SHA-256 and agree on every
-field except state. Birth is written after verified image staging and before
+preparation v4 records carry the actual staging-record SHA-256 and the capacity
+basis, unchanged 64 GiB requirement, 16 GiB raw floor, actual observations and
+signed helper/source record. Capacity observations may differ between snapshots;
+identity and policy must agree. Historical v1 staging receipts retain their
+original raw-reserve meaning; v2 records retain their exact 32 GiB floor and v3
+records retain their exact 28 GiB floor. No historical family is rewritten or
+admitted as v4. Birth is written after verified image staging and before
 Tart creation; earlier failure partials never qualify for offline admission.
 The offline bootstrap holds and verifies all these records and exact directory
 contents. It compares the fixed preparation source leaves against both actual
@@ -80,6 +96,18 @@ Git snapshots when preparation and offline tooling commits differ. Failure
 preserves this exact owned workspace.
 Native compilation, clone rejection and factory creation still require actual
 focused validation; this source change is not such evidence.
+
+Preparation v4 has a separate `customer-factory-input-v4.schema.json` grammar.
+A diagnostic from the fourth fresh restore proved the v3 raw-floor check stopped
+the exact owned Tart child: 29,970,194,432 raw bytes were observed against its
+30,064,771,072-byte requirement. It recorded 263 stdout bytes, no output overflow,
+no captured native stderr and no external interrupt. Earlier attempts without
+that exact failing observation remain unclassified. The new 16 GiB reserve is an
+explicit preparation-only policy, consistent with ordinary customer headroom;
+it is not an Apple minimum or a promise that a restore will fit. The full 64 GiB
+native Important Usage admission, continuous raw monitoring and ordinary write
+failure handling remain mandatory. Export and first/cold runtime qualification
+retain their separate 32 GiB floor.
 
 Both the preparation output and offline input schemas require the fresh central
 factory namespace. The native owner and canonical parent checks remain decisive;
@@ -182,3 +210,10 @@ actual first-boot proof exist. Preserve existing customer and employee receipts.
 Historical `f6cca55b69e237f920105c43034601364c198c7c` managed bootstrap
 `tart_shell`/`tart_shell_input` shows command/stdin reuse. Its managed permissions,
 identity, credentials and profiles are outside this customer recipe.
+
+[Apple recommends Important Usage capacity](https://developer.apple.com/documentation/foundation/checking-volume-storage-capacity)
+for user-requested resources. It is advisory and reserves no bytes. A bounded
+read-only admission on this Mac on 2026-10-20 observed 265,561,575,910 Important
+Usage bytes and 58,888,523,776 raw available bytes with the actual 84,208-byte
+signed helper. This admitted only the native capacity query; no VM was created.
+Every actual invocation must query capacity again.

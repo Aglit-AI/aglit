@@ -15,6 +15,7 @@ function parsePackageCdRunnerGate(text) {
 }
 function parsePackageCdRunnerReport(text) {
   const report = parsePackageCdReport(text);
+  if (report.mobileStores !== undefined) throw Error('Windows runner cannot report mobile stores');
   // JSON.parse otherwise silently accepts a duplicate property (including escaped names).
   const stack = [], tokens = text.match(/"(?:[^"\\]|\\.)*"|[{}\[\]:,]/g) || [];
   for (let i=0;i<tokens.length;i++) {
@@ -39,7 +40,7 @@ const phases = ['not-run', 'idle', 'building', 'ready', 'deploying', 'paused', '
 const name = /^[a-z0-9][a-z0-9-]{0,63}$/;
 const commit = /^[a-f0-9]{40}$/;
 const times = ['startedAt', 'completedAt', 'failedAt', 'checkedAt'];
-const fields = ['id', 'packageName', 'phase', 'completedStages', 'sourceCommit', 'deployedCommit', 'observedCommit', 'stage', 'stages', 'gateObservations', 'recoverySupported', 'recoveryVersion', 'recovery', 'buildCurrentSource', 'buildCurrent', 'retainedFailure', ...times];
+const fields = ['id', 'packageName', 'phase', 'completedStages', 'sourceCommit', 'deployedCommit', 'observedCommit', 'stage', 'stages', 'gateObservations', 'recoverySupported', 'recoveryVersion', 'recovery', 'mobileRelease', 'buildCurrentSource', 'buildCurrent', 'retainedFailure', ...times];
 const closed = (value, keys) => value && typeof value === 'object' && !Array.isArray(value) && Object.keys(value).every(key => keys.includes(key));
 const timestamp = value => typeof value === 'string' && value.length <= 32 && /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,3})?Z$/.test(value) && Number.isFinite(Date.parse(value));
 const recoveryId = /^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/;
@@ -118,10 +119,30 @@ function parsePackageCdGateChange(value) {
 function packageCdGateStages(target) {
   return [...(target.gateObservations?.some(gate => gate.stage === 'build') ? ['build'] : []), ...(target.stages || []).filter(stage => stage !== 'build')];
 }
+function parseMobileStoreObservations(value) {
+  if (!Array.isArray(value) || value.length > 2) throw Error('Invalid mobile store observations');
+  const urls = {'app-store':'https://appstoreconnect.apple.com/apps/6754395814/distribution/reviewsubmissions','google-play':'https://play.google.com/console'};
+  const identity = (part, max) => part === null || typeof part === 'string' && part.length > 0 && part.length <= max && !/[\u0000-\u001f]/.test(part);
+  const seen = new Set();
+  for (const item of value) {
+    if (!closed(item, ['store','checkedAt','state','version','build','rawState','reason','reasonSource','consoleUrl']) || Object.keys(item).length !== 9 ||
+        !Object.hasOwn(urls, item.store) || seen.has(item.store) || !Number.isSafeInteger(item.checkedAt) || item.checkedAt < 0 || item.checkedAt > 8640000000000000 ||
+        !['unknown','draft','waiting-for-review','in-review','rejected','approved','published'].includes(item.state) ||
+        !identity(item.version, 64) || !identity(item.build, 32) || !identity(item.rawState, 96) ||
+        !(item.reason === null || typeof item.reason === 'string' && item.reason.trim().length > 0 && item.reason.length <= 4000 && !/[\u0000-\u0008\u000b\u000c\u000e-\u001f]/.test(item.reason)) ||
+        !['store-api','unavailable'].includes(item.reasonSource) || (item.reason === null) !== (item.reasonSource === 'unavailable') ||
+        item.state !== 'unknown' && item.rawState === null || item.consoleUrl !== urls[item.store]) throw Error('Invalid mobile store observation');
+    seen.add(item.store);
+  }
+  // A saved observation may age without invalidating unrelated queue statuses.
+  // Freshness is checked when using the decision, never rewritten on read.
+  return value;
+}
 function parsePackageCdReport(text) {
   if (typeof text !== 'string' || text.length > 65536) throw Error('Invalid package CD report');
   const report = JSON.parse(text);
-  if (!closed(report, ['reportedAt', 'intervalSeconds', 'targets']) || !timestamp(report.reportedAt) || !Number.isInteger(report.intervalSeconds) || report.intervalSeconds < 15 || report.intervalSeconds > 3600 || !Array.isArray(report.targets) || report.targets.length > 32) throw Error('Invalid package CD report');
+  if (!closed(report, ['reportedAt', 'intervalSeconds', 'targets', 'mobileStores']) || !timestamp(report.reportedAt) || !Number.isInteger(report.intervalSeconds) || report.intervalSeconds < 15 || report.intervalSeconds > 3600 || !Array.isArray(report.targets) || report.targets.length > 32) throw Error('Invalid package CD report');
+  if (report.mobileStores !== undefined) parseMobileStoreObservations(report.mobileStores);
   const ids = new Set();
   for (const target of report.targets) {
     if (!closed(target, fields) || typeof target.id !== 'string' || !name.test(target.id) || ids.has(target.id) || typeof target.packageName !== 'string' || target.packageName.length > 128 || !/^(?:@[a-z0-9][a-z0-9._-]*\/)?[a-z0-9][a-z0-9._-]*$/.test(target.packageName) || !phases.includes(target.phase) || !Array.isArray(target.completedStages) || target.completedStages.length > 16 || new Set(target.completedStages).size !== target.completedStages.length || target.completedStages.some(stage => typeof stage !== 'string' || !name.test(stage))) throw Error('Invalid package CD target');
@@ -136,6 +157,12 @@ function parsePackageCdReport(text) {
     if (target.recoverySupported !== undefined && target.recoverySupported !== true) throw Error('Invalid package CD recovery capability');
     if (target.recoveryVersion !== undefined && (target.recoveryVersion !== 2 || target.recoverySupported !== true)) throw Error('Invalid package CD recovery version');
     if (target.recovery !== undefined) parsePackageCdRecoveryStatus(target.recovery);
+    if (target.mobileRelease !== undefined) {
+      const mobile = target.mobileRelease;
+      if (target.packageName !== '@aglit-ai/mobile-app' || !closed(mobile, ['version', 'platform', 'sourceCommit', 'stagingStage', 'productionStage', 'productionSupported']) || Object.keys(mobile).length !== 6 ||
+          mobile.version !== 1 || !['ios', 'android'].includes(mobile.platform) || mobile.sourceCommit !== target.sourceCommit || !commit.test(mobile.sourceCommit) ||
+          mobile.stagingStage !== (mobile.platform === 'ios' ? 'testflight' : 'internal') || mobile.productionStage !== 'production' || typeof mobile.productionSupported !== 'boolean') throw Error('Invalid mobile release capability');
+    }
     for (const key of ['sourceCommit', 'deployedCommit', 'observedCommit']) if (target[key] !== undefined && (typeof target[key] !== 'string' || !commit.test(target[key]))) throw Error('Invalid package CD commit');
     if (target.stage !== undefined && (typeof target.stage !== 'string' || !name.test(target.stage))) throw Error('Invalid package CD stage');
     for (const key of times) if (target[key] !== undefined && !timestamp(target[key])) throw Error('Invalid package CD timestamp');
@@ -143,4 +170,4 @@ function parsePackageCdReport(text) {
   }
   return report;
 }
-module.exports = { packageCdBuildKey, parsePackageCdBuildRequest, parsePackageCdBuildStatus, parseRetainedFailure, packageCdRunner, packageCdRunnerToken, parsePackageCdRunnerReport, parsePackageCdRunnerGate, packageCdReportSources, parsePackageCdReport, packageCdGateKey, parsePackageCdGate, parsePackageCdGateChange, packageCdGateStages, packageCdRecoveryKey, parsePackageCdRecoveryRequest, parsePackageCdRecoveryStatus };
+module.exports = { packageCdBuildKey, parsePackageCdBuildRequest, parsePackageCdBuildStatus, parseRetainedFailure, packageCdRunner, packageCdRunnerToken, parsePackageCdRunnerReport, parsePackageCdRunnerGate, packageCdReportSources, parsePackageCdReport, parseMobileStoreObservations, packageCdGateKey, parsePackageCdGate, parsePackageCdGateChange, packageCdGateStages, packageCdRecoveryKey, parsePackageCdRecoveryRequest, parsePackageCdRecoveryStatus };

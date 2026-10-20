@@ -11,6 +11,7 @@ import {
   TaskRun,
   TaskRunDetail,
   TaskRunListResponse,
+  P1TaskListRunsOutput,
   TaskRunResponse,
   TaskStatus,
   UpdateTaskRequest,
@@ -5301,6 +5302,24 @@ export class TaskService {
       taskId: ensureTaskId(canonicalTaskId),
       runs,
     };
+  }
+
+  /** The caller has already authorized and resolved this canonical task. */
+  async getTaskRunSummaryPageForCanonicalTaskId(
+    taskId: string,
+    options: { limit?: number; cursor?: string }
+  ): Promise<Pick<P1TaskListRunsOutput, 'runs' | 'has_more' | 'next_cursor' | 'detail_read_required'>> {
+    const { legacyImportMissing, ...page } = await new DurableTaskRuntimeStore(this.storageManager)
+      .listRunSummaries({ taskId, ...options });
+    const legacyPath = this.getTaskRunFilePath(taskId);
+    if (legacyImportMissing && legacyPath) {
+      let legacyExists = false;
+      try { legacyExists = (await fs.promises.stat(legacyPath)).isFile(); }
+      catch (error) { if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error; }
+      if (legacyExists)
+        throw new Error('Run history is awaiting its existing storage import; use get_run for exact run details.');
+    }
+    return page;
   }
 
   async getIncompleteDependencyIds(task: Task): Promise<string[]> {

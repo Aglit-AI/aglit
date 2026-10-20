@@ -189,12 +189,18 @@ export function pipelineBrowser(pageRoutes: PipelinePageRoute[], management: typ
   }
   function renderPlatformFlow(selected: PipelinePageRoute, targets: Target[]) {
     const native = selected.nativeRelease, flow = element('section', undefined, 'platform-flow');
-    const lanes = native ? queues.map(queue => ({ name: platformLabel(queue), queue, target: targets.find(target => target.owner === queue) }))
-      : ['Android', 'iOS'].map(name => ({ name, queue: queues[0], target: targets.find(target => target.stages?.includes(name === 'iOS' ? 'testflight' : 'internal')) }));
+    type MobilePlatform = NonNullable<PipelinePageRoute['mobileRelease']>['platforms'][number];
+    type Lane = {name: string; queue: Queue; target?: Target; mobile?: MobilePlatform};
+    const lanes: Lane[] = native ? queues.map(queue => ({ name: platformLabel(queue), queue, target: targets.find(target => target.owner === queue) }))
+      : (selected.mobileRelease?.platforms || []).map(mobile => {
+        const matching = targets.filter(target => target.mobileRelease ? target.mobileRelease.platform === mobile.id && target.mobileRelease.sourceCommit === target.sourceCommit : target.stages?.includes(mobile.stagingStage));
+        const target = matching.length === 1 ? matching[0] : undefined;
+        return {name:mobile.name,queue:target?.owner || queues[0],target,mobile};
+      });
     const commits = [...new Set(targets.map(target => target.sourceCommit).filter(Boolean))];
     append(flow, stageCard('Source', lanes.every(lane => fresh(lane.queue) && lane.target?.sourceCommit) ? 'Ready' : 'Unknown', commits.length === 1 ? short(commits[0]) : lanes.map(lane => lane.name + ' · ' + short(lane.target?.sourceCommit)).join(' · ')));
     const branches = element('div', undefined, 'platform-branches');
-    for (const { name, queue, target } of lanes) {
+    for (const { name, queue, target, mobile } of lanes) {
       const lane = element('section', undefined, 'platform-lane'); lane.setAttribute('aria-label', name + ' pipeline');
       if (native && !target && fresh(queue)) {
         append(lane, element('h2', name, 'platform-name'), element('p', 'Original builder configuration required.', 'muted'));
@@ -202,11 +208,15 @@ export function pipelineBrowser(pageRoutes: PipelinePageRoute[], management: typ
       }
       append(lane, element('h2', name, 'platform-name'), renderArrow(target, 'build'), stageCard('Build', buildStatus(target, queue), '', Boolean(target && fresh(queue) && target.phase === 'building')));
       for (const channel of ['canary', 'production'] as const) {
-        const resource = selected.releaseResources?.find(resource => resource.stage === channel && (name === 'iOS' ? ['testflight', 'app-store'] : ['android-internal', 'google-play']).includes(resource.id));
-        const stage = native ? channel === 'canary' ? 'canary' : 'default' : resource?.deployStage;
+        const resource = selected.releaseResources?.find(resource => resource.id === (channel === 'canary' ? mobile?.stagingResource : mobile?.productionResource));
+        const stage = native ? channel === 'canary' ? 'canary' : 'default' : channel === 'canary' ? mobile?.stagingStage : mobile?.productionStage;
         const owner = stage && target?.stages?.includes(stage) ? target : undefined;
         append(lane, renderArrow(owner, stage || channel));
-        const card = stageCard(channel === 'canary' ? 'Canary' : 'Production', owner && stage ? stageStatus(owner, stage) : fresh(queue) ? 'Not configured' : 'Unknown', '', Boolean(owner && fresh(queue) && owner.phase === 'deploying' && owner.stage === stage));
+        const production = Boolean(mobile && channel === 'production'), supported = !production || target?.mobileRelease?.productionSupported === true;
+        const reported = owner && stage ? stageStatus(owner, stage) : fresh(queue) ? 'Not configured' : 'Unknown';
+        const status = production && owner && fresh(queue) && !supported ? 'Unavailable' : production && reported === 'Deployed' ? 'Submitted' : reported;
+        const text = production && owner && fresh(queue) && !supported ? 'The native source has no verified production continuation. Preserve its existing upload.' : production && reported === 'Deployed' ? 'Store approval and publication are checked below.' : '';
+        const card = stageCard(channel === 'canary' ? 'Canary' : 'Production', status, text, Boolean(owner && supported && fresh(queue) && owner.phase === 'deploying' && owner.stage === stage));
         const url = native ? channel === 'canary' ? native.canaryUrl : native.productionUrl : resource?.url;
         const link = url ? element('a', native ? 'GitHub releases ↗' : resource!.name + ' ↗') : element('small', resource?.name || '');
         if (url) (link as HTMLAnchorElement).href = url;
@@ -220,7 +230,7 @@ export function pipelineBrowser(pageRoutes: PipelinePageRoute[], management: typ
           workflows.classList.add('lane-workflows'); append(lane, workflows);
         }
       }
-      if (!native) append(lane, renderMobileReview(name === 'iOS' ? 'app-store' : 'google-play'));
+      if (mobile) append(lane, renderMobileReview(mobile.productionResource));
       append(branches, lane);
     }
     append(flow, branches); append(detail, flow);
@@ -424,12 +434,17 @@ export function pipelineBrowser(pageRoutes: PipelinePageRoute[], management: typ
     const targets = groups.flatMap(group => group.targets);
     const disabled = groups.some(({queue, targets}) => queue.available && queue.gates.some(gate => targets.some(target => target.id === gate.targetId) && gate.available && gate.value?.enabled === false));
     const failed = targets.some(target => fresh(target.owner) && ['build-failed', 'attention'].includes(target.phase));
+    const mobileConfigured = !selected.mobileRelease || selected.mobileRelease.platforms.every(platform => {
+      const matching = targets.filter(target => target.mobileRelease?.platform === platform.id && target.mobileRelease.sourceCommit === target.sourceCommit);
+      return matching.length === 1 && matching[0].mobileRelease?.productionSupported === true &&
+        JSON.stringify(matching[0].stages) === JSON.stringify([platform.stagingStage, platform.productionStage]);
+    });
     const configured = groups.every(({queue, targets}) => fresh(queue) && targets.length > 0 && targets.every(target =>
       Boolean(target.stages?.length)
       && ['build', ...(target.stages || [])].every(stage => queue.gates.some(gate => gate.targetId === target.id && gate.stage === stage && gate.available && gate.value?.enabled === true))
       && (!selected.nativeRelease || selected.nativeRelease.stages.every(stage => target.stages?.includes(stage.id)))))
-      && (selected.name !== 'mobile-app' || ['testflight', 'internal', 'app-store', 'google-play'].every(stage => targets.some(target => target.stages?.includes(stage))));
-    return { visibleQueues, targets, label: disabled || failed ? 'Blocked' : configured ? 'Continuous deployment' : 'Unknown', style: disabled || failed ? 'blocked' : configured ? 'good' : '', reason: disabled ? 'A progression is disabled.' : failed ? 'A current build or release workflow failed.' : configured ? 'All required build and release progressions are enabled.' : 'Current reports or required release stages are missing.' };
+      && mobileConfigured;
+    return { visibleQueues, targets, label: disabled || failed ? 'Blocked' : configured ? 'Continuous deployment' : 'Unknown', style: disabled || failed ? 'blocked' : configured ? 'good' : '', reason: disabled ? 'A progression is disabled.' : failed ? 'A current build or release workflow failed.' : configured ? 'All required build and release progressions are enabled.' : !mobileConfigured ? 'Each mobile platform requires verified source capability and staging followed by production.' : 'Current reports or required release stages are missing.' };
   }
   function cdBadge(selected: PipelinePageRoute) {
     const state = pipelineState(selected), badge = element('span', state.label, 'status cd-badge ' + state.style);
