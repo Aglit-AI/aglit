@@ -45,18 +45,21 @@ if (!response.ok || !value.success || routes?.length !== 1 || !/^http:\/\/127\.0
 }
 const servingPort = Number(new URL(routes[0].service).port);
 const remote = `${env.MODEL_PROXY_MIKE_USER || 'aglit'}@${env.MODEL_PROXY_MIKE_HOST || 'mike.tailnet.ts.net'}`;
+const bypassMemoryLimits = process.env.AGLIT_PACKAGE_CD_BYPASS_MEMORY_LIMITS === '1';
+if (bypassMemoryLimits) console.warn('[model-proxy deploy] Temporary physical-memory-pressure admission bypass enabled; disk and release proofs remain required.');
 const inspect = execFileSync('ssh', ['-o', 'BatchMode=yes', remote, 'python3 - ' + servingPort], {
   encoding: 'utf8', timeout: 30000,
   input: `import glob,hashlib,json,os,plistlib,socket,subprocess,sys
 def admit_package_release(home,reference):
  # Free disk space cannot establish RAM headroom on the original physical host.
  # In particular, its guest can be healthy while the host is compressing/swapping.
- try:
-  pressure=subprocess.check_output(['/usr/sbin/sysctl','-n','kern.memorystatus_vm_pressure_level'],text=True,timeout=5).strip()
- except (OSError,subprocess.SubprocessError):
-  raise RuntimeError('Model package staging deferred: native physical-host memory pressure is unavailable.') from None
- if pressure!='1':
-  raise RuntimeError('Model package staging deferred: physical-host memory pressure is not normal; drain obsolete services before allocating another release.')
+ if not ${bypassMemoryLimits ? 'True' : 'False'}:
+  try:
+   pressure=subprocess.check_output(['/usr/sbin/sysctl','-n','kern.memorystatus_vm_pressure_level'],text=True,timeout=5).strip()
+  except (OSError,subprocess.SubprocessError):
+   raise RuntimeError('Model package staging deferred: native physical-host memory pressure is unavailable.') from None
+  if pressure!='1':
+   raise RuntimeError('Model package staging deferred: physical-host memory pressure is not normal; drain obsolete services before allocating another release.')
  # Budget actual serving payload expansion plus a small physical-host reserve.
  payload=int(subprocess.check_output(['/usr/bin/du','-sk',os.path.realpath(reference)],text=True,timeout=10).split()[0])*1024
  usage=os.statvfs(home)

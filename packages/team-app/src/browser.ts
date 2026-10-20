@@ -53,7 +53,8 @@ export async function teamManagementBrowser(management: typeof managementCompone
         rows.push({ node: link, text: (team.teamName + ' ' + team.workspaceName + ' ' + team.agents.map(agent => agent.name).join(' ') + ' ' + team.members.map(member => member.email).join(' ')).toLowerCase() });
       }
       append(root, list);
-      search.oninput = () => { const term = search.value.trim().toLowerCase(); for (const row of rows) row.node.hidden = !row.text.includes(term); }; search.oninput();
+      const filterList = () => { const term = search.value.trim().toLowerCase(); for (const row of rows) row.node.hidden = !row.text.includes(term); };
+      search.oninput = filterList; filterList();
       return;
     }
     if (!selectedTeam) { append(root, el('p', 'This team is unavailable or you no longer have access to it.')); return; }
