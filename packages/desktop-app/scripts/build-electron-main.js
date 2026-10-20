@@ -3,6 +3,7 @@
 const esbuild = require('esbuild');
 const path = require('path');
 const fs = require('fs');
+const { desktopManagedDataPlugin, assertNoPrivateManagedData } = require('./utils/desktop-managed-data.cjs');
 const { execSync } = require('child_process');
 const { resolveElectronDistDir } = require('./utils/electron-dist-paths');
 const { rootSkillRuntimeResources } = require('./utils/root-skill-runtime-resources.cjs');
@@ -142,7 +143,8 @@ async function build() {
     if (fs.existsSync(tempOutDir)) {
       fs.rmSync(tempOutDir, { recursive: true, force: true });
     }
-    await esbuild.build({
+    const mainBuild = await esbuild.build({
+      metafile: true,
       entryPoints,
       // Managed deltas ship the complete current SDK outside the baseline ASAR.
       // Resolve it before the bootstrap's packaged-first fallback can select an
@@ -162,6 +164,7 @@ async function build() {
         }
       }` },
       plugins: [
+        desktopManagedDataPlugin(packageDir),
         {
           name: 'separate-runtime-controller',
           setup(build) {
@@ -192,10 +195,12 @@ async function build() {
       logLevel: 'info',
       external: externalModules,
     });
+    assertNoPrivateManagedData(mainBuild.metafile);
     if (!controlPlaneOnly) {
       // A plain Node worker cannot resolve pure-JS dependencies from app.asar.
       // Bundle this content/auth-only SDK boundary separately from Electron main.
-      await esbuild.build({
+      const geminiBuild = await esbuild.build({
+        metafile: true,
         entryPoints: { 'customer-gemini-worker': path.join(electronDir, 'customer-gemini-worker-entry.ts') },
         bundle: true, platform: 'node', target: 'node20', format: 'cjs', outdir: tempOutDir,
         minify: isProd, treeShaking: true, sourcemap: enableSourceMaps, logLevel: 'info',
@@ -203,7 +208,7 @@ async function build() {
         // googleapis-common references the legacy internal gaxios entry. Its
         // GaxiosError export is available through the installed public entry.
         alias: { 'gaxios/build/src/common': 'gaxios' },
-        plugins: [{
+        plugins: [desktopManagedDataPlugin(packageDir), {
           name: 'proper-lockfile-signal-exit-compat',
           setup(build) {
             // proper-lockfile calls the v3 export directly; the installed v4
@@ -221,6 +226,7 @@ async function build() {
         banner: { js: "var __aglitWorkerImportMetaUrl = require('node:url').pathToFileURL(__filename).href;" },
         external: ['keytar', '@napi-rs/keyring', '@lydell/node-pty', 'node-pty'],
       });
+      assertNoPrivateManagedData(geminiBuild.metafile);
     }
     if (controlPlaneOnly) {
       // The supervisor pair is bundled together. Publish only their own files;
