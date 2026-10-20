@@ -50,7 +50,7 @@ export type TeamMember = {
   invitedBy?: string;
   inviterName?: string;
   acceptedAt?: string;
-  /** Existing exact-device access, never sourced from the retired email list. */
+  /** Previously verified exact-device access; retired list entries cannot create new grants. */
   legacyAccess?: unknown;
   invitationId?: string;
   conversation?: InvitationConversation;
