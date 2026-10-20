@@ -170,6 +170,10 @@ async function admitBuild({config,target,request,journal,signature,recoveryJourn
   else if (recoveryJournal.unresolved(target.id) || recoveryJournal.deferred(target.id)) reason='interrupted';
   const observed = !reason && await observeMaster(config,target);
   if (!reason && !observed) return;
+  // A newer intent/head can arrive after this package worker was dispatched.
+  // Leave it unclaimed for the next occurrence instead of poisoning it with
+  // this worker's older immutable source selection.
+  if (!reason && sourceCommit && sourceCommit !== observed.sourceCommit) return;
   if (!reason && git(target.directory,['rev-parse','HEAD']) !== request.sourceCommit) reason='source-changed';
   const retained = parseRetainedFailure({sourceCommit:request.sourceCommit,stage:request.stage,failedAt:request.failedAt,phase:state.phase,completedStages:state.completedStages || []});
   const files=retainedFiles(target);
