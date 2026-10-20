@@ -12,7 +12,7 @@ function executionRecorder({state,target,runnerId,persist,publishRun,publishLog}
   if(!execution)execution={run:{id:randomUUID(),pipelineId:runnerId+':'+target.id,sourceCommit:state.sha,status:'queued',createdAt:now(),startedAt:null,completedAt:null},steps,attempts:[],attemptsTruncated:false};
   for(const attempt of execution.attempts)if(attempt.status==='running')attempt.status='unknown';
   state.execution=execution;
-  let pending,timer,dirty=true,activeLog,activeAttempt,disabled=false;
+  let pending,timer,dirty=true,activeLog,activeAttempt,disabled=false,lastPublication=0;
   const warn=()=>console.error('Package command execution reporting unavailable; command progress is unchanged.');
   const save=()=>{try{persist();}catch{warn();}};
   function packet(){return parsePipelineRunPacket(JSON.stringify({version:1,runnerId,targetId:target.id,execution,updatedAt:now()}));}
@@ -25,7 +25,11 @@ function executionRecorder({state,target,runnerId,persist,publishRun,publishLog}
       runPacket=packet();
       if(activeLog&&activeAttempt)logPacket=parsePipelineLogPacket(JSON.stringify({version:1,runnerId,targetId:target.id,runId:execution.run.id,stepAttemptId:activeAttempt.id,sourceCommit:execution.run.sourceCommit,redactionVersion:1,updatedAt:now(),...activeLog.snapshot()}));
     }catch{warn();return pending;}
-    pending=Promise.resolve().then(async()=>{await publishRun(runPacket);if(logPacket)await publishLog(logPacket);}).catch(()=>{dirty=true;warn();}).finally(()=>{pending=undefined;});
+    pending=Promise.resolve().then(async()=>{
+      // KV permits one write per second to a key, including cached fast steps.
+      const delay=Math.max(0,1100-(Date.now()-lastPublication));if(delay)await new Promise(resolve=>setTimeout(resolve,delay));
+      lastPublication=Date.now();await publishRun(runPacket);if(logPacket)await publishLog(logPacket);
+    }).catch(()=>{dirty=true;warn();}).finally(()=>{pending=undefined;});
     return pending;
   }
   function changed(immediate=false){dirty=true;if(immediate)void flush();else if(!timer){timer=setTimeout(()=>{timer=undefined;void flush();},5000);timer.unref();}}
