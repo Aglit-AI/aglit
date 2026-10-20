@@ -6,14 +6,37 @@ downloads the exact draft assets and runs the same native inspection again.
 Publication requires installer/update-ZIP payload equality, source binding,
 checksums and updater equality in addition to privacy admission.
 
+Before reading logical outer ZIP members, `public_zip_envelope.py` requires
+closed local/central/end records, supported metadata and complete compressed
+stream consumption with matching sizes and CRCs. Unreferenced records, gaps,
+trailing bytes and extra compressed streams reject. The same hook runs for
+native guest archive privacy inspection; it grants no vendor or content waiver.
+
 Inspect the bytes actually selected for release, including ASAR entries,
-unpacked files, nested ZIP/tar archives, installer extras and blockmaps. The
+unpacked files, installer extras and blockmaps. The
 same private-state path rules apply at every nesting level. Reject embedded
 emails, credentials/private keys, developer profile paths, private network
 addresses, environment files, private account/profile stores, internal device
 registries and workspace/team configuration files. Public vendor bytes require
 the existing immutable provenance proof; a vendor filename grants no exemption.
 Matches and surrounding private data must never appear in diagnostics.
+
+Nested generic ZIP and tar containers, including compressed tar, reject unless
+their complete immutable public-vendor or npm-member bytes are independently
+proved by the existing authority. Logical member iteration does not prove
+coverage of compressed trailing data, unreferenced bytes or hidden tar metadata.
+Only closed ASAR retains recursive inspection and its existing coverage, depth,
+member and expanded-byte budgets. Recognized containers renamed as ordinary
+files reject. Plain compressed streams and unsupported archive/disk formats
+reject instead of scanning only their compressed bytes; Brotli and other formats
+without reliable leading magic also reject by their suffix. No new filename,
+source, credential or whole-bundle exemption is introduced. Native inspection of
+actual new Pipeline artifacts remains required; source checks are not a privacy
+receipt.
+Recognition includes checksum-valid legacy tar headers without `ustar`, the
+existing bounded ASAR Pickle framing and RFC1950 zlib headers. Named raw-deflate
+streams also reject. Formats without reliable magic, transformed encodings and
+arbitrary embedded data are not covered by a claim of universal detection.
 
 macOS re-signing can zero the first unused byte of the original Electron
 signature allocation. Every remaining padding byte must match the hash-verified

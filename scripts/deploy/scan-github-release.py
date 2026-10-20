@@ -28,6 +28,9 @@ _shared_spec.loader.exec_module(shared_zip)
 _asar_spec = importlib.util.spec_from_file_location('asar_closed_inventory', pathlib.Path(__file__).with_name('asar-closed-inventory.py'))
 asar_closed = importlib.util.module_from_spec(_asar_spec)
 _asar_spec.loader.exec_module(asar_closed)
+_zip_envelope_spec = importlib.util.spec_from_file_location('public_zip_envelope', pathlib.Path(__file__).with_name('public_zip_envelope.py'))
+public_zip_envelope = importlib.util.module_from_spec(_zip_envelope_spec)
+_zip_envelope_spec.loader.exec_module(public_zip_envelope)
 _npm_spec = importlib.util.spec_from_file_location('release_public_npm', pathlib.Path(__file__).with_name('public_npm_provenance.py'))
 public_npm = importlib.util.module_from_spec(_npm_spec)
 _npm_spec.loader.exec_module(public_npm)
@@ -342,7 +345,7 @@ def inspect_npm_entry(name, stream, length, force_public=False):
             self.digest.update(chunk)
             return chunk
     held = Recorded()
-    reason = public_name_reason(name) if force_public else None
+    reason = (public_name_reason(name) or 'unsupported-embedded-archive') if force_public else None
     try:
         digest = scan_stream(held, length)
         if not force_public:
@@ -547,17 +550,92 @@ def scan_stream(stream, length, public_prefix=0, public_ranges=()):
     need(seen == length, 'entry-size')
     return digest.hexdigest()
 
-def archive_kind(name):
+class PrefixedReader:
+    def __init__(self, prefix, stream):
+        self.prefix, self.stream = prefix, stream
+
+    def read(self, size=-1):
+        if size < 0:
+            prefix, self.prefix = self.prefix, b''
+            return prefix + self.stream.read()
+        prefix, self.prefix = self.prefix[:size], self.prefix[size:]
+        return prefix + self.stream.read(size - len(prefix)) if len(prefix) < size else prefix
+
+
+def tar_header(prefix):
+    if len(prefix) != 512:
+        return False
+    try:
+        # Includes checksum/numeric validation for V7 headers without ustar.
+        # This parses one bounded header and never opens/extracts its member.
+        tarfile.TarInfo.frombuf(prefix, 'utf-8', 'surrogateescape')
+        return True
+    except (tarfile.HeaderError, ValueError, OverflowError):
+        return False
+
+
+def asar_header(prefix, length):
+    if len(prefix) < 16:
+        return False
+    size_length, header_size, payload_size, json_size = struct.unpack('<IIII', prefix[:16])
+    aligned = (json_size + 3) // 4 * 4
+    # Same Pickle framing as read_inventory; no JSON or claimed paths are trusted.
+    return (size_length == 4 and 8 <= header_size <= 32 * 1024**2 and
+            payload_size == 4 + aligned and header_size == 4 + payload_size and
+            0 < json_size <= header_size - 8 and 8 + header_size <= length <= MAX_FILE)
+
+
+def archive_kind(name, prefix, length):
     lower = name.lower()
     if lower.endswith('.asar'):
-        return 'asar'
-    if lower.endswith('.zip'):
-        return 'zip'
-    if lower.endswith(('.tar', '.tar.gz', '.tgz', '.tar.bz2', '.tar.xz')):
-        return 'tar'
-    # Unknown embedded containers are not silently declared safe.
-    need(not lower.endswith(('.7z', '.rar', '.dmg', '.iso', '.vhdx', '.img', '.qcow2', '.asar.gz')), 'unsupported-embedded-archive')
-    return None
+        kind = 'asar'
+    elif lower.endswith('.zip'):
+        kind = 'zip'
+    elif lower.endswith(('.tar', '.tar.gz', '.tgz', '.tar.bz2', '.tar.xz')):
+        kind = 'tar'
+    else:
+        kind = None
+        # These formats have no recursive privacy admission. Brotli/LZMA and
+        # disk images do not all have a reliable bounded leading signature.
+        need(not lower.endswith(('.7z', '.rar', '.dmg', '.iso', '.vhdx', '.img', '.qcow2',
+                                 '.tvm', '.gz', '.gzip', '.bz', '.bz2', '.bzip2', '.xz',
+                                 '.zst', '.zstd', '.br', '.lzma', '.lz4', '.z',
+                                 '.zlib', '.deflate')),
+             'unsupported-embedded-archive')
+    # RFC1950: DEFLATE method, supported window size and complete FCHECK header.
+    zlib_header = (len(prefix) >= 2 and (prefix[0] & 0x0f) == 8 and prefix[0] >> 4 <= 7 and
+                   int.from_bytes(prefix[:2], 'big') % 31 == 0)
+    detected = None
+    if prefix.startswith((b'PK\x03\x04', b'PK\x05\x06', b'PK\x07\x08')):
+        detected = 'zip'
+    elif prefix.startswith(b'\x1f\x8b'):
+        detected = 'gzip'
+    elif len(prefix) >= 4 and prefix[:3] == b'BZh' and prefix[3:4] in b'123456789':
+        detected = 'bzip2'
+    elif prefix.startswith(b'\xfd7zXZ\x00'):
+        detected = 'xz'
+    elif asar_header(prefix, length):
+        detected = 'asar'
+    elif tar_header(prefix):
+        detected = 'tar'
+    elif (prefix.startswith((b'7z\xbc\xaf\x27\x1c', b'Rar!\x1a\x07', b'\x28\xb5\x2f\xfd',
+                             b'\x04\x22\x4d\x18', b'\x02\x21\x4c\x18', b'\x1f\x9d',
+                             b'vhdxfile', b'QFI\xfb')) or
+          len(prefix) >= 4 and 0x50 <= prefix[0] <= 0x5f and prefix[1:4] == b'\x2a\x4d\x18' or
+          zlib_header):
+        raise Rejected('unsupported-embedded-archive')
+    # Never scan a recognized compressed container as opaque raw bytes, even
+    # when it has been renamed. Only existing recursive formats may proceed.
+    compression = next((value for suffixes, value in (
+        (('.tar.gz', '.tgz'), 'gzip'), (('.tar.bz2',), 'bzip2'), (('.tar.xz',), 'xz'))
+        if lower.endswith(suffixes)), None)
+    if compression is not None:
+        need(detected == compression, 'archive-format')
+    elif detected is not None:
+        need(detected == kind and kind in ('zip', 'tar', 'asar'), 'archive-format')
+    if kind in ('zip', 'asar'):
+        need(detected == kind, 'archive-format')
+    return kind
 
 def inspect_entry(name, stream, length, depth, asar_context=None):
     public_path(name)
@@ -613,7 +691,25 @@ def inspect_entry(name, stream, length, depth, asar_context=None):
             PUBLIC_BYTE_PREFIXES[(name, length, result)] = max(prefix,
                 PUBLIC_BYTE_PREFIXES.get((name, length, result), 0))
             return result
-    kind = archive_kind(name)
+    prefix = b''
+    while len(prefix) < min(length, 512):
+        chunk = stream.read(min(length, 512) - len(prefix))
+        need(chunk, 'entry-size')
+        prefix += chunk
+    stream = PrefixedReader(prefix, stream)
+    try:
+        kind = archive_kind(name, prefix, length)
+        # Generic nested archives do not prove complete compressed-byte or tar
+        # metadata coverage. Keep them private unless exact immutable upstream
+        # bytes are independently proved below. Closed ASAR coverage is separate.
+        need(kind not in ('zip', 'tar'), 'unsupported-embedded-archive')
+    except Rejected as error:
+        # Existing public npm authority proves the complete immutable member;
+        # neither a package name nor a clean scan of compressed bytes suffices.
+        if (str(error) in ('archive-format', 'unsupported-embedded-archive') and
+                NPM_PROVENANCE is not None and public_npm.package_member(name) is not None):
+            return inspect_npm_entry(name, stream, length, force_public=True)
+        raise
     if kind:
         need(depth < 5, 'archive-depth')
         with tempfile.TemporaryFile() as saved:
@@ -627,19 +723,12 @@ def inspect_entry(name, stream, length, depth, asar_context=None):
                 saved.write(data)
             need(copied == length, 'archive-size')
             saved.seek(0)
-            if kind == 'asar':
-                spans = inspect_asar(saved, length, depth + 1, name, asar_context)
-                saved.seek(0)
-                digest = scan_stream(saved, length, public_ranges=spans)
-                if TARGET_PLATFORM == 'win' and asar_context is not None:
-                    asar_context['windows_electron'].observe_asar(name, saved, length, digest)
-            else:
-                digest = scan_stream(saved, length)
-                saved.seek(0)
-                if kind == 'zip':
-                    inspect_zip(saved, depth + 1)
-                else:
-                    inspect_tar(saved, depth + 1)
+            need(kind == 'asar', 'unsupported-embedded-archive')
+            spans = inspect_asar(saved, length, depth + 1, name, asar_context)
+            saved.seek(0)
+            digest = scan_stream(saved, length, public_ranges=spans)
+            if TARGET_PLATFORM == 'win' and asar_context is not None:
+                asar_context['windows_electron'].observe_asar(name, saved, length, digest)
             if public_name_reason(name):
                 require_exact_public_file(name, length, digest, public_name_reason(name))
             return digest
@@ -748,6 +837,7 @@ def inspection_context():
 
 
 def inspect_zip(stream, depth=0):
+    public_zip_envelope.inspect(stream, need, max_file=MAX_FILE, max_entries=MAX_ENTRIES, max_total=MAX_TOTAL)
     inventory = {}
     context = inspection_context()
     try:
@@ -789,23 +879,6 @@ def inspect_zip(stream, depth=0):
         if context['windows_electron'] is not None:
             context['windows_electron'].close()
 
-
-def inspect_tar(stream, depth):
-    seen = set()
-    physical = {}
-    with tarfile.open(fileobj=stream, mode='r:*') as archive:
-        for entry in archive:
-            member_name(entry.name, seen)
-            if entry.isdir():
-                physical[entry.name.rstrip('/')] = {'kind': 'directory'}
-                continue
-            need(entry.isfile(), 'embedded-tar-link')
-            data = archive.extractfile(entry)
-            need(data is not None, 'tar-entry')
-            with data:
-                digest = inspect_entry(entry.name, data, entry.size, depth)
-                physical[entry.name] = {'kind': 'file', 'size': entry.size, 'sha256': digest}
-    verify_public_directories(physical)
 
 def directory_inventory(root, prefix=''):
     inventory = {}
