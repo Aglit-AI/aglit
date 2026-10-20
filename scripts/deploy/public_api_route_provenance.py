@@ -4,8 +4,8 @@ The trusted parent supplies the two fixed, immutable release-source blobs. No
 source command, URL, caller catalog or filesystem lookup is accepted here. Only
 the original developer-profile finding span can be masked; no route prefix,
 member, directory, email, encoded view or arbitrary file URI is exempted.
-The fixed main bundle, compiled first-party API JavaScript and generated client
-route module only select this proof; every other byte remains subject to scanning.
+The fixed main/API bundles and named client/generated-metadata modules only
+select this proof; every other byte remains subject to scanning.
 """
 import hashlib
 import re
@@ -88,7 +88,11 @@ class Provenance:
         if member == _MEMBERS[platform]:
             return True
         logical = member.removeprefix(_API_ROOTS[platform])
-        if logical == 'node_modules/@aglit-ai/public-api-client/dist/generated-routes.js':
+        if logical in {
+                'node_modules/@aglit-ai/public-api-client/dist/generated-routes.js',
+                'node_modules/@aglit-ai/public-api-client/dist/index.js',
+                'node_modules/@aglit-ai/types/dist/generated/public-api-types.js',
+                'node_modules/@aglit-ai/shared-ui/node_modules/@aglit-ai/types/dist/generated/public-api-types.js'}:
             return True
         return (_API_MODULE.fullmatch(logical) is not None
                 and 'node_modules' not in logical.split('/'))

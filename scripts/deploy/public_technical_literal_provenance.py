@@ -60,11 +60,65 @@ def _packet():
     return packet['rules']
 
 
+def _types_member(source_path, member, platform):
+    if platform not in ('mac', 'win') or type(member) is not str:
+        return False
+    root = 'Contents/Resources/app.asar.unpacked/' if platform == 'mac' else 'resources/app.asar.unpacked/'
+    logical = member.removeprefix(root)
+    members = {
+        'packages/types/schema/api.openapi.yaml': (
+            'dist/generated/tool-schemas.js', 'schema/api.openapi.yaml',
+            'schema/api/components/schemas.yaml', 'schema/tool-schemas/task/p1_task.yaml'),
+        'packages/types/src/i18n/translations/en.ts': ('dist/i18n/translations/en.js',),
+        'packages/types/src/social-links.ts': ('dist/social-links.js',),
+    }.get(source_path, ())
+    return any(logical == prefix + suffix for prefix in (
+        'node_modules/@aglit-ai/types/',
+        'node_modules/@aglit-ai/shared-ui/node_modules/@aglit-ai/types/') for suffix in members)
+
+
+def _contexts(rule, member, platform):
+    # Existing bundles retain the original reviewed compiled context. The fixed
+    # types members additionally preserve authored YAML or TypeScript printer
+    # property forms. No whitespace wildcard or email/domain-only proof is used.
+    match = rule['_context'][rule['matchOffset']:rule['matchOffset'] + rule['matchBytes']]
+    yield rule['_context'], rule['matchOffset'], match, 'reviewed-compiled-context'
+    if not _types_member(rule['sourcePath'], member, platform):
+        return
+    variants = [(rule['_snippet'], 'authored-expression')]
+    text = rule['sourceSnippet']
+    property_value = re.fullmatch(r"([A-Za-z_][A-Za-z0-9_]*):\s*'([^'\r\n\\]*)'", text)
+    if property_value:
+        key, value = property_value.groups()
+        variants += [((key + ": '" + value + "'").encode(), 'typescript-single-quoted-property'),
+                     ((key + ': ' + json.dumps(value, ensure_ascii=False)).encode(), 'typescript-double-quoted-property')]
+    if rule['role'] in ('schema-sender-email-pattern-example', 'schema-recipient-email-pattern-example'):
+        prefix = 'description: '
+        if text.startswith(prefix):
+            value = text[len(prefix):]
+            encoded = json.dumps(value, ensure_ascii=False)
+            variants += [((key + ': ' + encoded).encode(), 'typescript-schema-description')
+                         for key in ('description', '"description"')]
+            if "'" not in value:
+                variants.append((('description: ' + "'" + value + "'").encode(), 'typescript-schema-description-single'))
+    for context, kind in variants:
+        if context.count(match) != 1:
+            continue
+        offset = context.index(match)
+        yield context, offset, match, kind
+        # RFC email matching includes a leading apostrophe in a single-quoted
+        # value. Admit it only inside this exact complete public property.
+        if offset and context[offset - 1:offset] == b"'":
+            yield context, offset - 1, b"'" + match, kind
+
+
 def _member_matches(source_path, member, platform):
     if platform not in ('mac', 'win') or type(member) is not str:
         return False
     root = 'Contents/Resources/app.asar.unpacked/' if platform == 'mac' else 'resources/app.asar.unpacked/'
     if member == root + 'dist-electron/desktop-app/electron/main.js':
+        return True
+    if _types_member(source_path, member, platform):
         return True
     if source_path == 'packages/public-api/src/worker/team-access-catalog-shared.ts':
         logical = 'dist-electron/public-api/src/worker/team-access-catalog.js'
@@ -101,16 +155,19 @@ class Provenance:
         digest = _sha(body[start:end])
         for rule in self._rules:
             if (not _member_matches(rule['sourcePath'], member, platform)
-                    or rule['category'] != category or rule['matchBytes'] != end - start
-                    or rule['matchSha256'] != digest):
+                    or rule['category'] != category):
                 continue
-            at = start - rule['matchOffset']
-            if at < 0 or body[at:at + len(rule['_context'])] != rule['_context']:
-                continue
-            return {'role': rule['role'], 'sourceCommit': self._source,
-                    'sourcePath': rule['sourcePath'],
-                    'sourceBlobSha256': self._hashes[rule['sourcePath']],
-                    'sourceExpressionSha256': rule['sourceSnippetSha256'],
-                    'contextSha256': rule['contextSha256'],
-                    'matchSha256': digest, 'start': start, 'end': end}
+            for context, offset, match, kind in _contexts(rule, member, platform):
+                if body[start:end] != match:
+                    continue
+                at = start - offset
+                if at < 0 or body[at:at + len(context)] != context:
+                    continue
+                return {'role': rule['role'], 'sourceCommit': self._source,
+                        'sourcePath': rule['sourcePath'],
+                        'sourceBlobSha256': self._hashes[rule['sourcePath']],
+                        'sourceExpressionSha256': rule['sourceSnippetSha256'],
+                        'contextSha256': _sha(context), 'contextFormat': kind,
+                        'matchSha256': digest, 'start': start, 'end': end}
+
         return None

@@ -178,3 +178,12 @@ upstream source member size/SHA256, and a canonical registry tarball matching th
 actual release lock's SHA512. Only that email occurrence receives a byte range;
 all other bundle bytes and categories are still classified. Missing, changed or
 unavailable public-origin proof never permits publication.
+
+
+Fixed types-package copies of UI strings and schema examples retain the same
+hash-pinned authored-expression rules. Only exact authored YAML and the finite
+single/double-quoted TypeScript property forms are supported, including an RFC
+email match's leading apostrophe when present in that exact property. Only the
+original finding span is masked; no whitespace, route-prefix or domain waiver is
+introduced. Runtime schemas remain shipped for SDK resolution. Desktop packaging
+excludes only the types package's build-time branding generator.

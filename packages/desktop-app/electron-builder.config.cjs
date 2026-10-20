@@ -231,6 +231,7 @@ if (!Array.isArray(config.files)) {
 // Keep third-party source and compiled declaration files intact.
 for (const pattern of [
   '!**/node_modules/@aglit-ai/*/src/**',
+  '!**/node_modules/@aglit-ai/types/scripts/generate-branding-assets.js',
   // Published tsd fixture, not the package main (index.js) or type entry (index.d.ts).
   '!**/node_modules/@ffmpeg-installer/ffmpeg/types/index.test-d.ts',
   '!**/node_modules/@aglit-ai/sdk/{model-spi,provider-spi}/typescript/src/**',
