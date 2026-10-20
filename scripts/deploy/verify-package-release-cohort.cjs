@@ -43,7 +43,7 @@ function guestCommand(device,connection,program){
   const physicalUser=connection.physicalHostSshUser??connection.sshUser;
   need(user(physicalUser)&&host(connection.physicalHost),'Explicit original physical-host SSH user required');
   // Resolve only this registered VM on its original physical host. Never boot it.
-  const code="import ipaddress,shutil,subprocess,sys\ntart=shutil.which('tart')\nif not tart: raise SystemExit('Registered Tart executable unavailable')\nr=subprocess.run([tart,'ip',sys.argv[1]],capture_output=True,text=True,timeout=8,check=True)\na=ipaddress.ip_address(r.stdout.strip())\nif a.version!=4 or not a.is_private: raise SystemExit('Registered guest address unavailable')\nraise SystemExit(subprocess.run(['ssh','-o','BatchMode=yes','-o','StrictHostKeyChecking=yes','-o','ForwardAgent=no','-o','ConnectTimeout=10',sys.argv[2]+'@'+str(a),'/bin/sh -lc '+sys.argv[3]],timeout=180).returncode)";
+  const code="import ipaddress,shutil,subprocess,sys\ntart=shutil.which('tart')\nif not tart: raise SystemExit('Registered Tart executable unavailable')\nr=subprocess.run([tart,'ip',sys.argv[1]],capture_output=True,text=True,timeout=8,check=True)\na=ipaddress.ip_address(r.stdout.strip())\nif a.version!=4 or not a.is_private: raise SystemExit('Registered guest address unavailable')\nraise SystemExit(subprocess.run(['ssh','-o','BatchMode=yes','-o','StrictHostKeyChecking=yes','-o','ForwardAgent=no','-o','ConnectTimeout=10',sys.argv[2]+'@'+str(a),'/bin/sh -lc '+sys.argv[3]],timeout=900).returncode)";
   need(user(connection.guestSshUser??'admin'),'Existing guest SSH user required');
   command='PATH="$HOME/.local/bin:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin" python3 -c '+quote(code)+' '+quote(connection.vmName)+' '+quote(connection.guestSshUser??'admin')+' '+quote(quote(command));
   destination=physicalUser+'@'+connection.physicalHost;
@@ -59,7 +59,7 @@ async function verifyManagedMac(input){
  const need=(value,message)=>{if(!value)throw Error(message);};
  const hash=value=>crypto.createHash('sha256').update(value).digest('hex');
  need(process.platform==='darwin'&&input.package==='desktop-app','Supported managed Mac Desktop runtime required');
- const deadline=Date.now()+90000,profile=path.join(os.homedir(),'Library/Application Support/Aglit AI'),ipc=path.join(profile,'ipc');
+ let deadline;const profile=path.join(os.homedir(),'Library/Application Support/Aglit AI'),ipc=path.join(profile,'ipc');
  function privatePath(file,directory=false){const s=fs.lstatSync(file);need((directory?s.isDirectory():s.isFile())&&!s.isSymbolicLink()&&s.uid===process.getuid()&&!(s.mode&0o077)&&fs.realpathSync(file)===file,'Original private SDK custody required');return s;}
  privatePath(ipc,true);
  function read(file,limit=1048576,privateMode=true){
@@ -80,15 +80,19 @@ async function verifyManagedMac(input){
   const status=await request('/__aglit/deploy/status'),s=status.supervisor,g=s?.generations?.[s.activeGenerationId];
   need(status.success===true&&g&&g.status==='ready'&&Number.isSafeInteger(g.pid)&&g.pid>1&&Number.isSafeInteger(g.mainPort)&&g.mainPort>0&&g.mainPort<=65535,'Active original serving generation required');
   const inventory=await request('/__aglit/deploy/inventory'),row=inventory.generations?.find(v=>v.id===g.id);
-  need(inventory.deviceId===input.deviceId&&inventory.activeGenerationId===g.id&&row?.live===true&&row.pid===g.pid&&row.gitCommit===input.source,'Expected public release is not the active device runtime');
+  need(inventory.deviceId===input.deviceId&&inventory.activeGenerationId===g.id&&row?.live===true&&row.pid===g.pid&&/^[a-f0-9]{40}$/.test(row.gitCommit),'Original active device runtime differs');
   const sockets=cp.execFileSync('/usr/sbin/lsof',['-n','-P','-a','-p',String(g.pid),'-iTCP:'+g.mainPort,'-sTCP:LISTEN','-Fp'],{encoding:'utf8',timeout:5000,maxBuffer:65536});
   need(sockets.split('\n').includes('p'+g.pid),'Active SDK runtime port owner differs');
   const health=await request('/health',undefined,new URL('http://127.0.0.1:'+g.mainPort)),b=health.buildInfo;
-  need(health.status==='ok'&&health.generationId===g.id&&b?.gitCommit===input.source&&b.version===input.version&&b.dirty===false&&/^[a-f0-9]{64}$/.test(b.fingerprint),'Actual serving public version/source/build identity differs');
-  const value={generationId:g.id,pid:g.pid,mainPort:g.mainPort,sourceCommit:b.gitCommit,version:b.version,buildFingerprint:b.fingerprint};
+  need(health.status==='ok'&&health.generationId===g.id&&b?.gitCommit===row.gitCommit&&b.dirty===false&&/^[a-f0-9]{64}$/.test(b.fingerprint),'Actual serving build identity differs');
+  const value={generationId:g.id,pid:g.pid,mainPort:g.mainPort,sourceCommit:b.gitCommit,version:b.version??null,buildFingerprint:b.fingerprint};
   if(generation)need(JSON.stringify(value)===JSON.stringify(generation),'Serving runtime changed during verification');return value;
  }
- generation=await live();
+ // Public clients poll every five minutes. Only healthy original old runtimes
+ // may wait; identity, authority and process mismatches fail immediately.
+ const adoptionDeadline=Date.now()+10*60000;
+ while(true){const observed=await live();if(observed.sourceCommit===input.source&&observed.version===input.version){generation=observed;break;}need(Date.now()<adoptionDeadline,'Expected public release was not adopted within ten minutes');await new Promise(resolve=>setTimeout(resolve,15000));}
+ deadline=Date.now()+90000;
  const directory=path.join(ipc,'public-release-verification');
  try{fs.mkdirSync(directory,{mode:0o700});}catch(error){if(error.code!=='EEXIST')throw error;}privatePath(directory,true);
  const file=path.join(directory,hash(JSON.stringify([input.package,input.channel,input.receiptSha256,input.deviceId,generation.generationId]))+'.json');
@@ -173,7 +177,7 @@ async function main(argv=process.argv.slice(2)){
    const connection=config.devices?.[device.deviceId];
    if(connection?.transport==='local'){
     need(device.deviceId==='6274c588cc041450'&&connection.guestDns===device.dns&&connection.physicalHost===(device.rolloutHostDns||device.dns),'Original local Agle binding required');result=await verifyManagedMac(input);
-   }else result=JSON.parse(execFileSync('ssh',guestCommand(device,connection,program),{encoding:'utf8',timeout:240000,maxBuffer:1048576,stdio:['ignore','pipe','pipe']}));
+   }else result=JSON.parse(execFileSync('ssh',guestCommand(device,connection,program),{encoding:'utf8',timeout:960000,maxBuffer:1048576,stdio:['ignore','pipe','pipe']}));
   }catch{throw Error('Required '+device.deviceName+' verification failed/offline/unresolved; preserve original guest proof, session and terminal');}
   need(result.state==='completed'&&result.deviceId===device.deviceId&&result.receiptSha256===receiptSha256&&result.runtime?.sourceCommit===built.source&&result.runtime?.version===built.version,'Actual cohort proof differs');results.push(result);
  }

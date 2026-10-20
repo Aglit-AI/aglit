@@ -46,6 +46,12 @@ The active supervisor inventory must name the original device, live PID,
 generation and expected source. The generation's actual main port must belong
 to that PID. Its own `/health` must return the expected version/source, clean
 build identity and generation; supervisor health alone is insufficient.
+Before creating an attempt, chat or task, it waits up to ten minutes for a
+healthy original runtime to adopt the expected public source/version, reading
+the bound runtime every fifteen seconds. Identity, authorization and process
+mismatches fail immediately. It never forces an install, quit or restart.
+Tart's inner SSH has a fifteen-minute bound and the outer SSH sixteen minutes,
+covering adoption plus the bounded one-time tool checks.
 
 The normal SDK `POST /chats/init` creates a fresh agent/device-owned verification
 chat. `p1_system set_chat_title` with `createTask:true` creates its real linked
