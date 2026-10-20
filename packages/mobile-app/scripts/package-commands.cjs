@@ -22,7 +22,7 @@ async function main() {
   const args = process.argv.slice(2).filter(arg => arg !== '--');
   const action = args.shift();
   if (args.includes('--help') || action === '--help') {
-    console.log('build [--ios|--android|--all]: signed native artifacts at the current version/build; deploy [--ios|--android|--all]: upload those exact artifacts. Every command defaults to iOS on macOS and Android on other hosts. deploy:testflight and deploy:internal select iOS and Android explicitly; deploy:production/review keep the native default unless --all is requested. Explicit --all verifies both saved artifacts before uploading either. Build never uploads; deploy never compiles or deploys public-api.');
+    console.log('build [--ios|--android|--all]: signed native artifacts preserving the marketing version and reserving a fresh iOS build number; deploy [--ios|--android|--all]: upload those exact artifacts. Every command defaults to iOS on macOS and Android on other hosts. deploy:testflight and deploy:internal select iOS and Android explicitly; deploy:production/review keep the native default unless --all is requested. Explicit --all verifies both saved artifacts before uploading either. Build never uploads; deploy never compiles or deploys public-api.');
     return;
   }
   if (!['build', 'deploy', 'testflight', 'internal', 'production'].includes(action)) throw Error('Unknown mobile package action.');
@@ -54,7 +54,7 @@ async function main() {
       const directory = path.join(os.homedir(), '.aglit-ai/release-artifacts', platform, crypto.randomUUID());
       let artifact;
       if (platform === 'ios') {
-        run('ios', ['--build-only', '--skip-version-bump', '--skip-git', '--output-dir', directory]);
+        run('ios', ['--build-only', '--skip-version-bump', '--fresh-build-number', '--skip-git', '--output-dir', directory]);
         artifact = path.join(directory, 'AglitAI.ipa');
       } else {
         run('android', ['--android-only', '--build-only', '--no-bump', '--skip-git', '--skip-clean']);

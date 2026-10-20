@@ -5,28 +5,38 @@
 - **iOS** - Builds locally with Xcode (unlimited, no EAS quota)
 - **Android** - Builds locally with Gradle (unlimited, no EAS quota). EAS cloud available as fallback.
 
-## Quick Start
+## Package build and deploy
+
+Run `pnpm run build` and then `pnpm run deploy` from this package. On macOS these
+commands select iOS; use `-- --android` to select Android explicitly. Deployment
+uploads the saved, SHA-256-checked artifact from the same source commit and never
+rebuilds it. `deploy:production` additionally requests store review.
+
+The iOS package build preserves the committed marketing version and reserves a
+fresh integer build number using authenticated App Store Connect build history,
+the committed native build, and the durable reservation in
+`~/.aglit-ai/release-artifacts/ios/`. The existing heavy build lease serializes
+allocation. Failed and build-only attempts consume their reserved numbers;
+upload-only retries use the original IPA and its actual metadata.
+
+Only native `CFBundleVersion` and `CURRENT_PROJECT_VERSION` values change during
+archive/export. Their original tracked files are restored byte-for-byte on success
+or a normal build exception. If the source commit or those files change outside
+this build, restoration stops and preserves the files for inspection. Marketing
+versions in `package.json` and `app.json` are never rewritten by this path. Missing
+ASC authentication or unconfirmed build history blocks allocation. There is no
+clock-derived fallback.
 
 ```bash
 cd packages/mobile-app
-
-# Deploy iOS (builds locally with Xcode, uploads, and assigns TestFlight groups)
-pnpm run deploy:ios
-
-# Deploy Android (builds locally with Gradle)
-pnpm run deploy:android
-
-# Deploy both platforms
-pnpm run deploy
-
-# Version bumps (works with any command above)
-pnpm run deploy:ios minor   # 0.1.0 → 0.2.0
-pnpm run deploy:ios major   # 0.1.0 → 1.0.0
-
-# Local development
-pnpm run dev              # iOS simulator (default)
-pnpm run dev:android      # Android emulator
+pnpm run build -- --ios
+pnpm run deploy:testflight
+# For an explicitly requested App Store review submission:
+pnpm run deploy:production -- --ios
 ```
+
+Native dependencies and signing must already be prepared by the mobile release
+owner. Never start a competing mobile build or use a simulator.
 
 ## Prerequisites
 

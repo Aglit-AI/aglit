@@ -377,7 +377,7 @@ function run(command, options = {}) {
         : command;
       error(`Command failed: ${sanitizedCommand}`);
       error(err.message);
-      process.exit(1);
+      throw new Error(`Command failed: ${sanitizedCommand}`);
     }
     return null;
   }
@@ -966,6 +966,76 @@ function getCurrentBuildNumber() {
   return parseInt(match[1], 10);
 }
 
+// Package CD reserves numbers while the existing heavy build lease is held.
+// Apple is authoritative for uploads; the durable local reservation also covers
+// failed archives and builds that have not been uploaded yet.
+async function reserveFreshBuildNumber(version) {
+  const config = resolveAppStoreConnectApiConfig();
+  if (!/^\d{1,32}$/.test(config.appId) || !/^\d+\.\d+\.\d+$/.test(version)) throw new Error('Invalid iOS release identity');
+  const major = value => {
+    const match = String(value).match(/^([1-9]\d{0,3})(?:\.\d{1,2}){0,2}$/);
+    if (!match) throw new Error('Cannot allocate from unsupported CFBundleVersion: ' + value);
+    return Number(match[1]);
+  };
+  let maximum = major(getCurrentBuildNumber());
+  let next = appendQuery('/builds', {
+    'filter[app]': config.appId, 'filter[preReleaseVersion.version]': version,
+    'fields[builds]': 'version', sort: '-uploadedDate', limit: 200,
+  });
+  for (let page = 0; next; page++) {
+    if (page >= 100) throw new Error('App Store build history exceeds bounded allocation');
+    const result = await ascRequest(createAppStoreConnectJwt(config), next, { signal: AbortSignal.timeout(20000) });
+    if (!Array.isArray(result?.data)) throw new Error('App Store build history is unconfirmed');
+    for (const build of result.data) maximum = Math.max(maximum, major(build.attributes?.version));
+    next = result.links?.next || null;
+    if (next && !next.startsWith(`${ASC_BASE_URL}/builds?`)) throw new Error('Unexpected App Store build history continuation');
+  }
+  const root = path.join(os.homedir(), '.aglit-ai/release-artifacts/ios');
+  fs.mkdirSync(root, { recursive: true, mode: 0o700 });
+  const file = path.join(root, `build-number-${config.appId}-${version}.json`);
+  if (fs.existsSync(file)) {
+    const stat = fs.lstatSync(file);
+    if (!stat.isFile() || stat.isSymbolicLink() || stat.uid !== process.getuid() || stat.mode & 0o077) throw new Error('Original iOS build reservation required');
+    const prior = JSON.parse(fs.readFileSync(file, 'utf8'));
+    if (prior.appId !== config.appId || prior.version !== version || !Number.isInteger(prior.build)) throw new Error('iOS build reservation identity changed');
+    maximum = Math.max(maximum, major(prior.build));
+  }
+  const build = maximum + 1;
+  if (build > 9999) throw new Error('iOS integer allocation exhausted; explicit native version update required');
+  const temporary = `${file}.${crypto.randomUUID()}.tmp`;
+  fs.writeFileSync(temporary, JSON.stringify({ appId: config.appId, version, build }) + '\n', { flag: 'wx', mode: 0o600 });
+  fs.renameSync(temporary, file);
+  log(`Reserved iOS ${version} build ${build}`);
+  return build;
+}
+
+function temporaryNativeBuildNumber(build) {
+  const source = execFileSync('git', ['rev-parse', 'HEAD'], { cwd: repoRoot, encoding: 'utf8' }).trim();
+  const inputs = [INFO_PLIST_PATH, PBXPROJ_PATH].map(file => {
+    const stat = fs.lstatSync(file), original = fs.readFileSync(file);
+    const committed = execFileSync('git', ['show', `HEAD:${path.relative(repoRoot, file).split(path.sep).join('/')}`], { cwd: repoRoot });
+    if (!stat.isFile() || stat.isSymbolicLink() || stat.uid !== process.getuid() || !original.equals(committed)) throw new Error('Committed native build metadata required');
+    const text = original.toString('utf8');
+    const applied = Buffer.from(file === INFO_PLIST_PATH
+      ? text.replace(/(<key>CFBundleVersion<\/key>\s*<string>)\d+(<\/string>)/, `$1${build}$2`)
+      : text.replace(/CURRENT_PROJECT_VERSION = \d+;/g, `CURRENT_PROJECT_VERSION = ${build};`));
+    if (applied.equals(original)) throw new Error('Native build number could not be updated');
+    return { file, original, applied, stat };
+  });
+  const restore = () => {
+    if (execFileSync('git', ['rev-parse', 'HEAD'], { cwd: repoRoot, encoding: 'utf8' }).trim() !== source) throw new Error('Source changed; native metadata preserved for inspection');
+    for (const input of inputs) {
+      const stat = fs.lstatSync(input.file), bytes = fs.readFileSync(input.file);
+      if (!stat.isFile() || stat.isSymbolicLink() || stat.ino !== input.stat.ino || stat.dev !== input.stat.dev || stat.mode !== input.stat.mode || stat.uid !== input.stat.uid ||
+          !bytes.equals(input.original) && !bytes.equals(input.applied)) throw new Error('Native metadata changed outside this build; preserved for inspection');
+    }
+    for (const input of inputs) fs.writeFileSync(input.file, input.original);
+  };
+  try { for (const input of inputs) fs.writeFileSync(input.file, input.applied); }
+  catch (error) { restore(); throw error; }
+  return restore;
+}
+
 function incrementBuildNumber() {
   const currentBuild = getCurrentBuildNumber();
   const newBuild = currentBuild + 1;
@@ -1043,7 +1113,7 @@ function syncIosAppIcon() {
 
   if (!fs.existsSync(IOS_ICON_SOURCE_PATH)) {
     error(`Missing iOS icon source at ${IOS_ICON_SOURCE_PATH}`);
-    process.exit(1);
+    throw new Error('iOS app icon validation failed');
   }
 
   const sourceAlphaState = getImageAlphaState(IOS_ICON_SOURCE_PATH);
@@ -1051,7 +1121,7 @@ function syncIosAppIcon() {
     error(
       `iOS icon source still has an alpha channel: ${IOS_ICON_SOURCE_PATH}. Regenerate it as an opaque 1024x1024 PNG before deploying.`
     );
-    process.exit(1);
+    throw new Error('iOS app icon validation failed');
   }
 
   fs.copyFileSync(IOS_ICON_SOURCE_PATH, IOS_APP_ICON_PATH);
@@ -1059,7 +1129,7 @@ function syncIosAppIcon() {
   const destinationAlphaState = getImageAlphaState(IOS_APP_ICON_PATH);
   if (destinationAlphaState !== 'no') {
     error(`Native iOS app icon still has an alpha channel after sync: ${IOS_APP_ICON_PATH}`);
-    process.exit(1);
+    throw new Error('iOS app icon validation failed');
   }
 
   success('Native iOS app icon synchronized');
@@ -3235,6 +3305,7 @@ Options:
   --automatic-publication - Publish after Apple approval; requires review submission
   --clear-superseded-releases - Clear only superseded pending App Store releases
   --skip-version-bump - Rebuild/upload the current version/build without bumping metadata
+  --fresh-build-number - Build only: reserve an ASC-checked iOS build, preserving marketing/source metadata
   --submit-for-review - Submit uploaded build for App Review (default)
   --no-submit-for-review - Upload to TestFlight without submitting for public App Review
   --testflight       - Add uploaded build to TestFlight groups (default unless --no-testflight)
@@ -3303,6 +3374,8 @@ async function main() {
   const clearSupersededReleasesOnly = args.includes('--clear-superseded-releases');
   const skipGit = args.includes('--skip-git');
   const skipVersionBump = args.includes('--skip-version-bump');
+  const freshBuildNumber = args.includes('--fresh-build-number');
+  if (freshBuildNumber && (!buildOnly || !skipVersionBump || !skipGit || importedArchive)) throw new Error('--fresh-build-number requires a local --build-only --skip-version-bump --skip-git run');
   const skipClean = !shouldCleanIosBuild(args);
   const submitForReviewRequested = resolveSubmitForReview(args);
   const submitForReview = !buildOnly && submitForReviewRequested;
@@ -3367,7 +3440,7 @@ async function main() {
     log('Skipping git commit/tag/push');
   }
   if (skipVersionBump) {
-    log('Reusing current iOS version/build without bumping metadata');
+    log(freshBuildNumber ? 'Preserving marketing version and reserving a fresh iOS build number' : 'Reusing current iOS version/build without bumping metadata');
   }
   if (skipClean) {
     log('Preserving existing Xcode intermediates for interrupted-build resume');
@@ -3453,9 +3526,11 @@ async function main() {
             : `${major}.${minor}.${patch + 1}`;
       const nextBuild = skipVersionBump ? currentBuild : currentBuild + 1;
       log(
-        skipVersionBump
-          ? `Would reuse current version/build: ${nextVersion} (build ${nextBuild})`
-          : `Would bump to: ${nextVersion} (build ${nextBuild})`
+        freshBuildNumber
+          ? `Would reserve an ASC-checked build number for ${currentVersion}; no source marketing version changes`
+          : skipVersionBump
+            ? `Would reuse current version/build: ${nextVersion} (build ${nextBuild})`
+            : `Would bump to: ${nextVersion} (build ${nextBuild})`
       );
       log(
         signingConfig.hasDistributionProfiles
@@ -3515,18 +3590,27 @@ async function main() {
     // 2. Build (unless upload-only)
     let ipaPath;
     if (!uploadOnly && !submitOnly) {
-      const exportPath = resolveReleaseOutput({ args: rawArgs, repoRoot, version: newVersion, build: newBuild ?? getCurrentBuildNumber() });
-      reserveReleaseOutput(exportPath, { version: newVersion, build: newBuild ?? getCurrentBuildNumber() });
-      log(`Durable release output: ${exportPath}`);
+      let restoreNativeBuild;
+      if (freshBuildNumber) {
+        newBuild = await reserveFreshBuildNumber(newVersion);
+        restoreNativeBuild = temporaryNativeBuildNumber(newBuild);
+      }
+      try {
+        const exportPath = resolveReleaseOutput({ args: rawArgs, repoRoot, version: newVersion, build: newBuild ?? getCurrentBuildNumber() });
+        reserveReleaseOutput(exportPath, { version: newVersion, build: newBuild ?? getCurrentBuildNumber() });
+        log(`Durable release output: ${exportPath}`);
 
 
-      let archivePath;
-      if (importedArchive) {
-        archivePath = await validateImportedUnsignedArchive(importedArchive,exportPath,newVersion,newBuild);
-        await authorizePipelineRelease();
-      } else archivePath = buildArchive(exportPath, signingConfig, { clean: !skipClean });
-      if (importedArchive) signImportedArchive(archivePath, exportPath, signingConfig);
-      ipaPath = exportArchive(archivePath, exportPath, signingConfig);
+        let archivePath;
+        if (importedArchive) {
+          archivePath = await validateImportedUnsignedArchive(importedArchive,exportPath,newVersion,newBuild);
+          await authorizePipelineRelease();
+        } else archivePath = buildArchive(exportPath, signingConfig, { clean: !skipClean });
+        if (importedArchive) signImportedArchive(archivePath, exportPath, signingConfig);
+        ipaPath = exportArchive(archivePath, exportPath, signingConfig);
+      } finally {
+        restoreNativeBuild?.();
+      }
     } else if (uploadOnly) {
       // Use only the explicitly selected IPA
       const exportPath = resolveReleaseOutput({ args: rawArgs, repoRoot, uploadOnly: true });
