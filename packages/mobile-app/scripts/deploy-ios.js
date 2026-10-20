@@ -1027,7 +1027,19 @@ async function reserveFreshBuildNumber(version) {
 // every archive. --deployment preserves the reviewed dependency resolution.
 function prepareIosPods() {
   const env = { ...process.env, LANG: 'en_US.UTF-8', LC_ALL: 'en_US.UTF-8', EXPO_NO_DOTENV: '1' };
-  if (execFileSync('pod', ['--version'], { env, encoding: 'utf8', timeout: 10000 }).trim() !== '1.16.2') throw new Error('Pinned CocoaPods version unavailable');
+  // Ruby startup shares the native workers' low-priority I/O budget. Keep the
+  // read-only version probe bounded separately from the dependency installation.
+  const probeTimeoutMs = 60000, probeStart = process.hrtime.bigint();
+  const finishProbe = startStage('mobile-ios', 'pods-version');
+  log('Checking pinned CocoaPods 1.16.2 (version probe limit 60000 ms)');
+  try {
+    if (execFileSync('pod', ['--version'], { env, encoding: 'utf8', timeout: probeTimeoutMs, maxBuffer: 65536, stdio: ['ignore', 'pipe', 'pipe'] }).trim() !== '1.16.2') throw new Error('Pinned CocoaPods version unavailable');
+    finishProbe('succeeded');
+  } catch (error) {
+    finishProbe('failed');
+    const elapsedMs = Number((process.hrtime.bigint() - probeStart) / 1000000n);
+    throw new Error(`CocoaPods 1.16.2 version probe ${error.code === 'ETIMEDOUT' ? 'timed out' : 'failed'} after ${elapsedMs} ms (limit ${probeTimeoutMs} ms)`);
+  }
   const finish = startStage('mobile-ios', 'pods-install');
   try {
     execFileSync('pod', ['install', '--deployment'], { cwd: IOS_PROJECT_PATH, env, stdio: 'inherit', timeout: 3600000 });
