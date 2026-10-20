@@ -1,0 +1,43 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Pipeline native package publication coordination",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["action", "binding", "ownerNonce"],
+  "properties": {
+    "action": {"enum": ["package-publication-claim", "package-publication-heartbeat", "package-publication-authorize", "package-publication-settle"]},
+    "binding": {"$ref": "#/$defs/binding"},
+    "ownerNonce": {"type": "string", "pattern": "^[a-f0-9]{64}$"},
+    "settlement": {"$ref": "#/$defs/settlement"}
+  },
+  "allOf": [{"if": {"properties": {"action": {"const": "package-publication-settle"}}}, "then": {"required": ["settlement"]}, "else": {"properties": {"settlement": false}}}],
+  "$defs": {
+    "binding": {
+      "type": "object", "additionalProperties": false,
+      "required": ["packageName", "channel", "platform", "source", "version", "receiptSha256", "operationId"],
+      "properties": {
+        "packageName": {"enum": ["host-app", "desktop-app"]},
+        "channel": {"enum": ["canary", "stable"]},
+        "platform": {"enum": ["mac", "win"]},
+        "source": {"type": "string", "pattern": "^[a-f0-9]{40}$"},
+        "version": {"type": "string", "maxLength": 64, "pattern": "^(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)$"},
+        "receiptSha256": {"type": "string", "pattern": "^[a-f0-9]{64}$"},
+        "operationId": {"type": "string", "pattern": "^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$"}
+      }
+    },
+    "settlement": {
+      "type": "object", "additionalProperties": false,
+      "required": ["outcome", "nativeOwnerClosed", "publicSnapshotSha256"],
+      "properties": {
+        "outcome": {"enum": ["verified", "no-write", "uncertain"]},
+        "nativeOwnerClosed": {"type": "boolean"},
+        "publicSnapshotSha256": {"type": ["string", "null"], "pattern": "^[a-f0-9]{64}$"}
+      },
+      "allOf": [
+        {"if": {"properties": {"outcome": {"const": "verified"}}}, "then": {"properties": {"nativeOwnerClosed": {"const": true}, "publicSnapshotSha256": {"type": "string"}}}},
+        {"if": {"properties": {"outcome": {"const": "no-write"}}}, "then": {"properties": {"nativeOwnerClosed": {"const": true}, "publicSnapshotSha256": {"const": null}}}},
+        {"if": {"properties": {"outcome": {"const": "uncertain"}}}, "then": {"properties": {"publicSnapshotSha256": {"const": null}}}}
+      ]
+    }
+  }
+}

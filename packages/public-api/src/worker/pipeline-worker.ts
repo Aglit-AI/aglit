@@ -1,6 +1,7 @@
 import type { KVNamespace } from '@cloudflare/workers-types';
 import { packageCdRunner, packageCdReportSources, parsePackageCdReport, parsePackageCdRunnerReport, parsePackageCdGate, parsePackageCdGateChange, packageCdGateKey, packageCdGateStages, parsePipelineRunPacket, parsePipelineLogPacket, pipelineRunKey, pipelineLogKey } from '../../../pipeline-app/src/package-cd-report.cjs';
 import { readPackageCdRunnerJson, readPackageCdRunnerReport } from './pipeline-package-cd-auth';
+import { parsePackagePublicationRequest } from '../../../pipeline-app/src/package-publication.cjs';
 import { readPackageCdBuilds, requestPackageCdBuild } from './pipeline-package-cd-build';
 import { readEglitPackageCdRecovery, readPackageCdRecoveries, requestPackageCdRecovery } from './pipeline-package-cd-recovery';
 import {parseStoreReviewNote} from './pipeline-mobile-stores';
@@ -224,6 +225,7 @@ pipelineApp.post('/api/pipeline/runner',async c=>{
   const scope=await pipelineRunnerScope(c.req.raw,c.env);
   if(!scope)return c.json({error:'Runner authentication required'},401);
   try { const text=await c.req.text();if(text.length>128000)throw Error('Runner payload too large');const body=JSON.parse(text);
+    if(typeof body?.action==='string'&&body.action.startsWith('package-publication-'))return state(c,scope,parsePackagePublicationRequest(body));
     const featureFields:Record<string,string[]>={'feature-pending':['action','platform','nativeDeviceId'],'feature-claim':['action','deploymentId','deviceId','expectedRevision'],'feature-attempt':['action','deploymentId','deviceId','expectedRevision','lease','step'],'feature-observe':['action','deploymentId','deviceId','expectedRevision','lease','observation'],'feature-block':['action','deploymentId','deviceId','expectedRevision','lease','reason']};
     const hostFields:Record<string,string[]>={'host-feature-pending':['action','platform','nativeDeviceId'],'host-feature-claim':['action','deploymentId','deviceId','expectedRevision'],'host-feature-observe':['action','deploymentId','deviceId','expectedRevision','lease','observation'],'host-feature-block':['action','deploymentId','deviceId','expectedRevision','lease','reason']};
     const listenerFields:Record<string,string[]>={'listener-prepare':['action','jobId','lease','planDigest','oldPid','listenerKind','profile','initialCommandListener'],'listener-attempt':['action','jobId','lease','ticket','planDigest','listenerKind'],'listener-status':['action','jobId','lease','ticket','planDigest','listenerKind'],'listener-ready':['action','jobId','ticket','planDigest','source','pid','birthDigest','listenerKind']};

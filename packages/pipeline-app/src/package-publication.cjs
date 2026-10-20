@@ -1,0 +1,30 @@
+'use strict';
+// Coordination only. This contract never grants GitHub or device authority.
+const schema=require('./package-publication.schema.json');
+const fail=()=>{throw Error('Invalid package publication coordination request');};
+function object(value,required,allowed=required){
+ if(!value||typeof value!=='object'||Array.isArray(value)||required.some(key=>!Object.hasOwn(value,key))||Object.keys(value).some(key=>!allowed.includes(key)))fail();
+}
+function fields(value,rule){
+ object(value,rule.required);
+ for(const [key,item]of Object.entries(value)){
+  const field=rule.properties[key];
+  if(field.enum&&!field.enum.includes(item)||field.type==='string'&&(typeof item!=='string'||field.maxLength&&item.length>field.maxLength||field.pattern&&!new RegExp(field.pattern).test(item)))fail();
+ }
+}
+function parsePackagePublicationRequest(value){
+ const action=value?.action;
+ if(!schema.properties.action.enum.includes(action))fail();
+ object(value,['action','binding','ownerNonce'],action==='package-publication-settle'?['action','binding','ownerNonce','settlement']:['action','binding','ownerNonce']);
+ fields(value.binding,schema.$defs.binding);
+ if(typeof value.ownerNonce!=='string'||!new RegExp(schema.properties.ownerNonce.pattern).test(value.ownerNonce))fail();
+ if(action==='package-publication-settle'){
+  const s=value.settlement;object(s,schema.$defs.settlement.required);
+  if(!schema.$defs.settlement.properties.outcome.enum.includes(s.outcome)||typeof s.nativeOwnerClosed!=='boolean'||s.publicSnapshotSha256!==null&&(typeof s.publicSnapshotSha256!=='string'||!/^[a-f0-9]{64}$/.test(s.publicSnapshotSha256)))fail();
+  if(s.outcome==='verified'&&(!s.nativeOwnerClosed||s.publicSnapshotSha256===null)||s.outcome==='no-write'&&(!s.nativeOwnerClosed||s.publicSnapshotSha256!==null)||s.outcome==='uncertain'&&s.publicSnapshotSha256!==null)fail();
+ }
+ // Canonical order makes persisted bindings independent of request key order.
+ return Object.freeze({action,binding:Object.freeze(Object.fromEntries(schema.$defs.binding.required.map(key=>[key,value.binding[key]]))),ownerNonce:value.ownerNonce,
+  ...(action==='package-publication-settle'?{settlement:Object.freeze({...value.settlement})}:{})});
+}
+module.exports={parsePackagePublicationRequest};
