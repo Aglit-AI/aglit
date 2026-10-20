@@ -1,3 +1,5 @@
+import {customerPublicReleaseCheckArgument} from '../../host-setup-shared/src/contracts/customer-public-release-check';
+import {prepareWindowsReleaseCheckClient,mountWindowsReleaseCheck} from './customer-windows-release-check';
 import {startHostReleasePolling} from './customer-host-release-updater';
 import {applyPublicHostRelease} from './customer-host-public-apply';
 import {CUSTOMER_HOST_WINDOW_CSS} from './customer-host-window';
@@ -57,8 +59,17 @@ async function startController() {
   if (!app.isPackaged || app.isReady() || process.env.NODE_ENV && process.env.NODE_ENV !== 'production' ||
       !isCustomerControllerPackage(process.resourcesPath)) throw new Error('Installed customer controller required');
   process.env.NODE_ENV = 'production';
+  const releaseSelector=customerPublicReleaseCheckArgument(process.argv);
+  if(releaseSelector&&(process.platform!=='win32'||!isPrivateCustomerProfile(path.join(app.getPath('appData'),'Aglit Customer Host'))))throw Error('Existing original Windows release owner required');
   startupPhase = 'private-profile';
   if (!configureCustomerHostProfile(app)) throw new Error('Original private controller profile required');
+  if(releaseSelector){
+    if(process.platform!=='win32')throw Error('Supported Windows release owner required');
+    const client=await prepareWindowsReleaseCheckClient(app.getPath('userData'),process.resourcesPath,releaseSelector);
+    if(app.requestSingleInstanceLock(client.packet)){app.releaseSingleInstanceLock();app.exit(1);return;}
+    // No setup, focus, SDK grant or new original is created by this invocation.
+    try{const proof=await client.wait();process.stdout.write(JSON.stringify(proof)+'\n');app.exit(0);}catch{app.exit(1);}return;
+  }
   if (!app.requestSingleInstanceLock()) { app.exit(0); return; }
   const assertRuntime = () => { if (!isCustomerHostRuntime()) throw new Error('Native controller ownership changed'); };
   startupPhase = 'native-ready';
@@ -94,6 +105,7 @@ async function startController() {
   window.webContents.session.setPermissionRequestHandler((_webContents, _permission, callback) => callback(false));
   window.webContents.session.setPermissionCheckHandler(() => false);
   let product: CustomerHostProductConnection | undefined;
+  let releaseCheck:Awaited<ReturnType<typeof mountWindowsReleaseCheck>>|undefined;
   const productOrigin=()=>product?new URL(product.url).origin:undefined;
   window.webContents.on('will-navigate', (event, target) => { try { if (target !== entry && new URL(target).origin !== CUSTOMER_HOST_CONSOLE_ORIGIN && new URL(target).origin !== productOrigin() && !isCustomerConsoleSignInNavigation(window.webContents.getURL(), target)) event.preventDefault(); } catch { event.preventDefault(); } });
   window.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
@@ -256,6 +268,7 @@ async function startController() {
   };
   const cleanup = () => closing ??= (async () => {
     releaseUpdates?.dispose();
+    await releaseCheck?.dispose();
     managedRecovery?.cancel();
     await downloadObserver.preflightCleanup();
     await stopOriginal();
@@ -288,11 +301,18 @@ async function startController() {
   ]));
   app.on('activate', () => { if (managedWindows) { void openManagedWindows().catch(() => dialog.showErrorBox('Managed desktop unavailable', 'The original mini computer could not be opened.')); return; } if (managed) { if (!window.isDestroyed()) { window.show(); window.focus(); } else void openGuest(managed.options).catch(() => dialog.showErrorBox('Managed desktop unavailable', 'The original managed mini computer could not be verified.')); return; } if (!window.isDestroyed()) { window.show(); window.focus(); } });
   app.on('window-all-closed', () => app.quit());
-  app.on('second-instance', () => { if (managedWindows) { void openManagedWindows().catch(() => dialog.showErrorBox('Managed desktop unavailable', 'The original mini computer could not be opened.')); return; } if (managed) { if (!window.isDestroyed()) { window.show(); window.focus(); } return; } if (!window.isDestroyed()) { window.show(); window.focus(); } });
+  app.on('second-instance', (_event,argv,_directory,data) => {
+    if(argv.some(x=>x.startsWith('--aglit-public-release-check'))){try{releaseCheck?.accept(data);}catch{/* Malformed selectors never focus or change native intent. */}return;}
+ if (managedWindows) { void openManagedWindows().catch(() => dialog.showErrorBox('Managed desktop unavailable', 'The original mini computer could not be opened.')); return; } if (managed) { if (!window.isDestroyed()) { window.show(); window.focus(); } return; } if (!window.isDestroyed()) { window.show(); window.focus(); } });
   try {
     if (managed) await openGuest(managed.options);
     else if (managedWindows) { if (!await openManagedWindows()) { await cleanup(); quitting = true; app.quit(); return; } }
     else { await showPrimary(true); if(setup&&'openReadyProductUi' in setup){const resumed=await setup.openReadyProductUi();if(resumed){product=resumed;await showPrimary();}} }
+    if(process.platform==='win32'&&setup&&'verifyPublicRelease' in setup){
+      const originalSetup=setup;
+      try{releaseCheck=await mountWindowsReleaseCheck({profile:app.getPath('userData'),resources:process.resourcesPath,version:app.getVersion(),assertOwner:assertHostOwner,
+        available:()=>Boolean(product&&!updating&&!closing&&!quitting&&!window.isDestroyed()),verify:input=>originalSetup.verifyPublicRelease(input)});}catch{console.warn('Native public release verification unavailable');}
+    }
     startupPhase = 'native-update-owner';
     if (adopted) updateCustody = await mountCustomerHostUpdateCustody({
       profile: app.getPath('userData'), appData: app.getPath('appData'), resourcesPath: process.resourcesPath,
@@ -362,4 +382,4 @@ async function startController() {
   }
   catch (error) { recordStartupFailure(error); await cleanup(); throw new Error('Local setup could not open'); }
 }
-void startController().catch(error => { recordStartupFailure(error); dialog.showErrorBox('Aglit setup unavailable', 'The installed controller or its verified guest baseline could not be opened.'); app.exit(1); });
+void startController().catch(error => { recordStartupFailure(error); if(!process.argv.some(x=>x.startsWith('--aglit-public-release-check')))dialog.showErrorBox('Aglit setup unavailable', 'The installed controller or its verified guest baseline could not be opened.'); app.exit(1); });

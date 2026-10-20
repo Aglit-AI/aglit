@@ -1,5 +1,5 @@
 import type { KVNamespace } from '@cloudflare/workers-types';
-import { parsePackageCdReport, parsePackageCdGate, parsePackageCdGateChange, packageCdGateKey } from '../../../pipeline-app/src/package-cd-report.cjs';
+import { parsePackageCdReport, parsePackageCdGate, parsePackageCdGateChange, packageCdGateKey, packageCdGateStages } from '../../../pipeline-app/src/package-cd-report.cjs';
 import {parseStoreReviewNote} from './pipeline-mobile-stores';
 import { canonicalPipelinePagePath } from './pipeline-catalog';
 import { pipelineRunnerScope } from './pipeline-runner-auth';
@@ -63,7 +63,7 @@ pipelineApp.get('/api/pipeline/package-cd', async c => {
     if (text === null) return c.json({key,report:null,gates:[]});
     let report:ReturnType<typeof parsePackageCdReport>;
     try { report=parsePackageCdReport(text); } catch { return c.json({key,report:null,gates:[]}); }
-    const gates=await Promise.all(report.targets.flatMap(target=>(target.stages||[]).map(async stage=>{
+    const gates=await Promise.all(report.targets.flatMap(target=>packageCdGateStages(target).map(async stage=>{
       try { return {targetId:target.id,stage,available:true,value:parsePackageCdGate(await kv.get(packageCdGateKey(key,target.id,stage)))}; }
       catch { return {targetId:target.id,stage,available:false}; }
     })));
@@ -80,7 +80,7 @@ pipelineApp.post('/api/pipeline/package-cd/gates', async c => {
   if(!kv)return c.json({error:'Package gate storage unavailable'},503);
   try {
     const report=parsePackageCdReport(await kv.get(input.key) ?? '');
-    if(!report.targets.some(target=>target.id===input.targetId&&target.stages?.includes(input.stage)))return c.json({error:'Target or stage is not declared by this runner'},400);
+    if(!report.targets.some(target=>target.id===input.targetId&&packageCdGateStages(target).includes(input.stage)))return c.json({error:'Target or stage is not declared by this runner'},400);
     const key=packageCdGateKey(input.key,input.targetId,input.stage),previous=parsePackageCdGate(await kv.get(key));
     if(previous.revision!==input.expectedRevision)return c.json({error:'Observed setting changed; refresh before editing'},409);
     const value={revision:previous.revision+1,enabled:input.enabled,updatedAt:new Date().toISOString()};

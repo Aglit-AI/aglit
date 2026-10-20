@@ -102,7 +102,7 @@ function sourceLock(source) {
 function inspect(directory, packageName, platform, version, source, policy='signed') {
   const unsigned = windowsSigningPolicy(packageName,platform,policy) === 'unsigned-user-accepted';
   // The inspector and its native subprocesses receive no GitHub/signing tokens.
-  const env = Object.fromEntries(['PATH', 'SystemRoot', 'ProgramFiles', 'TEMP', 'TMP', 'TMPDIR', 'LANG', 'LC_ALL'].filter(k => process.env[k] !== undefined).map(k => [k, process.env[k]]));
+  const env = Object.fromEntries(['PATH', 'SystemRoot', 'ProgramFiles', 'TEMP', 'TMP', 'TMPDIR', 'LANG', 'LC_ALL', 'AGLIT_NATIVE_ELICITATION_TYPESCRIPT'].filter(k => process.env[k] !== undefined).map(k => [k, process.env[k]]));
   const python = process.platform === 'win32' ? 'python' : 'python3';
   let output;
   try {

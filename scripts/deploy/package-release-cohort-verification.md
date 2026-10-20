@@ -120,3 +120,31 @@ Host receipt is checked, but it is never substituted for installed/runtime
 proof. These holds must be resolved before claiming a complete automatic
 Mac/Windows or Host cycle. No device was installed or activated by these source
 changes.
+
+Windows uses the existing installed Host's fixed
+`--aglit-public-release-check=<base64url closed selector>` single-instance handoff.
+The verifier config selects `transport: "windows-host"`, the registry's original
+`physicalHost`, and its existing `physicalHostSshUser`. It sends no SDK credential,
+provider command, shell input, approval or arbitrary path. Hosts without a live
+supported native protocol owner fail before a new Host instance can be started or
+focused as a substitute.
+
+The native owner re-fetches the exact public GitHub receipt and hashes the
+receipt's retained public ZIP. Desktop checks derive and recompute that ZIP's
+build manifest fingerprint and bind it to the actual original serving generation,
+PID/birth/port and health identity. Host checks compare the public ZIP's EXE,
+ASAR and source entry to this actual running Host occurrence. Accepted unsigned
+Windows releases retain the existing explicit public signing policy.
+
+Only the existing native SID/physical-host/DPAPI/VBox owner can start the fixed
+normal configured-agent conversation. Its ordinary approvals and tool restrictions
+remain enforced. Completed canonical private tool artifacts must prove computer
+inventory JSON (separate from API documentation) and close, terminal marker output, idle exit and close, and normal
+completed session state. A pending decision, error, source drift, missing owner,
+interrupted transport or unresolved intent fails the verification stage. Neither
+a download nor an HTTP acknowledgement is acceptance.
+
+The private `public-release-check-v1` journals retain the original one-use intent
+and exact session. Do not remove them or resend an uncertain check. This source
+support requires a normally installed new Host and actual native qualification;
+source review and focused compilation alone do not demonstrate a Windows cycle.
