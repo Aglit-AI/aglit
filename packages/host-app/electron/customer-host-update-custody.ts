@@ -77,7 +77,6 @@ export async function mountCustomerHostUpdateCustody(deps: {
   deps.assertRuntime();
   if ((!deps.adopted && !deps.currentCustomer) || (deps.currentCustomer && (deps.adopted || process.platform !== 'win32')) || !['darwin','win32'].includes(process.platform) ||
       path.resolve(deps.profile) !== path.join(deps.appData,CUSTOMER_HOST_PROFILE_NAME) || !isPrivateCustomerProfile(deps.profile)) throw rejected();
-  if (deps.currentCustomer) await deps.currentCustomer.inspect();
   const entryFile = path.join(deps.resourcesPath,'customer-host-entry.json');
   const bytes = fs.readFileSync(entryFile); if (bytes.length > 16384) throw rejected();
   const entry = JSON.parse(bytes.toString('utf8'));
@@ -110,7 +109,7 @@ export async function mountCustomerHostUpdateCustody(deps: {
     if (!authentic) throw rejected();
     preparing = true;
     let preservation: unknown;
-    try { preservation = await deps.prepare(); assertBinding(); } catch (error) { preparing=false; throw error; }
+    try { if (deps.currentCustomer) await deps.currentCustomer.inspect(); preservation = await deps.prepare(); assertBinding(); } catch (error) { preparing=false; throw error; }
     return JSON.stringify({kind:'aglit-host-update-ack-v1',status:'quiescent',installedSource,instanceId,requestId:data.requestId,pid:process.pid,
       ...(deps.currentCustomer ? {mode:'current-customer',preservation} : {})});
   };

@@ -52,7 +52,14 @@ function Assert-ExpectedWindowsSignature([string]$Executable){
  if($signature.Status -ne 'NotSigned'){throw 'Explicit unsigned artifact identity differs'}
  return 'explicit-unsigned-windows'
 }
-if($CurrentCustomer -and ($managed -or !$m.signed -or $AllowUnsignedWindows -or $ExpectedDeviceId -or $ExpectedPublicKeyFingerprint -or $VerifyInstalled)){throw 'Current customer mode requires its signed full customer artifact and live native owner'}
+function Assert-CurrentCustomerWindowsExecutable([string]$Executable){
+ if($m.signed){$null=Assert-ExpectedWindowsSignature $Executable;return}
+ $file=Get-Item -LiteralPath $Executable -Force
+ if($file.PSIsContainer -or ($file.Attributes -band [IO.FileAttributes]::ReparsePoint)){throw 'Actual current native executable required'}
+ # Existing unsigned NSIS policy permits Electron's retained vendor signature.
+ if((Get-AuthenticodeSignature -LiteralPath $Executable).Status -notin @('Valid','NotSigned')){throw 'Current native executable signature invalid'}
+}
+if($CurrentCustomer -and ($managed -or $ExpectedDeviceId -or $ExpectedPublicKeyFingerprint -or $VerifyInstalled)){throw 'Current customer mode requires its full customer artifact and live native owner'}
 $nativeSignature=Assert-ExpectedWindowsSignature $Installer
 $target=Join-Path ([Environment]::GetFolderPath('LocalApplicationData')) 'Programs\Aglit AI'
 $enrollment=Join-Path ([Environment]::GetFolderPath('CommonApplicationData')) 'Aglit AI Host Controller\managed\host-vm-enrollment.json'
@@ -81,7 +88,13 @@ if($m.signed){$installedSignature=Assert-ExpectedWindowsSignature $installedExec
 $entry=Get-Content -LiteralPath (Join-Path $target 'resources\customer-host-entry.json') -Raw|ConvertFrom-Json
 if(($managed -and $entry.buildFlavor -cne 'managed-existing-vm') -or (!$managed -and $entry.PSObject.Properties.Name -contains 'buildFlavor')){throw 'Installed artifact flavor differs'}
 if($entry.kind -cne 'aglit-customer-controller-entry-v1' -or $entry.sourceCommit -cne $Source -or $entry.version -cne $m.version){throw 'Installed shared host source differs'}
-if($CurrentCustomer){Assert-CurrentCustomerPreservation $currentProof;return [ordered]@{kind='aglit-current-customer-host-install-v1';platform='win';sourceCommit=$Source;installerSha256=$Sha256;installedVersion=$m.version;nativeSignatureAdmitted=$nativeSignature;hostEntryAdmitted=$true;nativeCustodyPreserved=$true;guestRuntimeModified=$false;desktopVerified=$false;modelAccountsVerified=$false;guestPreservationSha256=$currentProof.guestSha256;vmId=$currentProof.owner.vmId;installationId=$currentProof.owner.installationId;powerState=$currentProof.powerState}|ConvertTo-Json -Compress}
+if($CurrentCustomer){
+ Assert-CurrentCustomerWindowsExecutable $installedExecutable
+ Assert-CurrentCustomerPreservation $currentProof
+ $receipt=[ordered]@{kind='aglit-current-customer-host-install-v1';platform='win';sourceCommit=$Source;installerSha256=$Sha256;installedVersion=$m.version;nativeSignatureAdmitted=$nativeSignature;hostEntryAdmitted=$true;nativeCustodyPreserved=$true;guestRuntimeModified=$false;desktopVerified=$false;modelAccountsVerified=$false;guestPreservationSha256=$currentProof.guestSha256;vmId=$currentProof.owner.vmId;installationId=$currentProof.owner.installationId;powerState=$currentProof.powerState}
+ Write-CurrentCustomerPackageProvenance $receipt $installedExecutable (Join-Path $target 'resources\customer-host-entry.json') $Manifest
+ return $receipt|ConvertTo-Json -Compress
+}
 if($enrollmentHash){if((Get-FileHash -LiteralPath $enrollment -Algorithm SHA256).Hash -cne $enrollmentHash){throw 'Original enrollment changed'};$vm=Get-VM -Id $vmId;if($vm.State -ne $vmState){throw 'Original VM power state changed'}}
 return [ordered]@{kind='aglit-shared-host-controller-install-v1';platform='win';checkedAt=[DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds();sourceCommit=$Source;installerSha256=$Sha256;installedVersion=$m.version;nativeSignatureAdmitted=$nativeSignature;hostEntryAdmitted=$true;enrollmentPreserved=$true;vmPreserved=$true;guestRuntimeModified=$false;desktopVerified=$false;modelAccountsVerified=$false;enrolledDeviceId=$enrolledDevice;enrolledPublicKeyFingerprint=$enrolledKey}|ConvertTo-Json -Compress
 
@@ -92,7 +105,7 @@ function Prepare-InstalledHostUpdate {
  if(!$running.Count){if($CurrentCustomer){throw 'Running current native owner required'};return}
  if(!$CurrentCustomer -and !$enrollmentHash){throw 'Running unadopted host must be closed before updating'}
  $expectedExecutable=Join-Path $target 'Aglit AI.exe'
- if($CurrentCustomer -and (Assert-ExpectedWindowsSignature $expectedExecutable) -cne 'authenticode-windows'){throw 'Actual signed current native host required'}
+ if($CurrentCustomer){Assert-CurrentCustomerWindowsExecutable $expectedExecutable}
  $oldEntry=Get-Content -LiteralPath (Join-Path $target 'resources\customer-host-entry.json') -Raw|ConvertFrom-Json
  if($oldEntry.kind -cne 'aglit-customer-controller-entry-v1' -or $oldEntry.sourceCommit -cnotmatch '^[a-f0-9]{40}$'){throw 'Existing installed controller source required'}
  $descriptor=Join-Path ([Environment]::GetFolderPath('ApplicationData')) 'Aglit Customer Host\managed-update-owner.json'

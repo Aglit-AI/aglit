@@ -51,7 +51,13 @@ public static class AglitCurrentCustomerFile {
  $probe=[Diagnostics.Process]::Start($start)
  try{
   $stdout=$probe.StandardOutput.ReadToEndAsync();$stderr=$probe.StandardError.ReadToEndAsync()
-  if(!$probe.WaitForExit(10000)){$probe.Kill();throw 'Original native VM inspection timed out'}
+  if(!$probe.WaitForExit(10000)){
+   try{$probe.Kill()}catch{}
+   if(!$probe.WaitForExit(5000)){throw 'Owned native VM inspector did not close; update stopped'}
+   if(!$stdout.Wait(5000) -or !$stderr.Wait(5000)){throw 'Owned native VM inspector output did not settle; update stopped'}
+   throw 'Original native VM inspection timed out'
+  }
+  if(!$stdout.Wait(5000) -or !$stderr.Wait(5000)){throw 'Owned native VM inspector output did not settle; update stopped'}
   $raw=$stdout.GetAwaiter().GetResult();$null=$stderr.GetAwaiter().GetResult()
   if($probe.ExitCode -ne 0 -or $raw.Length -gt 65536){throw 'Original native VM inspection unavailable'}
  }finally{$probe.Dispose()}
@@ -59,4 +65,31 @@ public static class AglitCurrentCustomerFile {
  foreach($line in ($raw -split '\r?\n')){if($line -cmatch '^(UUID|CfgFile|VMState)=(".*")$'){if($fields.ContainsKey($Matches[1])){throw 'Duplicate native VM scope'};$fields[$Matches[1]]=$Matches[2]|ConvertFrom-Json}}
  if($fields.UUID -cne $owner.vmId -or $fields.CfgFile -ine $config -or $fields.VMState -cne $proof.powerState){throw 'Original native VM/configuration/power changed'}
  if((Get-FileHash -LiteralPath $current -Algorithm SHA256).Hash.ToLowerInvariant() -cne $proof.ownerSha256 -or (Get-FileHash -LiteralPath $config -Algorithm SHA256).Hash.ToLowerInvariant() -cne $proof.configurationSha256){throw 'Current native custody changed during inspection'}
+}
+
+# Stamp only a completed verified installation; failure retains the previous receipt.
+function Write-CurrentCustomerPackageProvenance($installation,[string]$executable,[string]$entry,[string]$manifest) {
+ $profile=Join-Path ([Environment]::GetFolderPath('ApplicationData')) 'Aglit Customer Host'
+ $destination=Join-Path $profile 'package-installation-receipt.json'
+ $sid=[Security.Principal.WindowsIdentity]::GetCurrent().User.Value
+ function PrivateProvenance($file) {
+  $item=Get-Item -LiteralPath $file -Force
+  if(($item.Attributes -band [IO.FileAttributes]::ReparsePoint) -or (!$item.PSIsContainer -and $item.Length -gt 16384)){throw 'Original private package provenance required'}
+  if(!$item.PSIsContainer){$held=[IO.File]::Open($file,[IO.FileMode]::Open,[IO.FileAccess]::Read,[IO.FileShare]::ReadWrite);try{$null=[AglitCurrentCustomerFile]::Id($held.SafeFileHandle)}finally{$held.Dispose()}}
+  $acl=Get-Acl -LiteralPath $file
+  if($acl.GetOwner([Security.Principal.SecurityIdentifier]).Value -cne $sid){throw 'Original native provenance owner required'}
+  foreach($rule in $acl.GetAccessRules($true,$true,[Security.Principal.SecurityIdentifier])){if($rule.AccessControlType -ne 'Allow' -or $rule.IdentityReference.Value -notin @($sid,'S-1-5-18')){throw 'Private native provenance required'}}
+ }
+ PrivateProvenance $profile
+ if(Test-Path -LiteralPath $destination){PrivateProvenance $destination}
+ $record=[ordered]@{kind='aglit-customer-host-package-provenance-v1';installation=$installation;entrySha256=(Get-FileHash -LiteralPath $entry -Algorithm SHA256).Hash.ToLowerInvariant();executableSha256=(Get-FileHash -LiteralPath $executable -Algorithm SHA256).Hash.ToLowerInvariant();manifestSha256=(Get-FileHash -LiteralPath $manifest -Algorithm SHA256).Hash.ToLowerInvariant();completedAt=[DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds()}
+ $bytes=[Text.UTF8Encoding]::new($false).GetBytes(($record|ConvertTo-Json -Depth 6 -Compress)+[Environment]::NewLine)
+ $temporary=Join-Path $profile ('package-installation-receipt-'+[Guid]::NewGuid().ToString()+'.tmp')
+ try{
+  $stream=[IO.File]::Open($temporary,[IO.FileMode]::CreateNew,[IO.FileAccess]::Write,[IO.FileShare]::None)
+  try{$null=[AglitCurrentCustomerFile]::Id($stream.SafeFileHandle);$stream.Write($bytes,0,$bytes.Length);$stream.Flush($true)}finally{$stream.Dispose()}
+  PrivateProvenance $temporary
+  Assert-CurrentCustomerPreservation $currentProof
+  if(Test-Path -LiteralPath $destination){PrivateProvenance $destination;[IO.File]::Replace($temporary,$destination,$null)}else{[IO.File]::Move($temporary,$destination)}
+ }finally{if(Test-Path -LiteralPath $temporary){Remove-Item -LiteralPath $temporary -Force};[Array]::Clear($bytes,0,$bytes.Length)}
 }

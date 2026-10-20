@@ -102,10 +102,16 @@ acceptance remains a separate real product/device check. Default `build` and
 ## Explicit current-customer Windows updates
 
 The native installer has a separate `-CurrentCustomer` mode for an already
-configured, idle native VirtualBox customer installation. Keep
-`current-customer-host-preservation.ps1` beside the installer adapter. This mode
-requires a signed full-customer installer, independent publisher pins and the
-actual running signed Host with its current-customer update capability. It
+configured, idle native VirtualBox customer installation. Transfer the exact same-source
+scripts/deploy/current-customer-host-preservation.ps1 beside
+scripts/deploy/install-shared-host-controller.ps1; the explicit mode dot-sources
+that fixed sibling. Copying the installer alone does not enable this stage. This mode
+requires a full-customer installer and the actual running Host with its
+current-customer update capability. Existing signed artifacts require independent
+publisher pins; existing explicit unsigned-user-accepted artifacts require
+-AllowUnsignedWindows and an actual NotSigned NSIS installer, exactly as in the
+base installer. The Electron executable may retain its valid vendor signature;
+invalid executable signatures are rejected. Invalid signatures and implicit unsigned admission remain rejected. It
 does not use stale administrative Hyper-V enrollment as current VBox authority
 or change or delete that enrollment. Default managed installation is unchanged.
 
@@ -123,8 +129,19 @@ Desktop/model validation false; `guestPreservationSha256` records the actual
 pre-install guest evidence across detach, and subsequent running acceptance must
 independently observe the new app and original guest. No VM start/stop, new
 enrollment, account copy, permission grant or forced Host termination is added.
-Unfinished fresh setup simply has no update capability; qualification retains its
-existing cleanup and acceptance path.
+The private owner is published during fresh startup; each authenticated request
+runs strict current-custody inspection. An unfinished or busy setup refuses the
+request and may accept a later request after completion without restarting.
+Qualification retains its existing cleanup and acceptance path.
 
 This is source-only implementation pending independent review and native
 acceptance. Older installed Hosts without this explicit mode remain blocked.
+
+Successful explicit current-customer installation atomically writes the fixed
+private APPDATA/Aglit Customer Host/package-installation-receipt.json after all
+checks. Its closed aglit-customer-host-package-provenance-v1 record contains the
+actual installation receipt, installed entry/executable and manifest SHA-256
+digests, and completedAt. It inherits the existing native profile custody; no ACL,
+grant or profile is created. Failure preserves the previous receipt. A collector
+must join those digests to actual installed bytes, current native ownership and
+the original VM/installation; the record alone is not running acceptance.

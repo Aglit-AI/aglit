@@ -310,7 +310,7 @@ async function startController() {
     });
     else if (process.platform === 'win32' && setup && 'prepareCurrentCustomerUpdate' in setup) {
       const currentSetup = setup;
-      // Optional for an already configured customer VM; unfinished fresh setup never waits on update admission.
+      // Publish private native ownership now; strict settled-custody admission runs on each authenticated request.
       try {
         updateCustody = await mountCustomerHostUpdateCustody({
           profile:app.getPath('userData'),appData:app.getPath('appData'),resourcesPath:process.resourcesPath,
@@ -331,7 +331,7 @@ async function startController() {
           },
           exitAfterAcknowledgement:async () => { quitting=true;app.quit(); },
         });
-      } catch { /* No current-customer update capability until its actual native custody is settled. */ }
+      } catch { /* Optional update transport must not block fresh customer setup. */ }
     }
   }
   catch (error) { recordStartupFailure(error); await cleanup(); throw new Error('Local setup could not open'); }
