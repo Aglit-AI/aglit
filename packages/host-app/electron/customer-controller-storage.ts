@@ -2,11 +2,10 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { randomUUID } from 'node:crypto';
 import type { FileStorageManager } from '../../host-setup-shared/src/contracts/customer-host-record-storage';
+import { customerControllerNamespaces, hasLegacyControllerProfile, assertControllerLegacyAdmission } from './customer-controller-storage-preparation';
 
 export type CustomerControllerStorage = Pick<FileStorageManager, 'get' | 'put'>;
-const namespaces = new Set(['customer-local-os-setup-v1', 'customer-native-guest-enrollments',
-  'customer-local-native-guest-enrollments-v2', 'customer-local-factory-runtime-v1', 'customer-mac-factory-clones-v1', 'customer-local-native-restores-v2',
-  'customer-local-codex-copy-v1', 'customer-mac-vendor-guests-v1', 'customer-local-vendor-runtime-v1']);
+const namespaces = new Set(customerControllerNamespaces);
 const maximum = 1024 * 1024;
 const stamp = (st: fs.Stats) => [st.dev, st.ino, st.size, st.mtimeMs, st.ctimeMs, st.mode, st.uid, st.nlink].join(':');
 
@@ -15,7 +14,7 @@ const stamp = (st: fs.Stats) => [st.dev, st.ino, st.size, st.mtimeMs, st.ctimeMs
 export function createCustomerControllerStorage(profile: string, assertRuntime: () => void): CustomerControllerStorage {
   const root = path.join(profile, 'controller-setup-v1');
   assertRuntime();
-  if (!fs.existsSync(root) && ['storage-v2.sqlite', 'storage-v2.sqlite-wal', 'customer-local-native-guests-v2'].some(name => fs.existsSync(path.join(profile, name))))
+  if (!fs.existsSync(root) && hasLegacyControllerProfile(profile))
     throw new Error('Existing full-runtime setup is preserved; explicit controller migration is required');
   try { fs.mkdirSync(root, { mode: 0o700 }); } catch (error) { if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error; }
   const original = fs.lstatSync(root);
@@ -27,6 +26,7 @@ export function createCustomerControllerStorage(profile: string, assertRuntime: 
       throw new Error('Original private controller storage required');
   };
   live();
+  assertControllerLegacyAdmission(profile, root);
   const file = (namespace: string, key: string) => {
     live();
     if (!namespaces.has(namespace) || typeof key !== 'string' || !/^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/.test(key) ||

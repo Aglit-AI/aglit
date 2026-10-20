@@ -5,6 +5,15 @@ checks and compatibility with the established installers.
 
 `@aglit-ai/host-app` owns the native controller entry points and VM maintenance tooling. The controller sets up and displays the local mini computer; AI and browser execution run inside the VM. Native setup, controller lifecycle and host packaging live in `packages/host-app/electron` and this package’s build scripts/configs. `@aglit-ai/host-setup-shared` contains only setup UI, native protocols and the small shared account/hardware primitives. The guest desktop retains compatibility re-exports; the host compiler rejects desktop-package source. Product chat, tasks and controllable-stream UI remain the existing guest/Console product, rather than a second host dashboard.
 
+On macOS, an older full-runtime profile can start a separate controller store only
+after a visible native confirmation and read-only proof that every fixed setup
+namespace has no records. The original SQLite database and account files stay in
+place. Existing guest directories, legacy setup JSON, database sidecars, another
+database owner, saved setup records or an unknown database layout block this
+preparation. A durable private admission marker binds the unchanged database and
+indexed proof before the controller writes its first record. Standby generations
+never prompt to prepare an absent store.
+
 Build with `pnpm --filter @aglit-ai/host-app run build` (optionally append an absolute output directory). The entry point selects production compilation and native priority 19; the frozen compiler verifies actual invocation ownership and source. Package Mac releases with `package:mac` through the required signing gates. The packaged application contains only the explicit compiled host closure.
 
 Fresh setup opens the app's bundled copy of the same `CustomerSetupEntry` used by
