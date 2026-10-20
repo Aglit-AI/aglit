@@ -9,6 +9,7 @@ const sharedAdminMaterialSchema = require('./input-shared-admin-v1.schema.json')
 const sharedAdminSource = require('../../../../packages/host-app/electron/customer-mac-factory-consumer-v3.schema.json');
 const buildSchema = require('./build-input.schema.json');
 const desktopSigningSchema = require('../customer-desktop-signing.schema.json');
+const restoreSchema = require('../../../deploy/customer-controller-restore.schema.json');
 const { hasHardenedCodeDirectory } = require('../../../deploy/customer-mac-factory-bundle.cjs');
 const publisher = '=anchor apple generic and certificate leaf[subject.OU] = "8DVJD3J343" and certificate leaf[subject.CN] = "Developer ID Application: Aglit AI, Inc. (8DVJD3J343)"';
 const reject = () => new Error('Closed native factory qualification build rejected; original inputs are preserved');
@@ -84,7 +85,7 @@ function validate(value, rule, depth = 0, rules = source) {
   if (rule.not) need(!matches(rule.not));
   if (rule.anyOf) need(rule.anyOf.some(matches));
 }
-function buildInput(raw) { const value = parse(raw); validate(value, buildSchema); return value; }
+function buildInput(raw) { const value = parse(raw); validate(value, buildSchema, 0, buildSchema); return value; }
 function materialInput(raw) {
   const value = parse(raw);
   const sharedAdmin = value?.kind === 'aglit-customer-mac-shared-admin-qualification-input-v1';
@@ -94,7 +95,11 @@ function materialInput(raw) {
   // size and protocol. Fresh packaging independently admits its native code.
   return value;
 }
-function result(value, name) { need(Object.hasOwn(buildSchema.$defs, name)); validate(value, buildSchema.$defs[name]); return value; }
+function result(value, name) {
+  if (name === 'receipt' && value?.kind === 'aglit-customer-mac-factory-qualification-build-receipt-v2') name = 'importantReceipt';
+  if (name === 'plan' && value?.kind === 'aglit-customer-mac-factory-qualification-build-plan-v2') name = 'importantPlan';
+  need(Object.hasOwn(buildSchema.$defs, name)); validate(value, buildSchema.$defs[name], 0, buildSchema); return value;
+}
 const stamp = s => [s.dev, s.ino, s.uid, s.gid, s.mode, s.nlink, s.size, s.mtimeMs, s.ctimeMs].join(':');
 class Custody {
   constructor() { this.files = []; this.directories = []; }
@@ -186,6 +191,15 @@ function signedCurrentArchiveCloneHelper(file) {
   need(binding?.nativeCloneCapability === 'native-local-archive-clone-v1' && binding.entitlementsAbsent === true);
   signedCompiledHelper(file, binding.codePrefixSha256); signedPublisherHelper(file, true);
 }
+function signedRestoreHelper(file, record) {
+  validate(record, restoreSchema, 0, restoreSchema); need(path.basename(file) === 'customer-restore-image');
+  signedCompiledHelper(file, record.codePrefixSha256); signedPublisherHelper(file);
+  const plist = execFileSync('/usr/bin/codesign', ['--display', '--entitlements', ':-', file],
+    { stdio: ['ignore', 'pipe', 'pipe'], timeout: 15000, maxBuffer: 65536 });
+  const entitlements = parse(execFileSync('/usr/bin/plutil', ['-convert', 'json', '-o', '-', '-'],
+    { input: plist, stdio: ['pipe', 'pipe', 'pipe'], timeout: 15000, maxBuffer: 65536 }).toString('utf8'));
+  need(Object.keys(entitlements).join(',') === 'com.apple.security.virtualization' && entitlements['com.apple.security.virtualization'] === true);
+}
 // Read-only historical app admission; current package helpers use signedHelper.
 function signedPublisherHelper(file, noEntitlements = false) {
   native('/usr/bin/codesign', ['--verify', '--strict', '--all-architectures', '-R', publisher, file]);
@@ -204,4 +218,4 @@ function signedPublisherHelper(file, noEntitlements = false) {
   }
 }
 // Closed build-only consumers supply checked-in schemas; no runtime admission API.
-module.exports = { need, reject, sha, parse, validate, buildInput, materialInput, result, Custody, native, signedHelper, signedCurrentLifetimeHelper, signedCurrentArchiveCloneHelper, signedPublisherHelper, publisher };
+module.exports = { need, reject, sha, parse, validate, buildInput, materialInput, result, Custody, native, signedHelper, signedCurrentLifetimeHelper, signedCurrentArchiveCloneHelper, signedRestoreHelper, signedPublisherHelper, publisher };

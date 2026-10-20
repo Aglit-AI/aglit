@@ -5,7 +5,8 @@ import type fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { CustomerMacFactoryConsumer, type CustomerMacFactoryConsumerDependencies } from '../../../../packages/desktop-app/electron/customer-mac-factory-consumer';
-import { parseFactoryJson, type CustomerMacFactoryMaterial } from '../../../../packages/desktop-app/electron/customer-mac-factory-contract';
+import { parseFactoryJson, validateCustomerMacFactorySourceValue, type CustomerMacFactoryMaterial } from '../../../../packages/desktop-app/electron/customer-mac-factory-contract';
+import restoreSchema from '../../../deploy/customer-controller-restore.schema.json';
 import { createCustomerLocalOsOwner, parseCustomerLocalOsPrincipal, sameLocalOsSession } from '../../../../packages/desktop-app/electron/customer-local-os-owner';
 import { checkCustomerMacDesktopContract } from '../../../../packages/desktop-app/electron/customer-mac-desktop-credential-store';
 import { parseCustomerMacFactoryQualificationInput } from './input';
@@ -28,6 +29,15 @@ const tartPublisher = '=identifier "com.github.cirruslabs.tart" and anchor apple
 const uid = process.getuid?.();
 const sameFile = (a: fs.Stats, b: fs.Stats) => a.dev === b.dev && a.ino === b.ino && a.uid === b.uid && a.mode === b.mode &&
   a.nlink === b.nlink && a.size === b.size && a.mtimeMs === b.mtimeMs && a.ctimeMs === b.ctimeMs;
+declare const __AGLIT_QUALIFICATION_RESTORE_HELPER__: {
+  kind: string; sourceCommit: string; sourceSha256: string; compilationReceiptSha256: string;
+  codePrefixSha256: string; bytes: number; sha256: string;
+};
+// Filled only by the closed native builder and sealed inside this signed ASAR.
+const restoreHelper = __AGLIT_QUALIFICATION_RESTORE_HELPER__;
+const rawFloorBytes = 32 * 1024 ** 3;
+type CapacityObservation = { basis: 'volume-available-capacity-for-important-usage'; requiredImportantBytes: number;
+  rawFloorBytes: number; observedImportantBytes: number; observedRawBytes: number; restoreHelper: typeof restoreHelper };
 
 class Custody extends PhysicalCustody { constructor() { super(rejected); } }
 const native = (executable: string, args: string[], signal: AbortSignal) => publicNative(executable, args, signal, rejected);
@@ -65,6 +75,7 @@ function privateCurrentStorage(profile: string, custody: Custody): CustomerMacFa
 }
 
 class NativeQualificationConsumer extends CustomerMacFactoryConsumer {
+  capacity?: CapacityObservation;
   constructor(dependencies: CustomerMacFactoryConsumerDependencies, private readonly candidate: string, private readonly custody: Custody) { super(dependencies); }
   protected async catalog() {
     return this.admitInstalledMaterial('customer-mac-factory-qualification.json', parseCustomerMacFactoryQualificationInput);
@@ -73,11 +84,16 @@ class NativeQualificationConsumer extends CustomerMacFactoryConsumer {
     const file = path.join(this.candidate, 'factory.tvm'); await live(); await this.custody.stable();
     const held = await this.custody.file(file, material.archive.bytes, true);
     if (held.stamp.size !== material.archive.bytes || await this.custody.hash(file, material.archive.bytes, true) !== material.archive.sha256) throw rejected();
-    const space = await physicalFs.promises.statfs(path.dirname(target));
-    // Qualification shares the physical Mac with the original employee VM.
-    // Leave its 25GiB watchdog floor plus headroom after the archive copy and
-    // worst-case full import; APFS shared-block estimates are not admission.
-    if (space.bavail * space.bsize < material.archive.bytes + material.image.diskBytes + 32 * 1024 ** 3) throw rejected();
+    // Preserve the full archive, full disk and 32GiB headroom requirement.
+    // ImportantUsage is advisory; the separate raw floor watch never assumes
+    // that APFS sharing or future reclamation reserves space for this attempt.
+    const requiredImportantBytes = material.archive.bytes + material.image.diskBytes + rawFloorBytes;
+    const observedImportantBytes = await this.importantUsageCapacity(path.dirname(target), live);
+    const space = await physicalFs.promises.statfs(path.dirname(target), { bigint: true });
+    const raw = space.bavail * space.bsize;
+    if (observedImportantBytes < requiredImportantBytes || raw < BigInt(rawFloorBytes) || raw > BigInt(Number.MAX_SAFE_INTEGER)) throw rejected();
+    this.capacity = { basis: 'volume-available-capacity-for-important-usage', requiredImportantBytes, rawFloorBytes,
+      observedImportantBytes, observedRawBytes: Number(raw), restoreHelper };
     const directory = path.dirname(target); await this.custody.directory(directory, true);
     const parent = await physicalFs.promises.open(directory, physicalFs.constants.O_RDONLY | physicalFs.constants.O_DIRECTORY | physicalFs.constants.O_NOFOLLOW);
     try {
@@ -111,6 +127,9 @@ async function main() {
   const cancellation = new AbortController(); const custody = new Custody(); let consumer: NativeQualificationConsumer | undefined;
   let stopOriginal: (() => Promise<void>) | undefined; let ok = false;
   let completed: { candidate: string; observationSha256: string } | undefined;
+  let floorWatch: ReturnType<typeof setInterval> | undefined, floorTail = Promise.resolve(), capacityFailed = false;
+  let finalRawBytes: number | undefined;
+  let finalCapacityCheck: (() => Promise<void>) | undefined;
   // Native owner observation remains available for exact-owned cleanup after cancellation.
   // Private operations separately require the consumer's joined live signal.
   const assertRuntime = () => { if (process.platform !== 'darwin' || process.arch !== 'arm64' || process.type !== 'browser' ||
@@ -170,6 +189,22 @@ async function main() {
     // Admit the actual native publisher before creating even the private profile.
     // First-launch initialization precedes the one immutable publisher-tree seal.
     await nativePublisherAdmission();
+    qualificationPhase('capacity-admission', 'main');
+    validateCustomerMacFactorySourceValue(restoreHelper, restoreSchema as Parameters<typeof validateCustomerMacFactorySourceValue>[1]);
+    const capacityHelper = path.join(process.resourcesPath, 'customer-restore-image');
+    if ((await custody.file(capacityHelper, 1048576)).stamp.size !== restoreHelper.bytes ||
+        await custody.hash(capacityHelper, 1048576) !== restoreHelper.sha256) throw rejected();
+    await native('/usr/bin/codesign', ['--verify', '--strict', '--all-architectures', '-R', publisher, capacityHelper], cancellation.signal);
+    if (await native('/usr/bin/lipo', ['-archs', capacityHelper], cancellation.signal) !== 'arm64') throw rejected();
+    const helperDetails = await native('/usr/bin/codesign', ['-dv', '--verbose=4', capacityHelper], cancellation.signal);
+    const helperFlags = /\bflags=0x([0-9a-f]+)\b/i.exec(helperDetails)?.[1];
+    if (!helperFlags || !(parseInt(helperFlags, 16) & 0x10000)) throw rejected();
+    const entitlement = await publicNative('/usr/bin/codesign', ['--display', '--entitlements', ':-', capacityHelper],
+      cancellation.signal, rejected, { stdoutOnly: true });
+    await native('/usr/bin/python3', ['-I', '-S', '-c',
+      'import base64,plistlib,sys; data=base64.b64decode(sys.argv[1],validate=True); value=plistlib.loads(data); sys.exit(0 if len(data)<=65536 and type(value)==dict and list(value)==["com.apple.security.virtualization"] and value["com.apple.security.virtualization"] is True else 1)',
+      Buffer.from(entitlement).toString('base64')], cancellation.signal);
+    await custody.stable();
     // A fresh exclusive namespace: existing qualification profiles are never adopted or reset.
     qualificationPhase('profile-create', 'main');
     const profile = path.join(candidate, 'native-profile'); await physicalFs.promises.mkdir(profile, { mode: 0o700 });
@@ -247,6 +282,21 @@ async function main() {
     };
     qualificationPhase('tart-verify', 'verifyTart');
     await verifyTart();
+    const candidateStat = await physicalFs.promises.stat(candidate, { bigint: true }), dataStat = await physicalFs.promises.stat('/System/Volumes/Data', { bigint: true });
+    if (candidateStat.dev !== dataStat.dev) throw rejected();
+    const rawCapacity = async () => {
+      await custody.stable();
+      const current = await physicalFs.promises.stat(candidate, { bigint: true }), data = await physicalFs.promises.stat('/System/Volumes/Data', { bigint: true });
+      if (current.dev !== candidateStat.dev || current.ino !== candidateStat.ino || data.dev !== dataStat.dev || data.ino !== dataStat.ino) throw rejected();
+      const space = await physicalFs.promises.statfs(candidate, { bigint: true }), bytes = space.bavail * space.bsize;
+      if (bytes < BigInt(rawFloorBytes) || bytes > BigInt(Number.MAX_SAFE_INTEGER)) throw rejected();
+      finalRawBytes = Number(bytes);
+    };
+    finalCapacityCheck = rawCapacity;
+    await rawCapacity();
+    floorWatch = setInterval(() => {
+      floorTail = floorTail.then(rawCapacity).catch(error => { capacityFailed = true; recordQualificationFailure(error); cancellation.abort(); });
+    }, 2000);
     consumer = new NativeQualificationConsumer({ storage: privateCurrentStorage(profile, custody), profile, appBundle: bundle,
       localPrincipal: nativeOwner, verifyPublisher, protectedStorage: safeStorage,
       tartExecutable: async (_vmId, live, signal) => { if (signal.aborted) throw rejected(); await live(); const result = await verifyTart(); await live(); return result; },
@@ -254,6 +304,7 @@ async function main() {
     ceiling = setTimeout(interrupt, 1800000);
     qualificationPhase('consumer-create', 'consumer.create');
     const created = await consumer.create();
+    if (!consumer.capacity || capacityFailed) throw rejected();
     qualificationPhase('consumer-status', 'consumer.current');
     const status = await consumer.current();
     if (status?.factoryCheckpoint !== 'desktop-verified') throw rejected();
@@ -295,6 +346,11 @@ async function main() {
       qualificationPhase('cleanup-consumer', 'consumer.dispose');
       try { consumer.dispose(); } catch (error) { reportQualificationFailure(error, 'cleanup'); ok = false; }
     }
+    // Keep the floor watch through exact-owned shutdown, then settle its last
+    // sample before deciding whether a completion record can be written.
+    clearInterval(floorWatch); await floorTail;
+    try { await finalCapacityCheck?.(); } catch (error) { capacityFailed = true; reportQualificationFailure(error); }
+    if (capacityFailed || finalRawBytes === undefined || !consumer?.capacity) ok = false;
     cancellation.abort(); qualificationPhase('cleanup-custody', 'Custody.close');
     try { await custody.close(); } catch (error) { reportQualificationFailure(error, 'cleanup'); ok = false; }
     // First-desktop evidence is retained even if cleanup fails. Only a separate
@@ -308,8 +364,9 @@ async function main() {
         const output = await physicalFs.promises.open(path.join(completed.candidate, 'qualification-completion.json'),
           physicalFs.constants.O_WRONLY | physicalFs.constants.O_CREAT | physicalFs.constants.O_EXCL | physicalFs.constants.O_NOFOLLOW, 0o600);
         try {
-          await output.writeFile(JSON.stringify({ kind: 'aglit-customer-mac-factory-qualification-completion-v1',
+          await output.writeFile(JSON.stringify({ kind: 'aglit-customer-mac-factory-qualification-completion-v2',
             status: 'native-qualification-closed', observationSha256: completed.observationSha256,
+            capacity: { ...consumer!.capacity!, observedRawBytes: finalRawBytes! },
             runtimeReady: false, modelAccountsCopied: false, distributionEligible: false }) + '\n');
           await output.sync();
         } finally { await output.close(); }

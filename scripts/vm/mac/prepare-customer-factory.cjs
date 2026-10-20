@@ -9,6 +9,8 @@ const crypto = require('node:crypto');
 const { spawn } = require('node:child_process');
 const schema = require('./customer-factory-input.schema.json');
 const preparationSchema = require('./customer-factory-preparation.schema.json');
+const qualification = require('./customer-factory-qualification/build-contract.cjs');
+const { admitCapacity } = require('./customer-factory-qualification/capacity.cjs');
 
 const REPO = path.resolve(__dirname, '../../..');
 const TART_REQUIREMENT = '=identifier "com.github.cirruslabs.tart" and anchor apple generic and certificate leaf[subject.OU] = "9M2P8L4D89"';
@@ -24,6 +26,7 @@ const environment = () => ({ PATH: '/usr/bin:/bin:/usr/sbin:/sbin',
 let interrupted = false;
 const cancellation = new AbortController();
 let child;
+let capacity, capacityWatch, capacityFailed = false;
 const held = [];
 
 function fail() { throw new Error('Factory preparation guard rejected'); }
@@ -42,6 +45,7 @@ function options(argv) {
   return result;
 }
 function validate(value) {
+  qualification.validate(value, schema, 0, schema);
   if (!value || typeof value !== 'object' || Array.isArray(value) ||
       Object.keys(value).length !== schema.required.length ||
       schema.required.some(key => !Object.hasOwn(value, key))) fail();
@@ -52,6 +56,7 @@ function validate(value) {
   for (const key of ['outputDirectory', 'appleRestoreImage', 'appleRestoreVerifier', 'tartApplication']) {
     if (path.resolve(value[key]) !== value[key]) fail();
   }
+  if (value.appleRestoreVerifierSha256 !== value.restoreHelper.sha256) fail();
   return Object.freeze(value);
 }
 function stamp(stat) {
@@ -121,18 +126,13 @@ async function command(executable, args, env, seconds = 15, descriptors = []) {
 }
 function requireReserve(directory) {
   stable();
-  const capacity = fs.statfsSync(directory, { bigint: true });
-  if (capacity.bavail * capacity.bsize < RESERVE_BYTES) fail();
+  if (!capacity || capacityFailed) fail();
+  return capacity.observe();
 }
 function preparationRecord(value, name) {
   const contract = preparationSchema.$defs[name];
   if (!contract || !value || Object.keys(value).sort().join(',') !== [...contract.required].sort().join(',')) fail();
-  for (const [key, rule] of Object.entries(contract.properties)) {
-    const item = value[key];
-    if (Object.hasOwn(rule, 'const') && item !== rule.const) fail();
-    if (rule.type === 'string' && (typeof item !== 'string' || !new RegExp(rule.pattern).test(item))) fail();
-    if (rule.type === 'integer' && (!Number.isSafeInteger(item) || item < rule.minimum || item > rule.maximum)) fail();
-  }
+  qualification.validate(value, contract, 0, preparationSchema);
   return value;
 }
 async function compileCloneHelper(input, env) {
@@ -224,8 +224,8 @@ function receipt(directory, value, name = 'factory-preparation.json') {
 }
 async function main(argv) {
   const cli = options(argv);
-  const input = validate(JSON.parse(fs.readFileSync(hold(path.resolve(cli['--input']), { privateFile: true, maxBytes: 16384 }), 'utf8')));
-  const plan = { kind: 'aglit-customer-mac-factory-preparation-v1', toolingSourceCommit: input.toolingSourceCommit,
+  const input = validate(qualification.parse(fs.readFileSync(hold(path.resolve(cli['--input']), { privateFile: true, maxBytes: 16384 }), 'utf8')));
+  const plan = { kind: 'aglit-customer-mac-factory-preparation-v2', toolingSourceCommit: input.toolingSourceCommit,
     tartVersion: '2.32.1', distributionEligible: false, blockers: BLOCKERS,
     operatorPrerequisite: 'Install the reviewed public offline bootstrap into this pristine factory before its first boot. Do not boot, complete macOS Setup Assistant, create an account or sign in before offline admission.' };
   if (!cli['--create']) return { ...plan, state: 'plan-only' };
@@ -256,19 +256,33 @@ async function main(argv) {
   await command('/usr/bin/codesign', ['--verify', '--deep', '--strict', '-R', TART_REQUIREMENT, input.tartApplication], env);
   await command('/usr/sbin/spctl', ['--assess', '--type', 'execute', input.tartApplication], env);
   if (!/(?:^|\s)2\.32\.1(?:\s|$)/.test(await command(tart, ['--version'], env))) fail();
+  if (fs.fstatSync(verifier).size !== input.restoreHelper.bytes) fail();
+  qualification.signedRestoreHelper(input.appleRestoreVerifier, input.restoreHelper); stable();
   if (await command(input.appleRestoreVerifier, [input.appleRestoreImage], env, 60) !== 'supported-apple-restore') fail();
+  const capacityCustody = { directory: file => hold(file, { directory: true }),
+    file: (file, maximum) => { const fd = hold(file, { maxBytes: maximum }); return { fd, size: fs.fstatSync(fd).size }; },
+    hash: item => { const hash = crypto.createHash('sha256'), buffer = Buffer.alloc(1048576); let at = 0, count;
+      while ((count = fs.readSync(item.fd, buffer, 0, buffer.length, at)) > 0) { at += count; hash.update(buffer.subarray(0, count)); }
+      if (at !== item.size) fail(); stable(); return hash.digest('hex'); }, stable };
+  capacity = admitCapacity(capacityCustody, input.appleRestoreVerifier, input.restoreHelper, path.dirname(input.outputDirectory), Number(RESERVE_BYTES));
   // Initial admission only. Actual clone success and fresh post-clone capacity
   // below are mandatory; never assume shared blocks or allow a full-copy fallback.
   requireReserve(path.dirname(input.outputDirectory));
   await requireQueue(); stable();
   fs.mkdirSync(input.outputDirectory, { mode: 0o700 });
   const outputFd = hold(input.outputDirectory, { directory: true, privateFile: true });
+  capacity = admitCapacity(capacityCustody, input.appleRestoreVerifier, input.restoreHelper, input.outputDirectory, Number(RESERVE_BYTES));
+  const initialCapacity = requireReserve(input.outputDirectory);
   const vmName = 'aglit-customer-factory-' + crypto.randomUUID();
   const tartHome = path.join(input.outputDirectory, 'tart-home'); fs.mkdirSync(tartHome, { mode: 0o700 });
   hold(tartHome, { directory: true, privateFile: true });
   const guestEnv = { ...env, TART_HOME: tartHome, TART_NO_AUTO_PRUNE: '1' };
   const staged = path.join(input.outputDirectory, 'apple-restore.ipsw');
   try {
+    // Advisory ImportantUsage is not a reservation. Failures abort only the
+    // exact child attached to this invocation's cancellation signal.
+    capacityWatch = setInterval(() => { try { capacity.raw(); } catch { capacityFailed = true; interrupted = true; cancellation.abort(); } }, 2000);
+    capacityWatch.unref();
     const clone = await compileCloneHelper(input, env);
     requireReserve(input.outputDirectory);
     require('./customer-factory-qualification/build-supervision.cjs').admitCanonicalQueues(REPO);
@@ -281,34 +295,35 @@ async function main(argv) {
     if (stagedStat.uid !== process.getuid() || stagedStat.dev !== sourceStat.dev ||
         stagedStat.ino === sourceStat.ino || stagedStat.size !== sourceStat.size ||
         await digest(stagedFd) !== input.appleRestoreSha256) fail();
-    const restoreStaging = preparationRecord({ kind: 'aglit-customer-mac-factory-restore-staging-v1',
+    const restoreStaging = preparationRecord({ kind: 'aglit-customer-mac-factory-restore-staging-v2',
       toolingSourceCommit: input.toolingSourceCommit, method: 'apfs-clone-only',
       cloneSourceSha256: clone.sourceSha256, cloneHelperSha256: clone.helperSha256,
       appleRestoreSha256: input.appleRestoreSha256, bytes: stagedStat.size,
-      reserveBytes: Number(RESERVE_BYTES), localPreparationDirectory: clone.localPreparationDirectory,
-      compilerReceiptSha256: clone.compilerReceiptSha256, distributionEligible: false }, 'staging');
+      capacity: requireReserve(input.outputDirectory), localPreparationDirectory: clone.localPreparationDirectory,
+      compilerReceiptSha256: clone.compilerReceiptSha256, distributionEligible: false }, 'importantStaging');
     const restoreStagingSha256 = receipt(input.outputDirectory, restoreStaging, 'restore-staging.json');
     const stagingRecordFd = hold(path.join(input.outputDirectory, 'restore-staging.json'), { privateFile: true, maxBytes: 65536 });
     if (await digest(stagingRecordFd) !== restoreStagingSha256) fail();
     requireReserve(input.outputDirectory); stable();
     const provenance = { appleRestoreSha256: input.appleRestoreSha256, tartExecutableSha256: input.tartExecutableSha256, restoreStagingSha256,
       customerCloneProven: false, credentialRotationProven: false, sshHostKeyRotationProven: false };
-    receipt(input.outputDirectory, { ...plan, state: 'pending', vmName, ...provenance }, 'factory-birth.json');
+    receipt(input.outputDirectory, { ...plan, state: 'pending', vmName, ...provenance, capacity: initialCapacity }, 'factory-birth.json');
     fs.fsyncSync(outputFd); requireReserve(input.outputDirectory);
     await command(tart, ['create', vmName, '--from-ipsw', staged], guestEnv, 1800);
     await command(tart, ['set', vmName, '--random-mac', '--random-serial'], guestEnv, 30);
+    const finalCapacity = requireReserve(input.outputDirectory);
     stable();
     const stagedIndex = held.findIndex(item => item.fd === stagedFd);
     fs.closeSync(held.splice(stagedIndex, 1)[0].fd);
     fs.unlinkSync(staged);
     receipt(input.outputDirectory, { ...plan, state: 'created-for-operator-setup', vmName,
-      ...provenance });
-    return { ...plan, state: 'created-for-operator-setup', vmName };
+      ...provenance, capacity: finalCapacity });
+    return { ...plan, state: 'created-for-operator-setup', vmName, capacity: finalCapacity };
   } catch {
     receipt(input.outputDirectory, { ...plan, state: 'interrupted', vmName,
       customerCloneProven: false, credentialRotationProven: false, sshHostKeyRotationProven: false });
     fail(); // Preserve this exact private workspace and partial VM for its owner.
-  }
+  } finally { clearInterval(capacityWatch); }
 }
 
 if (require.main === module) {

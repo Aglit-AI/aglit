@@ -54,6 +54,19 @@ async function publish(options) {
     const materialFile=custody.file(path.join(resources,'customer-mac-factory-qualification.json'),65536);
     const materialRaw=custody.small(materialFile),inputSha256=c.sha(materialRaw),material=c.materialInput(materialRaw.toString('utf8'));
     need(material.kind==='aglit-customer-mac-shared-admin-qualification-input-v1' && buildInput.materialSha256===inputSha256);
+    const importantBasis=buildReceipt.kind==='aglit-customer-mac-factory-qualification-build-receipt-v2';
+    let capacityHelper;
+    if(importantBasis){
+      need(buildInput.kind==='aglit-customer-mac-factory-qualification-build-input-v2' && completion.kind==='aglit-customer-mac-factory-qualification-completion-v2');
+      const required=material.archive.bytes+material.image.diskBytes+32*1024**3,capacity=completion.capacity;
+      need(capacity.requiredImportantBytes===required && capacity.observedImportantBytes>=required &&
+        buildReceipt.capacity.requiredImportantBytes===required && buildReceipt.capacity.observedImportantBytes>=required &&
+        Object.entries(buildInput.restoreHelper).every(([key,value])=>capacity.restoreHelper[key]===value && buildReceipt.capacity.restoreHelper[key]===value));
+      capacityHelper=custody.file(path.join(resources,'customer-restore-image'),1048576);
+      need(capacityHelper.size===buildInput.restoreHelper.bytes && custody.hash(capacityHelper)===buildInput.restoreHelper.sha256 &&
+        buildReceipt.helpers['customer-restore-image'].bytes===capacityHelper.size && buildReceipt.helpers['customer-restore-image'].sha256===buildInput.restoreHelper.sha256);
+      c.signedRestoreHelper(capacityHelper.file,buildInput.restoreHelper);
+    }else need(buildInput.kind==='aglit-customer-mac-factory-qualification-build-input-v1' && completion.kind==='aglit-customer-mac-factory-qualification-completion-v1');
     const namespace=path.join(profile,'customer-mac-factory-v1',observation.restoreId);
     for(const folder of [path.join(profile,'customer-mac-factory-v1'),namespace,path.join(profile,'customer-local-owner')])custody.directory(folder,true);
     const checkpointRaw=custody.small(custody.file(path.join(namespace,'first-desktop.json'),65536,true));
@@ -91,6 +104,7 @@ async function publish(options) {
       need(c.native('/usr/sbin/spctl',['--status'])==='assessments enabled');
       c.native('/usr/sbin/spctl',['--assess','--type','execute',app]);c.native('/usr/bin/xcrun',['stapler','validate',app]);
       for(const helper of helpers){need(custody.hash(helper.item)===helper.sha256);if(helper.name==='customer-tart-lifetime')c.signedCurrentLifetimeHelper(helper.item.file);else c.signedHelper(helper.item.file);}
+      if(capacityHelper){need(custody.hash(capacityHelper)===buildInput.restoreHelper.sha256);c.signedRestoreHelper(capacityHelper.file,buildInput.restoreHelper);}
       custody.stable();
     };
     nativeAdmission();

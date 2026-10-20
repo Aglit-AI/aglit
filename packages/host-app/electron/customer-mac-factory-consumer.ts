@@ -576,7 +576,7 @@ export class CustomerMacFactoryConsumer {
     if (!identifier.length || identifier.length > 8192 || identifier.toString('base64') !== v.ecid) throw new Error('Canonical native VZ machine identity required');
     return { sha256: file.sha256, mac: v.macAddress.toLowerCase(), vz: createHash('sha256').update(identifier).digest('hex') };
   }
-  private async importantUsageCapacity(destination: string, live: () => Promise<void>): Promise<number> {
+  protected async importantUsageCapacity(destination: string, live: () => Promise<void>): Promise<number> {
     await live(); await this.directory(this.root); await this.directory(destination);
     const helper = path.join(this.materialBundle, 'Contents/Resources/customer-restore-image');
     const admitted = await this.file(helper, 1048576, false);
@@ -590,8 +590,10 @@ export class CustomerMacFactoryConsumer {
       this.root, stable, 15000);
     const dataPath = '/System/Volumes/Data';
     const destinations = [this.root, destination, dataPath];
-    const initial = await Promise.all(destinations.map(directory => fs.promises.stat(directory)));
-    if (!initial.every(item => item.isDirectory() && Number.isSafeInteger(item.dev) && Number.isSafeInteger(item.ino)) ||
+    // Startup Data's native inode can exceed Number.MAX_SAFE_INTEGER on APFS.
+    // Keep directory identity exact rather than rounding it or rejecting this Mac.
+    const initial = await Promise.all(destinations.map(directory => fs.promises.stat(directory, { bigint: true })));
+    if (!initial.every(item => item.isDirectory()) ||
         initial.some(item => item.dev !== initial[2].dev)) throw new Error('Mini computer setup requires storage on this Mac’s startup Data volume');
     const volume = async (mount: '/' | '/System/Volumes/Data') => {
       const plist = await this.command('/usr/sbin/diskutil', ['info', '-plist', mount], this.root, stable, 15000);
@@ -616,7 +618,7 @@ export class CustomerMacFactoryConsumer {
     if (!/^(?:0|[1-9][0-9]{0,15})\n$/.test(raw)) throw new Error('Native storage capacity response unavailable');
     const available = Number(raw.slice(0, -1));
     if (!Number.isSafeInteger(available) || available < 0) throw new Error('Native storage capacity response unavailable');
-    const current = await Promise.all(destinations.map(directory => fs.promises.stat(directory)));
+    const current = await Promise.all(destinations.map(directory => fs.promises.stat(directory, { bigint: true })));
     if (current.some((item, index) => item.dev !== initial[index].dev || item.ino !== initial[index].ino))
       throw new Error('Native mini computer storage volume changed');
     await stable();

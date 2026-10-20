@@ -12,7 +12,7 @@ const portableEntry = path.join(root, 'scripts/deploy/build-customer-mac-portabl
 const recoveryEntry = path.join(__dirname, 'identify-recovery/build.cjs');
 const continuationEntry = path.join(__dirname, 'identify-recovery/retained-notary-continuation.cjs');
 const programs = new Map([
-  [entry, Object.freeze({entry,relative:'scripts/vm/mac/customer-factory-qualification/build.cjs',flag:'--confirm-native-qualification-build',receipt:'aglit-customer-mac-factory-qualification-build-receipt-v1'})],
+  [entry, Object.freeze({entry,relative:'scripts/vm/mac/customer-factory-qualification/build.cjs',flag:'--confirm-native-qualification-build',receipt:'aglit-customer-mac-factory-qualification-build-receipt-v2'})],
   [recoveryEntry, Object.freeze({entry:recoveryEntry,relative:'scripts/vm/mac/customer-factory-qualification/identify-recovery/build.cjs',flag:'--confirm-native-preserved-identify-build',receipt:'aglit-customer-mac-identify-recovery-signed-package-v1'})],
   [continuationEntry, Object.freeze({entry:continuationEntry,relative:'scripts/vm/mac/customer-factory-qualification/identify-recovery/retained-notary-continuation.cjs',flag:'--confirm-native-preserved-identify-notary',action:'--execute',receipt:'aglit-customer-mac-identify-notary-continuation-result-v1'})],
   [portableEntry, Object.freeze({entry:portableEntry,relative:'scripts/deploy/build-customer-mac-portable-git.cjs',flag:'--confirm-native-portable-git-build',receipt:'aglit-customer-mac-portable-git-build-receipt-v1'})],
@@ -300,8 +300,9 @@ async function guardianMain(args) {
   guardianStage = 'guardian-settlement'; await settleGroup(group,requested || process.ppid !== owner || performance.now() >= deadline);
   if (process.connected) process.disconnect();
 }
-async function runOwnedWorker(value) {
+async function runOwnedWorker(value, assertRawCapacity) {
   const program = context(value); admitCanonicalQueues(root); const budget = value.deadlineMs;
+  need(assertRawCapacity === undefined || (program.entry === entry && typeof assertRawCapacity === 'function'));
   need(Number.isSafeInteger(budget) && budget >= 1000 && budget <= 2700000);
   const env = workerEnvironment(program); let child, guardian, completed, guardianDone, group, result, rejected = false, waiting = false, ready = false;
   let outputBytes = 0; const started = performance.now(); let escalation, parentStage = 'parent-spawn';
@@ -320,13 +321,17 @@ async function runOwnedWorker(value) {
     escalation ??= setTimeout(() => { try { if (group && groupExists(group)) signalGroup(group,'SIGKILL'); } catch { rejected = true; } },3000);
   };
   const timer = setTimeout(abort,budget); const signals = ['SIGINT','SIGTERM','SIGHUP']; signals.forEach(signal => process.on(signal,abort));
+  let capacityWatch;
+  const capacity = () => { try { assertRawCapacity?.(); return true; } catch { abort(); return false; } };
   try {
+    need(capacity());
     child = spawn(process.execPath,[program.entry,'--input',value.input,program.action || '--build',program.flag,'--worker'],
       { cwd: root, env, detached: true, stdio: ['ignore','pipe','pipe','ipc'] });
     completed = childCompletion(child); child.on('error',abort);
     need(Number.isSafeInteger(child.pid) && child.pid > 1); group = { id: child.pid, retired: false };
     parentStage = 'parent-original-child'; group.birth = processRecord(group.id); need(group.birth.parent === process.pid && group.birth.group === group.id);
-    const gate = () => { if (waiting && ready && !rejected && child.connected) child.send({kind:'aglit-qualification-worker-start-v1'}, error => { if (error) abort(); }); };
+    if (assertRawCapacity) capacityWatch = setInterval(capacity,2000);
+    const gate = () => { if (waiting && ready && !rejected && capacity() && child.connected) child.send({kind:'aglit-qualification-worker-start-v1'}, error => { if (error) abort(); }); };
     child.on('message',message => {
       if (closedFrame(message,'aglit-qualification-worker-waiting-v1') && Object.keys(message).length === 1 && !waiting) { waiting = true; gate(); }
       else if (closedFrame(message,'aglit-qualification-worker-result-v1') && Object.keys(message).sort().join(',') === 'kind,receipt' && !result &&
@@ -348,13 +353,13 @@ async function runOwnedWorker(value) {
     if (guardian.connected) guardian.send({kind:'aglit-qualification-guardian-stop-v1'}, error => { if (error) rejected = true; });
     parentStage = 'parent-guardian-settlement'; const guardianStatus = await Promise.race([guardianDone,delay(10000).then(() => ({code:null,failed:true}))]);
     if (guardianStatus.failed && guardian.exitCode === null) guardian.kill('SIGTERM');
-    need(!rejected && ready && waiting && status.code === 0 && !status.failed && result && guardianStatus.code === 0 && !guardianStatus.failed &&
+    need(capacity() && !rejected && ready && waiting && status.code === 0 && !status.failed && result && guardianStatus.code === 0 && !guardianStatus.failed &&
       !groupExists(group) && performance.now() - started <= budget + 10000);
     return result;
   } catch (error) {
     await reportBuildFailure(error,parentStage,'parent'); throw error;
   } finally {
-    clearTimeout(timer); clearTimeout(escalation); signals.forEach(signal => process.removeListener(signal,abort));
+    clearTimeout(timer); clearTimeout(escalation); clearInterval(capacityWatch); signals.forEach(signal => process.removeListener(signal,abort));
     const errors = [];
     try { if (group && groupExists(group)) await settleGroup(group,true); }
     catch (error) { errors.push(error); }
