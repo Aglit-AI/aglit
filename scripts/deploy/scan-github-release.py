@@ -964,7 +964,7 @@ def main():
         marker = ('Aglit AI.app/Contents/Resources/' if platform == 'mac' else 'resources/') + 'customer-host-entry.json'
         with zipfile.ZipFile(zip_path) as archive:
             entry = json.loads(archive.read(marker))
-        need(entry.get('sourceCommit') == source and entry.get('version') == version and entry.get('kind') == 'aglit-customer-controller-entry-v1' and 'buildFlavor' not in entry, 'fresh-host-source-binding')
+        need(entry.get('sourceCommit') == source and entry.get('version') == version and entry.get('kind') == 'aglit-customer-controller-entry-v1' and entry.get('hostUpdateProtocol') == 'warm-generation-v1' and 'buildFlavor' not in entry, 'fresh-host-source-binding')
     else:
         need(not any(name.endswith('/customer-host-entry.json') for name in inventory), 'desktop-package-binding')
         marker = ('Aglit AI.app/Contents/Resources/' if platform == 'mac' else 'resources/') + 'app.asar.unpacked/dist-electron/desktop-app/build-info.json'
@@ -1006,6 +1006,10 @@ def main():
             need(all(isinstance(value, str) and re.fullmatch(r'[A-Za-z0-9+/]{24}', value) for value in row['checksums']) and all(type(value) is int and value > 0 for value in row['sizes']), 'blockmap-format')
         assets.append({'name': name, 'size': before.st_size, 'sha256': sha256.hexdigest(), 'sha512': base64.b64encode(sha512.digest()).decode()})
     receipt = {'kind': 'aglit-github-release-v1', 'package': package, 'platform': platform, 'version': version, 'sourceCommit': source, 'assets': assets}
+    if package == 'host-app':
+        # Legacy closed receipt parsers reject this field before download/apply.
+        # The exact signed package marker above must advertise the same protocol.
+        receipt['hostUpdateProtocol'] = 'warm-generation-v1'
     if platform == 'win':
         if allow_unsigned:
             receipt['windowsSigningPolicy'] = 'unsigned-user-accepted'
