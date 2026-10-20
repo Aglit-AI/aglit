@@ -759,6 +759,135 @@
           }
         }
       }
+    },
+    "importantStagingV4": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "kind",
+        "toolingSourceCommit",
+        "method",
+        "cloneSourceSha256",
+        "cloneHelperSha256",
+        "appleRestoreSha256",
+        "bytes",
+        "localPreparationDirectory",
+        "compilerReceiptSha256",
+        "distributionEligible",
+        "capacity"
+      ],
+      "properties": {
+        "kind": {
+          "const": "aglit-customer-mac-factory-restore-staging-v4"
+        },
+        "toolingSourceCommit": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{40}$"
+        },
+        "method": {
+          "const": "apfs-clone-only"
+        },
+        "cloneSourceSha256": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        },
+        "cloneHelperSha256": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        },
+        "appleRestoreSha256": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        },
+        "bytes": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 34359738368
+        },
+        "localPreparationDirectory": {
+          "type": "string",
+          "pattern": "^native-preparation-[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"
+        },
+        "compilerReceiptSha256": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        },
+        "distributionEligible": {
+          "const": false
+        },
+        "capacity": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "basis",
+            "requiredImportantBytes",
+            "rawFloorBytes",
+            "observedImportantBytes",
+            "observedRawBytes",
+            "restoreHelper"
+          ],
+          "properties": {
+            "basis": {
+              "const": "volume-available-capacity-for-important-usage"
+            },
+            "requiredImportantBytes": {
+              "const": 68719476736
+            },
+            "rawFloorBytes": {
+              "const": 17179869184
+            },
+            "observedImportantBytes": {
+              "type": "integer",
+              "minimum": 68719476736,
+              "maximum": 9007199254740991
+            },
+            "observedRawBytes": {
+              "type": "integer",
+              "minimum": 17179869184,
+              "maximum": 9007199254740991
+            },
+            "restoreHelper": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "kind",
+                "sourceCommit",
+                "sourceSha256",
+                "compilationReceiptSha256",
+                "codePrefixSha256",
+                "bytes",
+                "sha256"
+              ],
+              "properties": {
+                "kind": {
+                  "const": "aglit-customer-signed-restore-v1"
+                },
+                "sourceCommit": {
+                  "const": "1814e6a878777e00f21d9d538049e17e3aac3678"
+                },
+                "sourceSha256": {
+                  "const": "4a0960068905c3d17955629c16ccd2852151c67a299e17edc0396f4342f53e21"
+                },
+                "compilationReceiptSha256": {
+                  "const": "e232c03bb88758796508d75b38ef6b2967c3a20b933bd6f8aa8c168c675755c8"
+                },
+                "codePrefixSha256": {
+                  "const": "4a54ffc05eb8f09e50a3bb0cf5cf53c556529b68e5bc3d43d0726243537cce8a"
+                },
+                "bytes": {
+                  "type": "integer",
+                  "minimum": 65536,
+                  "maximum": 1048576
+                },
+                "sha256": {
+                  "type": "string",
+                  "pattern": "^[a-f0-9]{64}$"
+                }
+              }
+            }
+          }
+        }
+      }
     }
   }
 }

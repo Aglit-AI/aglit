@@ -8,8 +8,8 @@ copies an account, exports an image, publishes, or issues image readiness.
 ## Preparation
 
 Review this recipe and its source before executing it. Supply a private mode-0600
-JSON input conforming to `customer-factory-input-v3.schema.json`, with kind
-`aglit-customer-mac-factory-input-v3` and the actual seven-field `restoreHelper`
+JSON input conforming to `customer-factory-input-v4.schema.json`, with kind
+`aglit-customer-mac-factory-input-v4` and the actual seven-field `restoreHelper`
 record from `customer-controller-restore.json`. Its signed hash must equal
 `appleRestoreVerifierSha256`. The preparer independently checks the original
 source/compiler binding, normalized native code, hardened Aglit signature and
@@ -73,7 +73,7 @@ the entire held clone, then checks a freshly observed 64 GiB Important Usage
 capacity requirement immediately before Tart creation. It queries the actual
 destination through the exact admitted helper and requires startup Data-volume
 identity, internal APFS boot/Data group and container agreement. A separate raw
-free-space floor of 28 GiB is checked before output and every two seconds through
+free-space floor of 16 GiB is checked before output and every two seconds through
 the owned compiler, clone, Tart create and identity-setting commands. Unknown
 queries or a breached floor abort only the exact invocation’s current child.
 The check never assumes shared blocks, subtracts clone savings, allocates
@@ -82,12 +82,13 @@ placeholder files or purges storage. Write and ENOSPC errors remain failures.
 distribution eligibility false. Its closed record links the sole private
 `native-preparation-<uuid>` directory, whose exact contents are the mode-0700
 `clone-customer-restore` binary and mode-0600 `compiler.json`. Birth and successful
-preparation v3 records carry the actual staging-record SHA-256 and the capacity
-basis, unchanged 64 GiB requirement, 28 GiB raw floor, actual observations and
+preparation v4 records carry the actual staging-record SHA-256 and the capacity
+basis, unchanged 64 GiB requirement, 16 GiB raw floor, actual observations and
 signed helper/source record. Capacity observations may differ between snapshots;
 identity and policy must agree. Historical v1 staging receipts retain their
-original raw-reserve meaning; v2 records retain their exact 32 GiB floor. Neither
-family is rewritten or admitted as v3. Birth is written after verified image staging and before
+original raw-reserve meaning; v2 records retain their exact 32 GiB floor and v3
+records retain their exact 28 GiB floor. No historical family is rewritten or
+admitted as v4. Birth is written after verified image staging and before
 Tart creation; earlier failure partials never qualify for offline admission.
 The offline bootstrap holds and verifies all these records and exact directory
 contents. It compares the fixed preparation source leaves against both actual
@@ -96,13 +97,17 @@ preserves this exact owned workspace.
 Native compilation, clone rejection and factory creation still require actual
 focused validation; this source change is not such evidence.
 
-Preparation v3 has a separate `customer-factory-input-v3.schema.json` grammar.
-Two real restores on the 16 GiB test Mac stopped at the previous 32 GiB policy
-boundary, with 34,327,105,536 and 34,281,824,256 raw bytes still available, rather
-than an ENOSPC error. The 28 GiB preparation floor retains over 5 GB above the
-original managed host's 25 decimal GB pressure boundary. The full 64 GiB native
-Important Usage admission and continuous cancellation remain mandatory. Export
-and first/cold runtime qualification retain their separate 32 GiB floor.
+Preparation v4 has a separate `customer-factory-input-v4.schema.json` grammar.
+A diagnostic from the fourth fresh restore proved the v3 raw-floor check stopped
+the exact owned Tart child: 29,970,194,432 raw bytes were observed against its
+30,064,771,072-byte requirement. It recorded 263 stdout bytes, no output overflow,
+no captured native stderr and no external interrupt. Earlier attempts without
+that exact failing observation remain unclassified. The new 16 GiB reserve is an
+explicit preparation-only policy, consistent with ordinary customer headroom;
+it is not an Apple minimum or a promise that a restore will fit. The full 64 GiB
+native Important Usage admission, continuous raw monitoring and ordinary write
+failure handling remain mandatory. Export and first/cold runtime qualification
+retain their separate 32 GiB floor.
 
 Both the preparation output and offline input schemas require the fresh central
 factory namespace. The native owner and canonical parent checks remain decisive;

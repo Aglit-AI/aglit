@@ -4,9 +4,9 @@ const fs = require('node:fs');
 const { execFileSync } = require('node:child_process');
 const c = require('./build-contract.cjs');
 const RAW_FLOOR = 32 * 1024 ** 3;
-// Fresh, unbooted factory restoration is separate from runtime qualification.
-// Retain more than 5 GB above the original host's 25 GB pressure boundary.
-const PREPARATION_RAW_FLOOR = 28 * 1024 ** 3;
+// Explicit preparation-v4 policy for this fresh, unbooted restore operation;
+// this is not an Apple minimum or the separate export/qualification policy.
+const PREPARATION_RAW_FLOOR = 16 * 1024 ** 3;
 const basis = 'volume-available-capacity-for-important-usage';
 const run = (program, args, input, maximum = 65536) => execFileSync(program, args, {
   input, env: { PATH: '/usr/bin:/bin:/usr/sbin:/sbin', LANG: 'C', LC_ALL: 'C' },

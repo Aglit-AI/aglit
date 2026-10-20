@@ -27,9 +27,10 @@ admit the helpers. The consumed IPSW download need not remain on disk: its full
 original verification stays bound by unchanged preparation source, original
 input, compiler, staging, birth and completion receipts. Those receipts are not
 rewritten or relabelled. Fixed preparation families remain distinct: v2 admits
-its saved 32 GiB raw floor, while v3 admits its saved 28 GiB preparation-only floor
-and additional source-pinned v3 input schema. Both require 64 GiB ImportantUsage
-in their original proofs. This distinction does not lower export's 32 GiB floor.
+its saved 32 GiB raw floor, v3 admits its saved 28 GiB preparation-only floor, and
+v4 admits its saved 16 GiB preparation-only floor. Each selects its fixed,
+source-pinned input schema and requires 64 GiB ImportantUsage in the original
+proof. These distinctions do not lower export's 32 GiB floor.
 
 The producer requires native stopped state, no other observed open disk owner,
 an exclusive whole-file POSIX lock on the held Tart configuration, and exactly

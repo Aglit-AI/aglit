@@ -7,7 +7,7 @@ const path = require('node:path');
 const os = require('node:os');
 const crypto = require('node:crypto');
 const { spawn } = require('node:child_process');
-const schema = require('./customer-factory-input-v3.schema.json');
+const schema = require('./customer-factory-input-v4.schema.json');
 const preparationSchema = require('./customer-factory-preparation.schema.json');
 const qualification = require('./customer-factory-qualification/build-contract.cjs');
 const { admitPreparationCapacity, PREPARATION_RAW_FLOOR } = require('./customer-factory-qualification/capacity.cjs');
@@ -337,7 +337,7 @@ async function prepare(argv) {
   const cli = options(argv);
   const input = validate(qualification.parse(fs.readFileSync(hold(path.resolve(cli['--input']), { privateFile: true, maxBytes: 16384 }), 'utf8')));
   sourceCommit = input.toolingSourceCommit;
-  const plan = { kind: 'aglit-customer-mac-factory-preparation-v3', toolingSourceCommit: input.toolingSourceCommit,
+  const plan = { kind: 'aglit-customer-mac-factory-preparation-v4', toolingSourceCommit: input.toolingSourceCommit,
     tartVersion: '2.32.1', distributionEligible: false, blockers: BLOCKERS,
     operatorPrerequisite: 'Install the reviewed public offline bootstrap into this pristine factory before its first boot. Do not boot, complete macOS Setup Assistant, create an account or sign in before offline admission.' };
   if (!cli['--create']) return { ...plan, state: 'plan-only' };
@@ -428,12 +428,12 @@ async function prepare(argv) {
         stagedStat.ino === sourceStat.ino || stagedStat.size !== sourceStat.size ||
         await digest(stagedFd) !== input.appleRestoreSha256) fail();
     stage = 'seal-staging';
-    const restoreStaging = preparationRecord({ kind: 'aglit-customer-mac-factory-restore-staging-v3',
+    const restoreStaging = preparationRecord({ kind: 'aglit-customer-mac-factory-restore-staging-v4',
       toolingSourceCommit: input.toolingSourceCommit, method: 'apfs-clone-only',
       cloneSourceSha256: clone.sourceSha256, cloneHelperSha256: clone.helperSha256,
       appleRestoreSha256: input.appleRestoreSha256, bytes: stagedStat.size,
       capacity: requireReserve(input.outputDirectory), localPreparationDirectory: clone.localPreparationDirectory,
-      compilerReceiptSha256: clone.compilerReceiptSha256, distributionEligible: false }, 'importantStagingV3');
+      compilerReceiptSha256: clone.compilerReceiptSha256, distributionEligible: false }, 'importantStagingV4');
     const restoreStagingSha256 = receipt(input.outputDirectory, restoreStaging, 'restore-staging.json');
     const stagingRecordFd = hold(path.join(input.outputDirectory, 'restore-staging.json'), { privateFile: true, maxBytes: 65536 });
     if (await digest(stagingRecordFd) !== restoreStagingSha256) fail();

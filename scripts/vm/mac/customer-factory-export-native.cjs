@@ -22,9 +22,10 @@ function main(argv) {
     const prepItem = custody.file(input.preparationInput, 65536, true);
     c.need(custody.hash(prepItem) === input.preparationInputSha256);
     const prep = c.parse(custody.small(prepItem).toString('utf8'));
-    c.need(['aglit-customer-mac-factory-input-v2', 'aglit-customer-mac-factory-input-v3'].includes(prep.kind));
-    const prepSchema = prep.kind === 'aglit-customer-mac-factory-input-v3'
-      ? require('./customer-factory-input-v3.schema.json') : legacyPrepSchema;
+    c.need(['aglit-customer-mac-factory-input-v2', 'aglit-customer-mac-factory-input-v3', 'aglit-customer-mac-factory-input-v4'].includes(prep.kind));
+    const prepSchema = prep.kind === 'aglit-customer-mac-factory-input-v4'
+      ? require('./customer-factory-input-v4.schema.json') : prep.kind === 'aglit-customer-mac-factory-input-v3'
+        ? require('./customer-factory-input-v3.schema.json') : legacyPrepSchema;
     c.validate(prep, prepSchema, 0, prepSchema);
     const native = path.join(input.candidateDirectory, 'native-inputs'); custody.directory(native, true);
     c.need(fs.readdirSync(native).sort().join(',') === Object.keys(input.nativeInputs).sort().join(','));

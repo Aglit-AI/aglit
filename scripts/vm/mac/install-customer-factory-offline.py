@@ -42,6 +42,7 @@ PREPARATION_V2_IMPORTS = (
     "packages/host-app/electron/customer-mac-factory-consumer-v3.schema.json",
 )
 PREPARATION_V3_IMPORTS = ("scripts/vm/mac/customer-factory-input-v3.schema.json",)
+PREPARATION_V4_IMPORTS = ("scripts/vm/mac/customer-factory-input-v4.schema.json",)
 SOURCE_FILES = [Path(__file__).name, SCHEMA.name, WORKER_SCHEMA.name,
                 "customer-guest-pristine-enrollment.swift", "customer-guest-pristine-enrollment-native.swift",
                 *PREPARATION_SOURCES]
@@ -640,12 +641,13 @@ def preparation_artifacts(custody, factory, input, birth, preparation):
     require(type(birth) is dict and type(preparation) is dict, "source")
     preparation_kind = birth.get("kind")
     version_three = preparation_kind == "aglit-customer-mac-factory-preparation-v3"
-    current = preparation_kind in ("aglit-customer-mac-factory-preparation-v2", "aglit-customer-mac-factory-preparation-v3")
+    version_four = preparation_kind == "aglit-customer-mac-factory-preparation-v4"
+    current = preparation_kind in ("aglit-customer-mac-factory-preparation-v2", "aglit-customer-mac-factory-preparation-v3", "aglit-customer-mac-factory-preparation-v4")
     if current:
         keys.add("capacity")
     require(type(birth) is dict and type(preparation) is dict and set(birth) == set(preparation) == keys and
             all(birth[key] == preparation[key] for key in keys - {"state", "capacity"}) and
-            preparation_kind in ("aglit-customer-mac-factory-preparation-v1", "aglit-customer-mac-factory-preparation-v2", "aglit-customer-mac-factory-preparation-v3") and birth["state"] == "pending" and
+            preparation_kind in ("aglit-customer-mac-factory-preparation-v1", "aglit-customer-mac-factory-preparation-v2", "aglit-customer-mac-factory-preparation-v3", "aglit-customer-mac-factory-preparation-v4") and birth["state"] == "pending" and
             preparation["state"] == "created-for-operator-setup" and birth["tartVersion"] == "2.32.1" and
             birth["blockers"] == ["reviewed-first-boot-rotation-worker", "clean-image-security-audit", "independent-fresh-clone-rotation-proof"] and
             type(birth["operatorPrerequisite"]) is str and 0 < len(birth["operatorPrerequisite"]) <= 512 and
@@ -659,14 +661,16 @@ def preparation_artifacts(custody, factory, input, birth, preparation):
         repo_source_snapshots(custody, (birth["toolingSourceCommit"], input["toolingSourceCommit"]), PREPARATION_V2_IMPORTS)
     if version_three:
         repo_source_snapshots(custody, (birth["toolingSourceCommit"], input["toolingSourceCommit"]), PREPARATION_V3_IMPORTS)
-    record_name = "importantStagingV3" if version_three else "importantStaging" if current else "staging"
+    if version_four:
+        repo_source_snapshots(custody, (birth["toolingSourceCommit"], input["toolingSourceCommit"]), PREPARATION_V4_IMPORTS)
+    record_name = "importantStagingV4" if version_four else "importantStagingV3" if version_three else "importantStaging" if current else "staging"
     raw, staging = preparation_record(custody, factory / "restore-staging.json", record_name)
     require(sha(raw) == birth["restoreStagingSha256"] and staging["toolingSourceCommit"] == birth["toolingSourceCommit"] and
             staging["appleRestoreSha256"] == birth["appleRestoreSha256"], "source")
     if current:
         schema = object_json(read(custody.hold(PREPARATION_SCHEMA, maximum=65536), 65536))
         capacity_rule = schema["$defs"][record_name]["properties"]["capacity"]
-        floor = (28 if version_three else 32) * 1024 ** 3
+        floor = (16 if version_four else 28 if version_three else 32) * 1024 ** 3
         snapshots = (birth["capacity"], staging["capacity"], preparation["capacity"])
         for snapshot in snapshots:
             closed_record(snapshot, capacity_rule)

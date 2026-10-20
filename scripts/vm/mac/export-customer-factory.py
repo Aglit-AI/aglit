@@ -49,9 +49,10 @@ def preparation(ctx, custody, factory, input, birth, prepared, offline_scope):
             'state', 'vmName', 'appleRestoreSha256', 'tartExecutableSha256', 'restoreStagingSha256',
             'customerCloneProven', 'credentialRotationProven', 'sshHostKeyRotationProven', 'capacity'}
     current_v3 = birth.get('kind') == 'aglit-customer-mac-factory-preparation-v3'
-    family = 'aglit-customer-mac-factory-preparation-v3' if current_v3 else 'aglit-customer-mac-factory-preparation-v2'
-    staging_rule = 'importantStagingV3' if current_v3 else 'importantStaging'
-    preparation_floor = 28 * 1024 ** 3 if current_v3 else RAW_FLOOR
+    current_v4 = birth.get('kind') == 'aglit-customer-mac-factory-preparation-v4'
+    family = 'aglit-customer-mac-factory-preparation-v4' if current_v4 else 'aglit-customer-mac-factory-preparation-v3' if current_v3 else 'aglit-customer-mac-factory-preparation-v2'
+    staging_rule = 'importantStagingV4' if current_v4 else 'importantStagingV3' if current_v3 else 'importantStaging'
+    preparation_floor = 16 * 1024 ** 3 if current_v4 else 28 * 1024 ** 3 if current_v3 else RAW_FLOOR
     require(set(birth) == set(prepared) == keys and
             all(birth[key] == prepared[key] for key in keys - {'state', 'capacity'}) and
             birth['kind'] == family and birth['state'] == 'pending' and
@@ -64,6 +65,8 @@ def preparation(ctx, custody, factory, input, birth, prepared, offline_scope):
     ctx['repo_source_snapshots'](custody, commits, ctx['PREPARATION_V2_IMPORTS'])
     if current_v3:
         ctx['repo_source_snapshots'](custody, commits, ctx['PREPARATION_V3_IMPORTS'])
+    if current_v4:
+        ctx['repo_source_snapshots'](custody, commits, ctx['PREPARATION_V4_IMPORTS'])
     raw, staging = ctx['preparation_record'](custody, factory / 'restore-staging.json', staging_rule)
     require(sha(raw) == birth['restoreStagingSha256'] and staging['toolingSourceCommit'] == birth['toolingSourceCommit'] and
             staging['appleRestoreSha256'] == birth['appleRestoreSha256'], 'source')
@@ -237,7 +240,7 @@ def run(argv):
         extras = ['scripts/vm/mac/' + name for name in (Path(__file__).name, SCHEMA.name, NATIVE.name,
             'install-customer-factory-offline.py', 'install-customer-factory-shared-admin-offline.py',
             'customer-factory-shared-admin-offline.schema.json', 'customer-factory-input.schema.json',
-            *ctx['PREPARATION_SOURCES'])] + list(ctx['PREPARATION_V2_IMPORTS']) + list(ctx.get('PREPARATION_V3_IMPORTS', ())) + [
+            *ctx['PREPARATION_SOURCES'])] + list(ctx['PREPARATION_V2_IMPORTS']) + list(ctx.get('PREPARATION_V3_IMPORTS', ())) + list(ctx.get('PREPARATION_V4_IMPORTS', ())) + [
             'scripts/vm/mac/customer-factory-qualification/archive-clone-channel-compile.schema.json',
             'scripts/vm/mac/customer-factory-qualification/identify-recovery/build-input.schema.json']
         source_closure(ctx, custody, input['toolingSourceCommit'], list(dict.fromkeys(extras)))
@@ -245,8 +248,11 @@ def run(argv):
         require(node.is_absolute() and node.name == 'node', 'queue')
         custody.hold(node, maximum=256 * 1024 ** 2)
         prep_raw, prep = record(ctx, custody, Path(input['preparationInput']), input['preparationInputSha256'])
-        require(prep.get('kind') in ('aglit-customer-mac-factory-input-v2', 'aglit-customer-mac-factory-input-v3'), 'schema')
-        prep_schema = 'customer-factory-input-v3.schema.json' if prep['kind'] == 'aglit-customer-mac-factory-input-v3' else 'customer-factory-input.schema.json'
+        prep_schemas = {'aglit-customer-mac-factory-input-v2': 'customer-factory-input.schema.json',
+                        'aglit-customer-mac-factory-input-v3': 'customer-factory-input-v3.schema.json',
+                        'aglit-customer-mac-factory-input-v4': 'customer-factory-input-v4.schema.json'}
+        require(prep.get('kind') in prep_schemas, 'schema')
+        prep_schema = prep_schemas[prep['kind']]
         validate(prep, parse(public_bytes(HERE / prep_schema)))
         require(prep['outputDirectory'] == str(factory), 'source')
         _, birth = record(ctx, custody, factory / 'factory-birth.json', input['factoryBirthSha256'])
@@ -263,8 +269,8 @@ def run(argv):
         require(scope_info.st_uid == 0 and stat.S_ISDIR(scope_info.st_mode) and
                 stat.S_IMODE(scope_info.st_mode) == 0o700, 'custody')
         preparation(ctx, custody, factory, input, birth, prepared, scope)
-        require((prep['kind'] == 'aglit-customer-mac-factory-input-v3') ==
-                (birth['kind'] == 'aglit-customer-mac-factory-preparation-v3') and
+        require(prep['kind'].removeprefix('aglit-customer-mac-factory-input-') ==
+                birth['kind'].removeprefix('aglit-customer-mac-factory-preparation-') and
                 prep['toolingSourceCommit'] == birth['toolingSourceCommit'] and
                 prep['appleRestoreSha256'] == birth['appleRestoreSha256'] and prep['tartExecutableSha256'] == birth['tartExecutableSha256'] and
                 prep['restoreHelper'] == birth['capacity']['restoreHelper'] and
