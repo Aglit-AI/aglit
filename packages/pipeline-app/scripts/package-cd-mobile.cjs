@@ -25,12 +25,12 @@ const continuousCommonSource = Object.freeze({
   'packages/mobile-app/scripts/package-receipt-custody.cjs': '18fb021873f403d5cc55988a663f7626db7c5b429b8a0374d4bab00ad6369436',
   'scripts/deploy/mobile-release-version.cjs': '64587a4696e25ad42d6e6eed0f14183a1c788ec07500e94c352a7daad4184019',
   'scripts/deploy/package-release-version.cjs': '4c0627cd67974ae21251d88a644b4c70261cf70ba7970bf63e7aa43ca1a0fb36',
+  'scripts/deploy/ios-release-window.cjs': '6b5d318ec966b39946f4a7c73c8dd670b2e4af7ad7209295f15d47642139b630',
 });
 const continuousIosSource = Object.freeze({
   ...continuousCommonSource,
   'packages/mobile-app/scripts/ios-package-upload.cjs': '34744235a1816f2a409603fab287389b98506c79c36d8206398c9d16c1a8f6db',
   'packages/mobile-app/scripts/deploy-ios.js': '4a0661526fe73544f13f6be4509428f2470d5c16bfe3e261bd55ea22700893ed',
-  'scripts/deploy/ios-release-window.cjs': '6b5d318ec966b39946f4a7c73c8dd670b2e4af7ad7209295f15d47642139b630',
   'scripts/deploy/ios-app-store-publication.cjs': '2e661031148ae63f7f8a36f6079414fd712b8af6966f0a3941dedff3a9bfb783',
 });
 const continuousAndroidSource = Object.freeze({
