@@ -61,7 +61,7 @@ function buildInside(packageName,platform,policy='signed'){
   else env.CSC_NAME='Aglit AI, Inc. (8DVJD3J343)';
   run(['packages/host-app/scripts/build.cjs',controller],env);
   const own=createRequire(path.join(root,'packages/host-app/package.json'));
-  run([own.resolve('electron-builder/cli.js'),'--projectDir',path.join(root,'packages/host-app'),'--config',path.join(root,'packages/host-app',platform==='mac'?'electron-builder.customer.config.cjs':'electron-builder.windows-controller.config.cjs'),...(platform==='mac'?['--mac','--arm64','--dir']:['--win','--x64'])],env);
+  run([own.resolve('electron-builder/cli.js'),'--publish','never','--projectDir',path.join(root,'packages/host-app'),'--config',path.join(root,'packages/host-app',platform==='mac'?'electron-builder.customer.config.cjs':'electron-builder.windows-controller.config.cjs'),...(platform==='mac'?['--mac','--arm64','--dir']:['--win','--x64'])],env);
   if(platform==='win')return env.AGLIT_CUSTOMER_OUTPUT_DIR;
   const output=path.join(workspace,'artifacts');
   run(['scripts/deploy/package-customer-mac.cjs','--app',path.join(env.AGLIT_CUSTOMER_OUTPUT_DIR,'mac-arm64/Aglit AI.app'),'--output',output,'--version',pkg.version,'--source',source,'--identity','Developer ID Application: Aglit AI, Inc. (8DVJD3J343)','--notary-profile',env.APPLE_NOTARY_PROFILE],env);

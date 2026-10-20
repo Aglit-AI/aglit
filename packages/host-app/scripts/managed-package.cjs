@@ -92,7 +92,7 @@ async function build(source, version) {
     env.AGLIT_CUSTOMER_WINDOWS_ALLOW_UNSIGNED_MANAGED = '0';
   }
   node('packages/host-app/scripts/build.cjs', [controller], env);
-  run(process.execPath, [require.resolve('electron-builder/cli.js'), '--projectDir', pkg, '--config',
+  run(process.execPath, [require.resolve('electron-builder/cli.js'), '--publish', 'never', '--projectDir', pkg, '--config',
     path.join(pkg, platform === 'mac' ? 'electron-builder.customer.config.cjs' : 'electron-builder.windows-controller.config.cjs'),
     ...(platform === 'mac' ? ['--mac', '--arm64', '--dir'] : ['--win', '--x64'])], env);
   const directory = platform === 'mac' ? path.join(workspace, 'artifacts') : output;
