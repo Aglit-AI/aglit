@@ -5017,7 +5017,7 @@ export class AgentManagementService {
         !isIndependentlyApprovedRead
       ) {
         const sessionPendingApprovals =
-          this.toolApprovalService.listPendingApprovalsForSession(requestSessionId);
+          await this.toolApprovalService.preparePendingApprovalsForSession(requestSessionId);
         if (sessionPendingApprovals.length > 0) {
           const sortedPendingApprovals = [...sessionPendingApprovals].sort((a, b) => {
             const requestedAtA = Date.parse(a.requestedAt || '');
@@ -5028,152 +5028,45 @@ export class AgentManagementService {
           });
           const latestPendingApproval = sortedPendingApprovals[0];
 
-          // If previous retries left multiple unresolved approvals, keep only the latest
-          // to avoid permanently blocking the session with stale pending entries.
-          if (sortedPendingApprovals.length > 1) {
-            for (const staleApproval of sortedPendingApprovals.slice(1)) {
-              this.toolApprovalService.resolvePendingApproval(staleApproval.id, {
-                status: 'rejected',
-                message: 'Superseded by a newer pending approval.',
-              });
-            }
-          }
+          // Admission never rejects a different user request to unblock this tool.
+          // Reconciliation above consumes only independently settled exact-ID evidence.
           const pendingApprovalId = latestPendingApproval?.id ?? null;
           const pendingApprovalLabel =
             latestPendingApproval?.presentation?.displayName ||
             latestPendingApproval?.toolName ||
             'another tool';
-          let dependencyApprovalResolved = false;
-          if (pendingApprovalId) {
-            verboseLog(
-              '⏸️ [AgentManagementService] Blocking tool call until pending approval resolves:',
+          // A dependency has its own execution/approval owner. Return its state
+          // promptly instead of holding an ordinary MCP call behind an indefinite
+          // approval wait and turning that hold into a transport watchdog failure.
+          const pendingResult: CallToolResult = {
+            content: [
               {
-                sessionId: requestSessionId,
-                toolName,
-                pendingApprovalId,
-              }
-            );
-            // This request does not own the approval. A disconnected caller must
-            // release its dependency waiter, without resolving the user's approval
-            // or executing the abandoned tool when that approval later changes.
-            const dependencyAbort = new AbortController();
-            const onDependencyDisconnect = () => dependencyAbort.abort();
-            req.once?.('aborted', onDependencyDisconnect);
-            res.once?.('close', onDependencyDisconnect);
-            if (req.aborted || res.destroyed) dependencyAbort.abort();
-            let resolution;
-            try {
-              resolution = await this.toolApprovalService.waitForApprovalResolution(
-                pendingApprovalId,
-                {
-                  pollIntervalMs: 500,
-                  pollerKind: 'dependency_waiter',
-                  abortSignal: dependencyAbort.signal,
-                }
-              );
-              if (dependencyAbort.signal.aborted) {
-                console.info(
-                  '[AgentManagementService] Released disconnected approval dependency waiter',
-                  {
-                    sessionId: requestSessionId,
-                    toolName,
-                    pendingApprovalId,
-                  }
-                );
-                return;
-              }
-            } finally {
-              req.removeListener?.('aborted', onDependencyDisconnect);
-              res.removeListener?.('close', onDependencyDisconnect);
-            }
-
-            const resolutionStatus =
-              resolution.status === 'approved'
-                ? 'approved'
-                : resolution.status === 'rejected'
-                  ? 'rejected'
-                  : 'aborted';
-            const rejectionReason = resolution.entry?.message?.trim();
-            if (resolution.status === 'approved') {
-              dependencyApprovalResolved = true;
-              verboseLog(
-                '✅ [AgentManagementService] Pending approval resolved; continuing blocked tool call',
-                {
-                  sessionId: requestSessionId,
-                  toolName,
-                  pendingApprovalId,
-                }
-              );
-            } else {
-              const resolutionText =
-                resolution.status === 'rejected'
-                  ? rejectionReason
-                    ? `PENDING_APPROVAL_REJECTED: approval ${pendingApprovalId} was rejected (${rejectionReason}).`
-                    : `PENDING_APPROVAL_REJECTED: approval ${pendingApprovalId} was rejected.`
-                  : `PENDING_APPROVAL_ABORTED: approval ${pendingApprovalId} was aborted.`;
-              const resolutionResult: CallToolResult = {
-                content: [{ type: 'text', text: resolutionText }],
-                isError: true,
-                _meta: {
-                  approvalRequired: true,
-                  approvalStatus: resolutionStatus,
-                  pendingApprovalId,
-                  pendingApprovalCount: 1,
-                  result: {
-                    status: resolutionStatus,
-                    pendingApprovalId,
-                  },
-                },
-              };
-              const resolutionResponse: JSONRPCResponse = {
-                jsonrpc: '2.0',
-                id: req.body.id || null,
-                result: resolutionResult,
-              };
-              res.status(200).json(resolutionResponse);
-              return;
-            }
-          }
-          if (dependencyApprovalResolved) {
-            verboseLog(
-              '▶️ [AgentManagementService] Prior approval resolved; proceeding with blocked tool call',
-              {
-                sessionId: requestSessionId,
-                toolName,
-                pendingApprovalId,
-              }
-            );
-          } else {
-            const pendingResult: CallToolResult = {
-              content: [
-                {
-                  type: 'text',
-                  text: pendingApprovalId
-                    ? `PENDING_APPROVAL: ${pendingApprovalLabel} is awaiting user approval. Resolve approval ${pendingApprovalId} before running additional tools.`
-                    : `PENDING_APPROVAL: ${pendingApprovalLabel} is awaiting user approval. Resolve the pending approval before running additional tools.`,
-                },
-              ],
-              isError: false,
-              _meta: {
-                approvalRequired: true,
-                approvalStatus: 'pending',
+                type: 'text',
+                text: pendingApprovalId
+                  ? `PENDING_APPROVAL: ${pendingApprovalLabel} is awaiting user approval. Resolve approval ${pendingApprovalId} before running additional tools.`
+                  : `PENDING_APPROVAL: ${pendingApprovalLabel} is awaiting user approval. Resolve the pending approval before running additional tools.`,
+              },
+            ],
+            isError: false,
+            _meta: {
+              approvalRequired: true,
+              approvalStatus: 'pending',
+              pendingApprovalId: pendingApprovalId ?? undefined,
+              pendingApprovalCount: sessionPendingApprovals.length,
+              result: {
+                status: 'pending_approval',
                 pendingApprovalId: pendingApprovalId ?? undefined,
                 pendingApprovalCount: sessionPendingApprovals.length,
-                result: {
-                  status: 'pending_approval',
-                  pendingApprovalId: pendingApprovalId ?? undefined,
-                  pendingApprovalCount: sessionPendingApprovals.length,
-                },
               },
-            };
-            const pendingResponse: JSONRPCResponse = {
-              jsonrpc: '2.0',
-              id: req.body.id || null,
-              result: pendingResult,
-            };
-            res.status(200).json(pendingResponse);
-            return;
-          }
+            },
+          };
+          const pendingResponse: JSONRPCResponse = {
+            jsonrpc: '2.0',
+            id: req.body.id || null,
+            result: pendingResult,
+          };
+          res.status(200).json(pendingResponse);
+          return;
         }
       }
       // Delegation authenticates who may operate the employee task; it must not
