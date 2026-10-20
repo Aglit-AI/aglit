@@ -644,9 +644,6 @@ def inspect_entry(name, stream, length, depth, asar_context=None):
     component_digest = inspect_dotnet_entry(name, stream, length)
     if component_digest is not None:
         return component_digest
-    owned_digest = inspect_owned_entry(name, stream, length)
-    if owned_digest is not None:
-        return owned_digest
     if TARGET_PLATFORM == 'mac' and name.startswith('__MACOSX/') and posixpath.basename(name).startswith('._'):
         # A ditto sidecar such as ._app.asar is AppleDouble metadata, not ASAR.
         # Validate its native shape and scan every byte; no vendor exemption.
@@ -710,6 +707,11 @@ def inspect_entry(name, stream, length, depth, asar_context=None):
                 NPM_PROVENANCE is not None and public_npm.package_member(name) is not None):
             return inspect_npm_entry(name, stream, length, force_public=True)
         raise
+    # Partial literal proofs do not authorize an opaque/renamed container. The
+    # held prefix was replayed, so owned scanning still sees every original byte.
+    owned_digest = inspect_owned_entry(name, stream, length)
+    if owned_digest is not None:
+        return owned_digest
     if kind:
         need(depth < 5, 'archive-depth')
         with tempfile.TemporaryFile() as saved:
@@ -836,8 +838,17 @@ def inspection_context():
     return {'archives': [], 'physical': {}, 'windows_electron': windows}
 
 
+def inspect_zip_metadata(body):
+    # Metadata is already bounded by the closed envelope's separate budgets.
+    # It is not another logical file and acquires no public-content exception.
+    for view in private_data_views(body):
+        reason = matches_private_data(view)
+        need(reason is None, reason)
+
+
 def inspect_zip(stream, depth=0):
-    public_zip_envelope.inspect(stream, need, max_file=MAX_FILE, max_entries=MAX_ENTRIES, max_total=MAX_TOTAL)
+    public_zip_envelope.inspect(stream, need, inspect_zip_metadata,
+                               max_file=MAX_FILE, max_entries=MAX_ENTRIES, max_total=MAX_TOTAL)
     inventory = {}
     context = inspection_context()
     try:
