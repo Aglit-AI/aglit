@@ -40,6 +40,7 @@ const postprocessingToolingPaths=new Set([
  'scripts/deploy/public-vendor-provenance-windows.json',
  'scripts/deploy/public-vendor-provenance.json',
  'scripts/deploy/public_vendor_provenance.py',
+ 'scripts/deploy/public_npm_provenance.py',
  'scripts/deploy/scan-github-release.py',
  'scripts/deploy/scan-public-native-guest.py',
 ]);

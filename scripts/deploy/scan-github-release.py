@@ -28,6 +28,9 @@ _shared_spec.loader.exec_module(shared_zip)
 _asar_spec = importlib.util.spec_from_file_location('asar_closed_inventory', pathlib.Path(__file__).with_name('asar-closed-inventory.py'))
 asar_closed = importlib.util.module_from_spec(_asar_spec)
 _asar_spec.loader.exec_module(asar_closed)
+_npm_spec = importlib.util.spec_from_file_location('release_public_npm', pathlib.Path(__file__).with_name('public_npm_provenance.py'))
+public_npm = importlib.util.module_from_spec(_npm_spec)
+_npm_spec.loader.exec_module(public_npm)
 
 MAX_FILE = 2 * 1024**3
 MAX_TOTAL = 16 * 1024**3
@@ -57,6 +60,7 @@ TARGET_PLATFORM = None
 # Private structural observations; public release receipt remains its closed schema.
 # Header pre-sign metadata is never used as final unpacked-byte authority.
 ASAR_METADATA_OBSERVATIONS = []
+NPM_PROVENANCE = None
 
 class Rejected(Exception):
     pass
@@ -64,6 +68,69 @@ class Rejected(Exception):
 def need(condition, reason):
     if not condition:
         raise Rejected(reason)
+
+
+def configure_source(source, lock_bytes=None):
+    """Bind npm proof to the actual release source, never the verifier's lock."""
+    global NPM_PROVENANCE
+    NPM_PROVENANCE = None
+    need(isinstance(source, str) and re.fullmatch('[a-f0-9]{40}', source), 'source-lock-proof')
+    if lock_bytes is None:
+        # Native guest callers have the admitted source object locally. GitHub
+        # publishers supply the authenticated exact-source blob on stdin instead;
+        # the inspector never receives repository credentials.
+        repo = pathlib.Path(__file__).resolve().parents[2]
+        env = {key: os.environ[key] for key in ('PATH', 'SystemRoot') if key in os.environ}
+        env['GIT_NO_REPLACE_OBJECTS'] = '1'
+        args = ['git', '--no-replace-objects', '-C', str(repo), 'cat-file']
+        item = source + ':pnpm-lock.yaml'
+        size = subprocess.run(args + ['-s', item], env=env, stdin=subprocess.DEVNULL,
+                              stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=30)
+        need(size.returncode == 0 and re.fullmatch(rb'[0-9]{1,8}\n?', size.stdout) and
+             0 < int(size.stdout) <= 4 * 1024**2, 'source-lock-proof')
+        body = subprocess.run(args + ['blob', item], env=env, stdin=subprocess.DEVNULL,
+                              stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=30)
+        need(body.returncode == 0 and len(body.stdout) == int(size.stdout), 'source-lock-proof')
+        lock_bytes = body.stdout
+    need(type(lock_bytes) is bytes and 0 < len(lock_bytes) <= 4 * 1024**2, 'source-lock-proof')
+    try:
+        NPM_PROVENANCE = public_npm.Provenance(lock_bytes)
+    except Exception:
+        raise Rejected('source-lock-proof') from None
+
+
+def inspect_npm_entry(name, stream, length):
+    # Inspect normally first. Only a concrete string finding causes an upstream
+    # lookup. Record the same held bytes, then require complete member equality;
+    # a changed file retains its original rejection, never a name waiver.
+    class Recorded:
+        def __init__(self):
+            self.seen, self.digest = 0, hashlib.sha256()
+        def read(self, size=-1):
+            chunk = stream.read(size)
+            self.seen += len(chunk)
+            need(self.seen <= length, 'entry-size')
+            self.digest.update(chunk)
+            return chunk
+    held = Recorded()
+    try:
+        return scan_stream(held, length)
+    except Rejected as error:
+        reason = str(error)
+        if reason not in {category for category, _ in RULES}:
+            raise
+        while held.read(1024 * 1024):
+            pass
+        need(held.seen == length, 'entry-size')
+        digest = held.digest.hexdigest()
+        try:
+            proof = NPM_PROVENANCE.prove(name, length, digest)
+        except public_npm.ProofUnavailable:
+            raise Rejected('public-npm-proof-unavailable') from None
+        need(proof is not None, reason)
+        # scan_stream already counted the full logical entry against both
+        # budgets. Complete held bytes are now independently public-bound.
+        return digest
 
 def public_path(name):
     need(isinstance(name, str) and 0 < len(name) <= 2048 and '\\' not in name and not name.startswith('/') and not re.search(r'[\x00-\x1f\x7f:]', name), 'archive-path')
@@ -236,6 +303,8 @@ def inspect_entry(name, stream, length, depth, asar_context=None):
             else:
                 inspect_tar(saved, depth + 1)
             return digest
+    if NPM_PROVENANCE is not None and public_npm.package_member(name) is not None:
+        return inspect_npm_entry(name, stream, length)
     return scan_stream(stream, length)
 
 def inspect_asar(stream, length, depth, name=None, context=None):
@@ -433,6 +502,8 @@ def main():
     need(not allow_unsigned or sys.argv[6] == '--allow-unsigned-windows' and platform == 'win', 'unsigned-windows-policy')
     need(package in ('desktop-app', 'host-app') and platform in ('mac', 'win') and re.fullmatch(r'\d+\.\d+\.\d+', version) and re.fullmatch('[a-f0-9]{40}', source), 'arguments')
     TARGET_PLATFORM = platform
+    source_lock = sys.stdin.buffer.read(4 * 1024**2 + 1)
+    configure_source(source, source_lock or None)
     root = pathlib.Path(directory)
     need(root.is_absolute() and root.is_dir() and not root.is_symlink(), 'canonical-release-directory')
     names = asset_names(version, platform, package)

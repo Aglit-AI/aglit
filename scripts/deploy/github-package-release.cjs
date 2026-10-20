@@ -87,6 +87,18 @@ function candidateSnapshot(release) {
   }).sort((a,b)=>a.name.localeCompare(b.name))});
 }
 
+function sourceLock(source) {
+  need(/^[a-f0-9]{40}$/.test(source),'source-lock-proof');
+  const info=api(`repos/${SOURCE_REPO}/contents/pnpm-lock.yaml?ref=${source}`,true);
+  need(info?.type==='file'&&/^[a-f0-9]{40}$/.test(info.sha)&&Number.isSafeInteger(info.size)&&info.size>0&&info.size<=4*1024**2,'source-lock-proof');
+  // Contents omits data above 1MiB. The pinned tree entry selects a Git blob;
+  // never follow a download URL supplied by a candidate or remote response.
+  const blob=api(`repos/${SOURCE_REPO}/git/blobs/${info.sha}`,true);
+  need(blob.sha===info.sha&&blob.encoding==='base64'&&blob.size===info.size&&typeof blob.content==='string'&&blob.content.length<=6*1024**2,'source-lock-proof');
+  const bytes=Buffer.from(blob.content,'base64');
+  need(bytes.length===info.size&&crypto.createHash('sha1').update(Buffer.from(`blob ${bytes.length}\0`)).update(bytes).digest('hex')===info.sha,'source-lock-proof');
+  return bytes;
+}
 function inspect(directory, packageName, platform, version, source, policy='signed') {
   const unsigned = windowsSigningPolicy(packageName,platform,policy) === 'unsigned-user-accepted';
   // The inspector and its native subprocesses receive no GitHub/signing tokens.
@@ -94,7 +106,7 @@ function inspect(directory, packageName, platform, version, source, policy='sign
   const python = process.platform === 'win32' ? 'python' : 'python3';
   let output;
   try {
-    output = command(python, [path.join(__dirname, 'scan-github-release.py'), directory, packageName, platform, version, source, ...(unsigned?['--allow-unsigned-windows']:[])], { env, timeout: 1800000 });
+    output = command(python, [path.join(__dirname, 'scan-github-release.py'), directory, packageName, platform, version, source, ...(unsigned?['--allow-unsigned-windows']:[])], { env, input:sourceLock(source), stdio:['pipe','pipe','pipe'], timeout: 1800000 });
   } catch (error) {
     // Only the local inspector owns these categories. Never echo a category
     // parsed from GitHub, native tool, or other remote subprocess diagnostics.
