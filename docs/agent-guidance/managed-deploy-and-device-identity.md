@@ -139,3 +139,30 @@ Pipeline managed guest shell/runtime modes and their native/public boundaries ar
 Guest delegation acceptance uses one persisted `delegation-check` intent through the ordinary signed `p1_employee` path. The original enrolled source squad and public-key fingerprints must match the new SDK capability digest. An eligible peer must complete the exact original task/run, show the terminal marker in a successful persisted native tool result, and return the marker after work is terminal with no provider owner. Never select a later run or replay an uncertain create. A valid enrolled singleton squad instead needs the actual audited normal create denial bound to the original execution and exact request digest, explicitly before task/run admission; missing roster, enrollment, capability, or SDK support remains blocked. Reporting lines grant no permission. This is source plumbing until the matching Worker contract, listener, and SDK are adopted and the actual original device evidence is observed.
 
 The separate host-app migration dashboard is removed. Use the standard package Source, Staging, Production and per-device workflow controls; migration acceptance state remains authoritative backend evidence.
+
+
+For an explicitly authorized same-host Hyper-V retirement, the existing native
+administrator enrollment command accepts `-Retire` with the reviewed registry,
+original device selector/runtime user and exact `-ExpectedEnrollmentSha256`. It
+requires the retained protected enrollment to match those independently checked
+registry/native host facts, a successful exact original UUID query observing no
+Hyper-V object, no Hyper-V worker/viewer, and no active qualification scope. It
+archives the same held file object, without overwriting, as
+`host-vm-enrollment.retired-<sha256>.json` beside its original protected path. It
+does not delete a record, VM, disk, profile or credential, create a replacement
+binding, or grant native access. Existing unknown or conflicting names block.
+
+Complete and retain the real retirement/data-custody evidence before invoking
+this metadata retirement, including Joe's separate external-work recovery hold.
+Run it only after any initial fresh-installer qualification has fully restored
+its original checkpoint. Removing the obsolete active Hyper-V selector through
+this guarded command lets the normal full customer Host use its existing VBox
+setup/current/native-owner custody. Restore and verify the original registered
+key/device identity through the existing guest lifecycle before conflicting
+first launch, then perform normal configuration, activation, registration and
+acceptance. A retired selector is no proof of fresh-customer qualification or
+replacement identity. Managed-existing-VM artifacts and their Hyper-V-only
+installer/broker paths remain separate; use the full customer artifact for the
+authorized replacement. No guest rebuild is required for this operator script. A post-rename native
+check failure retains the archived bytes and reports failure; inspect the fixed
+names rather than retrying or reconstructing the active selector.
