@@ -207,6 +207,17 @@ export interface GeneratedPublicApiRoutes {
     input: components['schemas']['PipelinePackageCdGateChange'];
     output: components['schemas']['PipelinePackageCdGateState'];
   };
+  '/pipeline/package-cd/runners/eglit/gates': {
+    input: {
+  "targetId": "desktop-app-win" | "host-app-win";
+  "stage": "build" | "canary" | "verify-canary" | "default" | "verify-production";
+};
+    output: components['schemas']['PipelinePackageCdGateValue'];
+  };
+  '/pipeline/package-cd/runners/eglit/report': {
+    input: components['schemas']['PipelinePackageCdEglitReport'];
+    output: unknown;
+  };
   '/pipeline/runner': {
     input: components['schemas']['PipelineRunnerRequest'];
     output: Record<string, unknown>;
@@ -992,6 +1003,22 @@ export const GENERATED_PUBLIC_API_ROUTE_SPECS = {
     target: 'api',
     responseKind: 'json',
     requestBodyKeys: ["key","targetId","stage","expectedRevision","enabled"],
+  },
+  '/pipeline/package-cd/runners/eglit/gates': {
+    pathTemplate: '/pipeline/package-cd/runners/eglit/gates',
+    method: 'GET',
+    methods: ["GET"],
+    target: 'api',
+    responseKind: 'json',
+    requestBodyKeys: null,
+  },
+  '/pipeline/package-cd/runners/eglit/report': {
+    pathTemplate: '/pipeline/package-cd/runners/eglit/report',
+    method: 'POST',
+    methods: ["POST"],
+    target: 'api',
+    responseKind: 'void',
+    requestBodyKeys: ["reportedAt","intervalSeconds","targets"],
   },
   '/pipeline/runner': {
     pathTemplate: '/pipeline/runner',

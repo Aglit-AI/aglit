@@ -2,6 +2,7 @@ import { teamManagementApp } from './team-management-worker';
 import { isTeamManagementRequest, isTeamManagementPage, authorizeTeamManagementActor } from './team-management-access';
 import { unpackPublicApiHttpConfig } from './public-api-http-config';
 import { requestKvMiddleware } from './request-kv';
+import { authorizePackageCdRunner, packageCdRunnerPrefix } from './pipeline-package-cd-auth';
 import { pipelineApp, isPipelineIngress, isPipelineRequest, isPipelinePageRequest, isPipelineRunner, authorizePipelineActor } from './pipeline-worker';
 import { isStandaloneEmailLoginRequest, renderStandaloneSignIn } from './standalone-site-login';
 import { canonicalPipelinePagePath, pipelinePageRedirect } from './pipeline-catalog';
@@ -614,6 +615,7 @@ app.use('*', async (c, next) => {
       if (!await isPipelineRunner(c.req.raw,c.env)) { c.header('Cache-Control','private, no-store');return c.json({error:'Runner authentication required'},401); }
       return next();
     }
+    if (url.pathname.startsWith(packageCdRunnerPrefix)) return authorizePackageCdRunner(c as unknown as Context,next);
     ensureUserManagementAuthServices(c as never);
     const result = await requireAuth(c as never, async () => {
       const denial = authorizePipelineActor(c as Context);

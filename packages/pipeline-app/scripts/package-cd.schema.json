@@ -8,15 +8,20 @@
     "branch": { "type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9._/-]*$" },
     "stateDirectory": { "type": "string", "minLength": 1 },
     "intervalSeconds": { "type": "integer", "minimum": 15, "maximum": 3600 },
-    "report": {
-      "type": "object", "additionalProperties": false,
-      "required": ["accountId", "namespaceId", "key"],
-      "properties": {
-        "accountId": { "type": "string", "pattern": "^[a-f0-9]{32}$" },
-        "namespaceId": { "type": "string", "pattern": "^[a-f0-9]{32}$" },
-        "key": { "type": "string", "pattern": "^package-cd:[a-z0-9][a-z0-9-]{0,63}$" }
-      }
-    },
+    "report": {"oneOf": [
+      {
+        "type": "object", "additionalProperties": false,
+        "required": ["accountId", "namespaceId", "key"],
+        "properties": {
+          "accountId": { "type": "string", "pattern": "^[a-f0-9]{32}$" },
+          "namespaceId": { "type": "string", "pattern": "^[a-f0-9]{32}$" },
+          "key": { "type": "string", "pattern": "^package-cd:[a-z0-9][a-z0-9-]{0,63}$" }
+        }
+      },
+      {"type":"object","additionalProperties":false,"required":["runner","credentialPath"],"properties":{
+        "runner":{"const":"eglit"},"credentialPath":{"type":"string","pattern":"^[A-Za-z]:\\\\"}
+      }}
+    ]},
     "targets": {
       "type": "array", "minItems": 1, "maxItems": 32,
       "items": {
