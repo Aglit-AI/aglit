@@ -150,6 +150,10 @@ leaves, rather than only `CodeResources`; validate the exact admitted set and
 publisher seal without changing those files. The October 20 native Host build
 passed this admission, canonical compilation, signing, notarization, stapling
 and Gatekeeper assessment. These results do not establish device setup.
+Before signing a new setup consumer, compare its exact record namespaces with
+`createCustomerControllerStorage`'s fixed allowlist. Compilation accepted the
+vendor consumer while that store still rejected its first `current()` read;
+the installed app's setup journey must prove the corrected runtime path.
 
 ## VM Image Bootstrap
 
