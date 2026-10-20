@@ -1,9 +1,12 @@
 # Fast GitHub installer releases
 
-Both packages use one `package-github-release.yml` workflow and the existing private
-`desktop-app-release-mac` / `desktop-app-release-win` repositories. There is no new
-host release repository or duplicate release service. Payloads remain independent
-because the installed host manages VM setup while desktop code runs inside the VM.
+Both packages use one `package-github-release.yml` workflow. The public
+`Aglit-AI/host-app-release` repository contains host installers; the public
+`Aglit-AI/desktop-app-release` repository contains desktop runtime installers.
+Both repositories have empty source trees: release assets only, with no README,
+source code, configuration, build log or generated release notes. Each app uses
+a single `v<version>` release with Mac and Windows assets. The
+installed host manages VM setup while desktop code runs inside the VM.
 
 ```sh
 pnpm --filter @aglit-ai/host-app release:github --platform mac
@@ -28,30 +31,38 @@ The host compiler rejects shared UI and React/CSS framework imports.
 
 The host keeps Developer ID signing and notarization on Mac. The dedicated desktop
 GitHub target keeps Developer ID signing, including the DMG, and skips notarization.
-Windows targets require valid Authenticode signatures. The host's Windows output
+Windows targets require valid Authenticode signatures unless the release explicitly
+selects the user-accepted unsigned Windows policy. The host's Windows output
 also includes a ZIP so the native installer can be compared to its update payload.
 Unrelated managed rollout and signing policies retain their existing behavior.
 
-Desktop VM runtime releases retain ordinary `v<version>` tags and the existing
-latest pointer. Host releases use `host-v<version>` and never change that pointer,
-so the legacy desktop updater cannot accidentally install a host controller into
-a VM. Set the public worker's `PUBLIC_API_CUSTOMER_RELEASE_STORAGE=github` only
-after native acceptance and a verified host publication. Its existing customer
-download/update routes select `host-v` tags explicitly in the fixed platform repo;
-they never consult the fleet latest pointer or fall back to fleet/R2 bytes. Without
-that setting the existing R2 customer channel remains selected. Both retain `Aglit AI`, bundle identifier
-`ai.aglit.desktop`, their existing installer filenames and updater manifest formats.
-This avoids rebuilding/notarizing the host when only the VM runtime changes.
+The two app repositories have independent ordinary `v<version>` tags and latest
+pointers, so desktop updates cannot select a host installer. Set the public
+worker's `PUBLIC_API_CUSTOMER_RELEASE_STORAGE=github` only after native acceptance
+and a verified host publication. Its existing customer download/update routes
+read only `host-app-release`; desktop routes read `desktop-app-release`. Without
+that setting the existing R2 customer channel remains selected. Both retain
+`Aglit AI`, bundle identifier `ai.aglit.desktop`, their existing installer filenames
+and updater manifest formats. VM runtime changes do not require a host rebuild.
 
-The worker admits only a published, non-prerelease host release with the exact five
-assets and the closed `github-release.json` receipt. The native Windows inspector
-records the actual valid certificate's public publisher binding in that receipt.
+Each platform has exactly five assets: installer, update payload, blockmap,
+updater YAML and `github-release-mac.json` or `github-release-win.json`. The shared
+workflow serializes promotion by app. The first OS publishes the version; the
+second appends only its five distinct files without clobbering the first OS.
+Its receipt is uploaded last. Readers select a complete platform independently
+and retain its previous complete version while the other platform publishes.
+Unknown/duplicate asset names are rejected. An interrupted append is preserved
+for inspection; the publisher does not replace or automatically replay it.
+
+The worker admits only published, non-prerelease host releases. The native Windows
+inspector records the valid certificate's public publisher binding, or the explicitly
+accepted unsigned Windows policy, in the selected platform receipt.
 The shared pure contract generates the customer manifest and version-pinned updater
 YAML from the inspected names/hashes. Public download metadata still exposes only
 installer/manifest names, types and sizes. Binary streams verify SHA-256 and size;
 GitHub credentials go only to the fixed GitHub API, never to CDN redirects or users.
-Malformed/missing receipts or releases return unavailable. No second artifact
-upload, repository or update service is introduced.
+Malformed/missing receipts or releases return unavailable. The same GitHub release
+holds both platforms; the API proxies the verified assets.
 
 ## Privacy and promotion
 
@@ -81,14 +92,17 @@ Changed code, changed licenses, unknown paths,
 extra/trailing data and malformed native structures reject. Application ASARs,
 native Aglit helpers, profiles and other resources receive the full privacy scan.
 Both payload source and the local release tooling must be clean reviewed source
-on master before even a private draft upload; an older payload cannot select an
+on master before even a draft upload; an older payload cannot select an
 unreviewed local privacy policy.
 
 The workflow checks the draft's exact asset inventory, downloads and independently
 inspects the real bytes, verifies source ancestry/version and generated updater
-hashes, rechecks that the remote draft is unchanged, refuses an existing version,
-and publishes it with fixed code-owned release notes. Its token is never passed to
-the archive inspector or native subprocesses. Repository visibility stays private.
+hashes and rechecks that the remote draft is unchanged. An existing version accepts
+only the missing platform when the other platform has exactly its five assets;
+existing platform assets are never replaced. Publication uses fixed release notes.
+Its token is never passed to the archive inspector or native subprocesses. Both
+release repositories are public. Only inspected, allowlisted assets may be uploaded;
+source, logs and configuration remain private.
 A successful source check or draft upload alone is not a completed release.
 
 ## Timing evidence

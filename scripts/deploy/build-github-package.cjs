@@ -35,6 +35,8 @@ function buildInside(packageName,platform,policy='signed'){
    const publicConfig=path.join(workspace,'public-config');fs.mkdirSync(publicConfig,{mode:0o700});
    fs.writeFileSync(path.join(publicConfig,'.env.production'),'NODE_ENV=production\nVITE_PUBLIC_API_BASE_URL=https://console.aglit.ai/api\n',{flag:'wx',mode:0o600});
    env.AGLIT_DEPLOY_CONFIG_ROOT=publicConfig;delete env.AGLIT_MANAGED_DEVICES_SECRETS_ROOT;
+   // Executable API output is built normally; declarations are developer output.
+   env.AGLIT_SKIP_API_DECLARATIONS='1';
    if(unsigned){
     const signerNames=['CSC_LINK','WIN_CSC_LINK','CSC_KEY_PASSWORD','WIN_CSC_KEY_PASSWORD','GCP_KMS_KEY_URI','GCP_SIGNING_CERT_PATH','WIN_CERT_SUBJECT','WIN_CERT_SHA1','WIN_CERTIFICATE_SUBJECT','WIN_CERTIFICATE_SHA1','AGLIT_WIN_CERT_SUBJECT','AGLIT_WIN_CERT_SHA1','AGLIT_CUSTOMER_WINDOWS_PUBLISHER_SUBJECT','AGLIT_CUSTOMER_WINDOWS_CERTIFICATE_THUMBPRINT'];
     need(!signerNames.some(name=>Boolean(env[name])));

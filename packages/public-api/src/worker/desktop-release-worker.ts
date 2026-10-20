@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
 import { Hono, type Context, type MiddlewareHandler } from 'hono';
 import type { R2Bucket, R2ObjectBody } from '@cloudflare/workers-types';
-import { validCustomerInstaller as validCustomerInstallerManifest } from '../../../../scripts/deploy/github-package-contract.cjs';
+import { releaseAssetNames, validCustomerInstaller as validCustomerInstallerManifest } from '../../../../scripts/deploy/github-package-contract.cjs';
 import { parsePublication, type CustomerReleasePublication } from '../../../../scripts/deploy/customer-release-publication.cjs';
 import { fetchGitHubCustomerRelease, usesGitHubCustomerReleases } from './customer-github-release';
 import { createCustomerFactoryDownloadWorker } from './customer-factory-download';
@@ -25,6 +25,8 @@ type GitHubRelease = {
   name?: string;
   html_url?: string;
   published_at?: string;
+  draft?: boolean;
+  prerelease?: boolean;
   assets?: GitHubReleaseAsset[];
 };
 
@@ -601,7 +603,28 @@ const fetchLatestRelease = async (
     throw new Error(`GitHub release lookup failed for ${target.repo}: ${response.status}`);
   }
 
-  return (await response.json()) as GitHubRelease;
+  const latest = (await response.json()) as GitHubRelease;
+  if (target.repo !== 'Aglit-AI/desktop-app-release' || target.platform === 'linux') return latest;
+  const complete = (release: GitHubRelease): boolean => {
+    if (release.draft || release.prerelease || !/^v\d+\.\d+\.\d+$/.test(release.tag_name ?? '') || !Array.isArray(release.assets)) return false;
+    const version = release.tag_name!.slice(1);
+    const required = releaseAssetNames(version, target.platform, 'desktop-app') as string[];
+    const allowed = new Set([...required, ...releaseAssetNames(version, target.platform === 'mac' ? 'win' : 'mac', 'desktop-app')]);
+    const actual = release.assets.map(asset => asset.name);
+    return new Set(actual).size === actual.length && actual.every(name => allowed.has(name)) && required.every(name => actual.includes(name));
+  };
+  if (complete(latest)) return latest;
+  // Mac and Windows can finish independently. A release without this OS's
+  // final receipt must not hide its previous complete download/update.
+  const previous = await fetch(`https://api.github.com/repos/${target.repo}/releases?per_page=20`, {
+    headers: createGitHubHeaders(env),
+  });
+  if (!previous.ok) throw new Error('Desktop release lookup unavailable');
+  const releases = await previous.json() as GitHubRelease[];
+  if (!Array.isArray(releases) || releases.length > 20) throw new Error('Desktop release lookup unavailable');
+  const release = releases.find(complete);
+  if (!release) throw new Error('No complete desktop release for platform');
+  return release;
 };
 
 const createAssetProxyResponse = async (
