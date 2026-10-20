@@ -185,7 +185,20 @@ function Assert-ConsumersClosed([string[]]$paths){
 function Vm-Admission([string]$enrollmentPath){
  $enrollmentProof=Proof $enrollmentPath $false 3
  $value=Read-Json $enrollmentPath 3
- Closed $value @('kind','hostBinding','originalHostDns','runtimeSid','vmId','vmName','deviceId','publicKeyFingerprint','registrySha256')
+ $fields=@('kind','hostBinding','originalHostDns','runtimeSid','vmId','vmName','deviceId','publicKeyFingerprint','registrySha256')
+ if($null -ne $value.PSObject.Properties['transport']){
+  $fields+='transport';$transport=$value.transport
+  # Preserve canonical transport metadata as opaque enrollment bytes. This
+  # maintenance transaction never opens its paths or invokes either transport.
+  $transportFields=@('kind','guestSid','guestHardwareId','guestNodePath','guestNodeSha256','devicePublicKey')
+  Need ($null -ne $transport -and $null -ne $transport.PSObject.Properties['kind'])
+  if($transport.kind -ceq 'existing-pinned-ssh-v1'){$transportFields+=@('guestAddress','sshUser','sshHostKeyAlias','sshIdentityFile','sshIdentitySha256','sshKnownHostsFile','sshKnownHostsSha256')}
+  elseif($transport.kind -ceq 'existing-powershell-direct-v1'){$transportFields+=@('credentialFile','credentialSha256')}
+  else{throw 'Closed existing enrollment transport required'}
+  Closed $transport $transportFields
+  foreach($field in $transportFields){Need ($transport.$field -is [string] -and $transport.$field.Length -gt 0 -and $transport.$field.Length -le 8192)}
+ }
+ Closed $value $fields
  $binding='customer-windows:'+(Hash-Bytes ([Text.Encoding]::UTF8.GetBytes($actualUuid.ToLowerInvariant())))
  Need ($value.kind -ceq 'aglit-managed-windows-hyperv-enrollment-v1' -and $value.hostBinding -ceq $binding -and $value.runtimeSid -ceq $requestValue.owner.sid -and $value.vmId -ceq $requestValue.original.vmId -and $value.deviceId -ceq $requestValue.original.deviceId -and $value.publicKeyFingerprint -ceq $requestValue.original.deviceFingerprint -and (Hex $value.registrySha256))
  Need ($value.originalHostDns -is [string] -and $value.originalHostDns -cmatch '^[a-z0-9-]+\.tail[a-z0-9]+\.ts\.net$' -and $value.vmName -is [string] -and $value.vmName -cmatch '^[A-Za-z0-9][A-Za-z0-9 ._-]{0,99}$')
