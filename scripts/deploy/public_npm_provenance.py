@@ -212,7 +212,7 @@ class Provenance:
                         with body:
                             while chunk := body.read(1024 * 1024):
                                 if (seen == 0 and not redundant and self.mac_native_source is not None
-                                        and chunk.startswith(b'\xcf\xfa\xed\xfe')):
+                                        and chunk[:4] in (b'\xcf\xfa\xed\xfe', b'\xca\xfe\xba\xbe')):
                                     native_saved = tempfile.TemporaryFile()
                                 seen += len(chunk)
                                 require(seen <= entry.size and time.monotonic() < self.deadline)
@@ -385,7 +385,7 @@ class Provenance:
                 continue
             # Metadata is usable only for the same complete public member.
             require(source['files'].get(relative) ==
-                    (row['originalBytes'], row['originalSha256']))
+                    (row['sourceBytes'], row['sourceSha256']))
             try:
                 stream.seek(0)
                 digest, prefix = normalizer(stream, length, row,

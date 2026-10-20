@@ -1,5 +1,6 @@
 """Admit immutable public vendor bytes; never infer publicity from a file name."""
 import hashlib
+import io
 import base64
 from functools import lru_cache
 import json
@@ -139,6 +140,23 @@ def macho_source_record(stream, length, full_sha256):
     stream.seek(0)
     header = stream.read(32)
     require(len(header) == 32)
+    if header[:4] == b'\xca\xfe\xba\xbe':
+        # Only this immutable public fsevents 2.3.3 FAT member is projected.
+        # The ARM64 archive stages its exact ARM slice before ASAR/signing.
+        require(length == 163626 and full_sha256 ==
+                '40f2f51199e4f5fc46fa6b985fb3461bb63e6cd86c62bfa9bcee45ed4438d5fb')
+        stream.seek(0)
+        body = stream.read(length + 1)
+        require(len(body) == length and hashlib.sha256(body).hexdigest() == full_sha256 and
+                struct.unpack_from('>I', body, 4)[0] == 2 and
+                struct.unpack_from('>IIIII', body, 8) == (16777223, 3, 16384, 81088, 14) and
+                struct.unpack_from('>IIIII', body, 28) == (16777228, 0, 98304, 65322, 14))
+        arm = body[98304:]
+        arm_sha256 = hashlib.sha256(arm).hexdigest()
+        require(len(arm) == 65322 and arm_sha256 ==
+                '60ecfd7939025ecf4228a83ffa27d9fc671469a8749075cf0fad10f276ffb651')
+        row = macho_source_record(io.BytesIO(arm), len(arm), arm_sha256)
+        return row | {'sourceBytes': length, 'sourceSha256': full_sha256}
     magic, cpu, subtype, kind, count, size = struct.unpack_from('<IIIIII', header)
     require(magic == 0xfeedfacf and cpu in (0x1000007, 0x100000c) and
             kind in (2, 6, 8) and 0 < count <= 128 and
@@ -168,7 +186,8 @@ def macho_source_record(stream, length, full_sha256):
     digest, observed = macho_prefix(stream, length, row,
                                      original_signature_bytes=original)
     require(observed == offset)
-    return row | {'codePrefixSha256': digest, 'originalSignatureBytes': original}
+    return row | {'codePrefixSha256': digest, 'originalSignatureBytes': original,
+                  'sourceBytes': length, 'sourceSha256': full_sha256}
 
 def original_signature(row):
     key = row['originalSha256']
