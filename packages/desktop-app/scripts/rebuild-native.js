@@ -36,10 +36,15 @@ function publicMacCompilerPolicy() {
     '-fdebug-compilation-dir=/aglit/source'].join(' ');
   const env = { ...process.env };
   for (const name of ['CFLAGS', 'CXXFLAGS']) env[name] = [env[name], flags].filter(Boolean).join(' ');
+  // ld emits N_OSO object paths independently of compiler prefix maps. Strip
+  // only this actual checkout prefix while generating its normal debug map.
+  const linkerFlags = '-Xlinker -oso_prefix -Xlinker ' + quote(fs.realpathSync(repoRoot()) + path.sep);
+  env.LDFLAGS = [env.LDFLAGS, linkerFlags].filter(Boolean).join(' ');
   // Only a digest enters .rebuild-cache.json: never package the actual paths or
   // the caller's compiler environment as cache metadata.
   const cacheKey = crypto.createHash('sha256').update(JSON.stringify({
-    policy: 'public-mac-file-prefix-v1', mappings, CFLAGS: env.CFLAGS, CXXFLAGS: env.CXXFLAGS,
+    policy: 'public-mac-file-prefix-and-oso-v2', mappings,
+    CFLAGS: env.CFLAGS, CXXFLAGS: env.CXXFLAGS, LDFLAGS: env.LDFLAGS,
   })).digest('hex');
   return { env, cacheKey };
 }

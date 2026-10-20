@@ -77,3 +77,21 @@ Unknown paths/versions, mismatched bytes and the same paths on Mac do not inheri
 this admission. No executable is run, downloaded, normalized or re-signed by this
 rule; all other files and normal scanner rules remain unchanged. This is source
 classification support, not a passing full-artifact privacy or release receipt.
+
+
+Public Mac Desktop native addons use the normal compiler prefix mappings and
+Apple linker's `-oso_prefix` for the actual checkout directory. Compiler mappings
+do not change linker-generated N_OSO debug-map object paths: the first normal GL
+rebuild after the compiler-only policy still retained five such private paths.
+The linker receives this prefix through appended `LDFLAGS`, preserving inherited
+link options. The cache digest includes the linker policy and complete effective
+linker flags, so a compiler-only cache cannot skip the corrected rebuild. Existing
+local development, Host and Windows builds retain their original environments.
+This changes normal link inputs, with no post-build stripping or scanner waiver.
+Both generated GL copies and the final signed app still require actual native
+private-path checks and the complete privacy scan.
+
+Apple documents `-oso_prefix` as removal of the specified prefix from generated
+OSO paths in its [linker manual](https://github.com/apple-oss-distributions/ld64/blob/main/doc/man/man1/ld-classic.1).
+The [GYP Make generator](https://github.com/nodejs/gyp-next/blob/main/pylib/gyp/generator/make.py)
+passes inherited `LDFLAGS` to Mac bundle and executable link commands.
