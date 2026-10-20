@@ -124,13 +124,13 @@ function assertDesktopPackageContents({ resourcesPath, platform, arch }) {
   }
 }
 
-function reportBundleSize({ appOutDir, productFilename }) {
-  const appPath = path.join(appOutDir, `${productFilename}.app`);
-  const resourcesPath = path.join(appPath, 'Contents', 'Resources');
+function reportBundleSize({ resourcesPath }) {
   const asarPath = path.join(resourcesPath, 'app.asar');
   const unpackedPath = path.join(resourcesPath, 'app.asar.unpacked');
 
-  const asarSize = fs.existsSync(asarPath) ? fs.statSync(asarPath).size : 0;
+  const asarStat = fs.statSync(asarPath, { throwIfNoEntry: false });
+  if (!asarStat?.isFile()) throw Error('Packaged app.asar is missing or not a file');
+  const asarSize = asarStat.size;
   const unpackedSize = dirSize(unpackedPath);
   const total = asarSize + unpackedSize;
 
