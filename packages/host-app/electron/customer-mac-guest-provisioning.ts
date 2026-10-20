@@ -238,7 +238,7 @@ export function customerGuestInstallCommand(vmId: string, teamId: string, archiv
     '/usr/bin/plutil -insert Label -string ' + shellQuote(label) + ' "$plist"',
     '/usr/bin/plutil -insert ProgramArguments -json "[]" "$plist"',
     '/usr/bin/plutil -insert ProgramArguments.0 -string "$installed/Contents/MacOS/$executable" "$plist"',
-    ...(gitBaseline ? ['/usr/bin/plutil -insert ProgramArguments.1 -string --aglit-runtime-supervisor "$plist"'] : []),
+    ...(baseline ? ['/usr/bin/plutil -insert ProgramArguments.1 -string --aglit-runtime-supervisor "$plist"'] : []),
     '/usr/bin/plutil -insert EnvironmentVariables -json "{}" "$plist"',
     ...Object.entries({
       SERVER_PORT: String(apiPort),
