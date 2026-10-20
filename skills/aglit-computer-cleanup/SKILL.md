@@ -70,9 +70,13 @@ busy. Keep a bounded item ledger; recheck its exact owner immediately before mut
   Never merge unrelated source changes merely to make the checkout disposable.
   Remove one exact checkout with non-force Git. Prune only unused merged local branches
   with verified recovery refs; preserve remote branches and every active/paused owner.
-- Generations: use the existing supported retention collector. Preserve current,
-  required rollback, session/provider/peer pins and deployment/build leases. An unknown
-  pin is protection. Do not independently delete generation, cache or session directories.
+- Generations: retain zero inactive application copies for rollback. The October 20
+  user policy recovers by a fresh deploy. Use the supported collector to retire old
+  app payloads and reconcile their rollback selections after verified handoff.
+  Preserve the current or deliberately paused selected app, actual native helpers,
+  session/provider/peer use and deployment/build leases. An unknown active-use pin
+  requires reconciliation; an old rollback label alone does not require retention.
+  Preserve source, Git history, user data, credentials and small provenance receipts.
 - Tabs and PTYs: use native browser/terminal close with the exact owning task target.
   A quiet shell or old tab is not ownership proof. Preserve user and unknown tabs,
   profiles, credentials, unsaved work, active commands and pending input. Stop exact
@@ -233,8 +237,9 @@ manager, and settle the exact original generated pool after its owning workflow
 is terminal. Do not point an unmanaged install at another owner's mutable store.
 
 The common heavy wrapper checks allocating work at the final spawn boundary,
-including inherited leases: canonical 25 GB reserve plus a default 2 GB start
-margin, with larger reviewed allowances and external output/store/cache roots
+including inherited leases: the canonical operator-selected reserve in
+pipeline-disk-budget.cjs plus a default 2 GB start margin, with larger reviewed
+allowances and external output/store/cache roots
 declared explicitly. This margin is not an operation-size bound or reservation.
 Only actual nonallocating collectors declare --disk-mode maintenance; never
 infer that mode from labels, commands or inherited environment. Preserve unknown
