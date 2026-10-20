@@ -46,8 +46,9 @@ releases from the other targets. This metadata does not alter release admission,
 gates, retries or deployed-commit receipts.
 
 The root page is a simple package list from the authenticated server's closed page
-catalog. A selected pipeline reads only the current package queue report and its
-progression settings. Source, Build and configured deployment boxes show that
+catalog. A selected pipeline reads the current package queue report and its
+progression settings. Native pages also read saved workflows separately. Source,
+Build and configured deployment boxes show the current
 report's actual stages; fresh active stages animate, with reduced-motion support.
 No historical snapshot, source list, device-service status or control request runs.
 
@@ -56,3 +57,29 @@ to a visible tab and after an action or Refresh. Hiding or leaving stops the tim
 and cancels reads. An authentication denial stops automatic reads until reload.
 Progression writes keep the existing operator, CSRF, revision and runner gates.
 Opening or closing the dashboard never starts or cancels a build or deployment.
+
+Desktop and Host always show Canary GitHub release and Production GitHub release
+as their two publication targets, with their exact public repository links. Mac
+and Windows are required build platforms within those targets. The workflow is
+Publish canary →
+Agle tool checks → Publish production → Demo update checks. These are planned
+requirements, not synthetic jobs or deploy controls. A fresh queue report without
+native targets says **Not configured · awaiting native activation**; unavailable
+or stale reporting stays unknown. Actual reported runs remain separate. The
+current report does not identify target OS, so even a completed native run cannot
+prove both-platform coverage or mark the whole package Deployed. Verification
+stages show Checking, Passed or Failed according to their actual reported phase.
+
+Native pages restore the previous Feature acceptance, Host to VM control, Runtime
+sanity check, Device cleanup and Release gates entries, registered team/device
+context (not new deployment destinations), saved progression/rollback settings,
+manual QA/release-window steps and
+historical outcomes. The authenticated `GET /api/pipeline/workflow-history` reads
+only existing saved policies and at most 100 jobs including linked workflows;
+it exposes named outcomes, source and timestamps without raw errors, logs,
+profiles, transports or keys. Historical controls remain read-only and never
+affect the current queue badge. Existing records are neither migrated nor reset.
+This read bypasses retired controller initialization, qualification probes, lease
+expiry and wake logic. Missing tables return unavailable without hydration.
+Current reports and saved history load independently, so either can remain useful
+when the other is unavailable. No retired dispatch/control handler is reattached.
