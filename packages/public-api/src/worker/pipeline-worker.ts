@@ -48,6 +48,11 @@ function renderPipelinePage(c:Context){
 pipelineApp.use('*',async(c,next)=>{const url=new URL(c.req.url);if(c.req.method==='GET'&&url.hostname==='pipelines.aglit.ai'&&url.pathname!=='/pipeline'&&isPipelinePageRequest(url))return renderPipelinePage(c);return next();});
 pipelineApp.get('/pipeline/login', c => renderStandaloneSignIn(c,'Pipelines','/'));
 pipelineApp.get('/pipeline',renderPipelinePage);
+pipelineApp.get('/api/pipeline/workflow-history',c=>{
+  const query=new URL(c.req.url).searchParams,name=query.get('package');
+  if([...query.keys()].some(key=>key!=='package')||query.getAll('package').length!==1||(name!=='desktop-app'&&name!=='host-app'))return c.json({error:'Invalid package scope'},400);
+  return state(c,'workflow-history',{packageName:name});
+});
 pipelineApp.get('/api/pipeline/package-cd', async c => {
   const query = new URL(c.req.url).searchParams, key = query.get('key') ?? 'package-cd:agle';
   if ([...query.keys()].some(name => name !== 'key') || query.getAll('key').length > 1 || !/^package-cd:[a-z0-9][a-z0-9-]{0,63}$/.test(key)) return c.json({error:'Invalid report key'},400);

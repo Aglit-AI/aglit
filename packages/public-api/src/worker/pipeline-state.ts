@@ -1,3 +1,4 @@
+import { readPipelineWorkflowHistory } from './pipeline-workflow-history';
 import {downloadPlatform,isDownloadResource,parseDownloadProducer,downloadProducerMatches,parseDownloadReceipt,type DownloadProducer} from './pipeline-download-release';
 import {parseMobileStores,parseStoreReviewNote,withStoreReviewNotes,type StoreReviewNote} from './pipeline-mobile-stores';
 import { mobileReviewIntent } from './pipeline-mobile-review-intent';
@@ -85,11 +86,12 @@ function priorWebPublicationIsQuarantined(job: PipelineJob, nextSha: string, che
 }
 export class PipelineState {
   private sqlCost: ReturnType<typeof pipelineSqlCost>;
-  private policies:PipelinePolicies;
-  private hostCd:PipelineHostCd;
-  private desktopCd:PipelineDesktopCd;
-  private featureHostProof:PipelineFeatureHostProof;
-  private runnerSockets:PipelineRunnerSockets;
+  private policies!:PipelinePolicies;
+  private hostCd!:PipelineHostCd;
+  private desktopCd!:PipelineDesktopCd;
+  private featureHostProof!:PipelineFeatureHostProof;
+  private runnerSockets!:PipelineRunnerSockets;
+  private initialized=false;
   private nativeMacDesktopQualified=false;
   private nativeWindowsDesktopQualified=false;
   private downloadProducer(resource:unknown,source:unknown):DownloadProducer|undefined {
@@ -111,6 +113,11 @@ export class PipelineState {
   constructor(private ctx: DurableObjectState, private env: PipelineEnv) {
     this.sqlCost=pipelineSqlCost(ctx);
     this.ctx=ctx=this.sqlCost.ctx;
+  }
+  /** Preserve existing initialization for active legacy entry points, never for history reads. */
+  private initialize() {
+    if(this.initialized)return;
+    const ctx=this.ctx,env=this.env;
     this.policies=new PipelinePolicies(ctx);
     this.runnerSockets=new PipelineRunnerSockets(ctx, env, (proof,channel,ticket)=>{
       const job=this.read(proof.jobId),build=channel==='builds';
@@ -212,6 +219,7 @@ export class PipelineState {
         ctx.storage.sql.exec("INSERT INTO pipeline_migrations VALUES ('maintenance-waiters-v1')");
       }
     });
+    this.initialized=true;
   }
   private read(id: string): PipelineJob | undefined {
     const row = [...this.ctx.storage.sql.exec<{ data: string }>('SELECT data FROM jobs WHERE id = ?', id)][0];
@@ -798,17 +806,27 @@ export class PipelineState {
     }
   }
   async acceptRunnerSocket(request: Request, socket: import('@cloudflare/workers-types').WebSocket): Promise<Response | undefined> {
+    this.initialize();
     return this.runnerSockets.accept(request,socket);
   }
   async fetch(request: Request): Promise<Response> {
-    if (request.method === 'GET' && request.headers.get('Upgrade')?.toLowerCase() === 'websocket')
-      return this.runnerSockets.connect(request);
+    if (request.method === 'GET' && request.headers.get('Upgrade')?.toLowerCase() === 'websocket') {
+      this.initialize(); return this.runnerSockets.connect(request);
+    }
     return this.dispatchPayload(await request.json().catch(() => null));
   }
   private dispatchPayload(value: unknown,nativeBuild?:NativeDesktopQualification): Promise<Response> {
     return this.sqlCost.run(value,()=>this.dispatchMeasuredPayload(value,nativeBuild));
   }
   private async dispatchMeasuredPayload(value: unknown,nativeBuild?:NativeDesktopQualification): Promise<Response> {
+    const historical=value as {operation?:string;body?:{packageName?:unknown}} | null;
+    if(historical?.operation==='workflow-history') {
+      const name=historical.body?.packageName;
+      if(name!=='desktop-app'&&name!=='host-app')return Response.json({error:'Invalid package scope'},{status:400});
+      try{return Response.json(readPipelineWorkflowHistory(this.ctx.storage,name));}
+      catch{return Response.json({error:'Saved workflows unavailable'},{status:503});}
+    }
+    this.initialize();
     this.nativeMacDesktopQualified=await this.runnerSockets.nativeMacQualified();
     this.nativeWindowsDesktopQualified=await this.runnerSockets.nativeWindowsQualified();
     const payload = value as {operation?:string;body?:{action?:string;results?:{deviceId:string}[];observations?:{deviceId:string}[]}} | null;
@@ -828,6 +846,7 @@ export class PipelineState {
   }
   async webSocketMessage(socket: import('@cloudflare/workers-types').WebSocket, message: string | ArrayBuffer): Promise<void> {
     // The socket boundary has already parsed and authorized this exact frame.
+    this.initialize();
     await this.runnerSockets.message(socket, message, (operation, body,nativeBuild) => this.dispatchPayload({operation,body},nativeBuild));
   }
   webSocketClose(socket: import('@cloudflare/workers-types').WebSocket, code:number): void { socket.close(code===1000?1000:1001); }
@@ -928,7 +947,7 @@ export class PipelineState {
     });
     return {full:reasons.length===0,headSha:cursor?.head_sha??null,reasons,targets:projected};
   }
-  async alarm(): Promise<void> { return this.sqlCost.run({operation:'alarm'},async()=>{this.expireRunnerLeases(); await this.scheduleCd(); await this.notifyQueuedRunners(); await this.scheduleRunnerWake();}); }
+  async alarm(): Promise<void> { this.initialize(); return this.sqlCost.run({operation:'alarm'},async()=>{this.expireRunnerLeases(); await this.scheduleCd(); await this.notifyQueuedRunners(); await this.scheduleRunnerWake();}); }
   private async handleRequest(payload: unknown,nativeBuild?:NativeDesktopQualification): Promise<Response> {
     try {
       const { operation, body, actor } = payload as { operation: string; body: unknown; actor?: string };

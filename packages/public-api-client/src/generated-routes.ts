@@ -231,6 +231,12 @@ export interface GeneratedPublicApiRoutes {
   "recorded": boolean;
 };
   };
+  '/pipeline/workflow-history': {
+    input: {
+  "package": "desktop-app" | "host-app";
+};
+    output: components['schemas']['PipelineWorkflowHistory'];
+  };
   '/subdomains/register-device': {
     input: components['schemas']['PublicApiDeviceTunnelRegistrationRequest'];
     output: components['schemas']['PublicApiDeviceTunnelTokenResponse'];
@@ -257,7 +263,7 @@ export interface GeneratedPublicApiRoutes {
   };
   '/team/access': {
     input: {} | {
-  "action": "invite" | "retry_invitation";
+  "action": "invite" | "resend_invitation" | "retry_invitation";
   "teamId": string;
   "expectedRevision": number;
   "email": string;
@@ -1026,6 +1032,14 @@ export const GENERATED_PUBLIC_API_ROUTE_SPECS = {
     target: 'api',
     responseKind: 'json',
     requestBodyKeys: ["store","version","build","reason","expectedCheckedAt"],
+  },
+  '/pipeline/workflow-history': {
+    pathTemplate: '/pipeline/workflow-history',
+    method: 'GET',
+    methods: ["GET"],
+    target: 'api',
+    responseKind: 'json',
+    requestBodyKeys: null,
   },
   '/subdomains/register-device': {
     pathTemplate: '/subdomains/register-device',

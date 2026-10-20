@@ -1,4 +1,5 @@
 import type { components } from '@aglit-ai/types/generated/public-api-types';
+import type { PipelinePageRoute } from '../../../pipeline-app/src/contracts';
 import { name as mobilePackage } from '../../../mobile-app/package.json';
 import { name as publicApiPackage } from '../../package.json';
 import { name as webPackage } from '../../../web-app/package.json';
@@ -54,7 +55,15 @@ const packageSummaries:Record<string,string>={
 };
 
 /** Closed shell paths only; API and authorization routes keep their namespace. */
-export const pipelinePageRoutes=pipelineFlows.flatMap(flow=>(flow.packages??[]).map((pkg,index)=>{const name=pkg.pageName??packageName(pkg.packageName);return {name,description:packageSummaries[name]??'',releasePackageName:pkg.deploymentTarget?pkg.packageName:flow.packages?.[0]?.packageName,path:'/'+name,aliases:index===0&&flow.id!==name?['/'+flow.id]:[]};}));
+function nativeReleasePlan(name: string): PipelinePageRoute['nativeRelease'] {
+  if (name !== desktopPackage && name !== hostPackage) return undefined;
+  const repository = 'https://github.com/Aglit-AI/' + packageName(name) + '-release';
+  return { platforms: ['Mac', 'Windows'], canaryUrl: repository + '-canary', productionUrl: repository, stages: [
+    { id: 'canary', label: 'Publish canary' }, { id: 'verify-canary', label: 'Agle tool checks' },
+    { id: 'default', label: 'Publish production' }, { id: 'verify-production', label: 'Demo update checks' },
+  ] };
+}
+export const pipelinePageRoutes: PipelinePageRoute[]=pipelineFlows.flatMap(flow=>(flow.packages??[]).map((pkg,index)=>{const name=pkg.pageName??packageName(pkg.packageName),releasePackageName=pkg.deploymentTarget?pkg.packageName:flow.packages?.[0]?.packageName;return {name,description:packageSummaries[name]??'',releasePackageName,nativeRelease:nativeReleasePlan(releasePackageName??''),path:'/'+name,aliases:index===0&&flow.id!==name?['/'+flow.id]:[]};}));
 export function canonicalPipelinePagePath(path:string):string|null {
   if(path==='/'||path==='/pipeline')return '/';
   const normalized=path.endsWith('/')?path.slice(0,-1):path;
