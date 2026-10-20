@@ -131,6 +131,11 @@ function sourceInspectionInput(source,platform) {
     'packages/shared-ui/src/components/UnmanagedEmployeeSetup.tsx',
     'packages/desktop-app/src/components/aglit/RemoteEmployeeSelector.model.ts',
     'packages/desktop-app/src/components/settings/TeamAccessSettings.tsx',
+    'packages/sdk/LICENSE',
+    'packages/sdk/package.json',
+    'packages/sdk/ruby/aglit-ai-sdk-ruby.gemspec',
+    'packages/sdk/scripts/publish-go.js',
+    'packages/desktop-app/native/windows-audio-capture-helper/WindowsAudioCaptureHelper.csproj',
   ];
   const owned=Object.fromEntries(paths.map(name=>[name,sourceBlob(source,name,2*1024**2).toString('base64')]));
   const builderPatch=platform==='win'?sourceBlob(source,'patches/app-builder-lib@26.15.3.patch',65536).toString('base64'):null;

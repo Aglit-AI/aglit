@@ -1,0 +1,50 @@
+{
+  "kind": "aglit-public-sdk-source-provenance-v1",
+  "rules": [
+    {
+      "role": "sdk-commercial-license-contact",
+      "sourcePath": "packages/sdk/LICENSE",
+      "context": "or contact: licensing@aglit.ai",
+      "contextSha256": "12e6655d3737bfdb86b7e9218efc2cf08701f56c76d5c1934a91195d9dbec9cd",
+      "matchOffset": 12,
+      "matchBytes": 18,
+      "matchSha256": "1555f7262629017ae98c47fb7561624fd2de5bca705985e179eea848df995887"
+    },
+    {
+      "role": "sdk-license-question-contact",
+      "sourcePath": "packages/sdk/LICENSE",
+      "context": "For questions about licensing, contact: licensing@aglit.ai",
+      "contextSha256": "35ce82e3daffa60f66ad50c3466072442f0c8adf203d5e79f58571f9cf0fed43",
+      "matchOffset": 40,
+      "matchBytes": 18,
+      "matchSha256": "1555f7262629017ae98c47fb7561624fd2de5bca705985e179eea848df995887"
+    },
+    {
+      "role": "sdk-package-author-contact",
+      "sourcePath": "packages/sdk/package.json",
+      "context": "  \"author\": \"Aglit AI <support@aglit.ai>\",",
+      "contextSha256": "4d567542956039d265efb90161e32c12ee3dfa4b27ee14aa2f3ce680d150685c",
+      "matchOffset": 23,
+      "matchBytes": 16,
+      "matchSha256": "9dd4471ff7b79193631016c07abfcdc2ce60e91523742c8f5984df12ec6435c3"
+    },
+    {
+      "role": "sdk-ruby-author-contact",
+      "sourcePath": "packages/sdk/ruby/aglit-ai-sdk-ruby.gemspec",
+      "context": "  spec.email         = ['support@aglit.ai']",
+      "contextSha256": "ec427e1616c5c5c4560be3c48ea7896f4feecdff25d1636323d3b4cf2d3c65d6",
+      "matchOffset": 24,
+      "matchBytes": 17,
+      "matchSha256": "0f7678a33f565f7f9a420f81c2e83bd8a64988a80c0f88a00c7b3ec0ca01b906"
+    },
+    {
+      "role": "sdk-go-publish-public-ssh",
+      "sourcePath": "packages/sdk/scripts/publish-go.js",
+      "context": "const repoUrl = process.env.GO_SDK_REPO_URL || 'git@github.com:Aglit-AI/sdk-go.git';",
+      "contextSha256": "572831775cb2fd6ff2ff7e2bed5daf611acd8021c1126841210dfff4ed0a7c2a",
+      "matchOffset": 47,
+      "matchBytes": 15,
+      "matchSha256": "99d5e4d71b9c0f20853b7a0987f191c4288a636eb88ddd5a419fdbca6d3615cd"
+    }
+  ]
+}

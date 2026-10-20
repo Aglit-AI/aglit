@@ -266,6 +266,18 @@
       "matchSha256": "76b3a3ca8dc2b6e9a52929f390b67c0e7e96cb2c71d508b994f1b791e511aaeb"
     },
     {
+      "role": "legacy-release-api-path-check",
+      "category": "developer-profile",
+      "sourcePath": "packages/desktop-app/api/src/services/core/auto-updater-service.ts",
+      "sourceSnippet": "url.pathname.startsWith('/api/users/me/desktop/releases/')",
+      "sourceSnippetSha256": "6d0000d58c7160722271b70e41c867b66797262be08b6a12e8c49ac711213686",
+      "context": ".pathname.startsWith(\"/api/users/me/desktop/releases/\")",
+      "contextSha256": "85d5a780402e0d588e4ee5b6db902551471f8ddc14b7ef4d25410fec256fa7e7",
+      "matchOffset": 26,
+      "matchBytes": 10,
+      "matchSha256": "76b3a3ca8dc2b6e9a52929f390b67c0e7e96cb2c71d508b994f1b791e511aaeb"
+    },
+    {
       "role": "runtime-manager-alias-template",
       "category": "email-address",
       "sourcePath": "packages/public-api/src/worker/team-access-catalog-shared.ts",

@@ -10,7 +10,12 @@ const sourceNames=[SELF,'scripts/deploy/public-electron-windows-provenance.cjs',
  'scripts/deploy/customer-controller-windows-custody.cjs','scripts/deploy/customer-controller-windows-custody.schema.json',
  'scripts/deploy/pipeline-resource-windows-occurrence.cjs','scripts/deploy/windows-electron-inspection.schema.json',
  'scripts/deploy/windows_electron_inspection.py','scripts/deploy/public_electron_windows_sources.py',
- 'scripts/deploy/scan-github-release.py','scripts/deploy/scan-public-native-guest.py','scripts/deploy/public_vendor_provenance.py'];
+ 'scripts/deploy/scan-github-release.py','scripts/deploy/scan-public-native-guest.py','scripts/deploy/public_vendor_provenance.py',
+ 'scripts/deploy/public_windows_runtime_provenance.py','scripts/deploy/public-windows-runtime-provenance.json',
+ 'scripts/deploy/public_sdk_source_provenance.py','scripts/deploy/public-sdk-source-provenance.json',
+ 'scripts/deploy/public_dotnet_component_provenance.py','scripts/deploy/public-dotnet-component-provenance-windows.json',
+ 'scripts/deploy/public_technical_literal_provenance.py','scripts/deploy/public-technical-literal-provenance.json',
+ 'scripts/deploy/public_api_route_provenance.py','scripts/deploy/public_npm_provenance.py'];
 function checkedArgs(script,args){
  need(process.platform==='win32'&&Array.isArray(args)&&args.every(v=>typeof v==='string'&&v.length<=4096&&!/[\x00-\x1f\x7f]/.test(v)));
  if(script==='scan-github-release.py')need((args.length===5||args.length===6&&args[5]==='--allow-unsigned-windows')&&path.isAbsolute(args[0])&&['desktop-app','host-app'].includes(args[1])&&args[2]==='win'&&/^\d+\.\d+\.\d+$/.test(args[3])&&/^[a-f0-9]{40}$/.test(args[4]));
