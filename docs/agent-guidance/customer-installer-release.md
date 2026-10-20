@@ -1235,15 +1235,12 @@ the release environment; do not mutate another checkout's dependencies.
 ## Publish and verify
 
 Keep existing packaged security/native/OAuth smoke gates and source protections.
-After those gates and actual physical download/open/install acceptance, the sole
-publisher uploads the complete versioned artifact set to the separate private R2
-customer namespace `desktop/customer-releases/mac`. The feed owner supplies the
-reviewed feed commit before upload. The metadata response contains asset entries
-and a `tagName`; manifests are fetched as assets, not embedded in metadata.
-Asset routes are pinned to `/versions/<tagName>/assets/<assetName>`. R2 stores
-immutable bytes at `desktop/customer-releases/mac/versions/<tagName>/assets/`
-and a `latest.json` pointer in the customer prefix. Promote its customer latest pointer
-only after verifying the immutable artifact bytes and manifest.
+The existing private customer artifact publisher can retain the complete
+versioned artifact set in the separate R2 namespace `desktop/customer-releases/mac`,
+with immutable bytes and its original publication record. This private operation
+is independent of live installer distribution. Public download discovery and
+version-pinned installer/manifest downloads use qualified GitHub Host releases;
+a private R2 publication never enables an authenticated updater feed or fallback.
 The customer publisher uses the existing Cloudflare credential resolver and shared
 release lease. It rejects existing version objects, incomplete or changed checksums,
 symlinks and invalid manifests before upload. It uploads serially in bounded chunks,
@@ -1268,13 +1265,11 @@ selects their respective profiles. The marker grants no owner or activation auth
 The old dedicated customer bundle remains recognized for isolated-profile compatibility.
 Distribution through the managed rollout must still consume the same reviewed bytes
 and prove configured behavior; changing the bundle identity alone does not establish
-that fleet acceptance. Do not promote `latest-mac.yml` into the legacy desktop/fleet updater feed;
-never write under the legacy `desktop/releases/mac` prefix. The customer feed has
-no GitHub or legacy fallback. A separate GitHub destination requires its own
-verified authorization and configured credentials. The current legacy feed serves
-5.0.81 assets; those bytes do not prove customer readiness.
+that fleet acceptance. Never write under the retired `desktop/releases/mac`
+namespace. Public GitHub publication requires its own verified authorization and
+qualified package contract; private retained artifacts do not establish readiness.
 
-Check authenticated metadata includes the exact DMG and customer manifest, with
+Check public download discovery includes the exact DMG and customer manifest, with
 DMG content type `application/x-apple-diskimage` and matching size. Download the
 published bytes and verify SHA-256; inspect `/download`, sign-in return, actual
 disk-image open/install and fresh owner startup. A source preview, signed bundle,
