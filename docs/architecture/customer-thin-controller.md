@@ -28,6 +28,22 @@ actual output bytes/hashes and admits no native module or arbitrary external
 runtime dependency. Packaging uses that separate dependency-free app directory;
 it never inherits the full production packaging graph or its installation hooks.
 
+The Host updater shares the exact `scripts/deploy/public-release-selection.cjs`
+input with the native public-release contract. Its first-party closure is the
+closed release contract and three named installer/release schemas; its Node
+filesystem/path imports read only the existing protected public-channel
+preference at runtime. The compiler still admits this exact source path rather
+than the deploy-scripts directory. Held frozen-input snapshots, output privacy,
+external dependency, signing and notarization gates remain unchanged.
+
+Sparse Host producer preparation must also include the existing pure
+`packages/desktop-app/scripts/utils/build-info-fingerprint.js` leaf through the
+canonical worktree creator's `--include` option. The Windows release-artifact
+reader imports it even in the shared Mac controller graph. It is already an
+explicit compiler input; including it does not materialize a Desktop runtime or
+require a Desktop build. Keep failed producer checkouts and receipts intact; a
+corrected source build uses a new owned operation with its actual revision.
+
 The standalone signed restore helper retains its original compiled code prefix
 and exactly the virtualization entitlement. Factory relay, viewer, guardian and
 first-desktop observer remain the actual admitted signed bytes before and after
