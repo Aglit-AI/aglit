@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { app, safeStorage } from 'electron';
 import { PROVIDER_MODELS } from '@aglit-ai/types';
-import { LocalAccountVault } from '../../model-proxy-service/src/local-account-vault';
+import { LocalAccountVault } from '../../host-setup-shared/src/native/local-account-vault';
 import type { FileStorageManager } from '../api/src/services/core/file-storage-manager';
 import { createLocalModelAccountsRouter, LocalProviderLoginOwnershipError, publicLocalModelAccountReference } from '../api/src/routers/local-model-accounts-router';
 import { LocalAccountKeyStore } from './local-account-key-store';

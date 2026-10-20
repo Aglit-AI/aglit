@@ -119,3 +119,12 @@ host must also observe closure of every guest UI relay it spawned, including
 failed opens, after normal product detach and before recording cleanup or quit.
 An uncertain owned relay remains a blocker; never clear it or stop the VM to
 manufacture successful qualification.
+
+Native desktop account composition imports the canonical shared vault source
+directly from `host-setup-shared/src/native/local-account-vault`, matching the
+host controller. The model-proxy package retains its compatibility export for
+server consumers; it is not a desktop dependency or build prerequisite. Electron
+cache inputs include the exact shared vault source. Existing frozen sources that
+used the server re-export need the normal model-proxy workspace dependency context
+and `pnpm --filter @aglit-ai/host-setup-shared run build:native`; no alias or stub
+is required, and an already running native job can complete on its frozen source.
