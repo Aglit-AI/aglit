@@ -377,10 +377,14 @@ async function release(config, target, retry, stopped, recovery = {}) {
   let state = fs.existsSync(statusFile) ? JSON.parse(fs.readFileSync(statusFile, 'utf8')) : {};
   let recoveredStage = false;
   const result = () => ({ completed: recoveredStage });
-  const onCommand = recovery.onCommand || recovery.assertAdmission ? () => {
+  const onCommand = () => {
     if (recovery.assertAdmission) recovery.assertAdmission();
     if (recovery.onCommand) state.recovery = recovery.onCommand();
-  } : undefined;
+    // A new native child cannot inherit the previous command's closure proof,
+    // including when optional execution telemetry is unavailable after a crash.
+    state.failureCommandClosed = false;
+    write(statusFile, state);
+  };
   const buildScript = target.buildScript ?? 'build';
   const rootScriptScope = target.rootScriptScope ?? 'all';
   // Preserve default build/scope receipts while binding explicit alternatives.
