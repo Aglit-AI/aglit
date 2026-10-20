@@ -12,6 +12,18 @@ const rows = Object.freeze([
   ['customer-guest-desktop-observer', 'observerSha256', 'observerBytes'],
   ['customer-tart-lifetime', 'lifetimeHelperSha256', 'lifetimeHelperBytes'],
 ]);
+// These authored wire/checkpoint contracts are the compatibility boundary, not
+// the unrelated host UI/backend revision. No generated/native proof is inferred.
+const protocolFiles=Object.freeze([
+  'packages/host-app/electron/customer-mac-factory-consumer.schema.json',
+  'packages/host-app/electron/customer-mac-factory-consumer-v3.schema.json',
+  'packages/host-app/electron/customer-mac-desktop-continuation.schema.json',
+  'packages/host-app/electron/customer-mac-desktop-continuation-v3.schema.json',
+  'packages/host-app/electron/customer-tart-bootstrap-transport.schema.json',
+  'packages/host-app/electron/customer-tart-lifetime.schema.json',
+  'packages/host-app/electron/customer-mac-factory-recovery.schema.json',
+  'packages/host-app/electron/customer-mac-factory-runtime-handoff.schema.json',
+]);
 const denied = () => new Error('Qualified Mac factory catalog and signed native package resources required');
 const stamp = s => [s.dev,s.ino,s.uid,s.gid,s.mode,s.nlink,s.size,s.mtimeMs,s.ctimeMs].join(':');
 function hasHardenedCodeDirectory(display) {
@@ -54,6 +66,29 @@ function nativeHelper(file) {
       arch.error || arch.status !== 0 || arch.stdout.trim() !== 'arm64' ||
       !hasHardenedCodeDirectory(display.stderr)) throw denied();
 }
+function admitFactoryHostCompatibility(factorySourceCommit,hostSourceCommit){
+  if(![factorySourceCommit,hostSourceCommit].every(value=>typeof value==='string'&&/^[a-f0-9]{40}$/.test(value)))throw denied();
+  if(factorySourceCommit===hostSourceCommit)return()=>{};
+  const root=path.resolve(__dirname,'../..');
+  const git=args=>{
+    const result=spawnSync('/usr/bin/git',['--no-optional-locks','-c','core.hooksPath=/dev/null','-C',root,...args],
+      {encoding:null,timeout:30000,maxBuffer:1048576,stdio:['ignore','pipe','ignore'],
+       env:{...process.env,GIT_NO_REPLACE_OBJECTS:'1',GIT_GRAFT_FILE:'/dev/null',GIT_NO_LAZY_FETCH:'1',GIT_TERMINAL_PROMPT:'0',GIT_CONFIG_GLOBAL:'/dev/null',GIT_CONFIG_SYSTEM:'/dev/null',GIT_CONFIG_NOSYSTEM:'1'}});
+    if(result.error||result.signal||result.status!==0)throw denied();return result.stdout;
+  };
+  if(git(['rev-parse','HEAD']).toString('utf8').trim()!==hostSourceCommit||git(['cat-file','-t',factorySourceCommit]).toString('utf8').trim()!=='commit')throw denied();
+  git(['merge-base','--is-ancestor',factorySourceCommit,hostSourceCommit]);
+  const contracts=protocolFiles.map(relative=>{
+    const current=git(['show',hostSourceCommit+':'+relative]),original=git(['show',factorySourceCommit+':'+relative]);
+    if(current.length<1||current.length>262144||!current.equals(original))throw denied();
+    return{file:path.join(root,relative),bytes:current.length,sha256:createHash('sha256').update(current).digest('hex')};
+  });
+  const assertSource=()=>{
+    if(git(['rev-parse','HEAD']).toString('utf8').trim()!==hostSourceCommit)throw denied();
+    for(const item of contracts)read(item.file,item.bytes,item.sha256);
+  };
+  assertSource();return assertSource;
+}
 function admitCustomerMacFactoryBundle(manifestPath, sourceCommit, parsers) {
   if (process.platform !== 'darwin' || process.arch !== 'arm64' || typeof manifestPath !== 'string' ||
       !path.isAbsolute(manifestPath) || /[\0\r\n]/.test(manifestPath) || path.basename(manifestPath) !== 'customer-mac-factory-bundle.json' ||
@@ -70,7 +105,7 @@ function admitCustomerMacFactoryBundle(manifestPath, sourceCommit, parsers) {
         (rule.type === 'string' && (typeof value !== 'string' || !new RegExp(rule.pattern).test(value))) ||
         (rule.type === 'integer' && (!Number.isSafeInteger(value) || value < rule.minimum || value > rule.maximum))) throw denied();
   }
-  if (manifest.sourceCommit !== sourceCommit) throw denied();
+  const assertCompatibility=admitFactoryHostCompatibility(manifest.sourceCommit,sourceCommit);
   const parent = path.dirname(manifestPath);
   const snapshots = rows.map(([leaf,digest,bytes]) => ({
     from: path.join(parent,leaf), to: leaf, bytes: manifest[bytes], sha256: manifest[digest],
@@ -84,6 +119,7 @@ function admitCustomerMacFactoryBundle(manifestPath, sourceCommit, parsers) {
       !catalog.lifetimeHelper || catalog.lifetimeHelper.sha256 !== manifest.lifetimeHelperSha256 ||
       catalog.lifetimeHelper.bytes !== manifest.lifetimeHelperBytes) throw denied();
   const assertSource = () => {
+    assertCompatibility();
     if (!read(manifestPath,manifestBytes.length).equals(manifestBytes)) throw denied();
     for (const row of snapshots) { read(row.from,row.bytes,row.sha256); if (row.to !== rows[0][0]) nativeHelper(row.from); }
   };
@@ -120,4 +156,4 @@ function admitCustomerMacFactoryBundle(manifestPath, sourceCommit, parsers) {
     },
   });
 }
-module.exports = { admitCustomerMacFactoryBundle, hasHardenedCodeDirectory, customerMacPublisherRequirement: publisher };
+module.exports = { admitCustomerMacFactoryBundle, admitFactoryHostCompatibility, hasHardenedCodeDirectory, customerMacPublisherRequirement: publisher };

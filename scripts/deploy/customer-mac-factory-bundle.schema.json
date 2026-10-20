@@ -7,7 +7,7 @@
   "required": ["kind", "sourceCommit", "catalogSha256", "catalogBytes", "transportHelperSha256", "transportHelperBytes", "vncHelperSha256", "vncHelperBytes", "observerSha256", "observerBytes", "lifetimeHelperSha256", "lifetimeHelperBytes"],
   "properties": {
     "kind": { "const": "aglit-customer-mac-factory-bundle-v1" },
-    "sourceCommit": { "type": "string", "pattern": "^[0-9a-f]{40}$" },
+    "sourceCommit": { "type": "string", "pattern": "^[0-9a-f]{40}$", "description": "Original factory qualification tooling source. A later host requires explicit committed protocol compatibility; never relabel this source." },
     "catalogSha256": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
     "catalogBytes": { "type": "integer", "minimum": 1, "maximum": 65536 },
     "transportHelperSha256": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
