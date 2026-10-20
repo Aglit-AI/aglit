@@ -68,9 +68,17 @@ function readAsarInventory(asarPath, onFile = () => {}) {
 function assertDesktopPackageContents({ resourcesPath, platform, arch }) {
   const forbidden = filename => {
     const name = filename.replace(/\\/g, '/');
+    const nativeBuild = platform === 'win32' &&
+      /(^|\/)node_modules\/(?:@hurdlegroup\/robotjs|gl)\/build\/(.+)$/i.exec(name);
+    const nativeBuildMetadata = nativeBuild && (
+      /^Release\/obj(?:\/|$)/i.test(nativeBuild[2]) ||
+      /\.(?:iobj|ipdb|obj|pdb|ilk|exp|lib|sln|gypi|tlog|lastbuildstate|vcxproj(?:\.(?:filters|user))?)$/i.test(nativeBuild[2]) ||
+      /(^|\/)(?:Makefile|[^/]+\.mk)$/i.test(nativeBuild[2])
+    );
     return /(^|\/)node_modules\/@github\/copilot(?:-[^/]+)?(?:\/|$)/.test(name) ||
       name.startsWith('dist-electron/desktop-app/scripts/vendor/@ffmpeg-installer/') ||
       (platform !== 'win32' && /^dist-electron\/desktop-app\/native\/.*\.(exe|dll)$/i.test(name)) ||
+      nativeBuildMetadata ||
       /(^|\/)node_modules\/cytoscape-fcose\/demo\//.test(name);
   };
   const check = filename => {
@@ -97,6 +105,11 @@ function assertDesktopPackageContents({ resourcesPath, platform, arch }) {
       }
     };
     if (platform !== 'win32') walk(native);
+    if (platform === 'win32') {
+      for (const packageName of ['@hurdlegroup/robotjs', 'gl']) {
+        walk(`node_modules/${packageName}/build`);
+      }
+    }
   }
   const targetArch = ({ 1: 'x64', 3: 'arm64', x64: 'x64', arm64: 'arm64' })[arch];
   if (targetArch) {

@@ -262,6 +262,18 @@ config.files.push(
   '!dist-electron/desktop-app/scripts/vendor/@ffmpeg-installer/**',
   '!**/node_modules/cytoscape-fcose/demo/**'
 );
+if (process.platform === 'win32') {
+  // Native loaders need the compiled .node/DLL payload, not the compiler's
+  // projects, object files or logs containing this build machine's paths.
+  // Keep these in the initial file set, before the resource mappings below.
+  for (const packageName of ['@hurdlegroup/robotjs', 'gl']) {
+    config.files.push(
+      `!**/node_modules/${packageName}/build/Release/obj{,/**}`,
+      `!**/node_modules/${packageName}/build/**/*.{iobj,ipdb,obj,pdb,ilk,exp,lib,sln,gypi,tlog,lastbuildstate,vcxproj,vcxproj.filters,vcxproj.user}`,
+      `!**/node_modules/${packageName}/build/**/{Makefile,*.mk}`
+    );
+  }
+}
 if (process.platform !== 'win32') {
   config.files.push('!dist-electron/desktop-app/native/**/*.exe',
     '!dist-electron/desktop-app/native/**/*.dll',
