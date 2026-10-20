@@ -84,6 +84,9 @@ def _types_member(source_path, member, platform):
         return False
     root = 'Contents/Resources/app.asar.unpacked/' if platform == 'mac' else 'resources/app.asar.unpacked/'
     logical = member.removeprefix(root)
+    if (platform == 'mac' and source_path == 'packages/types/schema/api.openapi.yaml'
+            and logical == 'node_modules/@aglit-ai/sdk/dist/schema/api.openapi.yaml'):
+        return True
     members = {
         'packages/types/schema/api.openapi.yaml': (
             'dist/generated/tool-schemas.js', 'schema/api.openapi.yaml',
