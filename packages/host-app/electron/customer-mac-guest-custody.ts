@@ -1,5 +1,5 @@
 import {readFactoryHostGuestState,factoryEnrollmentDigest,type FactoryHostGuestState} from './customer-mac-host-update-guest';
-import type {CustomerTartUpdateTarget} from './customer-tart-lifetime';
+import type {CustomerTartUpdateTarget,CustomerTartWarmTarget} from './customer-tart-lifetime';
 import { execFile, spawn, type ChildProcess } from 'node:child_process';
 import { CustomerMacFactoryConsumer } from './customer-mac-factory-consumer';
 import { sealCustomerMacPublisherBundle } from './customer-mac-publisher-custody';
@@ -89,6 +89,7 @@ export class CustomerMacGuestCustody implements NativeCustomerGuestCustody {
   private hostUpdateAttempted=false;
   private continuedPrevious?:StoredFactoryEnrollment;
   private continuedComplete=false;
+  private continuationPublishing=false;
   private factoryIssued?: { runtime: NativeCustomerMacFactoryRuntime; saved: StoredFactoryEnrollment };
   private factoryIssuing?: Promise<StoredFactoryEnrollment | undefined>;
   constructor(private readonly deps: CustomerMacGuestCustodyDependencies) {
@@ -498,7 +499,7 @@ export class CustomerMacGuestCustody implements NativeCustomerGuestCustody {
       throw new Error('Original live factory enrollment required; stopped or expired VMs remain preserved');
     await this.scope(saved.owner, saved.hostEnrollmentId); await issued.runtime.assertLive();
     const current = await this.deps.storage.get<unknown>(factoryRuntimeNamespace, issued.runtime.vmId);
-    if (canonicalDesktopJson(current) !== canonicalDesktopJson(this.continuedPrevious??saved)) throw new Error('Original factory activation metadata changed');
+    if (canonicalDesktopJson(current) !== canonicalDesktopJson(this.continuedPrevious??saved)&&!(this.continuationPublishing&&canonicalDesktopJson(current)===canonicalDesktopJson(saved))) throw new Error('Original factory activation metadata changed');
     await this.verifyPublisher();
     if (saved.installedAsarSha256 !== this.installedDigest || saved.artifact.file !== path.resolve(saved.artifact.file) ||
         !saved.artifact.file.startsWith(this.root + path.sep) || await this.digest(saved.artifact.file, true) !== saved.artifact.sha256)
@@ -509,6 +510,32 @@ export class CustomerMacGuestCustody implements NativeCustomerGuestCustody {
     if(!await this.factory.continueHostUpdate())return undefined;
     const enrollment=await this.ensureFactoryEnrollment();if(!enrollment||!this.factoryIssued?.runtime.continuedForUpdate)throw new Error('Original native update capability required');return enrollment;
   }
+  async standbyHostUpdate(requestId:string):Promise<Readonly<NativeCustomerGuestEnrollment>>{
+    if(!await this.factory.standbyHostUpdate(requestId))throw new Error('Original warm native update required');
+    const enrollment=await this.ensureFactoryEnrollment();if(!enrollment||!this.factoryIssued?.runtime.warmForUpdate)throw new Error('Original warm native update required');return enrollment;
+  }
+  isWarmHostUpdate(enrollment:NativeCustomerGuestEnrollment):boolean{return Boolean(this.factoryIssued?.runtime.warmForUpdate&&canonicalDesktopJson(enrollment)===canonicalDesktopJson(this.factoryIssued.saved));}
+  async readWarmHostIdentity(){
+    const issued=this.factoryIssued;if(!issued)throw new Error('Original live factory enrollment required');
+    await this.assertFactoryLive(issued.saved);
+    const state=this.configurationStates.get(issued.saved.revision),agentId=issued.runtime.continuation?.rootAgentId??state?.agentId;
+    if(!agentId)throw new Error('Original configured guest required');
+    const observed=await this.observeHostUpdate(issued.saved,agentId);
+    const saved=issued.saved,owner=saved.owner;
+    // Native session and controller app.asar legitimately change at transfer;
+    // original VM/account/revision/artifact/provenance and guest state do not.
+    const enrollmentIdentitySha256=createHash('sha256').update(canonicalDesktopJson({owner:{uid:owner.uid,hostBinding:owner.hostBinding,installationId:owner.installationId},hostEnrollmentId:saved.hostEnrollmentId,restoreId:saved.restoreId,revision:saved.revision,options:saved.options,artifact:saved.artifact,publisherTeamId:saved.publisherTeamId,factoryProvenance:saved.factoryProvenance})).digest('hex');
+    return {vmId:issued.runtime.vmId,restoreId:issued.runtime.restoreId,enrollmentIdentitySha256,bootSessionUuid:observed.bootSessionUuid,guestStateSha256:observed.guestStateSha256,rootAgentId:observed.agentId};
+  }
+  async prepareWarmHostUpdate(target:CustomerTartWarmTarget,assertAdmission:()=>Promise<void>){
+    const enrollment=await this.inspectHostUpdate();await this.factory.assertWarmHostUpdateSupported();
+    const identity=await this.readWarmHostIdentity();
+    const held=await this.factory.prepareWarmHostUpdate(target,{bootSessionUuid:identity.bootSessionUuid,enrollmentSha256:factoryEnrollmentDigest(enrollment),guestStateSha256:identity.guestStateSha256,rootAgentId:identity.rootAgentId},async()=>{await assertAdmission();this.hostUpdateAttempted=true;});
+    this.hostUpdateHeld=true;clearInterval(this.poll);return held;
+  }
+  async assertWarmHostUpdateSupported(){await this.factory.assertWarmHostUpdateSupported();}
+  async warmHostStatus(){return this.factory.warmHostStatus();}
+  async commitWarmHostUpdate(candidatePid:number,proofSha256:string){await this.factory.commitWarmHostUpdate(candidatePid,proofSha256);}
   isPreservedHostUpdate(enrollment:NativeCustomerGuestEnrollment):boolean{
     return Boolean(this.factoryIssued&&canonicalDesktopJson(enrollment)===canonicalDesktopJson(this.factoryIssued.saved)&&(this.hostUpdateHeld||this.hostUpdateAttempted||this.factoryIssued.runtime.continuedForUpdate&&!this.continuedComplete));
   }
@@ -520,9 +547,10 @@ export class CustomerMacGuestCustody implements NativeCustomerGuestCustody {
     if(observed.bootSessionUuid!==issued.runtime.continuation!.bootSessionUuid||observed.guestStateSha256!==issued.runtime.continuation!.guestStateSha256)throw new Error('Original guest changed during native update; VM remains held');
     const previous=this.continuedPrevious;
     if(canonicalDesktopJson(await this.deps.storage.get(factoryRuntimeNamespace,enrollment.options.vmId))!==canonicalDesktopJson(previous))throw new Error('Original enrollment changed during native update');
+    this.continuationPublishing=true;
     await this.deps.storage.put(factoryRuntimeNamespace,enrollment.options.vmId,issued.saved);
-    try{await this.factory.completeHostUpdate();this.continuedPrevious=undefined;this.continuedComplete=true;}
-    catch(error){if(canonicalDesktopJson(await this.deps.storage.get(factoryRuntimeNamespace,enrollment.options.vmId))===canonicalDesktopJson(issued.saved))await this.deps.storage.put(factoryRuntimeNamespace,enrollment.options.vmId,previous);throw error;}
+    try{await this.factory.completeHostUpdate();this.continuedPrevious=undefined;this.continuedComplete=true;this.continuationPublishing=false;}
+    catch(error){if(!issued.runtime.warmForUpdate&&canonicalDesktopJson(await this.deps.storage.get(factoryRuntimeNamespace,enrollment.options.vmId))===canonicalDesktopJson(issued.saved))await this.deps.storage.put(factoryRuntimeNamespace,enrollment.options.vmId,previous);throw error;}
   }
   async inspectHostUpdate(){
     const issued=this.factoryIssued;if(!issued||this.busy||this.setupOpening||this.hostUpdateHeld||this.hostUpdateAttempted)throw new Error('Original factory guest is not idle');

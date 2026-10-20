@@ -22,6 +22,7 @@ export interface NativeCustomerMacFactoryRuntime {
   /** Set only after a stopped original VM received a fresh native lifetime and desktop proof. */
   readonly recovered?: true;
   readonly continuedForUpdate?:true;
+  readonly warmForUpdate?:true;
   readonly continuation?:Readonly<CustomerTartLifetimeContext>;
   assertLive(): Promise<void>;
   privateAddress(signal?: AbortSignal): Promise<string>;

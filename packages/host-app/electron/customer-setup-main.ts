@@ -42,6 +42,7 @@ export function mountCustomerSetup(deps: {
     selectedAccountId: string; browserAccountId?: string; employeeName: string; systemPrompt: string; model: string }) => Promise<{ close(): Promise<void>; configuration: Promise<{ agentId: string }> }>;
   window: () => BrowserWindow | null;
   origin: string;
+  active?():boolean;
   status(): LocalMacGuestStatus;
   startGuest(options: LocalMacGuestOptions): Promise<unknown>;
   stopGuest(): Promise<unknown>;
@@ -158,7 +159,7 @@ export function mountCustomerSetup(deps: {
         typeof (fields.input as Record<string, unknown>).sshUser !== 'string' ||
         !/^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/.test((fields.input as { sshUser: string }).sshUser)))
       throw new Error('Enter the username created inside your mini computer');
-    if(hostUpdatePreparing&&!['state','read-resources'].includes(fields.action as string))throw Error('Original Host update is pending');
+    if((deps.active?.()===false||hostUpdatePreparing)&&!['state','read-resources'].includes(fields.action as string))throw Error('Original Host update is pending');
     const scope = await principal();
     const assertOwner = async () => {
       if (window.isDestroyed() || window.webContents.isDestroyed() || !isCustomerHostSetupRequestEntry(window.webContents.getURL(), entry, fields.action))
@@ -300,6 +301,16 @@ export function mountCustomerSetup(deps: {
   };
   app.once('will-quit', dispose);
   return { principal, custody, authority, dispose,
+    async standbyHostUpdate(requestId:string){const enrollment=await custody.standbyHostUpdate(requestId);await deps.startGuest(enrollment.options);return true;},
+    async readWarmHostIdentity(){return custody.readWarmHostIdentity();},
+    async prepareWarmHostUpdate(target:import('./customer-tart-lifetime').CustomerTartWarmTarget,assertAdmission:()=>Promise<void>){
+      assertFactoryUpdateIdle();hostUpdatePreparing=true;let attempted=false;
+      try{return await custody.prepareWarmHostUpdate(target,async()=>{assertFactoryUpdateIdle(true);await assertAdmission();assertFactoryUpdateIdle(true);attempted=true;});}
+      catch(error){if(!attempted)hostUpdatePreparing=false;throw error;}
+    },
+    async commitWarmHostUpdate(candidatePid:number,proofSha256:string){await custody.commitWarmHostUpdate(candidatePid,proofSha256);},
+    async assertWarmTransferred(requestId:string,candidatePid:number){const status=await custody.warmHostStatus();if(status.requestId!==requestId||status.candidatePid!==candidatePid||status.phase!=='active')throw Error('Original native warm transfer is not active');},
+    async assertWarmHostUpdateSupported(){assertFactoryUpdateIdle();await custody.assertWarmHostUpdateSupported();},
     async continueHostUpdate(){const enrollment=await custody.continueHostUpdate();if(!enrollment)return false;await deps.startGuest(enrollment.options);return true;},
     async inspectFactoryHostUpdate(){assertFactoryUpdateIdle();const value=await custody.inspectHostUpdate();assertFactoryUpdateIdle();return value;},
     async prepareFactoryHostUpdate(target:{sourceCommit:string;version:string},assertAdmission:()=>Promise<void>){

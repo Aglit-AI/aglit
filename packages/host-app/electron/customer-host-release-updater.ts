@@ -1,6 +1,8 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { createPublicReleaseSelection } from '../../../scripts/deploy/public-release-selection.cjs';
+import {generationPrivateRead} from './customer-host-generation-native';
+import {parseHostGenerationTicket} from './customer-host-generation-contract';
 import { createHash, randomUUID } from 'node:crypto';
 import { assetNames, releaseAssetNames, parseReceipt, updater, publicReleaseUrl, type ReleaseReceipt } from '../../../scripts/deploy/github-package-contract.cjs';
 
@@ -113,7 +115,7 @@ export type HostReleaseStatus = { phase:'checking'|'current'|'downloading'|'read
 
 // Verified downloads remain pending until the main-owned native installer admits an idle update.
 export function startHostReleasePolling(deps:{
-  profile:string; version:string; platform:'mac'|'win'; assertOwner():void;
+  profile:string; version:string; platform:'mac'|'win'; assertOwner():void|Promise<void>;
   status(value:HostReleaseStatus):void;
   apply?(update:{receipt:ReleaseReceipt;file:string;repository:string}):Promise<'busy'|'unsupported'|'applying'>;
 }) {
@@ -139,7 +141,7 @@ export function startHostReleasePolling(deps:{
   }
   async function cache(receipt:ReleaseReceipt) {
     if(stopped.signal.aborted)throw Error('Host update fetch stopped');
-    const asset=receipt.assets[0],key=JSON.stringify(receipt);
+    const asset=receipt.assets.find(row=>row.name.endsWith('.zip'));if(!asset)throw Error('Public Host update ZIP required');const key=JSON.stringify(receipt);
     if(verified?.key===key){const stat=await fs.promises.lstat(verified.file).catch(()=>undefined);if(stat?.isFile()&&!stat.isSymbolicLink()&&stat.nlink===1&&stamp(stat)===verified.stamp)return;}
     if(asset.size>4*1024**3)throw Error('Host update exceeds size limit');
     const root=path.join(deps.profile,selectedRepository()===HOST_RELEASE_REPO?'public-host-updates':'public-host-updates-canary'),release=path.join(root,'v'+receipt.version);
@@ -169,11 +171,11 @@ export function startHostReleasePolling(deps:{
           await output.sync();
         } finally { await output.close();await reader.cancel(); }
         await verify(partial,asset);
-        deps.assertOwner();if(stopped.signal.aborted)throw Error('Host update fetch stopped');
+        await deps.assertOwner();if(stopped.signal.aborted)throw Error('Host update fetch stopped');
         await fs.promises.rename(partial,file);
       } finally { await fs.promises.rm(partial,{force:true}); }
     }
-    deps.assertOwner();if(stopped.signal.aborted)throw Error('Host update fetch stopped');
+    await deps.assertOwner();if(stopped.signal.aborted)throw Error('Host update fetch stopped');
     try { await fs.promises.writeFile(record,bytes,{flag:'wx',mode:0o600}); }
     catch(error){if((error as NodeJS.ErrnoException).code!=='EEXIST'||await fs.promises.readFile(record,'utf8')!==bytes)throw error;}
     verified={key,file,stamp:stamp(await fs.promises.lstat(file)),receipt};
@@ -182,16 +184,18 @@ export function startHostReleasePolling(deps:{
     if(active||stopped.signal.aborted)return;
     active=true;
     try {
-      deps.assertOwner();report({phase:'checking'});
+      await deps.assertOwner();report({phase:'checking'});
       const candidate=await publicHostRelease(deps.platform,selectedRepository());
       const compare=(a:string,b:string)=>{const left=a.split('.').map(Number),right=b.split('.').map(Number);for(let i=0;i<3;i++)if(left[i]!==right[i])return left[i]-right[i];return 0;};
       // Latest can move backwards when the other platform publishes. Keep the
       // highest verified pending installer and recheck its cached bytes as usual.
       const receipt=verified&&compare(candidate.receipt.version,verified.receipt.version)<0?verified.receipt:candidate.receipt,version=receipt.version;
-      deps.assertOwner();if(stopped.signal.aborted)return;
+      await deps.assertOwner();if(stopped.signal.aborted)return;
       if(compare(version,deps.version)<=0){report({phase:'current'});return;}
+      const pending=path.join(deps.profile,'host-generation-pending.json');
+      if(fs.existsSync(pending)){const ticket=parseHostGenerationTicket(JSON.parse(generationPrivateRead(pending).toString('utf8')));if(ticket.version!==deps.version){report({phase:'pending',version:ticket.version});return;}}
       report({phase:'downloading',version});await cache(receipt);
-      deps.assertOwner();if(stopped.signal.aborted)return;
+      await deps.assertOwner();if(stopped.signal.aborted)return;
       if(!deps.apply){report({phase:'ready',version});return;}
       const result=await deps.apply({receipt,file:verified!.file,repository:selectedRepository()});
       report({phase:result==='busy'?'pending':result,version});
