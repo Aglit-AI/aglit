@@ -37,6 +37,14 @@ function configAt(file) {
   return config;
 }
 const git = (directory, args) => execFileSync('git', args, { cwd: directory, encoding: 'utf8', timeout: 60000, maxBuffer: 8 * 1024 * 1024 }).trim();
+function protectWorkspace(directory) {
+  if (git(directory, ['rev-parse', '--show-toplevel']) !== fs.realpathSync(directory)) throw Error('Target directory must be a dedicated Git checkout root');
+  const gitDirectory = git(directory, ['rev-parse', '--path-format=absolute', '--git-dir']);
+  const commonDirectory = git(directory, ['rev-parse', '--path-format=absolute', '--git-common-dir']);
+  if (gitDirectory !== commonDirectory && !fs.existsSync(path.join(gitDirectory, 'locked'))) {
+    git(directory, ['worktree', 'lock', '--reason', 'Persistent package CD source and build cache', directory]);
+  }
+}
 function write(file, value) {
   const temporary = `${file}.${process.pid}.tmp`;
   fs.writeFileSync(temporary, `${JSON.stringify(value, null, 2)}\n`, { mode: 0o600 });
@@ -110,6 +118,8 @@ async function readGate(config, target, stage) {
   } catch { return observation; }
 }
 async function release(config, target, retry, stopped) {
+  const directory = target.directory;
+  protectWorkspace(directory);
   const statusFile = path.join(config.stateDirectory, `${target.id}.json`);
   const save = async () => { write(statusFile, state); await publishReport(config); };
   let state = fs.existsSync(statusFile) ? JSON.parse(fs.readFileSync(statusFile, 'utf8')) : {};
@@ -125,8 +135,6 @@ async function release(config, target, retry, stopped) {
   // Observe even idle/unaffected targets, without creating a pending release.
   state.gateObservations = await Promise.all(target.stages.map(stage => readGate(config, target, stage)));
   await save();
-  const directory = target.directory;
-  if (git(directory, ['rev-parse', '--show-toplevel']) !== fs.realpathSync(directory)) throw Error('Target directory must be a dedicated Git checkout root');
   if (git(directory, ['status', '--porcelain', '--untracked-files=normal'])) throw Error(`${target.id}: source directory has uncommitted files`);
   if (!resuming) git(directory, ['pull', '--ff-only', 'origin', config.branch]);
   const sha = git(directory, ['rev-parse', 'HEAD']);
@@ -221,4 +229,4 @@ async function main() {
   } finally { lock.close(); }
 }
 if (require.main === module) main().catch(error => { console.error(error.message); process.exitCode = 1; });
-module.exports = { configAt, affected, publishReport, readGate };
+module.exports = { configAt, affected, publishReport, readGate, protectWorkspace };
