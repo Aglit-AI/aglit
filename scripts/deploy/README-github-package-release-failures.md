@@ -13,19 +13,19 @@ their fixed internal boundary without including the input or parser message.
 The diagnostic is best-effort and never replaces the original exception, return,
 exit failure or closed `Release check:` category. It does not authorize a retry,
 alternate credentials, uploads, promotion or any bypass of source, asset,
-privacy, signing, inventory, freshness or platform-pointer checks. GitHub-hosted
+privacy, signing, inventory or platform-pointer checks. GitHub-hosted
 access and transport can differ from an operator's read-only candidate audit;
 an intact candidate alone does not prove the independent workflow can read it.
 
-Publishing a new target platform now runs the same source-freshness predicate
-before candidate downloads and retains the immediately-before-public-write
-check. Verification and recovery of an already public target platform keep
-their original full inspection and canonical publication/pointer validation;
-receipt-name presence skips only the additional early check and grants no
-admission. The final public release is still read again after inspection. A
-known superseded or unverifiable new source stops before payload download;
-the later check still protects against changes during inspection. An actual
-release build must freeze the reviewed integration result/current source. A
-merged feature branch head can omit runtime changes integrated after that head.
-Preserve rejected candidates and rebuild normally from the reviewed source;
-never relabel an existing artifact or change its source/dirty metadata.
+This change preserves the reviewed admitted-frozen-plan policy from
+`58373478d3f`: an admitted source finishes its existing release plan after
+inspection, and newer source runs afterwards. It adds no freshness gate or
+workflow mode. Verification and already-public platform recovery keep their
+original inspection, canonical publication and pointer validation. The final
+public release is still read again after inspection.
+
+When a task requires current runtime changes, freeze the reviewed integration
+result/current source for the actual release build. A merged feature branch
+head can omit runtime changes integrated after that head. Preserve earlier
+candidates and rebuild normally for those required changes; never relabel an
+existing artifact or change its source/dirty metadata.

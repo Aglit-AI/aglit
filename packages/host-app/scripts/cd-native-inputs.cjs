@@ -78,10 +78,12 @@ async function dependencies({source,revision,stateDirectory,run,environment}){
  }
  for(const name of ['user.npmrc','global.npmrc']){const file=path.join(tools,name);try{fs.writeFileSync(file,'',{flag:'wx',mode:0o600});}catch(error){if(error.code!=='EEXIST')throw error;}if(bytes(file,1,0).length!==0)fail();}
  Object.assign(env,{XDG_CONFIG_HOME:path.join(tools,'config'),XDG_CACHE_HOME:path.join(tools,'cache'),XDG_DATA_HOME:path.join(tools,'data'),XDG_STATE_HOME:path.join(tools,'state'),NPM_CONFIG_USERCONFIG:path.join(tools,'user.npmrc'),NPM_CONFIG_GLOBALCONFIG:path.join(tools,'global.npmrc'),NPM_CONFIG_CACHE:path.join(tools,'npm-cache'),npm_config_manage_package_manager_versions:'false',CI:'1',AGLIT_LOW_RESOURCE_NICE:'19'});
- const pm=require('../../../scripts/deploy/native-package-manager.cjs').nativePackageManager('pnpm');
+ const nativePnpm=require('../../../scripts/deploy/bootstrap-host-mac-pnpm.cjs');let pm;
+ const queued=(directory,args,childEnv)=>{if(pm)nativePnpm.select(tools);return run(process.execPath,[path.join(source,'scripts/deploy/with-heavy-deploy-lease.js'),'--label','package-cd-host-mac','--',process.execPath,path.join(source,'scripts/dev/low-resource-run.js'),'--',...args],{cwd:directory,env:childEnv,stdio:'inherit',shell:false});};
+ await queued(tools,[process.execPath,path.join(source,'scripts/deploy/bootstrap-host-mac-pnpm.cjs'),'--source',source,'--revision',revision,'--tools',tools],nativePnpm.resourceEnvironment(env));
+ pm=nativePnpm.select(tools);env.PATH=path.dirname(pm.executable)+path.delimiter+(env.PATH||'');
  const version=execFileSync(pm.executable,[...pm.args,'--version'],{cwd:tools,env,encoding:'utf8',stdio:['ignore','pipe','ignore'],timeout:20000}).trim();
  if(JSON.parse(fs.readFileSync(path.join(source,'package.json'))).packageManager!=='pnpm@'+version)fail();
- const queued=(directory,args,childEnv)=>run(process.execPath,[path.join(source,'scripts/deploy/with-heavy-deploy-lease.js'),'--label','package-cd-host-mac','--',process.execPath,path.join(source,'scripts/dev/low-resource-run.js'),'--',...args],{cwd:directory,env:childEnv,stdio:'inherit',shell:false});
  // Selected controllers contain source only. Provision the sole parser into
  // protected state before deriving the frozen Host graph; never borrow modules.
  const dependencyRoot=await require('./cd-native-yaml.cjs').provision({source,revision,tools,environment:env,queued,packageManager:pm});
@@ -94,6 +96,6 @@ async function dependencies({source,revision,stateDirectory,run,environment}){
  // checksums. It does not run package lifecycle hooks or launch Electron.
  await queued(source,[process.execPath,path.join(electron,'install.js')],{...env,electron_config_cache:path.join(tools,'electron-cache'),ELECTRON_INSTALL_PLATFORM:'darwin',ELECTRON_INSTALL_ARCH:'arm64'});
  plan.verify();plan.verifyLink();
- return{...env,electron_config_cache:path.join(tools,'electron-cache'),ELECTRON_BUILDER_CACHE:path.join(tools,'builder-cache')};
+ return{environment:{...env,electron_config_cache:path.join(tools,'electron-cache'),ELECTRON_BUILDER_CACHE:path.join(tools,'builder-cache')},verify(){nativePnpm.select(tools);}};
 }
 module.exports={applicable,setting,parse,admit,buildEnvironment,dependencies};
