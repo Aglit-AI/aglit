@@ -10,10 +10,10 @@ const uuid=/^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}
 const need=(value)=>{if(!value)throw Error('Exact retained mobile candidate unavailable');};
 const closed=(value,keys)=>value&&typeof value==='object'&&!Array.isArray(value)&&Object.keys(value).sort().join(',')===[...keys].sort().join(',');
 const stamp=s=>[s.dev,s.ino,s.size,s.mode,s.uid,s.gid,s.nlink,s.mtimeNs,s.ctimeNs].map(String).join(':');
-function git(directory,args){return execFileSync('git',['--no-optional-locks','-c','core.fsmonitor=false','-c','core.untrackedCache=false','-c','diff.autoRefreshIndex=false','-c','maintenance.auto=false','-c','gc.auto=0',...args],{
-  cwd:directory,encoding:'utf8',timeout:5000,maxBuffer:2*1024*1024,stdio:['ignore','pipe','pipe'],
+function git(directory,args,raw=false){const result=execFileSync('git',['--no-optional-locks','-c','core.fsmonitor=false','-c','core.untrackedCache=false','-c','diff.autoRefreshIndex=false','-c','maintenance.auto=false','-c','gc.auto=0',...args],{
+  cwd:directory,encoding:raw?undefined:'utf8',timeout:5000,maxBuffer:2*1024*1024,stdio:['ignore','pipe','pipe'],
   env:{...process.env,GIT_OPTIONAL_LOCKS:'0',GIT_NO_LAZY_FETCH:'1',GIT_NO_REPLACE_OBJECTS:'1',GIT_TERMINAL_PROMPT:'0',GCM_INTERACTIVE:'never'},
-}).trim();}
+});return raw?result:result.trim();}
 function packageIdentity(directory,sourceCommit){
   const file=path.join(directory,'packages/mobile-app/package.json');files.canonical(file);
   const before=fs.lstatSync(file,{bigint:true});
@@ -24,7 +24,7 @@ function packageIdentity(directory,sourceCommit){
     const bytes=fs.readFileSync(fd);
     need(BigInt(bytes.length)===before.size&&stamp(fs.fstatSync(fd,{bigint:true}))===stamp(before)&&stamp(fs.lstatSync(file,{bigint:true}))===stamp(before));
     // The parsed identity must be authored at the exact reported source.
-    need(bytes.toString('utf8').trim()===git(directory,['show',sourceCommit+':packages/mobile-app/package.json']));
+    need(bytes.equals(git(directory,['show',sourceCommit+':packages/mobile-app/package.json'],true)));
     const value=JSON.parse(bytes);
     need(value.name==='@aglit-ai/mobile-app'&&typeof value.version==='string'&&value.version.length<=64&&/^\d+\.\d+\.\d+$/.test(value.version));
     return {version:value.version,stamp:stamp(before)};
