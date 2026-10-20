@@ -3,7 +3,7 @@ import { GENERATED_PUBLIC_API_ROUTE_SPECS } from '@aglit-ai/public-api-client/ge
 import { managementSignInDocument } from '@aglit-ai/shared-ui/management';
 
 export function isStandaloneEmailLoginRequest(url: URL, method: string) {
-  return ['pipeline.aglit.ai','team.aglit.ai'].includes(url.hostname) && method==='POST' &&
+  return ['pipelines.aglit.ai','teams.aglit.ai'].includes(url.hostname) && method==='POST' &&
     ['/auth/email/request-code','/auth/email/verify-code'].includes(url.pathname);
 }
 

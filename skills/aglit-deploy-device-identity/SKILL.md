@@ -11,7 +11,7 @@ For SSH transport failures, rejected guest credentials, blocked generation admis
 
 ## Release handoff
 
-Use [the pipeline UI](https://pipeline.aglit.ai/) for new manual builds, deployments, promotions, workflow runs and rollbacks. An authorized human operator must sign in; never borrow their session or share runner credentials. Preserve disabled switches and QA/time gates. If a pipeline adapter is not connected, access is unavailable, or recovery requires CLI, report the limitation and obtain explicit scoped fallback authorization. Finish validation of an already running release before changing its control path. The runner's existing CLI adapters remain implementation details, not an alternative approval path.
+Use [the pipeline UI](https://pipelines.aglit.ai/) for new manual builds, deployments, promotions, workflow runs and rollbacks. An authorized human operator must sign in; never borrow their session or share runner credentials. Preserve disabled switches and QA/time gates. If a pipeline adapter is not connected, access is unavailable, or recovery requires CLI, report the limitation and obtain explicit scoped fallback authorization. Finish validation of an already running release before changing its control path. The runner's existing CLI adapters remain implementation details, not an alternative approval path.
 
 During app updates, resolve matching SecurityAgent keychain prompts using
 [the configured VM password](../aglit-managed-device-setup/references/machine-authentication.md#securityagent-during-app-updates).

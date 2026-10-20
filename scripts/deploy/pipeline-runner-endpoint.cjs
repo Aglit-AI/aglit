@@ -1,7 +1,7 @@
 'use strict';
 const fs=require('node:fs'),path=require('node:path');
 function pipelineRunnerEndpoint(config){
- const cloud='https://pipeline.aglit.ai/api/pipeline/runner';
+ const cloud='https://pipelines.aglit.ai/api/pipeline/runner';
  // An updated listener can start before the device service is activated. Keep
  // its existing transport until the original local authority is committed.
  // Remote/Windows clients retain the authenticated cloud relay for compatibility.

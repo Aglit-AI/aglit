@@ -1,6 +1,6 @@
 # Teams app
 
-`src/` owns the responsive frontend for https://team.aglit.ai. The existing public
+`src/` owns the responsive frontend for https://teams.aglit.ai. The existing public
 API Worker authenticates each page/API request. Accepted team admins see their
 teams; the verified `allen@aglit.ai` account additionally has the backend
 platform directory monitoring permission and can inspect every centrally
@@ -75,7 +75,7 @@ reads remain visible through `partial`; permissions are never cached.
 ## Continuous delivery
 
 Teams ships as part of the `@aglit-ai/public-api` package release, through the
-active package CD queue shown on `https://pipeline.aglit.ai/team-app`.
+active package CD queue shown on `https://pipelines.aglit.ai/team-app`.
 `public-api` declares `team-app` as a workspace dependency, so recursive package
 change detection includes Teams source and its dependencies. The public API
 prerequisite build compiles `team-app build:module`; its Nx inputs include

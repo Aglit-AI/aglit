@@ -66,7 +66,7 @@ export function pipelinePageRedirect(url:URL,method:string):string|null {
   if(!['GET','HEAD'].includes(method)||!(url.hostname==='aglit.ai'||url.hostname.endsWith('.aglit.ai')))return null;
   const path=url.pathname.replace(/\/$/,'')||'/';
   const legacy=path==='/pipeline'||path==='/pipeline/login'?'/':path.startsWith('/pipeline/')?canonicalPipelinePagePath(path.slice('/pipeline'.length)):null;
-  const canonical=legacy??(url.hostname==='pipeline.aglit.ai'?canonicalPipelinePagePath(url.pathname):null);
-  if(canonical===null||url.origin==='https://pipeline.aglit.ai'&&url.pathname===canonical)return null;
-  const target=new URL(canonical,'https://pipeline.aglit.ai');target.search=url.search;return target.href;
+  const canonical=legacy??(url.hostname==='pipelines.aglit.ai'?canonicalPipelinePagePath(url.pathname):null);
+  if(canonical===null||url.origin==='https://pipelines.aglit.ai'&&url.pathname===canonical)return null;
+  const target=new URL(canonical,'https://pipelines.aglit.ai');target.search=url.search;return target.href;
 }

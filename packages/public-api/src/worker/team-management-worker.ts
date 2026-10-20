@@ -102,6 +102,6 @@ function renderTeamManagement(c: import('hono').Context) {
 teamManagementApp.get('/team', renderTeamManagement);
 teamManagementApp.get('/team/login', c => renderStandaloneSignIn(c,'Team','/'));
 teamManagementApp.use('*', async (c, next) => {
-  if (new URL(c.req.url).hostname === 'team.aglit.ai' && c.req.method === 'GET' && ['/', '/access'].includes(c.req.path)) return renderTeamManagement(c);
+  if (new URL(c.req.url).hostname === 'teams.aglit.ai' && c.req.method === 'GET' && ['/', '/access'].includes(c.req.path)) return renderTeamManagement(c);
   return next();
 });

@@ -156,7 +156,7 @@ async function retireFailedIntermediates(config,manifest,authorize,assertIdle,op
  // A native preview never creates an intent or confers canonical deletion authority.
  if(options.dryRun)return [{jobId:manifest.jobId,action:'native-preview-passed',requiresCanonicalRetirementAuthority:true}];
  const owner=await authorize();verify();
- const endpoint='https://pipeline.aglit.ai/api/pipeline/runner';
+ const endpoint='https://pipelines.aglit.ai/api/pipeline/runner';
  const check=value=>{if(value.scope!=='host-intermediates'||value.jobId!==manifest.jobId||value.sha!==manifest.source||value.status!=='failed'||value.action!=='build'||value.authority!=='authenticated-pipeline-runner'||value.evidence!==endpoint+'#'+manifest.jobId||!Number.isFinite(value.observedAt)||Math.abs(Date.now()/1000-value.observedAt)>60)throw Error('Fresh failed host authority required');};check(owner);
  const capacity=()=>{const stat=fs.statfsSync(owned.sourceRoot,{bigint:true});return Number(stat.bavail*stat.bsize);};
  const evidence={version:1,jobId:manifest.jobId,source:manifest.source,manifestSha256:sha(original),owner,paths:owned.paths,nativePaths:nativeOutputs.paths,...(nativeVolume?{volumeUuid:nativeVolume}:{}),state:'intent',removed:[],createdAt:Date.now(),freeBytesBefore:capacity()};

@@ -3165,7 +3165,7 @@ const handleSessionSync = async (c: HonoRequestContext) => {
     // handoff still validates the persisted session and CSRF; the receiving
     // page and API independently enforce human and team-admin permission.
     const managementHomepageHandoff = origin === 'https://aglit.ai' &&
-      ['https://pipeline.aglit.ai', 'https://team.aglit.ai'].includes(new URL(c.req.url).origin);
+      ['https://pipelines.aglit.ai', 'https://teams.aglit.ai'].includes(new URL(c.req.url).origin);
     if (
       !origin ||
       (!managementHomepageHandoff && !sessionSyncOrigins.has(origin))
