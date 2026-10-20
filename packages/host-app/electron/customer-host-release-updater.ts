@@ -1,10 +1,11 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { createHash, randomUUID } from 'node:crypto';
-import { assetNames, releaseAssetNames, parseReceipt, updater, type ReleaseReceipt } from '../../../scripts/deploy/github-package-contract.cjs';
+import { assetNames, releaseAssetNames, parseReceipt, updater, publicReleaseUrl, type ReleaseReceipt } from '../../../scripts/deploy/github-package-contract.cjs';
 
 export const HOST_RELEASE_REPO = 'https://github.com/Aglit-AI/host-app-release';
-const API = 'https://api.github.com/repos/Aglit-AI/host-app-release/releases?per_page=20';
+const configuredReleaseRepo = process.env.AGLIT_PUBLIC_RELEASE_URL;
+const releaseRepository = () => publicReleaseUrl('host-app', configuredReleaseRepo);
 const MAX_METADATA_BYTES = 5 * 1024 * 1024;
 type Asset = { name: string; size: number; browser_download_url: string; digest?: string };
 type Release = { tag_name: string; draft: boolean; prerelease: boolean; name?: string; published_at?: string; assets: Asset[] };
@@ -47,11 +48,11 @@ export function completeHostRelease(value: unknown, platform: 'mac' | 'win'): va
 
 export function hostReleaseAssetUrl(version: string, name: string): string {
   if (!/^\d+\.\d+\.\d+$/.test(version) || ![...releaseAssetNames(version, 'mac', 'host-app'), ...releaseAssetNames(version, 'win', 'host-app')].includes(name)) throw new Error('Invalid public host release asset.');
-  return `${HOST_RELEASE_REPO}/releases/download/v${version}/${name}`;
+  return `${releaseRepository()}/releases/download/v${version}/${name}`;
 }
 
 async function releaseFromReceipt(receipt: ReleaseReceipt, platform: 'mac' | 'win', release?: Release) {
-  const version = receipt.version;
+  const version = receipt.version, repository = releaseRepository();
   if (receipt.package !== 'host-app' || receipt.platform !== platform || !version.split('.').every(part => Number.isSafeInteger(Number(part)) && Number(part) <= 65535) || release && release.tag_name !== `v${version}`) throw new Error('Public host receipt does not match its release.');
   const assets = receipt.assets.map(row => {
     const url = hostReleaseAssetUrl(version, row.name);
@@ -67,11 +68,11 @@ async function releaseFromReceipt(receipt: ReleaseReceipt, platform: 'mac' | 'wi
   const primary = assets.find(asset => asset.name === assetNames(version, platform, 'host-app')[0])!;
   return {
     receipt,
-    feedUrl: `${HOST_RELEASE_REPO}/releases/download/v${version}`,
+    feedUrl: `${repository}/releases/download/v${version}`,
     metadata: {
-      success: true, platform, repo: 'Aglit-AI/host-app-release', tagName: `v${version}`,
+      success: true, platform, repo: repository.slice('https://github.com/'.length), tagName: `v${version}`,
       releaseName: release?.name ?? null, publishedAt: release?.published_at ?? null,
-      releasePageUrl: `${HOST_RELEASE_REPO}/releases/tag/v${version}`,
+      releasePageUrl: `${repository}/releases/tag/v${version}`,
       downloadUrl: primary.url, assetName: primary.name, assetSizeBytes: primary.size,
       assetContentType: primary.contentType, manifestName, manifestUrl,
       assetNames: releaseAssetNames(version, platform, 'host-app'), assets,
@@ -80,15 +81,16 @@ async function releaseFromReceipt(receipt: ReleaseReceipt, platform: 'mac' | 'wi
 }
 
 export async function publicHostRelease(platform: 'mac' | 'win') {
+  const repository = releaseRepository();
   // Normal polls use public download/CDN URLs, not GitHub's unauthenticated REST quota.
   // A latest release from the other OS can lack this receipt; only that 404
   // falls back to the existing bounded per-platform release inventory lookup.
   let latest: string;
   try {
-    latest = await text(`${HOST_RELEASE_REPO}/releases/latest/download/github-release-${platform}.json`, 64 * 1024);
+    latest = await text(`${repository}/releases/latest/download/github-release-${platform}.json`, 64 * 1024);
   } catch (error) {
     if ((error as { status?: number }).status !== 404) throw error;
-    const values: unknown = JSON.parse(await text(API));
+    const values: unknown = JSON.parse(await text(`https://api.github.com/repos/${repository.slice('https://github.com/'.length)}/releases?per_page=20`));
     if (!Array.isArray(values) || values.length > 20) throw new Error('Invalid public host release list.');
     const releases = values.filter((value): value is Release => completeHostRelease(value, platform));
     releases.sort((a, b) => {
@@ -137,7 +139,7 @@ export function startHostReleasePolling(deps:{
     const asset=receipt.assets[0],key=JSON.stringify(receipt);
     if(verified?.key===key){const stat=await fs.promises.lstat(verified.file).catch(()=>undefined);if(stat?.isFile()&&!stat.isSymbolicLink()&&stat.nlink===1&&stamp(stat)===verified.stamp)return;}
     if(asset.size>4*1024**3)throw Error('Host update exceeds size limit');
-    const root=path.join(deps.profile,'public-host-updates'),release=path.join(root,'v'+receipt.version);
+    const root=path.join(deps.profile,releaseRepository()===HOST_RELEASE_REPO?'public-host-updates':'public-host-updates-canary'),release=path.join(root,'v'+receipt.version);
     await directory(root);await directory(release);
     const file=path.join(release,asset.name),record=path.join(release,'github-release-'+deps.platform+'.json');
     const bytes=JSON.stringify(receipt)+'\n';
