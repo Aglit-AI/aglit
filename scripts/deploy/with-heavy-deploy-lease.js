@@ -138,7 +138,23 @@ function processExists(pid) {
 function processIsAncestor(expected) {
   try {
     if (process.platform === 'win32') {
-      const script = `$taskAncestorPid=${process.ppid};for($taskDepth=0;$taskDepth -lt 64 -and $taskAncestorPid -gt 0;$taskDepth++){if($taskAncestorPid -eq ${expected}){Write-Output 'ancestor';exit 0};$taskParent=Get-CimInstance Win32_Process -Filter ('ProcessId='+$taskAncestorPid) -ErrorAction Stop;if(!$taskParent){exit 1};$taskAncestorPid=[int]$taskParent.ParentProcessId};exit 1`;
+      const script = `$ErrorActionPreference='Stop';
+$taskRows=@(Get-CimInstance -Query 'SELECT ProcessId,ParentProcessId FROM Win32_Process' -ErrorAction Stop);
+if($taskRows.Count -lt 1 -or $taskRows.Count -gt 20000){exit 1};
+$taskParents=@{};
+foreach($taskRow in $taskRows){
+ $taskId=$taskRow.ProcessId;$taskParentId=$taskRow.ParentProcessId;
+ if(($taskId -isnot [int] -and $taskId -isnot [long] -and $taskId -isnot [uint32]) -or ($taskParentId -isnot [int] -and $taskParentId -isnot [long] -and $taskParentId -isnot [uint32])){exit 1};
+ $taskId=[long]$taskId;$taskParentId=[long]$taskParentId;
+ if($taskId -lt 0 -or $taskId -gt 4294967295 -or $taskParentId -lt 0 -or $taskParentId -gt 4294967295 -or $taskParents.ContainsKey($taskId)){exit 1};
+ $taskParents[$taskId]=$taskParentId;
+};
+$taskAncestorPid=[long]${process.ppid};$taskSeen=@{};
+for($taskDepth=0;$taskDepth -lt 64 -and $taskAncestorPid -gt 0;$taskDepth++){
+ if(!$taskParents.ContainsKey($taskAncestorPid) -or $taskSeen.ContainsKey($taskAncestorPid)){exit 1};
+ if($taskAncestorPid -eq ${expected}){Write-Output 'ancestor';exit 0};
+ $taskSeen[$taskAncestorPid]=$true;$taskAncestorPid=$taskParents[$taskAncestorPid];
+};exit 1`;
       return execFileSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', script],
         { encoding: 'utf8', timeout: 10000, maxBuffer: 4096, windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] }).trim() === 'ancestor';
     }
