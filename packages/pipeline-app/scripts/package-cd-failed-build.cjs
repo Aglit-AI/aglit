@@ -18,6 +18,32 @@ function releaseSignature(config,target) {
   const build=target.buildScript??'build',scope=target.rootScriptScope??'all';
   return JSON.stringify([target.package,path.resolve(target.directory),config.branch,target.stages,target.inputs||[],...(build==='build'?[]:[build]),...(scope==='all'?[]:[{rootScriptScope:scope}]),...(target.nativeBuildInput===undefined?[]:[{nativeBuildInput:target.nativeBuildInput}]),...(target.stageScripts===undefined?[]:[{stageScripts:Object.fromEntries(target.stages.filter(stage=>Object.hasOwn(target.stageScripts,stage)).map(stage=>[stage,target.stageScripts[stage]]))}])]);
 }
+// Parse the old configured plan without authorizing its resumption. A NEW
+// source may use a changed current plan only within the same package/root/branch.
+function targetForSignature(config,target,signature) {
+  let value;try{value=JSON.parse(signature);}catch{throw Error('Original failed command signature unavailable');}
+  if(!Array.isArray(value)||value.length<5||value.length>9||value[0]!==target.package||value[1]!==path.resolve(target.directory)||value[2]!==config.branch||
+      !Array.isArray(value[3])||!value[3].length||value[3].length>16||new Set(value[3]).size!==value[3].length||value[3].some(stage=>typeof stage!=='string'||stage==='build'||!/^[a-z0-9][a-z0-9-]{0,63}$/.test(stage))||
+      !Array.isArray(value[4])||value[4].some(input=>typeof input!=='string'||!/^[A-Za-z0-9._/-]+$/.test(input)||input.startsWith('/')||input.split('/').includes('..')))throw Error('Original failed command plan identity changed');
+  const previous={...target,stages:value[3],inputs:value[4]};
+  for(const key of ['buildScript','rootScriptScope','nativeBuildInput','stageScripts'])delete previous[key];
+  let index=5;
+  if(typeof value[index]==='string'){
+    if(!/^[a-z0-9][a-z0-9:-]{0,63}$/.test(value[index]))throw Error('Original build script invalid');
+    previous.buildScript=value[index++];
+  }
+  for(const key of ['rootScriptScope','nativeBuildInput','stageScripts']){
+    const item=value[index];
+    if(!item||typeof item!=='object'||Array.isArray(item)||!Object.hasOwn(item,key))continue;
+    if(Object.keys(item).length!==1)throw Error('Original command plan metadata invalid');
+    const field=item[key];
+    if(key==='rootScriptScope'&&!['all','inputs'].includes(field)||key==='nativeBuildInput'&&(typeof field!=='string'||!path.isAbsolute(field)||path.resolve(field)!==field||/[\x00-\x1f\x7f]/.test(field))||
+       key==='stageScripts'&&(!field||typeof field!=='object'||Array.isArray(field)||Object.keys(field).some(stage=>!previous.stages.includes(stage))||Object.values(field).some(script=>typeof script!=='string'||!/^[a-z0-9][a-z0-9:-]*$/.test(script))))throw Error('Original command plan metadata invalid');
+    previous[key]=field;index++;
+  }
+  if(index!==value.length||releaseSignature(config,previous)!==signature)throw Error('Original failed command signature is not canonical');
+  return previous;
+}
 function recoveryClosed(state) {
   if (state.recovery===undefined) return true;
   const recovery=parsePackageCdRecoveryStatus(state.recovery);
@@ -70,8 +96,10 @@ async function preserveClosedCommandFailure({config,target,stateFile,nextSource,
   const original=files.read(stateFile);
   if (!original) throw Error('Original failed command state unavailable');
   const state=JSON.parse(original.bytes);
-  const stageIndex=target.stages?.indexOf(state.stage);
-  const completed=state.stage==='build'?[]:stageIndex>=0?target.stages.slice(0,stageIndex):undefined;
+  if(typeof state.signature!=='string')return false;
+  const previousTarget=targetForSignature(config,target,state.signature);
+  const stageIndex=previousTarget.stages.indexOf(state.stage);
+  const completed=state.stage==='build'?[]:stageIndex>=0?previousTarget.stages.slice(0,stageIndex):undefined;
   if (!['build-failed','attention','waiting'].includes(state.phase) || !completed ||
       JSON.stringify(state.completedStages)!==JSON.stringify(completed) || typeof state.error!=='string' || !state.error ||
       state.failureCommandClosed!==true || state.nativeClosureUnconfirmed===true || state.id!==target.id || state.package!==target.package ||
@@ -79,7 +107,7 @@ async function preserveClosedCommandFailure({config,target,stateFile,nextSource,
       Date.parse(state.startedAt)>Date.parse(state.failedAt) || state.capacityBeforeFetch===true ||
       state.legacyPublicationSettlement!==undefined || state.legacyStageMigrationRequired===true || !recoveryClosed(state)) return false;
   const signature=releaseSignature(config,target);
-  if (state.signature!==signature || typeof assertRecoveryClosed!=='function') throw Error('Original failed command configuration and recovery custody required');
+  if (typeof assertRecoveryClosed!=='function') throw Error('Original failed command configuration and recovery custody required');
   const owner=canonicalPackageOwner(target);
   function nativeClosure() {
     assertRecoveryClosed();
@@ -92,7 +120,9 @@ async function preserveClosedCommandFailure({config,target,stateFile,nextSource,
     const admittedSource=previous?.target_source_commit??previous?.source_commit;
     if (!previous || previous.owner!==owner || previous.target_id!==target.id || previous.status!=='closed' || admittedSource!==state.sha || previous.successor_source!==nextSource ||
         previous.exit_signal!==null || !Number.isSafeInteger(previous.worker_pid) || previous.worker_pid<2 || typeof previous.worker_birth!=='string' || !previous.worker_birth ||
-        !Array.isArray(previous.closed_predecessors) || previous.closed_predecessors.length>16 || !instant(previous.created_at) || !instant(previous.finished_at) ||
+        !previous.closed_predecessors || typeof previous.closed_predecessors!=='object' || Array.isArray(previous.closed_predecessors) ||
+        Object.keys(previous.closed_predecessors).sort().join(',')!=='count,sha256' || !Number.isSafeInteger(previous.closed_predecessors.count) || previous.closed_predecessors.count<0 ||
+        !/^[a-f0-9]{64}$/.test(previous.closed_predecessors.sha256||'') || !instant(previous.created_at) || !instant(previous.finished_at) ||
         Date.parse(previous.created_at)>Date.parse(state.failedAt) || Date.parse(state.failedAt)>Date.parse(previous.finished_at)) throw Error('Exact failed command closure required');
     return {kind:'package-dispatch-closed-v1',id:previous.id,owner,targetId:target.id,sourceCommit:admittedSource,packageSourceCommit:previous.source_commit,
       sourceEvidence:previous.target_source_evidence,sourceObservedAt:previous.target_source_observed_at,createdAt:previous.created_at,finishedAt:previous.finished_at,
@@ -119,7 +149,7 @@ async function preserveClosedCommandFailure({config,target,stateFile,nextSource,
   // Different newer candidates retain separate admissions of the SAME exact
   // archived failure. Stable predecessor fields permit byte-identical restarts.
   const receipt=Buffer.from(JSON.stringify({kind:'aglit-closed-command-successor-v1',targetId:target.id,package:target.package,sourceCommit:state.sha,
-    stage:state.stage,failedAt:state.failedAt,signature,stateFile,stateSha256:original.sha256,nextSource,integration:'requires-normal-exact-fetch-and-fast-forward',predecessor})+'\n');
+    stage:state.stage,failedAt:state.failedAt,previousSignature:state.signature,signature,stateFile,stateSha256:original.sha256,nextSource,integration:'requires-normal-exact-fetch-and-fast-forward',predecessor})+'\n');
   if (receipt.length>65536) throw Error('Bounded closed command archive required');
   const stateArchive=path.join(root,'failed-state.json'),admissionArchive=path.join(root,nextSource+'.'+files.hash(receipt)+'.json');
   let archivedState,archivedAdmission;
@@ -134,7 +164,7 @@ async function preserveClosedCommandFailure({config,target,stateFile,nextSource,
   archivedAdmission=exclusiveOrSame(admissionArchive,receipt);
   assertUnchanged();
   files.unchanged(stateArchive,archivedState);files.unchanged(admissionArchive,archivedAdmission);
-  return {nextSource,stateFile,stateSha256:original.sha256,signature,sourceCommit:state.sha,stage:state.stage,failedAt:state.failedAt,
+  return {nextSource,stateFile,stateSha256:original.sha256,signature,previousSignature:state.signature,sourceCommit:state.sha,stage:state.stage,failedAt:state.failedAt,
     archiveFile:stateArchive,archiveSha256:archivedState.sha256,admissionFile:admissionArchive,admissionSha256:archivedAdmission.sha256,nativeClosure:predecessor,assertUnchanged};
 }
-module.exports={preserveClosedCommandFailure};
+module.exports={preserveClosedCommandFailure,targetForSignature};

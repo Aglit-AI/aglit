@@ -8,7 +8,7 @@ const exec = promisify(execFile);
 const { DatabaseSync } = require('node:sqlite');
 const { parsePackageCdBuildRequest, parsePackageCdBuildStatus, parseRetainedFailure } = require('../src/package-cd-report.cjs');
 const storage = require('./package-cd-storage.cjs');
-const {preserveClosedCommandFailure}=require('./package-cd-failed-build.cjs');
+const {preserveClosedCommandFailure,targetForSignature}=require('./package-cd-failed-build.cjs');
 const git = (directory, args) => execFileSync('git', args, {cwd:directory,encoding:'utf8',timeout:60000,maxBuffer:8*1024*1024,stdio:['ignore','pipe','pipe'],env:{...process.env,GIT_TERMINAL_PROMPT:'0'}}).trim();
 const digest = bytes => createHash('sha256').update(bytes).digest('hex');
 const originalFile = (config, target) => path.join(config.stateDirectory, target.id + '.json');
@@ -314,7 +314,10 @@ async function admitLatestCommandSuccessor({config,target,journal,signature,reco
   if (recoveryJournal.unresolved(target.id) || recoveryJournal.deferred(target.id)) return false;
   const current=context(config,target,journal),record=current.record;
   if (record && !['active','completed'].includes(record.status)) return false;
-  if (record) assertActive(config,target,journal,signature);
+  if (record) {
+    targetForSignature(config,target,record.signature);
+    assertActive(config,target,journal,record.signature);
+  }
   const observed=await observeIntegratedMaster(config,current.target);
   if (!observed || observed.sourceCommit!==packageSourceCommit || shouldStop?.()) return false;
   storage.assertCapacity(storage.configuration(target.directory,config.stateDirectory));
