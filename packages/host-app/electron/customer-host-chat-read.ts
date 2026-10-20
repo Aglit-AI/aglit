@@ -1,4 +1,5 @@
 import {randomUUID} from 'node:crypto';
+import type {CustomerHostChatReadObservation} from './customer-host-chat-read-observer';
 import type {CustomerHostChatReadScope,CustomerHostChatReadReceipt} from '../../host-setup-shared/src/contracts/customer-host-sdk';
 import type {CustomerHostBridgeIdentity} from '../../host-setup-shared/src/contracts/customer-host-bridge-audit';
 import type {CustomerHostProductConnection} from './customer-host-product-connection';
@@ -20,16 +21,19 @@ export function createCustomerHostChatReadOwner(deps:{
   if(!deps.current(held.connection)||!held.connection.isLive?.()){invalidate();return null;}
   return{kind:'customer-host',namespace,epoch};
  };
- const qualified=async(connection:CustomerHostProductConnection)=>{
-  if(!deps.current(connection)||!connection.isLive?.()||!connection.onInvalidated)throw Error('Original live native guest lease required');
-  const identity=await deps.identity(connection);
-  if(!deps.current(connection)||!connection.isLive())throw Error('Original native guest lease changed');
-  if(!identity.deviceId||!identity.vmId||!identity.hostBinding||![identity.deviceFingerprint,identity.enrollmentSha256].every(v=>/^[a-f0-9]{64}$/.test(v)))throw Error('Original enrolled guest identity required');
+ const qualified=async(connection:CustomerHostProductConnection,observation?:CustomerHostChatReadObservation)=>{
+  observation?.mark('qualify');
+  if(!deps.current(connection)||!connection.isLive?.()||!connection.onInvalidated){observation?.mark('qualify','unqualified-connection');throw Error('Original live native guest lease required');}
+  let identity:CustomerHostBridgeIdentity;
+  try{identity=await deps.identity(connection);}catch(error){observation?.mark('qualify','identity-unavailable');throw error;}
+  if(!deps.current(connection)||!connection.isLive()){observation?.mark('qualify','connection-changed');throw Error('Original native guest lease changed');}
+  if(!identity.deviceId||!identity.vmId||!identity.hostBinding||![identity.deviceFingerprint,identity.enrollmentSha256].every(v=>/^[a-f0-9]{64}$/.test(v))){observation?.mark('qualify','invalid-identity');throw Error('Original enrolled guest identity required');}
+  observation?.mark('qualified','none',{sameConnection:true});
   return identity;
  };
  return{snapshot,invalidate:()=>invalidate(),
-  async begin(connection:CustomerHostProductConnection){
-   const identity=await qualified(connection),serialized=JSON.stringify(identity);
+  async begin(connection:CustomerHostProductConnection,observation?:CustomerHostChatReadObservation){
+   const identity=await qualified(connection,observation),serialized=JSON.stringify(identity);
    const current=snapshot();
    if(!current||held?.connection!==connection||held.identity!==serialized){
     invalidate(Boolean(held));held={connection,identity:serialized,expires:Date.now()+5000};
@@ -38,18 +42,25 @@ export function createCustomerHostChatReadOwner(deps:{
    const scope=snapshot();if(!scope)throw Error('Original native continuity unavailable');
    return{scope,identity,connection};
   },
-  async complete(ticket:{scope:CustomerHostChatReadScope;identity:CustomerHostBridgeIdentity;connection:CustomerHostProductConnection},request:{sessionId:string;agentId?:string;deviceId?:string},status:number,bytes:Buffer):Promise<{bytes:Buffer;receipt:CustomerHostChatReadReceipt}|null>{
-   const identity=await qualified(ticket.connection);
+  async complete(ticket:{scope:CustomerHostChatReadScope;identity:CustomerHostBridgeIdentity;connection:CustomerHostProductConnection},request:{sessionId:string;agentId?:string;deviceId?:string},status:number,bytes:Buffer,observation?:CustomerHostChatReadObservation):Promise<{bytes:Buffer;receipt:CustomerHostChatReadReceipt}|null>{
+   const identity=await qualified(ticket.connection,observation);
    if(held?.connection===ticket.connection&&epoch===ticket.scope.epoch)held.expires=Date.now()+5000;
    const scope=snapshot();
-   if(!scope||scope.namespace!==ticket.scope.namespace||scope.epoch!==ticket.scope.epoch||JSON.stringify(identity)!==JSON.stringify(ticket.identity))throw Error('Original native continuity changed during chat read');
+   if(!scope||scope.namespace!==ticket.scope.namespace||scope.epoch!==ticket.scope.epoch||JSON.stringify(identity)!==JSON.stringify(ticket.identity)){
+    observation?.mark('continuity','continuity-changed',{sameEpoch:scope?.epoch===ticket.scope.epoch,sameNamespace:scope?.namespace===ticket.scope.namespace,sameHeldConnection:held?.connection===ticket.connection,sameIdentity:scope&&scope.namespace===ticket.scope.namespace&&scope.epoch===ticket.scope.epoch?false:undefined});
+    throw Error('Original native continuity changed during chat read');
+   }
+   observation?.mark('continuity','none',{sameEpoch:true,sameNamespace:true,sameConnection:true,sameIdentity:true});
    if(status<200||status>=300)return null;
-   const data=JSON.parse(bytes.toString('utf8')),chat=data?.conversation;
+   let data:any;
+   try{data=JSON.parse(bytes.toString('utf8'));}catch(error){observation?.mark('body-scope','invalid-json');throw error;}
+   const chat=data?.conversation;
    if(data?.success===false||!chat||chat.id!==request.sessionId||typeof chat.agentId!=='string'||!chat.agentId||
       request.agentId&&chat.agentId!==request.agentId||request.deviceId&&request.deviceId!==identity.deviceId||
-      chat.sessionContext?.deviceId&&chat.sessionContext.deviceId!==identity.deviceId||chat.sessionContext?.__aglitPlaceholderSnapshot)throw Error('Original protected chat response required');
+      chat.sessionContext?.deviceId&&chat.sessionContext.deviceId!==identity.deviceId||chat.sessionContext?.__aglitPlaceholderSnapshot){observation?.mark('body-scope','invalid-body-scope');throw Error('Original protected chat response required');}
    const workspace=chat.sessionContext?.workspaceId??null;
-   if(workspace!==null&&typeof workspace!=='string')throw Error('Original chat workspace required');
+   if(workspace!==null&&typeof workspace!=='string'){observation?.mark('body-scope','invalid-body-scope');throw Error('Original chat workspace required');}
+   observation?.mark('body-scope');
    const receipt={...scope,deviceId:identity.deviceId,agentId:chat.agentId,sessionId:chat.id,workspaceId:workspace};
    return{receipt,bytes:Buffer.from(JSON.stringify({...data,conversation:{...chat,sessionContext:{...chat.sessionContext,deviceId:identity.deviceId}}}))};
   },

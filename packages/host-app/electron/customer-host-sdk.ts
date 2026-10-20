@@ -1,4 +1,5 @@
 import {randomUUID} from 'node:crypto';
+import {createCustomerHostChatReadObserver} from './customer-host-chat-read-observer';
 import type {CustomerHostConnectionState} from '../../host-setup-shared/src/contracts/customer-host-sdk';
 import {createCustomerHostChatReadOwner} from './customer-host-chat-read';
 import type {CustomerHostBridgeIdentity} from '../../host-setup-shared/src/contracts/customer-host-bridge-audit';
@@ -30,8 +31,9 @@ function parse(input:unknown):CustomerHostRequest {
   customerHostOperation(value.operationId,value.pathParams as Record<string,string>);
   return value as CustomerHostRequest;
 }
-export function mountCustomerHostSdk(deps:{window:()=>BrowserWindow;assertOwner:()=>Promise<void>;connection:()=>Promise<CustomerHostProductConnection|null>;state:()=>CustomerHostConnectionState['state'];currentConnection:()=>CustomerHostProductConnection|null;recover?:()=>Promise<void>;connect?:()=>Promise<void>;identity?:(connection:object)=>Promise<CustomerHostBridgeIdentity>;audit?:ReturnType<typeof createCustomerHostBridgeAudit>;observeResponse?:(method:string,route:string,status:number,bytes:Buffer)=>void}) {
+export function mountCustomerHostSdk(deps:{profile:string;window:()=>BrowserWindow;assertOwner:()=>Promise<void>;connection:()=>Promise<CustomerHostProductConnection|null>;state:()=>CustomerHostConnectionState['state'];currentConnection:()=>CustomerHostProductConnection|null;recover?:()=>Promise<void>;connect?:()=>Promise<void>;identity?:(connection:object)=>Promise<CustomerHostBridgeIdentity>;audit?:ReturnType<typeof createCustomerHostBridgeAudit>;observeResponse?:(method:string,route:string,status:number,bytes:Buffer)=>void}) {
   let closed=false,updateReserved=false;
+  const chatObservations=createCustomerHostChatReadObserver(deps.profile);
   const ownsFrame=(event:{sender:Electron.WebContents;senderFrame:Electron.WebFrameMain|null})=>{
     const window=deps.window();
     if(closed||window.isDestroyed()||event.sender!==window.webContents||!event.senderFrame||event.senderFrame!==event.sender.mainFrame)return false;
@@ -114,12 +116,16 @@ export function mountCustomerHostSdk(deps:{window:()=>BrowserWindow;assertOwner:
     if(streaming&&(typeof action.id!=='string'||!/^[a-zA-Z0-9-]{16,64}$/.test(action.id)||streams.has(action.id)||streams.size>=8))throw new Error('Bounded native stream required');
     if(transportMaintenance)throw Error('Original host control reconnect in progress');
     if(pending.size>=16)throw new Error('Native product requests busy');
-    const admission=Symbol();admissions.add(admission);try{
-    const prepared=await prepare(event,action.request),id=action.id as string;
+    const admission=Symbol();admissions.add(admission);
+    const observedRequest=action.request as CustomerHostRequest|undefined;
+    const observation=!streaming&&observedRequest?.operationId==='getChat'&&observedRequest.chatRead===true?chatObservations.begin():undefined;
+    const checkSender=()=>{if(!observation)return assertSender(event);observation.mark('sender-check');return assertSender(event).then(()=>{observation.mark('sender-ready');},error=>{observation.mark('sender-check','sender-rejected');throw error;});};
+    observation?.mark('prepare');try{
+    const prepared=await prepare(event,action.request),id=action.id as string;observation?.mark('prepared');
     const protectedChat=(action.request as CustomerHostRequest).chatRead===true;
     if(protectedChat&&streaming)throw Error('Protected native getChat cannot stream');
     let chatTicket:Awaited<ReturnType<typeof chatOwner.begin>>|undefined;
-    if(protectedChat&&deps.identity&&prepared.connection.isLive&&prepared.connection.onInvalidated){chatConnection=prepared.connection;chatTicket=await chatOwner.begin(prepared.connection);await assertSender(event);}
+    if(protectedChat&&deps.identity&&prepared.connection.isLive&&prepared.connection.onInvalidated){chatConnection=prepared.connection;observation?.mark('ticket-begin');chatTicket=await chatOwner.begin(prepared.connection,observation);observation?.mark('ticket-ready');await checkSender();}
     const diagnostic=(action.request as CustomerHostRequest).diagnosticBinding;
     if(diagnostic&&(streaming||!deps.audit))throw Error('Audited native request required');
     const auditTicket=!streaming?await deps.audit?.begin(action.request as CustomerHostRequest,prepared.connection):undefined;
@@ -135,15 +141,16 @@ export function mountCustomerHostSdk(deps:{window:()=>BrowserWindow;assertOwner:
     return new Promise((resolve,reject)=>{
       let settled=false,failed=false,total=0,delivery=Promise.resolve();const chunks:Buffer[]=[];
       const send=(value:CustomerHostStreamEvent)=>{if(event.senderFrame===event.sender.mainFrame&&!event.sender.isDestroyed()&&event.senderFrame&&new URL(event.senderFrame.url).origin===CUSTOMER_HOST_CONSOLE_ORIGIN)event.sender.send(events,{id,...value});};
-      const fail=()=>{if(failed)return;failed=true;pending.delete(request);request.destroy();if(streaming){send({type:'error'});stop(id);}else for(const chunk of chunks)chunk.fill(0);if(!settled){settled=true;reject(new Error('Native product request unavailable'));}};
+      const fail=(reason:'request-error'|'response-error'|'request-timeout'|'response-limit'|'post-response-failed'='post-response-failed')=>{if(failed)return;observation?.mark('failed',reason,{bodyBytes:total});failed=true;pending.delete(request);request.destroy();if(streaming){send({type:'error'});stop(id);}else for(const chunk of chunks)chunk.fill(0);if(!settled){settled=true;reject(new Error('Native product request unavailable'));}};
       let socketEpoch:SocketEpoch|undefined;
       const request=http.request(prepared.target,{...(diagnosticTransport?{agent:diagnosticTransport.agent}:{}),method:prepared.operation.method,headers:{'x-aglit-local-guest-token':prepared.connection.token,...(prepared.body!==undefined?{'content-type':'application/json','content-length':Buffer.byteLength(prepared.body)}:{}),...(streaming?{accept:'text/event-stream'}:{})}},response=>{
-        void assertSender(event).then(()=>{
+        observation?.mark('http-headers','none',{status:response.statusCode});
+        void checkSender().then(()=>{
           if(streaming&&!String(response.headers['content-type']??'').toLowerCase().startsWith('text/event-stream'))throw new Error('Native event stream required');
           if(streaming){send({type:'open',status:response.statusCode??502,headers:visibleHeaders(response.headers)});settled=true;resolve(undefined);}
           response.on('data',(chunk:Buffer)=>{
             total+=chunk.length;
-            if(total>(streaming?67108864:8388608)||!streaming&&chunk.length>8388608){request.destroy();fail();return;}
+            if(total>(streaming?67108864:8388608)||!streaming&&chunk.length>8388608){request.destroy();fail('response-limit');return;}
             if(streaming){
               response.pause();const bytes=Buffer.from(chunk);
               delivery=delivery.then(async()=>{await assertSender(event);const current=await deps.connection();
@@ -153,25 +160,25 @@ export function mountCustomerHostSdk(deps:{window:()=>BrowserWindow;assertOwner:
             }
             else chunks.push(Buffer.from(chunk));
           });
-          response.once('end',()=>{pending.delete(request);if(streaming){void delivery.then(()=>{if(streams.has(id)){send({type:'end'});stop(id);}});}else if(!settled){void assertSender(event).then(async()=>{if(settled)return;const bytes=Buffer.concat(chunks);try{if(auditTicket){if(typeof response.statusCode!=='number')throw Error('Actual native response status required');if(!socketEpoch?.connected||previous&&(!previous.closed||previous.id===socketEpoch.id))throw Error('Actual host control transport outcome required');const observed:CustomerHostControlTransport={kind:'authenticated-product-http',connectionId:socketEpoch.id,previousConnectionId:previous?.id??null,reconnected:Boolean(previous),previousClosed:previous?.closed??false};await deps.audit!.complete(auditTicket,response.statusCode,bytes,observed);await assertSender(event);if(await deps.connection()!==prepared.connection)throw Error('Original native connection changed');await assertSender(event);}if(settled)return;
+          response.once('end',()=>{observation?.mark('http-end','none',{status:response.statusCode,bodyBytes:total});pending.delete(request);if(streaming){void delivery.then(()=>{if(streams.has(id)){send({type:'end'});stop(id);}});}else if(!settled){void checkSender().then(async()=>{if(settled)return;const bytes=Buffer.concat(chunks);try{if(auditTicket){if(typeof response.statusCode!=='number')throw Error('Actual native response status required');if(!socketEpoch?.connected||previous&&(!previous.closed||previous.id===socketEpoch.id))throw Error('Actual host control transport outcome required');const observed:CustomerHostControlTransport={kind:'authenticated-product-http',connectionId:socketEpoch.id,previousConnectionId:previous?.id??null,reconnected:Boolean(previous),previousClosed:previous?.closed??false};await deps.audit!.complete(auditTicket,response.statusCode,bytes,observed);await assertSender(event);if(await deps.connection()!==prepared.connection)throw Error('Original native connection changed');await assertSender(event);}if(settled)return;
         try{if(deps.currentConnection()===prepared.connection)deps.observeResponse?.(prepared.operation.method,prepared.target.pathname,response.statusCode??502,bytes);}catch{/* Passive evidence cannot authorize or interrupt the product request. */}
         let protectedResult:Awaited<ReturnType<typeof chatOwner.complete>>=null;
         if(chatTicket){const original=action.request as CustomerHostRequest;const single=(key:string)=>{const value=original.query[key];if(value!==undefined&&typeof value!=='string')throw Error('Single protected chat scope required');return value;};
-          protectedResult=await chatOwner.complete(chatTicket,{sessionId:original.pathParams.sessionId,agentId:single('agentId'),deviceId:single('deviceId')},response.statusCode??502,bytes);await assertSender(event);
-          const current=chatOwner.snapshot();if(!current||current.epoch!==chatTicket.scope.epoch||current.namespace!==chatTicket.scope.namespace)throw Error('Original native chat scope changed');}
+          observation?.mark('complete');protectedResult=await chatOwner.complete(chatTicket,{sessionId:original.pathParams.sessionId,agentId:single('agentId'),deviceId:single('deviceId')},response.statusCode??502,bytes,observation);await checkSender();
+          const current=chatOwner.snapshot();observation?.mark('scope-check',!current||current.epoch!==chatTicket.scope.epoch||current.namespace!==chatTicket.scope.namespace?'scope-changed':'none',{sameEpoch:current?.epoch===chatTicket.scope.epoch,sameNamespace:current?.namespace===chatTicket.scope.namespace});if(!current||current.epoch!==chatTicket.scope.epoch||current.namespace!==chatTicket.scope.namespace)throw Error('Original native chat scope changed');}
         if(settled){protectedResult?.bytes.fill(0);return;}settled=true;
-        try{resolve({status:response.statusCode??502,headers:visibleHeaders(response.headers),bodyBase64:(protectedResult?.bytes??bytes).toString('base64'),...(protectedResult?{chatReadReceipt:protectedResult.receipt}:{})});}finally{protectedResult?.bytes.fill(0);}}finally{bytes.fill(0);for(const chunk of chunks)chunk.fill(0);}}).catch(fail);}});
-          response.once('error',fail);
+        try{observation?.mark('ipc-result','none',{status:response.statusCode,bodyBytes:bytes.length});resolve({status:response.statusCode??502,headers:visibleHeaders(response.headers),bodyBase64:(protectedResult?.bytes??bytes).toString('base64'),...(protectedResult?{chatReadReceipt:protectedResult.receipt}:{})});}finally{protectedResult?.bytes.fill(0);}}finally{bytes.fill(0);for(const chunk of chunks)chunk.fill(0);}}).catch(()=>fail());}});
+          response.once('error',()=>fail('response-error'));
         }).catch(()=>{response.destroy();fail();});
       });
       if(diagnosticTransport)request.once('socket',socket=>{
         let epoch=diagnosticTransport.epochs.get(socket);if(!epoch){epoch={id:randomUUID(),socket,connected:false,closed:false};diagnosticTransport.epochs.set(socket,epoch);const held=epoch;socket.once('close',()=>{held.closed=true;if(diagnosticTransport.epochs.size>64)for(const [key,item]of diagnosticTransport.epochs){if(item.closed&&key!==socket){diagnosticTransport.epochs.delete(key);break;}}});const connected=()=>{if(socket.remoteAddress!=='127.0.0.1'||socket.remotePort!==Number(prepared.target.port)){fail();return;}held.connected=true;};if(socket.connecting)socket.once('connect',connected);else connected();}socketEpoch=epoch;
       });
-      pending.add(request);request.once('error',fail);request.setTimeout(streaming?60000:30000,()=>{request.destroy();fail();});
+      pending.add(request);request.once('error',()=>fail('request-error'));request.setTimeout(streaming?60000:30000,()=>{request.destroy();fail('request-timeout');});
       if(streaming){const timer=setInterval(()=>{void assertSender(event).then(()=>deps.connection()).then(connection=>{if(connection?.url!==prepared.connection.url||connection.token!==prepared.connection.token)throw new Error();}).catch(()=>{send({type:'error'});stop(id);});},5000);streams.set(id,{request,frame:event.senderFrame!,timer});}
       if(prepared.body!==undefined)request.write(prepared.body);request.end();
-    }).finally(()=>{if(auditTicket)diagnosticInFlight--;if(previous)transportMaintenance=false;});
-    }catch(error){if((action.request as CustomerHostRequest)?.chatRead)chatOwner.invalidate();throw error;}finally{admissions.delete(admission);}
+    }).finally(()=>{observation?.finish();if(auditTicket)diagnosticInFlight--;if(previous)transportMaintenance=false;});
+    }catch(error){observation?.mark('failed','admission-failed');observation?.finish();if((action.request as CustomerHostRequest)?.chatRead)chatOwner.invalidate();throw error;}finally{admissions.delete(admission);}
   });
   const revoke=()=>{chatOwner.invalidate();chatConnection=null;voice.revoke();voiceOwner=undefined;for(const id of streams.keys())stop(id);for(const request of pending)request.destroy();pending.clear();for(const value of ownedTransports)value.agent.destroy();};
   deps.window().webContents.on('did-start-navigation',(_event,_url,_inPlace,isMainFrame)=>{if(isMainFrame)revoke();});
