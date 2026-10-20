@@ -478,9 +478,6 @@ const MiniChat = memo(function MiniChat({
           sessionId: chat.sessionId,
           error: error instanceof Error ? error.message : String(error),
         });
-        const cachedMessages =
-          useSessionConversationStore.getState().getConversation(chat.sessionId, chat)?.messages
-            ?.length ?? 0;
         const denied = [401, 403, 404, 410].includes(
           (error as { status?: number }).status ?? 0
         );
@@ -488,7 +485,7 @@ const MiniChat = memo(function MiniChat({
           deniedAttemptRef.current = hydrationAttempt;
           setDeniedHydrationScopeKey(hydrationScopeKey);
         }
-        const retryDelays = cachedMessages > 0 || denied ? [] : [2000, 10_000];
+        const retryDelays = denied ? [] : [2000, 10_000];
         if (hydrationAttempt < retryDelays.length) {
           retryTimer = setTimeout(
             () => setHydrationAttempt(attempt => attempt + 1),
