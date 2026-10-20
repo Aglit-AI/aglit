@@ -421,14 +421,18 @@ async function release(config, target, retry, stopped, recovery = {}) {
         const supersededAt = new Date().toISOString();
         const history = path.join(config.stateDirectory, 'superseded');
         fs.mkdirSync(history, { recursive: true, mode: 0o700 });
-        write(path.join(history, `${target.id}-${sha}-${randomUUID()}.json`), {
+        const archiveName=`${target.id}-${sha}-${randomUUID()}.json`;
+        write(path.join(history, archiveName), {
           ...state, phase: 'superseded', pendingStage: stage, supersededBy: newest,
           supersededAt, commandClosed: true,
         });
         state.phase = 'idle'; state.checkedAt = supersededAt;
         delete state.observedSha; delete state.stage; delete state.error;
+        state.supersededRelease=archiveName;
         superseded = true;
-        await save();
+        write(statusFile,state);
+        recovery.onSuperseded?.();
+        await publishReport(config);
         console.log(`${target.id}: completed source ${sha} superseded by affected changes at ${newest}; selecting latest on the next check`);
         return result();
       }
@@ -455,6 +459,9 @@ async function release(config, target, retry, stopped, recovery = {}) {
     delete state.error; delete state.stage; await save();
     return result();
   } catch (error) {
+    // Its command is already closed. Keep the exact archived idle state so a
+    // journal/storage interruption can reconcile supersession on the next tick.
+    if (superseded) throw error;
     state.phase = error.nativeClosureUnconfirmed || state.phase === 'deploying' && error.packageCommandStarted !== false ? 'attention' : error.capacityReason ? 'waiting' : 'build-failed';
     state.error = error.message; state.failedAt = new Date().toISOString();
     state.failureCommandClosed = error.nativeClosureUnconfirmed !== true && error.packageCommandClosed === true;
@@ -503,16 +510,16 @@ async function main() {
       for (const target of targets) {
         if (stopping) break;
         try {
-          if (buildJournal) freshBuild.reconcileBuild(target,buildJournal);
+          if (buildJournal) freshBuild.reconcileBuild(config,target,buildJournal,releaseSignature(config,target));
           const current = targetContext(config,target), file = current.stateFile;
-          if (current.record && ['active','completed'].includes(current.record.status) && !fs.existsSync(file)) throw Error('Owned new-build state unavailable; inspect the retained attempt');
+          if (freshBuild.continuesQueue(current.record) && !fs.existsSync(file)) throw Error('Owned new-build state unavailable; inspect the retained attempt');
           const state = fs.existsSync(file) ? JSON.parse(fs.readFileSync(file, 'utf8')) : {};
           if (!state || typeof state !== 'object' || Array.isArray(state) || state.package !== undefined && state.package !== target.package) throw Error('Existing state does not belong to this package');
           const gateObservations = await Promise.all(['build', ...target.stages].map(stage => readGate(config, target, stage)));
           recoveries.set(target.id, await readRecovery(config, target));
           if (buildJournal && !current.record) builds.set(target.id,await readBuildCurrent(config,target));
           gateReports.set(target.id,gateObservations);
-          if (!current.record || ['active','completed'].includes(current.record.status)) write(file, { ...state, gateObservations });
+          if (!current.record || freshBuild.continuesQueue(current.record)) write(file, { ...state, gateObservations });
           observed.push(target);
         } catch (error) { failed = true; console.error(`${target.id}: ${error.message}`); }
       }
@@ -523,7 +530,7 @@ async function main() {
         try {
           let currentContext=targetContext(config,originalTarget);
           let file=currentContext.stateFile;
-          if (currentContext.record && !['active','completed'].includes(currentContext.record.status)) continue;
+          if (currentContext.record && !freshBuild.continuesQueue(currentContext.record)) continue;
           const readState = () => JSON.parse(fs.readFileSync(file, 'utf8'));
           const report = async recovery => {
             write(file, { ...readState(), recovery }); await publishReport(config);
@@ -540,11 +547,11 @@ async function main() {
             if (!currentContext.record) continue;
           }
           if (currentContext.record) {
-            if (!['active','completed'].includes(currentContext.record.status)) continue;
+            if (!freshBuild.continuesQueue(currentContext.record)) continue;
             currentContext=freshBuild.assertActive(config,originalTarget,buildJournal,releaseSignature(config,originalTarget));
             target=currentContext.target; file=currentContext.stateFile;
           }
-          const freshOptions=currentContext.record ? {stateFile:file,nativeInstall:true,...(currentContext.record.status === 'active' ? {sourceCommit:currentContext.request.buildSourceCommit} : {}),assertAdmission:()=>freshBuild.assertActive(config,originalTarget,buildJournal,releaseSignature(config,originalTarget))} : {};
+          const freshOptions=currentContext.record ? {stateFile:file,nativeInstall:true,...(currentContext.record.status === 'active' ? {sourceCommit:currentContext.request.buildSourceCommit} : {}),assertAdmission:()=>freshBuild.assertActive(config,originalTarget,buildJournal,releaseSignature(config,originalTarget)),onSuperseded:()=>freshBuild.supersedeBuild(config,originalTarget,buildJournal,releaseSignature(config,originalTarget))} : {};
           const deferred = recoveryJournal.deferred(target.id);
           const request = deferred ? storedRequest(deferred) : recoveries.get(target.id)?.request;
           if (request && (deferred || !options['--retry'])) {
