@@ -85,8 +85,8 @@ class Provenance:
     def applies(self, member, platform):
         if platform not in _MEMBERS or type(member) is not str or len(member) > 2048:
             return False
-        if (member == _MEMBERS[platform] or platform == 'win' and member ==
-                'resources/app.asar.unpacked/dist-electron/desktop-app/electron/runtime-generation-supervisor.js'):
+        if (member == _MEMBERS[platform] or member == _API_ROOTS[platform] +
+                'dist-electron/desktop-app/electron/runtime-generation-supervisor.js'):
             return True
         logical = member.removeprefix(_API_ROOTS[platform])
         if (logical == 'dist/aglit-web-push-sw.js'
