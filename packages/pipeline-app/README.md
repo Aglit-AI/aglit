@@ -87,3 +87,7 @@ This read bypasses retired controller initialization, qualification probes, leas
 expiry and wake logic. Missing tables return unavailable without hydration.
 Current reports and saved history load independently, so either can remain useful
 when the other is unavailable. No retired dispatch/control handler is reattached.
+The outer device-authority wrapper serves this read directly from its preserved
+cloud archive, even when execution authority was moved to the retired device.
+It never forwards the archive read or initializes that device engine. Later
+device-only records may be absent; the UI identifies this archive explicitly.
