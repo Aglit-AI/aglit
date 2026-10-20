@@ -17,9 +17,17 @@ function command(program, args, options = {}) {
 function gh(args, options = {}) { return command('gh', args, options); }
 function sourceReadOptions() { return process.env.GITHUB_TOKEN ? {env:{...process.env,GH_TOKEN:process.env.GITHUB_TOKEN}} : {}; }
 function api(route, source = false) { return JSON.parse(gh(['api', route], source ? sourceReadOptions() : {})); }
-function repository(packageName, platform) {
+function releaseChannel(value='stable') {
+  need(['canary','stable'].includes(value),'release-channel');return value;
+}
+function repository(packageName, platform, channel='stable') {
   need(['desktop-app', 'host-app'].includes(packageName) && ['mac', 'win'].includes(platform), 'package-platform');
-  return `Aglit-AI/${packageName}-release`;
+  return `Aglit-AI/${packageName}-release${releaseChannel(channel)==='canary'?'-canary':''}`;
+}
+function candidateChannel(candidate,packageName,platform) {
+  repository(packageName,platform);
+  need(new RegExp(`^(canary-)?candidate-${packageName}-${platform}-[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$`).test(candidate??''),'candidate-tag');
+  return candidate.startsWith('canary-')?'canary':'stable';
 }
 function releaseTag(packageName,version) {
   need(['desktop-app','host-app'].includes(packageName) && /^\d+\.\d+\.\d+$/.test(version),'package-version');
@@ -130,13 +138,14 @@ function publication(release,receipt,draft=false,prerelease=false) {
 async function waitForPublication(candidate,receipt,{read=api,delay=ms=>new Promise(resolve=>setTimeout(resolve,ms)),now=Date.now}={}) {
   const deadline=now()+75*60*1000;
   const title=`${receipt.package} ${receipt.platform} ${candidate}`;
+  const channel=candidateChannel(candidate,receipt.package,receipt.platform);
   for(;;){
     const result=read(`repos/${SOURCE_REPO}/actions/workflows/package-github-release.yml/runs?event=workflow_dispatch&per_page=100`,true);
     const runs=result.workflow_runs?.filter(run=>run.display_title===title && run.head_branch==='master' && run.event==='workflow_dispatch');
     need(Array.isArray(runs)&&runs.length<=1,'release-workflow-unverifiable');
     if(runs.length && runs[0].status==='completed'){
       need(runs[0].conclusion==='success','release-workflow-failed');
-      return publication(read(`repos/${repository(receipt.package,receipt.platform)}/releases/tags/${releaseTag(receipt.package,receipt.version)}`),receipt);
+      return publication(read(`repos/${repository(receipt.package,receipt.platform,channel)}/releases/tags/${releaseTag(receipt.package,receipt.version)}`),receipt);
     }
     need(now()<deadline,'release-workflow-timeout');
     await delay(15000);
@@ -147,10 +156,11 @@ function parse(argv) {
   need(['desktop-app','host-app'].includes(packageName), 'package');
   while (argv.length) {
     const key = argv.shift();
-    need(['--platform','--release-dir','--source','--version','--candidate','--mode','--windows-signing-policy'].includes(key) && !Object.hasOwn(options,key), 'option');
+    need(['--platform','--release-dir','--source','--version','--candidate','--mode','--windows-signing-policy','--channel'].includes(key) && !Object.hasOwn(options,key), 'option');
     const value = argv.shift();need(value && !value.startsWith('--'), 'option-value');options[key] = value;
   }
   const platform = options['--platform'];repository(packageName,platform);
+  releaseChannel(options['--channel']);
   windowsSigningPolicy(packageName,platform,options['--windows-signing-policy']);
   return {packageName, platform, options};
 }
@@ -161,7 +171,8 @@ async function stage(packageName, platform, options, wait=false) {
   const manifest = JSON.parse(command('git',['show',`${source}:packages/${packageName}/package.json`]));
   const version = options['--version'] ?? manifest.version;
   sourceAdmission(packageName,version,source);
-  const repo = repository(packageName,platform);publicRepository(repo);
+  const channel = releaseChannel(options['--channel']);
+  const repo = repository(packageName,platform,channel);publicRepository(repo);
   const directory = options['--release-dir'] ?? require('./build-github-package.cjs').build(packageName,platform,policy);
   need(typeof directory === 'string' && path.isAbsolute(directory) && fs.realpathSync(directory) === directory, 'absolute-release-directory-required');
   const workspace = path.join(root,'release','github-build-'+crypto.randomUUID());fs.mkdirSync(workspace,{recursive:true,mode:0o700});
@@ -187,7 +198,7 @@ async function stage(packageName, platform, options, wait=false) {
     console.log(JSON.stringify({...publication(existing,receipt),repository:repo,reused:true}));return;
   }
   // Every byte is inspected before the first GitHub write, including draft assets.
-  const candidate = `candidate-${packageName}-${platform}-${crypto.randomUUID()}`;
+  const candidate = `${channel==='canary'?'canary-':''}candidate-${packageName}-${platform}-${crypto.randomUUID()}`;
   need(api(`repos/${SOURCE_REPO}`).private === true,'private-candidate-repository-required');
   gh(['release','create',candidate,'--repo',SOURCE_REPO,'--draft','--title',`${packageName} verified candidate${policy==='unsigned-user-accepted'?' (unsigned Windows)':''}`,'--notes','Private installer candidate awaiting the independent release workflow.']);
   for (const name of releaseAssetNames(version,platform,packageName)) {
@@ -212,9 +223,10 @@ async function stage(packageName, platform, options, wait=false) {
 async function promote(packageName, platform, options) {
   const policy = windowsSigningPolicy(packageName,platform,options['--windows-signing-policy']);
   const source = options['--source'], version = options['--version'], candidate = options['--candidate'];
-  need(new RegExp(`^candidate-${packageName}-${platform}-[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$`).test(candidate??''), 'candidate-tag');
+  const channel = candidateChannel(candidate,packageName,platform);
+  need(options['--channel']===undefined || releaseChannel(options['--channel'])===channel,'candidate-channel');
   sourceAdmission(packageName,version,source);
-  const repo = repository(packageName,platform);publicRepository(repo);
+  const repo = repository(packageName,platform,channel);publicRepository(repo);
   let candidateRepo = SOURCE_REPO;
   let privateCandidate = true;
   let release = releaseAt(candidateRepo,candidate,true);
@@ -287,4 +299,4 @@ async function main(argv) {
   else throw Error('mode');
 }
 if(require.main===module) main(process.argv.slice(2)).catch(error=>{const category=/^[a-z-]{1,64}$/.test(error?.message??'')?error.message:null;if(category)console.error('Release check: '+category);console.error('GitHub package release stopped. No unchecked assets may be uploaded or promoted; preserve the candidate and inspect the private build result.');process.exitCode=1;});
-module.exports={repository,releaseTag,assetNames,updater,parse,inspect,publication,waitForPublication};
+module.exports={releaseChannel,candidateChannel,repository,releaseTag,assetNames,updater,parse,inspect,publication,waitForPublication};
