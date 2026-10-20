@@ -36,3 +36,15 @@ export function packageCdBuildKey(key: string, targetId: string): string;
 export function parsePackageCdBuildRequest(text: string): PackageCdBuildRequest | null;
 export function parsePackageCdBuildStatus(value: unknown): components['schemas']['PipelinePackageCdBuildState'];
 export function parseRetainedFailure(value: unknown): components['schemas']['PipelinePackageCdRetainedFailure'];
+
+export function parsePipelineRun(value: unknown): components['schemas']['PipelineRun'];
+export function parsePipelineStepAttempt(value: unknown): components['schemas']['PipelineStepAttempt'];
+export function parsePipelineExecution(value: unknown): components['schemas']['PipelineExecution'];
+export function parsePipelineRunPacket(text: string): components['schemas']['PipelineRunPacket'];
+export function parsePipelineRunIndex(value: unknown): components['schemas']['PipelineRunIndex'];
+export function parsePipelineCurrent(value: unknown): components['schemas']['PipelineCurrent'];
+export function parsePipelineLogPacket(text: string): components['schemas']['PipelineLogPacket'];
+export function pipelineRunKey(runId: string): string;
+export function pipelineRunIndexKey(run: components['schemas']['PipelineRun']): string;
+export function pipelineCurrentKey(pipelineId: string): string;
+export function pipelineLogKey(runId: string, attemptId: string): string;

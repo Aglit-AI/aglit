@@ -172,6 +172,13 @@ export interface GeneratedPublicApiRoutes {
     input: {};
     output: components['schemas']['PipelineSnapshot'];
   };
+  '/pipeline/archived-history': {
+    input: {
+  "packageName": "@aglit-ai/public-api" | "@aglit-ai/web-app" | "@aglit-ai/model-proxy-service" | "@aglit-ai/desktop-app" | "@aglit-ai/host-app" | "@aglit-ai/mobile-app";
+  "cursor"?: string;
+};
+    output: components['schemas']['PipelineArchivedHistory'];
+  };
   '/pipeline/commands': {
     input: components['schemas']['PipelineCommand'];
     output: {
@@ -218,12 +225,20 @@ export interface GeneratedPublicApiRoutes {
     input: components['schemas']['PipelinePackageCdRecoveryChange'];
     output: components['schemas']['PipelinePackageCdRecoveryEntry'];
   };
+  '/pipeline/package-cd/runners/eglit/execution': {
+    input: components['schemas']['PipelineRunPacket'];
+    output: unknown;
+  };
   '/pipeline/package-cd/runners/eglit/gates': {
     input: {
   "targetId": "desktop-app-win" | "host-app-win";
   "stage": "build" | "canary" | "verify-canary" | "default" | "verify-production";
 };
     output: components['schemas']['PipelinePackageCdGateValue'];
+  };
+  '/pipeline/package-cd/runners/eglit/logs': {
+    input: components['schemas']['PipelineLogPacket'];
+    output: unknown;
   };
   '/pipeline/package-cd/runners/eglit/recovery': {
     input: {
@@ -235,6 +250,10 @@ export interface GeneratedPublicApiRoutes {
     input: components['schemas']['PipelinePackageCdEglitReport'];
     output: unknown;
   };
+  '/pipeline/pipelines': {
+    input: {};
+    output: components['schemas']['PipelineReadModel'];
+  };
   '/pipeline/runner': {
     input: components['schemas']['PipelineRunnerRequest'];
     output: Record<string, unknown>;
@@ -244,6 +263,29 @@ export interface GeneratedPublicApiRoutes {
   "channel": "commands" | "builds" | "inventory" | "controller";
 };
     output: unknown;
+  };
+  '/pipeline/runs': {
+    input: {
+  "pipelineId": string;
+  "cursor"?: string;
+  "limit"?: number;
+};
+    output: components['schemas']['PipelineRunList'];
+  };
+  '/pipeline/runs/:runId': {
+    input: {
+  "runId": string;
+};
+    output: components['schemas']['PipelineRunDetail'];
+  };
+  '/pipeline/runs/:runId/steps/:attemptId/logs': {
+    input: {
+  "runId": string;
+  "attemptId": string;
+} & {
+  "after"?: number;
+};
+    output: components['schemas']['PipelineLogRead'];
   };
   '/pipeline/service-controls': {
     input: components['schemas']['PipelineDeviceServiceControl'];
@@ -857,6 +899,14 @@ export const GENERATED_PUBLIC_API_ROUTE_SPECS = {
     responseKind: 'json',
     requestBodyKeys: null,
   },
+  '/pipeline/archived-history': {
+    pathTemplate: '/pipeline/archived-history',
+    method: 'GET',
+    methods: ["GET"],
+    target: 'api',
+    responseKind: 'json',
+    requestBodyKeys: null,
+  },
   '/pipeline/commands': {
     pathTemplate: '/pipeline/commands',
     method: 'POST',
@@ -921,6 +971,14 @@ export const GENERATED_PUBLIC_API_ROUTE_SPECS = {
     responseKind: 'json',
     requestBodyKeys: ["key","requestId","action","targetId","sourceCommit","stage","failedAt"],
   },
+  '/pipeline/package-cd/runners/eglit/execution': {
+    pathTemplate: '/pipeline/package-cd/runners/eglit/execution',
+    method: 'POST',
+    methods: ["POST"],
+    target: 'api',
+    responseKind: 'void',
+    requestBodyKeys: ["version","runnerId","targetId","execution","updatedAt"],
+  },
   '/pipeline/package-cd/runners/eglit/gates': {
     pathTemplate: '/pipeline/package-cd/runners/eglit/gates',
     method: 'GET',
@@ -928,6 +986,14 @@ export const GENERATED_PUBLIC_API_ROUTE_SPECS = {
     target: 'api',
     responseKind: 'json',
     requestBodyKeys: null,
+  },
+  '/pipeline/package-cd/runners/eglit/logs': {
+    pathTemplate: '/pipeline/package-cd/runners/eglit/logs',
+    method: 'POST',
+    methods: ["POST"],
+    target: 'api',
+    responseKind: 'void',
+    requestBodyKeys: ["version","runnerId","targetId","runId","stepAttemptId","sourceCommit","redactionVersion","updatedAt","chunks","complete","truncated"],
   },
   '/pipeline/package-cd/runners/eglit/recovery': {
     pathTemplate: '/pipeline/package-cd/runners/eglit/recovery',
@@ -945,6 +1011,14 @@ export const GENERATED_PUBLIC_API_ROUTE_SPECS = {
     responseKind: 'void',
     requestBodyKeys: ["reportedAt","intervalSeconds","targets"],
   },
+  '/pipeline/pipelines': {
+    pathTemplate: '/pipeline/pipelines',
+    method: 'GET',
+    methods: ["GET"],
+    target: 'api',
+    responseKind: 'json',
+    requestBodyKeys: null,
+  },
   '/pipeline/runner': {
     pathTemplate: '/pipeline/runner',
     method: 'POST',
@@ -959,6 +1033,30 @@ export const GENERATED_PUBLIC_API_ROUTE_SPECS = {
     methods: ["GET"],
     target: 'api',
     responseKind: 'void',
+    requestBodyKeys: null,
+  },
+  '/pipeline/runs': {
+    pathTemplate: '/pipeline/runs',
+    method: 'GET',
+    methods: ["GET"],
+    target: 'api',
+    responseKind: 'json',
+    requestBodyKeys: null,
+  },
+  '/pipeline/runs/:runId': {
+    pathTemplate: '/pipeline/runs/:runId',
+    method: 'GET',
+    methods: ["GET"],
+    target: 'api',
+    responseKind: 'json',
+    requestBodyKeys: null,
+  },
+  '/pipeline/runs/:runId/steps/:attemptId/logs': {
+    pathTemplate: '/pipeline/runs/:runId/steps/:attemptId/logs',
+    method: 'GET',
+    methods: ["GET"],
+    target: 'api',
+    responseKind: 'json',
     requestBodyKeys: null,
   },
   '/pipeline/service-controls': {
