@@ -155,3 +155,26 @@ paths stay rejected. Recursive byte privacy scanning remains mandatory.
 These are ordinary source changes, including the shared host consumer. Rebuild
 the guest normally from the final reviewed source; do not widen the measured
 historical archive-tooling compatibility to relabel an older executable.
+
+
+A completed native App may use newer reviewed postprocessing tools without
+relabeling its runtime source. The original guest commit must be an actual
+ancestor of the tooling commit under raw Git history (replace objects disabled,
+grafts refused). The complete rename-disabled Git diff may contain only the
+explicit `postprocessingToolingPaths` list in the archive producer: its README,
+the archive producer and native privacy wrapper, the release scanner, the closed
+ASAR inspector and README, the public-package privacy README, and the named
+Electron/Anthropic vendor provenance helper/data files. No directory wildcard or
+caller-supplied list is accepted. Changed paths must remain regular Git blobs.
+All runtime, renderer, native source, shared consumer, fleet, dependency, build
+fingerprint and packaging configuration inputs remain identical; otherwise build
+the guest normally. The existing actual build-info, UI/runtime hashes, extension,
+fleet, native closure and final-tree checks still run against the original source.
+The descriptor and privacy receipt retain that guest source; the artifact receipt
+separately records the frozen tooling commit. Historical b89 admission is unchanged.
+
+The privacy wrapper binds path/handle dev, inode, size, mtime, links and birth
+identity while separately requiring each complete path and handle projection
+(including ctime, mode and attributes) to stay stable. Windows Python projects
+ctime/mode differently through those APIs; it must not compare them across APIs.
+Single-link, reparse, regular-file and byte-budget checks remain enforced.

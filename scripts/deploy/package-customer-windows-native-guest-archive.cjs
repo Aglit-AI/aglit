@@ -17,8 +17,8 @@ const same=(a,b)=>a.toLowerCase()===b.toLowerCase();
 function environment(){const env={SystemRoot:'C:\\Windows',WINDIR:'C:\\Windows',PATH:process.env.PATH};for(const key of ['TEMP','TMP'])if(process.env[key])env[key]=canonical(process.env[key]);return env;}
 function canonical(file){need(typeof file==='string'&&file.length<=4096&&/^[A-Za-z]:\\/.test(file)&&!/[\x00-\x1f\x7f]/.test(file)&&same(path.resolve(file),file));return file;}
 function command(program,args,options={}){return execFileSync(program,args,{cwd:repo,env:environment(),stdio:['ignore','pipe','pipe'],windowsHide:true,timeout:30000,maxBuffer:1048576,...options});}
-function git(args){return command('git',['-C',repo,...args],{env:{...environment(),GIT_CONFIG_GLOBAL:'NUL',GIT_CONFIG_SYSTEM:'NUL',GIT_CONFIG_NOSYSTEM:'1',GIT_NO_LAZY_FETCH:'1',GIT_TERMINAL_PROMPT:'0'},timeout:15000,maxBuffer:33554432});}
-function frozen(source){need(git(['rev-parse','HEAD']).toString().trim()===source&&!git(['status','--porcelain','--untracked-files=no']).toString().trim(),'Clean frozen native Windows source required');}
+function git(args){return command('git',['--no-replace-objects','-C',repo,...args],{env:{...environment(),GIT_CONFIG_GLOBAL:'NUL',GIT_CONFIG_SYSTEM:'NUL',GIT_CONFIG_NOSYSTEM:'1',GIT_NO_REPLACE_OBJECTS:'1',GIT_GRAFT_FILE:'NUL',GIT_NO_LAZY_FETCH:'1',GIT_TERMINAL_PROMPT:'0'},timeout:15000,maxBuffer:33554432});}
+function frozen(source){const common=git(['rev-parse','--path-format=absolute','--git-common-dir']).toString().trim();need(path.isAbsolute(common)&&!fs.existsSync(path.join(common,'info','grafts')),'Raw Git history without graft overlays required');need(git(['rev-parse','HEAD']).toString().trim()===source&&!git(['status','--porcelain','--untracked-files=no']).toString().trim(),'Clean frozen native Windows source required');}
 // This one measured guest has already completed native compilation and ABI proof.
 // Re-admit its unchanged bytes using a reviewed build-only custody correction.
 // Every intervening non-guest change is pinned to exact Git blobs; every later
@@ -27,8 +27,35 @@ const preservedGuestSource="b89f15a38ac7f74a274902b8ca8eaccc6134f61c";
 const reviewedPackagingBase="d364da77969c5df2a38dd4a26579d3a590b1f959";
 const reviewedNonGuestChanges=[{"path":"docs/agent-guidance/development-and-validation.md","sourceBlob":"e7015310c82aac3dcb426a9cea230024e8cfd9c6","reviewedBaseBlob":"99f6749369541491decb8ef07b0bb1d92a9989b8"},{"path":"docs/agent-guidance/package-cd.md","sourceBlob":"eded388f8b374d4e0d23fefde1b916e67109bc7e","reviewedBaseBlob":"1132bb5bf9110decfb68978b3bb26242a11834ba"},{"path":"packages/host-app/package.json","sourceBlob":"37b6a260c55f86673fe2d71acd5b50bdb170f2d3","reviewedBaseBlob":"1c5b71026d71a28307ac878e92b25a3c8c38d7ba"},{"path":"packages/host-app/scripts/managed-package.cjs","sourceBlob":"0ce1dfb0fe285cec54acbd9ce0b946dbff692baa","reviewedBaseBlob":"f00ace3b7fc847c5486a26fe7f1d7d475a1022ef"},{"path":"packages/host-setup-shared/src/contracts/customer-qualification-maintenance.schema.json","sourceBlob":"a8d07f2d974c306a395c6d38339a3bbb58cb8a3e","reviewedBaseBlob":"915c372f5e1bfa97a0b311de15caf75eb919ea12"},{"path":"packages/pipeline-app/src/browser.ts","sourceBlob":"096cd5dbc53eaf1232c91e68a9b6cee7d83748a7","reviewedBaseBlob":"fa8b1660118d79bfdbd0a1b104904ff65bc63ad5"},{"path":"scripts/deploy/build-github-package.cjs","sourceBlob":"273aa67b50c893e6f82e0ffcdb87c767362746c7","reviewedBaseBlob":"97e4e419393217bfe9c7387246cdd222ee3ecc62"},{"path":"scripts/deploy/customer-qualification-maintenance-windows.ps1","sourceBlob":"e4bbbc0c068caa225fd9b39e3212a91df7d7e491","reviewedBaseBlob":"fa6015d387b383f55f8cfab586aefbc0a761f01b"},{"path":"scripts/deploy/pipeline-host-producer.cjs","sourceBlob":"0ae3ce9cae1c748e956644fdd1d6408fc9106f7f","reviewedBaseBlob":"f2fe8aa55023a65ef04786f6f26bdf43fc5b4dc2"}];
 const privateOutputToolingPaths=new Set(["scripts/deploy/customer-controller-windows-custody.cjs","scripts/deploy/customer-controller-windows-custody.schema.json","scripts/deploy/package-customer-windows-native-guest-archive.cjs","scripts/deploy/customer-windows-native-guest-archive-input.schema.json","scripts/deploy/README-customer-windows-native-guest.md","scripts/deploy/customer-windows-portable-git.cjs"]);
+// These exact build-only tools and data may evolve after a genuine native App
+// has finished. Every other Git path, including all runtime/consumer/fleet and
+// fingerprint inputs, must remain byte-identical across the complete diff.
+const postprocessingToolingPaths=new Set([
+ 'scripts/deploy/README-asar-closed-inspection.md',
+ 'scripts/deploy/README-customer-windows-native-guest.md',
+ 'scripts/deploy/README-public-package-privacy.md',
+ 'scripts/deploy/asar-closed-inventory.py',
+ 'scripts/deploy/package-customer-windows-native-guest-archive.cjs',
+ 'scripts/deploy/public-anthropic-windows-provenance.json',
+ 'scripts/deploy/public-vendor-provenance-windows.json',
+ 'scripts/deploy/public-vendor-provenance.json',
+ 'scripts/deploy/public_vendor_provenance.py',
+ 'scripts/deploy/scan-github-release.py',
+ 'scripts/deploy/scan-public-native-guest.py',
+]);
+function admitPostprocessingTooling(value){
+ need(git(['cat-file','-t',value.sourceCommit]).toString().trim()==='commit'&&git(['merge-base',value.sourceCommit,value.toolingSourceCommit]).toString().trim()===value.sourceCommit,'Actual ancestor native guest source required');
+ const changes=git(['diff','--no-renames','--name-only','-z',value.sourceCommit,value.toolingSourceCommit]).toString().split(String.fromCharCode(0)).filter(Boolean);
+ need(changes.length>0&&changes.length<=postprocessingToolingPaths.size&&changes.every(file=>postprocessingToolingPaths.has(file)),'Only named postprocessing tooling may differ; changed runtime/consumer/native/fleet/fingerprint input requires a normal build');
+ for(const file of changes)for(const source of [value.sourceCommit,value.toolingSourceCommit]){
+  const row=git(['ls-tree',source,'--',file]).toString().trim();if(!row)continue;
+  const entry=row.split(String.fromCharCode(9)),header=entry[0].split(' ');
+  need(entry.length===2&&entry[1]===file&&header.length===3&&['100644','100755'].includes(header[0])&&header[1]==='blob'&&/^[a-f0-9]{40}$/.test(header[2]),'Regular tracked postprocessing tools only');
+ }
+}
 function admitToolingContinuity(value){
  if(value.sourceCommit===value.toolingSourceCommit)return;
+ if(value.sourceCommit!==preservedGuestSource){admitPostprocessingTooling(value);return;}
  need(value.sourceCommit===preservedGuestSource,'Unknown guest/tooling compatibility requires a normal rebuild');
  need(git(['merge-base',value.sourceCommit,reviewedPackagingBase]).toString().trim()===value.sourceCommit&&git(['merge-base',reviewedPackagingBase,value.toolingSourceCommit]).toString().trim()===reviewedPackagingBase,'Reviewed descendant tooling required');
  const between=git(['diff','--name-only',value.sourceCommit,reviewedPackagingBase]).toString().trim().split('\n').filter(Boolean);
@@ -40,7 +67,7 @@ function admitToolingContinuity(value){
 function parse(value){
  need(value&&typeof value==='object'&&!Array.isArray(value)&&Object.keys(value).sort().join(',')===schema.required.slice().sort().join(','));
  for(const [key,rule]of Object.entries(schema.properties)){const text=value[key];need(typeof text==='string'&&(!rule.const||text===rule.const)&&(!rule.pattern||new RegExp(rule.pattern).test(text))&&(!rule.minLength||text.length>=rule.minLength)&&(!rule.maxLength||text.length<=rule.maxLength));}
- need(value.sourceCommit===value.toolingSourceCommit||value.sourceCommit===preservedGuestSource);canonical(value.appPath);
+ canonical(value.appPath);
  need(/^release\/customer-native-guest-[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}\/win-unpacked$/.test(path.relative(repo,value.appPath).split(path.sep).join('/')));
  return Object.freeze({...value});
 }
