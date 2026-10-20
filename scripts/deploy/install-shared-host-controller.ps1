@@ -9,12 +9,15 @@ param(
  [string]$ExpectedPublisherCertificateThumbprint='',
  [string]$ExpectedDeviceId='',
  [string]$ExpectedPublicKeyFingerprint='',
- [switch]$VerifyInstalled
+ [switch]$VerifyInstalled,
+ [switch]$CurrentCustomer
 )
 $ErrorActionPreference='Stop'
 # Only fixed phases and bounded native numbers may cross captured runner stderr.
 $installPhase='input';$installerExit='none'
+$currentProof=$null;$currentHolds=[Collections.Generic.List[IO.FileStream]]::new()
 trap {
+ foreach($currentHeld in $currentHolds){$currentHeld.Dispose()}
  $nativeCode=0;$failure=$_.Exception
  for($depth=0;$failure -and $depth -lt 8;$depth++){
   if($failure -is [ComponentModel.Win32Exception]){$nativeCode=$failure.NativeErrorCode -band 65535;break}
@@ -23,6 +26,7 @@ trap {
  [Console]::Error.WriteLine(('AGLIT_WINDOWS_HOST_INSTALL_FAILURE={0};win32={1};hresult={2};installerExit={3}' -f $installPhase,$nativeCode,($_.Exception.HResult -band 65535),$installerExit))
  exit 1
 }
+if($CurrentCustomer){. (Join-Path $PSScriptRoot 'current-customer-host-preservation.ps1')}
 foreach($file in @($Installer,$Manifest)){$item=Get-Item -LiteralPath $file -Force;if(![IO.Path]::IsPathRooted($file) -or $item.PSIsContainer -or ($item.Attributes -band [IO.FileAttributes]::ReparsePoint)){throw 'Canonical shared installer input required'}}
 if((Get-Item -LiteralPath $Manifest).Length -gt 16384){throw 'Bounded installer manifest required'}
 $m=Get-Content -LiteralPath $Manifest -Raw|ConvertFrom-Json
@@ -48,12 +52,20 @@ function Assert-ExpectedWindowsSignature([string]$Executable){
  if($signature.Status -ne 'NotSigned'){throw 'Explicit unsigned artifact identity differs'}
  return 'explicit-unsigned-windows'
 }
+function Assert-CurrentCustomerWindowsExecutable([string]$Executable){
+ if($m.signed){$null=Assert-ExpectedWindowsSignature $Executable;return}
+ $file=Get-Item -LiteralPath $Executable -Force
+ if($file.PSIsContainer -or ($file.Attributes -band [IO.FileAttributes]::ReparsePoint)){throw 'Actual current native executable required'}
+ # Existing unsigned NSIS policy permits Electron's retained vendor signature.
+ if((Get-AuthenticodeSignature -LiteralPath $Executable).Status -notin @('Valid','NotSigned')){throw 'Current native executable signature invalid'}
+}
+if($CurrentCustomer -and ($managed -or $ExpectedDeviceId -or $ExpectedPublicKeyFingerprint -or $VerifyInstalled)){throw 'Current customer mode requires its full customer artifact and live native owner'}
 $nativeSignature=Assert-ExpectedWindowsSignature $Installer
 $target=Join-Path ([Environment]::GetFolderPath('LocalApplicationData')) 'Programs\Aglit AI'
 $enrollment=Join-Path ([Environment]::GetFolderPath('CommonApplicationData')) 'Aglit AI Host Controller\managed\host-vm-enrollment.json'
 $enrollmentHash=$null;$vmId=$null;$vmState=$null;$enrolledDevice=$null;$enrolledKey=$null
 if($ExpectedDeviceId -or $ExpectedPublicKeyFingerprint){if($ExpectedDeviceId -cnotmatch '^[a-f0-9]{16}$' -or $ExpectedPublicKeyFingerprint -cnotmatch '^[a-f0-9]{64}$' -or !(Test-Path -LiteralPath $enrollment)){throw 'Exact original enrolled host required'}}
-if(Test-Path -LiteralPath $enrollment){
+if(!$CurrentCustomer -and (Test-Path -LiteralPath $enrollment)){
  $item=Get-Item -LiteralPath $enrollment -Force;if($item.PSIsContainer -or ($item.Attributes -band [IO.FileAttributes]::ReparsePoint)){throw 'Original enrollment required'}
  $enrollmentHash=(Get-FileHash -LiteralPath $enrollment -Algorithm SHA256).Hash
  $owner=Get-Content -LiteralPath $enrollment -Raw|ConvertFrom-Json
@@ -76,6 +88,13 @@ if($m.signed){$installedSignature=Assert-ExpectedWindowsSignature $installedExec
 $entry=Get-Content -LiteralPath (Join-Path $target 'resources\customer-host-entry.json') -Raw|ConvertFrom-Json
 if(($managed -and $entry.buildFlavor -cne 'managed-existing-vm') -or (!$managed -and $entry.PSObject.Properties.Name -contains 'buildFlavor')){throw 'Installed artifact flavor differs'}
 if($entry.kind -cne 'aglit-customer-controller-entry-v1' -or $entry.sourceCommit -cne $Source -or $entry.version -cne $m.version){throw 'Installed shared host source differs'}
+if($CurrentCustomer){
+ Assert-CurrentCustomerWindowsExecutable $installedExecutable
+ Assert-CurrentCustomerPreservation $currentProof
+ $receipt=[ordered]@{kind='aglit-current-customer-host-install-v1';platform='win';sourceCommit=$Source;installerSha256=$Sha256;installedVersion=$m.version;nativeSignatureAdmitted=$nativeSignature;hostEntryAdmitted=$true;nativeCustodyPreserved=$true;guestRuntimeModified=$false;desktopVerified=$false;modelAccountsVerified=$false;guestPreservationSha256=$currentProof.guestSha256;vmId=$currentProof.owner.vmId;installationId=$currentProof.owner.installationId;powerState=$currentProof.powerState}
+ Write-CurrentCustomerPackageProvenance $receipt $installedExecutable (Join-Path $target 'resources\customer-host-entry.json') $Manifest
+ return $receipt|ConvertTo-Json -Compress
+}
 if($enrollmentHash){if((Get-FileHash -LiteralPath $enrollment -Algorithm SHA256).Hash -cne $enrollmentHash){throw 'Original enrollment changed'};$vm=Get-VM -Id $vmId;if($vm.State -ne $vmState){throw 'Original VM power state changed'}}
 return [ordered]@{kind='aglit-shared-host-controller-install-v1';platform='win';checkedAt=[DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds();sourceCommit=$Source;installerSha256=$Sha256;installedVersion=$m.version;nativeSignatureAdmitted=$nativeSignature;hostEntryAdmitted=$true;enrollmentPreserved=$true;vmPreserved=$true;guestRuntimeModified=$false;desktopVerified=$false;modelAccountsVerified=$false;enrolledDeviceId=$enrolledDevice;enrolledPublicKeyFingerprint=$enrolledKey}|ConvertTo-Json -Compress
 
@@ -83,9 +102,10 @@ return [ordered]@{kind='aglit-shared-host-controller-install-v1';platform='win';
 if($VerifyInstalled){$installPhase='verify';Read-InstalledHostController;exit}
 function Prepare-InstalledHostUpdate {
  $running=@(Get-CimInstance Win32_Process|Where-Object {$_.ExecutablePath -and $_.ExecutablePath.StartsWith($target+'\',[StringComparison]::OrdinalIgnoreCase)})
- if(!$running.Count){return}
- if(!$enrollmentHash){throw 'Running unadopted host must be closed before updating'}
+ if(!$running.Count){if($CurrentCustomer){throw 'Running current native owner required'};return}
+ if(!$CurrentCustomer -and !$enrollmentHash){throw 'Running unadopted host must be closed before updating'}
  $expectedExecutable=Join-Path $target 'Aglit AI.exe'
+ if($CurrentCustomer){Assert-CurrentCustomerWindowsExecutable $expectedExecutable}
  $oldEntry=Get-Content -LiteralPath (Join-Path $target 'resources\customer-host-entry.json') -Raw|ConvertFrom-Json
  if($oldEntry.kind -cne 'aglit-customer-controller-entry-v1' -or $oldEntry.sourceCommit -cnotmatch '^[a-f0-9]{40}$'){throw 'Existing installed controller source required'}
  $descriptor=Join-Path ([Environment]::GetFolderPath('ApplicationData')) 'Aglit Customer Host\managed-update-owner.json'
@@ -99,7 +119,9 @@ function Prepare-InstalledHostUpdate {
  $item=Get-Item -LiteralPath $descriptor -Force;if($item.PSIsContainer -or $item.Length -lt 1 -or $item.Length -gt 4096){throw 'Bounded private update owner required'}
  $descriptorHash=(Get-FileHash -LiteralPath $descriptor -Algorithm SHA256).Hash
  try{$d=Get-Content -LiteralPath $descriptor -Raw|ConvertFrom-Json}catch{throw 'Private native update owner malformed'}
- if((@($d.PSObject.Properties.Name|Sort-Object)-join ',') -cne 'broker,capability,endpoint,executable,installedSource,instanceId,kind,owner,pid' -or (@($d.owner.PSObject.Properties.Name)-join ',') -cne 'sid' -or (@($d.broker.PSObject.Properties.Name|Sort-Object)-join ',') -cne 'creationTicks,executable,pid' -or $d.kind -cne 'aglit-host-update-owner-v1' -or $d.owner.sid -cne $sid -or $d.installedSource -cne $oldEntry.sourceCommit -or $d.executable -ine $expectedExecutable -or $d.pid -isnot [long] -and $d.pid -isnot [int] -or $d.pid -lt 1 -or $d.pid -gt 2147483647 -or $d.capability -cnotmatch '^[a-f0-9]{64}$' -or $d.instanceId -cnotmatch '^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$' -or $d.endpoint -cnotmatch '^\\\\\.\\pipe\\aglit-host-update-[a-f0-9]{64}$'){throw 'Closed original installed update owner required'}
+ $descriptorKeys=if($CurrentCustomer){'broker,capability,endpoint,executable,installedSource,instanceId,kind,mode,owner,pid'}else{'broker,capability,endpoint,executable,installedSource,instanceId,kind,owner,pid'}
+ if($CurrentCustomer -and $d.mode -cne 'current-customer'){throw 'Actual current customer update owner required'}
+ if((@($d.PSObject.Properties.Name|Sort-Object)-join ',') -cne $descriptorKeys -or (@($d.owner.PSObject.Properties.Name)-join ',') -cne 'sid' -or (@($d.broker.PSObject.Properties.Name|Sort-Object)-join ',') -cne 'creationTicks,executable,pid' -or $d.kind -cne 'aglit-host-update-owner-v1' -or $d.owner.sid -cne $sid -or $d.installedSource -cne $oldEntry.sourceCommit -or $d.executable -ine $expectedExecutable -or $d.pid -isnot [long] -and $d.pid -isnot [int] -or $d.pid -lt 1 -or $d.pid -gt 2147483647 -or $d.capability -cnotmatch '^[a-f0-9]{64}$' -or $d.instanceId -cnotmatch '^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$' -or $d.endpoint -cnotmatch '^\\\\\.\\pipe\\aglit-host-update-[a-f0-9]{64}$'){throw 'Closed original installed update owner required'}
  foreach($value in @($d.capability,$d.endpoint,$d.executable,$d.installedSource,$d.instanceId,$d.owner.sid,$d.broker.executable,$d.broker.creationTicks)){if($value -isnot [string]){throw 'Typed native update owner required'}}
  if($d.broker.creationTicks -cnotmatch '^[0-9]{1,19}$'){throw 'Native broker creation identity required'}
  $main=Get-CimInstance Win32_Process -Filter ('ProcessId='+[int]$d.pid)
@@ -138,13 +160,17 @@ public static class AglitHostUpdatePipePeer {
   }
   if(!$ended -or $size -gt 4096){throw 'Bounded native update acknowledgement required'}
   try{$ack=$encoding.GetString($buffer,0,$size)|ConvertFrom-Json}catch{throw 'Native acknowledgement malformed'}
-  if((@($ack.PSObject.Properties.Name|Sort-Object)-join ',') -cne 'instanceId,installedSource,kind,pid,requestId,status' -or $ack.kind -cne 'aglit-host-update-ack-v1' -or $ack.status -cne 'quiescent' -or $ack.installedSource -cne $d.installedSource -or $ack.instanceId -cne $d.instanceId -or $ack.requestId -cne $requestId -or $ack.pid -ne $d.pid){throw 'Native quiescence not acknowledged'}
+  $ackKeys=if($CurrentCustomer){'instanceId,installedSource,kind,mode,pid,preservation,requestId,status'}else{'instanceId,installedSource,kind,pid,requestId,status'}
+  if($CurrentCustomer -and $ack.mode -cne 'current-customer'){throw 'Actual current customer acknowledgement required'}
+  if((@($ack.PSObject.Properties.Name|Sort-Object)-join ',') -cne $ackKeys -or $ack.kind -cne 'aglit-host-update-ack-v1' -or $ack.status -cne 'quiescent' -or $ack.installedSource -cne $d.installedSource -or $ack.instanceId -cne $d.instanceId -or $ack.requestId -cne $requestId -or $ack.pid -ne $d.pid){throw 'Native quiescence not acknowledged'}
+  if($CurrentCustomer){$script:currentProof=$ack.preservation;Assert-CurrentCustomerPreservation $currentProof}
   $pipe.Dispose();$pipe=$null
   if(!$mainProcess.WaitForExit(20000)){throw 'Original host process did not exit; update stopped'}
   if(!$brokerProcess.WaitForExit(5000)){throw 'Original update broker remains active; update stopped'}
  }finally{if($pipe){$pipe.Dispose()};if($brokerProcess){$brokerProcess.Dispose()};$mainProcess.Dispose()}
  if(@(Get-CimInstance Win32_Process|Where-Object {$_.ExecutablePath -and $_.ExecutablePath.StartsWith($target+'\',[StringComparison]::OrdinalIgnoreCase)}).Count){throw 'Original host children remain active; update stopped'}
- if((Get-FileHash -LiteralPath $enrollment -Algorithm SHA256).Hash -cne $enrollmentHash -or (Get-VM -Id $vmId).State -ne $vmState){throw 'Original VM/enrollment changed during detach'}
+ if($CurrentCustomer){Assert-CurrentCustomerPreservation $currentProof}
+ elseif((Get-FileHash -LiteralPath $enrollment -Algorithm SHA256).Hash -cne $enrollmentHash -or (Get-VM -Id $vmId).State -ne $vmState){throw 'Original VM/enrollment changed during detach'}
 }
 
 $installPhase='detach'
@@ -177,4 +203,4 @@ try{
  if($process.ExitCode -ne 0){throw 'Shared installer failed; original backup retained'}
 }finally{$held.Dispose()}
 $installPhase='verify'
-Read-InstalledHostController
+try{Read-InstalledHostController}finally{foreach($currentHeld in $currentHolds){$currentHeld.Dispose()}}

@@ -1,3 +1,5 @@
+import fs from 'node:fs';
+import path from 'node:path';
 import { customerVmResourceLimits, parseCustomerVmResources } from '../../host-setup-shared/src/contracts/customer-vm-resources';
 import os from 'node:os';
 import type { CustomerHostProductConnection } from './customer-host-sdk';
@@ -191,10 +193,7 @@ export function mountCustomerWindowsFirstPartySetup(deps: {
     if (fields.action === 'stop-vm') { validationEpoch++; nativeValidation = undefined; validationVmId = undefined; await deps.onGuestDisconnected?.(); return setup.stopVm(); }
     throw new Error('Windows setup step unavailable');
   });
-  const dispose = () => { closed = true; setup.cancel(); ipcMain.removeHandler('customer-first-party-setup'); };
-  app.once('will-quit', dispose);
-  return { platform: 'windows' as const, dispose,
-    async readDownloadObservation(since:number,producerSourceCommit:string,viewer?:object){
+  const readDownloadObservation = async (since:number,producerSourceCommit:string,viewer?:object) => {
       assertRuntime();const draft=await choices.read(),state=await setup.getState(),connection=await setup.getConnection();
       if(!draft?.primaryProvider||!draft.model||state.vm.runtime?.state!=='ready'||!state.vm.configuration?.agentId)throw Error('Actual configured Windows guest required');
       const result=await connection.readDownloadObservation({provider:draft.primaryProvider,model:draft.model,employeeName:draft.employeeName,systemPrompt:draft.systemPrompt,producerSourceCommit,since,...(viewer?{viewer}:{})});
@@ -202,7 +201,20 @@ export function mountCustomerWindowsFirstPartySetup(deps: {
       const baseline=installedCustomerWindowsGuestBaseline();
       return{configuration:{draftSha256:acceptanceContract.hash(acceptanceContract.canonical(draft)),nameSha256:acceptanceContract.hash(draft.employeeName),instructionsSha256:acceptanceContract.hash(draft.systemPrompt),provider:draft.primaryProvider,model:draft.model},
         guest:{vmId:connection.enrollment.vmId,enrollmentSha256:acceptanceContract.hash(acceptanceContract.canonical(connection.enrollment)),guestOwnerSha256:result.ownerSha256,guestIdentitySha256:result.guestIdentitySha256,providerIdentitySha256:result.providerIdentitySha256,guestSourceCommit:baseline.sourceCommit,guestFingerprint:baseline.baselineFingerprint,modelSelectionSha256:result.selectionSha256,providerAccountSha256:result.accountSha256,configurationSha256:result.configurationSha256,factoryArchiveSha256:null,factoryCheckpointSha256:null},runtime:{...result.runtime,hostReadStartedAt:result.hostReadStartedAt,hostReadCompletedAt:result.hostReadCompletedAt,guestReadStartedAt:result.guestReadStartedAt,guestReadCompletedAt:result.guestReadCompletedAt},...(result.input?{input:{...result.input,hostReadStartedAt:result.hostReadStartedAt,hostReadCompletedAt:result.hostReadCompletedAt,guestReadStartedAt:result.guestReadStartedAt,guestReadCompletedAt:result.guestReadCompletedAt}}:{})};
-    },
+      };
+  const assertNoQualificationOwner = () => {
+    const {rootDirectory}=require('../../host-setup-shared/src/native/customer-download-maintenance.cjs');
+    if(fs.existsSync(path.join(rootDirectory(),'active.json')))throw new Error('Original native qualification still owns this host');
+  };
+  const dispose = () => { closed = true; setup.cancel(); ipcMain.removeHandler('customer-first-party-setup'); };
+  app.once('will-quit', dispose);
+  return { platform: 'windows' as const, dispose,
+    readDownloadObservation,
+    inspectCurrentCustomerUpdate:() => { assertNoQualificationOwner();return setup.inspectCurrentCustomerUpdate(); },
+    prepareCurrentCustomerUpdate:(producerSourceCommit:string,detach:() => Promise<void>) => { assertNoQualificationOwner();return setup.prepareCurrentCustomerUpdate(async () => {
+      const observed = await readDownloadObservation(0, producerSourceCommit);
+      return acceptanceContract.hash(acceptanceContract.canonical({configuration:observed.configuration, guest:observed.guest, agentId:observed.runtime.agentId}));
+    }, detach); },
     assertDownloadCleanup:async()=>{
       // UI guestPower groups non-running states. Only the native resource
       // snapshot's exact poweroff predicate proves shutdown for qualification.

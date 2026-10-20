@@ -487,6 +487,26 @@ export class CustomerWindowsGuestCustody {
     return { values: actual.values, limits: { ...customerVmResourceLimits(os.cpus().length, os.totalmem()), memoryMinMiB: 4096 }, stopped: actual.state === 'poweroff',
       editable: !this.busy && actual.state === 'poweroff' && (!journal || journal.state === 'settled'), revision: journal?.revision ?? 0 };
   }
+  /** Main-only update admission; never changes VM state, files or resource journals. */
+  async readUpdatePreservation() {
+    if (this.busy) throw new Error('Finish the current VM operation before updating');
+    const owner = await this.ownerRecord(), actual = await this.resourceSnapshot(owner);
+    const journal = await this.resourceJournal(owner);
+    if (!['running','poweroff','saved','paused'].includes(actual.state)) throw new Error('Original VM remains busy');
+    if (journal && (journal.state !== 'settled' || JSON.stringify(journal.actualValues) !== JSON.stringify(actual.values) ||
+        journal.identitySha256 !== actual.identitySha256)) throw new Error('Resolve the original resource transaction before updating');
+    const current = path.win32.join(this.root, 'current.json'), resources = path.win32.join(this.root, 'resources.json');
+    const ownerBytes = await fs.promises.readFile(current);
+    if (JSON.stringify(JSON.parse(ownerBytes.toString())) !== JSON.stringify(owner) ||
+        JSON.stringify(await this.ownerRecord()) !== JSON.stringify(owner) || this.busy) throw new Error('Original native owner changed');
+    const resourceBytes = journal ? await fs.promises.readFile(resources) : null;
+    if (resourceBytes && JSON.stringify(JSON.parse(resourceBytes.toString())) !== JSON.stringify(journal))
+      throw new Error('Original resource transaction changed');
+    return Object.freeze({kind: 'aglit-current-customer-update-preservation-v1' as const, owner,
+      ownerSha256: createHash('sha256').update(ownerBytes).digest('hex'),
+      resourceJournalSha256: resourceBytes ? createHash('sha256').update(resourceBytes).digest('hex') : null,
+      configurationSha256: actual.configurationSha256, powerState: actual.state, diskFileId: actual.disks[0][1]});
+  }
   async saveResources(value: unknown): Promise<CustomerVmResourceState> {
     const requested = parseCustomerVmResources(value, { ...customerVmResourceLimits(os.cpus().length, os.totalmem()), memoryMinMiB: 4096 });
     if (this.busy) throw new Error('Finish the current VM operation first');

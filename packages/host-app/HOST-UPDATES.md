@@ -97,3 +97,55 @@ VM/enrollment. It explicitly does not prove running Desktop or model-account
 health. Mac installation does not launch the new host app; running host/viewer
 acceptance remains a separate real product/device check. Default `build` and
 `deploy` retain the full customer artifact commands.
+
+
+## Explicit current-customer Windows updates
+
+The native installer has a separate `-CurrentCustomer` mode for an already
+configured, idle native VirtualBox customer installation. Transfer the exact same-source
+scripts/deploy/current-customer-host-preservation.ps1 beside
+scripts/deploy/install-shared-host-controller.ps1; the explicit mode dot-sources
+that fixed sibling. Copying the installer alone does not enable this stage. This mode
+requires a full-customer installer and the actual running Host with its
+current-customer update capability. Existing signed artifacts require independent
+publisher pins; existing explicit unsigned-user-accepted artifacts require
+-AllowUnsignedWindows and an actual NotSigned NSIS installer, exactly as in the
+base installer. The Electron executable may retain its valid vendor signature;
+invalid executable signatures are rejected. Invalid signatures and implicit unsigned admission remain rejected. It
+does not use stale administrative Hyper-V enrollment as current VBox authority
+or change or delete that enrollment. Default managed installation is unchanged.
+
+The main-owned setup reader reserves the update, rejects pending sign-in/resource
+transactions and native qualification ownership, and verifies the original
+SID/hardware/installation/VM, settled configuration and guest evidence across
+owned-viewer detach. The private native pipe retains source/PID/owner/request
+binding and actual child settlement. The installer rechecks the fixed native
+profile, owner/configuration/journal digests, original disk file identity and exact
+VM power state before and after replacement. Guest disk contents, timestamps and
+size may change during normal running work; they are not frozen or hashed.
+
+The receipt reports installation and native custody preservation. It leaves
+Desktop/model validation false; `guestPreservationSha256` records the actual
+pre-install guest evidence across detach, and subsequent running acceptance must
+independently observe the new app and original guest. No VM start/stop, new
+enrollment, account copy, permission grant or forced Host termination is added.
+The private owner is published during fresh startup; each authenticated request
+runs strict current-custody inspection. An unfinished or busy setup refuses the
+request and may accept a later request after completion without restarting.
+Qualification retains its existing cleanup and acceptance path.
+
+This is source-only implementation pending independent review and native
+acceptance. Older installed Hosts without this explicit mode remain blocked.
+
+Successful explicit current-customer installation atomically writes the fixed
+private APPDATA/Aglit Customer Host/package-installation-receipt.json after all
+checks. Its closed aglit-customer-host-package-provenance-v1 record contains the
+actual installation receipt, installed entry/executable and manifest SHA-256
+digests, and completedAt. It inherits the existing native profile custody; no ACL,
+grant or profile is created. Failure preserves the previous receipt. A collector
+must join those digests to actual installed bytes, current native ownership and
+the original VM/installation; the record alone is not running acceptance.
+
+The temporary current-customer provenance file is created with the actual runtime SID as owner and a protected SID+SYSTEM full-control DACL at CREATE_NEW. It uses the existing native build-custody creation primitive; no inherited default-token owner or later ACL repair is accepted. Existing destination validation and atomic replacement still preserve the prior receipt on failure.
+
+Current-customer VBox inspection uses only the fixed signed Oracle showvminfo command. Its owned child collects at most 64 KiB stdout and 4 KiB stderr as raw bytes; exit and both EOFs share a ten-second deadline. Success requires the same PID/birth, exit zero, empty stderr and strict UTF-8 stdout. Timeout cleanup targets only that retained query child and requires actual closure; it never signals a VM or server.
