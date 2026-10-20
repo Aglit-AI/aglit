@@ -16,7 +16,7 @@ export const CUSTOMER_VBOX_WINDOWS = Object.freeze({
 export const CUSTOMER_WINDOWS_DOWNLOAD_URL = 'https://www.microsoft.com/en-us/software-download/windows11';
 // Microsoft's 26H2 English x64 ISO digest, reviewed 2026-10-13. Selection is a
 // native OS picker; hashing proves publisher media, not a guest license grant.
-export const CUSTOMER_WINDOWS_ISO_SHA256 = 'bd4307df32bc8af33b39ccceb1174aeb345386630f89a2b86c7a4e36b55ea650';
+export const CUSTOMER_WINDOWS_ISO_SHA256 = 'bd4307df32bc8af33b39ccecb1174aeb345386630f89a2b86c7a4e36b55ea650';
 const vendorSignatureScript = String.raw`
 $ErrorActionPreference='Stop'
 $r=[Console]::In.ReadToEnd() | ConvertFrom-Json
