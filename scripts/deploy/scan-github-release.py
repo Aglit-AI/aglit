@@ -64,6 +64,8 @@ TARGET_PLATFORM = None
 # Header pre-sign metadata is never used as final unpacked-byte authority.
 ASAR_METADATA_OBSERVATIONS = []
 NPM_PROVENANCE = None
+CODEX_WINDOWS_PROVENANCE = None
+SOURCE_LOCK_BYTES = None
 PUBLIC_BYTE_PREFIXES = {}
 NATIVE_ELICITATION_CONTRACT = None
 
@@ -77,8 +79,10 @@ def need(condition, reason):
 
 def configure_source(source, lock_bytes=None):
     """Bind npm proof to the actual release source, never the verifier's lock."""
-    global NPM_PROVENANCE
+    global NPM_PROVENANCE, CODEX_WINDOWS_PROVENANCE, SOURCE_LOCK_BYTES
     NPM_PROVENANCE = None
+    CODEX_WINDOWS_PROVENANCE = None
+    SOURCE_LOCK_BYTES = None
     PUBLIC_BYTE_PREFIXES.clear()
     need(isinstance(source, str) and re.fullmatch('[a-f0-9]{40}', source), 'source-lock-proof')
     if lock_bytes is None:
@@ -103,6 +107,7 @@ def configure_source(source, lock_bytes=None):
         NPM_PROVENANCE = public_npm.Provenance(lock_bytes)
     except Exception:
         raise Rejected('source-lock-proof') from None
+    SOURCE_LOCK_BYTES = lock_bytes
 
 
 def inspect_npm_entry(name, stream, length, force_public=False):
@@ -142,6 +147,22 @@ def require_exact_public_file(name, length, digest, reason):
         proof = NPM_PROVENANCE.prove(name, length, digest)
     except public_npm.ProofUnavailable:
         raise Rejected('public-npm-proof-unavailable') from None
+    if proof is None and TARGET_PLATFORM == 'win' and name.startswith(
+            'resources/app.asar.unpacked/node_modules/@openai/codex-win32-x64/'):
+        # The fixed alias helper joins this release's wrapper, optional alias,
+        # platform package SRI and exact whole member. The prefix only selects
+        # the verifier; it never grants a package or filename exemption.
+        global CODEX_WINDOWS_PROVENANCE
+        try:
+            if CODEX_WINDOWS_PROVENANCE is None:
+                spec = importlib.util.spec_from_file_location('release_public_codex_windows',
+                    pathlib.Path(__file__).with_name('public_codex_windows_provenance.py'))
+                module = importlib.util.module_from_spec(spec)
+                spec.loader.exec_module(module)
+                CODEX_WINDOWS_PROVENANCE = module.Provenance(SOURCE_LOCK_BYTES)
+            proof = CODEX_WINDOWS_PROVENANCE.prove(name, length, digest, TARGET_PLATFORM)
+        except Exception:
+            raise Rejected('public-codex-windows-proof-unavailable') from None
     need(proof is not None, reason)
     PUBLIC_BYTE_PREFIXES[(name, length, digest)] = length
 
