@@ -107,7 +107,7 @@ function run(command, options = {}) {
       const sanitizedCommand = options.sanitize ? sanitizeCommand(command) : command;
       error(`Command failed: ${sanitizedCommand}`);
       error(options.sanitize ? sanitizeCommand(err.message) : err.message);
-      if(process.env.AGLIT_PACKAGE_CD_SOURCE_COMMIT!==undefined)throw new Error('Android native command failed; preserve its original release output');
+      if((process.env.AGLIT_PACKAGE_CD_SOURCE_COMMIT!==undefined||process.env.AGLIT_MOBILE_PACKAGE_SOURCE_COMMIT!==undefined))throw new Error('Android native command failed; preserve its original release output');
       process.exit(1);
     }
     return null;
@@ -523,16 +523,16 @@ async function googlePlayRequest(url, token, options = {}) {
 }
 
 function getCurrentVersion() {
-  if(process.env.AGLIT_PACKAGE_CD_SOURCE_COMMIT!==undefined){
+  if((process.env.AGLIT_PACKAGE_CD_SOURCE_COMMIT!==undefined||process.env.AGLIT_MOBILE_PACKAGE_SOURCE_COMMIT!==undefined)){
     const source=execFileSync('git',['rev-parse','HEAD'],{cwd:repoRoot,encoding:'utf8',timeout:5000,maxBuffer:65536}).trim();
-    return require('../../../scripts/deploy/mobile-release-version.cjs').admittedMobileVersion(repoRoot,source);
+    return require('../../../scripts/deploy/mobile-release-version.cjs').admittedMobileVersion(repoRoot,source,'android');
   }
   const packageJson = JSON.parse(fs.readFileSync(PACKAGE_JSON_PATH, 'utf8'));
   return packageJson.version;
 }
 function preserveCdExpoIdentity(version,build){
-  if(process.env.AGLIT_PACKAGE_CD_SOURCE_COMMIT===undefined)return {restore(){}};
-  const source=process.env.AGLIT_PACKAGE_CD_SOURCE_COMMIT,stat=fs.lstatSync(APP_JSON_PATH),original=fs.readFileSync(APP_JSON_PATH);
+  if((process.env.AGLIT_PACKAGE_CD_SOURCE_COMMIT===undefined&&process.env.AGLIT_MOBILE_PACKAGE_SOURCE_COMMIT===undefined))return {restore(){}};
+  const source=process.env.AGLIT_PACKAGE_CD_SOURCE_COMMIT??process.env.AGLIT_MOBILE_PACKAGE_SOURCE_COMMIT,stat=fs.lstatSync(APP_JSON_PATH),original=fs.readFileSync(APP_JSON_PATH);
   if(!stat.isFile()||stat.isSymbolicLink()||stat.uid!==process.getuid()||!original.equals(execFileSync('git',['show',source+':packages/mobile-app/app.json'],{cwd:repoRoot,timeout:5000,maxBuffer:1048576})))throw new Error('Committed Expo build identity required');
   const value=JSON.parse(original);value.expo.version=version;value.expo.android.versionCode=build;
   const expected=Buffer.from(JSON.stringify(value,null,2)+'\n');fs.writeFileSync(APP_JSON_PATH,expected);
@@ -746,7 +746,7 @@ function buildAAB() {
 
   if (!fs.existsSync(aabPath)) {
     error(`AAB not found at expected location: ${aabPath}`);
-    if(process.env.AGLIT_PACKAGE_CD_SOURCE_COMMIT!==undefined)throw new Error('Android native bundle output is unavailable');
+    if((process.env.AGLIT_PACKAGE_CD_SOURCE_COMMIT!==undefined||process.env.AGLIT_MOBILE_PACKAGE_SOURCE_COMMIT!==undefined))throw new Error('Android native bundle output is unavailable');
     process.exit(1);
   }
 
@@ -1483,7 +1483,7 @@ async function main() {
     if (freshVersionCode) {
       newVersionCode = await reserveFreshVersionCode();
       process.env.ORG_GRADLE_PROJECT_ANDROID_VERSION_CODE = String(newVersionCode);
-      if(process.env.AGLIT_PACKAGE_CD_SOURCE_COMMIT!==undefined)process.env.ORG_GRADLE_PROJECT_ANDROID_VERSION_NAME=newVersion;
+      if((process.env.AGLIT_PACKAGE_CD_SOURCE_COMMIT!==undefined||process.env.AGLIT_MOBILE_PACKAGE_SOURCE_COMMIT!==undefined))process.env.ORG_GRADLE_PROJECT_ANDROID_VERSION_NAME=newVersion;
     }
 
     // 2. Build (unless submit-only)

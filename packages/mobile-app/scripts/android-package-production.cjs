@@ -84,7 +84,7 @@ async function continueProduction(input) {
       !git(sourceRoot,['status','--porcelain','--untracked-files=no']) && await custody.digestArtifact(built.artifact)===built.sha256, 'Saved Android source or AAB changed; preserve the original upload');
     const pkg=JSON.parse(fs.readFileSync(path.join(sourceRoot,'packages/mobile-app/package.json'),'utf8'));
     need(pkg.name==='@aglit-ai/mobile-app', 'Android package identity changed');
-    require('../../../scripts/deploy/mobile-release-version.cjs').assertRecordedVersion(sourceRoot,built.source,built.version,{continuous:process.env.AGLIT_PACKAGE_CD_SOURCE_COMMIT===undefined?undefined:true});
+    require('../../../scripts/deploy/mobile-release-version.cjs').assertRecordedVersion(sourceRoot,built.source,built.version,{continuous:process.env.AGLIT_PACKAGE_CD_SOURCE_COMMIT===undefined?undefined:true,platform:'android'});
   };
   await verify();
   need(require('./android-package-identity.cjs').readAndroidIdentity(built.artifact).version===built.version,'Saved AAB native version differs');

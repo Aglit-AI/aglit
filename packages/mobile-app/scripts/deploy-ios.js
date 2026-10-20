@@ -930,9 +930,9 @@ function resolveSigningConfig() {
 }
 
 function getCurrentVersion() {
-  if(process.env.AGLIT_PACKAGE_CD_SOURCE_COMMIT!==undefined){
+  if((process.env.AGLIT_PACKAGE_CD_SOURCE_COMMIT!==undefined||process.env.AGLIT_MOBILE_PACKAGE_SOURCE_COMMIT!==undefined)){
     const source=execFileSync('git',['rev-parse','HEAD'],{cwd:repoRoot,encoding:'utf8',timeout:5000,maxBuffer:65536}).trim();
-    return require('../../../scripts/deploy/mobile-release-version.cjs').admittedMobileVersion(repoRoot,source);
+    return require('../../../scripts/deploy/mobile-release-version.cjs').admittedMobileVersion(repoRoot,source,'ios');
   }
   const packageJson = JSON.parse(fs.readFileSync(PACKAGE_JSON_PATH, 'utf8'));
   return packageJson.version;
@@ -3532,7 +3532,7 @@ async function main() {
   const skipVersionBump = args.includes('--skip-version-bump');
   const freshBuildNumber = args.includes('--fresh-build-number');
   if (freshBuildNumber && (!buildOnly || !skipVersionBump || !skipGit || importedArchive)) throw new Error('--fresh-build-number requires a local --build-only --skip-version-bump --skip-git run');
-  if(process.env.AGLIT_PACKAGE_CD_SOURCE_COMMIT!==undefined&&!packageReceipt&&!freshBuildNumber)throw new Error('Mobile CD requires an exact package receipt or fresh native build identity');
+  if((process.env.AGLIT_PACKAGE_CD_SOURCE_COMMIT!==undefined||process.env.AGLIT_MOBILE_PACKAGE_SOURCE_COMMIT!==undefined)&&!packageReceipt&&!freshBuildNumber)throw new Error('Mobile CD requires an exact package receipt or fresh native build identity');
   const skipClean = !shouldCleanIosBuild(args);
   const submitForReviewRequested = resolveSubmitForReview(args);
   const submitForReview = !buildOnly && submitForReviewRequested;
@@ -3767,7 +3767,7 @@ async function main() {
           try { prepareIosPods(); } finally { nativeInputs.capture(); }
         }
         if (freshBuildNumber) {
-          if(process.env.AGLIT_PACKAGE_CD_SOURCE_COMMIT!==undefined)nativeInputs.applyBuildIdentity(newVersion,newBuild);
+          if((process.env.AGLIT_PACKAGE_CD_SOURCE_COMMIT!==undefined||process.env.AGLIT_MOBILE_PACKAGE_SOURCE_COMMIT!==undefined))nativeInputs.applyBuildIdentity(newVersion,newBuild);
           else nativeInputs.applyBuildNumber(newBuild);
         }
         const exportPath = resolveReleaseOutput({ args: rawArgs, repoRoot, version: newVersion, build: newBuild ?? getCurrentBuildNumber() });

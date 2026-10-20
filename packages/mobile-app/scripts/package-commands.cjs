@@ -10,10 +10,11 @@ const custody = require('./package-receipt-custody.cjs');
 const retention = require('./package-output-retention.cjs');
 const { nativePackageManager } = require('../../../scripts/deploy/native-package-manager.cjs');
 const {admittedMobileVersion}=require('../../../scripts/deploy/mobile-release-version.cjs');
+const {allocateMobileVersion}=require('../../../scripts/deploy/mobile-version-allocation.cjs');
 const root = path.resolve(__dirname, '../../..');
 const pkg = path.resolve(__dirname, '..');
 const git = (...args) => execFileSync('git', ['-c', 'core.fsmonitor=false', '-c', 'diff.autoRefreshIndex=false', ...args], { cwd: root, encoding: 'utf8', env: { ...process.env, GIT_OPTIONAL_LOCKS: '0', GIT_NO_LAZY_FETCH: '1' } }).trim();
-async function run(platform, args, operation) {
+async function run(platform, args, operation, source) {
   const script = path.join(__dirname, `deploy-${platform}.js`);
   const command = platform === 'android' && args.includes('--fresh-version-code')
     ? [path.join(root, 'scripts/deploy/with-heavy-deploy-lease.js'), '--label', 'android-package-build', '--', process.execPath, script, ...args]
@@ -24,7 +25,7 @@ async function run(platform, args, operation) {
     const isolated = process.platform === 'darwin';
     const watchdogPath = path.join(root, 'scripts/dev/process-owner-watchdog.js');
     if (isolated && !fs.existsSync(watchdogPath)) return reject(Error('Native package owner watchdog is unavailable'));
-    const child = spawn(process.execPath, command, { cwd: pkg, stdio: 'inherit', env: process.env, detached: isolated });
+    const child = spawn(process.execPath, command, { cwd: pkg, stdio: 'inherit', env: {...process.env,AGLIT_MOBILE_PACKAGE_SOURCE_COMMIT:source}, detached: isolated });
     let recorded = false, recordingError = null, watchdog = null;
     child.once('spawn', () => {
       try {
@@ -68,7 +69,7 @@ async function main() {
   const args = process.argv.slice(2).filter(arg => arg !== '--');
   const action = args.shift();
   if (args.includes('--help') || action === '--help') {
-    console.log('build [--ios|--android|--all]: signed native artifacts preserving the marketing version and reserving fresh native build numbers; deploy [--ios|--android|--all]: upload those exact artifacts. Every command defaults to iOS on macOS and Android on other hosts. deploy:testflight and deploy:internal select iOS and Android explicitly; deploy:production/review keep the native default unless --all is requested. Explicit --all verifies both saved artifacts before uploading either. Build never uploads; deploy never compiles or deploys public-api.');
+    console.log('build [--ios|--android|--all]: signed native artifacts reserving a saved marketing version above the iOS store baseline and fresh native build numbers; deploy [--ios|--android|--all]: upload those exact artifacts. Every command defaults to iOS on macOS and Android on other hosts. deploy:testflight and deploy:internal select iOS and Android explicitly; deploy:production/review keep the native default unless --all is requested. Explicit --all verifies both saved artifacts before uploading either. Build never uploads; deploy never compiles or deploys public-api.');
     return;
   }
   if (!['build', 'deploy', 'testflight', 'internal', 'production'].includes(action)) throw Error('Unknown mobile package action.');
@@ -83,7 +84,9 @@ async function main() {
     return;
   }
   const source = git('rev-parse', 'HEAD');
-  const version = admittedMobileVersion(root,source);
+  if(git('status','--porcelain','--untracked-files=no'))throw Error('A committed source checkout is required.');
+  const versions=new Map();
+  for(const platform of targets)versions.set(platform,action==='build'?await allocateMobileVersion(root,source,platform):admittedMobileVersion(root,source,platform));
   const unchangedSource = () => {
     if (git('rev-parse', 'HEAD') !== source || git('status', '--porcelain', '--untracked-files=no')) throw Error('Mobile package source changed; preserve original artifacts and receipts.');
   };
@@ -92,6 +95,7 @@ async function main() {
   if (action === 'build') {
     if (git('status', '--porcelain', '--untracked-files=no')) throw Error('A committed source checkout is required.');
     for (const platform of targets) {
+      const version=versions.get(platform);
       if(process.env.AGLIT_PACKAGE_CD_SOURCE_COMMIT!==undefined){
         const previous=custody.read(path.join(stateDir,`mobile-app-${platform}-package.json`));
         if(previous){
@@ -115,6 +119,7 @@ async function main() {
     if (git('status', '--porcelain', '--untracked-files=no')) throw Error('A committed source checkout is required.');
     // Validate the entire selected batch before the first irreversible store upload.
     for (const platform of targets) {
+      const version=versions.get(platform);
       const state = path.join(stateDir, `mobile-app-${platform}-package.json`);
       if (!fs.existsSync(state)) throw Error(`Run pnpm run build -- --${platform} first in this checkout.`);
       const built = JSON.parse(fs.readFileSync(state, 'utf8'));
@@ -123,6 +128,7 @@ async function main() {
     }
   }
   for (const platform of targets) {
+    const version=versions.get(platform);
     const state = path.join(stateDir, `mobile-app-${platform}-package.json`);
     if (action === 'build') {
       if (git('status', '--porcelain', '--untracked-files=no')) throw Error('A committed source checkout is required.');
@@ -132,9 +138,9 @@ async function main() {
       const operation = await custody.begin({ action, platform, sourceRoot: root, source, version, outputDirectory: directory, artifact, stateFile: state });
       try {
         if (platform === 'ios') {
-          await run('ios', ['--build-only', '--skip-version-bump', '--fresh-build-number', '--skip-git', '--output-dir', directory], operation);
+          await run('ios', ['--build-only', '--skip-version-bump', '--fresh-build-number', '--skip-git', '--output-dir', directory], operation,source);
         } else {
-          await run('android', ['--android-only', '--build-only', '--no-bump', '--fresh-version-code', '--skip-git', '--skip-clean'], operation);
+          await run('android', ['--android-only', '--build-only', '--no-bump', '--fresh-version-code', '--skip-git', '--skip-clean'], operation,source);
           fs.mkdirSync(directory, { recursive: true });
           fs.copyFileSync(path.join(pkg, 'android/app/build/outputs/bundle/release/app-release.aab'), artifact, fs.constants.COPYFILE_EXCL);
           const identity=require('./android-package-identity.cjs').readAndroidIdentity(artifact);
@@ -155,8 +161,8 @@ async function main() {
     const built = builds.get(platform);
     const operation = await custody.begin({ action, platform, sourceRoot: root, source, version, outputDirectory: built.directory, artifact: built.artifact, stateFile: state });
     try {
-      if (platform === 'ios') await run('ios', ['--upload-only', '--skip-git', '--output-dir', built.directory, '--package-build-receipt', state, ...(action === 'testflight' ? ['--testflight-internal-only'] : []), ...(action === 'production' ? ['--submit-for-review', '--automatic-publication'] : ['--no-submit-for-review']), '--testflight'], operation);
-      else await run('android', ['--android-only', '--submit-only', '--no-bump', '--skip-git', '--artifact', built.artifact, '--track', action === 'production' ? 'production' : 'internal', ...(action === 'production' ? ['--package-production-receipt', state, '--send-for-review', '--no-console-automation'] : [])], operation);
+      if (platform === 'ios') await run('ios', ['--upload-only', '--skip-git', '--output-dir', built.directory, '--package-build-receipt', state, ...(action === 'testflight' ? ['--testflight-internal-only'] : []), ...(action === 'production' ? ['--submit-for-review', '--automatic-publication'] : ['--no-submit-for-review']), '--testflight'], operation,source);
+      else await run('android', ['--android-only', '--submit-only', '--no-bump', '--skip-git', '--artifact', built.artifact, '--track', action === 'production' ? 'production' : 'internal', ...(action === 'production' ? ['--package-production-receipt', state, '--send-for-review', '--no-console-automation'] : [])], operation,source);
       unchangedSource();
       operation.finish(true);
     } catch (error) {
