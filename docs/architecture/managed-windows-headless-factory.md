@@ -76,3 +76,11 @@ files remain single-link, read-only held and matched to baseline sizes and hashe
 through startup. Descendants still require the original guest owner and allow
 only that SID and SYSTEM. Native owner, restore receipt, signer and other private
 resources retain their separate protected-ACL requirements.
+
+The managed restore transport seals only a fixed payload or signer slot that was
+absent during preparation and copied successfully in that same bound operation.
+It holds the protected native owner record, stage ancestry and copied file,
+checks owner, single link, canonical path, exact size and source digest, then
+protects an equivalent SID/SYSTEM DACL and reads it back through the same handle.
+No inherited permission is broadened. Existing unprotected partial files remain
+denied by preparation; restore and signer consumers keep their protected-ACL checks.

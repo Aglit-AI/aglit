@@ -497,7 +497,16 @@ async function release(config, target, retry, stopped, recovery = {}) {
     delete state.error; delete state.stage; await save();
     return result();
   } catch (error) {
-    state.phase = error.nativeClosureUnconfirmed || state.phase === 'deploying' && error.packageCommandStarted !== false ? 'attention' : error.capacityReason ? 'waiting' : 'build-failed';
+    const verificationCommand = {
+      'packages/public-api': 'node infra/scripts/verify-production.cjs',
+      'packages/web-app': 'node scripts/verify-production.mjs',
+      'packages/model-proxy-service': 'node scripts/deploy-package.mjs --verify-production',
+    }[target.package];
+    const waitingForVerification = state.phase === 'deploying' && state.stage === 'verify-production' &&
+      verificationCommand !== undefined && pkg.scripts['deploy:verify-production'] === verificationCommand &&
+      !Object.hasOwn(pkg.scripts, 'predeploy:verify-production') && !Object.hasOwn(pkg.scripts, 'postdeploy:verify-production') &&
+      error.packageCommandClosed === true && error.nativeClosureUnconfirmed !== true;
+    state.phase = waitingForVerification ? 'waiting' : error.nativeClosureUnconfirmed || state.phase === 'deploying' && error.packageCommandStarted !== false ? 'attention' : error.capacityReason ? 'waiting' : 'build-failed';
     state.error = error.message; state.failedAt = new Date().toISOString();
     state.failureCommandClosed = error.nativeClosureUnconfirmed !== true && error.packageCommandClosed === true;
     await save();
