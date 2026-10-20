@@ -30,7 +30,9 @@ Every member of the matching platform's cohort is required:
 | Stable / production | Milly, Brian | Iris |
 
 The reviewed registry supplies device IDs, original host/VM assignment and RSA
-fingerprints. `AGLIT_PACKAGE_VERIFICATION_CONFIG` selects an **existing private**
+fingerprints. By default the package reads `~/.aglit-ai/package-cd/verification.json`
+from the original operator user; the scheduled queue needs no extra environment
+setting. `AGLIT_PACKAGE_VERIFICATION_CONFIG` selects an alternative **existing private**
 operator JSON connection inventory; the existing
 `AGLIT_PIPELINE_RUNNER_CONFIG` path may also select that data. Only its `devices`
 connection records are used. No retired runner, job, policy or controller is
