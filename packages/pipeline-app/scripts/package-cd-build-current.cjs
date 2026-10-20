@@ -2,10 +2,11 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const { createHash } = require('node:crypto');
-const { execFileSync } = require('node:child_process');
+const { execFileSync, execFile } = require('node:child_process');
+const { promisify } = require('node:util');
+const exec = promisify(execFile);
 const { DatabaseSync } = require('node:sqlite');
 const { parsePackageCdBuildRequest, parsePackageCdBuildStatus, parseRetainedFailure } = require('../src/package-cd-report.cjs');
-const { nativeActivityObservation } = require('./package-cd-retry-admission.cjs');
 const storage = require('./package-cd-storage.cjs');
 const git = (directory, args) => execFileSync('git', args, {cwd:directory,encoding:'utf8',timeout:60000,maxBuffer:8*1024*1024,stdio:['ignore','pipe','pipe'],env:{...process.env,GIT_TERMINAL_PROMPT:'0'}}).trim();
 const digest = bytes => createHash('sha256').update(bytes).digest('hex');
@@ -34,11 +35,12 @@ function durableRepository(target) {
   if (!['https://github.com/Aglit-AI/monorepo.git','git@github.com:Aglit-AI/monorepo.git','ssh://git@github.com/Aglit-AI/monorepo.git'].includes(origin)) throw Error('Original repository origin unavailable');
   return {directory, origin};
 }
-function observeMaster(config, target) {
+async function observeMaster(config, target) {
   if (!supported(config, target)) return undefined;
   try {
     const {directory} = durableRepository(target);
-    const output = git(directory, ['ls-remote','--exit-code','origin','refs/heads/master']);
+    const {stdout} = await exec('git', ['ls-remote','--exit-code','origin','refs/heads/master'], {cwd:directory,encoding:'utf8',timeout:15000,maxBuffer:1024,env:{...process.env,GIT_TERMINAL_PROMPT:'0'}});
+    const output = stdout.trim();
     const match = /^([a-f0-9]{40})\trefs\/heads\/master$/.exec(output);
     return match ? {sourceCommit:match[1],checkedAt:new Date().toISOString()} : undefined;
   } catch { return undefined; }
@@ -78,7 +80,7 @@ function retainedFiles(target) {
   }));
 }
 /** One separate occurrence per logical target. No original state or checkout is
- * replaced. The original queue lock is held for every journal access. */
+ * replaced. Its package lane owns mutations; other lanes read committed rows. */
 function createBuildJournal(stateDirectory, readOnly = false) {
   if (readOnly && !fs.existsSync(stateDirectory)) return undefined;
   privateDirectory(stateDirectory);
@@ -88,13 +90,30 @@ function createBuildJournal(stateDirectory, readOnly = false) {
   const stat = fs.lstatSync(file);
   if (!stat.isFile() || stat.isSymbolicLink() || stat.nlink !== 1 || stat.uid !== process.getuid() || stat.mode & 0o077 || fs.realpathSync(file) !== file) throw Error('Private build intent journal required');
   const database = new DatabaseSync(file,{readOnly});
-  if (!readOnly) database.exec('PRAGMA synchronous=FULL; CREATE TABLE IF NOT EXISTS attempts (target_id TEXT PRIMARY KEY, request_id TEXT NOT NULL UNIQUE, request_bytes TEXT NOT NULL, signature TEXT NOT NULL, original_digest TEXT NOT NULL, retained_files TEXT NOT NULL, retained_failure TEXT NOT NULL, status TEXT NOT NULL, reason TEXT)');
+  database.exec('PRAGMA busy_timeout=5000');
+  if (!readOnly) database.exec('PRAGMA synchronous=FULL; CREATE TABLE IF NOT EXISTS attempts (target_id TEXT PRIMARY KEY, request_id TEXT NOT NULL UNIQUE, request_bytes TEXT NOT NULL, signature TEXT NOT NULL, original_digest TEXT NOT NULL, retained_files TEXT NOT NULL, retained_failure TEXT NOT NULL, status TEXT NOT NULL, reason TEXT); CREATE TABLE IF NOT EXISTS attempt_events (sequence INTEGER PRIMARY KEY, target_id TEXT NOT NULL, occurred_at TEXT NOT NULL, kind TEXT NOT NULL, record_bytes TEXT NOT NULL); CREATE TABLE IF NOT EXISTS execution_sources (target_id TEXT PRIMARY KEY, source_commit TEXT NOT NULL)');
   const get = database.prepare('SELECT * FROM attempts WHERE target_id = ?');
+  const executionSource = readOnly && !database.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='execution_sources'").get() ? undefined : database.prepare('SELECT source_commit FROM execution_sources WHERE target_id = ?');
+  const record = id => { const value = get.get(id); return value && {...value, execution_source:executionSource?.get(id)?.source_commit}; };
   return {
-    get: id => get.get(id),
+    get: record,
     claim(request, signature, bytes, files, failure) {
       database.prepare('INSERT INTO attempts VALUES (?, ?, ?, ?, ?, ?, ?, ?, NULL)').run(request.targetId,request.requestId,JSON.stringify(request),signature,digest(bytes),files,JSON.stringify(failure),'preparing');
-      return get.get(request.targetId);
+      return record(request.targetId);
+    },
+    prepareAgain(request, signature, bytes, files, failure) {
+      const previous=get.get(request.targetId);
+      if (!previous || previous.request_id!==request.requestId || previous.status!=='blocked' || previous.reason!=='native-work-active') throw Error('Original queued build unavailable');
+      database.exec('BEGIN IMMEDIATE');
+      try {
+        database.prepare('INSERT INTO attempt_events (target_id,occurred_at,kind,record_bytes) VALUES (?,?,?,?)').run(request.targetId,new Date().toISOString(),'requeue-unstarted-path-observation',JSON.stringify(previous));
+        database.prepare("UPDATE attempts SET signature=?,original_digest=?,retained_files=?,retained_failure=?,status='preparing',reason=NULL WHERE target_id=?").run(signature,digest(bytes),files,JSON.stringify(failure),request.targetId);
+        database.exec('COMMIT');
+      } catch(error) { database.exec('ROLLBACK'); throw error; }
+    },
+    selectSource(targetId, sourceCommit) {
+      if (!/^[a-f0-9]{40}$/.test(sourceCommit)) throw Error('Integrated execution source required');
+      database.prepare('INSERT INTO execution_sources VALUES (?,?) ON CONFLICT(target_id) DO UPDATE SET source_commit=excluded.source_commit').run(targetId,sourceCommit);
     },
     finish(targetId, phase, reason) { database.prepare('UPDATE attempts SET status = ?, reason = ? WHERE target_id = ?').run(phase,reason ?? null,targetId); },
     close() { database.close(); },
@@ -108,7 +127,8 @@ function context(config, target, journal) {
   const attempt = paths(config,target,request);
   return {target:['active','completed'].includes(record.status) ? {...target,directory:attempt.directory,...(target.package === 'packages/public-api' ? {buildScript:'build'} : {})} : target,
     stateFile:['active','completed'].includes(record.status) ? attempt.stateFile : originalFile(config,target), record, request,
-    buildCurrent:status(record), retainedFailure:parseRetainedFailure(JSON.parse(record.retained_failure))};
+    buildCurrent:{...status(record),sourceCommit:record.execution_source || request.buildSourceCommit}, retainedFailure:parseRetainedFailure(JSON.parse(record.retained_failure)),
+    executionSource:record.execution_source || request.buildSourceCommit};
 }
 function writeExclusive(file, value) {
   const fd = fs.openSync(file,'wx',0o600);
@@ -134,43 +154,56 @@ function includes(directory, source, target) {
   // their unselected executable sources/dependencies are not materialized.
   return [...new Set([...selected,...files,...fixed,...(target.inputs || [])])].filter(name => git(directory,['ls-tree',source,'--',name]));
 }
-async function admitBuild({config,target,request,journal,signature,recoveryJournal,readState,publish}) {
+async function admitBuild({config,target,request,journal,signature,recoveryJournal,readState,publish,sourceCommit}) {
   request = parsePackageCdBuildRequest(JSON.stringify(request));
-  if (!request || journal.get(target.id)) return;
+  if (!request) return;
+  const existing=journal.get(target.id), attempt=paths(config,target,request);
+  // Earlier controllers permanently blocked an untouched request when Nx or an
+  // editor referenced its retained checkout. Preserve that decision in history,
+  // and only requeue when no source preparation or build state ever existed.
+  const requeue=existing?.status==='blocked' && existing.reason==='native-work-active' && existing.request_id===request.requestId &&
+    existing.request_bytes===JSON.stringify(request) && !fs.existsSync(attempt.root);
+  if (existing && !requeue) return;
   const bytes = originalBytes(config,target), state = JSON.parse(bytes);
   let reason;
   if (!supported(config,target) || request.targetId !== target.id || !['attention','build-failed'].includes(state.phase) || state.sha !== request.sourceCommit || state.stage !== request.stage || state.failedAt !== request.failedAt) reason='stale-state';
-  else if (recoveryJournal.unresolved(target.id) || recoveryJournal.deferred(target.id)) reason='native-work-active';
-  else reason = nativeActivityObservation(target.directory);
-  const observed = !reason && observeMaster(config,target);
+  else if (recoveryJournal.unresolved(target.id) || recoveryJournal.deferred(target.id)) reason='interrupted';
+  const observed = !reason && await observeMaster(config,target);
   if (!reason && !observed) return;
   if (!reason && git(target.directory,['rev-parse','HEAD']) !== request.sourceCommit) reason='source-changed';
   const retained = parseRetainedFailure({sourceCommit:request.sourceCommit,stage:request.stage,failedAt:request.failedAt,phase:state.phase,completedStages:state.completedStages || []});
   const files=retainedFiles(target);
-  journal.claim(request,signature,bytes,files,retained);
+  if (requeue) journal.prepareAgain(request,signature,bytes,files,retained);
+  else journal.claim(request,signature,bytes,files,retained);
   await publish();
   if (reason) { journal.finish(target.id,'blocked',reason); return; }
   try {
-    const repository = durableRepository(target), attempt = paths(config,target,request);
+    const repository = durableRepository(target);
     // Fetch only objects; no original refs, FETCH_HEAD, index, HEAD or files move.
     const capacity=storage.configuration(target.directory,config.stateDirectory);
-    await storage.run('git',['fetch','--no-tags','--no-auto-maintenance','--no-recurse-submodules','--no-write-fetch-head','origin',request.buildSourceCommit,observed.sourceCommit],{cwd:repository.directory,stdio:'ignore',shell:false,env:{...process.env,GIT_TERMINAL_PROMPT:'0'}},capacity);
-    for (const [ancestor,descendant] of [[request.sourceCommit,request.buildSourceCommit],[request.buildSourceCommit,observed.sourceCommit]]) {
+    const executionSource=sourceCommit||observed.sourceCommit;
+    if(!/^[a-f0-9]{40}$/.test(executionSource))throw Error('Complete integrated package source required');
+    await storage.run('git',['fetch','--no-tags','--no-auto-maintenance','--no-recurse-submodules','--no-write-fetch-head','origin',request.buildSourceCommit,observed.sourceCommit,executionSource],{cwd:repository.directory,stdio:'ignore',shell:false,env:{...process.env,GIT_TERMINAL_PROMPT:'0'}},capacity);
+    for (const [ancestor,descendant] of [[request.sourceCommit,request.buildSourceCommit],[request.buildSourceCommit,executionSource],[executionSource,observed.sourceCommit]]) {
       try { git(repository.directory,['merge-base','--is-ancestor',ancestor,descendant]); }
       catch { throw Object.assign(Error('Source integration changed'),{buildReason:'source-changed'}); }
     }
-    if (git(repository.directory,['rev-parse',request.buildSourceCommit+'^{commit}']) !== request.buildSourceCommit || git(repository.directory,['rev-parse','--is-shallow-repository']) !== 'false') throw Error('Complete admitted source required');
+    if (git(repository.directory,['rev-parse',executionSource+'^{commit}']) !== executionSource || git(repository.directory,['rev-parse','--is-shallow-repository']) !== 'false') throw Error('Complete admitted source required');
+    journal.selectSource(target.id,executionSource);
     for (const parent of [path.dirname(path.dirname(attempt.root)),path.dirname(attempt.root),attempt.root]) {
       if (!fs.existsSync(parent)) fs.mkdirSync(parent,{mode:0o700}); privateDirectory(parent);
     }
     const helper = path.resolve(__dirname,'../../../scripts/dev/create-task-worktree.py');
-    const args = [helper,attempt.directory,'--repo',repository.directory,'--branch','codex/package-cd-'+target.id+'-'+request.requestId,'--base',request.buildSourceCommit];
-    for (const include of includes(repository.directory,request.buildSourceCommit,target)) args.push('--include',include);
+    const args = [helper,attempt.directory,'--repo',repository.directory,'--branch','codex/package-cd-'+target.id+'-'+request.requestId,'--base',executionSource];
+    for (const include of includes(repository.directory,executionSource,target)) args.push('--include',include);
     await storage.run('/usr/bin/python3',args,{cwd:repository.directory,stdio:'ignore',shell:false},capacity);
-    if (git(attempt.directory,['rev-parse','HEAD']) !== request.buildSourceCommit || digest(originalBytes(config,target)) !== digest(bytes) || retainedFiles(target) !== files || git(target.directory,['rev-parse','HEAD']) !== request.sourceCommit || readState().sha !== request.sourceCommit || nativeActivityObservation(target.directory)) throw Error('Original occurrence changed during source preparation');
+    if (git(attempt.directory,['rev-parse','HEAD']) !== executionSource || digest(originalBytes(config,target)) !== digest(bytes) || retainedFiles(target) !== files || git(target.directory,['rev-parse','HEAD']) !== request.sourceCommit || readState().sha !== request.sourceCommit) throw Error('Original occurrence changed during source preparation');
     writeExclusive(attempt.stateFile,{});
     journal.finish(target.id,'active');
-  } catch (error) { journal.finish(target.id,'blocked',error.nativeClosureUnconfirmed ? 'interrupted' : error.buildReason === 'source-changed' ? 'source-changed' : 'preparation-failed'); }
+  } catch (error) {
+    journal.finish(target.id,'blocked',error.nativeClosureUnconfirmed ? 'interrupted' : error.buildReason === 'source-changed' ? 'source-changed' : 'preparation-failed');
+    if(error.nativeClosureUnconfirmed)throw error;
+  }
 }
 /** A preparing outcome after process loss is never rerun or replaced. */
 function reconcileBuild(target,journal) {
@@ -182,9 +215,7 @@ function assertActive(config,target,journal,signature) {
   ownedRepository(target.directory);
   if (record.retained_files !== retainedFiles(target) || record.signature !== signature || digest(originalBytes(config,target)) !== record.original_digest) throw Error('Retained occurrence or build configuration changed');
   if (git(target.directory,['rev-parse','HEAD']) !== current.request.sourceCommit) throw Error('Retained source checkout changed');
-  if (record.status === 'active' && git(current.target.directory,['rev-parse','HEAD']) !== current.request.buildSourceCommit) throw Error('Admitted build source changed');
-  const reason=nativeActivityObservation(target.directory);
-  if (reason) throw Error('Retained occurrence native activity is not confirmed quiescent');
+  if (record.status === 'active' && git(current.target.directory,['rev-parse','HEAD']) !== current.executionSource) throw Error('Admitted build source changed');
   return current;
 }
 module.exports={supported,observeMaster,createBuildJournal,context,admitBuild,reconcileBuild,assertActive};
