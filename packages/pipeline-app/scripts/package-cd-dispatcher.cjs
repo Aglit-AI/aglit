@@ -126,6 +126,11 @@ function createDispatchJournal(stateDirectory) {
         process.env.AGLIT_PACKAGE_CD_DISPATCH_ATTEMPT !== id || process.env.AGLIT_PACKAGE_CD_PACKAGE_OWNER !== owner) throw Error('Original native package worker required');
     return current;
   };
+  // A positively recorded lane-busy exit occurred before attachWorker and any
+  // package command. It is custody history, never a failed/passed workflow.
+  const unadmittedBusy = prior => prior.status==='busy' && prior.source_commit===null && prior.exit_code===busyExitCode && prior.exit_signal===null &&
+    database.prepare("SELECT at FROM events WHERE owner=? AND attempt_id=? AND kind='worker-busy' LIMIT 1").get(prior.owner,prior.id)?.at===prior.finished_at &&
+    !database.prepare("SELECT 1 FROM events WHERE owner=? AND attempt_id=? AND (kind IN ('worker-admitted','source-admitted') OR kind LIKE 'target-source-admitted:%') LIMIT 1").get(prior.owner,prior.id);
   return {
     observe(owner, { sourceCommit, observedAt = new Date().toISOString() }) {
       validatePackageOwner(owner); timestamp(observedAt);
@@ -257,6 +262,7 @@ function createDispatchJournal(stateDirectory) {
       if (!Number.isFinite(before)) throw Error('Original package dispatch timestamp required');
       for (const prior of predecessors) {
         const created=Date.parse(prior.created_at),finished=Date.parse(prior.finished_at);
+        if(unadmittedBusy(prior) && Number.isFinite(created) && Number.isFinite(finished) && created<=finished && finished<=before && deferred.length<16){deferred.push(prior.id);before=created;continue;}
         if (prior.status!=='closed' || prior.exit_signal!==null || !Number.isFinite(created) || !Number.isFinite(finished) || created>finished || finished>before) throw Error('Previous package workflow requires native reconciliation');
         if (prior.source_commit===failedSource) return {...prior,successor_source:current.requested_source,metadata_predecessors:deferred};
         const metadataOnly=database.prepare("SELECT at FROM events WHERE owner=? AND attempt_id=? AND kind='workflow-metadata-only' LIMIT 1").get(owner,prior.id);
@@ -287,6 +293,7 @@ function createDispatchJournal(stateDirectory) {
       if(!Number.isFinite(before))throw Error('Original package dispatch timestamp required');
       for(const prior of predecessors){
         const created=Date.parse(prior.created_at),finished=Date.parse(prior.finished_at),failed=Date.parse(failedAt);
+        if(unadmittedBusy(prior) && Number.isFinite(created) && Number.isFinite(finished) && created<=finished && finished<=before && deferred.length<16){deferred.push(prior.id);before=created;continue;}
         if(prior.status!=='closed' || prior.exit_signal!==null || !Number.isFinite(created) || !Number.isFinite(finished) || created>finished || finished>before)throw Error('Previous package workflow requires native reconciliation');
         const source=sourceFor(prior.id);
         const matched=source ? source.source_commit===failedSource && Number.isFinite(Date.parse(source.at)) && created<=Date.parse(source.at) && Date.parse(source.at)<=failed : prior.source_commit===failedSource;
