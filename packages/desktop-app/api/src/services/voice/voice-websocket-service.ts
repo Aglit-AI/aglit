@@ -2941,7 +2941,11 @@ class VoiceWebSocketService {
         reason !== 'complete' &&
         completeness !== 'complete' &&
         (!session.awaitingWakeWord || inGracePeriod);
-      if (shouldQueuePotentialContinuation && !isChatControlTurn(normalizedTranscription)) {
+      const continuationRequest =
+        voiceWakeWordService.stripWakeWordPrefix(normalizedTranscription, session.wakeWords) ||
+        normalizedTranscription;
+      if (shouldQueuePotentialContinuation && !isChatControlTurn(continuationRequest) &&
+          !isReplayRequest(continuationRequest)) {
         try {
           const pendingService = container.resolve(PendingUserMessageService);
           pendingService.queue(chatSessionId, normalizedTranscription);
