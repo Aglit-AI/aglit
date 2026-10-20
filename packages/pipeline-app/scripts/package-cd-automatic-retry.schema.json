@@ -1,0 +1,15 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Package manifest automatic pipeline retry policy",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["retryScripts"],
+  "properties": {
+    "retryScripts": {
+      "type": "array",
+      "maxItems": 17,
+      "uniqueItems": true,
+      "items": { "type": "string", "pattern": "^[a-z0-9][a-z0-9:-]*$", "maxLength": 4096 }
+    }
+  }
+}
