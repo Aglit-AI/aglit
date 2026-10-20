@@ -3,11 +3,49 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { DatabaseSync } = require('node:sqlite');
 const storage = require('./package-cd-storage.cjs');
+const { validatePackageOwner } = require('./package-cd-dispatcher.cjs');
 
-function privateState(directory) {
-  fs.mkdirSync(directory, { recursive: true, mode: 0o700 });
+function inspectPrivateDirectory(directory) {
   const stat = fs.lstatSync(directory);
   if (!stat.isDirectory() || stat.isSymbolicLink() || fs.realpathSync(directory) !== directory || stat.uid !== process.getuid() || stat.mode & 0o077) throw Error('Private Package CD status state required');
+}
+function privateState(directory) {
+  fs.mkdirSync(directory, { recursive: true, mode: 0o700 });
+  inspectPrivateDirectory(directory);
+}
+
+/** Existing active ownership only. The status-lock owner calls this with its
+ * configured canonical owners; absent state is empty, unknown custody fails
+ * closed. Opening this connection never creates or migrates a journal. */
+function readCapacityOwnership(stateDirectory, owners) {
+  if (process.platform !== 'darwin' || !path.isAbsolute(stateDirectory || '') || path.resolve(stateDirectory) !== stateDirectory ||
+      !Array.isArray(owners) || owners.length > 6 || new Set(owners).size !== owners.length) throw Error('Configured Package CD status owners required');
+  for (const owner of owners) validatePackageOwner(owner);
+  const result = new Map(), directory = path.join(stateDirectory, 'package-dispatch'), file = path.join(directory, 'journal.sqlite');
+  let before;
+  try {
+    inspectPrivateDirectory(stateDirectory); inspectPrivateDirectory(directory);
+    before = fs.lstatSync(file);
+  } catch (error) { if (error.code === 'ENOENT') return result; throw error; }
+  const inspectFile = () => {
+    const stat = fs.lstatSync(file);
+    if (!stat.isFile() || stat.isSymbolicLink() || stat.nlink !== 1 || stat.uid !== process.getuid() || stat.mode & 0o077 || fs.realpathSync(file) !== file ||
+        stat.dev !== before.dev || stat.ino !== before.ino) throw Error('Original package ownership journal required');
+  };
+  inspectFile();
+  const database = new DatabaseSync(file, { readOnly: true });
+  try {
+    database.exec('PRAGMA busy_timeout=1000; BEGIN');
+    const query = database.prepare('SELECT o.active_id, a.owner AS attempt_owner, a.status FROM owners o LEFT JOIN attempts a ON a.id=o.active_id WHERE o.owner=? LIMIT 1');
+    for (const owner of owners) {
+      const row = query.get(owner);
+      if (!row || row.active_id === null) continue;
+      if (row.attempt_owner !== owner || !['starting', 'running', 'held', 'interrupted'].includes(row.status)) throw Error('Retained package ownership binding unavailable');
+      result.set(owner, Object.freeze({ status: row.status }));
+    }
+    inspectFile();
+    return result;
+  } finally { database.close(); }
 }
 function acquireStatusLock(stateDirectory) {
   privateState(stateDirectory);
@@ -73,4 +111,4 @@ async function runCapacityStatus({ config, publish, watch = false, shouldStop = 
     lock.close();
   }
 }
-module.exports = { runCapacityStatus };
+module.exports = { runCapacityStatus, readCapacityOwnership };
