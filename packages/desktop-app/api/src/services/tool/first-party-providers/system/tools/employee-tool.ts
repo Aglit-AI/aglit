@@ -103,6 +103,8 @@ export class EmployeeTool extends BaseTool {
     args: Record<string, unknown>,
     context?: ToolExecutionContext
   ): Promise<CallToolResult> {
+    if (args.action === 'list_runs' && !validateGeneratedToolInput('p1_employee', args).ok)
+      return this.createErrorResult('Invalid employee run list input.');
     if (args.action === 'restart_vm') {
       if (!validateGeneratedToolInput('p1_employee', args).ok)
         return this.createErrorResult('Invalid employee restart input.');
