@@ -3660,6 +3660,16 @@ export class RuntimeGenerationSupervisor {
     }
   }
 
+  private isGenerationEligibleForLiveRollback(generation: RuntimeGeneration): boolean {
+    return (
+      this.state.generations[generation.id] === generation &&
+      generation.id !== this.state.activeGenerationId &&
+      generation.status !== 'failed' &&
+      !this.retiringGenerationIds.has(generation.id) &&
+      isPidAlive(generation.pid)
+    );
+  }
+
   private getActiveGeneration(): RuntimeGeneration | null {
     const id = this.state.activeGenerationId;
     const generation = id ? (this.state.generations[id] ?? null) : null;
@@ -6868,8 +6878,8 @@ if renameatx_np(AT_FDCWD, left, AT_FDCWD, right, RENAME_SWAP) != 0:
           ...(g.initialSetup ? { initialSetup: g.initialSetup } : {}),
           id: g.id, pid: isPidAlive(g.pid) ? g.pid : null, live: isPidAlive(g.pid), status: g.status,
           gitCommit: readGenerationBuildInfo(g)?.gitCommit || null,
-          rollbackAvailable: g.id !== this.state.activeGenerationId &&
-            ((g.status !== 'failed' && isPidAlive(g.pid)) || g.id === this.state.rollbackGenerationId && g.rollbackBundleRetained === true),
+          rollbackAvailable: !this.promotionInFlightGenerationId && !this.activeRecoveryPromise &&
+            !this.reapPromise && this.isGenerationEligibleForLiveRollback(g),
         })),
       });
       return;
@@ -7595,25 +7605,24 @@ if renameatx_np(AT_FDCWD, left, AT_FDCWD, right, RENAME_SWAP) != 0:
           this.state.activeGenerationId !== body.expectedActiveGenerationId || body.generationId === this.state.activeGenerationId) {
         jsonResponse(res, 409, { success:false, error:'stale_or_busy_generation' }); return;
       }
-      let generation = this.state.generations[body.generationId];
+      const generation = this.state.generations[body.generationId];
       const displaced = this.getActiveGeneration();
-      if (!generation || this.retiringGenerationIds.has(generation.id)) {
+      if (!generation) {
+        jsonResponse(res, 409, { success:false, error:'rollback_generation_unavailable' }); return;
+      }
+      // Cold old code requires a fresh deploy; immediate live handoffs retain
+      // their existing health, capture and routing verification below.
+      if (!isPidAlive(generation.pid)) {
+        jsonResponse(res, 409, { success:false, error:'fresh_deploy_required' }); return;
+      }
+      if (!this.isGenerationEligibleForLiveRollback(generation)) {
         jsonResponse(res, 409, { success:false, error:'rollback_generation_unavailable' }); return;
       }
       this.promotionInFlightGenerationId = generation.id;
       try {
-        if (!isPidAlive(generation.pid)) {
-          const expected = generation.rollbackBuildIdentity;
-          const build = readGenerationBuildInfo(generation);
-          if (generation.id !== this.state.rollbackGenerationId || !generation.rollbackBundleRetained ||
-              !expected || build?.fingerprint !== expected.fingerprint || build?.gitCommit !== expected.gitCommit) {
-            jsonResponse(res, 409, { success:false, error:'retained_rollback_build_unverified' }); return;
-          }
-          generation = await this.spawnGeneration({ id:generation.id, appPath:generation.appPath, runtimeReleasePath:generation.runtimeReleasePath });
-          await this.waitForGenerationReady(generation.id, MCP_CANARY_VERIFY_TIMEOUT_MS);
-        }
         const health = await this.checkGenerationHealth(generation);
-        if (!health.ok || this.state.activeGenerationId !== body.expectedActiveGenerationId) {
+        if (!health.ok || this.state.activeGenerationId !== body.expectedActiveGenerationId ||
+            !this.isGenerationEligibleForLiveRollback(generation)) {
           jsonResponse(res, 409, { success:false, error:'rollback_health_or_revision_changed' }); return;
         }
         await this.verifyDesktopCaptureReadyBeforePromotion(generation.id, this.state.activeGenerationId);

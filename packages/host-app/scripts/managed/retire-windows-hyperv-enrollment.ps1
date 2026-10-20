@@ -66,7 +66,19 @@ public sealed class AglitHyperVEnrollmentRetirement:IDisposable {
   }catch{if(maintenanceLock==null&&h!=null)h.Dispose();throw;}
  }
  public void Current(){CurrentSource();Need(maintenanceLock!=null&&renameSource!=null);LockAdmission(maintenanceLock);Need(Same(lockIdentity,Meta(maintenanceLock))&&Hash(Security(maintenanceLock))==lockSecurityHash&&Same(original,Meta(renameSource))&&Hash(Security(renameSource))==securityHash&&String.Equals(Name(renameSource),moved?destination:path,StringComparison.OrdinalIgnoreCase));}
- public string Retire(){Need(!moved);Current();Need(!File.Exists(destination)&&!Directory.Exists(destination));byte[] leaf=Encoding.Unicode.GetBytes(Path.GetFileName(destination));IntPtr buffer=Marshal.AllocHGlobal(20+leaf.Length);try{for(int i=0;i<20+leaf.Length;i++)Marshal.WriteByte(buffer,i,0);Marshal.WriteIntPtr(buffer,8,parents[0].DangerousGetHandle());Marshal.WriteInt32(buffer,16,leaf.Length);Marshal.Copy(leaf,0,IntPtr.Add(buffer,20),leaf.Length);Need(SetFileInformationByHandle(renameSource,3,buffer,(uint)(20+leaf.Length)));moved=true;}finally{Marshal.FreeHGlobal(buffer);}Current();using(var named=Open(destination,false,false)){Need(Same(original,Meta(named))&&Hash(Security(named))==securityHash);}return Path.GetFileName(destination);}
+ public string Retire(){
+  Need(!moved);Current();Need(!File.Exists(destination)&&!Directory.Exists(destination));
+  // The Win32 wrapper requires a NUL-terminated full path with RootDirectory
+  // null. All canonical destination parents remain held against replacement.
+  byte[] name=Encoding.Unicode.GetBytes(destination);int bytes=checked(22+name.Length);IntPtr buffer=Marshal.AllocHGlobal(bytes);
+  try{
+   for(int i=0;i<bytes;i++)Marshal.WriteByte(buffer,i,0);
+   Marshal.WriteInt32(buffer,16,name.Length);Marshal.Copy(name,0,IntPtr.Add(buffer,20),name.Length);
+   if(!SetFileInformationByHandle(renameSource,3,buffer,(uint)bytes))throw new IOException("Original enrollment archive rename failed; retain both fixed names",new System.ComponentModel.Win32Exception(Marshal.GetLastWin32Error()));
+   moved=true;
+  }finally{Marshal.FreeHGlobal(buffer);}
+  Current();using(var named=Open(destination,false,false)){Need(Same(original,Meta(named))&&Hash(Security(named))==securityHash);}return Path.GetFileName(destination);
+ }
  public static void UniqueKeys(string raw){var stack=new Stack<HashSet<string>>();for(int i=0;i<raw.Length;i++){if(raw[i]=='{')stack.Push(new HashSet<string>(StringComparer.OrdinalIgnoreCase));else if(raw[i]=='}'){Need(stack.Count>0);stack.Pop();}else if(raw[i]=='"'){int start=++i;bool escaped=false;for(;i<raw.Length;i++){if(raw[i]=='\\'){escaped=true;i++;continue;}if(raw[i]=='"')break;}Need(i<raw.Length);int end=i+1;while(end<raw.Length&&Char.IsWhiteSpace(raw[end]))end++;if(end<raw.Length&&raw[end]==':')Need(stack.Count>0&&!escaped&&stack.Peek().Add(raw.Substring(start,i-start)));}}Need(stack.Count==0);}
  public void Dispose(){if(renameSource!=null)renameSource.Dispose();if(stream!=null)stream.Dispose();else if(source!=null)source.Dispose();if(maintenanceLock!=null)maintenanceLock.Dispose();foreach(var h in parents)h.Dispose();parents.Clear();}
 }
