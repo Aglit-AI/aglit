@@ -1,57 +1,199 @@
-import fs from 'node:fs';
+import fs from 'node:fs/promises';
+import { constants, type Stats } from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
-import {execFileSync} from 'node:child_process';
-import {parseReceipt,type ReleaseReceipt} from '../../../../../../scripts/deploy/github-package-contract.cjs';
-import {createPublicReleaseSelection} from '../../../../../../scripts/deploy/public-release-selection.cjs';
-import {prepareManagedWindowsFullBundle} from '../../../../../../scripts/deploy/managed-windows-full-bundle.cjs';
+import { Worker } from 'node:worker_threads';
+import { parseReceipt, type ReleaseReceipt } from '../../../../../../scripts/deploy/github-package-contract.cjs';
+import { createPublicReleaseSelection } from '../../../../../../scripts/deploy/public-release-selection.cjs';
 
-let selectionRoot:string|undefined;
-const selectedRepository=createPublicReleaseSelection('desktop-app',process.env.AGLIT_PUBLIC_RELEASE_URL,()=>{if(!selectionRoot)throw Error('Original update profile required');return selectionRoot;});
+let selectionRoot: string | undefined;
+const selectedRepository = createPublicReleaseSelection('desktop-app', process.env.AGLIT_PUBLIC_RELEASE_URL, () => {
+  if (!selectionRoot) throw Error('Original update profile required');
+  return selectionRoot;
+});
 
-export type PublicDesktopUpdate = {archivePath:string;receipt:ReleaseReceipt};
-export type PublicDesktopBuild = {appPath:string;sourceCommit:string;version:string;fingerprint:string;archiveSha256:string};
+export type PublicDesktopUpdate = { archivePath: string; receipt: ReleaseReceipt };
+export type PublicDesktopBuild = { appPath: string; sourceCommit: string; version: string; fingerprint: string; archiveSha256: string };
+type Preparation = { worker: Worker; cancelled: Int32Array; promise: Promise<unknown> };
+let preparation: Preparation | undefined;
+let preparationRequests = 0;
+let initialBaselineRequests = 0;
+let preparationsClosed = false;
+let workerManifest: { sha256: string; bytes: number } | undefined;
+const rejectedInitialBaselines = new Set<string>();
+const fileStamp = (s: Stats): string => [s.dev, s.ino, s.uid, s.mode, s.nlink, s.size, s.mtimeMs, s.ctimeMs].join(':');
+// Source-owned bootstrap only: compile the exact admitted buffer, preserving its
+// packaged filename and module resolution. Never reopen a mutable entry path.
+const workerBootstrap = `import { createRequire } from 'node:module';
+import { workerData } from 'node:worker_threads';
+const require = createRequire(workerData.entryFilename);
+const Module = require('node:module');
+const entry = new Module(workerData.entryFilename);
+entry.filename = workerData.entryFilename;
+entry.paths = Module._nodeModulePaths(require('node:path').dirname(entry.filename));
+entry._compile(Buffer.from(workerData.entryBytes).toString('utf8'), entry.filename);`;
 
-/** Native supervisor only. Re-read the actual public receipt and extract its exact
- * ZIP in the original profile; caller-supplied app paths are never admission. */
-export async function preparePublicDesktopActivation(input:PublicDesktopUpdate,profileRoot:string):Promise<PublicDesktopBuild> {
-  if(!input||Object.keys(input).sort().join(',')!=='archivePath,receipt')throw Error('Closed public Desktop activation required');
-  const receipt=parseReceipt(input.receipt),platform=process.platform==='darwin'?'mac':process.platform==='win32'?'win':null;
-  if(receipt.package!=='desktop-app'||receipt.platform!==platform||process.arch!==(platform==='mac'?'arm64':'x64'))throw Error('Native Desktop public platform required');
-  if(selectionRoot && selectionRoot!==profileRoot)throw Error('Original update profile changed');
-  selectionRoot??=profileRoot;const repository=selectedRepository();
-  const response=await fetch(repository+'/releases/download/v'+receipt.version+'/github-release-'+platform+'.json',{signal:AbortSignal.timeout(30000)});
-  if(!response.ok||!response.body)throw Error('Actual public Desktop receipt unavailable');
-  const chunks:Buffer[]=[];let size=0;for await(const chunk of response.body as any){size+=chunk.length;if(size>65536)throw Error('Bounded public Desktop receipt required');chunks.push(Buffer.from(chunk));}
-  if(JSON.stringify(parseReceipt(JSON.parse(Buffer.concat(chunks).toString('utf8'))))!==JSON.stringify(receipt))throw Error('Actual public Desktop receipt changed');
-  const canonical=(value:string)=>process.platform==='win32'?value.toLowerCase():value;
-  const admitted=path.resolve(profileRoot,'deploy','managed-updates'),archive=path.resolve(input.archivePath);
-  if(!canonical(archive).startsWith(canonical(admitted)+path.sep)||canonical(fs.realpathSync(archive))!==canonical(archive))throw Error('Public ZIP must remain in the original profile');
-  const asset=receipt.assets[platform==='mac'?1:2];
-  const stat=fs.lstatSync(archive);if(!stat.isFile()||stat.isSymbolicLink()||stat.nlink!==1||stat.size!==asset.size)throw Error('Actual public ZIP required');
-  const directory=fs.mkdtempSync(path.join(admitted,'native-activation-')),zip=path.join(directory,'release.zip'),extracted=path.join(directory,'app');
-  fs.copyFileSync(archive,zip,fs.constants.COPYFILE_EXCL);
-  const fd=fs.openSync(zip,fs.constants.O_RDONLY|(fs.constants.O_NOFOLLOW||0)),sha256=crypto.createHash('sha256'),sha512=crypto.createHash('sha512');
-  try{const s=fs.fstatSync(fd);if(!s.isFile()||s.nlink!==1||s.size!==asset.size)throw Error('Exact public ZIP size required');const buffer=Buffer.alloc(128*1024);let count,total=0;while((count=fs.readSync(fd,buffer,0,buffer.length,null))){total+=count;if(total>asset.size)throw Error('Public ZIP exceeded inspected bytes');sha256.update(buffer.subarray(0,count));sha512.update(buffer.subarray(0,count));}if(total!==asset.size||sha256.digest('hex')!==asset.sha256||sha512.digest('base64')!==asset.sha512)throw Error('Public ZIP digest differs');}finally{fs.closeSync(fd);}
-  fs.mkdirSync(extracted,{mode:0o700});
-  let appPath:string;
-  if(platform==='mac'){
-    execFileSync('/usr/bin/ditto',['-x','-k',zip,extracted],{stdio:'pipe',timeout:600000});
-    appPath=path.join(extracted,'Aglit AI.app');
-    execFileSync('/usr/bin/codesign',['--verify','--deep','--strict','-R','=identifier "ai.aglit.desktop" and anchor apple generic and certificate leaf[subject.OU] = "8DVJD3J343"',appPath],{stdio:'pipe',timeout:120000});
-    // Desktop runs inside the VM and is distributed with its Developer ID
-    // signature. Notarization belongs to the public Host installer; requiring
-    // its ticket here would reject the normal signed Desktop release.
-  }else{
-    // Built-in .NET extraction: reject traversal, collisions and symlinks before
-    // any entry is written. No credentials or arbitrary program are supplied.
-    const script=String.raw`$ErrorActionPreference='Stop';Add-Type -AssemblyName System.IO.Compression.FileSystem;$zip=[IO.Compression.ZipFile]::OpenRead($env:AGLIT_PUBLIC_ZIP);try{$root=[IO.Path]::GetFullPath($env:AGLIT_PUBLIC_EXTRACT).TrimEnd('\')+'\';$seen=[Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase);[long]$size=0;if($zip.Entries.Count -gt 100000){throw 'Archive inventory bound'};foreach($e in $zip.Entries){$name=$e.FullName.Replace('\','/');$parts=$name.TrimEnd('/').Split('/');if(!$name -or $name.StartsWith('/') -or $parts -contains '..' -or $parts -contains '.' -or $name.Contains(':') -or !$seen.Add($name) -or (($e.ExternalAttributes -shr 16) -band 61440) -eq 40960){throw 'Unsafe public ZIP entry'};$target=[IO.Path]::GetFullPath((Join-Path $root $name));if(!$target.StartsWith($root,[StringComparison]::OrdinalIgnoreCase)){throw 'Public ZIP path escaped'};$size+=$e.Length;if($size -gt 8GB){throw 'Expanded public ZIP bound'}}}finally{$zip.Dispose()};[IO.Compression.ZipFile]::ExtractToDirectory($env:AGLIT_PUBLIC_ZIP,$env:AGLIT_PUBLIC_EXTRACT)`;
-    execFileSync('powershell.exe',['-NoProfile','-NonInteractive','-EncodedCommand',Buffer.from(script,'utf16le').toString('base64')],{env:{...process.env,AGLIT_PUBLIC_ZIP:zip,AGLIT_PUBLIC_EXTRACT:extracted},stdio:'pipe',windowsHide:true,timeout:600000});
-    appPath=prepareManagedWindowsFullBundle(extracted,receipt.sourceCommit,{sharedInstallerSha256:asset.sha256,allowUnsignedWindows:receipt.windowsSigningPolicy==='unsigned-user-accepted'}).sourceApp;
-    const signature=String.raw`$ErrorActionPreference='Stop';$s=Get-AuthenticodeSignature -LiteralPath $env:AGLIT_PUBLIC_EXECUTABLE;if($env:AGLIT_PUBLIC_UNSIGNED -eq '1'){if($s.Status -notin @('Valid','NotSigned')){throw 'Invalid native signature'}}elseif($s.Status -ne 'Valid' -or $s.SignerCertificate.Subject -notmatch '(?:^|,\s*)CN=Aglit AI(?:,|$)'){throw 'Aglit Windows publisher required'}`;
-    execFileSync('powershell.exe',['-NoProfile','-NonInteractive','-EncodedCommand',Buffer.from(signature,'utf16le').toString('base64')],{env:{...process.env,AGLIT_PUBLIC_EXECUTABLE:path.join(appPath,'Aglit AI.exe'),AGLIT_PUBLIC_UNSIGNED:receipt.windowsSigningPolicy==='unsigned-user-accepted'?'1':'0'},stdio:'pipe',windowsHide:true,timeout:15000});
+/** Bind this service module to its own admitted packaged artifact directory.
+ * A preserving service adoption may use a new worker without replacing the
+ * already-loaded native wrapper/storage. Never borrow that old owner's cache. */
+export function bindPublicDesktopActivationManifest(artifactRoot: string, files: Array<{ path: string; sha256: string; bytes: number }>): void {
+  const canonical = (value: string) => process.platform === 'win32' ? value.toLowerCase() : value;
+  if (canonical(path.resolve(artifactRoot)) !== canonical(path.resolve(__dirname, '..'))) throw Error('Activation worker service root differs');
+  const records = files.filter(file => file.path === 'electron/public-desktop-activation-worker.js');
+  const expected = records[0];
+  if (records.length !== 1 || !/^[a-f0-9]{64}$/.test(expected.sha256) || !Number.isSafeInteger(expected.bytes) ||
+      expected.bytes < 1 || expected.bytes > 2 * 1024 * 1024 ||
+      workerManifest && (workerManifest.sha256 !== expected.sha256 || workerManifest.bytes !== expected.bytes)) {
+    throw Error('Activation worker requires its admitted service manifest');
   }
-  const info=JSON.parse(fs.readFileSync(path.join(appPath,...(platform==='mac'?['Contents','Resources']:['resources']),'app.asar.unpacked','dist-electron','desktop-app','build-info.json'),'utf8'));
-  if(info.gitCommit!==receipt.sourceCommit||info.version!==receipt.version||info.dirty!==false||!/^[a-f0-9]{64}$/.test(info.fingerprint))throw Error('Exact public staged build identity required');
-  return{appPath:platform==='win'?path.join(appPath,'Aglit AI.exe'):appPath,sourceCommit:info.gitCommit,version:info.version,fingerprint:info.fingerprint,archiveSha256:asset.sha256};
+  workerManifest = { sha256: expected.sha256, bytes: expected.bytes };
+}
+
+/** Native supervisor only. The listener does no ZIP copy, hashing, extraction,
+ * signing or Windows full-bundle verification. Only its fixed manifested worker
+ * can prepare the exact public artifact in this original profile. */
+export async function preparePublicDesktopActivation(input: PublicDesktopUpdate, profileRoot: string): Promise<PublicDesktopBuild> {
+  if (!input || typeof input !== 'object' || Array.isArray(input) || Object.keys(input).sort().join(',') !== 'archivePath,receipt' ||
+      typeof input.archivePath !== 'string' || typeof profileRoot !== 'string' || !path.isAbsolute(profileRoot)) {
+    throw Error('Closed public Desktop activation required');
+  }
+  const receipt = parseReceipt(input.receipt);
+  const platform = process.platform === 'darwin' ? 'mac' : process.platform === 'win32' ? 'win' : null;
+  if (receipt.package !== 'desktop-app' || receipt.platform !== platform || process.arch !== (platform === 'mac' ? 'arm64' : 'x64')) {
+    throw Error('Native Desktop public platform required');
+  }
+  const canonical = (value: string) => process.platform === 'win32' ? value.toLowerCase() : value;
+  if (canonical(await fs.realpath(profileRoot)) !== canonical(path.resolve(profileRoot))) throw Error('Original update profile required');
+  if (selectionRoot && selectionRoot !== profileRoot) throw Error('Original update profile changed');
+  selectionRoot ??= profileRoot;
+  const repository = selectedRepository();
+  const admitted = path.resolve(profileRoot, 'deploy', 'managed-updates');
+  const archive = path.resolve(input.archivePath);
+  if (!canonical(archive).startsWith(canonical(admitted) + path.sep) ||
+      canonical(await fs.realpath(archive)) !== canonical(archive)) throw Error('Public ZIP must remain in the original profile');
+
+  return runPreparation({ mode: 'update', update: { archivePath: archive, receipt }, profileRoot, repository }, message => {
+    if (!message || typeof message !== 'object' || Array.isArray(message)) throw Error('Invalid worker result');
+    const value = message as Record<string, unknown>;
+    if (Object.keys(value).sort().join(',') !== 'appPath,archiveSha256,fingerprint,sourceCommit,version' ||
+        typeof value.appPath !== 'string' || !path.isAbsolute(value.appPath) ||
+        !canonical(value.appPath).startsWith(canonical(admitted) + path.sep + 'native-activation-') ||
+        value.sourceCommit !== receipt.sourceCommit || value.version !== receipt.version ||
+        value.archiveSha256 !== receipt.assets[platform === 'mac' ? 1 : 2].sha256 ||
+        typeof value.fingerprint !== 'string' || !/^[a-f0-9]{64}$/.test(value.fingerprint)) throw Error('Invalid worker result');
+    return value as PublicDesktopBuild;
+  });
+}
+
+export async function qualifyInitialWindowsDesktopBaseline(profileRoot: string, expected: { sourceCommit: string; fingerprint: string }): Promise<void> {
+  if (process.platform !== 'win32' || process.arch !== 'x64' || !path.isAbsolute(profileRoot) ||
+      !/^[a-f0-9]{40}$/.test(expected.sourceCommit) || !/^[a-f0-9]{64}$/.test(expected.fingerprint)) throw Error('Original Windows baseline required');
+  initialBaselineRequests++;
+  try {
+  if ((await fs.realpath(profileRoot)).toLowerCase() !== path.resolve(profileRoot).toLowerCase()) throw Error('Original Windows profile required');
+  if (selectionRoot && selectionRoot !== profileRoot) throw Error('Original update profile changed');
+  selectionRoot ??= profileRoot;
+  const key = `${expected.sourceCommit}:${expected.fingerprint}`;
+  if (rejectedInitialBaselines.has(key)) throw Error('Initial public baseline byte mismatch remains pending');
+  try { await runPreparation({ mode: 'initial-windows-baseline', profileRoot, repository: selectedRepository(), expected }, message => {
+    if (!message || typeof message !== 'object' || Array.isArray(message)) throw Error('Invalid baseline proof');
+    const value = message as Record<string, unknown>;
+    if (Object.keys(value).join(',') === 'failure' && value.failure === 'initial_public_baseline_mismatch') {
+      throw Object.assign(Error('Initial public baseline bytes differ'), { code: 'initial_public_baseline_mismatch' });
+    }
+    if (Object.keys(value).sort().join(',') !== 'fingerprint,kind,sourceCommit' ||
+        !['signed', 'public-unsigned'].includes(value.kind as string) ||
+        value.sourceCommit !== expected.sourceCommit || value.fingerprint !== expected.fingerprint) throw Error('Original baseline proof differs');
+    return true;
+  }); } catch (error) {
+    if ((error as { code?: unknown })?.code === 'initial_public_baseline_mismatch') rejectedInitialBaselines.add(key);
+    throw error;
+  }
+  } finally { initialBaselineRequests--; }
+}
+
+async function runPreparation<T>(data: Record<string, unknown>, validate: (message: unknown) => T): Promise<T> {
+  if (preparationsClosed) throw Error('Native Desktop preparation owner closed');
+  preparationRequests++;
+  try {
+  const canonical = (value: string) => process.platform === 'win32' ? value.toLowerCase() : value;
+  const workerPath = path.join(__dirname, 'public-desktop-activation-worker.js');
+  const expected = workerManifest;
+  const stat = await fs.lstat(workerPath);
+  if (!expected || !stat.isFile() || stat.isSymbolicLink() || stat.nlink !== 1 || stat.size !== expected.bytes ||
+      stat.size > 2 * 1024 * 1024 || canonical(await fs.realpath(workerPath)) !== canonical(workerPath)) {
+    throw Error('Fixed native Desktop activation worker required');
+  }
+  const handle = await fs.open(workerPath, constants.O_RDONLY | (constants.O_NOFOLLOW || 0));
+  const bytes = Buffer.alloc(expected.bytes);
+  try {
+    if (fileStamp(await handle.stat()) !== fileStamp(stat)) throw Error('Native worker custody changed');
+    let offset = 0;
+    while (offset < bytes.length) {
+      const read = await handle.read(bytes, offset, bytes.length - offset, offset);
+      if (!read.bytesRead) throw Error('Native worker bytes incomplete');
+      offset += read.bytesRead;
+    }
+    if (fileStamp(await handle.stat()) !== fileStamp(stat) || fileStamp(await fs.lstat(workerPath)) !== fileStamp(stat)) {
+      throw Error('Native worker custody changed');
+    }
+  } finally { await handle.close(); }
+  if (bytes.length !== expected.bytes || crypto.createHash('sha256').update(bytes).digest('hex') !== expected.sha256) {
+    throw Error('Native Desktop activation worker differs from loaded manifest');
+  }
+  // This check and ownership assignment are synchronous after all parent I/O.
+  if (preparationsClosed || preparation) throw Error('Native Desktop activation unavailable');
+  const cancelled = new Int32Array(new SharedArrayBuffer(4));
+  const worker = new Worker(new URL('data:text/javascript,' + encodeURIComponent(workerBootstrap)), {
+    workerData: { entryFilename: workerPath, entryBytes: bytes, request: { ...data, cancelled: cancelled.buffer } },
+    execArgv: [], resourceLimits: { maxOldGenerationSizeMb: 256, maxYoungGenerationSizeMb: 16, stackSizeMb: 4 },
+  });
+  const owner: Preparation = { worker, cancelled, promise: undefined! };
+  preparation = owner;
+  owner.promise = new Promise<T>((resolve, reject) => {
+    let result: T | undefined;
+    let failure: Error | undefined;
+    let nativeClosureAcknowledged = false;
+    const timer = setTimeout(() => {
+      Atomics.store(cancelled, 0, 1);
+      try { worker.postMessage('cancel'); } catch { /* Abnormal exit stays owned below. */ }
+    }, 30 * 60_000);
+    timer.unref?.();
+    worker.on('message', (message: unknown) => {
+      try {
+        if (nativeClosureAcknowledged || !message || typeof message !== 'object' || Array.isArray(message)) throw Error('Invalid preparation terminal');
+        const terminal = message as Record<string, unknown>;
+        if (Object.keys(terminal).sort().join(',') !== 'nativeChildrenClosed,result' || terminal.nativeChildrenClosed !== true) throw Error('Native child closure unavailable');
+        nativeClosureAcknowledged = true;
+        result = validate(terminal.result);
+      }
+      catch (error) { failure = error instanceof Error ? error : Error('Invalid native preparation result'); }
+    });
+    worker.once('error', () => { failure = Error('Native preparation worker failed'); });
+    // A posted result is not completion: retain ownership until the worker and
+    // its exact native child close. HTTP timeout never admits another attempt.
+    worker.once('exit', code => {
+      clearTimeout(timer);
+      // Resource-limit/OOM/uncaught exits can orphan a native child. Retain the
+      // unresolved occurrence and transition owner until genuine native closure
+      // is established; worker exit alone never admits another attempt.
+      if (!nativeClosureAcknowledged) return;
+      if (preparation === owner) preparation = undefined;
+      if (code === 0 && !failure && result && Atomics.load(cancelled, 0) === 0) resolve(result);
+      else reject(failure || Error('Native public Desktop preparation did not complete'));
+    });
+  });
+  return owner.promise as Promise<T>;
+  } finally { preparationRequests--; }
+}
+
+export const hasPublicDesktopPreparation = (): boolean => initialBaselineRequests > 0 || preparationRequests > 0 || Boolean(preparation);
+
+export async function closePublicDesktopActivation(): Promise<void> {
+  preparationsClosed = true;
+  const owner = preparation;
+  if (!owner) return;
+  Atomics.store(owner.cancelled, 0, 1);
+  try { owner.worker.postMessage('cancel'); } catch { /* Unknown native closure remains held. */ }
+  await owner.promise.catch(() => undefined);
 }

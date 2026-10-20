@@ -73,7 +73,6 @@ async function releaseFromReceipt(receipt: ReleaseReceipt, platform: 'mac' | 'wi
   const primary = assets.find(asset => asset.name === assetNames(version, platform, 'desktop-app')[0])!;
   return {
     receipt,
-    feedUrl: `${repo}/releases/download/v${version}`,
     metadata: {
       success: true, platform, repo: new URL(repo).pathname.slice(1), tagName: `v${version}`,
       releaseName: release?.name ?? null, publishedAt: release?.published_at ?? null,
@@ -111,18 +110,4 @@ export async function publicDesktopRelease(platform: 'mac' | 'win') {
     return releaseFromReceipt(receipt, platform, release);
   }
   return releaseFromReceipt(parseReceipt(JSON.parse(latest)), platform);
-}
-
-// Electron-updater fetches/parses the YAML again. Admit that actual result, not
-// just the earlier HTTP response, before any availability/download callback.
-export function assertInspectedDesktopUpdate(info: unknown, receipt: ReleaseReceipt | null): void {
-  if (!receipt || !info || typeof info !== 'object') throw new Error('Inspected public update metadata required.');
-  const value = info as {version?:unknown; files?:Array<{url?:unknown;size?:unknown;sha512?:unknown}>;path?:unknown;sha512?:unknown;packages?:unknown};
-  const expected = receipt.platform === 'mac' ? [receipt.assets[1], receipt.assets[0]] : [receipt.assets[0]];
-  const urlMatches = (url:unknown, name:string) => url === name || url === desktopReleaseAssetUrl(receipt.version, name);
-  if (value.version !== receipt.version || !Array.isArray(value.files) || value.files.length !== expected.length ||
-      expected.some(asset => value.files!.filter(file => file && urlMatches(file.url, asset.name) && file.size === asset.size && file.sha512 === asset.sha512).length !== 1) ||
-      value.path !== undefined && !urlMatches(value.path, expected[0].name) || value.sha512 !== undefined && value.sha512 !== expected[0].sha512 || value.packages != null) {
-    throw new Error('Parsed public update differs from its inspection receipt.');
-  }
 }

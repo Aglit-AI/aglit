@@ -1,0 +1,404 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Private receipt-bound Host generation authority",
+  "oneOf": [
+    {
+      "$ref": "#/$defs/ticket"
+    },
+    {
+      "$ref": "#/$defs/current"
+    },
+    {
+      "$ref": "#/$defs/ready"
+    },
+    {
+      "$ref": "#/$defs/decision"
+    },
+    {
+      "$ref": "#/$defs/sessionRequest"
+    },
+    {
+      "$ref": "#/$defs/session"
+    }
+  ],
+  "$defs": {
+    "sha": {
+      "type": "string",
+      "pattern": "^[a-f0-9]{40}$"
+    },
+    "digest": {
+      "type": "string",
+      "pattern": "^[a-f0-9]{64}$"
+    },
+    "uuid": {
+      "type": "string",
+      "pattern": "^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$"
+    },
+    "version": {
+      "type": "string",
+      "pattern": "^[0-9]+\\.[0-9]+\\.[0-9]+$"
+    },
+    "ticket": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "kind",
+        "mode",
+        "requestId",
+        "capability",
+        "sourceCommit",
+        "version",
+        "receiptSha256",
+        "resourcesSha256",
+        "previousSource",
+        "previousPid",
+        "previousBirth",
+        "identitySha256",
+        "accountSha256",
+        "accountState"
+      ],
+      "properties": {
+        "kind": {
+          "const": "aglit-host-generation-ticket-v1"
+        },
+        "mode": {
+          "enum": [
+            "adopted",
+            "current-customer",
+            "factory-customer"
+          ]
+        },
+        "requestId": {
+          "$ref": "#/$defs/uuid"
+        },
+        "capability": {
+          "$ref": "#/$defs/digest"
+        },
+        "sourceCommit": {
+          "$ref": "#/$defs/sha"
+        },
+        "version": {
+          "$ref": "#/$defs/version"
+        },
+        "receiptSha256": {
+          "$ref": "#/$defs/digest"
+        },
+        "resourcesSha256": {
+          "$ref": "#/$defs/digest"
+        },
+        "previousSource": {
+          "$ref": "#/$defs/sha"
+        },
+        "previousPid": {
+          "type": "integer",
+          "minimum": 2
+        },
+        "previousBirth": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "identitySha256": {
+          "$ref": "#/$defs/digest"
+        },
+        "accountSha256": {
+          "$ref": "#/$defs/digest"
+        },
+        "accountState": {
+          "enum": [
+            "signed-in",
+            "signed-out"
+          ]
+        }
+      }
+    },
+    "current": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "kind",
+        "requestId",
+        "sourceCommit",
+        "version",
+        "receiptSha256",
+        "resourcesSha256",
+        "previousSource",
+        "identitySha256",
+        "pid",
+        "birth",
+        "accountSha256",
+        "accountState"
+      ],
+      "properties": {
+        "kind": {
+          "const": "aglit-host-generation-current-v1"
+        },
+        "requestId": {
+          "$ref": "#/$defs/uuid"
+        },
+        "sourceCommit": {
+          "$ref": "#/$defs/sha"
+        },
+        "version": {
+          "$ref": "#/$defs/version"
+        },
+        "receiptSha256": {
+          "$ref": "#/$defs/digest"
+        },
+        "resourcesSha256": {
+          "$ref": "#/$defs/digest"
+        },
+        "previousSource": {
+          "$ref": "#/$defs/sha"
+        },
+        "identitySha256": {
+          "$ref": "#/$defs/digest"
+        },
+        "pid": {
+          "type": "integer",
+          "minimum": 2
+        },
+        "birth": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "accountSha256": {
+          "$ref": "#/$defs/digest"
+        },
+        "accountState": {
+          "enum": [
+            "signed-in",
+            "signed-out"
+          ]
+        }
+      }
+    },
+    "ready": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "kind",
+        "requestId",
+        "capability",
+        "sourceCommit",
+        "receiptSha256",
+        "resourcesSha256",
+        "identitySha256",
+        "pid",
+        "birth",
+        "phase",
+        "accountSha256",
+        "accountState"
+      ],
+      "properties": {
+        "kind": {
+          "const": "aglit-host-generation-ready-v1"
+        },
+        "requestId": {
+          "$ref": "#/$defs/uuid"
+        },
+        "capability": {
+          "$ref": "#/$defs/digest"
+        },
+        "sourceCommit": {
+          "$ref": "#/$defs/sha"
+        },
+        "receiptSha256": {
+          "$ref": "#/$defs/digest"
+        },
+        "resourcesSha256": {
+          "$ref": "#/$defs/digest"
+        },
+        "identitySha256": {
+          "$ref": "#/$defs/digest"
+        },
+        "pid": {
+          "type": "integer",
+          "minimum": 2
+        },
+        "birth": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "phase": {
+          "enum": [
+            "standby",
+            "active"
+          ]
+        },
+        "accountSha256": {
+          "$ref": "#/$defs/digest"
+        },
+        "accountState": {
+          "enum": [
+            "signed-in",
+            "signed-out"
+          ]
+        }
+      }
+    },
+    "decision": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "kind",
+        "requestId",
+        "capability",
+        "action"
+      ],
+      "properties": {
+        "kind": {
+          "const": "aglit-host-generation-decision-v1"
+        },
+        "requestId": {
+          "$ref": "#/$defs/uuid"
+        },
+        "capability": {
+          "$ref": "#/$defs/digest"
+        },
+        "action": {
+          "enum": [
+            "commit",
+            "abort"
+          ]
+        }
+      }
+    },
+    "cookie": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "name",
+        "value",
+        "domain",
+        "path",
+        "hostOnly",
+        "secure",
+        "httpOnly",
+        "sameSite"
+      ],
+      "properties": {
+        "name": {
+          "enum": [
+            "aglit_session_id",
+            "aglit_csrf_token",
+            "aglit_access_token",
+            "aglit_refresh_token",
+            "aglit_access_token_expires_at"
+          ]
+        },
+        "value": {
+          "type": "string",
+          "maxLength": 8192
+        },
+        "domain": {
+          "type": "string",
+          "pattern": "^\\.?((console\\.)?aglit\\.ai)$"
+        },
+        "path": {
+          "type": "string",
+          "pattern": "^/[^\\x00-\\x20\\\\]*$",
+          "maxLength": 1024
+        },
+        "hostOnly": {
+          "type": "boolean"
+        },
+        "secure": {
+          "const": true
+        },
+        "httpOnly": {
+          "type": "boolean"
+        },
+        "sameSite": {
+          "enum": [
+            "unspecified",
+            "no_restriction",
+            "lax",
+            "strict"
+          ]
+        },
+        "expirationDate": {
+          "type": "number",
+          "minimum": 0
+        }
+      }
+    },
+    "sessionRequest": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "kind",
+        "requestId",
+        "capability",
+        "sourceCommit",
+        "pid",
+        "birth"
+      ],
+      "properties": {
+        "kind": {
+          "const": "aglit-host-generation-session-request-v1"
+        },
+        "requestId": {
+          "$ref": "#/$defs/uuid"
+        },
+        "capability": {
+          "$ref": "#/$defs/digest"
+        },
+        "sourceCommit": {
+          "$ref": "#/$defs/sha"
+        },
+        "pid": {
+          "type": "integer",
+          "minimum": 2
+        },
+        "birth": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        }
+      }
+    },
+    "session": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "kind",
+        "requestId",
+        "capability",
+        "accountSha256",
+        "cookies",
+        "accountState"
+      ],
+      "properties": {
+        "kind": {
+          "const": "aglit-host-generation-session-v1"
+        },
+        "requestId": {
+          "$ref": "#/$defs/uuid"
+        },
+        "capability": {
+          "$ref": "#/$defs/digest"
+        },
+        "accountSha256": {
+          "$ref": "#/$defs/digest"
+        },
+        "cookies": {
+          "type": "array",
+          "minItems": 0,
+          "maxItems": 12,
+          "items": {
+            "$ref": "#/$defs/cookie"
+          }
+        },
+        "accountState": {
+          "enum": [
+            "signed-in",
+            "signed-out"
+          ]
+        }
+      }
+    }
+  }
+}

@@ -15,7 +15,8 @@ function supported(config, target) {
   return process.platform === 'darwin' && config.branch === 'master' && config.report?.key === 'package-cd:agle' &&
     (!target.platform || target.platform === 'darwin') &&
     (target.package === 'packages/desktop-app' && (target.buildScript ?? 'build') === 'build' && JSON.stringify(target.stages) === JSON.stringify(['canary','verify-canary','default','verify-production']) ||
-      target.package === 'packages/public-api' && ['build','build:raw'].includes(target.buildScript ?? 'build') && JSON.stringify(target.stages) === JSON.stringify(['default']));
+      target.package === 'packages/public-api' && ['build','build:raw'].includes(target.buildScript ?? 'build') && JSON.stringify(target.stages) === JSON.stringify(['default']) ||
+      target.id === 'web-app' && target.package === 'packages/web-app' && (target.buildScript ?? 'build') === 'build' && JSON.stringify(target.stages) === JSON.stringify(['default']));
 }
 function privateDirectory(directory) {
   const stat = fs.lstatSync(directory);
@@ -38,6 +39,10 @@ function durableRepository(target) {
 async function observeMaster(config, target) {
   if (!supported(config, target)) return undefined;
   try {
+    if (target.package === 'packages/web-app') {
+      const state = JSON.parse(originalBytes(config,target));
+      if (!['attention','build-failed'].includes(state.phase) || !['build','default'].includes(state.stage) || state.failureCommandClosed !== true) return undefined;
+    }
     const {directory} = durableRepository(target);
     const {stdout} = await exec('git', ['ls-remote','--exit-code','origin','refs/heads/master'], {cwd:directory,encoding:'utf8',timeout:15000,maxBuffer:1024,env:{...process.env,GIT_TERMINAL_PROMPT:'0'}});
     const output = stdout.trim();
@@ -65,7 +70,8 @@ function privateStateBytes(file) {
 }
 const originalBytes = (config,target) => privateStateBytes(originalFile(config,target));
 function retainedFiles(target) {
-  const names=[target.package+'/package.json',...(target.package === 'packages/desktop-app' ? ['.deploy-state/desktop-app-package.json'] : [])];
+  const names=[target.package+'/package.json',...(target.package === 'packages/desktop-app' ? ['.deploy-state/desktop-app-package.json'] : []),
+    ...(target.package === 'packages/web-app' ? ['dist/index.html','dist/release.json','dist-app/index.html','dist-app/release.json'].map(name=>target.package+'/'+name) : [])];
   return JSON.stringify(names.map(name=>{
     const file=path.join(target.directory,name);
     let before;
@@ -214,6 +220,7 @@ async function admitBuild({config,target,request,journal,signature,recoveryJourn
   const bytes = originalBytes(config,target), state = JSON.parse(bytes);
   let reason;
   if (!supported(config,target) || request.targetId !== target.id || !['attention','build-failed'].includes(state.phase) || state.sha !== request.sourceCommit || state.stage !== request.stage || state.failedAt !== request.failedAt) reason='stale-state';
+  else if (target.package === 'packages/web-app' && (state.failureCommandClosed !== true || !['build','default'].includes(state.stage))) reason='reconciliation-unavailable';
   else if (recoveryJournal.unresolved(target.id) || recoveryJournal.deferred(target.id)) reason='interrupted';
   const observed = !reason && await observeMaster(config,target);
   if (!reason && !observed) return;

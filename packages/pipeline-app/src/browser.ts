@@ -150,15 +150,27 @@ export function pipelineBrowser(pageRoutes: PipelinePageRoute[], management: typ
     if (!history && (selected.nativeRelease || selected.name === 'mobile-app')) append(box, element('small', historyError || 'Saved state not available yet.', 'muted'));
     return box;
   }
-  function renderMobileReview(storeId: 'app-store' | 'google-play') {
+  function renderMobileReview(storeId: 'app-store' | 'google-play', target?: Target) {
     const store = savedHistory?.packageName === 'mobile-app' ? savedHistory.mobileStores?.find(value => value.store === storeId) : undefined;
     const age = store ? Date.now() - store.checkedAt : Infinity;
     const current = !historyError && age >= 0 && age <= 180000;
+    const mobile = target?.mobileRelease, candidate = mobile?.candidate;
+    const bound = Boolean(target && mobile && candidate && mobile.platform === (storeId === 'app-store' ? 'ios' : 'android') && mobile.sourceCommit === target.sourceCommit && candidate.sourceCommit === target.sourceCommit);
+    const candidateCurrent = Boolean(target && bound && fresh(target.owner) && !['building', 'build-failed'].includes(target.phase));
+    const matched = candidateCurrent && current && store?.build === candidate?.build && (storeId === 'google-play' || store?.version === candidate?.version);
     const name = storeId === 'app-store' ? 'App Store' : 'Google Play';
     const box = element('section', undefined, 'workflows lane-workflows'); box.setAttribute('aria-label', name + ' review workflow');
     const heading = element('div', undefined, 'workflow-heading');
-    append(heading, element('h3', 'Check ' + name + ' approval'), statusBadge(current && store ? store.state.replace(/-/g, ' ') : 'Unknown'));
+    const candidateStatus = statusBadge(matched && store ? store.state.replace(/-/g, ' ') : 'Unverified'); candidateStatus.classList.add('candidate-review-status');
+    append(heading, element('h3', 'Current candidate review'), candidateStatus);
     append(box, heading);
+    if (bound && candidate) append(box, element('p', 'Candidate version ' + candidate.version + ' · Build ' + candidate.build + ' · Source ' + short(candidate.sourceCommit)));
+    if (!matched) append(box, element('p', !target || !fresh(target.owner) ? 'Current package status is unavailable.' : !bound ? 'Awaiting exact candidate identity.' : !candidateCurrent ? 'Waiting for the current build outcome.' : !current ? 'A fresh store status check is required.' : 'The latest store build does not match this candidate.'));
+    const latest = element('div', undefined, 'workflow-heading');
+    // This observation describes the latest store version. Only the exact
+    // source-bound candidate above can receive an approval/publication badge.
+    append(latest, element('h4', 'Latest ' + name + ' version'), element('span', current && store ? store.state.replace(/-/g, ' ') : 'Unknown', 'status'));
+    append(box, latest);
     if (!store) { append(box, element('p', historyError || 'Waiting for the store status check.')); return box; }
     append(box, element('p', 'Last checked ' + date(new Date(store.checkedAt).toISOString()) + (current ? '' : ' · Current review status unavailable')));
     append(box, element('p', 'Version ' + (store.version || 'Unknown') + ' · Build ' + (store.build || 'Unknown')));
@@ -230,7 +242,7 @@ export function pipelineBrowser(pageRoutes: PipelinePageRoute[], management: typ
           workflows.classList.add('lane-workflows'); append(lane, workflows);
         }
       }
-      if (mobile) append(lane, renderMobileReview(mobile.productionResource));
+      if (mobile) append(lane, renderMobileReview(mobile.productionResource, target));
       append(branches, lane);
     }
     append(flow, branches); append(detail, flow);
@@ -429,22 +441,51 @@ export function pipelineBrowser(pageRoutes: PipelinePageRoute[], management: typ
     return workflow;
   }
   function pipelineState(selected: PipelinePageRoute) {
-    const visibleQueues = selected.nativeRelease ? queues : queues.filter(queue => queue.platform === 'darwin');
+    const visibleQueues = selected.nativeRelease ? queues.filter(queue => selected.nativeRelease!.platforms.includes(platformLabel(queue))) : queues.filter(queue => queue.platform === 'darwin');
     const groups = visibleQueues.map(queue => ({ queue, targets: (queue.report?.targets.filter(target => target.packageName === selected.releasePackageName) || []).map(target => ({ ...target, owner: queue })) }));
     const targets = groups.flatMap(group => group.targets);
-    const disabled = groups.some(({queue, targets}) => queue.available && queue.gates.some(gate => targets.some(target => target.id === gate.targetId) && gate.available && gate.value?.enabled === false));
-    const failed = targets.some(target => fresh(target.owner) && ['build-failed', 'attention'].includes(target.phase));
-    const mobileConfigured = !selected.mobileRelease || selected.mobileRelease.platforms.every(platform => {
-      const matching = targets.filter(target => target.mobileRelease?.platform === platform.id && target.mobileRelease.sourceCommit === target.sourceCommit);
-      return matching.length === 1 && matching[0].mobileRelease?.productionSupported === true &&
-        JSON.stringify(matching[0].stages) === JSON.stringify([platform.stagingStage, platform.productionStage]);
-    });
-    const configured = groups.every(({queue, targets}) => fresh(queue) && targets.length > 0 && targets.every(target =>
-      Boolean(target.stages?.length)
-      && ['build', ...(target.stages || [])].every(stage => queue.gates.some(gate => gate.targetId === target.id && gate.stage === stage && gate.available && gate.value?.enabled === true))
-      && (!selected.nativeRelease || selected.nativeRelease.stages.every(stage => target.stages?.includes(stage.id)))))
-      && mobileConfigured;
-    return { visibleQueues, targets, label: disabled || failed ? 'Blocked' : configured ? 'Continuous deployment' : 'Unknown', style: disabled || failed ? 'blocked' : configured ? 'good' : '', reason: disabled ? 'A progression is disabled.' : failed ? 'A current build or release workflow failed.' : configured ? 'All required build and release progressions are enabled.' : !mobileConfigured ? 'Each mobile platform requires verified source capability and staging followed by production.' : 'Current reports or required release stages are missing.' };
+    const blockers: string[] = [];
+    let setupNeeded = false;
+    const stageName = (stage: string) => selected.nativeRelease?.stages.find(value => value.id === stage)?.label || (stage === 'build' ? 'Build' : stage === 'default' || stage === 'production' ? 'Production' : stage === 'testflight' ? 'TestFlight' : stage === 'internal' ? 'Internal testing' : stage);
+    const setup = (reason: string) => { setupNeeded = true; blockers.push(reason); };
+    const inspect = (target: Target, name: string, stages: string[], exact: boolean) => {
+      const actual = target.stages || [];
+      if (!stages.length || !actual.length) setup(name + ': release stage configuration is missing.');
+      else if (exact ? JSON.stringify(actual) !== JSON.stringify(stages) : stages.some((stage, index) => !actual.includes(stage) || index > 0 && actual.indexOf(stage) <= actual.indexOf(stages[index - 1]))) {
+        setup(name + ': configure ' + stages.map(stageName).join(' → ') + ' in order.');
+      }
+      if (target.phase === 'build-failed' || target.phase === 'attention') blockers.push(name + ': ' + stageName(target.stage || 'build') + (target.phase === 'attention' ? ' needs inspection.' : ' failed.'));
+      for (const stage of ['build', ...actual]) {
+        const gate = target.owner.gates.find(value => value.targetId === target.id && value.stage === stage);
+        if (!gate?.available || !gate.value) blockers.push(name + ': ' + stageName(stage) + ' progression status is unavailable.');
+        else if (gate.value.enabled !== true) blockers.push(name + ': ' + stageName(stage) + ' progression is disabled.');
+      }
+    };
+    for (const { queue, targets: owned } of groups) {
+      const name = platformLabel(queue);
+      const runner = queue.key === 'package-cd:agle' ? 'Agle (Mac)' : queue.key === 'package-cd:eglit' ? 'Eglit (Windows)' : name;
+      if (!fresh(queue)) {
+        const status = !queue.available ? 'is unavailable' : !queue.report ? 'has not been reported' : 'is not current';
+        blockers.push('Current status from the original ' + runner + ' runner ' + status + '. Workflow progress is unknown.'); continue;
+      }
+      if (selected.mobileRelease) {
+        for (const platform of selected.mobileRelease.platforms) {
+          const matching = owned.filter(target => target.mobileRelease ? target.mobileRelease.platform === platform.id && target.mobileRelease.sourceCommit === target.sourceCommit : target.stages?.includes(platform.stagingStage));
+          if (matching.length !== 1) { setup(platform.name + ': ' + (matching.length ? 'one unambiguous native target is required.' : 'native target is not configured.')); continue; }
+          const target = matching[0], capability = target.mobileRelease;
+          inspect(target, platform.name, [platform.stagingStage, platform.productionStage], true);
+          if (!capability) setup(platform.name + ': verified production continuation has not been reported for this source.');
+          else if (capability.productionSupported !== true) setup(platform.name + ': this source has no verified production continuation. Preserve its existing upload.');
+        }
+      } else {
+        if (owned.length !== 1) { setup(name + ': ' + (owned.length ? 'one unambiguous package target is required.' : 'package target is not configured.')); continue; }
+        const stages = selected.nativeRelease?.stages.map(stage => stage.id) || [...new Set(selected.releaseResources?.flatMap(resource => resource.deployStage ? [resource.deployStage] : []) || [])];
+        inspect(owned[0], name, stages, Boolean(selected.nativeRelease));
+      }
+    }
+    const configured = groups.length > 0 && blockers.length === 0;
+    if (!groups.length) blockers.push('Required native runner configuration is missing.');
+    return { visibleQueues, targets, blockers, label: configured ? 'Continuous deployment' : setupNeeded ? 'Setup needed' : 'Blocked', style: configured ? 'good' : 'blocked', reason: configured ? 'All required build and release progressions are enabled.' : blockers.join(' ') };
   }
   function cdBadge(selected: PipelinePageRoute) {
     const state = pipelineState(selected), badge = element('span', state.label, 'status cd-badge ' + state.style);
@@ -453,7 +494,12 @@ export function pipelineBrowser(pageRoutes: PipelinePageRoute[], management: typ
   function render() {
     const selected = page();
     // Polling still updates observations, but must not replace an active editor.
-    if (selected?.name === 'mobile-app' && detail.contains(document.activeElement) && document.activeElement?.closest('.review-note')) return;
+    if (selected?.name === 'mobile-app' && detail.contains(document.activeElement) && document.activeElement?.closest('.review-note')) {
+      // Preserve the editor without retaining an approval badge across a fresh
+      // report or an expired observation while rendering is deferred.
+      for (const status of detail.querySelectorAll<HTMLElement>('.candidate-review-status')) { status.textContent = 'Unverified'; status.className = 'status candidate-review-status'; }
+      return;
+    }
     list.hidden = Boolean(selected); detail.hidden = !selected;
     title.textContent = selected?.name || 'All Pipelines'; back.hidden = !selected; separator.hidden = !selected;
     description.textContent = selected?.description || ''; description.hidden = !selected?.description;
@@ -468,8 +514,13 @@ export function pipelineBrowser(pageRoutes: PipelinePageRoute[], management: typ
       }
       append(list, nav); return;
     }
-    const { visibleQueues, targets, label, style, reason } = pipelineState(selected);
+    const { visibleQueues, targets, blockers, label, style, reason } = pipelineState(selected);
     badge.textContent = label; badge.title = reason; badge.className = 'status cd-badge ' + style;
+    if (blockers.length) {
+      const reasons = element('ul', undefined, 'muted'); reasons.setAttribute('aria-label', 'Continuous deployment blockers');
+      for (const reason of blockers) append(reasons, element('li', reason));
+      append(detail, reasons);
+    }
     for (const queue of visibleQueues) append(detail, element('p', (selected.nativeRelease ? platformLabel(queue) + ' · ' : '') + (queue.report ? (fresh(queue) ? 'Reported ' : 'Last reported · current progress unknown · ') + date(queue.report.reportedAt) : 'Current release status is not available yet.'), 'muted'));
     renderReleaseFlow(selected, targets);
     for (const target of targets) { const recovery = renderRecovery(target); if (recovery) append(detail, recovery); }

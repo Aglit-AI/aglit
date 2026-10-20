@@ -36,14 +36,14 @@ export class UpdateSystemTool extends BaseTool {
 Use action="update" with updateAction:
 - "check": Check if a new version is available. Returns version info if available.
 - "download": Download the available update. Only works after 'check' finds an update.
-- "install": Install the downloaded update and restart the application. Only works after 'download' completes.
+- "install": Warm the downloaded update, verify it, and switch tool routing. Only works after 'download' completes.
 
 Typical flow:
 1. Call with action="update", updateAction="check" to see if updates are available
 2. If update available, call with action="update", updateAction="download" to download it
-3. After download completes, call with action="update", updateAction="install" to install and restart
+3. After download completes, call with action="update", updateAction="install" to apply the verified replacement
 
-Note: The "install" action will restart the application, so ensure all work is saved before calling it.`;
+The "install" action keeps the current runtime serving until its replacement is ready. Existing Codex tasks and tools stay with their original runtime until they finish.`;
   }
 
   get shortDescription(): string {
@@ -264,22 +264,22 @@ Note: The "install" action will restart the application, so ensure all work is s
     }
 
     // Install the update
-    this.logExecution('Triggering install and restart');
+    this.logExecution('Starting verified runtime handoff');
     if (!updaterService.installUpdate()) {
       return this.createErrorResult('The updater refused installation. Inspect the update error before retrying.', { windowId: 'system' });
     }
 
-    // Note: The app will restart, so this response may not be seen
+    // This response remains on the original runtime while its replacement warms.
     return this.createSuccessResult(
       {
         success: true,
         action: 'update',
         updateAction: 'install',
         message:
-          'Installing update and restarting the application. The app will restart momentarily.',
+          'Starting the verified replacement. Tools switch after readiness; existing tasks continue on their original runtime until they finish.',
       },
       'system',
-      'Installing update and restarting the application...'
+      'Preparing the update while current tools and tasks keep running...'
     );
   }
 }

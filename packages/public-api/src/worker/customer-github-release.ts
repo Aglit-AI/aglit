@@ -112,42 +112,11 @@ export const fetchGitHubCustomerRelease = async (env: CustomerGitHubEnv, platfor
     const manifestName = platform === 'mac' ? 'customer-installer.json' : 'customer-installer-windows.json';
     const frozenVersion = 'v' + receipt.version;
     const assetUrl = (name: string) => `https://github.com/${repo}/releases/download/${frozenVersion}/${encodeURIComponent(name)}`;
-    const path = (name: string) => receipt.assets.some(asset => asset.name === name)
-      ? assetUrl(name)
-      : `/api/users/me/desktop/customer-releases/${platform}/versions/${frozenVersion}/assets/${name}`;
-    const manifestText = JSON.stringify(manifest);
-    const updateText = updater(receipt, path);
-    const contentType = (name: string) => name.endsWith('.dmg') ? 'application/x-apple-diskimage' : name.endsWith('.exe') ? 'application/vnd.microsoft.portable-executable' : name.endsWith('.zip') ? 'application/zip' : name.endsWith('.json') ? 'application/json' : name.endsWith('.yml') ? 'text/yaml; charset=utf-8' : 'application/octet-stream';
+    const contentType = (name: string) => name.endsWith('.dmg') ? 'application/x-apple-diskimage' : name.endsWith('.exe') ? 'application/vnd.microsoft.portable-executable' : 'application/octet-stream';
     const assets = [
-      ...receipt.assets.map(({name, size}) => ({name, size, contentType: contentType(name), url: path(name)})),
-      {name: manifestName, size: new TextEncoder().encode(manifestText).length, contentType: 'application/json', url: path(manifestName)},
-      {name: updateName, size: new TextEncoder().encode(updateText).length, contentType: contentType(updateName), url: path(updateName)},
+      ...receipt.assets.map(({name, size}) => ({name, size, contentType: contentType(name)})),
+      {name: manifestName, size: new TextEncoder().encode(JSON.stringify(manifest)).length, contentType: 'application/json'},
     ];
-    const primary = assets[0], managed = platform === 'mac' ? assets[1] : primary;
-    const metadata = {
-      success: true as const, platform, repo, tagName: frozenVersion, releaseName: 'Host app v' + receipt.version,
-      publishedAt: release.published_at, downloadUrl: primary.url, assetName: primary.name,
-      assetSizeBytes: primary.size, assetContentType: primary.contentType, managedUpdateAsset: managed,
-      manifestUrl: `/api/users/me/desktop/customer-releases/${platform}/${updateName}`, manifestName: updateName,
-      releasePageUrl: `/api/users/me/desktop/customer-releases/${platform}`, assetNames: assets.map(asset => asset.name), assets,
-    };
-    const getAsset = async (name: string): Promise<Response | null> => {
-      try {
-      if (name === manifestName) return new Response(manifestText, {headers: {'Content-Type': 'application/json', 'Cache-Control': 'no-store'}});
-      if (name === updateName) return new Response(updateText, {headers: {'Content-Type': contentType(updateName), 'Cache-Control': 'private, no-store'}});
-      const expected = receipt.assets.find(asset => asset.name === name);
-      const remote = release.assets.find(asset => asset.name === name);
-      if (!expected || !remote) return null;
-      const response = await download(remote);
-      if (!response.body) return null;
-      const digest = createHash('sha256'); let size = 0;
-      const verified = response.body.pipeThrough(new TransformStream<Uint8Array, Uint8Array>({
-        transform(chunk, controller) { size += chunk.byteLength; if (size > expected.size) throw new Error('Customer download validation failed'); digest.update(chunk); controller.enqueue(chunk); },
-        flush() { if (size !== expected.size || digest.digest('hex') !== expected.sha256) throw new Error('Customer download validation failed'); },
-      }));
-      return new Response(verified, {headers: {'Content-Type': contentType(name), 'Content-Length': String(expected.size), 'Content-Disposition': `attachment; filename="${name}"`, 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff'}});
-      } catch { return null; }
-    };
-    return {metadata, manifest, getAsset, updateText, assetUrl};
+    return {manifest, tagName: tag, assets, assetUrl};
   } catch { return null; }
 };

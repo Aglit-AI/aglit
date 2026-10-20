@@ -21,6 +21,7 @@ export interface CustomerGuestActivation {
   /** Requires the actual already-armed native factory lifetime. */
   detachForHostUpdate?():Promise<void>;
   completeHostUpdate?():Promise<void>;
+  readonly warmForHostUpdate?:true;
   /** Synchronous cancellation notification; returns an owned unsubscribe callback. */
   onRevoked(revoke: () => void): () => void;
   /** Main-only original factory lifecycle; never caller VM home/process input. */

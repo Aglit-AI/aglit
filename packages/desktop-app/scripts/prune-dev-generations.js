@@ -319,7 +319,7 @@ function pruneDevGenerations(
   root,
   {
     apply = false,
-    keep = 2,
+    keep = 0,
     minAgeMs = 3600000,
     getReferences = runtimeReferences,
     getControllerReference = launcherControllerReference,
@@ -334,8 +334,8 @@ function pruneDevGenerations(
   } = {}
 ) {
   root = path.resolve(root);
-  if (keep < 1 || minAgeMs < 60000)
-    throw new Error('Retention must preserve a recent rollback build');
+  if (!Number.isInteger(keep) || keep < 0 || minAgeMs < 60000)
+    throw new Error('Keep must be a nonnegative integer; minimum age is 60 seconds');
   if (
     !Number.isInteger(maxCandidates) ||
     maxCandidates < 1 ||

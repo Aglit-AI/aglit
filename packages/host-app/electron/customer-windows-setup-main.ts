@@ -24,6 +24,7 @@ const actions = ['read-resources', 'save-resources', 'stop-for-resources', 'stat
 export function mountCustomerWindowsFirstPartySetup(deps: {
   window(): BrowserWindow | null;
   origin: string;
+  active?:()=>boolean;
   onGuestReady?:(connection:CustomerHostProductConnection)=>Promise<void>;
   onGuestDisconnected?:()=>Promise<void>;
 }) {
@@ -38,6 +39,7 @@ export function mountCustomerWindowsFirstPartySetup(deps: {
   };
   const assertWindow = () => {
     assertRuntime();
+    if(deps.active?.()===false)throw Error('Standby cannot change original native setup');
     const window = deps.window();
     if (!window || window.isDestroyed() || window.webContents.isDestroyed() || !(isCustomerHostSetupEntry(window.webContents.getURL(), entry) || isCustomerHostVmSettingsEntry(window.webContents.getURL())))
       throw new Error('Open local setup to continue');
@@ -219,6 +221,7 @@ export function mountCustomerWindowsFirstPartySetup(deps: {
     },
     readDownloadObservation,
     inspectCurrentCustomerUpdate:() => { assertNoQualificationOwner();return setup.inspectCurrentCustomerUpdate(); },
+    readHostUpdateIdentity:async()=>{assertRuntime();assertNoQualificationOwner();const preservation=await setup.inspectCurrentCustomerUpdate();if(preservation.powerState!=='running')throw Error('Original running customer guest required');const connection=await setup.getConnection();return{preservation,guest:connection.enrollment};},
     prepareCurrentCustomerUpdate:(producerSourceCommit:string,detach:() => Promise<void>) => { assertNoQualificationOwner();return setup.prepareCurrentCustomerUpdate(async () => {
       const observed = await readDownloadObservation(0, producerSourceCommit);
       return acceptanceContract.hash(acceptanceContract.canonical({configuration:observed.configuration, guest:observed.guest, agentId:observed.runtime.agentId}));
