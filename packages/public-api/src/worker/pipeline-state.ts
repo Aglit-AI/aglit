@@ -1,3 +1,4 @@
+import { readPipelineArchive, pipelineArchiveScope, validatePipelineArchiveCursor } from './pipeline-archived-history';
 import { readPipelineWorkflowHistory } from './pipeline-workflow-history';
 import {downloadPlatform,isDownloadResource,parseDownloadProducer,downloadProducerMatches,parseDownloadReceipt,type DownloadProducer} from './pipeline-download-release';
 import {parseMobileStores,readMobileStoreObservations,parseStoreReviewNote,withStoreReviewNotes,type StoreReviewNote} from './pipeline-mobile-stores';
@@ -846,6 +847,14 @@ export class PipelineState {
   }
   private async dispatchMeasuredPayload(value: unknown,nativeBuild?:NativeDesktopQualification): Promise<Response> {
     const historical=value as {operation?:string;body?:{packageName?:unknown}} | null;
+    if (historical?.operation === 'archived-history') {
+      try {
+        const body = historical.body as {packageName?: unknown; cursor?: unknown} | undefined;
+        if (!body || Object.keys(body).some(key => !['packageName', 'cursor'].includes(key))) return Response.json({error: 'Invalid archive scope'}, {status: 400});
+        pipelineArchiveScope(body.packageName); validatePipelineArchiveCursor(body.cursor);
+        return Response.json(readPipelineArchive(this.ctx.storage, body.packageName, body.cursor as string | undefined));
+      } catch { return Response.json({error: 'Pipeline archive unavailable'}, {status: 503}); }
+    }
     if(historical?.operation==='workflow-history') {
       const name=historical.body?.packageName;
       if(name!=='desktop-app'&&name!=='host-app'&&name!=='mobile-app')return Response.json({error:'Invalid package scope'},{status:400});
