@@ -1,6 +1,7 @@
 import { autoUpdater } from 'electron-updater';
 import { getLocalSdkAuthorizationHeaders } from '../sdk/local-sdk-authorization';
 import { PathManager } from '../../utils/path-manager';
+import {tryPublicDesktopZipDelta} from './public-desktop-delta';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -1496,8 +1497,8 @@ export class AutoUpdaterService extends EventEmitter {
     );
     const downloadDir = path.join(updateRoot, 'download');
     const extractDir = path.join(updateRoot, 'extracted');
-    fs.mkdirSync(downloadDir, { recursive: true });
-    fs.mkdirSync(extractDir, { recursive: true });
+    fs.mkdirSync(downloadDir, { recursive: true, mode: 0o700 });
+    fs.mkdirSync(extractDir, { recursive: true, mode: 0o700 });
     const zipPath = path.join(downloadDir, asset.name);
 
     console.log('[AutoUpdater] Downloading managed staged update:', {
@@ -1507,7 +1508,14 @@ export class AutoUpdaterService extends EventEmitter {
     });
     const inspectedAsset = nativeReceipt?.assets.find(row => row.name === asset.name);
     if (this.publicGithubFeedActive && (!inspectedAsset || inspectedAsset.size !== asset.size)) throw new Error('Managed update is missing its exact inspected ZIP.');
-    const response = await fetch(downloadUrl, { headers: headers ?? undefined });
+    let deltaDownloaded=false;
+    if(this.publicGithubFeedActive&&nativeReceipt&&this.storageManager){
+      const baseline=await this.storageManager.get('deploy','public-desktop-zip-baseline').catch(()=>null);
+      deltaDownloaded=await tryPublicDesktopZipDelta({baseline,receipt:nativeReceipt,repository:desktopReleaseRepository(),
+        profileRoot:PathManager.getUserDataPath(),destination:zipPath,executor:this.nodeHttpExecutor});
+    }
+    if(!deltaDownloaded){
+    const response = await fetch(downloadUrl, { headers: headers ?? undefined, signal:AbortSignal.timeout(15*60*1000) });
     if (!response.ok || !response.body) {
       throw new Error(`Managed update download failed: HTTP ${response.status}`);
     }
@@ -1524,11 +1532,16 @@ export class AutoUpdaterService extends EventEmitter {
         callback(null, chunk);
       },
     });
-    await pipeline(Readable.fromWeb(response.body as any), verify, fs.createWriteStream(zipPath));
+    await pipeline(Readable.fromWeb(response.body as any), verify, fs.createWriteStream(zipPath,{flags:'wx',mode:0o600}));
     if (inspectedAsset && (downloadedBytes !== inspectedAsset.size || sha256.digest('hex') !== inspectedAsset.sha256 || sha512.digest('base64') !== inspectedAsset.sha512)) throw new Error('Managed update ZIP does not match its public inspection receipt.');
+    }
 
     if (this.publicGithubFeedActive) {
       if (!nativeReceipt) throw new Error('Exact public ZIP receipt required.');
+      if(this.storageManager)await this.storageManager.put('deploy','public-desktop-zip-baseline',{
+        archivePath:zipPath,receipt:nativeReceipt,
+      }).catch(()=>console.warn('[AutoUpdater] Verified ZIP retained without a persistent delta cache pointer.'));
+      console.log('[AutoUpdater] Verified public ZIP download mode:',deltaDownloaded?'differential':'full');
       this.managedPublicUpdate = {archivePath:zipPath,receipt:nativeReceipt};
       this.managedPromotionGenerationId = null;
       this.managedPromotionSent = false;
