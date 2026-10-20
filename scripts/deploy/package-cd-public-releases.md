@@ -25,8 +25,11 @@ sequenceDiagram
 ```
 
 The pipeline publishes releases; installed applications own fetching and applying
-updates through their existing native updater. No pipeline device cohorts or native
-acceptance dispatch are required to publish a package.
+updates through their existing native updater. The queue publishes canary first,
+then requires actual update adoption and native tool checks on every configured
+Squad member for that platform before publishing the same built bytes to stable.
+Production verification then checks the Demo cohort. The checks do not install
+or restart applications or dispatch the retired rollout controller.
 
 Supervised Desktop downloads live under the shared Aglit profile's
 `deploy/managed-updates` directory, matching the stable supervisor's activation
@@ -116,7 +119,13 @@ canary Windows is Eglit; production Mac is Milly and Brian; production Windows i
 Iris. Unknown/offline members, missing native provenance, incomplete update
 identity or missing genuine tool execution proof fail the stage. Public receipt
 metadata, healthy HTTP or a successful source check alone cannot satisfy it.
-The collector's private per-channel result lives outside the immutable build
+Mac acceptance requires native browser fill/click with changed-page proof and
+an original screenshot, a real downloaded file with verified bytes, file
+write/edit/readback with a backend inspection receipt, terminal output/exit proof
+and confirmed owned-resource cleanup. Its versioned suite rejects earlier
+inventory/terminal-only receipts while preserving unresolved attempts. Windows
+retains its separately qualified native computer/terminal contract. The
+collector's private per-channel result lives outside the immutable build
 receipt in `.deploy-state/<package>-<channel>-verification.json`.
 
 This first command contract covers native Desktop/Host packages. Unsupported

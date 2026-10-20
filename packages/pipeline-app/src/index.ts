@@ -10,7 +10,7 @@ export type { PipelinePageRoute } from './contracts';
 export function pipelineShell(nonce: string, pageRoutes: PipelinePageRoute[]): string {
   const specs = GENERATED_PUBLIC_API_ROUTE_SPECS;
   const external = (key: keyof typeof specs) => (specs[key].target === 'api' ? '/api' : '') + specs[key].pathTemplate;
-  const routes = { workflowHistory: external('/pipeline/workflow-history'), packageCd: external('/pipeline/package-cd'), packageCdGate: external('/pipeline/package-cd/gates') };
+  const routes = { workflowHistory: external('/pipeline/workflow-history'), packageCd: external('/pipeline/package-cd'), packageCdGate: external('/pipeline/package-cd/gates'), storeReviewNote: external('/pipeline/store-review-note') };
   return managementDocument(nonce, {
     title: 'Aglit Pipelines', favicon: 'pipelines', eyebrow: 'Aglit / Release operations',
     headingHtml: '<span id="pipeline-title">Pipelines</span> <span id="cd-badge" class="status cd-badge" hidden></span>',
