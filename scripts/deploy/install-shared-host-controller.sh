@@ -3,17 +3,19 @@
 set +x
 set +a
 set -eu
-installer= manifest= source= expected= target= expectedDevice= expectedKey= verifyOnly=0; currentFactory=0
+installer= manifest= source= expected= target= expectedDevice= expectedKey= verifyOnly=0; currentFactory=0; launch=0
 while [ "$#" -gt 0 ]; do
  case "$1" in
   --current-factory) currentFactory=1; shift; continue;;
   --verify-installed) verifyOnly=1; shift; continue;;
+  --launch) [ "$launch" = 0 ] || exit 2; launch=1; shift; continue;;
   --installer|--manifest|--source|--sha256|--target|--expected-device-id|--expected-public-key) option=$1; [ "$#" -ge 2 ] || exit 2; value=$2; shift 2;;
   *) echo 'Unknown shared host installer option' >&2; exit 2;;
  esac
  case "$option" in --installer) installer=$value;; --manifest) manifest=$value;; --source) source=$value;; --sha256) expected=$value;; --target) target=$value;; --expected-device-id) expectedDevice=$value;; --expected-public-key) expectedKey=$value;; esac
 done
 fail(){ echo "$1" >&2; exit 1; }
+[ "$launch" = 0 ] || { [ "$verifyOnly" = 0 ] && [ "$currentFactory" = 0 ]; } || fail 'Launch requires an original managed installation, not verification or factory handoff'
 [ "$(/usr/bin/uname -s)" = Darwin ] && [ "$(/usr/bin/uname -m)" = arm64 ] || fail 'Apple silicon Mac required'
 printf '%s' "$source" | /usr/bin/grep -Eq '^[a-f0-9]{40}$' || fail 'Exact source required'
 printf '%s' "$expected" | /usr/bin/grep -Eq '^[a-f0-9]{64}$' || fail 'Exact installer hash required'
@@ -90,6 +92,7 @@ if [ -e "$enrollment" ]; then
   [ "$vmHash" = "$(/usr/bin/plutil -extract vmConfigSha256 raw -o - "$enrollment")" ] || fail 'Original VM changed; update stopped'
  fi
 fi
+[ "$launch" = 0 ] || [ -n "$enrollmentHash" ] || fail 'Original enrolled host required for launch'
 stage=$(/usr/bin/mktemp -d "$parent/.aglit-host-install.XXXXXXXX")
 /bin/chmod 700 "$stage"
 mount="$stage/image"; /bin/mkdir -m 700 "$mount"
@@ -211,4 +214,16 @@ fi
 /bin/mv "$stage/candidate.app" "$target"; installed=1
 admit "$target"
 preserve
+if [ "$launch" = 1 ]; then
+ # The admitted app reopens its original private profile and reads its existing
+ # release-channel preference. Do not override that selection or request a new instance.
+ [ "$(/usr/bin/stat -f %u "$target")" = "$(/usr/bin/id -u)" ] && [ "$(/usr/bin/plutil -extract uid raw -o - "$enrollment")" = "$(/usr/bin/id -u)" ] || fail 'Original native launch owner required'
+ /bin/ps -axww -o comm= > "$stage/launch-processes.txt" || fail 'Native launch process inventory unavailable'
+ [ "$(/usr/bin/stat -f %z "$stage/launch-processes.txt")" -le 1048576 ] || fail 'Bounded native launch inventory required'
+ if /usr/bin/grep -F "$target/Contents/" "$stage/launch-processes.txt" >/dev/null; then
+  fail 'Installed host process already running; launch held'
+ else [ "$?" = 1 ] || fail 'Native launch process inventory unreadable'; fi
+ /usr/bin/open "$target" || fail 'Native Host launch request failed; installed app retained'
+ preserve
+fi
 emit
