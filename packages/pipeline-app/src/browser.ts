@@ -21,6 +21,10 @@ export function pipelineBrowser(pageRoutes: PipelinePageRoute[], management: typ
   type RecoveryEntry = components['schemas']['PipelinePackageCdRecoveryEntry'];
   type RetrySelection = Omit<components['schemas']['PipelinePackageCdRecoveryRequest'], 'requestedAt'>;
   type RetrySubmission = { request: RetrySelection; state: 'pending' | 'uncertain' };
+  type NativeJob = components['schemas']['PipelineJob'];
+  type NativeSource = components['schemas']['PipelineSource'];
+  type WindowsBuildCommand = { action: 'build'; requestId: string; buildMode: 'native'; deploymentTarget: 'guest-desktop'; platform: 'win'; deviceId: 'ecc0ab8810cb1ebf'; sha: string };
+  type WindowsBuildIntent = { command: WindowsBuildCommand; state: 'pending' | 'uncertain' | 'rejected'; reason?: string };
   const { element, append, actionButton } = management();
   const routes = (window as unknown as { pipelineRoutes: Record<string, string> }).pipelineRoutes;
   const list = document.querySelector<HTMLElement>('#pipeline-list')!;
@@ -40,6 +44,10 @@ export function pipelineBrowser(pageRoutes: PipelinePageRoute[], management: typ
   const requested = new Map<string, { gate: Gate; requestedAt: number }>();
   const buildSubmissions = new Map<string, BuildSubmission>();
   const retrySubmissions = new Map<string, RetrySubmission>();
+  const windowsBuildKey = 'aglit-pipeline-public-windows-desktop-build-v1';
+  let windowsBuildIntent: WindowsBuildIntent | undefined;
+  let windowsBuildStorageAvailable = true, windowsBuildAvailable = false;
+  let windowsBuildSource: NativeSource | undefined, windowsBuildJobs: NativeJob[] = [], windowsBuildCheckedAt = 0, windowsBuildError = '';
   const visible = () => active && document.visibilityState === 'visible';
   const page = () => pageRoutes.find(route => cleanPaths ? route.path === location.pathname : route.name === location.hash.slice(1));
   const short = (sha?: string) => sha?.slice(0, 12) || 'Not reported';
@@ -80,13 +88,106 @@ export function pipelineBrowser(pageRoutes: PipelinePageRoute[], management: typ
         headers: body ? { 'Content-Type': 'application/json', 'X-AGLIT-CSRF': csrf ? decodeURIComponent(csrf.slice(csrf.indexOf('=') + 1)) : '' } : {}, body: body ? JSON.stringify(body) : undefined });
       if (response.status === 401 || response.status === 403) { needsSignIn = true; throw Error('Reload this page to sign in again.'); }
       const value = await response.json() as { error?: string };
-      if (!response.ok) throw Error(value.error || 'Unable to read the pipeline.');
+      if (!response.ok) throw Object.assign(Error(value.error || 'Unable to read the pipeline.'), { status: response.status });
       return value;
     } catch (error) {
       if (controller.signal.reason === 'request-timeout') throw Error(body ? 'Request timed out. Refresh to check its saved outcome before trying again.' : 'Pipeline read timed out. Use Refresh to retry.');
       throw error;
     } finally { clearTimeout(timeout); reads.delete(controller); }
   }
+  const nativeBuildStates = ['queued', 'dispatching', 'running', 'succeeded', 'failed', 'uncertain', 'cancelled'];
+  const windowsBuildPage = () => page()?.name === 'desktop-app' && page()?.packageName === '@aglit-ai/desktop-app';
+  function validWindowsBuildCommand(value: unknown): value is WindowsBuildCommand {
+    if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
+    const command = value as Record<string, unknown>;
+    return Object.keys(command).sort().join(',') === 'action,buildMode,deploymentTarget,deviceId,platform,requestId,sha' &&
+      command.action === 'build' && command.buildMode === 'native' && command.deploymentTarget === 'guest-desktop' && command.platform === 'win' &&
+      command.deviceId === 'ecc0ab8810cb1ebf' && typeof command.sha === 'string' && /^[a-f0-9]{40}$/.test(command.sha) &&
+      typeof command.requestId === 'string' && /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/.test(command.requestId);
+  }
+  function readWindowsBuildIntent() {
+    try {
+      const raw = sessionStorage.getItem(windowsBuildKey); if (!raw) return;
+      const value = JSON.parse(raw) as WindowsBuildIntent;
+      if (!value || Object.keys(value).some(key => !['command', 'state', 'reason'].includes(key)) || !validWindowsBuildCommand(value.command) ||
+          !['pending', 'uncertain', 'rejected'].includes(value.state) || value.reason !== undefined && (typeof value.reason !== 'string' || value.reason.length > 500)) throw Error('intent');
+      windowsBuildIntent = value;
+    } catch { windowsBuildStorageAvailable = false; }
+  }
+  function retainWindowsBuildIntent(value?: WindowsBuildIntent) {
+    windowsBuildIntent = value;
+    try {
+      if (value) { const raw = JSON.stringify(value); sessionStorage.setItem(windowsBuildKey, raw); if (sessionStorage.getItem(windowsBuildKey) !== raw) throw Error('intent'); }
+      else sessionStorage.removeItem(windowsBuildKey);
+    } catch { windowsBuildStorageAvailable = false; }
+  }
+  function publicWindowsBuild(value: unknown): value is NativeJob {
+    if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
+    const job = value as NativeJob;
+    return job.action === 'build' && job.buildMode === 'native' && job.deploymentTarget === 'guest-desktop' &&
+      Array.isArray(job.deviceIds) && job.deviceIds.length === 1 && job.deviceIds[0] === 'ecc0ab8810cb1ebf' &&
+      typeof job.id === 'string' && /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/.test(job.id) &&
+      typeof job.requestId === 'string' && job.requestId.length <= 128 && typeof job.sha === 'string' && /^[a-f0-9]{40}$/.test(job.sha) &&
+      nativeBuildStates.includes(job.state) && Number.isSafeInteger(job.createdAt) && Number.isSafeInteger(job.updatedAt);
+  }
+  function matchesWindowsBuild(job: NativeJob, command: WindowsBuildCommand) {
+    return publicWindowsBuild(job) && job.requestId === command.requestId && job.sha === command.sha;
+  }
+  async function refreshWindowsBuild() {
+    windowsBuildAvailable = false;
+    try {
+      const [source, snapshot] = await Promise.all([api('nativeBuildSource'), api('nativeBuildJobs')]) as [NativeSource, components['schemas']['PipelineSnapshot']];
+      if (!source || source.branch !== 'master' || !/^[a-f0-9]{40}$/.test(source.headSha) || !Number.isSafeInteger(source.checkedAt) ||
+          !Array.isArray(source.commits) || !source.commits.some(commit => commit.sha === source.headSha) || !snapshot || !Array.isArray(snapshot.jobs) || snapshot.jobs.length > 4096) throw Error('Native build observation unavailable');
+      windowsBuildSource = source; windowsBuildJobs = snapshot.jobs.filter(publicWindowsBuild).sort((a, b) => b.createdAt - a.createdAt);
+      const intent = windowsBuildIntent;
+      if (intent && windowsBuildJobs.some(job => matchesWindowsBuild(job, intent.command))) retainWindowsBuildIntent();
+      windowsBuildAvailable = true; windowsBuildCheckedAt = Date.now(); windowsBuildError = '';
+    } catch { windowsBuildError = 'Current Windows build source or job status is unavailable. Refresh before starting a build.'; }
+  }
+  function windowsBuildAdmission() {
+    const age = windowsBuildSource ? Date.now() - windowsBuildSource.checkedAt : Infinity;
+    const current = windowsBuildAvailable && Date.now() - windowsBuildCheckedAt >= 0 && Date.now() - windowsBuildCheckedAt <= 30000;
+    const busy = windowsBuildJobs.some(job => ['queued', 'dispatching', 'running', 'uncertain'].includes(job.state));
+    const existing = windowsBuildJobs.find(job => job.sha === windowsBuildSource?.headSha);
+    const held = windowsBuildIntent && windowsBuildIntent.state !== 'rejected';
+    return { current, existing, busy, allowed: current && age >= 0 && age <= 120000 && windowsBuildStorageAvailable && !needsSignIn && !busy && !existing && !held };
+  }
+  function renderWindowsBuild() {
+    const admission = windowsBuildAdmission(), intent = windowsBuildIntent;
+    const job = (intent ? windowsBuildJobs.find(value => matchesWindowsBuild(value, intent.command)) : undefined) || windowsBuildJobs[0];
+    const state = !admission.current ? 'Unknown' : job ? job.state : intent?.state === 'rejected' ? 'Blocked' : intent ? 'Request outcome unknown' : 'Ready';
+    const card = stageCard('Windows Desktop build · Eglit', state, windowsBuildError || intent?.reason || 'Build the shown master source on the original Windows builder. Installation, canary QA and publication remain separate.', admission.current && job?.state === 'running');
+    card.setAttribute('aria-label', 'Windows Desktop native build');
+    append(card, element('small', 'Selected source', 'muted'), element('code', windowsBuildSource?.headSha || 'Unavailable'));
+    if (job) {
+      append(card, element('p', 'Job ' + job.id), element('small', 'Job source ' + job.sha, 'muted'), element('small', 'Observed state: ' + job.state + ' · ' + date(job.updatedAt), 'muted'));
+      if (job.blockingReason) append(card, element('p', job.blockingReason));
+      if (job.error) append(card, element('p', job.error.slice(0, 500)));
+    }
+    if (!windowsBuildStorageAvailable) append(card, element('p', 'Request storage is unavailable. The build remains held to avoid duplicate work.'));
+    else if (intent && intent.state !== 'rejected') append(card, element('p', 'Request ' + intent.command.requestId + ' is not confirmed. Refresh to inspect its saved outcome; it will not be sent again automatically.'));
+    else if (admission.existing) append(card, element('p', 'This source already has a native build. Preserve its recorded outcome.'));
+    else if (admission.busy) append(card, element('p', 'An existing Windows build requires settlement before another build.'));
+    const build = actionButton('Build Windows Desktop', async () => {
+      if (!windowsBuildPage() || !windowsBuildAdmission().allowed || !windowsBuildSource) return;
+      const command: WindowsBuildCommand = { action: 'build', requestId: crypto.randomUUID(), buildMode: 'native', deploymentTarget: 'guest-desktop', platform: 'win', deviceId: 'ecc0ab8810cb1ebf', sha: windowsBuildSource.headSha };
+      retainWindowsBuildIntent({ command, state: 'pending' }); render();
+      if (!windowsBuildStorageAvailable) return;
+      try {
+        const result = await api('nativeBuildCommand', command) as { job?: NativeJob };
+        if (!result?.job || !matchesWindowsBuild(result.job, command)) throw Error('Build response differs from the selected source or target');
+        windowsBuildJobs = [result.job, ...windowsBuildJobs.filter(job => job.id !== result.job!.id)];
+        windowsBuildAvailable = true; windowsBuildCheckedAt = Date.now(); retainWindowsBuildIntent();
+      } catch (error) {
+        const status = (error as { status?: number })?.status;
+        const rejected = status !== undefined && [400, 404, 409].includes(status);
+        retainWindowsBuildIntent({ command, state: rejected ? 'rejected' : 'uncertain', reason: rejected && error instanceof Error ? error.message.slice(0, 500) : 'The request outcome is uncertain. Refresh to inspect the backend job before another request.' });
+      } finally { render(); await refresh(); }
+    });
+    build.disabled = !admission.allowed; append(card, build); return card;
+  }
+  readWindowsBuildIntent();
   function statusBadge(status: string, running = false) {
     const state = ['Ready', 'Succeeded', 'Retry completed'].includes(status) ? 'good' : ['Blocked', 'Failed', 'Needs attention', 'Retry rejected', 'Retry uncertain'].includes(status) ? 'failed' : status === 'Paused' ? 'blocked' : running ? 'running' : '';
     return element('span', status, 'status ' + state + (running ? ' stage-activity' : ''));
@@ -423,6 +524,7 @@ export function pipelineBrowser(pageRoutes: PipelinePageRoute[], management: typ
       append(list, nav); return;
     }
     const { views, targets, blockers, label, style } = pipelineState(selected); badge.textContent = label; badge.title = blockers.join(' '); badge.className = 'status cd-badge ' + style;
+    if (windowsBuildPage()) append(detail, renderWindowsBuild());
     if (blockers.length) { const reasons = element('ul', undefined, 'muted'); reasons.setAttribute('aria-label', 'Continuous deployment blockers'); for (const reason of blockers) append(reasons, element('li', reason)); append(detail, reasons); }
     const flow = element('section', undefined, views.length > 1 ? 'platform-flow' : 'source');
     const commits = [...new Set(views.map(view => view.run?.sourceCommit || view.target?.sourceCommit).filter(Boolean))];
@@ -439,7 +541,9 @@ export function pipelineBrowser(pageRoutes: PipelinePageRoute[], management: typ
     if (pending || !visible() || needsSignIn) return;
     pending = true; refreshButton.disabled = true; sync.textContent = 'Updating…';
     try {
-      const value = await api('pipelines') as ReadModel;
+      const [readModel] = await Promise.allSettled([api('pipelines'), windowsBuildPage() ? refreshWindowsBuild() : Promise.resolve()]);
+      if (readModel.status !== 'fulfilled') throw readModel.reason;
+      const value = readModel.value as ReadModel;
       if (!visible()) return;
       if (!value || !Array.isArray(value.pipelines)) throw Error('Pipeline response is unavailable.');
       pipelines = value.pipelines.map(view => ({ ...view, key: view.reportKey, gates: view.gates.map(gate => observedGate(view.reportKey, gate)) })); readAvailable = true;
