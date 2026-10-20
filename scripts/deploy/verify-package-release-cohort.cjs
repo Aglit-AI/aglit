@@ -25,9 +25,11 @@ function admitPublic(packageName,built,value){
  return receipt;
 }
 function privateJson(file){
- const s=fs.lstatSync(file);need(s.isFile()&&!s.isSymbolicLink()&&s.size>0&&s.size<=1048576,'Bounded original operator file required');
+ const s=fs.lstatSync(file);need(s.isFile()&&!s.isSymbolicLink()&&s.nlink===1&&s.size>0&&s.size<=1048576&&fs.realpathSync(file)===path.resolve(file),'Bounded original operator file required');
  if(process.platform!=='win32')need(s.uid===process.getuid()&&!(s.mode&0o077),'Private original operator file required');
- return JSON.parse(fs.readFileSync(file,'utf8'));
+ const stamp=s=>[s.dev,s.ino,s.size,s.mtimeMs,s.ctimeMs,s.uid,s.mode].join(':');
+ const fd=fs.openSync(file,fs.constants.O_RDONLY|(fs.constants.O_NOFOLLOW||0)|(fs.constants.O_NONBLOCK||0));
+ try{need(stamp(fs.fstatSync(fd))===stamp(s),'Operator file changed before read');const bytes=fs.readFileSync(fd);need(bytes.length===s.size&&stamp(fs.fstatSync(fd))===stamp(s)&&stamp(fs.lstatSync(file))===stamp(s)&&fs.realpathSync(file)===path.resolve(file),'Operator file changed during read');return JSON.parse(bytes.toString('utf8'));}finally{fs.closeSync(fd);}
 }
 function guestCommand(device,connection,program){
  need(connection&&connection.physicalHost===(device.rolloutHostDns||device.dns),'Original physical host binding required: '+device.deviceName);
@@ -41,7 +43,7 @@ function guestCommand(device,connection,program){
   const physicalUser=connection.physicalHostSshUser??connection.sshUser;
   need(user(physicalUser)&&host(connection.physicalHost),'Explicit original physical-host SSH user required');
   // Resolve only this registered VM on its original physical host. Never boot it.
-  const code="import ipaddress,shutil,subprocess,sys\ntart=shutil.which('tart')\nif not tart: raise SystemExit('Registered Tart executable unavailable')\nr=subprocess.run([tart,'ip',sys.argv[1]],capture_output=True,text=True,timeout=8,check=True)\na=ipaddress.ip_address(r.stdout.strip())\nif a.version!=4 or not a.is_private: raise SystemExit('Registered guest address unavailable')\nraise SystemExit(subprocess.run(['ssh','-o','BatchMode=yes','-o','StrictHostKeyChecking=yes','-o','ConnectTimeout=10',sys.argv[2]+'@'+str(a),'/bin/sh -lc '+sys.argv[3]],timeout=180).returncode)";
+  const code="import ipaddress,shutil,subprocess,sys\ntart=shutil.which('tart')\nif not tart: raise SystemExit('Registered Tart executable unavailable')\nr=subprocess.run([tart,'ip',sys.argv[1]],capture_output=True,text=True,timeout=8,check=True)\na=ipaddress.ip_address(r.stdout.strip())\nif a.version!=4 or not a.is_private: raise SystemExit('Registered guest address unavailable')\nraise SystemExit(subprocess.run(['ssh','-o','BatchMode=yes','-o','StrictHostKeyChecking=yes','-o','ForwardAgent=no','-o','ConnectTimeout=10',sys.argv[2]+'@'+str(a),'/bin/sh -lc '+sys.argv[3]],timeout=180).returncode)";
   need(user(connection.guestSshUser??'admin'),'Existing guest SSH user required');
   command='PATH="$HOME/.local/bin:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin" python3 -c '+quote(code)+' '+quote(connection.vmName)+' '+quote(connection.guestSshUser??'admin')+' '+quote(quote(command));
   destination=physicalUser+'@'+connection.physicalHost;
@@ -49,7 +51,7 @@ function guestCommand(device,connection,program){
   need(['ssh','local'].includes(connection.transport)&&connection.guestDns===device.dns&&host(connection.guestDns)&&user(connection.sshUser),'Existing registered guest SSH connection required');
   destination=connection.sshUser+'@'+connection.guestDns;
  }
- return ['-o','BatchMode=yes','-o','StrictHostKeyChecking=yes','-o','ConnectTimeout=10','-o','ServerAliveInterval=15','-o','ServerAliveCountMax=4',destination,command];
+ return ['-o','BatchMode=yes','-o','StrictHostKeyChecking=yes','-o','ForwardAgent=no','-o','ConnectTimeout=10','-o','ServerAliveInterval=15','-o','ServerAliveCountMax=4',destination,command];
 }
 // Runs only inside the original managed Mac. Private SDK credentials never leave it.
 async function verifyManagedMac(input){
