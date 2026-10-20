@@ -122,6 +122,21 @@ def option(arguments, name, fallback):
     return arguments[arguments.index(name) + 1]
 
 
+def verified_legacy_selection(arguments, repo, maintenance):
+    # Mike's original installer archived this exact reviewed collector outside
+    # its checkout. A basename match alone cannot establish that provenance.
+    script = maintenance / 'prune-merged-worktrees-a2e7b0823.py'
+    expected = ['/Library/Developer/CommandLineTools/usr/bin/python3', str(script),
+                '--repo', str(repo), '--allowed-root', str(repo.parent),
+                '--allowed-root', '/private/tmp', '--apply', '--fetch',
+                '--min-age-hours', '48', '--max-removals', '2']
+    if arguments != expected:
+        return False
+    regular(script)
+    return (script.stat().st_nlink == 1 and hashlib.sha256(script.read_bytes()).hexdigest()
+            == '0d569944b2e192d6956b6f368f47dc068b5927c034729176c202ea7a3e180de2')
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--repo', type=Path, required=True)
@@ -177,7 +192,8 @@ def main():
         old_args = previous.get('ProgramArguments', [])
         if (previous.get('Label') != LABEL or not isinstance(old_args, list)
                 or not all(isinstance(v, str) for v in old_args)
-                or not any(Path(v).name == 'prune-merged-worktrees.py' for v in old_args)
+                or not (any(Path(v).name == 'prune-merged-worktrees.py' for v in old_args)
+                        or verified_legacy_selection(old_args, repo, maintenance))
                 or option(old_args, '--repo', '') != str(repo)):
             raise RuntimeError('Unknown existing maintenance selection is protected')
     else:
@@ -200,10 +216,15 @@ def main():
                     '--state-file', cursor])
     defaults = {'Label': LABEL, 'EnvironmentVariables': {'PATH': os.environ.get('PATH', '/usr/bin:/bin:/usr/sbin:/sbin')},
                 'RunAtLoad': True, 'StartInterval': 300, 'ProcessType': 'Standard', 'Nice': 15,
+                'LowPriorityIO': False,
                 'KeepAlive': {'SuccessfulExit': False}, 'ThrottleInterval': 300,
                 'StandardOutPath': str(maintenance / 'prune-merged-worktrees.log'),
                 'StandardErrorPath': str(maintenance / 'prune-merged-worktrees.err')}
     config = {**defaults, **previous, 'ProgramArguments': program}
+    # These are collector-owned scheduling settings. Retaining the legacy
+    # Background/LowPriorityIO values can starve even bounded native inventory.
+    for name in ('ProcessType', 'Nice', 'LowPriorityIO'):
+        config[name] = defaults[name]
     if 'StartCalendarInterval' in previous and 'StartInterval' not in previous:
         config.pop('StartInterval', None)
     domain = 'gui/' + str(os.getuid())
@@ -221,6 +242,8 @@ def main():
     should_load = not paused and (loaded or before is None)
     summary = {'bundle': str(bundle), 'sourceRevision': revision, 'sourceHashes': manifest['files'],
                'launchAgent': str(selector), 'intervalSeconds': config.get('StartInterval'),
+               'processType': config['ProcessType'], 'nice': config['Nice'],
+               'lowPriorityIO': config['LowPriorityIO'],
                'retryFailedPasses': config.get('KeepAlive') == {'SuccessfulExit': False},
                'retryThrottleSeconds': config.get('ThrottleInterval'),
                'preservedPause': paused or before is not None and not loaded,

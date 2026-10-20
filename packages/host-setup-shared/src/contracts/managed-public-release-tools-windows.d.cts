@@ -1,0 +1,2 @@
+declare const managedPublicReleaseToolsWindowsNativeProgram:string;
+export = managedPublicReleaseToolsWindowsNativeProgram;

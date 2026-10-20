@@ -1,0 +1,23 @@
+{
+  "$schema":"https://json-schema.org/draft/2020-12/schema",
+  "$id":"aglit-managed-public-release-tools-input-v2",
+  "description":"Public artifact selectors and expected native pins only. The running managed SDK, original key, OS custody and backend tool authorization remain authoritative.",
+  "$defs":{
+    "sha":{"type":"string","pattern":"^[a-f0-9]{64}$"},
+    "source":{"type":"string","pattern":"^[a-f0-9]{40}$"},
+    "version":{"type":"string","pattern":"^\\d+\\.\\d+\\.\\d+$"},
+    "file":{"type":"object","additionalProperties":false,"required":["path","bytes","sha256"],"properties":{"path":{"type":"string","minLength":1,"maxLength":2048},"bytes":{"type":"integer","minimum":1,"maximum":1073741824},"sha256":{"$ref":"#/$defs/sha"}}},
+    "desktopBuild":{"type":"object","additionalProperties":false,"required":["zipName","zipBytes","zipSha256","buildInfoSha256","buildFingerprint"],"properties":{"zipName":{"type":"string","minLength":1,"maxLength":384},"zipBytes":{"type":"integer","minimum":1,"maximum":8589934592},"zipSha256":{"$ref":"#/$defs/sha"},"buildInfoSha256":{"$ref":"#/$defs/sha"},"buildFingerprint":{"$ref":"#/$defs/sha"}}},
+    "macHostBuild":{"type":"object","additionalProperties":false,"required":["kind","sourceCommit","version","bundleId","files","zipName","zipBytes","zipSha256"],"properties":{"kind":{"const":"aglit-public-mac-host-build-v1"},"sourceCommit":{"$ref":"#/$defs/source"},"version":{"$ref":"#/$defs/version"},"bundleId":{"enum":["ai.aglit.desktop","ai.aglit.customer-host"]},"files":{"type":"array","minItems":5,"maxItems":5,"items":{"$ref":"#/$defs/file"}},"zipName":{"type":"string","minLength":1,"maxLength":384},"zipBytes":{"type":"integer","minimum":1,"maximum":8589934592},"zipSha256":{"$ref":"#/$defs/sha"}}},
+    "windowsHostFiles":{"type":"object","additionalProperties":false,"required":["executableSha256","asarSha256","entrySha256"],"properties":{"executableSha256":{"$ref":"#/$defs/sha"},"asarSha256":{"$ref":"#/$defs/sha"},"entrySha256":{"$ref":"#/$defs/sha"}}},
+    "windowsHostBuild":{"type":"object","additionalProperties":false,"required":["kind","sourceCommit","version","zipName","zipBytes","zipSha256","hostFiles"],"properties":{"kind":{"const":"aglit-public-windows-host-build-v1"},"sourceCommit":{"$ref":"#/$defs/source"},"version":{"$ref":"#/$defs/version"},"zipName":{"type":"string","minLength":1,"maxLength":384},"zipBytes":{"type":"integer","minimum":1,"maximum":8589934592},"zipSha256":{"$ref":"#/$defs/sha"},"hostFiles":{"$ref":"#/$defs/windowsHostFiles"}}},
+    "expectedGuest":{"type":"object","additionalProperties":false,"required":["sid","hardwareId"],"properties":{"sid":{"type":"string","pattern":"^S-1-5-21-(\\d+-){3}\\d+$"},"hardwareId":{"type":"string","pattern":"^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$"}}},
+    "observation":{"description":"Read only this exact original completed attempt. Never create a replacement intent, session, task or tool execution.","type":"object","additionalProperties":false,"required":["generationId","attemptId","proofSha256"],"properties":{"generationId":{"type":"string","minLength":1,"maxLength":256},"attemptId":{"type":"string","pattern":"^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$"},"proofSha256":{"$ref":"#/$defs/sha"}}}
+  },
+  "type":"object","additionalProperties":false,
+  "required":["package","channel","source","version","receiptSha256","publicBuild","deviceId","fingerprint"],
+  "properties":{
+    "package":{"enum":["desktop-app","host-app"]},"channel":{"enum":["canary","stable"]},"source":{"$ref":"#/$defs/source"},"version":{"$ref":"#/$defs/version"},"receiptSha256":{"$ref":"#/$defs/sha"},"publicBuild":{"oneOf":[{"$ref":"#/$defs/desktopBuild"},{"$ref":"#/$defs/macHostBuild"},{"$ref":"#/$defs/windowsHostBuild"}]},"deviceId":{"type":"string","pattern":"^[a-f0-9]{16}$"},"fingerprint":{"$ref":"#/$defs/sha"},"expectedGuest":{"$ref":"#/$defs/expectedGuest"},"observe":{"$ref":"#/$defs/observation"}
+  },
+  "allOf":[{"if":{"required":["observe"]},"then":{"required":["expectedGuest"]}},{"if":{"properties":{"package":{"const":"desktop-app"}}},"then":{"properties":{"publicBuild":{"$ref":"#/$defs/desktopBuild"}}},"else":{"if":{"required":["expectedGuest"]},"then":{"properties":{"publicBuild":{"$ref":"#/$defs/windowsHostBuild"}}},"else":{"properties":{"publicBuild":{"$ref":"#/$defs/macHostBuild"}}}}}]
+}

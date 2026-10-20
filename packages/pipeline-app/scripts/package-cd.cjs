@@ -18,6 +18,7 @@ const dispatch = require('./package-cd-dispatcher.cjs');
 const {dispatchReservation,supportsDispatchReservation} = require('./package-cd-dispatch-reservation.cjs');
 const {runCapacityStatus,readCapacityOwnership}=require('./package-cd-capacity-status.cjs');
 const {mobileReleaseCapability,mobileDeploymentArguments}=require('./package-cd-mobile.cjs');
+const {storeObservations}=require('./package-cd-store-observations.cjs');
 const exec = promisify(execFile);
 let workerMode = false;
 
@@ -148,7 +149,7 @@ function publishReport(config) {
   reportPending = pending;
   return pending.finally(() => { if (reportPending === pending) reportPending = undefined; });
 }
-function mobileReaderAvailable(config) {
+function deployedReaderIncludes(config,readerCommit) {
   // The optional report field must not reach the old deployed API parser. A
   // native completed release is authoritative only for its exact integrated
   // source; a later in-flight build retains that last successful receipt.
@@ -157,7 +158,7 @@ function mobileReaderAvailable(config) {
   try {
     const current=targetContext(config,target),state=JSON.parse(fs.readFileSync(current.stateFile,'utf8'));
     if(!/^[a-f0-9]{40}$/.test(state.deployedSha||'')||!Number.isFinite(Date.parse(state.completedAt)))return false;
-    git(current.target.directory,['--no-optional-locks','merge-base','--is-ancestor','74fb272023a5ae725dc2b93a8664474c7bdab38b',state.deployedSha]);
+    git(current.target.directory,['--no-optional-locks','merge-base','--is-ancestor',readerCommit,state.deployedSha]);
     return true;
   }catch{return false;}
 }
@@ -165,7 +166,8 @@ async function writeReport(config) {
   if (!config.report) return;
   // Reporting is best effort: no reporting error may alter or replay a release.
   try {
-    const mobileReaderReady=mobileReaderAvailable(config);
+    const mobileReaderReady=deployedReaderIncludes(config,'74fb272023a5ae725dc2b93a8664474c7bdab38b');
+    const mobileStores=await storeObservations(config,deployedReaderIncludes(config,'3078e71a437607bb3e1e29c74316ba0ad58b8629'));
     const targets = config.targets.filter(target => !target.platform || target.platform === process.platform).map(target => {
       const current = targetContext(config,target), file = current.stateFile;
       const state = fs.existsSync(file) ? JSON.parse(fs.readFileSync(file, 'utf8')) : {};
@@ -186,7 +188,7 @@ async function writeReport(config) {
       for (const [output, input] of Object.entries({sourceCommit:'sha',deployedCommit:'deployedSha',observedCommit:'observedSha',stage:'stage',startedAt:'startedAt',completedAt:'completedAt',failedAt:'failedAt',checkedAt:'checkedAt'})) if (state[input] !== undefined) value[output] = state[input];
       return value;
     });
-    const body = JSON.stringify(parsePackageCdReport(JSON.stringify({ reportedAt: new Date().toISOString(), intervalSeconds: config.intervalSeconds, targets })));
+    const body = JSON.stringify(parsePackageCdReport(JSON.stringify({ reportedAt: new Date().toISOString(), intervalSeconds: config.intervalSeconds, targets,...(mobileStores===undefined?{}:{mobileStores}) })));
     if(config.report.runner){
       parsePackageCdRunnerReport(body);
       const response=await runnerRequest(config.report,'report',{method:'POST',body});
@@ -359,7 +361,7 @@ async function release(config, target, retry, stopped, recovery = {}) {
   const sha = git(directory, ['rev-parse', 'HEAD']);
   if (!resuming && !recovery.sourceCommit && sha !== (recovery.packageSourceCommit||git(directory, ['rev-parse', 'FETCH_HEAD']))) throw Error('Dedicated checkout differs from the admitted integrated source');
   if (resuming && state.sha !== sha) throw Error('Pending deployment source changed; inspect it before retrying');
-  if(!resuming)recovery.onSource?.(sha);
+  recovery.onSource?.(sha);
   if (!retry && state.observedSha === sha && state.signature === signature && state.phase === 'idle') return result();
   const pkg = manifest(directory, target.package, buildScript);
   state.packageName = pkg.name;
@@ -474,8 +476,8 @@ async function observeTargets(config, targets, stopped, writable) {
   }));
   return {observed,recoveries,builds,failed};
 }
-async function runPass(config,targets,options,stopped,onSource,packageSourceCommit) {
-  let recoveryJournal, nativeHeld = false;
+async function runPass(config,targets,options,stopped,onSource,packageSourceCommit,workerAdmission) {
+  let recoveryJournal, nativeHeld = false, packageWorkAttempted = false;
   const observation = await observeTargets(config,targets,stopped,true);
   const {recoveries,builds}=observation;
   const observed=targets.filter(target=>observation.observed.includes(target));
@@ -500,7 +502,7 @@ async function runPass(config,targets,options,stopped,onSource,packageSourceComm
             const request=storedRequest(pendingRecovery),state=readState();
             const outcome=await consumeRecovery({request,target,state,signature:releaseSignature(config,target),sourceCommit:git(target.directory,['rev-parse','HEAD']),journal:recoveryJournal,readState,report,
               admit:input=>retryAdmission({...input,reconcilePublicApi}),
-              execute:(onCommand,admission)=>release(config,target,true,stopped,{onCommand,onSource,stage:request.stage,expiresAt:admission.expiresAt}),
+              execute:(onCommand,admission)=>{packageWorkAttempted=true;return release(config,target,true,stopped,{onCommand,onSource,stage:request.stage,expiresAt:admission.expiresAt});},
             });
             if(outcome.failed)failed=true;
             if(outcome.hold&&readState().recovery?.reason==='interrupted'){nativeHeld=true;break;}
@@ -510,10 +512,28 @@ async function runPass(config,targets,options,stopped,onSource,packageSourceComm
           if (buildRequest && (!currentContext.record || canRequeueBuild(currentContext)) && !recoveryJournal.deferred(target.id)) {
             if ((await readGate(config,target,'build')).enabled !== true || stopped()) continue;
             storage.assertCapacity(storage.configuration(target.directory,config.stateDirectory));
+            packageWorkAttempted=true;
             await freshBuild.admitBuild({config,target,request:buildRequest,journal:buildJournal,signature:releaseSignature(config,target),recoveryJournal,readState,sourceCommit:packageSourceCommit,publish:()=>publishReport(config)});
             currentContext=targetContext(config,originalTarget);
             await publishReport(config);
             if (!currentContext.record) continue;
+          }
+          const failedBuild=readState(), requestedRecovery=recoveries.get(target.id)?.request;
+          const matchingRetry=options['--retry']===target.id || requestedRecovery && requestedRecovery.sourceCommit===failedBuild.sha && requestedRecovery.stage===failedBuild.stage && requestedRecovery.failedAt===failedBuild.failedAt;
+          if (currentContext.record?.status==='active' && failedBuild.phase==='build-failed' && !matchingRetry && workerAdmission && packageSourceCommit!==currentContext.executionSource) {
+            if ((await readGate(config,target,'build')).enabled !== true || stopped()) continue;
+            storage.assertCapacity(storage.configuration(target.directory,config.stateDirectory));
+            let successor;
+            try {
+              successor=await freshBuild.admitLatestSuccessor({config,target:originalTarget,journal:buildJournal,signature:releaseSignature(config,originalTarget),recoveryJournal,packageSourceCommit,
+                publish:()=>publishReport(config),assertClosedPredecessor:workerAdmission.assertClosedPredecessor});
+            } finally {
+              // Only an explicit pre-claim deferral proves no source preparation
+              // was attempted. Throws and partial preparation stay conservative.
+              if(successor!==false)packageWorkAttempted=true;
+            }
+            currentContext=targetContext(config,originalTarget); file=currentContext.stateFile;
+            await publishReport(config);
           }
           if (currentContext.record) {
             if (!['active','completed'].includes(currentContext.record.status)) continue;
@@ -529,7 +549,7 @@ async function runPass(config,targets,options,stopped,onSource,packageSourceComm
               sourceCommit: deferred || ['attention','build-failed'].includes(state.phase) ? git(target.directory, ['rev-parse', 'HEAD']) : undefined,
               journal: recoveryJournal, readState, report,
               admit: input => retryAdmission({...input,reconcilePublicApi}),
-              execute: (onCommand, admission) => release(config, target, true, stopped, { ...freshOptions, onCommand, onSource, stage: request.stage, expiresAt:admission.expiresAt }),
+              execute: (onCommand, admission) => {packageWorkAttempted=true;return release(config, target, true, stopped, { ...freshOptions, onCommand, onSource, stage: request.stage, expiresAt:admission.expiresAt });},
             });
             if (result.failed) failed = true;
             if (result.hold && readState().recovery?.reason === 'interrupted') { nativeHeld=true; break; }
@@ -544,6 +564,11 @@ async function runPass(config,targets,options,stopped,onSource,packageSourceComm
             cliAdmission = await retryAdmission({target,state:current,request,failureFingerprint,reconcilePublicApi});
             if (!cliAdmission.allowed) throw Error('Original package retry requires native/publication reconciliation: ' + cliAdmission.reason);
           }
+          // A new HEAD must not implicitly replay a frozen failed occurrence.
+          // A closed build may get a separate successor above; exact retries
+          // continue only through their existing recovery admission.
+          if (currentContext.record?.status==='active' && current.phase==='build-failed' && options['--retry']!==target.id) continue;
+          packageWorkAttempted=true;
           await release(config, target, options['--retry'] === target.id, stopped, {...freshOptions,expiresAt:cliAdmission?.expiresAt,onSource});
           if (currentContext.record?.status === 'active') {
             const finished=readState();
@@ -554,7 +579,7 @@ async function runPass(config,targets,options,stopped,onSource,packageSourceComm
       }
 
     await publishReport(config);
-    return {failed,nativeHeld};
+    return {failed,nativeHeld,metadataOnly:!packageWorkAttempted};
   } finally { recoveryJournal?.close(); }
 }
 async function observeHead(config,target) {
@@ -656,11 +681,12 @@ async function main() {
     if(workerMode) {
       let noted=false;
       const packageSourceCommit=workerJournal.snapshot(workerBinding.owner).active.requested_source;
-      const outcome=await runPass(config,targets,options,stopped,sha=>{if(!noted){workerJournal.noteSource(workerBinding.owner,sha);noted=true;}},packageSourceCommit);
+      const outcome=await runPass(config,targets,options,stopped,sha=>{if(!noted){workerJournal.noteSource(workerBinding.owner,sha);noted=true;}},packageSourceCommit,
+        {assertClosedPredecessor:source=>workerJournal.assertClosedPredecessor(workerBinding.owner,workerBinding.attemptId,source)});
       // This receipt is written while the package lease is still held and only
       // after all awaited command/cleanup paths have returned. It says nothing
       // about publication success; per-target state remains authoritative.
-      workerJournal.complete(workerBinding.owner,workerBinding.attemptId,{outcome:outcome.nativeHeld?'held':'closed'});
+      workerJournal.complete(workerBinding.owner,workerBinding.attemptId,{outcome:outcome.nativeHeld?'held':'closed',metadataOnly:!outcome.nativeHeld&&outcome.metadataOnly===true});
       if(outcome.failed)process.exitCode=1;
       return;
     }
