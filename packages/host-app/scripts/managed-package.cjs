@@ -109,17 +109,23 @@ async function build(source, version) {
 async function main() {
   const [action, ...args] = process.argv.slice(2).filter(arg => arg !== '--');
   if (action === '--help' || args.includes('--help')) {
-    console.log('build: signed existing-VM Host component; deploy --device-id <registered-id> or deploy-local [--manifest <absolute.json>]: install prebuilt bytes locally on the original physical host. No customer publication, VM provisioning or runtime-health claim.');
+    console.log('build: signed existing-VM Host component; deploy --device-id <registered-id> or deploy-local [--manifest <absolute.json>] [--launch]: install prebuilt bytes locally on the original physical host. No customer publication, VM provisioning or runtime-health claim.');
     return;
   }
   if (!platform || !['build', 'deploy', 'deploy-local'].includes(action)) throw Error('Native Mac ARM64 or Windows x64 build/deploy required');
   const options = {};
-  for (let i = 0; i < args.length; i += 2) {
+  for (let i = 0; i < args.length;) {
+    if (args[i] === '--launch') {
+      if (platform !== 'mac' || !['deploy', 'deploy-local'].includes(action) || options['--launch']) {
+        throw Error('Use --launch once with a native Mac managed deployment');
+      }
+      options['--launch'] = true; i++; continue;
+    }
     if (!['deploy', 'deploy-local'].includes(action) || !['--device-id', '--manifest'].includes(args[i]) ||
         (action === 'deploy-local' && args[i] === '--device-id') || options[args[i]] || !args[i + 1]) {
       throw Error('Use deploy --device-id <id> or deploy-local [--manifest <absolute.json>]');
     }
-    options[args[i]] = args[i + 1];
+    options[args[i]] = args[i + 1]; i += 2;
   }
   if (git('status', '--porcelain', '--untracked-files=no')) throw Error('Committed source checkout required');
   const source = git('rev-parse', 'HEAD'), version = require('../package.json').version;
@@ -136,7 +142,8 @@ async function main() {
   const built = await artifact(manifestPath, source, version);
   if (platform === 'mac') run('/bin/sh', [path.join(root, 'scripts/deploy/install-shared-host-controller.sh'),
     '--installer', built.installer, '--manifest', manifestPath, '--source', source, '--sha256', built.manifest.sha256,
-    '--expected-device-id', device.deviceId, '--expected-public-key', device.deviceIdentity.publicKeyFingerprint]);
+    '--expected-device-id', device.deviceId, '--expected-public-key', device.deviceIdentity.publicKeyFingerprint,
+    ...(options['--launch'] ? ['--launch'] : [])]);
   else run('powershell.exe', ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File',
     path.join(root, 'scripts/deploy/install-shared-host-controller.ps1'), '-Installer', built.installer, '-Manifest', manifestPath,
     '-Source', source, '-Sha256', built.manifest.sha256, '-ExpectedDeviceId', device.deviceId,

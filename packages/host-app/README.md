@@ -19,6 +19,24 @@ explicit selector, `deploy:managed -- --device-id <registered-id>` remains avail
 Both stages accept an optional absolute `--manifest` for the same committed build.
 Neither stage creates enrollment, changes VM identity or performs remote rollout.
 
+Mac deployments may append `--launch` to request ordinary LaunchServices startup
+only after the sealed installer admits the installed source and preserves the
+original enrollment and VM. For example, `pnpm run deploy:managed-local --
+--manifest /absolute/customer-installer.json --launch` uses the same committed
+artifact and source checks. The flag is optional; installation otherwise leaves
+the Host closed. Windows, verification-only and factory handoff reject this flag.
+
+The same optional `--launch` on `install-shared-host-controller.sh` supports the
+existing enrolled physical-host delivery path without Node or a source checkout
+on that host. It does not create a second app instance, override the private
+profile's canary/stable preference, restart the VM, or change guest runtime/work.
+An existing target process blocks the launch request. A successful LaunchServices
+request is not readiness: verify the actual new Host owner/source, original VM,
+guest identity, active work and native controls separately. Failed startup leaves
+the installed app and prior installation receipts available for review. A newer
+CLI still requires its prebuilt artifact's source to equal its own committed
+checkout HEAD; this option does not relabel or admit an older staged artifact.
+
 [VM maintenance](VM-MAINTENANCE.md) documents operator backup, restore, download and clearing commands. Fleet-specific metadata stays in Pipeline and is never included in the customer host application. These commands require explicit device-operation authorization; installing the app never triggers a backup, restore or clearing operation.
 
 The current rollout installs a pinned, publisher-verified desktop application archive into the VM. Public source repositories and Git-based guest updates are not prerequisites. The Mac archive descriptor `aglit-customer-native-guest-archive-v2` binds the app version, source revision, fingerprint, archive size and SHA-256, and Apple publisher identity without requiring a Git executable or release feed. Windows uses `aglit-customer-windows-native-archive-v2` with the same archive-only approach, retaining the exact Electron, native helper, Chrome extension and Codex executable file hashes. Legacy v1 descriptors remain readable for existing installations.
