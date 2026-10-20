@@ -34,6 +34,32 @@ explicit isolated lane. Commands sharing the same mutable checkout/output still
 coordinate ownership. Real rollout, shared-store mutation and destructive
 maintenance retain their scoped protection.
 
+### Latest relevant deployment source
+
+Continuous delivery tracks the latest source affecting each target. Unrelated
+repository commits do not move a pending deployment to a new SHA. Compare net
+target inputs with the accepted deployed baseline before scheduling another
+release; a verified no-op preserves the existing deployment. Missing or stale
+baseline evidence keeps normal admission checks in force.
+
+Coalesce only untouched queued work. Preserve active build children and their
+receipts, then check relevance again before publication or device activation.
+An old completed build cannot authorize a superseded source. Recovery requests
+retain their exact original source and outcome rather than adopting a newer
+commit silently.
+
+```mermaid
+flowchart LR
+  Source[Verified forward source comparison] --> Scope[Latest relevant source per target]
+  Scope --> Inputs{Deployed inputs changed?}
+  Inputs -->|No| Keep[Keep accepted deployment]
+  Inputs -->|Yes| Queue[Coalesce untouched queued work]
+  Queue --> Build[Independent build and owned receipt]
+  Build --> Fresh{Source still current for target?}
+  Fresh -->|No| Preserve[Preserve superseded outcome]
+  Fresh -->|Yes| Deploy[Scoped publication or device activation]
+```
+
 Pipeline builds and resource releases use an empty job-local Nx cache plus a
 private persistent tier under `<artifact root>/cache/durable-nx-v1/<platform>-<arch>`.
 Nx 22.7.1's native local cache deletes records after seven days regardless of its
