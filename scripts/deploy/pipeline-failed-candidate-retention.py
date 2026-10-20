@@ -344,21 +344,87 @@ def manual_source_identity(repo, source, sha):
     return branch
 
 
+def manual_pnpm_locations(modules):
+    legacy = {"allowBuilds", "hoistPattern", "hoistedLocations", "ignoredBuilds", "included",
+              "injectedDeps", "layoutVersion", "nodeLinker", "packageManager", "pendingBuilds",
+              "prunedAt", "publicHoistPattern", "registries", "skipped", "storeDir",
+              "virtualStoreDir", "virtualStoreDirMaxLength"}
+    if set(modules) != legacy:
+        # Native pnpm 12 omits empty optional fields and records hoistedDependencies.
+        required = {"allowBuilds", "hoistPattern", "hoistedDependencies", "included", "layoutVersion",
+                    "nodeLinker", "packageManager", "pendingBuilds", "prunedAt", "publicHoistPattern",
+                    "skipped", "storeDir", "virtualStoreDir", "virtualStoreDirMaxLength"}
+        require(isinstance(modules.get("packageManager"), str)
+                and re.fullmatch(r"pnpm@12\.[0-9]+\.[0-9]+", modules["packageManager"])
+                and required <= set(modules) <= required | {"hoistedLocations", "injectedDeps",
+                                                           "ignoredBuilds", "registries"}
+                and isinstance(modules["hoistedDependencies"], dict),
+                "manual-unknown-pnpm-metadata")
+    locations = modules.get("hoistedLocations", {})
+    require(isinstance(locations, dict), "manual-pnpm-producer-or-layout-changed")
+    return locations
+
+
+def manual_pnpm_task_state(source, manager):
+    relative = ".pnpm-task-run-state-v1"
+    root = source / "node_modules" / relative
+    if not os.path.lexists(root):
+        return {}
+    require(re.fullmatch(r"pnpm@12\.[0-9]+\.[0-9]+", manager), "manual-unknown-pnpm-task-producer")
+    directory(root)
+    original = root.lstat()
+    names = sorted(p.name for p in root.iterdir())
+    require(2 <= len(names) <= 66 and "latest.json" in names, "manual-unknown-pnpm-task-state")
+    metadata, latest = {}, None
+    for name in names:
+        require(name == "latest.json" or re.fullmatch(r"[a-f0-9]{64}\.[A-Za-z0-9_-]{1,128}\.finished", name),
+                "manual-unknown-pnpm-task-entry")
+        path = root / name
+        st = path.lstat()
+        require(stat.S_ISREG(st.st_mode) and not path.is_symlink() and st.st_nlink == 1
+                and st.st_uid == os.getuid() and not st.st_mode & 0o077
+                and (0 < st.st_size <= 1024 if name == "latest.json" else st.st_size == 0),
+                "manual-pnpm-task-record-protected")
+        raw = path.read_bytes()
+        after = path.lstat()
+        require((st.st_dev, st.st_ino, st.st_size, st.st_mtime_ns, st.st_ctime_ns)
+                == (after.st_dev, after.st_ino, after.st_size, after.st_mtime_ns, after.st_ctime_ns),
+                "manual-pnpm-task-record-changed")
+        metadata[relative + "/" + name] = {"sha256": hashlib.sha256(raw).hexdigest(), "dev": st.st_dev,
+                                            "ino": st.st_ino, "mtimeNs": st.st_mtime_ns,
+                                            "ctimeNs": st.st_ctime_ns}
+        if name == "latest.json":
+            latest = json.loads(raw)
+    require(isinstance(latest, dict) and set(latest) == {"version", "invocation", "run"}
+            and type(latest["version"]) is int and latest["version"] == 1
+            and isinstance(latest["invocation"], str) and re.fullmatch(r"[a-f0-9]{64}", latest["invocation"])
+            and isinstance(latest["run"], str) and re.fullmatch(r"[A-Za-z0-9_-]{1,128}", latest["run"])
+            and latest["invocation"] + "." + latest["run"] + ".finished" in names,
+            "manual-pnpm-task-not-finished")
+    after = root.lstat()
+    require((original.st_dev, original.st_ino, original.st_mtime_ns, original.st_ctime_ns)
+            == (after.st_dev, after.st_ino, after.st_mtime_ns, after.st_ctime_ns)
+            and sorted(p.name for p in root.iterdir()) == names, "manual-pnpm-task-directory-changed")
+    metadata[relative] = {"sha256": hashlib.sha256(json.dumps(names).encode()).hexdigest(),
+                          "dev": original.st_dev, "ino": original.st_ino,
+                          "mtimeNs": original.st_mtime_ns, "ctimeNs": original.st_ctime_ns}
+    return metadata
+
+
 def manual_inspect(repo, state, source, sha):
     branch = manual_source_identity(repo, source, sha)
     snapshot = dependency_snapshot(source, sha, int(time.time() * 1000))
     modules = json.loads((source / "node_modules/.modules.yaml").read_text())
-    require(set(modules) == {"allowBuilds", "hoistPattern", "hoistedLocations", "ignoredBuilds", "included",
-                            "injectedDeps", "layoutVersion", "nodeLinker", "packageManager", "pendingBuilds",
-                            "prunedAt", "publicHoistPattern", "registries", "skipped", "storeDir",
-                            "virtualStoreDir", "virtualStoreDirMaxLength"}, "manual-unknown-pnpm-metadata")
+    locations = manual_pnpm_locations(modules)
     declared_manager = json.loads((source / "package.json").read_text()).get("packageManager")
     require(isinstance(modules["packageManager"], str)
             and re.fullmatch(r"pnpm@[0-9]+\.[0-9]+\.[0-9]+", modules["packageManager"])
             and (declared_manager is None or isinstance(declared_manager, str)
                  and modules["packageManager"] == declared_manager.split("+")[0])
-            and modules["virtualStoreDir"] == ".pnpm" and isinstance(modules["hoistedLocations"], dict),
+            and modules["virtualStoreDir"] == ".pnpm",
             "manual-pnpm-producer-or-layout-changed")
+    task_state = manual_pnpm_task_state(source, modules["packageManager"])
+    snapshot["metadata"].update(task_state)
     projects = json.loads((source / "node_modules/.pnpm-workspace-state-v1.json").read_text())["projects"]
     workspace_projects = {Path(project): identity["name"] for project, identity in projects.items()}
     sparse_workspace_links = []
@@ -377,7 +443,7 @@ def manual_inspect(repo, state, source, sha):
             if source not in target.parents:
                 return False
             relative = str(target.relative_to(source))
-            if not any(relative in locations for locations in modules["hoistedLocations"].values()):
+            if not any(relative in entries for entries in locations.values()):
                 return False
             manifest = target / "package.json"
             st = manifest.lstat()
@@ -418,9 +484,9 @@ def manual_inspect(repo, state, source, sha):
         root = Path(target["path"])
         relative = root.relative_to(source)
         known = set()
-        for locations in modules["hoistedLocations"].values():
-            require(isinstance(locations, list), "manual-invalid-pnpm-locations")
-            for location in locations:
+        for entries in locations.values():
+            require(isinstance(entries, list), "manual-invalid-pnpm-locations")
+            for location in entries:
                 require(isinstance(location, str) and not Path(location).is_absolute()
                         and ".." not in Path(location).parts, "manual-pnpm-location-escape")
                 location = Path(location)
@@ -428,6 +494,8 @@ def manual_inspect(repo, state, source, sha):
                     child = location.relative_to(relative).parts
                     known.add(child[0] + ("/" + child[1] if child[0].startswith("@") and len(child) > 1 else ""))
         fixed = {".bin", ".pnpm", ".modules.yaml", ".pnpm-workspace-state-v1.json"} if root == source / "node_modules" else {".bin"}
+        if task_state and root == source / "node_modules":
+            fixed.add(".pnpm-task-run-state-v1")
         for child in root.iterdir():
             if child.name.startswith("@") and child.is_dir() and not child.is_symlink():
                 members = list(child.iterdir())
@@ -488,8 +556,19 @@ def manual_resume_selection(repo, state, source, sha, plan_path, intent):
             "manual-original-recovery-branch-changed")
     manual_source_unchanged(source, selection)
     metadata = selection["metadata"]
-    require(isinstance(metadata, dict) and set(metadata) == {".modules.yaml", ".pnpm-workspace-state-v1.json"},
+    base_metadata = {".modules.yaml", ".pnpm-workspace-state-v1.json"}
+    require(isinstance(metadata, dict) and base_metadata <= set(metadata),
             "manual-original-pnpm-evidence-required")
+    task_keys = set(metadata) - base_metadata
+    if task_keys:
+        prefix = ".pnpm-task-run-state-v1"
+        names = sorted(key[len(prefix) + 1:] for key in task_keys if key != prefix)
+        require(3 <= len(task_keys) <= 67 and {prefix, prefix + "/latest.json"} <= task_keys
+                and all(key == prefix or key == prefix + "/latest.json"
+                        or re.fullmatch(re.escape(prefix) + r"/[a-f0-9]{64}\.[A-Za-z0-9_-]{1,128}\.finished", key)
+                        and metadata[key]["sha256"] == hashlib.sha256(b"").hexdigest() for key in task_keys)
+                and metadata[prefix]["sha256"] == hashlib.sha256(json.dumps(names).encode()).hexdigest(),
+                "manual-original-pnpm-task-evidence-invalid")
     for stamp in metadata.values():
         require(isinstance(stamp, dict) and set(stamp) == {"sha256", "dev", "ino", "mtimeNs", "ctimeNs"}
                 and isinstance(stamp["sha256"], str) and re.fullmatch(r"[a-f0-9]{64}", stamp["sha256"])
