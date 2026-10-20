@@ -20,6 +20,7 @@ const {runCapacityStatus,readCapacityOwnership}=require('./package-cd-capacity-s
 const {preserveClosedFailure}=require('./package-cd-failed-build.cjs');
 const controller=require('./package-cd-controller.cjs');
 const {mobileReleaseCapability,mobileDeploymentArguments}=require('./package-cd-mobile.cjs');
+const {readMobileCandidate}=require('./package-cd-mobile-candidate.cjs');
 const {storeObservations}=require('./package-cd-store-observations.cjs');
 const exec = promisify(execFile);
 let workerMode = false;
@@ -170,10 +171,22 @@ async function writeReport(config) {
   // Reporting is best effort: no reporting error may alter or replay a release.
   try {
     const mobileReaderReady=deployedReaderIncludes(config,'74fb272023a5ae725dc2b93a8664474c7bdab38b');
+    const mobileCandidateReaderReady=deployedReaderIncludes(config,'63b15a29d39f19c0d88d247f8fda3543ce72c804');
     const mobileStores=await storeObservations(config,deployedReaderIncludes(config,'3078e71a437607bb3e1e29c74316ba0ad58b8629'));
-    const targets = config.targets.filter(target => !target.platform || target.platform === process.platform).map(target => {
-      const current = targetContext(config,target), file = current.stateFile;
-      const state = fs.existsSync(file) ? JSON.parse(fs.readFileSync(file, 'utf8')) : {};
+    const targets = await Promise.all(config.targets.filter(target => !target.platform || target.platform === process.platform).map(async target => {
+      let current = targetContext(config,target), file = current.stateFile;
+      let bytes = fs.existsSync(file) ? fs.readFileSync(file, 'utf8') : '{}', state = JSON.parse(bytes);
+      let candidate;
+      if(mobileReaderReady && mobileCandidateReaderReady && mobileReleaseCapability(current.target,state.sha)) {
+        candidate=await readMobileCandidate(current.target,state.sha,state);
+        // Artifact hashing may overlap a new occurrence, including another
+        // build at the same source. Project its latest state without borrowing
+        // the older occurrence's candidate identity.
+        const latest=targetContext(config,target), latestBytes=fs.existsSync(latest.stateFile)?fs.readFileSync(latest.stateFile,'utf8'):'{}';
+        if(latest.stateFile!==file || latestBytes!==bytes) {
+          current=latest;file=current.stateFile;bytes=latestBytes;state=JSON.parse(bytes);candidate=undefined;
+        }
+      }
       const value = { id: target.id, packageName: reportPackageName(target, state), phase: state.phase || 'not-run', stages: target.stages, gateObservations: gateReports.get(target.id) || state.gateObservations || [], completedStages: state.completedStages || [] };
       const ownership=dispatchJournal?.snapshot(dispatch.canonicalPackageOwner(target)).active;
       if(ownership && ['held','interrupted'].includes(ownership.status)) {
@@ -186,11 +199,11 @@ async function writeReport(config) {
       if (state.recovery !== undefined) value.recovery = state.recovery;
       if(mobileReaderReady) {
         const capability=mobileReleaseCapability(current.target,state.sha);
-        if(capability)value.mobileRelease=capability;
+        if(capability)value.mobileRelease={...capability,...(candidate?.sourceCommit===state.sha?{candidate}:{})};
       }
       for (const [output, input] of Object.entries({sourceCommit:'sha',deployedCommit:'deployedSha',observedCommit:'observedSha',stage:'stage',startedAt:'startedAt',completedAt:'completedAt',failedAt:'failedAt',checkedAt:'checkedAt'})) if (state[input] !== undefined) value[output] = state[input];
       return value;
-    });
+    }));
     const body = JSON.stringify(parsePackageCdReport(JSON.stringify({ reportedAt: new Date().toISOString(), intervalSeconds: config.intervalSeconds, targets,...(mobileStores===undefined?{}:{mobileStores}) })));
     if(config.report.runner){
       parsePackageCdRunnerReport(body);
@@ -542,6 +555,11 @@ async function runPass(config,targets,options,stopped,onSource,packageSourceComm
           }
           if (currentContext.record) {
             if (!['active','completed'].includes(currentContext.record.status)) continue;
+            if(currentContext.record.status==='completed' && currentContext.record.signature!==releaseSignature(config,originalTarget)) {
+              await freshBuild.adoptCompletedStagePlan({config,target:originalTarget,journal:buildJournal,
+                signatureFor:target=>releaseSignature(config,target),recoveryJournal,
+                assertClosedTargetSource:workerAdmission?.assertClosedTargetSource});
+            }
             currentContext=freshBuild.assertActive(config,originalTarget,buildJournal,releaseSignature(config,originalTarget));
             target=currentContext.target; file=currentContext.stateFile;
           }
@@ -725,6 +743,7 @@ async function runMain(setInvocation) {
       },packageSourceCommit,
         {assertClosedPredecessor:source=>workerJournal.assertClosedPredecessor(workerBinding.owner,workerBinding.attemptId,source),
           assertOrdinaryClosedPredecessor:(source,targetId,failedAt)=>workerJournal.assertOrdinaryClosedPredecessor(workerBinding.owner,workerBinding.attemptId,source,targetId,failedAt),
+          assertClosedTargetSource:(source,targetId,completedAt)=>workerJournal.assertClosedTargetPredecessor(workerBinding.owner,workerBinding.attemptId,source,targetId,completedAt),
           noteTargetMetadataOnly:targetId=>workerJournal.noteTargetMetadataOnly(workerBinding.owner,workerBinding.attemptId,targetId)});
       // This receipt is written while the package lease is still held and only
       // after all awaited command/cleanup paths have returned. It says nothing
