@@ -200,6 +200,7 @@ export interface GeneratedPublicApiRoutes {
     output: {
   "key": "package-cd:agle" | "package-cd:eglit";
   "gates": components['schemas']['PipelinePackageCdGateState'][];
+  "recoveries": components['schemas']['PipelinePackageCdRecoveryEntry'][];
   "report": components['schemas']['PipelinePackageCdReport'] | null;
 };
   };
@@ -207,12 +208,22 @@ export interface GeneratedPublicApiRoutes {
     input: components['schemas']['PipelinePackageCdGateChange'];
     output: components['schemas']['PipelinePackageCdGateState'];
   };
+  '/pipeline/package-cd/recovery': {
+    input: components['schemas']['PipelinePackageCdRecoveryChange'];
+    output: components['schemas']['PipelinePackageCdRecoveryEntry'];
+  };
   '/pipeline/package-cd/runners/eglit/gates': {
     input: {
   "targetId": "desktop-app-win" | "host-app-win";
   "stage": "build" | "canary" | "verify-canary" | "default" | "verify-production";
 };
     output: components['schemas']['PipelinePackageCdGateValue'];
+  };
+  '/pipeline/package-cd/runners/eglit/recovery': {
+    input: {
+  "targetId": "desktop-app-win" | "host-app-win";
+};
+    output: components['schemas']['PipelinePackageCdRecoveryRequest'] | null;
   };
   '/pipeline/package-cd/runners/eglit/report': {
     input: components['schemas']['PipelinePackageCdEglitReport'];
@@ -1004,8 +1015,24 @@ export const GENERATED_PUBLIC_API_ROUTE_SPECS = {
     responseKind: 'json',
     requestBodyKeys: ["key","targetId","stage","expectedRevision","enabled"],
   },
+  '/pipeline/package-cd/recovery': {
+    pathTemplate: '/pipeline/package-cd/recovery',
+    method: 'POST',
+    methods: ["POST"],
+    target: 'api',
+    responseKind: 'json',
+    requestBodyKeys: ["key","requestId","action","targetId","sourceCommit","stage","failedAt"],
+  },
   '/pipeline/package-cd/runners/eglit/gates': {
     pathTemplate: '/pipeline/package-cd/runners/eglit/gates',
+    method: 'GET',
+    methods: ["GET"],
+    target: 'api',
+    responseKind: 'json',
+    requestBodyKeys: null,
+  },
+  '/pipeline/package-cd/runners/eglit/recovery': {
+    pathTemplate: '/pipeline/package-cd/runners/eglit/recovery',
     method: 'GET',
     methods: ["GET"],
     target: 'api',

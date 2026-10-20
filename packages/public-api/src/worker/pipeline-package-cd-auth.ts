@@ -7,7 +7,7 @@ export const packageCdRunnerPrefix = '/api/pipeline/package-cd/runners/';
 /** Installed only in the consolidated pre-dispatch boundary, before all handlers/fallbacks. */
 export async function authorizePackageCdRunner(c: Context, next: Next) {
   const url=new URL(c.req.url), root=packageCdRunnerPrefix+packageCdRunner.id;
-  if(url.origin!==packageCdRunner.origin||!(c.req.method==='POST'&&url.pathname===root+'/report'||c.req.method==='GET'&&url.pathname===root+'/gates')) return c.json({error:'Queue credential scope denied'},401);
+  if(url.origin!==packageCdRunner.origin||!(c.req.method==='POST'&&url.pathname===root+'/report'||c.req.method==='GET'&&(url.pathname===root+'/gates'||url.pathname===root+'/recovery'))) return c.json({error:'Queue credential scope denied'},401);
   const authorization=c.req.header('Authorization') || '';
   if(!authorization.startsWith('Bearer ')||!packageCdRunnerToken.test(authorization.slice(7))) return c.json({error:'Queue credential required'},401);
   const kv=(c.env as {SCOPED_REMOTE_DEVICES?:KVNamespace}).SCOPED_REMOTE_DEVICES;
