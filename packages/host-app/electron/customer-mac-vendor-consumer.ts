@@ -11,7 +11,7 @@ import { customerMacVendorImage, customerMacVendorReference, customerVendorBoots
   customerVendorPublisher, vendorDigest, admitCustomerVendorManifest, parseCustomerVendorProvenance,
   type CustomerMacVendorProvenance } from './customer-mac-vendor-contract';
 import { parseFactoryJson, validateCustomerMacFactorySourceValue } from './customer-mac-factory-contract';
-import bootstrapSchema from '../../../scripts/vm/mac/customer-vendor-bootstrap.schema.json';
+import bootstrapSchema from '../../../scripts/vm/mac/customer-vendor-consumer.schema.json';
 import { customerGuestSshOptions, shellQuote } from './customer-mac-guest-provisioning';
 import type { LocalMacGuestOptions } from './local-mac-guest';
 

@@ -20,7 +20,7 @@ function sourceAllowed(relative){
  if(relative.includes('node_modules/'))return !/(@openai|@anthropic|gemini|qwen|copilot|onnx|transformers|mediapipe|better-sqlite|robotjs|sharp|cloudflared)/i.test(relative)&&!/(?:^|\/)(?:react|react-dom|postcss|tailwindcss)(?:@|\/|$)/i.test(relative);
  // The existing native credential-policy module imports this authoritative contract.
  if(relative==='packages/host-app/schema/customer-windows-guest-credential-policy.schema.json')return true;
- if(relative==='scripts/vm/mac/customer-vendor-bootstrap.schema.json')return true;
+ if(relative==='scripts/vm/mac/customer-vendor-consumer.schema.json')return true;
  if(relative.startsWith('packages/host-app/src/'))return true;
  if(relative.startsWith('packages/types/'))return true;
  if(relative.startsWith('packages/host-setup-shared/src/'))return /^(contracts|native)\//.test(relative.slice('packages/host-setup-shared/src/'.length));
@@ -75,6 +75,10 @@ async function build(output){
    !path.relative(controller,output).startsWith('.build'+path.sep+'customer-controller-'))throw Error('New task-local controller output required');
  compileStage='frozen-source';
  const source=git(['rev-parse','HEAD']);if(git(['status','--porcelain','--untracked-files=no']))throw Error('Clean frozen controller source required');
+ const nativeVendorSchema=JSON.parse(execFileSync('git',['-C',repo,'show',source+':scripts/vm/mac/customer-vendor-bootstrap.schema.json'],{stdio:['ignore','pipe','ignore']}));
+ const consumerVendorSchema=JSON.parse(execFileSync('git',['-C',repo,'show',source+':scripts/vm/mac/customer-vendor-consumer.schema.json'],{stdio:['ignore','pipe','ignore']}));
+ const publicVendorSchema={...nativeVendorSchema,$defs:{receipt:nativeVendorSchema.$defs.receipt,nativeManifest:nativeVendorSchema.$defs.nativeManifest}};
+ if(JSON.stringify(consumerVendorSchema)!==JSON.stringify(publicVendorSchema))throw Error('Public vendor contract differs from native bootstrap');
  compileStage='native-queues';
  if(windows)windows.admitCanonicalWindowsQueues(repo);else if(admitCanonicalQueues)admitCanonicalQueues(repo);else throw Error('Native controller build platform required');
  compileStage='viewer-policy';
@@ -111,6 +115,7 @@ async function build(output){
    outdir:path.join(output,'app/renderer'),alias:browserAlias,bundle:true,write:false,metafile:true,platform:'browser',target:'es2022',format:'iife',jsx:'automatic',define:{'process.env.NODE_ENV':'"production"'},minify:true,sourcemap:false,logLevel:'silent',plugins:[snapshotPlugin(browserSourceAllowed)]}));
  compileStage='compiled-inputs';
   const inputs=new Map(policyInputs);
+  inputs.set('scripts/vm/mac/customer-vendor-bootstrap.schema.json',hash(execFileSync('git',['-C',repo,'show',source+':scripts/vm/mac/customer-vendor-bootstrap.schema.json'],{stdio:['ignore','pipe','ignore']})));
   for(const [index,result] of results.entries()){const allowed=index===0?sourceAllowed:browserSourceAllowed;
    for(const out of Object.values(result.metafile.outputs))for(const item of out.imports)if(item.external&&(index!==0||!['electron','original-fs',...builtinModules,...builtinModules.map(x=>'node:'+x)].includes(item.path)))throw Error('Thin controller contains an external runtime dependency');
    for(const name of Object.keys(result.metafile.inputs)){const real=fs.realpathSync(path.resolve(name)),relative=path.relative(repo,real).split(path.sep).join('/');

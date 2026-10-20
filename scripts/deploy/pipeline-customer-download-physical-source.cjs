@@ -37,6 +37,7 @@ const SOURCE_FILES=Object.freeze([
  'scripts/deploy/public-portable-git-source-ranges.schema.json',
  'scripts/vm/mac/customer-desktop-signing.schema.json',
  'scripts/vm/mac/customer-vendor-bootstrap.schema.json',
+ 'scripts/vm/mac/customer-vendor-consumer.schema.json',
  'scripts/vm/mac/customer-vendor-bootstrap-native.swift',
  'scripts/vm/mac/customer-vendor-bootstrap.swift',
  'scripts/vm/mac/customer-factory-qualification/build-contract.cjs',
