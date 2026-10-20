@@ -68,14 +68,16 @@ try{
 `;
 
 /** Main-only native owner handoff. This owns viewer/connection shutdown only;
- * callers must never enable it for fresh VMs with app-owned lifetime custody. */
+ * currentCustomer is admitted only by the main-owned settled VBox custody reader. */
 export async function mountCustomerHostUpdateCustody(deps: {
   profile: string; appData: string; resourcesPath: string; adopted: boolean;
-  assertRuntime(): void; prepare(): Promise<void>; exitAfterAcknowledgement(): Promise<void>;
+  currentCustomer?: { inspect(): Promise<unknown> };
+  assertRuntime(): void; prepare(): Promise<unknown>; exitAfterAcknowledgement(): Promise<void>;
 }): Promise<{ dispose(): Promise<void> }> {
   deps.assertRuntime();
-  if (!deps.adopted || !['darwin','win32'].includes(process.platform) ||
+  if ((!deps.adopted && !deps.currentCustomer) || (deps.currentCustomer && (deps.adopted || process.platform !== 'win32')) || !['darwin','win32'].includes(process.platform) ||
       path.resolve(deps.profile) !== path.join(deps.appData,CUSTOMER_HOST_PROFILE_NAME) || !isPrivateCustomerProfile(deps.profile)) throw rejected();
+  if (deps.currentCustomer) await deps.currentCustomer.inspect();
   const entryFile = path.join(deps.resourcesPath,'customer-host-entry.json');
   const bytes = fs.readFileSync(entryFile); if (bytes.length > 16384) throw rejected();
   const entry = JSON.parse(bytes.toString('utf8'));
@@ -107,11 +109,13 @@ export async function mountCustomerHostUpdateCustody(deps: {
     const supplied = Buffer.from(data.capability,'hex'); const authentic = timingSafeEqual(supplied,capability); supplied.fill(0);
     if (!authentic) throw rejected();
     preparing = true;
-    try { await deps.prepare(); assertBinding(); } catch (error) { preparing=false; throw error; }
-    return JSON.stringify({kind:'aglit-host-update-ack-v1',status:'quiescent',installedSource,instanceId,requestId:data.requestId,pid:process.pid});
+    let preservation: unknown;
+    try { preservation = await deps.prepare(); assertBinding(); } catch (error) { preparing=false; throw error; }
+    return JSON.stringify({kind:'aglit-host-update-ack-v1',status:'quiescent',installedSource,instanceId,requestId:data.requestId,pid:process.pid,
+      ...(deps.currentCustomer ? {mode:'current-customer',preservation} : {})});
   };
   const publish = (endpoint: string, owner: {uid:number}|{sid:string}, broker?: {pid:number;executable:string;creationTicks:string}) => {
-    assertBinding(); recordBytes = Buffer.from(JSON.stringify({kind:'aglit-host-update-owner-v1',endpoint,capability:capabilityText,pid:process.pid,owner,installedSource,executable,instanceId,...(broker?{broker}:{})})+'\n');
+    assertBinding(); recordBytes = Buffer.from(JSON.stringify({kind:'aglit-host-update-owner-v1',endpoint,capability:capabilityText,pid:process.pid,owner,installedSource,executable,instanceId,...(broker?{broker}:{}),...(deps.currentCustomer?{mode:'current-customer'}:{})})+'\n');
     const fd = fs.openSync(recordFile,fs.constants.O_WRONLY|fs.constants.O_CREAT|fs.constants.O_EXCL|fs.constants.O_NOFOLLOW,0o600);
     try { fs.writeFileSync(fd,recordBytes); fs.fsyncSync(fd); } finally { fs.closeSync(fd); }
     assertBinding();

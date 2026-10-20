@@ -1,6 +1,6 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "title": "Private native adopted host update handoff",
+  "title": "Private native host update handoff",
   "oneOf": [
     {
       "$ref": "#/$defs/ownerRecord"
@@ -115,6 +115,9 @@
               "pattern": "^[0-9]{15,20}$"
             }
           }
+        },
+        "mode": {
+          "const": "current-customer"
         }
       },
       "allOf": [
@@ -138,6 +141,22 @@
               "required": [
                 "broker"
               ]
+            }
+          }
+        },
+        {
+          "if": {
+            "required": [
+              "mode"
+            ]
+          },
+          "then": {
+            "properties": {
+              "owner": {
+                "required": [
+                  "sid"
+                ]
+              }
             }
           }
         }
@@ -202,6 +221,113 @@
         "pid": {
           "type": "integer",
           "minimum": 1
+        },
+        "mode": {
+          "const": "current-customer"
+        },
+        "preservation": {
+          "$ref": "#/$defs/currentCustomerPreservation"
+        }
+      },
+      "dependentRequired": {
+        "mode": [
+          "preservation"
+        ],
+        "preservation": [
+          "mode"
+        ]
+      }
+    },
+    "currentCustomerPreservation": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "kind",
+        "owner",
+        "ownerSha256",
+        "resourceJournalSha256",
+        "configurationSha256",
+        "powerState",
+        "diskFileId",
+        "guestSha256"
+      ],
+      "properties": {
+        "kind": {
+          "const": "aglit-current-customer-update-preservation-v1"
+        },
+        "owner": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "sid",
+            "hostBinding",
+            "installationId",
+            "vmId",
+            "phase",
+            "imageSha256"
+          ],
+          "properties": {
+            "kind": {
+              "const": "customer-windows-guest-v1"
+            },
+            "sid": {
+              "type": "string",
+              "pattern": "^S-1-5-21-(\\d+-){3}\\d+$"
+            },
+            "hostBinding": {
+              "type": "string",
+              "pattern": "^customer-windows:[a-f0-9]{64}$"
+            },
+            "installationId": {
+              "$ref": "#/$defs/uuid"
+            },
+            "vmId": {
+              "$ref": "#/$defs/uuid"
+            },
+            "phase": {
+              "const": "setup"
+            },
+            "imageSha256": {
+              "type": "string",
+              "pattern": "^[a-f0-9]{64}$"
+            }
+          }
+        },
+        "ownerSha256": {
+          "type": "string",
+          "pattern": "^[a-f0-9]{64}$"
+        },
+        "resourceJournalSha256": {
+          "oneOf": [
+            {
+              "type": "string",
+              "pattern": "^[a-f0-9]{64}$"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "configurationSha256": {
+          "type": "string",
+          "pattern": "^[a-f0-9]{64}$"
+        },
+        "powerState": {
+          "enum": [
+            "running",
+            "poweroff",
+            "saved",
+            "paused"
+          ]
+        },
+        "diskFileId": {
+          "type": "string",
+          "pattern": "^[0-9]{1,20}$"
+        },
+        "guestSha256": {
+          "type": "string",
+          "pattern": "^[a-f0-9]{64}$"
         }
       }
     }

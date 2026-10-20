@@ -1,0 +1,62 @@
+# Read-only verifier for the current native VBox custody captured by the signed Host.
+# The caller holds these exact files through installation; it never enrolls or changes a VM.
+function Assert-CurrentCustomerPreservation($proof) {
+ if(!$proof -or (@($proof.PSObject.Properties.Name|Sort-Object)-join ',') -cne 'configurationSha256,diskFileId,guestSha256,kind,owner,ownerSha256,powerState,resourceJournalSha256' -or $proof.kind -cne 'aglit-current-customer-update-preservation-v1'){throw 'Actual current customer preservation required'}
+ foreach($digest in @($proof.configurationSha256,$proof.guestSha256,$proof.ownerSha256)){if($digest -isnot [string] -or $digest -cnotmatch '^[a-f0-9]{64}$'){throw 'Exact native preservation digests required'}}
+ if($proof.resourceJournalSha256 -ne $null -and ($proof.resourceJournalSha256 -isnot [string] -or $proof.resourceJournalSha256 -cnotmatch '^[a-f0-9]{64}$')){throw 'Original resource journal digest required'}
+ $owner=$proof.owner;$sid=[Security.Principal.WindowsIdentity]::GetCurrent().User.Value
+ $uuid='^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$'
+ if(!$owner -or (@($owner.PSObject.Properties.Name|Sort-Object)-join ',') -cne 'hostBinding,imageSha256,installationId,kind,phase,sid,vmId' -or $owner.kind -cne 'customer-windows-guest-v1' -or $owner.sid -cne $sid -or $owner.phase -cne 'setup' -or $owner.vmId -cnotmatch $uuid -or $owner.installationId -cnotmatch $uuid -or $owner.imageSha256 -cnotmatch '^[a-f0-9]{64}$' -or $proof.diskFileId -isnot [string] -or $proof.diskFileId -cnotmatch '^[0-9]{1,20}$' -or $proof.powerState -notin @('running','poweroff','saved','paused')){throw 'Closed original native customer custody required'}
+ $hardware=[string](Get-CimInstance Win32_ComputerSystemProduct).UUID
+ if(!$hardware -or $hardware -eq '00000000-0000-0000-0000-000000000000'){throw 'Actual physical hardware required'}
+ $sha=[Security.Cryptography.SHA256]::Create()
+ try{$binding='customer-windows:'+([BitConverter]::ToString($sha.ComputeHash([Text.Encoding]::UTF8.GetBytes($hardware.ToLowerInvariant())))).Replace('-','').ToLowerInvariant()}finally{$sha.Dispose()}
+ if($owner.hostBinding -cne $binding){throw 'Original native physical host required'}
+ $profile=Join-Path ([Environment]::GetFolderPath('ApplicationData')) 'Aglit Customer Host'
+ $root=Join-Path $profile 'customer-windows-guests-v1';$machine=Join-Path $root ('machines\aglit-'+$owner.vmId)
+ $current=Join-Path $root 'current.json';$journal=Join-Path $root 'resources.json';$config=Join-Path $machine ('aglit-'+$owner.vmId+'.vbox');$disk=Join-Path $machine 'system.vdi'
+ foreach($entry in @($profile,$root,(Join-Path $root 'engine'),(Join-Path $root 'machines'),$machine,$current,$config,$disk)){
+  for($at=$entry;$at;$at=Split-Path -Parent $at){$item=Get-Item -LiteralPath $at -Force;if($item.Attributes -band [IO.FileAttributes]::ReparsePoint){throw 'Canonical current native custody required'}}
+  $acl=Get-Acl -LiteralPath $entry
+  if($acl.GetOwner([Security.Principal.SecurityIdentifier]).Value -cne $sid){throw 'Original native SID custody required'}
+  foreach($ace in $acl.GetAccessRules($true,$true,[Security.Principal.SecurityIdentifier])){if($ace.AccessControlType -ne 'Allow' -or $ace.IdentityReference.Value -notin @($sid,'S-1-5-18')){throw 'Private native custody required'}}
+ }
+ if((Get-Item -LiteralPath $current).Length -gt 4096 -or (Get-FileHash -LiteralPath $current -Algorithm SHA256).Hash.ToLowerInvariant() -cne $proof.ownerSha256 -or (Get-Item -LiteralPath $config).Length -gt 2097152 -or (Get-FileHash -LiteralPath $config -Algorithm SHA256).Hash.ToLowerInvariant() -cne $proof.configurationSha256){throw 'Original native owner/configuration changed'}
+ if($proof.resourceJournalSha256 -eq $null){if(Test-Path -LiteralPath $journal){throw 'Resource transaction appeared during update'}}
+ else{
+  $item=Get-Item -LiteralPath $journal -Force
+  if($item.PSIsContainer -or ($item.Attributes -band [IO.FileAttributes]::ReparsePoint) -or $item.Length -gt 8192 -or (Get-FileHash -LiteralPath $journal -Algorithm SHA256).Hash.ToLowerInvariant() -cne $proof.resourceJournalSha256 -or (Get-Content -LiteralPath $journal -Raw|ConvertFrom-Json).state -cne 'settled'){throw 'Original resource transaction remains unresolved or changed'}
+ }
+ if(-not ('AglitCurrentCustomerFile' -as [type])){
+  Add-Type -TypeDefinition @'
+using System; using System.ComponentModel; using System.Runtime.InteropServices; using Microsoft.Win32.SafeHandles;
+public static class AglitCurrentCustomerFile {
+ [StructLayout(LayoutKind.Sequential)] struct Info { public uint Attributes; public System.Runtime.InteropServices.ComTypes.FILETIME Created,Accessed,Written; public uint Volume,SizeHigh,SizeLow,Links,IdHigh,IdLow; }
+ [DllImport("kernel32.dll",SetLastError=true)] static extern bool GetFileInformationByHandle(SafeFileHandle handle,out Info info);
+ public static string Id(SafeFileHandle handle) { Info info;if(!GetFileInformationByHandle(handle,out info))throw new Win32Exception(Marshal.GetLastWin32Error());if(info.Links!=1)throw new Exception("Single native file required");return (((ulong)info.IdHigh<<32)|info.IdLow).ToString(System.Globalization.CultureInfo.InvariantCulture); }
+}
+'@
+ }
+ $files=@($current,$config,$disk);if($proof.resourceJournalSha256){$files+=@($journal)}
+ foreach($entry in $files){
+  $sharing=if($entry -ceq $disk){[IO.FileShare]::ReadWrite}else{[IO.FileShare]::Read}
+  $held=[IO.File]::Open($entry,[IO.FileMode]::Open,[IO.FileAccess]::Read,$sharing)
+  try{$id=[AglitCurrentCustomerFile]::Id($held.SafeFileHandle);if($entry -ceq $disk -and $id -cne $proof.diskFileId){throw 'Original native disk occurrence changed'}}catch{$held.Dispose();throw}
+  $currentHolds.Add($held)
+ }
+ $vbox=Join-Path ([Environment]::GetFolderPath('ProgramFiles')) 'Oracle\VirtualBox\VBoxManage.exe'
+ $signature=Get-AuthenticodeSignature -LiteralPath $vbox
+ if(((Get-Item -LiteralPath $vbox -Force).Attributes -band [IO.FileAttributes]::ReparsePoint) -or $signature.Status -ne 'Valid' -or !$signature.SignerCertificate -or $signature.SignerCertificate.Subject -notmatch '(^|,\s*)O=(Oracle Corporation|"Oracle America, Inc\.")(,|$)'){throw 'Existing signed native VM inspector required'}
+ $start=[Diagnostics.ProcessStartInfo]::new();$start.FileName=$vbox;$start.Arguments='showvminfo '+$owner.vmId+' --machinereadable';$start.UseShellExecute=$false;$start.CreateNoWindow=$true;$start.RedirectStandardOutput=$true;$start.RedirectStandardError=$true;$start.EnvironmentVariables['VBOX_USER_HOME']=Join-Path $root 'engine'
+ $probe=[Diagnostics.Process]::Start($start)
+ try{
+  $stdout=$probe.StandardOutput.ReadToEndAsync();$stderr=$probe.StandardError.ReadToEndAsync()
+  if(!$probe.WaitForExit(10000)){$probe.Kill();throw 'Original native VM inspection timed out'}
+  $raw=$stdout.GetAwaiter().GetResult();$null=$stderr.GetAwaiter().GetResult()
+  if($probe.ExitCode -ne 0 -or $raw.Length -gt 65536){throw 'Original native VM inspection unavailable'}
+ }finally{$probe.Dispose()}
+ $fields=@{}
+ foreach($line in ($raw -split '\r?\n')){if($line -cmatch '^(UUID|CfgFile|VMState)=(".*")$'){if($fields.ContainsKey($Matches[1])){throw 'Duplicate native VM scope'};$fields[$Matches[1]]=$Matches[2]|ConvertFrom-Json}}
+ if($fields.UUID -cne $owner.vmId -or $fields.CfgFile -ine $config -or $fields.VMState -cne $proof.powerState){throw 'Original native VM/configuration/power changed'}
+ if((Get-FileHash -LiteralPath $current -Algorithm SHA256).Hash.ToLowerInvariant() -cne $proof.ownerSha256 -or (Get-FileHash -LiteralPath $config -Algorithm SHA256).Hash.ToLowerInvariant() -cne $proof.configurationSha256){throw 'Current native custody changed during inspection'}
+}

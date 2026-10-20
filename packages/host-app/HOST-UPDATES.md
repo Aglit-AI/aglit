@@ -97,3 +97,34 @@ VM/enrollment. It explicitly does not prove running Desktop or model-account
 health. Mac installation does not launch the new host app; running host/viewer
 acceptance remains a separate real product/device check. Default `build` and
 `deploy` retain the full customer artifact commands.
+
+
+## Explicit current-customer Windows updates
+
+The native installer has a separate `-CurrentCustomer` mode for an already
+configured, idle native VirtualBox customer installation. Keep
+`current-customer-host-preservation.ps1` beside the installer adapter. This mode
+requires a signed full-customer installer, independent publisher pins and the
+actual running signed Host with its current-customer update capability. It
+does not use stale administrative Hyper-V enrollment as current VBox authority
+or change or delete that enrollment. Default managed installation is unchanged.
+
+The main-owned setup reader reserves the update, rejects pending sign-in/resource
+transactions and native qualification ownership, and verifies the original
+SID/hardware/installation/VM, settled configuration and guest evidence across
+owned-viewer detach. The private native pipe retains source/PID/owner/request
+binding and actual child settlement. The installer rechecks the fixed native
+profile, owner/configuration/journal digests, original disk file identity and exact
+VM power state before and after replacement. Guest disk contents, timestamps and
+size may change during normal running work; they are not frozen or hashed.
+
+The receipt reports installation and native custody preservation. It leaves
+Desktop/model validation false; `guestPreservationSha256` records the actual
+pre-install guest evidence across detach, and subsequent running acceptance must
+independently observe the new app and original guest. No VM start/stop, new
+enrollment, account copy, permission grant or forced Host termination is added.
+Unfinished fresh setup simply has no update capability; qualification retains its
+existing cleanup and acceptance path.
+
+This is source-only implementation pending independent review and native
+acceptance. Older installed Hosts without this explicit mode remain blocked.

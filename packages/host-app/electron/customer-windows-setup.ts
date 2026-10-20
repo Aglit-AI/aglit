@@ -156,6 +156,28 @@ export function createCustomerWindowsSetup(deps:CustomerWindowsSetupDependencies
         await runtime.recordActivation('installed',result.agentId);configuration={state:'installed',agentId:result.agentId};return result;
       }catch{if(configuration?.state==='bootstrapping'){await runtime.recordActivation('error').catch(()=>{});configuration={state:'error'};}throw new Error('Mini computer setup could not finish; open it and retry');}
     }),
+    // Main-only reservation. It cannot prepare an unfinished setup or password change.
+    inspectCurrentCustomerUpdate:() => exclusive(async () => {
+      if (!await runtime.signInConfigured()) throw new Error('Finish the original sign-in transaction before updating');
+      const checkpoint = await runtime.activationCheckpoint();
+      if (!checkpoint || !['installed', 'ready'].includes(checkpoint.state) || !checkpoint.agentId)
+        throw new Error('Existing configured native guest required before updating');
+      await runtime.assertEnrolledVm((await custody.ownerRecord()).vmId);
+      return custody.readUpdatePreservation();
+    }),
+    prepareCurrentCustomerUpdate:(readGuest:() => Promise<string>, detach:() => Promise<void>) => exclusive(async () => {
+      if (!await runtime.signInConfigured()) throw new Error('Finish the original sign-in transaction before updating');
+      const checkpoint = await runtime.activationCheckpoint();
+      if (!checkpoint || !['installed', 'ready'].includes(checkpoint.state) || !checkpoint.agentId)
+        throw new Error('Existing configured native guest required before updating');
+      const before = await custody.readUpdatePreservation(), guestSha256 = await readGuest();
+      if (!/^[a-f0-9]{64}$/.test(guestSha256)) throw new Error('Actual original guest evidence required');
+      await detach();
+      const after = await custody.readUpdatePreservation();
+      if (JSON.stringify(after) !== JSON.stringify(before) || await readGuest() !== guestSha256)
+        throw new Error('Original native guest changed during update detach');
+      return Object.freeze({...after, guestSha256});
+    }),
     readResources:() => exclusive(async () => custody.readResources()),
     saveResources:(value:unknown) => exclusive(async () => custody.saveResources(value)),
     stopForResources:(disconnect?:() => Promise<unknown>) => exclusive(async signal => {

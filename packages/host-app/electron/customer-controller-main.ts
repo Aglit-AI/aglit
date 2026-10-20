@@ -308,6 +308,31 @@ async function startController() {
       },
       exitAfterAcknowledgement: async () => { quitting = true; app.quit(); },
     });
+    else if (process.platform === 'win32' && setup && 'prepareCurrentCustomerUpdate' in setup) {
+      const currentSetup = setup;
+      // Optional for an already configured customer VM; unfinished fresh setup never waits on update admission.
+      try {
+        updateCustody = await mountCustomerHostUpdateCustody({
+          profile:app.getPath('userData'),appData:app.getPath('appData'),resourcesPath:process.resourcesPath,
+          adopted:false,currentCustomer:{inspect:() => currentSetup.inspectCurrentCustomerUpdate()},assertRuntime,
+          prepare:async () => {
+            if (updating || closing || quitting) throw new Error('Original native customer operation remains busy');
+            updating = true;
+            try {
+              const source = JSON.parse(await fs.promises.readFile(path.join(process.resourcesPath,'customer-host-entry.json'),'utf8')).sourceCommit;
+              const preservation = await currentSetup.prepareCurrentCustomerUpdate(source,async () => {
+                invalidateChat();nativeSdk.invalidateChat();const previous=product;product=undefined;
+                await previous?.detach?.();assertCustomerWindowsGuestUiRelaysClosed();
+              });
+              nativeSdk.dispose();server.closeAllConnections();
+              await new Promise<void>(resolve => { if (!server.listening) resolve(); else server.close(() => resolve()); });
+              currentSetup.dispose();accounts?.dispose();return preservation;
+            } catch (error) { updating = false; throw error; }
+          },
+          exitAfterAcknowledgement:async () => { quitting=true;app.quit(); },
+        });
+      } catch { /* No current-customer update capability until its actual native custody is settled. */ }
+    }
   }
   catch (error) { recordStartupFailure(error); await cleanup(); throw new Error('Local setup could not open'); }
 }
