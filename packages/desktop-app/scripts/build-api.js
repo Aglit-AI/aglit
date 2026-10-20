@@ -8,6 +8,7 @@
 const { execSync } = require('child_process');
 const path = require('path');
 const fs = require('fs');
+const { desktopManagedDataPlugin, assertNoPrivateManagedData } = require('./utils/desktop-managed-data.cjs');
 
 async function main() {
 
@@ -236,59 +237,12 @@ try {
     format: 'cjs',
     target: 'node20',
     packages: 'external',
-    plugins: [{ name: 'private-managed-data', setup(build) {
-      const names = { 'managed-device-registry.json': 'managedRuntimeRegistry',
-        'generated-enterprise-workspaces.json': 'managedRuntimeWorkspaces',
-        'registered-device-catalog.json': 'managedRuntimeCatalog' };
-      // The server's fixed deployment catalog is private. Desktop builds use
-      // only the identity-bound runtime profile, whose default collections are empty.
-      build.onLoad({ filter: /team-access-catalog\.ts$/ }, args => {
-        if (path.resolve(args.path) !== path.join(sharedWorkerRoot, 'team-access-catalog.ts')) {
-          throw new Error('Unexpected desktop team catalog source');
-        }
-        const loader = path.join(srcDir, 'services/core/managed-runtime-data.ts');
-        const shared = path.join(sharedWorkerRoot, 'team-access-catalog-shared.ts');
-        return { contents: `
-          import { buildTeamAccessCatalog } from ${JSON.stringify(shared)};
-          import { managedRuntimeRegistry, managedRuntimeWorkspaces } from ${JSON.stringify(loader)};
-          export const TEAM_ACCESS_CATALOG = buildTeamAccessCatalog(
-            managedRuntimeWorkspaces.workspaces.map(workspace => ({
-              companyId: workspace.companyId, workspaceId: workspace.workspaceId,
-              name: workspace.displayName, teams: workspace.employeeTeams ?? []
-            })), managedRuntimeRegistry);
-          export const teamDefinition = id => TEAM_ACCESS_CATALOG.find(team => team.teamId === id);
-          export const teamForDevice = id => TEAM_ACCESS_CATALOG.find(team => team.deviceIds.includes(id));
-        `, loader: 'js', resolveDir: srcDir };
-      });
-      // Resolve private JSON into a virtual module before filesystem loading.
-      // The old onLoad filter matched pipeline/data, not pipeline-app/data.
-      const privateDataRoot = path.resolve(packageDir, '../pipeline-app/data');
-      build.onResolve({ filter: /\.json$/ }, args => {
-        const resolved = path.resolve(args.resolveDir, args.path);
-        if (!resolved.startsWith(privateDataRoot + path.sep)) return undefined;
-        if (path.dirname(resolved) !== privateDataRoot || !names[path.basename(resolved)]) {
-          throw new Error('Unknown private Pipeline data import');
-        }
-        return { path: resolved, namespace: 'private-managed-data' };
-      });
-      build.onLoad({ filter: /.*/, namespace: 'private-managed-data' }, args => {
-        const exported = names[path.basename(args.path)];
-        if (!exported) throw new Error('Unknown private Pipeline data import');
-        const loader = path.join(srcDir, 'services/core/managed-runtime-data.ts');
-        return { contents: 'export { ' + exported + ' as default } from ' + JSON.stringify(loader), loader: 'js', resolveDir: srcDir };
-      });
-    } }],
+    plugins: [desktopManagedDataPlugin(packageDir)],
     minify: process.env.AGLIT_BUILD_RUNTIME_RELEASE === '1',
     sourcemap: false,
     logLevel: 'info',
   });
-  for (const file of Object.keys(sharedWorkerBuild.metafile.inputs)) {
-    const normalized = file.split(path.sep).join('/');
-    if (normalized.includes('/pipeline-app/workspaces/') ||
-        normalized.includes('/pipeline-app/data/') && !file.startsWith('private-managed-data:')) {
-      throw new Error('Private workspace data entered the desktop runtime closure');
-    }
-  }
+  assertNoPrivateManagedData(sharedWorkerBuild.metafile);
   console.log('[build-api] Shared worker runtime dependency closure bundled.');
 } catch (error) {
   console.error('[build-api] Failed to package shared worker runtime dependencies', error);

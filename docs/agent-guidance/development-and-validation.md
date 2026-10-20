@@ -101,3 +101,14 @@ When adopting resource recovery changes, refresh the independent
 Its supported resource IDs must match the server claim filter before new jobs run;
 otherwise an older inspector can claim a new resource and leave it waiting for
 lease expiry. Preserve the failed/uncertain attempt while that lease drains.
+
+## Desktop managed-data compilation boundary
+
+The API shared-worker and Electron Node bundles use the same
+`scripts/utils/desktop-managed-data.cjs` plugin and input-closure check. The server
+team catalog remains server deployment data; desktop invitation logic uses the
+existing identity-bound managed runtime profile and the pure team catalog builder.
+Fresh customer builds do not require exporting private Pipeline workspaces. Both
+compilers reject private workspace/registry bytes in their executable input closure;
+do not solve a missing private workspace output by compiling it into the customer
+app, externalizing the required invitation module, or replacing it with a stub.
