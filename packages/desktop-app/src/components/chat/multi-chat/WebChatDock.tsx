@@ -852,6 +852,8 @@ const MiniChat = memo(function MiniChat({
           <button type="button" className="w-full shrink-0 px-3 py-1 text-xs text-neutral-600"
             title={chatHydrationFailureDescription(hydrationFailure, hydrationScopeKey)}
             aria-description={chatHydrationFailureDescription(hydrationFailure, hydrationScopeKey)}
+            aria-label={chatHydrationFailureDescription(hydrationFailure, hydrationScopeKey)
+              ? `${chatHydrationFailureDescription(hydrationFailure, hydrationScopeKey)} Retry loading chat.` : undefined}
             onClick={() => {
               setHydrationAttempt(attempt => attempt + 1);
             }}>
@@ -907,6 +909,8 @@ const MiniChat = memo(function MiniChat({
                   className="rounded-full border border-neutral-300 px-4 py-2 text-neutral-950 hover:bg-neutral-100"
                   title={chatHydrationFailureDescription(hydrationFailure, hydrationScopeKey)}
                   aria-description={chatHydrationFailureDescription(hydrationFailure, hydrationScopeKey)}
+                  aria-label={chatHydrationFailureDescription(hydrationFailure, hydrationScopeKey)
+                    ? `${chatHydrationFailureDescription(hydrationFailure, hydrationScopeKey)} Retry loading chat.` : undefined}
                   onClick={() => {
               setHydrationAttempt(attempt => attempt + 1);
             }}
