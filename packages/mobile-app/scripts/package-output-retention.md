@@ -7,7 +7,7 @@ platform's generated output pool and checks actual filesystem headroom. It repea
 admission immediately before reserving each output. Native compiler/store arguments
 and selected build identity remain unchanged.
 
-Admission preserves the canonical 25,000,000,000-byte free-space reserve plus a
+Admission preserves the canonical 10,000,000,000-byte free-space reserve plus a
 1,000,000,000-byte minimum allowance for new output. Each platform has a conservative
 24 GiB logical output budget and fewer than 64 top-level output directories; accounting
 includes legacy output, is limited to 100,000 entries / 30 seconds, and never follows
@@ -57,7 +57,7 @@ The standalone helper defaults to read-only preview:
 
 ```
 node packages/mobile-app/scripts/package-output-retention.cjs --preview
-node scripts/deploy/with-heavy-deploy-lease.js --label mobile-package-retention --wait-ms 0 -- node packages/mobile-app/scripts/package-output-retention.cjs --apply
+node scripts/deploy/with-heavy-deploy-lease.js --disk-mode maintenance --label mobile-package-retention --wait-ms 0 -- node packages/mobile-app/scripts/package-output-retention.cjs --apply
 ```
 
 A pre-intent lookup/inventory failure defers cleanup; an otherwise valid build must

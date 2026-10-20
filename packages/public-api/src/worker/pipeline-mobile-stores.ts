@@ -1,25 +1,27 @@
 import type {components} from '@aglit-ai/types/generated/public-api-types';
+import type {KVNamespace} from '@cloudflare/workers-types';
+import {parseMobileStoreObservations,parsePackageCdReport} from '../../../pipeline-app/src/package-cd-report.cjs';
 import {strictObject} from './pipeline-contract';
 type Status=components['schemas']['PipelineMobileStoreStatus'];
 export type StoreReviewNote=components['schemas']['PipelineStoreReviewNoteRequest'] & {recordedAt:number;actor:string};
-const urls={'app-store':'https://appstoreconnect.apple.com/apps/6754395814/distribution/reviewsubmissions','google-play':'https://play.google.com/console'} as const;
 function identity(value:unknown,max:number){return value===null||typeof value==='string'&&value.length>0&&value.length<=max&&!/[\u0000-\u001f]/.test(value);}
 function reviewerMessage(value:unknown){return value===null||typeof value==='string'&&value.trim().length>0&&value.length<=4000&&!/[\u0000-\u0008\u000b\u000c\u000e-\u001f]/.test(value);}
 export function parseMobileStores(value:unknown):Status[]{
- if(!Array.isArray(value)||value.length>2)throw Error('Invalid mobile store observations');
- const seen=new Set<string>();
- return value.map(item=>{
-  strictObject(item,['store','checkedAt','state','version','build','rawState','reason','reasonSource','consoleUrl']);
-  if(Object.keys(item).length!==9||!['app-store','google-play'].includes(String(item.store))||seen.has(String(item.store))||
-   !Number.isSafeInteger(item.checkedAt)||Math.abs(Date.now()-Number(item.checkedAt))>120000||
-   !['unknown','draft','waiting-for-review','in-review','rejected','approved','published'].includes(String(item.state))||
-   !identity(item.version,64)||!identity(item.build,32)||!identity(item.rawState,96)||!reviewerMessage(item.reason)||
-   !['store-api','unavailable'].includes(String(item.reasonSource))||
-   (item.reason===null)!==(item.reasonSource==='unavailable')||
-   item.state!=='unknown'&&item.rawState===null||
-   item.consoleUrl!==urls[item.store as keyof typeof urls])throw Error('Invalid mobile store observation');
-  seen.add(String(item.store));return item as Status;
- });
+ const stores=parseMobileStoreObservations(value);
+ if(stores.some(store=>Math.abs(Date.now()-store.checkedAt)>120000))throw Error('Invalid mobile store observation freshness');
+ return stores;
+}
+/** The Mac report becomes authoritative only when it advertises the new field.
+ * Empty, unavailable and stale canonical observations must not revive an older
+ * legacy decision. Reads preserve the original checkedAt and never query stores. */
+export async function readMobileStoreObservations(kv:Pick<KVNamespace,'get'>|undefined,legacy:()=>Promise<unknown>):Promise<Status[]|undefined>{
+ const text=kv?await kv.get('package-cd:agle'):null;
+ if(text!==null){
+  const report=parsePackageCdReport(text);
+  if(report.mobileStores!==undefined)return report.mobileStores;
+ }
+ const stores=await legacy();
+ return stores===undefined?undefined:parseMobileStoreObservations(stores);
 }
 export function parseStoreReviewNote(value:unknown):components['schemas']['PipelineStoreReviewNoteRequest']{
  strictObject(value,['store','version','build','reason','expectedCheckedAt']);

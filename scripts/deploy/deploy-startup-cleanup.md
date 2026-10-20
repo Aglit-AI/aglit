@@ -53,6 +53,11 @@ Existing legacy LaunchAgents must be reinstalled from the reviewed collector whe
 updating it; their saved script paths are pinned to the installation checkout. The
 installer supplies Homebrew and system binary directories explicitly because
 launchd does not load shell profiles and HTTPS Git credentials depend on `gh`.
+The original archived `prune-merged-worktrees-a2e7b0823.py` selection is admitted
+only at its exact maintenance path with its original argument list and reviewed
+source hash. Unknown archived helpers remain protected. Adoption preserves the
+existing cadence, scopes, limits and pauses while explicitly replacing the
+collector-owned ProcessType, Nice and LowPriorityIO settings.
 Use standard launchd I/O scheduling with CPU nice level 15. Whole-job background
 I/O throttling can starve Git and native-reference inventory until their bounded
 safety deadlines expire, preserving every tree even while direct collection works.

@@ -6,12 +6,13 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const { getCpuWorkCapacity } = require('../dev/cpu-work-capacity');
+const diskAdmission = require('./heavy-deploy-lease-disk-admission.cjs');
 
 const argv = process.argv.slice(2);
 const separator = argv.indexOf('--');
 if (separator < 0 || separator === argv.length - 1) {
   console.error(
-    'Usage: with-heavy-deploy-lease.js [--label name] [--wait-ms ms] [--maintenance-script deploy.js] -- command [args]'
+    'Usage: with-heavy-deploy-lease.js [--label name] [--wait-ms ms] [--maintenance-script deploy.js] [--disk-mode allocating|maintenance] [--disk-allowance-bytes bytes] [--disk-output-root absolute-path] -- command [args]'
   );
   process.exit(2);
 }
@@ -368,6 +369,7 @@ function verifyBoundReleaseSource() {
 }
 
 async function main() {
+  const diskPolicy = diskAdmission.policy(argv.slice(0, separator));
   verifyBoundReleaseSource();
   await acquire();
   if (stopping || dispatchDraining || dispatchStopRequested()) { release(); return; }
@@ -429,7 +431,7 @@ async function main() {
     `[HeavyDeployLease] CPU idle ${capacity.idlePercent.toFixed(0)}%; ` +
       `build worker cap ${buildMaxProcs}.`
   );
-  child = spawn(command, commandArgs, {
+  child = diskAdmission.start(diskPolicy, sharedLeaseRoot, () => spawn(command, commandArgs, {
     cwd: process.cwd(),
     env: {
       ...process.env,
@@ -450,7 +452,7 @@ async function main() {
     stdio: 'inherit',
     detached: process.platform !== 'win32',
     shell: process.platform === 'win32' && !/\.exe$/i.test(command),
-  });
+  }));
   child.once('error', error => {
     console.error(`[HeavyDeployLease] Failed to start ${label}: ${error.message}`);
     if (stopping) return;
@@ -494,5 +496,6 @@ main().catch(error => {
   if (child?.pid) { terminate('SIGTERM', error.exitCode || 1); return; }
   if (stopping) return;
   release();
+  if (error.capacityReason) console.error(JSON.stringify(diskAdmission.frame(error)));
   process.exitCode = error.exitCode || 1;
 });

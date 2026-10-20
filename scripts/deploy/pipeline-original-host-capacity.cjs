@@ -51,7 +51,7 @@ function inspect(config){
  const value=decode(r.stdout.trim(),nonce);if(profile(config)?.key!==p.key)throw Error('Original host trust pin changed during capacity probe');cache.set(p.key,value);return value;
 }
 function watch(config,onPressure,minimum){
- if(typeof onPressure!=='function'||!Number.isSafeInteger(minimum)||minimum<25000000000)throw Error('Bounded original-host reserve and pressure handler required');
+ if(typeof onPressure!=='function'||!Number.isSafeInteger(minimum)||minimum<require('./pipeline-disk-budget.cjs').RUNNING_RESERVE_BYTES)throw Error('Bounded original-host reserve and pressure handler required');
  const p=profile(config);if(!p)return Object.assign(()=>Promise.resolve(),{ready:Promise.resolve()});
  let last=inspect(config),buffer='',closed=false,failed=false,streamReady=false,receivedStreamFrame=false,resolveReady,rejectReady,resolveClosed,rejectClosed,killTimer,closeDeadline,pendingCheck;
  const ready=new Promise((resolve,reject)=>{resolveReady=resolve;rejectReady=reject;});ready.catch(()=>{});

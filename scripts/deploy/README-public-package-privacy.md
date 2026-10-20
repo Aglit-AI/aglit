@@ -185,11 +185,13 @@ plugin and reject private Pipeline data in their esbuild input closure, taking
 managed catalogs from the identity-bound runtime profile.
 
 The exact Windows ASAR-unpacked
-`dist-electron/desktop-app/electron/customer-mac-guest-worker.js` additionally
-uses only the eight measured schema sender/recipient, checkout placeholder and
-public-support roles. Its name does not grant Mac-platform scope. Each occurrence
-still requires its unchanged hash-pinned packet, actual release source expression
-and complete compiled context. Other roles and findings in that worker reject.
+`dist-electron/desktop-app/electron/customer-mac-guest-worker.js` and
+`dist-electron/desktop-app/electron/customer-mac-model-admission.js` each use only
+the eight measured schema sender/recipient, checkout placeholder and public-support
+roles through an explicit member-to-role map. Their names do not grant Mac-platform
+scope. Each occurrence still requires its unchanged hash-pinned packet, actual
+release source expression and complete compiled context. Other roles and findings
+in either member reject.
 
 The fixed owned-source and technical roles may also prove their own source-derived
 API module: each reviewed `packages/desktop-app/api/src/<path>.ts` rule maps only

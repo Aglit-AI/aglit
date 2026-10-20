@@ -1,5 +1,6 @@
 import type { components } from '@aglit-ai/types/generated/public-api-types';
 export function parsePackageCdReport(text: string): components['schemas']['PipelinePackageCdReport'];
+export function parseMobileStoreObservations(value: unknown): components['schemas']['PipelineMobileStoreObservation'][];
 export function packageCdGateKey(key: string, targetId: string, stage: string): string;
 export function parsePackageCdGate(text: string | null): components['schemas']['PipelinePackageCdGateValue'];
 export function parsePackageCdGateChange(value: unknown): components['schemas']['PipelinePackageCdGateChange'];

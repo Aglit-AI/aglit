@@ -98,7 +98,7 @@ async function capacity(store) {
 function assertFreeSpace(store) {
   const root = storeRoot(store), disk = fs.statfsSync(root);
   const freeBytes = disk.bavail * disk.bsize;
-  if (!Number.isSafeInteger(freeBytes) || freeBytes < MINIMUM_FREE_BYTES) throw Error('Pipeline disk reserve exhausted; at least 25 GB free is required, including for cache hits');
+  if (!Number.isSafeInteger(freeBytes) || freeBytes < MINIMUM_FREE_BYTES) throw Error('Pipeline disk reserve exhausted; at least 10 GB free is required, including for cache hits');
   return freeBytes;
 }
 async function assertCapacity(store) {

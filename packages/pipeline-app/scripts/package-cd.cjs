@@ -18,6 +18,7 @@ const dispatch = require('./package-cd-dispatcher.cjs');
 const {dispatchReservation,supportsDispatchReservation} = require('./package-cd-dispatch-reservation.cjs');
 const {runCapacityStatus,readCapacityOwnership}=require('./package-cd-capacity-status.cjs');
 const {mobileReleaseCapability,mobileDeploymentArguments}=require('./package-cd-mobile.cjs');
+const {storeObservations}=require('./package-cd-store-observations.cjs');
 const exec = promisify(execFile);
 let workerMode = false;
 
@@ -148,7 +149,7 @@ function publishReport(config) {
   reportPending = pending;
   return pending.finally(() => { if (reportPending === pending) reportPending = undefined; });
 }
-function mobileReaderAvailable(config) {
+function deployedReaderIncludes(config,readerCommit) {
   // The optional report field must not reach the old deployed API parser. A
   // native completed release is authoritative only for its exact integrated
   // source; a later in-flight build retains that last successful receipt.
@@ -157,7 +158,7 @@ function mobileReaderAvailable(config) {
   try {
     const current=targetContext(config,target),state=JSON.parse(fs.readFileSync(current.stateFile,'utf8'));
     if(!/^[a-f0-9]{40}$/.test(state.deployedSha||'')||!Number.isFinite(Date.parse(state.completedAt)))return false;
-    git(current.target.directory,['--no-optional-locks','merge-base','--is-ancestor','74fb272023a5ae725dc2b93a8664474c7bdab38b',state.deployedSha]);
+    git(current.target.directory,['--no-optional-locks','merge-base','--is-ancestor',readerCommit,state.deployedSha]);
     return true;
   }catch{return false;}
 }
@@ -165,7 +166,8 @@ async function writeReport(config) {
   if (!config.report) return;
   // Reporting is best effort: no reporting error may alter or replay a release.
   try {
-    const mobileReaderReady=mobileReaderAvailable(config);
+    const mobileReaderReady=deployedReaderIncludes(config,'74fb272023a5ae725dc2b93a8664474c7bdab38b');
+    const mobileStores=await storeObservations(config,deployedReaderIncludes(config,'3078e71a437607bb3e1e29c74316ba0ad58b8629'));
     const targets = config.targets.filter(target => !target.platform || target.platform === process.platform).map(target => {
       const current = targetContext(config,target), file = current.stateFile;
       const state = fs.existsSync(file) ? JSON.parse(fs.readFileSync(file, 'utf8')) : {};
@@ -186,7 +188,7 @@ async function writeReport(config) {
       for (const [output, input] of Object.entries({sourceCommit:'sha',deployedCommit:'deployedSha',observedCommit:'observedSha',stage:'stage',startedAt:'startedAt',completedAt:'completedAt',failedAt:'failedAt',checkedAt:'checkedAt'})) if (state[input] !== undefined) value[output] = state[input];
       return value;
     });
-    const body = JSON.stringify(parsePackageCdReport(JSON.stringify({ reportedAt: new Date().toISOString(), intervalSeconds: config.intervalSeconds, targets })));
+    const body = JSON.stringify(parsePackageCdReport(JSON.stringify({ reportedAt: new Date().toISOString(), intervalSeconds: config.intervalSeconds, targets,...(mobileStores===undefined?{}:{mobileStores}) })));
     if(config.report.runner){
       parsePackageCdRunnerReport(body);
       const response=await runnerRequest(config.report,'report',{method:'POST',body});
@@ -577,10 +579,13 @@ async function reserveOrReportCapacity({config,configPath,args,reservationId,tar
           const ownership=readCapacityOwnership(config.stateDirectory,[...new Set(nativeTargets.map(dispatch.canonicalPackageOwner))]);
           dispatchJournal={snapshot:owner=>({active:ownership.get(owner)})};
           // Capacity deferral must not stale the dashboard. This owner refreshes
-          // only gates/recovery metadata and reports existing committed state.
-          // It never observes Git, reconciles journals or admits package work.
+          // only read-only queue/source metadata and existing committed state.
+          // ls-remote can keep New build available without fetching objects,
+          // moving source/refs, reconciling journals or admitting package work.
           await Promise.all(targets.map(async target=>{
-            const [gates]=await Promise.all([Promise.all(['build',...target.stages].map(stage=>readGate(config,target,stage))),readRecovery(config,target)]);
+            const current=targetContext(config,target);
+            const [gates]=await Promise.all([Promise.all(['build',...target.stages].map(stage=>readGate(config,target,stage))),readRecovery(config,target),
+              freshBuild.supported(config,target)&&(!current.record||canRequeueBuild(current))?readBuildCurrent(config,target):undefined]);
             gateReports.set(target.id,gates);
           }));
           await publishReport(config);

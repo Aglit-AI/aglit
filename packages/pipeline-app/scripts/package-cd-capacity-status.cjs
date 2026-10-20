@@ -67,9 +67,10 @@ function acquireStatusLock(stateDirectory) {
 }
 
 /** Status-only capacity fallback, after normal dispatch admission was refused.
- * publish must only read committed state, refresh read-only gates/recovery, and
- * write the existing public status report. It must not reconcile journals,
- * observe/fetch source, claim intents, change target state or run commands.
+ * publish may read committed state, gates/recovery/intents and remote HEAD
+ * metadata, and write the existing public status report. It must not fetch Git
+ * objects, move source/refs, reconcile journals, claim intents, change target
+ * state or run package commands.
  * The real singleton runner lock excludes a simultaneous mutating coordinator.
  * Actual package commands retain their unchanged storage.run guards/watchers. */
 async function runCapacityStatus({ config, publish, watch = false, shouldStop = () => false }) {
