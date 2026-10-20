@@ -337,14 +337,21 @@ function createPackageDispatcher({ configPath, scriptPath, stateDirectory, targe
     if (inFlight.size) return true;
     return packageOwners.some(owner => {
       const current = journal.snapshot(owner);
-      if (current.active) return ['starting','running'].includes(current.active.status);
+      if (current.active) return ['starting','running','held','interrupted'].includes(current.active.status);
       return current.pending !== null || current.latest?.status === 'busy';
+    });
+  }
+  function hasUnclosedWork() {
+    return packageOwners.some(owner => {
+      const active = journal.snapshot(owner).active;
+      return active && ['starting','running','held','interrupted'].includes(active.status);
     });
   }
   return {
     journal,
     tick,
     hasWork,
+    hasUnclosedWork,
     get settled() { return !hasWork(); },
     start() {
       if (stopping || closed) throw Error('Package dispatcher is draining');
@@ -352,19 +359,28 @@ function createPackageDispatcher({ configPath, scriptPath, stateDirectory, targe
       return tick();
     },
     activeOwners() { return [...inFlight.keys()]; },
-    /** Graceful drain never signals native children or cancels an active job. */
+    /** Keep the real reservation until every admitted workflow has a durable
+     * closure. A lost parent/child or held native outcome is not permission to
+     * release custody. Protected reconciliation must settle that exact record;
+     * this wait never infers closure from PID absence or signals any process. */
     async drain() {
+      if (closed) return;
       stopping = true;
       if (timer) { clearInterval(timer); timer = undefined; }
       await pendingTick;
-      await Promise.all([...inFlight.values()].map(worker => worker.done));
+      while (inFlight.size || hasUnclosedWork()) {
+        const owned = [...inFlight.values()].map(worker => worker.done);
+        const interval = new Promise(resolve => setTimeout(resolve,1000));
+        if (owned.length) await Promise.race([Promise.all(owned),interval]);
+        else await interval;
+      }
     },
     async close() {
       if (closed) return;
       stopping = true;
       if (timer) { clearInterval(timer); timer = undefined; }
       await pendingTick;
-      if (inFlight.size) throw Error('Drain active package workflows before close');
+      if (inFlight.size || hasUnclosedWork()) throw Error('Drain or reconcile unclosed package workflows before close');
       journal.close(); closed = true;
     },
   };
