@@ -29,6 +29,12 @@ NATIVE = HERE / 'customer-factory-export-native.cjs'
 RAW_FLOOR = 32 * 1024 ** 3
 ARCHIVE_LIMIT = 64 * 1024 ** 3
 STAGE = 'input'
+# Exact shared-admin-v1 policy installed by the source-bound v3 offline installer.
+# The reused legacy guard context retains its original AllowUsers aglit policy.
+SHARED_ADMIN_SSH_POLICY = ("HostKey /etc/ssh/ssh_host_ed25519_key\nAllowUsers admin\nAuthenticationMethods publickey\n"
+                         "PubkeyAuthentication yes\nPasswordAuthentication no\nKbdInteractiveAuthentication no\nPermitRootLogin no\n"
+                         "PermitUserEnvironment no\nPermitUserRC no\nAllowAgentForwarding no\nX11Forwarding no\n"
+                         "Subsystem sftp /usr/libexec/sftp-server\n").encode()
 
 
 def record(ctx, custody, file, expected, maximum=65536, root=False):
@@ -344,7 +350,7 @@ def run(argv):
         standalone_sha = sha(ctx['read'](custody.hold(native_bundle / 'Contents/Resources' / STANDALONE_RECEIPT, maximum=65536), 65536))
         recipe = sha(json.dumps({'source': SOURCES, 'standaloneWorkerAdmissionSha256': standalone_sha,
             'vendor': ctx['VENDOR_COMMIT'], 'vendorCode': ctx['VENDOR_CODE'], 'boot': sha(boot), 'sshService': sha(ssh),
-            'sshPolicy': sha(ctx['SSH_POLICY'])}, sort_keys=True).encode())
+            'sshPolicy': sha(SHARED_ADMIN_SSH_POLICY)}, sort_keys=True).encode())
         require(recipe == offline['factoryRecipeSha256'] and standalone_sha == offline['standaloneWorkerAdmissionSha256'], 'source')
         manifest = {'kind': 'aglit-customer-mac-pristine-factory-v3', 'setupMode': 'pristine-first-boot', 'credentialPolicy': POLICY,
             'factoryId': offline['factoryId'], 'factoryMac': configuration['macAddress'], 'factoryVZIdentifierSha256': sha(identifier),
@@ -352,14 +358,14 @@ def run(argv):
             'workerSha256': sha(binaries['customer-guest-enrollment']),
             'workerSchemaSha256': SOURCES['scripts/vm/mac/customer-guest-pristine-enrollment-v3.schema.json'],
             'guestAgentSourceCommit': ctx['VENDOR_COMMIT'], 'guestAgentSha256': sha(binaries['tart-guest-agent']),
-            'servicePlistSha256': sha(boot), 'sshServicePlistSha256': sha(ssh), 'sshConfigSha256': sha(ctx['SSH_POLICY']), 'factoryRecipeSha256': recipe}
+            'servicePlistSha256': sha(boot), 'sshServicePlistSha256': sha(ssh), 'sshConfigSha256': sha(SHARED_ADMIN_SSH_POLICY), 'factoryRecipeSha256': recipe}
         files = {'usr/local/libexec/aglit-customer/customer-guest-enrollment': sha(binaries['customer-guest-enrollment']),
             'usr/local/libexec/aglit-customer/tart-guest-agent': sha(binaries['tart-guest-agent']),
             'usr/local/libexec/aglit-customer/customer-guest-pristine-enrollment-v3.schema.json': manifest['workerSchemaSha256'],
             'Library/LaunchDaemons/ai.aglit.customer-bootstrap.plist': sha(boot),
             'Library/LaunchDaemons/ai.aglit.customer-ssh.plist': sha(ssh),
             'private/var/db/aglit-customer-factory/manifest.json': sha(json.dumps(manifest, separators=(',', ':')).encode() + b'\n'),
-            'private/etc/ssh/aglit_customer_sshd_config': sha(ctx['SSH_POLICY'])}
+            'private/etc/ssh/aglit_customer_sshd_config': sha(SHARED_ADMIN_SSH_POLICY)}
         require(files == offline['files'], 'source')
         custody.stable()
         result = {'kind': 'aglit-customer-mac-factory-export-v1', 'state': 'admitted-plan', 'toolingSourceCommit': input['toolingSourceCommit'],
