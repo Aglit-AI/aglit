@@ -53,26 +53,22 @@ function returnedSecretVersion(output,name){
   const matches=[...text.matchAll(/^\s*✨ Success! Created version ([a-f0-9-]{36}) with secret ([A-Z0-9_]+)\.\s*$/gm)];
   if(matches.length!==1||!proof.uuid.test(matches[0][1])||matches[0][2]!==name)proof.fail();return matches[0][1];
 }
-function uploadSession(file,args){
-  const held=required(file),rows=held.bytes.toString('utf8').trim().split(/\r?\n/).map(line=>JSON.parse(line));
-  if(rows.length!==1||rows[0].type!=='wrangler-session'||rows[0].version!==1||rows[0].wrangler_version!=='4.113.0'||!proof.equal(rows[0].command_line_args,args))proof.fail();return held;
-}
 const deploymentArgs=worker=>['deploy',worker.bundle.replace('packages/public-api/',''),'--no-bundle','--config',worker.config];
 const secretArgs=(worker,name)=>['versions','secret','put',name,'--config',worker.config];
 const versionArgs=(worker,id)=>['versions','deploy',id+'@100%','--yes','--config',worker.config];
 async function run(args,credential,outputFile,logFile,input){
   const manager=nativePackageManager('pnpm');
-  for(const file of [outputFile,...(input===undefined?[logFile]:[])]){const fd=fs.openSync(file,fs.constants.O_WRONLY|fs.constants.O_CREAT|fs.constants.O_EXCL|(fs.constants.O_NOFOLLOW||0),0o600);fs.closeSync(fd);}
+  for(const file of input===undefined?[outputFile,logFile]:[]){const fd=fs.openSync(file,fs.constants.O_WRONLY|fs.constants.O_CREAT|fs.constants.O_EXCL|(fs.constants.O_NOFOLLOW||0),0o600);fs.closeSync(fd);}
   const log=input===undefined?fs.openSync(logFile,fs.constants.O_WRONLY|(fs.constants.O_NOFOLLOW||0)):undefined;
   const stdout=[];let size=0,overflow=false;
   try{
     await new Promise((resolve,reject)=>{
       const child=spawn(manager.executable,[...manager.args,'exec','wrangler',...args],{cwd:proof.packageRoot,shell:false,windowsHide:true,stdio:input===undefined?['ignore',log,log]:['pipe','pipe','pipe'],
-        env:{...process.env,CLOUDFLARE_API_TOKEN:credential,WRANGLER_OUTPUT_FILE_PATH:outputFile,WRANGLER_OUTPUT_FILE_DIRECTORY:undefined,WRANGLER_LOG:'log',WRANGLER_LOG_SANITIZE:'true',FORCE_COLOR:'0'}});
+        env:{...process.env,CLOUDFLARE_API_TOKEN:credential,WRANGLER_OUTPUT_FILE_PATH:input===undefined?outputFile:undefined,WRANGLER_OUTPUT_FILE_DIRECTORY:undefined,WRANGLER_LOG:'log',WRANGLER_LOG_SANITIZE:'true',FORCE_COLOR:'0'}});
       let failure;child.once('error',error=>{failure=error;});child.once('close',(code,signal)=>!failure&&code===0&&signal===null?resolve():reject(Error('Original Wrangler command did not complete; preserve its intent')));
       if(input!==undefined){
-        // Never persist raw secret-command output, even a provider error. Only
-        // the exact returned UUID/name line survives successful native closure.
+        // Never request raw secret-command NDJSON or persist its stdout/stderr,
+        // even a provider error. Only its returned UUID/name line survives close.
         child.stdout.on('data',chunk=>{size+=chunk.length;if(size<=65536)stdout.push(chunk);else overflow=true;});
         child.stderr.on('data',()=>{});child.stdin.on('error',()=>{});child.stdin.end(input);
       }
@@ -122,7 +118,7 @@ async function beginPublication(){
     if(!proof.equal(previous,await proof.active(worker,credential,deadline)))proof.fail();
     const paths=stepFiles(capsule,number),start=Date.now();
     const admitted=write(paths.intent,{kind:'aglit-public-api-production-step-v1',id,number,action,config,secretName:name??null,sourceCommit:snapshot.sourceCommit,startedAt:start,before:previous});
-    let versionId,copySha256=null,uploadSha256=null,uploadOutputSha256=null;
+    let versionId,copySha256=null,uploadSha256=null;
     if(action==='deploy'){
       console.log('[public-api-publication] Deploying '+worker.name);
       await run(deploymentArgs(worker),credential,paths.output,paths.log);
@@ -130,17 +126,17 @@ async function beginPublication(){
     }else{
       console.log('[public-api-publication] Updating configured secret for '+worker.name);
       await run(secretArgs(worker,name),credential,paths.upload,paths.uploadLog,value);
-      const uploaded=secretVersion(paths.uploadLog,name);versionId=uploaded.id;uploadSha256=uploaded.held.sha256;uploadOutputSha256=uploadSession(paths.upload,secretArgs(worker,name)).sha256;
+      const uploaded=secretVersion(paths.uploadLog,name);versionId=uploaded.id;uploadSha256=uploaded.held.sha256;
       copySha256=await secretCopy(worker,previous,versionId,name,credential,deadline);
       unchanged();if(!proof.equal(previous,await proof.active(worker,credential,deadline)))proof.fail();
       // Persist the exact returned version before admitting its activation.
-      write(path.join(capsule,'step-'+String(number).padStart(2,'0')+'.version.json'),{id,number,versionId,uploadSha256,uploadOutputSha256,copySha256});
+      write(path.join(capsule,'step-'+String(number).padStart(2,'0')+'.version.json'),{id,number,versionId,uploadSha256,copySha256});
       await run(versionArgs(worker,versionId),credential,paths.output,paths.log);
     }
     const command=output(paths.output,action==='deploy'?'deploy':'version-deploy',worker,action==='deploy'?deploymentArgs(worker):versionArgs(worker,versionId));
     const observed=await proof.inspect(worker,null,credential,deadline),end=Date.now();
     if(observed.versionId!==versionId||action==='secret'&&observed.deploymentId!==command.record.deployment_id)proof.fail();changedWithin(previous,observed,start,end);
-    unchanged();const result=write(paths.result,{kind:'aglit-public-api-production-result-v1',id,number,intentSha256:admitted.sha256,finishedAt:end,versionId,after:observed,outputSha256:command.held.sha256,uploadSha256,uploadOutputSha256,copySha256});
+    unchanged();const result=write(paths.result,{kind:'aglit-public-api-production-result-v1',id,number,intentSha256:admitted.sha256,finishedAt:end,versionId,after:observed,outputSha256:command.held.sha256,uploadSha256,copySha256});
     active.set(worker.name,observed);steps.push({number,action,config,secretName:name??null,intentSha256:admitted.sha256,resultSha256:result.sha256});
   }
   return {
@@ -179,14 +175,14 @@ async function verifyProduction(){
     if(!worker||step.number!==number||number<=4&&(step.action!=='deploy'||value.snapshot.workers[index]!==worker||step.secretName!==null)||number>4&&(step.action!=='secret'||!secretNames[step.config]?.includes(step.secretName)||seen.has(step.config+':'+step.secretName)))proof.fail();
     seen.add(step.config+':'+step.secretName);
     const admitted=required(paths.intent),input=json(admitted.bytes),result=required(paths.result),saved=json(result.bytes);
-    proof.closed(input,['kind','id','number','action','config','secretName','sourceCommit','startedAt','before']);proof.closed(saved,['kind','id','number','intentSha256','finishedAt','versionId','after','outputSha256','uploadSha256','uploadOutputSha256','copySha256']);
+    proof.closed(input,['kind','id','number','action','config','secretName','sourceCommit','startedAt','before']);proof.closed(saved,['kind','id','number','intentSha256','finishedAt','versionId','after','outputSha256','uploadSha256','copySha256']);
     if(admitted.sha256!==step.intentSha256||result.sha256!==step.resultSha256||input.kind!=='aglit-public-api-production-step-v1'||input.id!==value.id||input.number!==number||input.action!==step.action||input.config!==step.config||input.secretName!==step.secretName||input.sourceCommit!==value.sourceCommit||!proof.equal(input.before,active.get(worker.name))||saved.kind!=='aglit-public-api-production-result-v1'||saved.id!==value.id||saved.number!==number||saved.intentSha256!==admitted.sha256||!proof.uuid.test(saved.versionId||'')||saved.after.versionId!==saved.versionId)proof.fail();
     if(input.startedAt<value.startedAt||saved.finishedAt>value.completedAt)proof.fail();changedWithin(input.before,saved.after,input.startedAt,saved.finishedAt);
     const command=output(paths.output,step.action==='deploy'?'deploy':'version-deploy',worker,step.action==='deploy'?deploymentArgs(worker):versionArgs(worker,saved.versionId));
-    if(command.held.sha256!==saved.outputSha256||step.action==='deploy'&&(command.record.version_id!==saved.versionId||saved.uploadSha256!==null||saved.uploadOutputSha256!==null||saved.copySha256!==null)||step.action==='secret'&&command.record.deployment_id!==saved.after.deploymentId)proof.fail();
+    if(command.held.sha256!==saved.outputSha256||step.action==='deploy'&&(command.record.version_id!==saved.versionId||saved.uploadSha256!==null||saved.copySha256!==null)||step.action==='secret'&&command.record.deployment_id!==saved.after.deploymentId)proof.fail();
     if(step.action==='secret'){
       const uploaded=secretVersion(paths.uploadLog,step.secretName),versionFile=required(path.join(capsule,'step-'+String(number).padStart(2,'0')+'.version.json'));
-      if(uploaded.id!==saved.versionId||uploaded.held.sha256!==saved.uploadSha256||uploadSession(paths.upload,secretArgs(worker,step.secretName)).sha256!==saved.uploadOutputSha256||!proof.equal(json(versionFile.bytes),{id:value.id,number,versionId:saved.versionId,uploadSha256:saved.uploadSha256,uploadOutputSha256:saved.uploadOutputSha256,copySha256:saved.copySha256})||await secretCopy(worker,input.before,saved.versionId,step.secretName,credential,deadline)!==saved.copySha256)proof.fail();
+      if(uploaded.id!==saved.versionId||uploaded.held.sha256!==saved.uploadSha256||!proof.equal(json(versionFile.bytes),{id:value.id,number,versionId:saved.versionId,uploadSha256:saved.uploadSha256,copySha256:saved.copySha256})||await secretCopy(worker,input.before,saved.versionId,step.secretName,credential,deadline)!==saved.copySha256)proof.fail();
     }
     active.set(worker.name,saved.after);
   }
