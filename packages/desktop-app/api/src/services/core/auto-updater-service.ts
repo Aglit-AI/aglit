@@ -1331,14 +1331,14 @@ export class AutoUpdaterService extends EventEmitter {
     return asset;
   }
 
-  private async performManagedUpdateCheck(): Promise<void> {
+  private async performManagedUpdateCheck(publicMetadata?: DesktopReleaseMetadata | null): Promise<void> {
     if (!(await this.ensureCustomFeedAuthHeaders())) {
       return;
     }
 
     try {
       this.emitCheckingForUpdate();
-      const metadata = await this.fetchSecureReleaseMetadata();
+      const metadata = publicMetadata ?? await this.fetchSecureReleaseMetadata();
       if (!metadata) {
         throw new Error('Secure desktop update metadata is unavailable.');
       }
@@ -2152,9 +2152,14 @@ export class AutoUpdaterService extends EventEmitter {
       return;
     }
 
-    if (this.publicGithubFeedActive && !this.isManagedSupervisedRuntimeUpdate()) {
+    let publicMetadata: DesktopReleaseMetadata | null | undefined;
+    if (this.publicGithubFeedActive) {
       try {
-        await this.fetchSecureReleaseMetadata();
+        publicMetadata = await this.fetchSecureReleaseMetadata();
+        // Continue polling while an update waits to install. Keep that staged
+        // version intact unless the public receipt offers a newer version.
+        if (this.updateDownloaded && this.availableVersion && publicMetadata &&
+            this.compareVersions(this.resolveManagedUpdateVersion(publicMetadata), this.availableVersion) <= 0) return;
       } catch (error) {
         this.emitUpdateError(this.toError(error));
         return;
@@ -2162,7 +2167,7 @@ export class AutoUpdaterService extends EventEmitter {
     }
 
     if (this.isManagedSupervisedRuntimeUpdate()) {
-      await this.performManagedUpdateCheck();
+      await this.performManagedUpdateCheck(publicMetadata);
       return;
     }
 
@@ -2607,10 +2612,10 @@ export class AutoUpdaterService extends EventEmitter {
 
     if (!this.updateCheckTimer) {
       this.updateCheckTimer = setInterval(() => {
-        if (this.isDownloadingUpdate || this.updateDownloaded) return;
+        if (this.isDownloadingUpdate) return;
         void this.checkForUpdates().then(async () => {
           if (this.publicGithubFeedActive && this.availableUpdateInfo && !this.updateDownloaded && !this.isDownloadingUpdate && this.shouldAllowAutoDownload()) {
-            this.autoInstallAfterDownload = this.shouldAutoInstallAfterDownload(false);
+            this.autoInstallAfterDownload = this.shouldAutoInstallAfterDownload(false, true);
             await this.downloadUpdate();
           }
         }).catch(error => this.emitUpdateError(this.toError(error)));
@@ -2646,9 +2651,9 @@ export class AutoUpdaterService extends EventEmitter {
     return text.includes('<!-- REQUIRED_UPDATE -->');
   }
 
-  private shouldAutoInstallAfterDownload(_runningInDev: boolean): boolean {
+  private shouldAutoInstallAfterDownload(_runningInDev: boolean, periodic = false): boolean {
     if (this.isWindowsGenerationRuntimeUpdate()) return false;
-    if (this.isManagedSupervisedRuntimeUpdate()) {
+    if (this.isManagedSupervisedRuntimeUpdate() && !periodic) {
       return true;
     }
 
