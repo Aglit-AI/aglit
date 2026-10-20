@@ -1,5 +1,4 @@
 param(
-  [Parameter(Mandatory = $true)]
   [string]$VmName,
   [string]$GuestUser = 'aglit',
   [string]$GuestPassword = 'REDACTED_GUEST_PASSWORD',
@@ -25,10 +24,127 @@ param(
   [switch]$MemoryPlanOnly,
   [int]$TargetDiskSizeGb = 200,
   [int]$TargetDisplayWidth = 1440,
-  [int]$TargetDisplayHeight = 900
+  [int]$TargetDisplayHeight = 900,
+  [switch]$StageManagedVBoxEmployeeRestore,
+  [switch]$ManagedVBoxEmployeeRestore,
+  [switch]$ManagedVBoxEmployeePrepare,
+  [string]$PrepareOperationId = '',
+  [string]$PrepareRequestSha256 = '',
+  [string]$RestoreOperationId = '',
+  [string]$RestoreRequestSha256 = '',
+  [string]$ExpectedHostSourceCommit = '',
+  [string]$ExpectedHostExecutableSha256 = '',
+  [string]$ExpectedHostAsarSha256 = '',
+  [string]$ExpectedHostEntrySha256 = '',
+  [string]$ExpectedHostAssetsSha256 = '',
+  [switch]$AllowUnsignedManagedHost
 )
 
 $ErrorActionPreference = 'Stop'
+if(@($args).Count){throw 'Unknown managed Windows bootstrap arguments'}
+
+# Preparation is a distinct, capability-gated installed Host operation. An old
+# binary must fail before launch, never interpret the unknown flag as normal UI.
+$prepareArguments=@('ManagedVBoxEmployeePrepare','PrepareOperationId','PrepareRequestSha256','ExpectedHostSourceCommit','ExpectedHostExecutableSha256','ExpectedHostAsarSha256','ExpectedHostEntrySha256','ExpectedHostAssetsSha256','AllowUnsignedManagedHost')
+if($ManagedVBoxEmployeePrepare){
+ foreach($name in $PSBoundParameters.Keys){if($name -cnotin $prepareArguments){throw 'Managed VBox preparation cannot be combined with restoration or legacy bootstrap arguments'}}
+ if($PrepareOperationId -cnotmatch '^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$' -or $PrepareRequestSha256 -cnotmatch '^[a-f0-9]{64}$' -or $ExpectedHostAssetsSha256 -cnotmatch '^[a-f0-9]{64}$'){throw 'Exact protected preparation selector and reviewed Host capability digest required'}
+ . (Join-Path $PSScriptRoot 'managed-windows-employee-restore-source.ps1')
+ $hostAssets=$null;$child=$null;$childStarted=$false
+ try{
+  $hostAssets=Assert-ManagedEmployeeHostAssets $ExpectedHostSourceCommit $ExpectedHostExecutableSha256 $ExpectedHostAsarSha256 $ExpectedHostEntrySha256 ([bool]$AllowUnsignedManagedHost) 'prepare' $ExpectedHostAssetsSha256
+  Assert-ManagedEmployeeNeed ($hostAssets.prepareSelectorVersion -eq 1)
+  $op=Join-Path (Join-Path ([Environment]::GetFolderPath('CommonApplicationData')) 'Aglit AI Host Controller\managed\employee-prepares') $PrepareOperationId
+  $planFile=Join-Path $op 'plan.json';$planLease=[AglitEmployeeRestoreCustody+SourceFile]::new($planFile,$hostAssets.sid,16384);$hostAssets.holds.Add($planLease)
+  Assert-ManagedEmployeeNeed ($planLease.proof.sha256 -ceq $PrepareRequestSha256)
+  $plan=Read-ManagedEmployeeJson $planFile $hostAssets.sid 3 $PrepareRequestSha256
+  Assert-ManagedEmployeeClosed $plan 'deviceId,hostBinding,image,kind,operationId,originalHostDns,originalVmId,originalVmName,publicKeyFingerprint,registrySha256,retiredEnrollmentSha256,runtimeSid,version'
+  Assert-ManagedEmployeeClosed $plan.image 'bytes,sha256'
+  Assert-ManagedEmployeeNeed (($plan.version -is [int] -or $plan.version -is [long]) -and $plan.version -eq 1 -and $plan.kind -ceq 'aglit-managed-windows-employee-prepare-plan-v1' -and $plan.operationId -ceq $PrepareOperationId -and $plan.runtimeSid -ceq $hostAssets.sid)
+  foreach($name in @('kind','operationId','deviceId','hostBinding','runtimeSid','originalHostDns','originalVmId','originalVmName','retiredEnrollmentSha256','registrySha256','publicKeyFingerprint')){Assert-ManagedEmployeeNeed ($plan.$name -is [string])}
+  Assert-ManagedEmployeeNeed ($plan.deviceId -cmatch '^[a-f0-9]{16}$' -and $plan.hostBinding -cmatch '^customer-windows:[a-f0-9]{64}$' -and $plan.runtimeSid.Length -le 128 -and $plan.runtimeSid -cmatch '^S-1-5-21-(?:[0-9]+-){3}[0-9]+$' -and $plan.originalHostDns.Length -le 253 -and $plan.originalHostDns -cmatch '^[a-z0-9-]+\.tail[a-z0-9]+\.ts\.net$' -and $plan.originalVmId -cmatch '^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$' -and $plan.originalVmName -cmatch '^[A-Za-z0-9][A-Za-z0-9 ._-]{0,99}$')
+  foreach($value in @($plan.retiredEnrollmentSha256,$plan.registrySha256,$plan.publicKeyFingerprint,$plan.image.sha256)){Assert-ManagedEmployeeNeed ($value -is [string] -and $value -cmatch '^[a-f0-9]{64}$')}
+  Assert-ManagedEmployeeNeed (($plan.image.bytes -is [int] -or $plan.image.bytes -is [long]) -and $plan.image.bytes -ge 1073741824 -and $plan.image.bytes -le 17179869184)
+  # This only reads an acknowledgment already written after real human
+  # confirmation. Preparation never manufactures licensing consent.
+  $ackFile=Join-Path $op 'windows-license-acknowledgment.json';$ackLease=[AglitEmployeeRestoreCustody+SourceFile]::new($ackFile,$hostAssets.sid,16384);$hostAssets.holds.Add($ackLease)
+  $ack=Read-ManagedEmployeeJson $ackFile $hostAssets.sid 3
+  Assert-ManagedEmployeeClosed $ack 'imageSha256,kind,operationId,version,windowsLicenseConfirmed'
+  foreach($value in @($ack.kind,$ack.operationId,$ack.imageSha256)){Assert-ManagedEmployeeNeed ($value -is [string])}
+  Assert-ManagedEmployeeNeed (($ack.version -is [int] -or $ack.version -is [long]) -and $ack.version -eq 1 -and $ack.kind -ceq 'aglit-managed-windows-employee-windows-license-acknowledgment-v1' -and $ack.operationId -ceq $PrepareOperationId -and $ack.imageSha256 -ceq $plan.image.sha256 -and $ack.windowsLicenseConfirmed -is [bool] -and $ack.windowsLicenseConfirmed)
+  $target=Split-Path -Parent $hostAssets.exe
+  if(@(Get-CimInstance Win32_Process -OperationTimeoutSec 5 -ErrorAction Stop|Where-Object {$_.ExecutablePath -and $_.ExecutablePath.StartsWith($target+'\',[StringComparison]::OrdinalIgnoreCase) -or !$_.ExecutablePath -and $_.Name -ceq 'Aglit AI.exe'}).Count){throw 'Existing or unobservable installed Host must remain preserved; preparation requires a new exclusive native owner'}
+  foreach($lease in $hostAssets.holds){$lease.Current()}
+  $selector=[ordered]@{version=1;kind='aglit-managed-windows-employee-prepare-selector-v1';operationId=$PrepareOperationId;requestSha256=$PrepareRequestSha256}
+  $encoded=[Convert]::ToBase64String([Text.UTF8Encoding]::new($false).GetBytes(($selector|ConvertTo-Json -Compress))).TrimEnd('=').Replace('+','-').Replace('/','_')
+  if(-not ('AglitManagedPreparationOutput' -as [type])){
+   Add-Type -TypeDefinition @'
+using System;using System.IO;using System.Text;using System.Threading.Tasks;
+public static class AglitManagedPreparationOutput {
+ public static async Task<string> Read(StreamReader source,int maximum){var value=new StringBuilder();var buffer=new char[4096];int count;while((count=await source.ReadAsync(buffer,0,buffer.Length))>0){if(value.Length+count>maximum)throw new InvalidOperationException("Bounded native preparation result required");value.Append(buffer,0,count);}return value.ToString();}
+}
+'@
+  }
+  $start=[Diagnostics.ProcessStartInfo]::new();$start.FileName=$hostAssets.exe;$start.Arguments='--aglit-managed-windows-employee-prepare='+$encoded;$start.UseShellExecute=$false;$start.CreateNoWindow=$true;$start.RedirectStandardOutput=$true;$start.RedirectStandardError=$true
+  $child=[Diagnostics.Process]::new();$child.StartInfo=$start
+  if(!$child.Start()){throw 'Installed supported native preparation owner could not start'}
+  $childStarted=$true
+  $output=[AglitManagedPreparationOutput]::Read($child.StandardOutput,1048576);$errors=[AglitManagedPreparationOutput]::Read($child.StandardError,16384)
+  $timedOut=!$child.WaitForExit(3600000)
+  if($timedOut){
+   # Retain the immutable files until that exact child naturally closes. Do not
+   # kill a still-installing guest, release custody early or launch a retry.
+   [Console]::Error.WriteLine('Original preparation exceeds its observation window; awaiting native owner closure without retry or termination')
+   $child.WaitForExit()
+  }
+  if($timedOut -or $child.ExitCode -ne 0 -or !$output.Wait(2000) -or !$errors.Wait(2000)){throw 'Original native preparation failed or remains unresolved; preserve its exact operation'}
+  foreach($lease in $hostAssets.holds){$lease.Current()}
+  $raw=$output.GetAwaiter().GetResult();[AglitEmployeeRestoreCustody]::UniqueObjectKeys($raw);$observed=$raw|ConvertFrom-Json
+  Assert-ManagedEmployeeClosed $observed 'deviceId,enrollment,kind,operationId,originalVmId,version'
+  foreach($value in @($observed.kind,$observed.operationId,$observed.deviceId,$observed.originalVmId)){Assert-ManagedEmployeeNeed ($value -is [string])}
+  Assert-ManagedEmployeeClosed $observed.enrollment 'enrollmentRevision,guestHardwareId,guestSid,hostBinding,installationId,kind,vmId'
+  Assert-ManagedEmployeeNeed (($observed.version -is [int] -or $observed.version -is [long]) -and $observed.version -eq 1 -and $observed.kind -ceq 'aglit-managed-windows-employee-prepare-observed-v1' -and $observed.operationId -ceq $PrepareOperationId -and $observed.deviceId -ceq $plan.deviceId -and $observed.originalVmId -ceq $plan.originalVmId)
+  $owner=$observed.enrollment;foreach($property in $owner.PSObject.Properties){Assert-ManagedEmployeeNeed ($property.Value -is [string])}
+  $v4='^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$'
+  Assert-ManagedEmployeeNeed ($owner.kind -ceq 'customer-windows-local-guest-owner-v1' -and $owner.hostBinding -ceq $plan.hostBinding -and $owner.vmId -ceq ('aglit-'+$owner.guestHardwareId) -and $owner.guestHardwareId -cmatch $v4 -and $owner.guestHardwareId -cne $plan.originalVmId -and $owner.installationId -cmatch $v4 -and $owner.enrollmentRevision -cmatch $v4 -and $owner.guestSid.Length -le 128 -and $owner.guestSid -cmatch '^S-1-5-21-(?:[0-9]+-){3}[0-9]+$')
+  [Console]::Write($raw)
+ }finally{
+  if($childStarted -and !$child.HasExited){[Console]::Error.WriteLine('Original native preparation still owns its operation; retaining custody until its natural exit');$child.WaitForExit()}
+  if($child){$child.Dispose()};if($hostAssets){foreach($lease in $hostAssets.holds){$lease.Dispose()}}
+ }
+ return
+}
+if(@($PSBoundParameters.Keys|Where-Object {$_ -cin @('PrepareOperationId','PrepareRequestSha256','ExpectedHostAssetsSha256')}).Count){throw 'Preparation arguments require their explicit native preparation mode'}
+
+# This mode exits before credential construction, Hyper-V discovery, memory/disk
+# changes or any legacy development bootstrap. It never launches an old Host as
+# a fallback when that binary does not implement the closed native operation.
+$restoreArguments=@('StageManagedVBoxEmployeeRestore','ManagedVBoxEmployeeRestore','RestoreOperationId','RestoreRequestSha256','ExpectedHostSourceCommit','ExpectedHostExecutableSha256','ExpectedHostAsarSha256','ExpectedHostEntrySha256','AllowUnsignedManagedHost')
+if($StageManagedVBoxEmployeeRestore -or $ManagedVBoxEmployeeRestore){
+ if($StageManagedVBoxEmployeeRestore -and $ManagedVBoxEmployeeRestore){throw 'Choose one original employee restoration operation'}
+ foreach($name in $PSBoundParameters.Keys){if($name -cnotin $restoreArguments){throw 'Managed VBox restoration cannot be combined with legacy bootstrap arguments'}}
+ if(!$RestoreOperationId -or $StageManagedVBoxEmployeeRestore -and $RestoreRequestSha256 -or $ManagedVBoxEmployeeRestore -and $RestoreRequestSha256 -cnotmatch '^[a-f0-9]{64}$'){throw 'Exact protected original employee restore selector required'}
+ . (Join-Path $PSScriptRoot 'managed-windows-employee-restore-source.ps1')
+ $hostAssets=Assert-ManagedEmployeeHostAssets $ExpectedHostSourceCommit $ExpectedHostExecutableSha256 $ExpectedHostAsarSha256 $ExpectedHostEntrySha256 ([bool]$AllowUnsignedManagedHost)
+ if($StageManagedVBoxEmployeeRestore){Stage-ManagedWindowsEmployeeRestore $RestoreOperationId $hostAssets|ConvertTo-Json -Depth 8 -Compress;return}
+ $op=Get-ManagedEmployeeOperation $RestoreOperationId
+ $plan=Read-ManagedEmployeeJson (Join-Path $op 'plan.json') $hostAssets.sid 3 $RestoreRequestSha256
+ Assert-ManagedEmployeeNeed ($plan.operationId -ceq $RestoreOperationId -and $plan.binding.runtimeSid -ceq $hostAssets.sid)
+ $selector=[ordered]@{version=1;kind='aglit-managed-windows-employee-restore-selector-v1';operationId=$RestoreOperationId;requestSha256=$RestoreRequestSha256}
+ $encoded=[Convert]::ToBase64String([Text.UTF8Encoding]::new($false).GetBytes(($selector|ConvertTo-Json -Compress))).TrimEnd('=').Replace('+','-').Replace('/','_')
+ $start=[Diagnostics.ProcessStartInfo]::new();$start.FileName=$hostAssets.exe;$start.Arguments='--aglit-managed-windows-employee-restore='+$encoded;$start.UseShellExecute=$false;$start.CreateNoWindow=$true;$start.RedirectStandardOutput=$true;$start.RedirectStandardError=$true
+ $child=[Diagnostics.Process]::new();$child.StartInfo=$start
+ try{
+  if(!$child.Start()){throw 'Installed supported native restoration owner could not start'}
+  $output=$child.StandardOutput.ReadToEndAsync();$errors=$child.StandardError.ReadToEndAsync()
+  if(!$child.WaitForExit(14400000)){throw 'Original restoration outcome remains unresolved; preserve its operation and native owner'}
+  if($child.ExitCode -ne 0 -or !$output.Wait(2000) -or !$errors.Wait(2000) -or $output.Result.Length -gt 1048576){throw 'Original native restoration failed or remains unresolved; preserve its exact operation'}
+  [Console]::Write($output.Result)
+ }finally{if($child.HasExited){$child.Dispose()}}
+ return
+}
+if(@($PSBoundParameters.Keys|Where-Object {$_ -cin $restoreArguments}).Count){throw 'Managed VBox restoration arguments require their explicit mode'}
+if(!$VmName){throw 'VmName is required for the existing Hyper-V bootstrap'}
 
 function Assert-DurableModelGateway {
   param([string]$GatewayUrl)

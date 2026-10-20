@@ -1,0 +1,14 @@
+export type ManagedPublicReleaseDesktopBuild={zipName:string;zipBytes:number;zipSha256:string;buildInfoSha256:string;buildFingerprint:string};
+export type ManagedPublicReleaseWindowsHostFiles={executableSha256:string;asarSha256:string;entrySha256:string};
+export type ManagedPublicReleaseHostBuild=({kind:'aglit-public-mac-host-build-v1';bundleId:'ai.aglit.desktop'|'ai.aglit.customer-host';files:ReadonlyArray<{path:string;bytes:number;sha256:string}>}|{kind:'aglit-public-windows-host-build-v1';hostFiles:ManagedPublicReleaseWindowsHostFiles})&{sourceCommit:string;version:string;zipName:string;zipBytes:number;zipSha256:string};
+export type ManagedPublicReleaseToolsObservation={generationId:string;attemptId:string;proofSha256:string};
+export type ManagedPublicReleaseToolsInput={package:'desktop-app'|'host-app';channel:'canary'|'stable';source:string;version:string;receiptSha256:string;publicBuild:ManagedPublicReleaseDesktopBuild|ManagedPublicReleaseHostBuild;deviceId:string;fingerprint:string;expectedGuest?:{sid:string;hardwareId:string};observe?:ManagedPublicReleaseToolsObservation};
+export type ManagedPublicReleaseToolExecution={id:string;tool:string;action:string;requestSha256:string;attemptedAt:number;state:'attention'|'completed';proofSha256?:string;completedAt?:number};
+export type ManagedPublicReleaseToolsProof={kind:'aglit-public-release-tools-v2';suite:'managed-mac-native-tools-v2'|'managed-windows-native-tools-v2';state:'completed';sessionExecution:'not-dispatched';package:'desktop-app'|'host-app';channel:'canary'|'stable';receiptSha256:string;publicBuild:ManagedPublicReleaseToolsInput['publicBuild'];deviceId:string;deviceFingerprint:string;runtime:{generationId:string;pid:number;mainPort:number;sourceCommit:string;version:string|null;buildFingerprint:string;nativeProcess?:{pid:number;birthDigest:string;executableSha256:string}};agentId:string;sessionId:string;taskId:string;checks:Record<string,{executionId:string;proofSha256:string;[key:string]:unknown}>;cleanup:{state:'completed';completedAt:number};taskCompletion:{state:'completed';executionId:string;proofSha256:string;readbackExecutionId:string;readbackProofSha256:string};executions:ManagedPublicReleaseToolExecution[];computerInventorySha256:string;[key:string]:unknown};
+export const managedMacSuite:'managed-mac-native-tools-v2';
+export const managedWindowsSuite:'managed-windows-native-tools-v2';
+export const managedPublicReleaseChecks:ReadonlyArray<string>;
+export function parseManagedPublicReleaseToolsInput(value:unknown):Readonly<ManagedPublicReleaseToolsInput>;
+export function completeManagedPublicReleaseToolsProof(value:unknown,platform:'darwin'|'win32'):value is ManagedPublicReleaseToolsProof;
+export function managedPublicReleaseToolsProgram(value:ManagedPublicReleaseToolsInput):string;
+export function verifyManagedPublicReleaseTools(value:ManagedPublicReleaseToolsInput):Promise<ManagedPublicReleaseToolsProof>;
