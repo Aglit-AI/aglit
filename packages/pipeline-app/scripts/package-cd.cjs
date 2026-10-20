@@ -21,6 +21,7 @@ const {preserveClosedFailure,preserveClosedVerificationFailure}=require('./packa
 const controller=require('./package-cd-controller.cjs');
 const {mobileReleaseCapability,reportingMobileReleaseCapability,mobileDeploymentArguments}=require('./package-cd-mobile.cjs');
 const {readMobileCandidate}=require('./package-cd-mobile-candidate.cjs');
+const {preserveObsoleteMobileCandidate}=require('./package-cd-mobile-version-successor.cjs');
 const {storeObservations}=require('./package-cd-store-observations.cjs');
 const mobileCadence=require('./package-cd-mobile-cadence.cjs').createMobileCadence();
 const macHost=require('./package-cd-host-mac.cjs');
@@ -330,6 +331,11 @@ async function release(config, target, retry, stopped, recovery = {}) {
   // Preserve default build/scope receipts while binding explicit alternatives.
   const signature = releaseSignature(config, target);
   const verificationSuccessor=recovery.verificationSuccessor;
+  const mobileVersionSuccessor=recovery.mobileVersionSuccessor;
+  if(mobileVersionSuccessor&&(target.package!=='packages/mobile-app'||target.buildScript!=='build:ios'||verificationSuccessor||mobileVersionSuccessor.stateFile!==statusFile||
+      mobileVersionSuccessor.signature!==signature||mobileVersionSuccessor.nextSource!==recovery.packageSourceCommit||
+      mobileVersionSuccessor.stateSha256!==require('node:crypto').createHash('sha256').update(fs.readFileSync(statusFile)).digest('hex')))throw Error('Original obsolete mobile successor binding changed');
+  const stageSuccessor=verificationSuccessor||mobileVersionSuccessor;
   if(verificationSuccessor && (target.package!=='packages/model-proxy-service'||verificationSuccessor.stateFile!==statusFile||verificationSuccessor.signature!==signature||
       verificationSuccessor.nextSource!==recovery.packageSourceCommit||verificationSuccessor.stateSha256!==require('node:crypto').createHash('sha256').update(fs.readFileSync(statusFile)).digest('hex')))throw Error('Original closed verification successor binding changed');
   if (state.package && state.package !== target.package) throw Error(`${target.id}: existing state belongs to another package`);
@@ -360,12 +366,12 @@ async function release(config, target, retry, stopped, recovery = {}) {
   }
   const pendingFetch = state.phase === 'waiting' && state.stage === 'build' && state.capacityBeforeFetch === true;
   const pendingBuild = !pendingFetch && (['paused', 'waiting'].includes(state.phase) || retry && ['attention','build-failed'].includes(state.phase)) && state.stage === 'build';
-  const resuming = !verificationSuccessor && (!pendingFetch && ['ready', 'paused', 'waiting'].includes(state.phase) || retry && ['deploying', 'attention','build-failed'].includes(state.phase));
+  const resuming = !stageSuccessor && (!pendingFetch && ['ready', 'paused', 'waiting'].includes(state.phase) || retry && ['deploying', 'attention','build-failed'].includes(state.phase));
   if (resuming && state.signature !== signature) throw Error('Restore the original build script and stage list before retrying a deployment');
-  if(verificationSuccessor && stopped())return {...result(),metadataOnly:true};
+  if(stageSuccessor && stopped())return {...result(),metadataOnly:true};
   // Observe even idle/unaffected targets, without creating a pending release.
   state.gateObservations = await Promise.all(['build', ...target.stages].map(stage => readGate(config, target, stage)));
-  if(!verificationSuccessor)await save();
+  if(!stageSuccessor)await save();
   let hostAdmission;
   if(macHost.applicable(target)) {
     try {hostAdmission=await macHost.admit(target);}
@@ -378,11 +384,11 @@ async function release(config, target, retry, stopped, recovery = {}) {
     if(resuming&&!pendingBuild&&state.nativeBuildInputSha256!==hostAdmission.identity)throw Error('Retained Mac Host native inputs changed after the admitted build');
   }
   if (git(directory, ['status', '--porcelain', '--untracked-files=normal'])) throw Error(`${target.id}: source directory has uncommitted files`);
-  if(verificationSuccessor && git(directory,['rev-parse','HEAD'])!==state.sha)throw Error('Closed verification source changed before its successor');
+  if(stageSuccessor && git(directory,['rev-parse','HEAD'])!==state.sha)throw Error('Closed verification source changed before its successor');
   // Check before source fetch/checkout writes as well as every package command.
   try { storage.assertCapacity(storage.configuration(directory, config.stateDirectory)); }
   catch (error) {
-    if(verificationSuccessor){console.error(error.message);return {...result(),metadataOnly:true};}
+    if(stageSuccessor){console.error(error.message);return {...result(),metadataOnly:true};}
     state.phase = 'waiting';
     state.stage = resuming ? state.stage || target.stages.find(stage => !state.completedStages?.includes(stage)) || target.stages[0] : 'build';
     if (!resuming) state.capacityBeforeFetch = true;
@@ -390,7 +396,7 @@ async function release(config, target, retry, stopped, recovery = {}) {
   }
   delete state.capacityBeforeFetch;
   if (recovery.sourceCommit && git(directory, ['rev-parse','HEAD']) !== recovery.sourceCommit) throw Error('Admitted new-build source changed');
-  if(verificationSuccessor && stopped())return {...result(),metadataOnly:true};
+  if(stageSuccessor && stopped())return {...result(),metadataOnly:true};
   if (!resuming && !recovery.sourceCommit) {
     if(recovery.packageSourceCommit) {
       if(!/^[a-f0-9]{40}$/.test(recovery.packageSourceCommit))throw Error('Complete package dispatch source required');
@@ -412,7 +418,7 @@ async function release(config, target, retry, stopped, recovery = {}) {
   const pkg = manifest(directory, target.package, buildScript);
   state.packageName = pkg.name;
   for (const stage of target.stages) if (!pkg.scripts[stage === 'default' ? 'deploy' : `deploy:${stage}`]) throw Error(`${target.package} has no deploy command for ${stage}`);
-  const changed = Boolean(verificationSuccessor) || nativeInputsChanged || state.signature !== signature || affected(directory, target.package, state.deployedSha, sha, target.inputs, rootScriptScope);
+  const changed = Boolean(stageSuccessor) || nativeInputsChanged || state.signature !== signature || affected(directory, target.package, state.deployedSha, sha, target.inputs, rootScriptScope);
   if (!resuming && !retry && !changed) {
     state = { ...state, observedSha: sha, signature, phase: 'idle', checkedAt: new Date().toISOString() };
     await save(); return result();
@@ -673,6 +679,17 @@ async function runPass(config,targets,options,stopped,onSource,packageSourceComm
           // A closed build may get a separate successor above; exact retries
           // continue only through their existing recovery admission.
           if (currentContext.record?.status==='active' && current.phase==='build-failed' && options['--retry']!==target.id) continue;
+          if(!currentContext.record&&target.package==='packages/mobile-app'&&target.buildScript==='build:ios'&&current.phase==='waiting'&&current.stage==='production'&&options['--retry']!==target.id){
+            const nextSource=packageSourceCommit||await observeHead(config,target);
+            if(nextSource&&nextSource!==current.sha&&!matchingRetry&&!stopped()&&(await readGate(config,target,'build')).enabled===true&&
+                affected(target.directory,target.package,current.sha,nextSource,target.inputs,target.rootScriptScope??'all')){
+              storage.assertCapacity(storage.configuration(target.directory,config.stateDirectory));
+              const admitted=await preserveObsoleteMobileCandidate({config,target,stateFile:file,nextSource,
+                assertOrdinaryClosedPredecessor:workerAdmission?.assertOrdinaryClosedPredecessor,
+                assertRecoveryClosed:()=>{if(recoveryJournal.unresolved(target.id)||recoveryJournal.deferred(target.id))throw Error('Pending recovery retains the original mobile candidate');}});
+              if(admitted){freshOptions.mobileVersionSuccessor=admitted;freshOptions.packageSourceCommit=nextSource;}
+            }
+          }
           if(!currentContext.record && target.package==='packages/model-proxy-service' && current.phase==='waiting' && current.stage==='verify-production' && options['--retry']!==target.id){
             const nextSource=packageSourceCommit||await observeHead(config,target);
             if(nextSource&&nextSource!==current.sha&&!matchingRetry&&!stopped()&&(await readGate(config,target,'build')).enabled===true&&
@@ -738,7 +755,7 @@ async function admitMobileTargets(config,owner,targets,current,options){
     }
     if(target.buildScript!=='build:ios')return target.id;
     const production=state.stage==='production'||state.phase==='ready'&&state.completedStages?.some(stage=>['testflight','staging'].includes(stage));
-    return await mobileCadence.eligible(config,context.target,state,{production})?target.id:null;
+    return await mobileCadence.eligible(config,context.target,state,{production,nextSource:source})?target.id:null;
   }));
   return eligible.filter(Boolean);
 }
