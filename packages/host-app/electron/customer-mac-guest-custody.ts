@@ -512,6 +512,13 @@ export class CustomerMacGuestCustody implements NativeCustomerGuestCustody {
     if(saved.installedAsarSha256!==this.installedDigest||path.resolve(saved.artifact.file)!==saved.artifact.file||!saved.artifact.file.startsWith(this.root+path.sep)||
         await this.digest(saved.artifact.file,true)!==saved.artifact.sha256)throw new Error('Original vendor publisher artifact changed');
   }
+  async readVendorDownloadBootstrap(enrollment:NativeCustomerGuestEnrollment):Promise<string>{
+    await this.assertLive(enrollment);
+    if(!enrollment.vendorProvenance||!this.vendorIssued?.record.bootstrapReceipt)throw new Error('Original vendor bootstrap receipt required');
+    const raw=JSON.stringify(this.vendorIssued.record.bootstrapReceipt);
+    if(createHash('sha256').update(raw).digest('hex')!==enrollment.vendorProvenance.bootstrapReceiptSha256)throw new Error('Original vendor bootstrap receipt changed');
+    await this.assertLive(enrollment);return raw;
+  }
   private ensureFactoryEnrollment(): Promise<StoredFactoryEnrollment | undefined> {
     if (this.factoryIssuing) return this.factoryIssuing;
     this.factoryIssuing = (async () => {

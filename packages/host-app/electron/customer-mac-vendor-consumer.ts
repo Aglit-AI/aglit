@@ -42,6 +42,8 @@ export class CustomerMacVendorConsumer {
   private readonly digests = new Map<string, {stamp: string; digest: string}>();
   private readonly admittedEngines = new Set<string>();
   private readonly launches = new Map<string,{pid:number;birth:string}>();
+  private readonly pendingLaunches = new Set<string>();
+  private readonly launchCommands = new Map<string,Promise<unknown>>();
   private busy = false;
   private closed = false;
   constructor(private readonly deps: CustomerMacVendorDependencies) {
@@ -225,8 +227,11 @@ export class CustomerMacVendorConsumer {
     const rows = metadata.filter((x: {Name?: unknown}) => x.Name === record.vmId);
     if (rows.length !== 1 || rows[0].Running !== false) throw Error('Original mini computer has another owner');
     const loaded = await this.command('/bin/launchctl', ['print',this.domain(record)], undefined, {allowFailure:true});
-    if (loaded.status === 0) await this.command('/bin/launchctl', ['kickstart',this.domain(record)]);
-    else await this.command('/bin/launchctl', ['bootstrap',`gui/${record.owner.uid}`,this.plist(record)]);
+    this.pendingLaunches.add(record.restoreId);
+    const start=loaded.status===0?this.command('/bin/launchctl',['kickstart',this.domain(record)]):
+      this.command('/bin/launchctl',['bootstrap',`gui/${record.owner.uid}`,this.plist(record)]);
+    this.launchCommands.set(record.restoreId,start);
+    try{await start;}finally{this.launchCommands.delete(record.restoreId);}
     for (let attempt=0;attempt<60;attempt++) {
       await this.scope(record); if (await this.runningPid(record,true)) return;
       await new Promise(resolve=>setTimeout(resolve,500));
@@ -344,26 +349,30 @@ export class CustomerMacVendorConsumer {
     return record;
   }
   async stopOriginal(record: VendorRecord) {
+    await this.launchCommands.get(record.restoreId)?.catch(()=>undefined);
     const original=this.launches.get(record.restoreId);
-    if(!original)return;
+    if(!original&&!this.pendingLaunches.has(record.restoreId))return;
     // Cleanup retains only the exact occurrence observed while admitted. Revoked
     // capabilities may stop that occurrence but cannot launch or adopt another.
     if(record.owner.uid!==uid()||!record.plistSha256||vendorDigest(await this.bytes(this.plist(record),16384))!==record.plistSha256||
         await this.digest(record.tart,128*1024**2)!==record.tartSha256)throw Error('Original VM cleanup binding changed');
     const run=(p:string,args:string[])=>this.command(p,args,undefined,{cleanup:true,allowFailure:true,timeout:10000});
     const job=await run('/bin/launchctl',['print',this.domain(record)]);
-    if(job.status!==0){this.launches.delete(record.restoreId);return;}
+    if(job.status!==0){this.launches.delete(record.restoreId);this.pendingLaunches.delete(record.restoreId);return;}
     const text=job.stdout.toString('utf8');
-    if(!text.includes('path = '+this.plist(record))||!new RegExp('^\\s*pid = '+original.pid+'\\s*$','m').test(text))throw Error('Original VM launcher occurrence changed');
-    const p=await run('/bin/ps',['-p',String(original.pid),'-o','comm=','-o','lstart=']);
-    const occurrence=p.stdout.toString('utf8').trim();
-    if(!occurrence.startsWith(record.tart+' ')||!occurrence.endsWith(original.birth))throw Error('Original VM process occurrence changed');
+    if(!text.includes('path = '+this.plist(record)))throw Error('Original VM launcher occurrence changed');
+    const matches=[...text.matchAll(/^\s*pid = ([1-9][0-9]*)\s*$/gm)];
+    if(matches.length>1||original&&(matches.length!==1||Number(matches[0][1])!==original.pid))throw Error('Original VM launcher occurrence changed');
+    const pid=matches.length?Number(matches[0][1]):undefined;
+    if(pid){const p=await run('/bin/ps',['-p',String(pid),'-o','comm=','-o','lstart=']);
+      const occurrence=p.stdout.toString('utf8').trim();
+      if(!occurrence.startsWith(record.tart+' ')||original&&!occurrence.endsWith(original.birth))throw Error('Original VM process occurrence changed');}
     await this.configuration(record);
     const result=await run('/bin/launchctl',['bootout',this.domain(record)]);if(result.status!==0)throw Error('Original VM cleanup could not finish');
     for(let attempt=0;attempt<30;attempt++){
       const after=await run('/bin/launchctl',['print',this.domain(record)]);
-      if(after.status!==0){const held=await run('/usr/sbin/lsof',['-t','-a','-p',String(original.pid),'--',path.join(this.vmDirectory(record),'config.json')]);
-        if(!held.stdout.length){this.launches.delete(record.restoreId);return;}}
+      if(after.status!==0){const held=pid?await run('/usr/sbin/lsof',['-t','-a','-p',String(pid),'--',path.join(this.vmDirectory(record),'config.json')]):undefined;
+        if(!held?.stdout.length){this.launches.delete(record.restoreId);this.pendingLaunches.delete(record.restoreId);return;}}
       await new Promise(resolve=>setTimeout(resolve,250));
     }
     throw Error('Original VM cleanup is still settling');
@@ -377,8 +386,8 @@ export class CustomerMacVendorConsumer {
   async cancelOwnedSetup():Promise<boolean>{
     const record=this.active;
     if(!this.busy||!record||record.state==='enrolled')return false;
-    try{if(record&&record.state!=='enrolled'&&record.plistSha256)await this.stopOriginal(record);}
-    finally{this.cancellation.abort();}
+    this.cancellation.abort();
+    if(record.plistSha256)await this.stopOriginal(record);
     return Boolean(record&&record.state!=='enrolled');
   }
   async dispose(){
