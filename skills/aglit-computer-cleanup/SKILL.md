@@ -223,6 +223,26 @@ retained-IPA byte proof and atomic original-inode custody so a new upload can
 reuse the old name safely. Keep descendant genealogy unknown when only current
 scratch/reference or recorded command-group closure has been proven.
 
+Ad-hoc dependency installation can bypass normal Pipeline admission even when
+the reviewed native importer is present. Agle's customer-archive caller created
+a separate pnpm12 store and a 1.03 GB private registry-metadata cache through only
+CPU/heavy wrappers. Its installed graph shared correctly; sparse Git checkouts
+and native cloning do not bound new downloads or per-operation caches. Use the
+canonical source/store custody protocol, preserve the repository-pinned package
+manager, and settle the exact original generated pool after its owning workflow
+is terminal. Do not point an unmanaged install at another owner's mutable store.
+
+The common heavy wrapper checks allocating work at the final spawn boundary,
+including inherited leases: canonical 25 GB reserve plus a default 2 GB start
+margin, with larger reviewed allowances and external output/store/cache roots
+declared explicitly. This margin is not an operation-size bound or reservation.
+Only actual nonallocating collectors declare --disk-mode maintenance; never
+infer that mode from labels, commands or inherited environment. Preserve unknown
+admission owners, stdout result contracts and terminal capacity error causality.
+Keep already-started deployment outcomes and native closure separate from an
+inner command's pre-start refusal. Verify installed next-writer adoption rather
+than treating a reviewed wrapper in another checkout as active enforcement.
+
 The seven original failed Agle TestFlight jobs retain compiler modules even
 after their generated dependencies retire. Use the explicit
 `scripts/deploy/retire-legacy-ios-modules.cjs` recovery and its adjacent runbook
