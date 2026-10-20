@@ -10,7 +10,10 @@
 Run `pnpm run build` and then `pnpm run deploy` from this package. On macOS these
 commands select iOS; use `-- --android` to select Android explicitly. Deployment
 uploads the saved, SHA-256-checked artifact from the same source commit and never
-rebuilds it. `deploy:production` additionally requests store review.
+rebuilds it. `deploy:production` additionally requests store review. For iOS it
+explicitly selects automatic publication after Apple approval; TestFlight-only
+deployment keeps its existing behavior. The iOS release command verifies Apple's
+release option against the selected build before submitting for review.
 
 The iOS package build preserves the committed marketing version and reserves a
 fresh integer build number using authenticated App Store Connect build history,
