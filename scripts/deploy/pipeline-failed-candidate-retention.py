@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Explicit guarded failed-build or manual generated-dependency retention; dry-run default."""
 import argparse
+import ctypes
 import fcntl
 import hashlib
 import importlib.util
@@ -9,16 +10,20 @@ import os
 from pathlib import Path
 import re
 import stat
+import struct
 import shutil
 import subprocess
 import sys
 import time
+import uuid
 
 sys.dont_write_bytecode = True
 spec = importlib.util.spec_from_file_location(
     "worktree_guards", Path(__file__).with_name("prune-merged-worktrees.py"))
 guards = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(guards)
+
+MANUAL_RECORD_LIMIT = 512 * 1024
 
 MARKER = "packages/public-api/remote-access-dist/.metadata_never_index"
 MARKER_BYTES = b"Aglit deploy/generated artifacts are intentionally excluded from Spotlight indexing.\n"
@@ -411,6 +416,123 @@ def manual_pnpm_task_state(source, manager):
     return metadata
 
 
+def native_sharing_volume(path):
+    class Attributes(ctypes.Structure):
+        _fields_ = [("count", ctypes.c_uint16), ("reserved", ctypes.c_uint16)] + [
+            (name, ctypes.c_uint32) for name in ("common", "volume", "directory", "file", "fork")]
+    fd = os.open(path, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+    try:
+        attrs = Attributes(5, 0, 0x80000000, 0x40000, 0, 0, 0)
+        data = ctypes.create_string_buffer(64)
+        require(ctypes.CDLL(None).fgetattrlist(fd, ctypes.byref(attrs), data, 64, 0) == 0
+                and struct.unpack_from("=I5I", data.raw) == (40, 0x80000000, 0x40000, 0, 0, 0),
+                "manual-native-sharing-volume-unavailable")
+        return str(uuid.UUID(bytes=data.raw[24:40]))
+    finally:
+        os.close(fd)
+
+
+def native_sharing_completion(value, source, sha, target, metadata_sha, volume):
+    require(isinstance(value, dict) and set(value) == {"kind", "identity", "at", "totals", "complete",
+                                                     "introducedSharedWritableFiles"}
+            and value["kind"] == "aglit-pnpm-native-sharing-v2" and value["complete"] is True
+            and value["introducedSharedWritableFiles"] is False
+            and type(value["at"]) in (int, float) and 0 < value["at"] <= time.time(),
+            "manual-native-sharing-completion-protected")
+    identity = value["identity"]
+    require(isinstance(identity, dict) and set(identity) == {"modules", "inode", "volume", "metadataSha256", "source"}
+            and {k: v for k, v in identity.items() if k != "source"}
+            == {"modules": target["path"], "inode": str(target["ino"]), "volume": volume,
+                "metadataSha256": metadata_sha}
+            and isinstance(identity["source"], str) and re.fullmatch(r"[a-f0-9]{40}", identity["source"]),
+            "manual-native-sharing-identity-changed")
+    if identity["source"] != sha:
+        # A dependency-cache hit can advance HEAD without rewriting this audit.
+        # Keep its original attribution; this record never supplies disposal authority.
+        original = guards.git(source, "cat-file", "-t", identity["source"], timeout=10, check=False)
+        require(original.returncode == 0 and original.stdout.strip() == "commit" and not original.stderr.strip(),
+                "manual-native-sharing-source-history-unavailable")
+    totals = value["totals"]
+    fields = {"inspected", "directories", "sharedFiles", "privateBytesBeforeSharing", "alreadyShared",
+              "preservedNoCasMatch", "preservedMetadata", "preservedHardlinkOrSpecial",
+              "detachedHardlinkFiles", "logicalBytes"}
+    require(isinstance(totals, dict) and set(totals) == fields
+            and all(type(v) is int and 0 <= v <= 16 * 1024**3 for v in totals.values())
+            and totals["inspected"] <= 250000 and totals["directories"] <= 50000
+            and totals["logicalBytes"] <= 8 * 1024**3,
+            "manual-native-sharing-totals-protected")
+
+
+def sharing_stamp(st):
+    return {"dev": st.st_dev, "ino": st.st_ino, "mtimeNs": st.st_mtime_ns, "ctimeNs": st.st_ctime_ns}
+
+
+def manual_native_sharing_state(source, sha, targets, metadata_sha):
+    result, volume = {}, None
+    for target in targets:
+        modules = Path(target["path"])
+        root = modules / ".aglit-native-sharing"
+        if not os.path.lexists(root):
+            continue
+        directory(root)
+        before = root.lstat()
+        require(before.st_uid == os.getuid() and not before.st_mode & 0o077 and not before.st_flags
+                and before.st_dev == target["dev"], "manual-native-sharing-directory-protected")
+        names = sorted(os.listdir(root))
+        require(names in ([], ["last-completed.json"]), "manual-native-sharing-open-or-unknown-custody")
+        files = {}
+        for name in names:
+            path = root / name
+            st = path.lstat()
+            require(not st.st_flags and 0 < st.st_size <= 16384,
+                    "manual-native-sharing-record-protected")
+            value, raw = private_manual_record(path)
+            if volume is None:
+                volume = native_sharing_volume(source)
+            native_sharing_completion(value, source, sha, target, metadata_sha, volume)
+            require(sharing_stamp(path.lstat()) == sharing_stamp(st),
+                    "manual-native-sharing-record-changed")
+            files[name] = {**sharing_stamp(st), "sha256": hashlib.sha256(raw).hexdigest(),
+                           "raw": raw.decode("utf-8")}
+        require(sharing_stamp(root.lstat()) == sharing_stamp(before) and sorted(os.listdir(root)) == names,
+                "manual-native-sharing-directory-changed")
+        result[str(root.relative_to(source))] = {"directory": sharing_stamp(before), "files": files}
+    return result
+
+
+def validate_manual_native_sharing_state(selection, source, sha):
+    states = selection.get("nativeSharingState", {})
+    targets = {str((Path(t["path"]) / ".aglit-native-sharing").relative_to(source)): t
+               for t in selection["targets"]}
+    require(isinstance(states, dict) and set(states) <= set(targets),
+            "manual-original-native-sharing-selection-invalid")
+    volume = None
+    for key, state in states.items():
+        require(isinstance(state, dict) and set(state) == {"directory", "files"}
+                and isinstance(state["files"], dict) and set(state["files"]) <= {"last-completed.json"},
+                "manual-original-native-sharing-state-invalid")
+        for item in [state["directory"], *state["files"].values()]:
+            extra = {"sha256", "raw"} if item is not state["directory"] else set()
+            require(isinstance(item, dict) and set(item) == {"dev", "ino", "mtimeNs", "ctimeNs"} | extra
+                    and all(type(item[k]) is int and item[k] > 0 for k in ("dev", "ino", "mtimeNs", "ctimeNs"))
+                    and item["dev"] == targets[key]["dev"], "manual-original-native-sharing-identity-invalid")
+        for item in state["files"].values():
+            require(isinstance(item["raw"], str) and 0 < len(item["raw"].encode()) <= 16384
+                    and hashlib.sha256(item["raw"].encode()).hexdigest() == item["sha256"],
+                    "manual-original-native-sharing-record-changed")
+            if volume is None:
+                volume = native_sharing_volume(source)
+            native_sharing_completion(json.loads(item["raw"]), source, sha, targets[key],
+                                      selection["metadata"][".modules.yaml"]["sha256"], volume)
+
+
+def recheck_manual_native_sharing_target(selection, source, sha, target):
+    key = str((Path(target["path"]) / ".aglit-native-sharing").relative_to(source))
+    expected = {key: selection["nativeSharingState"][key]} if key in selection.get("nativeSharingState", {}) else {}
+    require(manual_native_sharing_state(source, sha, [target], selection["metadata"][".modules.yaml"]["sha256"])
+            == expected, "manual-native-sharing-custody-changed-before-retirement")
+
+
 def manual_inspect(repo, state, source, sha):
     branch = manual_source_identity(repo, source, sha)
     snapshot = dependency_snapshot(source, sha, int(time.time() * 1000))
@@ -423,6 +545,8 @@ def manual_inspect(repo, state, source, sha):
                  and modules["packageManager"] == declared_manager.split("+")[0])
             and modules["virtualStoreDir"] == ".pnpm",
             "manual-pnpm-producer-or-layout-changed")
+    native_state = manual_native_sharing_state(source, sha, snapshot["targets"],
+                                               snapshot["metadata"][".modules.yaml"]["sha256"])
     task_state = manual_pnpm_task_state(source, modules["packageManager"])
     snapshot["metadata"].update(task_state)
     projects = json.loads((source / "node_modules/.pnpm-workspace-state-v1.json").read_text())["projects"]
@@ -494,6 +618,8 @@ def manual_inspect(repo, state, source, sha):
                     child = location.relative_to(relative).parts
                     known.add(child[0] + ("/" + child[1] if child[0].startswith("@") and len(child) > 1 else ""))
         fixed = {".bin", ".pnpm", ".modules.yaml", ".pnpm-workspace-state-v1.json"} if root == source / "node_modules" else {".bin"}
+        if str((root / ".aglit-native-sharing").relative_to(source)) in native_state:
+            fixed.add(".aglit-native-sharing")
         if task_state and root == source / "node_modules":
             fixed.add(".pnpm-task-run-state-v1")
         for child in root.iterdir():
@@ -506,7 +632,8 @@ def manual_inspect(repo, state, source, sha):
                 require(child.name in fixed or child.name in known or original_workspace_link(child),
                         "manual-unknown-dependency-entry")
     return {"path": str(source), "head": sha, "branch": branch, **snapshot,
-            "sparseWorkspaceLinks": sorted(sparse_workspace_links, key=lambda row: row["path"])}
+            "sparseWorkspaceLinks": sorted(sparse_workspace_links, key=lambda row: row["path"]),
+            **({"nativeSharingState": native_state} if native_state else {})}
 
 
 def private_manual_record(path):
@@ -518,10 +645,10 @@ def private_manual_record(path):
         before = os.fstat(stream.fileno())
         require(stat.S_ISREG(before.st_mode) and before.st_nlink == 1
                 and before.st_uid == os.getuid() and not (before.st_mode & 0o077)
-                and 0 < before.st_size <= 65536
+                and 0 < before.st_size <= MANUAL_RECORD_LIMIT
                 and (initial.st_dev, initial.st_ino) == (before.st_dev, before.st_ino),
                 "manual-private-original-record-required")
-        raw = stream.read(65537)
+        raw = stream.read(MANUAL_RECORD_LIMIT + 1)
         after = os.fstat(stream.fileno())
         require((before.st_dev, before.st_ino, before.st_size, before.st_mtime_ns, before.st_ctime_ns)
                 == (after.st_dev, after.st_ino, after.st_size, after.st_mtime_ns, after.st_ctime_ns)
@@ -549,7 +676,7 @@ def manual_resume_selection(repo, state, source, sha, plan_path, intent):
     selection = plan["selection"]
     fields = {"path", "head", "branch", "metadata", "packageInputs", "targets",
               "preservedSourceStatusSha256", "preservedSourceDiffSha256"}
-    require(isinstance(selection, dict) and fields <= set(selection) <= fields | {"sparseWorkspaceLinks"}
+    require(isinstance(selection, dict) and fields <= set(selection) <= fields | {"sparseWorkspaceLinks", "nativeSharingState"}
             and selection["path"] == str(source) and selection["head"] == sha,
             "manual-original-selection-required")
     require(manual_source_identity(repo, source, sha) == selection["branch"],
@@ -621,6 +748,7 @@ def manual_resume_selection(repo, state, source, sha, plan_path, intent):
         else:
             require(not present, "manual-target-absence-is-not-original-deletion-prefix")
     require(targets[0]["path"] == str(source / "node_modules"), "manual-original-root-target-required")
+    validate_manual_native_sharing_state(selection, source, sha)
     progress_path = intent.with_name(intent.stem + "-progress.json")
     if os.path.lexists(progress_path):
         progress, _ = private_manual_record(progress_path)
@@ -702,6 +830,7 @@ def resume_manual_dependencies(args, plan_path, intent, ledger, record):
             require(st.st_uid == os.getuid() and (st.st_dev, st.st_ino, st.st_mtime_ns, st.st_ctime_ns)
                     == (target["dev"], target["ino"], target["mtimeNs"], target["ctimeNs"]),
                     "manual-interrupted-target-changed-protected")
+            recheck_manual_native_sharing_target(selection, source, sha, target)
             manual_deletion_progress(intent, plan_path, path)
             shutil.rmtree(path)
         require(not os.path.lexists(path), "manual-original-target-removal-unconfirmed")
@@ -759,10 +888,12 @@ def manual_main(args):
                 return 0
             selection = manual_inspect(args.repo, state, source, sha)
             plan = {"version": 1, "scope": record["scope"], "selection": selection}
+            require(len(json.dumps({"state": "retiring", "plan": plan}).encode()) <= MANUAL_RECORD_LIMIT,
+                    "manual-native-sharing-plan-bound")
             if args.apply:
                 st = plan_path.lstat()
                 require(stat.S_ISREG(st.st_mode) and not plan_path.is_symlink() and st.st_nlink == 1
-                        and st.st_uid == os.getuid() and not (st.st_mode & 0o077) and st.st_size <= 65536,
+                        and st.st_uid == os.getuid() and not (st.st_mode & 0o077) and st.st_size <= MANUAL_RECORD_LIMIT,
                         "manual-private-original-plan-required")
                 require(json.loads(plan_path.read_text()) == plan, "manual-selection-differs-from-reviewed-plan")
                 require(not os.path.lexists(intent), "manual-prior-intent-protected")
@@ -788,6 +919,7 @@ def manual_main(args):
                     require(not path.is_symlink() and st.st_dev == target["dev"] and st.st_ino == target["ino"]
                             and st.st_mtime_ns == target["mtimeNs"] and st.st_ctime_ns == target["ctimeNs"],
                             "manual-dependency-root-changed-after-intent")
+                    recheck_manual_native_sharing_target(selection, source, sha, target)
                     manual_deletion_progress(intent, plan_path, path)
                     shutil.rmtree(path)
                     require(not os.path.lexists(path), "manual-original-target-removal-unconfirmed")
