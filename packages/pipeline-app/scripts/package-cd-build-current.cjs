@@ -6,6 +6,7 @@ const { execFileSync } = require('node:child_process');
 const { DatabaseSync } = require('node:sqlite');
 const { parsePackageCdBuildRequest, parsePackageCdBuildStatus, parseRetainedFailure } = require('../src/package-cd-report.cjs');
 const { nativeActivityObservation } = require('./package-cd-retry-admission.cjs');
+const storage = require('./package-cd-storage.cjs');
 const git = (directory, args) => execFileSync('git', args, {cwd:directory,encoding:'utf8',timeout:60000,maxBuffer:8*1024*1024,stdio:['ignore','pipe','pipe'],env:{...process.env,GIT_TERMINAL_PROMPT:'0'}}).trim();
 const digest = bytes => createHash('sha256').update(bytes).digest('hex');
 const originalFile = (config, target) => path.join(config.stateDirectory, target.id + '.json');
@@ -152,7 +153,8 @@ async function admitBuild({config,target,request,journal,signature,recoveryJourn
   try {
     const repository = durableRepository(target), attempt = paths(config,target,request);
     // Fetch only objects; no original refs, FETCH_HEAD, index, HEAD or files move.
-    git(repository.directory,['fetch','--no-tags','--no-auto-maintenance','--no-recurse-submodules','--no-write-fetch-head','origin',request.buildSourceCommit,observed.sourceCommit]);
+    const capacity=storage.configuration(target.directory,config.stateDirectory);
+    await storage.run('git',['fetch','--no-tags','--no-auto-maintenance','--no-recurse-submodules','--no-write-fetch-head','origin',request.buildSourceCommit,observed.sourceCommit],{cwd:repository.directory,stdio:'ignore',shell:false,env:{...process.env,GIT_TERMINAL_PROMPT:'0'}},capacity);
     for (const [ancestor,descendant] of [[request.sourceCommit,request.buildSourceCommit],[request.buildSourceCommit,observed.sourceCommit]]) {
       try { git(repository.directory,['merge-base','--is-ancestor',ancestor,descendant]); }
       catch { throw Object.assign(Error('Source integration changed'),{buildReason:'source-changed'}); }
@@ -164,11 +166,11 @@ async function admitBuild({config,target,request,journal,signature,recoveryJourn
     const helper = path.resolve(__dirname,'../../../scripts/dev/create-task-worktree.py');
     const args = [helper,attempt.directory,'--repo',repository.directory,'--branch','codex/package-cd-'+target.id+'-'+request.requestId,'--base',request.buildSourceCommit];
     for (const include of includes(repository.directory,request.buildSourceCommit,target)) args.push('--include',include);
-    execFileSync('/usr/bin/python3',args,{cwd:repository.directory,timeout:180000,maxBuffer:65536,stdio:['ignore','pipe','pipe']});
+    await storage.run('/usr/bin/python3',args,{cwd:repository.directory,stdio:'ignore',shell:false},capacity);
     if (git(attempt.directory,['rev-parse','HEAD']) !== request.buildSourceCommit || digest(originalBytes(config,target)) !== digest(bytes) || retainedFiles(target) !== files || git(target.directory,['rev-parse','HEAD']) !== request.sourceCommit || readState().sha !== request.sourceCommit || nativeActivityObservation(target.directory)) throw Error('Original occurrence changed during source preparation');
     writeExclusive(attempt.stateFile,{});
     journal.finish(target.id,'active');
-  } catch (error) { journal.finish(target.id,'blocked',error.buildReason === 'source-changed' ? 'source-changed' : 'preparation-failed'); }
+  } catch (error) { journal.finish(target.id,'blocked',error.nativeClosureUnconfirmed ? 'interrupted' : error.buildReason === 'source-changed' ? 'source-changed' : 'preparation-failed'); }
 }
 /** A preparing outcome after process loss is never rerun or replaced. */
 function reconcileBuild(target,journal) {
