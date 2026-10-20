@@ -82,7 +82,7 @@ export function pipelineBrowser(cleanupCompleted: PipelineCleanupCompleted, inde
     return {label:failed?'Blocked':unknown?'Unknown':running?'In progress':deployed?'Deployed':'Unknown',className:failed?'blocked':!unknown&&running?'running':deployed?'good':'',title:disabled?'Saved stage progression is disabled. A running command is not cancelled; see runner observation below.':!targets.length?'No current package queue report for this package.':!fresh?'Last reported status; current progress is unknown.':targets.map(target=>target.id+' · '+target.phase+(target.stage?' · '+target.stage:'')).join('\n')};
   };
   function renderCurrentReport(){
-    const root=document.querySelector('#package-cd');if(!root||!pageVisible())return;
+    const root=document.querySelector<HTMLElement>('#package-cd');if(!root||!pageVisible())return;
     const page=selectedPage();root.hidden=!page;root.replaceChildren();if(!page)return;
     append(root,element('h2','Current package releases'));
     const targets=currentReport?.targets.filter(target=>target.packageName===page.releasePackageName)??[];
