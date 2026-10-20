@@ -11,6 +11,7 @@ const retention = require('./package-output-retention.cjs');
 const { nativePackageManager } = require('../../../scripts/deploy/native-package-manager.cjs');
 const {admittedMobileVersion}=require('../../../scripts/deploy/mobile-release-version.cjs');
 const {allocateMobileVersion}=require('../../../scripts/deploy/mobile-version-allocation.cjs');
+const {ensurePackageDependencies}=require('../../../scripts/deploy/package-build-dependencies.cjs');
 const root = path.resolve(__dirname, '../../..');
 const pkg = path.resolve(__dirname, '..');
 const git = (...args) => execFileSync('git', ['-c', 'core.fsmonitor=false', '-c', 'diff.autoRefreshIndex=false', ...args], { cwd: root, encoding: 'utf8', env: { ...process.env, GIT_OPTIONAL_LOCKS: '0', GIT_NO_LAZY_FETCH: '1' } }).trim();
@@ -111,6 +112,8 @@ async function main() {
       console.log(JSON.stringify(retention.admission({ platform, requireLease: true })));
     }
     // Metro consumes shared source exports, including generated runtime contracts.
+    // Allocation preflight above can fail without preparing any dependencies.
+    ensurePackageDependencies(pkg);
     const pnpm = nativePackageManager('pnpm');
     const prepared = spawnSync(pnpm.executable, [...pnpm.args, '--filter', '@aglit-ai/types', 'run', 'generate:interfaces'], { cwd: root, stdio: 'inherit', env: process.env });
     if (prepared.error || prepared.status !== 0) throw Error(`Mobile shared interface generation failed (${prepared.status ?? 'start failure'})`);

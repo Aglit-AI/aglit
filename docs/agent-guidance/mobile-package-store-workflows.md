@@ -29,3 +29,9 @@ check. Repeating it preserves `store-targets.json` and writes a new private,
 exclusive `store-targets-<uuid>.json` outcome for the same version/build; an existing
 receipt with another identity fails before either submission target runs. This
 removes a receipt-name collision without treating an old outcome as new success.
+
+The mobile build command prepares its own filtered frozen dependencies through
+the shared `package-build-dependencies.cjs` helper, after the saved marketing
+version preflight and before shared interface generation. It inherits the
+existing heavy lease and resource guards; it does not put installation back in
+the pipeline runner. Retained artifact continuation recipes remain available.

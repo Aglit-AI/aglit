@@ -83,6 +83,12 @@ const standaloneAllocatedAndroidSource=Object.freeze({...allocatedAndroidSource,
 const repeatableAllocatedIosSource=Object.freeze({...standaloneAllocatedIosSource,
   'packages/mobile-app/scripts/deploy-ios.js':'15a9bb34f58c93a527e62815fccc4335b52fb54f1360fde82b7dc1c6eb562261',
 });
+const packagePreparedSource=Object.freeze({...standaloneAllocatedCommonSource,
+  'packages/mobile-app/scripts/package-commands.cjs':'21ed1b37bfee8427dc9225d4bebe7078711cb1cc02c925ccf8bb2605ec62e6ac',
+  'scripts/deploy/package-build-dependencies.cjs':'cc05963c04db54db2955c1e04b839bac2b79c81c717ea2a3429661890cc2e1af',
+});
+const packagePreparedIosSource=Object.freeze({...repeatableAllocatedIosSource,...packagePreparedSource});
+const packagePreparedAndroidSource=Object.freeze({...standaloneAllocatedAndroidSource,...packagePreparedSource});
 function sourceCapability(target,sourceCommit,read){
   if (target.package !== 'packages/mobile-app' || !/^[a-f0-9]{40}$/.test(sourceCommit || '')) return undefined;
   const platform = target.buildScript === 'build:ios' ? 'ios' : target.buildScript === 'build:android' ? 'android' : undefined;
@@ -93,7 +99,7 @@ function sourceCapability(target,sourceCommit,read){
       pkg.scripts?.['deploy:' + stagingStage] !== 'node scripts/package-commands.cjs ' + stagingStage + ' --' + platform) return undefined;
   let productionSupported = false;
   if (process.platform === 'darwin' && pkg.scripts?.['deploy:production'] === 'node scripts/package-commands.cjs production') {
-    const closures=platform==='ios'?[iosSource,continuousIosSource,allocatedIosSource,standaloneAllocatedIosSource,repeatableAllocatedIosSource]:[androidSource,continuousAndroidSource,allocatedAndroidSource,standaloneAllocatedAndroidSource];
+    const closures=platform==='ios'?[iosSource,continuousIosSource,allocatedIosSource,standaloneAllocatedIosSource,repeatableAllocatedIosSource,packagePreparedIosSource]:[androidSource,continuousAndroidSource,allocatedAndroidSource,standaloneAllocatedAndroidSource,packagePreparedAndroidSource];
     productionSupported=closures.some(closure=>{try{return Object.entries(closure).every(([file,digest])=>hash(read(file))===digest);}catch{return false;}});
   }
   return {version:1,platform,sourceCommit,stagingStage,productionStage:'production',productionSupported};
