@@ -1,4 +1,5 @@
 import { readPipelineWorkflowHistory } from './pipeline-workflow-history';
+import { installPackagePublicationStorage, coordinatePackagePublication } from './pipeline-package-publication';
 import {downloadPlatform,isDownloadResource,parseDownloadProducer,downloadProducerMatches,parseDownloadReceipt,type DownloadProducer} from './pipeline-download-release';
 import {parseMobileStores,readMobileStoreObservations,parseStoreReviewNote,withStoreReviewNotes,type StoreReviewNote} from './pipeline-mobile-stores';
 import { mobileReviewIntent } from './pipeline-mobile-review-intent';
@@ -119,6 +120,7 @@ export class PipelineState {
   private initialize() {
     if(this.initialized)return;
     const ctx=this.ctx,env=this.env;
+    installPackagePublicationStorage(ctx.storage);
     this.policies=new PipelinePolicies(ctx);
     this.runnerSockets=new PipelineRunnerSockets(ctx, env, (proof,channel,ticket)=>{
       const job=this.read(proof.jobId),build=channel==='builds';
@@ -995,6 +997,7 @@ export class PipelineState {
   private async handleRequest(payload: unknown,nativeBuild?:NativeDesktopQualification): Promise<Response> {
     try {
       const { operation, body, actor } = payload as { operation: string; body: unknown; actor?: string };
+      if((operation==='runner'||operation==='build-runner')&&typeof (body as {action?:unknown})?.action==='string'&&(body as {action:string}).action.startsWith('package-publication-'))return coordinatePackagePublication(this.ctx.storage,operation,body);
       if (['command','control','store-review-note'].includes(operation) && !isPipelineOperator(actor)) throw new Error('Verified pipeline operator required');
       if(operation==='recovery-capabilities')return Response.json({version:1,listenerCapability:'guarded-listeners-v2'});
       if (operation === 'snapshot') {
