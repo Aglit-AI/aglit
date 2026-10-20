@@ -103,7 +103,12 @@ unresolved native or publication attempts intact for inspection.
 
 `--skip-checks` is acceptable for rapid internal iteration only. Run the smallest relevant modular type check before landing correctness changes.
 
-Before starting heavy release work, inspect the shared build lease and its actual owner process. Queue behind a live owner; an idle CPU reading or external notarization wait does not make that owner stale. Keep the exact queued process handle and revalidate it before retrying. After the owned local build/signing work finishes, use the existing release-signal convention to release its CPU lease before external polling. Never release another job's lease or start duplicate release jobs because a progress observation timed out.
+Independent build invocations may run concurrently. Keep each invocation's exact
+source, output directory, native children and lifecycle ownership separate;
+capacity and signing admission still apply. An external notarization wait does
+not authorize replaying an uncertain submission or releasing another job's
+ownership. Deploy only the latest relevant changed source after its required
+acceptance gates pass.
 
 Keep a frozen customer signing/notary checkout protected across release phases
 with the existing `git worktree lock --reason <owned-operation> <owned-checkout>`.
@@ -116,7 +121,7 @@ report that failure as an Apple delay or replay an uncertain native operation.
 ## Customer Mac signing and notarization
 
 - Set electron-builder `CSC_NAME` to the publisher suffix, such as `Aglit AI, Inc. (8DVJD3J343)`, without the `Developer ID Application:` prefix. Keep native signing admission pinned to the full certificate subject and reviewed certificate fingerprint; the builder selector does not replace that guard.
-- With explicit authorization, unlock the existing signing/login keychains and perform native notary-profile enrollment in the same SSH session. The observed successful enrollment followed that sequence; an unlock in a separate SSH session did not establish usable Keychain context. Preserve the caller's actual heavy-build and finite-work queue admission, and release only the owned lease through its normal lifecycle.
+- With explicit authorization, unlock the existing signing/login keychains and perform native notary-profile enrollment in the same SSH session. The observed successful enrollment followed that sequence; an unlock in a separate SSH session did not establish usable Keychain context. Preserve the caller's invocation and native signing ownership through their normal lifecycle.
 - The shared notarization hook accepts an existing native Keychain profile only. Use reviewed private stdin/PTY handling for authorized unlock/enrollment; never fall back to passwords in argv, environment variables, credential files, or raw diagnostic logs. Keep account identifiers and credential values out of receipts and guidance.
 - Native profile validation establishes credential enrollment, not release acceptance. Verify the final app and DMG signatures, Gatekeeper acceptance and applicable stapled tickets, plus archive provenance, before claiming the installer is accepted. Installation/startup checks do not satisfy a requested visible setup journey or E2E video.
 
@@ -139,6 +144,13 @@ checkout: `packages/desktop-app/electron/customer-mac-factory-contract.ts` and
 dependency projection/link as well; the six root tool links did not supply its
 `protobufjs` import. Preserve frozen-lock/COPY/integrity checks and old outputs.
 
+Admit the sealed native vendor-bootstrap packet before the full guest archive
+scan. The current vendor-bootstrap resource bundle uses four detached `_CodeSignature`
+leaves, rather than only `CodeResources`; validate the exact admitted set and
+publisher seal without changing those files. The October 20 native Host build
+passed this admission, canonical compilation, signing, notarization, stapling
+and Gatekeeper assessment. These results do not establish device setup.
+
 ## VM Image Bootstrap
 
 - Managed Mac provisioning starts from the public Tahoe base image. Do not capture, export, upload, or retain derivative VM images or snapshots. The captured Mac image entries in `packages/pipeline-app/data/managed-vm-images.json` are not the provisioning source.
@@ -146,7 +158,13 @@ dependency projection/link as well; the six root tool links did not supply its
 - Complete the existing managed Mac bootstrap on the assigned guest before treating a new device as ready. Keep the guest on its originally assigned physical host and verify its original identity after bootstrap.
 - Do not create one-off image-transfer scripts. If the public-base provisioning flow needs code changes, update the existing bootstrap/deploy tooling while keeping ordinary application releases separate from VM provisioning.
 
-Customer factory preparation must stay unbooted until the reviewed v2 offline bootstrap is installed. The legacy `created-for-operator-setup` receipt state does not mean completing Setup Assistant or creating a temporary factory account. Current source/closed pristine-volume gates are authoritative; preserve an accidentally booted attempt and create a new factory instead of deleting boot markers or sockets to force admission. Native boot, offline admission, fresh-clone qualification and actual installer UI acceptance are separate outcomes.
+Fresh customer Host setup downloads the pinned official vendor image into its
+private Tart home and bootstraps it locally with the signed native helper.
+Keep Tart headless and use the Host's owned console for visible guest setup.
+Do not resume the retired Aglit factory export or ask for physical-host sudo to
+prepare a normal customer image. Preserve legacy factory attempts and receipts;
+they do not qualify the vendor flow. Verify the actual installed Host, native
+bootstrap, guest permissions, Codex and cold reopen on the requested device.
 
 ## Host And Guest Rules
 
