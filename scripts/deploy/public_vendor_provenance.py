@@ -2,6 +2,7 @@
 import hashlib
 from functools import lru_cache
 import json
+import re
 from pathlib import Path
 import struct
 import tempfile
@@ -95,10 +96,21 @@ def macho_prefix(stream, length, expected):
     return prefix_digest, offset
 
 
-@lru_cache(maxsize=1)
-def manifest():
-    value = json.loads(Path(__file__).with_name('public-vendor-provenance.json').read_text())
-    require(value['kind'] == 'aglit-public-vendor-provenance-v1' and 0 < len(value['files']) <= 64)
+@lru_cache(maxsize=2)
+def manifest(platform):
+    require(platform in ('mac', 'win'))
+    name = 'public-vendor-provenance.json' if platform == 'mac' else 'public-vendor-provenance-windows.json'
+    value = json.loads(Path(__file__).with_name(name).read_text())
+    require(value['kind'] == 'aglit-public-vendor-provenance-v1' and
+            value.get('platform', 'mac') == platform and 0 < len(value['files']) <= 64)
+    source = value['source']
+    version = source.get('version')
+    require(source.get('vendor') == 'electron' and isinstance(version, str) and
+            re.fullmatch(r'[0-9]+\.[0-9]+\.[0-9]+', version) and
+            re.fullmatch(r'[a-f0-9]{64}', source.get('sha256', '')))
+    suffix = 'darwin-arm64' if platform == 'mac' else 'win32-x64'
+    require(source.get('url') == 'https://github.com/electron/electron/releases/download/v' +
+            version + '/electron-v' + version + '-' + suffix + '.zip')
     return value
 
 
@@ -110,7 +122,7 @@ def original_signature(row):
     if key in _signatures:
         return _signatures[key]
     try:
-        source = manifest()['source']
+        source = manifest('mac')['source']
         url = urlsplit(source['url'])
         require(url.scheme == 'https' and url.hostname == 'github.com' and
                 url.path.startswith('/electron/electron/releases/download/') and
@@ -155,24 +167,26 @@ def original_signature(row):
         raise VendorChanged('public-vendor-proof-unavailable') from None
 
 
-@lru_cache(maxsize=1)
-def records():
-    value = manifest()
+@lru_cache(maxsize=2)
+def records(platform):
+    value = manifest(platform)
     result = {}
     for row in value['files']:
-        require(row['format'] in ('exact', 'macho') and 0 < row['originalBytes'] <= 2 * 1024**3)
+        require(row['format'] in ('exact', 'macho') and
+                (platform == 'mac' or row['format'] == 'exact') and
+                0 < row['originalBytes'] <= 2 * 1024**3)
         for name in row['paths']:
             require(isinstance(name, str) and name not in result)
             result[name] = row
     return result
 
 
-def applies(name):
-    return name in records()
+def applies(name, platform):
+    return name in records(platform)
 
 
-def admitted_prefix(name, stream, length, full_sha256):
-    row = records().get(name)
+def admitted_prefix(name, stream, length, full_sha256, platform):
+    row = records(platform).get(name)
     require(row is not None)
     if length == row['originalBytes'] and full_sha256 == row['originalSha256']:
         return length
