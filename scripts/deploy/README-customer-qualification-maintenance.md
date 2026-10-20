@@ -162,3 +162,13 @@ A bounded read-only observation on the original physical host independently
 confirmed the current service-to-client association before this source guard was
 added. That observation is not execution or acceptance of this administrative
 transaction; the complete native checkpoint/restore qualification is still required.
+
+The Windows helper preserves either canonical Hyper-V enrollment shape: the
+original fixed fields, optionally plus the existing closed SSH or PowerShell
+Direct `transport` metadata. Transport references remain opaque, bounded strings;
+maintenance never reads credential/key paths, executes a guest transport or
+uses those metadata fields as identity or permission. The existing native host
+transport reader retains its own transport authentication checks. Administrative
+enrollment ownership, original host/SID/device/key/VM checks and exact original
+enrollment-byte checkpoint/restoration remain mandatory. This does not admit a
+VBox replacement original or establish an employee replacement mapping.
