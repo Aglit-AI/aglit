@@ -3,8 +3,7 @@ import type { components } from '@aglit-ai/types/generated/public-api-types';
 import registry from '../../../pipeline-app/data/managed-device-registry.json';
 import { normalizeManagedDeviceRegistry } from './managed-device-registry-types';
 import { TEAM_ACCESS_CATALOG, type TeamDefinition } from './team-access-catalog';
-import { requestTeamPolicy, TeamPolicyError, type TeamAccessEnv, type TeamPolicy } from './team-access-state';
-import { legacyMigrationPreview, isIndividualEmail } from './team-access-migration';
+import { requestTeamPolicy, TeamPolicyError, isIndividualEmail, memberHasDevice, type TeamAccessEnv, type TeamPolicy } from './team-access-state';
 import type { TeamNotificationMembershipEnv } from './team-notification-recipient-policy';
 import { authorizeTeamManagementActor } from './team-management-access';
 import { teamManagementShell } from './team-management-shell';
@@ -19,12 +18,13 @@ async function inspect(env: TeamAccessEnv, team: TeamDefinition, email: string):
     teamId: team.teamId, teamName: team.teamName, workspaceId: team.workspaceId, workspaceName: team.workspaceName, revision: policy.accessRevision ?? 0,
     agents: team.deviceIds.map(deviceId => ({ deviceId,
       name: devices.find(device => device.deviceId === deviceId)?.deviceName ?? deviceId })),
-    members: policy.members.map(member => ({ scope: Object.hasOwn(member, 'legacyAccess') ? 'legacy' : 'team', email: member.email, role: member.role, status: member.status,
+    members: policy.members.map(member => ({ scope: Object.hasOwn(member, 'legacyAccess') ? 'agent' : 'team', email: member.email, role: member.role, status: member.status,
+      ...(Object.hasOwn(member, 'legacyAccess') ? { agentNames: team.deviceIds.filter(id => memberHasDevice(member, id))
+        .map(id => devices.find(device => device.deviceId === id)?.deviceName ?? id) } : {}),
       ...(member.invitedBy ? { invitedBy: member.invitedBy } : {}),
       ...(member.acceptedAt ? { acceptedAt: member.acceptedAt } : {}),
       ...(member.delivery ? { delivery: member.delivery } : {}),
     })),
-    migration: legacyMigrationPreview(policy, team),
   };
 }
 
@@ -58,22 +58,21 @@ teamManagementApp.post('/api/team/access', async c => {
   if (text.length > 4096) return c.json({ error: 'Access update too large' }, 400);
   let body: Record<string, unknown>;
   try { body = JSON.parse(text); } catch { return c.json({ error: 'Invalid access update' }, 400); }
-  const allowed = ['invite', 'retry_invitation'].includes(String(body?.action)) ? ['action', 'teamId', 'expectedRevision', 'email'] :
-    body?.action === 'revoke' ? ['action', 'teamId', 'expectedRevision', 'email'] :
-    body?.action === 'migrate_legacy' ? ['action', 'teamId', 'expectedRevision'] : [];
+  const allowed = ['invite', 'retry_invitation', 'revoke'].includes(String(body?.action))
+    ? ['action', 'teamId', 'expectedRevision', 'email'] : [];
   if (!body || Array.isArray(body) || typeof body !== 'object' || !allowed.length ||
       Object.keys(body).some(key => !allowed.includes(key)) || allowed.some(key => !Object.hasOwn(body, key)) ||
       typeof body.teamId !== 'string' || body.teamId.length > 128 ||
       !Number.isSafeInteger(body.expectedRevision) || Number(body.expectedRevision) < 0 ||
-      (body.action !== 'migrate_legacy' && (typeof body.email !== 'string' || !isIndividualEmail(body.email.trim().toLowerCase()))))
+      typeof body.email !== 'string' || !isIndividualEmail(body.email.trim().toLowerCase()))
     return c.json({ error: 'Invalid or unknown inputs' }, 400);
   const matches = TEAM_ACCESS_CATALOG.filter(team => team.teamId === body.teamId);
   if (matches.length !== 1) return c.json({ error: 'Team scope unavailable or ambiguous' }, 403);
   const team = matches[0];
   const actor = (c.get('authContext' as never) as { actor: { email: string } }).actor.email;
-  await requestTeamPolicy(c.env, team, { action: body.action as 'invite' | 'retry_invitation' | 'revoke' | 'migrate_legacy',
+  await requestTeamPolicy(c.env, team, { action: body.action as 'invite' | 'retry_invitation' | 'revoke',
     email: actor, expectedRevision: body.expectedRevision as number,
-    ...(body.action !== 'migrate_legacy' ? { value: (body.email as string).trim().toLowerCase() } : {}),
+    value: (body.email as string).trim().toLowerCase(),
   });
   let invitationWarning: string | undefined;
   if (body.action === 'invite' || body.action === 'retry_invitation') {
