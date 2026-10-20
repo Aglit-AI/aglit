@@ -45,7 +45,7 @@ const allocatedCommonSource = Object.freeze({
   ...continuousCommonSource,
   'packages/mobile-app/scripts/package-commands.cjs': '957b9cfe51012240f4b5f7dd4e47f99b1bd9f16a93bd75624c42e49a39a0b4de',
   'scripts/deploy/mobile-release-version.cjs': '25d43b43ce0ff19733136f99e5f13f4903f01d6f8267bb8fb3d839a5c8bed073',
-  'scripts/deploy/mobile-version-allocation.cjs': 'a587c2a5b380228ee336928bbc59cb3e9a666c41cce4ca3dfcdf79936fc588d9',
+  'scripts/deploy/mobile-version-allocation.cjs': 'd2fa2bfb4990ba36271a1fbeffab8626c6cb31a60749d88efd70a288c2eeabe2',
   'scripts/deploy/package-receipt-files.cjs': '9b6094eb795a8cf5a4d799f9808d1ec467e12680c81d37b4949a2c960bce5580',
 });
 const allocatedIosSource = Object.freeze({
@@ -70,6 +70,14 @@ function authored(directory, sourceCommit, relative) {
   if (!git(directory, ['show', sourceCommit + ':' + relative]).equals(bytes)) throw Error('Mobile source changed');
   return bytes;
 }
+// Already built allocated artifacts retain their exact reviewed continuation.
+// The standalone configuration-reader fix is a separate immutable recipe.
+const standaloneAllocatedCommonSource=Object.freeze({
+  ...allocatedCommonSource,
+  'scripts/deploy/mobile-version-allocation.cjs':'a587c2a5b380228ee336928bbc59cb3e9a666c41cce4ca3dfcdf79936fc588d9',
+});
+const standaloneAllocatedIosSource=Object.freeze({...allocatedIosSource,...standaloneAllocatedCommonSource});
+const standaloneAllocatedAndroidSource=Object.freeze({...allocatedAndroidSource,...standaloneAllocatedCommonSource});
 function sourceCapability(target,sourceCommit,read){
   if (target.package !== 'packages/mobile-app' || !/^[a-f0-9]{40}$/.test(sourceCommit || '')) return undefined;
   const platform = target.buildScript === 'build:ios' ? 'ios' : target.buildScript === 'build:android' ? 'android' : undefined;
@@ -80,7 +88,7 @@ function sourceCapability(target,sourceCommit,read){
       pkg.scripts?.['deploy:' + stagingStage] !== 'node scripts/package-commands.cjs ' + stagingStage + ' --' + platform) return undefined;
   let productionSupported = false;
   if (process.platform === 'darwin' && pkg.scripts?.['deploy:production'] === 'node scripts/package-commands.cjs production') {
-    const closures=platform==='ios'?[iosSource,continuousIosSource,allocatedIosSource]:[androidSource,continuousAndroidSource,allocatedAndroidSource];
+    const closures=platform==='ios'?[iosSource,continuousIosSource,allocatedIosSource,standaloneAllocatedIosSource]:[androidSource,continuousAndroidSource,allocatedAndroidSource,standaloneAllocatedAndroidSource];
     productionSupported=closures.some(closure=>{try{return Object.entries(closure).every(([file,digest])=>hash(read(file))===digest);}catch{return false;}});
   }
   return {version:1,platform,sourceCommit,stagingStage,productionStage:'production',productionSupported};

@@ -11,3 +11,8 @@ The measured failure was `Cannot find module` for `package-cd-storage.cjs`, befo
 version allocation or native compilation. Preserve that closed build and let a
 newer ordinary source cycle follow the source fix. No upload, saved version,
 native identity, disk guard or authentication requirement is relaxed.
+
+Retain both exact allocated adapter recipes: Android can finish a valid artifact
+from the earlier source while a later controller adopts the standalone reader.
+The reader fix adds a separate frozen closure; it never revokes or dynamically
+accepts the old uploaded artifact's continuation recipe.
