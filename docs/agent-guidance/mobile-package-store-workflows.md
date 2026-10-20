@@ -35,3 +35,11 @@ the shared `package-build-dependencies.cjs` helper, after the saved marketing
 version preflight and before shared interface generation. It inherits the
 existing heavy lease and resource guards; it does not put installation back in
 the pipeline runner. Retained artifact continuation recipes remain available.
+
+The default `deploy:production` and `deploy:verify-production` commands select the
+unique private build receipt at the current admitted source, validate its saved
+marketing version and artifact digest, and then run the existing platform's exact
+upload/submission checkpoint checks. Host OS does not select a production store.
+Two matching builds or no matching build require an explicit platform selector;
+the existing platform aliases remain available. The generic pipeline can use the
+ordinary production/verification script names without a `stageScripts` setting.
