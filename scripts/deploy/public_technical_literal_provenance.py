@@ -81,6 +81,12 @@ def _types_member(source_path, member, platform):
         'packages/types/src/i18n/translations/en.ts': ('dist/i18n/translations/en.js',),
         'packages/types/src/social-links.ts': ('dist/social-links.js',),
     }.get(source_path, ())
+    # The API builder also copies these three authored schema leaves beside its
+    # compiled types. Preserve the same exact source/context proof as npm copies.
+    if (source_path == 'packages/types/schema/api.openapi.yaml'
+            and logical in tuple('dist-electron/types/' + suffix for suffix in members
+                                 if suffix.endswith('.yaml'))):
+        return True
     return any(logical == prefix + suffix for prefix in (
         'node_modules/@aglit-ai/types/',
         'node_modules/@aglit-ai/shared-ui/node_modules/@aglit-ai/types/') for suffix in members)
