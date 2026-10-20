@@ -66,27 +66,7 @@ function hashArchive(filename) {
   } finally { fs.closeSync(fd); }
 }
 function copyArchive(source, target, expected) {
-  const input = openFile(source, MAX_ARCHIVE_BYTES);
-  let output;
-  try {
-    // Admission retains its ZIP before the shared validator makes a second,
-    // temporary copy. Check this first allocation before writing any bytes.
-    const disk = fs.statfsSync(path.dirname(target));
-    if (disk.bavail * disk.bsize < fs.fstatSync(input).size + 2 * 1024 ** 3) {
-      throw Error('Insufficient disk headroom for admitted release archive');
-    }
-    output = fs.openSync(target, 'wx', 0o600);
-    const hash = crypto.createHash('sha256'), buffer = Buffer.alloc(1024 * 1024);
-    let size = 0, count;
-    while ((count = fs.readSync(input, buffer, 0, buffer.length, null))) {
-      size += count; if (size > MAX_ARCHIVE_BYTES) throw Error('Archive exceeds limit');
-      hash.update(buffer.subarray(0, count));
-      let written = 0;
-      while (written < count) written += fs.writeSync(output, buffer, written, count - written);
-    }
-    if (!size || hash.digest('hex') !== expected) throw Error('Standard archive SHA-256 mismatch');
-    fs.fsyncSync(output);
-  } finally { fs.closeSync(input); if (output !== undefined) fs.closeSync(output); }
+  return require('./pipeline-release-archive-copy.cjs').copyReleaseArchive(source, target, expected);
 }
 function sealedCandidate(state, releaseId, platform) {
   const root = path.join(state, 'candidates'); directory(root);
