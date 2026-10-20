@@ -3756,7 +3756,8 @@ export class RuntimeGenerationSupervisor {
       });
     }
     const customerEnvironment = await this.getCustomerGuestService()?.environment();
-    const remoteHost = customerEnvironment?.REMOTE_ACCESS_HOST || process.env.REMOTE_ACCESS_HOST || '127.0.0.1';
+    const generationEnvironment = { ...process.env, ...customerEnvironment };
+    const remoteHost = generationEnvironment.REMOTE_ACCESS_HOST || '127.0.0.1';
     const requestedPorts =
       options.mainPort && options.remotePort
         ? { mainPort: options.mainPort, remotePort: options.remotePort }
@@ -3843,8 +3844,7 @@ export class RuntimeGenerationSupervisor {
       child = spawn(launchCommand.command, launchCommand.args, {
       cwd: path.dirname(executablePath),
       env: {
-        ...process.env,
-        ...customerEnvironment,
+        ...generationEnvironment,
         // Bootstrap runs before main installs its logger. Keep its bounded require trace
         // with this generation so pre-API failures are observable on macOS as well.
         AGLIT_BOOTSTRAP_LOG_PATH:
