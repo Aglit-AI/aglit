@@ -128,3 +128,15 @@ cache inputs include the exact shared vault source. Existing frozen sources that
 used the server re-export need the normal model-proxy workspace dependency context
 and `pnpm --filter @aglit-ai/host-setup-shared run build:native`; no alias or stub
 is required, and an already running native job can complete on its frozen source.
+
+Same-host Windows employee restoration keeps its proved existing agent ID. A
+current native-owner configuration receipt may bind the canonical `root-agent`;
+normal activation still uses its one-use grant and rechecks that exact receipt.
+Its request must match the preserved root's resolved name/provider/model and use
+an empty prompt to preserve the code-owned prompt. The explicit `preservedRoot`
+result never claims that requested prompt/name/model changes were applied. No
+request accepts an agent ID, and ordinary fresh guests still create UUID agents.
+Restore identity and durable work through the authorized original-host operator
+before first app launch; never seed an installed checkpoint to skip activation,
+copy old native/SDK authority, or treat restored employee data as fresh-customer
+qualification proof.
