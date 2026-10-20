@@ -5,6 +5,7 @@ import { FileStorageManager } from '../core/file-storage-manager';
 import { TaskService } from './task-service';
 import { DurableTaskRuntimeStore } from './durable-task-runtime-store';
 import { AideControllerService } from './aide-controller-service';
+import { isManagedTaskId } from '../workspace/workspace-service';
 import { resolveSessionPath } from '../chat/session-path-resolver';
 import { ChatHistoryService, readSessionConfig } from '../chat/chat-history-service';
 import { writeSessionConfigFile } from '../chat/session-config-utils';
@@ -195,6 +196,7 @@ export class ChatAideAdmissionService {
     const runtime = container.resolve(DurableTaskRuntimeStore);
     const controller = new AideControllerService(this.storage);
     const active = await controller.active(task.id);
+    const managedTask = await isManagedTaskId(this.storage, task.id);
     const goal = (admission.initialGoal ? [`Preserved original controller goal and criteria:\n${admission.initialGoal}`] : []).concat(admission.requests.map(entry => `Original accepted user turn (${entry.messageId}):\nSender (attribution only): ${JSON.stringify(entry.sender ?? { kind: 'unknown' })}\n${entry.message}\n\nOriginal attachments:\n${JSON.stringify(entry.attachments)}`)).join('\n\n');
     const projectGoal = async () => tasks.updateTask(task.id, {
       status: 'active', source: 'aide-chat-request', description: goal, chatSessionId: admission.sessionId,
@@ -207,9 +209,13 @@ export class ChatAideAdmissionService {
       if (active.root.runId !== request.runId || active.root.sessionId !== admission.sessionId)
         throw new Error('An existing controller owns a different original occurrence');
       if (admission.requests.some(entry => entry.runId === request.runId && entry.state === 'pending')) {
-        const amendedTask = task.description === goal && task.source === 'aide-chat-request' ? task : await projectGoal();
+        // The accepted turn is already durable in this original admission. Package
+        // definitions remain immutable; amend their controller goal, not their source.
+        const amendedTask = managedTask || task.description === goal && task.source === 'aide-chat-request'
+          ? task : await projectGoal();
         const reconciled = await controller.reconcileAcceptedChatGoal(amendedTask, request.runId,
-          runId => runtime.get(runId), (taskId, runId) => tasks.getTaskRun(taskId, runId));
+          runId => runtime.get(runId), (taskId, runId) => tasks.getTaskRun(taskId, runId),
+          managedTask ? goal : undefined);
         admission.hold = reconciled ? undefined : 'Original execution must settle before reconciling the added request; native pauses and approvals are preserved';
         if (reconciled) for (const entry of admission.requests)
           if (entry.runId === request.runId) entry.state = 'admitted';
@@ -232,6 +238,10 @@ export class ChatAideAdmissionService {
         request.state = 'admitted';
         this.attachStream(this.receipt(admission, request), admission.agentId);
       }
+      await this.save(key, admission); return;
+    }
+    if (managedTask) {
+      admission.hold = 'The managed task needs its original controller reconciled before this request can run';
       await this.save(key, admission); return;
     }
     await projectGoal();

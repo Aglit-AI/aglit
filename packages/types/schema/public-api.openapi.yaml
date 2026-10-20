@@ -264,6 +264,49 @@ paths:
         '400': { description: Invalid, duplicate or unknown query input }
         '401': { description: Dedicated Eglit credential required }
         '503': { description: Credential or gate lookup unavailable; do not admit a command }
+  /api/pipeline/package-cd/runners/eglit/recovery:
+    get:
+      operationId: pipeline_package_cd_eglit_recovery
+      description: Read one operator-requested retry for an existing Eglit target. The dedicated queue credential cannot create or change requests.
+      security: [{ packageCdRunnerToken: [] }]
+      parameters:
+        - in: query
+          name: targetId
+          required: true
+          schema: { type: string, enum: [desktop-app-win, host-app-win] }
+      responses:
+        '200':
+          description: Saved request, or null when no operator requested a retry
+          content:
+            application/json:
+              schema:
+                anyOf:
+                  - { $ref: '#/components/schemas/PipelinePackageCdRecoveryRequest' }
+                  - { type: 'null', enum: [null] }
+        '400': { description: Invalid, duplicate or unknown query input }
+        '401': { description: Dedicated Eglit credential required }
+        '503': { description: Recovery lookup unavailable; no retry admitted }
+  /api/pipeline/package-cd/recovery:
+    post:
+      operationId: pipeline_package_cd_recovery_request
+      description: Request one retry of the exact reported failed source and stage. Native recovery support, fresh report, operator authentication, CSRF and same origin are required. The original runner journals consumption before retrying; uncertain native outcomes are never replayed.
+      security: [{ bearerAuth: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/PipelinePackageCdRecoveryChange' }
+      responses:
+        '200':
+          description: Request saved or the identical request already exists; this is not execution or publication proof
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/PipelinePackageCdRecoveryEntry' }
+        '400': { description: Unknown or invalid request input }
+        '401': { description: Authentication required }
+        '403': { description: Operator authentication, CSRF and same origin required }
+        '409': { description: Failed state changed, runner unavailable, or an existing retry remains unresolved }
+        '503': { description: Recovery storage unavailable; request outcome unconfirmed }
   /api/pipeline/package-cd:
     get:
       operationId: pipeline_package_cd_report
@@ -281,13 +324,17 @@ paths:
               schema:
                 type: object
                 additionalProperties: false
-                required: [key, report, gates]
+                required: [key, report, gates, recoveries]
                 properties:
                   key: { type: string, enum: ['package-cd:agle', 'package-cd:eglit'] }
                   gates:
                     type: array
                     maxItems: 544
                     items: { $ref: "#/components/schemas/PipelinePackageCdGateState" }
+                  recoveries:
+                    type: array
+                    maxItems: 32
+                    items: { $ref: '#/components/schemas/PipelinePackageCdRecoveryEntry' }
                   report:
                     anyOf:
                       - { $ref: '#/components/schemas/PipelinePackageCdReport' }
@@ -6061,6 +6108,67 @@ components:
         completedAt: { type: string, format: date-time, maxLength: 32 }
         failedAt: { type: string, format: date-time, maxLength: 32 }
         checkedAt: { type: string, format: date-time, maxLength: 32 }
+        recoverySupported: { const: true }
+        recovery: { $ref: '#/components/schemas/PipelinePackageCdRecoveryState' }
+    PipelinePackageCdRecoveryChange:
+      type: object
+      additionalProperties: false
+      required: [key, requestId, action, targetId, sourceCommit, stage, failedAt]
+      properties:
+        key: { type: string, enum: ['package-cd:agle', 'package-cd:eglit'] }
+        requestId: { type: string, format: uuid }
+        action: { const: retry }
+        targetId: { type: string, pattern: '^[a-z0-9][a-z0-9-]{0,63}$' }
+        sourceCommit: { type: string, pattern: '^[a-f0-9]{40}$' }
+        stage: { type: string, pattern: '^[a-z0-9][a-z0-9-]{0,63}$' }
+        failedAt: { type: string, format: date-time, maxLength: 32 }
+    PipelinePackageCdRecoveryRequest:
+      type: object
+      additionalProperties: false
+      required: [requestId, action, targetId, sourceCommit, stage, failedAt, requestedAt]
+      properties:
+        requestId: { type: string, format: uuid }
+        action: { const: retry }
+        targetId: { type: string, pattern: '^[a-z0-9][a-z0-9-]{0,63}$' }
+        sourceCommit: { type: string, pattern: '^[a-f0-9]{40}$' }
+        stage: { type: string, pattern: '^[a-z0-9][a-z0-9-]{0,63}$' }
+        failedAt: { type: string, format: date-time, maxLength: 32 }
+        requestedAt: { type: string, format: date-time, maxLength: 32 }
+    PipelinePackageCdRecoveryState:
+      type: object
+      additionalProperties: false
+      required: [requestId, status, requestedAt]
+      oneOf:
+        - properties:
+            status: { const: running }
+          not:
+            anyOf:
+              - required: [completedAt]
+              - required: [reason]
+        - properties:
+            status: { type: string, enum: [deferred, completed] }
+          required: [completedAt]
+          not: { required: [reason] }
+        - properties:
+            status: { const: blocked }
+          required: [completedAt, reason]
+      properties:
+        requestId: { type: string, format: uuid }
+        status: { type: string, enum: [running, deferred, completed, blocked] }
+        requestedAt: { type: string, format: date-time, maxLength: 32 }
+        completedAt: { type: string, format: date-time, maxLength: 32 }
+        reason: { type: string, enum: [interrupted, stale-state, source-changed, configuration-changed, retry-failed] }
+    PipelinePackageCdRecoveryEntry:
+      type: object
+      additionalProperties: false
+      required: [targetId, available]
+      properties:
+        targetId: { type: string, pattern: '^[a-z0-9][a-z0-9-]{0,63}$' }
+        available: { type: boolean }
+        request:
+          anyOf:
+            - { $ref: '#/components/schemas/PipelinePackageCdRecoveryRequest' }
+            - { type: 'null', enum: [null] }
     PipelinePackageCdEglitReport:
       description: Windows-only Eglit report; platform/owner are fixed server-side, never supplied by the caller. At most its two prepared native targets, with package association checked before write.
       allOf:
@@ -6136,7 +6244,7 @@ components:
         mobileStores:
           type: array
           maxItems: 2
-          description: Preserved cloud observations; checkedAt is the original store observation time, not a fresh store query.
+          description: Preserved read-only store review checks, including the original observation time and exact-version reviewer message when available. Reading history never queries or changes a store.
           items:
             type: object
             additionalProperties: false
@@ -6147,6 +6255,9 @@ components:
               state: { type: string, enum: [unknown, draft, waiting-for-review, in-review, rejected, approved, published] }
               version: { type: [string, 'null'], maxLength: 64 }
               build: { type: [string, 'null'], maxLength: 32 }
+              rawState: { type: [string, 'null'], minLength: 1, maxLength: 96 }
+              reason: { type: [string, 'null'], minLength: 1, maxLength: 4000 }
+              reasonSource: { type: string, enum: [store-api, operator, unavailable] }
               consoleUrl: { type: string }
         resources:
           type: array

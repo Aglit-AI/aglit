@@ -64,6 +64,24 @@ and verify the failed operation succeeds before reporting recovery.
 
 ## Commands
 
+For public Host/Desktop update migration, inspect each app separately. A running
+new Host does not establish that the guest can consume releases. Verify the
+private channel preference in `Aglit Customer Host` on the original physical
+host and in the shared `Aglit AI` guest profile. Squad uses the exact package's
+canary repository; demo devices use stable. Existing launch overrides win and
+processes freeze channel selection on their first check.
+
+Inspect the guest's canonical LaunchAgent and actual supervisor policy as well.
+Legacy managed deployments persisted `AGLIT_DISABLE_AUTO_UPDATER=1` and
+`AGLIT_AUTO_INSTALL_UPDATES=0`; a channel file cannot override those values.
+For an authorized public-update migration, explicitly request checks enabled
+(`0`) and automatic install (`1`), preserving deliberate operator holds.
+Adopt policy changes through the existing preserving controller
+handoff, retaining pinned work and the original VM/device. Source defaults,
+installed Host metadata and a healthy old generation do not prove adoption.
+Use the required public-release cohort checks before stable publication; keep
+unresolved native or publication attempts intact for inspection.
+
 - Install the reviewed Mac release ZIP on an explicitly authorized device:
   `node packages/desktop-app/scripts/deploy.js --managed-rollout --no-pull --managed-release-archive <absolute.zip> --managed-release-sha256 <sha256> --managed-release-source <commit> --os mac --managed-device <deviceId>`
 - Validate that same ZIP without changing a device: append `--build-only` to the archive command.

@@ -8,6 +8,9 @@ export function pipelineBrowser(pageRoutes: PipelinePageRoute[], management: typ
   type Report = components['schemas']['PipelinePackageCdReport'];
   type Target = components['schemas']['PipelinePackageCdTarget'] & { owner: Queue };
   type Gate = components['schemas']['PipelinePackageCdGateState'];
+  type RecoveryEntry = components['schemas']['PipelinePackageCdRecoveryEntry'];
+  type RetrySelection = Omit<components['schemas']['PipelinePackageCdRecoveryRequest'], 'requestedAt'>;
+  type RetrySubmission = { request: RetrySelection; state: 'pending' | 'uncertain' };
   type History = components['schemas']['PipelineWorkflowHistory'];
   const { element, append, actionButton } = management();
   const routes = (window as unknown as { pipelineRoutes: Record<string, string> }).pipelineRoutes;
@@ -20,14 +23,16 @@ export function pipelineBrowser(pageRoutes: PipelinePageRoute[], management: typ
   const sync = document.querySelector<HTMLElement>('#sync-state')!;
   const refreshButton = document.querySelector<HTMLButtonElement>('#refresh')!;
   const cleanPaths = location.hostname === 'pipelines.aglit.ai';
-  type Queue = PackageCdReportSource & { report: Report | null; gates: Gate[]; available: boolean };
-  const queues: Queue[] = sources.map(source => ({ ...source, report: null, gates: [], available: false }));
+  type Queue = PackageCdReportSource & { report: Report | null; gates: Gate[]; recoveries: RecoveryEntry[]; available: boolean };
+  const queues: Queue[] = sources.map(source => ({ ...source, report: null, gates: [], recoveries: [], available: false }));
   const platformLabel = (queue: Queue) => queue.platform === 'darwin' ? 'Mac' : 'Windows';
   let active = true, pending = false, needsSignIn = false;
   let timer: ReturnType<typeof setTimeout> | undefined;
   const reads = new Set<AbortController>();
   let savedHistory: History | null = null, historyError = '';
   const requested = new Map<string, { gate: Gate; requestedAt: number }>();
+  const retrySubmissions = new Map<string, RetrySubmission>();
+  const reviewDrafts = new Map<string, string>();
   const visible = () => active && document.visibilityState === 'visible';
   const page = () => pageRoutes.find(route => cleanPaths ? route.path === location.pathname : route.name === location.hash.slice(1));
   const short = (sha?: string) => sha?.slice(0, 12) || 'Not reported';
@@ -80,7 +85,7 @@ export function pipelineBrowser(pageRoutes: PipelinePageRoute[], management: typ
     } finally { clearTimeout(timeout); reads.delete(controller); }
   }
   function statusBadge(status: string, running = false) {
-    const state = ['Ready', 'Built', 'Deployed', 'Passed', 'published', 'approved'].includes(status) ? 'good' : ['Failed', 'Needs attention', 'Blocked by build', 'rejected'].includes(status) ? 'failed' : status === 'Paused' ? 'blocked' : running ? 'running' : '';
+    const state = ['Ready', 'Built', 'Deployed', 'Passed', 'published', 'approved', 'Retry completed'].includes(status) ? 'good' : ['Failed', 'Needs attention', 'Blocked by build', 'rejected', 'Retry rejected', 'Retry uncertain'].includes(status) ? 'failed' : status === 'Paused' ? 'blocked' : running ? 'running' : '';
     return element('span', status, 'status ' + state + (running ? ' stage-activity' : ''));
   }
   function stageCard(name: string, status: string, text: string, running = false) {
@@ -102,7 +107,7 @@ export function pipelineBrowser(pageRoutes: PipelinePageRoute[], management: typ
     return target.phase === 'building' ? 'Waiting for build' : 'Waiting';
   }
   function stageLabel(stage: string) {
-    return stage === 'build' ? 'Build' : page()?.nativeRelease?.stages.find(value => value.id === stage)?.label || page()?.releaseResources?.find(resource => resource.deployStage === stage)?.name || (stage === 'default' ? 'Deployment' : stage === 'verify-canary' ? 'Staging workflows' : stage === 'verify-production' ? 'Production workflows' : stage);
+    return stage === 'build' ? 'Build' : stage === 'default' && !page()?.nativeRelease ? 'Production' : page()?.nativeRelease?.stages.find(value => value.id === stage)?.label || page()?.releaseResources?.find(resource => resource.deployStage === stage)?.name || (stage === 'default' ? 'Deployment' : stage === 'verify-canary' ? 'Staging workflows' : stage === 'verify-production' ? 'Production workflows' : stage);
   }
   function stageStatus(target: Target, stage: string) {
     const status = deploymentStatus(target, stage);
@@ -120,6 +125,7 @@ export function pipelineBrowser(pageRoutes: PipelinePageRoute[], management: typ
     const history = channel && savedHistory?.packageName === selected.name ? savedHistory : null;
     const policy = history?.policies.find(value => value.channel === channel && value.flowId === (selected.name === 'mobile-app' ? 'mobile' : 'desktop'));
     for (const definition of selected.workflowDefinitions || []) {
+      if (['app-store-review', 'google-play-review'].includes(definition.id)) continue;
       const matching = history?.jobs.filter(job => (job.channel === channel || job.action === (channel === 'canary' ? 'canary' : 'promote')) && (job.action === definition.id || job.outcomes.some(outcome => outcome.workflow === definition.id))) || [];
       const row = element('div', undefined, 'workflow-row'), panel = element('details', undefined, 'workflow-panel'), summary = element('summary', definition.name);
       const failed = matching[0]?.state === 'failed' || matching[0]?.outcomes.some(value => value.workflow === definition.id && value.state === 'failed');
@@ -138,6 +144,43 @@ export function pipelineBrowser(pageRoutes: PipelinePageRoute[], management: typ
     if (!history && (selected.nativeRelease || selected.name === 'mobile-app')) append(box, element('small', historyError || 'Saved state not available yet.', 'muted'));
     return box;
   }
+  function renderMobileReview(storeId: 'app-store' | 'google-play') {
+    const store = savedHistory?.packageName === 'mobile-app' ? savedHistory.mobileStores?.find(value => value.store === storeId) : undefined;
+    const age = store ? Date.now() - store.checkedAt : Infinity;
+    const current = !historyError && age >= 0 && age <= 180000;
+    const name = storeId === 'app-store' ? 'App Store' : 'Google Play';
+    const box = element('section', undefined, 'workflows lane-workflows'); box.setAttribute('aria-label', name + ' review workflow');
+    const heading = element('div', undefined, 'workflow-heading');
+    append(heading, element('h3', 'Check ' + name + ' approval'), statusBadge(current && store ? store.state.replace(/-/g, ' ') : 'Unknown'));
+    append(box, heading);
+    if (!store) { append(box, element('p', historyError || 'Waiting for the store status check.')); return box; }
+    append(box, element('p', 'Last checked ' + date(new Date(store.checkedAt).toISOString()) + (current ? '' : ' · Current review status unavailable')));
+    append(box, element('p', 'Version ' + (store.version || 'Unknown') + ' · Build ' + (store.build || 'Unknown')));
+    if (store.rawState) append(box, element('p', 'Store status: ' + store.rawState));
+    if (store.state === 'rejected') {
+      append(box, element('p', store.reason || 'The store API does not provide the rejection message. Open the store review to read it.', 'review-reason'));
+      if (store.reason) append(box, element('small', store.reasonSource === 'operator' ? 'Reviewer message recorded by an operator for this version and build.' : 'Reviewer message from the store API.'));
+      if (current && (store.version || store.build)) {
+        const key = storeId + ':' + store.version + ':' + store.build;
+        const form = element('details', undefined, 'review-note'), input = element('textarea');
+        append(form, element('summary', store.reason ? 'Update reviewer message' : 'Record reviewer message'));
+        input.maxLength = 4000; input.rows = 4; input.value = reviewDrafts.get(key) || '';
+        input.setAttribute('aria-label', name + ' rejection message');
+        input.oninput = () => { reviewDrafts.set(key, input.value); };
+        const save = actionButton('Save reviewer message', async () => {
+          if (!input.value.trim()) throw Error('Enter the reviewer message from ' + name + '.');
+          const latest = savedHistory?.mobileStores?.find(value => value.store === storeId);
+          const age = latest ? Date.now() - latest.checkedAt : Infinity;
+          if (historyError || !latest || latest.state !== 'rejected' || latest.version !== store.version || latest.build !== store.build || age < 0 || age > 180000) throw Error('The store review changed. Refresh before recording its message.');
+          await api('storeReviewNote', {store: storeId, version: store.version, build: store.build, reason: input.value.trim(), expectedCheckedAt: latest.checkedAt});
+          reviewDrafts.delete(key); input.value = ''; save.blur(); await refresh();
+        }, {before: () => { message.textContent = ''; }, onError: error => { message.textContent = error instanceof Error ? error.message : 'Unable to save reviewer message.'; }});
+        save.disabled = needsSignIn; append(form, input, save); append(box, form);
+      }
+    }
+    const link = element('a', 'Open ' + name + ' review ↗'); link.href = store.consoleUrl; append(box, link);
+    return box;
+  }
   function renderPlatformFlow(selected: PipelinePageRoute, targets: Target[]) {
     const native = selected.nativeRelease, flow = element('section', undefined, 'platform-flow');
     const lanes = native ? queues.map(queue => ({ name: platformLabel(queue), queue, target: targets.find(target => target.owner === queue) }))
@@ -147,6 +190,10 @@ export function pipelineBrowser(pageRoutes: PipelinePageRoute[], management: typ
     const branches = element('div', undefined, 'platform-branches');
     for (const { name, queue, target } of lanes) {
       const lane = element('section', undefined, 'platform-lane'); lane.setAttribute('aria-label', name + ' pipeline');
+      if (native && !target && fresh(queue)) {
+        append(lane, element('h2', name, 'platform-name'), element('p', 'Original builder configuration required.', 'muted'));
+        append(branches, lane); continue;
+      }
       append(lane, element('h2', name, 'platform-name'), renderArrow(target, 'build'), stageCard('Build', buildStatus(target, queue), '', Boolean(target && fresh(queue) && target.phase === 'building')));
       for (const channel of ['canary', 'production'] as const) {
         const resource = selected.releaseResources?.find(resource => resource.stage === channel && (name === 'iOS' ? ['testflight', 'app-store'] : ['android-internal', 'google-play']).includes(resource.id));
@@ -167,6 +214,7 @@ export function pipelineBrowser(pageRoutes: PipelinePageRoute[], management: typ
           workflows.classList.add('lane-workflows'); append(lane, workflows);
         }
       }
+      if (!native) append(lane, renderMobileReview(name === 'iOS' ? 'app-store' : 'google-play'));
       append(branches, lane);
     }
     append(flow, branches); append(detail, flow);
@@ -181,7 +229,7 @@ export function pipelineBrowser(pageRoutes: PipelinePageRoute[], management: typ
       append(source, renderSourceBuild(owner));
     }
     append(stages, source);
-    for (const channel of ['canary', 'production'] as const) {
+    for (const channel of (['canary', 'production'] as const).filter(channel => selected.releaseResources?.some(resource => resource.stage === channel))) {
       const publish = channel === 'canary' ? 'canary' : 'default';
       if (!mobile) { append(stages, renderArrow(target, publish)); if (target) shown.add(shownKey(target, publish)); }
       const stage = element('section', undefined, 'stage ' + channel), heading = element('div', undefined, 'stage-heading'), cards = element('div', undefined, 'resources');
@@ -249,6 +297,64 @@ export function pipelineBrowser(pageRoutes: PipelinePageRoute[], management: typ
     toggle.title = known ? action + '. A command already running will finish.' : 'No current progression setting is available.';
     return toggle;
   }
+  function retryKey(target: Target) {
+    return ['pipeline-package-retry', target.owner.key, target.id, target.sourceCommit, target.stage, target.failedAt].join(':');
+  }
+  function retainedRetry(target: Target) {
+    const key = retryKey(target), saved = retrySubmissions.get(key);
+    if (saved) return saved;
+    try {
+      const value = JSON.parse(sessionStorage.getItem(key) || 'null') as RetrySubmission | null;
+      const request = value?.request;
+      if (request?.action === 'retry' && request.targetId === target.id && request.sourceCommit === target.sourceCommit && request.stage === target.stage && request.failedAt === target.failedAt && /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/.test(request.requestId) && (value?.state === 'pending' || value?.state === 'uncertain')) {
+        retrySubmissions.set(key, value); return value;
+      }
+    } catch {}
+    return undefined;
+  }
+  function retainRetry(target: Target, value: RetrySubmission) {
+    const key = retryKey(target); retrySubmissions.set(key, value);
+    try { sessionStorage.setItem(key, JSON.stringify(value)); } catch {}
+  }
+  function renderRecovery(target: Target) {
+    const queue = target.owner, entry = queue.recoveries.find(value => value.targetId === target.id);
+    const retained = retainedRetry(target), request = entry?.request;
+    const selectionMatches = request?.sourceCommit === target.sourceCommit && request?.stage === target.stage && request?.failedAt === target.failedAt;
+    const selectedRequest = selectionMatches ? request : retained?.request;
+    const failed = target.phase === 'attention' && Boolean(target.sourceCommit && target.stage && target.failedAt);
+    const observedRequest = selectedRequest || (!failed && request?.sourceCommit === target.sourceCommit ? request : undefined);
+    const native = observedRequest && target.recovery?.requestId === observedRequest.requestId ? target.recovery : undefined;
+    if (!failed && !native && !selectedRequest) return undefined;
+    const interrupted = native?.status === 'blocked' && native.reason === 'interrupted';
+    const status = !fresh(queue) ? 'Retry status unknown' : native ? native.status === 'running' ? 'Retry running' : native.status === 'deferred' ? 'Retry waiting' : native.status === 'completed' ? 'Retry completed' : interrupted ? 'Retry uncertain' : 'Retry rejected' : retained?.state === 'uncertain' ? 'Retry uncertain' : selectedRequest ? 'Retry pending' : 'Failed stage';
+    const reasons = { interrupted: 'The original runner stopped before a retry outcome was recorded. Inspect the retained outcome before another request.', 'stale-state': 'The failed stage changed before this request was admitted.', 'source-changed': 'The original source checkout changed before this request was admitted.', 'configuration-changed': 'The original builder configuration changed before this request was admitted.', 'retry-failed': 'The retry failed. The original build and remaining stages are retained.' };
+    const text = !fresh(queue) ? 'Refresh for current retry status.' : native?.status === 'blocked' ? native.reason ? reasons[native.reason] : 'The original runner rejected the retry.' : native?.status === 'completed' ? 'The retry finished. The release stages show the actual outcome.' : native?.status === 'deferred' ? 'The retry is waiting for the existing progression and capacity checks.' : native?.status === 'running' ? 'The original runner is retrying the selected failed stage.' : retained?.state === 'uncertain' ? 'The request outcome is uncertain. Refresh to inspect the saved request; no request will be replayed automatically.' : selectedRequest ? 'Waiting for the original runner. Existing progression settings still apply.' : target.recoverySupported !== true ? 'Retry unavailable until the original runner updates.' : 'Retry the original failed stage with its retained source and build.';
+    const card = stageCard(platformLabel(queue) + ' · Recovery', status, text, fresh(queue) && native?.status === 'running');
+    card.setAttribute('role', 'status');
+    const requestedAt = native?.requestedAt || (selectionMatches ? request?.requestedAt : undefined);
+    if (requestedAt) append(card, element('small', 'Requested ' + date(requestedAt), 'muted'));
+    if (failed) {
+      append(card, element('small', stageLabel(target.stage!) + ' · ' + short(target.sourceCommit) + ' · Failed ' + date(target.failedAt!), 'muted'));
+    }
+    if (failed && target.recoverySupported === true) {
+      const retry = actionButton('Retry failed stage', async () => {
+        if (retainedRetry(target) || !fresh(queue) || target.recoverySupported !== true || !entry?.available || selectionMatches || native?.status === 'running') return;
+        const request: RetrySelection = { action: 'retry', requestId: crypto.randomUUID(), targetId: target.id, sourceCommit: target.sourceCommit!, stage: target.stage!, failedAt: target.failedAt! };
+        retainRetry(target, { request, state: 'pending' }); message.textContent = ''; render();
+        try {
+          const saved = await api('packageCdRecovery', { key: queue.key, ...request }) as RecoveryEntry;
+          if (!saved?.available || saved.targetId !== target.id || saved.request?.requestId !== request.requestId) throw Error('The retry request could not be confirmed.');
+          queue.recoveries = [...queue.recoveries.filter(value => value.targetId !== target.id), saved];
+        } catch {
+          retainRetry(target, { request, state: 'uncertain' });
+        } finally { render(); await refresh(); }
+      });
+      retry.disabled = !fresh(queue) || needsSignIn || target.recoverySupported !== true || !entry?.available || Boolean(selectedRequest) || native?.status === 'running';
+      append(card, retry);
+      if (target.recoverySupported === true && !entry?.available) append(card, element('small', 'Retry request status is unavailable. Refresh before requesting recovery.', 'muted'));
+    }
+    return card;
+  }
   function buildStatus(target?: Target, queue = target?.owner || queues[0]) {
     const beforeBuild = target?.stage === 'build' && ['paused', 'waiting'].includes(target.phase);
     const built = target && !beforeBuild && (['ready', 'deploying', 'paused', 'waiting', 'attention'].includes(target.phase) || target.phase === 'idle' && Boolean(target.deployedCommit));
@@ -278,7 +384,10 @@ export function pipelineBrowser(pageRoutes: PipelinePageRoute[], management: typ
     badge.title = state.reason; return badge;
   }
   function render() {
-    const selected = page(); list.hidden = Boolean(selected); detail.hidden = !selected;
+    const selected = page();
+    // Polling still updates observations, but must not replace an active editor.
+    if (selected?.name === 'mobile-app' && detail.contains(document.activeElement) && document.activeElement?.closest('.review-note')) return;
+    list.hidden = Boolean(selected); detail.hidden = !selected;
     title.textContent = selected?.name || 'Pipelines'; back.hidden = !selected; refreshButton.hidden = false; badge.hidden = !selected;
     list.replaceChildren(); detail.replaceChildren();
     if (!selected) {
@@ -294,6 +403,7 @@ export function pipelineBrowser(pageRoutes: PipelinePageRoute[], management: typ
     badge.textContent = label; badge.title = reason; badge.className = 'status cd-badge ' + style;
     for (const queue of visibleQueues) append(detail, element('p', (selected.nativeRelease ? platformLabel(queue) + ' · ' : '') + (queue.report ? (fresh(queue) ? 'Reported ' : 'Last reported · current progress unknown · ') + date(queue.report.reportedAt) : 'Current release status is not available yet.'), 'muted'));
     renderReleaseFlow(selected, targets);
+    for (const target of targets) { const recovery = renderRecovery(target); if (recovery) append(detail, recovery); }
     renderSavedHistory(selected);
   }
   function schedule() {
@@ -314,9 +424,9 @@ export function pipelineBrowser(pageRoutes: PipelinePageRoute[], management: typ
       for (const [index, queue] of queues.entries()) {
         const result = results[index];
         if (result.status === 'rejected') { queue.available = false; continue; }
-        const value = result.value as { key: string; report: Report | null; gates: Gate[] };
+        const value = result.value as { key: string; report: Report | null; gates: Gate[]; recoveries?: RecoveryEntry[] };
         if (!value || value.key !== queue.key || !Array.isArray(value.gates) || value.report !== null && !Array.isArray(value.report?.targets)) { queue.available = false; continue; }
-        queue.report = value.report; queue.gates = value.gates.map(gate => observedGate(queue.key, gate)); queue.available = true;
+        queue.report = value.report; queue.gates = value.gates.map(gate => observedGate(queue.key, gate)); queue.recoveries = Array.isArray(value.recoveries) ? value.recoveries : []; queue.available = true;
       }
       message.textContent = ''; sync.textContent = queues.every(queue => queue.available) ? 'Updated ' + new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : 'Some reports unavailable'; render();
     } finally { pending = false; refreshButton.disabled = false; schedule(); }

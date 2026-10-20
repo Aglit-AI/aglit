@@ -6,6 +6,7 @@ const path = require('node:path');
 const os = require('node:os');
 const crypto = require('node:crypto');
 const { execFileSync, spawnSync } = require('node:child_process');
+const custody = require('./package-receipt-custody.cjs');
 const { nativePackageManager } = require('../../../scripts/deploy/native-package-manager.cjs');
 const root = path.resolve(__dirname, '../../..');
 const pkg = path.resolve(__dirname, '..');
@@ -18,11 +19,7 @@ function run(platform, args) {
   const result = spawnSync(process.execPath, command, { cwd: pkg, stdio: 'inherit', env: process.env });
   if (result.error || result.status !== 0) throw Error(`Mobile ${platform} command failed (${result.status ?? 'start failure'})`);
 }
-async function digest(file) {
-  const hash = crypto.createHash('sha256');
-  for await (const chunk of fs.createReadStream(file)) hash.update(chunk);
-  return hash.digest('hex');
-}
+const digest = custody.digestArtifact;
 async function main() {
   const args = process.argv.slice(2).filter(arg => arg !== '--');
   const action = args.shift();
@@ -38,6 +35,9 @@ async function main() {
   if (targets.includes('ios') && process.platform !== 'darwin') throw Error('iOS requires the native macOS builder.');
   const source = git('rev-parse', 'HEAD');
   const version = JSON.parse(fs.readFileSync(path.join(pkg, 'package.json'))).version;
+  const unchangedSource = () => {
+    if (git('rev-parse', 'HEAD') !== source || git('status', '--porcelain', '--untracked-files=no')) throw Error('Mobile package source changed; preserve original artifacts and receipts.');
+  };
   const stateDir = path.join(root, '.deploy-state');
   const builds = new Map();
   if (action === 'build') {
@@ -61,28 +61,42 @@ async function main() {
   for (const platform of targets) {
     const state = path.join(stateDir, `mobile-app-${platform}-package.json`);
     if (action === 'build') {
-      fs.rmSync(state, { force: true });
       if (git('status', '--porcelain', '--untracked-files=no')) throw Error('A committed source checkout is required.');
       const directory = path.join(os.homedir(), '.aglit-ai/release-artifacts', platform, crypto.randomUUID());
-      let artifact;
-      if (platform === 'ios') {
-        run('ios', ['--build-only', '--skip-version-bump', '--fresh-build-number', '--skip-git', '--output-dir', directory]);
-        artifact = path.join(directory, 'AglitAI.ipa');
-      } else {
-        run('android', ['--android-only', '--build-only', '--no-bump', '--fresh-version-code', '--skip-git', '--skip-clean']);
-        fs.mkdirSync(directory, { recursive: true });
-        artifact = path.join(directory, 'app-release.aab');
-        fs.copyFileSync(path.join(pkg, 'android/app/build/outputs/bundle/release/app-release.aab'), artifact, fs.constants.COPYFILE_EXCL);
+      const artifact = path.join(directory, platform === 'ios' ? 'AglitAI.ipa' : 'app-release.aab');
+      const operation = await custody.begin({ action, platform, sourceRoot: root, source, version, outputDirectory: directory, artifact, stateFile: state });
+      try {
+        if (platform === 'ios') {
+          run('ios', ['--build-only', '--skip-version-bump', '--fresh-build-number', '--skip-git', '--output-dir', directory]);
+        } else {
+          run('android', ['--android-only', '--build-only', '--no-bump', '--fresh-version-code', '--skip-git', '--skip-clean']);
+          fs.mkdirSync(directory, { recursive: true });
+          fs.copyFileSync(path.join(pkg, 'android/app/build/outputs/bundle/release/app-release.aab'), artifact, fs.constants.COPYFILE_EXCL);
+        }
+        const sha256 = await digest(artifact);
+        unchangedSource();
+        await operation.publish({ source, version, platform, directory, artifact, sha256 });
+        unchangedSource();
+        operation.finish(true);
+      } catch (error) {
+        try { operation.finish(false); } catch { console.error(`Preserve mobile package custody: ${operation.evidence}`); }
+        throw error;
       }
-      const sha256 = await digest(artifact);
-      fs.mkdirSync(stateDir, { recursive: true });
-      fs.writeFileSync(state, JSON.stringify({ source, version, platform, directory, artifact, sha256 }) + '\n', { mode: 0o600 });
       console.log(`Built mobile-app ${platform}: ${artifact}`);
       continue;
     }
     const built = builds.get(platform);
-    if (platform === 'ios') run('ios', ['--upload-only', '--skip-git', '--output-dir', built.directory, '--package-build-receipt', state, ...(action === 'testflight' ? ['--testflight-internal-only'] : []), ...(action === 'production' ? ['--submit-for-review', '--automatic-publication'] : ['--no-submit-for-review']), '--testflight']);
-    else run('android', ['--android-only', '--submit-only', '--no-bump', '--skip-git', '--artifact', built.artifact, '--track', action === 'production' ? 'production' : 'internal', ...(action === 'production' ? ['--include-internal-track', '--send-for-review'] : [])]);
+    const operation = await custody.begin({ action, platform, sourceRoot: root, source, version, outputDirectory: built.directory, artifact: built.artifact, stateFile: state });
+    try {
+      if (platform === 'ios') run('ios', ['--upload-only', '--skip-git', '--output-dir', built.directory, '--package-build-receipt', state, ...(action === 'testflight' ? ['--testflight-internal-only'] : []), ...(action === 'production' ? ['--submit-for-review', '--automatic-publication'] : ['--no-submit-for-review']), '--testflight']);
+      else run('android', ['--android-only', '--submit-only', '--no-bump', '--skip-git', '--artifact', built.artifact, '--track', action === 'production' ? 'production' : 'internal', ...(action === 'production' ? ['--include-internal-track', '--send-for-review'] : [])]);
+      unchangedSource();
+      operation.finish(true);
+    } catch (error) {
+      try { operation.finish(false); } catch { console.error(`Preserve mobile package custody: ${operation.evidence}`); }
+      throw error;
+    }
   }
 }
-main().catch(error => { console.error(error.message); process.exitCode = 1; });
+if (require.main === module) main().catch(error => { console.error(error.message); process.exitCode = 1; });
+module.exports = { main };

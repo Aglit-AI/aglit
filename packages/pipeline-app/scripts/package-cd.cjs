@@ -5,10 +5,11 @@ const path = require('node:path');
 const { execFileSync } = require('node:child_process');
 const { DatabaseSync } = require('node:sqlite');
 const { installSnapshot, sameInstall } = require('./package-cd-install.cjs');
-const { packageCdRunner, packageCdRunnerToken, parsePackageCdRunnerReport, parsePackageCdRunnerGate, parsePackageCdReport, parsePackageCdGate, packageCdGateKey } = require('../src/package-cd-report.cjs');
+const { packageCdRunner, packageCdRunnerToken, parsePackageCdRunnerReport, parsePackageCdRunnerGate, parsePackageCdReport, parsePackageCdGate, packageCdGateKey, packageCdRecoveryKey, parsePackageCdRecoveryRequest } = require('../src/package-cd-report.cjs');
 const { resolveCloudflareDeployToken } = require('../../../scripts/deploy/cloudflare-deploy-auth.cjs');
 const { nativePackageManager } = require('../../../scripts/deploy/native-package-manager.cjs');
 const storage = require('./package-cd-storage.cjs');
+const { createRecoveryJournal, reconcileRecovery, consumeRecovery, storedRequest } = require('./package-cd-recovery.cjs');
 
 function object(value, keys, label) {
   if (!value || typeof value !== 'object' || Array.isArray(value) || Object.keys(value).some(key => !keys.includes(key))) throw Error(`Invalid ${label}`);
@@ -59,8 +60,9 @@ function write(file, value) {
   fs.writeFileSync(temporary, `${JSON.stringify(value, null, 2)}\n`, { mode: 0o600 });
   fs.renameSync(temporary, file);
 }
-async function run(directory, args, sourceCommit, stateDirectory) {
+async function run(directory, args, sourceCommit, stateDirectory, onCommand) {
   const command = nativePackageManager('pnpm');
+  onCommand?.();
   await storage.run(command.executable, [...command.args, ...args], { cwd: directory, stdio: 'inherit', shell: false, env: { ...process.env, AGLIT_PACKAGE_CD_SOURCE_COMMIT: sourceCommit } }, storage.configuration(directory, stateDirectory));
 }
 function manifest(directory, packagePath, buildScript) {
@@ -97,6 +99,7 @@ function reportPackageName(target, state) {
 }
 // A queue credential stays in this process; never insert it into config, child env or reports.
 const runnerCredentials=new WeakMap();
+const recoveryAvailable = new Set();
 function runnerAuthorization(report) {
   if(runnerCredentials.has(report))return runnerCredentials.get(report);
   const file=path.resolve(report.credentialPath),before=fs.lstatSync(file);
@@ -134,6 +137,8 @@ async function writeReport(config) {
       const file = path.join(config.stateDirectory, target.id + '.json');
       const state = fs.existsSync(file) ? JSON.parse(fs.readFileSync(file, 'utf8')) : {};
       const value = { id: target.id, packageName: reportPackageName(target, state), phase: state.phase || 'not-run', stages: target.stages, gateObservations: state.gateObservations || [], completedStages: state.completedStages || [] };
+      if (recoveryAvailable.has(target.id)) value.recoverySupported = true;
+      if (state.recovery !== undefined) value.recovery = state.recovery;
       for (const [output, input] of Object.entries({sourceCommit:'sha',deployedCommit:'deployedSha',observedCommit:'observedSha',stage:'stage',startedAt:'startedAt',completedAt:'completedAt',failedAt:'failedAt',checkedAt:'checkedAt'})) if (state[input] !== undefined) value[output] = state[input];
       return value;
     });
@@ -174,17 +179,82 @@ async function readGate(config, target, stage) {
     return { ...observation, revision: gate.revision, enabled: gate.enabled };
   } catch { return observation; }
 }
-async function release(config, target, retry, stopped) {
+async function boundedResponse(response, maximum) {
+  if (!response.ok || !response.body) { await response.body?.cancel(); throw Error('Recovery unavailable'); }
+  const reader = response.body.getReader(), chunks = [];
+  let size = 0;
+  try {
+    for (;;) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      size += value.length;
+      if (size > maximum) throw Error('Recovery unavailable');
+      chunks.push(value);
+    }
+  } finally { await reader.cancel(); }
+  return Buffer.concat(chunks).toString('utf8');
+}
+async function readRecovery(config, target) {
+  recoveryAvailable.delete(target.id);
+  if (!config.report) return { available: false };
+  try {
+    let text;
+    if (config.report.runner) {
+      if (!Object.hasOwn(packageCdRunner.targets, target.id)) throw Error('Invalid recovery scope');
+      text = await boundedResponse(await runnerRequest(config.report, 'recovery?' + new URLSearchParams({ targetId: target.id })), 4096);
+    } else {
+      const { accountId, namespaceId, key } = config.report;
+      const recoveryKey = packageCdRecoveryKey(key, target.id);
+      const token = resolveCloudflareDeployToken({ execute: (command, args, options) => execFileSync(command, args, { ...options, timeout: 2000 }) });
+      const response = await fetch('https://api.cloudflare.com/client/v4/accounts/' + accountId + '/storage/kv/namespaces/' + namespaceId + '/bulk/get', { method: 'POST', headers: { Authorization: 'Bearer ' + token, 'Content-Type': 'application/json' }, body: JSON.stringify({ keys: [recoveryKey], type: 'text' }), signal: AbortSignal.timeout(3000) });
+      const result = JSON.parse(await boundedResponse(response, 16384));
+      if (result.success !== true || !Object.hasOwn(result.result?.values || {}, recoveryKey)) throw Error('Recovery unavailable');
+      const value = result.result.values[recoveryKey];
+      if (value !== null && typeof value !== 'string') throw Error('Recovery unavailable');
+      text = value === null ? 'null' : value;
+    }
+    const request = parsePackageCdRecoveryRequest(text);
+    if (request && request.targetId !== target.id) throw Error('Invalid recovery scope');
+    recoveryAvailable.add(target.id);
+    return { available: true, request };
+  } catch { return { available: false }; }
+}
+function releaseSignature(config, target) {
+  const buildScript = target.buildScript ?? 'build', rootScriptScope = target.rootScriptScope ?? 'all';
+  return JSON.stringify([target.package, path.resolve(target.directory), config.branch, target.stages, target.inputs || [], ...(buildScript === 'build' ? [] : [buildScript]), ...(rootScriptScope === 'all' ? [] : [{ rootScriptScope }])]);
+}
+async function release(config, target, retry, stopped, recovery = {}) {
   const directory = target.directory;
-  protectWorkspace(directory);
   const statusFile = path.join(config.stateDirectory, `${target.id}.json`);
   const save = async () => { write(statusFile, state); await publishReport(config); };
   let state = fs.existsSync(statusFile) ? JSON.parse(fs.readFileSync(statusFile, 'utf8')) : {};
+  let recoveredStage = false;
+  const result = () => ({ completed: recoveredStage });
+  const onCommand = recovery.onCommand ? () => { state.recovery = recovery.onCommand(); } : undefined;
   const buildScript = target.buildScript ?? 'build';
   const rootScriptScope = target.rootScriptScope ?? 'all';
   // Preserve default build/scope receipts while binding explicit alternatives.
-  const signature = JSON.stringify([target.package, path.resolve(target.directory), config.branch, target.stages, target.inputs || [], ...(buildScript === 'build' ? [] : [buildScript]), ...(rootScriptScope === 'all' ? [] : [{ rootScriptScope }])]);
+  const signature = releaseSignature(config, target);
   if (state.package && state.package !== target.package) throw Error(`${target.id}: existing state belongs to another package`);
+  const publicNative = ['packages/host-app', 'packages/desktop-app'].includes(target.package) && target.stages.some(stage => ['canary', 'default'].includes(stage));
+  const orderedNativeStages = JSON.stringify(target.stages) === JSON.stringify(['canary', 'verify-canary', 'default', 'verify-production']);
+  // Keep legacy status readable and let an operator settle only its exact
+  // uncertain publication. No old stage list may admit new source/build work.
+  const settlement = state.legacyPublicationSettlement;
+  const heldSettlement = settlement && Object.keys(settlement).sort().join(',') === 'sha,signature,stage' &&
+    settlement.sha === state.sha && settlement.signature === signature && settlement.stage === state.stage &&
+    ['paused', 'waiting'].includes(state.phase);
+  const retainedPublicationRetry = retry && state.signature === signature && /^[a-f0-9]{40}$/.test(state.sha || '') &&
+    (['deploying', 'attention'].includes(state.phase) || heldSettlement) && target.stages.includes(state.stage) &&
+    state.legacyStageMigrationRequired !== true && Array.isArray(state.completedStages) && !state.completedStages.includes(state.stage);
+  if (publicNative && !orderedNativeStages && !retainedPublicationRetry) {
+    throw Error('Public Host and Desktop queues require canary, verify-canary, default, verify-production in order before new release work');
+  }
+  protectWorkspace(directory);
+  if (publicNative && !orderedNativeStages) {
+    state.legacyPublicationSettlement = { sha: state.sha, signature, stage: state.stage };
+    await save();
+  }
   // The controller lock cannot prove that a crashed owner's detached build
   // children exited. Preserve its frozen source until native inspection/retry.
   if (state.phase === 'building') { state.phase = 'attention'; state.stage = 'build'; await save(); }
@@ -205,21 +275,21 @@ async function release(config, target, retry, stopped) {
     state.phase = 'waiting';
     state.stage = resuming ? state.stage || target.stages.find(stage => !state.completedStages?.includes(stage)) || target.stages[0] : 'build';
     if (!resuming) state.capacityBeforeFetch = true;
-    state.error = error.message; await save(); return;
+    state.error = error.message; await save(); return result();
   }
   delete state.capacityBeforeFetch;
   if (!resuming) git(directory, ['pull', '--ff-only', 'origin', config.branch]);
   const sha = git(directory, ['rev-parse', 'HEAD']);
   if (!resuming && sha !== git(directory, ['rev-parse', 'FETCH_HEAD'])) throw Error('Dedicated checkout contains local commits beyond the fetched release branch');
   if (resuming && state.sha !== sha) throw Error('Pending deployment source changed; inspect it before retrying');
-  if (!retry && state.observedSha === sha && state.signature === signature && state.phase === 'idle') return;
+  if (!retry && state.observedSha === sha && state.signature === signature && state.phase === 'idle') return result();
   const pkg = manifest(directory, target.package, buildScript);
   state.packageName = pkg.name;
   for (const stage of target.stages) if (!pkg.scripts[stage === 'default' ? 'deploy' : `deploy:${stage}`]) throw Error(`${target.package} has no deploy command for ${stage}`);
   const changed = state.signature !== signature || affected(directory, target.package, state.deployedSha, sha, target.inputs, rootScriptScope);
   if (!resuming && !retry && !changed) {
     state = { ...state, observedSha: sha, signature, phase: 'idle', checkedAt: new Date().toISOString() };
-    await save(); return;
+    await save(); return result();
   }
   if (!resuming) state = { id: target.id, package: target.package, packageName: pkg.name, sha, signature, deployedSha: state.deployedSha, completedAt: state.completedAt, gateObservations: state.gateObservations, dependencyInstall: state.dependencyInstall, completedStages: [], phase: 'building', startedAt: new Date().toISOString() };
   await save();
@@ -244,40 +314,48 @@ async function release(config, target, retry, stopped) {
       const filter = `${pkg.name}...`;
       if (!sameInstall(state.dependencyInstall, installSnapshot(directory, filter))) {
         delete state.dependencyInstall; await save();
-        if (!await admitBuild()) return;
-        await run(directory, ['--filter', filter, 'install', '--frozen-lockfile'], sha, config.stateDirectory);
+        if (!await admitBuild()) return result();
+        await run(directory, ['--filter', filter, 'install', '--frozen-lockfile'], sha, config.stateDirectory, onCommand);
         const installed = installSnapshot(directory, filter);
         if (installed) { state.dependencyInstall = installed; await save(); }
       } else console.log(`${target.id}: dependency inputs and installed layout unchanged; reusing installation`);
-      if (stopped()) { state.phase = 'waiting'; await save(); return; }
-      if (!await admitBuild()) return;
+      if (stopped()) { state.phase = 'waiting'; await save(); return result(); }
+      if (!await admitBuild()) return result();
       console.log(`${target.id}: ${buildScript} ${sha}`);
-      await run(directory, ['--dir', target.package, 'run', buildScript], sha, config.stateDirectory);
+      await run(directory, ['--dir', target.package, 'run', buildScript], sha, config.stateDirectory, onCommand);
+      if (recovery.stage === 'build') recoveredStage = true;
       state.phase = 'ready'; delete state.stage; await save();
     }
     if (git(directory, ['rev-parse', 'HEAD']) !== sha) throw Error('Source commit changed during build');
     for (const stage of target.stages) {
       if (state.completedStages.includes(stage)) continue;
-      if (stopped()) return;
+      if (stopped()) return result();
       // Read again at the command boundary; observation does not cancel an in-flight command.
       const gate = await readGate(config, target, stage);
       state.gateObservations = [...(state.gateObservations || []).filter(value => value.stage !== stage), gate];
       if (gate.enabled !== true) {
-        state.phase = gate.enabled === false ? 'paused' : 'waiting'; state.stage = stage; await save(); return;
+        state.phase = gate.enabled === false ? 'paused' : 'waiting'; state.stage = stage; await save(); return result();
       }
-      if (stopped()) return;
+      if (stopped()) return result();
       state.phase = 'deploying'; state.stage = stage; write(statusFile, state);
       console.log(`${target.id}: deploy ${stage} ${sha}`);
       // Start directly after the fresh gate read; status publication cannot delay admission.
-      const [command] = await Promise.allSettled([run(directory, ['--dir', target.package, 'run', stage === 'default' ? 'deploy' : `deploy:${stage}`], sha, config.stateDirectory), publishReport(config)]);
+      const [command] = await Promise.allSettled([run(directory, ['--dir', target.package, 'run', stage === 'default' ? 'deploy' : `deploy:${stage}`], sha, config.stateDirectory, onCommand), publishReport(config)]);
       if (command.status === 'rejected') throw command.reason;
-      state.completedStages.push(stage); state.phase = 'ready'; await save();
+      state.completedStages.push(stage); state.phase = 'ready'; delete state.legacyPublicationSettlement; await save();
+      if (recovery.stage === stage) recoveredStage = true;
+      if (publicNative && !orderedNativeStages && state.completedStages.length < target.stages.length) {
+        state.legacyStageMigrationRequired = true;
+        throw Error('Original legacy publication settled; inspect retained state and migrate required stages before further release work');
+      }
     }
     state = { ...state, phase: 'idle', deployedSha: sha, observedSha: sha, completedAt: new Date().toISOString() };
     delete state.error; delete state.stage; await save();
+    return result();
   } catch (error) {
     state.phase = error.nativeClosureUnconfirmed || state.phase === 'deploying' && error.packageCommandStarted !== false ? 'attention' : error.capacityReason ? 'waiting' : 'build-failed';
     state.error = error.message; state.failedAt = new Date().toISOString(); await save();
+    if (recoveredStage) error.recoveryCompleted = true;
     throw error;
   }
 }
@@ -308,11 +386,13 @@ async function main() {
     if (!reportPending) void publishReport(config);
   }, 60000) : undefined;
   let stopping = false;
+  let recoveryJournal;
   process.on('SIGTERM', () => { stopping = true; }); process.on('SIGINT', () => { stopping = true; });
   try {
     do {
       let failed = false;
       const observed = [];
+      const recoveries = new Map();
       // Expose every queued build gate before the first long-running command.
       for (const target of targets) {
         if (stopping) break;
@@ -321,13 +401,35 @@ async function main() {
           const state = fs.existsSync(file) ? JSON.parse(fs.readFileSync(file, 'utf8')) : {};
           if (!state || typeof state !== 'object' || Array.isArray(state) || state.package !== undefined && state.package !== target.package) throw Error('Existing state does not belong to this package');
           const gateObservations = await Promise.all(['build', ...target.stages].map(stage => readGate(config, target, stage)));
+          recoveries.set(target.id, await readRecovery(config, target));
           write(file, { ...state, gateObservations }); observed.push(target);
         } catch (error) { failed = true; console.error(`${target.id}: ${error.message}`); }
       }
       await publishReport(config);
       for (const target of observed) {
         if (stopping) break;
-        try { await release(config, target, options['--retry'] === target.id, () => stopping); }
+        try {
+          const file = path.join(config.stateDirectory, target.id + '.json');
+          const readState = () => JSON.parse(fs.readFileSync(file, 'utf8'));
+          const report = async recovery => {
+            write(file, { ...readState(), recovery }); await publishReport(config);
+          };
+          recoveryJournal ??= createRecoveryJournal(config.stateDirectory);
+          if (await reconcileRecovery({ target, journal: recoveryJournal, report })) continue;
+          const deferred = recoveryJournal.deferred(target.id);
+          const request = deferred ? storedRequest(deferred) : recoveries.get(target.id)?.request;
+          if (request && (deferred || !options['--retry'])) {
+            const state = readState();
+            const result = await consumeRecovery({ request, target, state, signature: releaseSignature(config, target),
+              sourceCommit: deferred || state.phase === 'attention' ? git(target.directory, ['rev-parse', 'HEAD']) : undefined,
+              journal: recoveryJournal, readState, report,
+              execute: onCommand => release(config, target, true, () => stopping, { onCommand, stage: request.stage }),
+            });
+            if (result.failed) failed = true;
+            if (result.retried || result.hold) continue;
+          }
+          await release(config, target, options['--retry'] === target.id, () => stopping);
+        }
         catch (error) { failed = true; console.error(`${target.id}: ${error.message}`); }
       }
       await publishReport(config);
@@ -336,8 +438,8 @@ async function main() {
     } while (!stopping);
   } finally {
     if (heartbeat !== undefined) clearInterval(heartbeat);
-    try { await reportPending; } finally { lock.close(); }
+    try { await reportPending; } finally { try { recoveryJournal?.close(); } finally { lock.close(); } }
   }
 }
 if (require.main === module) main().catch(error => { console.error(error.message); process.exitCode = 1; });
-module.exports = { configAt, affected, publishReport, readGate, protectWorkspace };
+module.exports = { configAt, affected, publishReport, readGate, readRecovery, protectWorkspace };

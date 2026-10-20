@@ -18,7 +18,65 @@ function parse(value){
  return value;
 }
 function writeJson(output,leaf,value,mode=0o400){const file=path.join(output,leaf),fd=fs.openSync(file,'wx',mode);try{fs.writeFileSync(fd,JSON.stringify(value,null,2)+'\n');fs.fsyncSync(fd);}finally{fs.closeSync(fd);}}
+const packageSchema=require('./customer-mac-package-guest-archive-input.schema.json');
+function parsePackage(value){
+ need(value&&typeof value==='object'&&!Array.isArray(value)&&Object.keys(value).sort().join(',')===packageSchema.required.slice().sort().join(','));
+ for(const [key,rule]of Object.entries(packageSchema.properties)){
+  const text=value[key];need(typeof text==='string'&&!/[\x00-\x1f\x7f]/.test(text)&&(!rule.const||text===rule.const)&&(!rule.enum||rule.enum.includes(text))&&(!rule.pattern||new RegExp(rule.pattern).test(text))&&(!rule.minLength||text.length>=rule.minLength)&&(!rule.maxLength||text.length<=rule.maxLength));
+ }
+ need(path.isAbsolute(value.buildReceipt)&&path.resolve(value.buildReceipt)===value.buildReceipt);
+ return value;
+}
+function parseInput(value){return value?.kind===packageSchema.properties.kind.const?parsePackage(value):parse(value);}
+async function packageReleaseArchive(input){
+ native.original();const value=parsePackage(input);native.frozen(value.toolingSourceCommit);admitCanonicalQueues(native.repo);
+ const saved=native.held(value.buildReceipt,32768);let archive;
+ try{
+  const built=JSON.parse(saved.bytes),producer=path.dirname(path.dirname(value.buildReceipt));
+  need(path.basename(value.buildReceipt)==='desktop-app-package.json'&&path.basename(path.dirname(value.buildReceipt))==='.deploy-state');
+  native.directory(producer);
+  need(built&&Object.keys(built).sort().join(',')==='assets,continuous,directory,platform,source,version,windowsSigningPolicy'
+   &&built.platform==='mac'&&built.windowsSigningPolicy==='signed'&&typeof built.continuous==='boolean'&&/^[a-f0-9]{40}$/.test(built.source??''));
+  const producerGit=(...args)=>native.command('/usr/bin/git',['-C',producer,...args]);
+  const assertProducer=()=>need(producerGit('rev-parse','HEAD')===built.source&&!producerGit('status','--porcelain','--untracked-files=no'));
+  assertProducer();native.command('/usr/bin/git',['-C',native.repo,'merge-base','--is-ancestor',built.source,value.toolingSourceCommit]);
+  need(built.version===require('./package-release-version.cjs').packageVersion(producer,'desktop-app',built.source,built.continuous));
+  need(typeof built.directory==='string'&&path.isAbsolute(built.directory)&&path.resolve(built.directory)===built.directory
+   &&/^release\/github-build-[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}\/artifacts$/.test(path.relative(producer,built.directory)));
+  native.directory(built.directory);
+  const release=require('./github-package-release.cjs'),names=release.assetNames(built.version,'mac','desktop-app');
+  need(Array.isArray(built.assets)&&built.assets.length===names.length&&built.assets.every((row,index)=>row&&Object.keys(row).sort().join(',')==='name,sha256,size'&&row.name===names[index]&&Number.isSafeInteger(row.size)&&row.size>0&&/^[a-f0-9]{64}$/.test(row.sha256??'')));
+  const gh=route=>JSON.parse(execFileSync('gh',['api',route],{encoding:'utf8',stdio:['ignore','pipe','pipe'],timeout:120000,maxBuffer:4*1024**2}));
+  need(['ahead','identical'].includes(gh('repos/Aglit-AI/monorepo/compare/'+value.toolingSourceCommit+'...master').status));
+  const repository=release.repository('desktop-app','mac',value.channel);
+  need(gh('repos/'+repository).private===false);
+  // No copying/rebuilding or caller-provided inspection receipt. The normal
+  // publisher rechecks source, every archive member, native signature and DMG/ZIP equality.
+  const inspected=release.inspect(built.directory,'desktop-app','mac',built.version,built.source,'signed');
+  need(JSON.stringify(built.assets)===JSON.stringify(inspected.assets.map(({name,size,sha256})=>({name,size,sha256}))));
+  const publication=release.publication(gh('repos/'+repository+'/releases/tags/'+release.releaseTag('desktop-app',built.version)),inspected);
+  need(publication.published===true);
+  const asset=inspected.assets.find(row=>row.name.endsWith('.zip')),file=path.join(built.directory,asset.name);
+  archive=native.hashed(file,2147483648);need(archive.bytes===asset.size&&archive.sha256===asset.sha256);
+  const marker='Aglit AI.app/Contents/Resources/app.asar.unpacked/dist-electron/desktop-app/build-info.json';
+  const script="import json,sys,zipfile\nwith zipfile.ZipFile(sys.argv[1]) as z:\n i=z.getinfo(sys.argv[2]);assert 0<i.file_size<=1048576;print(z.read(i).decode('utf-8'))";
+  const info=JSON.parse(native.command('/usr/bin/python3',['-I','-S','-c',script,file,marker],2*1024**2));
+  const identity=require('../../packages/desktop-app/scripts/utils/build-info-fingerprint').computeBuildIdentity(info);
+  need(info.gitCommit===built.source&&info.dirty===false&&!Object.hasOwn(info,'runtimeReleaseFeedUrl')&&info.version===built.version&&info.fingerprint===identity.fingerprint&&info.buildId===identity.buildId);
+  const descriptor={kind:'aglit-customer-native-guest-archive-v2',platform:'darwin',arch:'arm64',sourceCommit:built.source,version:built.version,url:'https://github.com/'+repository+'/releases/download/'+release.releaseTag('desktop-app',built.version)+'/'+asset.name,bytes:archive.bytes,sha256:archive.sha256,publisherTeamId:'8DVJD3J343',bundleId:'ai.aglit.desktop',baselineFingerprint:info.fingerprint};
+  require('./package-customer-mac.cjs').validate(require('./customer-guest-archive.schema.json'),descriptor);
+  saved.assertCurrent();archive.assertCurrent();assertProducer();native.frozen(value.toolingSourceCommit);
+  const central=path.join(os.userInfo().homedir,'.aglit-ai/purgeable-artifacts');native.directory(central);
+  const output=path.join(central,'customer-package-guest-archive-'+value.outputId);need(!fs.existsSync(output));fs.mkdirSync(output,{mode:0o700});
+  writeJson(output,'inspection-receipt.json',inspected);writeJson(output,'customer-guest-baseline.json',descriptor);
+  writeJson(output,'artifact-receipt.json',{kind:'aglit-customer-mac-package-guest-archive-receipt-v1',sourceCommit:built.source,toolingSourceCommit:value.toolingSourceCommit,buildReceipt:value.buildReceipt,buildReceiptSha256:crypto.createHash('sha256').update(saved.bytes).digest('hex'),archive:file,sha256:archive.sha256,bytes:archive.bytes,baselineFingerprint:info.fingerprint,publicationUrl:publication.url,rebuilt:false,publishedByThisOperation:false,installationVerified:false});
+  saved.assertCurrent();archive.assertCurrent();assertProducer();native.frozen(value.toolingSourceCommit);
+  const directory=fs.openSync(output,'r');try{fs.fsyncSync(directory);}finally{fs.closeSync(directory);}
+  return{output,sha256:archive.sha256,bytes:archive.bytes,baselineFingerprint:info.fingerprint,rebuilt:false,publishedByThisOperation:false};
+ }finally{archive?.close();saved.close();}
+}
 async function packageArchive(input){
+ if(input?.kind===packageSchema.properties.kind.const)return packageReleaseArchive(input);
  native.original();const value=parse(input);native.frozen(value.toolingSourceCommit);admitCanonicalQueues(native.repo);
  native.resources(value.appPath);native.publisher(value.appPath);
  native.command('/usr/bin/codesign',['--verify','--deep','--strict','-R','=anchor apple generic and certificate leaf[subject.OU] = "8DVJD3J343"',value.appPath]);
@@ -50,10 +108,10 @@ async function packageArchive(input){
   held.assertCurrent();return{output,sha256:held.sha256,bytes:held.bytes,baselineFingerprint:final.info.fingerprint,published:false};
  }finally{held.close();}
 }
-module.exports={parse,packageArchive};
+module.exports={parse,parsePackage,packageArchive,packageReleaseArchive};
 if(require.main===module){
  if(process.argv.length!==3||!path.isAbsolute(process.argv[2]))throw Error('One protected archive-only input required');
  native.original();const held=native.held(process.argv[2],16384);let value;
- try{value=parse(require('../vm/mac/customer-factory-qualification/build-contract.cjs').parse(held.bytes.toString('utf8')));held.assertCurrent();}finally{held.close();}
+ try{value=parseInput(require('../vm/mac/customer-factory-qualification/build-contract.cjs').parse(held.bytes.toString('utf8')));held.assertCurrent();}finally{held.close();}
  void packageArchive(value).then(result=>console.log(JSON.stringify(result))).catch(()=>{console.error('Native archive-only guest stopped; private App and partials preserved, no publication or installation.');process.exitCode=1;});
 }

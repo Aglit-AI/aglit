@@ -823,7 +823,11 @@ export class PipelineState {
     if(historical?.operation==='workflow-history') {
       const name=historical.body?.packageName;
       if(name!=='desktop-app'&&name!=='host-app'&&name!=='mobile-app')return Response.json({error:'Invalid package scope'},{status:400});
-      try{return Response.json(readPipelineWorkflowHistory(this.ctx.storage,name,name==='mobile-app'?(await this.ctx.storage.get<{mobileStores?:unknown}>('github-source'))?.mobileStores:undefined));}
+      try{
+        const source=name==='mobile-app'?await this.ctx.storage.get<components['schemas']['PipelineSource']>('github-source'):undefined;
+        const notes=name==='mobile-app'?(await Promise.all(['app-store','google-play'].map(store=>this.ctx.storage.get<StoreReviewNote>('mobile-store-review-note-'+store)))).filter((note):note is StoreReviewNote=>Boolean(note)):[];
+        return Response.json(readPipelineWorkflowHistory(this.ctx.storage,name,withStoreReviewNotes(source?.mobileStores,notes)));
+      }
       catch{return Response.json({error:'Saved workflows unavailable'},{status:503});}
     }
     this.initialize();
