@@ -132,16 +132,17 @@ async function run(command, args, options, config, beforeStart) {
       child.once('error', reject);
       child.once('close', (code, signal) => {
         closed = true;
-        if (pressure) reject(pressure);
+        const outcome={packageCommandExitCode:code,packageCommandSignal:signal};
+        if (pressure) reject(Object.assign(pressure,outcome));
         else if (code === 0) resolve();
         else {
           const frame = terminal?.finish(code, signal);
-          reject(Object.assign(Error(`Package command exited ${signal || code}`), frame ? { capacityReason: frame.capacityReason } : {}));
+          reject(Object.assign(Error(`Package command exited ${signal || code}`), outcome, frame ? { capacityReason: frame.capacityReason } : {}));
         }
       });
     });
   } catch (error) {
-    if (error.capacityReason) error.packageCommandStarted = Boolean(child?.pid);
+    error.packageCommandStarted = Boolean(child?.pid);
     // An exited wrapper with a still-live native group cannot admit a retry.
     if (child?.pid && closed && process.platform !== 'win32' && groupAlive()) error.nativeClosureUnconfirmed = true;
     error.packageCommandClosed = closed && error.nativeClosureUnconfirmed !== true;
