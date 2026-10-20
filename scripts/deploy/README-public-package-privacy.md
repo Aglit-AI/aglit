@@ -225,6 +225,18 @@ scope. Each occurrence still requires its unchanged hash-pinned packet, actual
 release source expression and complete compiled context. Other roles and findings
 in either member reject.
 
+The four separately measured Mac ASAR-unpacked members use the same fixed role
+limits through explicit Mac entries: `customer-mac-guest-worker.js`,
+`customer-mac-model-admission.js` and `runtime-supervisor.js` admit only those
+eight existing roles; `runtime-generation-supervisor.js` additionally selects
+the existing `public-tiktok-link` role. All four remain under the exact
+`Contents/Resources/app.asar.unpacked/dist-electron/desktop-app/electron/`
+prefix. Only that exact Mac runtime-generation member also selects the existing
+complete declared API-route proof. No other worker or customer module is added.
+Every source-expression, complete context, packet hash and original finding-span
+requirement remains unchanged; these member observations do not qualify the
+complete release artifact.
+
 The fixed owned-source and technical roles may also prove their own source-derived
 API module: each reviewed `packages/desktop-app/api/src/<path>.ts` rule maps only
 to `dist-electron/desktop-app/api/src/<path>.js`, packed or under the exact
