@@ -1,0 +1,82 @@
+{
+  "kind": "aglit-public-dotnet-component-provenance-v1",
+  "platform": "win",
+  "member": "resources/app.asar.unpacked/dist-electron/desktop-app/native/WindowsAudioCaptureHelper.exe",
+  "sourceProject": "packages/desktop-app/native/windows-audio-capture-helper/WindowsAudioCaptureHelper.csproj",
+  "packageReference": { "include": "NAudio", "version": "2.2.1" },
+  "bundleVersion": [6, 0],
+  "components": [
+    {
+      "name": "NAudio.dll",
+      "package": "NAudio",
+      "version": "2.2.1",
+      "url": "https://api.nuget.org/v3-flatcontainer/naudio/2.2.1/naudio.2.2.1.nupkg",
+      "archiveBytes": 37006,
+      "archiveSha256": "d1402cd555b1fa6a2b5eb6dc25139f0dba0aed72e4b033f791d3759ce2ade958",
+      "sourceMember": "lib/net6.0/NAudio.dll",
+      "bytes": 7680,
+      "sha256": "31d89ab89171978f0ba2581a85f2fb437057702c1c46cc05ecaddd898fe60bb7",
+      "codeView": { "offset": 5732, "bytes": 97, "pathBytes": 72, "pathSha256": "67dd4dfe38c16fdec76a7eb8a6ee8d3d3a341e7d87c0cdba29cb66da752f22a4", "profileOffset": 5756, "profileBytes": 15, "profileSha256": "19bb6c3b66399165bad01877a7e8550fe06d9749adb3b7486742e863d1fd23ca" }
+    },
+    {
+      "name": "NAudio.Asio.dll",
+      "package": "NAudio.Asio",
+      "version": "2.2.1",
+      "url": "https://api.nuget.org/v3-flatcontainer/naudio.asio/2.2.1/naudio.asio.2.2.1.nupkg",
+      "archiveBytes": 37364,
+      "archiveSha256": "aae0c06c2559fbf56bd4b4f4a5cb9aeef158e35c7b536699e4e6b8012a683577",
+      "sourceMember": "lib/netstandard2.0/NAudio.Asio.dll",
+      "bytes": 34304,
+      "sha256": "ca03780217139b37f7f5b6921d59defb8d24988315b16b167a77fa88caa7d00f",
+      "codeView": { "offset": 32212, "bytes": 115, "pathBytes": 90, "pathSha256": "8a997c30a8a6683b4b1e3b4ba1ce9067138bdf3b95c2dd4b40893053f70b9a51", "profileOffset": 32236, "profileBytes": 15, "profileSha256": "19bb6c3b66399165bad01877a7e8550fe06d9749adb3b7486742e863d1fd23ca" }
+    },
+    {
+      "name": "NAudio.Core.dll",
+      "package": "NAudio.Core",
+      "version": "2.2.1",
+      "url": "https://api.nuget.org/v3-flatcontainer/naudio.core/2.2.1/naudio.core.2.2.1.nupkg",
+      "archiveBytes": 138411,
+      "archiveSha256": "794645dbfd30e4880663d52d9d9224d55c301fa54228ff623c95d572c7887347",
+      "sourceMember": "lib/netstandard2.0/NAudio.Core.dll",
+      "bytes": 187904,
+      "sha256": "fcf493fc47a2f478a65303886b975fbdbf714cbb1f2d79f7fce97e4bb16b01a8",
+      "codeView": { "offset": 182972, "bytes": 115, "pathBytes": 90, "pathSha256": "7c0058108d629c2d7837c8718f98715e0140bd3d74238550665e6928637d2b89", "profileOffset": 182996, "profileBytes": 15, "profileSha256": "19bb6c3b66399165bad01877a7e8550fe06d9749adb3b7486742e863d1fd23ca" }
+    },
+    {
+      "name": "NAudio.Midi.dll",
+      "package": "NAudio.Midi",
+      "version": "2.2.1",
+      "url": "https://api.nuget.org/v3-flatcontainer/naudio.midi/2.2.1/naudio.midi.2.2.1.nupkg",
+      "archiveBytes": 44663,
+      "archiveSha256": "763d8fb1c12a3ac1203940c33b86bced220212bc1808bc2ea4fd38a1c1c7709a",
+      "sourceMember": "lib/netstandard2.0/NAudio.Midi.dll",
+      "bytes": 46592,
+      "sha256": "f246e29921797b173b54229685e997a11f9cc388fa1e589c212328abd7a94ebe",
+      "codeView": { "offset": 44556, "bytes": 115, "pathBytes": 90, "pathSha256": "d1c422faaf8c562a137bf4175a85552fce33bfb9fc36257af3922250fcb71ed0", "profileOffset": 44580, "profileBytes": 15, "profileSha256": "19bb6c3b66399165bad01877a7e8550fe06d9749adb3b7486742e863d1fd23ca" }
+    },
+    {
+      "name": "NAudio.Wasapi.dll",
+      "package": "NAudio.Wasapi",
+      "version": "2.2.1",
+      "url": "https://api.nuget.org/v3-flatcontainer/naudio.wasapi/2.2.1/naudio.wasapi.2.2.1.nupkg",
+      "archiveBytes": 277216,
+      "archiveSha256": "c8396b8dbab86a2619edfd9158beaf18c21cb86677099b5594950fd8651b9d1a",
+      "sourceMember": "lib/netstandard2.0/NAudio.Wasapi.dll",
+      "bytes": 179200,
+      "sha256": "618ef0e49d64e7a66dfe64bbf6ae81705b9d9683d8a9f321e5c3024d666bdf82",
+      "codeView": { "offset": 177256, "bytes": 119, "pathBytes": 94, "pathSha256": "c8893bb4c7312425429ae7323d31e504ce3eb6d13faf5238037abb359d53d6ce", "profileOffset": 177280, "profileBytes": 15, "profileSha256": "19bb6c3b66399165bad01877a7e8550fe06d9749adb3b7486742e863d1fd23ca" }
+    },
+    {
+      "name": "NAudio.WinMM.dll",
+      "package": "NAudio.WinMM",
+      "version": "2.2.1",
+      "url": "https://api.nuget.org/v3-flatcontainer/naudio.winmm/2.2.1/naudio.winmm.2.2.1.nupkg",
+      "archiveBytes": 54867,
+      "archiveSha256": "48da978d715f219489c050ee8c32c64f80ff73718eba237ebcbc636ba5902be3",
+      "sourceMember": "lib/netstandard2.0/NAudio.WinMM.dll",
+      "bytes": 57344,
+      "sha256": "749a01ebbb5edd8b1a03c5263b04de6acadecf52e4cc84d7412bc6e93f180958",
+      "codeView": { "offset": 55336, "bytes": 117, "pathBytes": 92, "pathSha256": "8374a969e00365051810fd50431df48bc4d9719089f3e294c595fe076c4485e5", "profileOffset": 55360, "profileBytes": 15, "profileSha256": "19bb6c3b66399165bad01877a7e8550fe06d9749adb3b7486742e863d1fd23ca" }
+    }
+  ]
+}
