@@ -805,3 +805,15 @@ forward and labelled fixed. Keep the original store authorization, workspace
 filters, scriptless public-API mode and integrity checks. Existing completed caches
 still transfer by same-volume rename; retain the original bounded cleanup and
 pending release protections. A lane-helper merge alone does not fix this caller.
+
+
+Session-scoped provider homes can retain generated plugin Git checkouts independently
+of source worktrees. Mike's bounded native census observed 90 complete `.tmp/plugins`
+scopes with 4.10 GB private allocation; ordinary Codex sessions still expanded about
+47 MB each because shared-cache setup was gated on native computer control. Keep
+ordinary managed sessions on the app-owned shared runtime cache too, while retaining
+the customer browser's generated session-local plugin boundary. This source correction
+does not retire dormant copies or prove installed runtime adoption. For historical
+cleanup, distinguish exact generated cache roots from provider history, state databases,
+authentication and active plugin owners; preserve unknown/modified content and measure
+actual host and guest recovery separately.

@@ -1308,8 +1308,9 @@ ${aglitModelProviderConfig}`;
         });
         // Codex expands the bundled marketplace into .tmp/plugins. That checkout is immutable
         // runtime content (and includes its own Git object database), not session trace data.
-        // Reuse the host checkout so thousands of durable sessions do not each retain ~50 MB.
-        if (codexComputerUseEnabled) {
+        // Ordinary Codex sessions expand this cache too, even with native control disabled.
+        // Keep the customer browser's generated plugin checkout session-local.
+        if (!customerNativeBrowser) {
           try {
             fs.mkdirSync(path.join(appCodexDir, '.tmp', 'plugins'), {
               recursive: true,
@@ -1329,7 +1330,7 @@ ${aglitModelProviderConfig}`;
           fs.mkdirSync(plugins, { recursive: true, mode: 0o700 });
         } else {
           linkRelativeDirectoryFromSources(path.join('.tmp', 'plugins'),
-            codexComputerUseEnabled ? nativePluginSources : [], sessionCodexDir);
+            codexComputerUseEnabled ? nativePluginSources : [appCodexDir], sessionCodexDir);
         }
         if (codexComputerUseEnabled) {
           linkRelativeDirectoryFromSources(
