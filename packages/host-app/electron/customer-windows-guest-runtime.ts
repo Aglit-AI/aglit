@@ -1,5 +1,5 @@
 import {parseCustomerWindowsPublicReleaseToolsProof,type CustomerPublicReleaseCheck} from '../../host-setup-shared/src/contracts/customer-public-release-check';
-import {WINDOWS_RELEASE_GUEST_PROGRAM,WINDOWS_RELEASE_GUEST_NATIVE} from './customer-windows-release-guest';
+import {windowsReleaseGuestProgram,WINDOWS_RELEASE_GUEST_NATIVE} from './customer-windows-release-guest';
 import fs from 'node:fs';
 import {customerWindowsDefaultGuestCredential,validCustomerWindowsGuestCredential,validCustomerWindowsChosenPassword,type CustomerWindowsGuestUser} from './customer-windows-guest-credential-policy';
 import {customerWindowsGuestProgram} from './customer-windows-guest-program';
@@ -273,7 +273,7 @@ export class CustomerWindowsGuestRuntime {
     await this.assertEnrolledVm(v.vmId);const baseline=installedCustomerWindowsGuestBaseline();
     const node=baseline.files.find(file=>file.path==='resources/app.asar.unpacked/dist-electron/runtime/node.exe');
     if(!node)throw Error('Original admitted guest Node required');
-    const program=String.raw`let input='';process.stdin.on('data',chunk=>{input+=chunk;if(Buffer.byteLength(input)>16384)process.exit(1)});process.stdin.on('end',async()=>{try{const data=JSON.parse(input);`+WINDOWS_RELEASE_GUEST_PROGRAM+String.raw`}catch{process.exitCode=1}});`;
+    const program=windowsReleaseGuestProgram();
     const output=await this.run(WINDOWS_RELEASE_GUEST_NATIVE,{owner:enrollment,nodeSha256:node.sha256,program:Buffer.from(program).toString('base64'),data:{...data,owner:enrollment}},undefined,440000);
     await this.assertEnrolledVm(v.vmId);return parseCustomerWindowsPublicReleaseToolsProof(JSON.parse(output));
    },

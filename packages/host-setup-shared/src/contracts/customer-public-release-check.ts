@@ -29,13 +29,13 @@ export interface CustomerWindowsPublicReleaseToolsProof {
  requestId:string;deviceId:string;deviceFingerprint:string;vmId:string;ownerSha256:string;
  runtime:{generationId:string;sourceCommit:string;version:string;fingerprint:string;pid:number;birthDigest:string;executableSha256:string};
  agentId:string;sessionId:string;taskId:string;provider:string;model:string;selectionSha256:string;accountSha256:string;
- ledgerSha256:string;conversationSha256:string;artifacts:{id:string;filename:string;sha256:string}[];terminalViewId:string;startedAt:number;completedAt:number;
+ computerInventorySha256:string;ledgerSha256:string;conversationSha256:string;artifacts:{id:string;filename:string;sha256:string}[];terminalViewId:string;startedAt:number;completedAt:number;
 }
 export function parseCustomerWindowsPublicReleaseToolsProof(value:unknown):CustomerWindowsPublicReleaseToolsProof {
  const v=value as CustomerWindowsPublicReleaseToolsProof,id=(x:unknown)=>typeof x==='string'&&/^[A-Za-z0-9_-]{1,128}$/.test(x),sha=(x:unknown)=>typeof x==='string'&&/^[a-f0-9]{64}$/.test(x);
  const closed=(x:unknown,keys:string)=>x&&typeof x==='object'&&!Array.isArray(x)&&Object.keys(x).sort().join(',')===keys;
- if(!closed(v,'accountSha256,agentId,artifacts,completedAt,conversationSha256,deviceFingerprint,deviceId,ledgerSha256,model,ownerSha256,provider,requestId,runtime,selectionSha256,sessionId,startedAt,taskId,terminalViewId,vmId')||
-  ![v.requestId,v.deviceFingerprint,v.ownerSha256,v.selectionSha256,v.accountSha256,v.ledgerSha256,v.conversationSha256].every(sha)||typeof v.deviceId!=='string'||!/^[a-f0-9]{16}$/.test(v.deviceId)||
+ if(!closed(v,'accountSha256,agentId,artifacts,completedAt,computerInventorySha256,conversationSha256,deviceFingerprint,deviceId,ledgerSha256,model,ownerSha256,provider,requestId,runtime,selectionSha256,sessionId,startedAt,taskId,terminalViewId,vmId')||
+  ![v.requestId,v.deviceFingerprint,v.ownerSha256,v.selectionSha256,v.accountSha256,v.computerInventorySha256,v.ledgerSha256,v.conversationSha256].every(sha)||typeof v.deviceId!=='string'||!/^[a-f0-9]{16}$/.test(v.deviceId)||
   ![v.vmId,v.agentId,v.sessionId,v.taskId,v.terminalViewId].every(id)||!['codex','claude','grok','gemini'].includes(v.provider)||typeof v.model!=='string'||!v.model||v.model.length>128||
   !Number.isSafeInteger(v.startedAt)||!Number.isSafeInteger(v.completedAt)||v.completedAt<v.startedAt||
   !closed(v.runtime,'birthDigest,executableSha256,fingerprint,generationId,pid,sourceCommit,version')||!id(v.runtime.generationId)||typeof v.runtime.sourceCommit!=='string'||!/^[a-f0-9]{40}$/.test(v.runtime.sourceCommit)||typeof v.runtime.version!=='string'||!/^\d+\.\d+\.\d+$/.test(v.runtime.version)||![v.runtime.fingerprint,v.runtime.birthDigest,v.runtime.executableSha256].every(sha)||!Number.isSafeInteger(v.runtime.pid)||v.runtime.pid<2||

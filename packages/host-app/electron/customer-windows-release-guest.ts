@@ -45,8 +45,9 @@ const directory=path.join(root,'public-release-check-v1');
 if(data.observe===true){
  const proof=json('public-release-check-v1/completed-'+data.requestId+'.json',65536);
  need(proof.agentId===data.agentId&&proof.requestId===data.requestId&&proof.deviceId===data.selector.deviceId&&proof.deviceFingerprint===data.selector.deviceFingerprint&&proof.ownerSha256===hash(canonical(owner))&&canonical(proof.runtime)===canonical(runtime)&&proof.selectionSha256===hash(canonical(selection))&&proof.accountSha256===hash(canonical(account)));
- const chat=(await request('/chats/'+encodeURIComponent(proof.sessionId)+'?includeMessages=true&includeToolExecutions=true&includeFullToolData=true')).conversation;
  const job=await request('/customer-guest/session-job-state',{sessionId:proof.sessionId});
+ const chat=(await request('/chats/'+encodeURIComponent(proof.sessionId)+'?includeMessages=true&includeToolExecutions=true&includeFullToolData=true')).conversation;
+ const settled=await request('/customer-guest/session-job-state',{sessionId:proof.sessionId});need(settled.state==='completed'&&settled.sessionId===proof.sessionId&&settled.local_installation_id===owner.installationId);
  need(chat?.agentId===proof.agentId&&chat.id===proof.sessionId&&hash(canonical(chat.toolExecutions||[]))===proof.ledgerSha256&&job.state==='completed'&&job.local_installation_id===owner.installationId);
  for(const a of proof.artifacts){need(typeof a.filename==='string'&&/^[A-Za-z0-9_.-]{1,384}\.json$/.test(a.filename)&&a.filename.endsWith('_'+a.id+'.json'));need(hash(bytes(path.join(root,'agents',proof.agentId,'sessions',proof.sessionId,'tool-use',a.filename),2*1024**2))===a.sha256)}
  await live();process.stdout.write(JSON.stringify(proof));return;
@@ -69,30 +70,52 @@ const windowId='aglit-release-'+data.requestId.slice(0,24),marker='AGLIT_RELEASE
 const command='powershell.exe -NoLogo -NoProfile -NonInteractive -Command "Write-Output '+marker+'; Write-Output COMMAND_EXIT_STATUS=0"';
 const prompt='Check this installed public release in this new conversation only. Keep all normal approvals and restrictions. Do not retry failed mutations, inspect unrelated sessions, alter settings, install anything, or substitute an asserted result. Use normal p1 tools: set this chat title to Verify public release tools and create its task. Call p1_codex_computer execute with code exactly "await cua.getState();" and title "Inspect native computer availability"; read its actual native inventory, then call p1_codex_computer close. Open p1_terminal with windowId '+JSON.stringify(windowId)+', name "Public release verification", and command exactly '+JSON.stringify(command)+'. View that exact terminal until its actual process is idle and its output contains separate lines '+marker+' and COMMAND_EXIT_STATUS=0, then close that exact terminal. If any normal approval is needed, leave it pending and report that blocker. Finish with an ordinary final reply only after the tools have actually completed. No generated success receipts.';
 await request('/chats/stream',{agentId,sessionId,query:prompt});
+const successful=t=>t&&t.isError===false&&t.toolExecutionContext?.status==='completed'&&t.metadata?.isExecuting===false&&t.approvalStatus!=='pending'&&t.approvalStatus!=='rejected'&&(!t.requiresApproval||t.approvalStatus==='approved');
 const deadline=Date.now()+5*60000;let chat,job;
 for(;;){
- await live();chat=(await request('/chats/'+encodeURIComponent(sessionId)+'?includeMessages=true&includeToolExecutions=true&includeFullToolData=true')).conversation;
+ await live();job=await request('/customer-guest/session-job-state',{sessionId});need(job.local_installation_id===owner.installationId&&job.sessionId===sessionId&&!['held','cancelled'].includes(job.state));
+ // Read the ledger after terminal state, then join that same completed state
+ // again. Never retain an earlier executing snapshot across completion.
+ chat=(await request('/chats/'+encodeURIComponent(sessionId)+'?includeMessages=true&includeToolExecutions=true&includeFullToolData=true')).conversation;
  need(chat&&chat.id===sessionId&&chat.agentId===agentId&&!chat.sessionContext?.__aglitPlaceholderSnapshot&&!chat.hasPendingApproval&&(!chat.pendingApprovals||chat.pendingApprovals.length===0)&&!chat.pausedAction);
- job=await request('/customer-guest/session-job-state',{sessionId});need(job.local_installation_id===owner.installationId&&job.sessionId===sessionId&&!['held','cancelled'].includes(job.state));if(job.state==='completed')break;need(Date.now()<deadline);await new Promise(r=>setTimeout(r,3000));
+ if(job.state==='completed'){
+  const settled=await request('/customer-guest/session-job-state',{sessionId});need(settled.state==='completed'&&settled.sessionId===sessionId&&settled.local_installation_id===owner.installationId);
+  if(Array.isArray(chat.toolExecutions)&&chat.toolExecutions.length>0&&chat.toolExecutions.every(successful))break;
+ }
+ need(Date.now()<deadline);await new Promise(r=>setTimeout(r,3000));
 }
 const users=(chat.messages||[]).filter(x=>x.role==='user'&&x.hidden!==true);need(users.length===1&&users[0].content===prompt&&Date.parse(users[0].timestamp)>=startedAt);
 const tools=chat.toolExecutions||[];need(tools.length>0&&tools.length<=256);
-const successful=t=>t&&t.isError===false&&t.toolExecutionContext?.status==='completed'&&t.metadata?.isExecuting===false&&t.approvalStatus!=='pending'&&t.approvalStatus!=='rejected'&&(!t.requiresApproval||t.approvalStatus==='approved');
+
 function result(t){const r=t.fullToolData?.response;need(r&&r.isError!==true);let value=r._meta?.result??r.structuredContent;try{value??=JSON.parse(r.content?.find(c=>c.type==='text')?.text)}catch{}return{raw:r,value};}
 function one(name,action,predicate){const rows=tools.filter(t=>t.toolName===name&&t.arguments?.action===action&&predicate(t));need(rows.length===1&&successful(rows[0]));const t=rows[0],filename=t.metadata?.toolUseFileName;need(t.metadata?.agentId===agentId&&typeof filename==='string'&&/^[A-Za-z0-9_.-]{1,384}\.json$/.test(filename)&&filename.endsWith('_'+t.id+'.json'));const b=bytes(path.join(root,'agents',agentId,'sessions',sessionId,'tool-use',filename),2*1024**2),a=JSON.parse(b);need(a.request?.toolName===name&&canonical(a.request.arguments)===canonical(t.arguments)&&a.metadata?.agentId===agentId&&(a.metadata?.id===undefined||a.metadata.id===t.id)&&(a.metadata?.toolExecutionId===undefined||a.metadata.toolExecutionId===t.id)&&(a.metadata?.sessionId===undefined||a.metadata.sessionId===sessionId)&&(a.response?._meta?.executionId===undefined||a.response._meta.executionId===t.id)&&a.metadata?.isExecuting===false&&a.metadata?.status==='completed'&&a.isError===false&&canonical(a.response)===canonical(t.fullToolData?.response)&&a.timestamp===t.fullToolData?.timestamp&&Date.parse(a.timestamp)>=startedAt&&Date.parse(a.timestamp)<=Date.now());return{tool:t,filename,artifactSha256:hash(b),...result(t)};}
 const snapshot=json('agents/'+agentId+'/sessions/'+sessionId+'/agent.json',2097152),sessionConfig=json('agents/'+agentId+'/sessions/'+sessionId+'/session-config.json',2097152);
 const harness=['grok','gemini'].includes(selection.provider)?'codex':selection.provider;for(const v of [snapshot,sessionConfig])need(v.providerSettings?.chatProvider===harness&&v.providerSettings?.chatModel===selection.model);
 need(tools.every(successful));
 const titled=one('p1_system','set_chat_title',t=>t.arguments.createTask===true);need(titled.value?.success===true&&typeof titled.value.taskId==='string');const taskId=titled.value.taskId;need((chat.taskId||chat.sessionContext?.taskId)===taskId);
-const computer=one('p1_codex_computer','execute',t=>t.arguments.code==='await cua.getState();'&&t.arguments.title==='Inspect native computer availability');need(computer.value?.success===true&&computer.raw.content?.some(c=>c.type==='text'&&c.text?.length>20));
+const computer=one('p1_codex_computer','execute',t=>t.arguments.code==='await cua.getState();'&&t.arguments.title==='Inspect native computer availability');need(computer.value?.success===true);
+// success is a native transport envelope, and the first text block can be API
+// documentation. Only a separate actual getState JSON result is inventory.
+const inventories=[];
+for(const block of computer.raw.content||[]){
+ if(block.type!=='text'||typeof block.text!=='string'||block.text.length>2*1024**2)continue;
+ let state;try{state=JSON.parse(block.text)}catch{continue}
+ if(!state||Object.keys(state).sort().join(',')!=='apps,browsers')continue;
+ need(Array.isArray(state.apps)&&state.apps.length>0&&state.apps.length<=4096&&Array.isArray(state.browsers)&&state.browsers.length<=128);
+ for(const app of state.apps)need(app&&Object.keys(app).sort().join(',')==='displayName,id,isRunning'&&typeof app.id==='string'&&app.id.length>0&&app.id.length<=2048&&typeof app.displayName==='string'&&app.displayName.length>0&&app.displayName.length<=512&&typeof app.isRunning==='boolean');
+ need(state.apps.some(app=>app.isRunning===true)&&new Set(state.apps.map(app=>app.id)).size===state.apps.length);
+ for(const browser of state.browsers)need(browser&&Object.keys(browser).sort().join(',')==='family,id,metadata,name,tabs,type'&&['family','id','name','type'].every(key=>typeof browser[key]==='string'&&browser[key].length>0&&browser[key].length<=512)&&browser.metadata&&typeof browser.metadata==='object'&&!Array.isArray(browser.metadata)&&Array.isArray(browser.tabs)&&browser.tabs.length<=4096);
+ inventories.push(hash(block.text));
+}
+need(inventories.length===1);const computerInventorySha256=inventories[0];
 const computerClosed=one('p1_codex_computer','close',()=>true);need(computerClosed.value?.success===true);
 const opened=one('p1_terminal','open',t=>t.arguments.windowId===windowId&&t.arguments.command===command);need(opened.value?.commandSubmitted===true&&opened.value.windowId===windowId);
 const views=tools.filter(t=>t.toolName==='p1_terminal'&&t.arguments?.action==='view'&&t.arguments.windowId===windowId&&successful(t));need(views.length>0);let observed;
 for(const t of views){const r=result(t).value,output=(typeof r?.output==='string'?r.output:typeof r?.stdout==='string'?r.stdout:'').replace(/\x1b\[[0-?]*[ -/]*[@-~]/g,'').replace(/\r/g,'');if(r?.windowId===windowId&&r.processStatus==='idle'&&r.isProcessRunning===false&&output.split('\n').includes(marker)&&output.split('\n').includes('COMMAND_EXIT_STATUS=0')){observed=t;break}}need(observed);const verifiedView=one('p1_terminal','view',t=>t.id===observed.id);need(verifiedView.value?.windowId===windowId);
 const closed=one('p1_terminal','close',t=>t.arguments.windowId===windowId);need(closed.raw._meta?.sessionClosed===true&&closed.raw._meta?.windowId===windowId);
 need(Date.parse(computer.tool.timestamp)<=Date.parse(computerClosed.tool.timestamp)&&Date.parse(opened.tool.timestamp)<=Date.parse(observed.timestamp)&&Date.parse(observed.timestamp)<=Date.parse(closed.tool.timestamp));
-await live();need(canonical(json('windows-model-selection.json'))===canonical(selection)&&canonical(json('provider-account-copies/'+selection.provider+'.json'))===canonical(account));
-const proof={requestId:data.requestId,deviceId:data.selector.deviceId,deviceFingerprint:data.selector.deviceFingerprint,vmId:owner.vmId,ownerSha256:hash(canonical(owner)),runtime,agentId,sessionId,taskId,provider:selection.provider,model:selection.model,selectionSha256:hash(canonical(selection)),accountSha256:hash(canonical(account)),ledgerSha256:hash(canonical(tools)),conversationSha256:hash(canonical(chat)),artifacts:[titled,computer,computerClosed,opened,verifiedView,closed].map(x=>({id:x.tool.id,filename:x.filename,sha256:x.artifactSha256})),terminalViewId:observed.id,startedAt,completedAt:Date.now()};write('completed',proof);process.stdout.write(JSON.stringify(proof));
+const finalJob=await request('/customer-guest/session-job-state',{sessionId});need(finalJob.state==='completed'&&finalJob.sessionId===sessionId&&finalJob.local_installation_id===owner.installationId);await live();need(canonical(json('windows-model-selection.json'))===canonical(selection)&&canonical(json('provider-account-copies/'+selection.provider+'.json'))===canonical(account));
+const proof={requestId:data.requestId,deviceId:data.selector.deviceId,deviceFingerprint:data.selector.deviceFingerprint,vmId:owner.vmId,ownerSha256:hash(canonical(owner)),runtime,agentId,sessionId,taskId,provider:selection.provider,model:selection.model,selectionSha256:hash(canonical(selection)),accountSha256:hash(canonical(account)),computerInventorySha256,ledgerSha256:hash(canonical(tools)),conversationSha256:hash(canonical(chat)),artifacts:[titled,computer,computerClosed,opened,verifiedView,closed].map(x=>({id:x.tool.id,filename:x.filename,sha256:x.artifactSha256})),terminalViewId:observed.id,startedAt,completedAt:Date.now()};write('completed',proof);process.stdout.write(JSON.stringify(proof));
 `;
 
 export const WINDOWS_RELEASE_GUEST_NATIVE=String.raw`
@@ -104,6 +127,7 @@ function Private($p){$i=Get-Item -LiteralPath $p -Force;$a=Get-Acl -LiteralPath 
 Private $parent;Private (Join-Path $parent 'profile');$at=Join-Path $parent 'application';Private $at;foreach($part in @('resources','app.asar.unpacked','dist-electron','runtime')){$at=Join-Path $at $part;Private $at};Private $node
 $i=Get-Item -LiteralPath $node -Force;if(($i.Attributes -band [IO.FileAttributes]::ReparsePoint)-or (Get-FileHash -LiteralPath $node -Algorithm SHA256).Hash.ToLowerInvariant() -cne $r.nodeSha256){throw 'Admitted original guest Node required'}
 $start=[Diagnostics.ProcessStartInfo]::new();$start.FileName=$node;$start.Arguments='-e "eval(Buffer.from('''+$r.program+''',''base64'').toString(''utf8''))"';$start.UseShellExecute=$false;$start.CreateNoWindow=$true;$start.RedirectStandardInput=$true;$start.RedirectStandardOutput=$true;$start.RedirectStandardError=$true
+if($start.Arguments.Length+$node.Length+4 -gt 32766){throw 'Bounded fixed native command line required'}
 $start.EnvironmentVariables.Clear();foreach($name in @('SystemRoot','WINDIR','TEMP','TMP','LOCALAPPDATA','USERPROFILE')){if([Environment]::GetEnvironmentVariable($name)){$start.EnvironmentVariables[$name]=[Environment]::GetEnvironmentVariable($name)}}
 Add-Type -TypeDefinition @'
 using System;using System.IO;using System.Text;using System.Threading.Tasks;
@@ -114,3 +138,7 @@ public static class AglitReleaseBoundedOutput {
 $child=[Diagnostics.Process]::new();$child.StartInfo=$start
 try{if(!$child.Start()){throw 'Owned release collector required'};$child.StandardInput.Write(($r.data|ConvertTo-Json -Depth 12 -Compress));$child.StandardInput.Close();$read=[AglitReleaseBoundedOutput]::Read($child.StandardOutput,65536);$errors=[AglitReleaseBoundedOutput]::Read($child.StandardError,1024);$deadline=[DateTime]::UtcNow.AddSeconds(420);while(!$child.WaitForExit(100)){if($read.IsFaulted-or $errors.IsFaulted-or [DateTime]::UtcNow -gt $deadline){break}};if(!$child.HasExited){$child.Kill();if(!$child.WaitForExit(5000)){throw 'Release collector closure unconfirmed'};throw 'Release verification unresolved'};if($child.ExitCode -ne 0-or !$read.Wait(2000)-or $read.Result.Length -gt 65536-or !$errors.Wait(2000)-or $errors.Result.Length -gt 0){throw 'Release verification unresolved'};[Console]::Write($read.Result)}finally{if($child.HasExited){$child.Dispose()}else{throw 'Release collector closure unconfirmed'}}
 `;
+
+export function windowsReleaseGuestProgram():string {
+ return String.raw`let input='';process.stdin.on('data',chunk=>{input+=chunk;if(Buffer.byteLength(input)>16384)process.exit(1)});process.stdin.on('end',async()=>{try{const data=JSON.parse(input);`+WINDOWS_RELEASE_GUEST_PROGRAM+String.raw`}catch{process.exitCode=1}});`;
+}

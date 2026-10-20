@@ -139,7 +139,7 @@ Windows releases retain the existing explicit public signing policy.
 Only the existing native SID/physical-host/DPAPI/VBox owner can start the fixed
 normal configured-agent conversation. Its ordinary approvals and tool restrictions
 remain enforced. Completed canonical private tool artifacts must prove computer
-inventory and close, terminal marker output, idle exit and close, and normal
+inventory JSON (separate from API documentation) and close, terminal marker output, idle exit and close, and normal
 completed session state. A pending decision, error, source drift, missing owner,
 interrupted transport or unresolved intent fails the verification stage. Neither
 a download nor an HTTP acknowledgement is acceptance.
