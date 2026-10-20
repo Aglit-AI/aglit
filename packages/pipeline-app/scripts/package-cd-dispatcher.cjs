@@ -254,10 +254,19 @@ function validatedWorkerBinding({ stateDirectory, owner, journal }) {
 /** One parent owns remote reports. Workers acquire their canonical package lane
  * in package-cd.cjs and must not publish remote reports. tick does not await any
  * live worker: a slow signing/upload workflow cannot delay other package polls. */
-function createPackageDispatcher({ configPath, scriptPath, stateDirectory, targets, publish = async () => {}, observe = async () => {}, onExit = async () => {}, onError = () => {}, intervalMs = 60000 }) {
+function createPackageDispatcher({ configPath, scriptPath, stateDirectory, targets, publish = async () => {}, observe = async () => {}, onExit = async () => {}, onError = () => {}, workerEnv = baseEnv => baseEnv, workerArgs = [], intervalMs = 60000 }) {
   if (!path.isAbsolute(configPath || '') || !path.isAbsolute(scriptPath || '') || !Array.isArray(targets) || targets.length < 1 || targets.length > 32 || !Number.isSafeInteger(intervalMs) || intervalMs < 1000 || intervalMs > 3600000) throw Error('Invalid package dispatcher configuration');
-  for (const callback of [publish,observe,onExit,onError]) if (typeof callback !== 'function') throw Error('Package dispatcher callback required');
+  for (const callback of [publish,observe,onExit,onError,workerEnv]) if (typeof callback !== 'function') throw Error('Package dispatcher callback required');
   const packageOwners = [...new Set(targets.map(canonicalPackageOwner))];
+  if (!Array.isArray(workerArgs) || workerArgs.length > 4 || workerArgs.length % 2) throw Error('Invalid package worker selectors');
+  const selectorFlags = new Set(), selectorIds = new Set();
+  for (let index = 0; index < workerArgs.length; index += 2) {
+    const flag = workerArgs[index], id = workerArgs[index+1];
+    if (!['--target','--retry'].includes(flag) || selectorFlags.has(flag) || typeof id !== 'string' || !targets.some(target => target.id === id)) throw Error('Configured package worker selector required');
+    selectorFlags.add(flag); selectorIds.add(id);
+  }
+  if (selectorIds.size > 1 || selectorIds.size && packageOwners.some(owner => !targets.some(target => selectorIds.has(target.id) && canonicalPackageOwner(target) === owner))) throw Error('Package worker selectors must share one configured owner');
+  workerArgs = [...workerArgs];
   const journal = createDispatchJournal(stateDirectory), coordinator = nativeProcessIdentity();
   const inFlight = new Map(), lastStart = new Map();
   let stopping = false, timer, pendingTick, closed = false;
@@ -284,9 +293,11 @@ function createPackageDispatcher({ configPath, scriptPath, stateDirectory, targe
       }
     };
     try {
-      child = spawn(process.execPath,[scriptPath,'--config',configPath,'--package-worker',owner],{
+      const environment = workerEnv({...process.env});
+      if (!environment || typeof environment !== 'object' || Array.isArray(environment) || Object.entries(environment).some(([key,value]) => !key || /[=\0]/.test(key) || value !== undefined && (typeof value !== 'string' || value.includes('\0')))) throw Error('Invalid package worker environment');
+      child = spawn(process.execPath,[scriptPath,'--config',configPath,'--package-worker',owner,...workerArgs],{
         stdio:'inherit',shell:false,windowsHide:true,
-        env:{...process.env,NX_DAEMON:'false',AGLIT_PACKAGE_CD_DISPATCH_ATTEMPT:record.id,AGLIT_PACKAGE_CD_PACKAGE_OWNER:owner},
+        env:{...environment,NX_DAEMON:'false',AGLIT_PACKAGE_CD_DISPATCH_ATTEMPT:record.id,AGLIT_PACKAGE_CD_PACKAGE_OWNER:owner},
       });
       worker.child = child;
       child.once('error',() => { void finish(null,null,true); });
