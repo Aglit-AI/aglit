@@ -25,9 +25,9 @@ if($r.mode-cin@('identity','verifier')){
  $proof=@{pid=[int]$first.ProcessId;birth=$birth;commandSha256=$commandHash;occurrenceId=$null;closed=$false};if($binary){$proof.executableSha256=$binary};$proof|ConvertTo-Json -Compress
 }else{
  if($r.pid-ne0-or$r.roots-isnot[array]-or$r.roots.Count-lt1-or$r.roots.Count-gt4){throw 'Bounded original job scope required'}
- foreach($root in$r.roots){if($root-isnot[string]-or$root.Length-lt16-or$root.Length-gt4096-or$root-match'[\x00-\x1f\x7f]'){throw 'Exact original job scope required'}}
+ foreach($root in $r.roots){if($root-isnot[string]-or$root.Length-lt16-or$root.Length-gt4096-or$root-match'[\x00-\x1f\x7f]'){throw 'Exact original job scope required'}}
  $rows=@(Get-CimInstance Win32_Process -OperationTimeoutSec 5);if($rows.Count-gt4096){throw 'Bounded native process observation required'}
- foreach($p in$rows){if($p.ProcessId-eq$PID-or$p.ProcessId-eq$r.requesterPid){continue};if(!$p.CommandLine){if((Invoke-CimMethod -InputObject $p -MethodName GetOwnerSid -ErrorAction SilentlyContinue).Sid-ceq$sid){throw 'Owned process command unavailable'};continue};foreach($root in$r.roots){if(([string]$p.CommandLine).IndexOf($root,[StringComparison]::OrdinalIgnoreCase)-ge0){throw 'Original job process remains active'}}}
+ foreach($p in $rows){if($p.ProcessId-eq$PID-or$p.ProcessId-eq$r.requesterPid){continue};if(!$p.CommandLine){if((Invoke-CimMethod -InputObject $p -MethodName GetOwnerSid -ErrorAction SilentlyContinue).Sid-ceq$sid){throw 'Owned process command unavailable'};continue};foreach($root in $r.roots){if(([string]$p.CommandLine).IndexOf($root,[StringComparison]::OrdinalIgnoreCase)-ge0){throw 'Original job process remains active'}}}
  @{absent=$true}|ConvertTo-Json -Compress
 }`;
 function probe(value){
