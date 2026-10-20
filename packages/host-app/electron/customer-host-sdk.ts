@@ -34,6 +34,8 @@ function parse(input:unknown):CustomerHostRequest {
 export function mountCustomerHostSdk(deps:{profile:string;window:()=>BrowserWindow;assertOwner:()=>Promise<void>;connection:()=>Promise<CustomerHostProductConnection|null>;state:()=>CustomerHostConnectionState['state'];currentConnection:()=>CustomerHostProductConnection|null;recover?:()=>Promise<void>;connect?:()=>Promise<void>;identity?:(connection:object)=>Promise<CustomerHostBridgeIdentity>;audit?:ReturnType<typeof createCustomerHostBridgeAudit>;observeResponse?:(method:string,route:string,status:number,bytes:Buffer)=>void}) {
   let closed=false,updateReserved=false;
   const chatObservations=createCustomerHostChatReadObserver(deps.profile);
+  const checkpoint=(stage:'observer-start'|'capability-query'|'scope-query',facts:{supportReply?:boolean;scopePresent?:boolean}={})=>{try{const observation=chatObservations.begin();observation.mark(stage,'none',facts);observation.finish();}catch{/* Passive health/checkpoint failure cannot change an IPC reply. */}};
+  checkpoint('observer-start');
   const ownsFrame=(event:{sender:Electron.WebContents;senderFrame:Electron.WebFrameMain|null})=>{
     const window=deps.window();
     if(closed||window.isDestroyed()||event.sender!==window.webContents||!event.senderFrame||event.senderFrame!==event.sender.mainFrame)return false;
@@ -45,10 +47,10 @@ export function mountCustomerHostSdk(deps:{profile:string;window:()=>BrowserWind
     identity:async connection=>{await deps.assertOwner();if(!deps.identity||await deps.connection()!==connection)throw Error('Original enrolled connection required');return deps.identity(connection);},
     invalidated:()=>{const window=deps.window();if(!window.isDestroyed()&&!window.webContents.isDestroyed())window.webContents.send('customer-host-chat-read:invalidated');},
   });
-  const readChatScope=(event:Electron.IpcMainEvent)=>{event.returnValue=ownsFrame(event)?chatOwner.snapshot():null;};
+  const readChatScope=(event:Electron.IpcMainEvent)=>{const scope=ownsFrame(event)?chatOwner.snapshot():null;event.returnValue=scope;checkpoint('scope-query',{scopePresent:scope!==null});};
   ipcMain.on('customer-host-chat-read:scope',readChatScope);
   // Capability chooses protected request intent; a true reply never authorizes paint.
-  const supportsChatRead=(event:Electron.IpcMainEvent)=>{const connection=deps.currentConnection();event.returnValue=ownsFrame(event)&&Boolean(deps.identity&&connection?.isLive&&connection.onInvalidated);};
+  const supportsChatRead=(event:Electron.IpcMainEvent)=>{const connection=deps.currentConnection();const supported=ownsFrame(event)&&Boolean(deps.identity&&connection?.isLive&&connection.onInvalidated);event.returnValue=supported;checkpoint('capability-query',{supportReply:supported});};
   ipcMain.on('customer-host-chat-read:supported',supportsChatRead);
   const pending=new Set<http.ClientRequest>();
   const admissions=new Set<symbol>();
@@ -92,7 +94,13 @@ export function mountCustomerHostSdk(deps:{profile:string;window:()=>BrowserWind
     if(!input||typeof input!=='object'||Array.isArray(input))throw new Error('Closed native action required');
     const action=input as Record<string,unknown>;
     if(Object.keys(action).some(key=>!['action','request','id','query','frame','diagnosticBinding'].includes(key)))throw new Error('Closed native action required');
-    await assertSender(event);
+    const observedRequest=action.request as CustomerHostRequest|undefined;
+    let observation:ReturnType<typeof chatObservations.begin>|undefined;
+    try{if(['request','open-stream'].includes(action.action as string)&&observedRequest&&typeof observedRequest==='object'&&!Array.isArray(observedRequest)&&observedRequest.operationId==='getChat')observation=chatObservations.begin();}catch{/* Observation failure cannot replace the sender/admission result. */}
+    observation?.mark('ingress','none',{protectedIntent:observedRequest?.chatRead===true,streaming:action.action==='open-stream',pendingCount:Math.min(16,pending.size),streamCount:Math.min(8,streams.size),admissionCount:Math.min(16,admissions.size)});
+    const checkSender=()=>{if(!observation)return assertSender(event);observation.mark('sender-check');return assertSender(event).then(()=>{observation.mark('sender-ready');},error=>{observation.mark('sender-check','sender-rejected');throw error;});};
+    try{
+    await checkSender();
     if(action.action==='connect'){
       if(Object.keys(action).length!==1||!deps.connect||deps.state()!=='disconnected')throw Error('Original disconnected managed viewer required');
       await deps.connect();await assertSender(event);
@@ -113,13 +121,11 @@ export function mountCustomerHostSdk(deps:{profile:string;window:()=>BrowserWind
     if(action.action==='close-stream'&&Object.keys(action).length===2&&typeof action.id==='string'&&/^[a-zA-Z0-9-]{16,64}$/.test(action.id)){const stream=streams.get(action.id);if(stream&&stream.frame!==event.senderFrame)throw new Error('Original stream frame required');stop(action.id);return;}
     if(!['request','open-stream'].includes(action.action as string)||Object.keys(action).length!==(action.action==='request'?2:3))throw new Error('Closed native action required');
     const streaming=action.action==='open-stream';
+    observation?.mark('admission-check');
     if(streaming&&(typeof action.id!=='string'||!/^[a-zA-Z0-9-]{16,64}$/.test(action.id)||streams.has(action.id)||streams.size>=8))throw new Error('Bounded native stream required');
     if(transportMaintenance)throw Error('Original host control reconnect in progress');
     if(pending.size>=16)throw new Error('Native product requests busy');
-    const admission=Symbol();admissions.add(admission);
-    const observedRequest=action.request as CustomerHostRequest|undefined;
-    const observation=!streaming&&observedRequest?.operationId==='getChat'&&observedRequest.chatRead===true?chatObservations.begin():undefined;
-    const checkSender=()=>{if(!observation)return assertSender(event);observation.mark('sender-check');return assertSender(event).then(()=>{observation.mark('sender-ready');},error=>{observation.mark('sender-check','sender-rejected');throw error;});};
+    const admission=Symbol();admissions.add(admission);observation?.mark('admitted');
     observation?.mark('prepare');try{
     const prepared=await prepare(event,action.request),id=action.id as string;observation?.mark('prepared');
     const protectedChat=(action.request as CustomerHostRequest).chatRead===true;
@@ -179,6 +185,7 @@ export function mountCustomerHostSdk(deps:{profile:string;window:()=>BrowserWind
       if(prepared.body!==undefined)request.write(prepared.body);request.end();
     }).finally(()=>{observation?.finish();if(auditTicket)diagnosticInFlight--;if(previous)transportMaintenance=false;});
     }catch(error){observation?.mark('failed','admission-failed');observation?.finish();if((action.request as CustomerHostRequest)?.chatRead)chatOwner.invalidate();throw error;}finally{admissions.delete(admission);}
+    }catch(error){observation?.mark('failed','admission-failed');observation?.finish();throw error;}
   });
   const revoke=()=>{chatOwner.invalidate();chatConnection=null;voice.revoke();voiceOwner=undefined;for(const id of streams.keys())stop(id);for(const request of pending)request.destroy();pending.clear();for(const value of ownedTransports)value.agent.destroy();};
   deps.window().webContents.on('did-start-navigation',(_event,_url,_inPlace,isMainFrame)=>{if(isMainFrame)revoke();});
