@@ -372,3 +372,38 @@ inside the bounded idle wait; unknown ownership and custody changes still fail.
 ### Store observer configuration
 
 Read-only Apple and Google review observations load existing credentials from the absolute configured operatorConfigRoot, matching native release adapters. The frozen Pipeline repo is intentionally credential-free. Standalone observer calls may pass an absolute repo when no separate operator root is configured. No credential is copied into a source checkout, logged, or returned in the observation. Store status never authorizes an upload or publication.
+
+Mobile Production workflows show a separate approval check for App Store and Google
+Play. The existing Mac source observer reads both store APIs on its normal cycle;
+the card's checked time is that original observation, including when history is
+refreshed. An upload receipt never proves approval. Apple observations prefer
+`appVersionState` and accept the existing `APP_STORE_CONNECT_*` credential aliases;
+older responses can still use `appStoreState`.
+
+The current public review APIs expose lifecycle decisions without reviewer-message
+text. Google's [ReleaseSummary](https://developers.google.com/android-publisher/api-ref/rest/v3/applications.tracks.releases)
+contains the review state and active version codes. Apple's
+[review submission items](https://developer.apple.com/documentation/appstoreconnectapi/reviewsubmissionitem)
+contain a state; Apple directs rejected-app owners to the
+[App Review messages](https://developer.apple.com/help/app-store-connect/manage-submissions-to-app-review/reply-to-app-review-messages/)
+in App Store Connect. A rejected workflow therefore explicitly marks the reason as
+unavailable from the API and links to the store console. A verified Pipeline
+operator can record that console message through the existing review-note action,
+which requires the exact rejected version/build and fresh original checked time.
+Workflow history retains the message and its operator attribution for that exact
+version/build. Multi-line reviewer messages remain intact. This action writes only
+Pipeline's note; it never replies to a reviewer or changes the store release.
+
+```mermaid
+sequenceDiagram
+  participant O as Existing Mac source observer
+  participant S as Apple / Google read-only APIs
+  participant P as Pipeline
+  participant U as Verified operator
+  O->>S: Read current version / production release
+  S-->>O: Exact version, build and review decision
+  O->>P: Save original observation and checked time
+  P-->>U: Approval workflow and console link
+  U->>P: Record console message for fresh rejected version/build
+  P-->>U: Display saved message with operator source
+```
