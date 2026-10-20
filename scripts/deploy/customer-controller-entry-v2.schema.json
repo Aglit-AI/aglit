@@ -1,0 +1,57 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Installed customer controller for an official vendor image",
+  "description": "Code-owned package selection only. No account, guest, model, remote or task authority is attested by this resource.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "kind",
+    "sourceCommit",
+    "version",
+    "runtimeMode",
+    "managedIdentity",
+    "anywhereAccessDefault",
+    "guestActivationDefault",
+    "modelExecution",
+    "setupAuthentication",
+    "hostTaskRuntime",
+    "setupSource"
+  ],
+  "properties": {
+    "kind": {
+      "const": "aglit-customer-controller-entry-v2"
+    },
+    "sourceCommit": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{40}$"
+    },
+    "version": {
+      "type": "string",
+      "pattern": "^\\d+\\.\\d+\\.\\d+$"
+    },
+    "runtimeMode": {
+      "const": "production"
+    },
+    "managedIdentity": {
+      "const": false
+    },
+    "anywhereAccessDefault": {
+      "const": false
+    },
+    "guestActivationDefault": {
+      "const": false
+    },
+    "modelExecution": {
+      "const": "guest"
+    },
+    "setupAuthentication": {
+      "const": "native-local-os-owner"
+    },
+    "hostTaskRuntime": {
+      "const": false
+    },
+    "setupSource": {
+      "const": "official-vendor-image"
+    }
+  }
+}

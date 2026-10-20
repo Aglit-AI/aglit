@@ -80,7 +80,7 @@ function installed(scope,receipt){
  for(const file of [app,resources]){const s=fs.lstatSync(file);need(s.isDirectory()&&!s.isSymbolicLink()&&samePath(fs.realpathSync(file),file));}
  const entryFile=path.join(resources,'customer-host-entry.json'),asar=path.join(resources,'app.asar');
  need(hashFile(entryFile)===scope.candidate.entrySha256&&hashFile(asar)===scope.candidate.asarSha256&&hashFile(executable)===scope.candidate.executableSha256,'Actual installed final payload changed');
- const entry=JSON.parse(fs.readFileSync(entryFile,'utf8'));need(contract.matches(require('./customer-controller-entry.schema.json'),entry));need(entry.sourceCommit===scope.candidate.sourceCommit&&entry.version===scope.candidate.versionString);
+ const entry=JSON.parse(fs.readFileSync(entryFile,'utf8')),entrySchema=process.platform==='darwin'&&entry.kind==='aglit-customer-controller-entry-v2'?require('./customer-controller-entry-v2.schema.json'):require('./customer-controller-entry.schema.json');need(contract.matches(entrySchema,entry));need(entry.sourceCommit===scope.candidate.sourceCommit&&entry.version===scope.candidate.versionString);
  if(process.platform==='darwin'){
   execFileSync('/usr/bin/codesign',['--verify','--deep','--strict','--all-architectures','-R','=identifier "ai.aglit.desktop" and anchor apple generic and certificate leaf[subject.OU] = "8DVJD3J343"',app],{stdio:'ignore',timeout:120000});
   need(execFileSync('/usr/sbin/spctl',['--status'],{encoding:'utf8',timeout:10000}).trim()==='assessments enabled');

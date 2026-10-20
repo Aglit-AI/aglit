@@ -955,7 +955,19 @@ def main():
         marker = ('Aglit AI.app/Contents/Resources/' if platform == 'mac' else 'resources/') + 'customer-host-entry.json'
         with zipfile.ZipFile(zip_path) as archive:
             entry = json.loads(archive.read(marker))
-        need(entry.get('sourceCommit') == source and entry.get('version') == version and entry.get('kind') == 'aglit-customer-controller-entry-v1' and 'buildFlavor' not in entry, 'fresh-host-source-binding')
+        if entry.get('kind') == 'aglit-customer-controller-entry-v2':
+            expected = {'kind': 'aglit-customer-controller-entry-v2',
+                        'runtimeMode': 'production', 'managedIdentity': False,
+                        'anywhereAccessDefault': False, 'guestActivationDefault': False,
+                        'modelExecution': 'guest', 'setupAuthentication': 'native-local-os-owner',
+                        'hostTaskRuntime': False, 'setupSource': 'official-vendor-image'}
+            need(platform == 'mac' and set(entry) == set(expected) | {'sourceCommit', 'version'} and
+                 all(type(entry[key]) is type(value) and entry[key] == value
+                     for key, value in expected.items()) and
+                 entry.get('sourceCommit') == source and entry.get('version') == version,
+                 'fresh-host-source-binding')
+        else:
+            need(entry.get('sourceCommit') == source and entry.get('version') == version and entry.get('kind') == 'aglit-customer-controller-entry-v1' and 'buildFlavor' not in entry, 'fresh-host-source-binding')
     else:
         need(not any(name.endswith('/customer-host-entry.json') for name in inventory), 'desktop-package-binding')
         marker = ('Aglit AI.app/Contents/Resources/' if platform == 'mac' else 'resources/') + 'app.asar.unpacked/dist-electron/desktop-app/build-info.json'

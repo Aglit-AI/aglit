@@ -58,6 +58,9 @@
         },
         "AGLIT_CUSTOMER_MAC_GUEST_ARCHIVE": {
           "$ref": "#/$defs/input"
+        },
+        "AGLIT_CUSTOMER_VENDOR_BOOTSTRAP_MANIFEST": {
+          "$ref": "#/$defs/input"
         }
       }
     },
@@ -90,6 +93,9 @@
     },
     "buildFlavor": {
       "const": "managed-existing-vm"
+    },
+    "setupSource": {
+      "const": "official-vendor-image"
     }
   },
   "$defs": {
@@ -120,8 +126,17 @@
           }
         },
         "not": {
-          "required": [
-            "buildFlavor"
+          "anyOf": [
+            {
+              "required": [
+                "buildFlavor"
+              ]
+            },
+            {
+              "required": [
+                "setupSource"
+              ]
+            }
           ]
         }
       },
@@ -140,7 +155,8 @@
             ],
             "properties": {
               "AGLIT_CUSTOMER_WINDOWS_GUEST_BASELINE_MANIFEST": false,
-              "AGLIT_CUSTOMER_WINDOWS_GUEST_ARCHIVE": false
+              "AGLIT_CUSTOMER_WINDOWS_GUEST_ARCHIVE": false,
+              "AGLIT_CUSTOMER_VENDOR_BOOTSTRAP_MANIFEST": false
             }
           },
           "windowsPublisher": false
@@ -173,11 +189,13 @@
               "AGLIT_CUSTOMER_GUEST_BASELINE_MANIFEST": false,
               "AGLIT_CUSTOMER_MAC_FACTORY_BUNDLE_MANIFEST": false,
               "AGLIT_CUSTOMER_RESTORE_HELPER_MANIFEST": false,
-              "AGLIT_CUSTOMER_MAC_GUEST_ARCHIVE": false
+              "AGLIT_CUSTOMER_MAC_GUEST_ARCHIVE": false,
+              "AGLIT_CUSTOMER_VENDOR_BOOTSTRAP_MANIFEST": false
             }
           },
           "publisherIdentity": false,
-          "notaryProfile": false
+          "notaryProfile": false,
+          "setupSource": false
         }
       }
     },
@@ -191,7 +209,8 @@
         "properties": {
           "inputs": {
             "maxProperties": 0
-          }
+          },
+          "setupSource": false
         }
       }
     },
@@ -228,6 +247,34 @@
         "properties": {
           "publisherIdentity": false,
           "notaryProfile": false
+        }
+      }
+    },
+    {
+      "if": {
+        "required": [
+          "setupSource"
+        ]
+      },
+      "then": {
+        "properties": {
+          "platform": {
+            "const": "mac"
+          },
+          "buildFlavor": false,
+          "inputs": {
+            "required": [
+              "AGLIT_CUSTOMER_FLEET_PUBLIC_KEYS",
+              "AGLIT_CUSTOMER_GUEST_BASELINE_MANIFEST",
+              "AGLIT_CUSTOMER_VENDOR_BOOTSTRAP_MANIFEST",
+              "AGLIT_CUSTOMER_RESTORE_HELPER_MANIFEST"
+            ],
+            "properties": {
+              "AGLIT_CUSTOMER_MAC_FACTORY_BUNDLE_MANIFEST": false,
+              "AGLIT_CUSTOMER_WINDOWS_GUEST_BASELINE_MANIFEST": false,
+              "AGLIT_CUSTOMER_WINDOWS_GUEST_ARCHIVE": false
+            }
+          }
         }
       }
     }

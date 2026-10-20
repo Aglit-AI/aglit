@@ -4,8 +4,8 @@
 const fs=require('node:fs'),path=require('node:path'),crypto=require('node:crypto');
 const {execFileSync}=require('node:child_process');
 const schema=require('./package-cd-host-mac.schema.json');
+const vendorSchema=require('./package-cd-host-mac-v2.schema.json');
 const root=path.resolve(__dirname,'../../..');
-const required=schema.properties.inputs.required,allowed=Object.keys(schema.properties.inputs.properties);
 const digest=bytes=>crypto.createHash('sha256').update(bytes).digest('hex');
 const fail=()=>{throw Error('Mac Host qualified build inputs are unavailable or changed');};
 const stamp=s=>[s.dev,s.ino,s.uid,s.gid,s.mode,s.nlink,s.size,s.mtimeNs,s.ctimeNs].join(':');
@@ -32,8 +32,9 @@ function bytes(file,maximum=262144,minimum=1){
 }
 function closed(value,names){if(!value||typeof value!=='object'||Array.isArray(value)||Object.keys(value).some(k=>!names.includes(k)))fail();}
 function parse(raw){
- const value=JSON.parse(raw);closed(value,schema.required);
- if(Object.keys(value).length!==schema.required.length||value.kind!==schema.properties.kind.const||typeof value.notaryProfile!=='string'||!new RegExp(schema.properties.notaryProfile.pattern).test(value.notaryProfile))fail();
+ const value=JSON.parse(raw),selected=value?.kind===vendorSchema.properties.kind.const?vendorSchema:schema;
+ const required=selected.properties.inputs.required,allowed=Object.keys(selected.properties.inputs.properties);closed(value,selected.required);
+ if(Object.keys(value).length!==selected.required.length||value.kind!==selected.properties.kind.const||selected===vendorSchema&&value.setupSource!==selected.properties.setupSource.const||typeof value.notaryProfile!=='string'||!new RegExp(selected.properties.notaryProfile.pattern).test(value.notaryProfile))fail();
  closed(value.inputs,allowed);if(required.some(name=>!Object.hasOwn(value.inputs,name)))fail();
  for(const pin of Object.values(value.inputs)){closed(pin,['path','sha256']);if(Object.keys(pin).length!==2||typeof pin.path!=='string'||pin.path.length>4096||!path.isAbsolute(pin.path)||path.resolve(pin.path)!==pin.path||/[\x00-\x1f\x7f]/.test(pin.path)||typeof pin.sha256!=='string'||!/^[a-f0-9]{64}$/.test(pin.sha256))fail();}
  return value;
@@ -55,7 +56,7 @@ async function admit(target){
  const archive=value.inputs.AGLIT_CUSTOMER_MAC_GUEST_ARCHIVE;
  if(archive&&(baseline.bytes>2*1024**3||archive.sha256!==baseline.sha256||fs.lstatSync(archive.path).size!==baseline.bytes))fail();
  if(!bytes(target.nativeBuildInput,65536).equals(raw))fail();
- return{identity,environment:Object.fromEntries([...Object.entries(value.inputs).map(([key,pin])=>[key,pin.path]),['APPLE_NOTARY_PROFILE',value.notaryProfile],['CSC_NAME','Aglit AI, Inc. (8DVJD3J343)']]),async verify(){const current=await admit(target);if(current.identity!==identity)fail();}};
+ return{identity,environment:Object.fromEntries([...Object.entries(value.inputs).map(([key,pin])=>[key,pin.path]),...(value.setupSource?[['AGLIT_CUSTOMER_SETUP_SOURCE',value.setupSource]]:[]),['APPLE_NOTARY_PROFILE',value.notaryProfile],['CSC_NAME','Aglit AI, Inc. (8DVJD3J343)']]),async verify(){const current=await admit(target);if(current.identity!==identity)fail();}};
 }
 function buildEnvironment(base,admission){
  const env={...base};for(const key of Object.keys(env))if(key.startsWith('AGLIT_CUSTOMER_')||['APPLE_NOTARY_PROFILE','CSC_NAME','CSC_LINK','CSC_KEY_PASSWORD','CSC_INSTALLER_LINK','CSC_INSTALLER_KEY_PASSWORD','WIN_CSC_LINK','WIN_CSC_KEY_PASSWORD','NODE_OPTIONS','NODE_PATH'].includes(key))delete env[key];
