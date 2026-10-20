@@ -638,6 +638,8 @@ export const useWebRtcLiveStreamViewer = ({
   desktopDisplayId,
   speakerAudioEnabled = false,
   viewerMicrophoneEnabled = false,
+  onAudioWarning,
+  onViewerMicrophoneCaptureFailed,
   webAuthnEnabled = false,
   webAuthnGeneration = 0,
   attachWebAuthnPeer,
@@ -708,6 +710,7 @@ export const useWebRtcLiveStreamViewer = ({
   >(null);
   const webRtcStartTimerRef = useRef<number | null>(null);
   const viewerBindingKeyRef = useRef<string | null>(null);
+  const viewerAudioOptionsRef = useRef({ speakerAudioEnabled, viewerMicrophoneEnabled });
   const viewerReleaseRef = useRef(new WebRtcViewerReleaseQueue());
   const viewerStartAttemptKeyRef = useRef<string | null>(null);
   const transientStartupFailureCountRef = useRef(0);
@@ -2023,8 +2026,9 @@ export const useWebRtcLiveStreamViewer = ({
       preferScreenRenderableVideoCodecs(videoTransceiver);
       peer.addTransceiver('audio', { direction: 'recvonly' });
       if (viewerMicrophoneEnabled) {
+        let microphoneStream: MediaStream | null = null;
         try {
-          const microphoneStream = await navigator.mediaDevices.getUserMedia({
+          microphoneStream = await navigator.mediaDevices.getUserMedia({
             audio: {
               echoCancellation: true,
               noiseSuppression: true,
@@ -2032,20 +2036,53 @@ export const useWebRtcLiveStreamViewer = ({
             },
             video: false,
           });
-          viewerMicrophoneStreamRef.current = microphoneStream;
+          // Permission can resolve after a toggle, target switch or unmount.
+          // A stale capture must never replace the current viewer's microphone.
+          if (!isCurrentWebRtcInstance(instanceToken, peer)) {
+            microphoneStream.getTracks().forEach(track => track.stop());
+            return;
+          }
+          if (microphoneStream.getAudioTracks().length === 0) {
+            throw new Error('Microphone capture returned no audio track.');
+          }
           for (const track of microphoneStream.getAudioTracks()) {
             peer.addTrack(track, microphoneStream);
+          }
+          viewerMicrophoneStreamRef.current = microphoneStream;
+          const capturedMicrophoneStream = microphoneStream;
+          for (const track of microphoneStream.getAudioTracks()) {
+            track.addEventListener('ended', () => {
+              if (
+                !isCurrentWebRtcInstance(instanceToken, peer) ||
+                viewerMicrophoneStreamRef.current !== capturedMicrophoneStream
+              ) {
+                return;
+              }
+              viewerMicrophoneStreamRef.current = null;
+              capturedMicrophoneStream.getTracks().forEach(capturedTrack => capturedTrack.stop());
+              onAudioWarning?.('microphone', 'Microphone capture stopped. Turn it on again to reconnect.');
+              onViewerMicrophoneCaptureFailed?.();
+            }, { once: true });
           }
           recordViewerDebugStep('viewer-microphone-track-added', {
             webrtcSessionId,
             audioTrackCount: microphoneStream.getAudioTracks().length,
           });
         } catch (error) {
+          microphoneStream?.getTracks().forEach(track => track.stop());
+          if (!isCurrentWebRtcInstance(instanceToken, peer)) {
+            return;
+          }
           console.warn('[WebRTCLiveStreamWindow] Failed to capture viewer microphone:', error);
           recordViewerDebugStep('viewer-microphone-capture-failed', {
             webrtcSessionId,
             error: error instanceof Error ? error.message : String(error),
           });
+          onAudioWarning?.(
+            'microphone',
+            'Microphone unavailable. Check the input device and allow microphone access in this browser or app, then try again.'
+          );
+          onViewerMicrophoneCaptureFailed?.();
         }
       }
 
@@ -2654,6 +2691,22 @@ export const useWebRtcLiveStreamViewer = ({
                 webrtcSessionId: webRtcSessionIdRef.current,
                 payload,
               });
+              if (
+                payload?.code === 'viewer-microphone-unavailable' ||
+                payload?.code === 'speaker-audio-unavailable'
+              ) {
+                const kind = payload.code === 'viewer-microphone-unavailable'
+                  ? 'microphone'
+                  : 'speaker';
+                if (kind === 'microphone') {
+                  viewerMicrophoneStreamRef.current?.getTracks().forEach(track => track.stop());
+                  viewerMicrophoneStreamRef.current = null;
+                  onViewerMicrophoneCaptureFailed?.();
+                }
+                onAudioWarning?.(kind, message);
+                // Audio capability failures do not invalidate desktop video/input.
+                continue;
+              }
               shouldScheduleNextPoll = false;
               webRtcStartingRef.current = false;
               setWebRtcBootstrapping(false);
@@ -2886,6 +2939,8 @@ export const useWebRtcLiveStreamViewer = ({
     desktopDisplayId,
     speakerAudioEnabled,
     viewerMicrophoneEnabled,
+    onAudioWarning,
+    onViewerMicrophoneCaptureFailed,
     isCurrentWebRtcInstance,
     isTerminalWebRtcHostError,
     webAuthnEnabled,
@@ -3084,6 +3139,10 @@ export const useWebRtcLiveStreamViewer = ({
   ]);
 
   useEffect(() => {
+    const audioOptionsChanged =
+      viewerAudioOptionsRef.current.speakerAudioEnabled !== speakerAudioEnabled ||
+      viewerAudioOptionsRef.current.viewerMicrophoneEnabled !== viewerMicrophoneEnabled;
+    viewerAudioOptionsRef.current = { speakerAudioEnabled, viewerMicrophoneEnabled };
     const nextTargetKey = buildWebRtcViewerBindingKey({
       webAuthnEnabled,
       webAuthnGeneration,
@@ -3122,7 +3181,10 @@ export const useWebRtcLiveStreamViewer = ({
     transientStartupFailureCountRef.current = 0;
     viewerStartAttemptKeyRef.current = null;
     webRtcStaleSessionStoppedRef.current = false;
-    stopWebRtcViewer({ reason: 'viewer-target-changed' });
+    stopWebRtcViewer({
+      reason: 'viewer-target-changed',
+      ...(audioOptionsChanged ? { terminateRemoteSession: true, preserveRemoteStream: true } : {}),
+    });
   }, [
     webAuthnEnabled,
     webAuthnGeneration,

@@ -126,6 +126,8 @@ type WebRTCLiveStreamPlayerProps = {
   webRtcConnected: boolean;
   webRtcRemoteStream: MediaStream | null;
   speakerAudioEnabled?: boolean;
+  webRtcAudioWarnings?: string[];
+  onAudioPlaybackBlocked?: () => void;
   webRtcBootstrapping: boolean;
   webRtcUnavailableMessage?: string | null;
   webRtcVideoRef: RefObject<HTMLVideoElement | null>;
@@ -338,6 +340,8 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
   webRtcConnected,
   webRtcRemoteStream,
   speakerAudioEnabled = false,
+  webRtcAudioWarnings,
+  onAudioPlaybackBlocked,
   webRtcBootstrapping,
   webRtcUnavailableMessage,
   webRtcVideoRef,
@@ -553,6 +557,9 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
           });
           return;
         }
+        if (!sourceChanged && errorName === 'NotAllowedError' && speakerAudioEnabledRef.current) {
+          onAudioPlaybackBlocked?.();
+        }
         console.warn(warningMessage, details);
       };
       try {
@@ -561,7 +568,7 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
         handleFailure(error);
       }
     },
-    []
+    [onAudioPlaybackBlocked]
   );
 
   const [isFullscreen, setIsFullscreen] = useState(false);
@@ -2086,6 +2093,16 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
               : undefined
           }
         >
+          {webRtcAudioWarnings?.length ? (
+            <div
+              role="status"
+              className="pointer-events-none absolute left-3 right-3 top-3 z-30 mx-auto max-w-lg rounded-lg border border-amber-300/30 bg-black/85 px-3 py-2 text-xs text-amber-100 shadow-lg"
+            >
+              {webRtcAudioWarnings.map(message => (
+                <p key={message}>{message}</p>
+              ))}
+            </div>
+          ) : null}
           <div
             data-testid="webrtc-live-stream-surface"
             className={`relative z-10 flex items-center justify-center overflow-hidden bg-black ${streamSurfaceRadiusClass}`}
@@ -2167,7 +2184,7 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
                 ...(shouldRevealVideoSurface ? null : { opacity: 0 }),
               }}
               playsInline
-              muted
+              muted={!speakerAudioEnabled}
               autoPlay
               controls={false}
               disablePictureInPicture
