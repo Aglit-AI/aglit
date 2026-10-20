@@ -45,7 +45,7 @@ const allocatedCommonSource = Object.freeze({
   ...continuousCommonSource,
   'packages/mobile-app/scripts/package-commands.cjs': '957b9cfe51012240f4b5f7dd4e47f99b1bd9f16a93bd75624c42e49a39a0b4de',
   'scripts/deploy/mobile-release-version.cjs': '25d43b43ce0ff19733136f99e5f13f4903f01d6f8267bb8fb3d839a5c8bed073',
-  'scripts/deploy/mobile-version-allocation.cjs': 'ab5f985693040fce28f55590f70ad77abf5e0e3974398d4d4d40c7b58f77002f',
+  'scripts/deploy/mobile-version-allocation.cjs': 'a587c2a5b380228ee336928bbc59cb3e9a666c41cce4ca3dfcdf79936fc588d9',
   'scripts/deploy/package-receipt-files.cjs': '9b6094eb795a8cf5a4d799f9808d1ec467e12680c81d37b4949a2c960bce5580',
 });
 const allocatedIosSource = Object.freeze({

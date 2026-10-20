@@ -14,7 +14,7 @@ function operatorRoot(root){
  if(!path.isAbsolute(file))throw Error('Absolute existing mobile operator configuration required');
  const held=files.read(file);
  if(!held){if(explicit)throw Error('Existing mobile operator configuration unavailable');return root;}
- const config=JSON.parse(held.bytes);
+ let config;try{config=JSON.parse(held.bytes);}catch{throw Error('Existing mobile operator configuration invalid');}
  if(!config||typeof config!=='object'||Array.isArray(config))throw Error('Existing mobile operator configuration invalid');
  const selected=config.operatorConfigRoot??config.repo??root;
  if(typeof selected!=='string'||!path.isAbsolute(selected)||path.normalize(selected)!==selected)throw Error('Absolute original mobile operator root required');
