@@ -77,7 +77,7 @@ async function customerFactoryStorage(archiveSha256) {
       const bytes=await get(prefix+'/manifest.json');if(!bytes)throw denied();
       const manifest=parsePublication(JSON.parse(bytes.toString('utf8')),archiveSha256);
       if(assets.size!==manifest.parts.length+1||manifest.parts.some((part,index)=>assets.get(factoryAssetName(archiveSha256,index))?.size!==part.bytes))throw denied();
-      if(release.draft){const published=await json(await request('PATCH','/releases/'+id,{draft:false,prerelease:true}));if(published.id!==id||published.tag_name!==tag||published.draft!==false||published.prerelease!==true)throw denied();release=published;}
+      if(release.draft){const published=await json(await request('PATCH','/releases/'+id,{draft:false,prerelease:true,target_commitish:commit.sha}));if(published.id!==id||published.tag_name!==tag||published.draft!==false||published.prerelease!==true)throw denied();release=published;}
       await verifyTag();
     },
   });
