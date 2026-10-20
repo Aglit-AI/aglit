@@ -564,7 +564,7 @@ async function runPass(config,targets,options,stopped,onSource,packageSourceComm
               let successor;
               try{
                 successor=await freshBuild.admitLatestPublicationSuccessor({config,target:originalTarget,journal:buildJournal,signature:releaseSignature(config,originalTarget),recoveryJournal,packageSourceCommit,
-                  publish:()=>publishReport(config),assertOrdinaryClosedPredecessor:workerAdmission.assertOrdinaryClosedPredecessor});
+                  publish:()=>publishReport(config),assertOrdinaryClosedPredecessor:workerAdmission.assertOrdinaryClosedPredecessor,queuedRetry:requestedRecovery});
               }finally{if(successor!==false){packageWorkAttempted=true;targetWorkAttempted=true;}}
               currentContext=targetContext(config,originalTarget);file=currentContext.stateFile;
               await publishReport(config);

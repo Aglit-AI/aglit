@@ -6,7 +6,7 @@ const { execFileSync, execFile } = require('node:child_process');
 const { promisify } = require('node:util');
 const exec = promisify(execFile);
 const { DatabaseSync } = require('node:sqlite');
-const { parsePackageCdBuildRequest, parsePackageCdBuildStatus, parseRetainedFailure } = require('../src/package-cd-report.cjs');
+const { parsePackageCdBuildRequest, parsePackageCdBuildStatus, parseRetainedFailure, parsePackageCdRecoveryRequest } = require('../src/package-cd-report.cjs');
 const storage = require('./package-cd-storage.cjs');
 const git = (directory, args) => execFileSync('git', args, {cwd:directory,encoding:'utf8',timeout:60000,maxBuffer:8*1024*1024,stdio:['ignore','pipe','pipe'],env:{...process.env,GIT_TERMINAL_PROMPT:'0'}}).trim();
 const digest = bytes => createHash('sha256').update(bytes).digest('hex');
@@ -399,7 +399,7 @@ function noNormalPublicationStore(directory){
 /** A completed fresh context can later have a distinct failed ordinary cycle.
  * A new desired CODE publication archives that outcome; it never retries,
  * settles or reports success for any earlier provider request. */
-async function admitLatestPublicationSuccessor({config,target,journal,signature,recoveryJournal,packageSourceCommit,publish,assertOrdinaryClosedPredecessor}){
+async function admitLatestPublicationSuccessor({config,target,journal,signature,recoveryJournal,packageSourceCommit,publish,assertOrdinaryClosedPredecessor,queuedRetry}){
   if(!supported(config,target)||target.id!=='public-api'||target.package!=='packages/public-api'||!/^([a-f0-9]{40})$/.test(packageSourceCommit||''))return false;
   const current=context(config,target,journal),record=current.record;
   if(record?.status!=='completed'||!/^([a-f0-9]{40})$/.test(record.execution_source||''))return false;
@@ -435,6 +435,8 @@ async function admitLatestPublicationSuccessor({config,target,journal,signature,
     }
     return prior;
   };
+  const retryEvidence=queuedRetry===undefined?null:parsePackageCdRecoveryRequest(JSON.stringify(queuedRetry));
+  if(retryEvidence&&retryEvidence.targetId!==target.id)throw Error('Original queued Retry scope changed');
   const prior=assertUnchanged(),archiveDirectory=path.join(paths(config,target,current.request).root,'closed-publications');
   privateDirectory(path.dirname(archiveDirectory));try{fs.mkdirSync(archiveDirectory,{mode:0o700});}catch(error){if(error.code!=='EEXIST')throw error;}privateDirectory(archiveDirectory);
   const archiveFile=path.join(archiveDirectory,stateSha256+'.json');
@@ -444,7 +446,7 @@ async function admitLatestPublicationSuccessor({config,target,journal,signature,
   const request=parsePackageCdBuildRequest(JSON.stringify({...operatorRequest,requestId:randomUUID(),buildSourceCommit:packageSourceCommit,requestedAt:new Date().toISOString()}));
   const admission=()=>{assertUnchanged();if(!privateStateBytes(archiveFile).equals(bytes))throw Error('Closed publication archive changed');};
   journal.publicationSuccessor(record,request,signature,{kind:'new-desired-code-publication-v1',operatorRequest,stateFile:current.stateFile,stateSha256,archiveFile,nativeClosure:prior,
-    failedSource:state.sha,nextSource:packageSourceCommit,fromSignature:record.signature,toSignature:signature,completedStagePlan:stagePlan??null,adapterRevision:normalPublisherRevision},()=>{assertUnchanged(false);if(!privateStateBytes(archiveFile).equals(bytes))throw Error('Closed publication archive changed');});
+    failedSource:state.sha,nextSource:packageSourceCommit,queuedRetry:retryEvidence,fromSignature:record.signature,toSignature:signature,completedStagePlan:stagePlan??null,adapterRevision:normalPublisherRevision},()=>{assertUnchanged(false);if(!privateStateBytes(archiveFile).equals(bytes))throw Error('Closed publication archive changed');});
   await publish();
   await prepareClaimedBuild({config,target,request,journal,bytes:original,files,observed,sourceCommit:packageSourceCommit,readState:()=>JSON.parse(originalBytes(config,target)),
     predecessorSource:state.sha,assertAdmission:admission,assertPreparedSource:assertNormalPublisher});
