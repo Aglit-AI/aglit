@@ -372,7 +372,7 @@ export class CustomerMacGuestCustody implements NativeCustomerGuestCustody {
   /** The original in-memory factory operation selects its exact child internally. */
   async cancelFactorySetup(): Promise<boolean> { return this.vendor ? this.vendor.cancelOwnedSetup() : this.factory.cancelOwnedSetup(); }
   async openSetup(signal?: AbortSignal): Promise<{ vmId: string }> {
-    if(this.vendor)throw new Error('Fresh macOS setup runs automatically and headlessly');
+    if(this.vendor)return this.vendor.openSetup(signal);
     if (await this.factory.current()) return this.factory.openSetup(signal);
     if (this.setupOpening) throw new Error('VM setup window is already opening');
     this.setupOpening = true;

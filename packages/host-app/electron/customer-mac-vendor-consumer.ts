@@ -14,6 +14,7 @@ import { parseFactoryJson, validateCustomerMacFactorySourceValue } from './custo
 import bootstrapSchema from '../../../scripts/vm/mac/customer-vendor-consumer.schema.json';
 import { customerGuestSshOptions, shellQuote } from './customer-mac-guest-provisioning';
 import type { LocalMacGuestOptions } from './local-mac-guest';
+import { openCustomerVendorConsole } from './customer-mac-vendor-console';
 
 const namespace = 'customer-mac-vendor-guests-v1';
 const uid = () => process.getuid!();
@@ -46,6 +47,8 @@ export class CustomerMacVendorConsumer {
   private readonly launchCommands = new Map<string,Promise<unknown>>();
   private busy = false;
   private closed = false;
+  private consoleOpening = false;
+  private console?: Awaited<ReturnType<typeof openCustomerVendorConsole>>;
   constructor(private readonly deps: CustomerMacVendorDependencies) {
     this.root = path.join(deps.profile, 'customer-mac-vendor-v1');
     this.signal = AbortSignal.any([deps.signal, this.cancellation.signal]);
@@ -73,13 +76,14 @@ export class CustomerMacVendorConsumer {
         (s.mode & (privateFile ? 0o077 : 0o022)) || s.size < 1 || s.size > maximum ||
         await fs.promises.realpath(file) !== file) throw Error('Original mini computer file required');
     const f = await fs.promises.open(file, fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW);
+    let b:Buffer|undefined,returned=false;
     try {
       if (stamp(await f.stat()) !== stamp(s)) throw Error('Mini computer file changed');
-      const b = await f.readFile();
+      b = await f.readFile();
       if (b.length !== s.size || stamp(await f.stat()) !== stamp(s) || stamp(await fs.promises.lstat(file)) !== stamp(s))
         throw Error('Mini computer file changed');
-      return b;
-    } finally { await f.close(); }
+      returned=true;return b;
+    } finally { if(!returned)b?.fill(0);await f.close(); }
   }
   private async digest(file: string, maximum: number) {
     const s = await fs.promises.lstat(file);
@@ -284,7 +288,7 @@ export class CustomerMacVendorConsumer {
       await fs.promises.writeFile(path.join(publicDirectory,'customer-vendor-bootstrap'),material.bytes,{flag:'wx',mode:0o755});
       await this.command('/usr/bin/ssh-keygen',['-q','-t','ed25519','-N','','-C','', '-f',path.join(this.directory(record),'identity')]);
       const hostPublicKey=(await this.command('/usr/bin/ssh-keygen',['-y','-f',path.join(this.directory(record),'identity')])).stdout.toString('utf8').trim();
-      const job={Label:this.label(record),ProgramArguments:[tart,'run',vmId,'--no-graphics','--no-clipboard',`--dir=aglit-bootstrap:${publicDirectory}:ro`],
+      const job={Label:this.label(record),ProgramArguments:[tart,'run',vmId,'--no-graphics','--no-clipboard','--vnc-experimental',`--dir=aglit-bootstrap:${publicDirectory}:ro`],
         EnvironmentVariables:this.environment(record),RunAtLoad:true,KeepAlive:false,ProcessType:'Background',Nice:19,
         StandardOutPath:path.join(this.directory(record),'vm.stdout'),StandardErrorPath:path.join(this.directory(record),'vm.stderr')};
       for(const leaf of ['vm.stdout','vm.stderr'])await fs.promises.writeFile(path.join(this.directory(record),leaf),'',{flag:'wx',mode:0o600});
@@ -345,6 +349,13 @@ export class CustomerMacVendorConsumer {
         vendorDigest(await this.bytes(this.options(record).sshKnownHostsFile,16384))!==record.knownHostsSha256)throw Error('Original mini computer keys changed');
     if(!await this.runningPid(record))throw Error('Original mini computer is stopped');
   }
+  async warmIdentity(record:VendorRecord, session:CustomerLocalOsPrincipal) {
+    await this.assertLive(record,session);const pid=await this.runningPid(record),occurrence=this.launches.get(record.restoreId);
+    if(!pid||!occurrence||occurrence.pid!==pid||!record.configurationSha256||!record.plistSha256)
+      throw Error('Original mini computer process occurrence required');
+    const identity={pid,birth:occurrence.birth,configurationSha256:record.configurationSha256,plistSha256:record.plistSha256,tartSha256:record.tartSha256};
+    await this.assertLive(record,session);return Object.freeze(identity);
+  }
   async activate(session: CustomerLocalOsPrincipal):Promise<VendorRecord> {
     const record=await this.current();if(!record||record.state!=='enrolled')throw Error('Finish local mini computer setup');
     await this.scope(record,session);await this.launch(record);await this.assertLive(record,session);
@@ -357,6 +368,65 @@ export class CustomerMacVendorConsumer {
       if(canonical(receipt)!==canonical(record.bootstrapReceipt))throw Error('Original local bootstrap receipt changed');
     }
     return record;
+  }
+  private async socketNames(pid:number, port:number, state:'LISTEN'|'ESTABLISHED'):Promise<string[]> {
+    const result=await this.command('/usr/sbin/lsof',['-n','-P','-a','-p',String(pid),'-iTCP:'+port,'-sTCP:'+state,'-Fpn']);
+    const lines=result.stdout.toString('ascii').split('\n').filter(Boolean), owners=lines.filter(line=>line.startsWith('p'));
+    if(!owners.length||owners.some(line=>line!=='p'+pid))throw Error('Original mini computer display socket required');
+    return lines.filter(line=>line.startsWith('n')).map(line=>line.slice(1));
+  }
+  private async consoleEndpoint(record:VendorRecord, session:CustomerLocalOsPrincipal) {
+    await this.assertLive(record,session);
+    const output=await this.bytes(path.join(this.directory(record),'vm.stdout'),65536);
+    let password:Buffer|undefined;
+    try {
+      // Tart's authenticated URL stays in native private-file custody. A cold
+      // launch appends a new line; only its final complete line may be used.
+      if(output[output.length-1]!==10)throw Error('Mini computer display is starting');
+      const previous=output.lastIndexOf(10,output.length-2), line=output.subarray(previous+1,output.length-1);
+      const prefix=Buffer.from('VNC server is running at vnc://:'), marker=Buffer.from('@127.0.0.1:');
+      const split=line.indexOf(marker,prefix.length);
+      if(!line.subarray(0,prefix.length).equals(prefix)||split<0||line.lastIndexOf(marker)!==split)
+        throw Error('Original mini computer display endpoint required');
+      const secret=line.subarray(prefix.length,split), digits=line.subarray(split+marker.length);
+      if(!secret.length||secret.length>256||!secret.every(c=>c>=65&&c<=90||c>=97&&c<=122||c>=48&&c<=57||c===45)||
+          digits.length<4||digits.length>5||!digits.every(c=>c>=48&&c<=57))throw Error('Original mini computer display endpoint required');
+      const port=Number(digits.toString('ascii'));
+      if(!Number.isInteger(port)||port<1024||port>65535)throw Error('Original mini computer display endpoint required');
+      const pid=await this.runningPid(record);
+      const listeners=pid?await this.socketNames(pid,port,'LISTEN'):[];
+      if(!pid||listeners.length!==1||listeners[0]!=='127.0.0.1:'+port)throw Error('Original loopback mini computer display required');
+      password=Buffer.from(secret);await this.assertLive(record,session);
+      const endpoint={host:'127.0.0.1' as const,port,password};password=undefined;return endpoint;
+    } finally { password?.fill(0);output.fill(0); }
+  }
+  async openSetup(signal?:AbortSignal):Promise<{vmId:string}> {
+    if(signal?.aborted)throw Error('Mini computer display cancelled');
+    if(this.consoleOpening)throw Error('Mini computer display is already opening');
+    this.consoleOpening=true;
+    try {
+      const owner=await this.deps.owner();if(signal?.aborted)throw Error('Mini computer display cancelled');
+      const record=await this.activate(owner);
+      await this.assertLive(record,owner);
+      if(this.console){this.console.focus();return{vmId:record.vmId};}
+      const live=async()=>{if(signal?.aborted)throw Error('Mini computer display cancelled');await this.assertLive(record,owner);};
+      let endpointPort:number|undefined;
+      const handle=await openCustomerVendorConsole({signal:signal?AbortSignal.any([this.signal,signal]):this.signal,assertLive:live,
+        endpoint:async()=>{await live();const endpoint=await this.consoleEndpoint(record,owner);endpointPort=endpoint.port;return endpoint;},
+        assertConnected:async(localPort,remotePort)=>{
+          await live();
+          if(remotePort!==endpointPort||!Number.isInteger(localPort)||localPort<1||localPort>65535)
+            throw Error('Original mini computer display connection required');
+          const pid=await this.runningPid(record);
+          if(!pid||!(await this.socketNames(pid,remotePort,'ESTABLISHED')).includes(`127.0.0.1:${remotePort}->127.0.0.1:${localPort}`)||
+              !(await this.socketNames(process.pid,localPort,'ESTABLISHED')).includes(`127.0.0.1:${localPort}->127.0.0.1:${remotePort}`))
+            throw Error('Original mini computer display connection required');
+          await live();
+        }});
+      this.console=handle;
+      void handle.closed.then(()=>{if(this.console===handle)this.console=undefined;});
+      return{vmId:record.vmId};
+    } finally { this.consoleOpening=false; }
   }
   async stopOriginal(record: VendorRecord) {
     await this.launchCommands.get(record.restoreId)?.catch(()=>undefined);
@@ -402,7 +472,7 @@ export class CustomerMacVendorConsumer {
   }
   async dispose(){
     if(this.closed)return;const record=this.active;
-    try{if(record&&record.state!=='enrolled')await this.stopOriginal(record);}
+    try{await this.console?.close();if(record&&record.state!=='enrolled')await this.stopOriginal(record);}
     finally{this.closed=true;this.cancellation.abort();for(const child of this.children)if(child.exitCode===null&&child.signalCode===null)child.kill('SIGTERM');}
   }
 }
