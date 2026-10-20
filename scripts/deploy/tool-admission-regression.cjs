@@ -65,21 +65,42 @@ const prepare = (service, sessionId) => service.preparePendingApprovalsForSessio
 // HTTP handler. Extract by AST so setup, DI, providers and native apps are not started.
 const admissionFile = path.join(serviceDir, 'agent-management-service.ts');
 const admissionSource = fs.readFileSync(admissionFile, 'utf8');
-const ast = ts.createSourceFile(admissionFile, admissionSource, ts.ScriptTarget.Latest, true);
-let gate, readActions, readDecision;
-function visit(node) {
-  if (ts.isIfStatement(node) && ts.isBlock(node.thenStatement)) {
-    const first = node.thenStatement.statements[0];
-    if (first && ts.isVariableStatement(first) && first.declarationList.declarations.some(item => item.name.getText(ast) === 'sessionPendingApprovals')) {
-      assert.equal(gate, undefined, 'Admission gate must be unambiguous'); gate = node;
+function selectAdmissionBoundary(source, filename) {
+  const ast = ts.createSourceFile(filename, source, ts.ScriptTarget.Latest, true);
+  const classes = ast.statements.filter(node => ts.isClassDeclaration(node) && node.name?.text === 'AgentManagementService');
+  assert.equal(classes.length, 1, 'Production agent management class unavailable or ambiguous');
+  const methods = classes[0].members.filter(node => ts.isMethodDeclaration(node) && node.name.getText(ast) === 'executeAgentTool');
+  assert.equal(methods.length, 1, 'Production executeAgentTool scope unavailable or ambiguous');
+  const method = methods[0];
+  let gate, readActions, readDecision;
+  function visit(node) {
+    // Only this handler owns the admission contract; nested functions have their own scope.
+    if (node !== method && ts.isFunctionLike(node)) return;
+    if (ts.isIfStatement(node) && ts.isBlock(node.thenStatement)) {
+      const first = node.thenStatement.statements[0];
+      if (first && ts.isVariableStatement(first) && first.declarationList.declarations.some(item => item.name.getText(ast) === 'sessionPendingApprovals')) {
+        assert.ok(gate === undefined, 'Production admission gate ambiguous'); gate = node;
+      }
     }
+    if (ts.isVariableDeclaration(node)) {
+      const name = node.name.getText(ast);
+      if (name === 'readActions' || name === 'isIndependentlyApprovedRead') {
+        const statement = node.parent.parent;
+        assert.ok(ts.isVariableStatement(statement), `Production ${name} statement unavailable`);
+        if (name === 'readActions') {
+          assert.ok(readActions === undefined, 'Production readActions ambiguous'); readActions = statement;
+        } else {
+          assert.ok(readDecision === undefined, 'Production isIndependentlyApprovedRead ambiguous'); readDecision = statement;
+        }
+      }
+    }
+    ts.forEachChild(node, visit);
   }
-  if (ts.isVariableDeclaration(node) && node.name.getText(ast) === 'readActions') readActions = node.parent.parent;
-  if (ts.isVariableDeclaration(node) && node.name.getText(ast) === 'isIndependentlyApprovedRead') readDecision = node.parent.parent;
-  ts.forEachChild(node, visit);
+  visit(method);
+  assert.ok(gate && readActions && readDecision, 'Production admission boundary unavailable');
+  return { ast, method, gate, readActions, readDecision };
 }
-visit(ast);
-assert.ok(gate && readActions && readDecision, 'Production admission boundary unavailable');
+const { ast, method, gate, readActions, readDecision } = selectAdmissionBoundary(admissionSource, admissionFile);
 const bindings = ['requestSessionId', 'userInitiated', 'hiddenToolCallRequested', 'consumerMode', 'isApprovalResolverTool', 'sessionAutoApprove', 'neverRequiresApproval', 'executeToolsChildCall', 'requiresApproval', 'toolName', 'normalizedToolAction', 'req', 'res', 'verboseLog'];
 const gateCode = compile(`async function run(${bindings.join(',')}) { ${readActions.getText(ast)}\n${readDecision.getText(ast)}\n${gate.getText(ast)}\nthis.protectedExecutionCount++; return 'admitted'; }\nmodule.exports=run;`, 'admission-boundary.ts');
 const gateModule = { exports: {} };
@@ -143,6 +164,18 @@ async function admit(f, options = {}) {
   } finally { clearTimeout(timer); controller.abort(); }
 }
 (async () => {
+  await check('duplicate admission read definitions fail closed inside the actual handler scope', async () => {
+    const insertAt = method.body.getStart(ast) + 1;
+    for (const name of ['readActions', 'isIndependentlyApprovedRead']) {
+      const ambiguous = admissionSource.slice(0, insertAt) + `\nconst ${name} = {};\n` + admissionSource.slice(insertAt);
+      assert.throws(() => selectAdmissionBoundary(ambiguous, admissionFile), new RegExp(`Production ${name} ambiguous`));
+    }
+    // Unrelated functions cannot replace the selected handler's read contract.
+    const unrelated = `${admissionSource}\nfunction unrelatedFixture() { const readActions = {}; const isIndependentlyApprovedRead = true; }`;
+    const selected = selectAdmissionBoundary(unrelated, admissionFile);
+    assert.equal(selected.readActions.getText(selected.ast), readActions.getText(ast));
+    assert.equal(selected.readDecision.getText(selected.ast), readDecision.getText(ast));
+  });
   await check('transport classifies ordinary calls and preserves unknown outcomes without replay', async () => {
     assert.equal(transport.resolveMcpTransportDeadline('p1_codex_browser', { action: 'execute' }, false), 60000);
     assert.equal(transport.resolveMcpTransportDeadline('p1_system', { action: 'computer_metrics' }, false), 60000);
