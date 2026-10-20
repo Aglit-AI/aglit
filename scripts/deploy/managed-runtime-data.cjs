@@ -22,6 +22,17 @@ function runtimeDataBase64(repoRoot, deviceId) {
     deviceId: entry.deviceId,
     deviceName: entry.deviceName,
     platform: entry.platform,
+    sourceAccess: entry.sourceAccess,
+    tags: entry.tags,
+    emailTaskTriggers: entry.emailTaskTriggers && {
+      enabled: entry.emailTaskTriggers.enabled,
+      forwardingMailbox: entry.emailTaskTriggers.forwardingMailbox,
+    },
+    agentEmailBoxes: entry.agentEmailBoxes?.map(box => ({
+      agentId: box.agentId,
+      actualEmail: box.actualEmail,
+      emailAlias: box.emailAlias,
+    })),
     workspaces: entry.workspaces,
     remoteAccess: entry.remoteAccess,
     deviceIdentity: entry.deviceIdentity && {
