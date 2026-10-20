@@ -91,7 +91,15 @@ function reportPackageName(target, state) {
   if (typeof name !== 'string' || name.length > 128 || !/^(?:@[a-z0-9][a-z0-9._-]*\/)?[a-z0-9][a-z0-9._-]*$/.test(name)) throw Error('Invalid report package name');
   return name;
 }
-async function publishReport(config) {
+let reportPending;
+function publishReport(config) {
+  if (!config.report) return Promise.resolve();
+  // Serialize phase updates and heartbeats; each publication reads current state.
+  const pending = (reportPending || Promise.resolve()).then(() => writeReport(config));
+  reportPending = pending;
+  return pending.finally(() => { if (reportPending === pending) reportPending = undefined; });
+}
+async function writeReport(config) {
   if (!config.report) return;
   // Reporting is best effort: no reporting error may alter or replay a release.
   try {
@@ -234,6 +242,10 @@ async function main() {
   // The OS releases SQLite's lock on exit, including crashes; no stale PID cleanup.
   const lock = new DatabaseSync(path.join(config.stateDirectory, 'runner-lock.sqlite'));
   try { lock.exec('BEGIN EXCLUSIVE'); } catch { lock.close(); throw Error('Another package CD runner is active'); }
+  // Only the lock owner refreshes long-running commands; no separate process.
+  const heartbeat = config.report ? setInterval(() => {
+    if (!reportPending) void publishReport(config);
+  }, 60000) : undefined;
   let stopping = false;
   process.on('SIGTERM', () => { stopping = true; }); process.on('SIGINT', () => { stopping = true; });
   try {
@@ -248,7 +260,10 @@ async function main() {
       if (!options['--watch']) { if (failed) process.exitCode = 1; break; }
       for (let seconds = 0; seconds < config.intervalSeconds && !stopping; seconds++) await new Promise(resolve => setTimeout(resolve, 1000));
     } while (!stopping);
-  } finally { lock.close(); }
+  } finally {
+    if (heartbeat !== undefined) clearInterval(heartbeat);
+    try { await reportPending; } finally { lock.close(); }
+  }
 }
 if (require.main === module) main().catch(error => { console.error(error.message); process.exitCode = 1; });
 module.exports = { configAt, affected, publishReport, readGate, protectWorkspace };
