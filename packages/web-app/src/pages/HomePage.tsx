@@ -2077,13 +2077,13 @@ function MarketingHomePage() {
           companyId: requestedCompanyId,
           workspaceId:
             vanityWorkspaceId ||
-            (appRootRedirectTarget?.deviceId === candidateDeviceId
+            (appRootRedirectTarget && appRootRedirectTarget.deviceId === candidateDeviceId
               ? appRootRedirectTarget.workspaceId
               : null),
         });
         const preferredWorkspaceId =
           vanityWorkspaceId ||
-          (appRootRedirectTarget?.deviceId === candidateDeviceId
+          (appRootRedirectTarget && appRootRedirectTarget.deviceId === candidateDeviceId
             ? appRootRedirectTarget.workspaceId
             : null);
         const managedWorkspaceIsSufficient = Boolean(
@@ -2119,7 +2119,7 @@ function MarketingHomePage() {
           selectPreferredWorkspaceReference(resolvedCandidateReferences, {
             preferredWorkspaceId:
               vanityWorkspaceId ||
-              (appRootRedirectTarget?.deviceId === candidateDeviceId
+              (appRootRedirectTarget && appRootRedirectTarget.deviceId === candidateDeviceId
                 ? appRootRedirectTarget.workspaceId
                 : null),
           })
