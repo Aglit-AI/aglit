@@ -7,7 +7,7 @@ type History = components['schemas']['PipelineWorkflowHistory'];
 type Job = components['schemas']['PipelineJob'];
 function savedMobileStores(value: unknown): NonNullable<History['mobileStores']> {
   if (!Array.isArray(value) || value.length > 2) return [];
-  const urls = {'app-store':'https://appstoreconnect.apple.com/apps/6754395814/distribution/reviewsubmissions','google-play':'https://play.google.com/console'};
+  const urls = {'app-store':'https://appstoreconnect.apple.com/apps/6754395814/distribution/reviewsubmissions','google-play':'https://play.google.com/console'} as const;
   const stores: NonNullable<History['mobileStores']> = [], seen = new Set<string>();
   for (const item of value) {
     if (!item || typeof item !== 'object' || !Object.hasOwn(urls,item.store) || seen.has(item.store) || !Number.isSafeInteger(item.checkedAt) || item.checkedAt < 0 ||
