@@ -553,6 +553,23 @@ async function runPass(config,targets,options,stopped,onSource,packageSourceComm
             currentContext=targetContext(config,originalTarget); file=currentContext.stateFile;
             await publishReport(config);
           }
+          // On-merge desired code publication takes priority over an unclaimed
+          // legacy Retry. Its raw request survives and can only become stale
+          // after a different admitted UUID/state exists; claimed work drains.
+          if(originalTarget.id==='public-api'&&originalTarget.package==='packages/public-api'&&currentContext.record?.status==='completed'&&failedBuild.phase==='attention'&&failedBuild.stage==='default'&&options['--retry']!==target.id&&workerAdmission){
+            const claimedRecovery=requestedRecovery&&(recoveryJournal.get(requestedRecovery.requestId)||recoveryJournal.claimed(requestedRecovery));
+            if(!claimedRecovery||!['running','deferred'].includes(claimedRecovery.status)){
+              if((await readGate(config,target,'build')).enabled!==true||stopped())continue;
+              storage.assertCapacity(storage.configuration(target.directory,config.stateDirectory));
+              let successor;
+              try{
+                successor=await freshBuild.admitLatestPublicationSuccessor({config,target:originalTarget,journal:buildJournal,signature:releaseSignature(config,originalTarget),recoveryJournal,packageSourceCommit,
+                  publish:()=>publishReport(config),assertOrdinaryClosedPredecessor:workerAdmission.assertOrdinaryClosedPredecessor,queuedRetry:requestedRecovery});
+              }finally{if(successor!==false){packageWorkAttempted=true;targetWorkAttempted=true;}}
+              currentContext=targetContext(config,originalTarget);file=currentContext.stateFile;
+              await publishReport(config);
+            }
+          }
           if (currentContext.record) {
             if (!['active','completed'].includes(currentContext.record.status)) continue;
             if(currentContext.record.status==='completed' && currentContext.record.signature!==releaseSignature(config,originalTarget)) {
@@ -793,7 +810,7 @@ async function runMain(setInvocation) {
     if(heartbeat!==undefined)clearInterval(heartbeat);
     process.off('SIGTERM',stop);process.off('SIGINT',stop);
     try{if(dispatcher){await dispatcher.drain();await dispatcher.close();}await reportPending;}
-    finally{try{buildJournal?.close();buildJournal=undefined;dispatchJournal=undefined;workerJournal?.close();}finally{lane?.close();serialLockHeld=false;lock?.close();reservation?.close();}}
+    finally{try{buildJournal?.close();buildJournal=undefined;dispatchJournal=undefined;workerJournal?.close();}finally{lane?.close?.();serialLockHeld=false;lock?.close();reservation?.close();}}
   }
 }
 if (require.main === module) main().catch(error => { console.error(error.message); process.exitCode = 1; });
