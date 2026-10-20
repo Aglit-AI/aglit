@@ -871,3 +871,17 @@ and producer manifests remain; preparing/unknown stages, release pins and
 unrecognized graphs stay protected. A repaired import policy does not migrate
 old private copies, and deleting a source export is not necessary to retire its
 generated dependencies. Measure actual free bytes independently of graph size.
+
+
+Model package retirement must admit the exact directories its installer and
+server create. The initial graceful-retirement implementation rejected every
+modern release because scripts, empty runtimes and runtime/responses-transport-cache
+were missing from its root allowlist. Mike accumulated five promoted graceful
+processes despite successful deployments. Validate the cleanup helper against
+its producer-bound hash (or the exact qualified legacy helper), require private
+runtimes and response state to be empty, and repeat admission after drain before
+removal. Unknown files, nonempty response state, current/rollback and live streams
+remain protected. A loaded job that has closed its listener while draining cannot
+supply current-origin policy; only a positively bound native listener can.
+Verify actual old-process closure, removed roots and settled physical free space
+after source integration; a successful new deployment is not retirement proof.

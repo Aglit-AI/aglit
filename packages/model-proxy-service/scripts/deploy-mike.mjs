@@ -454,6 +454,7 @@ try {
         codexVersion,
         builtAt: new Date().toISOString(),
         gracefulDrain: true,
+        cleanupInstallHelperSha256: createHash('sha256').update(readFileSync(new URL('./cleanup-install-cache.mjs', import.meta.url))).digest('hex'),
         previousLaunchdLabel: referenceLabel || null,
       },
       null,
