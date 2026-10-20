@@ -28,6 +28,19 @@ PREPARATION_SCHEMA = HERE / "customer-factory-preparation.schema.json"
 PREPARATION_SOURCES = ("prepare-customer-factory.cjs", "clone-customer-restore.c",
                        "customer-factory-input.schema.json", PREPARATION_SCHEMA.name,
                        "customer-factory-qualification/build-supervision.cjs")
+PREPARATION_V2_IMPORTS = (
+    "scripts/vm/mac/customer-factory-qualification/capacity.cjs",
+    "scripts/vm/mac/customer-factory-qualification/build-contract.cjs",
+    "scripts/vm/mac/customer-factory-qualification/build-input.schema.json",
+    "scripts/vm/mac/customer-factory-qualification/input.schema.json",
+    "scripts/vm/mac/customer-factory-qualification/input-shared-admin-v1.schema.json",
+    "scripts/vm/mac/customer-desktop-signing.schema.json",
+    "scripts/deploy/customer-controller-restore.schema.json",
+    "scripts/deploy/customer-mac-factory-bundle.cjs",
+    "scripts/deploy/customer-mac-factory-bundle.schema.json",
+    "packages/desktop-app/electron/customer-mac-factory-consumer.schema.json",
+    "packages/host-app/electron/customer-mac-factory-consumer-v3.schema.json",
+)
 SOURCE_FILES = [Path(__file__).name, SCHEMA.name, WORKER_SCHEMA.name,
                 "customer-guest-pristine-enrollment.swift", "customer-guest-pristine-enrollment-native.swift",
                 *PREPARATION_SOURCES]
@@ -570,16 +583,21 @@ def validate_output(value, name):
             reject("output")
 
 
-def source_snapshots(custody, commits, names):
+def repo_source_snapshots(custody, commits, names):
     require(all(type(commit) is str and re.fullmatch(r"[0-9a-f]{40}", commit) for commit in commits), "source")
     for name in names:
-        actual = read(custody.hold(HERE / name, maximum=1024 * 1024), 1024 * 1024)
+        require(type(name) is str and not Path(name).is_absolute() and ".." not in Path(name).parts, "source")
+        actual = read(custody.hold(REPO / name, maximum=1024 * 1024), 1024 * 1024)
         for commit in commits:
             recorded = command(["/usr/bin/git", "--no-optional-locks", "-c", "core.fsmonitor=false",
                                 "-c", "safe.directory=" + str(REPO), "cat-file", "blob",
-                                commit + ":scripts/vm/mac/" + name])
+                                commit + ":" + name])
             require(actual == recorded, "source")
     custody.stable()
+
+
+def source_snapshots(custody, commits, names):
+    repo_source_snapshots(custody, commits, ["scripts/vm/mac/" + name for name in names])
 
 
 def closed_record(value, schema, depth=0):
@@ -614,9 +632,13 @@ def preparation_artifacts(custody, factory, input, birth, preparation):
     keys = {"kind", "toolingSourceCommit", "tartVersion", "distributionEligible", "blockers", "operatorPrerequisite",
             "state", "vmName", "appleRestoreSha256", "tartExecutableSha256", "restoreStagingSha256",
             "customerCloneProven", "credentialRotationProven", "sshHostKeyRotationProven"}
+    require(type(birth) is dict and type(preparation) is dict, "source")
+    current = birth.get("kind") == "aglit-customer-mac-factory-preparation-v2"
+    if current:
+        keys.add("capacity")
     require(type(birth) is dict and type(preparation) is dict and set(birth) == set(preparation) == keys and
-            all(birth[key] == preparation[key] for key in keys - {"state"}) and
-            birth["kind"] == "aglit-customer-mac-factory-preparation-v1" and birth["state"] == "pending" and
+            all(birth[key] == preparation[key] for key in keys - {"state", "capacity"}) and
+            birth["kind"] == ("aglit-customer-mac-factory-preparation-v2" if current else "aglit-customer-mac-factory-preparation-v1") and birth["state"] == "pending" and
             preparation["state"] == "created-for-operator-setup" and birth["tartVersion"] == "2.32.1" and
             birth["blockers"] == ["reviewed-first-boot-rotation-worker", "clean-image-security-audit", "independent-fresh-clone-rotation-proof"] and
             type(birth["operatorPrerequisite"]) is str and 0 < len(birth["operatorPrerequisite"]) <= 512 and
@@ -624,9 +646,23 @@ def preparation_artifacts(custody, factory, input, birth, preparation):
             all(type(birth[key]) is str and re.fullmatch(r"[0-9a-f]{64}", birth[key])
                 for key in ("appleRestoreSha256", "tartExecutableSha256", "restoreStagingSha256")), "source")
     source_snapshots(custody, (birth["toolingSourceCommit"], input["toolingSourceCommit"]), PREPARATION_SOURCES)
-    raw, staging = preparation_record(custody, factory / "restore-staging.json", "staging")
+    if current:
+        # New capacity code and its closed native source bindings are part of
+        # this preparation; historical v1 proofs keep their original source set.
+        repo_source_snapshots(custody, (birth["toolingSourceCommit"], input["toolingSourceCommit"]), PREPARATION_V2_IMPORTS)
+    raw, staging = preparation_record(custody, factory / "restore-staging.json", "importantStaging" if current else "staging")
     require(sha(raw) == birth["restoreStagingSha256"] and staging["toolingSourceCommit"] == birth["toolingSourceCommit"] and
             staging["appleRestoreSha256"] == birth["appleRestoreSha256"], "source")
+    if current:
+        schema = object_json(read(custody.hold(PREPARATION_SCHEMA, maximum=65536), 65536))
+        capacity_rule = schema["$defs"]["importantStaging"]["properties"]["capacity"]
+        snapshots = (birth["capacity"], staging["capacity"], preparation["capacity"])
+        for snapshot in snapshots:
+            closed_record(snapshot, capacity_rule)
+            require(snapshot["basis"] == "volume-available-capacity-for-important-usage" and
+                    snapshot["requiredImportantBytes"] == 64 * 1024 ** 3 and snapshot["rawFloorBytes"] == 32 * 1024 ** 3 and
+                    snapshot["observedImportantBytes"] >= 64 * 1024 ** 3 and snapshot["observedRawBytes"] >= 32 * 1024 ** 3 and
+                    snapshot["restoreHelper"] == birth["capacity"]["restoreHelper"], "source")
     directory = factory / staging["localPreparationDirectory"]
     folder = custody.hold(directory, directory=True)
     require(os.fstat(folder).st_uid == custody.owner and stat.S_IMODE(os.fstat(folder).st_mode) == 0o700 and
