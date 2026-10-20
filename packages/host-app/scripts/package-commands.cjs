@@ -22,11 +22,19 @@ async function assets(directory,version){
 async function main(){
  const args=process.argv.slice(2).filter(arg=>arg!=='--');
  if(args.length===1&&args[0]==='--help'){
-  console.log('build: native customer release using existing baseline/factory/restore/signing inputs; deploy: publish that exact build to the public GitHub release repository. CD uses the shared monotonic release version. Optional --windows-signing-policy signed|unsigned-user-accepted.');
+  console.log('build: native customer release using existing baseline/factory/restore/signing inputs; deploy: publish that exact build to the public GitHub release repository. CD uses the shared monotonic release version. Optional --channel canary|stable (default stable), deploy:canary then deploy use the same saved build. Optional --windows-signing-policy signed|unsigned-user-accepted.');
   return;
  }
- if(!platform||!['build','deploy'].includes(args[0])||!(args.length===1||args.length===3&&args[1]==='--windows-signing-policy'))throw Error('Use build or deploy on native Mac ARM64 or Windows x64.');
- const policy=args[2]??process.env.AGLIT_GITHUB_WINDOWS_SIGNING_POLICY??'signed';
+ const options={};
+ for(let i=1;i<args.length;i+=2){
+  const key=args[i],value=args[i+1];
+  if(!['--channel','--windows-signing-policy'].includes(key)||Object.hasOwn(options,key)||!value)throw Error('Use optional --channel canary|stable and --windows-signing-policy.');
+  options[key]=value;
+ }
+ if(!platform||!['build','deploy'].includes(args[0]))throw Error('Use build or deploy on native Mac ARM64 or Windows x64.');
+ const channel=options['--channel']??'stable';
+ if(!['canary','stable'].includes(channel))throw Error('Use channel canary or stable.');
+ const policy=options['--windows-signing-policy']??process.env.AGLIT_GITHUB_WINDOWS_SIGNING_POLICY??'signed';
  if(!['signed','unsigned-user-accepted'].includes(policy)||platform!=='win'&&policy!=='signed')throw Error('Explicit Windows signing policy required');
  const source=git('rev-parse','HEAD');
  if(args[0]==='build'){
@@ -45,7 +53,7 @@ async function main(){
   typeof built.continuous!=='boolean'||built.source!==source||built.version!==packageVersion(root,'host-app',source,built.continuous)||
   built.platform!==platform||built.windowsSigningPolicy!==policy||typeof built.directory!=='string'||!path.isAbsolute(built.directory)||
   JSON.stringify(built.assets)!==JSON.stringify(await assets(built.directory,built.version)))throw Error('Built source/version/platform/policy or artifact bytes changed; run pnpm run build again.');
- const result=spawnSync(process.execPath,[path.join(root,'scripts/deploy/github-package-release.cjs'),'host-app','--mode','deploy','--platform',platform,'--release-dir',built.directory,'--source',source,'--version',built.version,'--windows-signing-policy',policy],{cwd:root,stdio:'inherit',env:process.env});
+ const result=spawnSync(process.execPath,[path.join(root,'scripts/deploy/github-package-release.cjs'),'host-app','--mode','deploy','--channel',channel,'--platform',platform,'--release-dir',built.directory,'--source',source,'--version',built.version,'--windows-signing-policy',policy],{cwd:root,stdio:'inherit',env:process.env});
  if(result.error||result.status!==0)throw Error('Host publication failed ('+(result.status??'start failure')+')');
 }
 void main().catch(error=>{console.error(error.message);process.exitCode=1;});

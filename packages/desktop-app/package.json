@@ -91,6 +91,7 @@
     "validate:di": "node scripts/validate-di-container.js",
     "validate:dist": "node scripts/validate-dist-assets.js",
     "deploy": "node scripts/package-commands.cjs deploy",
+    "deploy:canary": "node scripts/package-commands.cjs deploy --channel canary",
     "install:electron": "node -e \"require(require.resolve('electron/install'))\"",
     "version": "node -e \"console.log(require('./package.json').version)\"",
     "start": "electron dist-electron/desktop-app/electron/main.js",

@@ -3,7 +3,8 @@
 Both packages use one `package-github-release.yml` workflow. The public
 `Aglit-AI/host-app-release` repository contains host installers; the public
 `Aglit-AI/desktop-app-release` repository contains desktop runtime installers.
-Both repositories have empty source trees: release assets only, with no README,
+The separate canary repositories are `Aglit-AI/host-app-release-canary` and
+`Aglit-AI/desktop-app-release-canary`. The stable repositories have empty source trees: release assets only, with no README,
 source code, configuration, build log or generated release notes. Each app uses
 a single `v<version>` release with Mac and Windows assets. The
 installed host manages VM setup while desktop code runs inside the VM.
@@ -11,6 +12,11 @@ installed host manages VM setup while desktop code runs inside the VM.
 ```sh
 pnpm --filter @aglit-ai/host-app release:github --platform mac
 pnpm --filter @aglit-ai/desktop-app release:github --platform mac
+
+# Package CD reuses one build across canary and stable publication.
+pnpm --filter @aglit-ai/desktop-app run build
+pnpm --filter @aglit-ai/desktop-app run deploy:canary
+pnpm --filter @aglit-ai/desktop-app run deploy
 ```
 
 Use `--platform win` on the native Windows builder. These targets build from a clean
@@ -124,3 +130,17 @@ Apple submission/wait/stapling time is notarization time, not signing time.
 Package totals include nested work and must not be added to signing subtotals.
 A certificate-store signer without an instrumented callback remains unmeasured;
 never infer its signing time from file mtimes. Report unavailable phases honestly.
+
+## Canary channel selection
+
+Package `deploy:canary` publishes the same saved build to its `-release-canary`
+repository. Default `deploy` publishes it to stable. Both wrappers and the shared
+publisher accept `--channel canary|stable`, with stable as the default. Candidate
+prefixes bind the unchanged publication workflow to the selected channel; it
+cannot turn a canary candidate into a stable write. Public receipts, updater YAML
+and installer hashes stay identical across channels. See
+[the serial package release contract](../../scripts/deploy/package-cd-public-releases.md).
+
+Only Agle squad processes configured with the exact package canary URL in
+`AGLIT_PUBLIC_RELEASE_URL` use it. Other clients continue using stable. Channel
+selection changes neither accounts nor native update-application policy.

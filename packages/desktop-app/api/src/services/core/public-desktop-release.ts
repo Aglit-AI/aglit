@@ -1,7 +1,11 @@
-import { assetNames, releaseAssetNames, parseReceipt, updater, type ReleaseReceipt } from '../../../../../../scripts/deploy/github-package-contract.cjs';
+import { assetNames, releaseAssetNames, parseReceipt, updater, publicReleaseUrl, type ReleaseReceipt } from '../../../../../../scripts/deploy/github-package-contract.cjs';
 
-export const DESKTOP_RELEASE_REPO = 'https://github.com/Aglit-AI/desktop-app-release';
-const API = 'https://api.github.com/repos/Aglit-AI/desktop-app-release/releases?per_page=20';
+// Capture the launch setting without validating at import: an invalid setting
+// rejects an update check, rather than crashing application startup.
+const configuredReleaseUrl = process.env.AGLIT_PUBLIC_RELEASE_URL;
+export function desktopReleaseRepository(): string {
+  return publicReleaseUrl('desktop-app', configuredReleaseUrl);
+}
 const MAX_METADATA_BYTES = 5 * 1024 * 1024;
 type Asset = { name: string; size: number; browser_download_url: string; digest?: string };
 type Release = { tag_name: string; draft: boolean; prerelease: boolean; name?: string; published_at?: string; assets: Asset[] };
@@ -44,10 +48,11 @@ export function completeDesktopRelease(value: unknown, platform: 'mac' | 'win'):
 
 export function desktopReleaseAssetUrl(version: string, name: string): string {
   if (!/^\d+\.\d+\.\d+$/.test(version) || ![...releaseAssetNames(version, 'mac', 'desktop-app'), ...releaseAssetNames(version, 'win', 'desktop-app')].includes(name)) throw new Error('Invalid public desktop release asset.');
-  return `${DESKTOP_RELEASE_REPO}/releases/download/v${version}/${name}`;
+  return `${desktopReleaseRepository()}/releases/download/v${version}/${name}`;
 }
 
 async function releaseFromReceipt(receipt: ReleaseReceipt, platform: 'mac' | 'win', release?: Release) {
+  const repo = desktopReleaseRepository();
   const version = receipt.version;
   if (receipt.package !== 'desktop-app' || receipt.platform !== platform || !version.split('.').every(part => Number.isSafeInteger(Number(part)) && Number(part) <= 65535) || release && release.tag_name !== `v${version}`) throw new Error('Public desktop receipt does not match its release.');
   const assets = receipt.assets.map(row => {
@@ -64,11 +69,11 @@ async function releaseFromReceipt(receipt: ReleaseReceipt, platform: 'mac' | 'wi
   const primary = assets.find(asset => asset.name === assetNames(version, platform, 'desktop-app')[0])!;
   return {
     receipt,
-    feedUrl: `${DESKTOP_RELEASE_REPO}/releases/download/v${version}`,
+    feedUrl: `${repo}/releases/download/v${version}`,
     metadata: {
-      success: true, platform, repo: 'Aglit-AI/desktop-app-release', tagName: `v${version}`,
+      success: true, platform, repo: new URL(repo).pathname.slice(1), tagName: `v${version}`,
       releaseName: release?.name ?? null, publishedAt: release?.published_at ?? null,
-      releasePageUrl: `${DESKTOP_RELEASE_REPO}/releases/tag/v${version}`,
+      releasePageUrl: `${repo}/releases/tag/v${version}`,
       downloadUrl: primary.url, assetName: primary.name, assetSizeBytes: primary.size,
       assetContentType: primary.contentType, manifestName, manifestUrl,
       assetNames: releaseAssetNames(version, platform, 'desktop-app'), assets,
@@ -77,15 +82,17 @@ async function releaseFromReceipt(receipt: ReleaseReceipt, platform: 'mac' | 'wi
 }
 
 export async function publicDesktopRelease(platform: 'mac' | 'win') {
+  const repo = desktopReleaseRepository();
+  const api = `https://api.github.com/repos${new URL(repo).pathname}/releases?per_page=20`;
   // Normal polls use public download/CDN URLs, not GitHub's unauthenticated REST quota.
   // A latest release from the other OS can lack this receipt; only that 404
   // falls back to the existing bounded per-platform release inventory lookup.
   let latest: string;
   try {
-    latest = await text(`${DESKTOP_RELEASE_REPO}/releases/latest/download/github-release-${platform}.json`, 64 * 1024);
+    latest = await text(`${repo}/releases/latest/download/github-release-${platform}.json`, 64 * 1024);
   } catch (error) {
     if ((error as { status?: number }).status !== 404) throw error;
-    const values: unknown = JSON.parse(await text(API));
+    const values: unknown = JSON.parse(await text(api));
     if (!Array.isArray(values) || values.length > 20) throw new Error('Invalid public desktop release list.');
     const releases = values.filter((value): value is Release => completeDesktopRelease(value, platform));
     releases.sort((a, b) => {

@@ -19,9 +19,9 @@ Release builds share the persistent area/cache convention documented in `docs/ar
 
 ## Deploy the Pipeline UI and configuration
 
-`pnpm --filter @aglit-ai/pipeline-app deploy:plan` describes the target without publishing. `pnpm --filter @aglit-ai/pipeline-app deploy` is the package-owned release entry point, called by the authorized Public API Pipeline adapter after common cached dependency preparation. Queue **Public API → Build and deploy** for the reviewed master revision in Pipeline.
+The current package release queue builds and deploys integrated changes through the Public API target. `pnpm --filter @aglit-ai/pipeline-app deploy:plan` describes the target without publishing. `pnpm --filter @aglit-ai/pipeline-app deploy` remains the package-owned release entry point. See [package CD](../../docs/agent-guidance/package-cd.md) for current release ownership and progression controls.
 
-The UI, policies and release catalog currently share the existing `aglit-public-api` Worker, authentication boundary and durable state. This command updates that existing deployment; it does not create a second Worker or reset operator policies, enroll devices, rotate secrets, publish private workspace data to the UI, or make the release repository public. The current Worker quarantine must be reconciled through Pipeline before another release can run. Per-job receipts, source revision and production verification remain owned by the existing adapter.
+The UI and release catalog share the existing `aglit-public-api` Worker and authentication boundary. Current queue reports and progression settings use the existing KV namespace. Historical controller records remain stored independently; their original device service is not a dependency of the current dashboard or queue.
 
 ## Frontend ownership
 
@@ -45,20 +45,14 @@ display name: quarantining or retiring one failed target must not hide completed
 releases from the other targets. This metadata does not alter release admission,
 gates, retries or deployed-commit receipts.
 
-The operator page loads its snapshot on entry, navigation, return to a visible tab,
-and after an operator action or explicit Refresh. It does not periodically reload
-the full dashboard. Leaving or hiding the page cancels outstanding read requests;
-command requests keep their existing execution and authorization semantics.
-A page left open needs Refresh to show subsequent background changes.
+The root page is a simple package list from the authenticated server's closed page
+catalog. A selected pipeline reads only the current package queue report and its
+progression settings. Source, Build and configured deployment boxes show that
+report's actual stages; fresh active stages animate, with reduced-motion support.
+No historical snapshot, source list, device-service status or control request runs.
 
-Runner GitHub source observations and job coordination have independent lifecycles;
-opening the dashboard does not start them, and closing it does not stop authorized
-builds, lease heartbeats, or deployment safety checks. Source observation continues
-at its existing one-minute cadence. Automatic read-only publication inspection
-is idempotent per source head and original publication version; an expired proof
-does not continuously append jobs. An operator can still request fresh inspection
-explicitly, and existing freshness/ownership gates continue to hold publication.
-
-Host history lookups use the partial `jobs_host_action_created` index, installed
-before snapshot handling, so device and receipt filtering cannot scan unrelated
-guest job history. Historical records and receipt selection semantics are retained.
+The selected visible page refreshes its small KV report every 15 seconds, on return
+to a visible tab and after an action or Refresh. Hiding or leaving stops the timer
+and cancels reads. An authentication denial stops automatic reads until reload.
+Progression writes keep the existing operator, CSRF, revision and runner gates.
+Opening or closing the dashboard never starts or cancels a build or deployment.
