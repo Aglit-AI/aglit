@@ -53,7 +53,7 @@ function holdEmptyLegacy(profile: string) {
       return result.stdout;
     };
     const noWriters = () => {
-      const owners = command('/usr/sbin/lsof', ['-t', '--', file]).trim().split(/\r?\n/);
+      const owners = command('/usr/sbin/lsof', ['-n', '-P', '-t', '--', file]).trim().split(/\r?\n/);
       if (!owners.length || owners.some(pid => pid !== String(process.pid))) throw denied();
     };
     const prove = () => {
