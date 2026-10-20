@@ -1,10 +1,14 @@
-import { assetNames, releaseAssetNames, parseReceipt, updater, publicReleaseUrl, type ReleaseReceipt } from '../../../../../../scripts/deploy/github-package-contract.cjs';
+import { createPublicReleaseSelection } from '../../../../../../scripts/deploy/public-release-selection.cjs';
+import { PathManager } from '../../utils/path-manager';
+import { assetNames, releaseAssetNames, parseReceipt, updater, type ReleaseReceipt } from '../../../../../../scripts/deploy/github-package-contract.cjs';
 
 // Capture the launch setting without validating at import: an invalid setting
 // rejects an update check, rather than crashing application startup.
-const configuredReleaseUrl = process.env.AGLIT_PUBLIC_RELEASE_URL;
+const selectedRepository = createPublicReleaseSelection(
+  'desktop-app', process.env.AGLIT_PUBLIC_RELEASE_URL, () => PathManager.getUserDataPath()
+);
 export function desktopReleaseRepository(): string {
-  return publicReleaseUrl('desktop-app', configuredReleaseUrl);
+  return selectedRepository();
 }
 const MAX_METADATA_BYTES = 5 * 1024 * 1024;
 type Asset = { name: string; size: number; browser_download_url: string; digest?: string };

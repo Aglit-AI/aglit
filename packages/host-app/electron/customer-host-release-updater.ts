@@ -1,5 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
+import { createPublicReleaseSelection } from '../../../scripts/deploy/public-release-selection.cjs';
 import { createHash, randomUUID } from 'node:crypto';
 import { assetNames, releaseAssetNames, parseReceipt, updater, publicReleaseUrl, type ReleaseReceipt } from '../../../scripts/deploy/github-package-contract.cjs';
 
@@ -46,16 +47,16 @@ export function completeHostRelease(value: unknown, platform: 'mac' | 'win'): va
   return new Set(names).size === names.length && names.every(name => allowed.has(name)) && required.every(name => names.includes(name));
 }
 
-export function hostReleaseAssetUrl(version: string, name: string): string {
+export function hostReleaseAssetUrl(version: string, name: string, repository = releaseRepository()): string {
   if (!/^\d+\.\d+\.\d+$/.test(version) || ![...releaseAssetNames(version, 'mac', 'host-app'), ...releaseAssetNames(version, 'win', 'host-app')].includes(name)) throw new Error('Invalid public host release asset.');
-  return `${releaseRepository()}/releases/download/v${version}/${name}`;
+  return `${publicReleaseUrl('host-app', repository)}/releases/download/v${version}/${name}`;
 }
 
-async function releaseFromReceipt(receipt: ReleaseReceipt, platform: 'mac' | 'win', release?: Release) {
-  const version = receipt.version, repository = releaseRepository();
+async function releaseFromReceipt(receipt: ReleaseReceipt, platform: 'mac' | 'win', release?: Release, repository = releaseRepository()) {
+  const version = receipt.version;
   if (receipt.package !== 'host-app' || receipt.platform !== platform || !version.split('.').every(part => Number.isSafeInteger(Number(part)) && Number(part) <= 65535) || release && release.tag_name !== `v${version}`) throw new Error('Public host receipt does not match its release.');
   const assets = receipt.assets.map(row => {
-    const url = hostReleaseAssetUrl(version, row.name);
+    const url = hostReleaseAssetUrl(version, row.name, repository);
     if (release) {
       const published = release.assets.find(asset => asset.name === row.name);
       if (!published || published.browser_download_url !== url || published.size !== row.size || published.digest && published.digest !== `sha256:${row.sha256}`) throw new Error('Public host asset does not match its inspection receipt.');
@@ -63,7 +64,7 @@ async function releaseFromReceipt(receipt: ReleaseReceipt, platform: 'mac' | 'wi
     return { name: row.name, url, size: row.size, contentType: 'application/octet-stream' };
   });
   const manifestName = platform === 'mac' ? 'latest-mac.yml' : 'latest.yml';
-  const manifestUrl = hostReleaseAssetUrl(version, manifestName);
+  const manifestUrl = hostReleaseAssetUrl(version, manifestName, repository);
   if (await text(manifestUrl, 64 * 1024) !== updater(receipt)) throw new Error('Public host update manifest does not match its inspection receipt.');
   const primary = assets.find(asset => asset.name === assetNames(version, platform, 'host-app')[0])!;
   return {
@@ -80,8 +81,8 @@ async function releaseFromReceipt(receipt: ReleaseReceipt, platform: 'mac' | 'wi
   };
 }
 
-export async function publicHostRelease(platform: 'mac' | 'win') {
-  const repository = releaseRepository();
+export async function publicHostRelease(platform: 'mac' | 'win', selectedRepository = releaseRepository()) {
+  const repository = publicReleaseUrl('host-app', selectedRepository);
   // Normal polls use public download/CDN URLs, not GitHub's unauthenticated REST quota.
   // A latest release from the other OS can lack this receipt; only that 404
   // falls back to the existing bounded per-platform release inventory lookup.
@@ -101,10 +102,10 @@ export async function publicHostRelease(platform: 'mac' | 'win') {
     const release = releases[0];
     if (!release) throw new Error(`No complete public host release for ${platform}.`);
     const version = release.tag_name.slice(1);
-    const receipt = parseReceipt(JSON.parse(await text(hostReleaseAssetUrl(version, `github-release-${platform}.json`), 64 * 1024)));
-    return releaseFromReceipt(receipt, platform, release);
+    const receipt = parseReceipt(JSON.parse(await text(hostReleaseAssetUrl(version, `github-release-${platform}.json`, repository), 64 * 1024)));
+    return releaseFromReceipt(receipt, platform, release, repository);
   }
-  return releaseFromReceipt(parseReceipt(JSON.parse(latest)), platform);
+  return releaseFromReceipt(parseReceipt(JSON.parse(latest)), platform, undefined, repository);
 }
 
 export const HOST_UPDATE_INTERVAL_MS = 5 * 60 * 1000;
@@ -116,6 +117,7 @@ export function startHostReleasePolling(deps:{
   status(value:HostReleaseStatus):void;
 }) {
   if(!/^\d+\.\d+\.\d+$/.test(deps.version))throw Error('Installed Host version required');
+  const selectedRepository=createPublicReleaseSelection('host-app',configuredReleaseRepo,()=>deps.profile);
   const stopped=new AbortController();
   let active=false, verified:{key:string;file:string;stamp:string;receipt:ReleaseReceipt}|undefined;
   const stamp=(stat:fs.Stats)=>[stat.dev,stat.ino,stat.size,stat.mtimeMs,stat.ctimeMs].join(':');
@@ -139,7 +141,7 @@ export function startHostReleasePolling(deps:{
     const asset=receipt.assets[0],key=JSON.stringify(receipt);
     if(verified?.key===key){const stat=await fs.promises.lstat(verified.file).catch(()=>undefined);if(stat?.isFile()&&!stat.isSymbolicLink()&&stat.nlink===1&&stamp(stat)===verified.stamp)return;}
     if(asset.size>4*1024**3)throw Error('Host update exceeds size limit');
-    const root=path.join(deps.profile,releaseRepository()===HOST_RELEASE_REPO?'public-host-updates':'public-host-updates-canary'),release=path.join(root,'v'+receipt.version);
+    const root=path.join(deps.profile,selectedRepository()===HOST_RELEASE_REPO?'public-host-updates':'public-host-updates-canary'),release=path.join(root,'v'+receipt.version);
     await directory(root);await directory(release);
     const file=path.join(release,asset.name),record=path.join(release,'github-release-'+deps.platform+'.json');
     const bytes=JSON.stringify(receipt)+'\n';
@@ -150,7 +152,7 @@ export function startHostReleasePolling(deps:{
       if((error as NodeJS.ErrnoException).code!=='ENOENT')throw error;
       const partial=path.join(release,'.download-'+randomUUID());
       try {
-        const response=await fetch(hostReleaseAssetUrl(receipt.version,asset.name),{
+        const response=await fetch(hostReleaseAssetUrl(receipt.version,asset.name,selectedRepository()),{
           headers:{Accept:'application/octet-stream','User-Agent':'Aglit-Host-Updater'},
           signal:AbortSignal.any([stopped.signal,AbortSignal.timeout(15*60*1000)]),
         });
@@ -180,7 +182,7 @@ export function startHostReleasePolling(deps:{
     active=true;
     try {
       deps.assertOwner();report({phase:'checking'});
-      const candidate=await publicHostRelease(deps.platform);
+      const candidate=await publicHostRelease(deps.platform,selectedRepository());
       const compare=(a:string,b:string)=>{const left=a.split('.').map(Number),right=b.split('.').map(Number);for(let i=0;i<3;i++)if(left[i]!==right[i])return left[i]-right[i];return 0;};
       // Latest can move backwards when the other platform publishes. Keep the
       // highest verified pending installer and recheck its cached bytes as usual.
