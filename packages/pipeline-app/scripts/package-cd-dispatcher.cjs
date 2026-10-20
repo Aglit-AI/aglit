@@ -287,21 +287,30 @@ function createDispatchJournal(stateDirectory) {
       const kind='target-source-admitted:'+targetId;
       const sourceFor=attemptId=>database.prepare('SELECT source_commit,at FROM events WHERE owner=? AND attempt_id=? AND kind=? LIMIT 1').get(owner,attemptId,kind);
       if(sourceFor(id))throw Error('Current target already admitted source work');
-      const predecessors=database.prepare('SELECT * FROM attempts WHERE owner=? AND rowid<(SELECT rowid FROM attempts WHERE id=?) ORDER BY rowid DESC LIMIT 17').all(owner,id);
+      const page=database.prepare('SELECT rowid AS history_sequence,* FROM attempts WHERE owner=? AND rowid<? ORDER BY rowid DESC LIMIT 64');
+      let cursor=database.prepare('SELECT rowid AS history_sequence FROM attempts WHERE id=?').get(id)?.history_sequence;
+      if(!Number.isSafeInteger(cursor)||cursor<1)throw Error('Original package history cursor required');
       const closed=[];
       let before=Date.parse(current.created_at);
       if(!Number.isFinite(before))throw Error('Original package dispatch timestamp required');
-      for(const prior of predecessors){
+      for(;;){
+        const predecessors=page.all(owner,cursor);
+        if(!predecessors.length)break;
+        for(const {history_sequence,...prior} of predecessors){
+        if(!Number.isSafeInteger(history_sequence)||history_sequence<1||history_sequence>=cursor)throw Error('Original package history order required');
+        cursor=history_sequence;
         const created=Date.parse(prior.created_at),finished=Date.parse(prior.finished_at),failed=Date.parse(failedAt);
-        if(unadmittedBusy(prior)&&Number.isFinite(created)&&Number.isFinite(finished)&&created<=finished&&finished<=before&&closed.length<16){closed.push({...prior});before=created;continue;}
+        if(unadmittedBusy(prior)&&Number.isFinite(created)&&Number.isFinite(finished)&&created<=finished&&finished<=before){if(created<failed)throw Error('Closed failed target predecessor unavailable');closed.push({...prior});before=created;continue;}
         if(prior.status!=='closed'||prior.exit_signal!==null||!Number.isFinite(created)||!Number.isFinite(finished)||created>finished||finished>before)throw Error('Previous package workflow requires native reconciliation');
         const source=sourceFor(prior.id);
         const legacy=!source&&prior.source_commit===failedSource&&!database.prepare('SELECT 1 FROM events WHERE owner=? AND attempt_id=? AND kind=? LIMIT 1').get(owner,prior.id,'target-metadata-only:'+targetId);
         const matched=source?source.source_commit===failedSource&&Number.isFinite(Date.parse(source.at))&&created<=Date.parse(source.at)&&Date.parse(source.at)<=failed:legacy;
         if(matched&&created<=failed&&failed<=finished)return {...prior,target_id:targetId,target_source_commit:failedSource,target_source_observed_at:source?.at,
           target_source_evidence:source?'target-event':'legacy-source-and-failure-time',successor_source:current.requested_source,closed_predecessors:closed};
-        if(closed.length>=16)throw Error('Closed publication predecessor budget reached');
+        // An older naturally ordered occurrence cannot contain this failure.
+        if(created<failed)throw Error('Closed failed target predecessor unavailable');
         closed.push({...prior});before=created;
+        }
       }
       throw Error('Closed failed target predecessor unavailable');
     },
