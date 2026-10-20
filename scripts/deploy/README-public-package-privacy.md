@@ -64,3 +64,16 @@ read-only native adapter applies the same nested scanner and source binding to
 the baseline ZIP, derives a closed hash receipt, and emits no baseline descriptor
 on failure. The adapter supports native Windows ZIP inspection too; a separate
 Windows baseline producer/installation still needs its normal admission.
+
+
+Windows Claude2.1.241 uses its own closed Anthropic npm provenance packet,
+`public-anthropic-windows-provenance.json`. It is not attributed to Electron.
+The two exact physical executable paths are the win32-x64 optional package and
+the official wrapper's postinstall copy. Admission requires the complete actual
+size/SHA256 tuple, explicit Windows platform and exact source-lock package SRIs.
+The packet retains both immutable npm URLs, tarball hashes/SRIs, package metadata
+and the wrapper installer script hash from the original public-source proof.
+Unknown paths/versions, mismatched bytes and the same paths on Mac do not inherit
+this admission. No executable is run, downloaded, normalized or re-signed by this
+rule; all other files and normal scanner rules remain unchanged. This is source
+classification support, not a passing full-artifact privacy or release receipt.

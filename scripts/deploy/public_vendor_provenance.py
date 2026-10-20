@@ -1,5 +1,6 @@
 """Admit immutable public vendor bytes; never infer publicity from a file name."""
 import hashlib
+import base64
 from functools import lru_cache
 import json
 import re
@@ -167,6 +168,77 @@ def original_signature(row):
         raise VendorChanged('public-vendor-proof-unavailable') from None
 
 
+@lru_cache(maxsize=1)
+def anthropic_windows_records():
+    # This fixed npm source is separate from Electron's ZIP/signature provenance.
+    # No name, directory, prefix or package family grants public admission.
+    def closed(value, keys):
+        require(type(value) is dict and set(value) == set(keys))
+
+    def unique(pairs):
+        value = {}
+        for key, item in pairs:
+            require(key not in value)
+            value[key] = item
+        return value
+
+    packet = Path(__file__).with_name('public-anthropic-windows-provenance.json')
+    raw = packet.read_bytes()
+    require(0 < len(raw) <= 16384)
+    value = json.loads(raw, object_pairs_hook=unique)
+    closed(value, ('kind', 'platform', 'sourceLock', 'sources', 'file', 'wrapper'))
+    require(value['kind'] == 'aglit-public-anthropic-windows-provenance-v1' and value['platform'] == 'win')
+    closed(value['sourceLock'], ('sourceCommit', 'sha256'))
+    require(re.fullmatch('[a-f0-9]{40}', value['sourceLock']['sourceCommit']) and
+            re.fullmatch('[a-f0-9]{64}', value['sourceLock']['sha256']))
+    version = '2.1.241'
+    wrapper, binary = '@anthropic-ai/claude-code', '@anthropic-ai/claude-code-win32-x64'
+    require(type(value['sources']) is list and len(value['sources']) == 2)
+    lock = Path(__file__).resolve().parents[2] / 'pnpm-lock.yaml'
+    # The retained lock digest attributes the original proof. The current source
+    # must still resolve these exact two packages/SRIs; unrelated lock updates do
+    # not relabel the original public evidence or admit another Claude version.
+    with lock.open('rb') as body:
+        lock_bytes = body.read(4 * 1024**2 + 1)
+    require(0 < len(lock_bytes) <= 4 * 1024**2)
+    lock_text = lock_bytes.decode('utf-8')
+    sources = {}
+    for source in value['sources']:
+        require(type(source) is dict and source.get('package') in (wrapper, binary))
+        name = source['package']
+        keys = {'package', 'version', 'url', 'tarballBytes', 'tarballSha256', 'integrity', 'packageJsonSha256'}
+        if name == wrapper:
+            keys.add('installScriptSha256')
+        closed(source, keys)
+        require(name not in sources and source['version'] == version and
+                source['url'] == 'https://registry.npmjs.org/' + name + '/-/' + name.split('/')[1] + '-' + version + '.tgz' and
+                type(source['tarballBytes']) is int and 0 < source['tarballBytes'] <= 128 * 1024**2)
+        for key in ('tarballSha256', 'packageJsonSha256', *(['installScriptSha256'] if name == wrapper else [])):
+            require(type(source[key]) is str and re.fullmatch('[a-f0-9]{64}', source[key]))
+        sri = source['integrity']
+        require(type(sri) is str and sri.startswith('sha512-'))
+        try:
+            decoded = base64.b64decode(sri[7:], validate=True)
+        except (ValueError, TypeError):
+            require(False)
+        require(len(decoded) == 64 and base64.b64encode(decoded).decode() == sri[7:])
+        pattern = r"^  '" + re.escape(name + '@' + version) + r"':\n    resolution: \{integrity: ([^\n]+)\}\n"
+        require(re.findall(pattern, lock_text, re.M) == [sri])
+        sources[name] = source
+    require(set(sources) == {wrapper, binary})
+    closed(value['wrapper'], ('package', 'bin', 'postinstall', 'optionalDependency', 'version', 'sourcePath'))
+    require(value['wrapper'] == {'package': wrapper, 'bin': 'bin/claude.exe', 'postinstall': 'node install.cjs',
+                                 'optionalDependency': binary, 'version': version, 'sourcePath': 'package/install.cjs'})
+    row = value['file']
+    closed(row, ('format', 'sourcePackage', 'sourcePath', 'originalBytes', 'originalSha256', 'paths'))
+    names = ['resources/app.asar.unpacked/node_modules/' + wrapper + '/bin/claude.exe',
+             'resources/app.asar.unpacked/node_modules/' + binary + '/claude.exe']
+    require(row['format'] == 'exact' and row['sourcePackage'] == binary and row['sourcePath'] == 'package/claude.exe' and
+            type(row['originalBytes']) is int and 0 < row['originalBytes'] <= 512 * 1024**2 and
+            type(row['originalSha256']) is str and re.fullmatch('[a-f0-9]{64}', row['originalSha256']) and row['paths'] == names)
+    return {name: row for name in names}
+
+
 @lru_cache(maxsize=2)
 def records(platform):
     value = manifest(platform)
@@ -177,6 +249,10 @@ def records(platform):
                 0 < row['originalBytes'] <= 2 * 1024**3)
         for name in row['paths']:
             require(isinstance(name, str) and name not in result)
+            result[name] = row
+    if platform == 'win':
+        for name, row in anthropic_windows_records().items():
+            require(name not in result)
             result[name] = row
     return result
 
