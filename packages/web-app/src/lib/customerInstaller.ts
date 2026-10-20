@@ -91,3 +91,13 @@ export function customerReleaseUrl(
     throw new Error("A frozen customer release version is required");
   return base + "/versions/" + encodeURIComponent(tagName) + "/assets/" + encodeURIComponent(assetName);
 }
+
+/** Only a validated installer from the fixed public Host repository can be downloaded. */
+export function customerInstallerDownloadUrl(installer: CustomerInstaller): string {
+  const suffix = installer.platform === 'windows' ? 'windows-x64.exe' : 'mac-arm64.dmg';
+  if (!/^\d+\.\d+\.\d+$/.test(installer.version) ||
+      !['mac', 'windows'].includes(installer.platform) ||
+      installer.fileName !== `Aglit.Customer-${installer.version}-${suffix}`)
+    throw new Error('Invalid customer installer download');
+  return `https://github.com/Aglit-AI/host-app-release/releases/download/v${installer.version}/${encodeURIComponent(installer.fileName)}`;
+}

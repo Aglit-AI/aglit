@@ -1,9 +1,7 @@
-import { createHash } from 'node:crypto';
 import { Hono, type Context, type MiddlewareHandler } from 'hono';
 import type { R2Bucket, R2ObjectBody } from '@cloudflare/workers-types';
-import { releaseAssetNames, validCustomerInstaller as validCustomerInstallerManifest } from '../../../../scripts/deploy/github-package-contract.cjs';
-import { parsePublication, type CustomerReleasePublication } from '../../../../scripts/deploy/customer-release-publication.cjs';
-import { fetchGitHubCustomerRelease, usesGitHubCustomerReleases } from './customer-github-release';
+import { releaseAssetNames } from '../../../../scripts/deploy/github-package-contract.cjs';
+import { fetchGitHubCustomerRelease } from './customer-github-release';
 import { createCustomerFactoryDownloadWorker } from './customer-factory-download';
 import {
   verifyThirdPartyDeviceRequest,
@@ -499,31 +497,6 @@ const buildR2MetadataFromRaw = (
   };
 };
 
-/** Validate untrusted customer release files against the publisher-owned contract. */
-const hasValidCustomerInstaller = async (
-  env: DesktopReleaseWorkerEnv,
-  metadata: DesktopReleaseMetadata
-): Promise<boolean> => {
-  if (!['mac', 'win'].includes(metadata.platform) || !metadata.tagName ||
-      !/^v[0-9]+\.[0-9]+\.[0-9]+$/.test(metadata.tagName)) return false;
-  const windows = metadata.platform === 'win';
-  const manifestName = windows ? 'customer-installer-windows.json' : 'customer-installer.json';
-  const manifestAssets = metadata.assets.filter(asset => asset.name === manifestName);
-  if (manifestAssets.length !== 1) return false;
-  const prefix = getR2ReleasePrefix(env, metadata.platform);
-  const manifestObject = await fetchR2Object(env,
-    buildR2Key(prefix, 'versions', metadata.tagName, 'assets', manifestName));
-  if (!manifestObject) return false;
-  const value = await readR2Json<Record<string, unknown>>(manifestObject);
-  if (!validCustomerInstallerManifest(value, windows)) return false;
-  if (metadata.tagName !== `v${value.version}` ||
-      value.fileName !== `Aglit.Customer-${value.version}-${windows ? 'windows-x64.exe' : 'mac-arm64.dmg'}` ||
-      metadata.assetName !== value.fileName) return false;
-  const installers = metadata.assets.filter(asset => asset.name === value.fileName);
-  return installers.length === 1 && installers[0].size === value.size &&
-    installers[0].contentType === (windows ? 'application/vnd.microsoft.portable-executable' : 'application/x-apple-diskimage');
-};
-
 const fetchR2ReleaseMetadata = async (
   env: DesktopReleaseWorkerEnv,
   platform: DesktopPlatform,
@@ -680,18 +653,7 @@ export const createDesktopReleaseWorker = (
   // Customer bundles have a different identity/update contract. Never read the
   // fleet prefix or fall back to its GitHub repository for this channel.
   const releaseBase = customerChannel ? '/me/desktop/customer-releases' : '/me/desktop/releases';
-  const releaseEnv = (env: DesktopReleaseWorkerEnv): DesktopReleaseWorkerEnv =>
-    customerChannel
-      ? {
-          ...env,
-          PUBLIC_API_DESKTOP_RELEASE_STORAGE: 'r2',
-          PUBLIC_API_DESKTOP_RELEASE_ALLOW_GITHUB_FALLBACK: '0',
-          PUBLIC_API_DESKTOP_RELEASE_R2_PREFIX_DEFAULT: 'desktop/customer-releases',
-          PUBLIC_API_DESKTOP_RELEASE_R2_PREFIX_MAC: 'desktop/customer-releases/mac',
-          PUBLIC_API_DESKTOP_RELEASE_R2_PREFIX_WIN: 'desktop/customer-releases/win',
-          PUBLIC_API_DESKTOP_RELEASE_R2_PREFIX_LINUX: 'desktop/customer-releases/linux',
-        }
-      : env;
+  const releaseEnv = (env: DesktopReleaseWorkerEnv): DesktopReleaseWorkerEnv => env;
   const channelUrl = (url: string) =>
     customerChannel
       ? url.replace(
@@ -742,16 +704,13 @@ export const createDesktopReleaseWorker = (
       return c.json({ error: 'Bad Request', message: 'Unsupported desktop platform' }, 400);
     }
 
-    if (customerChannel && usesGitHubCustomerReleases(c.env)) {
+    if (customerChannel) {
       const release = platform === 'linux' ? null : await fetchGitHubCustomerRelease(c.env, platform);
       return release ? c.json(release.metadata) : c.json({error: 'Not Found'}, 404);
     }
 
     const r2Metadata = await fetchR2ReleaseMetadata(releaseEnv(c.env), platform, c.req.url);
     if (r2Metadata) {
-      if (customerChannel && !(await hasValidCustomerInstaller(releaseEnv(c.env), r2Metadata))) {
-        return c.json({ error: 'Not Found', message: 'No valid customer installer release found' }, 404);
-      }
       return c.json(channelMetadata(r2Metadata));
     }
     if (!shouldAllowGitHubFallback(releaseEnv(c.env))) {
@@ -839,7 +798,7 @@ export const createDesktopReleaseWorker = (
         400
       );
     }
-    if (customerChannel && usesGitHubCustomerReleases(c.env)) {
+    if (customerChannel) {
       const release = platform === 'linux' ? null : await fetchGitHubCustomerRelease(c.env, platform, version);
       return await release?.getAsset(sanitizedAssetName) ?? c.json({error: 'Not Found'}, 404);
     }
@@ -901,31 +860,9 @@ export const createDesktopReleaseWorker = (
     }
 
     if (customerChannel) {
-      if (usesGitHubCustomerReleases(c.env)) {
-        const release = platform === 'linux' ? null : await fetchGitHubCustomerRelease(c.env, platform);
-        if (!release || release.metadata.manifestName !== manifestName) return c.json({error: 'Not Found'}, 404);
-        return new Response(release.updateText, {headers: {'Content-Type': 'text/yaml; charset=utf-8', 'Cache-Control': 'private, no-store'}});
-      }
-      const env = releaseEnv(c.env);
-      const metadata = await fetchR2ReleaseMetadata(env, platform, c.req.url);
-      if (!metadata || !(await hasValidCustomerInstaller(env, metadata))) {
-        return c.json({ error: 'Not Found', message: 'No valid customer installer release found' }, 404);
-      }
-      const prefix = getR2ReleasePrefix(env, platform);
-      const frozenManifest = await fetchR2Object(env,
-        buildR2Key(prefix, 'versions', metadata.tagName!, 'assets', manifestName));
-      if (!frozenManifest) {
-        return c.json({ error: 'Not Found', message: 'Release manifest not found' }, 404);
-      }
-      const text = await readR2Text(frozenManifest);
-      const rewritten = channelUrl(rewriteManifestAssetUrls(text, platform, metadata.assetNames));
-      return new Response(rewritten.replaceAll(
-        `/api/users/me/desktop/customer-releases/${platform}/assets/`,
-        `/api/users/me/desktop/customer-releases/${platform}/versions/${metadata.tagName}/assets/`
-      ), {
-        status: 200,
-        headers: { 'Content-Type': 'text/yaml; charset=utf-8', 'Cache-Control': 'private, no-store' },
-      });
+      const release = platform === 'linux' ? null : await fetchGitHubCustomerRelease(c.env, platform);
+      if (!release || release.metadata.manifestName !== manifestName) return c.json({error: 'Not Found'}, 404);
+      return new Response(release.updateText, {headers: {'Content-Type': 'text/yaml; charset=utf-8', 'Cache-Control': 'private, no-store'}});
     }
 
     const prefix = getR2ReleasePrefix(releaseEnv(c.env), platform);
@@ -1020,55 +957,9 @@ export const createPublicCustomerDownloadWorker = (): Hono<{ Bindings: DesktopRe
   for (const target of ['mac', 'win'] as const) {
   const windows = target === 'win';
   const base = '/api/downloads/customer/' + (windows ? 'windows' : 'mac');
-  const releasePrefix = 'desktop/customer-releases/' + target;
   const manifestName = windows ? 'customer-installer-windows.json' : 'customer-installer.json';
-  const contentType = windows ? 'application/vnd.microsoft.portable-executable' : 'application/x-apple-diskimage';
-  const envForCustomer = (env: DesktopReleaseWorkerEnv): DesktopReleaseWorkerEnv => ({
-    ...env,
-    PUBLIC_API_DESKTOP_RELEASE_STORAGE: 'r2',
-    PUBLIC_API_DESKTOP_RELEASE_ALLOW_GITHUB_FALLBACK: '0',
-    PUBLIC_API_DESKTOP_RELEASE_R2_PREFIX_MAC: 'desktop/customer-releases/mac',
-    PUBLIC_API_DESKTOP_RELEASE_R2_PREFIX_WIN: 'desktop/customer-releases/win',
-  });
-  const admitted = async (c: DesktopReleaseContext) => {
-    if (usesGitHubCustomerReleases(c.env)) {
-      const github = await fetchGitHubCustomerRelease(c.env, target, c.req.param('version'));
-      return github ? {env: c.env, metadata: github.metadata, manifest: github.manifest, github} : null;
-    }
-    const env = envForCustomer(c.env);
-    const requestedVersion = c.req.param('version');
-    let publication: CustomerReleasePublication | undefined;
-    if (requestedVersion !== undefined) {
-      // Only the qualified publisher commits this record. Stray staged assets
-      // and a later channel promotion cannot admit or replace this version.
-      const record = await fetchR2Object(env, buildR2Key(releasePrefix, 'versions', requestedVersion, 'publication.json'));
-      if (!record) return null;
-      if (record.size < 1 || record.size > 65536) { await record.body.cancel(); return null; }
-      try { publication = parsePublication(await readR2Json<unknown>(record)); } catch { return null; }
-      if (publication.platform !== target || `v${publication.versionString}` !== requestedVersion) return null;
-    }
-    const metadata = publication
-      ? buildR2MetadataFromRaw(target, releasePrefix, publication.metadata, c.req.url)
-      : await fetchR2ReleaseMetadata(env, target, c.req.url);
-    if (!metadata || !(await hasValidCustomerInstaller(env, metadata))) return null;
-    const prefix = buildR2Key(releasePrefix, 'versions', metadata.tagName!, 'assets');
-    const object = await fetchR2Object(env, buildR2Key(prefix, manifestName));
-    if (!object || object.size < 1 || object.size > 16384) return null;
-    if (publication && object.size !== publication.metadata.assets.find(asset => asset.name === manifestName)?.size) return null;
-    const manifestBytes = new Uint8Array(await object.arrayBuffer());
-    if (manifestBytes.byteLength !== object.size || (publication &&
-        createHash('sha256').update(manifestBytes).digest('hex') !== publication.manifestSha256)) return null;
-    let manifest: Record<string, unknown>;
-    try { manifest = JSON.parse(new TextDecoder().decode(manifestBytes)); } catch { return null; }
-    // Recheck the snapshot rather than accepting a replaced manifest after admission.
-    if (!validCustomerInstallerManifest(manifest, windows) || manifest.version !== metadata.tagName!.slice(1) ||
-        manifest.fileName !== metadata.assetName || manifest.size !== metadata.assetSizeBytes ||
-        (publication && manifest.sourceCommit !== publication.sourceCommit) ||
-        typeof manifest.sha256 !== 'string' || !/^[0-9a-f]{64}$/.test(manifest.sha256) ||
-        manifest.kind !== 'aglit-customer-installer' || manifest.platform !== (windows ? 'windows' : 'mac') ||
-        manifest.arch !== (windows ? 'x64' : 'arm64')) return null;
-    return { env, metadata, manifest, github: null };
-  };
+  const admitted = (c: DesktopReleaseContext) =>
+    fetchGitHubCustomerRelease(c.env, target, c.req.param('version'));
   app.get(base, async c => {
     if (new URL(c.req.url).search) return c.json({ error: 'Bad Request' }, 400);
     const release = await admitted(c);
@@ -1101,49 +992,9 @@ export const createPublicCustomerDownloadWorker = (): Hono<{ Bindings: DesktopRe
       c.header('Cache-Control', 'no-store');
       return c.json(release.manifest);
     }
-    if (release.github) return await release.github.getAsset(name) ?? c.json({error: 'Not Found'}, 404);
-    const prefix = buildR2Key(releasePrefix, 'versions', version);
-    const object = await fetchR2Object(release.env, buildR2Key(prefix, 'assets', name));
-    const expectedSize = release.manifest.size as number;
-    let response: Response | null;
-    if (object) {
-      if (object.size !== expectedSize) return c.json({ error: 'Not Found' }, 404);
-      response = new Response(object.body as unknown as BodyInit);
-    } else {
-      const partsObject = await fetchR2Object(release.env, buildR2Key(prefix, 'assets', `${name}.parts`, 'manifest.json'));
-      if (!partsObject) return c.json({ error: 'Not Found' }, 404);
-      const parts = await readR2Json<R2MultipartAssetManifest>(partsObject);
-      const count = parts?.partCount;
-      if (!parts || parts.size !== expectedSize || !Number.isSafeInteger(count) ||
-          !count || count < 1 || count > 128 || !Array.isArray(parts.partKeys) || parts.partKeys.length !== count ||
-          parts.partKeys.some((key, index) => key !== buildR2Key(prefix, 'assets', `${name}.parts`, String(index).padStart(6, '0')))) {
-        return c.json({ error: 'Not Found' }, 404);
-      }
-      response = await createR2MultipartAssetResponse(release.env, prefix, name, true);
-    }
-    if (!response?.body) return c.json({ error: 'Not Found' }, 404);
-    const digest = createHash('sha256');
-    let bytes = 0;
-    const verified = response.body.pipeThrough(new TransformStream<Uint8Array, Uint8Array>({
-      transform(chunk, controller) {
-        bytes += chunk.byteLength;
-        if (bytes > expectedSize) throw new Error('Customer download validation failed');
-        digest.update(chunk);
-        controller.enqueue(chunk);
-      },
-      flush() {
-        if (bytes !== expectedSize || digest.digest('hex') !== release.manifest.sha256) {
-          throw new Error('Customer download validation failed');
-        }
-      },
-    }));
-    return new Response(verified, { headers: {
-      'Content-Type': contentType,
-      'Content-Length': String(expectedSize),
-      'Content-Disposition': `attachment; filename="${name}"`,
-      'Cache-Control': 'no-store',
-      'X-Content-Type-Options': 'nosniff',
-    } });
+    // The admitted receipt pins this exact filename/version; no asset-provided URL.
+    c.header('Cache-Control', 'no-store');
+    return c.redirect(release.assetUrl(name), 302);
   });
   }
   return app;

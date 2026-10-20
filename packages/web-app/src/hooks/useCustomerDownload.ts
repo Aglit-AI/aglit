@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 
 import { API_BASE_URL } from '../config';
-import { customerReleaseUrl, readCustomerInstaller, type CustomerInstaller } from '../lib/customerInstaller';
+import { customerInstallerDownloadUrl, customerReleaseUrl, readCustomerInstaller, type CustomerInstaller } from '../lib/customerInstaller';
 import { detectCustomerDownloadPlatform } from '../lib/customerPlatform';
 
 export const CUSTOMER_DOWNLOAD_SUPPORT_CAPTION = 'Only Available on Apple Silicon and Windows 11';
@@ -25,12 +25,18 @@ export function useCustomerDownload(): CustomerDownloadState {
   const [state, setState] = useState<CustomerDownloadState>({ kind: 'checking' });
   useEffect(() => {
     let active = true;
-    const controller = new AbortController();
-    const timeout = window.setTimeout(() => controller.abort(), 15000);
-    const request = (url: string) => fetch(url, {
-      credentials: 'omit', cache: 'no-store', signal: controller.signal,
-    });
+    let controller: AbortController | undefined;
+    let pending = false;
+    let timeout: number | undefined;
     const load = async () => {
+      if (!active || pending) return;
+      pending = true;
+      const currentController = new AbortController();
+      controller = currentController;
+      const signal = currentController.signal;
+      const requestTimeout = window.setTimeout(() => currentController.abort(), 15000);
+      timeout = requestTimeout;
+      const request = (url: string) => fetch(url, { credentials: 'omit', cache: 'no-store', signal });
       try {
         const platform = await detectCustomerDownloadPlatform();
         if (!active) return;
@@ -67,19 +73,23 @@ export function useCustomerDownload(): CustomerDownloadState {
         const installer = readCustomerInstaller(await manifestResponse.json(), metadata, target);
         if (active) setState(installer ? {
           kind: 'ready', installer,
-          url: customerReleaseUrl(API_BASE_URL, installer.fileName, 'v' + installer.version, target),
+          url: customerInstallerDownloadUrl(installer),
         } : { kind: 'unavailable' });
       } catch {
         if (active) setState({ kind: 'error' });
       } finally {
-        window.clearTimeout(timeout);
+        window.clearTimeout(requestTimeout);
+        timeout = undefined;
+        pending = false;
       }
     };
     void load();
+    const interval = window.setInterval(() => { void load(); }, 300000);
     return () => {
       active = false;
+      window.clearInterval(interval);
       window.clearTimeout(timeout);
-      controller.abort();
+      controller?.abort();
     };
   }, []);
   return state;
