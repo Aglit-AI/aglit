@@ -120,7 +120,7 @@ async function build(output){
   fs.writeFileSync(path.join(app,'renderer/setup.css'),css,{flag:'wx',mode:0o400});
   fs.writeFileSync(path.join(app,'renderer/index.html'),html,{flag:'wx',mode:0o400});
   const version=process.env.AGLIT_PACKAGE_RELEASE_VERSION||JSON.parse(fs.readFileSync(path.join(controller,'package.json'))).version;if(typeof version!=='string'||!/^\d+\.\d+\.\d+$/.test(version)||version.split('.').some(part=>Number(part)>65535))throw Error('Native host release version required');
-  fs.writeFileSync(path.join(app,'package.json'),JSON.stringify({name:'aglit-host-app',version,main:'controller/main.cjs',private:true,dependencies:{}}),{flag:'wx',mode:0o400});
+  fs.writeFileSync(path.join(app,'package.json'),JSON.stringify({name:'aglit-host-app',version,main:'controller/main.cjs',private:true,dependencies:{}},null,2),{flag:'wx',mode:0o400});
   const paths=require('../../../scripts/deploy/customer-controller-package.schema.json').properties.files.items.properties.path.enum;
   compileStage='privacy';
   const manifest=parse({kind:'aglit-customer-controller-build-v1',sourceCommit:source,version,files:paths.map(name=>{const bytes=fs.readFileSync(path.join(app,name));assertPublicHostBytes(bytes);return{path:name,bytes:bytes.length,sha256:hash(bytes)};}),sourceInputs:[...inputs].sort((a,b)=>a[0].localeCompare(b[0])).map(([path,sha256])=>({path,sha256}))});

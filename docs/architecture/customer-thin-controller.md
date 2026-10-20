@@ -160,3 +160,8 @@ until cleanup finishes. A cleanup failure reports maintenance deferred without
 undoing serving or imposing the update failure backoff. Explicit candidate
 staging retains synchronous cleanup; signed tree checks and promotion readiness
 are unchanged.
+
+The controller compiler emits its five-field `package.json` with electron-builder's
+normal two-space JSON serialization and no trailing newline. The build manifest
+hashes these bytes before packaging, so the existing exact ASAR file, size, and
+SHA-256 checks remain unchanged when `extraMetadata.version` is applied.
