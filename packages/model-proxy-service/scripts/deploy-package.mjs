@@ -214,6 +214,7 @@ def retire(file):
  domain='gui/'+str(os.getuid())+'/'+label
  live=run(['/bin/launchctl','print',domain]);pid=re.search(r'^\\s*pid = (\\d+)\\s*$',live.stdout,re.M)
  if live.returncode!=0:raise RuntimeError('unknown service state')
+ if pid and p.get('KeepAlive')!={'SuccessfulExit':False}:raise RuntimeError('legacy always-restart policy requires verified idle retirement')
  if pid:
   command=run(['/bin/ps','-p',pid[1],'-o','command='])
   if command.returncode or shlex.split(command.stdout.strip())!=args:raise RuntimeError('unknown process')
