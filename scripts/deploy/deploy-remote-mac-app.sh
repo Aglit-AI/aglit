@@ -3931,7 +3931,7 @@ def reclaim_guest_generations_for_space(vm_name):
     tart_shell(
         vm_name,
         f'''set -e
-python3 -c {q(retention_command)} --deploy-root {q(deploy_root)} --apply --during-deploy --keep {q(str(max(1, int(os.environ.get("AGLIT_MANAGED_GENERATIONS_KEEP", "1")))))} --min-age-seconds 60
+python3 -c {q(retention_command)} --deploy-root {q(deploy_root)} --apply --during-deploy --keep 0 --min-age-seconds 60
 ''',
         timeout=900,
     )
@@ -3965,7 +3965,7 @@ while :; do
   rm -f "$lock_dir/rerun"
   # Stages and backups use the same fail-closed reference/session/rollback checks as generations.
   # Session-aware retention is off the promotion path. A failed inventory leaves bundles intact.
-  python3 -c {q(retention_command)} --deploy-root {q(deploy_root)} --apply --keep {q(str(max(1, int(os.environ.get('AGLIT_MANAGED_GENERATIONS_KEEP', '1')))))} --include-retired-artifacts || echo "Generation retention deferred; see error above."
+  python3 -c {q(retention_command)} --deploy-root {q(deploy_root)} --apply --keep 0 --include-retired-artifacts || echo "Generation retention deferred; see error above."
 
   rm -f "$lock_dir/owner-pid"
   if [ -f "$lock_dir/rerun" ]; then
@@ -3985,7 +3985,7 @@ done
         vm_name,
         f'''set -e
 mkdir -p {q(deploy_root)}
-python3 -c {q(retention_command)} --deploy-root {q(deploy_root)} --install-schedule-source-base64 {q(managed_macos_retention_script_b64)} --keep {q(str(max(1, int(os.environ.get('AGLIT_MANAGED_GENERATIONS_KEEP', '1')))))}
+python3 -c {q(retention_command)} --deploy-root {q(deploy_root)} --install-schedule-source-base64 {q(managed_macos_retention_script_b64)} --keep 0
 nohup /bin/sh -c {q(decoded_command)} </dev/null > {q(os.path.join(deploy_root, 'deploy-cache-prune.log'))} 2>&1 &
 ''',
         timeout=20,
@@ -6492,7 +6492,7 @@ def prune_guest_demo_source_bundles(vm_name, guest):
         return
     try:
         tart_python(vm_name, [
-            '--deploy-root', deploy_root, '--apply', '--keep', '1', '--min-age-seconds', '60',
+            '--deploy-root', deploy_root, '--apply', '--keep', '0', '--min-age-seconds', '60',
             '--demo-source-audit-base64', guest['demoIsolationScriptBase64'],
         ], base64.b64decode(managed_macos_retention_script_b64), timeout=600)
         verify_guest_demo_isolation(vm_name, guest, target_app)
@@ -9224,7 +9224,7 @@ def reclaim_guest_generations_for_space(vm_name):
     tart_shell(
         vm_name,
         f'''set -e
-python3 -c {q(retention_command)} --deploy-root {q(deploy_root)} --apply --during-deploy --keep {q(str(max(1, int(os.environ.get("AGLIT_MANAGED_GENERATIONS_KEEP", "1")))))} --min-age-seconds 60
+python3 -c {q(retention_command)} --deploy-root {q(deploy_root)} --apply --during-deploy --keep 0 --min-age-seconds 60
 ''',
         timeout=900,
     )
@@ -9258,7 +9258,7 @@ while :; do
   rm -f "$lock_dir/rerun"
   # Stages and backups use the same fail-closed reference/session/rollback checks as generations.
   # Session-aware retention is off the promotion path. A failed inventory leaves bundles intact.
-  python3 -c {q(retention_command)} --deploy-root {q(deploy_root)} --apply --keep {q(str(max(1, int(os.environ.get('AGLIT_MANAGED_GENERATIONS_KEEP', '1')))))} --include-retired-artifacts || echo "Generation retention deferred; see error above."
+  python3 -c {q(retention_command)} --deploy-root {q(deploy_root)} --apply --keep 0 --include-retired-artifacts || echo "Generation retention deferred; see error above."
 
   rm -f "$lock_dir/owner-pid"
   if [ -f "$lock_dir/rerun" ]; then
@@ -9278,7 +9278,7 @@ done
         vm_name,
         f'''set -e
 mkdir -p {q(deploy_root)}
-python3 -c {q(retention_command)} --deploy-root {q(deploy_root)} --install-schedule-source-base64 {q(managed_macos_retention_script_b64)} --keep {q(str(max(1, int(os.environ.get('AGLIT_MANAGED_GENERATIONS_KEEP', '1')))))}
+python3 -c {q(retention_command)} --deploy-root {q(deploy_root)} --install-schedule-source-base64 {q(managed_macos_retention_script_b64)} --keep 0
 nohup /bin/sh -c {q(decoded_command)} </dev/null > {q(os.path.join(deploy_root, 'deploy-cache-prune.log'))} 2>&1 &
 ''',
         timeout=20,
@@ -11779,7 +11779,7 @@ def prune_guest_demo_source_bundles(vm_name, guest):
         return
     try:
         tart_python(vm_name, [
-            '--deploy-root', deploy_root, '--apply', '--keep', '1', '--min-age-seconds', '60',
+            '--deploy-root', deploy_root, '--apply', '--keep', '0', '--min-age-seconds', '60',
             '--demo-source-audit-base64', guest['demoIsolationScriptBase64'],
         ], base64.b64decode(managed_macos_retention_script_b64), timeout=600)
         verify_guest_demo_isolation(vm_name, guest, target_app)

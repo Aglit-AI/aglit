@@ -173,20 +173,146 @@ public static class AglitHostUpdatePipePeer {
  elseif((Get-FileHash -LiteralPath $enrollment -Algorithm SHA256).Hash -cne $enrollmentHash -or (Get-VM -Id $vmId).State -ne $vmState){throw 'Original VM/enrollment changed during detach'}
 }
 
+function Assert-HostInstallCapacity([string]$Target,[uint64]$RequiredBytes=12000000000) {
+ # Operator-selected 10 GB reserve plus 2 GB start margin, not a reservation.
+ if($RequiredBytes -lt 12000000000){throw 'Canonical native installation capacity required'}
+ if(!('AglitHostInstallDiskV2' -as [type])){
+  $null=Add-Type -TypeDefinition @'
+using System;
+using System.Collections.Generic;
+using System.ComponentModel;
+using System.IO;
+using System.Runtime.InteropServices;
+using System.Text;
+using System.Text.RegularExpressions;
+using Microsoft.Win32.SafeHandles;
+public static class AglitHostInstallDiskV2 {
+ [StructLayout(LayoutKind.Sequential)]
+ private struct FileInfo {
+  public uint Attributes;
+  public System.Runtime.InteropServices.ComTypes.FILETIME Creation;
+  public System.Runtime.InteropServices.ComTypes.FILETIME Access;
+  public System.Runtime.InteropServices.ComTypes.FILETIME Write;
+  public uint Volume, SizeHigh, SizeLow, Links, IndexHigh, IndexLow;
+ }
+ private sealed class HeldDirectory : IDisposable {
+  public string Path;
+  public SafeFileHandle Handle;
+  public FileInfo Identity;
+  public void Dispose(){if(Handle!=null){Handle.Dispose();}}
+ }
+ [DllImport("kernel32.dll",CharSet=CharSet.Unicode,SetLastError=true)]
+ private static extern SafeFileHandle CreateFile(string name,uint access,uint share,IntPtr security,uint creation,uint flags,IntPtr template);
+ [DllImport("kernel32.dll",SetLastError=true)]
+ private static extern bool GetFileInformationByHandle(SafeFileHandle handle,out FileInfo information);
+ [DllImport("kernel32.dll",CharSet=CharSet.Unicode,SetLastError=true)]
+ private static extern uint GetFinalPathNameByHandle(SafeFileHandle handle,StringBuilder path,uint length,uint flags);
+ [DllImport("kernel32.dll",CharSet=CharSet.Unicode,SetLastError=true)]
+ private static extern uint GetLongPathName(string path,StringBuilder result,uint length);
+ [DllImport("kernel32.dll",CharSet=CharSet.Unicode,SetLastError=true)]
+ private static extern uint GetFileAttributes(string path);
+ [DllImport("kernel32.dll",CharSet=CharSet.Unicode,SetLastError=true)]
+ private static extern bool GetDiskFreeSpaceEx(string directory,out ulong available,out ulong total,out ulong free);
+ private static string Normalize(string value){
+  if(value.StartsWith(@"\\?\",StringComparison.Ordinal))value=value.Substring(4);
+  return value.Length==3?value:value.TrimEnd('\\');
+ }
+ private static void AssertCanonical(string value){
+  if(String.IsNullOrEmpty(value)||value.Length>32760||!Regex.IsMatch(value,@"^[A-Za-z]:\\")||
+     !String.Equals(System.IO.Path.GetFullPath(value),value,StringComparison.OrdinalIgnoreCase))
+   throw new IOException("Canonical local installation path required");
+  foreach(string part in value.Substring(3).Split('\\')){
+   if(part.EndsWith(".",StringComparison.Ordinal)||part.EndsWith(" ",StringComparison.Ordinal))
+    throw new IOException("Canonical installation path components required");
+  }
+ }
+ private static FileInfo Read(SafeFileHandle handle){
+  FileInfo value;
+  if(!GetFileInformationByHandle(handle,out value))throw new Win32Exception(Marshal.GetLastWin32Error());
+  if((value.Attributes&0x10)==0||(value.Attributes&0x400)!=0)
+   throw new IOException("Reparse or non-directory installation ancestor refused");
+  return value;
+ }
+ private static bool Same(FileInfo a,FileInfo b){
+  return a.Volume==b.Volume&&a.IndexHigh==b.IndexHigh&&a.IndexLow==b.IndexLow&&
+   a.Creation.dwHighDateTime==b.Creation.dwHighDateTime&&a.Creation.dwLowDateTime==b.Creation.dwLowDateTime;
+ }
+ private static void AssertNativePath(string path,SafeFileHandle handle){
+  StringBuilder final=new StringBuilder(32768);
+  uint size=GetFinalPathNameByHandle(handle,final,(uint)final.Capacity,0);
+  if(size==0||size>=final.Capacity||!String.Equals(Normalize(final.ToString()),Normalize(path),StringComparison.OrdinalIgnoreCase))
+   throw new IOException("Native installation ancestor alias refused");
+  StringBuilder expanded=new StringBuilder(32768);
+  size=GetLongPathName(path,expanded,(uint)expanded.Capacity);
+  if(size==0||size>=expanded.Capacity||!String.Equals(Normalize(expanded.ToString()),Normalize(path),StringComparison.OrdinalIgnoreCase))
+   throw new IOException("Short installation ancestor alias refused");
+ }
+ private static HeldDirectory Open(string path){
+  // FILE_READ_ATTRIBUTES, ShareRead|ShareWrite|ShareDelete, OPEN_EXISTING,
+  // FILE_FLAG_OPEN_REPARSE_POINT|FILE_FLAG_BACKUP_SEMANTICS. No write access.
+  SafeFileHandle handle=CreateFile(path,0x80,7,IntPtr.Zero,3,0x02200000,IntPtr.Zero);
+  if(handle.IsInvalid){int error=Marshal.GetLastWin32Error();handle.Dispose();throw new Win32Exception(error);}
+  try{
+   FileInfo identity=Read(handle);AssertNativePath(path,handle);
+   return new HeldDirectory{Path=path,Handle=handle,Identity=identity};
+  }catch{handle.Dispose();throw;}
+ }
+ public static ulong Available(string target){
+  AssertCanonical(target);
+  string ancestor=Normalize(target);int depth=0;
+  while(!Directory.Exists(ancestor)){
+   uint attributes=GetFileAttributes(ancestor);
+   if(attributes!=0xffffffff)throw new IOException("Existing installation ancestor is not an ordinary accessible directory");
+   int error=Marshal.GetLastWin32Error();
+   if(error!=2&&error!=3)throw new Win32Exception(error);
+   string parent=System.IO.Path.GetDirectoryName(ancestor);
+   if(String.IsNullOrEmpty(parent)||String.Equals(parent,ancestor,StringComparison.OrdinalIgnoreCase)||++depth>32)
+    throw new IOException("Native installation volume unavailable");
+   ancestor=Normalize(parent);
+  }
+  List<HeldDirectory> held=new List<HeldDirectory>();
+  try{
+   string current=ancestor;
+   while(!String.IsNullOrEmpty(current)){
+    if(held.Count>=32)throw new IOException("Installation ancestor inventory bounded");
+    held.Add(Open(current));
+    string parent=System.IO.Path.GetDirectoryName(current);
+    if(String.IsNullOrEmpty(parent))break;
+    current=Normalize(parent);
+   }
+   ulong available,total,free;
+   if(!GetDiskFreeSpaceEx(ancestor,out available,out total,out free))throw new Win32Exception(Marshal.GetLastWin32Error());
+   foreach(HeldDirectory original in held){
+    if(!Same(original.Identity,Read(original.Handle)))throw new IOException("Held installation directory identity changed");
+    AssertNativePath(original.Path,original.Handle);
+    using(HeldDirectory fresh=Open(original.Path)){
+     if(!Same(original.Identity,fresh.Identity))throw new IOException("Installation directory was replaced during capacity inventory");
+    }
+   }
+   return available;
+  }finally{foreach(HeldDirectory item in held)item.Dispose();}
+ }
+}
+'@
+ }
+ [uint64]$available=[AglitHostInstallDiskV2]::Available($Target)
+ if($available -lt $RequiredBytes){throw 'Insufficient native disk headroom before Host installation; no installer started'}
+}
+$installPhase='capacity'
+Assert-HostInstallCapacity $target
 $installPhase='detach'
 Prepare-InstalledHostUpdate
-$installPhase='backup'
+$installPhase='prepare'
 $parent=Split-Path -Parent $target
 if(!(Test-Path -LiteralPath $parent)){New-Item -ItemType Directory -Path $parent|Out-Null}
 $parentItem=Get-Item -LiteralPath $parent -Force;if(!$parentItem.PSIsContainer -or ($parentItem.Attributes -band [IO.FileAttributes]::ReparsePoint)){throw 'Original installation parent required'}
-$stage=Join-Path $parent ('.aglit-host-install-'+[guid]::NewGuid().ToString())
-New-Item -ItemType Directory -Path $stage|Out-Null
 if(Test-Path -LiteralPath $target){
  $item=Get-Item -LiteralPath $target -Force;if(!$item.PSIsContainer -or ($item.Attributes -band [IO.FileAttributes]::ReparsePoint)){throw 'Existing installation preserved'}
  $entry=Get-Content -LiteralPath (Join-Path $target 'resources\customer-host-entry.json') -Raw|ConvertFrom-Json
  if($entry.kind -cne 'aglit-customer-controller-entry-v1'){throw 'Existing non-controller application preserved'}
- Copy-Item -LiteralPath $target -Destination (Join-Path $stage 'previous') -Recurse
 }
+# NSIS updates the admitted target in place. Recovery is a fresh deploy; do not
+# allocate or retain another complete previous application for rollback.
 # Default same-user install; no per-machine elevation, VM account or new credential.
 $installPhase='installer-custody'
 $held=[IO.File]::Open($Installer,[IO.FileMode]::Open,[IO.FileAccess]::Read,[IO.FileShare]::Read)
@@ -194,13 +320,15 @@ try{
  $hash=[Security.Cryptography.SHA256]::Create()
  try{$digest=([BitConverter]::ToString($hash.ComputeHash($held))).Replace('-','').ToLowerInvariant()}finally{$hash.Dispose()}
  if($digest -cne $Sha256){throw 'Installer changed before execution'}
+ $installPhase='capacity'
+ Assert-HostInstallCapacity $target
  $installPhase='launch'
  $process=Start-Process -FilePath $Installer -ArgumentList @('/S',('/D='+$target)) -PassThru
  $installPhase='wait'
- if(!$process.WaitForExit(1200000)){throw 'Installer did not finish; retained candidate and backup require review'}
+ if(!$process.WaitForExit(1200000)){throw 'Installer did not finish; installation outcome requires review'}
  $installPhase='installer-exit'
  if($null -ne $process.ExitCode){$installerExit=[int]$process.ExitCode}
- if($process.ExitCode -ne 0){throw 'Shared installer failed; original backup retained'}
+ if($process.ExitCode -ne 0){throw 'Shared installer failed; installation outcome requires review'}
 }finally{$held.Dispose()}
 $installPhase='verify'
 try{Read-InstalledHostController}finally{foreach($currentHeld in $currentHolds){$currentHeld.Dispose()}}
