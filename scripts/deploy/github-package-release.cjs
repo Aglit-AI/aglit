@@ -106,6 +106,8 @@ function sourceInspectionInput(source) {
     'packages/desktop-app/api/src/remote-access-server.ts',
     'packages/desktop-app/api/src/services/core/telemetry-proxy-service.ts',
     'packages/desktop-app/electron/main.ts',
+    'packages/types/schema/api.openapi.yaml',
+    'packages/types/schema/public-api.openapi.yaml',
   ];
   const owned=Object.fromEntries(paths.map(name=>[name,sourceBlob(source,name,2*1024**2).toString('base64')]));
   const input=JSON.stringify({kind:'aglit-release-inspection-sources-v1',sourceCommit:source,lock:sourceLock(source).toString('base64'),owned});
