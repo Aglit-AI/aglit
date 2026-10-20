@@ -56,6 +56,7 @@ export class CustomerMacFactoryConsumer {
   private desktopBusy = false;
   private continuationLifetime?:CustomerTartLifetime;
   private updateHeld=false;
+  private updateAttempted=false;
   private updateDetached=false;
   private currentBootSession?:string;
   private get materialBundle(){return this.continuationLifetime?.context.originalBundle??this.deps.appBundle;}
@@ -508,14 +509,14 @@ export class CustomerMacFactoryConsumer {
   }
   async prepareHostUpdate(target:CustomerTartUpdateTarget,preservation:CustomerTartUpdatePreservation,assertAdmission:()=>Promise<void>){
     const runtime=await this.runtimeHandoff(),child=this.child,lifetime=child&&this.lifetimes.get(child);
-    if(!runtime||!child||!lifetime||this.busy||this.desktopBusy||this.transition||this.updateHeld||this.currentBootSession!==preservation.bootSessionUuid)throw unavailable();
-    const held=await lifetime.prepareUpdate(target,preservation,assertAdmission);this.updateHeld=true;clearInterval(this.pendingPoll);return held;
+    if(!runtime||!child||!lifetime||this.busy||this.desktopBusy||this.transition||this.updateHeld||this.updateAttempted||this.currentBootSession!==preservation.bootSessionUuid)throw unavailable();
+    const held=await lifetime.prepareUpdate(target,preservation,async()=>{await assertAdmission();this.updateAttempted=true;});this.updateHeld=true;clearInterval(this.pendingPoll);return held;
   }
   async detachHostUpdate(){
     if(this.updateDetached)return;
-    const child=this.child,lifetime=child&&this.lifetimes.get(child);if(!this.updateHeld||!child||!lifetime)throw unavailable();
+    const child=this.child,lifetime=child&&this.lifetimes.get(child);if((!this.updateHeld&&!this.updateAttempted)||!child||!lifetime)throw unavailable();
     await this.firstDesktop?.closeOwnedDisplays();this.display?.capture.dispose();this.display=undefined;
-    lifetime.detachForUpdate();this.updateDetached=true;this.ownedChildren.delete(child);this.lifetimes.delete(child);this.child=undefined;
+    if(this.updateHeld)lifetime.detachForUpdate();else await lifetime.stop();this.updateDetached=true;this.ownedChildren.delete(child);this.lifetimes.delete(child);this.child=undefined;
     await this.settleOwnedChildren();this.pending=undefined;this.verifiedRuntime=undefined;this.verifyRuntimeDesktop=undefined;this.resourceReader=undefined;
   }
   /** Native-only capability: metadata or persisted IDs cannot recreate it after app loss. */
@@ -976,7 +977,7 @@ export class CustomerMacFactoryConsumer {
     if (!sameLocalOsSession(owner, originalOwner)) throw new Error('Original native setup owner required for cancellation');
     this.cancellation.abort();
     const shutdownSettled = await this.revokePending();
-    if (record) await this.markOriginalInterrupted(record);
+    if (record&&!this.updateHeld&&!this.updateAttempted) await this.markOriginalInterrupted(record);
     if (!shutdownSettled) throw new Error('Original mini computer shutdown needs native cleanup; its setup is preserved');
     return true;
   }
@@ -997,7 +998,7 @@ export class CustomerMacFactoryConsumer {
   }
   private revokePending(): Promise<boolean> {
     if (this.revoking) return this.revoking;
-    if(this.updateHeld){return this.revoking=this.detachHostUpdate().then(()=>true,()=>false);}
+    if(this.updateHeld||this.updateAttempted){return this.revoking=this.detachHostUpdate().then(()=>true,()=>false);}
     this.revoked = true; clearInterval(this.pendingPoll);
     const pending = this.pending; this.pending = undefined;
     const firstDesktop = this.firstDesktop;

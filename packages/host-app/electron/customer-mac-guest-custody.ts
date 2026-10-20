@@ -86,6 +86,7 @@ export class CustomerMacGuestCustody implements NativeCustomerGuestCustody {
   private readonly poll: ReturnType<typeof setInterval>;
   private readonly factory: CustomerMacFactoryConsumer;
   private hostUpdateHeld=false;
+  private hostUpdateAttempted=false;
   private continuedPrevious?:StoredFactoryEnrollment;
   private continuedComplete=false;
   private factoryIssued?: { runtime: NativeCustomerMacFactoryRuntime; saved: StoredFactoryEnrollment };
@@ -509,7 +510,7 @@ export class CustomerMacGuestCustody implements NativeCustomerGuestCustody {
     const enrollment=await this.ensureFactoryEnrollment();if(!enrollment||!this.factoryIssued?.runtime.continuedForUpdate)throw new Error('Original native update capability required');return enrollment;
   }
   isPreservedHostUpdate(enrollment:NativeCustomerGuestEnrollment):boolean{
-    return Boolean(this.factoryIssued&&canonicalDesktopJson(enrollment)===canonicalDesktopJson(this.factoryIssued.saved)&&(this.hostUpdateHeld||this.factoryIssued.runtime.continuedForUpdate&&!this.continuedComplete));
+    return Boolean(this.factoryIssued&&canonicalDesktopJson(enrollment)===canonicalDesktopJson(this.factoryIssued.saved)&&(this.hostUpdateHeld||this.hostUpdateAttempted||this.factoryIssued.runtime.continuedForUpdate&&!this.continuedComplete));
   }
   async completeHostUpdate(enrollment:NativeCustomerGuestEnrollment){
     const issued=this.factoryIssued;
@@ -524,7 +525,7 @@ export class CustomerMacGuestCustody implements NativeCustomerGuestCustody {
     catch(error){if(canonicalDesktopJson(await this.deps.storage.get(factoryRuntimeNamespace,enrollment.options.vmId))===canonicalDesktopJson(issued.saved))await this.deps.storage.put(factoryRuntimeNamespace,enrollment.options.vmId,previous);throw error;}
   }
   async inspectHostUpdate(){
-    const issued=this.factoryIssued;if(!issued||this.busy||this.setupOpening||this.hostUpdateHeld)throw new Error('Original factory guest is not idle');
+    const issued=this.factoryIssued;if(!issued||this.busy||this.setupOpening||this.hostUpdateHeld||this.hostUpdateAttempted)throw new Error('Original factory guest is not idle');
     await this.assertFactoryLive(issued.saved);await this.factory.runtimeHandoff();
     const state=this.configurationStates.get(issued.saved.revision);if(!state?.agentId||!['ready','installed'].includes(state.state))throw new Error('Original configured guest required');
     return issued.saved;
@@ -536,7 +537,7 @@ export class CustomerMacGuestCustody implements NativeCustomerGuestCustody {
   async prepareHostUpdate(target:CustomerTartUpdateTarget,assertAdmission:()=>Promise<void>){
     const enrollment=await this.inspectHostUpdate();const state=this.configurationStates.get(enrollment.revision)!;
     const observed=await this.observeHostUpdate(enrollment,state.agentId!);await this.assertLive(enrollment);
-    const held=await this.factory.prepareHostUpdate(target,{bootSessionUuid:observed.bootSessionUuid,enrollmentSha256:factoryEnrollmentDigest(enrollment),guestStateSha256:observed.guestStateSha256,rootAgentId:observed.agentId},assertAdmission);
+    const held=await this.factory.prepareHostUpdate(target,{bootSessionUuid:observed.bootSessionUuid,enrollmentSha256:factoryEnrollmentDigest(enrollment),guestStateSha256:observed.guestStateSha256,rootAgentId:observed.agentId},async()=>{await assertAdmission();this.hostUpdateAttempted=true;});
     this.hostUpdateHeld=true;clearInterval(this.poll);return held;
   }
   async detachForHostUpdate(enrollment:NativeCustomerGuestEnrollment){
