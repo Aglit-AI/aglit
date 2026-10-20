@@ -59,7 +59,7 @@ function parsePackageCdBuildRequest(text) {
   if (!closed(value, keys) || Object.keys(value).length !== keys.length || properties.length !== keys.length || new Set(properties).size !== properties.length ||
       (typeof value.requestId !== 'string' || !recoveryId.test(value.requestId)) || value.action !== 'build-current' || typeof value.targetId !== 'string' || !name.test(value.targetId) ||
       (typeof value.sourceCommit !== 'string' || !commit.test(value.sourceCommit)) || (typeof value.buildSourceCommit !== 'string' || !commit.test(value.buildSourceCommit)) || value.sourceCommit === value.buildSourceCommit ||
-      typeof value.stage !== 'string' || !name.test(value.stage) || !timestamp(value.failedAt) || !timestamp(value.requestedAt)) throw Error('Invalid package CD build intent');
+      typeof value.stage !== 'string' || !name.test(value.stage) || value.targetId === 'web-app' && !['build', 'default'].includes(value.stage) || !timestamp(value.failedAt) || !timestamp(value.requestedAt)) throw Error('Invalid package CD build intent');
   return value;
 }
 function parsePackageCdBuildStatus(value) {

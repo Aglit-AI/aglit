@@ -71,11 +71,12 @@ function write(file, value) {
   fs.writeFileSync(temporary, `${JSON.stringify(value, null, 2)}\n`, { mode: 0o600 });
   fs.renameSync(temporary, file);
 }
-async function run(directory, args, sourceCommit, stateDirectory, onCommand, nativeInstallPackage) {
+async function run(directory, args, sourceCommit, stateDirectory, onCommand, nativeInstallPackage, uncachedWebBuild = false) {
   const command = nativePackageManager('pnpm');
   const options = { cwd: directory, stdio: 'inherit', shell: false, env: { ...process.env, NX_DAEMON:'false', AGLIT_PACKAGE_CD_SOURCE_COMMIT: sourceCommit } };
+  if (uncachedWebBuild) options.env.NX_SKIP_NX_CACHE = 'true';
   if (nativeInstallPackage) {
-    if (!['desktop-app','public-api'].includes(nativeInstallPackage)) throw Error('Native package install scope required');
+    if (!['desktop-app','public-api','web-app'].includes(nativeInstallPackage)) throw Error('Native package install scope required');
     const method = require('../../../scripts/deploy/pipeline-pnpm-import.cjs').packageImportMethod(nativeInstallPackage,process.platform);
     if (process.platform !== 'darwin' || method !== 'clone') throw Error('Native cloned package import required');
     const root=path.resolve(__dirname,'../../..');
@@ -402,7 +403,7 @@ async function release(config, target, retry, stopped, recovery = {}) {
       if (stopped()) { state.phase = 'waiting'; await save(); return result(); }
       if (!await admitBuild()) return result();
       console.log(`${target.id}: ${buildScript} ${sha}`);
-      await run(directory, ['--dir', target.package, 'run', buildScript], sha, config.stateDirectory, onCommand);
+      await run(directory, ['--dir', target.package, 'run', buildScript], sha, config.stateDirectory, onCommand, undefined, recovery.webBuildFromSource === true);
       if (recovery.stage === 'build') recoveredStage = true;
       state.phase = 'ready'; delete state.stage; await save();
     }
@@ -540,7 +541,7 @@ async function runPass(config,targets,options,stopped,onSource,packageSourceComm
             currentContext=freshBuild.assertActive(config,originalTarget,buildJournal,releaseSignature(config,originalTarget));
             target=currentContext.target; file=currentContext.stateFile;
           }
-          const freshOptions={packageSourceCommit,...(currentContext.record ? {stateFile:file,nativeInstall:true,...(currentContext.record.status === 'active' ? {sourceCommit:currentContext.executionSource} : {}),assertAdmission:()=>freshBuild.assertActive(config,originalTarget,buildJournal,releaseSignature(config,originalTarget))} : {})};
+          const freshOptions={packageSourceCommit,...(currentContext.record ? {stateFile:file,nativeInstall:true,...(currentContext.record.status === 'active' ? {sourceCommit:currentContext.executionSource,webBuildFromSource:target.id==='web-app'&&target.package==='packages/web-app'} : {}),assertAdmission:()=>freshBuild.assertActive(config,originalTarget,buildJournal,releaseSignature(config,originalTarget))} : {})};
           const deferred = recoveryJournal.deferred(target.id);
           const request = deferred ? storedRequest(deferred) : recoveries.get(target.id)?.request;
           if (request && (deferred || !options['--retry'])) {

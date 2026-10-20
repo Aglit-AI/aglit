@@ -54,8 +54,10 @@ export async function requestPackageCdBuild(c: Context) {
     const report = parsePackageCdReport(await kv.get(input.key) ?? ''), age = Date.now() - Date.parse(report.reportedAt);
     const target = report.targets.find(target => target.id === input.targetId), source = target?.buildCurrentSource;
     const sourceAge = source ? Date.now() - Date.parse(source.checkedAt) : Infinity;
+    const web = target?.id === 'web-app' && target.packageName === '@aglit-ai/web-app' && ['build', 'default'].includes(input.stage);
+    const supported = target && (web || target.id !== 'web-app' && ['@aglit-ai/desktop-app', '@aglit-ai/public-api'].includes(target.packageName));
     if (age < 0 || age > Math.max(120000, report.intervalSeconds * 3000) || sourceAge < 0 || sourceAge > 120000 ||
-        !target || !['@aglit-ai/desktop-app', '@aglit-ai/public-api'].includes(target.packageName) || target.buildCurrent || !source || source.sourceCommit !== input.buildSourceCommit ||
+        !target || !supported || target.buildCurrent || !source || source.sourceCommit !== input.buildSourceCommit ||
         !['attention', 'build-failed'].includes(target.phase) || target.sourceCommit !== input.sourceCommit || target.stage !== input.stage || target.failedAt !== input.failedAt ||
         JSON.stringify(target.stages) !== JSON.stringify(target.packageName === '@aglit-ai/desktop-app' ? ['canary', 'verify-canary', 'default', 'verify-production'] : ['default'])) return c.json({error: 'The source or held occurrence changed; refresh before building'}, 409);
     const retry = parsePackageCdRecoveryRequest(await kv.get(packageCdRecoveryKey(input.key, input.targetId)) ?? 'null');
