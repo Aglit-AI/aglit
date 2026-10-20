@@ -6138,9 +6138,23 @@ components:
       type: object
       additionalProperties: false
       required: [requestId, status, requestedAt]
+      oneOf:
+        - properties:
+            status: { const: running }
+          not:
+            anyOf:
+              - required: [completedAt]
+              - required: [reason]
+        - properties:
+            status: { type: string, enum: [deferred, completed] }
+          required: [completedAt]
+          not: { required: [reason] }
+        - properties:
+            status: { const: blocked }
+          required: [completedAt, reason]
       properties:
         requestId: { type: string, format: uuid }
-        status: { type: string, enum: [running, completed, blocked] }
+        status: { type: string, enum: [running, deferred, completed, blocked] }
         requestedAt: { type: string, format: date-time, maxLength: 32 }
         completedAt: { type: string, format: date-time, maxLength: 32 }
         reason: { type: string, enum: [interrupted, stale-state, source-changed, configuration-changed, retry-failed] }

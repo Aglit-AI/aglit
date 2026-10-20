@@ -43,7 +43,7 @@ export async function readPackageCdRecoveries(kv: KVNamespace, key: string, targ
   return Promise.all(targets.map(async target => {
     if (!target.recoverySupported && !target.recovery) return {targetId: target.id, available: false};
     try {
-      const request = parsePackageCdRecoveryRequest(await kv.get(packageCdRecoveryKey(key, target.id)));
+      const request = parsePackageCdRecoveryRequest(await kv.get(packageCdRecoveryKey(key, target.id)) ?? 'null');
       if (request && request.targetId !== target.id) throw Error('Invalid recovery scope');
       return {targetId: target.id, available: true, request};
     } catch { return {targetId: target.id, available: false}; }
@@ -61,7 +61,7 @@ export async function requestPackageCdRecovery(c: Context) {
   if (!kv) return c.json({error: 'Retry storage unavailable'}, 503);
   try {
     const key = packageCdRecoveryKey(input.key, input.targetId);
-    const previous = parsePackageCdRecoveryRequest(await kv.get(key));
+    const previous = parsePackageCdRecoveryRequest(await kv.get(key) ?? 'null');
     const {key: _key, ...binding} = input;
     if (previous?.requestId === input.requestId) {
       const {requestedAt: _time, ...original} = previous;
@@ -74,7 +74,7 @@ export async function requestPackageCdRecovery(c: Context) {
     if (age < 0 || age > Math.max(120000, report.intervalSeconds * 3000) || !target?.recoverySupported ||
         target.phase !== 'attention' || !sameFailure(input, target) ||
         input.stage !== 'build' && !target.stages?.includes(input.stage)) return c.json({error: 'The original runner or failed selection changed; refresh before retrying'}, 409);
-    if (previous && (sameFailure(previous, input) || target.recovery?.requestId !== previous.requestId || target.recovery.status === 'running' || target.recovery.reason === 'interrupted')) {
+    if (previous && (sameFailure(previous, input) || target.recovery?.requestId !== previous.requestId || ['running', 'deferred'].includes(target.recovery.status) || target.recovery.reason === 'interrupted')) {
       return c.json({error: 'Inspect the original retry outcome before requesting another'}, 409);
     }
     const request = parsePackageCdRecoveryRequest(JSON.stringify({...binding, requestedAt: new Date().toISOString()}));
@@ -92,7 +92,7 @@ export async function readEglitPackageCdRecovery(c: Context) {
   const kv = storage(c);
   if (!kv) return c.json({error: 'Retry storage unavailable'}, 503);
   try {
-    const request = parsePackageCdRecoveryRequest(await kv.get(packageCdRecoveryKey(packageCdRunner.key, target)));
+    const request = parsePackageCdRecoveryRequest(await kv.get(packageCdRecoveryKey(packageCdRunner.key, target)) ?? 'null');
     if (request && request.targetId !== target) throw Error('Invalid retry scope');
     return c.json(request);
   } catch { return c.json({error: 'Retry storage unavailable'}, 503); }
