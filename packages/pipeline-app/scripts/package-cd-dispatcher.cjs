@@ -395,9 +395,9 @@ function validatedWorkerBinding({ stateDirectory, owner, journal }) {
 /** One parent owns remote reports. Workers acquire their canonical package lane
  * in package-cd.cjs and must not publish remote reports. tick does not await any
  * live worker: a slow signing/upload workflow cannot delay other package polls. */
-function createPackageDispatcher({ configPath, scriptPath, stateDirectory, targets, publish = async () => {}, observe = async () => {}, onExit = async () => {}, onError = () => {}, workerEnv = baseEnv => baseEnv, workerArgs = [], intervalMs = 60000 }) {
+function createPackageDispatcher({ configPath, scriptPath, stateDirectory, targets, publish = async () => {}, observe = async () => {}, admit = async (_owner,configured) => configured.map(target=>target.id), onExit = async () => {}, onError = () => {}, workerEnv = baseEnv => baseEnv, workerArgs = [], intervalMs = 60000 }) {
   if (!path.isAbsolute(configPath || '') || !path.isAbsolute(scriptPath || '') || !Array.isArray(targets) || targets.length < 1 || targets.length > 32 || !Number.isSafeInteger(intervalMs) || intervalMs < 1000 || intervalMs > 3600000) throw Error('Invalid package dispatcher configuration');
-  for (const callback of [publish,observe,onExit,onError,workerEnv]) if (typeof callback !== 'function') throw Error('Package dispatcher callback required');
+  for (const callback of [publish,observe,admit,onExit,onError,workerEnv]) if (typeof callback !== 'function') throw Error('Package dispatcher callback required');
   const packageOwners = [...new Set(targets.map(canonicalPackageOwner))];
   if (!Array.isArray(workerArgs) || workerArgs.length > 4 || workerArgs.length % 2) throw Error('Invalid package worker selectors');
   const selectorFlags = new Set(), selectorIds = new Set();
@@ -412,7 +412,7 @@ function createPackageDispatcher({ configPath, scriptPath, stateDirectory, targe
   const inFlight = new Map(), lastStart = new Map();
   let stopping = false, timer, pendingTick, closed = false;
   const reportError = kind => { try { onError(kind); } catch { /* Never turn an observation into release replay. */ } };
-  async function startWorker(owner) {
+  async function startWorker(owner,selectedArgs) {
     const record = journal.begin(owner,coordinator);
     if (!record) return;
     lastStart.set(owner,Date.now());
@@ -436,7 +436,7 @@ function createPackageDispatcher({ configPath, scriptPath, stateDirectory, targe
     try {
       const environment = workerEnv({...process.env});
       if (!environment || typeof environment !== 'object' || Array.isArray(environment) || Object.entries(environment).some(([key,value]) => !key || /[=\0]/.test(key) || value !== undefined && (typeof value !== 'string' || value.includes('\0')))) throw Error('Invalid package worker environment');
-      child = spawn(process.execPath,[scriptPath,'--config',configPath,'--package-worker',owner,...workerArgs],{
+      child = spawn(process.execPath,[scriptPath,'--config',configPath,'--package-worker',owner,...selectedArgs],{
         stdio:'inherit',shell:false,windowsHide:true,
         env:{...environment,NX_DAEMON:'false',AGLIT_PACKAGE_CD_DISPATCH_ATTEMPT:record.id,AGLIT_PACKAGE_CD_PACKAGE_OWNER:owner},
       });
@@ -454,14 +454,27 @@ function createPackageDispatcher({ configPath, scriptPath, stateDirectory, targe
     if (stopping || closed) return;
     try { await observe(journal,packageOwners); } catch { reportError('source-observation-unavailable'); }
     if (stopping || closed) return;
-    for (const owner of packageOwners) {
-      if (stopping) break;
-      if (inFlight.has(owner)) continue;
+    await Promise.all(packageOwners.map(async owner=>{
+      if (stopping || inFlight.has(owner)) return;
       const current = journal.snapshot(owner);
-      if (current.active || current.notBefore > Date.now()) continue;
-      if (!current.pending && Date.now()-(lastStart.get(owner) || 0) < intervalMs) continue;
-      await startWorker(owner);
-    }
+      if (current.active || current.notBefore > Date.now()) return;
+      if (!current.pending && Date.now()-(lastStart.get(owner) || 0) < intervalMs) return;
+      const configured=targets.filter(target=>canonicalPackageOwner(target)===owner);
+      let selected;
+      try{selected=await admit(owner,configured,current);}catch{reportError('package-admission-unavailable');return;}
+      if(selected===false || Array.isArray(selected)&&selected.length===0)return;
+      if(!Array.isArray(selected)||new Set(selected).size!==selected.length||selected.some(id=>!configured.some(target=>target.id===id))||selected.length!==configured.length&&selected.length!==1){reportError('package-admission-unavailable');return;}
+      let selectedArgs=workerArgs;
+      if(selected.length!==configured.length){
+        const staticSelection=workerArgs.indexOf('--target'),staticRetry=workerArgs.indexOf('--retry');
+        if(staticSelection!==-1&&workerArgs[staticSelection+1]!==selected[0]||staticRetry!==-1&&workerArgs[staticRetry+1]!==selected[0]){reportError('package-admission-unavailable');return;}
+        if(staticSelection===-1)selectedArgs=[...workerArgs,'--target',selected[0]];
+      }
+      // Eligibility may await a bounded external review read. Recheck before
+      // allocating any attempt; draining never starts a newly eligible worker.
+      if(stopping||closed||inFlight.has(owner)||journal.snapshot(owner).active)return;
+      await startWorker(owner,selectedArgs);
+    }));
     try { await publish(journal); } catch { reportError('report-unavailable'); }
   }
   function tick() {

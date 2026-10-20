@@ -9,6 +9,7 @@ const { execFileSync, spawnSync, spawn } = require('node:child_process');
 const custody = require('./package-receipt-custody.cjs');
 const retention = require('./package-output-retention.cjs');
 const { nativePackageManager } = require('../../../scripts/deploy/native-package-manager.cjs');
+const {admittedMobileVersion}=require('../../../scripts/deploy/mobile-release-version.cjs');
 const root = path.resolve(__dirname, '../../..');
 const pkg = path.resolve(__dirname, '..');
 const git = (...args) => execFileSync('git', ['-c', 'core.fsmonitor=false', '-c', 'diff.autoRefreshIndex=false', ...args], { cwd: root, encoding: 'utf8', env: { ...process.env, GIT_OPTIONAL_LOCKS: '0', GIT_NO_LAZY_FETCH: '1' } }).trim();
@@ -82,7 +83,7 @@ async function main() {
     return;
   }
   const source = git('rev-parse', 'HEAD');
-  const version = JSON.parse(fs.readFileSync(path.join(pkg, 'package.json'))).version;
+  const version = admittedMobileVersion(root,source);
   const unchangedSource = () => {
     if (git('rev-parse', 'HEAD') !== source || git('status', '--porcelain', '--untracked-files=no')) throw Error('Mobile package source changed; preserve original artifacts and receipts.');
   };
@@ -91,6 +92,14 @@ async function main() {
   if (action === 'build') {
     if (git('status', '--porcelain', '--untracked-files=no')) throw Error('A committed source checkout is required.');
     for (const platform of targets) {
+      if(process.env.AGLIT_PACKAGE_CD_SOURCE_COMMIT!==undefined){
+        const previous=custody.read(path.join(stateDir,`mobile-app-${platform}-package.json`));
+        if(previous){
+          const built=JSON.parse(previous.bytes);custody.validateBuild(built);
+          const compare=require('../../../scripts/deploy/ios-release-window.cjs').compareVersion;
+          if(compare(version,built.version)<0)throw Error('Mobile marketing version is behind the retained package; preserve its original source policy');
+        }
+      }
       // Normal builds run the same one-item collector before allocating output.
       // Failed/unknown retention never creates a substitute deletion path.
       try { console.log(JSON.stringify(await retention.collect({ sourceRoot: root, platform, apply: true }))); }
@@ -128,6 +137,8 @@ async function main() {
           await run('android', ['--android-only', '--build-only', '--no-bump', '--fresh-version-code', '--skip-git', '--skip-clean'], operation);
           fs.mkdirSync(directory, { recursive: true });
           fs.copyFileSync(path.join(pkg, 'android/app/build/outputs/bundle/release/app-release.aab'), artifact, fs.constants.COPYFILE_EXCL);
+          const identity=require('./android-package-identity.cjs').readAndroidIdentity(artifact);
+          if(identity.version!==version)throw Error('Built AAB differs from its admitted marketing version');
         }
         const sha256 = await digest(artifact);
         unchangedSource();

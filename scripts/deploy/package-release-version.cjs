@@ -8,8 +8,8 @@ function continuousVersion(base,count){
  return parts.join('.');
 }
 function packageVersion(root,packageName,source,continuous=false){
- if(!['desktop-app','host-app'].includes(packageName)||!/^([a-f0-9]{40})$/.test(source))throw Error('release-version-source');
- const git=args=>execFileSync('git',args,{cwd:root,encoding:'utf8',stdio:['ignore','pipe','pipe'],timeout:60000,maxBuffer:65536}).trim();
+ if(!['desktop-app','host-app','mobile-app'].includes(packageName)||!/^([a-f0-9]{40})$/.test(source))throw Error('release-version-source');
+ const git=args=>execFileSync('git',args,{cwd:root,encoding:'utf8',stdio:['ignore','pipe','pipe'],timeout:60000,maxBuffer:65536,env:{...process.env,GIT_NO_REPLACE_OBJECTS:'1',GIT_NO_LAZY_FETCH:'1',GIT_OPTIONAL_LOCKS:'0'}}).trim();
  const manifest=JSON.parse(git(['show',`${source}:packages/${packageName}/package.json`]));
  if(!/^\d+\.\d+\.\d+$/.test(manifest.version))throw Error('release-version-source');
  if(!continuous)return manifest.version;
