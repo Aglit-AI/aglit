@@ -2953,7 +2953,7 @@ function AppShell({
 
   return (
     <div
-      className={`relative h-screen text-slate-900 dark:text-slate-100 overflow-hidden ${
+      className={`aglit-app-shell relative h-screen text-slate-900 dark:text-slate-100 overflow-hidden ${
         isMockChatSurface ? 'aglit-mock-app-background' : 'app-background'
       }`}
       style={appShellStyle}

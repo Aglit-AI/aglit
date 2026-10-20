@@ -4691,6 +4691,10 @@ html.aglit-mobile-webview-embed[data-aglit-mobile-chat-viewport="true"]:not(
 html.aglit-mobile-webview-embed[data-aglit-mobile-chat-viewport="true"]:not(
     [data-aglit-mobile-stream-fullscreen="true"]
   )
+  .aglit-app-shell,
+html.aglit-mobile-webview-embed[data-aglit-mobile-chat-viewport="true"]:not(
+    [data-aglit-mobile-stream-fullscreen="true"]
+  )
   .remote-chat-page,
 html.aglit-mobile-webview-embed[data-aglit-mobile-chat-viewport="true"]:not(
     [data-aglit-mobile-stream-fullscreen="true"]
