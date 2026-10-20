@@ -17,7 +17,8 @@ function writePublicUpdatePollEvent(profile, value) {
   queued++;
   const write = async () => {
     if (typeof profile !== 'string' || !path.isAbsolute(profile) || !value ||
-        !['desktop-app', 'host-app'].includes(value.package) || !repositories.has(value.repository) ||
+        !['desktop-app', 'host-app'].includes(value.package) ||
+        !(repositories.has(value.repository) && value.repository.includes('/' + value.package + '-release') || value.repository === null && value.outcome === 'owner-unavailable') ||
         !triggers.has(value.trigger) || !outcomes.has(value.outcome) ||
         !/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(value.cycleId) || !Number.isSafeInteger(value.scheduledAt) ||
         !Number.isSafeInteger(value.startedAt) || !Number.isSafeInteger(value.completedAt) && value.completedAt !== undefined ||

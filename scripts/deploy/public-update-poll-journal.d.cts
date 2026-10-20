@@ -7,7 +7,7 @@ export interface PublicUpdatePollEvent {
   completedAt?: number;
   installedVersion: string;
   installedSourceCommit?: string | null;
-  repository: string;
+  repository: string | null;
   outcome: 'started' | 'current' | 'available' | 'unavailable' | 'not-serving' | 'busy' | 'owner-unavailable';
   receiptVersion?: string;
   receiptSourceCommit?: string;

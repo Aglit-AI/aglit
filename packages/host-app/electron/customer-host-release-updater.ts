@@ -192,7 +192,7 @@ export function startHostReleasePolling(deps:{
     if(active||stopped.signal.aborted)return;
     active=true;
     const event={package:'host-app' as const,cycleId:randomUUID(),trigger,scheduledAt,startedAt:Date.now(),
-      installedVersion:deps.version,installedSourceCommit:deps.sourceCommit,repository:''};
+      installedVersion:deps.version,installedSourceCommit:deps.sourceCommit,repository:null as string|null};
     let lookupStarted=false,lookupCompleted=false;
     try {
       await deps.assertOwner();report({phase:'checking'});
