@@ -1,3 +1,4 @@
+import type {CustomerPublicReleaseCheck} from '../../host-setup-shared/src/contracts/customer-public-release-check';
 import fs from 'node:fs';
 import path from 'node:path';
 import { customerVmResourceLimits, parseCustomerVmResources } from '../../host-setup-shared/src/contracts/customer-vm-resources';
@@ -209,6 +210,13 @@ export function mountCustomerWindowsFirstPartySetup(deps: {
   const dispose = () => { closed = true; setup.cancel(); ipcMain.removeHandler('customer-first-party-setup'); };
   app.once('will-quit', dispose);
   return { platform: 'windows' as const, dispose,
+    verifyPublicRelease:async(data:{selector:CustomerPublicReleaseCheck;requestId:string;buildFingerprint?:string;observe?:true})=>{
+      assertRuntime();assertNoQualificationOwner();const state=await setup.getState(),draft=await choices.read();
+      if(state.vm.runtime?.state!=='ready'||!state.vm.configuration?.agentId||!draft)throw Error('Original configured Windows guest required');
+      const connection=await setup.getConnection(),result=await connection.verifyPublicRelease(data);
+      if(result.agentId!==state.vm.configuration.agentId||result.vmId!==connection.enrollment.vmId||result.provider!==draft.primaryProvider||result.model!==draft.model||acceptanceContract.canonical(draft)!==acceptanceContract.canonical(await choices.read()))throw Error('Original release verification configuration changed');
+      assertRuntime();assertNoQualificationOwner();return result;
+    },
     readDownloadObservation,
     inspectCurrentCustomerUpdate:() => { assertNoQualificationOwner();return setup.inspectCurrentCustomerUpdate(); },
     prepareCurrentCustomerUpdate:(producerSourceCommit:string,detach:() => Promise<void>) => { assertNoQualificationOwner();return setup.prepareCurrentCustomerUpdate(async () => {
