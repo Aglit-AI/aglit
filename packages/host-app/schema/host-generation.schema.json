@@ -19,6 +19,18 @@
     },
     {
       "$ref": "#/$defs/session"
+    },
+    {
+      "$ref": "#/$defs/ticketV2"
+    },
+    {
+      "$ref": "#/$defs/currentV2"
+    },
+    {
+      "$ref": "#/$defs/readyV2"
+    },
+    {
+      "$ref": "#/$defs/decisionV2"
     }
   ],
   "$defs": {
@@ -399,6 +411,695 @@
           ]
         }
       }
+    },
+    "ticketV2": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "kind",
+        "mode",
+        "requestId",
+        "capability",
+        "sourceCommit",
+        "version",
+        "receiptSha256",
+        "resourcesSha256",
+        "previousSource",
+        "previousPid",
+        "previousBirth",
+        "identitySha256",
+        "accountSha256",
+        "accountState"
+      ],
+      "properties": {
+        "kind": {
+          "const": "aglit-host-generation-ticket-v2"
+        },
+        "mode": {
+          "const": "vendor-customer"
+        },
+        "requestId": {
+          "$ref": "#/$defs/uuid"
+        },
+        "capability": {
+          "$ref": "#/$defs/digest"
+        },
+        "sourceCommit": {
+          "$ref": "#/$defs/sha"
+        },
+        "version": {
+          "$ref": "#/$defs/version"
+        },
+        "receiptSha256": {
+          "$ref": "#/$defs/digest"
+        },
+        "resourcesSha256": {
+          "$ref": "#/$defs/digest"
+        },
+        "previousSource": {
+          "$ref": "#/$defs/sha"
+        },
+        "previousPid": {
+          "type": "integer",
+          "minimum": 2
+        },
+        "previousBirth": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "identitySha256": {
+          "$ref": "#/$defs/digest"
+        },
+        "accountSha256": {
+          "$ref": "#/$defs/digest"
+        },
+        "accountState": {
+          "enum": [
+            "signed-in",
+            "signed-out"
+          ]
+        }
+      }
+    },
+    "currentV2": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "kind",
+        "requestId",
+        "sourceCommit",
+        "version",
+        "receiptSha256",
+        "resourcesSha256",
+        "previousSource",
+        "identitySha256",
+        "pid",
+        "birth",
+        "accountSha256",
+        "accountState"
+      ],
+      "properties": {
+        "kind": {
+          "const": "aglit-host-generation-current-v2"
+        },
+        "requestId": {
+          "$ref": "#/$defs/uuid"
+        },
+        "sourceCommit": {
+          "$ref": "#/$defs/sha"
+        },
+        "version": {
+          "$ref": "#/$defs/version"
+        },
+        "receiptSha256": {
+          "$ref": "#/$defs/digest"
+        },
+        "resourcesSha256": {
+          "$ref": "#/$defs/digest"
+        },
+        "previousSource": {
+          "$ref": "#/$defs/sha"
+        },
+        "identitySha256": {
+          "$ref": "#/$defs/digest"
+        },
+        "pid": {
+          "type": "integer",
+          "minimum": 2
+        },
+        "birth": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "accountSha256": {
+          "$ref": "#/$defs/digest"
+        },
+        "accountState": {
+          "enum": [
+            "signed-in",
+            "signed-out"
+          ]
+        }
+      }
+    },
+    "readyV2": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "kind",
+        "requestId",
+        "capability",
+        "sourceCommit",
+        "receiptSha256",
+        "resourcesSha256",
+        "identitySha256",
+        "pid",
+        "birth",
+        "phase",
+        "accountSha256",
+        "accountState"
+      ],
+      "properties": {
+        "kind": {
+          "const": "aglit-host-generation-ready-v2"
+        },
+        "requestId": {
+          "$ref": "#/$defs/uuid"
+        },
+        "capability": {
+          "$ref": "#/$defs/digest"
+        },
+        "sourceCommit": {
+          "$ref": "#/$defs/sha"
+        },
+        "receiptSha256": {
+          "$ref": "#/$defs/digest"
+        },
+        "resourcesSha256": {
+          "$ref": "#/$defs/digest"
+        },
+        "identitySha256": {
+          "$ref": "#/$defs/digest"
+        },
+        "pid": {
+          "type": "integer",
+          "minimum": 2
+        },
+        "birth": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "phase": {
+          "enum": [
+            "standby",
+            "active"
+          ]
+        },
+        "accountSha256": {
+          "$ref": "#/$defs/digest"
+        },
+        "accountState": {
+          "enum": [
+            "signed-in",
+            "signed-out"
+          ]
+        }
+      }
+    },
+    "decisionV2": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "kind",
+        "requestId",
+        "capability",
+        "action"
+      ],
+      "properties": {
+        "kind": {
+          "const": "aglit-host-generation-decision-v2"
+        },
+        "requestId": {
+          "$ref": "#/$defs/uuid"
+        },
+        "capability": {
+          "$ref": "#/$defs/digest"
+        },
+        "action": {
+          "enum": [
+            "commit",
+            "abort"
+          ]
+        }
+      }
+    },
+    "vendorWarm": {
+      "oneOf": [
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "requestId",
+            "sourceCommit",
+            "version",
+            "receiptSha256",
+            "previousPid",
+            "previousBirth",
+            "previousEnrollmentSha256",
+            "identity",
+            "phase",
+            "candidatePid",
+            "proofSha256",
+            "activeEnrollmentSha256"
+          ],
+          "properties": {
+            "kind": {
+              "const": "aglit-vendor-host-warm-v2"
+            },
+            "requestId": {
+              "$ref": "#/$defs/uuid"
+            },
+            "sourceCommit": {
+              "$ref": "#/$defs/sha"
+            },
+            "version": {
+              "$ref": "#/$defs/version"
+            },
+            "receiptSha256": {
+              "$ref": "#/$defs/digest"
+            },
+            "previousPid": {
+              "type": "integer",
+              "minimum": 2
+            },
+            "previousBirth": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 128
+            },
+            "previousEnrollmentSha256": {
+              "$ref": "#/$defs/digest"
+            },
+            "identity": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "vmId",
+                "restoreId",
+                "enrollmentIdentitySha256",
+                "bootSessionUuid",
+                "guestStateSha256",
+                "rootAgentId",
+                "generation",
+                "vm"
+              ],
+              "properties": {
+                "vmId": {
+                  "type": "string",
+                  "pattern": "^[A-Za-z0-9._-]{1,128}$"
+                },
+                "restoreId": {
+                  "$ref": "#/$defs/uuid"
+                },
+                "enrollmentIdentitySha256": {
+                  "$ref": "#/$defs/digest"
+                },
+                "bootSessionUuid": {
+                  "type": "string",
+                  "pattern": "^[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}$"
+                },
+                "guestStateSha256": {
+                  "$ref": "#/$defs/digest"
+                },
+                "rootAgentId": {
+                  "$ref": "#/$defs/uuid"
+                },
+                "generation": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "id",
+                    "pid",
+                    "sourceCommit",
+                    "fingerprint"
+                  ],
+                  "properties": {
+                    "id": {
+                      "type": "string",
+                      "pattern": "^[A-Za-z0-9._-]{1,128}$"
+                    },
+                    "pid": {
+                      "type": "integer",
+                      "minimum": 2
+                    },
+                    "sourceCommit": {
+                      "$ref": "#/$defs/sha"
+                    },
+                    "fingerprint": {
+                      "$ref": "#/$defs/digest"
+                    }
+                  }
+                },
+                "vm": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "pid",
+                    "birth",
+                    "configurationSha256",
+                    "plistSha256",
+                    "tartSha256"
+                  ],
+                  "properties": {
+                    "pid": {
+                      "type": "integer",
+                      "minimum": 2
+                    },
+                    "birth": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 128
+                    },
+                    "configurationSha256": {
+                      "$ref": "#/$defs/digest"
+                    },
+                    "plistSha256": {
+                      "$ref": "#/$defs/digest"
+                    },
+                    "tartSha256": {
+                      "$ref": "#/$defs/digest"
+                    }
+                  }
+                }
+              }
+            },
+            "phase": {
+              "const": "prepared"
+            },
+            "candidatePid": {
+              "type": "null"
+            },
+            "proofSha256": {
+              "type": "null"
+            },
+            "activeEnrollmentSha256": {
+              "type": "null"
+            }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "requestId",
+            "sourceCommit",
+            "version",
+            "receiptSha256",
+            "previousPid",
+            "previousBirth",
+            "previousEnrollmentSha256",
+            "identity",
+            "phase",
+            "candidatePid",
+            "proofSha256",
+            "activeEnrollmentSha256"
+          ],
+          "properties": {
+            "kind": {
+              "const": "aglit-vendor-host-warm-v2"
+            },
+            "requestId": {
+              "$ref": "#/$defs/uuid"
+            },
+            "sourceCommit": {
+              "$ref": "#/$defs/sha"
+            },
+            "version": {
+              "$ref": "#/$defs/version"
+            },
+            "receiptSha256": {
+              "$ref": "#/$defs/digest"
+            },
+            "previousPid": {
+              "type": "integer",
+              "minimum": 2
+            },
+            "previousBirth": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 128
+            },
+            "previousEnrollmentSha256": {
+              "$ref": "#/$defs/digest"
+            },
+            "identity": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "vmId",
+                "restoreId",
+                "enrollmentIdentitySha256",
+                "bootSessionUuid",
+                "guestStateSha256",
+                "rootAgentId",
+                "generation",
+                "vm"
+              ],
+              "properties": {
+                "vmId": {
+                  "type": "string",
+                  "pattern": "^[A-Za-z0-9._-]{1,128}$"
+                },
+                "restoreId": {
+                  "$ref": "#/$defs/uuid"
+                },
+                "enrollmentIdentitySha256": {
+                  "$ref": "#/$defs/digest"
+                },
+                "bootSessionUuid": {
+                  "type": "string",
+                  "pattern": "^[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}$"
+                },
+                "guestStateSha256": {
+                  "$ref": "#/$defs/digest"
+                },
+                "rootAgentId": {
+                  "$ref": "#/$defs/uuid"
+                },
+                "generation": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "id",
+                    "pid",
+                    "sourceCommit",
+                    "fingerprint"
+                  ],
+                  "properties": {
+                    "id": {
+                      "type": "string",
+                      "pattern": "^[A-Za-z0-9._-]{1,128}$"
+                    },
+                    "pid": {
+                      "type": "integer",
+                      "minimum": 2
+                    },
+                    "sourceCommit": {
+                      "$ref": "#/$defs/sha"
+                    },
+                    "fingerprint": {
+                      "$ref": "#/$defs/digest"
+                    }
+                  }
+                },
+                "vm": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "pid",
+                    "birth",
+                    "configurationSha256",
+                    "plistSha256",
+                    "tartSha256"
+                  ],
+                  "properties": {
+                    "pid": {
+                      "type": "integer",
+                      "minimum": 2
+                    },
+                    "birth": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 128
+                    },
+                    "configurationSha256": {
+                      "$ref": "#/$defs/digest"
+                    },
+                    "plistSha256": {
+                      "$ref": "#/$defs/digest"
+                    },
+                    "tartSha256": {
+                      "$ref": "#/$defs/digest"
+                    }
+                  }
+                }
+              }
+            },
+            "phase": {
+              "const": "committed"
+            },
+            "candidatePid": {
+              "type": "integer",
+              "minimum": 2
+            },
+            "proofSha256": {
+              "$ref": "#/$defs/digest"
+            },
+            "activeEnrollmentSha256": {
+              "type": "null"
+            }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "requestId",
+            "sourceCommit",
+            "version",
+            "receiptSha256",
+            "previousPid",
+            "previousBirth",
+            "previousEnrollmentSha256",
+            "identity",
+            "phase",
+            "candidatePid",
+            "proofSha256",
+            "activeEnrollmentSha256"
+          ],
+          "properties": {
+            "kind": {
+              "const": "aglit-vendor-host-warm-v2"
+            },
+            "requestId": {
+              "$ref": "#/$defs/uuid"
+            },
+            "sourceCommit": {
+              "$ref": "#/$defs/sha"
+            },
+            "version": {
+              "$ref": "#/$defs/version"
+            },
+            "receiptSha256": {
+              "$ref": "#/$defs/digest"
+            },
+            "previousPid": {
+              "type": "integer",
+              "minimum": 2
+            },
+            "previousBirth": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 128
+            },
+            "previousEnrollmentSha256": {
+              "$ref": "#/$defs/digest"
+            },
+            "identity": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "vmId",
+                "restoreId",
+                "enrollmentIdentitySha256",
+                "bootSessionUuid",
+                "guestStateSha256",
+                "rootAgentId",
+                "generation",
+                "vm"
+              ],
+              "properties": {
+                "vmId": {
+                  "type": "string",
+                  "pattern": "^[A-Za-z0-9._-]{1,128}$"
+                },
+                "restoreId": {
+                  "$ref": "#/$defs/uuid"
+                },
+                "enrollmentIdentitySha256": {
+                  "$ref": "#/$defs/digest"
+                },
+                "bootSessionUuid": {
+                  "type": "string",
+                  "pattern": "^[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}$"
+                },
+                "guestStateSha256": {
+                  "$ref": "#/$defs/digest"
+                },
+                "rootAgentId": {
+                  "$ref": "#/$defs/uuid"
+                },
+                "generation": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "id",
+                    "pid",
+                    "sourceCommit",
+                    "fingerprint"
+                  ],
+                  "properties": {
+                    "id": {
+                      "type": "string",
+                      "pattern": "^[A-Za-z0-9._-]{1,128}$"
+                    },
+                    "pid": {
+                      "type": "integer",
+                      "minimum": 2
+                    },
+                    "sourceCommit": {
+                      "$ref": "#/$defs/sha"
+                    },
+                    "fingerprint": {
+                      "$ref": "#/$defs/digest"
+                    }
+                  }
+                },
+                "vm": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "pid",
+                    "birth",
+                    "configurationSha256",
+                    "plistSha256",
+                    "tartSha256"
+                  ],
+                  "properties": {
+                    "pid": {
+                      "type": "integer",
+                      "minimum": 2
+                    },
+                    "birth": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 128
+                    },
+                    "configurationSha256": {
+                      "$ref": "#/$defs/digest"
+                    },
+                    "plistSha256": {
+                      "$ref": "#/$defs/digest"
+                    },
+                    "tartSha256": {
+                      "$ref": "#/$defs/digest"
+                    }
+                  }
+                }
+              }
+            },
+            "phase": {
+              "const": "active"
+            },
+            "candidatePid": {
+              "type": "integer",
+              "minimum": 2
+            },
+            "proofSha256": {
+              "$ref": "#/$defs/digest"
+            },
+            "activeEnrollmentSha256": {
+              "$ref": "#/$defs/digest"
+            }
+          }
+        }
+      ]
     }
   }
 }

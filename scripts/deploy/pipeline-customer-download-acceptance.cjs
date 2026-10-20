@@ -80,7 +80,7 @@ function installed(scope,receipt){
  for(const file of [app,resources]){const s=fs.lstatSync(file);need(s.isDirectory()&&!s.isSymbolicLink()&&samePath(fs.realpathSync(file),file));}
  const entryFile=path.join(resources,'customer-host-entry.json'),asar=path.join(resources,'app.asar');
  need(hashFile(entryFile)===scope.candidate.entrySha256&&hashFile(asar)===scope.candidate.asarSha256&&hashFile(executable)===scope.candidate.executableSha256,'Actual installed final payload changed');
- const entry=JSON.parse(fs.readFileSync(entryFile,'utf8'));need(contract.matches(require('./customer-controller-entry.schema.json'),entry));need(entry.sourceCommit===scope.candidate.sourceCommit&&entry.version===scope.candidate.versionString);
+ const entry=JSON.parse(fs.readFileSync(entryFile,'utf8')),entrySchema=process.platform==='darwin'&&entry.kind==='aglit-customer-controller-entry-v2'?require('./customer-controller-entry-v2.schema.json'):require('./customer-controller-entry.schema.json');need(contract.matches(entrySchema,entry));need(entry.sourceCommit===scope.candidate.sourceCommit&&entry.version===scope.candidate.versionString);
  if(process.platform==='darwin'){
   execFileSync('/usr/bin/codesign',['--verify','--deep','--strict','--all-architectures','-R','=identifier "ai.aglit.desktop" and anchor apple generic and certificate leaf[subject.OU] = "8DVJD3J343"',app],{stdio:'ignore',timeout:120000});
   need(execFileSync('/usr/sbin/spctl',['--status'],{encoding:'utf8',timeout:10000}).trim()==='assessments enabled');
@@ -173,12 +173,14 @@ async function collect(args,physical=false){
  activeScope(ctx);installed(scope,ctx.receipt);
  const secondLauncher=ctx.platform==='mac'?await launch('/usr/bin/open',['-W','-n',scope.appPath]):await launch(path.join(scope.appPath,'Aglit AI.exe'),[]);
  const second=await observeRun(ctx,scope,'reopen',secondLauncher);const exit=await settled(secondLauncher);need(exit.code===0&&!exit.signal,'Ordinary original host reopen closure unconfirmed');
- contract.complete(second.journal.rows);const guestRows=second.journal.rows.filter(e=>e.event==='guest');
- const factory=ctx.platform==='mac'?require('./customer-download-factory-dependency.cjs').admit(ctx.qualificationDirectory,{archiveSha256:guestRows[0].payload.factoryArchiveSha256,checkpointSha256:guestRows[0].payload.factoryCheckpointSha256}):null;
+ contract.complete(second.journal.rows);const guestRows=second.journal.rows.filter(e=>e.event==='guest'),vendor=guestRows[0].kind==='aglit-customer-native-product-event-v2';
+ need(guestRows.every(row=>(row.kind==='aglit-customer-native-product-event-v2')===vendor)&&(!vendor||ctx.platform==='mac'),'Native guest acceptance families differ');
+ if(vendor){const binding=installed(scope,ctx.receipt),entry=JSON.parse(fs.readFileSync(path.join(binding.resources,'customer-host-entry.json'),'utf8'));need(hashFile(path.join(binding.resources,'customer-host-entry.json'))===binding.entrySha256&&entry.kind==='aglit-customer-controller-entry-v2'&&entry.setupSource==='official-vendor-image','Signed vendor setup entry required');}
+ const dependency=vendor?{vendor:contract.vendorGuest(guestRows[0].payload)}:{factory:ctx.platform==='mac'?require('./customer-download-factory-dependency.cjs').admit(ctx.qualificationDirectory,{archiveSha256:guestRows[0].payload.factoryArchiveSha256,checkpointSha256:guestRows[0].payload.factoryCheckpointSha256}):null};
  const checkedAt=second.closedAt;
  write(path.join(ctx.recordRoot,'events.json'),second.journal.rows);
  const processRows=[first,second].map(({journal,...native})=>native);
- write(path.join(ctx.recordRoot,'native-observation.json'),{kind:'aglit-native-final-installer-observation-v1',core:ctx.core,coreSha256:ctx.coreSha256,scopeId:scope.scopeId,activeReceiptSha256:active.sha256,nativeJournalSha256:second.journal.sha256,processes:processRows,installerTrace:traceReceipt??null,installerLaunch:installerObservation,factory,checkedAt});
+ write(path.join(ctx.recordRoot,'native-observation.json'),{kind:vendor?'aglit-native-final-installer-observation-v2':'aglit-native-final-installer-observation-v1',core:ctx.core,coreSha256:ctx.coreSha256,scopeId:scope.scopeId,activeReceiptSha256:active.sha256,nativeJournalSha256:second.journal.sha256,processes:processRows,installerTrace:traceReceipt??null,installerLaunch:installerObservation,...dependency,checkedAt});
  // The root maintenance owner, not this producer, restores the original profile,
  // app and enrollment. Keep native proof frozen while waiting for its actual result.
  const deadline=Date.now()+30*60000;let restored;
@@ -186,7 +188,7 @@ async function collect(args,physical=false){
  need(restored?.receipt.phase==='restored'&&restored.receipt.nativeEventJournalSha256===second.journal.sha256,'Actual original-scope restoration and native journal preservation required');
  need(canonical(restored.receipt.candidate)===canonical(scope.candidate)&&restored.receipt.checkpointSha256===scope.checkpointSha256&&restored.receipt.helperSourceSha256===scope.helperSourceSha256);
  const worker=processIdentity(process.pid);
- write(path.join(ctx.recordRoot,'receipt.json'),{version:1,kind:'aglit-native-final-installer-acceptance-v1',coreSha256:ctx.coreSha256,scopeId:scope.scopeId,observationSha256:hash(privateBytes(path.join(ctx.recordRoot,'native-observation.json'))),eventsSha256:hash(privateBytes(path.join(ctx.recordRoot,'events.json'))),restoredReceiptSha256:restored.sha256,producerSource:ctx.job.sha,producerPid:process.pid,producerBirthDigest:worker.birthDigest,inputSha256:ctx.inputSha256,installerSha256:ctx.candidate.installerSha256,checkedAt});
+ write(path.join(ctx.recordRoot,'receipt.json'),{version:vendor?2:1,kind:vendor?'aglit-native-final-installer-acceptance-v2':'aglit-native-final-installer-acceptance-v1',coreSha256:ctx.coreSha256,scopeId:scope.scopeId,observationSha256:hash(privateBytes(path.join(ctx.recordRoot,'native-observation.json'))),eventsSha256:hash(privateBytes(path.join(ctx.recordRoot,'events.json'))),restoredReceiptSha256:restored.sha256,producerSource:ctx.job.sha,producerPid:process.pid,producerBirthDigest:worker.birthDigest,inputSha256:ctx.inputSha256,installerSha256:ctx.candidate.installerSha256,checkedAt});
  await admit(args,physical);
 }
 function admitInstallerLineage(ctx,observation,receipt,events){
@@ -210,12 +212,13 @@ async function admit(args,physical=false){
  const ctx=context(args,physical);directory(ctx.recordRoot);
  const receiptBytes=privateBytes(path.join(ctx.recordRoot,'receipt.json')),r=JSON.parse(receiptBytes);
  closed(r,['version','kind','coreSha256','scopeId','observationSha256','eventsSha256','restoredReceiptSha256','producerSource','producerPid','producerBirthDigest','inputSha256','installerSha256','checkedAt']);
- need(r.version===1&&r.kind==='aglit-native-final-installer-acceptance-v1'&&r.coreSha256===ctx.coreSha256&&r.producerSource===ctx.job.sha&&r.inputSha256===ctx.inputSha256&&r.installerSha256===ctx.candidate.installerSha256&&Number.isSafeInteger(r.checkedAt)&&r.checkedAt>0&&r.checkedAt<=Date.now()&&Number.isSafeInteger(r.producerPid)&&r.producerPid>1&&/^[a-f0-9]{64}$/.test(r.producerBirthDigest));
+ const vendor=r.version===2;need((r.version===1&&r.kind==='aglit-native-final-installer-acceptance-v1'||vendor&&ctx.platform==='mac'&&r.kind==='aglit-native-final-installer-acceptance-v2')&&r.coreSha256===ctx.coreSha256&&r.producerSource===ctx.job.sha&&r.inputSha256===ctx.inputSha256&&r.installerSha256===ctx.candidate.installerSha256&&Number.isSafeInteger(r.checkedAt)&&r.checkedAt>0&&r.checkedAt<=Date.now()&&Number.isSafeInteger(r.producerPid)&&r.producerPid>1&&/^[a-f0-9]{64}$/.test(r.producerBirthDigest));
  const intent=JSON.parse(privateBytes(path.join(ctx.recordRoot,'intent.json')));closed(intent,['kind','coreSha256','scopeId','activeReceiptSha256','startedAt']);need(intent.kind==='aglit-native-final-installer-acceptance-intent-v1'&&intent.coreSha256===ctx.coreSha256&&intent.scopeId===r.scopeId&&/^[a-f0-9]{64}$/.test(intent.activeReceiptSha256)&&Number.isSafeInteger(intent.startedAt)&&intent.startedAt>0);
  const observationBytes=privateBytes(path.join(ctx.recordRoot,'native-observation.json')),eventsBytes=privateBytes(path.join(ctx.recordRoot,'events.json'));need(hash(observationBytes)===r.observationSha256&&hash(eventsBytes)===r.eventsSha256);
  const observation=JSON.parse(observationBytes),events=JSON.parse(eventsBytes);contract.complete(events);
- closed(observation,['kind','core','coreSha256','scopeId','activeReceiptSha256','nativeJournalSha256','processes','installerTrace','installerLaunch','factory','checkedAt']);
- need(observation.kind==='aglit-native-final-installer-observation-v1'&&canonical(observation.core)===canonical(ctx.core)&&observation.coreSha256===ctx.coreSha256&&observation.scopeId===r.scopeId&&observation.activeReceiptSha256===intent.activeReceiptSha256&&observation.checkedAt===r.checkedAt);
+ need(events.filter(e=>e.event==='guest').every(row=>(row.kind==='aglit-customer-native-product-event-v2')===vendor),'Receipt and native guest acceptance families differ');
+ closed(observation,['kind','core','coreSha256','scopeId','activeReceiptSha256','nativeJournalSha256','processes','installerTrace','installerLaunch',vendor?'vendor':'factory','checkedAt']);
+ need(observation.kind===(vendor?'aglit-native-final-installer-observation-v2':'aglit-native-final-installer-observation-v1')&&canonical(observation.core)===canonical(ctx.core)&&observation.coreSha256===ctx.coreSha256&&observation.scopeId===r.scopeId&&observation.activeReceiptSha256===intent.activeReceiptSha256&&observation.checkedAt===r.checkedAt);
  const restored=readMaintenance(r.scopeId);need(restored.sha256===r.restoredReceiptSha256&&restored.receipt.phase==='restored'&&restored.receipt.nativeEventJournalSha256===observation.nativeJournalSha256&&restored.receipt.candidate.sourceCommit===ctx.job.sha&&restored.receipt.candidate.sourceTree===ctx.sourceTree&&restored.receipt.candidate.inputSha256===ctx.inputSha256&&restored.receipt.candidate.installerSha256===ctx.candidate.installerSha256&&restored.receipt.coordinator.pid===r.producerPid&&restored.receipt.coordinator.birthDigest===r.producerBirthDigest);
  need(observation.nativeJournalSha256===hash(events.map(e=>canonical(e)+'\n').join(''))&&Array.isArray(observation.processes)&&observation.processes.length===2);
  for(const [index,run]of observation.processes.entries()){
@@ -228,8 +231,8 @@ async function admit(args,physical=false){
  }
  if(ctx.platform==='mac'){
   need(observation.installerLaunch===null&&observation.installerTrace===null);
-  const guest=events.find(e=>e.event==='guest').payload,dependency=require('./customer-download-factory-dependency.cjs').admit(ctx.qualificationDirectory,{archiveSha256:guest.factoryArchiveSha256,checkpointSha256:guest.factoryCheckpointSha256});
-  need(canonical(dependency)===canonical(observation.factory));
+  const guest=events.find(e=>e.event==='guest').payload,dependency=vendor?contract.vendorGuest(guest):require('./customer-download-factory-dependency.cjs').admit(ctx.qualificationDirectory,{archiveSha256:guest.factoryArchiveSha256,checkpointSha256:guest.factoryCheckpointSha256});
+  need(canonical(dependency)===canonical(vendor?observation.vendor:observation.factory));
  }else{
   admitInstallerLineage(ctx,observation,r,events);
 

@@ -158,8 +158,8 @@ async function release({root,output,run}){
  need(/^[a-f0-9-]{36}$/.test(jobId)&&path.isAbsolute(output)&&fs.realpathSync(output)===output,'Original private customer job required');
  const git=args=>execFileSync('git',args,{cwd:root,encoding:'utf8',timeout:30000,stdio:['ignore','pipe','ignore']}).trim();
  need(git(['rev-parse','HEAD'])===source&&!git(['status','--porcelain','--untracked-files=no']),'Clean frozen customer source required');
- const sourceTree=git(['rev-parse','HEAD^{tree}']),version=JSON.parse(fs.readFileSync(path.join(root,'packages/host-app/package.json'))).version;
- const selected=producer.select(config,platform,source,sourceTree,version),frozen=authorization.customerDownloadProducer;
+ const sourceTree=git(['rev-parse','HEAD^{tree}']),baseVersion=JSON.parse(fs.readFileSync(path.join(root,'packages/host-app/package.json'))).version;
+ const selected=producer.select(config,platform,source,sourceTree,baseVersion),version=selected?.summary.versionString,frozen=authorization.customerDownloadProducer;
  need(selected&&frozen&&frozen.platform===platform&&frozen.sourceCommit===source&&frozen.versionString===version&&frozen.inputSha256===selected.inputSha256&&frozen.storage==='r2','Protected customer producer differs from the queued source');
  need(producer.adapterAvailable(root),'Final installer native acceptance producer is not connected');
  const job={id:jobId,sha:source,resourceId:resource,customerDownloadProducer:frozen};
@@ -168,10 +168,13 @@ async function release({root,output,run}){
  persist(intentFile,intent,true);
  const authorize=async()=>{const a=await authorizePipelineRelease();need(a?.authorized===true&&a.jobId===jobId&&a.sourceSha===source&&a.resourceId===resource&&producer.canonical(a.customerDownloadProducer)===producer.canonical(frozen),'Original customer release lease changed');};
  await require('./pipeline-host-producer.cjs').admitInputs(selected.producer);await authorize();
- const resourceKeys=['AGLIT_CUSTOMER_GUEST_BASELINE_MANIFEST','AGLIT_CUSTOMER_FLEET_PUBLIC_KEYS','AGLIT_CUSTOMER_MAC_FACTORY_BUNDLE_MANIFEST','AGLIT_CUSTOMER_RESTORE_HELPER_MANIFEST','AGLIT_CUSTOMER_WINDOWS_GUEST_BASELINE_MANIFEST','AGLIT_CUSTOMER_WINDOWS_GUEST_ARCHIVE','AGLIT_CUSTOMER_GUEST_RELEASE_TRUST'];
+ const resourceKeys=['AGLIT_CUSTOMER_GUEST_BASELINE_MANIFEST','AGLIT_CUSTOMER_MAC_GUEST_ARCHIVE','AGLIT_CUSTOMER_FLEET_PUBLIC_KEYS','AGLIT_CUSTOMER_MAC_FACTORY_BUNDLE_MANIFEST','AGLIT_CUSTOMER_VENDOR_BOOTSTRAP_MANIFEST','AGLIT_CUSTOMER_RESTORE_HELPER_MANIFEST','AGLIT_CUSTOMER_WINDOWS_GUEST_BASELINE_MANIFEST','AGLIT_CUSTOMER_WINDOWS_GUEST_ARCHIVE','AGLIT_CUSTOMER_GUEST_RELEASE_TRUST'];
  need(!resourceKeys.some(key=>process.env[key]&&!Object.hasOwn(selected.producer.inputs,key)),'Unbound inherited customer resource input denied');
+ need(!Object.hasOwn(process.env,'AGLIT_CUSTOMER_SETUP_SOURCE')||process.env.AGLIT_CUSTOMER_SETUP_SOURCE===selected.producer.setupSource,'Unbound inherited customer setup mode denied');
  need(!['SKIP_CODE_SIGNING','APPLE_SKIP_NOTARIZE','AGLIT_MANAGED_PLAIN_FILES','AGLIT_DESKTOP_DIST_SOURCE'].some(key=>(process.env[key]||'').trim()),'Existing native signing policy cannot be bypassed');
  const env=Object.fromEntries(Object.entries(selected.producer.inputs).map(([k,v])=>[k,v.path]));
+ if(selected.producer.setupSource)env.AGLIT_CUSTOMER_SETUP_SOURCE=selected.producer.setupSource;
+ if(platform==='mac'&&selected.producer.setupSource==='official-vendor-image')env.AGLIT_PACKAGE_CD_SOURCE_COMMIT=source;
  if(platform==='mac'){env.APPLE_NOTARY_PROFILE=selected.producer.notaryProfile;env.CSC_NAME=selected.producer.publisherIdentity.slice('Developer ID Application: '.length);}
  else if(selected.producer.windowsPublisher){env.AGLIT_CUSTOMER_WINDOWS_PUBLISHER_SUBJECT=selected.producer.windowsPublisher.subject;env.AGLIT_CUSTOMER_WINDOWS_CERTIFICATE_THUMBPRINT=selected.producer.windowsPublisher.certificateThumbprint;}
  const unsigned=platform==='win'&&!selected.producer.windowsPublisher;

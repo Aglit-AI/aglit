@@ -164,7 +164,7 @@
           "pattern": "^[0-9a-f]{40}$"
         },
         "schemaSha256": {
-          "const": "40b613a0618c5c74f9d61bdd26a4aaad3c790606c98e2da7c6070b493acdbe86"
+          "const": "4abe7eaa7428bc81c02ac9833a3c2971ef6c113c4b8cdf3a23cd88d929169a30"
         },
         "vncHelperSha256": {
           "type": "string",

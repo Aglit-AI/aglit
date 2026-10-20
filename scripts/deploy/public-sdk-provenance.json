@@ -1,0 +1,54 @@
+{
+  "kind": "aglit-public-sdk-provenance-v1",
+  "package": "@aglit-ai/sdk",
+  "version": "0.1.10",
+  "registryTarball": {
+    "url": "https://registry.npmjs.org/@aglit-ai/sdk/-/sdk-0.1.10.tgz",
+    "bytes": 47563,
+    "sha256": "7076b832a1da78a762f11864ca01c21ebd024028a101772a4e6663cdb3c084a2",
+    "integrity": "sha512-BIHh86iIJ9UnobaaKES2rbULIV7g5Ig1g4B/foZ1/H+dwhYwOPAmVj7k2Z000MsyDEk2FSu7AExD7vKjdn4U/w=="
+  },
+  "publishedFiles": {
+    "LICENSE": {
+      "bytes": 2615,
+      "sha256": "05b415c87e02e574ffca52cdf8283454695dbe069b6382f727a5e42f6200b9ec"
+    },
+    "package.json": {
+      "bytes": 1660,
+      "sha256": "b7c186c2fc5f82676c0f62240ea5aab8f1a5ff10286c3280c537200423bebe1b",
+      "body": "{\n  \"name\": \"@aglit-ai/sdk\",\n  \"version\": \"0.1.10\",\n  \"private\": false,\n  \"description\": \"Aglit AI SDK helpers + OpenAPI-driven client generation entrypoints\",\n  \"author\": \"Aglit AI <support@aglit.ai>\",\n  \"license\": \"Aglit AI Commercial License\",\n  \"main\": \"dist/index.js\",\n  \"types\": \"dist/index.d.ts\",\n  \"type\": \"commonjs\",\n  \"files\": [\n    \"dist\",\n    \"README.md\",\n    \"LICENSE\",\n    \"examples\"\n  ],\n  \"scripts\": {\n    \"build\": \"node scripts/build-production.js\",\n    \"build:dev\": \"tsc\",\n    \"dev\": \"tsc --watch\",\n    \"type-check\": \"tsc --noEmit\",\n    \"clean\": \"rm -rf dist\",\n    \"test\": \"npm run test:examples\",\n    \"generate:clients\": \"node scripts/generate-openapi-client.js\",\n    \"generate:all\": \"node scripts/generate-all-clients.js\",\n    \"generate:languages\": \"node scripts/generate-clients.js\",\n    \"test:examples\": \"SERVER_PORT=49217 node examples/run-all.js\",\n    \"deploy\": \"node scripts/deploy.js\",\n    \"publish:go\": \"node scripts/publish-go.js\"\n  },\n  \"dependencies\": {\n    \"@aglit-ai/types\": \"workspace:*\"\n  },\n  \"devDependencies\": {\n    \"@openapitools/openapi-generator-cli\": \"^2.25.2\",\n    \"@types/uuid\": \"^11.0.0\",\n    \"esbuild\": \"^0.23.0\",\n    \"javascript-obfuscator\": \"^4.1.1\",\n    \"openai\": \"^4.104.0\",\n    \"prettier\": \"^3.6.2\",\n    \"typescript\": \"^5.5.4\"\n  },\n  \"keywords\": [\n    \"aglit-ai\",\n    \"sdk\",\n    \"tool-builder\",\n    \"automation\"\n  ],\n  \"homepage\": \"https://github.com/Aglit-AI/monorepo/tree/main/packages/sdk\",\n  \"bugs\": {\n    \"url\": \"https://github.com/Aglit-AI/monorepo/issues\"\n  },\n  \"repository\": {\n    \"type\": \"git\",\n    \"url\": \"https://github.com/Aglit-AI/monorepo\"\n  },\n  \"publishConfig\": {\n    \"access\": \"public\"\n  }\n}\n"
+    }
+  },
+  "rules": [
+    {
+      "role": "sdk-commercial-license-contact",
+      "sourcePath": "packages/sdk/LICENSE",
+      "publishedMember": "package/LICENSE",
+      "context": "or contact: licensing@aglit.ai",
+      "contextSha256": "12e6655d3737bfdb86b7e9218efc2cf08701f56c76d5c1934a91195d9dbec9cd",
+      "matchOffset": 12,
+      "matchBytes": 18,
+      "matchSha256": "1555f7262629017ae98c47fb7561624fd2de5bca705985e179eea848df995887"
+    },
+    {
+      "role": "sdk-license-question-contact",
+      "sourcePath": "packages/sdk/LICENSE",
+      "publishedMember": "package/LICENSE",
+      "context": "For questions about licensing, contact: licensing@aglit.ai",
+      "contextSha256": "35ce82e3daffa60f66ad50c3466072442f0c8adf203d5e79f58571f9cf0fed43",
+      "matchOffset": 40,
+      "matchBytes": 18,
+      "matchSha256": "1555f7262629017ae98c47fb7561624fd2de5bca705985e179eea848df995887"
+    },
+    {
+      "role": "sdk-package-author-contact",
+      "sourcePath": "packages/sdk/package.json",
+      "publishedMember": "package/package.json",
+      "context": "\"author\": \"Aglit AI <support@aglit.ai>\"",
+      "contextSha256": "e4097b93660434f8873d259d00653a1cb0e49e04f121378c08d2a62bdd950755",
+      "matchOffset": 21,
+      "matchBytes": 16,
+      "matchSha256": "9dd4471ff7b79193631016c07abfcdc2ce60e91523742c8f5984df12ec6435c3"
+    }
+  ]
+}

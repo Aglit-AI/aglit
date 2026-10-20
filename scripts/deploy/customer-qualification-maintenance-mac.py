@@ -264,7 +264,21 @@ def app_admission(app, source, candidate=None):
     entry_path = app / 'Contents/Resources/customer-host-entry.json'
     entry_raw = file_bytes(entry_path, uid=os.lstat(entry_path).st_uid, private=False)
     entry = load(entry_raw)
-    need(entry.get('kind') == 'aglit-customer-controller-entry-v1' and entry.get('sourceCommit') == source)
+    if entry.get('kind') == 'aglit-customer-controller-entry-v2':
+        expected = {'kind': 'aglit-customer-controller-entry-v2',
+                    'runtimeMode': 'production', 'managedIdentity': False,
+                    'anywhereAccessDefault': False, 'guestActivationDefault': False,
+                    'modelExecution': 'guest', 'setupAuthentication': 'native-local-os-owner',
+                    'hostTaskRuntime': False, 'setupSource': 'official-vendor-image',
+                    'hostUpdateProtocol': 'warm-generation-v2'}
+        closed(entry, set(expected) | {'sourceCommit', 'version'})
+        need(all(type(entry[key]) is type(value) and entry[key] == value
+                 for key, value in expected.items()) and
+             isinstance(entry.get('version'), str) and
+             re.fullmatch(r'\d+\.\d+\.\d+', entry['version']))
+    else:
+        need(entry.get('kind') == 'aglit-customer-controller-entry-v1')
+    need(entry.get('sourceCommit') == source)
     result = {'executable': str(executable), 'executableSha256': digest_file(executable),
               'entrySha256': sha(entry_raw), 'asarSha256': digest_file(app / 'Contents/Resources/app.asar', 1024 ** 3)}
     if candidate:

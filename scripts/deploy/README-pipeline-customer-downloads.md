@@ -35,7 +35,18 @@ its return value grants no acceptance. Subsequent read-only `admit()` calls must
 admit the same original receipt before writes, before latest and on recovery.
 An arbitrary JSON hash or `reviewed-customer-e2e` marker is not qualification.
 The existing Windows publisher's marker is passed only after this real admission.
-Existing factory first/cold proof remains a separately verified dependency.
+Factory-mode v1 acceptance retains its separately verified first/cold dependency.
+Fresh vendor-image mode uses explicit v2 guest events and acceptance records: the
+signed entry must select `official-vendor-image`, the pinned Cirrus image digest
+and original native bootstrap receipt must agree with the owned guest, and both
+ordinary launches must preserve that provenance. This mode requires Codex and
+the same real runtime, decoded video, authenticated browser input and cleanup
+proofs. It neither consumes nor fabricates a factory qualification receipt.
+
+Only fresh vendor-image Mac recipes use the existing Package CD version derived
+from the complete history of the exact frozen source commit. The observer,
+queued input fingerprint, native build and R2 publication use that same version;
+historical factory and Windows recipes retain their prior version semantics.
 
 Each job builds in its original platform's exclusive source lane. The separate
 native byte verifier receives no signing, GitHub or deployment credentials. Its

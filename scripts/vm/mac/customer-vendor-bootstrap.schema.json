@@ -1,0 +1,397 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Fresh official vendor VM local native bootstrap",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "kind",
+    "installationId",
+    "hostBinding",
+    "vmId",
+    "imageDigest",
+    "expectedMac",
+    "expectedSerial",
+    "hostPublicKey",
+    "password"
+  ],
+  "properties": {
+    "kind": {
+      "const": "aglit-customer-vendor-bootstrap-input-v1"
+    },
+    "installationId": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"
+    },
+    "hostBinding": {
+      "type": "string",
+      "pattern": "^customer-mac:[0-9a-f]{64}$"
+    },
+    "vmId": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]{0,79}$"
+    },
+    "imageDigest": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{64}$"
+    },
+    "expectedMac": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{2}(:[0-9a-f]{2}){5}$"
+    },
+    "expectedSerial": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9]{8,32}$"
+    },
+    "hostPublicKey": {
+      "type": "string",
+      "pattern": "^ssh-ed25519 [A-Za-z0-9+/]{68}$"
+    },
+    "password": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9_-]{43,128}$",
+      "writeOnly": true
+    }
+  },
+  "$defs": {
+    "receipt": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "installationId",
+        "hostBinding",
+        "vmId",
+        "imageDigest",
+        "expectedMac",
+        "expectedSerial",
+        "hostPublicKey",
+        "kind",
+        "state",
+        "actualMac",
+        "actualSerial",
+        "actualGuestUuid",
+        "guestUser",
+        "guestUid",
+        "guestGeneratedUid",
+        "sshHostPublicKey",
+        "sshHostFingerprint",
+        "adminPasswordRotated",
+        "adminPasswordVerified",
+        "adminVolumeOwnerVerified",
+        "loginKeychainPasswordRotated",
+        "autoLoginCredentialRotated",
+        "sshHostKeyRegenerated",
+        "sshPasswordAuthenticationDisabled",
+        "gatekeeperEnabled",
+        "screenSharingDisabled",
+        "runtimeReady",
+        "modelAccountsCopied",
+        "nativePermissionsVerified"
+      ],
+      "properties": {
+        "installationId": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"
+        },
+        "hostBinding": {
+          "type": "string",
+          "pattern": "^customer-mac:[0-9a-f]{64}$"
+        },
+        "vmId": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]{0,79}$"
+        },
+        "imageDigest": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        },
+        "expectedMac": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{2}(:[0-9a-f]{2}){5}$"
+        },
+        "expectedSerial": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9]{8,32}$"
+        },
+        "hostPublicKey": {
+          "type": "string",
+          "pattern": "^ssh-ed25519 [A-Za-z0-9+/]{68}$"
+        },
+        "kind": {
+          "const": "aglit-customer-vendor-bootstrap-receipt-v1"
+        },
+        "state": {
+          "const": "enrolled"
+        },
+        "actualMac": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{2}(:[0-9a-f]{2}){5}$"
+        },
+        "actualSerial": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9]{8,32}$"
+        },
+        "actualGuestUuid": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$"
+        },
+        "guestUser": {
+          "const": "admin"
+        },
+        "guestUid": {
+          "const": 501
+        },
+        "guestGeneratedUid": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$"
+        },
+        "sshHostPublicKey": {
+          "type": "string",
+          "pattern": "^ssh-ed25519 [A-Za-z0-9+/]{68}$"
+        },
+        "sshHostFingerprint": {
+          "type": "string",
+          "pattern": "^SHA256:[A-Za-z0-9+/]{43}$"
+        },
+        "adminPasswordRotated": {
+          "const": true
+        },
+        "adminPasswordVerified": {
+          "const": true
+        },
+        "adminVolumeOwnerVerified": {
+          "const": true
+        },
+        "loginKeychainPasswordRotated": {
+          "const": true
+        },
+        "autoLoginCredentialRotated": {
+          "const": true
+        },
+        "sshHostKeyRegenerated": {
+          "const": true
+        },
+        "sshPasswordAuthenticationDisabled": {
+          "const": true
+        },
+        "gatekeeperEnabled": {
+          "const": true
+        },
+        "screenSharingDisabled": {
+          "const": true
+        },
+        "runtimeReady": {
+          "const": false
+        },
+        "modelAccountsCopied": {
+          "const": false
+        },
+        "nativePermissionsVerified": {
+          "const": false
+        }
+      }
+    },
+    "nativeManifest": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "kind",
+        "sourceCommit",
+        "sourceHashes",
+        "target",
+        "bytes",
+        "sha256",
+        "codePrefixSha256",
+        "identifier",
+        "publisherTeamId",
+        "hardenedRuntime",
+        "entitlementsAbsent",
+        "compilerReceiptSha256"
+      ],
+      "properties": {
+        "kind": {
+          "const": "aglit-customer-vendor-bootstrap-native-v1"
+        },
+        "sourceCommit": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{40}$"
+        },
+        "sourceHashes": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "scripts/vm/mac/customer-vendor-bootstrap-native.swift",
+            "scripts/vm/mac/customer-vendor-bootstrap.swift",
+            "scripts/vm/mac/customer-vendor-bootstrap.schema.json"
+          ],
+          "properties": {
+            "scripts/vm/mac/customer-vendor-bootstrap-native.swift": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{64}$"
+            },
+            "scripts/vm/mac/customer-vendor-bootstrap.swift": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{64}$"
+            },
+            "scripts/vm/mac/customer-vendor-bootstrap.schema.json": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{64}$"
+            }
+          }
+        },
+        "target": {
+          "const": "arm64-apple-macos14.0"
+        },
+        "bytes": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 1048576
+        },
+        "sha256": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        },
+        "codePrefixSha256": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        },
+        "identifier": {
+          "const": "ai.aglit.customer.vendor-bootstrap-v1"
+        },
+        "publisherTeamId": {
+          "const": "8DVJD3J343"
+        },
+        "hardenedRuntime": {
+          "const": true
+        },
+        "entitlementsAbsent": {
+          "const": true
+        },
+        "compilerReceiptSha256": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        }
+      }
+    },
+    "producerInput": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "kind",
+        "sourceCommit",
+        "jobDirectory"
+      ],
+      "properties": {
+        "kind": {
+          "const": "aglit-customer-vendor-bootstrap-producer-input-v1"
+        },
+        "sourceCommit": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{40}$"
+        },
+        "jobDirectory": {
+          "type": "string",
+          "pattern": "^/Users/admin/\\.aglit-ai/purgeable-artifacts/customer-vendor-bootstrap-[0-9a-f-]{36}$"
+        }
+      }
+    },
+    "compilation": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "kind",
+        "sourceCommit",
+        "sourceHashes",
+        "target",
+        "compilerPath",
+        "compilerRealPath",
+        "compilerBinarySha256",
+        "compilerVersionSha256",
+        "sdkPath",
+        "compilerArgumentsSha256",
+        "unsignedBinarySha256",
+        "unsignedBinaryBytes",
+        "codePrefixSha256",
+        "helpersExecuted",
+        "installed"
+      ],
+      "properties": {
+        "kind": {
+          "const": "aglit-customer-vendor-bootstrap-compilation-v1"
+        },
+        "sourceCommit": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{40}$"
+        },
+        "sourceHashes": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "scripts/vm/mac/customer-vendor-bootstrap-native.swift",
+            "scripts/vm/mac/customer-vendor-bootstrap.swift",
+            "scripts/vm/mac/customer-vendor-bootstrap.schema.json"
+          ],
+          "properties": {
+            "scripts/vm/mac/customer-vendor-bootstrap-native.swift": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{64}$"
+            },
+            "scripts/vm/mac/customer-vendor-bootstrap.swift": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{64}$"
+            },
+            "scripts/vm/mac/customer-vendor-bootstrap.schema.json": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{64}$"
+            }
+          }
+        },
+        "target": {
+          "const": "arm64-apple-macos14.0"
+        },
+        "compilerPath": {
+          "type": "string",
+          "pattern": "^/Applications/Xcode[^/]*\\.app/Contents/Developer/Toolchains/[^\\r\\n]+/swiftc$"
+        },
+        "compilerRealPath": {
+          "type": "string",
+          "pattern": "^/Applications/Xcode[^/]*\\.app/Contents/Developer/Toolchains/[^\\r\\n]+/swift-frontend$"
+        },
+        "compilerBinarySha256": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        },
+        "compilerVersionSha256": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        },
+        "sdkPath": {
+          "type": "string",
+          "pattern": "^/Applications/Xcode[^/]*\\.app/Contents/Developer/Platforms/MacOSX\\.platform/Developer/SDKs/MacOSX[^/]*\\.sdk$"
+        },
+        "compilerArgumentsSha256": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        },
+        "unsignedBinarySha256": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        },
+        "unsignedBinaryBytes": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 1048576
+        },
+        "codePrefixSha256": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        },
+        "helpersExecuted": {
+          "const": false
+        },
+        "installed": {
+          "const": false
+        }
+      }
+    }
+  }
+}

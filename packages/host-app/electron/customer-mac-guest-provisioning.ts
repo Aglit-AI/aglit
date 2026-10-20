@@ -16,8 +16,9 @@ export interface CustomerGuestActivation {
   assertLive(): Promise<void>;
   /** Installs the attested guest app over the already enrolled SSH transport. */
   install(sshArgs: readonly string[], destination: string, signal: AbortSignal): Promise<void>;
-  /** Stops only this activation's owned guest service, including a partial install. */
-  close(): Promise<void>;
+  /** Disconnects owned transports. A source-owned explicit Stop may also stop
+   * the original guest; failed vendor reconnects preserve its running work. */
+  close(intent?:'user-stop'): Promise<void>;
   /** Requires the actual already-armed native factory lifetime. */
   detachForHostUpdate?():Promise<void>;
   completeHostUpdate?():Promise<void>;
@@ -223,8 +224,13 @@ export function customerGuestInstallCommand(vmId: string, teamId: string, archiv
     '  test "$(/usr/libexec/PlistBuddy -c "Print :Label" "$plist")" = ' + shellQuote(label),
     '  program="$(/usr/libexec/PlistBuddy -c "Print :ProgramArguments:0" "$plist")"',
     '  case "$program" in "$root/Aglit AI.app/Contents/MacOS/"*) ;; *) exit 1;; esac',
-    '  launchctl bootout "gui/$uid/' + label + '"',
-    '  previous_stopped=1',
+    '  /usr/bin/codesign --verify --deep --strict -R ' + shellQuote('=anchor apple generic and certificate leaf[subject.OU] = "' + teamId + '"') + ' "$installed"',
+    '  test ! -L "$installed/Contents/_CodeSignature/CodeResources"; test ! -L "$installed/Contents/Resources/app.asar"',
+    '  /usr/bin/cmp -s "$installed/Contents/_CodeSignature/CodeResources" "$bundle/Contents/_CodeSignature/CodeResources"',
+    '  /usr/bin/cmp -s "$installed/Contents/Resources/app.asar" "$bundle/Contents/Resources/app.asar"',
+    '  /usr/bin/cmp -s "$installed/Contents/MacOS/$executable" "$bundle/Contents/MacOS/$executable"',
+    '  complete=1',
+    '  exit 0',
     'fi',
     'if test -e "$installed"; then mv "$installed" "$stage/previous.app"; fi',
     'app_replaced=1',
@@ -234,7 +240,7 @@ export function customerGuestInstallCommand(vmId: string, teamId: string, archiv
     '/usr/bin/plutil -insert Label -string ' + shellQuote(label) + ' "$plist"',
     '/usr/bin/plutil -insert ProgramArguments -json "[]" "$plist"',
     '/usr/bin/plutil -insert ProgramArguments.0 -string "$installed/Contents/MacOS/$executable" "$plist"',
-    ...(gitBaseline ? ['/usr/bin/plutil -insert ProgramArguments.1 -string --aglit-runtime-supervisor "$plist"'] : []),
+    ...(baseline ? ['/usr/bin/plutil -insert ProgramArguments.1 -string --aglit-runtime-supervisor "$plist"'] : []),
     '/usr/bin/plutil -insert EnvironmentVariables -json "{}" "$plist"',
     ...Object.entries({
       SERVER_PORT: String(apiPort),

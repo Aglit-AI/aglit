@@ -3,7 +3,7 @@ import { isIP } from 'node:net';
 import type { NativeCustomerGuestEnrollment } from './customer-mac-guest-authority';
 import { customerGuestSshOptions, shellQuote } from './customer-mac-guest-provisioning';
 import { validateLocalMacGuestOptions } from './local-mac-guest';
-import { customerNativePublicAssetsSource } from '../../host-setup-shared/src/contracts/customer-native-public-assets';
+import { customerMacCodexRelease, customerNativePublicAssetsSource } from '../../host-setup-shared/src/contracts/customer-native-public-assets';
 
 export interface CustomerGuestNativeInstalledReceipt {
   state: 'installed';
@@ -44,7 +44,7 @@ process.stdin.on('end',()=>{try{
  };
  const vendorUpdateRequired=()=>{const error=new Error('Reviewed official vendor installer required');error.code='AGLIT_VENDOR_UPDATE_REQUIRED';throw error};
  const install=(names,id,team,url,maxBytes,downloadSha256,downloadVersion)=>{
-  for(const dir of ['/Applications',applications])for(const name of names){const app=path.join(dir,name);if(fs.existsSync(app))return{app,version:verify(app,id,team),installedByBootstrap:false};}
+  for(const name of names)for(const dir of ['/Applications',applications]){const app=path.join(dir,name);if(fs.existsSync(app))return{app,version:verify(app,id,team),installedByBootstrap:false};}
   const dmg=path.join(stage,'vendor.dmg');
   run('/usr/bin/curl',['--disable','--fail','--silent','--show-error','--proto','=https','--max-redirs','0','--connect-timeout','20','--max-time','240','--max-filesize',String(maxBytes),'--output',dmg,url],250000);
   const size=fs.statSync(dmg).size;if(size<1||size>maxBytes)throw Error('Vendor download size invalid');
@@ -70,8 +70,8 @@ process.stdin.on('end',()=>{try{
  const chrome=install(['Google Chrome.app'],'com.google.Chrome','EQHXZ8M8AV','https://dl.google.com/chrome/mac/universal/stable/GGRO/googlechrome.dmg',512*1024*1024);
  // Mutable upstream URLs are accepted only for this actual reviewed release.
  // Future bytes require a reviewed installer update, before mounting/copying.
- const codex=install(['ChatGPT.app','Codex.app'],'com.openai.codex','2DC432GLL2','https://persistent.oaistatic.com/codex-app-prod/Codex.dmg',2*1024*1024*1024,
-  '4ab4d4569c5728ab0c6d314ce0ab0dcb84f861378a7a9bb2360100021b15a4cc','26.1007.71326');
+ const codex=install(['Codex.app','ChatGPT.app'],'com.openai.codex','2DC432GLL2',${JSON.stringify(customerMacCodexRelease.url)},2*1024*1024*1024,
+  ${JSON.stringify(customerMacCodexRelease.sha256)},${JSON.stringify(customerMacCodexRelease.version)});
  const helper=path.join(codex.app,'Contents/Resources/cua_node/lib/node_modules/@oai/sky/Codex Computer Use.app');
  if(!fs.existsSync(helper))throw Error('Installed OpenAI app lacks the expected native computer helper');
  run('/usr/bin/codesign',['--verify','--deep','--strict','-R','=identifier "com.openai.sky.CUAService" and anchor apple generic and certificate leaf[subject.OU] = "2DC432GLL2"',helper]);

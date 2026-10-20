@@ -1,0 +1,15 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Owned vendor VM console input",
+  "$defs": {
+    "input": {
+      "oneOf": [
+        { "type": "object", "additionalProperties": false, "required": ["kind"], "properties": { "kind": { "const": "ready" } } },
+        { "type": "object", "additionalProperties": false, "required": ["kind", "sequence"], "properties": { "kind": { "const": "ack" }, "sequence": { "type": "integer", "minimum": 1, "maximum": 2147483647 } } },
+        { "type": "object", "additionalProperties": false, "required": ["kind", "x", "y", "mask"], "properties": { "kind": { "const": "pointer" }, "x": { "type": "integer", "minimum": 0, "maximum": 4095 }, "y": { "type": "integer", "minimum": 0, "maximum": 4095 }, "mask": { "type": "integer", "minimum": 0, "maximum": 127 } } },
+        { "type": "object", "additionalProperties": false, "required": ["kind", "keysym", "down"], "properties": { "kind": { "const": "key" }, "keysym": { "type": "integer", "minimum": 1, "maximum": 17891327 }, "down": { "type": "boolean" } } },
+        { "type": "object", "additionalProperties": false, "required": ["kind"], "properties": { "kind": { "const": "release" } } }
+      ]
+    }
+  }
+}

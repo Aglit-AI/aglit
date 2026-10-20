@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { randomUUID } from 'node:crypto';
-import { parseCustomerLocalDraft } from './customer-local-setup-storage';
+import { parseCustomerLocalDraft, recoverStoredCustomerLocalDraft } from './customer-local-setup-storage';
 import { readCustomerWindowsNativeFacts } from './customer-windows-native';
 import { ensureCustomerWindowsPrivateDirectory } from './customer-windows-guest-custody';
 import { isPrivateCustomerProfile } from './customer-host-package';
@@ -27,7 +27,7 @@ export function createCustomerWindowsSetupStorage(deps: {
     await ensureCustomerWindowsPrivateDirectory(directory);
     return owner;
   };
-  const read = async (): Promise<CustomerLocalDraft | null> => {
+  const readStatus = async (): Promise<ReturnType<typeof recoverStoredCustomerLocalDraft> | null> => {
     const scope = await live();
     let before: fs.Stats;
     try { before = await fs.promises.lstat(file); }
@@ -54,13 +54,20 @@ export function createCustomerWindowsSetupStorage(deps: {
       if (!value || typeof value !== 'object' || Array.isArray(value) ||
           Object.keys(value).sort().join(',') !== 'draft,hostBinding,kind,sid' || value.kind !== 'customer-windows-setup-v1' ||
           value.sid !== scope.sid || value.hostBinding !== scope.hostBinding) throw new Error('Native Windows setup owner changed');
-      const draft = parseCustomerLocalDraft(value.draft);
+      const recovered = recoverStoredCustomerLocalDraft(value.draft);
       await live();
-      return draft;
+      return recovered;
     } finally { encrypted?.fill(0); await handle.close(); }
   };
+  const read = async (): Promise<CustomerLocalDraft | null> => (await readStatus())?.draft ?? null;
   return {
     read,
+    readStatus,
+    async readReady() {
+      const record = await readStatus();
+      if (!record || record.requiresSave) throw new Error('Review and save your Codex choices before finishing setup');
+      return parseCustomerLocalDraft(record.draft);
+    },
     async save(input: unknown) {
       const draft = parseCustomerLocalDraft(input);
       if (saving) throw new Error('Windows setup save is already pending');

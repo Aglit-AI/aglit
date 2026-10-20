@@ -8,7 +8,7 @@ export const qualificationDiagnosticPhases = [
   'app-input-digests', 'qualification-input-digest', 'app-physical-asar-digest', 'publisher-verify', 'publisher-bundle-seal', 'publisher-bundle-stable', 'publisher-asar', 'publisher-signature', 'publisher-gatekeeper-status',
   'publisher-gatekeeper-assessment', 'publisher-code-flags', 'publisher-bundle-id', 'archive-custody',
   'tart-directory-custody', 'tart-digest', 'tart-verify', 'tart-signature', 'tart-gatekeeper', 'tart-version',
-  'profile-create', 'profile-custody', 'electron-ready', 'protected-storage', 'native-owner', 'consumer-create',
+  'capacity-admission', 'profile-create', 'profile-custody', 'electron-ready', 'protected-storage', 'native-owner', 'consumer-create',
   'consumer-status', 'runtime-handoff', 'checkpoint-read', 'checkpoint-bind', 'observation-write',
   'cleanup-owned-vm', 'cleanup-consumer', 'cleanup-custody', 'finished',
 ] as const;

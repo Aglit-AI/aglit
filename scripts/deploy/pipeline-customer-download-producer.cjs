@@ -17,17 +17,25 @@ function references(config){
  if(new Set(values.map(v=>v.platform)).size!==values.length)throw Error('One customer download producer per native platform required');
  return values;
 }
-function select(config,platform,sourceCommit,sourceTree,versionString){
- if(!['mac','win'].includes(platform)||![sourceCommit,sourceTree].every(s=>typeof s==='string'&&/^[a-f0-9]{40}$/.test(s))||typeof versionString!=='string'||!/^\d+\.\d+\.\d+$/.test(versionString))throw Error('Exact native customer source/version required');
+function recipeFor(config,platform){
  const profile=references(config).find(p=>p.platform===platform);if(!profile)return null;
  const recipes=config.hostControllerProducerRecipes;
  if(!Array.isArray(recipes)||recipes.length>20)throw Error('Existing protected native host recipes required');
  const matches=recipes.map(admission.parseRecipe).filter(p=>p.recipeId===profile.recipeId);
  if(matches.length!==1||matches[0].platform!==platform||matches[0].buildFlavor!==undefined)throw Error('One full customer host recipe required; managed VM artifacts cannot be public downloads');
- const recipe=matches[0],reference=admission.reference(recipe,sourceCommit,sourceTree);admission.assertRecipePolicy(config,reference);
+ return{profile,recipe:matches[0]};
+}
+function usesContinuousVersion(config,platform){return platform==='mac'&&recipeFor(config,platform)?.recipe.setupSource==='official-vendor-image';}
+function select(config,platform,sourceCommit,sourceTree,versionString){
+ if(!['mac','win'].includes(platform)||![sourceCommit,sourceTree].every(s=>typeof s==='string'&&/^[a-f0-9]{40}$/.test(s))||typeof versionString!=='string'||!/^\d+\.\d+\.\d+$/.test(versionString))throw Error('Exact native customer source/version required');
+ const selected=recipeFor(config,platform);if(!selected)return null;
+ const {profile,recipe}=selected,reference=admission.reference(recipe,sourceCommit,sourceTree);admission.assertRecipePolicy(config,reference);
  if(platform==='mac'&&recipe.publisherIdentity!=='Developer ID Application: Aglit AI, Inc. (8DVJD3J343)')throw Error('Existing customer package publisher identity differs from the protected recipe');
  if(platform==='win'&&!recipe.windowsPublisher&&config.allowUnsignedWindows!==true)throw Error('Existing explicit Windows publication policy required');
  if(platform==='win'&&recipe.windowsPublisher)throw Error('The existing R2 customer Windows publisher supports only the explicitly admitted unsigned policy');
+ // The fresh-vendor customer artifact uses the same frozen-source version as
+ // normal Package CD. Historical factory/Windows selections keep v1 semantics.
+ if(platform==='mac'&&recipe.setupSource==='official-vendor-image')versionString=require('./package-release-version.cjs').packageVersion(config.repo||path.resolve(__dirname,'../..'),'host-app',sourceCommit,true);
  const {kind,recipeId,policyRevision,repository,branch,...fields}=recipe;
  const producer=require('./pipeline-host-producer.cjs').parse({...fields,kind:'aglit-pipeline-host-producer-v1',sourceCommit});
  const inputSha256=sha(canonical({recipe,sourceCommit,sourceTree,versionString,storage:profile.storage}));
@@ -39,4 +47,4 @@ function adapterAvailable(root=path.resolve(__dirname,'../..')){
  const file=path.join(root,'scripts/deploy/pipeline-customer-download-acceptance.cjs');
  try{const stat=fs.lstatSync(file);return stat.isFile()&&!stat.isSymbolicLink()&&fs.realpathSync(file)===file;}catch{return false;}
 }
-module.exports={platformFor,nativePlatform,references,select,adapterAvailable,canonical,sha};
+module.exports={platformFor,nativePlatform,references,select,usesContinuousVersion,adapterAvailable,canonical,sha};

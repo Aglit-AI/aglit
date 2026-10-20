@@ -153,7 +153,8 @@ async function consumeRecovery({ request, target, state, signature, sourceCommit
       void report(running).catch(() => {});
       return running;
     }, admission);
-    if (result?.completed === true) outcome = 'completed';
+    if (result?.superseded === true) { outcome = 'blocked'; failure = 'source-changed'; }
+    else if (result?.completed === true) outcome = 'completed';
   } catch (error) {
     if (error.recoveryCompleted === true && !error.nativeClosureUnconfirmed) outcome = 'completed';
     else if (error.packageCommandStarted === false && error.capacityReason) outcome = 'deferred';
@@ -162,7 +163,7 @@ async function consumeRecovery({ request, target, state, signature, sourceCommit
   const completedAt = now();
   journal.finish(request.requestId, outcome, failure, completedAt, outcome === 'deferred' ? readState() : undefined);
   await report(status(outcome, failure, completedAt));
-  return { retried: true, hold: failure === 'interrupted', failed: outcome === 'blocked' };
+  return { retried: true, hold: failure === 'interrupted', failed: outcome === 'blocked' && failure !== 'source-changed' };
 }
 
 module.exports = { createRecoveryJournal, reconcileRecovery, consumeRecovery, storedRequest };
