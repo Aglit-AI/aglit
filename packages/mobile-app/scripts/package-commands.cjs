@@ -74,7 +74,7 @@ async function main() {
     }
     const built = builds.get(platform);
     if (platform === 'ios') run('ios', ['--upload-only', '--skip-git', '--output-dir', built.directory, ...(action === 'production' ? ['--submit-for-review'] : ['--no-submit-for-review']), '--testflight']);
-    else run('android', ['--android-only', '--submit-only', '--no-bump', '--skip-git', '--artifact', built.artifact, '--track', action === 'production' ? 'production' : 'internal', ...(action === 'production' ? ['--send-for-review'] : [])]);
+    else run('android', ['--android-only', '--submit-only', '--no-bump', '--skip-git', '--artifact', built.artifact, '--track', action === 'production' ? 'production' : 'internal', ...(action === 'production' ? ['--include-internal-track', '--send-for-review'] : [])]);
   }
 }
 main().catch(error => { console.error(error.message); process.exitCode = 1; });

@@ -31,6 +31,23 @@ When relaunching a physical iPhone dev client, the fresh Metro URL passed at lau
 
 Use `pnpm --dir packages/mobile-app run ios:device:physical` only when native dependencies or native iOS project files changed and the physical-device app must be rebuilt. Use the workspace-pinned Node 20 for that native build path.
 
+### Package releases
+
+Package builds create signed store artifacts and save their source and hash.
+For Android on the Mac release builder, the serial queue can select
+`"buildScript": "build:android"` and `"stages": ["android-review"]`:
+
+```sh
+pnpm run build:android
+pnpm run deploy:android-review
+```
+
+The review stage is an alias of `deploy:android:review`. It uploads the saved AAB
+once and assigns that same version to internal and production tracks in one Play
+edit, then requests review through the existing release adapter. Do not precede
+it with `deploy:internal`; the production stage already includes internal delivery.
+Store review and publication still follow the existing Play gates.
+
 ### Environment Configuration
 
 The app uses production-shaped API endpoints by default, including local
@@ -103,7 +120,7 @@ sequenceDiagram
 
 - `pnpm run start`, `pnpm run dev`, and `pnpm run dev:client` start Metro only. They never query, boot, open, build for, or launch an iOS Simulator.
 - Native builds require Node 18–20 (`packages/mobile-app/.nvmrc` pins 20.16.0). The launch-only `dev:physical-ios` path also supports the existing compatible Node/pnpm environment; do not run a newer pnpm requiring `node:sqlite` under Node 20.
-- From the repo root you can run `pnpm run ios:device --prefix packages/mobile-app`; inside the package use `pnpm run ios:device`. This reuses/starts Metro, builds via Xcode for `iphoneos`, installs with `devicectl`, and launches the app on a connected physical iPhone. `ios`, `build:ios`, and `ios:device:native` deliberately use this same physical-device path. Simulator destinations are unsupported.
+- From the repo root you can run `pnpm run ios:device --prefix packages/mobile-app`; inside the package use `pnpm run ios:device`. This reuses/starts Metro, builds via Xcode for `iphoneos`, installs with `devicectl`, and launches the app on a connected physical iPhone. `ios` and `ios:device:native` deliberately use this same physical-device path; `build:ios` creates a signed store artifact. Simulator destinations are unsupported.
 - Tokens and session data from the web experience are bridged into the native layer. Refresh tokens are stored securely with `expo-secure-store`, and the app transparently refreshes Google access tokens before they expire.
 - `App.tsx` keeps navigation inside the main domain and opens external links with the native browser.
 - The package is Expo-managed. `pnpm run ios` is intentionally wired to the physical-device-only runner; `pnpm run android` and `pnpm run web` retain their platform-specific behavior.

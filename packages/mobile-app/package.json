@@ -34,6 +34,7 @@
     "deploy:ios:review": "node scripts/package-commands.cjs production --ios",
     "deploy:android": "node scripts/package-commands.cjs deploy --android",
     "deploy:android:review": "node scripts/package-commands.cjs production --android",
+    "deploy:android-review": "node scripts/package-commands.cjs production --android",
     "status:play": "node scripts/play-status.js",
     "status:asc": "node scripts/asc-status.js",
     "build": "node scripts/package-commands.cjs build",
