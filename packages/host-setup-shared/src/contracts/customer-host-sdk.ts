@@ -1,5 +1,7 @@
 import type {CustomerHostDiagnosticBinding} from './customer-host-diagnostic-binding';
-export type CustomerHostConnectionState = {version:1;state:'setup'|'ready'|'unavailable';capabilities?:{diagnosticBinding:1;controlTransportEpoch:1};diagnosticTargetReady?:true};
+export type CustomerHostConnectionState = {version:1;state:'setup'|'ready'|'unavailable'|'disconnected';capabilities?:{diagnosticBinding:1;controlTransportEpoch:1};diagnosticTargetReady?:true};
+/** Explicit user intent only; no VM selection, enrollment or lifetime authority. */
+export type CustomerHostConnectAction = {action:'connect'};
 export type CustomerHostRequest = {version:1;operationId:string;pathParams:Record<string,string>;query:Record<string,string|string[]>;body?:unknown;chatRead?:true;diagnosticBinding?:CustomerHostDiagnosticBinding};
 /** Opaque, memory-only presentation scope. It is never guest authorization. */
 export type CustomerHostChatReadScope = {kind:'customer-host';namespace:string;epoch:number};

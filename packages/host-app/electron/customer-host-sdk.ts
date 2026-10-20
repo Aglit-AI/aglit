@@ -1,4 +1,5 @@
 import {randomUUID} from 'node:crypto';
+import type {CustomerHostConnectionState} from '../../host-setup-shared/src/contracts/customer-host-sdk';
 import {createCustomerHostChatReadOwner} from './customer-host-chat-read';
 import type {CustomerHostBridgeIdentity} from '../../host-setup-shared/src/contracts/customer-host-bridge-audit';
 import type {Socket} from 'node:net';
@@ -29,7 +30,7 @@ function parse(input:unknown):CustomerHostRequest {
   customerHostOperation(value.operationId,value.pathParams as Record<string,string>);
   return value as CustomerHostRequest;
 }
-export function mountCustomerHostSdk(deps:{window:()=>BrowserWindow;assertOwner:()=>Promise<void>;connection:()=>Promise<CustomerHostProductConnection|null>;state:()=> 'setup'|'ready'|'unavailable';currentConnection:()=>CustomerHostProductConnection|null;recover?:()=>Promise<void>;identity?:(connection:object)=>Promise<CustomerHostBridgeIdentity>;audit?:ReturnType<typeof createCustomerHostBridgeAudit>;observeResponse?:(method:string,route:string,status:number,bytes:Buffer)=>void}) {
+export function mountCustomerHostSdk(deps:{window:()=>BrowserWindow;assertOwner:()=>Promise<void>;connection:()=>Promise<CustomerHostProductConnection|null>;state:()=>CustomerHostConnectionState['state'];currentConnection:()=>CustomerHostProductConnection|null;recover?:()=>Promise<void>;connect?:()=>Promise<void>;identity?:(connection:object)=>Promise<CustomerHostBridgeIdentity>;audit?:ReturnType<typeof createCustomerHostBridgeAudit>;observeResponse?:(method:string,route:string,status:number,bytes:Buffer)=>void}) {
   let closed=false;
   const ownsFrame=(event:{sender:Electron.WebContents;senderFrame:Electron.WebFrameMain|null})=>{
     const window=deps.window();
@@ -90,6 +91,11 @@ export function mountCustomerHostSdk(deps:{window:()=>BrowserWindow;assertOwner:
     const action=input as Record<string,unknown>;
     if(Object.keys(action).some(key=>!['action','request','id','query','frame','diagnosticBinding'].includes(key)))throw new Error('Closed native action required');
     await assertSender(event);
+    if(action.action==='connect'){
+      if(Object.keys(action).length!==1||!deps.connect||deps.state()!=='disconnected')throw Error('Original disconnected managed viewer required');
+      await deps.connect();await assertSender(event);
+      return;
+    }
     if(['open-voice','send-voice','close-voice'].includes(action.action as string)){
       if(typeof action.id!=='string'||!/^[A-Za-z0-9-]{16,64}$/.test(action.id)||Object.keys(action).length!==(action.action==='close-voice'?2:3))throw new Error('Closed native voice action required');
       if(voiceOwner && voiceOwner.senderFrame!==event.senderFrame)throw new Error('Original voice frame required');

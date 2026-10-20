@@ -169,8 +169,12 @@ async function startController() {
     read:async(since,producerSourceCommit,viewer)=>{if(!setup)throw Error('Actual fresh customer setup required');return setup.readDownloadObservation(since,producerSourceCommit,viewer);}});
   const nativeSdk=mountCustomerHostSdk({window:()=>window,assertOwner:assertHostOwner,audit:bridgeAudit,observeResponse:downloadObserver.response,identity:adopted?chatIdentity:undefined,
     recover:async()=>{managedRecovery?.retry();},
+    connect:managed?async()=>{
+      if(!managedRecovery||managedRecovery.wanted()||updating||closing||quitting||window.isDestroyed())throw new Error('Original disconnected managed viewer required');
+      startupPhase='guest-connection';await managedRecovery.connect();
+    }:undefined,
     currentConnection:()=>product??null,connection:async()=>product&&(process.platform!=='darwin'||controller.getStatus().state==='ready')?product:null,
-    state:()=>product?(process.platform==='darwin'&&controller.getStatus().state!=='ready'?'unavailable':'ready'):adopted?'unavailable':'setup'});
+    state:()=>managedRecovery&&!managedRecovery.wanted()?'disconnected':product?(process.platform==='darwin'&&controller.getStatus().state!=='ready'?'unavailable':'ready'):adopted?'unavailable':'setup'});
   window.webContents.session.webRequest.onBeforeSendHeaders((details,callback)=>{
     let allowed=false;try{allowed=Boolean(product&&new URL(details.url).origin===productOrigin());}catch{}
     const headers={...details.requestHeaders};delete headers['x-aglit-local-guest-token'];

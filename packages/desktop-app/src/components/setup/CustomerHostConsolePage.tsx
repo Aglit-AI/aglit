@@ -27,6 +27,13 @@ export function CustomerHostConsolePage(){
  });
  const [nativeAgent,setNativeAgent]=useState<ApiAgent|null>(null);
  const [connectionState,setConnectionState]=useState<CustomerHostConnectionState['state']>('unavailable');
+ const [connecting,setConnecting]=useState(false);
+ const [connectFailed,setConnectFailed]=useState(false);
+ const connect=()=>{
+  if(!host?.connect||connecting)return;
+  setConnecting(true);setConnectFailed(false);
+  void host.connect().catch(()=>setConnectFailed(true)).finally(()=>setConnecting(false));
+ };
  useEffect(()=>{
   let cancelled=false,wasReady=false,timer:ReturnType<typeof setTimeout>|undefined;
   async function poll(){
@@ -59,7 +66,7 @@ export function CustomerHostConsolePage(){
    agentId={agentSettingsTarget.agentId} agentName={agentSettingsTarget.agentName??undefined}/>
  </QueryClientProvider>;
  if(connectionState==='setup'&&setup)return <CustomerSetupEntry/>;
- if(connectionState!=='ready'||!nativeAgent)return <CustomerHostConnectionRecovery/>;
+ if(connectionState!=='ready'||!nativeAgent)return <CustomerHostConnectionRecovery disconnected={connectionState==='disconnected'} connecting={connecting} connectFailed={connectFailed} onConnect={host?.connect?connect:undefined}/>;
  return <QueryClientProvider client={queryClient}><CustomerHostAgentContext.Provider value={nativeAgent}>
    <Suspense fallback={<div role="status" className="flex min-h-screen items-center justify-center bg-white text-neutral-950">Opening your mini computer…</div>}><Product initialView="new-chat"/></Suspense>
  </CustomerHostAgentContext.Provider></QueryClientProvider>;

@@ -481,6 +481,14 @@ Below the desktop breakpoint, the task action row spans the content width. Keep 
 
 ## Native host chat history
 
+An explicitly disconnected enrolled Mac viewer reports native `disconnected`
+state and shows Connect. That action is accepted only from the trusted Console
+main frame with the original native owner and original managed enrollment; it
+cannot select, start or replace a VM. Unintended transport loss keeps connection
+intent and the automatic recovery presentation. State polling never creates
+connection intent, and Disconnect, Quit and update cancellation retain their
+existing native cleanup semantics.
+
 Native host chat history reads use the same finite 30-second budget as the native
 request bridge. A dock that disables transient retries must not impose a shorter
 8-second deadline on that transport.

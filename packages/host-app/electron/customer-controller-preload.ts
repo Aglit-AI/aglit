@@ -1,5 +1,5 @@
 import type {CustomerHostDiagnosticBinding} from '../../host-setup-shared/src/contracts/customer-host-diagnostic-binding';
-import type { CustomerHostRequest, CustomerHostStreamEvent, CustomerHostVoiceQuery, CustomerHostVoiceFrame, CustomerHostVoiceEvent } from '../../host-setup-shared/src/contracts/customer-host-sdk';
+import type { CustomerHostConnectAction, CustomerHostRequest, CustomerHostStreamEvent, CustomerHostVoiceQuery, CustomerHostVoiceFrame, CustomerHostVoiceEvent } from '../../host-setup-shared/src/contracts/customer-host-sdk';
 import { contextBridge, ipcRenderer } from 'electron';
 // Only the host binary with overlaid native controls opts into their safe areas.
 window.addEventListener('DOMContentLoaded', () => {
@@ -15,6 +15,7 @@ contextBridge.exposeInMainWorld('electronAPI', Object.freeze({
     chatReadScope:()=>ipcRenderer.sendSync('customer-host-chat-read:scope'),
     onChatReadInvalidated:(listener:()=>void)=>{const handler=()=>listener();ipcRenderer.on('customer-host-chat-read:invalidated',handler);return()=>{ipcRenderer.removeListener('customer-host-chat-read:invalidated',handler);};},
     getConnectionState: (diagnosticBinding?:CustomerHostDiagnosticBinding) => ipcRenderer.invoke('customer-host-sdk-v1', { action:'state',...(diagnosticBinding?{diagnosticBinding}:{}) }),
+    connect: () => ipcRenderer.invoke('customer-host-sdk-v1', {action:'connect'} satisfies CustomerHostConnectAction),
     request: (request:CustomerHostRequest) => ipcRenderer.invoke('customer-host-sdk-v1', { action:'request', request }),
     openVoice: async (query:CustomerHostVoiceQuery, listener:(event:CustomerHostVoiceEvent)=>void) => {
       const id=globalThis.crypto.randomUUID();

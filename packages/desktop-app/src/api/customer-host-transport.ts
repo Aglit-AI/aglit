@@ -2,7 +2,7 @@ import {matchRoute,RUNTIME_API_ROUTE_DEFS} from '@aglit-ai/types';
 import type {CustomerHostChatReadScope,CustomerHostChatReadReceipt} from '../../../host-setup-shared/src/contracts/customer-host-sdk';
 
 import type {CustomerHostRequest as NativeRequest,CustomerHostResponse as NativeResponse,CustomerHostStreamEvent as StreamEvent,CustomerHostVoiceQuery,CustomerHostVoiceEvent,CustomerHostVoiceFrame,CustomerHostConnectionState} from '../../../host-setup-shared/src/contracts/customer-host-sdk';
-type HostBridge={supportsChatRead?():boolean;chatReadScope?():CustomerHostChatReadScope|null;onChatReadInvalidated?(listener:()=>void):()=>void;openVoice?(query:CustomerHostVoiceQuery,listener:(event:CustomerHostVoiceEvent)=>void):Promise<{send(frame:CustomerHostVoiceFrame):Promise<void>;close():void}>;getConnectionState():Promise<{version:1;state:'setup'|'ready'|'unavailable'}>;request(input:NativeRequest):Promise<NativeResponse>;openStream(input:NativeRequest,listener:(event:StreamEvent)=>void):Promise<()=>void>};
+type HostBridge={supportsChatRead?():boolean;chatReadScope?():CustomerHostChatReadScope|null;onChatReadInvalidated?(listener:()=>void):()=>void;openVoice?(query:CustomerHostVoiceQuery,listener:(event:CustomerHostVoiceEvent)=>void):Promise<{send(frame:CustomerHostVoiceFrame):Promise<void>;close():void}>;getConnectionState():Promise<CustomerHostConnectionState>;connect?():Promise<void>;request(input:NativeRequest):Promise<NativeResponse>;openStream(input:NativeRequest,listener:(event:StreamEvent)=>void):Promise<()=>void>};
 let localView=false;
 let configuredLocalAgent:string|null=null;
 let observedBridge:HostBridge|null=null;
@@ -41,7 +41,7 @@ export function customerHostBridge():HostBridge|null {
 }
 export async function readCustomerHostConnectionState():Promise<CustomerHostConnectionState['state']>{
  const bridge=customerHostBridge();if(!bridge){setLocalView(false);return 'unavailable';}const state=await bridge.getConnectionState();
- if(!state||Object.keys(state).sort().join(',')!=='state,version'||state.version!==1||!['setup','ready','unavailable'].includes(state.state)){setLocalView(false);throw Error('Native mini computer state unavailable');}
+ if(!state||Object.keys(state).sort().join(',')!=='state,version'||state.version!==1||!['setup','ready','unavailable','disconnected'].includes(state.state)){setLocalView(false);throw Error('Native mini computer state unavailable');}
  setLocalView(state.state==='ready');return state.state;
 }
 export async function enterCustomerHostGuestView():Promise<boolean>{return await readCustomerHostConnectionState()==='ready';}
