@@ -9,9 +9,6 @@ type Platform = 'mac' | 'win';
 type Asset = {name: string; size: number; url: string; digest?: string | null};
 type PublishedRelease = {tag_name: string; draft: boolean; prerelease: boolean; published_at: string; assets: Asset[]};
 
-export const usesGitHubCustomerReleases = (env: CustomerGitHubEnv): boolean =>
-  env.PUBLIC_API_CUSTOMER_RELEASE_STORAGE === 'github';
-
 const readBounded = async (response: Response, limit: number): Promise<string> => {
   if (!response.ok || !response.body) throw new Error('Customer release unavailable');
   const reader = response.body.getReader();
@@ -34,7 +31,6 @@ const readBounded = async (response: Response, limit: number): Promise<string> =
 
 /** Host installers have their own repository; each OS has an independent receipt. */
 export const fetchGitHubCustomerRelease = async (env: CustomerGitHubEnv, platform: Platform, version?: string) => {
-  if (!usesGitHubCustomerReleases(env)) return null;
   if (version !== undefined && !/^v[0-9]+\.[0-9]+\.[0-9]+$/.test(version)) return null;
   const repo = 'Aglit-AI/host-app-release';
   const base = `https://api.github.com/repos/${repo}`;
@@ -115,7 +111,10 @@ export const fetchGitHubCustomerRelease = async (env: CustomerGitHubEnv, platfor
     const manifest = customerInstaller(receipt);
     const manifestName = platform === 'mac' ? 'customer-installer.json' : 'customer-installer-windows.json';
     const frozenVersion = 'v' + receipt.version;
-    const path = (name: string) => `/api/users/me/desktop/customer-releases/${platform}/versions/${frozenVersion}/assets/${name}`;
+    const assetUrl = (name: string) => `https://github.com/${repo}/releases/download/${frozenVersion}/${encodeURIComponent(name)}`;
+    const path = (name: string) => receipt.assets.some(asset => asset.name === name)
+      ? assetUrl(name)
+      : `/api/users/me/desktop/customer-releases/${platform}/versions/${frozenVersion}/assets/${name}`;
     const manifestText = JSON.stringify(manifest);
     const updateText = updater(receipt, path);
     const contentType = (name: string) => name.endsWith('.dmg') ? 'application/x-apple-diskimage' : name.endsWith('.exe') ? 'application/vnd.microsoft.portable-executable' : name.endsWith('.zip') ? 'application/zip' : name.endsWith('.json') ? 'application/json' : name.endsWith('.yml') ? 'text/yaml; charset=utf-8' : 'application/octet-stream';
@@ -149,6 +148,6 @@ export const fetchGitHubCustomerRelease = async (env: CustomerGitHubEnv, platfor
       return new Response(verified, {headers: {'Content-Type': contentType(name), 'Content-Length': String(expected.size), 'Content-Disposition': `attachment; filename="${name}"`, 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff'}});
       } catch { return null; }
     };
-    return {metadata, manifest, getAsset, updateText};
+    return {metadata, manifest, getAsset, updateText, assetUrl};
   } catch { return null; }
 };
