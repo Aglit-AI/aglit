@@ -57,22 +57,49 @@ Before creating an attempt, chat or task, it waits up to ten minutes for a
 healthy original runtime to adopt the expected public source/version, reading
 the bound runtime every fifteen seconds. Identity, authorization and process
 mismatches fail immediately. It never forces an install, quit or restart.
-Tart's inner SSH has a fifteen-minute bound and the outer SSH sixteen minutes,
-covering adoption plus the bounded one-time tool checks.
+Tart's inner SSH has an eighteen-minute bound and the outer SSH nineteen minutes,
+covering adoption, the four-minute one-time tool window, bounded cleanup and
+the final one-minute task-completion window.
 
 The normal SDK `POST /chats/init` creates a fresh agent/device-owned verification
 chat. `p1_system set_chat_title` with `createTask:true` creates its real linked
 task; `p1_task get` verifies the canonical device/agent/chat link. These calls do
 not send a provider message, run a task, resume a paused chat, or change approval
-settings. The fixed smoke checks then:
+settings. The Mac `managed-mac-native-tools-v2` checks then:
 
-1. Read the current native computer action schema, run the documented first
-   `p1_codex_computer` call `await cua.getState()`, require its native inventory
-   result, and close only that scoped CUA runtime. It does not focus an app,
-   click, type, open a browser, or close user apps.
-2. Read the current terminal action schema, open one uniquely owned terminal,
-   execute a source/version marker and exit-status command, inspect its actual
-   idle output, then close only that terminal.
+1. Read the current native computer action schema and require actual running-app
+   inventory from the documented first `p1_codex_computer` call.
+2. Open one owned terminal. Use `p1_file write`, an exact single replacement with
+   `p1_file update`, and `p1_file view` on a new file under this verification
+   session's artifact directory. Require the real bytes after each mutation and
+   the backend's complete-file inspection receipt for the edited result.
+3. Open a dedicated native Chrome tab on a nonce-bound loopback page. Inspect
+   its rendered controls, fill an input and click its button through native
+   locators, then require the changed page value. Capture the original browser
+   screenshot into the canonical tool proof. The image is read and hashed from
+   its exact retained agent/session/tab artifact; audit records intentionally
+   omit inline base64. This checks actual input and its
+   visible outcome, beyond browser inventory or page inspection alone.
+4. Download the page's unique text file through the documented native download
+   API. Read the exact returned local file occurrence and require its nonce
+   bytes and SHA256. A URL, acknowledgement or download-start event cannot pass.
+5. Submit a command through the owned terminal to read the edited file and
+   compare its content. Require actual idle output, a unique source/version
+   marker and exit status zero.
+
+The loopback page serves only its two exact nonce routes, binds to `127.0.0.1`
+and has a finite lifetime. Native browser documentation must expose the APIs
+before they are used. No external site, user file or existing tab is changed.
+Finally, the collector closes only its owned tab, scoped native runtimes and
+terminal, stops its loopback server, and removes only verified new temporary
+file occurrences and their empty owned artifact directory. Changed or uncertain
+occurrences are retained for inspection and fail the gate. Canonical tool,
+screenshot, edit-backup and verification records remain as audit evidence.
+After successful cleanup, the collector verifies that its exact fresh linked
+task still has no provider run, completes it through normal `p1_task update`,
+and reads back its completed state. The chat is journaled as SDK-only and never
+dispatched to a model. Changed tasks, new runs or uncertain completion hold
+the gate; no task mutation is replayed.
 
 Each requested tool execution ID is persisted **before** its request. HTTP 200
 or a deferred acknowledgement never passes: the collector reads the exact
@@ -80,8 +107,9 @@ canonical tool-use record until its final completion, requires matching
 agent/session/tool/arguments and successful structured output, and preserves
 the record's SHA256. Pending approval, a final tool error, unknown outcome,
 missing proof, changed runtime or offline member fails the gate. Normal tool
-approvals remain authoritative. This is a bounded computer/terminal smoke,
-not exhaustive coverage of every custom tool or a native screenshot test.
+approvals remain authoritative. This is bounded native browser/download/file/terminal
+acceptance, with exact execution and result hashes; it does not cover every custom
+tool or external business workflow. All required checks and confirmed cleanup must be present.
 
 ```mermaid
 sequenceDiagram
@@ -92,7 +120,8 @@ sequenceDiagram
   Package->>Public: Read pinned platform receipt
   Package->>Guest: Verify source/version/device/runtime
   Guest->>SDK: Create real chat and linked task
-  Guest->>SDK: Native inventory and owned terminal smoke
+  Guest->>SDK: Native browser input, capture and download
+  Guest->>SDK: File write/edit/readback and terminal command
   Guest->>Guest: Inspect exact final tool-use records
   Guest-->>Package: Actual task, session, execution and proof IDs
 ```
@@ -100,8 +129,11 @@ sequenceDiagram
 Private guest attempts live under the existing profile's
 `ipc/public-release-verification/`. An incomplete attempt remains an inspection
 hold; rerunning the stage does not resend its mutations or assign replacement
-IDs. Completed proof may be reused only for the identical public receipt and
-still-current runtime generation. The package writes the full required-cohort
+IDs. Completed proof may be reused only for the identical public receipt,
+required suite/check set and still-current runtime generation. Earlier
+inventory/terminal proofs never satisfy the v2 Mac suite. An unresolved earlier attempt still holds
+the same artifact/device/generation; upgrading the suite does not replay or
+replace that attempt. The package writes the full required-cohort
 result to `.deploy-state/<package>-<channel>-verification.json` only after every
 member passes. Partial guest proof remains available when a later member fails.
 
@@ -134,8 +166,9 @@ five-minute release poll to adopt the published Host. Failed observations never
 count as adoption; only the complete exact public-byte proof admits the stage.
 
 After that physical observation, the existing authenticated original guest
-collector proves its real computer inventory JSON and owned terminal results
-and closure. Host mode records the guest's actual healthy generation/source;
+collector proves its complete v2 browser/download/file/terminal checks and
+confirmed owned-resource cleanup. Host mode records the guest's actual healthy
+generation/source;
 it does not require or assert that the guest Desktop source equals the Host
 release. A second physical observation must match the same native Host owner,
 loaded bytes and enrollment. An old running Host cannot pass by pointing to a
@@ -145,7 +178,8 @@ Actual canary and production execution on the original installations remains
 required before claiming an automatic Mac/Windows or Host cycle. This collector
 never installs, activates, quits, restarts or changes an app or VM.
 
-Windows uses the existing installed Host's fixed
+The Windows collector retains its separately qualified computer/terminal checks;
+it does not claim the v2 Mac suite. Windows uses the existing installed Host's fixed
 `--aglit-public-release-check=<base64url closed selector>` single-instance handoff.
 The verifier config selects `transport: "windows-host"`, the registry's original
 `physicalHost`, and its existing `physicalHostSshUser`. It sends no SDK credential,

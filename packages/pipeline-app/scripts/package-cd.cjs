@@ -222,7 +222,6 @@ function releaseSignature(config, target) {
 }
 async function release(config, target, retry, stopped, recovery = {}) {
   const directory = target.directory;
-  protectWorkspace(directory);
   const statusFile = path.join(config.stateDirectory, `${target.id}.json`);
   const save = async () => { write(statusFile, state); await publishReport(config); };
   let state = fs.existsSync(statusFile) ? JSON.parse(fs.readFileSync(statusFile, 'utf8')) : {};
@@ -234,6 +233,25 @@ async function release(config, target, retry, stopped, recovery = {}) {
   // Preserve default build/scope receipts while binding explicit alternatives.
   const signature = releaseSignature(config, target);
   if (state.package && state.package !== target.package) throw Error(`${target.id}: existing state belongs to another package`);
+  const publicNative = ['packages/host-app', 'packages/desktop-app'].includes(target.package) && target.stages.some(stage => ['canary', 'default'].includes(stage));
+  const orderedNativeStages = JSON.stringify(target.stages) === JSON.stringify(['canary', 'verify-canary', 'default', 'verify-production']);
+  // Keep legacy status readable and let an operator settle only its exact
+  // uncertain publication. No old stage list may admit new source/build work.
+  const settlement = state.legacyPublicationSettlement;
+  const heldSettlement = settlement && Object.keys(settlement).sort().join(',') === 'sha,signature,stage' &&
+    settlement.sha === state.sha && settlement.signature === signature && settlement.stage === state.stage &&
+    ['paused', 'waiting'].includes(state.phase);
+  const retainedPublicationRetry = retry && state.signature === signature && /^[a-f0-9]{40}$/.test(state.sha || '') &&
+    (['deploying', 'attention'].includes(state.phase) || heldSettlement) && target.stages.includes(state.stage) &&
+    state.legacyStageMigrationRequired !== true && Array.isArray(state.completedStages) && !state.completedStages.includes(state.stage);
+  if (publicNative && !orderedNativeStages && !retainedPublicationRetry) {
+    throw Error('Public Host and Desktop queues require canary, verify-canary, default, verify-production in order before new release work');
+  }
+  protectWorkspace(directory);
+  if (publicNative && !orderedNativeStages) {
+    state.legacyPublicationSettlement = { sha: state.sha, signature, stage: state.stage };
+    await save();
+  }
   // The controller lock cannot prove that a crashed owner's detached build
   // children exited. Preserve its frozen source until native inspection/retry.
   if (state.phase === 'building') { state.phase = 'attention'; state.stage = 'build'; await save(); }
@@ -321,8 +339,12 @@ async function release(config, target, retry, stopped, recovery = {}) {
       // Start directly after the fresh gate read; status publication cannot delay admission.
       const [command] = await Promise.allSettled([run(directory, ['--dir', target.package, 'run', stage === 'default' ? 'deploy' : `deploy:${stage}`], sha, config.stateDirectory, onCommand), publishReport(config)]);
       if (command.status === 'rejected') throw command.reason;
-      state.completedStages.push(stage); state.phase = 'ready'; await save();
+      state.completedStages.push(stage); state.phase = 'ready'; delete state.legacyPublicationSettlement; await save();
       if (recovery.stage === stage) recoveredStage = true;
+      if (publicNative && !orderedNativeStages && state.completedStages.length < target.stages.length) {
+        state.legacyStageMigrationRequired = true;
+        throw Error('Original legacy publication settled; inspect retained state and migrate required stages before further release work');
+      }
     }
     state = { ...state, phase: 'idle', deployedSha: sha, observedSha: sha, completedAt: new Date().toISOString() };
     delete state.error; delete state.stage; await save();
