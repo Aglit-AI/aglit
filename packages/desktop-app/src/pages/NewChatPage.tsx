@@ -2761,10 +2761,11 @@ export const NewChatPage = React.memo(function NewChatPage() {
   const streamOnlySessionId = React.useMemo(() => {
     return buildRemoteDesktopStreamSessionId({
       agentId: stableSessionLaunchAgentId,
-      deviceId: effectiveRemoteDeviceId,
+      deviceId: nativeAgent ? null : effectiveRemoteDeviceId,
       remoteScoped: isRemoteScopedRoute,
     });
   }, [
+    nativeAgent,
     effectiveRemoteDeviceId,
     effectiveRemoteWorkspaceTaskScopeId,
     isRemoteScopedRoute,
@@ -2785,7 +2786,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
     [isRemoteScopedRoute]
   );
   const preferredStreamSessionId = activeRouteSessionId ?? draftSessionId ?? streamOnlySessionId;
-  const selectedLiveStreamDeviceId = effectiveRemoteDeviceId;
+  const selectedLiveStreamDeviceId = nativeAgent ? null : effectiveRemoteDeviceId;
   const previousRemoteDeviceIdRef = React.useRef<string | null>(selectedLiveStreamDeviceId);
   React.useEffect(() => {
     const previousDeviceId = previousRemoteDeviceIdRef.current;
