@@ -28,6 +28,11 @@ The pipeline publishes releases; installed applications own fetching and applyin
 updates through their existing native updater. No pipeline device cohorts or native
 acceptance dispatch are required to publish a package.
 
+Supervised Desktop downloads live under the shared Aglit profile's
+`deploy/managed-updates` directory, matching the stable supervisor's activation
+boundary. A generation's separate Chromium profile is never the update root;
+that profile can change across promotions.
+
 Mac Host installers remain signed and notarized. The Desktop application runs
 inside the VM and requires its Aglit Developer ID signature, without a notary
 ticket. The public Desktop producer, independent publisher and native activation
@@ -36,6 +41,11 @@ remain required. A supervised Desktop update promotes a ready generation through
 the original running supervisor; it does not use the Host installer or restart
 the VM. A whole native baseline update and a compatible code delta are separate
 delivery operations.
+
+Supervised Mac Desktop ZIP downloads reuse verified cached bytes through the
+existing differential downloader. See [ZIP delta behavior and acceptance](README-public-desktop-deltas.md)
+for cache, full-download fallback and platform limits. Native promotion still
+requires the complete reconstructed archive and its original signature gates.
 
 Continuous builds use `major.minor.(basePatch + ancestorCommitCount)` from their
 frozen Git source. Both platforms derive the same version without editing tracked
@@ -49,6 +59,13 @@ are refused. A second platform may add its disjoint assets to the same version.
 uses `--mode deploy`, which waits up to 75 minutes for its unique candidate's
 workflow, including queue time. Failure, missing digest, timeout or mismatched
 publication fails the deploy command and preserves the candidate for inspection.
+
+Public Desktop builds explicitly enable the existing minified API/runtime
+preset, production UI minification and source-map suppression. These settings
+also apply to ordinary package CD, independently of an operator's shell flags.
+Host controller bundles already use minification without source maps. Neither
+minification nor an additional obfuscator is a substitute for the independent
+package privacy gate; no additional obfuscation layer is introduced here.
 
 Candidates are verified private prereleases in `Aglit-AI/monorepo`, staged with the native builder's existing source-repository authority. The builder uploads a private draft, verifies its exact inventory/digests, then finalizes it as a private prerelease with `--latest=false`; this makes it readable by the workflow's existing contents-read token without exposing any bytes publicly. The unchanged publication workflow uses its existing `GITHUB_TOKEN` for source-repository reads and private candidate downloads; public release writes use its existing `RELEASE_REPO_TOKEN`. No credentials are copied or new grants required. An explicit private candidate HTTP 404 may select an older manually staged public candidate; permission errors and unknown outcomes fail closed.
 
