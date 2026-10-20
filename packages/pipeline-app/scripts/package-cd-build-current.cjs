@@ -345,7 +345,7 @@ async function admitLatestSuccessor({config,target,journal,signature,recoveryJou
   const stateSha256=digest(bytes);
   const assertUnchanged=(inspectSource=true)=>{
     const prior=assertClosedPredecessor(current.executionSource);
-    if (!prior || prior.owner!==path.posix.basename(target.package) || prior.status!=='closed' || prior.source_commit!==current.executionSource || prior.successor_source!==packageSourceCommit ||
+    if (!prior || prior.owner!==path.posix.basename(target.package) || prior.status!=='closed' || prior.target_id!==target.id || (prior.target_source_commit??prior.source_commit)!==current.executionSource || prior.successor_source!==packageSourceCommit ||
         !Number.isFinite(Date.parse(prior.created_at)) || !Number.isFinite(Date.parse(prior.finished_at)) ||
         Date.parse(prior.created_at)>Date.parse(state.startedAt) || Date.parse(state.failedAt)>Date.parse(prior.finished_at)) throw Error('Exact failed build native closure required');
     if (digest(privateStateBytes(current.stateFile))!==stateSha256 || digest(originalBytes(config,target))!==current.record.original_digest ||

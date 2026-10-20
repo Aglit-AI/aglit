@@ -608,7 +608,7 @@ async function runPass(config,targets,options,stopped,onSource,packageSourceComm
             let successor;
             try {
               successor=await freshBuild.admitLatestSuccessor({config,target:originalTarget,journal:buildJournal,signature:releaseSignature(config,originalTarget),recoveryJournal,packageSourceCommit,
-                publish:()=>publishReport(config),assertClosedPredecessor:workerAdmission.assertClosedPredecessor});
+                publish:()=>publishReport(config),assertClosedPredecessor:source=>workerAdmission.assertClosedPublicationPredecessor(source,originalTarget.id,failedBuild.failedAt)});
             } finally {
               // Only an explicit pre-claim deferral proves no source preparation
               // was attempted. Throws and partial preparation stay conservative.
