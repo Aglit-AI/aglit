@@ -17,3 +17,5 @@ export function customerInstaller(receipt:ReleaseReceipt):Readonly<{
 }>;
 
 export function publicReleaseUrl(packageName: 'host-app' | 'desktop-app', value?: string): string;
+/** Shared pure schema predicate; no I/O or authority. */
+export function fields(value:unknown,rule:Record<string,unknown>):boolean;
