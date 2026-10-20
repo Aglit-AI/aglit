@@ -110,11 +110,41 @@ Use this workflow when the requester explicitly authorizes the assigned QA accou
 
 - Keep continuous iPhone syslog collectors off by default. If an observed failure requires `idevicesyslog`, use one collector for the exact device, set a bounded duration, and terminate that exact owned process on timeout, interruption, and completion. Never detach it or leave it running after QA. Use the development runbook's orphan cleanup on the physical host for abandoned collectors; preserve active logging sessions.
 - Record scoped URL, device ID, session ID, timestamp, and any legacy workspace field actually present. Do not introduce workspace selection as a prerequisite for current routes.
-- Save a screenshot or recording from the actual affected device.
+- Save a screenshot from the actual affected device, or a bounded compressed recording only when the installed recorder supports the limits below.
 - Capture browser console and network status for `/api/users/me`, `/api/users/me/devices`, remote auth, chat send, WebRTC offer/answer, and terminal routes.
 - Capture managed guest logs for startup, remote access, WebRTC host, and screen capture helper.
 - For stream failures, record viewer offer, host answer, ICE state, decoded video dimensions, and input routing.
 - For chat failures, inspect the target timeline for real user/assistant turns.
+
+### Diagnostic captures
+
+Prefer one screenshot or a small explicit screenshot-series count through the
+registered phone bridge. Do not redirect `/stream.mjpeg` or another continuous
+live video response into a file with `curl`, `wget`, `tee`, or a raw stream dump.
+The legacy MJPEG fallback sends full PNG frames until its client disconnects;
+short diagnostic captures can allocate gigabytes.
+
+Use compressed recording only when the installed recorder contract actually
+enforces both duration and output-byte limits and closes its exact owned client
+on completion, timeout, cancellation, and interruption. Default to at most ten
+seconds and 16 MiB, stopping at the first limit, unless the task explicitly needs
+a reviewed larger budget. A time limit alone is insufficient. The existing
+`host-ios-device-client.js stream` command returns live-view URLs; it is not a
+bounded recorder. If no supported bounded recorder is installed, use screenshots
+rather than guessing flags, installing an encoder, or saving the raw stream.
+
+Write captures only into the owning task/session's disposable artifact output.
+After a replacement capture completes and is verified usable, select the latest
+needed capture for that exact device/task. Retire superseded owned recordings
+through their supported exact-file cleanup after current selection and native
+writer/reader checks. Preserve the newest capture, active or pending captures,
+phone identity, session history JSON/DB, and small audit/receipt records. Never
+recursively purge a session/profile directory or treat build trees, shared
+compiler/CAS/Nx caches, or referenced delta bases as capture output.
+
+Continuous native video and live UI viewing remain continuous. Apply recording
+budgets and replacement retention to the recording client and its owned disk
+outputs; do not cap or restart live UI streams to clean diagnostic files.
 
 ## Saved tool details and completion proof
 

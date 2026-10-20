@@ -74,7 +74,10 @@ busy. Keep a bounded item ledger; recheck its exact owner immediately before mut
   user policy recovers by a fresh deploy. Use the supported collector to retire old
   app payloads and reconcile their rollback selections after verified handoff.
   Preserve the current or deliberately paused selected app, actual native helpers,
-  session/provider/peer use and deployment/build leases. An unknown active-use pin
+  session/provider/peer use and deployment/build leases. Preserve referenced builds
+  used as incremental or delta bases independently of application rollback policy;
+  an inactive process or an older artifact alone does not make a build base obsolete.
+  An unknown active-use pin
   requires reconciliation; an old rollback label alone does not require retention.
   Preserve source, Git history, user data, credentials and small provenance receipts.
 - Tabs and PTYs: use native browser/terminal close with the exact owning task target.
@@ -205,6 +208,14 @@ stopped original bootstrap labels, and archives the selectors outside auto-load.
 Any changed source, selector, process or configuration defers the migration.
 
 ## Build accumulation prevention
+
+Keep the current reusable source/build trees, compiler/CAS/Nx caches and every
+referenced delta base. Trace actual build, archive and controller input selectors
+before classifying old output as disposable; runtime inactivity alone is not
+sufficient. Permit a replacement candidate alongside its selected base, and retire
+only a superseded owned output after verified replacement and native closure.
+Do not force a base purge to satisfy an output quota or claim nominal cloned sizes
+as recovered space. Preserve paths and input identity needed by pending builds.
 
 Mobile package builds must preserve their previous selected receipt until the new IPA/AAB is verified and atomically published. Keep exact previous/built receipts and build/upload outcomes in the bounded private `.package-operations` journal beside release-artifacts. A failed replacement, interrupted upload or changed source/selector must retain original custody; do not infer successful upload from a reserved output marker or return code without its binding. These records do not retire output or prove native child closure. Qualify actual package-command failure/success transitions, then implement separate guarded retention and migrate legacy outputs from original authority.
 

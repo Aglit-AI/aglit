@@ -14,10 +14,12 @@ if(process.env.AGLIT_CUSTOMER_RUNTIME_PUBLIC_ENROLLMENT||process.env.AGLIT_RUNTI
 const gitRoot=path.join(__dirname,'dist-electron/runtime/git'),git=native.portable(gitRoot,process.env.AGLIT_CUSTOMER_NATIVE_GIT_MANIFEST_SHA256);
 const expected=process.env.AGLIT_CUSTOMER_NATIVE_GIT_MANIFEST_SHA256;
 const fleet=native.publicFleet(),fleetParent=path.join(__dirname,'.cache');
+const outputAdmission=require('../../scripts/deploy/customer-native-output-admission.cjs').admit({repo:native.repo,output,sourceCommit:source});
+process.once('exit',outputAdmission.close);
 if(!fs.existsSync(fleetParent))fs.mkdirSync(fleetParent,{mode:0o700});native.directory(fleetParent);
 const fleetStage=path.join(fleetParent,'customer-guest-public-fleet-'+randomUUID());fs.mkdirSync(fleetStage,{mode:0o700});
 const fleetPath=path.join(fleetStage,'customer-fleet-public-keys.json');fs.writeFileSync(fleetPath,fleet.bytes,{flag:'wx',mode:0o400});
-const verifyInputs=()=>{native.frozen(source);git.assertCurrent();fleet.assertCurrent();const staged=native.held(fleetPath,262144);try{if(!staged.bytes.equals(fleet.bytes))throw Error('Public guest exclusions changed');staged.assertCurrent();}finally{staged.close();}};
+const verifyInputs=()=>{outputAdmission.assertCurrent();native.frozen(source);git.assertCurrent();fleet.assertCurrent();const staged=native.held(fleetPath,262144);try{if(!staged.bytes.equals(fleet.bytes))throw Error('Public guest exclusions changed');staged.assertCurrent();}finally{staged.close();}};
 const app=context=>path.join(context.appOutDir,context.packager.appInfo.productFilename+'.app');
 const before=require('./scripts/before-pack.js'),after=require('./scripts/after-pack.js');
 const {sealMacNativeProvenance}=require('./scripts/utils/seal-mac-native-provenance');
