@@ -16,10 +16,11 @@ function configAt(file) {
   if (!Number.isInteger(config.intervalSeconds) || config.intervalSeconds < 15 || config.intervalSeconds > 3600) throw Error('intervalSeconds must be 15–3600');
   const ids = new Set(), directories = new Set();
   for (const target of config.targets) {
-    object(target, ['id', 'directory', 'package', 'stages', 'platform', 'inputs'], 'CD target');
+    object(target, ['id', 'directory', 'package', 'stages', 'platform', 'inputs', 'buildScript'], 'CD target');
     if (!/^[a-z0-9][a-z0-9-]*$/.test(target.id || '') || ids.has(target.id)) throw Error('Target IDs must be unique lowercase names');
     if (!path.isAbsolute(target.directory || '') || directories.has(path.resolve(target.directory))) throw Error('Each target needs its own absolute source directory');
     if (!/^packages\/[a-z0-9-]+(?:\/[a-z0-9-]+)?$/.test(target.package || '')) throw Error('Invalid package directory');
+    if (target.buildScript !== undefined && (typeof target.buildScript !== 'string' || !/^[a-z0-9][a-z0-9:-]*$/.test(target.buildScript))) throw Error('buildScript must name one package script');
     if (target.platform && !['darwin', 'win32', 'linux'].includes(target.platform)) throw Error('Invalid target platform');
     if (target.inputs !== undefined && (!Array.isArray(target.inputs) || target.inputs.some(input => typeof input !== 'string' || !/^[A-Za-z0-9._/-]+$/.test(input) || input.startsWith('/') || input.split('/').includes('..')))) throw Error('inputs must be repository-relative paths');
     if (!Array.isArray(target.stages) || !target.stages.length || new Set(target.stages).size !== target.stages.length || target.stages.some(stage => !/^[a-z0-9][a-z0-9-]*$/.test(stage))) throw Error('Set unique deploy stages; use default for deploy');
@@ -42,9 +43,11 @@ function run(directory, args, sourceCommit) {
     child.once('exit', (code, signal) => finish(code === 0 ? null : Error(`pnpm ${args.join(' ')} exited ${signal || code}`)));
   });
 }
-function manifest(directory, packagePath) {
+function manifest(directory, packagePath, buildScript) {
   const pkg = JSON.parse(fs.readFileSync(path.join(directory, packagePath, 'package.json'), 'utf8'));
+  if (typeof pkg.name !== 'string' || !/^(?:@[a-z0-9][a-z0-9_-]*(?:\.[a-z0-9_-]+)*\/)?[a-z0-9][a-z0-9_-]*(?:\.[a-z0-9_-]+)*$/.test(pkg.name)) throw Error(`${packagePath} requires a valid package name`);
   if (!pkg.scripts?.build || !pkg.scripts?.deploy) throw Error(`${packagePath} must own build and deploy commands`);
+  if (typeof pkg.scripts[buildScript] !== 'string' || !pkg.scripts[buildScript].trim()) throw Error(`${packagePath} has no build script ${buildScript}`);
   return pkg;
 }
 function affected(directory, packagePath, previous, current, extraInputs = []) {
@@ -67,13 +70,15 @@ function affected(directory, packagePath, previous, current, extraInputs = []) {
 async function release(config, target, retry, stopped) {
   const statusFile = path.join(config.stateDirectory, `${target.id}.json`);
   let state = fs.existsSync(statusFile) ? JSON.parse(fs.readFileSync(statusFile, 'utf8')) : {};
-  const signature = JSON.stringify([target.package, path.resolve(target.directory), config.branch, target.stages, target.inputs || []]);
+  const buildScript = target.buildScript ?? 'build';
+  // Preserve existing default-build receipts while binding alternate builds to their script.
+  const signature = JSON.stringify([target.package, path.resolve(target.directory), config.branch, target.stages, target.inputs || [], ...(buildScript === 'build' ? [] : [buildScript])]);
   if (state.package && state.package !== target.package) throw Error(`${target.id}: existing state belongs to another package`);
   if (['deploying', 'attention'].includes(state.phase) && !retry) {
     throw Error(`Deploy outcome needs inspection; use --retry ${target.id} after checking the package's deployment`);
   }
   const resuming = state.phase === 'ready' || retry && ['deploying', 'attention'].includes(state.phase);
-  if (resuming && state.signature !== signature) throw Error('Restore the original stage list before retrying a deployment');
+  if (resuming && state.signature !== signature) throw Error('Restore the original build script and stage list before retrying a deployment');
   const directory = target.directory;
   if (git(directory, ['rev-parse', '--show-toplevel']) !== fs.realpathSync(directory)) throw Error('Target directory must be a dedicated Git checkout root');
   if (git(directory, ['status', '--porcelain', '--untracked-files=normal'])) throw Error(`${target.id}: source directory has uncommitted files`);
@@ -82,7 +87,7 @@ async function release(config, target, retry, stopped) {
   if (!resuming && sha !== git(directory, ['rev-parse', 'FETCH_HEAD'])) throw Error('Dedicated checkout contains local commits beyond the fetched release branch');
   if (resuming && state.sha !== sha) throw Error('Pending deployment source changed; inspect it before retrying');
   if (!retry && state.observedSha === sha && state.signature === signature && state.phase === 'idle') return;
-  const pkg = manifest(directory, target.package);
+  const pkg = manifest(directory, target.package, buildScript);
   for (const stage of target.stages) if (!pkg.scripts[stage === 'default' ? 'deploy' : `deploy:${stage}`]) throw Error(`${target.package} has no deploy command for ${stage}`);
   const changed = state.signature !== signature || affected(directory, target.package, state.deployedSha, sha, target.inputs);
   if (!resuming && !retry && !changed) {
@@ -94,10 +99,10 @@ async function release(config, target, retry, stopped) {
   try {
     if (!resuming) {
       // pnpm's persistent store handles dependency caching without a second cache protocol.
-      await run(directory, ['install', '--frozen-lockfile'], sha);
+      await run(directory, ['--filter', `${pkg.name}...`, 'install', '--frozen-lockfile'], sha);
       if (stopped()) return;
-      console.log(`${target.id}: build ${sha}`);
-      await run(directory, ['--dir', target.package, 'run', 'build'], sha);
+      console.log(`${target.id}: ${buildScript} ${sha}`);
+      await run(directory, ['--dir', target.package, 'run', buildScript], sha);
       state.phase = 'ready'; write(statusFile, state);
     }
     if (git(directory, ['rev-parse', 'HEAD']) !== sha) throw Error('Source commit changed during build');
@@ -130,7 +135,7 @@ async function main() {
   const config = configAt(path.resolve(options['--config']));
   const targets = config.targets.filter(target => (!target.platform || target.platform === process.platform) && (!options['--target'] || target.id === options['--target']) && (!options['--retry'] || target.id === options['--retry']));
   if (!targets.length) throw Error('No matching targets on this platform');
-  if (options['--plan']) { console.log(JSON.stringify(targets.map(target => ({ ...target, commands: ['pnpm run build', ...target.stages.map(stage => stage === 'default' ? 'pnpm run deploy' : `pnpm run deploy:${stage}`)] })), null, 2)); return; }
+  if (options['--plan']) { console.log(JSON.stringify(targets.map(target => ({ ...target, commands: [`pnpm run ${target.buildScript ?? 'build'}`, ...target.stages.map(stage => stage === 'default' ? 'pnpm run deploy' : `pnpm run deploy:${stage}`)] })), null, 2)); return; }
   if (options['--status']) {
     for (const target of targets) { const file = path.join(config.stateDirectory, `${target.id}.json`); console.log(fs.existsSync(file) ? fs.readFileSync(file, 'utf8') : JSON.stringify({ id: target.id, phase: 'not-run' })); }
     return;
