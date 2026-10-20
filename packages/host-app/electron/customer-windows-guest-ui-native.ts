@@ -19,6 +19,13 @@ if($sig.Status -ne 'Valid' -or !$sig.SignerCertificate -or $sig.SignerCertificat
 `;
 type NativeOwner=Readonly<{kind:'customer-windows-local-guest-owner-v1';installationId:string;hostBinding:string;vmId:string;guestSid:string;guestHardwareId:string;enrollmentRevision:string}>;
 
+// A rejected open/close is not proof that its native guestcontrol child closed.
+// Retain every owned occurrence until its actual ChildProcess close event.
+const ownedGuestUiRelays=new Set<ReturnType<typeof spawn>>();
+export function assertCustomerWindowsGuestUiRelaysClosed():void {
+  if(ownedGuestUiRelays.size)throw new Error('Owned Windows guest UI relay closure remains unconfirmed');
+}
+
 /** Called only from the private DPAPI runtime credential callback. The password
  * file is retired by that callback immediately after this ready handshake.
  * No credentials, arbitrary executable, renderer paths or destination inputs. */
@@ -44,11 +51,12 @@ export async function openCustomerWindowsGuestUiLease(deps:{
     '--username',deps.user,'--passwordfile',deps.passwordFile,'--profile','--wait-stdout','--wait-stderr','--timeout','900000','--',
     '-NoLogo','-NoProfile','-NonInteractive','-EncodedCommand',Buffer.from(customerWindowsGuestUiProgram,'utf16le').toString('base64')],
     {env,windowsHide:true,stdio:['pipe','pipe','ignore']});
+  ownedGuestUiRelays.add(child);
   child.stdin.on('error',()=>{});
   let settled=false,exitCode:number|null=null,spawnFailed=false;
   const exited=new Promise<void>(resolve=>{
     child.once('error',()=>{spawnFailed=true;settled=true;resolve();});
-    child.once('close',code=>{exitCode=code;settled=true;resolve();});
+    child.once('close',code=>{ownedGuestUiRelays.delete(child);exitCode=code;settled=true;resolve();});
   });
   let closePromise:Promise<void>|undefined;
   const close=()=>closePromise??=(async()=>{

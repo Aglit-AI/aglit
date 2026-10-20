@@ -20,6 +20,7 @@ import { createCustomerControllerStorage } from './customer-controller-storage';
 import { mountCustomerControllerAccounts } from './customer-controller-accounts';
 import { mountCustomerSetup } from './customer-setup-main';
 import { mountCustomerWindowsFirstPartySetup } from './customer-windows-setup-main';
+import { assertCustomerWindowsGuestUiRelaysClosed } from './customer-windows-guest-ui-native';
 import { startCustomerGuestModelSelection } from './customer-guest-model-selection';
 import { LocalMacGuestController } from './local-mac-guest';
 import { ManagedMacGuestAuthority } from './customer-managed-mac-adoption';
@@ -254,6 +255,9 @@ async function startController() {
     managedRecovery?.cancel();
     await downloadObserver.preflightCleanup();
     await stopOriginal();
+    // detach() joins the actual owned guestcontrol process. Failed opens also
+    // remain tracked until close; neither a stopped VM nor revoked UI proves it.
+    if(process.platform==='win32')assertCustomerWindowsGuestUiRelaysClosed();
     nativeSdk.dispose(); server.closeAllConnections();
     await new Promise<void>(resolve => { if (!server.listening) resolve(); else server.close(() => resolve()); });
     // Freeze cleanup only after the original guest and local transport joined.
