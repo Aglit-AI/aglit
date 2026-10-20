@@ -77,12 +77,12 @@ native targets says **Not configured · awaiting native activation**; unavailabl
 or stale reporting stays unknown independently for each platform. Mac freshness
 cannot make missing Windows status current. Both owners must report the same
 completed source and all four required stages before the whole native package
-shows Deployed. The five vertical boxes remain Source/Build, Canary target,
-Workflows, Production target, Workflows; platform rows and arrows retain their
-actual owner within those boxes. Verification
+shows Deployed. The five vertical boxes are Build, Canary, Aglit team workflows, Production,
+and Production workflows. Source metadata sits within Build. Platform-specific
+progression arrows connect each subsequent box and retain their actual owner. Verification
 stages show Checking, Passed or Failed according to their actual reported phase.
 
-Native pages restore the previous Feature acceptance, Host to VM control, Runtime
+The collapsed Saved records archive retains the previous Feature acceptance, Host to VM control, Runtime
 sanity check, Device cleanup and Release gates entries, registered team/device
 context (not new deployment destinations), saved progression/rollback settings,
 manual QA/release-window steps and
