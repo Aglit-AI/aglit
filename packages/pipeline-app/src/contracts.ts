@@ -3,7 +3,7 @@ export type NativeReleasePlan = {
   platforms: string[];
   canaryUrl: string;
   productionUrl: string;
-  stages: { id: string; label: string }[];
+  stages: { id: string; label: string; description: string }[];
 };
 export type ReleaseResource = { id: string; name: string; stage: 'canary' | 'production'; provider: string; integration?: string; deployStage?: string; url?: string };
 export type WorkflowDefinition = { id: string; name: string };
