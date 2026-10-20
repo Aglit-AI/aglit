@@ -65,3 +65,10 @@ audio project blob from the artifact's source commit, alongside the existing
 lock, builder patch and schema inputs. Native local inspection obtains those
 same Git blobs. The credential-free inspector receives no tooling-source
 substitution, and the Windows guardian retains the helper and packet sources.
+
+The preexisting `legacy-release-api-path-check` rule and its required selected
+auto-updater source path stay as exact backward compatibility for frozen releases
+that still contain its complete authored snippet. Its context, category, finding
+hash and mask are unchanged. Current source without that snippet gets no proof
+from the retained row. Removing the corresponding application behavior does not
+relabel already built artifacts.
