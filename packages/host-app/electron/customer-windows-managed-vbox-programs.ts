@@ -101,7 +101,9 @@ try{
 }finally{if($seal){$seal.Dispose()}}
 `;
 
-const restored=admission+String.raw`
+const restored=input+nativeAdmission+String.raw`
+$stageParent=Join-Path ([Environment]::GetFolderPath('LocalApplicationData')) 'Aglit Managed Restore';[void](PrivateItem $stageParent $true)
+$stage=Join-Path $stageParent $e.restoreOperationId;[void](PrivateItem $stage $true)
 $profile=Join-Path ([Environment]::GetFolderPath('ApplicationData')) 'Aglit AI';[void](PrivateItem $profile $true)
 if(Test-Path -LiteralPath (Join-Path $profile '.aglit-employee-restore-pending.json')){throw 'Original employee restore remains pending'}
 $completed=Join-Path $stage 'completed.json';$completedItem=PrivateItem $completed $false
@@ -115,7 +117,7 @@ if((@($r.PSObject.Properties.Name|Sort-Object)-join ',') -cne 'binding'){throw '
 `;
 
 export const bootstrapManagedWindowsVBoxApplication=restored+String.raw`
-if((@($r.PSObject.Properties.Name|Sort-Object)-join ',') -cne 'baseline,binding,signer' -or $r.signer.sha256 -cnotmatch '^[a-f0-9]{64}$' -or $r.signer.bytes -lt 1 -or $r.signer.bytes -gt 4MB){throw 'Closed managed bootstrap required'}
+if((@($r.PSObject.Properties.Name|Sort-Object)-join ',') -cne 'baseline,binding,desktopReleaseChannel,phase,signer' -or $r.phase -isnot [string] -or $r.phase -cnotin @('preference','bootstrap') -or $r.desktopReleaseChannel -isnot [string] -or $r.desktopReleaseChannel -cnotin @('stable','canary') -or $r.signer.sha256 -cnotmatch '^[a-f0-9]{64}$' -or $r.signer.bytes -lt 1 -or $r.signer.bytes -gt 4MB){throw 'Closed managed bootstrap required'}
 $key=Join-Path $profile 'app-rsa-key.pem';[void](PrivateItem $key $false)
 $application=Join-Path $nativeParent 'application';[void](PrivateItem $application $true)
 $baseline=$r.baseline
@@ -130,8 +132,8 @@ public sealed class AglitManagedBootstrapBaseline:IDisposable {
  [DefaultDllImportSearchPaths(DllImportSearchPath.System32)][DllImport("advapi32.dll")]static extern uint GetSecurityInfo(SafeFileHandle h,uint type,uint flags,out IntPtr owner,out IntPtr group,out IntPtr dacl,out IntPtr sacl,out IntPtr descriptor);
  [DefaultDllImportSearchPaths(DllImportSearchPath.System32)][DllImport("advapi32.dll")]static extern uint GetSecurityDescriptorLength(IntPtr p);
  [DefaultDllImportSearchPaths(DllImportSearchPath.System32)][DllImport("kernel32.dll")]static extern IntPtr LocalFree(IntPtr p);
- sealed class Held{public string Path,Security;public SafeFileHandle Handle;public FileStream Stream;public Info Before;public bool Directory,Private;}
- readonly string root,sid;readonly List<Held> held=new List<Held>();readonly Dictionary<string,Held> names=new Dictionary<string,Held>(StringComparer.OrdinalIgnoreCase);bool closed;
+ sealed class Held{public string Path,Security;public SafeFileHandle Handle;public FileStream Stream;public Info Before;public bool Directory,Private,Protected;}
+ readonly string root,sid;readonly List<Held> held=new List<Held>();readonly Dictionary<string,Held> names=new Dictionary<string,Held>(StringComparer.OrdinalIgnoreCase);bool closed;string preferencePath,pendingPath;Held nativeOwner,completion,preference;
  static void Need(bool v){if(!v)throw new IOException("Held private managed baseline required");}
  static long Length(Info i){return ((long)i.HighSize<<32)|i.LowSize;}
  static bool Time(System.Runtime.InteropServices.ComTypes.FILETIME a,System.Runtime.InteropServices.ComTypes.FILETIME b){return a.dwHighDateTime==b.dwHighDateTime&&a.dwLowDateTime==b.dwLowDateTime;}
@@ -139,12 +141,19 @@ public sealed class AglitManagedBootstrapBaseline:IDisposable {
  static byte[] Security(SafeFileHandle h){IntPtr o,g,d,s,p;Need(GetSecurityInfo(h,1,7,out o,out g,out d,out s,out p)==0&&p!=IntPtr.Zero);try{uint n=GetSecurityDescriptorLength(p);Need(n>=20&&n<=65536);var raw=new byte[n];Marshal.Copy(p,raw,0,(int)n);return raw;}finally{LocalFree(p);}}
  static string Hash(byte[] b){using(var h=SHA256.Create())return BitConverter.ToString(h.ComputeHash(b)).Replace("-","").ToLowerInvariant();}
  void Access(byte[] raw,bool protectedRoot){var a=new RawSecurityDescriptor(raw,0);Need(a.Owner!=null&&a.Owner.Value==sid&&a.DiscretionaryAcl!=null&&(!protectedRoot||(a.ControlFlags&ControlFlags.DiscretionaryAclProtected)!=0));foreach(GenericAce value in a.DiscretionaryAcl){var rule=value as CommonAce;Need(rule!=null&&rule.AceQualifier==AceQualifier.AccessAllowed&&!rule.IsCallback&&rule.OpaqueLength==0&&(rule.SecurityIdentifier.Value==sid||rule.SecurityIdentifier.Value=="S-1-5-18"));}}
- Held Keep(string p,bool directory,bool privatePath){Need(!closed&&Path.GetFullPath(p)==p&&p.IndexOf(':',2)<0);var h=Open(p,directory?0x20080u:0x80020080u,1,IntPtr.Zero,3,0x02200000,IntPtr.Zero);try{Info i=Inspect(h,p,directory);byte[] security=Security(h);if(privatePath)Access(security,String.Equals(p,root,StringComparison.OrdinalIgnoreCase));var v=new Held{Path=p,Handle=h,Before=i,Security=Hash(security),Directory=directory,Private=privatePath};if(!directory)v.Stream=new FileStream(h,FileAccess.Read,65536,false);held.Add(v);names.Add(p,v);return v;}catch{h.Dispose();throw;}}
- void Check(Held v){Info i=Inspect(v.Handle,v.Path,v.Directory);Need(i.Volume==v.Before.Volume&&i.HighIndex==v.Before.HighIndex&&i.LowIndex==v.Before.LowIndex&&Time(i.Created,v.Before.Created));if(!v.Directory)Need(i.Attributes==v.Before.Attributes&&i.Links==v.Before.Links&&Length(i)==Length(v.Before)&&Time(i.Written,v.Before.Written));byte[] security=Security(v.Handle);Need(Hash(security)==v.Security);if(v.Private)Access(security,String.Equals(v.Path,root,StringComparison.OrdinalIgnoreCase));}
+ Held Keep(string p,bool directory,bool privatePath,bool protect=false,bool directoryWrites=false){Need(!closed&&Path.GetFullPath(p)==p&&p.IndexOf(':',2)<0);protect=protect||String.Equals(p,root,StringComparison.OrdinalIgnoreCase);var h=Open(p,directory?0x20080u:0x80020080u,directory&&directoryWrites?3u:1u,IntPtr.Zero,3,0x02200000,IntPtr.Zero);try{Info i=Inspect(h,p,directory);byte[] security=Security(h);if(privatePath)Access(security,protect);var v=new Held{Path=p,Handle=h,Before=i,Security=Hash(security),Directory=directory,Private=privatePath,Protected=protect};if(!directory)v.Stream=new FileStream(h,FileAccess.Read,65536,false);held.Add(v);names.Add(p,v);return v;}catch{h.Dispose();throw;}}
+ void Check(Held v){Info i=Inspect(v.Handle,v.Path,v.Directory);Need(i.Volume==v.Before.Volume&&i.HighIndex==v.Before.HighIndex&&i.LowIndex==v.Before.LowIndex&&Time(i.Created,v.Before.Created));if(!v.Directory)Need(i.Attributes==v.Before.Attributes&&i.Links==v.Before.Links&&Length(i)==Length(v.Before)&&Time(i.Written,v.Before.Written));byte[] security=Security(v.Handle);Need(Hash(security)==v.Security);if(v.Private)Access(security,v.Protected);}
  void Directory(string p){if(names.ContainsKey(p)){Check(names[p]);return;}Need(p.StartsWith(root+Path.DirectorySeparatorChar,StringComparison.OrdinalIgnoreCase));Directory(Path.GetDirectoryName(p));Keep(p,true,true);}
  public AglitManagedBootstrapBaseline(string application,string runtimeSid){root=application;sid=runtimeSid;try{Need(Path.GetFullPath(root)==root);var parents=new List<string>();for(string at=root;!String.IsNullOrEmpty(at);at=Path.GetDirectoryName(at))parents.Add(at);parents.Reverse();foreach(string at in parents)Keep(at,true,String.Equals(at,root,StringComparison.OrdinalIgnoreCase));Current();}catch{Dispose();throw;}}
  public void Pin(string p,long bytes,string sha256){Need(!closed&&bytes>=0&&System.Text.RegularExpressions.Regex.IsMatch(sha256,@"^[a-f0-9]{64}$")&&p.StartsWith(root+Path.DirectorySeparatorChar,StringComparison.OrdinalIgnoreCase)&&!names.ContainsKey(p));Check(names[root]);Directory(Path.GetDirectoryName(p));var v=Keep(p,false,true);Need(v.Stream.Length==bytes);using(var hash=SHA256.Create())Need(BitConverter.ToString(hash.ComputeHash(v.Stream)).Replace("-","").ToLowerInvariant()==sha256);Check(v);Check(names[root]);}
- public void Current(){Need(!closed);foreach(var v in held)Check(v);}
+ void Parents(string file,HashSet<string> privatePaths){var parents=new List<string>();for(string at=Path.GetDirectoryName(file);!String.IsNullOrEmpty(at);at=Path.GetDirectoryName(at))parents.Add(at);parents.Reverse();foreach(string at in parents){if(names.ContainsKey(at)){var v=names[at];Check(v);if(privatePaths.Contains(at)){Access(Security(v.Handle),true);v.Private=true;v.Protected=true;Check(v);}}else Keep(at,true,privatePaths.Contains(at),true,true);}}
+ string Read(Held file,int maximum){Current();Need(file!=null&&file.Stream.Length>0&&file.Stream.Length<=maximum);file.Stream.Position=0;var bytes=new byte[(int)file.Stream.Length];int at=0,n;while(at<bytes.Length&&(n=file.Stream.Read(bytes,at,bytes.Length-at))>0)at+=n;Need(at==bytes.Length&&file.Stream.ReadByte()==-1);var text=new UTF8Encoding(false,true).GetString(bytes);Need(!text.StartsWith("\uFEFF",StringComparison.Ordinal));Current();return text;}
+ public void HoldRestoredScope(string ownerFile,string completedFile,string profile){Need(nativeOwner==null&&Path.GetFullPath(profile)==profile);preferencePath=Path.Combine(profile,"public-release-channel.json");pendingPath=Path.Combine(profile,".aglit-employee-restore-pending.json");var privatePaths=new HashSet<string>(new[]{Path.GetDirectoryName(Path.GetDirectoryName(ownerFile)),Path.GetDirectoryName(ownerFile),Path.GetDirectoryName(Path.GetDirectoryName(completedFile)),Path.GetDirectoryName(completedFile),profile},StringComparer.OrdinalIgnoreCase);Parents(ownerFile,privatePaths);nativeOwner=Keep(ownerFile,false,true,true);Parents(completedFile,privatePaths);completion=Keep(completedFile,false,true,true);Parents(preferencePath,privatePaths);Current();}
+ public string Owner(){return Read(nativeOwner,4096);}
+ public string Completion(){return Read(completion,16384);}
+ public string Preference(){Current();if(preference==null){try{File.GetAttributes(preferencePath);}catch(FileNotFoundException){return null;}preference=Keep(preferencePath,false,true);}return Read(preference,2048);}
+ public string CreatePreference(string text){Current();Need(preference==null);var bytes=new UTF8Encoding(false,true).GetBytes(text);Need(bytes.Length>0&&bytes.Length<=2048);var acl=new FileSecurity();acl.SetOwner(new System.Security.Principal.SecurityIdentifier(sid));acl.SetAccessRuleProtection(true,false);foreach(string who in new[]{sid,"S-1-5-18"})acl.AddAccessRule(new FileSystemAccessRule(new System.Security.Principal.SecurityIdentifier(who),FileSystemRights.FullControl,AccessControlType.Allow));FileStream stream=null;try{stream=new FileStream(preferencePath,FileMode.CreateNew,FileSystemRights.FullControl,FileShare.Read,4096,FileOptions.WriteThrough,acl);stream.Write(bytes,0,bytes.Length);stream.Flush(true);var handle=stream.SafeFileHandle;var info=Inspect(handle,preferencePath,false);var security=Security(handle);Access(security,true);preference=new Held{Path=preferencePath,Handle=handle,Stream=stream,Before=info,Security=Hash(security),Private=true,Protected=true};held.Add(preference);names.Add(preferencePath,preference);stream=null;Need(Read(preference,2048)==text);return text;}finally{if(stream!=null)stream.Dispose();}}
+ public void Current(){Need(!closed);foreach(var v in held)Check(v);if(pendingPath!=null){try{File.GetAttributes(pendingPath);throw new IOException("Original employee restore remains pending");}catch(FileNotFoundException){}}}
  public void Dispose(){if(closed)return;closed=true;for(int i=held.Count-1;i>=0;i--){if(held[i].Stream!=null)held[i].Stream.Dispose();else held[i].Handle.Dispose();}held.Clear();names.Clear();}
 }
 '@
@@ -153,11 +162,29 @@ try{
  # The canonical extractor protects application root; its descendants inherit
  # the private SID/SYSTEM ACL. Keep that root, paths and verified files held.
  $baselineLease=[AglitManagedBootstrapBaseline]::new($application,$sid.Value)
+ $baselineLease.HoldRestoredScope($ownerPath,$completed,$profile)
+ $heldOwner=$baselineLease.Owner()|ConvertFrom-Json;$heldCompletion=$baselineLease.Completion()|ConvertFrom-Json
+ if(($heldOwner|ConvertTo-Json -Depth 8 -Compress) -cne ($owner|ConvertTo-Json -Depth 8 -Compress) -or ($heldCompletion|ConvertTo-Json -Depth 8 -Compress) -cne ($proof|ConvertTo-Json -Depth 8 -Compress)){throw 'Held original native restore scope changed'}
+$exe=Join-Path $application 'Aglit AI.exe';$node=Join-Path $application 'resources\app.asar.unpacked\dist-electron\runtime\node.exe'
+# Persist the registry-derived package preference before any startup task or launcher.
+$releaseUrl=if($r.desktopReleaseChannel -ceq 'canary'){'https://github.com/Aglit-AI/desktop-app-release-canary'}else{'https://github.com/Aglit-AI/desktop-app-release'}
+$preferenceText=$baselineLease.Preference()
+if($null -eq $preferenceText){
+ if($r.phase -cne 'preference'){throw 'Existing Desktop preference required before bootstrap'}
+ $desktopProcesses=@(Get-CimInstance Win32_Process -Filter "Name='Aglit AI.exe'" -ErrorAction Stop)
+ if(@($desktopProcesses|Where-Object {!$_.ExecutablePath -or $_.ExecutablePath -ieq $exe}).Count -ne 0){throw 'Existing or unobserved Desktop selection preserved'}
+ $preferenceText=$baselineLease.CreatePreference(([ordered]@{version=1;package='desktop-app';releaseUrl=$releaseUrl}|ConvertTo-Json -Compress))
+}
+$preferenceValue=$preferenceText|ConvertFrom-Json
+$preferenceKeys=[Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
+foreach($property in [regex]::Matches($preferenceText,'"(?:[^"\\]|\\.)*"\s*:')){$name=($property.Value -replace '\s*:$','')|ConvertFrom-Json;if(!$preferenceKeys.Add([string]$name)){throw 'Existing Desktop preference preserved'}}
+if($preferenceKeys.Count -ne 3 -or (@($preferenceValue.PSObject.Properties.Name|Sort-Object)-join ',') -cne 'package,releaseUrl,version' -or ($preferenceValue.version -isnot [int] -and $preferenceValue.version -isnot [long] -and $preferenceValue.version -isnot [double]) -or $preferenceValue.version -ne 1 -or $preferenceValue.package -isnot [string] -or $preferenceValue.package -cne 'desktop-app' -or $preferenceValue.releaseUrl -isnot [string] -or $preferenceValue.releaseUrl -cne $releaseUrl){throw 'Existing Desktop preference preserved'}
+$baselineLease.Current()
+if($r.phase -ceq 'preference'){[Console]::Write('configured');return}
 foreach($row in $baseline.files){
  $file=Join-Path $application ($row.path.Replace('/','\'));$baselineLease.Pin($file,[long]$row.bytes,[string]$row.sha256)
 }
 $baselineLease.Current()
-$exe=Join-Path $application 'Aglit AI.exe';$node=Join-Path $application 'resources\app.asar.unpacked\dist-electron\runtime\node.exe'
 $signer=Join-Path $stage 'aglit-codex-signed-proxy.js';$s=PrivateItem $signer $false
 if($s.Length -ne $r.signer.bytes -or (Get-FileHash -LiteralPath $signer -Algorithm SHA256).Hash.ToLowerInvariant() -cne $r.signer.sha256){throw 'Reviewed managed signer required'}
 function WriteExact([string]$file,[string]$text){
@@ -169,7 +196,7 @@ function WriteExact([string]$file,[string]$text){
  try{$stream.Write($bytes,0,$bytes.Length);$stream.Flush($true)}finally{$stream.Dispose()}
 }
 $signerLauncher=Join-Path $stage 'start-managed-signer.cmd'
-$common=@('@echo off','set "AGLIT_LOCAL_GUEST="','set "AGLIT_USER_DATA_PATH='+$profile+'"','set "AGLIT_ELECTRON_USER_DATA_PATH='+$profile+'"','set "AGLIT_MANAGED_DEVICE=1"','set "AGLIT_REMOTE_ACCESS_DEVICE_ID='+$e.deviceId+'"','set "AGLIT_MANAGED_DEVICE_ID='+$e.deviceId+'"','set "AGLIT_MANAGED_DEVICE_PRIVATE_KEY_PATH='+$key+'"','set "AGLIT_CODEX_SIGNED_PROXY_AUTH_MODE=managed-device"','set "AGLIT_CODEX_SIGNED_PROXY_DEVICE_ID='+$e.deviceId+'"','set "AGLIT_CODEX_SIGNED_PROXY_ENV_FILE="','set "AGLIT_REMOTE_WORKER_IDENTITY_PRIVATE_KEY="','set "MODEL_WORKER_BASE_URL=https://console.aglit.ai"','set "AGLIT_LOCAL_MODEL_PROXY_BASE_URL=http://127.0.0.1:49281"','set "AGLIT_CODEX_SIGNED_PROXY_BIN='+$signer+'"','set "AGLIT_PROXY_DUMMY_TOKEN=local-signed-proxy"')
+$common=@('@echo off','set "AGLIT_LOCAL_GUEST="','set "AGLIT_PUBLIC_RELEASE_URL="','set "AGLIT_USER_DATA_PATH='+$profile+'"','set "AGLIT_ELECTRON_USER_DATA_PATH='+$profile+'"','set "AGLIT_MANAGED_DEVICE=1"','set "AGLIT_REMOTE_ACCESS_DEVICE_ID='+$e.deviceId+'"','set "AGLIT_MANAGED_DEVICE_ID='+$e.deviceId+'"','set "AGLIT_MANAGED_DEVICE_PRIVATE_KEY_PATH='+$key+'"','set "AGLIT_CODEX_SIGNED_PROXY_AUTH_MODE=managed-device"','set "AGLIT_CODEX_SIGNED_PROXY_DEVICE_ID='+$e.deviceId+'"','set "AGLIT_CODEX_SIGNED_PROXY_ENV_FILE="','set "AGLIT_REMOTE_WORKER_IDENTITY_PRIVATE_KEY="','set "MODEL_WORKER_BASE_URL=https://console.aglit.ai"','set "AGLIT_LOCAL_MODEL_PROXY_BASE_URL=http://127.0.0.1:49281"','set "AGLIT_CODEX_SIGNED_PROXY_BIN='+$signer+'"','set "AGLIT_PROXY_DUMMY_TOKEN=local-signed-proxy"')
 WriteExact $signerLauncher (($common+@('"'+$node+'" "'+$signer+'"')) -join [Environment]::NewLine)
 $launcher=Join-Path $stage 'start-managed-employee.cmd'
 WriteExact $launcher (($common+@('set "NODE_ENV=production"','set "AGLIT_RUNTIME_MODE=production"','set "AGLIT_IS_PACKAGED=1"','set "AGLIT_SDK_IPC_DIR='+$profile+'\ipc"','set "AGLIT_SDK_IPC_CONFIG_PATH='+$profile+'\ipc\sdk-ipc.json"','set "AGLIT_API_SDK_IPC_CONFIG_PATH='+$profile+'\ipc\sdk-ipc.json"','"'+$exe+'" --aglit-runtime-supervisor')) -join [Environment]::NewLine)

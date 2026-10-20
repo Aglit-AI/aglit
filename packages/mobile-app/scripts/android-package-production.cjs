@@ -83,9 +83,11 @@ async function continueProduction(input) {
       fs.realpathSync(sourceRoot)===sourceRoot && git(sourceRoot,['rev-parse','--show-toplevel'])===sourceRoot && git(sourceRoot,['rev-parse','HEAD'])===built.source &&
       !git(sourceRoot,['status','--porcelain','--untracked-files=no']) && await custody.digestArtifact(built.artifact)===built.sha256, 'Saved Android source or AAB changed; preserve the original upload');
     const pkg=JSON.parse(fs.readFileSync(path.join(sourceRoot,'packages/mobile-app/package.json'),'utf8'));
-    need(pkg.name==='@aglit-ai/mobile-app' && pkg.version===built.version, 'Android package identity changed');
+    need(pkg.name==='@aglit-ai/mobile-app', 'Android package identity changed');
+    require('../../../scripts/deploy/mobile-release-version.cjs').assertRecordedVersion(sourceRoot,built.source,built.version,{continuous:process.env.AGLIT_PACKAGE_CD_SOURCE_COMMIT===undefined?undefined:true});
   };
   await verify();
+  need(require('./android-package-identity.cjs').readAndroidIdentity(built.artifact).version===built.version,'Saved AAB native version differs');
   need(fs.realpathSync(built.directory)===built.directory && path.dirname(built.artifact)===built.directory,'Original Android output directory required');
   const directory=fs.lstatSync(built.directory);
   need(directory.isDirectory() && !directory.isSymbolicLink() && directory.uid===process.getuid() && !(directory.mode&0o022), 'Original Android output custody required');

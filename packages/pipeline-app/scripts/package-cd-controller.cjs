@@ -22,7 +22,29 @@ const manifests = ['public-api', 'web-app', 'model-proxy-service', 'mobile-app',
 // parser, manifests and native/source-preparation policy do.
 const closure = ['packages/pipeline-app/scripts', 'packages/pipeline-app/src/package-cd-report.cjs', 'packages/pipeline-app/src/package-cd-report.d.cts',
   'packages/pipeline-app/package.json', 'scripts/deploy', 'scripts/dev', 'scripts/install', 'package.json', 'pnpm-lock.yaml', 'pnpm-workspace.yaml', '.npmrc', '.nvmrc', ...manifests];
-const materialize = ['packages/pipeline-app', 'scripts/deploy', 'scripts/dev', 'scripts/install', ...manifests];
+const materialize = ['packages/pipeline-app/scripts', 'packages/pipeline-app/src/package-cd-report.cjs', 'packages/pipeline-app/src/package-cd-report.d.cts',
+  'packages/pipeline-app/package.json', 'scripts/deploy', 'scripts/dev', 'scripts/install', ...manifests];
+const preparationSteps = new Set(['request-binding','native-lease','git-fetch','integrated-source','source-worktree','source-lock','source-readback']);
+const capacityReasons = new Set(['low-space','guest-reserve','inventory','configuration','stale-frame','future-frame','malformed-frame','disk-identity','trust-pin','ssh-error','ssh-exit','ssh-stderr','route-unavailable']);
+const diagnosticOperations = new Set(['revision','source-paths','source-kind','branch-name','configuration','source-materialize','worktree-create','sparse-init','sparse-patterns','other','preflight']);
+function taskDiagnostic(file) {
+  const value=JSON.parse(bytes(file,4096));
+  if(!value||Object.keys(value).sort().join(',')!=='cause,detail,elapsedMs,kind,operation,status,timeoutMs'||value.kind!=='aglit-task-worktree-failure-v1'||
+    !diagnosticOperations.has(value.operation)||!['timeout','spawn','exit','validation'].includes(value.cause)||!['unclassified','missing-object','git-lock','access','transport'].includes(value.detail)||
+    !Number.isSafeInteger(value.elapsedMs)||value.elapsedMs<0||value.elapsedMs>3600000||![null,60000].includes(value.timeoutMs)||
+    value.status!==null&&(!Number.isSafeInteger(value.status)||value.status< -128||value.status>255))throw Error('Invalid private source diagnostic');
+  return value;
+}
+function preparationFailure(file,record) {
+  const value=read(file),keys=['kind','id','sourceCommit','step','elapsedMs','helper','capacityReason','code','packageCommandStarted','packageCommandClosed','nativeClosureUnconfirmed'];
+  if(!value||Object.keys(value).sort().join(',')!==keys.sort().join(',')||value.kind!=='aglit-package-cd-source-failure-v1'||value.id!==record.id||value.sourceCommit!==record.sourceCommit||
+    !preparationSteps.has(value.step)||!Number.isSafeInteger(value.elapsedMs)||value.elapsedMs<0||value.elapsedMs>3600000||
+    value.capacityReason!==null&&!capacityReasons.has(value.capacityReason)||value.code!==null&&!/^[A-Z][A-Z0-9_]{0,63}$/.test(value.code)||
+    ['packageCommandStarted','packageCommandClosed','nativeClosureUnconfirmed'].some(key=>![null,true,false].includes(value[key])))throw Error('Invalid private preparation failure');
+  if(value.helper!==null&&!sameTaskDiagnostic(value.helper,taskDiagnostic(path.join(path.dirname(file),'source-helper-failure.json'))))throw Error('Source diagnostic changed');
+  return value;
+}
+function sameTaskDiagnostic(a,b){return JSON.stringify(a)===JSON.stringify(b);}
 const gitEnv = () => ({ ...process.env, GIT_TERMINAL_PROMPT: '0', GIT_NO_LAZY_FETCH: '1', GIT_NO_REPLACE_OBJECTS: '1', GIT_OPTIONAL_LOCKS: '0' });
 function git(directory, args) {
   return execFileSync('git', ['--no-optional-locks', '-c', 'core.commitGraph=false', '-c', 'core.fsmonitor=false', ...args],
@@ -170,14 +192,28 @@ async function prepare({ config, configPath, pool, repo, sourceCommit, configSha
   fs.mkdirSync(home, { mode: 0o700 }); directory(home);
   exclusive(request, { version: 1, id, hostname: os.hostname(), uid: process.getuid(), launcherPid: process.pid, launcherBirth,
     configPath, configSha256, sourceCommit, previous: previous?.sourceCommit, repository: repo.directory, common: repo.common, createdAt: Date.now() });
-  await storage.run(process.execPath, [heavy, '--label', 'package-cd-controller-update', '--wait-ms', '60000', '--', process.execPath, __filename, '--prepare', request],
-    { cwd: root, stdio: 'inherit', shell: false, env: { ...process.env, AGLIT_HEAVY_DEPLOY_LOCK_ROOT: globalRoot } }, capacity);
+  try {
+    await storage.run(process.execPath, [heavy, '--label', 'package-cd-controller-update', '--wait-ms', '60000', '--', process.execPath, __filename, '--prepare', request],
+      { cwd: root, stdio: 'inherit', shell: false, env: { ...process.env, AGLIT_HEAVY_DEPLOY_LOCK_ROOT: globalRoot } }, capacity);
+  } catch(error) {
+    try {
+      const failure=preparationFailure(path.join(home,'failure.json'),{id,sourceCommit});
+      console.error(JSON.stringify(failure));
+      if(failure.capacityReason&&!error.capacityReason)error.capacityReason=failure.capacityReason;
+      // Inner diagnostics can add uncertainty, never weaken outer native custody.
+      if(failure.nativeClosureUnconfirmed===true)error.nativeClosureUnconfirmed=true;
+      if(failure.packageCommandStarted===true)error.packageCommandStarted=true;
+      if(failure.packageCommandClosed===false)error.packageCommandClosed=false;
+    } catch { /* Missing/invalid private diagnostics never grant admission. */ }
+    throw error;
+  }
   const selected = generation(read(path.join(home, 'ready.json')), pool, repo);
   if (selected.sourceCommit !== sourceCommit || selected.configSha256 !== configSha256 || selected.configPath !== configPath) throw Error('Prepared controller binding changed');
   return selected;
 }
 async function prepareCommand(requestFile) {
-  let step = 'request-binding';
+  let step = 'request-binding',failureContext;
+  const started=Date.now();
   try {
   const record = read(requestFile), config = JSON.parse(bytes(record.configPath, 1024 * 1024, false));
   const pool = path.join(config.stateDirectory, 'controllers'), home = path.join(pool, 'generations', record.id), repo = repository(config);
@@ -186,6 +222,7 @@ async function prepareCommand(requestFile) {
   if (requestFile !== path.join(home, 'prepare.json') || record.version !== 1 || !uuid.test(record.id || '') || record.hostname !== os.hostname() || record.uid !== process.getuid() ||
       !sha.test(record.sourceCommit || '') || record.configSha256 !== digest(bytes(record.configPath, 1024 * 1024, false)) ||
       record.repository !== repo.directory || record.common !== repo.common || record.launcherBirth !== birth(record.launcherPid) || !Number.isSafeInteger(record.createdAt) || record.createdAt > Date.now()) throw Error('Original controller preparation binding required');
+  failureContext={home,record};
   step = 'native-lease';
   const owner = JSON.parse(bytes(path.join(globalRoot, 'build.lease/owner.json'), 16384, false)), ownerPid = Number(process.env.AGLIT_HEAVY_DEPLOY_LEASE_OWNER_PID);
   if (process.env.AGLIT_HEAVY_DEPLOY_LOCK_ROOT !== globalRoot || ownerPid !== process.ppid || owner.pid !== ownerPid || owner.label !== 'package-cd-controller-update' ||
@@ -203,15 +240,32 @@ async function prepareCommand(requestFile) {
   if (git(repo.directory, ['rev-parse', 'FETCH_HEAD']) !== record.sourceCommit || await master(repo) !== record.sourceCommit) throw Error('Observed integrated controller source changed');
   if (record.previous) ancestor(repo, record.previous, record.sourceCommit);
   const source = path.join(home, 'source'), included = materialize.filter(name => git(repo.directory, ['ls-tree', record.sourceCommit, '--', name]));
-  const argv = [path.join(root, 'scripts/dev/create-task-worktree.py'), source, '--repo', repo.directory, '--branch', 'codex/package-cd-controller-' + record.id, '--base', record.sourceCommit];
+  const argv = [path.join(root, 'scripts/dev/create-task-worktree.py'), source, '--repo', repo.directory, '--branch', 'codex/package-cd-controller-' + record.id, '--base', record.sourceCommit,
+    '--diagnostics-file',path.join(home,'source-helper-failure.json')];
   for (const name of included) argv.push('--include', name);
   step = 'source-worktree';
-  await storage.run('/usr/bin/python3', argv, { cwd: repo.directory, stdio: 'ignore', shell: false, env: gitEnv() }, capacity);
+  // This admitted source-writing operation needs missing blobs in a partial
+  // clone. Keep controller metadata probes no-fetch; retain native admission.
+  await storage.run('/usr/bin/python3', argv, { cwd: repo.directory, stdio: 'ignore', shell: false, env: { ...gitEnv(), GIT_NO_LAZY_FETCH: '0' } }, capacity);
+  step = 'source-lock';
+  git(repo.directory,['worktree','lock','--reason','Persistent Package CD controller generation',source]);
   step = 'source-readback';
   const ready = { ...record, directory: source, closureSha256: closureHash(repo, record.sourceCommit) };
   generation(ready, pool, repo);
   exclusive(path.join(home, 'ready.json'), ready);
-  } catch { throw Error('Package CD controller source preparation held at ' + step + '.'); }
+  } catch(error) {
+    const flags=Object.fromEntries(['packageCommandStarted','packageCommandClosed','nativeClosureUnconfirmed'].map(key=>[key,typeof error[key]==='boolean'?error[key]:null]));
+    const capacityReason=capacityReasons.has(error.capacityReason)?error.capacityReason:null;
+    if(failureContext)try {
+      let helper=null;
+      try{helper=taskDiagnostic(path.join(failureContext.home,'source-helper-failure.json'));}catch{}
+      exclusive(path.join(failureContext.home,'failure.json'),{kind:'aglit-package-cd-source-failure-v1',id:failureContext.record.id,sourceCommit:failureContext.record.sourceCommit,
+        step,elapsedMs:Math.max(0,Math.min(3600000,Date.now()-started)),helper,capacityReason,
+        code:typeof error.code==='string'&&/^[A-Z][A-Z0-9_]{0,63}$/.test(error.code)?error.code:null,...flags});
+    }catch{ /* Preserve original capacity/custody failure if diagnostics cannot be saved. */ }
+    throw Object.assign(Error('Package CD controller source preparation held at ' + step + '.'),capacityReason?{capacityReason}:{},
+      Object.fromEntries(Object.entries(flags).filter(([,value])=>value!==null)));
+  }
 }
 async function status(config, publishStatus) {
   if (typeof publishStatus !== 'function') return;
@@ -328,7 +382,7 @@ if (require.main === module) {
   const args = process.argv.slice(2);
   if (args.length !== 2 || args[0] !== '--prepare' || !path.isAbsolute(args[1])) { console.error('Invalid internal controller preparation invocation'); process.exitCode = 1; }
   else prepareCommand(args[1]).catch(error => {
-    const message = /^Package CD controller source preparation held at (?:request-binding|native-lease|git-fetch|integrated-source|source-worktree|source-readback)\.$/.test(error.message || '') ? error.message : 'Package CD controller source preparation held.';
+    const message = /^Package CD controller source preparation held at (?:request-binding|native-lease|git-fetch|integrated-source|source-worktree|source-lock|source-readback)\.$/.test(error.message || '') ? error.message : 'Package CD controller source preparation held.';
     console.error(message); process.exitCode = 1;
   });
 }

@@ -31,6 +31,37 @@ function addCallerMacHostSettings(environment) {
   return environment;
 }
 const stamp = stat => [stat.dev, stat.ino, stat.uid, stat.mode, stat.nlink, stat.size, stat.mtimeMs, stat.ctimeMs].join(':');
+function retainMacEntry() {
+  const source = path.resolve(__dirname, '../../..');
+  const git = (...args) => execFileSync('git', ['--no-optional-locks', '-c', 'core.commitGraph=false', '-c', 'core.fsmonitor=false', '-C', source, ...args],
+    { timeout: 60000, maxBuffer: 2 * 1024 * 1024, stdio: ['ignore', 'pipe', 'pipe'], env: { ...process.env, GIT_NO_LAZY_FETCH: '1', GIT_NO_REPLACE_OBJECTS: '1', GIT_OPTIONAL_LOCKS: '0' } });
+  const value = (...args) => git(...args).toString('utf8').trim();
+  const head = value('rev-parse', 'HEAD'), common = value('rev-parse', '--path-format=absolute', '--git-common-dir'), metadata = value('rev-parse', '--path-format=absolute', '--git-dir');
+  const verify = () => {
+    if (!/^[a-f0-9]{40}$/.test(head) || fs.realpathSync(source) !== source || value('rev-parse', '--show-toplevel') !== source ||
+        value('rev-parse', 'HEAD') !== head || value('rev-parse', '--path-format=absolute', '--git-common-dir') !== common ||
+        value('rev-parse', '--path-format=absolute', '--git-dir') !== metadata || value('status', '--porcelain', '--untracked-files=normal')) throw Error('Clean original Package CD entry source required');
+    for (const relative of ['packages/pipeline-app/scripts/install-package-cd.cjs', 'packages/pipeline-app/scripts/package-cd.cjs']) {
+      const file = path.join(source, relative), stat = fs.lstatSync(file);
+      if (!stat.isFile() || stat.isSymbolicLink() || stat.nlink !== 1 || stat.uid !== process.getuid() || (stat.mode & 0o022) ||
+          stat.size < 1 || stat.size > 2 * 1024 * 1024 || fs.realpathSync(file) !== file || !fs.readFileSync(file).equals(git('show', head + ':' + relative))) throw Error('Committed Package CD entry files required');
+    }
+  };
+  verify();
+  if (metadata !== common) {
+    const marker = path.join(metadata, 'locked');
+    const locked = () => {
+      try {
+        const stat = fs.lstatSync(marker);
+        if (!stat.isFile() || stat.isSymbolicLink() || stat.nlink !== 1 || stat.uid !== process.getuid() || (stat.mode & 0o022) || fs.realpathSync(marker) !== marker) throw Error('Original Package CD worktree lock required');
+        return true;
+      } catch (error) { if (error.code === 'ENOENT') return false; throw error; }
+    };
+    if (!locked()) git('worktree', 'lock', '--reason', 'Persistent Package CD LaunchAgent entry', source);
+    if (!locked()) throw Error('Persistent Package CD entry lock unavailable');
+  }
+  verify();
+}
 function stoppedMacAgent(domain, label) {
   try { execFileSync('/bin/launchctl', ['print', `${domain}/${label}`], { stdio: 'ignore', timeout: 10000 }); }
   catch (error) {
@@ -200,6 +231,8 @@ if (process.platform === 'darwin') {
   fs.writeFileSync(temporary, body, { flag: 'wx', mode: 0o600 });
   try { execFileSync('/usr/bin/plutil', ['-lint', temporary], { stdio: 'ignore', timeout: 10000 }); }
   catch { throw Error('Package CD replacement definition failed validation; existing definition preserved'); }
+  // The LaunchAgent must retain its source even between finite invocations.
+  retainMacEntry();
   stoppedMacAgent(domain, label);
   previous.verify();
   fs.renameSync(temporary, plist);

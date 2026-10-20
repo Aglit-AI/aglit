@@ -62,6 +62,12 @@ busy. Keep a bounded item ledger; recheck its exact owner immediately before mut
 
 - Worktrees: require a completed canonical owner, merged commit, clean Git state and
   no staged/untracked/protected ignored content or live process/deploy references.
+  An installed scheduled service retains its source between runs. Before retiring
+  a candidate, inspect its owning LaunchAgent or Scheduled Task's actual executable,
+  working directory and canonical configuration references, even when no process is
+  running. Preserve Package CD's installed entry, configured package checkouts and
+  selected controller generations; respect their Git worktree locks. A merged, clean
+  checkout is not disposable while a registered service still depends on it.
   If the authenticated user explicitly authorizes disposal of committed old checkouts,
   an unmerged commit may be preserved through verified durable local and remote recovery
   refs matching the exact HEAD. Require the same completed/inactive owner and clean,

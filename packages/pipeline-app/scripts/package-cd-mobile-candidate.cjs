@@ -14,7 +14,12 @@ function git(directory,args,raw=false){const result=execFileSync('git',['--no-op
   cwd:directory,encoding:raw?undefined:'utf8',timeout:5000,maxBuffer:2*1024*1024,stdio:['ignore','pipe','pipe'],
   env:{...process.env,GIT_OPTIONAL_LOCKS:'0',GIT_NO_LAZY_FETCH:'1',GIT_NO_REPLACE_OBJECTS:'1',GIT_TERMINAL_PROMPT:'0',GCM_INTERACTIVE:'never'},
 });return raw?result:result.trim();}
-function packageIdentity(directory,sourceCommit){
+function packageIdentity(directory,sourceCommit,retained=false){
+  if(retained){
+    const bytes=git(directory,['show',sourceCommit+':packages/mobile-app/package.json'],true),value=JSON.parse(bytes);
+    need(value.name==='@aglit-ai/mobile-app'&&typeof value.version==='string'&&/^\d+\.\d+\.\d+$/.test(value.version));
+    return {version:value.version,stamp:sourceCommit+':'+crypto.createHash('sha256').update(bytes).digest('hex')};
+  }
   const file=path.join(directory,'packages/mobile-app/package.json');files.canonical(file);
   const before=fs.lstatSync(file,{bigint:true});
   need(before.isFile()&&!before.isSymbolicLink()&&before.nlink===1n&&before.size>0n&&before.size<=1048576n&&before.uid===BigInt(process.getuid())&&!(before.mode&0o022n));
@@ -80,13 +85,21 @@ async function readMobileCandidate(target,sourceCommit,state){
   try{
     const directory=target.directory;
     need(typeof directory==='string'&&path.isAbsolute(directory)&&path.normalize(directory)===directory);files.directory(directory);
-    const assertSource=()=>need(git(directory,['rev-parse','--show-toplevel'])===directory&&git(directory,['rev-parse','HEAD'])===sourceCommit&&!git(directory,['status','--porcelain','--untracked-files=no']));
-    assertSource();const pkg=packageIdentity(directory,sourceCommit);
+    // An unaffected clean checkout may advance while its last built candidate
+    // remains deployed. Only idle, exact observed descendants qualify here;
+    // publisher admission continues requiring HEAD===the saved artifact source.
+    const retained=state.phase==='idle'&&state.deployedSha===sourceCommit&&commit.test(state.observedSha||'')&&state.observedSha!==sourceCommit;
+    const assertSource=()=>{
+      need(git(directory,['rev-parse','--show-toplevel'])===directory&&git(directory,['rev-parse','HEAD'])===(retained?state.observedSha:sourceCommit)&&!git(directory,['status','--porcelain','--untracked-files=no']));
+      if(retained)git(directory,['merge-base','--is-ancestor',sourceCommit,state.observedSha]);
+    };
+    assertSource();const pkg=packageIdentity(directory,sourceCommit,retained);
     const stateDirectory=path.join(directory,'.deploy-state');files.directory(stateDirectory);
     const receiptFile=path.join(stateDirectory,'mobile-app-'+platform+'-package.json'),receipt=files.read(receiptFile);need(receipt);
     need(fs.lstatSync(receiptFile).mtimeMs>=Date.parse(state.startedAt));
     const built=JSON.parse(receipt.bytes);
-    need(closed(built,['artifact','directory','platform','sha256','source','version'])&&built.platform===platform&&built.source===sourceCommit&&built.version===pkg.version&&digest.test(built.sha256||'')&&typeof built.directory==='string');
+    need(closed(built,['artifact','directory','platform','sha256','source','version'])&&built.platform===platform&&built.source===sourceCommit&&digest.test(built.sha256||'')&&typeof built.directory==='string');
+    require('../../../scripts/deploy/mobile-release-version.cjs').assertRecordedVersion(directory,sourceCommit,built.version);
     const outputRoot=path.join(os.homedir(),'.aglit-ai/release-artifacts',platform),relative=path.relative(outputRoot,built.directory);
     need(uuid.test(relative)&&built.directory===path.join(outputRoot,relative)&&built.artifact===path.join(built.directory,platform==='ios'?'AglitAI.ipa':'app-release.aab'));
     files.directory(outputRoot);files.directory(built.directory);
@@ -95,7 +108,7 @@ async function readMobileCandidate(target,sourceCommit,state){
     const artifact=await artifactHash(built.artifact);need(artifact.sha256===built.sha256);
     files.unchanged(receiptFile,receipt);files.unchanged(checkpointFile,checkpoint);
     files.directory(stateDirectory);files.directory(outputRoot);files.directory(built.directory);
-    assertSource();const current=packageIdentity(directory,sourceCommit);need(current.version===pkg.version&&current.stamp===pkg.stamp&&artifactStamp(built.artifact)===artifact.stamp);
+    assertSource();const current=packageIdentity(directory,sourceCommit,retained);need(current.version===pkg.version&&current.stamp===pkg.stamp&&artifactStamp(built.artifact)===artifact.stamp);
     return {sourceCommit,version:built.version,build};
   }catch{return undefined;}
 }

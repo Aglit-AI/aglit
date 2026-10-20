@@ -90,7 +90,7 @@ export async function restoreManagedWindowsEmployee(selector:Readonly<ManagedWin
    await runtime.assertManagedVBox(native.binding);
    await runtime.stageManagedApplication(native.binding,operation.signal);held.assertLive();
    const restored=await runtime.restoreManagedEmployee(native.binding,held.plan,operation.signal);held.assertLive();
-   const started=await runtime.startManagedApplication(native.binding,operation.signal);held.assertLive();
+   const started=await runtime.startManagedApplication(native.binding,operation.signal,held.plan.desktopReleaseChannel);held.assertLive();
    // A completion result reports actual restore/bootstrap observations only.
    // It is not public-release, remote-access, model-work or reopen acceptance.
    return Object.freeze({kind:'aglit-managed-windows-employee-restore-observed-v1',restored,started});

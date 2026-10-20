@@ -79,7 +79,7 @@ GitHub candidate staging is distinct from publishing the production feed.
 The design target is less than five minutes from a compatible committed change
 to ready devices, with one-to-two-minute device activation after publication.
 Those are targets, not measured results. Record separate compilation, signing,
-GitHub staging/publication, poll delay (currently up to 30 seconds), fetch/verify,
+GitHub staging/publication, poll delay (currently up to five minutes), fetch/verify,
 startup/readiness and serving times. Measure typical changed bytes and actual
 device filesystem allocation rather than estimating from archive sizes.
 
@@ -94,3 +94,23 @@ every running job within two minutes.
 Acceptance requires measured cold/warm updates, representative compatibility
 coverage and recovery behavior on both platforms. First install, native changes,
 permission setup and notarization are outside the routine code-update target.
+
+## Direct public release discovery
+
+Desktop and Host keep their five-minute check cadence. Each normal check fetches
+only the selected fixed public GitHub repository's platform receipt through
+`releases/latest/download/github-release-{mac|win}.json`. There is no REST release
+inventory fallback, authentication, negative cache or REST backoff state in this
+client discovery path. A missing receipt, including HTTP 404, remains unavailable
+and is recorded as the actual lookup failure. The next ordinary check retries
+the same fixed receipt URL.
+
+A received receipt still passes the closed package/platform/version schema and
+asset admission. The updater then obtains that exact version's `latest-mac.yml`
+or `latest.yml` through its versioned public asset URL and requires byte-for-byte
+equality with the receipt-derived manifest. Download digest checks, native
+publisher policy, warm readiness and activation guards remain unchanged.
+Pipeline publication must make the platform receipt available on the repository's
+latest release; clients no longer search older release inventories when it is
+missing. Source checks do not prove native adoption, a successful five-minute
+poll or an applied update on a device.
