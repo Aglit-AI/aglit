@@ -54,3 +54,11 @@ actual `getConnection().enrollment` owner observation for subsequent independent
 administrative adoption. It creates no Desktop application, customer activation
 checkpoint, root configuration receipt, model selection or account grant, and
 does not claim restored employee identity, application readiness or continuity.
+
+Managed application bootstrap admits the canonical baseline's inherited private
+ACLs only beneath its held, protected application root. The root and every used
+directory and file retain their original native identity and security descriptor;
+files remain single-link, read-only held and matched to baseline sizes and hashes
+through startup. Descendants still require the original guest owner and allow
+only that SID and SYSTEM. Native owner, restore receipt, signer and other private
+resources retain their separate protected-ACL requirements.
