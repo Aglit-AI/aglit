@@ -268,13 +268,19 @@ function createDispatchJournal(stateDirectory) {
     /** Ordinary cycles use exact per-target evidence when sibling variants
      * admitted different frozen sources. Missing historical evidence holds. */
     assertOrdinaryClosedPredecessor(owner,id,failedSource,targetId,failedAt) {
+      return this.assertClosedTargetPredecessor(owner,id,failedSource,targetId,failedAt,true);
+    },
+    /** A completed stage can continue the same source under an explicitly
+     * extended plan. The exact native lane and closed occurrence remain required. */
+    assertClosedTargetPredecessor(owner,id,failedSource,targetId,failedAt,distinctSource=false) {
+      if(typeof distinctSource!=='boolean')throw Error('Fixed package admission mode required');
       if (!commitPattern.test(failedSource||'') || !/^[a-z0-9][a-z0-9-]{0,63}$/.test(targetId||'') || typeof failedAt!=='string' || !Number.isFinite(Date.parse(failedAt))) throw Error('Exact failed target occurrence required');
       const current=currentWorker(owner,id);
-      if (current.status!=='running' || !commitPattern.test(current.requested_source||'') || current.requested_source===failedSource) throw Error('New ordinary package source required');
+      if (current.status!=='running' || !commitPattern.test(current.requested_source||'') || distinctSource&&current.requested_source===failedSource) throw Error('Original package source admission required');
       const kind='target-source-admitted:'+targetId;
       const sourceFor=attemptId=>database.prepare('SELECT source_commit,at FROM events WHERE owner=? AND attempt_id=? AND kind=? LIMIT 1').get(owner,attemptId,kind);
       const admitted=sourceFor(id);
-      if(admitted && admitted.source_commit!==current.requested_source)throw Error('Current target already admitted another source');
+      if(admitted && admitted.source_commit!==(distinctSource?current.requested_source:failedSource))throw Error('Current target already admitted another source');
       const predecessors=database.prepare('SELECT * FROM attempts WHERE owner=? AND rowid<(SELECT rowid FROM attempts WHERE id=?) ORDER BY rowid DESC LIMIT 17').all(owner,id);
       const deferred=[];
       let before=Date.parse(current.created_at);
@@ -285,7 +291,7 @@ function createDispatchJournal(stateDirectory) {
         const source=sourceFor(prior.id);
         const matched=source ? source.source_commit===failedSource && Number.isFinite(Date.parse(source.at)) && created<=Date.parse(source.at) && Date.parse(source.at)<=failed : prior.source_commit===failedSource;
         if(matched && created<=failed && failed<=finished)return {...prior,target_id:targetId,target_source_commit:failedSource,target_source_observed_at:source?.at,
-          target_source_evidence:source?'target-event':'legacy-source-and-failure-time',successor_source:current.requested_source,metadata_predecessors:deferred};
+          target_source_evidence:source?'target-event':distinctSource?'legacy-source-and-failure-time':'legacy-source-and-completion-time',successor_source:current.requested_source,metadata_predecessors:deferred};
         const metadataOnly=database.prepare("SELECT at FROM events WHERE owner=? AND attempt_id=? AND kind='workflow-metadata-only' LIMIT 1").get(owner,prior.id);
         const targetMetadataOnly=database.prepare('SELECT at FROM events WHERE owner=? AND attempt_id=? AND kind=? LIMIT 1').get(owner,prior.id,'target-metadata-only:'+targetId);
         const targetIdle=targetMetadataOnly && Number.isFinite(Date.parse(targetMetadataOnly.at)) && created<=Date.parse(targetMetadataOnly.at) && Date.parse(targetMetadataOnly.at)<=finished;
