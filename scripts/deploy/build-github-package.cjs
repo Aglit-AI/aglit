@@ -16,7 +16,8 @@ function buildInside(packageName,platform,policy='signed'){
  const git=args=>execFileSync('git',args,{cwd:root,encoding:'utf8',stdio:['ignore','pipe','pipe']}).trim();
  need(!git(['status','--porcelain','--untracked-files=no']));
  for(const directory of [root,path.join(root,'packages',packageName)])need(!fs.readdirSync(directory).some(name=>name==='.env'||name.startsWith('.env.')));
- const source=git(['rev-parse','HEAD']),pkg=JSON.parse(fs.readFileSync(path.join(root,'packages',packageName,'package.json')));
+ const source=git(['rev-parse','HEAD']);
+ const version=require('./package-release-version.cjs').packageVersion(root,packageName,source,process.env.AGLIT_PACKAGE_CD_SOURCE_COMMIT===source);
  const operation=process.env.AGLIT_PIPELINE_RESOURCE_JOB_ID;
  need(operation===undefined||/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/.test(operation));
  const suffix=operation??crypto.randomUUID();
@@ -26,7 +27,7 @@ function buildInside(packageName,platform,policy='signed'){
  const timing=require('./release-timings.cjs');
  const log=fs.openSync(path.join(workspace,'build.log'),'wx',0o600);
  const run=(args,env,stage='package')=>timing.measureSync(stage,()=>{const r=spawnSync(process.execPath,args,{cwd:root,env,stdio:['ignore',log,log]});need(!r.error&&r.status===0);});
- const env={...process.env,NODE_ENV:'production',AGLIT_GITHUB_RELEASE:'1',AGLIT_GITHUB_RELEASE_PACKAGE:packageName,AGLIT_GITHUB_RELEASE_TIMINGS:timingFile,AGLIT_RELEASE_DIR:path.join(workspace,'artifacts'),AGLIT_FORCE_WIN_SIGN:platform==='win'?(unsigned?'0':'1'):process.env.AGLIT_FORCE_WIN_SIGN};
+ const env={...process.env,NODE_ENV:'production',AGLIT_PACKAGE_RELEASE_VERSION:version,AGLIT_GITHUB_RELEASE:'1',AGLIT_GITHUB_RELEASE_PACKAGE:packageName,AGLIT_GITHUB_RELEASE_TIMINGS:timingFile,AGLIT_RELEASE_DIR:path.join(workspace,'artifacts'),AGLIT_FORCE_WIN_SIGN:platform==='win'?(unsigned?'0':'1'):process.env.AGLIT_FORCE_WIN_SIGN};
  process.env.AGLIT_GITHUB_RELEASE_TIMINGS=timingFile;
  try{
   if(packageName==='desktop-app'){
@@ -54,7 +55,7 @@ function buildInside(packageName,platform,policy='signed'){
   for(const key of keys)need(typeof env[key]==='string'&&env[key].length>0);
   const controller=path.join(root,'packages/host-app/.build/customer-controller-'+suffix);
   const schema=require('./customer-controller-entry.schema.json');
-  const entry=Object.fromEntries(Object.entries(schema.properties).map(([key,rule])=>[key,key==='sourceCommit'?source:key==='version'?pkg.version:rule.const]));
+  const entry=Object.fromEntries(Object.entries(schema.properties).map(([key,rule])=>[key,key==='sourceCommit'?source:key==='version'?version:rule.const]));
   const entryPath=path.join(workspace,'customer-controller-entry.json');fs.writeFileSync(entryPath,JSON.stringify(entry),{flag:'wx',mode:0o600});
   Object.assign(env,{AGLIT_CUSTOMER_ENTRY_MANIFEST:entryPath,AGLIT_CUSTOMER_CONTROLLER_BUILD:path.join(controller,'customer-controller-build.json'),AGLIT_CUSTOMER_OUTPUT_DIR:path.join(root,'release','customer-'+suffix)});
   if(platform==='win')Object.assign(env,{AGLIT_CUSTOMER_WINDOWS_SIGNED:unsigned?'0':'1',CSC_IDENTITY_AUTO_DISCOVERY:'false'});
@@ -64,7 +65,7 @@ function buildInside(packageName,platform,policy='signed'){
   run([own.resolve('electron-builder/cli.js'),'--publish','never','--projectDir',path.join(root,'packages/host-app'),'--config',path.join(root,'packages/host-app',platform==='mac'?'electron-builder.customer.config.cjs':'electron-builder.windows-controller.config.cjs'),...(platform==='mac'?['--mac','--arm64','--dir']:['--win','--x64'])],env);
   if(platform==='win')return env.AGLIT_CUSTOMER_OUTPUT_DIR;
   const output=path.join(workspace,'artifacts');
-  run(['scripts/deploy/package-customer-mac.cjs','--app',path.join(env.AGLIT_CUSTOMER_OUTPUT_DIR,'mac-arm64/Aglit AI.app'),'--output',output,'--version',pkg.version,'--source',source,'--identity','Developer ID Application: Aglit AI, Inc. (8DVJD3J343)','--notary-profile',env.APPLE_NOTARY_PROFILE],env);
+  run(['scripts/deploy/package-customer-mac.cjs','--app',path.join(env.AGLIT_CUSTOMER_OUTPUT_DIR,'mac-arm64/Aglit AI.app'),'--output',output,'--version',version,'--source',source,'--identity','Developer ID Application: Aglit AI, Inc. (8DVJD3J343)','--notary-profile',env.APPLE_NOTARY_PROFILE],env);
   return output;
  }finally{fs.closeSync(log);if(fs.existsSync(timingFile))fs.writeFileSync(path.join(workspace,'timing-summary.json'),JSON.stringify({package:packageName,platform,sourceCommit:source,stages:timing.summarize(timingFile)},null,2)+'\n',{flag:'wx',mode:0o600});}
 }

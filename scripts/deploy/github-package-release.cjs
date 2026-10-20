@@ -7,6 +7,7 @@ const os = require('node:os');
 const crypto = require('node:crypto');
 const { execFileSync, spawnSync } = require('node:child_process');
 const {assetNames,releaseAssetNames,updater,parseReceipt}=require('./github-package-contract.cjs');
+const {continuousVersion}=require('./package-release-version.cjs');
 const root = path.resolve(__dirname, '../..');
 const SOURCE_REPO = 'Aglit-AI/monorepo';
 function need(value, reason) { if (!value) throw Error(reason); }
@@ -40,10 +41,21 @@ function sourceAdmission(packageName, version, source) {
   }
   const file = api(`repos/${SOURCE_REPO}/contents/packages/${packageName}/package.json?ref=${source}`,true);
   const manifest = JSON.parse(Buffer.from(file.content, 'base64').toString());
-  need(manifest.name === '@aglit-ai/' + packageName && manifest.version === version, 'source-package-version');
+  need(manifest.name === '@aglit-ai/' + packageName && (manifest.version === version || continuousVersion(manifest.version,sourceCommitCount(source)) === version), 'source-package-version');
+}
+function sourceCommitCount(source) {
+  const query='query($source:GitObjectID!){repository(owner:"Aglit-AI",name:"monorepo"){object(oid:$source){...on Commit{history(first:1){totalCount}}}}}';
+  const result=JSON.parse(gh(['api','graphql','-f','query='+query,'-f','source='+source],process.env.GITHUB_TOKEN?{env:{...process.env,GH_TOKEN:process.env.GITHUB_TOKEN}}:{}));
+  return result.data?.repository?.object?.history?.totalCount;
 }
 function publicRepository(repo) {
   need(api(`repos/${repo}`).private === false, 'public-release-repository-required');
+}
+function publishedAt(repo,version) {
+  const result=spawnSync('gh',['api','--include',`repos/${repo}/releases/tags/v${version}`],{encoding:'utf8',stdio:'pipe',timeout:30000,maxBuffer:4*1024**2});
+  if(!result.error && result.status===1 && /^HTTP\/\S+\s+404\b/m.test(result.stdout))return null;
+  need(!result.error && result.status===0,'existing-version-unverifiable');
+  return api(`repos/${repo}/releases/tags/v${version}`);
 }
 function inspect(directory, packageName, platform, version, source, policy='signed') {
   const unsigned = windowsSigningPolicy(packageName,platform,policy) === 'unsigned-user-accepted';
@@ -79,6 +91,35 @@ async function digest(file) {
 async function assertAssets(directory, receipt) {
   for (const asset of receipt.assets) need(await digest(path.join(directory, asset.name)) === asset.sha256, 'release-asset-changed');
 }
+function publication(release,receipt) {
+  const metadata = Object.fromEntries([
+    [receipt.platform==='mac'?'latest-mac.yml':'latest.yml',updater(receipt)],
+    [`github-release-${receipt.platform}.json`,JSON.stringify(receipt)+'\n'],
+  ].map(([name,bytes])=>[name,{size:Buffer.byteLength(bytes),sha256:crypto.createHash('sha256').update(bytes).digest('hex')}]));
+  const expected = {...Object.fromEntries(receipt.assets.map(asset=>[asset.name,asset])),...metadata};
+  const other = releaseAssetNames(receipt.version,receipt.platform==='mac'?'win':'mac',receipt.package);
+  need(release.draft===false && release.prerelease===false && Array.isArray(release.assets),'publication-unverified');
+  const assets = new Map(release.assets.map(asset=>[asset.name,asset]));
+  need(assets.size===release.assets.length && [...assets.keys()].every(name=>Object.hasOwn(expected,name)||other.includes(name)), 'publication-unverified');
+  need(other.every(name=>!assets.has(name))||other.every(name=>assets.has(name)), 'publication-unverified');
+  for(const [name,asset] of Object.entries(expected))need(assets.get(name)?.size===asset.size && assets.get(name)?.digest==='sha256:'+asset.sha256,'publication-unverified');
+  return {published:true,url:release.html_url,package:receipt.package,platform:receipt.platform,version:receipt.version,sourceCommit:receipt.sourceCommit};
+}
+async function waitForPublication(candidate,receipt,{read=api,delay=ms=>new Promise(resolve=>setTimeout(resolve,ms)),now=Date.now}={}) {
+  const deadline=now()+75*60*1000;
+  const title=`${receipt.package} ${receipt.platform} ${candidate}`;
+  for(;;){
+    const result=read(`repos/${SOURCE_REPO}/actions/workflows/package-github-release.yml/runs?event=workflow_dispatch&per_page=100`,true);
+    const runs=result.workflow_runs?.filter(run=>run.display_title===title && run.head_branch==='master' && run.event==='workflow_dispatch');
+    need(Array.isArray(runs)&&runs.length<=1,'release-workflow-unverifiable');
+    if(runs.length && runs[0].status==='completed'){
+      need(runs[0].conclusion==='success','release-workflow-failed');
+      return publication(read(`repos/${repository(receipt.package,receipt.platform)}/releases/tags/${releaseTag(receipt.package,receipt.version)}`),receipt);
+    }
+    need(now()<deadline,'release-workflow-timeout');
+    await delay(15000);
+  }
+}
 function parse(argv) {
   const packageName = argv.shift(), options = {};
   need(['desktop-app','host-app'].includes(packageName), 'package');
@@ -91,7 +132,7 @@ function parse(argv) {
   windowsSigningPolicy(packageName,platform,options['--windows-signing-policy']);
   return {packageName, platform, options};
 }
-async function stage(packageName, platform, options) {
+async function stage(packageName, platform, options, wait=false) {
   const policy = windowsSigningPolicy(packageName,platform,options['--windows-signing-policy']);
   const source = options['--source'] ?? command('git',['rev-parse','HEAD']).trim();
   need(!command('git',['status','--porcelain','--untracked-files=no']).trim(), 'clean-source-required');
@@ -119,6 +160,10 @@ async function stage(packageName, platform, options) {
   fs.writeFileSync(path.join(stageRoot,updateName),updater(receipt),{flag:'wx',mode:0o400});
   fs.writeFileSync(path.join(stageRoot,`github-release-${platform}.json`),JSON.stringify(receipt)+'\n',{flag:'wx',mode:0o400});
   await assertAssets(stageRoot,receipt);
+  const existing=publishedAt(repo,version);
+  if(existing?.assets?.some(asset=>asset.name===`github-release-${platform}.json`)){
+    console.log(JSON.stringify({...publication(existing,receipt),repository:repo,reused:true}));return;
+  }
   // Every byte is inspected before the first GitHub write, including draft assets.
   const candidate = `candidate-${packageName}-${platform}-${crypto.randomUUID()}`;
   gh(['release','create',candidate,'--repo',repo,'--draft','--title',`${packageName} verified candidate${policy==='unsigned-user-accepted'?' (unsigned Windows)':''}`,'--notes','Installer candidate awaiting the independent release workflow.']);
@@ -128,7 +173,11 @@ async function stage(packageName, platform, options) {
   }
   gh(['workflow','run','package-github-release.yml','--repo',SOURCE_REPO,'--ref','master','-f',`package=${packageName}`,'-f',`platform=${platform}`,'-f',`candidate=${candidate}`,'-f',`source=${source}`,'-f',`version=${version}`,'-f',`windows_signing_policy=${policy}`]);
   const timings=timing.summarize(timingFile);fs.writeFileSync(path.join(workspace,'timing-summary.json'),JSON.stringify({package:packageName,platform,sourceCommit:source,timings},null,2)+'\n',{flag:'wx',mode:0o600});
-  console.log(JSON.stringify({package:packageName,platform,version,candidate,repository:repo,workflowDispatched:true,published:false,timings}));
+  if(wait){
+    console.error(`Awaiting public ${packageName} ${platform} release ${candidate}.`);
+    const published=await waitForPublication(candidate,receipt);
+    console.log(JSON.stringify({...published,candidate,repository:repo,workflowDispatched:true,timings}));
+  }else console.log(JSON.stringify({package:packageName,platform,version,candidate,repository:repo,workflowDispatched:true,published:false,timings}));
 }
 async function promote(packageName, platform, options) {
   const policy = windowsSigningPolicy(packageName,platform,options['--windows-signing-policy']);
@@ -156,6 +205,12 @@ async function promote(packageName, platform, options) {
     let previous;
     if (!absent) {
       need(!existing.error && existing.status === 0, 'existing-version-unverifiable');
+      const final=api(`repos/${repo}/releases/tags/${releaseTag(packageName,version)}`);
+      if(final.assets?.some(asset=>asset.name===`github-release-${platform}.json`)){
+        const result=publication(final,receipt);
+        if(options['--mode']==='verify'){console.log('Verified exact previously published platform.');return;}
+        need(options['--mode']==='publish','mode');console.log(JSON.stringify({...result,reused:true}));return;
+      }
       previous = JSON.parse(gh(['release','view',releaseTag(packageName,version),'--repo',repo,'--json','databaseId,isDraft,isPrerelease,assets']));
       const otherNames = releaseAssetNames(version,platform==='mac'?'win':'mac',packageName);
       need(!previous.isDraft && !previous.isPrerelease && JSON.stringify(previous.assets.map(a=>a.name).sort()) === JSON.stringify(otherNames.sort()), 'version-platform-already-exists-or-incomplete');
@@ -184,9 +239,9 @@ async function promote(packageName, platform, options) {
 async function main(argv) {
   const {packageName,platform,options} = parse(argv);
   const mode = options['--mode'] ?? 'stage';
-  if (mode === 'stage') await stage(packageName,platform,options);
+  if (mode === 'stage' || mode === 'deploy') await stage(packageName,platform,options,mode === 'deploy');
   else if (['verify','publish'].includes(mode)) await promote(packageName,platform,options);
   else throw Error('mode');
 }
 if(require.main===module) main(process.argv.slice(2)).catch(error=>{const category=/^[a-z-]{1,64}$/.test(error?.message??'')?error.message:null;if(category)console.error('Release check: '+category);console.error('GitHub package release stopped. No unchecked assets may be uploaded or promoted; preserve the candidate and inspect the private build result.');process.exitCode=1;});
-module.exports={repository,releaseTag,assetNames,updater,parse,inspect};
+module.exports={repository,releaseTag,assetNames,updater,parse,inspect,publication,waitForPublication};
