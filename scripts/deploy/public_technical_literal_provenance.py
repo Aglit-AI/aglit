@@ -66,6 +66,9 @@ def _member_matches(source_path, member, platform):
     root = 'Contents/Resources/app.asar.unpacked/' if platform == 'mac' else 'resources/app.asar.unpacked/'
     if member == root + 'dist-electron/desktop-app/electron/main.js':
         return True
+    if source_path == 'packages/public-api/src/worker/team-access-catalog-shared.ts':
+        logical = 'dist-electron/public-api/src/worker/team-access-catalog.js'
+        return member in (logical, root + logical)
     prefix = 'packages/desktop-app/api/src/'
     if not source_path.startswith(prefix) or not source_path.endswith('.ts'):
         return False
