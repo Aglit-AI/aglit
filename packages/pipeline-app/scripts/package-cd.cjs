@@ -3,6 +3,7 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const { execFileSync } = require('node:child_process');
+const { randomUUID } = require('node:crypto');
 const { DatabaseSync } = require('node:sqlite');
 const { installSnapshot, sameInstall } = require('./package-cd-install.cjs');
 const { packageCdRunner, packageCdRunnerToken, parsePackageCdRunnerReport, parsePackageCdRunnerGate, parsePackageCdReport, parsePackageCdGate, packageCdGateKey, packageCdRecoveryKey, parsePackageCdRecoveryRequest } = require('../src/package-cd-report.cjs');
@@ -73,12 +74,22 @@ function manifest(directory, packagePath, buildScript) {
   if (typeof pkg.scripts[buildScript] !== 'string' || !pkg.scripts[buildScript].trim()) throw Error(`${packagePath} has no build script ${buildScript}`);
   return pkg;
 }
+function releaseDocumentation(file) {
+  // Package Markdown may be a shipped prompt or skill. Only established
+  // guidance roots and conventional package-root documents are nonshipping.
+  return /^(?:docs|skills|\.agents)\//.test(file) || /(?:^|\/)AGENTS\.md$/i.test(file) ||
+    /^(?:packages\/[^/]+\/)?(?:README|CHANGELOG|CONTRIBUTING|LICENSE)(?:\.(?:md|mdx|rst|txt))?$/i.test(file) ||
+    !file.startsWith('packages/') && /\.(?:md|mdx|rst)$/i.test(file);
+}
 function affected(directory, packagePath, previous, current, extraInputs = [], rootScriptScope = 'all') {
   if (!previous) return true;
-  const changed = git(directory, ['diff', '--name-only', previous, current]).split('\n').filter(Boolean);
-  const paths = git(directory, ['ls-files', ':(glob)packages/*/package.json']).split('\n').filter(Boolean);
+  const changed = git(directory, ['diff', '--name-only', previous, current]).split('\n').filter(file => file && !releaseDocumentation(file));
+  if (!changed.length) return false;
+  // Read the compared tree rather than the executing checkout's index/HEAD.
+  const roots = git(directory, ['ls-tree', '--name-only', `${current}:packages`]).split('\n').filter(name => /^[a-z0-9][a-z0-9-]*$/.test(name));
+  const paths = git(directory, ['ls-tree', '-r', '--name-only', current, '--', ...roots.map(name => `packages/${name}/package.json`)]).split('\n').filter(Boolean);
   const packages = new Map(paths.map(file => {
-    const pkg = JSON.parse(git(directory, ['show', `HEAD:${file}`]));
+    const pkg = JSON.parse(git(directory, ['show', `${current}:${file}`]));
     return [pkg.name, { path: path.posix.dirname(file), pkg }];
   }));
   const included = new Set();
@@ -89,6 +100,25 @@ function affected(directory, packagePath, previous, current, extraInputs = [], r
   }
   include([...packages.values()].find(entry => entry.path === packagePath));
   return changed.some(file => included.size === 0 || [...included, ...extraInputs].some(prefix => file === prefix || file.startsWith(`${prefix.replace(/\/$/, '')}/`)) || (rootScriptScope === 'all' && file.startsWith('scripts/')) || /^(package.json|pnpm-lock.yaml|pnpm-workspace.yaml|nx.json|tsconfig[^/]*|\.npmrc)$/.test(file));
+}
+function latestRemoteHead(directory, branch) {
+  const ref = `refs/heads/${branch}`;
+  const observe = () => {
+    const rows = git(directory, ['ls-remote', '--exit-code', '--refs', 'origin', ref]).split('\n');
+    if (rows.length !== 1) throw Error('Release branch head is unavailable');
+    const [sha, name] = rows[0].split(/\s+/);
+    if (!/^[a-f0-9]{40}$/.test(sha || '') || name !== ref) throw Error('Release branch head is invalid');
+    return sha;
+  };
+  for (let attempt = 0; attempt < 3; attempt++) {
+    const sha = observe();
+    // Import objects only. Keep the frozen checkout, index, FETCH_HEAD and
+    // remote-tracking refs unchanged while inspecting a newer release source.
+    git(directory, ['fetch', '--no-tags', '--no-auto-maintenance', '--no-recurse-submodules',
+      '--no-write-fetch-head', '--refmap=', 'origin', sha]);
+    if (observe() === sha) return sha;
+  }
+  throw Error('Release branch changed during freshness verification');
 }
 function reportPackageName(target, state) {
   if (state.package !== undefined && state.package !== target.package) throw Error('Report state belongs to another package');
@@ -230,7 +260,8 @@ async function release(config, target, retry, stopped, recovery = {}) {
   const save = async () => { write(statusFile, state); await publishReport(config); };
   let state = fs.existsSync(statusFile) ? JSON.parse(fs.readFileSync(statusFile, 'utf8')) : {};
   let recoveredStage = false;
-  const result = () => ({ completed: recoveredStage });
+  let superseded = false;
+  const result = () => ({ completed: recoveredStage, ...(superseded ? { superseded: true } : {}) });
   const onCommand = recovery.onCommand || recovery.expiresAt !== undefined ? () => {
     if (recovery.expiresAt !== undefined && Date.now() >= recovery.expiresAt) throw Object.assign(Error('Publication reconciliation expired before command admission'), {capacityReason:'reconciliation',packageCommandStarted:false});
     if (recovery.onCommand) state.recovery = recovery.onCommand();
@@ -334,6 +365,34 @@ async function release(config, target, retry, stopped, recovery = {}) {
     for (const stage of target.stages) {
       if (state.completedStages.includes(stage)) continue;
       if (stopped()) return result();
+      // A completed build/stage is a safe boundary. Never interrupt its active
+      // native child, move its checkout or publish stale affected inputs.
+      let newest;
+      try {
+        storage.assertCapacity(storage.configuration(directory, config.stateDirectory));
+        newest = latestRemoteHead(directory, config.branch);
+      } catch (error) {
+        state.phase = 'waiting'; state.stage = stage;
+        state.error = error.capacityReason ? 'Release source check is waiting for storage capacity'
+          : 'Latest release source could not be verified; publication remains pending';
+        await save(); return result();
+      }
+      if (git(directory, ['rev-parse', 'HEAD']) !== sha) throw Error('Frozen deployment source changed during freshness verification');
+      if (newest !== sha && affected(directory, target.package, sha, newest, target.inputs, rootScriptScope)) {
+        const supersededAt = new Date().toISOString();
+        const history = path.join(config.stateDirectory, 'superseded');
+        fs.mkdirSync(history, { recursive: true, mode: 0o700 });
+        write(path.join(history, `${target.id}-${sha}-${randomUUID()}.json`), {
+          ...state, phase: 'superseded', pendingStage: stage, supersededBy: newest,
+          supersededAt, commandClosed: true,
+        });
+        state.phase = 'idle'; state.checkedAt = supersededAt;
+        delete state.observedSha; delete state.stage; delete state.error;
+        superseded = true;
+        await save();
+        console.log(`${target.id}: completed source ${sha} superseded by affected changes at ${newest}; selecting latest on the next check`);
+        return result();
+      }
       // Read again at the command boundary; observation does not cancel an in-flight command.
       const gate = await readGate(config, target, stage);
       state.gateObservations = [...(state.gateObservations || []).filter(value => value.stage !== stage), gate];
@@ -458,4 +517,4 @@ async function main() {
   }
 }
 if (require.main === module) main().catch(error => { console.error(error.message); process.exitCode = 1; });
-module.exports = { configAt, affected, publishReport, readGate, readRecovery, protectWorkspace };
+module.exports = { configAt, affected, latestRemoteHead, publishReport, readGate, readRecovery, protectWorkspace };
