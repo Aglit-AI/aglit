@@ -69,6 +69,7 @@ class NotificationService: UNNotificationServiceExtension {
     private func recordStage(_ stage: String) {
         // Persist only a bounded outcome code and time for diagnosis on the
         // recipient phone. Never persist notification text or ciphertext here.
+        os_log("Notification outcome: %{public}@", log: logger, type: .info, stage)
         guard let defaults = UserDefaults(suiteName: "group.ai.aglit.mobile") else { return }
         var entries = defaults.stringArray(forKey: "notification-service-stages-v1") ?? []
         entries.append("\(Int64(Date().timeIntervalSince1970 * 1000)):\(stage)")
@@ -282,7 +283,10 @@ class NotificationService: UNNotificationServiceExtension {
     }
 
     private func currentPresentationTrust() -> (account: String, generation: String)? {
-        guard notificationTrustIsEnabled() else { return nil }
+        guard notificationTrustIsEnabled() else {
+            recordStage("trust_disabled")
+            return nil
+        }
         let query: [String: Any] = [kSecClass as String: kSecClassGenericPassword,
             kSecAttrService as String: "ai.aglit.mobile.notificationTrust",
             kSecAttrAccessGroup as String: resolveKeychainAccessGroup(),
@@ -292,7 +296,10 @@ class NotificationService: UNNotificationServiceExtension {
               let data = result as? Data,
               let trust = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
               let account = trust["activeAccountHash"] as? String, !account.isEmpty,
-              let generation = trust["generation"] as? String, UUID(uuidString: generation) != nil else { return nil }
+              let generation = trust["generation"] as? String, UUID(uuidString: generation) != nil else {
+            recordStage("trust_record_unavailable")
+            return nil
+        }
         return (account, generation)
     }
 
@@ -503,9 +510,12 @@ class NotificationService: UNNotificationServiceExtension {
             return nil
         }
 
-        guard let trust = currentPresentationTrust(),
-              (encryptedPayload["authentication"] as? [String: Any])?["recipientAccountHash"] as? String == trust.account,
-              verifyNotificationSender(encryptedPayload, recordReplay: true) else {
+        guard let trust = currentPresentationTrust() else { return nil }
+        guard (encryptedPayload["authentication"] as? [String: Any])?["recipientAccountHash"] as? String == trust.account else {
+            recordStage("account_mismatch")
+            return nil
+        }
+        guard verifyNotificationSender(encryptedPayload, recordReplay: true) else {
             os_log("Notification sender/account verification failed", log: logger, type: .error)
             return nil
         }

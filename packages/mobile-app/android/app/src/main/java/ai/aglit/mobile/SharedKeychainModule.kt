@@ -23,6 +23,15 @@ class SharedKeychainModule(private val reactContext: ReactApplicationContext) :
   }
 
   @ReactMethod
+  fun activateNotificationAccount(userEmail: String, promise: Promise) {
+    try {
+      promise.resolve(EncryptionKeyStore.activateNotificationAccount(reactContext, userEmail))
+    } catch (error: Exception) {
+      promise.reject("KEYSTORE_ERROR", "Failed to reconcile notification account", error)
+    }
+  }
+
+  @ReactMethod
   fun clearNotificationTrust(promise: Promise) {
     if (EncryptionKeyStore.clearNotificationTrust(reactContext)) promise.resolve(true)
     else promise.reject("KEYSTORE_ERROR", "Failed to clear notification trust")

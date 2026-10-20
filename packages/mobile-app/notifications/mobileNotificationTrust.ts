@@ -17,6 +17,7 @@ import { mobileDeviceIdentityStorageKey, verifyMobileDeviceIdentitySignature } f
 type TrustStore = {
   setNotificationTrust(userEmail: string, deviceId: string, publicKeyPem: string): Promise<boolean>;
   clearNotificationTrust(): Promise<boolean>;
+  activateNotificationAccount?(userEmail: string): Promise<boolean>;
 };
 let trustOperation: Promise<unknown> = Promise.resolve();
 export function readMobileNotificationEnvelope(value: unknown): Record<string, unknown> | null {
@@ -98,4 +99,32 @@ export function setVerifiedMobileNotificationTrust(input: {
 export function clearMobileNotificationTrust(store?: TrustStore): Promise<boolean> {
   return serialize(async () => store?.clearNotificationTrust
     ? store.clearNotificationTrust() : false);
+}
+
+/** Restore only the authenticated account's already verified native anchors. */
+export function reconcileMobileNotificationAccount(input: {
+  bootstrapReady: boolean;
+  isRestoringSession: boolean;
+  hasSession: boolean;
+  userEmail: string | null;
+  store?: TrustStore;
+  isCurrent(): boolean;
+}): Promise<boolean> {
+  // The initial hasSession=false is unresolved state, not a sign-out. Deleting
+  // trust here made delivery depend on every desktop reconnecting after launch.
+  if (!input.bootstrapReady || input.isRestoringSession) return Promise.resolve(false);
+  return serialize(async () => {
+    if (!input.isCurrent()) return false;
+    const accountId = input.hasSession ? input.userEmail?.trim().toLowerCase() : null;
+    if (accountId && input.store?.activateNotificationAccount) {
+      const restored = await input.store.activateNotificationAccount(accountId);
+      trustReceipt('account', restored ? 'restored' : 'needs_enrollment');
+      return restored && input.isCurrent();
+    }
+    // Older native bridges cannot safely retain an account-bound trust record.
+    // Clear it and require independently verified enrollment on those versions.
+    const cleared = await input.store?.clearNotificationTrust?.() ?? false;
+    trustReceipt('account', cleared ? 'cleared' : 'clear_unavailable');
+    return false;
+  });
 }
