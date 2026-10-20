@@ -252,10 +252,6 @@ export interface GeneratedPublicApiRoutes {
   "teamId": string;
   "expectedRevision": number;
   "email": string;
-} | {
-  "action": string;
-  "teamId": string;
-  "expectedRevision": number;
 };
     output: components['schemas']['TeamManagementSnapshot'] | components['schemas']['TeamManagementTeam'];
   };
