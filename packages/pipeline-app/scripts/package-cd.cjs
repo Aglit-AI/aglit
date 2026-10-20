@@ -476,7 +476,7 @@ async function observeTargets(config, targets, stopped, writable) {
   }));
   return {observed,recoveries,builds,failed};
 }
-async function runPass(config,targets,options,stopped,onSource,packageSourceCommit) {
+async function runPass(config,targets,options,stopped,onSource,packageSourceCommit,workerAdmission) {
   let recoveryJournal, nativeHeld = false;
   const observation = await observeTargets(config,targets,stopped,true);
   const {recoveries,builds}=observation;
@@ -517,6 +517,16 @@ async function runPass(config,targets,options,stopped,onSource,packageSourceComm
             await publishReport(config);
             if (!currentContext.record) continue;
           }
+          const failedBuild=readState(), requestedRecovery=recoveries.get(target.id)?.request;
+          const matchingRetry=options['--retry']===target.id || requestedRecovery && requestedRecovery.sourceCommit===failedBuild.sha && requestedRecovery.stage===failedBuild.stage && requestedRecovery.failedAt===failedBuild.failedAt;
+          if (currentContext.record?.status==='active' && failedBuild.phase==='build-failed' && !matchingRetry && workerAdmission && packageSourceCommit!==currentContext.executionSource) {
+            if ((await readGate(config,target,'build')).enabled !== true || stopped()) continue;
+            storage.assertCapacity(storage.configuration(target.directory,config.stateDirectory));
+            await freshBuild.admitLatestSuccessor({config,target:originalTarget,journal:buildJournal,signature:releaseSignature(config,originalTarget),recoveryJournal,packageSourceCommit,
+              publish:()=>publishReport(config),assertClosedPredecessor:workerAdmission.assertClosedPredecessor});
+            currentContext=targetContext(config,originalTarget); file=currentContext.stateFile;
+            await publishReport(config);
+          }
           if (currentContext.record) {
             if (!['active','completed'].includes(currentContext.record.status)) continue;
             currentContext=freshBuild.assertActive(config,originalTarget,buildJournal,releaseSignature(config,originalTarget));
@@ -546,6 +556,10 @@ async function runPass(config,targets,options,stopped,onSource,packageSourceComm
             cliAdmission = await retryAdmission({target,state:current,request,failureFingerprint,reconcilePublicApi});
             if (!cliAdmission.allowed) throw Error('Original package retry requires native/publication reconciliation: ' + cliAdmission.reason);
           }
+          // A new HEAD must not implicitly replay a frozen failed occurrence.
+          // A closed build may get a separate successor above; exact retries
+          // continue only through their existing recovery admission.
+          if (currentContext.record?.status==='active' && current.phase==='build-failed' && options['--retry']!==target.id) continue;
           await release(config, target, options['--retry'] === target.id, stopped, {...freshOptions,expiresAt:cliAdmission?.expiresAt,onSource});
           if (currentContext.record?.status === 'active') {
             const finished=readState();
@@ -658,7 +672,8 @@ async function main() {
     if(workerMode) {
       let noted=false;
       const packageSourceCommit=workerJournal.snapshot(workerBinding.owner).active.requested_source;
-      const outcome=await runPass(config,targets,options,stopped,sha=>{if(!noted){workerJournal.noteSource(workerBinding.owner,sha);noted=true;}},packageSourceCommit);
+      const outcome=await runPass(config,targets,options,stopped,sha=>{if(!noted){workerJournal.noteSource(workerBinding.owner,sha);noted=true;}},packageSourceCommit,
+        {assertClosedPredecessor:source=>workerJournal.assertClosedPredecessor(workerBinding.owner,workerBinding.attemptId,source)});
       // This receipt is written while the package lease is still held and only
       // after all awaited command/cleanup paths have returned. It says nothing
       // about publication success; per-target state remains authoritative.
