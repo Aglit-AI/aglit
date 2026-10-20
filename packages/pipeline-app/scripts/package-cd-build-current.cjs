@@ -368,7 +368,7 @@ const completedPlanKeys=['version','targetId','requestId','recordSha256','reques
 const instant=value=>typeof value==='string'&&Number.isFinite(Date.parse(value));
 function planSignature(config,target) {
   const buildScript=target.buildScript??'build',scope=target.rootScriptScope??'all';
-  return JSON.stringify([target.package,path.resolve(target.directory),config.branch,target.stages,target.inputs||[],...(buildScript==='build'?[]:[buildScript]),...(scope==='all'?[]:[{rootScriptScope:scope}]),...(target.stageScripts===undefined?[]:[{stageScripts:Object.fromEntries(target.stages.filter(stage=>Object.hasOwn(target.stageScripts,stage)).map(stage=>[stage,target.stageScripts[stage]]))}])]);
+  return JSON.stringify([target.package,path.resolve(target.directory),config.branch,target.stages,target.inputs||[],...(buildScript==='build'?[]:[buildScript]),...(scope==='all'?[]:[{rootScriptScope:scope}]),...(target.nativeBuildInput===undefined?[]:[{nativeBuildInput:target.nativeBuildInput}]),...(target.stageScripts===undefined?[]:[{stageScripts:Object.fromEntries(target.stages.filter(stage=>Object.hasOwn(target.stageScripts,stage)).map(stage=>[stage,target.stageScripts[stage]]))}])]);
 }
 function completedPlanTarget(config,target) {
   return supported(config,target) && ['packages/public-api','packages/web-app'].includes(target.package) && JSON.stringify(target.stages)===JSON.stringify(['default','verify-production']);

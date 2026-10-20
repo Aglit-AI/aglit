@@ -16,7 +16,7 @@ const git=(directory,args)=>execFileSync('git',['--no-optional-locks','-c','core
 }).trim();
 function releaseSignature(config,target) {
   const build=target.buildScript??'build',scope=target.rootScriptScope??'all';
-  return JSON.stringify([target.package,path.resolve(target.directory),config.branch,target.stages,target.inputs||[],...(build==='build'?[]:[build]),...(scope==='all'?[]:[{rootScriptScope:scope}]),...(target.stageScripts===undefined?[]:[{stageScripts:Object.fromEntries(target.stages.filter(stage=>Object.hasOwn(target.stageScripts,stage)).map(stage=>[stage,target.stageScripts[stage]]))}])]);
+  return JSON.stringify([target.package,path.resolve(target.directory),config.branch,target.stages,target.inputs||[],...(build==='build'?[]:[build]),...(scope==='all'?[]:[{rootScriptScope:scope}]),...(target.nativeBuildInput===undefined?[]:[{nativeBuildInput:target.nativeBuildInput}]),...(target.stageScripts===undefined?[]:[{stageScripts:Object.fromEntries(target.stages.filter(stage=>Object.hasOwn(target.stageScripts,stage)).map(stage=>[stage,target.stageScripts[stage]]))}])]);
 }
 function recoveryClosed(state) {
   if (state.recovery===undefined) return true;
