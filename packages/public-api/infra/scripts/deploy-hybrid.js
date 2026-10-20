@@ -3,7 +3,7 @@
 
 /**
  * Wrangler deployment script for the public API, notification capability,
- * and subdomain-proxy workers.
+ * subdomain-proxy, and third-party API workers.
  *
  * This repo previously experimented with Terraform/CDKTF, but that's been sunset for now.
  * Routes are managed via the `wrangler*.toml` config files.
@@ -23,6 +23,7 @@ const workerBundles = {
   'wrangler.toml': 'dist/bundle/public-api/public-api-worker.js',
   'wrangler-notification.toml': 'dist/bundle/notification/notification-capability-worker.js',
   'wrangler-subdomain-proxy.toml': 'dist/bundle/subdomain/subdomain-proxy-worker.js',
+  'wrangler-third-party-api.toml': 'dist/bundle/third-party-api/third-party-api-worker.js',
 };
 
 function verifyBuiltWorkers() {
@@ -218,6 +219,14 @@ async function main() {
     console.log('Subdomain proxy worker deployed');
   } catch (error) {
     console.error('Failed to deploy subdomain proxy worker');
+    throw error;
+  }
+
+  try {
+    await runWrangler(['deploy', '--config', 'wrangler-third-party-api.toml']);
+    console.log('Third-party API worker deployed');
+  } catch (error) {
+    console.error('Failed to deploy third-party API worker');
     throw error;
   }
 

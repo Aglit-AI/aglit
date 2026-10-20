@@ -81,9 +81,14 @@ pnpm run deploy
 ```
 
 Build prepares the hosted UIs and Worker bundles. Deploy scans those artifacts,
-requires all three Worker bundles, uploads them with Wrangler `--no-bundle`, and
+requires all four Worker bundles, uploads them with Wrangler `--no-bundle`, and
 checks that hosted UI entry assets match the built bytes. Deployment does not
-rebuild. Routes, state bindings and security settings remain in `wrangler*.toml`.
+rebuild. The default deployment includes Public API (`wrangler.toml`), notification
+capability (`wrangler-notification.toml`), subdomain proxy
+(`wrangler-subdomain-proxy.toml`), and third-party API
+(`wrangler-third-party-api.toml`, `3p-api.aglit.ai`). `deploy:wrangler` is an alias
+for this complete deployment. Routes, state bindings, provider secrets and security
+settings retain their existing ownership and configuration.
 
 Both commands require a clean source checkout. Manual releases use exact current
 `origin/master`. Package CD supplies `AGLIT_PACKAGE_CD_SOURCE_COMMIT`, which must

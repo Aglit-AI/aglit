@@ -31,7 +31,7 @@
     "sync:model-company-allowlist": "node scripts/sync-model-company-allowlist-to-kv.mjs",
     "smoke:model-proxy": "pnpm exec tsx scripts/smoke-model-proxy.ts",
     "deploy": "pnpm run security-scan && node infra/scripts/deploy-hybrid.js",
-    "deploy:wrangler": "pnpm run deploy && pnpm run deploy:worker-third-party-api",
+    "deploy:wrangler": "pnpm run deploy",
     "deploy:wrangler:with-kv-sync": "pnpm run deploy:wrangler && pnpm run sync:managed-device-registry && pnpm run sync:model-company-allowlist",
     "deploy:worker-third-party-api": "node ../../scripts/deploy/with-cloudflare-token.mjs -- wrangler deploy dist/bundle/third-party-api/third-party-api-worker.js --no-bundle --config wrangler-third-party-api.toml",
     "deploy:worker-notification": "node ../../scripts/deploy/with-cloudflare-token.mjs -- wrangler deploy dist/bundle/notification/notification-capability-worker.js --no-bundle --config wrangler-notification.toml",
