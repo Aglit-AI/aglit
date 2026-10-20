@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { parseReceipt, customerInstaller, updater } from '../../../../scripts/deploy/github-package-contract.cjs';
+import { parseReceipt, releaseAssetNames, customerInstaller, updater } from '../../../../scripts/deploy/github-package-contract.cjs';
 
 export type CustomerGitHubEnv = {
   PUBLIC_API_CUSTOMER_RELEASE_STORAGE?: string;
@@ -32,11 +32,11 @@ const readBounded = async (response: Response, limit: number): Promise<string> =
   return new TextDecoder('utf-8', {fatal: true}).decode(bytes);
 };
 
-/** Only host tags in the original platform repos. Never inspect fleet "latest". */
+/** Host installers have their own repository; each OS has an independent receipt. */
 export const fetchGitHubCustomerRelease = async (env: CustomerGitHubEnv, platform: Platform, version?: string) => {
   if (!usesGitHubCustomerReleases(env) || !env.PUBLIC_API_DESKTOP_RELEASE_GITHUB_TOKEN?.trim()) return null;
   if (version !== undefined && !/^v[0-9]+\.[0-9]+\.[0-9]+$/.test(version)) return null;
-  const repo = `Aglit-AI/desktop-app-release-${platform}`;
+  const repo = 'Aglit-AI/host-app-release';
   const base = `https://api.github.com/repos/${repo}`;
   const headers = {
     Authorization: `Bearer ${env.PUBLIC_API_DESKTOP_RELEASE_GITHUB_TOKEN.trim()}`,
@@ -64,33 +64,45 @@ export const fetchGitHubCustomerRelease = async (env: CustomerGitHubEnv, platfor
     return response;
   };
   try {
-    let tag: string;
-    if (version) tag = 'host-' + version;
+    let tags: string[];
+    if (version) tags = [version];
     else {
-      const refs = JSON.parse(await readBounded(await api('/git/matching-refs/tags/host-v'), 1024 * 1024)) as {ref?: unknown}[];
+      const refs = JSON.parse(await readBounded(await api('/git/matching-refs/tags/v'), 1024 * 1024)) as {ref?: unknown}[];
       if (!Array.isArray(refs) || refs.length > 2000) return null;
-      const tags = refs.flatMap(row => typeof row?.ref === 'string' && row.ref.length <= 128 && /^refs\/tags\/host-v[0-9]+\.[0-9]+\.[0-9]+$/.test(row.ref) ? [row.ref.slice('refs/tags/'.length)] : []);
+      tags = refs.flatMap(row => typeof row?.ref === 'string' && row.ref.length <= 128 && /^refs\/tags\/v[0-9]+\.[0-9]+\.[0-9]+$/.test(row.ref) ? [row.ref.slice('refs/tags/'.length)] : []);
       tags.sort((a, b) => {
-        const aa = a.slice(6).split('.').map(BigInt), bb = b.slice(6).split('.').map(BigInt);
+        const aa = a.slice(1).split('.').map(BigInt), bb = b.slice(1).split('.').map(BigInt);
         for (let i = 0; i < 3; i++) if (aa[i] !== bb[i]) return aa[i] > bb[i] ? -1 : 1;
         return 0;
       });
-      if (!tags.length) return null;
-      tag = tags[0];
     }
-    const release = JSON.parse(await readBounded(await api('/releases/tags/' + tag), 128 * 1024)) as PublishedRelease;
-    if (release.tag_name !== tag || release.draft !== false || release.prerelease !== false ||
-        typeof release.published_at !== 'string' || !Number.isFinite(Date.parse(release.published_at)) || !Array.isArray(release.assets) || release.assets.length !== 5) return null;
-    const receiptAsset = release.assets.find(asset => asset.name === 'github-release.json');
+    const receiptName = `github-release-${platform}.json`;
+    let release: PublishedRelease | undefined;
+    // The other OS can publish first. Keep serving this OS's previous complete
+    // version until its receipt is uploaded, rather than disabling its download.
+    for (const tag of tags.slice(0, 20)) {
+      const response = await api('/releases/tags/' + tag);
+      if (response.status === 404) { await response.body?.cancel(); continue; }
+      const candidate = JSON.parse(await readBounded(response, 128 * 1024)) as PublishedRelease;
+      if (candidate.tag_name !== tag || candidate.draft !== false || candidate.prerelease !== false ||
+          typeof candidate.published_at !== 'string' || !Number.isFinite(Date.parse(candidate.published_at)) || !Array.isArray(candidate.assets)) continue;
+      if (candidate.assets.some(asset => asset.name === receiptName)) { release = candidate; break; }
+    }
+    if (!release) return null;
+    const tag = release.tag_name;
+    const receiptAsset = release.assets.find(asset => asset.name === receiptName);
     if (!receiptAsset || !Number.isSafeInteger(receiptAsset.size) || receiptAsset.size < 1 || receiptAsset.size > 65536) return null;
     const receiptText = await readBounded(await download(receiptAsset), 65536);
     if (new TextEncoder().encode(receiptText).length !== receiptAsset.size ||
         (receiptAsset.digest && receiptAsset.digest !== 'sha256:' + createHash('sha256').update(receiptText).digest('hex'))) return null;
     const receipt = parseReceipt(JSON.parse(receiptText));
-    if (receipt.package !== 'host-app' || receipt.platform !== platform || tag !== 'host-v' + receipt.version) return null;
+    if (receipt.package !== 'host-app' || receipt.platform !== platform || tag !== 'v' + receipt.version) return null;
     const updateName = platform === 'mac' ? 'latest-mac.yml' : 'latest.yml';
-    const expectedNames = [...receipt.assets.map(asset => asset.name), updateName, 'github-release.json'].sort();
-    if (JSON.stringify(release.assets.map(asset => asset.name).sort()) !== JSON.stringify(expectedNames)) return null;
+    const expectedNames = releaseAssetNames(receipt.version, platform, 'host-app') as string[];
+    const allowedNames = new Set([...expectedNames, ...releaseAssetNames(receipt.version, platform === 'mac' ? 'win' : 'mac', 'host-app')]);
+    const actualNames = release.assets.map(asset => asset.name);
+    if (new Set(actualNames).size !== actualNames.length || actualNames.some(name => !allowedNames.has(name)) ||
+        expectedNames.some(name => !actualNames.includes(name))) return null;
     for (const asset of receipt.assets) {
       const remote = release.assets.find(row => row.name === asset.name);
       if (!remote || remote.size !== asset.size || (remote.digest && remote.digest !== 'sha256:' + asset.sha256)) return null;

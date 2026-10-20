@@ -6,7 +6,7 @@ const path = require('node:path');
 const os = require('node:os');
 const crypto = require('node:crypto');
 const { execFileSync, spawnSync } = require('node:child_process');
-const {assetNames,updater,parseReceipt}=require('./github-package-contract.cjs');
+const {assetNames,releaseAssetNames,updater,parseReceipt}=require('./github-package-contract.cjs');
 const root = path.resolve(__dirname, '../..');
 const SOURCE_REPO = 'Aglit-AI/monorepo';
 function need(value, reason) { if (!value) throw Error(reason); }
@@ -17,11 +17,11 @@ function gh(args, options = {}) { return command('gh', args, options); }
 function api(route, source = false) { return JSON.parse(gh(['api', route], source && process.env.GITHUB_TOKEN ? {env:{...process.env,GH_TOKEN:process.env.GITHUB_TOKEN}} : {})); }
 function repository(packageName, platform) {
   need(['desktop-app', 'host-app'].includes(packageName) && ['mac', 'win'].includes(platform), 'package-platform');
-  return `Aglit-AI/desktop-app-release-${platform}`;
+  return `Aglit-AI/${packageName}-release`;
 }
 function releaseTag(packageName,version) {
   need(['desktop-app','host-app'].includes(packageName) && /^\d+\.\d+\.\d+$/.test(version),'package-version');
-  return packageName === 'host-app' ? `host-v${version}` : `v${version}`;
+  return `v${version}`;
 }
 function windowsSigningPolicy(packageName,platform,value='signed') {
   need(['signed','unsigned-user-accepted'].includes(value) &&
@@ -42,8 +42,8 @@ function sourceAdmission(packageName, version, source) {
   const manifest = JSON.parse(Buffer.from(file.content, 'base64').toString());
   need(manifest.name === '@aglit-ai/' + packageName && manifest.version === version, 'source-package-version');
 }
-function privateRepository(repo) {
-  need(api(`repos/${repo}`).private === true, 'private-release-repository-required');
+function publicRepository(repo) {
+  need(api(`repos/${repo}`).private === false, 'public-release-repository-required');
 }
 function inspect(directory, packageName, platform, version, source, policy='signed') {
   const unsigned = windowsSigningPolicy(packageName,platform,policy) === 'unsigned-user-accepted';
@@ -98,7 +98,7 @@ async function stage(packageName, platform, options) {
   const manifest = JSON.parse(command('git',['show',`${source}:packages/${packageName}/package.json`]));
   const version = options['--version'] ?? manifest.version;
   sourceAdmission(packageName,version,source);
-  const repo = repository(packageName,platform);privateRepository(repo);
+  const repo = repository(packageName,platform);publicRepository(repo);
   const directory = options['--release-dir'] ?? require('./build-github-package.cjs').build(packageName,platform,policy);
   need(typeof directory === 'string' && path.isAbsolute(directory) && fs.realpathSync(directory) === directory, 'absolute-release-directory-required');
   const workspace = path.join(root,'release','github-build-'+crypto.randomUUID());fs.mkdirSync(workspace,{recursive:true,mode:0o700});
@@ -117,12 +117,12 @@ async function stage(packageName, platform, options) {
   const receipt = timing.measureSync('privacy',()=>inspect(stageRoot,packageName,platform,version,source,policy));
   const updateName = platform === 'mac' ? 'latest-mac.yml' : 'latest.yml';
   fs.writeFileSync(path.join(stageRoot,updateName),updater(receipt),{flag:'wx',mode:0o400});
-  fs.writeFileSync(path.join(stageRoot,'github-release.json'),JSON.stringify(receipt)+'\n',{flag:'wx',mode:0o400});
+  fs.writeFileSync(path.join(stageRoot,`github-release-${platform}.json`),JSON.stringify(receipt)+'\n',{flag:'wx',mode:0o400});
   await assertAssets(stageRoot,receipt);
   // Every byte is inspected before the first GitHub write, including draft assets.
   const candidate = `candidate-${packageName}-${platform}-${crypto.randomUUID()}`;
   gh(['release','create',candidate,'--repo',repo,'--draft','--title',`${packageName} verified candidate${policy==='unsigned-user-accepted'?' (unsigned Windows)':''}`,'--notes','Installer candidate awaiting the independent release workflow.']);
-  for (const name of [...names,updateName,'github-release.json']) {
+  for (const name of releaseAssetNames(version,platform,packageName)) {
     await assertAssets(stageRoot,receipt);
     timing.measureSync('upload',()=>gh(['release','upload',candidate,path.join(stageRoot,name),'--repo',repo],{timeout:1800000}));
   }
@@ -135,30 +135,49 @@ async function promote(packageName, platform, options) {
   const source = options['--source'], version = options['--version'], candidate = options['--candidate'];
   need(new RegExp(`^candidate-${packageName}-${platform}-[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$`).test(candidate??''), 'candidate-tag');
   sourceAdmission(packageName,version,source);
-  const repo = repository(packageName,platform);privateRepository(repo);
+  const repo = repository(packageName,platform);publicRepository(repo);
   const release = JSON.parse(gh(['release','view',candidate,'--repo',repo,'--json','databaseId,isDraft,assets']));
   const updateName = platform === 'mac' ? 'latest-mac.yml' : 'latest.yml';
-  const names = [...assetNames(version,platform,packageName),updateName,'github-release.json'];
+  const names = releaseAssetNames(version,platform,packageName);
   need(release.isDraft === true && JSON.stringify(release.assets.map(a=>a.name).sort()) === JSON.stringify([...names].sort()), 'candidate-inventory');
   const temporary = fs.mkdtempSync(path.join(os.tmpdir(),'aglit-github-release-'));
   try {
     for (const name of names) gh(['release','download',candidate,'--repo',repo,'--pattern',name,'--dir',temporary],{timeout:1800000});
-    need(immutableFile(path.join(temporary,'github-release.json')).size <= 65536 && immutableFile(path.join(temporary,updateName)).size <= 16384, 'bounded-release-metadata');
+    need(immutableFile(path.join(temporary,`github-release-${platform}.json`)).size <= 65536 && immutableFile(path.join(temporary,updateName)).size <= 16384, 'bounded-release-metadata');
     const receipt = inspect(temporary,packageName,platform,version,source,policy);
-    need(fs.readFileSync(path.join(temporary,'github-release.json'),'utf8') === JSON.stringify(receipt)+'\n', 'candidate-receipt');
+    need(fs.readFileSync(path.join(temporary,`github-release-${platform}.json`),'utf8') === JSON.stringify(receipt)+'\n', 'candidate-receipt');
     need(fs.readFileSync(path.join(temporary,updateName),'utf8') === updater(receipt), 'updater-integrity');
     await assertAssets(temporary,receipt);
     // Refuse changed/replaced remote assets and never clobber an existing version.
     const current = JSON.parse(gh(['release','view',candidate,'--repo',repo,'--json','databaseId,isDraft,assets']));
     need(JSON.stringify(current) === JSON.stringify(release), 'candidate-changed');
     const existing = spawnSync('gh',['api','--include',`repos/${repo}/releases/tags/${releaseTag(packageName,version)}`],{encoding:'utf8',stdio:'pipe',timeout:30000});
-    need(!existing.error && existing.status === 1 && /^HTTP\/\S+\s+404\b/m.test(existing.stdout), 'version-already-exists-or-unverifiable');
+    const absent = !existing.error && existing.status === 1 && /^HTTP\/\S+\s+404\b/m.test(existing.stdout);
+    let previous;
+    if (!absent) {
+      need(!existing.error && existing.status === 0, 'existing-version-unverifiable');
+      previous = JSON.parse(gh(['release','view',releaseTag(packageName,version),'--repo',repo,'--json','databaseId,isDraft,isPrerelease,assets']));
+      const otherNames = releaseAssetNames(version,platform==='mac'?'win':'mac',packageName);
+      need(!previous.isDraft && !previous.isPrerelease && JSON.stringify(previous.assets.map(a=>a.name).sort()) === JSON.stringify(otherNames.sort()), 'version-platform-already-exists-or-incomplete');
+    }
     if (options['--mode'] === 'verify') { console.log('Verified installer, ZIP, privacy, source and updater.');return; }
     need(options['--mode'] === 'publish','mode');
     const unsignedLabel = policy === 'unsigned-user-accepted' ? ' (unsigned Windows)' : '';
-    gh(['release','edit',candidate,'--repo',repo,'--tag',releaseTag(packageName,version),'--title',`${packageName} v${version}${unsignedLabel}`,'--notes',`${packageName} installer and updater assets${unsignedLabel}. Source: ${source}.`,'--draft=false',`--latest=${packageName==='desktop-app'}`]);
+    if (previous) {
+      // Package-wide workflow concurrency serializes the two OS publishers.
+      // Upload the receipt last; readers cannot select an incomplete platform.
+      const unchanged = JSON.parse(gh(['release','view',releaseTag(packageName,version),'--repo',repo,'--json','databaseId,isDraft,isPrerelease,assets']));
+      need(JSON.stringify(unchanged) === JSON.stringify(previous), 'existing-version-changed');
+      for (const name of names) {
+        await assertAssets(temporary,receipt);
+        gh(['release','upload',releaseTag(packageName,version),path.join(temporary,name),'--repo',repo],{timeout:1800000});
+      }
+    } else {
+      gh(['release','edit',candidate,'--repo',repo,'--tag',releaseTag(packageName,version),'--title',`${packageName} v${version}${unsignedLabel}`,'--notes',`${packageName} installers and updater assets. Platform receipts record source and signing policy.`,'--draft=false','--latest=true']);
+    }
     const published = JSON.parse(gh(['release','view',releaseTag(packageName,version),'--repo',repo,'--json','isDraft,assets,url']));
-    need(published.isDraft === false && JSON.stringify(published.assets.map(a=>a.name).sort()) === JSON.stringify([...names].sort()),'publication-unverified');
+    const expected = [...names,...(previous ? previous.assets.map(a=>a.name) : [])];
+    need(published.isDraft === false && JSON.stringify(published.assets.map(a=>a.name).sort()) === JSON.stringify(expected.sort()),'publication-unverified');
     console.log(JSON.stringify({published:true,url:published.url,package:packageName,platform,version}));
   } finally { fs.rmSync(temporary,{recursive:true,force:true}); }
 }
