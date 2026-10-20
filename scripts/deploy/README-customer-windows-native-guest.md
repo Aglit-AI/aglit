@@ -33,6 +33,11 @@ wrappers must acquire the canonical shared leases and retain priority 19; do not
 set ownership flags manually, alter queue files or disturb active jobs. These
 settings apply only to the new invocation, never user/machine environment state.
 
+The ordinary Windows Host package build re-admits genuine inherited canonical
+queue owners before compiling directly under them; partial or stale ownership
+claims fail admission. Standalone Host builds and the existing Pipeline job path
+retain their real wrapper acquisition. The compiler independently rechecks queues.
+
 For standalone native PowerShell checks launched from PowerShell 7, invoke
 `%SystemRoot%\System32\WindowsPowerShell\v1.0\powershell.exe` with its child-only
 `PSModulePath` set to `%SystemRoot%\System32\WindowsPowerShell\v1.0\Modules`.
