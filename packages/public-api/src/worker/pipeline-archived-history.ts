@@ -3,7 +3,7 @@ import type { components } from '@aglit-ai/types/generated/public-api-types';
 
 type Schemas = components['schemas'];
 const packages = ['@aglit-ai/public-api', '@aglit-ai/web-app', '@aglit-ai/model-proxy-service', '@aglit-ai/mobile-app', '@aglit-ai/desktop-app', '@aglit-ai/host-app'];
-export function pipelineArchiveScope(packageName: unknown): asserts packageName is string {
+export function pipelineArchiveScope(packageName: unknown): asserts packageName is Schemas['PipelineArchivedHistory']['packageName'] {
   if (typeof packageName !== 'string' || !packages.includes(packageName)) throw Error('Invalid archive scope');
 }
 function archiveCursor(value: unknown): {createdAt: number; rowId: number} | null {
