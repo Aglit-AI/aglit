@@ -6,6 +6,7 @@ const path = require('node:path');
 const os = require('node:os');
 const crypto = require('node:crypto');
 const { execFileSync, spawnSync } = require('node:child_process');
+const { nativePackageManager } = require('../../../scripts/deploy/native-package-manager.cjs');
 const root = path.resolve(__dirname, '../../..');
 const pkg = path.resolve(__dirname, '..');
 const git = (...args) => execFileSync('git', args, { cwd: root, encoding: 'utf8' }).trim();
@@ -39,6 +40,13 @@ async function main() {
   const version = JSON.parse(fs.readFileSync(path.join(pkg, 'package.json'))).version;
   const stateDir = path.join(root, '.deploy-state');
   const builds = new Map();
+  if (action === 'build') {
+    if (git('status', '--porcelain', '--untracked-files=no')) throw Error('A committed source checkout is required.');
+    // Metro consumes shared source exports, including generated runtime contracts.
+    const pnpm = nativePackageManager('pnpm');
+    const prepared = spawnSync(pnpm.executable, [...pnpm.args, '--filter', '@aglit-ai/types', 'run', 'generate:interfaces'], { cwd: root, stdio: 'inherit', env: process.env });
+    if (prepared.error || prepared.status !== 0) throw Error(`Mobile shared interface generation failed (${prepared.status ?? 'start failure'})`);
+  }
   if (action !== 'build') {
     if (git('status', '--porcelain', '--untracked-files=no')) throw Error('A committed source checkout is required.');
     // Validate the entire selected batch before the first irreversible store upload.
