@@ -1637,7 +1637,7 @@ Execution style: stay in one Meshy workspace tab/window, run the shortest valid 
         content: `Open Compose and fill To/Subject/Body.
 
 Recipient guidance:
-- Prefer exact email addresses (for example allen@aglit.ai) over display names.
+- Prefer exact recipient email addresses over display names.
 - If only a name is provided, pick exactly one suggestion and stop; do not click multiple suggestions.
 
 Draft preflight before handoff:
