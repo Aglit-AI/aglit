@@ -49,6 +49,14 @@ const inspect = execFileSync('ssh', ['-o', 'BatchMode=yes', remote, 'python3 - '
   encoding: 'utf8', timeout: 30000,
   input: `import glob,hashlib,json,os,plistlib,socket,subprocess,sys
 def admit_package_release(home,reference):
+ # Free disk space cannot establish RAM headroom on the original physical host.
+ # In particular, its guest can be healthy while the host is compressing/swapping.
+ try:
+  pressure=subprocess.check_output(['/usr/sbin/sysctl','-n','kern.memorystatus_vm_pressure_level'],text=True,timeout=5).strip()
+ except (OSError,subprocess.SubprocessError):
+  raise RuntimeError('Model package staging deferred: native physical-host memory pressure is unavailable.') from None
+ if pressure!='1':
+  raise RuntimeError('Model package staging deferred: physical-host memory pressure is not normal; drain obsolete services before allocating another release.')
  # Budget actual serving payload expansion plus a small physical-host reserve.
  payload=int(subprocess.check_output(['/usr/bin/du','-sk',os.path.realpath(reference)],text=True,timeout=10).split()[0])*1024
  usage=os.statvfs(home)
