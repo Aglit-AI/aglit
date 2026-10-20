@@ -56,20 +56,20 @@ function parsePackageCdBuildRequest(text) {
   const keys = ['requestId', 'action', 'targetId', 'sourceCommit', 'stage', 'failedAt', 'buildSourceCommit', 'requestedAt'];
   const properties = [...text.matchAll(/("(?:[^"\\]|\\.)*")\s*:/g)].map(match => JSON.parse(match[1]));
   if (!closed(value, keys) || Object.keys(value).length !== keys.length || properties.length !== keys.length || new Set(properties).size !== properties.length ||
-      !recoveryId.test(value.requestId) || value.action !== 'build-current' || typeof value.targetId !== 'string' || !name.test(value.targetId) ||
-      !commit.test(value.sourceCommit) || !commit.test(value.buildSourceCommit) || value.sourceCommit === value.buildSourceCommit ||
+      (typeof value.requestId !== 'string' || !recoveryId.test(value.requestId)) || value.action !== 'build-current' || typeof value.targetId !== 'string' || !name.test(value.targetId) ||
+      (typeof value.sourceCommit !== 'string' || !commit.test(value.sourceCommit)) || (typeof value.buildSourceCommit !== 'string' || !commit.test(value.buildSourceCommit)) || value.sourceCommit === value.buildSourceCommit ||
       typeof value.stage !== 'string' || !name.test(value.stage) || !timestamp(value.failedAt) || !timestamp(value.requestedAt)) throw Error('Invalid package CD build intent');
   return value;
 }
 function parsePackageCdBuildStatus(value) {
-  if (!closed(value, ['requestId', 'status', 'sourceCommit', 'requestedAt', 'reason']) || !recoveryId.test(value.requestId) ||
-      !['preparing', 'active', 'completed', 'blocked'].includes(value.status) || !commit.test(value.sourceCommit) || !timestamp(value.requestedAt) ||
+  if (!closed(value, ['requestId', 'status', 'sourceCommit', 'requestedAt', 'reason']) || (typeof value.requestId !== 'string' || !recoveryId.test(value.requestId)) ||
+      !['preparing', 'active', 'completed', 'blocked'].includes(value.status) || (typeof value.sourceCommit !== 'string' || !commit.test(value.sourceCommit)) || !timestamp(value.requestedAt) ||
       (value.status === 'blocked') !== (value.reason !== undefined) || value.reason !== undefined &&
       !['interrupted', 'stale-state', 'source-changed', 'configuration-changed', 'preparation-failed', 'native-work-active', 'reconciliation-unavailable'].includes(value.reason)) throw Error('Invalid package CD build status');
   return value;
 }
 function parseRetainedFailure(value) {
-  if (!closed(value, ['sourceCommit', 'stage', 'failedAt', 'phase', 'completedStages']) || Object.keys(value).length !== 5 || !commit.test(value.sourceCommit) ||
+  if (!closed(value, ['sourceCommit', 'stage', 'failedAt', 'phase', 'completedStages']) || Object.keys(value).length !== 5 || (typeof value.sourceCommit !== 'string' || !commit.test(value.sourceCommit)) ||
       typeof value.stage !== 'string' || !name.test(value.stage) || !timestamp(value.failedAt) || !['attention', 'build-failed'].includes(value.phase) ||
       !Array.isArray(value.completedStages) || value.completedStages.length > 16 || new Set(value.completedStages).size !== value.completedStages.length ||
       value.completedStages.some(stage => typeof stage !== 'string' || !name.test(stage))) throw Error('Invalid retained package failure');
@@ -87,12 +87,12 @@ function parsePackageCdRecoveryRequest(text) {
   // This is a flat closed record; reject duplicate/escaped property spellings too.
   const properties = [...text.matchAll(/("(?:[^"\\]|\\.)*")\s*:/g)].map(match => JSON.parse(match[1]));
   if (!closed(value, keys) || Object.keys(value).length !== keys.length || new Set(properties).size !== properties.length ||
-      !recoveryId.test(value.requestId) || value.action !== 'retry' || typeof value.targetId !== 'string' || !name.test(value.targetId) ||
-      !commit.test(value.sourceCommit) || typeof value.stage !== 'string' || !name.test(value.stage) || !timestamp(value.failedAt) || !timestamp(value.requestedAt)) throw Error('Invalid package CD recovery request');
+      (typeof value.requestId !== 'string' || !recoveryId.test(value.requestId)) || value.action !== 'retry' || typeof value.targetId !== 'string' || !name.test(value.targetId) ||
+      (typeof value.sourceCommit !== 'string' || !commit.test(value.sourceCommit)) || typeof value.stage !== 'string' || !name.test(value.stage) || !timestamp(value.failedAt) || !timestamp(value.requestedAt)) throw Error('Invalid package CD recovery request');
   return value;
 }
 function parsePackageCdRecoveryStatus(value) {
-  if (!closed(value, ['requestId', 'status', 'requestedAt', 'reason', 'completedAt']) || !recoveryId.test(value.requestId) ||
+  if (!closed(value, ['requestId', 'status', 'requestedAt', 'reason', 'completedAt']) || (typeof value.requestId !== 'string' || !recoveryId.test(value.requestId)) ||
       !['running', 'deferred', 'completed', 'blocked'].includes(value.status) || !timestamp(value.requestedAt) ||
       value.reason !== undefined && !recoveryReasons.includes(value.reason) ||
       (value.status === 'running' ? value.completedAt !== undefined || value.reason !== undefined : !timestamp(value.completedAt)) ||
@@ -130,7 +130,7 @@ function parsePackageCdReport(text) {
       if (!Array.isArray(target.gateObservations) || target.gateObservations.length > 17 || new Set(target.gateObservations.map(gate => gate.stage)).size !== target.gateObservations.length) throw Error('Invalid package CD gate observations');
       for (const gate of target.gateObservations) if (!closed(gate, ['stage', 'observedAt', 'revision', 'enabled']) || typeof gate.stage !== 'string' || !name.test(gate.stage) || (gate.stage !== 'build' && !target.stages?.includes(gate.stage)) || !timestamp(gate.observedAt) || (gate.revision === undefined) !== (gate.enabled === undefined) || gate.revision !== undefined && (!Number.isSafeInteger(gate.revision) || gate.revision < 0 || gate.revision >= Number.MAX_SAFE_INTEGER || typeof gate.enabled !== 'boolean')) throw Error('Invalid package CD gate observation');
     }
-    if (target.buildCurrentSource !== undefined && (!closed(target.buildCurrentSource, ['sourceCommit', 'checkedAt']) || Object.keys(target.buildCurrentSource).length !== 2 || !commit.test(target.buildCurrentSource.sourceCommit) || !timestamp(target.buildCurrentSource.checkedAt))) throw Error('Invalid current build source');
+    if (target.buildCurrentSource !== undefined && (!closed(target.buildCurrentSource, ['sourceCommit', 'checkedAt']) || Object.keys(target.buildCurrentSource).length !== 2 || (typeof target.buildCurrentSource.sourceCommit !== 'string' || !commit.test(target.buildCurrentSource.sourceCommit)) || !timestamp(target.buildCurrentSource.checkedAt))) throw Error('Invalid current build source');
     if (target.buildCurrent !== undefined) parsePackageCdBuildStatus(target.buildCurrent);
     if (target.retainedFailure !== undefined) parseRetainedFailure(target.retainedFailure);
     if (target.recoverySupported !== undefined && target.recoverySupported !== true) throw Error('Invalid package CD recovery capability');
