@@ -5,9 +5,8 @@ const { execFileSync, spawnSync } = require('node:child_process');
 
 /** This is an observation, never a process stop. Unknown native ownership keeps
  * the original failed occurrence held. The caller owns the existing queue lock. */
-function nativeRetryQuiescence(directory, state) {
+function nativeActivityObservation(directory) {
   try {
-    if (state.failureCommandClosed !== true) return 'reconciliation-unavailable';
     const root = fs.realpathSync(directory);
     if (root !== path.resolve(directory) || !fs.lstatSync(root).isDirectory()) return 'reconciliation-unavailable';
     if (process.platform === 'win32') {
@@ -36,6 +35,10 @@ function nativeRetryQuiescence(directory, state) {
   } catch { return 'reconciliation-unavailable'; }
 }
 
+function nativeRetryQuiescence(directory, state) {
+  return state.failureCommandClosed === true ? nativeActivityObservation(directory) : 'reconciliation-unavailable';
+}
+
 async function retryAdmission({target, state, request, failureFingerprint, reconcilePublicApi}) {
   const closure = nativeRetryQuiescence(target.directory, state);
   if (closure) return {allowed:false, reason:closure};
@@ -53,4 +56,4 @@ async function retryAdmission({target, state, request, failureFingerprint, recon
   // effects. A failed wrapper is not permission to replay their publication.
   return {allowed:false, reason:'publication-unconfirmed'};
 }
-module.exports = { nativeRetryQuiescence, retryAdmission };
+module.exports = { nativeActivityObservation, nativeRetryQuiescence, retryAdmission };

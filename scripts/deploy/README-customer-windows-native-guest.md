@@ -31,7 +31,8 @@ policy does not claim an Aglit signature, strip vendor signatures, or relax OS
 verification. Native installer signature/policy admission remains separate.
 
 Supply `AGLIT_CUSTOMER_FLEET_PUBLIC_KEYS` and its actual SHA-256 in
-`AGLIT_CUSTOMER_FLEET_PUBLIC_KEYS_SHA256`. The guest config reads only the
+`AGLIT_CUSTOMER_FLEET_PUBLIC_KEYS_SHA256`. Both the normal public Windows Desktop
+config and the guest config require this input. The shared resource admission reads only the
 manifest-backed Pipeline registry to verify the existing public-key-only
 projection; only that projection is copied into the App. Do not package the raw
 registry or reintroduce removed worker registry paths.
@@ -48,10 +49,65 @@ pnpm --dir packages/desktop-app exec electron-builder --config electron-builder.
 The config requires that fresh namespace, native x64 context, the explicit public
 unsigned flags, and unchanged source/projection before and after native hooks.
 It produces `win-unpacked`; it does not publish or qualify it.
-The guest-only config omits the exact `resources/workspaces/.keep` mapping after
+Both public Windows configs omit the exact `resources/workspaces/.keep` mapping after
 verifying that the frozen source blob is empty. That Git placeholder has no
 runtime content, and the existing v2 file contract requires nonempty files. No
 blanket filtering, source modification or consumer relaxation occurs.
+
+## Baseline from the normal public Windows Desktop release
+
+Prefer the existing normal Desktop release ZIP when producing a new public Host
+release. Build Desktop normally from the reviewed source with the public fleet
+file and its digest above in the native build environment. The existing command
+is `node scripts/deploy/build-github-package.cjs desktop-app win
+--windows-signing-policy unsigned-user-accepted`; Pipeline package CD invokes the
+same producer and records `.deploy-state/desktop-app-package.json`. Publish that
+actual Desktop release through the authorized stable or canary release flow
+before deriving its Host baseline. An older Desktop package without the public
+fleet resource or containing the empty workspace placeholder needs a normal
+future build. Never patch, copy or repack its unpacked App to manufacture admission.
+
+Create one protected input matching
+`customer-windows-package-guest-archive-input.schema.json`:
+
+```json
+{
+  "kind": "aglit-customer-windows-package-guest-archive-input-v1",
+  "toolingSourceCommit": "<clean-reviewed-tooling-commit>",
+  "buildReceipt": "C:\\path\\to\\original-producer\\.deploy-state\\desktop-app-package.json",
+  "outputId": "<fresh-v4-uuid>",
+  "channel": "canary"
+}
+```
+
+Run the same archive-only command and canonical heavy/priority-19 wrappers below
+with this input. There is no caller URL, source/version override, file list or
+success receipt. The producer re-admits the original native builder, clean
+producer checkout, source-derived continuous version, local ZIP/NSIS/blockmap
+bytes, exact unsigned policy and all immutable published asset digests in the
+fixed `Aglit-AI/desktop-app-release-canary` or `Aglit-AI/desktop-app-release`
+repository. It runs the ordinary public release privacy, Authenticode and
+NSIS/ZIP equality checks before inspecting the existing ZIP without extraction.
+
+The ZIP collector verifies actual ASAR package/runtime/UI bytes, Codex wrapper
+and native binary, native dependency PE32+ x64 closure, source-bound Chrome
+receipt and exact extension resources, public fleet projection, and any optional
+portable Git manifest/resources/public CA bundles. The unchanged v2 consumer and
+ZIP admission run afterward. Source and native artifact proofs are re-admitted
+after observation. PE headers do not establish SQLite ABI or installation health.
+
+Successful output is a new protected
+`~/.aglit-ai/purgeable-artifacts/customer-package-windows-guest-archive-<uuid>`
+folder with `inspection-receipt.json`, `customer-windows-guest-baseline.json`
+and `artifact-receipt.json`. It references the original published ZIP, preserving
+its actual source, version, fingerprint, SHA-256 and canonical release URL; no
+App or ZIP is rebuilt or copied. The receipt records `rebuilt: false`,
+`publishedByThisOperation: false` and `installationVerified: false`. Use the
+descriptor as `AGLIT_CUSTOMER_WINDOWS_GUEST_BASELINE_MANIFEST` for the normal
+Windows Host build. Host installer qualification remains a separate required
+native operation.
+
+## Archive from a separately built native guest
 
 Create one protected input matching
 `customer-windows-native-guest-archive-input.schema.json`. `appPath` is that exact

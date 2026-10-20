@@ -6,11 +6,12 @@ const { execFileSync } = require('node:child_process');
 const { randomUUID } = require('node:crypto');
 const { DatabaseSync } = require('node:sqlite');
 const { installSnapshot, sameInstall } = require('./package-cd-install.cjs');
-const { packageCdRunner, packageCdRunnerToken, parsePackageCdRunnerReport, parsePackageCdRunnerGate, parsePackageCdReport, parsePackageCdGate, packageCdGateKey, packageCdRecoveryKey, parsePackageCdRecoveryRequest } = require('../src/package-cd-report.cjs');
+const { packageCdRunner, packageCdRunnerToken, parsePackageCdRunnerReport, parsePackageCdRunnerGate, parsePackageCdReport, parsePackageCdGate, packageCdGateKey, packageCdRecoveryKey, parsePackageCdRecoveryRequest, packageCdBuildKey, parsePackageCdBuildRequest } = require('../src/package-cd-report.cjs');
 const { resolveCloudflareDeployToken } = require('../../../scripts/deploy/cloudflare-deploy-auth.cjs');
 const { nativePackageManager } = require('../../../scripts/deploy/native-package-manager.cjs');
 const storage = require('./package-cd-storage.cjs');
 const { createRecoveryJournal, reconcileRecovery, consumeRecovery, storedRequest } = require('./package-cd-recovery.cjs');
+const freshBuild = require('./package-cd-build-current.cjs');
 const { retryAdmission } = require('./package-cd-retry-admission.cjs');
 const { reconcilePublicApi } = require('./package-cd-public-api-reconcile.cjs');
 
@@ -63,9 +64,16 @@ function write(file, value) {
   fs.writeFileSync(temporary, `${JSON.stringify(value, null, 2)}\n`, { mode: 0o600 });
   fs.renameSync(temporary, file);
 }
-async function run(directory, args, sourceCommit, stateDirectory, onCommand) {
+async function run(directory, args, sourceCommit, stateDirectory, onCommand, nativeInstallPackage) {
   const command = nativePackageManager('pnpm');
-  await storage.run(command.executable, [...command.args, ...args], { cwd: directory, stdio: 'inherit', shell: false, env: { ...process.env, AGLIT_PACKAGE_CD_SOURCE_COMMIT: sourceCommit } }, storage.configuration(directory, stateDirectory), onCommand);
+  const options = { cwd: directory, stdio: 'inherit', shell: false, env: { ...process.env, AGLIT_PACKAGE_CD_SOURCE_COMMIT: sourceCommit } };
+  if (nativeInstallPackage) {
+    if (!['desktop-app','public-api'].includes(nativeInstallPackage)) throw Error('Native package install scope required');
+    const method = require('../../../scripts/deploy/pipeline-pnpm-import.cjs').packageImportMethod(nativeInstallPackage,process.platform);
+    if (process.platform !== 'darwin' || method !== 'clone') throw Error('Native cloned package import required');
+    const root=path.resolve(__dirname,'../../..');
+    await storage.run(process.execPath,[path.join(root,'scripts/deploy/with-heavy-deploy-lease.js'),'--label','package-cd-install','--wait-ms','60000','--',process.execPath,path.join(root,'scripts/dev/low-resource-run.js'),'--',command.executable,...command.args,...args,'--package-import-method='+method],options,storage.configuration(directory,stateDirectory),onCommand);
+  } else await storage.run(command.executable,[...command.args,...args],options,storage.configuration(directory,stateDirectory),onCommand);
 }
 function manifest(directory, packagePath, buildScript) {
   const pkg = JSON.parse(fs.readFileSync(path.join(directory, packagePath, 'package.json'), 'utf8'));
@@ -137,6 +145,9 @@ function reportPackageName(target, state) {
 // A queue credential stays in this process; never insert it into config, child env or reports.
 const runnerCredentials=new WeakMap();
 const recoveryAvailable = new Set();
+const currentBuildSources = new Map(), gateReports = new Map();
+let buildJournal;
+const targetContext = (config, target) => freshBuild.context(config, target, buildJournal);
 function runnerAuthorization(report) {
   if(runnerCredentials.has(report))return runnerCredentials.get(report);
   const file=path.resolve(report.credentialPath),before=fs.lstatSync(file);
@@ -171,9 +182,11 @@ async function writeReport(config) {
   // Reporting is best effort: no reporting error may alter or replay a release.
   try {
     const targets = config.targets.filter(target => !target.platform || target.platform === process.platform).map(target => {
-      const file = path.join(config.stateDirectory, target.id + '.json');
+      const current = targetContext(config,target), file = current.stateFile;
       const state = fs.existsSync(file) ? JSON.parse(fs.readFileSync(file, 'utf8')) : {};
-      const value = { id: target.id, packageName: reportPackageName(target, state), phase: state.phase || 'not-run', stages: target.stages, gateObservations: state.gateObservations || [], completedStages: state.completedStages || [] };
+      const value = { id: target.id, packageName: reportPackageName(target, state), phase: state.phase || 'not-run', stages: target.stages, gateObservations: gateReports.get(target.id) || state.gateObservations || [], completedStages: state.completedStages || [] };
+      if (currentBuildSources.has(target.id) && !current.record) value.buildCurrentSource = currentBuildSources.get(target.id);
+      if (current.buildCurrent) { value.buildCurrent = current.buildCurrent; value.retainedFailure = current.retainedFailure; }
       if (recoveryAvailable.has(target.id)) { value.recoverySupported = true; value.recoveryVersion = 2; }
       if (state.recovery !== undefined) value.recovery = state.recovery;
       for (const [output, input] of Object.entries({sourceCommit:'sha',deployedCommit:'deployedSha',observedCommit:'observedSha',stage:'stage',startedAt:'startedAt',completedAt:'completedAt',failedAt:'failedAt',checkedAt:'checkedAt'})) if (state[input] !== undefined) value[output] = state[input];
@@ -256,20 +269,39 @@ async function readRecovery(config, target) {
     return { available: true, request };
   } catch { return { available: false }; }
 }
+async function readBuildCurrent(config, target) {
+  currentBuildSources.delete(target.id);
+  if (!freshBuild.supported(config,target)) return undefined;
+  try {
+    const {accountId,namespaceId,key}=config.report, recordKey=packageCdBuildKey(key,target.id);
+    const token=resolveCloudflareDeployToken({execute:(command,args,options)=>execFileSync(command,args,{...options,timeout:2000})});
+    const response=await fetch('https://api.cloudflare.com/client/v4/accounts/'+accountId+'/storage/kv/namespaces/'+namespaceId+'/bulk/get',{method:'POST',headers:{Authorization:'Bearer '+token,'Content-Type':'application/json'},body:JSON.stringify({keys:[recordKey],type:'text'}),signal:AbortSignal.timeout(3000)});
+    const result=JSON.parse(await boundedResponse(response,16384));
+    if(result.success!==true||!Object.hasOwn(result.result?.values||{},recordKey))throw Error('Build intent unavailable');
+    const value=result.result.values[recordKey];
+    if(value!==null&&typeof value!=='string')throw Error('Build intent unavailable');
+    const request=parsePackageCdBuildRequest(value===null?'null':value);
+    if(request&&request.targetId!==target.id)throw Error('Invalid build scope');
+    const source=freshBuild.observeMaster(config,target);
+    if(source)currentBuildSources.set(target.id,source);
+    return request;
+  } catch { return undefined; }
+}
 function releaseSignature(config, target) {
   const buildScript = target.buildScript ?? 'build', rootScriptScope = target.rootScriptScope ?? 'all';
   return JSON.stringify([target.package, path.resolve(target.directory), config.branch, target.stages, target.inputs || [], ...(buildScript === 'build' ? [] : [buildScript]), ...(rootScriptScope === 'all' ? [] : [{ rootScriptScope }])]);
 }
 async function release(config, target, retry, stopped, recovery = {}) {
   const directory = target.directory;
-  const statusFile = path.join(config.stateDirectory, `${target.id}.json`);
+  const statusFile = recovery.stateFile || path.join(config.stateDirectory, `${target.id}.json`);
   const save = async () => { write(statusFile, state); await publishReport(config); };
   let state = fs.existsSync(statusFile) ? JSON.parse(fs.readFileSync(statusFile, 'utf8')) : {};
   let recoveredStage = false;
   let superseded = false;
   const result = () => ({ completed: recoveredStage, ...(superseded ? { superseded: true } : {}) });
-  const onCommand = recovery.onCommand || recovery.expiresAt !== undefined ? () => {
+  const onCommand = recovery.onCommand || recovery.assertAdmission || recovery.expiresAt !== undefined ? () => {
     if (recovery.expiresAt !== undefined && Date.now() >= recovery.expiresAt) throw Object.assign(Error('Publication reconciliation expired before command admission'), {capacityReason:'reconciliation',packageCommandStarted:false});
+    if (recovery.assertAdmission) recovery.assertAdmission();
     if (recovery.onCommand) state.recovery = recovery.onCommand();
   } : undefined;
   const buildScript = target.buildScript ?? 'build';
@@ -319,9 +351,10 @@ async function release(config, target, retry, stopped, recovery = {}) {
     state.error = error.message; await save(); return result();
   }
   delete state.capacityBeforeFetch;
-  if (!resuming) git(directory, ['pull', '--ff-only', 'origin', config.branch]);
+  if (recovery.sourceCommit && git(directory, ['rev-parse','HEAD']) !== recovery.sourceCommit) throw Error('Admitted new-build source changed');
+  if (!resuming && !recovery.sourceCommit) git(directory, ['pull', '--ff-only', 'origin', config.branch]);
   const sha = git(directory, ['rev-parse', 'HEAD']);
-  if (!resuming && sha !== git(directory, ['rev-parse', 'FETCH_HEAD'])) throw Error('Dedicated checkout contains local commits beyond the fetched release branch');
+  if (!resuming && !recovery.sourceCommit && sha !== git(directory, ['rev-parse', 'FETCH_HEAD'])) throw Error('Dedicated checkout contains local commits beyond the fetched release branch');
   if (resuming && state.sha !== sha) throw Error('Pending deployment source changed; inspect it before retrying');
   if (!retry && state.observedSha === sha && state.signature === signature && state.phase === 'idle') return result();
   const pkg = manifest(directory, target.package, buildScript);
@@ -356,7 +389,7 @@ async function release(config, target, retry, stopped, recovery = {}) {
       if (!sameInstall(state.dependencyInstall, installSnapshot(directory, filter))) {
         delete state.dependencyInstall; await save();
         if (!await admitBuild()) return result();
-        await run(directory, ['--filter', filter, 'install', '--frozen-lockfile'], sha, config.stateDirectory, onCommand);
+        await run(directory, ['--filter', filter, 'install', '--frozen-lockfile'], sha, config.stateDirectory, onCommand, recovery.nativeInstall === true ? path.posix.basename(target.package) : undefined);
         const installed = installSnapshot(directory, filter);
         if (installed) { state.dependencyInstall = installed; await save(); }
       } else console.log(`${target.id}: dependency inputs and installed layout unchanged; reusing installation`);
@@ -445,7 +478,8 @@ async function main() {
   if (!targets.length) throw Error('No matching targets on this platform');
   if (options['--plan']) { console.log(JSON.stringify(targets.map(target => ({ ...target, commands: [`pnpm run ${target.buildScript ?? 'build'}`, ...target.stages.map(stage => stage === 'default' ? 'pnpm run deploy' : `pnpm run deploy:${stage}`)] })), null, 2)); return; }
   if (options['--status']) {
-    for (const target of targets) { const file = path.join(config.stateDirectory, `${target.id}.json`); console.log(fs.existsSync(file) ? fs.readFileSync(file, 'utf8') : JSON.stringify({ id: target.id, phase: 'not-run' })); }
+    const journal=process.platform === 'darwin' ? freshBuild.createBuildJournal(config.stateDirectory,true) : undefined;
+    try { for (const target of targets) { const file = freshBuild.context(config,target,journal).stateFile; console.log(fs.existsSync(file) ? fs.readFileSync(file, 'utf8') : JSON.stringify({ id: target.id, phase: 'not-run' })); } } finally { journal?.close(); }
     return;
   }
   fs.mkdirSync(config.stateDirectory, { recursive: true, mode: 0o700 });
@@ -460,33 +494,57 @@ async function main() {
   let recoveryJournal;
   process.on('SIGTERM', () => { stopping = true; }); process.on('SIGINT', () => { stopping = true; });
   try {
+    if (process.platform === 'darwin' && targets.some(target => freshBuild.supported(config,target))) buildJournal = freshBuild.createBuildJournal(config.stateDirectory);
     do {
       let failed = false;
       const observed = [];
-      const recoveries = new Map();
+      const recoveries = new Map(), builds = new Map();
       // Expose every queued build gate before the first long-running command.
       for (const target of targets) {
         if (stopping) break;
         try {
-          const file = path.join(config.stateDirectory, target.id + '.json');
+          if (buildJournal) freshBuild.reconcileBuild(target,buildJournal);
+          const current = targetContext(config,target), file = current.stateFile;
+          if (current.record && ['active','completed'].includes(current.record.status) && !fs.existsSync(file)) throw Error('Owned new-build state unavailable; inspect the retained attempt');
           const state = fs.existsSync(file) ? JSON.parse(fs.readFileSync(file, 'utf8')) : {};
           if (!state || typeof state !== 'object' || Array.isArray(state) || state.package !== undefined && state.package !== target.package) throw Error('Existing state does not belong to this package');
           const gateObservations = await Promise.all(['build', ...target.stages].map(stage => readGate(config, target, stage)));
           recoveries.set(target.id, await readRecovery(config, target));
-          write(file, { ...state, gateObservations }); observed.push(target);
+          if (buildJournal && !current.record) builds.set(target.id,await readBuildCurrent(config,target));
+          gateReports.set(target.id,gateObservations);
+          if (!current.record || ['active','completed'].includes(current.record.status)) write(file, { ...state, gateObservations });
+          observed.push(target);
         } catch (error) { failed = true; console.error(`${target.id}: ${error.message}`); }
       }
       await publishReport(config);
-      for (const target of observed) {
+      for (const originalTarget of observed) {
         if (stopping) break;
+        let target=originalTarget;
         try {
-          const file = path.join(config.stateDirectory, target.id + '.json');
+          let currentContext=targetContext(config,originalTarget);
+          let file=currentContext.stateFile;
+          if (currentContext.record && !['active','completed'].includes(currentContext.record.status)) continue;
           const readState = () => JSON.parse(fs.readFileSync(file, 'utf8'));
           const report = async recovery => {
             write(file, { ...readState(), recovery }); await publishReport(config);
           };
           recoveryJournal ??= createRecoveryJournal(config.stateDirectory);
           if (await reconcileRecovery({ target, journal: recoveryJournal, report })) continue;
+          const buildRequest=builds.get(target.id);
+          if (buildRequest && !currentContext.record) {
+            if ((await readGate(config,target,'build')).enabled !== true || stopping) continue;
+            storage.assertCapacity(storage.configuration(target.directory,config.stateDirectory));
+            await freshBuild.admitBuild({config,target,request:buildRequest,journal:buildJournal,signature:releaseSignature(config,target),recoveryJournal,readState,publish:()=>publishReport(config)});
+            currentContext=targetContext(config,originalTarget);
+            await publishReport(config);
+            if (!currentContext.record) continue;
+          }
+          if (currentContext.record) {
+            if (!['active','completed'].includes(currentContext.record.status)) continue;
+            currentContext=freshBuild.assertActive(config,originalTarget,buildJournal,releaseSignature(config,originalTarget));
+            target=currentContext.target; file=currentContext.stateFile;
+          }
+          const freshOptions=currentContext.record ? {stateFile:file,nativeInstall:true,...(currentContext.record.status === 'active' ? {sourceCommit:currentContext.request.buildSourceCommit} : {}),assertAdmission:()=>freshBuild.assertActive(config,originalTarget,buildJournal,releaseSignature(config,originalTarget))} : {};
           const deferred = recoveryJournal.deferred(target.id);
           const request = deferred ? storedRequest(deferred) : recoveries.get(target.id)?.request;
           if (request && (deferred || !options['--retry'])) {
@@ -495,7 +553,7 @@ async function main() {
               sourceCommit: deferred || ['attention','build-failed'].includes(state.phase) ? git(target.directory, ['rev-parse', 'HEAD']) : undefined,
               journal: recoveryJournal, readState, report,
               admit: input => retryAdmission({...input,reconcilePublicApi}),
-              execute: (onCommand, admission) => release(config, target, true, () => stopping, { onCommand, stage: request.stage, expiresAt:admission.expiresAt }),
+              execute: (onCommand, admission) => release(config, target, true, () => stopping, { ...freshOptions, onCommand, stage: request.stage, expiresAt:admission.expiresAt }),
             });
             if (result.failed) failed = true;
             if (result.retried || result.hold) continue;
@@ -509,7 +567,11 @@ async function main() {
             cliAdmission = await retryAdmission({target,state:current,request,failureFingerprint,reconcilePublicApi});
             if (!cliAdmission.allowed) throw Error('Original package retry requires native/publication reconciliation: ' + cliAdmission.reason);
           }
-          await release(config, target, options['--retry'] === target.id, () => stopping, {expiresAt:cliAdmission?.expiresAt});
+          await release(config, target, options['--retry'] === target.id, () => stopping, {...freshOptions,expiresAt:cliAdmission?.expiresAt});
+          if (currentContext.record?.status === 'active') {
+            const finished=readState();
+            if (finished.phase === 'idle' && finished.sha === currentContext.request.buildSourceCommit && finished.deployedSha === finished.sha && target.stages.every(stage=>finished.completedStages?.includes(stage))) buildJournal.finish(target.id,'completed');
+          }
         }
         catch (error) { failed = true; console.error(`${target.id}: ${error.message}`); }
       }
@@ -519,7 +581,7 @@ async function main() {
     } while (!stopping);
   } finally {
     if (heartbeat !== undefined) clearInterval(heartbeat);
-    try { await reportPending; } finally { try { recoveryJournal?.close(); } finally { lock.close(); } }
+    try { await reportPending; } finally { try { recoveryJournal?.close(); buildJournal?.close(); buildJournal=undefined; } finally { lock.close(); } }
   }
 }
 if (require.main === module) main().catch(error => { console.error(error.message); process.exitCode = 1; });

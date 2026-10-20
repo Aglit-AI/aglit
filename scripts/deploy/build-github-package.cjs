@@ -28,6 +28,7 @@ function buildInside(packageName,platform,policy='signed'){
  const log=fs.openSync(path.join(workspace,'build.log'),'wx',0o600);
  const run=(args,env,stage='package')=>timing.measureSync(stage,()=>{const r=spawnSync(process.execPath,args,{cwd:root,env,stdio:['ignore',log,log]});need(!r.error&&r.status===0);});
  const env={...process.env,NODE_ENV:'production',AGLIT_PACKAGE_RELEASE_VERSION:version,AGLIT_GITHUB_RELEASE:'1',AGLIT_GITHUB_RELEASE_PACKAGE:packageName,AGLIT_GITHUB_RELEASE_TIMINGS:timingFile,AGLIT_RELEASE_DIR:path.join(workspace,'artifacts'),AGLIT_FORCE_WIN_SIGN:platform==='win'?(unsigned?'0':'1'):process.env.AGLIT_FORCE_WIN_SIGN};
+ if(platform==='win')env.PSModulePath=path.join(env.SystemRoot||'C:\\Windows','System32/WindowsPowerShell/v1.0/Modules');
  process.env.AGLIT_GITHUB_RELEASE_TIMINGS=timingFile;
  try{
   if(packageName==='desktop-app'){
