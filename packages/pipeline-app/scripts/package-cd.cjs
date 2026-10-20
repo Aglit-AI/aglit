@@ -23,6 +23,8 @@ const {mobileReleaseCapability,mobileDeploymentArguments}=require('./package-cd-
 const {storeObservations}=require('./package-cd-store-observations.cjs');
 const exec = promisify(execFile);
 let workerMode = false;
+const macHost = require('./package-cd-host-mac.cjs');
+
 
 function object(value, keys, label) {
   if (!value || typeof value !== 'object' || Array.isArray(value) || Object.keys(value).some(key => !keys.includes(key))) throw Error(`Invalid ${label}`);
@@ -44,7 +46,8 @@ function configAt(file) {
   if (config.targets.length > 32) throw Error('At most 32 package targets');
   const ids = new Set(), directories = new Set();
   for (const target of config.targets) {
-    object(target, ['id', 'directory', 'package', 'stages', 'platform', 'inputs', 'buildScript', 'rootScriptScope'], 'CD target');
+    object(target, ['id', 'directory', 'package', 'stages', 'platform', 'inputs', 'buildScript', 'rootScriptScope', 'nativeBuildInput'], 'CD target');
+    macHost.setting(target);
     if (!/^[a-z0-9][a-z0-9-]{0,63}$/.test(target.id || '') || ids.has(target.id)) throw Error('Target IDs must be unique lowercase names');
     if (!path.isAbsolute(target.directory || '') || directories.has(path.resolve(target.directory))) throw Error('Each target needs its own absolute source directory');
     if (!/^packages\/[a-z0-9-]+(?:\/[a-z0-9-]+)?$/.test(target.package || '')) throw Error('Invalid package directory');
@@ -73,9 +76,10 @@ function write(file, value) {
   fs.writeFileSync(temporary, `${JSON.stringify(value, null, 2)}\n`, { mode: 0o600 });
   fs.renameSync(temporary, file);
 }
-async function run(directory, args, sourceCommit, stateDirectory, onCommand, nativeInstallPackage) {
+async function run(directory, args, sourceCommit, stateDirectory, onCommand, nativeInstallPackage, environment) {
   const command = nativePackageManager('pnpm');
-  const options = { cwd: directory, stdio: 'inherit', shell: false, env: { ...process.env, NX_DAEMON:'false', AGLIT_PACKAGE_CD_SOURCE_COMMIT: sourceCommit } };
+  const options = { cwd: directory, stdio: 'inherit', shell: false, env: { ...(environment ?? process.env), NX_DAEMON:'false', AGLIT_PACKAGE_CD_SOURCE_COMMIT: sourceCommit } };
+
   if (nativeInstallPackage) {
     if (!['desktop-app','public-api'].includes(nativeInstallPackage)) throw Error('Native package install scope required');
     const method = require('../../../scripts/deploy/pipeline-pnpm-import.cjs').packageImportMethod(nativeInstallPackage,process.platform);
@@ -322,7 +326,7 @@ async function readBuildCurrent(config, target) {
 }
 function releaseSignature(config, target) {
   const buildScript = target.buildScript ?? 'build', rootScriptScope = target.rootScriptScope ?? 'all';
-  return JSON.stringify([target.package, path.resolve(target.directory), config.branch, target.stages, target.inputs || [], ...(buildScript === 'build' ? [] : [buildScript]), ...(rootScriptScope === 'all' ? [] : [{ rootScriptScope }])]);
+  return JSON.stringify([target.package, path.resolve(target.directory), config.branch, target.stages, target.inputs || [], ...(buildScript === 'build' ? [] : [buildScript]), ...(rootScriptScope === 'all' ? [] : [{ rootScriptScope }]), ...(target.nativeBuildInput===undefined?[]:[{nativeBuildInput:target.nativeBuildInput}])]);
 }
 async function release(config, target, retry, stopped, recovery = {}) {
   const directory = target.directory;
@@ -371,6 +375,16 @@ async function release(config, target, retry, stopped, recovery = {}) {
   const pendingBuild = !pendingFetch && (['paused', 'waiting'].includes(state.phase) || retry && ['attention','build-failed'].includes(state.phase)) && state.stage === 'build';
   const resuming = !pendingFetch && ['ready', 'paused', 'waiting'].includes(state.phase) || retry && ['deploying', 'attention','build-failed'].includes(state.phase);
   if (resuming && state.signature !== signature) throw Error('Restore the original build script and stage list before retrying a deployment');
+  let hostAdmission;
+  if (macHost.applicable(target) && (!resuming || pendingBuild)) {
+    try { hostAdmission = await macHost.admit(target); }
+    catch {
+      // Missing genuine qualification never starts a dependency install or
+      // pins a stale source. The next ordinary tick may admit actual inputs.
+      state = {...state,id:target.id,package:target.package,packageName:'@aglit-ai/host-app',signature,phase:'waiting',stage:'build',capacityBeforeFetch:true,error:'Mac Host qualified native build inputs are unavailable or changed'};
+      await save(); return result();
+    }
+  }
   // Observe even idle/unaffected targets, without creating a pending release.
   state.gateObservations = await Promise.all(['build', ...target.stages].map(stage => readGate(config, target, stage)));
   await save();
@@ -400,11 +414,13 @@ async function release(config, target, retry, stopped, recovery = {}) {
   if (!resuming && !recovery.sourceCommit && sha !== (recovery.packageSourceCommit||git(directory, ['rev-parse', 'FETCH_HEAD']))) throw Error('Dedicated checkout differs from the admitted integrated source');
   if (resuming && state.sha !== sha) throw Error('Pending deployment source changed; inspect it before retrying');
   recovery.onSource?.(sha);
-  if (!retry && state.observedSha === sha && state.signature === signature && state.phase === 'idle') return result();
+  const nativeInputsChanged = hostAdmission !== undefined && state.nativeBuildInputSha256 !== hostAdmission.identity;
+  if (!retry && state.observedSha === sha && state.signature === signature && state.phase === 'idle' && !nativeInputsChanged) return result();
+
   const pkg = manifest(directory, target.package, buildScript);
   state.packageName = pkg.name;
   for (const stage of target.stages) if (!pkg.scripts[stage === 'default' ? 'deploy' : `deploy:${stage}`]) throw Error(`${target.package} has no deploy command for ${stage}`);
-  const changed = state.signature !== signature || affected(directory, target.package, state.deployedSha, sha, target.inputs, rootScriptScope);
+  const changed = nativeInputsChanged || state.signature !== signature || affected(directory, target.package, state.deployedSha, sha, target.inputs, rootScriptScope);
   if (!resuming && !retry && !changed) {
     state = { ...state, observedSha: sha, signature, phase: 'idle', checkedAt: new Date().toISOString() };
     await save(); return result();
@@ -429,8 +445,15 @@ async function release(config, target, retry, stopped, recovery = {}) {
         write(statusFile, state);
         return true;
       };
+      let hostEnvironment = hostAdmission ? macHost.buildEnvironment(process.env,hostAdmission) : undefined;
       const filter = `${pkg.name}...`;
-      if (!sameInstall(state.dependencyInstall, installSnapshot(directory, filter))) {
+      if (hostAdmission) {
+        if (!await admitBuild()) return result();
+        await hostAdmission.verify();
+        state.nativeBuildInputSha256=hostAdmission.identity; await save();
+        hostEnvironment=await macHost.dependencies({source:directory,revision:sha,stateDirectory:config.stateDirectory,environment:hostEnvironment,
+          run:async(command,args,options)=>{await hostAdmission.verify();await storage.run(command,args,options,storage.configuration(directory,config.stateDirectory),onCommand);}});
+      } else if (!sameInstall(state.dependencyInstall, installSnapshot(directory, filter))) {
         delete state.dependencyInstall; await save();
         if (!await admitBuild()) return result();
         await run(directory, ['--filter', filter, 'install', '--frozen-lockfile'], sha, config.stateDirectory, onCommand, recovery.nativeInstall === true ? path.posix.basename(target.package) : undefined);
@@ -440,7 +463,8 @@ async function release(config, target, retry, stopped, recovery = {}) {
       if (stopped()) { state.phase = 'waiting'; await save(); return result(); }
       if (!await admitBuild()) return result();
       console.log(`${target.id}: ${buildScript} ${sha}`);
-      await run(directory, ['--dir', target.package, 'run', buildScript], sha, config.stateDirectory, onCommand);
+      if(hostAdmission)await hostAdmission.verify();
+      await run(directory, ['--dir', target.package, 'run', buildScript], sha, config.stateDirectory, onCommand,undefined,hostEnvironment);
       if (recovery.stage === 'build') recoveredStage = true;
       state.phase = 'ready'; delete state.stage; await save();
     }

@@ -1,5 +1,36 @@
 # Host and Desktop continuous releases
 
+## Native Mac Host inputs
+
+The full customer Mac Host queue uses its own dedicated checkout, package
+`packages/host-app`, platform `darwin`, and stages
+`["canary", "verify-canary", "default", "verify-production"]`. Its
+`nativeBuildInput` is an absolute path to an owner-held private JSON file matching
+`packages/pipeline-app/scripts/package-cd-host-mac.schema.json`. It contains only
+the existing Keychain notary profile name and actual path/SHA-256 pins for the
+guest baseline, fleet public keys, qualified factory bundle and signed restore
+helper manifests. The optional fifth input, `AGLIT_CUSTOMER_MAC_GUEST_ARCHIVE`,
+pins the actual public guest ZIP matching the baseline. This lets the ordinary
+signed Host include that ZIP without requiring its public URL to exist yet.
+
+The runner waits before fetching source or installing dependencies when this
+file or its genuine qualified resources are unavailable. It never creates a
+factory catalog, replaces qualification receipts, selects the managed existing-VM
+flavor, or substitutes environment markers for native custody. Resource names
+are closed; arbitrary environment settings are rejected. Real input and sibling
+resource hashes are checked again before each Host dependency/build command.
+The ordinary builder still independently admits native signatures, qualification,
+privacy, bundled ZIP contents, copied resources and notarization.
+
+Only this target uses the existing frozen Host importer projection. Its own
+store uses native clone import with lifecycle hooks disabled; the pinned
+Electron installer is the explicit checksum-verified runtime-resource step.
+The runner needs its own exact frozen `yaml` build parser. Host input settings
+are passed to the Host build, preserving the other targets' environments and
+normal publication/cohort checks. Changing a running runner's source or stopping
+active builds is not an installation shortcut: replace its registration only
+at the existing idle/native-owner boundary.
+
 Each native platform has a dedicated checkout in the serial package queue.
 `pnpm run build` packages once. `pnpm run deploy` uploads only that build to the
 package's public GitHub release repository and waits for the existing independent
