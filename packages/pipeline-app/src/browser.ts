@@ -77,10 +77,11 @@ export function pipelineBrowser(pageRoutes: PipelinePageRoute[], management: typ
     } finally { clearTimeout(timeout); reads.delete(controller); }
   }
   function stageCard(name: string, status: string, text: string, running = false) {
-    const card = element('section', undefined, 'release-stage' + (running ? ' is-running' : ''));
+    const card = element('section', undefined, 'workflow-row release-stage' + (running ? ' is-running' : ''));
     card.setAttribute('aria-label', name + ': ' + status);
-    append(card, element('h3', name), element('strong', status, running ? 'stage-activity' : 'stage-status'));
-    if (text) append(card, element('small', text));
+    const state = ['Ready', 'Built', 'Deployed', 'Passed'].includes(status) ? 'good' : ['Failed', 'Needs attention', 'Blocked by build'].includes(status) ? 'failed' : status === 'Paused' ? 'blocked' : running ? 'running' : '';
+    append(card, element('h3', name), element('span', status, 'status ' + state + (running ? ' stage-activity' : '')));
+    if (text) append(card, element('small', text, 'workflow-detail'));
     return card;
   }
   function deploymentStatus(target: Target, stage: string) {
@@ -105,17 +106,13 @@ export function pipelineBrowser(pageRoutes: PipelinePageRoute[], management: typ
   function renderNativePlan(selected: PipelinePageRoute, reported: boolean) {
     const plan = selected.nativeRelease!;
     const known = fresh();
-    append(detail, element('h2', 'Release targets and required workflows'));
-    append(detail, element('p', reported
-      ? 'Reported runs appear below. Their report does not identify an operating system; Mac and Windows coverage remains unconfirmed.'
-      : known ? 'Not configured · awaiting native activation. These required targets and checks have no reporting native queue yet.'
-      : 'Configuration unknown · awaiting a current queue report. Required targets and checks remain visible below.', 'muted'));
+    append(detail, element('h2', 'Release targets', 'section-heading'));
     for (const [index, name] of ['Canary GitHub release', 'Production GitHub release'].entries()) {
-      const article = element('article', undefined, 'release-target');
-      append(article, element('h3', name), element('strong', reported ? 'Platform coverage unknown' : known ? 'Not configured' : 'Unknown'));
+      const article = element('article', undefined, 'workflows release-target'), heading = element('div', undefined, 'workflow-heading');
+      append(heading, element('h3', name), element('span', reported ? 'Platform coverage unknown' : known ? 'Not configured' : 'Unknown', 'status')); append(article, heading);
       const links = element('p');
-      const url = index === 0 ? plan.canaryUrl : plan.productionUrl, link = element('a', url); link.href = url; append(links, link);
-      append(article, links, element('small', 'Build platforms: ' + plan.platforms.join(' + ') + ' · Both platforms required.'));
+      const url = index === 0 ? plan.canaryUrl : plan.productionUrl, link = element('a', url.replace('https://github.com/', '')); link.href = url; append(links, link);
+      append(article, links, element('small', plan.platforms.join(' + ') + ' required'));
       const workflow = element('div', undefined, 'release-workflow');
       for (const [position, stage] of plan.stages.slice(index * 2, index * 2 + 2).entries()) {
         if (position) append(workflow, renderArrow(undefined, stage.id));
@@ -126,14 +123,14 @@ export function pipelineBrowser(pageRoutes: PipelinePageRoute[], management: typ
   }
   function renderSavedWorkflows(selected: PipelinePageRoute) {
     const section = element('section', undefined, 'saved-workflows');
-    append(section, element('h2', 'Saved workflows and settings'), element('p', 'Preserved cloud archive. Later records written only to the retired device service may be absent. Historical records do not start work or determine the current queue badge. Devices below are saved verification context; release destinations are the GitHub repositories above.', 'muted'));
+    append(section, element('h2', 'Saved workflows and settings'), element('p', 'Cloud archive · later device-only records may be absent. Historical settings and saved device context.', 'muted'));
     if (!savedHistory || savedHistory.packageName !== selected.releasePackageName?.split('/').pop()) {
       append(section, element('p', historyError || 'Loading saved workflows…', 'muted')); append(detail, section); return;
     }
     append(section, element('small', 'Cloud archive read ' + date(savedHistory.readAt)));
     if (historyError) append(section, element('p', historyError + ' · Showing the last read records.', 'muted'));
     for (const channel of ['canary', 'production'] as const) {
-      const card = element('article', undefined, 'release-target'), label = channel === 'canary' ? 'Staging' : 'Production';
+      const card = element('article', undefined, 'workflows release-target'), label = channel === 'canary' ? 'Staging' : 'Production';
       const policy = savedHistory.policies.find(value => value.channel === channel && value.flowId === 'desktop');
       append(card, element('h3', label), element('strong', policy ? 'Saved progression: ' + (policy.deployEnabled ? 'Enabled' : 'Disabled') : 'No saved progression setting'));
       if (policy) append(card, element('p', 'Revision ' + policy.revision + ' · Automatic release ' + (policy.autoDeployEnabled ? 'enabled' : 'disabled') + ' · Rollbacks ' + (policy.rollbackEnabled ? 'enabled' : 'disabled') + ' · Automatic rollback ' + (policy.autoRollbackEnabled ? 'enabled' : 'disabled')));
@@ -144,7 +141,7 @@ export function pipelineBrowser(pageRoutes: PipelinePageRoute[], management: typ
       }
       for (const team of savedHistory.teams.filter(value => value.channel === channel)) append(card, element('p', team.name + ' · ' + team.devices.map(device => device.name + ' (' + device.platform + ')').join(', ')));
       for (const definition of savedHistory.definitions) {
-        const row = element('details'); append(row, element('summary', definition.name));
+        const row = element('details', undefined, 'workflow-panel'); append(row, element('summary', definition.name));
         const matching = savedHistory.jobs.filter(job => (job.channel === channel || job.action === (channel === 'canary' ? 'canary' : 'promote')) && (job.action === definition.id || job.outcomes.some(outcome => outcome.workflow === definition.id)));
         if (!matching.length) append(row, element('p', definition.id === 'gates' ? (policy?.steps.length || 0) + ' saved steps' : 'No recorded outcome in the latest 100 saved jobs.', 'muted'));
         for (const job of matching.slice(0, 3)) {
@@ -185,7 +182,7 @@ export function pipelineBrowser(pageRoutes: PipelinePageRoute[], management: typ
     return toggle;
   }
   function renderTarget(target: Target) {
-    const article = element('article', undefined, 'release-target'), header = element('div', undefined, 'release-heading');
+    const article = element('article', undefined, 'workflows release-target'), header = element('div', undefined, 'workflow-heading release-heading');
     append(header, element('h2', target.id), element('small', 'Last deployed · ' + short(target.deployedCommit), 'mono')); append(article, header);
     const workflow = element('div', undefined, 'release-workflow');
     const current = fresh(), building = current && target.phase === 'building';
@@ -196,11 +193,6 @@ export function pipelineBrowser(pageRoutes: PipelinePageRoute[], management: typ
     for (const stage of target.stages || []) {
       const status = stageStatus(target, stage);
       const card = stageCard(stageLabel(stage), status, target.completedStages.includes(stage) && target.completedAt ? 'Completed ' + date(target.completedAt) : '', status === 'Deploying' || status === 'Checking');
-      const gate = gates.find(value => value.targetId === target.id && value.stage === stage);
-      const enabled = current && gate?.available ? gate.value?.enabled : undefined;
-      const cd = element('span', enabled === true ? 'Continuous Deployment' : enabled === false ? 'Continuous Deployment paused' : 'Continuous Deployment unknown', 'cd-badge stage-cd ' + (enabled === true ? 'good' : enabled === false ? 'blocked' : ''));
-      cd.title = enabled === true ? 'Automatic deployment progression is enabled for this stage.' : enabled === false ? 'Automatic deployment progression is paused for this stage.' : 'Refresh to read the current deployment progression setting.';
-      append(card, cd);
       append(workflow, renderArrow(target, stage), card);
     }
     append(article, workflow);
