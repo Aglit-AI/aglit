@@ -132,6 +132,76 @@ export const resolveMiniChatAgentName = (options: {
   );
 };
 
+type ChatHydrationFailureReason =
+  | 'http-401' | 'http-403' | 'http-404' | 'http-410' | 'http-4xx' | 'http-5xx'
+  | 'timeout' | 'cancelled' | 'invalid-json' | 'missing-history' | 'owner-mismatch'
+  | 'native-unavailable' | 'scope-changed' | 'invalid-response' | 'unknown';
+type ChatHydrationFailure = {
+  scopeKey: string;
+  stage: 'initial' | 'latest-tail';
+  reason: ChatHydrationFailureReason;
+};
+
+// Only closed categories reach accessible UI; never expose an error's raw properties.
+function classifyChatHydrationFailure(error: unknown): ChatHydrationFailureReason {
+  try {
+    if (!error || typeof error !== 'object') return 'unknown';
+    const failure = error as { status?: number; code?: string; name?: string; message?: string };
+    switch (failure.status) {
+      case 401: return 'http-401';
+      case 403: return 'http-403';
+      case 404: return 'http-404';
+      case 410: return 'http-410';
+    }
+    if (Number.isInteger(failure.status) && failure.status! >= 400 && failure.status! < 500) return 'http-4xx';
+    if (Number.isInteger(failure.status) && failure.status! >= 500 && failure.status! < 600) return 'http-5xx';
+    if (failure.code === 'unencrypted_remote_response') return 'invalid-response';
+    if (failure.name === 'TimeoutError') return 'timeout';
+    if (failure.name === 'AbortError') return 'cancelled';
+    if (failure.name === 'SyntaxError') return 'invalid-json';
+    switch (failure.message) {
+      case 'Chat history was not returned': return 'missing-history';
+      case 'Chat identity mismatch':
+      case 'Chat history owner does not match the requested scope': return 'owner-mismatch';
+      case 'Original native mini computer unavailable':
+      case 'Native mini computer state unavailable': return 'native-unavailable';
+      case 'Remote request scope changed':
+      case 'Remote channel scope changed': return 'scope-changed';
+      case 'Native runtime response unavailable':
+      case 'Closed native response headers required':
+      case 'Bounded native response required':
+      case 'Native response budget exceeded':
+      case 'Unexpected native chat receipt': return 'invalid-response';
+      default: return 'unknown';
+    }
+  } catch {
+    return 'unknown';
+  }
+}
+
+function chatHydrationFailureDescription(failure: ChatHydrationFailure | null, scopeKey: string): string | undefined {
+  if (!failure || failure.scopeKey !== scopeKey) return undefined;
+  const stage = failure.stage === 'initial' ? 'Opening chat' : 'Refreshing latest messages';
+  const explanations: Record<ChatHydrationFailureReason, string> = {
+    'http-401': 'Sign in again to access this chat.',
+    'http-403': 'Access to this chat was denied.',
+    'http-404': 'This chat is unavailable.',
+    'http-410': 'This chat is no longer available.',
+    'http-4xx': 'The chat request could not be accepted.',
+    'http-5xx': 'The chat service is temporarily unavailable.',
+    timeout: 'The chat request took too long.',
+    cancelled: 'The chat request was interrupted.',
+    'invalid-json': 'The chat response could not be read.',
+    'missing-history': 'Chat history was missing from the response.',
+    'owner-mismatch': 'The returned history did not match this chat.',
+    'native-unavailable': 'The connected device is unavailable.',
+    'scope-changed': 'The connection changed while loading this chat.',
+    'invalid-response': 'The chat response could not be verified.',
+    unknown: 'This chat could not be loaded for an unknown reason.',
+  };
+  return `${stage}: ${explanations[failure.reason]}`;
+}
+
 type WebChatDockProps = {
   chats: MiniChatDescriptor[];
   /** Complete saved layout: authorization and expanded-route filtering are not open actions. */
@@ -242,6 +312,7 @@ const MiniChat = memo(function MiniChat({
   const [hydrationAttempt, setHydrationAttempt] = useState(0);
   const deniedAttemptRef = useRef(0);
   const [hydrationError, setHydrationError] = useState<string | null>(null);
+  const [hydrationFailure, setHydrationFailure] = useState<ChatHydrationFailure | null>(null);
   const pendingLaunch = useRemoteNewChatLaunchStore(state => {
     const launch = state.pendingBySessionId[chat.sessionId] ?? state.peekLaunch(chat.sessionId);
     return matchesRemoteNewChatLaunchScope(launch, {
@@ -468,6 +539,7 @@ const MiniChat = memo(function MiniChat({
       })
       .catch(error => {
         if (cancelled) return;
+        setHydrationFailure({ scopeKey: hydrationScopeKey, stage: 'initial', reason: classifyChatHydrationFailure(error) });
         if (chat.deviceId) revokeWarmChatRead(accountScopeKey, chat.deviceId, chat.sessionId);
         setHydrationError(hydrationScopeKey);
         // Open-chat layout is user state. A remote 404 is not safe deletion evidence: during
@@ -562,6 +634,7 @@ const MiniChat = memo(function MiniChat({
         setLatestTailScopeKey(null);
       } catch (error) {
         if (cancelled) return;
+        setHydrationFailure({ scopeKey: hydrationScopeKey, stage: 'latest-tail', reason: classifyChatHydrationFailure(error) });
         if (chat.deviceId) revokeWarmChatRead(accountScopeKey, chat.deviceId, chat.sessionId);
         const denied = [401, 403, 404, 410].includes((error as { status?: number }).status ?? 0);
         if (denied) {
@@ -777,6 +850,8 @@ const MiniChat = memo(function MiniChat({
       >
         {hasRenderableConversation && hydrationError === hydrationScopeKey ? (
           <button type="button" className="w-full shrink-0 px-3 py-1 text-xs text-neutral-600"
+            title={chatHydrationFailureDescription(hydrationFailure, hydrationScopeKey)}
+            aria-description={chatHydrationFailureDescription(hydrationFailure, hydrationScopeKey)}
             onClick={() => {
               setHydrationAttempt(attempt => attempt + 1);
             }}>
@@ -830,6 +905,8 @@ const MiniChat = memo(function MiniChat({
                 <button
                   type="button"
                   className="rounded-full border border-neutral-300 px-4 py-2 text-neutral-950 hover:bg-neutral-100"
+                  title={chatHydrationFailureDescription(hydrationFailure, hydrationScopeKey)}
+                  aria-description={chatHydrationFailureDescription(hydrationFailure, hydrationScopeKey)}
                   onClick={() => {
               setHydrationAttempt(attempt => attempt + 1);
             }}
