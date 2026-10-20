@@ -448,7 +448,201 @@ final class OwnedTart {
         try need(collect())
     }
 }
-func runGuardian(parent: NativeProcess, bundle: String, ownPath: String) throws {
+// A warm handoff is distinct from the legacy stop-first continuation. Only the
+// still-running original owner can commit it. A standby receives no VNC secret
+// and cannot turn its own readiness assertion into VM authority.
+final class WarmHostHandoff {
+    let requestId: String; let sessionId = UUID().uuidString.lowercased()
+    let source: String; let version: String; let receiptHash: String
+    let oldOwner: NativeProcess; let oldNonce: String; let candidateBundle: String
+    let preservation: [String: String]; let originalMaterial: [String: String]; let endpoint: String; let generation: String
+    private let directories: [(String, stat)]
+    private let receiptFD: Int32; private let receiptStamp: stat; private let receiptBytes: Data
+    private(set) var candidate: NativeProcess?; private(set) var proxy: NativeProcess?
+    private(set) var channel: Int32 = -1; private(set) var candidateNonce = ""
+    private(set) var phase = "prepared"; private(set) var completionAcknowledged = false
+    private var ledger: [(String, Data, stat)] = []
+    init(frame: [String: Any], profile: String, endpoint: String, owner: NativeProcess, nonce: String, originalMaterial: [String: String]) throws {
+        requestId = frame["requestId"] as! String; source = frame["nextSourceCommit"] as! String
+        version = frame["nextVersion"] as! String; receiptHash = frame["receiptSha256"] as! String
+        try need(matches(requestId, "^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$") && matches(source, "^[a-f0-9]{40}$") && matches(version, "^[0-9]+\\.[0-9]+\\.[0-9]+$") && matches(receiptHash, "^[a-f0-9]{64}$"))
+        guard let account = getpwuid(getuid()) else { throw rejectedLifetime() }
+        try need(profile == String(cString: account.pointee.pw_dir) + "/Library/Application Support/Aglit Customer Host")
+        generation = profile + "/host-generations/" + source
+        candidateBundle = generation + "/Aglit AI.app"
+        directories = try [profile, profile + "/host-generations", generation].map { ($0, try directory($0)) }
+        _ = try canonical(candidateBundle)
+        self.oldOwner = owner; oldNonce = nonce; self.endpoint = endpoint; self.originalMaterial = originalMaterial
+        preservation = ["bootSessionUuid", "enrollmentSha256", "guestStateSha256", "rootAgentId"].reduce(into: [:]) { $0[$1] = frame[$1] as? String }
+        try need(matches(preservation["bootSessionUuid"] ?? "", "^[A-Fa-f0-9-]{36}$") && matches(preservation["rootAgentId"] ?? "", "^[a-f0-9-]{36}$") && ["enrollmentSha256", "guestStateSha256"].allSatisfy { matches(preservation[$0] ?? "", "^[a-f0-9]{64}$") })
+        let receipt = generation + "/receipt.json"
+        let (fd, stamp) = try regular(receipt, maximum: 65536, privateFile: true)
+        receiptFD = fd; receiptStamp = stamp
+        do {
+            let bytes = try readHeld(fd, maximum: 65536)
+            try need(bytes.last == 10 && bytes.count > 1)
+            receiptBytes = bytes
+            let payload = Data(bytes.dropLast())
+            try need(SHA256.hash(data: payload).map { String(format: "%02x", $0) }.joined() == receiptHash)
+            guard let value = try JSONSerialization.jsonObject(with: payload) as? [String: Any], let assets = value["assets"] as? [[String: Any]] else { throw rejectedLifetime() }
+            try need(Set(value.keys) == ["kind", "package", "platform", "version", "sourceCommit", "assets"] && value["kind"] as? String == "aglit-github-release-v1" && value["package"] as? String == "host-app" && value["platform"] as? String == "mac" && value["sourceCommit"] as? String == source && value["version"] as? String == version && assets.count == 3)
+            let stem = "Aglit.Customer-" + version + "-mac-arm64"
+            for (index, asset) in assets.enumerated() {
+                guard let name = asset["name"] as? String, let size = asset["size"] as? NSNumber, let sha256 = asset["sha256"] as? String, let sha512 = asset["sha512"] as? String else { throw rejectedLifetime() }
+                try need(Set(asset.keys) == ["name", "size", "sha256", "sha512"] && CFGetTypeID(size) != CFBooleanGetTypeID() && size.doubleValue == Double(size.int64Value) && size.int64Value > 0 && size.int64Value <= 2147483648 && name == stem + [".dmg", ".zip", ".zip.blockmap"][index] && matches(sha256, "^[a-f0-9]{64}$") && matches(sha512, "^[A-Za-z0-9+/]{86}==$"))
+            }
+            try stable(fd, receipt, stamp)
+            let entry = try hostEntry(candidateBundle); try need(entry.0 == source && entry.1 == version)
+        } catch { close(fd); throw error }
+    }
+    deinit { close(receiptFD); if channel >= 0 { close(channel) } }
+    func checkMaterial() throws {
+        for (name, original) in directories { try need(sameDirectory(original, directory(name))) }
+        try stable(receiptFD, generation + "/receipt.json", receiptStamp)
+        try need(try readHeld(receiptFD, maximum: 65536) == receiptBytes)
+        let entry = try hostEntry(candidateBundle); try need(entry.0 == source && entry.1 == version)
+        for (name, bytes, stamp) in ledger {
+            let (fd, actual) = try regular(name, maximum: 8192, privateFile: true); defer { close(fd) }
+            try need(same(stamp, actual) && readHeld(fd, maximum: 8192) == bytes); try stable(fd, name, stamp)
+        }
+    }
+    func record(_ state: String, extra: [String: Any] = [:]) throws {
+        // Append-only fixed stage files: never replace an unknown path or erase
+        // an earlier occurrence. Failed/uncertain writes keep native preservation.
+        var value: [String: Any] = ["kind": "aglit-customer-tart-warm-ledger-v1", "requestId": requestId, "sessionId": sessionId, "sourceCommit": source, "version": version, "receiptSha256": receiptHash, "endpoint": endpoint, "phase": state, "oldOwnerPid": oldOwner.pid, "oldOwnerSeconds": oldOwner.seconds, "oldOwnerMicros": oldOwner.micros]
+        for (key, item) in preservation { value[key] = item }
+        for (key, item) in originalMaterial { value[key] = item }
+        for (key, item) in extra { value[key] = item }
+        var bytes = try JSONSerialization.data(withJSONObject: value, options: [.sortedKeys]); bytes.append(10)
+        let name = generation + "/guardian-warm-" + state + ".json"
+        let fd = open(name, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0o600); try need(fd >= 0)
+        defer { close(fd) }
+        do {
+            try writeBytes(fd, bytes); try need(fsync(fd) == 0)
+            var stamp = stat(); try need(fstat(fd, &stamp) == 0)
+            let folder = open(generation, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC); try need(folder >= 0)
+            defer { close(folder) }; try need(fsync(folder) == 0)
+            ledger.append((name, bytes, stamp))
+        } catch { throw error }
+    }
+    func checkCandidate(_ actual: NativeProcess) throws -> NativeProcess {
+        try checkMaterial()
+        let owner = try NativeProcess(Int32(actual.parent))
+        try need(owner.uid == getuid() && owner.pid != oldOwner.pid && owner.parent == UInt32(oldOwner.pid) && owner.seconds >= oldOwner.seconds && NativeProcess(actual.pid) == actual)
+        let executable = candidateBundle + "/Contents/MacOS/Aglit AI", helper = candidateBundle + "/Contents/Resources/customer-tart-lifetime"
+        try need(processPath(owner.pid) == executable && processPath(actual.pid) == helper)
+        try publisher(executable, rule: appRule, noEntitlements: false, pid: owner.pid)
+        try publisher(helper, rule: appRule, noEntitlements: true, pid: actual.pid)
+        return owner
+    }
+    func admit(_ fd: Int32, peer actual: NativeProcess, nonce: String) throws {
+        try need(phase == "prepared" && channel < 0 && NativeProcess(oldOwner.pid) == oldOwner && matches(nonce, "^[a-f0-9]{64}$"))
+        let owner = try checkCandidate(actual)
+        // Fixed native assessment only; no shell, request-selected command or
+        // credential transport. Preserve Developer ID and notarization admission.
+        let query = Process(); query.executableURL = URL(fileURLWithPath: "/usr/sbin/spctl")
+        query.arguments = ["--assess", "--type", "execute", candidateBundle]
+        query.standardInput = FileHandle.nullDevice; query.standardOutput = FileHandle.nullDevice; query.standardError = FileHandle.nullDevice
+        try query.run(); let queryOwner = try NativeProcess(query.processIdentifier); let until = now() + 15
+        while query.isRunning && now() < until { usleep(10000) }
+        if query.isRunning {
+            if let actual = try? NativeProcess(query.processIdentifier), occurrence(actual, queryOwner) { query.terminate() }
+            let deadline = now() + 1
+            while query.isRunning && now() < deadline { usleep(10000) }
+            if query.isRunning, let actual = try? NativeProcess(query.processIdentifier), occurrence(actual, queryOwner) { _ = kill(query.processIdentifier, SIGKILL) }
+            throw rejectedLifetime()
+        }
+        try need(query.terminationStatus == 0 && checkCandidate(actual) == owner && NativeProcess(oldOwner.pid) == oldOwner)
+        candidate = owner; proxy = actual; candidateNonce = nonce; channel = fd; phase = "standby"
+    }
+    func assertBinding(_ frame: [String: Any], nonce: String) throws {
+        try need(frame["nonce"] as? String == nonce && frame["requestId"] as? String == requestId && frame["sessionId"] as? String == sessionId)
+        try checkMaterial()
+    }
+    func status(nonce: String) -> [String: Any] {
+        ["kind": "aglit-customer-tart-lifetime-warm-status-v1", "nonce": nonce, "requestId": requestId, "sessionId": sessionId, "phase": phase, "receiptSha256": receiptHash, "candidatePid": candidate.map { $0.pid as Any } ?? NSNull(), "candidateSeconds": candidate.map { $0.seconds as Any } ?? NSNull(), "candidateMicros": candidate.map { $0.micros as Any } ?? NSNull()]
+    }
+    func commit(_ frame: [String: Any]) throws -> NativeProcess {
+        try assertBinding(frame, nonce: oldNonce)
+        try need(phase == "standby" && NativeProcess(oldOwner.pid) == oldOwner)
+        guard let candidate, let proxy else { throw rejectedLifetime() }
+        try need(try checkCandidate(proxy) == candidate && frame["candidatePid"] as? String == String(candidate.pid) && frame["candidateSeconds"] as? String == String(candidate.seconds) && frame["candidateMicros"] as? String == String(candidate.micros) && matches(frame["readyProofSha256"] as? String ?? "", "^[a-f0-9]{64}$"))
+        try record("committed", extra: ["candidatePid": candidate.pid, "candidateSeconds": candidate.seconds, "candidateMicros": candidate.micros, "readyProofSha256": frame["readyProofSha256"]!])
+        phase = "committed"; return candidate
+    }
+    func markComplete(_ frame: [String: Any]) throws {
+        try assertBinding(frame, nonce: candidateNonce)
+        guard let candidate, let proxy else { throw rejectedLifetime() }
+        try need(phase == "committed" && !completionAcknowledged && checkCandidate(proxy) == candidate)
+        try record("complete"); completionAcknowledged = true
+    }
+    func activate() throws -> Int32 {
+        guard let candidate, let proxy else { throw rejectedLifetime() }
+        try need(phase == "committed" && completionAcknowledged && checkCandidate(proxy) == candidate)
+        try record("active"); phase = "active"; let fd = channel; channel = -1; return fd
+    }
+    func abort(_ frame: [String: Any]) throws {
+        try assertBinding(frame, nonce: oldNonce)
+        try need(["prepared", "standby"].contains(phase) && NativeProcess(oldOwner.pid) == oldOwner)
+        try record("aborted"); phase = "aborted"
+        if channel >= 0 { close(channel); channel = -1 }
+    }
+    func reply(_ kind: String, nonce: String) -> [String: Any] {
+        ["kind": "aglit-customer-tart-lifetime-" + kind + "-v1", "nonce": nonce, "requestId": requestId, "sessionId": sessionId]
+    }
+}
+
+final class RetainedFactoryMaterial {
+    private(set) var bundle = ""
+    private var held: [(Int32, String, stat)] = []
+    init(profile: String, currentBundle: String, catalogHash: String, vm: String, clone: String, configurationHash: String, parent: NativeProcess) throws {
+        let entry = try hostEntry(currentBundle)
+        let generation = profile + "/host-generations/" + entry.0
+        try need(currentBundle == generation + "/Aglit AI.app")
+        let baseKeys: Set<String> = ["kind", "requestId", "sessionId", "sourceCommit", "version", "receiptSha256", "endpoint", "phase", "oldOwnerPid", "oldOwnerSeconds", "oldOwnerMicros", "bootSessionUuid", "enrollmentSha256", "guestStateSha256", "rootAgentId", "originalBundle", "catalogPath", "catalogSha256", "tartExecutable"]
+        func readRecord(_ stage: String, keys: Set<String>) throws -> [String: Any] {
+            let name = generation + "/guardian-warm-" + stage + ".json"
+            let (fd, stamp) = try regular(name, maximum: 8192, privateFile: true)
+            do {
+                guard let value = try JSONSerialization.jsonObject(with: readHeld(fd, maximum: 8192)) as? [String: Any] else { throw rejectedLifetime() }
+                try need(Set(value.keys) == keys && value["kind"] as? String == "aglit-customer-tart-warm-ledger-v1" && value["phase"] as? String == stage)
+                try stable(fd, name, stamp); held.append((fd, name, stamp)); return value
+            } catch { close(fd); throw error }
+        }
+        let active = try readRecord("active", keys: baseKeys)
+        let armed = try readRecord("armed", keys: baseKeys.union(["guardianPid", "tartPid", "uid", "vmId", "cloneDirectory", "configurationSha256"]))
+        try need(armed["vmId"] as? String == vm && armed["cloneDirectory"] as? String == clone && armed["configurationSha256"] as? String == configurationHash && armed["uid"] as? UInt32 == getuid())
+        for key in baseKeys.subtracting(["phase"]) {
+            try need(NSDictionary(dictionary: [key: active[key]!]).isEqual(to: [key: armed[key]!]))
+        }
+        guard let original = active["originalBundle"] as? String, let receipt = active["receiptSha256"] as? String else { throw rejectedLifetime() }
+        let accountHome = FileManager.default.homeDirectoryForCurrentUser.path
+        let canonicalBundles = ["/Applications/Aglit AI.app", accountHome + "/Applications/Aglit AI.app"]
+        if !canonicalBundles.contains(original) {
+            let prefix = profile + "/host-generations/"
+            try need(original.hasPrefix(prefix) && original.hasSuffix("/Aglit AI.app"))
+            let source = String(original.dropFirst(prefix.count).dropLast("/Aglit AI.app".count))
+            try need(matches(source, "^[a-f0-9]{40}$") && hostEntry(original).0 == source)
+        }
+        try need(active["sourceCommit"] as? String == entry.0 && active["version"] as? String == entry.1 && active["catalogSha256"] as? String == catalogHash && active["catalogPath"] as? String == original + "/Contents/Resources/customer-mac-factory.json")
+        // Re-admit the current signed source/receipt, never a mutable path alone.
+        var frame = active; frame["nextSourceCommit"] = entry.0; frame["nextVersion"] = entry.1; frame["receiptSha256"] = receipt
+        _ = try WarmHostHandoff(frame: frame, profile: profile, endpoint: active["endpoint"] as? String ?? "", owner: parent, nonce: "", originalMaterial: [:])
+        let receiptName = generation + "/receipt.json"
+        let (receiptFD, receiptStamp) = try regular(receiptName, maximum: 65536, privateFile: true)
+        held.append((receiptFD, receiptName, receiptStamp))
+        try publisher(original, rule: appRule, noEntitlements: false)
+        let name = original + "/Contents/Resources/customer-mac-factory.json"
+        let (fd, stamp) = try regular(name, maximum: 65536, privateFile: false)
+        do { try need(hash(fd, maximum: 65536) == catalogHash); try stable(fd, name, stamp); held.append((fd, name, stamp)) }
+        catch { close(fd); throw error }
+        bundle = original; try check()
+    }
+    deinit { for (fd, _, _) in held { close(fd) } }
+    func check() throws { for (fd, name, stamp) in held { try stable(fd, name, stamp) } }
+}
+
+func runGuardian(parent: NativeProcess, bundle: String, ownPath: String, retained: Bool = false) throws {
     lifetimeDiagnosticPhase = .event_queue
     let queue = kqueue(); try need(queue >= 0); defer { close(queue) }; try need(fcntl(queue, F_SETFD, FD_CLOEXEC) == 0)
     var changes: [kevent] = []
@@ -457,19 +651,27 @@ func runGuardian(parent: NativeProcess, bundle: String, ownPath: String) throws 
     var currentOwner = parent
     var activeInput: Int32 = 0; var activeOutput: Int32 = 3
     var held = false;var commitReady=false; var pendingOwner: NativeProcess?; var pendingPeer: NativeProcess?
+    var warm: WarmHostHandoff?; var lastWarm: WarmHostHandoff?
+    var observerInput: Int32 = -1; var observerOutput: Int32 = -1
+    var ownerBundle = bundle
     var nextSource = ""; var nextVersion = ""; var session = ""
     var bootSession = ""; var enrollmentHash = ""; var guestStateHash = ""; var rootAgent = ""
-    let owner = { try need(NativeProcess(currentOwner.pid) == currentOwner) }
+    // A committed warm candidate is a child of the old Host. Its legitimate
+    // reparenting when that Host retires must not change PID/UID/birth custody.
+    let owner = { try need(occurrence(try NativeProcess(currentOwner.pid), currentOwner)) }
     lifetimeDiagnosticPhase = .launch_frame
     let request = try object(line(0, until: now() + 15, live: owner), keys: ["kind", "nonce", "tartExecutable", "cloneDirectory", "configurationSha256", "vmId", "catalogSha256"])
     lifetimeDiagnosticPhase = .launch_fields
     guard var nonce = request["nonce"] as? String, let executable = request["tartExecutable"] as? String, let clone = request["cloneDirectory"] as? String, let configurationHash = request["configurationSha256"] as? String, let vm = request["vmId"] as? String, let catalogHash = request["catalogSha256"] as? String else { throw rejectedLifetime() }
-    try need(request["kind"] as? String == "aglit-customer-tart-lifetime-launch-v1" && matches(nonce, "^[0-9a-f]{64}$") && matches(configurationHash, "^[0-9a-f]{64}$") && matches(catalogHash, "^[0-9a-f]{64}$") && matches(vm, "^aglit-[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"))
+    try need(request["kind"] as? String == (retained ? "aglit-customer-tart-lifetime-launch-retained-v1" : "aglit-customer-tart-lifetime-launch-v1") && matches(nonce, "^[0-9a-f]{64}$") && matches(configurationHash, "^[0-9a-f]{64}$") && matches(catalogHash, "^[0-9a-f]{64}$") && matches(vm, "^aglit-[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"))
     try need(executable.count <= 4096 && clone.count <= 4096 && !executable.unicodeScalars.contains { $0.value < 32 } && !clone.unicodeScalars.contains { $0.value < 32 } && executable.hasSuffix("/tart.app/Contents/MacOS/tart"))
     lifetimeDiagnosticPhase = .clone_layout
     let cloneURL = URL(fileURLWithPath: clone)
     try need(cloneURL.lastPathComponent == vm && cloneURL.deletingLastPathComponent().lastPathComponent == "vms" && cloneURL.deletingLastPathComponent().deletingLastPathComponent().lastPathComponent == "tart")
     let home = cloneURL.deletingLastPathComponent().deletingLastPathComponent().path
+    let profile = URL(fileURLWithPath: home).deletingLastPathComponent().path
+    let retainedMaterial = retained ? try RetainedFactoryMaterial(profile: profile, currentBundle: bundle, catalogHash: catalogHash, vm: vm, clone: clone, configurationHash: configurationHash, parent: parent) : nil
+    let materialBundle = retainedMaterial?.bundle ?? bundle
     let holdFile = URL(fileURLWithPath: home).deletingLastPathComponent().path + "/update-continuation.json"
     lifetimeDiagnosticPhase = .clone_directories
     let heldDirectories = try [home, cloneURL.deletingLastPathComponent().path, clone].map { ($0, try directory($0)) }
@@ -477,7 +679,7 @@ func runGuardian(parent: NativeProcess, bundle: String, ownPath: String) throws 
     let config = clone + "/config.json"; let (configFD, configStamp) = try regular(config, maximum: 65536, privateFile: true); defer { close(configFD) }
     lifetimeDiagnosticPhase = .tart_file
     let (tartFD, tartStamp) = try regular(executable, maximum: tartBytes, privateFile: false); defer { close(tartFD) }
-    let catalogPath = bundle + "/Contents/Resources/customer-mac-factory.json"
+    let catalogPath = materialBundle + "/Contents/Resources/customer-mac-factory.json"
     var media: [(Int32,String,stat)] = []
     for leaf in ["disk.img","nvram.bin"] {
         let name = clone+"/"+leaf
@@ -486,7 +688,7 @@ func runGuardian(parent: NativeProcess, bundle: String, ownPath: String) throws 
     defer {for (fd,_,_) in media {close(fd)}}
     let (catalogFD, catalogStamp) = try regular(catalogPath, maximum: 65536, privateFile: false); defer { close(catalogFD) }
     let (helperFD, helperStamp) = try regular(ownPath, maximum: 4194304, privateFile: false); defer { close(helperFD) }
-    let vncPath = bundle + "/Contents/Resources/customer-mac-vnc-client"
+    let vncPath = materialBundle + "/Contents/Resources/customer-mac-vnc-client"
     let (vncFD, vncStamp) = try regular(vncPath, maximum: 4194304, privateFile: false); defer { close(vncFD) }
     guard let catalog = try JSONSerialization.jsonObject(with: readHeld(catalogFD, maximum: 65536)) as? [String: Any], let payload = catalog["desktopPayload"] as? [String: Any], let vncHash = payload["vncHelperSha256"] as? String else { throw rejectedLifetime() }
     try need(hash(catalogFD, maximum: 65536) == catalogHash && hash(vncFD, maximum: 4194304) == vncHash)
@@ -501,6 +703,7 @@ func runGuardian(parent: NativeProcess, bundle: String, ownPath: String) throws 
         try stable(fd, name, stamp); return name
     }
     let vmCustody = {
+        try retainedMaterial?.check()
         lifetimeDiagnosticPhase = .config_stability
         if ownedChildStarted { observedConfigStamp = try stableConfiguration(configFD, config, configStamp, configurationHash) }
         else { try stable(configFD, config, configStamp) }
@@ -521,7 +724,7 @@ func runGuardian(parent: NativeProcess, bundle: String, ownPath: String) throws 
     try groupSettled(); lifetimeDiagnosticPhase = .config_unlocked
     try need(!exclusiveLock(configFD))
     let tart = OwnedTart(); var settled = false
-    defer { if !settled && !held { do { try tart.stop(); try groupSettled() } catch { emitLifetimeDiagnostic(.owned_child_cleanup); _exit(3) } } }
+    defer { if !settled && !held && warm == nil { do { try tart.stop(); try groupSettled() } catch { emitLifetimeDiagnostic(.owned_child_cleanup); _exit(3) } } }
     try tart.start(executable: executable, vm: vm, home: home)
     lifetimeDiagnosticPhase = .child_live
     try tart.live(); lifetimeDiagnosticPhase = .child_path
@@ -542,7 +745,7 @@ func runGuardian(parent: NativeProcess, bundle: String, ownPath: String) throws 
         try need(try tart.configDescriptor(observedConfigStamp, originalFD: configChildFD) != nil && exclusiveLock(configFD, owner: tart.pid))
     }
     func admission(_ kind: String, nonce: String, peerPid: Int32, ownerPid: Int32) -> [String: Any] {
-        var value: [String: Any] = ["kind": kind, "nonce": nonce, "guardianPid": getpid(), "parentPid": ownerPid, "tartPid": tart.pid, "uid": getuid(), "tartStartSeconds": tart.original!.seconds, "tartStartMicros": tart.original!.micros, "configurationSha256": configurationHash]
+        var value: [String: Any] = ["kind": kind, "nonce": nonce, "guardianPid": getpid(), "parentPid": ownerPid, "tartPid": tart.pid, "uid": getuid(), "tartStartSeconds": tart.original!.seconds, "tartStartMicros": tart.original!.micros, "configurationSha256": configurationHash, "warmHostHandoffVersion": 1]
         if kind == "aglit-customer-tart-lifetime-continued-v1" { value["transportPid"] = peerPid; value["sessionId"] = session }
         return value
     }
@@ -572,7 +775,7 @@ func runGuardian(parent: NativeProcess, bundle: String, ownPath: String) throws 
       do {
         lifetimeDiagnosticPhase = .child_exit
         if try tart.collect() { try groupSettled(); settled = true; try need(tart.status == 0); return }
-        if held {
+        if held || warm != nil {
             // An armed handoff is a preservation hold, never a lease timeout.
             // Identity failure refuses claims while retaining our unreaped child.
             do { try vmLive() } catch { usleep(100000); continue }
@@ -580,14 +783,26 @@ func runGuardian(parent: NativeProcess, bundle: String, ownPath: String) throws 
         if !held && !sentVnc && !tart.privateVnc.isEmpty { try writeBytes(4, tart.privateVnc); sentVnc = true }
         var event = kevent(); var timeout = timespec(tv_sec: 0, tv_nsec: 0)
         let events = kevent(queue, nil, 0, &event, 1, &timeout)
-        if !held { try need(events == 0 || (events < 0 && errno == EINTR)) }
+        if !held && warm == nil { try need(events == 0 || (events < 0 && errno == EINTR)) }
         if let endpoint, let accepted = try endpoint.acceptOne() {
             var keep = false
             do {
                 let actual = try peer(accepted)
                 let data = try line(accepted, until: now() + 1, live: vmLive)
                 guard let value = try JSONSerialization.jsonObject(with: data) as? [String: Any] else { throw rejectedLifetime() }
-                if value["kind"] as? String == "aglit-customer-tart-lifetime-inspect-v1" {
+                if value["kind"] as? String == "aglit-customer-tart-lifetime-warm-claim-v1" {
+                    let claim = try object(data, keys: ["kind", "nonce", "requestId", "sessionId", "vmId", "configurationSha256"])
+                    guard let warm else { throw rejectedLifetime() }
+                    try need(claim["requestId"] as? String == warm.requestId && claim["sessionId"] as? String == warm.sessionId && claim["vmId"] as? String == vm && claim["configurationSha256"] as? String == configurationHash)
+                    try vmLive(); try warm.admit(accepted, peer: actual, nonce: claim["nonce"] as! String); keep = true
+                    var proof = admission("aglit-customer-tart-lifetime-continued-v1", nonce: warm.candidateNonce, peerPid: actual.pid, ownerPid: warm.candidate!.pid)
+                    proof["kind"] = "aglit-customer-tart-lifetime-warm-standby-v1"; proof["sessionId"] = warm.sessionId; proof["requestId"] = warm.requestId
+                    try writePublic(accepted, proof, until: now() + 2)
+                    var context: [String: Any] = ["kind": "aglit-customer-tart-lifetime-context-v1", "catalogPath": try material(catalogFD, catalogPath, catalogStamp), "catalogSha256": catalogHash, "originalBundle": try originalBundle(), "tartExecutable": try material(tartFD, executable, tartStamp), "endpoint": endpoint.path, "sessionId": warm.sessionId]
+                    for (key, item) in warm.preservation { context[key] = item }
+                    try writePublic(accepted, context, until: now() + 2)
+                    // No private VNC credential or viewer authority in standby.
+                } else if value["kind"] as? String == "aglit-customer-tart-lifetime-inspect-v1" {
                     let input=try object(data,keys:["kind","nonce"]),challenge=input["nonce"] as! String
                     try need(held && matches(challenge,"^[a-f0-9]{64}$"));try vmLive()
                     let me=try NativeProcess(getpid())
@@ -597,7 +812,7 @@ func runGuardian(parent: NativeProcess, bundle: String, ownPath: String) throws 
                     let viewerNonce = input["nonce"] as! String; try need(matches(viewerNonce, "^[0-9a-f]{64}$"))
                     let owner = pendingOwner ?? currentOwner
                     try need(!held || pendingOwner != nil)
-                    try need(actual.parent == UInt32(owner.pid) && NativeProcess(owner.pid) == owner && processPath(actual.pid) == material(vncFD, vncPath, vncStamp))
+                    try need(actual.parent == UInt32(owner.pid) && occurrence(try NativeProcess(owner.pid), owner) && processPath(actual.pid) == material(vncFD, vncPath, vncStamp))
                     try publisher(try material(vncFD, vncPath, vncStamp), rule: appRule, noEntitlements: true, pid: actual.pid)
                     try vmLive()
                     try writePublic(accepted, ["kind":"aglit-customer-tart-lifetime-viewer-proof-v1", "nonce":viewerNonce, "ownerPid":owner.pid, "ownerSeconds":owner.seconds, "ownerMicros":owner.micros, "uid":getuid(), "guardianPid":getpid(), "tartPid":tart.pid, "tartSeconds":tart.original!.seconds, "tartMicros":tart.original!.micros, "configurationSha256":configurationHash], until: now() + 1)
@@ -622,22 +837,105 @@ func runGuardian(parent: NativeProcess, bundle: String, ownPath: String) throws 
                 close(activeInput); activeInput = -1; pendingOwner = nil; pendingPeer = nil;commitReady=false; buffered.removeAll()
             }
         }
+        // The standby channel is not the old owner's lease channel. Only an
+        // original-owner commit can enable the candidate completion handshake.
+        if let handoff = warm, handoff.channel >= 0 {
+            var waiting = pollfd(fd: handoff.channel, events: Int16(POLLIN), revents: 0)
+            if poll(&waiting, 1, 0) > 0 && waiting.revents & Int16(POLLIN) != 0 {
+                do {
+                    let data = try line(handoff.channel, until: now() + 1, live: vmLive)
+                    guard let raw = try JSONSerialization.jsonObject(with: data) as? [String: Any] else { throw rejectedLifetime() }
+                    if raw["kind"] as? String == "aglit-customer-tart-lifetime-warm-complete-v1" {
+                        let frame = try object(data, keys: ["kind", "nonce", "requestId", "sessionId"])
+                        try handoff.markComplete(frame); try vmLive()
+                        try writePublic(handoff.channel, handoff.reply("warm-complete", nonce: handoff.candidateNonce), until: now() + 2)
+                    } else {
+                        let frame = try object(data, keys: ["kind", "nonce"])
+                        try need(frame["kind"] as? String == "aglit-customer-tart-lifetime-lease-v1" && frame["nonce"] as? String == handoff.candidateNonce && currentOwner == handoff.candidate)
+                        try vmLive()
+                        let next = try handoff.activate()
+                        if observerInput > 3 { close(observerInput) }
+                        observerInput = activeInput; observerOutput = activeOutput
+                        activeInput = next; activeOutput = next; nonce = handoff.candidateNonce
+                        lastWarm = handoff; warm = nil; held = false; leaseDeadline = now() + 30; buffered.removeAll()
+                    }
+                } catch { /* Unknown completion keeps the same VM held; never replay or stop. */ }
+            }
+        }
+        if observerInput >= 0, let completed = lastWarm {
+            var waiting = pollfd(fd: observerInput, events: Int16(POLLIN), revents: 0)
+            if poll(&waiting, 1, 0) > 0 {
+                do {
+                    let data = try line(observerInput, until: now() + 1, live: vmLive)
+                    guard let raw = try JSONSerialization.jsonObject(with: data) as? [String: Any] else { throw rejectedLifetime() }
+                    if raw["kind"] as? String == "aglit-customer-tart-lifetime-lease-v1" {
+                        let frame = try object(data, keys: ["kind", "nonce"])
+                        try need(frame["nonce"] as? String == completed.oldNonce)
+                    } else {
+                        let frame = try object(data, keys: ["kind", "nonce", "requestId", "sessionId"])
+                        try need(frame["kind"] as? String == "aglit-customer-tart-lifetime-warm-status-v1" && NativeProcess(completed.oldOwner.pid) == completed.oldOwner)
+                        try completed.assertBinding(frame, nonce: completed.oldNonce)
+                        try writePublic(observerOutput, completed.status(nonce: completed.oldNonce), until: now() + 2)
+                    }
+                } catch { if observerInput > 3 { close(observerInput) }; observerInput = -1; observerOutput = -1 }
+            }
+        }
         if activeInput < 0 { usleep(50000); continue }
         var input = pollfd(fd: activeInput, events: Int16(POLLIN), revents: 0)
         let ready = poll(&input, 1, 50); if ready < 0 && errno == EINTR { continue }
         if ready == 0 { continue }
         var byte: UInt8 = 0; let count = read(activeInput, &byte, 1)
         if count != 1 {
-            if held { if activeInput > 3 { close(activeInput) }; activeInput = -1; pendingOwner = nil; pendingPeer = nil;commitReady=false; buffered.removeAll(); continue }
+            if held || warm != nil { if activeInput > 3 { close(activeInput) }; activeInput = -1; pendingOwner = nil; pendingPeer = nil;commitReady=false; buffered.removeAll(); continue }
             throw rejectedLifetime()
         }
         if byte != 10 { buffered.append(byte); if buffered.count > 1024 { if !held { throw rejectedLifetime() }; buffered.removeAll() }; continue }
         var armRequest=false
         do {
             guard let raw = try JSONSerialization.jsonObject(with: buffered) as? [String: Any] else { throw rejectedLifetime() }
-            if raw["kind"] as? String == "aglit-customer-tart-lifetime-update-v1" {
+            // Refusing a warm transition never becomes an implicit ordinary
+            // Stop, even when no hold has been admitted for that request.
+            armRequest = (raw["kind"] as? String)?.hasPrefix("aglit-customer-tart-lifetime-warm-") == true
+            if raw["kind"] as? String == "aglit-customer-tart-lifetime-warm-prepare-v1" {
+                armRequest = true
+                try need(!held && warm == nil && occurrence(try NativeProcess(currentOwner.pid), currentOwner) && !tart.privateVnc.isEmpty)
+                currentOwner = try NativeProcess(currentOwner.pid)
+                let frame = try object(buffered, keys: ["kind", "nonce", "requestId", "nextSourceCommit", "nextVersion", "receiptSha256", "bootSessionUuid", "enrollmentSha256", "guestStateSha256", "rootAgentId"])
+                try need(frame["nonce"] as? String == nonce)
+                let previous = try hostEntry(ownerBundle)
+                try need(frame["nextSourceCommit"] as? String != previous.0 && frame["nextVersion"] as? String != previous.1)
+                try custody(); try vmLive(); if endpoint == nil { endpoint = try UpdateEndpoint() }
+                let profile = URL(fileURLWithPath: home).deletingLastPathComponent().path
+                let originalMaterial = ["originalBundle": try originalBundle(), "catalogPath": try material(catalogFD, catalogPath, catalogStamp), "catalogSha256": catalogHash, "tartExecutable": try material(tartFD, executable, tartStamp)]
+                let handoff = try WarmHostHandoff(frame: frame, profile: profile, endpoint: endpoint!.path, owner: currentOwner, nonce: nonce, originalMaterial: originalMaterial)
+                // From the first external ledger write onward, uncertainty is a
+                // native preservation hold. The old Host remains sole authority.
+                warm = handoff
+                try handoff.record("armed", extra: ["guardianPid": getpid(), "tartPid": tart.pid, "uid": getuid(), "vmId": vm, "cloneDirectory": clone, "configurationSha256": configurationHash, "catalogSha256": catalogHash])
+                try writePublic(activeOutput, ["kind": "aglit-customer-tart-lifetime-warm-prepared-v1", "nonce": nonce, "requestId": handoff.requestId, "receiptSha256": handoff.receiptHash, "nextSourceCommit": handoff.source, "nextVersion": handoff.version, "guardianPid": getpid(), "tartPid": tart.pid, "sessionId": handoff.sessionId, "endpoint": endpoint!.path, "configurationSha256": configurationHash, "vmId": vm, "cloneDirectory": clone], until: now() + 2)
+            } else if raw["kind"] as? String == "aglit-customer-tart-lifetime-warm-status-v1" {
+                let frame = try object(buffered, keys: ["kind", "nonce", "requestId", "sessionId"])
+                guard let handoff = warm ?? lastWarm else { throw rejectedLifetime() }
+                try need(NativeProcess(handoff.oldOwner.pid) == handoff.oldOwner)
+                try handoff.assertBinding(frame, nonce: nonce); try vmLive()
+                try writePublic(activeOutput, handoff.status(nonce: nonce), until: now() + 2)
+            } else if raw["kind"] as? String == "aglit-customer-tart-lifetime-warm-commit-v1" {
+                let frame = try object(buffered, keys: ["kind", "nonce", "requestId", "sessionId", "candidatePid", "candidateSeconds", "candidateMicros", "readyProofSha256"])
+                guard let handoff = warm else { throw rejectedLifetime() }
+                try need(currentOwner == handoff.oldOwner); try vmLive()
+                currentOwner = try handoff.commit(frame); ownerBundle = handoff.candidateBundle
+                try writePublic(activeOutput, handoff.reply("warm-committed", nonce: nonce), until: now() + 2)
+                try writePublic(handoff.channel, handoff.reply("warm-active", nonce: handoff.candidateNonce), until: now() + 2)
+                try writePublic(handoff.channel, ["kind": "aglit-customer-tart-lifetime-private-vnc-v1", "bytes": tart.privateVnc.base64EncodedString()], until: now() + 2)
+            } else if raw["kind"] as? String == "aglit-customer-tart-lifetime-warm-abort-v1" {
+                let frame = try object(buffered, keys: ["kind", "nonce", "requestId", "sessionId"])
+                guard let handoff = warm else { throw rejectedLifetime() }
+                try need(currentOwner == handoff.oldOwner); try vmLive(); try handoff.abort(frame)
+                try writePublic(activeOutput, handoff.reply("warm-aborted", nonce: nonce), until: now() + 2)
+                lastWarm = handoff; warm = nil; leaseDeadline = now() + 30
+            } else if raw["kind"] as? String == "aglit-customer-tart-lifetime-update-v1" {
                 armRequest=true
-                try need(!held && pendingOwner == nil)
+                try need(!held && warm == nil && pendingOwner == nil)
                 let arm = try object(buffered, keys: ["kind", "nonce", "nextSourceCommit", "nextVersion", "bootSessionUuid", "enrollmentSha256", "guestStateSha256", "rootAgentId"])
                 try need(arm["nonce"] as? String == nonce)
                 let source = arm["nextSourceCommit"] as! String; let version = arm["nextVersion"] as! String
@@ -673,14 +971,14 @@ func runGuardian(parent: NativeProcess, bundle: String, ownPath: String) throws 
                 if !held { leaseDeadline = now()+30 }
             }
         } catch {
-            if !held && !armRequest { throw error }
+            if !held && warm == nil && !armRequest { throw error }
             // A refused arm retains the ordinary old owner/leases. Uncertainty
             // after external hold creation retains native preservation instead.
             // Unknown or malformed input never becomes an implicit Stop.
         }
         buffered.removeAll(keepingCapacity: true)
       } catch {
-        if !held { throw error }
+        if !held && warm == nil { throw error }
         // An armed owner never exits through the ordinary lease/cleanup path.
         // Unknown native preservation stays held and refuses all new claims.
         usleep(100000)
@@ -688,31 +986,42 @@ func runGuardian(parent: NativeProcess, bundle: String, ownPath: String) throws 
     }
 }
 
-func runProxy(parent: NativeProcess, bundle: String) throws {
-    let owner = { try need(getppid() == parent.pid && NativeProcess(parent.pid) == parent) }
-    let input = try object(line(0, until: now()+10, live: owner), keys:["kind","nonce","cloneDirectory","configurationSha256","vmId"])
-    try need(input["kind"] as? String == "aglit-customer-tart-lifetime-continue-v1")
+func runProxy(parent: NativeProcess, bundle: String, standby: Bool = false) throws {
+    let owner = { try need(getppid() == parent.pid && occurrence(try NativeProcess(parent.pid), parent)) }
+    let inputKeys: Set<String> = standby ? ["kind","nonce","cloneDirectory","configurationSha256","vmId","requestId"] : ["kind","nonce","cloneDirectory","configurationSha256","vmId"]
+    let input = try object(line(0, until: now()+10, live: owner), keys: inputKeys)
+    try need(input["kind"] as? String == (standby ? "aglit-customer-tart-lifetime-warm-continue-v1" : "aglit-customer-tart-lifetime-continue-v1"))
     let clone = input["cloneDirectory"] as! String; let nonce = input["nonce"] as! String; let config = input["configurationSha256"] as! String; let vm = input["vmId"] as! String
     try need(matches(nonce,"^[0-9a-f]{64}$") && matches(config,"^[0-9a-f]{64}$") && URL(fileURLWithPath:clone).lastPathComponent == vm && clone.hasSuffix("/tart/vms/"+vm))
     _ = try directory(clone)
-    let record = URL(fileURLWithPath:clone).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent().path+"/update-continuation.json"
+    let profile = URL(fileURLWithPath:clone).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent().path
+    let record = standby ? URL(fileURLWithPath: bundle).deletingLastPathComponent().path + "/guardian-warm-armed.json" : profile + "/update-continuation.json"
     let (fd,stamp) = try regular(record,maximum:8192,privateFile:true); defer {close(fd)}
     guard let hold = try JSONSerialization.jsonObject(with:readHeld(fd,maximum:8192)) as? [String:Any], let endpoint = hold["endpoint"] as? String, let guardianPid = hold["guardianPid"] as? Int32, let session = hold["sessionId"] as? String else {throw rejectedLifetime()}
     let entry = try hostEntry(bundle)
-    try need(hold["kind"] as? String == "aglit-customer-tart-lifetime-update-hold-v1" && hold["phase"] as? String == "held" && hold["sourceCommit"] as? String == entry.0 && hold["version"] as? String == entry.1 && hold["vmId"] as? String == vm && hold["configurationSha256"] as? String == config && hold["uid"] as? UInt32 == getuid())
+    try need(hold["kind"] as? String == (standby ? "aglit-customer-tart-warm-ledger-v1" : "aglit-customer-tart-lifetime-update-hold-v1") && hold["phase"] as? String == (standby ? "armed" : "held") && hold["sourceCommit"] as? String == entry.0 && hold["version"] as? String == entry.1 && hold["vmId"] as? String == vm && hold["configurationSha256"] as? String == config && hold["uid"] as? UInt32 == getuid())
+    if standby {
+        try need(bundle == profile + "/host-generations/" + entry.0 + "/Aglit AI.app" && input["requestId"] as? String == hold["requestId"] as? String)
+    }
     try stable(fd,record,stamp)
     let channel = try connectPrivate(endpoint); defer {close(channel)}
     let guardian = try peer(channel); try need(guardian.pid == guardianPid)
     try publisher(try originalGuardianImage(guardian.pid),rule:appRule,noEntitlements:true,pid:guardian.pid)
     let alive = { try owner(); try need(occurrence(try peer(channel),guardian)) }
-    try writePublic(channel,["kind":"aglit-customer-tart-lifetime-update-claim-v1","nonce":nonce,"sessionId":session,"vmId":vm,"configurationSha256":config],until:now()+2)
-    let admission = try line(channel,until:now()+5,live:alive)
+    var claim: [String: Any] = ["kind": standby ? "aglit-customer-tart-lifetime-warm-claim-v1" : "aglit-customer-tart-lifetime-update-claim-v1", "nonce":nonce,"sessionId":session,"vmId":vm,"configurationSha256":config]
+    if standby { claim["requestId"] = input["requestId"] }
+    try writePublic(channel, claim, until:now()+2)
+    let admission = try line(channel,until:now()+(standby ? 20 : 5),live:alive)
     let context = try line(channel,until:now()+5,live:alive)
-    let secret = try object(line(channel,until:now()+5,live:alive),keys:["kind","bytes"])
-    try need(secret["kind"] as? String == "aglit-customer-tart-lifetime-private-vnc-v1")
-    guard let privateVnc = Data(base64Encoded:secret["bytes"] as! String) else {throw rejectedLifetime()}
-    try need(privateVnc.count > 0 && privateVnc.count <= 1024)
-    try writeBytes(3,admission+Data([10])); try writeBytes(5,context+Data([10])); try writeBytes(4,privateVnc)
+    func privateFrame(_ data: Data) throws {
+        let secret = try object(data, keys: ["kind", "bytes"])
+        try need(secret["kind"] as? String == "aglit-customer-tart-lifetime-private-vnc-v1")
+        guard var bytes = Data(base64Encoded: secret["bytes"] as! String) else { throw rejectedLifetime() }
+        defer { bytes.resetBytes(in: 0..<bytes.count) }
+        try need(bytes.count > 0 && bytes.count <= 1024); try writeBytes(4, bytes)
+    }
+    try writeBytes(3,admission+Data([10])); try writeBytes(5,context+Data([10]))
+    if !standby { try privateFrame(line(channel, until: now()+5, live: alive)) }
     while true {
         try alive()
         var descriptors = [pollfd(fd:0,events:Int16(POLLIN),revents:0),pollfd(fd:channel,events:Int16(POLLIN),revents:0)]
@@ -720,12 +1029,25 @@ func runProxy(parent: NativeProcess, bundle: String) throws {
         if descriptors[0].revents != 0 {
             let data = try line(0,until:now()+2,live:alive)
             guard let value = try JSONSerialization.jsonObject(with:data) as? [String:Any] else {throw rejectedLifetime()}
-            let keys:Set<String> = value["kind"] as? String == "aglit-customer-tart-lifetime-update-v1" ? ["kind","nonce","nextSourceCommit","nextVersion","bootSessionUuid","enrollmentSha256","guestStateSha256","rootAgentId"] : ["kind","nonce"]
+            let kind = value["kind"] as? String
+            let keys: Set<String>
+            switch kind {
+            case "aglit-customer-tart-lifetime-update-v1": keys = ["kind","nonce","nextSourceCommit","nextVersion","bootSessionUuid","enrollmentSha256","guestStateSha256","rootAgentId"]
+            case "aglit-customer-tart-lifetime-warm-prepare-v1": keys = ["kind","nonce","requestId","nextSourceCommit","nextVersion","receiptSha256","bootSessionUuid","enrollmentSha256","guestStateSha256","rootAgentId"]
+            case "aglit-customer-tart-lifetime-warm-status-v1", "aglit-customer-tart-lifetime-warm-abort-v1", "aglit-customer-tart-lifetime-warm-complete-v1": keys = ["kind","nonce","requestId","sessionId"]
+            case "aglit-customer-tart-lifetime-warm-commit-v1": keys = ["kind","nonce","requestId","sessionId","candidatePid","candidateSeconds","candidateMicros","readyProofSha256"]
+            case "aglit-customer-tart-lifetime-lease-v1": keys = ["kind","nonce"]
+            default: throw rejectedLifetime()
+            }
             let frame = try object(data,keys:keys); try need(frame["nonce"] as? String == nonce)
-            try need(frame["kind"] as? String == "aglit-customer-tart-lifetime-update-v1" || frame["kind"] as? String == "aglit-customer-tart-lifetime-lease-v1")
             try writeBytes(channel,data+Data([10]))
         }
-        if descriptors[1].revents != 0 { let data = try line(channel,until:now()+2,live:alive); try writeBytes(3,data+Data([10])) }
+        if descriptors[1].revents != 0 {
+            let data = try line(channel, until:now()+2, live:alive)
+            let value = try JSONSerialization.jsonObject(with: data) as? [String: Any]
+            if value?["kind"] as? String == "aglit-customer-tart-lifetime-private-vnc-v1" { try privateFrame(data) }
+            else { try writeBytes(3, data+Data([10])) }
+        }
     }
 }
 // Read-only native inspection for the fixed signed local installer. Same UID
@@ -750,7 +1072,7 @@ func inspectHeldUpdate() throws {
 
 func run() throws {
     if CommandLine.arguments.count==2 && CommandLine.arguments[1]=="--inspect-update-private" {try need(getuid()>0 && getuid()==geteuid());signal(SIGPIPE,SIG_IGN);try nonblocking(0);try inspectHeldUpdate();return}
-    try need(CommandLine.arguments.count == 2 && ["--launch-private","--continue-private"].contains(CommandLine.arguments[1]) && getuid() > 0 && getuid() == geteuid() && getpgrp() == getpid() && FileManager.default.currentDirectoryPath == "/")
+    try need(CommandLine.arguments.count == 2 && ["--launch-private","--launch-retained-private","--continue-private","--standby-private"].contains(CommandLine.arguments[1]) && getuid() > 0 && getuid() == geteuid() && getpgrp() == getpid() && FileManager.default.currentDirectoryPath == "/")
     lifetimeDiagnosticPhase = .parent_process
     let parent = try NativeProcess(getppid()); try need(parent.uid == getuid())
     lifetimeDiagnosticPhase = .bundle_path
@@ -767,8 +1089,8 @@ func run() throws {
     lifetimeDiagnosticPhase = .nonblocking_pipes
     for fd: Int32 in [0, 3, 4, 5] {try nonblocking(fd)}
     signal(SIGPIPE,SIG_IGN); signal(SIGCHLD,SIG_DFL)
-    if CommandLine.arguments[1] == "--launch-private" {try runGuardian(parent:parent,bundle:bundle,ownPath:ownPath)}
-    else {try runProxy(parent:parent,bundle:bundle)}
+    if ["--launch-private", "--launch-retained-private"].contains(CommandLine.arguments[1]) {try runGuardian(parent:parent,bundle:bundle,ownPath:ownPath,retained:CommandLine.arguments[1] == "--launch-retained-private")}
+    else {try runProxy(parent:parent,bundle:bundle,standby:CommandLine.arguments[1] == "--standby-private")}
 }
 
 @main struct CustomerTartLifetime {
