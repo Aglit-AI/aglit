@@ -93,7 +93,7 @@ private-path checks and the complete privacy scan.
 
 Four reviewed first-party occurrences use the fixed
 `public_owned_source_occurrences.py` helper and packet. The publisher obtains
-the lock and four complete source blobs from the exact release commit using
+the lock and the fixed complete source blobs from the exact release commit using
 authenticated GitHub tree/blob reads and independently recomputes each Git blob
 identity. Only those bytes cross the credential-free inspector's bounded stdin
 envelope. Native guest inspection reads the same immutable Git objects directly;
@@ -129,3 +129,24 @@ method/path descriptions are classified. The whole quoted string must match;
 only the original developer-profile finding interval is masked. File URLs,
 private suffixes, escapes, interpolations, unrelated members and email findings
 remain subject to normal scanning. No `/users/` prefix is exempted.
+
+Fixed public technical expressions additionally use
+`public_technical_literal_provenance.py` and its hash-pinned closed packet.
+Twenty-four reviewed rules cover synthetic identities, public support/social
+strings, checkout/schema examples, generated message IDs, public transport
+endpoints and the four existing owned roles. Each requires its exact authored
+expression in the selected release's authenticated Git blob and a complete
+fixed compiled context. The proof records that release's actual whole-source
+hash. An unrelated edit elsewhere in the source file does not disable the same
+unchanged expression; changing the expression does. This permits ordinary CD
+without approving an entire source file or compiled member.
+
+The source envelope carries fifteen named source blobs and the lock. Only each
+original proven finding interval is masked; the complete original member is
+still hashed and every remaining ASCII, encoded and ASAR view is inspected.
+No arbitrary email, domain, filesystem prefix, caller catalog or identifier
+wildcard is exempted. Personal/demo literals found in older native artifacts
+remain unproved; those artifacts remain private. Native tooling-only snapshots
+admit only the two new named helper/data files, alongside the existing scanner
+and packer paths. CI publisher code is not an exception for a native runtime
+source difference.
