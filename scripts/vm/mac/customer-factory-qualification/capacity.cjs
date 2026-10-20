@@ -39,13 +39,20 @@ function admitForFloor(custody, helper, restoreHelper, destination, requiredImpo
     const current = directories.map(file => fs.statSync(file, { bigint: true }));
     c.need(current.every((s, i) => s.dev === original[i].dev && s.ino === original[i].ino && s.uid === original[i].uid && s.mode === original[i].mode));
     const space = fs.statfsSync(destination, { bigint: true }), bytes = space.bavail * space.bsize;
+    if (bytes >= 0n && bytes <= BigInt(Number.MAX_SAFE_INTEGER) && !(bytes >= BigInt(rawFloor))) {
+      throw Object.assign(c.reject(), { customerFactoryCapacityFailure: 'raw-floor', observedCapacityBytes: Number(bytes), requiredCapacityBytes: rawFloor });
+    }
     c.need(bytes >= BigInt(rawFloor) && bytes <= BigInt(Number.MAX_SAFE_INTEGER)); return Number(bytes);
   };
   const observe = () => {
     raw(); c.need(volume('/') === boot && volume(dataPath) === data);
     const text = run(helper, ['--important-capacity', destination], undefined, 32).toString('utf8');
     c.need(/^(?:0|[1-9][0-9]{0,15})\n$/.test(text));
-    const important = Number(text.slice(0, -1)); c.need(Number.isSafeInteger(important) && important >= requiredImportantBytes);
+    const important = Number(text.slice(0, -1));
+    if (Number.isSafeInteger(important) && important >= 0 && !(important >= requiredImportantBytes)) {
+      throw Object.assign(c.reject(), { customerFactoryCapacityFailure: 'important-low', observedCapacityBytes: important, requiredCapacityBytes: requiredImportantBytes });
+    }
+    c.need(Number.isSafeInteger(important) && important >= requiredImportantBytes);
     const observedRawBytes = raw(); c.need(volume('/') === boot && volume(dataPath) === data); custody.stable();
     return { basis, requiredImportantBytes, rawFloorBytes: rawFloor, observedImportantBytes: important, observedRawBytes,
       restoreHelper: { ...restoreHelper } };

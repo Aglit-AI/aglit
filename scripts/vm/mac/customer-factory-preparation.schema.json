@@ -370,6 +370,395 @@
           }
         }
       }
+    },
+    "preparationFailure": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "kind",
+        "state",
+        "toolingSourceCommit",
+        "stage",
+        "cause",
+        "capacityWatchRejected",
+        "capacityAdmissionRejected",
+        "externalSignal",
+        "abortRequested",
+        "requiredRawFloorBytes",
+        "minimumObservedRaw",
+        "freshAtCapacityRejection",
+        "postStopRaw",
+        "command",
+        "normalBootPerformed",
+        "qualificationProven",
+        "runtimeReady",
+        "modelAccountsCopied",
+        "distributionEligible",
+        "capacityFailureKind",
+        "exactCapacityFailureSample"
+      ],
+      "properties": {
+        "kind": {
+          "const": "aglit-customer-mac-factory-preparation-failure-v1"
+        },
+        "state": {
+          "const": "rejected"
+        },
+        "toolingSourceCommit": {
+          "type": "string",
+          "pattern": "^(?:unavailable|[0-9a-f]{40})$"
+        },
+        "stage": {
+          "type": "string",
+          "enum": [
+            "input",
+            "platform",
+            "queue",
+            "source",
+            "public-inputs",
+            "hash-public-inputs",
+            "verify-restore-signature",
+            "verify-tart-signature",
+            "verify-tart-gatekeeper",
+            "verify-tart-version",
+            "verify-restore-code",
+            "verify-apple-restore",
+            "initial-capacity",
+            "create-namespace",
+            "namespace-capacity",
+            "compiler-source",
+            "compile-clone",
+            "compiler-custody",
+            "clone-restore",
+            "verify-staged-restore",
+            "seal-staging",
+            "tart-create",
+            "tart-set",
+            "final-capacity",
+            "finalize-restore"
+          ]
+        },
+        "cause": {
+          "type": "string",
+          "enum": [
+            "capacity-raw-floor",
+            "capacity-important-low",
+            "capacity-custody-or-query",
+            "external-interrupt",
+            "command-timeout",
+            "command-output-limit",
+            "command-io-failure",
+            "native-exit",
+            "custody-or-guard"
+          ]
+        },
+        "capacityWatchRejected": {
+          "type": "boolean"
+        },
+        "capacityAdmissionRejected": {
+          "type": "boolean"
+        },
+        "externalSignal": {
+          "type": "string",
+          "enum": [
+            "none",
+            "other",
+            "SIGINT",
+            "SIGTERM",
+            "SIGHUP",
+            "SIGKILL",
+            "SIGABRT",
+            "SIGSEGV",
+            "SIGBUS",
+            "SIGILL",
+            "SIGTRAP",
+            "SIGFPE",
+            "SIGPIPE"
+          ]
+        },
+        "abortRequested": {
+          "type": "boolean"
+        },
+        "requiredRawFloorBytes": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 9007199254740991
+        },
+        "minimumObservedRaw": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "available",
+            "bytes"
+          ],
+          "properties": {
+            "available": {
+              "type": "boolean"
+            },
+            "bytes": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9007199254740991
+            }
+          }
+        },
+        "postStopRaw": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "available",
+            "bytes"
+          ],
+          "properties": {
+            "available": {
+              "type": "boolean"
+            },
+            "bytes": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9007199254740991
+            }
+          }
+        },
+        "command": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "stage",
+            "pid",
+            "spawned",
+            "closeObserved",
+            "timedOut",
+            "outputLimit",
+            "ioFailure",
+            "cancellationRequested",
+            "stdoutBytes",
+            "stderrBytes",
+            "stderrTruncated",
+            "exitCodeKnown",
+            "exitCode",
+            "signal",
+            "spawnError",
+            "stderrDomain",
+            "stderrCodeKnown",
+            "stderrCode",
+            "stopReason"
+          ],
+          "properties": {
+            "stage": {
+              "type": "string",
+              "enum": [
+                "input",
+                "platform",
+                "queue",
+                "source",
+                "public-inputs",
+                "hash-public-inputs",
+                "verify-restore-signature",
+                "verify-tart-signature",
+                "verify-tart-gatekeeper",
+                "verify-tart-version",
+                "verify-restore-code",
+                "verify-apple-restore",
+                "initial-capacity",
+                "create-namespace",
+                "namespace-capacity",
+                "compiler-source",
+                "compile-clone",
+                "compiler-custody",
+                "clone-restore",
+                "verify-staged-restore",
+                "seal-staging",
+                "tart-create",
+                "tart-set",
+                "final-capacity",
+                "finalize-restore"
+              ]
+            },
+            "pid": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 2147483647
+            },
+            "spawned": {
+              "type": "boolean"
+            },
+            "closeObserved": {
+              "type": "boolean"
+            },
+            "timedOut": {
+              "type": "boolean"
+            },
+            "outputLimit": {
+              "type": "boolean"
+            },
+            "ioFailure": {
+              "type": "boolean"
+            },
+            "cancellationRequested": {
+              "type": "boolean"
+            },
+            "stdoutBytes": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9007199254740991
+            },
+            "stderrBytes": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9007199254740991
+            },
+            "stderrTruncated": {
+              "type": "boolean"
+            },
+            "exitCodeKnown": {
+              "type": "boolean"
+            },
+            "exitCode": {
+              "type": "integer",
+              "minimum": -2147483648,
+              "maximum": 2147483647
+            },
+            "signal": {
+              "type": "string",
+              "enum": [
+                "none",
+                "other",
+                "SIGINT",
+                "SIGTERM",
+                "SIGHUP",
+                "SIGKILL",
+                "SIGABRT",
+                "SIGSEGV",
+                "SIGBUS",
+                "SIGILL",
+                "SIGTRAP",
+                "SIGFPE",
+                "SIGPIPE"
+              ]
+            },
+            "spawnError": {
+              "type": "string",
+              "enum": [
+                "none",
+                "other",
+                "ENOENT",
+                "EACCES",
+                "EPERM",
+                "EMFILE",
+                "ENFILE",
+                "ENOMEM",
+                "EAGAIN"
+              ]
+            },
+            "stderrDomain": {
+              "type": "string",
+              "enum": [
+                "none",
+                "unrecognized",
+                "ambiguous",
+                "VZErrorDomain",
+                "NSPOSIXErrorDomain",
+                "NSOSStatusErrorDomain",
+                "NSCocoaErrorDomain"
+              ]
+            },
+            "stderrCodeKnown": {
+              "type": "boolean"
+            },
+            "stderrCode": {
+              "type": "integer",
+              "minimum": -2147483648,
+              "maximum": 2147483647
+            },
+            "stopReason": {
+              "type": "string",
+              "enum": [
+                "none",
+                "timeout",
+                "output",
+                "io",
+                "abort"
+              ]
+            }
+          }
+        },
+        "normalBootPerformed": {
+          "const": false
+        },
+        "qualificationProven": {
+          "const": false
+        },
+        "runtimeReady": {
+          "const": false
+        },
+        "modelAccountsCopied": {
+          "const": false
+        },
+        "distributionEligible": {
+          "const": false
+        },
+        "capacityFailureKind": {
+          "type": "string",
+          "enum": [
+            "none",
+            "raw-floor",
+            "important-low",
+            "custody-or-query"
+          ]
+        },
+        "freshAtCapacityRejection": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "available",
+            "bytes"
+          ],
+          "properties": {
+            "available": {
+              "type": "boolean"
+            },
+            "bytes": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9007199254740991
+            }
+          }
+        },
+        "exactCapacityFailureSample": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "available",
+            "basis",
+            "bytes",
+            "requiredBytes"
+          ],
+          "properties": {
+            "available": {
+              "type": "boolean"
+            },
+            "basis": {
+              "type": "string",
+              "enum": [
+                "none",
+                "raw-free-bytes",
+                "important-usage-bytes"
+              ]
+            },
+            "bytes": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9007199254740991
+            },
+            "requiredBytes": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9007199254740991
+            }
+          }
+        }
+      }
     }
   }
 }
