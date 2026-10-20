@@ -81,6 +81,9 @@ function prepareReleaseCheckout({ component, sourceRoot, source, cacheRoot, incl
       privateDirectory(path.dirname(root));
       fs.mkdirSync(root, { mode: 0o700 });
       git(['init', '--initial-branch=release']);
+      // Configure only the newly owned checkout, before materializing frozen inputs.
+      git(['config', '--local', 'core.autocrlf', 'false']);
+      git(['config', '--local', 'core.eol', 'lf']);
       git(['remote', 'add', 'origin', origin]);
       state = { version: 1, root, origin, source: null, generated: {}, dependencyKey: null };
       save();
