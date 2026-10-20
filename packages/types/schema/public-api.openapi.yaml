@@ -723,7 +723,7 @@ paths:
                 email: { type: string, format: email, maxLength: 254 }
       responses:
         '200':
-          description: Current accepted or grandfathered device access; pending invitations grant no task execution
+          description: Current accepted team access; pending invitations grant no task execution
           content:
             application/json:
               schema:
@@ -6217,8 +6217,7 @@ components:
               email: { type: string, format: email }
               role: { type: string, enum: [team_admin, member] }
               status: { type: string, enum: [pending, accepted, revoked] }
-              scope: { type: string, enum: [team, agent], description: Agent scope preserves an existing exact-device grant while a whole-team invitation is pending. }
-              agentNames: { type: array, maxItems: 50, items: { type: string }, description: Agents covered by an existing limited grant. Present only for agent scope. }
+              scope: { type: string, const: team, description: Access is granted only by accepted team membership. }
               invitedBy: { type: string }
               acceptedAt: { type: string }
               delivery: { type: string, enum: [not_sent, sending, sent, failed, uncertain] }
