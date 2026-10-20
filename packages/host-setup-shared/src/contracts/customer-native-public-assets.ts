@@ -1,8 +1,21 @@
+/** Reviewed official Mac distribution. A mutable vendor URL never grants admission. */
+export const customerMacCodexRelease = {
+ version: '26.1013.40934',
+ url: 'https://persistent.oaistatic.com/codex-app-prod/Codex.dmg',
+ sha256: '37bd7189ec7d0580b265f3f3cba5ffba9cae90a0d72482241ce57414d97d6505',
+ plugin: '26.1013.40934',
+ browser: '44594ea0a8238c09dfb46e28acdd610e5053a05011047e1c78fb98f210195a4e',
+ host: '2296f0eb19652d45cebe67cf26e454eef52031a40b9ed2d21184c761f67f05cd',
+ installManifest: 'b606b106974face8c96208a2fecee1d507527dcc3ea81f2a341b6e2acbd829ce',
+ browserClient: '78f5a38ab02f23b68e4650e3bfe9ec2f269c5e004f30a1f59eee927a221a2e2f',
+} as const;
+
 /** Fixed public-resource program, executed only after enrolled guest/vendor admission.
  * Never receives accounts, configuration files, permission grants or readiness claims.
  * Both platform bootstraps use the same code; no managed deployment helper is run. */
 export const customerNativePublicAssetsSource = String.raw`
 function prepareCustomerNativePublicAssets(input) {
+ const currentMacRelease = ${JSON.stringify(customerMacCodexRelease)};
  const fs=require('node:fs'),os=require('node:os'),path=require('node:path'),cp=require('node:child_process'),crypto=require('node:crypto');
  const fail=()=>{throw Error('Reviewed private guest native assets required')};
  if(!input||Object.keys(input).sort().join(',')!=='profile,resources,vendorVersion'||!['darwin','win32'].includes(process.platform)||
@@ -23,7 +36,8 @@ function prepareCustomerNativePublicAssets(input) {
  if(!windows&&!/^VirtualMac[0-9,]+$/.test(run('/usr/sbin/sysctl',['-n','hw.model'])))fail();
  const versions=windows?{'26.1007.9446.0':{plugin:'26.1007.71326',browser:'be80dd92f34c1c912f2061bcedbc366fd422190f80077e90a7b63c873f6ff3f3',host:'b76503e9ff42c84edb09c4ebfdda125c136ff43dc853b7950b4e39e46ca448a3'}}:
   {'26.1007.30912':{plugin:'26.1007.30912',browser:'8c83e93bdca10cdffa9f7af80db7775ddf1d993186dbf4b8b3d32d11e9bd9666',host:'13336650cc08004a974a4478ea90897f16ae19ff9053e2939b06d9b6e7c93772'},
-   '26.1007.71326':{plugin:'26.1007.71326',browser:'be80dd92f34c1c912f2061bcedbc366fd422190f80077e90a7b63c873f6ff3f3',host:'cc43d9b512e43965eb70e8cdcf304b48b4c413516e9fc176c3e3f8de22bf827c'}};
+   '26.1007.71326':{plugin:'26.1007.71326',browser:'be80dd92f34c1c912f2061bcedbc366fd422190f80077e90a7b63c873f6ff3f3',host:'cc43d9b512e43965eb70e8cdcf304b48b4c413516e9fc176c3e3f8de22bf827c'},
+   [currentMacRelease.version]:currentMacRelease};
  const reviewed=versions[native.version];if(!reviewed)fail();
  const verifyVendor=()=>{if(windows){const current=JSON.parse(powershell("$ErrorActionPreference='Stop';$p=@(Get-AppxPackage -Name 'OpenAI.Codex');if($p.Count -ne 1 -or $p[0].Status -ne 'Ok' -or $p[0].SignatureKind -ne 'Store' -or $p[0].Publisher -cne 'CN=50BDFD77-8903-4850-9FFE-6E8522F64D5B'){throw 'Verified Store app required'};[pscustomobject]@{resources=(Join-Path $p[0].InstallLocation 'app\\resources');version=$p[0].Version.ToString()}|ConvertTo-Json -Compress",{}));if(!same(current.resources,resources)||current.version!==native.version)fail();}
   else{run('/usr/bin/codesign',['--verify','--deep','--strict','-R','=identifier "com.openai.codex" and anchor apple generic and certificate leaf[subject.OU] = "2DC432GLL2"',app]);run('/usr/sbin/spctl',['--assess','--type','execute',app]);
@@ -53,7 +67,7 @@ function prepareCustomerNativePublicAssets(input) {
  for(const file of [node,repl,entry,cli])inspect(file,false,false);inspect(sky,!windows,false);
  if(digest(bytes(path.join(modules,'@oai/browser-desktop/scripts/browser-service.mjs')))!==reviewed.browser)fail();
  const hostRelative=windows?'extension-host/windows/x64/extension-host.exe':'extension-host/macos/arm64/ChatGPT for Chrome';
- const expected={'scripts/installManifest.mjs':'ad99f90b9a50203fe656413546f2050982ab88215b0227ebe53120f1d99d03b6','scripts/browser-client.mjs':'ce253a7fdaaac7f1845283be71a57510feda7422e7e7b2194a72eb2b2ba1522e',[hostRelative]:reviewed.host};
+ const expected={'scripts/installManifest.mjs':reviewed.installManifest||'ad99f90b9a50203fe656413546f2050982ab88215b0227ebe53120f1d99d03b6','scripts/browser-client.mjs':reviewed.browserClient||'ce253a7fdaaac7f1845283be71a57510feda7422e7e7b2194a72eb2b2ba1522e',[hostRelative]:reviewed.host};
  for(const [relative,hash] of Object.entries(expected))if(digest(bytes(path.join(chrome,relative)))!==hash)fail();
  if(!windows)run('/usr/bin/codesign',['--verify','--strict','-R','=identifier "extension-host" and anchor apple generic and certificate leaf[subject.OU] = "2DC432GLL2"',path.join(chrome,hostRelative)]);
  // Inventory only the admitted signed public plugin subtree, never the provider home.
