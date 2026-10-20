@@ -9,6 +9,7 @@ const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
 const { execSync } = require('child_process');
+const { publicMacCompilerPolicy } = require('./rebuild-native');
 
 const CACHE_FILE = path.join(__dirname, '..', 'node_modules', '.rebuild-cache.json');
 const NATIVE_MODULES = ['better-sqlite3', 'sharp', '@hurdlegroup/robotjs'];
@@ -44,6 +45,12 @@ function getCurrentHash() {
     electron: getElectronVersion(),
     modules: {},
   };
+
+  const compilerPolicy = publicMacCompilerPolicy();
+  if (compilerPolicy) {
+    versions.publicMacCompiler = compilerPolicy.cacheKey;
+    versions.modules.gl = getModuleVersion('gl');
+  }
 
   for (const mod of NATIVE_MODULES) {
     versions.modules[mod] = getModuleVersion(mod);

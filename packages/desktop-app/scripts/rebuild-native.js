@@ -11,9 +11,38 @@
 
 const path = require('path');
 const fs = require('fs');
+const os = require('os');
+const crypto = require('crypto');
 const { spawnSync } = require('child_process');
 
 const PROJECT_ROOT = path.join(__dirname, '..');
+
+// Public Mac binaries must not embed the builder's checkout/home in __FILE__,
+// coverage or debug records. Keep local development, Host and Windows unchanged.
+function publicMacCompilerPolicy() {
+  if (process.platform !== 'darwin' || process.env.AGLIT_GITHUB_RELEASE !== '1' ||
+      process.env.AGLIT_GITHUB_RELEASE_PACKAGE !== 'desktop-app') return null;
+  const homes = [...new Set([os.homedir(), fs.realpathSync(os.homedir())])];
+  const sources = [...new Set([repoRoot(), fs.realpathSync(repoRoot())])];
+  const mappings = [...homes.map(from => [from, '/aglit/build-home']),
+    ...sources.map(from => [from, '/aglit/source'])];
+  // Flags are consumed by make's shell. Quote each source prefix; reject
+  // characters which cannot represent an unambiguous prefix-map old side.
+  const quote = value => {
+    if (/[\0\r\n$=]/.test(value)) throw new Error('Unambiguous public compiler path required');
+    return "'" + value.replace(/'/g, "'\\''") + "'";
+  };
+  const flags = [...mappings.map(([from,to]) => '-ffile-prefix-map=' + quote(from) + '=' + to),
+    '-fdebug-compilation-dir=/aglit/source'].join(' ');
+  const env = { ...process.env };
+  for (const name of ['CFLAGS', 'CXXFLAGS']) env[name] = [env[name], flags].filter(Boolean).join(' ');
+  // Only a digest enters .rebuild-cache.json: never package the actual paths or
+  // the caller's compiler environment as cache metadata.
+  const cacheKey = crypto.createHash('sha256').update(JSON.stringify({
+    policy: 'public-mac-file-prefix-v1', mappings, CFLAGS: env.CFLAGS, CXXFLAGS: env.CXXFLAGS,
+  })).digest('hex');
+  return { env, cacheKey };
+}
 
 function getElectronVersion() {
   try {
@@ -114,6 +143,7 @@ function main() {
   console.log(`[rebuild-native] Module dir: ${moduleDir}`);
   console.log(`[rebuild-native] Modules: ${whichModules}`);
 
+  const compilerPolicy = publicMacCompilerPolicy();
   const maxAttempts = 5;
   for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
     console.log(`[rebuild-native] electron-rebuild attempt ${attempt}/${maxAttempts}...`);
@@ -138,7 +168,7 @@ function main() {
         '--only',
         whichModules,
       ],
-      env: process.env,
+      env: compilerPolicy?.env || process.env,
     });
 
     if (res.status === 0) {
@@ -184,4 +214,5 @@ function main() {
 
 }
 
-main();
+module.exports = { publicMacCompilerPolicy };
+if (require.main === module) main();
