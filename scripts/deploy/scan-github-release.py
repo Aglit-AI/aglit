@@ -66,6 +66,14 @@ ASAR_METADATA_OBSERVATIONS = []
 NPM_PROVENANCE = None
 CODEX_WINDOWS_PROVENANCE = None
 SOURCE_LOCK_BYTES = None
+OWNED_SOURCE_PROVENANCE = None
+PUBLIC_BYTE_RANGES = {}
+OWNED_SOURCE_PATHS = (
+    'packages/desktop-app/api/src/services/tool/shared/tool-git.ts',
+    'packages/desktop-app/api/src/remote-access-server.ts',
+    'packages/desktop-app/api/src/services/core/telemetry-proxy-service.ts',
+    'packages/desktop-app/electron/main.ts',
+)
 PUBLIC_BYTE_PREFIXES = {}
 NATIVE_ELICITATION_CONTRACT = None
 
@@ -77,37 +85,111 @@ def need(condition, reason):
         raise Rejected(reason)
 
 
-def configure_source(source, lock_bytes=None):
+def release_source_blob(source, relative, maximum):
+    repo = pathlib.Path(__file__).resolve().parents[2]
+    env = {key: os.environ[key] for key in ('PATH', 'SystemRoot') if key in os.environ}
+    env['GIT_NO_REPLACE_OBJECTS'] = '1'
+    args = ['git', '--no-replace-objects', '-C', str(repo), 'cat-file']
+    item = source + ':' + relative
+    size = subprocess.run(args + ['-s', item], env=env, stdin=subprocess.DEVNULL,
+                          stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=30)
+    need(size.returncode == 0 and re.fullmatch(rb'[0-9]{1,8}\n?', size.stdout) and
+         0 < int(size.stdout) <= maximum, 'source-blob-proof')
+    body = subprocess.run(args + ['blob', item], env=env, stdin=subprocess.DEVNULL,
+                          stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=30)
+    need(body.returncode == 0 and len(body.stdout) == int(size.stdout), 'source-blob-proof')
+    return body.stdout
+
+
+def read_source_input(raw, source):
+    """Only the trusted parent supplies these exact-source blobs; no credentials."""
+    need(type(raw) is bytes and 0 < len(raw) <= 16 * 1024**2, 'source-blob-proof')
+    def unique(pairs):
+        value = {}
+        for key, item in pairs:
+            need(key not in value, 'source-blob-proof')
+            value[key] = item
+        return value
+    try:
+        value = json.loads(raw, object_pairs_hook=unique)
+        need(type(value) is dict and set(value) == {'kind', 'sourceCommit', 'lock', 'owned'} and
+             value['kind'] == 'aglit-release-inspection-sources-v1' and value['sourceCommit'] == source and
+             type(value['owned']) is dict and set(value['owned']) == set(OWNED_SOURCE_PATHS), 'source-blob-proof')
+        def decode(text, maximum):
+            need(type(text) is str and 0 < len(text) <= (maximum + 2) // 3 * 4, 'source-blob-proof')
+            data = base64.b64decode(text, validate=True)
+            need(0 < len(data) <= maximum and base64.b64encode(data).decode() == text, 'source-blob-proof')
+            return data
+        return decode(value['lock'], 4 * 1024**2), {
+            name: decode(value['owned'][name], 2 * 1024**2) for name in OWNED_SOURCE_PATHS}
+    except Exception:
+        raise Rejected('source-blob-proof') from None
+
+
+def configure_source(source, lock_bytes=None, owned_blobs=None):
     """Bind npm proof to the actual release source, never the verifier's lock."""
-    global NPM_PROVENANCE, CODEX_WINDOWS_PROVENANCE, SOURCE_LOCK_BYTES
+    global NPM_PROVENANCE, CODEX_WINDOWS_PROVENANCE, SOURCE_LOCK_BYTES, OWNED_SOURCE_PROVENANCE
     NPM_PROVENANCE = None
     CODEX_WINDOWS_PROVENANCE = None
     SOURCE_LOCK_BYTES = None
+    OWNED_SOURCE_PROVENANCE = None
     PUBLIC_BYTE_PREFIXES.clear()
+    PUBLIC_BYTE_RANGES.clear()
     need(isinstance(source, str) and re.fullmatch('[a-f0-9]{40}', source), 'source-lock-proof')
     if lock_bytes is None:
         # Native guest callers have the admitted source object locally. GitHub
         # publishers supply the authenticated exact-source blob on stdin instead;
         # the inspector never receives repository credentials.
-        repo = pathlib.Path(__file__).resolve().parents[2]
-        env = {key: os.environ[key] for key in ('PATH', 'SystemRoot') if key in os.environ}
-        env['GIT_NO_REPLACE_OBJECTS'] = '1'
-        args = ['git', '--no-replace-objects', '-C', str(repo), 'cat-file']
-        item = source + ':pnpm-lock.yaml'
-        size = subprocess.run(args + ['-s', item], env=env, stdin=subprocess.DEVNULL,
-                              stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=30)
-        need(size.returncode == 0 and re.fullmatch(rb'[0-9]{1,8}\n?', size.stdout) and
-             0 < int(size.stdout) <= 4 * 1024**2, 'source-lock-proof')
-        body = subprocess.run(args + ['blob', item], env=env, stdin=subprocess.DEVNULL,
-                              stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=30)
-        need(body.returncode == 0 and len(body.stdout) == int(size.stdout), 'source-lock-proof')
-        lock_bytes = body.stdout
+        lock_bytes = release_source_blob(source, 'pnpm-lock.yaml', 4 * 1024**2)
+        owned_blobs = {name: release_source_blob(source, name, 2 * 1024**2)
+                       for name in OWNED_SOURCE_PATHS}
     need(type(lock_bytes) is bytes and 0 < len(lock_bytes) <= 4 * 1024**2, 'source-lock-proof')
     try:
-        NPM_PROVENANCE = public_npm.Provenance(lock_bytes)
+        npm_provenance = public_npm.Provenance(lock_bytes)
     except Exception:
         raise Rejected('source-lock-proof') from None
+    owned_provenance = None
+    if owned_blobs is not None:
+        try:
+            spec = importlib.util.spec_from_file_location('release_public_owned',
+                pathlib.Path(__file__).with_name('public_owned_source_occurrences.py'))
+            module = importlib.util.module_from_spec(spec)
+            spec.loader.exec_module(module)
+            owned_provenance = module.Provenance(source, owned_blobs)
+        except Exception:
+            raise Rejected('source-blob-proof') from None
+    NPM_PROVENANCE = npm_provenance
     SOURCE_LOCK_BYTES = lock_bytes
+    OWNED_SOURCE_PROVENANCE = owned_provenance
+
+
+def inspect_owned_entry(name, stream, length):
+    # A Mac ZIP has the one fixed application root; native directory inspection
+    # starts at Contents. Both resolve to the verifier's closed logical member.
+    logical = name.removeprefix('Aglit AI.app/')
+    if OWNED_SOURCE_PROVENANCE is None or logical not in (
+            'resources/app.asar.unpacked/dist-electron/desktop-app/electron/main.js',
+            'Contents/Resources/app.asar.unpacked/dist-electron/desktop-app/electron/main.js'):
+        return None
+    need(0 < length <= 64 * 1024**2 and count < MAX_ENTRIES and total + length <= MAX_TOTAL,
+         'inspection-budget')
+    body = stream.read(length + 1)
+    need(type(body) is bytes and len(body) == length, 'entry-size')
+    ranges, matches = [], 0
+    for category, pattern in RULES:
+        if category not in ('email-address', 'developer-profile'):
+            continue
+        for found in pattern.finditer(body):
+            matches += 1
+            need(matches <= MAX_ENTRIES, 'inspection-budget')
+            proof = OWNED_SOURCE_PROVENANCE.prove(logical, body, found.start(), found.end(),
+                                                 category, TARGET_PLATFORM)
+            if proof:
+                ranges.append((found.start(), found.end()))
+    digest = scan_stream(io.BytesIO(body), length, public_ranges=ranges)
+    if ranges:
+        PUBLIC_BYTE_RANGES[(name, length, digest)] = ranges
+    return digest
 
 
 def inspect_npm_entry(name, stream, length, force_public=False):
@@ -326,6 +408,9 @@ def archive_kind(name):
 
 def inspect_entry(name, stream, length, depth, asar_context=None):
     public_path(name)
+    owned_digest = inspect_owned_entry(name, stream, length)
+    if owned_digest is not None:
+        return owned_digest
     if TARGET_PLATFORM == 'mac' and name.startswith('__MACOSX/') and posixpath.basename(name).startswith('._'):
         # A ditto sidecar such as ._app.asar is AppleDouble metadata, not ASAR.
         # Validate its native shape and scan every byte; no vendor exemption.
@@ -437,6 +522,8 @@ def inspect_asar(stream, length, depth, name=None, context=None):
             public_bytes = PUBLIC_BYTE_PREFIXES.get((member, size, digest), 0)
             if public_bytes:
                 spans.append((base + node['offset'], base + node['offset'] + public_bytes))
+            spans.extend((base + node['offset'] + begin, base + node['offset'] + end)
+                         for begin, end in PUBLIC_BYTE_RANGES.get((member, size, digest), ()))
     # Closed metadata permits only validated paths and integrity/offset scalars.
     # A filename token may project only after its exact public source path proves;
     # all corresponding packed/physical bytes must independently prove below.
@@ -672,8 +759,12 @@ def main():
     need(package in ('desktop-app', 'host-app') and platform in ('mac', 'win') and re.fullmatch(r'\d+\.\d+\.\d+', version) and re.fullmatch('[a-f0-9]{40}', source), 'arguments')
     TARGET_PLATFORM = platform
     NATIVE_ELICITATION_CONTRACT = native_elicitation.ArtifactContract(package, platform, source, need)
-    source_lock = sys.stdin.buffer.read(4 * 1024**2 + 1)
-    configure_source(source, source_lock or None)
+    source_input = sys.stdin.buffer.read(16 * 1024**2 + 1)
+    if source_input:
+        lock_bytes, owned_blobs = read_source_input(source_input, source)
+        configure_source(source, lock_bytes, owned_blobs)
+    else:
+        configure_source(source)
     root = pathlib.Path(directory)
     need(root.is_absolute() and root.is_dir() and not root.is_symlink(), 'canonical-release-directory')
     names = asset_names(version, platform, package)

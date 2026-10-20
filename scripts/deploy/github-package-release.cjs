@@ -87,10 +87,10 @@ function candidateSnapshot(release) {
   }).sort((a,b)=>a.name.localeCompare(b.name))});
 }
 
-function sourceLock(source) {
+function sourceBlob(source,relative,maximum) {
   need(/^[a-f0-9]{40}$/.test(source),'source-lock-proof');
-  const info=api(`repos/${SOURCE_REPO}/contents/pnpm-lock.yaml?ref=${source}`,true);
-  need(info?.type==='file'&&/^[a-f0-9]{40}$/.test(info.sha)&&Number.isSafeInteger(info.size)&&info.size>0&&info.size<=4*1024**2,'source-lock-proof');
+  const info=api(`repos/${SOURCE_REPO}/contents/${relative}?ref=${source}`,true);
+  need(info?.type==='file'&&/^[a-f0-9]{40}$/.test(info.sha)&&Number.isSafeInteger(info.size)&&info.size>0&&info.size<=maximum,'source-lock-proof');
   // Contents omits data above 1MiB. The pinned tree entry selects a Git blob;
   // never follow a download URL supplied by a candidate or remote response.
   const blob=api(`repos/${SOURCE_REPO}/git/blobs/${info.sha}`,true);
@@ -99,6 +99,19 @@ function sourceLock(source) {
   need(bytes.length===info.size&&crypto.createHash('sha1').update(Buffer.from(`blob ${bytes.length}\0`)).update(bytes).digest('hex')===info.sha,'source-lock-proof');
   return bytes;
 }
+function sourceLock(source) {return sourceBlob(source,'pnpm-lock.yaml',4*1024**2);}
+function sourceInspectionInput(source) {
+  const paths=[
+    'packages/desktop-app/api/src/services/tool/shared/tool-git.ts',
+    'packages/desktop-app/api/src/remote-access-server.ts',
+    'packages/desktop-app/api/src/services/core/telemetry-proxy-service.ts',
+    'packages/desktop-app/electron/main.ts',
+  ];
+  const owned=Object.fromEntries(paths.map(name=>[name,sourceBlob(source,name,2*1024**2).toString('base64')]));
+  const input=JSON.stringify({kind:'aglit-release-inspection-sources-v1',sourceCommit:source,lock:sourceLock(source).toString('base64'),owned});
+  need(Buffer.byteLength(input)<=16*1024**2,'source-lock-proof');
+  return input;
+}
 function inspect(directory, packageName, platform, version, source, policy='signed') {
   const unsigned = windowsSigningPolicy(packageName,platform,policy) === 'unsigned-user-accepted';
   // The inspector and its native subprocesses receive no GitHub/signing tokens.
@@ -106,7 +119,7 @@ function inspect(directory, packageName, platform, version, source, policy='sign
   const python = process.platform === 'win32' ? 'python' : 'python3';
   let output;
   try {
-    output = command(python, [path.join(__dirname, 'scan-github-release.py'), directory, packageName, platform, version, source, ...(unsigned?['--allow-unsigned-windows']:[])], { env, input:sourceLock(source), stdio:['pipe','pipe','pipe'], timeout: 1800000 });
+    output = command(python, [path.join(__dirname, 'scan-github-release.py'), directory, packageName, platform, version, source, ...(unsigned?['--allow-unsigned-windows']:[])], { env, input:sourceInspectionInput(source), stdio:['pipe','pipe','pipe'], timeout: 1800000 });
   } catch (error) {
     // Only the local inspector owns these categories. Never echo a category
     // parsed from GitHub, native tool, or other remote subprocess diagnostics.
