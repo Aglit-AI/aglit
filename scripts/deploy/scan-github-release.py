@@ -238,7 +238,7 @@ def configure_source(source, lock_bytes=None, owned_blobs=None, builder_patch=No
 def inspect_owned_entry(name, stream, length):
     # A Mac ZIP has the one fixed application root; native directory inspection
     # starts at Contents. Both resolve to the verifier's closed logical member.
-    logical = name.removeprefix('Aglit AI.app/')
+    logical = name.removeprefix('Aglit AI.app/') if TARGET_PLATFORM == 'mac' else name
     fixed_member = (OWNED_SOURCE_PROVENANCE is not None and OWNED_SOURCE_PROVENANCE.applies(logical, TARGET_PLATFORM)
                     or TECHNICAL_LITERAL_PROVENANCE is not None and TECHNICAL_LITERAL_PROVENANCE.applies(logical, TARGET_PLATFORM)
                     or RENDERER_LITERAL_PROVENANCE is not None and RENDERER_LITERAL_PROVENANCE.applies(logical, TARGET_PLATFORM)
