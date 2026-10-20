@@ -104,7 +104,7 @@ def run(argv):
         source_closure(ctx, custody, input["toolingSourceCommit"], [
             "scripts/vm/mac/" + Path(__file__).name, "scripts/vm/mac/" + SCHEMA.name,
             *["scripts/vm/mac/" + name for name in ctx["PREPARATION_SOURCES"]],
-            *ctx["PREPARATION_V2_IMPORTS"]])
+            *ctx["PREPARATION_V2_IMPORTS"], *ctx["PREPARATION_V3_IMPORTS"]])
         admit_worker_source(ctx, custody, input["workerSourceCommit"], input["toolingSourceCommit"])
         source = {name: sha(ctx["read"](custody.hold(REPO / name), 1048576)) for name in SOURCES}
         birth_fd = custody.hold(factory / "factory-birth.json", maximum=65536)

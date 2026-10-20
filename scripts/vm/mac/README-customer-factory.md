@@ -8,8 +8,8 @@ copies an account, exports an image, publishes, or issues image readiness.
 ## Preparation
 
 Review this recipe and its source before executing it. Supply a private mode-0600
-JSON input conforming to `customer-factory-input.schema.json`, with kind
-`aglit-customer-mac-factory-input-v2` and the actual seven-field `restoreHelper`
+JSON input conforming to `customer-factory-input-v3.schema.json`, with kind
+`aglit-customer-mac-factory-input-v3` and the actual seven-field `restoreHelper`
 record from `customer-controller-restore.json`. Its signed hash must equal
 `appleRestoreVerifierSha256`. The preparer independently checks the original
 source/compiler binding, normalized native code, hardened Aglit signature and
@@ -38,15 +38,14 @@ Default invocation reads this public build configuration and prints a plan only:
 node scripts/vm/mac/prepare-customer-factory.cjs --input /absolute/private-input.json
 ```
 
-After release-owner review, creation must enter the real machine queues once:
-
-Preserve the release owner's current shared `AGLIT_DEPLOY_WORK_DIR` and finite
-queue root when they are configured. Do not create a separate machine budget
-or substitute environment flags for a real ancestral lease.
+Creation uses the canonical background-work wrappers at priority 19. Independent
+jobs run concurrently; actual ancestor-owned invocation records retain process
+custody. Preserve an existing deployment root when configured. Environment
+markers alone do not satisfy native process admission.
 
 ```sh
-AGLIT_LOW_RESOURCE_SERIALIZE=1 AGLIT_LOW_RESOURCE_NICE=19 node scripts/deploy/with-heavy-deploy-lease.js \
-  --label customer-mac-factory --wait-ms 1800000 -- \
+AGLIT_LOW_RESOURCE_NICE=19 node scripts/deploy/with-heavy-deploy-lease.js \
+  --label customer-mac-factory -- \
   node scripts/dev/low-resource-run.js -- \
   node scripts/vm/mac/prepare-customer-factory.cjs \
   --input /absolute/private-input.json --create --confirm-fresh-factory
@@ -74,7 +73,7 @@ the entire held clone, then checks a freshly observed 64 GiB Important Usage
 capacity requirement immediately before Tart creation. It queries the actual
 destination through the exact admitted helper and requires startup Data-volume
 identity, internal APFS boot/Data group and container agreement. A separate raw
-free-space floor of 32 GiB is checked before output and every two seconds through
+free-space floor of 28 GiB is checked before output and every two seconds through
 the owned compiler, clone, Tart create and identity-setting commands. Unknown
 queries or a breached floor abort only the exact invocation’s current child.
 The check never assumes shared blocks, subtracts clone savings, allocates
@@ -83,11 +82,12 @@ placeholder files or purges storage. Write and ENOSPC errors remain failures.
 distribution eligibility false. Its closed record links the sole private
 `native-preparation-<uuid>` directory, whose exact contents are the mode-0700
 `clone-customer-restore` binary and mode-0600 `compiler.json`. Birth and successful
-preparation v2 records carry the actual staging-record SHA-256 and the capacity
-basis, unchanged 64 GiB requirement, 32 GiB raw floor, actual observations and
+preparation v3 records carry the actual staging-record SHA-256 and the capacity
+basis, unchanged 64 GiB requirement, 28 GiB raw floor, actual observations and
 signed helper/source record. Capacity observations may differ between snapshots;
 identity and policy must agree. Historical v1 staging receipts retain their
-original raw-reserve meaning and are never rewritten. Birth is written after verified image staging and before
+original raw-reserve meaning; v2 records retain their exact 32 GiB floor. Neither
+family is rewritten or admitted as v3. Birth is written after verified image staging and before
 Tart creation; earlier failure partials never qualify for offline admission.
 The offline bootstrap holds and verifies all these records and exact directory
 contents. It compares the fixed preparation source leaves against both actual
@@ -95,6 +95,14 @@ Git snapshots when preparation and offline tooling commits differ. Failure
 preserves this exact owned workspace.
 Native compilation, clone rejection and factory creation still require actual
 focused validation; this source change is not such evidence.
+
+Preparation v3 has a separate `customer-factory-input-v3.schema.json` grammar.
+Two real restores on the 16 GiB test Mac stopped at the previous 32 GiB policy
+boundary, with 34,327,105,536 and 34,281,824,256 raw bytes still available, rather
+than an ENOSPC error. The 28 GiB preparation floor retains over 5 GB above the
+original managed host's 25 decimal GB pressure boundary. The full 64 GiB native
+Important Usage admission and continuous cancellation remain mandatory. Export
+and first/cold runtime qualification retain their separate 32 GiB floor.
 
 Both the preparation output and offline input schemas require the fresh central
 factory namespace. The native owner and canonical parent checks remain decisive;

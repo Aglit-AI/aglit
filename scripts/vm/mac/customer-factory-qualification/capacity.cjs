@@ -4,12 +4,15 @@ const fs = require('node:fs');
 const { execFileSync } = require('node:child_process');
 const c = require('./build-contract.cjs');
 const RAW_FLOOR = 32 * 1024 ** 3;
+// Fresh, unbooted factory restoration is separate from runtime qualification.
+// Retain more than 5 GB above the original host's 25 GB pressure boundary.
+const PREPARATION_RAW_FLOOR = 28 * 1024 ** 3;
 const basis = 'volume-available-capacity-for-important-usage';
 const run = (program, args, input, maximum = 65536) => execFileSync(program, args, {
   input, env: { PATH: '/usr/bin:/bin:/usr/sbin:/sbin', LANG: 'C', LC_ALL: 'C' },
   stdio: [input === undefined ? 'ignore' : 'pipe', 'pipe', 'ignore'], timeout: 15000, maxBuffer: maximum,
 });
-function admitCapacity(custody, helper, restoreHelper, destination, requiredImportantBytes) {
+function admitForFloor(custody, helper, restoreHelper, destination, requiredImportantBytes, rawFloor) {
   c.need(Number.isSafeInteger(requiredImportantBytes) && requiredImportantBytes >= RAW_FLOOR);
   custody.directory(destination);
   const item = custody.file(helper, 1048576);
@@ -36,7 +39,7 @@ function admitCapacity(custody, helper, restoreHelper, destination, requiredImpo
     const current = directories.map(file => fs.statSync(file, { bigint: true }));
     c.need(current.every((s, i) => s.dev === original[i].dev && s.ino === original[i].ino && s.uid === original[i].uid && s.mode === original[i].mode));
     const space = fs.statfsSync(destination, { bigint: true }), bytes = space.bavail * space.bsize;
-    c.need(bytes >= BigInt(RAW_FLOOR) && bytes <= BigInt(Number.MAX_SAFE_INTEGER)); return Number(bytes);
+    c.need(bytes >= BigInt(rawFloor) && bytes <= BigInt(Number.MAX_SAFE_INTEGER)); return Number(bytes);
   };
   const observe = () => {
     raw(); c.need(volume('/') === boot && volume(dataPath) === data);
@@ -44,9 +47,15 @@ function admitCapacity(custody, helper, restoreHelper, destination, requiredImpo
     c.need(/^(?:0|[1-9][0-9]{0,15})\n$/.test(text));
     const important = Number(text.slice(0, -1)); c.need(Number.isSafeInteger(important) && important >= requiredImportantBytes);
     const observedRawBytes = raw(); c.need(volume('/') === boot && volume(dataPath) === data); custody.stable();
-    return { basis, requiredImportantBytes, rawFloorBytes: RAW_FLOOR, observedImportantBytes: important, observedRawBytes,
+    return { basis, requiredImportantBytes, rawFloorBytes: rawFloor, observedImportantBytes: important, observedRawBytes,
       restoreHelper: { ...restoreHelper } };
   };
   return Object.freeze({ raw, observe });
 }
-module.exports = { admitCapacity, RAW_FLOOR, basis };
+function admitCapacity(custody, helper, restoreHelper, destination, requiredImportantBytes) {
+  return admitForFloor(custody, helper, restoreHelper, destination, requiredImportantBytes, RAW_FLOOR);
+}
+function admitPreparationCapacity(custody, helper, restoreHelper, destination, requiredImportantBytes) {
+  return admitForFloor(custody, helper, restoreHelper, destination, requiredImportantBytes, PREPARATION_RAW_FLOOR);
+}
+module.exports = { admitCapacity, admitPreparationCapacity, RAW_FLOOR, PREPARATION_RAW_FLOOR, basis };
