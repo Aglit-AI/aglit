@@ -310,7 +310,7 @@ async function startController() {
         sshCategory:typeof value?.sshStderrCategory==='string'&&['host-key','key-load','permission','network','connection-closed','unclassified'].includes(value.sshStderrCategory)?value.sshStderrCategory:null}));
     },
   });
-  const stopGuest=async()=>{if(managedWindowsRecovery){await managedWindowsRecovery.stop();return controller.getStatus();}if(managedRecovery){await managedRecovery.stop();return controller.getStatus();}nativeSdk.revoke();const old=product;product=undefined;await old?.detach?.();if(managedWindows)return controller.getStatus();return controller.stop();};
+  const stopGuest=async(intent?:'user-stop')=>{if(managedWindowsRecovery){await managedWindowsRecovery.stop();return controller.getStatus();}if(managedRecovery){await managedRecovery.stop();return controller.getStatus();}nativeSdk.revoke();const old=product;product=undefined;await old?.detach?.();if(managedWindows)return controller.getStatus();const status=await controller.stop(undefined,intent);if(intent==='user-stop'&&setup&&'custody'in setup)await setup.custody.stopVendorGuestExplicitly();return status;};
   const openGuest=async(options:Parameters<LocalMacGuestController['start']>[0])=>{
     if(updating||closing||quitting||window.isDestroyed())throw new Error('Host connection is closing or updating');
     if(managedRecovery){
@@ -329,7 +329,7 @@ async function startController() {
     const storage = createCustomerControllerStorage(app.getPath('userData'), assertRuntime);
     accounts = mountCustomerControllerAccounts(assertRuntime);
     setup = mountCustomerSetup({ storage, accounts,active:()=>!standby||standby.active(), window: () => window.isDestroyed() ? null : window, origin,
-      guestModels: startCustomerGuestModelSelection, status: () => controller.getStatus(), startGuest: openGuest, stopGuest,
+      guestModels: startCustomerGuestModelSelection, status: () => controller.getStatus(), startGuest: openGuest, stopGuest:()=>stopGuest('user-stop'),
       focusGuestWindow: async () => { if (!setup || !('custody' in setup) || !product || window.isDestroyed()) return false;
         const current = await setup.custody.current(), active = controller.getStatus();
         if (current.state !== 'enrolled' || current.vmId !== active.vmId || active.state === 'stopped') return false;
@@ -339,10 +339,10 @@ async function startController() {
   } else if (adopted) { /* Native administrative adoption never mounts fresh setup. */
   } else if (process.platform === 'win32') setup = mountCustomerWindowsFirstPartySetup({ window: () => window.isDestroyed() ? null : window, origin,active:()=>!standby||standby.active(), onGuestReady:async connection=>{nativeSdk.revoke();const old=product;product=undefined;await old?.detach?.();product=connection;await showPrimary();}, onGuestDisconnected:async()=>{nativeSdk.revoke();const old=product;product=undefined;await old?.detach?.();} });
   else throw new Error('Supported native host required');
-  const stopOriginal = async () => {
+  const stopOriginal = async (intent?:'user-stop') => {
     let failure: unknown;
     try { if (setup && 'custody' in setup) await setup.custody.cancelFactorySetup(); } catch (error) { failure = error; }
-    try { await stopGuest(); } catch (error) { failure = failure ? new AggregateError([failure, error], 'Original VM cleanup did not settle') : error; }
+    try { await stopGuest(intent); } catch (error) { failure = failure ? new AggregateError([failure, error], 'Original VM cleanup did not settle') : error; }
     if (failure) throw failure;
   };
   const cleanup = () => closing ??= (async () => {
@@ -377,7 +377,7 @@ async function startController() {
       { label: 'Open Console', visible: adopted, click: () => { if (!window.isDestroyed()) void showPrimary(false,true); } },
       { label: 'Reconnect mini computer', visible: Boolean(managed||managedVBox), click: () => { if(managedVBox){void stopGuest().then(()=>openManagedWindows()).catch(()=>dialog.showErrorBox('Managed desktop unavailable','The original managed mini computer could not be verified.'));return;}if (managed) void stopGuest().then(() => openGuest(managed.options)).catch(() => dialog.showErrorBox('Managed desktop unavailable', 'The original managed mini computer could not be verified.')); } },
       { label: 'Setup and settings', visible: !adopted, click: () => { if (!window.isDestroyed()) { void showPrimary(true); window.focus(); } } },
-      { label: adopted ? 'Disconnect mini computer' : 'Stop mini computer', click: () => { if (managedWindows) { app.quit(); return; } void stopOriginal().catch(() => dialog.showErrorBox('Mini computer could not stop', 'Open setup and retry Stop. The original mini computer has been preserved.')); } },
+      { label: adopted ? 'Disconnect mini computer' : 'Stop mini computer', click: () => { if (managedWindows) { app.quit(); return; } void stopOriginal('user-stop').catch(() => dialog.showErrorBox('Mini computer could not stop', 'Open setup and retry Stop. The original mini computer has been preserved.')); } },
     ] }, { role: 'editMenu' }, { role: 'windowMenu' },
   ]);
   if(!standby)Menu.setApplicationMenu(applicationMenu);

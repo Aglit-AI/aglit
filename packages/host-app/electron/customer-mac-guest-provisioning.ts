@@ -16,8 +16,9 @@ export interface CustomerGuestActivation {
   assertLive(): Promise<void>;
   /** Installs the attested guest app over the already enrolled SSH transport. */
   install(sshArgs: readonly string[], destination: string, signal: AbortSignal): Promise<void>;
-  /** Stops only this activation's owned guest service, including a partial install. */
-  close(): Promise<void>;
+  /** Disconnects owned transports. A source-owned explicit Stop may also stop
+   * the original guest; failed vendor reconnects preserve its running work. */
+  close(intent?:'user-stop'): Promise<void>;
   /** Requires the actual already-armed native factory lifetime. */
   detachForHostUpdate?():Promise<void>;
   completeHostUpdate?():Promise<void>;

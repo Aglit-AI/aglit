@@ -185,7 +185,7 @@ export class NativeCustomerMacGuestAuthority implements CustomerGuestAuthority {
         if(closed||preservedForHostUpdate)throw new Error('Original native update already detached');
         await assertLive();await this.custody.detachForHostUpdate!(enrollment);preservedForHostUpdate=true;
       }}:{}),
-      close: () => {
+      close: (intent) => {
         if (closing) return closing;
         closed = true;
         revoke();
@@ -196,7 +196,7 @@ export class NativeCustomerMacGuestAuthority implements CustomerGuestAuthority {
           // the service after logout/Stop has already returned. Preserve the install error
           // for its caller, while still cleaning up the original transport on close.
           try { await installation; } catch { /* cleanup also covers failed partial installs */ }
-          const preserving=preservedForHostUpdate||this.custody.isPreservedHostUpdate?.(enrollment)===true;
+          const preserving=Boolean(enrollment.vendorProvenance)&&intent!=='user-stop'||preservedForHostUpdate||this.custody.isPreservedHostUpdate?.(enrollment)===true;
           try { if (transport&&!preserving) await this.custody.stop(enrollment, transport.ssh, transport.destination); }
           finally { if(!preserving)await ownedVm?.stopOriginal(); }
         })();
