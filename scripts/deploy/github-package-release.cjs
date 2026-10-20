@@ -156,8 +156,9 @@ function inspect(directory, packageName, platform, version, source, policy='sign
   } catch (error) {
     // Only the local inspector owns these categories. Never echo a category
     // parsed from GitHub, native tool, or other remote subprocess diagnostics.
-    const category = /^GitHub release rejected: ([a-z-]{1,64})\s*$/.exec(error?.stderr?.toString() ?? '')?.[1];
-    throw Error(category ?? 'inspection-incomplete');
+    const failure = require('./windows-release-inspector.cjs').parseInspectionFailure(error?.stderr);
+    if (failure?.diagnostic) process.stderr.write(failure.diagnostic);
+    throw Error(failure?.category ?? 'inspection-incomplete');
   }
   const receipt = parseReceipt(JSON.parse(output));
   need((receipt.windowsSigningPolicy === 'unsigned-user-accepted') === unsigned, 'windows-signing-policy');

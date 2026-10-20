@@ -29,6 +29,15 @@ addresses, environment files, private account/profile stores, internal device
 registries and workspace/team configuration files. Public vendor bytes require
 the existing immutable provenance proof; a vendor filename grants no exemption.
 Matches and surrounding private data must never appear in diagnostics.
+After repeated opaque upstream-proof failures, the npm source loader emits at
+most one bounded failure record at its failing load boundary. It contains only
+an exact selected-lock package/version (or null), an internal helper line,
+whitelisted error classes, numeric HTTP status/counters and a deadline flag.
+No exception text, URL, response, artifact member, match or local path is emitted.
+Guardian, publisher and native-guest caller accept the closed record only with the original
+`public-npm-proof-unavailable` failure, reserialize known fields and retain
+closed failure; unknown, additional or malformed stderr remains rejected.
+Logging never changes source lookup, cache, SRI, limits, privacy or admission.
 
 Nested generic ZIP and tar containers, including compressed tar, reject unless
 their complete immutable public-vendor or npm-member bytes are independently
