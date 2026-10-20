@@ -60,11 +60,11 @@ def admit_package_release(home,reference):
    raise RuntimeError('Model package staging deferred: native physical-host memory pressure is unavailable.') from None
   if pressure!='1':
    raise RuntimeError('Model package staging deferred: physical-host memory pressure is not normal; drain obsolete services before allocating another release.')
- # Preserve the original 25 GiB physical-host reserve after staging expansion.
+ # Preserve the canonical 10 GB physical-host reserve after staging expansion.
  payload=int(subprocess.check_output(['/usr/bin/du','-sk',os.path.realpath(reference)],text=True,timeout=10).split()[0])*1024
  usage=os.statvfs(home)
  available=usage.f_bavail*usage.f_frsize
- required=max(1_000_000_000,3*payload)+25*1024**3
+ required=max(1_000_000_000,3*payload)+10_000_000_000
  if available<required:
   raise RuntimeError('Model package staging requires %d free physical-host bytes; available %d.'%(required,available))
 def current_service_reference(port):

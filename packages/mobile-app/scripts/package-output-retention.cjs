@@ -10,7 +10,7 @@ const custody = require('./package-receipt-custody.cjs');
 const need = (ok, message) => { if (!ok) throw Error(message); };
 const uuid = /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/;
 const policy = 'superseded-internal-ipa-v1';
-const reserveBytes = 25000000000n;
+const reserveBytes = BigInt(require('../../../scripts/deploy/pipeline-disk-budget.cjs').RUNNING_RESERVE_BYTES);
 const platformBudgetBytes = 24n * 1024n ** 3n;
 const outputAllowanceBytes = 1000000000n;
 const sha = bytes => crypto.createHash('sha256').update(bytes).digest('hex');
@@ -152,7 +152,7 @@ function admission({ platform, home = os.homedir(), requireLease = false }) {
   }
   const disk = fs.statfsSync(fs.existsSync(root) ? root : home, { bigint: true });
   const free = disk.bavail * disk.bsize;
-  need(free >= reserveBytes + outputAllowanceBytes, 'Mobile build would consume the canonical 25 GB reserve; no new output admitted');
+  need(free >= reserveBytes + outputAllowanceBytes, 'Mobile build would consume the canonical 10 GB reserve; no new output admitted');
   return { platform, logicalOutputBytes: String(bytes), outputs, freeBytes: String(free), reserveBytes: String(reserveBytes), outputAllowanceBytes: String(outputAllowanceBytes), platformBudgetBytes: String(platformBudgetBytes) };
 }
 function nativeClosed(directoryPath, groups) {

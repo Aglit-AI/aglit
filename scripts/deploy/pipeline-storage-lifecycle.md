@@ -62,25 +62,25 @@ invalidated before writes and admitted only after the fresh free-space check pas
 
 Dependency installation checks fresh native filesystem free space before and after
 writes, including pending-install admission. Every lane checkout and dependency hit
-also checks the 25 GB (25,000,000,000 bytes) reserve. Leased builds never run recursive
+also checks the 10 GB (10,000,000,000 bytes) reserve. Leased builds never run recursive
 root/store allocation scans. Job telemetry uses `pipelineStorageAdmission` and identifies
 allocation accounting as `idle-retention`; it does not claim measured allocation quotas.
 Exclusive lane/store custody, dependency fingerprints, signed artifact admission and
 the running disk-pressure watch remain enforced.
 
 On macOS, the existing idle retention policy still measures the complete persistent
-root against 100 GiB and its package store against 20 GiB, alongside the 25 GB free-space
+root against 100 GiB and its package store against 20 GiB, alongside the 10 GB free-space
 reserve. These are idle accounting/retention limits, not filesystem quotas or per-job
 admission checks. Protected old data can prevent reclamation. Windows retains its
 native artifact admission checks; persistent-root allocation accounting requires a
 native Windows adapter.
 
 Before claiming a build or resource release, the native listener checks both the
-persistent and artifact volumes for at least 25 GB free (or a stronger configured
+persistent and artifact volumes for at least 10 GB free (or a stronger configured
 floor). Low capacity leaves the job queued and invokes existing idle retention.
 A claimed worker repeats that admission before creating a source/output candidate.
 During writes it checks native free space once per second and stops its owned
-process groups if either volume falls below the same 25 GB reserve or accounting fails.
+process groups if either volume falls below the same 10 GB reserve or accounting fails.
 This is a circuit breaker, not a filesystem quota for arbitrary non-Pipeline writers.
 An emergency build grant cannot bypass these worker safeguards. Retention remains
 available below the admission floor. Keep these guards in every listener update.
@@ -177,7 +177,7 @@ On macOS the idle allocation child clears only its own Darwin background role be
 executing `du`, retaining the inherited CPU nice priority. Each query remains
 bounded to five minutes; incomplete accounting defers idle retention. The
 100 GiB root and 20 GiB store remain idle policy limits, and leased job admission
-continues to enforce the fresh 25 GB free-space reserve without recursive scans.
+continues to enforce the fresh 10 GB free-space reserve without recursive scans.
 
 
 The macOS merged-worktree cleaner must outlive the task checkout that installs
@@ -217,7 +217,7 @@ existing config or listener before creating release copies, credentials or
 configuration and before remote changes. Create config.json exclusively so a
 concurrent install cannot overwrite it. Existing profiles use the supported
 listener update path; preserve their explicit artifact root and retained pool.
-Fresh profiles use the 25 GB admission baseline. The 300 GB recovery target
+Fresh profiles use the 10 GB admission baseline. The 300 GB recovery target
 must never become the bootstrap build-admission default.
 
 The existing worktree collector and its installer keep maintenance nice=15
@@ -265,7 +265,7 @@ throughout owned build writes. Guest free blocks do not establish physical host
 capacity. The existing registered SSH account reads native statistics from the
 original dev-base disk image; an owned streaming connection expires stale evidence
 after five seconds and closes with the build. Low, unknown or changed host capacity
-keeps work queued or stops its owned writers at the existing 25 GB reserve.
+keeps work queued or stops its owned writers at the existing 10 GB reserve.
 No additional service or schedule is installed.
 
 The private `physical-host-capacity-known-hosts` file in the existing Pipeline state
@@ -544,3 +544,11 @@ Source checks are separate from native verification. During the original Agle
 recovery hold, do not run new cloning, package installs or native fault probes;
 qualify flagged-hardlink and changed-stage preservation after that hold clears
 before activating this correction.
+
+
+The October 20 operator request sets full-CD admission and continuous guest/host
+reserves to 10 decimal GB. Heavy-work allocation keeps its additional native
+writer allowance and mobile output keeps its additional 1 GB allowance. An
+explicit stronger configured minimum remains authoritative until its existing
+owner updates it. Recovery targets, retained output quotas, original-host identity
+and cleanup ownership guards remain independent requirements.

@@ -6,7 +6,7 @@ const crypto = require('node:crypto');
 
 // Match pipeline-disk-budget.cjs. This generic local admission intentionally has
 // no controller/physical-host dependency; those original-host guards stay active.
-const RESERVE_BYTES = 25_000_000_000;
+const RESERVE_BYTES = 10_000_000_000;
 // Compatibility start margin, not a prediction/cap on an arbitrary child. A
 // reviewed larger operation needs a larger allowance and every external output,
 // store or cache volume declared with --disk-output-root. cwd/home/tmp are always

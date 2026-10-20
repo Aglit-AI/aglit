@@ -5,7 +5,7 @@
 const crypto=require('node:crypto');
 const capacityReasons=new Set(['low-space','stale-frame','future-frame','malformed-frame','disk-identity','trust-pin','ssh-error','ssh-exit','ssh-stderr','route-unavailable','guest-reserve','capacity-unavailable']);
 const needsCapacity=job=>['build','resource-release','canary','promote'].includes(job.action)&&!job.listenerUpdateOnly;
-const pressure=reason=>Object.assign(Error('Pipeline disk reserve reached or unavailable ['+reason+']; stopping owned build work with at least 25 GB required; outputs preserved'),{capacityReason:reason});
+const pressure=reason=>Object.assign(Error('Pipeline disk reserve reached or unavailable ['+reason+']; stopping owned build work with at least 10 GB required; outputs preserved'),{capacityReason:reason});
 function binding(job,pid){return {version:2,jobId:job.id,source:job.sha,leaseSha256:crypto.createHash('sha256').update(job.lease).digest('hex'),supervisorPid:pid};}
 function matches(value,expected,type){return value&&typeof value==='object'&&!Array.isArray(value)&&Object.keys(value).length===(type==='pipeline-build-lease-confirmed'?8:type==='pipeline-build-capacity-failed'?7:6)&&value.type===type&&Object.entries(expected).every(([key,v])=>value[key]===v);}
 function superviseBuildLease({child,job,api,completeNative,config,onCapacityPressure=()=>{}}){
