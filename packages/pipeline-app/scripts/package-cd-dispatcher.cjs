@@ -137,7 +137,9 @@ function createDispatchJournal(stateDirectory) {
         if (previous?.source_commit === sourceCommit) return previous;
         const id = Number(database.prepare('INSERT INTO observations(owner,source_commit,observed_at) VALUES (?,?,?)').run(owner,sourceCommit,observedAt).lastInsertRowid);
         const running = current.active_id ? attempt(current.active_id) : null;
-        const sameActive = running && [running.source_commit, running.requested_source].includes(sourceCommit);
+        // A resumed workflow can admit an older frozen source than the HEAD
+        // requested at dispatch. Once known, only its ACTUAL source is active.
+        const sameActive = running && (running.source_commit ?? running.requested_source) === sourceCommit;
         if (current.pending_id != null) event(owner,current.active_id,'pending-coalesced',observation(current.pending_id).source_commit,observedAt);
         database.prepare('UPDATE owners SET observed_id = ?, pending_id = ? WHERE owner = ?').run(id,sameActive ? null : id,owner);
         event(owner,current.active_id,'source-observed',sourceCommit,observedAt);
@@ -196,10 +198,21 @@ function createDispatchJournal(stateDirectory) {
           database.prepare('UPDATE attempts SET source_commit = ? WHERE id = ?').run(sourceCommit,id);
           event(owner,id,'source-admitted',sourceCommit,new Date().toISOString());
         }
-        const pending = observation(row(owner).pending_id);
+        const currentOwner=row(owner),observed=observation(currentOwner.observed_id);
+        let pending = observation(currentOwner.pending_id);
         if (pending?.source_commit === sourceCommit) {
           database.prepare('UPDATE owners SET pending_id = NULL WHERE owner = ?').run(owner);
           event(owner,id,'pending-admitted',sourceCommit,new Date().toISOString());
+          pending=null;
+        }
+        // begin() consumed the requested pointer before the actual frozen SHA
+        // was known. Restore the latest observed HEAD when this worker resumes
+        // older work, without replacing an already newer pending observation.
+        if (observed && observed.source_commit!==sourceCommit && (!pending || observed.observed_at>pending.observed_at || observed.observed_at===pending.observed_at && observed.id>pending.id)) {
+          const at=new Date().toISOString();
+          if (pending) event(owner,id,'pending-coalesced',pending.source_commit,at);
+          database.prepare('UPDATE owners SET pending_id = ? WHERE owner = ?').run(observed.id,owner);
+          event(owner,id,'pending-restored',observed.source_commit,at);
         }
       });
     },
