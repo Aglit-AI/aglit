@@ -217,6 +217,19 @@ function createDispatchJournal(stateDirectory) {
       });
     },
     noteSource(owner, sourceCommit) { return this.noteActive(owner,process.env.AGLIT_PACKAGE_CD_DISPATCH_ATTEMPT,sourceCommit); },
+    /** A resumed variant may differ from the package's first actual source.
+     * Keep its positive source evidence without rewriting either package pin. */
+    noteTargetSource(owner,id,targetId,sourceCommit) {
+      if (!/^[a-z0-9][a-z0-9-]{0,63}$/.test(targetId||'') || !commitPattern.test(sourceCommit||'')) throw Error('Exact target source required');
+      return transaction(()=>{
+        const current=currentWorker(owner,id);
+        if(current.status!=='running')throw Error('Active package worker required');
+        const kind='target-source-admitted:'+targetId;
+        const previous=database.prepare('SELECT source_commit FROM events WHERE owner=? AND attempt_id=? AND kind=? LIMIT 1').get(owner,id,kind);
+        if(previous && previous.source_commit!==sourceCommit)throw Error('Admitted target source cannot be replaced');
+        if(!previous)event(owner,id,kind,sourceCommit,new Date().toISOString());
+      });
+    },
     /** A successor may cross only naturally closed metadata-only deferrals. A
      * held/interrupted workflow or any different admitted source is a barrier.
      * currentWorker proves this exact process still holds its OS package lane. */
@@ -237,6 +250,33 @@ function createDispatchJournal(stateDirectory) {
         deferred.push(prior.id);before=created;
       }
       throw Error('Closed failed package predecessor unavailable');
+    },
+    /** Ordinary cycles use exact per-target evidence when sibling variants
+     * admitted different frozen sources. Missing historical evidence holds. */
+    assertOrdinaryClosedPredecessor(owner,id,failedSource,targetId,failedAt) {
+      if (!commitPattern.test(failedSource||'') || !/^[a-z0-9][a-z0-9-]{0,63}$/.test(targetId||'') || typeof failedAt!=='string' || !Number.isFinite(Date.parse(failedAt))) throw Error('Exact failed target occurrence required');
+      const current=currentWorker(owner,id);
+      if (current.status!=='running' || !commitPattern.test(current.requested_source||'') || current.requested_source===failedSource) throw Error('New ordinary package source required');
+      const kind='target-source-admitted:'+targetId;
+      const sourceFor=attemptId=>database.prepare('SELECT source_commit,at FROM events WHERE owner=? AND attempt_id=? AND kind=? LIMIT 1').get(owner,attemptId,kind);
+      const admitted=sourceFor(id);
+      if(admitted && admitted.source_commit!==current.requested_source)throw Error('Current target already admitted another source');
+      const predecessors=database.prepare('SELECT * FROM attempts WHERE owner=? AND rowid<(SELECT rowid FROM attempts WHERE id=?) ORDER BY rowid DESC LIMIT 17').all(owner,id);
+      const deferred=[];
+      let before=Date.parse(current.created_at);
+      if(!Number.isFinite(before))throw Error('Original package dispatch timestamp required');
+      for(const prior of predecessors){
+        const created=Date.parse(prior.created_at),finished=Date.parse(prior.finished_at),failed=Date.parse(failedAt);
+        if(prior.status!=='closed' || prior.exit_signal!==null || !Number.isFinite(created) || !Number.isFinite(finished) || created>finished || finished>before)throw Error('Previous package workflow requires native reconciliation');
+        const source=sourceFor(prior.id);
+        const matched=source ? source.source_commit===failedSource && Number.isFinite(Date.parse(source.at)) && created<=Date.parse(source.at) && Date.parse(source.at)<=failed : prior.source_commit===failedSource;
+        if(matched && created<=failed && failed<=finished)return {...prior,target_id:targetId,target_source_commit:failedSource,target_source_observed_at:source?.at,
+          target_source_evidence:source?'target-event':'legacy-source-and-failure-time',successor_source:current.requested_source,metadata_predecessors:deferred};
+        const metadataOnly=database.prepare("SELECT at FROM events WHERE owner=? AND attempt_id=? AND kind='workflow-metadata-only' LIMIT 1").get(owner,prior.id);
+        if(source || prior.source_commit!==null || metadataOnly?.at!==prior.finished_at || deferred.length>=16)throw Error('Exact closed failed target predecessor required');
+        deferred.push(prior.id);before=created;
+      }
+      throw Error('Closed failed target predecessor unavailable');
     },
     /** Call while holding the lane AFTER real command/finally completion. closed
      * describes custody only, never successful publication. held preserves an

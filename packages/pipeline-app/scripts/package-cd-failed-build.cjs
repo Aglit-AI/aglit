@@ -54,7 +54,7 @@ function exclusiveOrSame(file,bytes) {
  * nextSource is a candidate from native integrated-head admission. This archive
  * is NOT ancestry or publication proof: the ordinary release must still perform
  * its exact watched fetch/fast-forward and verify the resulting admitted SHA. */
-async function preserveClosedFailure({config,target,stateFile,nextSource,assertClosedPredecessor,serialOwner,assertRecoveryClosed}) {
+async function preserveClosedFailure({config,target,stateFile,nextSource,assertOrdinaryClosedPredecessor,serialOwner,assertRecoveryClosed}) {
   if (!['darwin','win32'].includes(process.platform) || config.branch!=='master' || target.platform && target.platform!==process.platform ||
       !commit.test(nextSource||'')) return false;
   if (typeof target.id!=='string' || !/^[a-z0-9][a-z0-9-]{0,63}$/.test(target.id) || !path.isAbsolute(config.stateDirectory) ||
@@ -81,12 +81,14 @@ async function preserveClosedFailure({config,target,stateFile,nextSource,assertC
       if (typeof serialOwner!=='function' || serialOwner()!==true) throw Error('Original exclusive Windows runner required');
       return {kind:'original-exclusive-serial-runner-v1',platform:'win32',sourceCommit:state.sha,failedAt:state.failedAt,failureCommandClosed:true};
     }
-    if (typeof assertClosedPredecessor!=='function') throw Error('Original package lane predecessor required');
-    const previous=assertClosedPredecessor(state.sha);
-    if (!previous || previous.owner!==owner || previous.status!=='closed' || previous.source_commit!==state.sha || previous.successor_source!==nextSource ||
+    if (typeof assertOrdinaryClosedPredecessor!=='function') throw Error('Original package lane predecessor required');
+    const previous=assertOrdinaryClosedPredecessor(state.sha,target.id,state.failedAt);
+    const admittedSource=previous?.target_source_commit??previous?.source_commit;
+    if (!previous || previous.owner!==owner || previous.target_id!==target.id || previous.status!=='closed' || admittedSource!==state.sha || previous.successor_source!==nextSource ||
         previous.exit_signal!==null || !instant(previous.created_at) || !instant(previous.finished_at) ||
         Date.parse(previous.created_at)>Date.parse(state.failedAt) || Date.parse(state.failedAt)>Date.parse(previous.finished_at)) throw Error('Exact failed build command closure required');
-    return {kind:'package-dispatch-closed-v1',id:previous.id,owner,sourceCommit:previous.source_commit,createdAt:previous.created_at,finishedAt:previous.finished_at,
+    return {kind:'package-dispatch-closed-v1',id:previous.id,owner,targetId:target.id,sourceCommit:admittedSource,packageSourceCommit:previous.source_commit,
+      sourceEvidence:previous.target_source_evidence,sourceObservedAt:previous.target_source_observed_at,createdAt:previous.created_at,finishedAt:previous.finished_at,
       worker:{pid:previous.worker_pid,birth:previous.worker_birth}};
   }
   function sourceUnchanged() {
