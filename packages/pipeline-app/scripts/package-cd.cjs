@@ -25,11 +25,12 @@ function configAt(file) {
   if (config.targets.length > 32) throw Error('At most 32 package targets');
   const ids = new Set(), directories = new Set();
   for (const target of config.targets) {
-    object(target, ['id', 'directory', 'package', 'stages', 'platform', 'inputs', 'buildScript'], 'CD target');
+    object(target, ['id', 'directory', 'package', 'stages', 'platform', 'inputs', 'buildScript', 'rootScriptScope'], 'CD target');
     if (!/^[a-z0-9][a-z0-9-]{0,63}$/.test(target.id || '') || ids.has(target.id)) throw Error('Target IDs must be unique lowercase names');
     if (!path.isAbsolute(target.directory || '') || directories.has(path.resolve(target.directory))) throw Error('Each target needs its own absolute source directory');
     if (!/^packages\/[a-z0-9-]+(?:\/[a-z0-9-]+)?$/.test(target.package || '')) throw Error('Invalid package directory');
     if (target.buildScript !== undefined && (typeof target.buildScript !== 'string' || !/^[a-z0-9][a-z0-9:-]*$/.test(target.buildScript))) throw Error('buildScript must name one package script');
+    if (target.rootScriptScope !== undefined && !['all', 'inputs'].includes(target.rootScriptScope)) throw Error('rootScriptScope must be all or inputs');
     if (target.platform && !['darwin', 'win32', 'linux'].includes(target.platform)) throw Error('Invalid target platform');
     if (target.inputs !== undefined && (!Array.isArray(target.inputs) || target.inputs.some(input => typeof input !== 'string' || !/^[A-Za-z0-9._/-]+$/.test(input) || input.startsWith('/') || input.split('/').includes('..')))) throw Error('inputs must be repository-relative paths');
     if (!Array.isArray(target.stages) || !target.stages.length || target.stages.length > 16 || new Set(target.stages).size !== target.stages.length || target.stages.some(stage => stage === 'build' || !/^[a-z0-9][a-z0-9-]{0,63}$/.test(stage))) throw Error('Set unique deploy stages; use default for deploy; build is reserved');
@@ -62,7 +63,7 @@ function manifest(directory, packagePath, buildScript) {
   if (typeof pkg.scripts[buildScript] !== 'string' || !pkg.scripts[buildScript].trim()) throw Error(`${packagePath} has no build script ${buildScript}`);
   return pkg;
 }
-function affected(directory, packagePath, previous, current, extraInputs = []) {
+function affected(directory, packagePath, previous, current, extraInputs = [], rootScriptScope = 'all') {
   if (!previous) return true;
   const changed = git(directory, ['diff', '--name-only', previous, current]).split('\n').filter(Boolean);
   const paths = git(directory, ['ls-files', ':(glob)packages/*/package.json']).split('\n').filter(Boolean);
@@ -77,7 +78,7 @@ function affected(directory, packagePath, previous, current, extraInputs = []) {
     for (const name of Object.keys({ ...entry.pkg.dependencies, ...entry.pkg.devDependencies, ...entry.pkg.optionalDependencies })) include(packages.get(name));
   }
   include([...packages.values()].find(entry => entry.path === packagePath));
-  return changed.some(file => included.size === 0 || [...included, ...extraInputs].some(prefix => file === prefix || file.startsWith(`${prefix.replace(/\/$/, '')}/`)) || file.startsWith('scripts/') || /^(package.json|pnpm-lock.yaml|pnpm-workspace.yaml|nx.json|tsconfig[^/]*|\.npmrc)$/.test(file));
+  return changed.some(file => included.size === 0 || [...included, ...extraInputs].some(prefix => file === prefix || file.startsWith(`${prefix.replace(/\/$/, '')}/`)) || (rootScriptScope === 'all' && file.startsWith('scripts/')) || /^(package.json|pnpm-lock.yaml|pnpm-workspace.yaml|nx.json|tsconfig[^/]*|\.npmrc)$/.test(file));
 }
 function reportPackageName(target, state) {
   if (state.package !== undefined && state.package !== target.package) throw Error('Report state belongs to another package');
@@ -135,8 +136,9 @@ async function release(config, target, retry, stopped) {
   const save = async () => { write(statusFile, state); await publishReport(config); };
   let state = fs.existsSync(statusFile) ? JSON.parse(fs.readFileSync(statusFile, 'utf8')) : {};
   const buildScript = target.buildScript ?? 'build';
-  // Preserve existing default-build receipts while binding alternate builds to their script.
-  const signature = JSON.stringify([target.package, path.resolve(target.directory), config.branch, target.stages, target.inputs || [], ...(buildScript === 'build' ? [] : [buildScript])]);
+  const rootScriptScope = target.rootScriptScope ?? 'all';
+  // Preserve default build/scope receipts while binding explicit alternatives.
+  const signature = JSON.stringify([target.package, path.resolve(target.directory), config.branch, target.stages, target.inputs || [], ...(buildScript === 'build' ? [] : [buildScript]), ...(rootScriptScope === 'all' ? [] : [{ rootScriptScope }])]);
   if (state.package && state.package !== target.package) throw Error(`${target.id}: existing state belongs to another package`);
   // The controller lock cannot prove that a crashed owner's detached build
   // children exited. Preserve its frozen source until native inspection/retry.
@@ -169,7 +171,7 @@ async function release(config, target, retry, stopped) {
   const pkg = manifest(directory, target.package, buildScript);
   state.packageName = pkg.name;
   for (const stage of target.stages) if (!pkg.scripts[stage === 'default' ? 'deploy' : `deploy:${stage}`]) throw Error(`${target.package} has no deploy command for ${stage}`);
-  const changed = state.signature !== signature || affected(directory, target.package, state.deployedSha, sha, target.inputs);
+  const changed = state.signature !== signature || affected(directory, target.package, state.deployedSha, sha, target.inputs, rootScriptScope);
   if (!resuming && !retry && !changed) {
     state = { ...state, observedSha: sha, signature, phase: 'idle', checkedAt: new Date().toISOString() };
     await save(); return;
