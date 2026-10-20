@@ -43,6 +43,9 @@ _sdk_spec.loader.exec_module(public_sdk)
 _dotnet_spec = importlib.util.spec_from_file_location('release_dotnet_components', pathlib.Path(__file__).with_name('public_dotnet_component_provenance.py'))
 public_dotnet = importlib.util.module_from_spec(_dotnet_spec)
 _dotnet_spec.loader.exec_module(public_dotnet)
+_nsis_spec = importlib.util.spec_from_file_location('release_nsis_outer', pathlib.Path(__file__).with_name('public_nsis_windows_provenance.py'))
+public_nsis = importlib.util.module_from_spec(_nsis_spec)
+_nsis_spec.loader.exec_module(public_nsis)
 _native_spec = importlib.util.spec_from_file_location('native_elicitation_contract', pathlib.Path(__file__).with_name('native_elicitation_contract.py'))
 native_elicitation = importlib.util.module_from_spec(_native_spec)
 _native_spec.loader.exec_module(native_elicitation)
@@ -975,6 +978,24 @@ def extract_7z(program, archive, target):
             need(not any(key in fields for key in ('Symbolic Link', 'Hard Link')), 'native-archive-link')
     run([program, 'x', '-y', '-o' + str(target), str(archive)], 600)
 
+def inspect_nsis_outer_entry(name, stream, length):
+    """This role is reachable only from the native NSIS outer extraction below."""
+    public_path(name)
+    if not public_nsis.applies(name, TARGET_PLATFORM):
+        return inspect_entry(name, stream, length, 0)
+    need(count < MAX_ENTRIES and length == public_nsis.FILE_BYTES
+         and total + length <= MAX_TOTAL, 'public-windows-nsis-proof-unavailable')
+    # Retain the complete small occurrence once; hash and scan these same bytes.
+    body = stream.read(length + 1)
+    need(len(body) == length, 'entry-size')
+    digest = hashlib.sha256(body).hexdigest()
+    try:
+        prefix = public_nsis.admitted_bytes(name, length, digest, TARGET_PLATFORM, SOURCE_LOCK_BYTES)
+    except public_nsis.ProofUnavailable:
+        raise Rejected('public-windows-nsis-proof-unavailable') from None
+    return scan_stream(io.BytesIO(body), length, public_prefix=prefix)
+
+
 def inspect_windows(installer, zipped, allow_unsigned=False):
     need(sys.platform == 'win32', 'native-windows-inspection-required')
     # No installer execution or installation. Native Authenticode is read-only.
@@ -996,7 +1017,7 @@ def inspect_windows(installer, zipped, allow_unsigned=False):
             need(not file.is_symlink(), 'nsis-link')
             if file.is_file() and file != archive:
                 with file.open('rb') as data:
-                    inspect_entry(file.relative_to(root / 'installer').as_posix(), data, file.stat().st_size, 0)
+                    inspect_nsis_outer_entry(file.relative_to(root / 'installer').as_posix(), data, file.stat().st_size)
         extract_7z(program, archive, root / 'app')
         need(directory_inventory(root / 'app') == zipped, 'installer-zip-payload-mismatch')
     return publisher

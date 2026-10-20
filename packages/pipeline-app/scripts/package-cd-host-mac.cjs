@@ -4,7 +4,6 @@
 const fs=require('node:fs'),path=require('node:path'),crypto=require('node:crypto');
 const {execFileSync}=require('node:child_process');
 const schema=require('./package-cd-host-mac.schema.json');
-const root=path.resolve(__dirname,'../../..');
 const required=schema.properties.inputs.required,allowed=Object.keys(schema.properties.inputs.properties);
 const digest=bytes=>crypto.createHash('sha256').update(bytes).digest('hex');
 const fail=()=>{throw Error('Mac Host qualified build inputs are unavailable or changed');};
@@ -61,13 +60,8 @@ function buildEnvironment(base,admission){
  const env={...base};for(const key of Object.keys(env))if(key.startsWith('AGLIT_CUSTOMER_')||['APPLE_NOTARY_PROFILE','CSC_NAME','CSC_LINK','CSC_KEY_PASSWORD','CSC_INSTALLER_LINK','CSC_INSTALLER_KEY_PASSWORD','WIN_CSC_LINK','WIN_CSC_KEY_PASSWORD','NODE_OPTIONS','NODE_PATH'].includes(key))delete env[key];
  return{...env,...admission.environment,AGLIT_LOW_RESOURCE_NICE:'19'};
 }
-async function dependencies({source,revision,stateDirectory,run,environment,dependencyRoot=root}){
+async function dependencies({source,revision,stateDirectory,run,environment}){
  const planner=require('../../../scripts/deploy/pipeline-host-dependencies.cjs');
- // Only a positively admitted original runner may supply this native-local
- // dependency root. The planner still checks its exact frozen YAML version.
- // A dependency-free selected controller has no parser fallback; missing YAML
- // remains a native prerequisite once genuine release inputs become available.
- const plan=planner.planHostDependencies(source,revision,dependencyRoot);plan.prepare();
  const state=fs.lstatSync(stateDirectory);
  if(!state.isDirectory()||state.isSymbolicLink()||state.uid!==process.getuid()||(state.mode&0o022)||fs.realpathSync(stateDirectory)!==stateDirectory)fail();
  const base=path.join(stateDirectory,'host-mac-tools'),tools=path.join(base,digest(source));
@@ -84,9 +78,13 @@ async function dependencies({source,revision,stateDirectory,run,environment,depe
  for(const name of ['user.npmrc','global.npmrc']){const file=path.join(tools,name);try{fs.writeFileSync(file,'',{flag:'wx',mode:0o600});}catch(error){if(error.code!=='EEXIST')throw error;}if(bytes(file,1,0).length!==0)fail();}
  Object.assign(env,{XDG_CONFIG_HOME:path.join(tools,'config'),XDG_CACHE_HOME:path.join(tools,'cache'),XDG_DATA_HOME:path.join(tools,'data'),XDG_STATE_HOME:path.join(tools,'state'),NPM_CONFIG_USERCONFIG:path.join(tools,'user.npmrc'),NPM_CONFIG_GLOBALCONFIG:path.join(tools,'global.npmrc'),NPM_CONFIG_CACHE:path.join(tools,'npm-cache'),npm_config_manage_package_manager_versions:'false',CI:'1',AGLIT_LOW_RESOURCE_NICE:'19'});
  const pm=require('../../../scripts/deploy/native-package-manager.cjs').nativePackageManager('pnpm');
- const version=execFileSync(pm.executable,[...pm.args,'--version'],{cwd:plan.directory,env,encoding:'utf8',stdio:['ignore','pipe','ignore'],timeout:20000}).trim();
+ const version=execFileSync(pm.executable,[...pm.args,'--version'],{cwd:tools,env,encoding:'utf8',stdio:['ignore','pipe','ignore'],timeout:20000}).trim();
  if(JSON.parse(fs.readFileSync(path.join(source,'package.json'))).packageManager!=='pnpm@'+version)fail();
  const queued=(directory,args,childEnv)=>run(process.execPath,[path.join(source,'scripts/deploy/with-heavy-deploy-lease.js'),'--label','package-cd-host-mac','--',process.execPath,path.join(source,'scripts/dev/low-resource-run.js'),'--',...args],{cwd:directory,env:childEnv,stdio:'inherit',shell:false});
+ // Selected controllers contain source only. Provision the sole parser into
+ // protected state before deriving the frozen Host graph; never borrow modules.
+ const dependencyRoot=await require('./package-cd-host-yaml.cjs').provision({source,revision,tools,environment:env,queued,packageManager:pm});
+ const plan=planner.planHostDependencies(source,revision,dependencyRoot);plan.prepare();
  await queued(plan.directory,[pm.executable,...pm.args,'install','--prod=false','--frozen-lockfile','--ignore-scripts','--node-linker=isolated','--package-import-method=clone','--os','darwin','--cpu','arm64','--store-dir',path.join(tools,'store'),'--reporter','append-only'],env);
  plan.verify();plan.link();plan.verifyLink();
  const electron=fs.realpathSync(path.join(plan.directory,'node_modules/electron'));
