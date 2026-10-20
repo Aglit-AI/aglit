@@ -11,6 +11,8 @@ const retention = require('./package-output-retention.cjs');
 const { nativePackageManager } = require('../../../scripts/deploy/native-package-manager.cjs');
 const {admittedMobileVersion}=require('../../../scripts/deploy/mobile-release-version.cjs');
 const {allocateMobileVersion}=require('../../../scripts/deploy/mobile-version-allocation.cjs');
+const {ensurePackageDependencies}=require('../../../scripts/deploy/package-build-dependencies.cjs');
+const {savedPackagePlatform}=require('./package-platform.cjs');
 const root = path.resolve(__dirname, '../../..');
 const pkg = path.resolve(__dirname, '..');
 const git = (...args) => execFileSync('git', ['-c', 'core.fsmonitor=false', '-c', 'diff.autoRefreshIndex=false', ...args], { cwd: root, encoding: 'utf8', env: { ...process.env, GIT_OPTIONAL_LOCKS: '0', GIT_NO_LAZY_FETCH: '1' } }).trim();
@@ -69,13 +71,13 @@ async function main() {
   const args = process.argv.slice(2).filter(arg => arg !== '--');
   const action = args.shift();
   if (args.includes('--help') || action === '--help') {
-    console.log('build [--ios|--android|--all]: signed native artifacts reserving a saved marketing version above the iOS store baseline and fresh native build numbers; deploy [--ios|--android|--all]: upload those exact artifacts. Every command defaults to iOS on macOS and Android on other hosts. deploy:testflight and deploy:internal select iOS and Android explicitly; deploy:production/review keep the native default unless --all is requested. Explicit --all verifies both saved artifacts before uploading either. Build never uploads; deploy never compiles or deploys public-api.');
+    console.log('build [--ios|--android|--all]: signed native artifacts reserving a saved marketing version above the iOS store baseline and fresh native build numbers; deploy [--ios|--android|--all]: upload those exact artifacts. Build and staging default to iOS on macOS and Android on other hosts. Production without a selector requires one exact-source saved mobile build; ambiguity requires --ios or --android. deploy:testflight and deploy:internal select iOS and Android explicitly. Explicit --all verifies both saved artifacts before uploading either. Build never uploads; deploy never compiles or deploys public-api.');
     return;
   }
   if (!['build', 'deploy', 'testflight', 'internal', 'production'].includes(action)) throw Error('Unknown mobile package action.');
   const selectors = args.filter(arg => ['--ios', '--android', '--all'].includes(arg));
   if (selectors.length > 1 || args.some(arg => !selectors.includes(arg))) throw Error('Use one optional --ios, --android or --all selector.');
-  const targets = selectors[0] === '--all' ? ['ios', 'android'] : [selectors[0]?.slice(2) || (process.platform === 'darwin' ? 'ios' : 'android')];
+  const targets = selectors[0] === '--all' ? ['ios', 'android'] : [selectors[0]?.slice(2) || (action==='production'?await savedPackagePlatform(root):(process.platform === 'darwin' ? 'ios' : 'android'))];
   if (action === 'testflight' && targets.some(target => target !== 'ios') || action === 'internal' && targets.some(target => target !== 'android')) throw Error('TestFlight requires iOS; internal requires Android.');
   if (targets.includes('ios') && process.platform !== 'darwin') throw Error('iOS requires the native macOS builder.');
   if (action === 'build' && !process.env.AGLIT_HEAVY_DEPLOY_LEASE_OWNER_PID) {
@@ -111,6 +113,8 @@ async function main() {
       console.log(JSON.stringify(retention.admission({ platform, requireLease: true })));
     }
     // Metro consumes shared source exports, including generated runtime contracts.
+    // Allocation preflight above can fail without preparing any dependencies.
+    ensurePackageDependencies(pkg);
     const pnpm = nativePackageManager('pnpm');
     const prepared = spawnSync(pnpm.executable, [...pnpm.args, '--filter', '@aglit-ai/types', 'run', 'generate:interfaces'], { cwd: root, stdio: 'inherit', env: process.env });
     if (prepared.error || prepared.status !== 0) throw Error(`Mobile shared interface generation failed (${prepared.status ?? 'start failure'})`);

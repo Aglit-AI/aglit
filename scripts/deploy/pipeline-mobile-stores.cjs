@@ -88,7 +88,43 @@ async function observe(config){
  const results=await Promise.allSettled([apple(repo,env),google(repo,env)]);
  return results.map((result,index)=>result.status==='fulfilled'?result.value:empty(index?'google-play':'app-store'));
 }
-module.exports={observe,createAppleReadClient};
+/** Package-owned verification reads one exact artifact, never a latest-version
+ * substitute. Unlike inventory observation, unavailable data rejects the command. */
+async function observeCandidate(config,candidate){
+ if(!candidate||Object.keys(candidate).sort().join(',')!=='build,store,version'||!['app-store','google-play'].includes(candidate.store)||
+  typeof candidate.version!=='string'||!/^\d+\.\d+\.\d+$/.test(candidate.version)||typeof candidate.build!=='string'||! /^[1-9][0-9]{0,31}$/.test(candidate.build))throw Error('Exact store candidate required');
+ const repo=config?.operatorConfigRoot??config?.repo;
+ if(typeof repo!=='string'||!path.isAbsolute(repo))throw Error('Absolute configured store operator root required');
+ try{
+  if(candidate.store==='app-store'){
+   const request=createAppleReadClient(repo);let next='https://api.appstoreconnect.apple.com/v1/apps/6754395814/appStoreVersions?'+new URLSearchParams({'filter[platform]':'IOS','fields[appStoreVersions]':'versionString,appStoreState,appVersionState,platform',limit:'200'}),selected;
+   for(let page=0;next;page++){
+    if(page>=10)throw Error('Store version page bound reached');
+    const value=await request(next);
+    if(!Array.isArray(value?.data)||value.data.length>200)throw Error('Store version inventory unavailable');
+    for(const version of value.data){
+     if(version?.attributes?.platform!=='IOS'||version.attributes.versionString!==candidate.version)continue;
+     if(selected||version.type!=='appStoreVersions'||! /^[A-Za-z0-9-]{1,100}$/.test(version.id||''))throw Error('Store candidate is ambiguous');
+     selected=version;
+    }
+    next=value.links?.next??null;if(next!==null&&typeof next!=='string')throw Error('Store version pagination unavailable');
+   }
+   if(!selected)throw Error('Exact App Store version is not submitted');
+   const build=(await request('https://api.appstoreconnect.apple.com/v1/appStoreVersions/'+selected.id+'/build')).data;
+   if(build?.type!=='builds'||build.attributes?.version!==candidate.build)throw Error('App Store version has another build');
+   const rawState=selected.attributes.appVersionState??selected.attributes.appStoreState;
+   return {...empty('app-store'),state:appleStates[rawState]||'unknown',version:candidate.version,build:candidate.build,rawState:typeof rawState==='string'?rawState.slice(0,96):null};
+  }
+  const token=await playToken(repo,credentials(repo));if(!token)throw Error('Existing Play credential unavailable');
+  const result=await json('https://androidpublisher.googleapis.com/androidpublisher/v3/applications/ai.aglit.mobile/tracks/production/releases',token);
+  if(!Array.isArray(result.releases)||result.releases.length>20)throw Error('Play release inventory unavailable');
+  const matching=result.releases.filter(release=>(release?.track===undefined||release.track==='production')&&Array.isArray(release?.activeArtifacts)&&release.activeArtifacts.length<=2048&&release.activeArtifacts.some(artifact=>Number.isSafeInteger(artifact?.versionCode)&&String(artifact.versionCode)===candidate.build));
+  if(matching.length!==1)throw Error('Exact Play production candidate is absent or ambiguous');
+  const release=matching[0],rawState=release.releaseLifecycleState;
+  return {...empty('google-play'),state:playStates[rawState]||'unknown',version:typeof release.releaseName==='string'?release.releaseName.slice(0,64):null,build:candidate.build,rawState:typeof rawState==='string'?rawState.slice(0,96):null};
+ }catch{throw Error('Exact store candidate status is unavailable; preserve the existing release and check the store console');}
+}
+module.exports={observe,createAppleReadClient,observeCandidate};
 if(require.main===module){
  const repo=process.argv[2];
  if(!repo||!path.isAbsolute(repo)){console.error('Absolute configured repository required');process.exitCode=1;}

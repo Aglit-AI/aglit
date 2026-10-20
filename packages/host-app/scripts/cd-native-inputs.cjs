@@ -3,8 +3,8 @@
 // packaging still decides factory qualification, publisher and runtime admission.
 const fs=require('node:fs'),path=require('node:path'),crypto=require('node:crypto');
 const {execFileSync}=require('node:child_process');
-const schema=require('./package-cd-host-mac.schema.json');
-const vendorSchema=require('./package-cd-host-mac-v2.schema.json');
+const schema=require('./cd-native-inputs.schema.json');
+const vendorSchema=require('./cd-native-inputs-v2.schema.json');
 const digest=bytes=>crypto.createHash('sha256').update(bytes).digest('hex');
 const fail=()=>{throw Error('Mac Host qualified build inputs are unavailable or changed');};
 const stamp=s=>[s.dev,s.ino,s.uid,s.gid,s.mode,s.nlink,s.size,s.mtimeNs,s.ctimeNs].join(':');
@@ -84,7 +84,7 @@ async function dependencies({source,revision,stateDirectory,run,environment}){
  const queued=(directory,args,childEnv)=>run(process.execPath,[path.join(source,'scripts/deploy/with-heavy-deploy-lease.js'),'--label','package-cd-host-mac','--',process.execPath,path.join(source,'scripts/dev/low-resource-run.js'),'--',...args],{cwd:directory,env:childEnv,stdio:'inherit',shell:false});
  // Selected controllers contain source only. Provision the sole parser into
  // protected state before deriving the frozen Host graph; never borrow modules.
- const dependencyRoot=await require('./package-cd-host-yaml.cjs').provision({source,revision,tools,environment:env,queued,packageManager:pm});
+ const dependencyRoot=await require('./cd-native-yaml.cjs').provision({source,revision,tools,environment:env,queued,packageManager:pm});
  const plan=planner.planHostDependencies(source,revision,dependencyRoot);plan.prepare();
  await queued(plan.directory,[pm.executable,...pm.args,'install','--prod=false','--frozen-lockfile','--ignore-scripts','--node-linker=isolated','--package-import-method=clone','--os','darwin','--cpu','arm64','--store-dir',path.join(tools,'store'),'--reporter','append-only'],env);
  plan.verify();plan.link();plan.verifyLink();

@@ -34,25 +34,10 @@
           "buildScript": { "type": "string", "pattern": "^[a-z0-9][a-z0-9:-]*$", "default": "build" },
           "platform": { "enum": ["darwin", "win32", "linux"] },
           "rootScriptScope": { "enum": ["all", "inputs"], "default": "all" },
-          "nativeBuildInput": { "type": "string", "pattern": "^/[^\\u0000-\\u001f\\u007f]+$", "description": "Existing protected full Mac Host input descriptor; no paths are accepted from Pipeline UI requests." },
+          "nativeBuildInput": { "type": "string", "pattern": "^/[^\\u0000-\\u001f\\u007f]+$", "description": "Private package-owned input descriptor passed as AGLIT_PACKAGE_CD_NATIVE_BUILD_INPUT; the package command validates its contents." },
           "inputs": { "type": "array", "items": { "type": "string", "pattern": "^[A-Za-z0-9._/-]+$" } },
           "stages": { "type": "array", "minItems": 1, "maxItems": 16, "uniqueItems": true, "items": { "type": "string", "pattern": "^[a-z0-9][a-z0-9-]{0,63}$", "not": { "const": "build" } } }
-        },
-        "allOf": [{
-          "if": { "required": ["platform"], "properties": { "package": { "const": "packages/host-app" }, "platform": { "const": "darwin" } } },
-          "then": { "required": ["nativeBuildInput"] }
-        }, {
-          "if": { "required": ["nativeBuildInput"] },
-          "then": { "required": ["platform"], "properties": { "package": { "const": "packages/host-app" }, "platform": { "const": "darwin" }, "buildScript": { "const": "build" } } }
-        }, {
-          "if": { "properties": {
-            "package": { "enum": ["packages/host-app", "packages/desktop-app"] },
-            "stages": { "contains": { "enum": ["canary", "default"] } }
-          } },
-          "then": { "properties": {
-            "stages": { "const": ["canary", "verify-canary", "default", "verify-production"] }
-          } }
-        }]
+        }
       }
     }
   }
