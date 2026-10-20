@@ -1,0 +1,13 @@
+import type {CustomerManagedWindowsVBoxEnrollment} from './customer-managed-windows-vbox';
+export type ManagedWindowsEmployeeRestoreSelector={version:1;kind:'aglit-managed-windows-employee-restore-selector-v1';operationId:string;requestSha256:string};
+export type ManagedWindowsEmployeeRestoreSource=({adapter:'verified-user-tree-v1';verificationSha256:string;manifests:{name:string;sha256:string;files:number;bytes:number}[]}|{adapter:'verified-app-state-reset-v1';externalWork:'not-restored-by-user-authorized-reset';verificationSha256:string;copyProofSha256:string;manifests:{name:string;sha256:string;files:number;bytes:number}[]}|{adapter:'verified-readonly-image-v1';imageCopyProofSha256:string;criticalProofSha256:string;imageSha256:string;imageBytes:number})&{backupDirectoryLeaf:string;retirementSha256:string;custodyPlanSha256:string;originalUserHomeLeaf:string};
+export type ManagedWindowsEmployeeRestorePlan={version:1;kind:'aglit-managed-windows-employee-restore-plan-v1';operationId:string;binding:Readonly<CustomerManagedWindowsVBoxEnrollment>;source:ManagedWindowsEmployeeRestoreSource;archive:{sha256:string;bytes:number;entries:number;totalBytes:number;inventorySha256:string};accounting:{sourceFiles:number;sourceBytes:number;restoredFiles:number;restoredBytes:number;excludedFiles:number;excludedBytes:number};criticalFiles:{name:string;sha256:string;bytes:number}[]};
+export type ManagedWindowsEmployeeRestoreTools={nodeSha256:string;files:{path:string;sha256:string;bytes:number}[]};
+export type ManagedWindowsEmployeeRestoreResult={version:1;kind:'aglit-managed-windows-employee-restore-result-v1';operationId:string;deviceId:string;vmId:string;archiveSha256:string;inventorySha256:string;files:number;bytes:number;identityFingerprint:string;rootAgentObserved:true;completed:true};
+export function parseManagedWindowsEmployeeRestoreSelector(value:unknown):Readonly<ManagedWindowsEmployeeRestoreSelector>;
+export function parseManagedWindowsEmployeeRestorePlan(value:unknown,parseBinding:(v:unknown)=>Readonly<CustomerManagedWindowsVBoxEnrollment>):Readonly<ManagedWindowsEmployeeRestorePlan>;
+export function parseManagedWindowsEmployeeRestoreTools(value:unknown):ManagedWindowsEmployeeRestoreTools;
+export function parseManagedWindowsEmployeeRestoreResult(value:unknown,plan:ManagedWindowsEmployeeRestorePlan):Readonly<ManagedWindowsEmployeeRestoreResult>;
+export const managedWindowsEmployeeWorkerFiles:readonly string[];
+export const managedWindowsEmployeeNodePath:string;
+export const managedWindowsEmployeeGuestRestoreProgram:string;

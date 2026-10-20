@@ -16,7 +16,6 @@ const LOADED_SOURCE_SHA256 = createHash('sha256').update(fs.readFileSync(__filen
 const DEFAULT_HOST = '127.0.0.1';
 const DEFAULT_PORT = 49281;
 const DEFAULT_TARGET_BASE_URL = 'https://console.aglit.ai';
-const DEFAULT_WORKER_ID = 'mike';
 const DEFAULT_MAX_CONCURRENT_STREAMS = 32;
 const DEFAULT_MAX_QUEUED_REQUESTS = 256;
 const DEFAULT_CONNECT_TIMEOUT_MS = 15_000;
@@ -154,6 +153,10 @@ function resolveConfig() {
       'AGLIT_REMOTE_WORKER_IDENTITY_PRIVATE_KEY is not configured. Set it in the environment, ~/.aglit-ai/codex-proxy.env, or the repo .env.development file.'
     );
   }
+  const workerId = get('AGLIT_CODEX_SIGNED_PROXY_WORKER_ID');
+  if (authMode === 'worker' && !workerId) {
+    throw new Error('An explicitly configured worker identity is required');
+  }
 
   const listenPort = Number.parseInt(
     get('AGLIT_CODEX_SIGNED_PROXY_PORT') || String(DEFAULT_PORT),
@@ -174,7 +177,7 @@ function resolveConfig() {
 
   return {
     authenticatedUserEmail:
-      get('AGLIT_CODEX_SIGNED_PROXY_USER_EMAIL') || get('AGLIT_EMAIL') || 'local-codex@aglit.ai',
+      get('AGLIT_CODEX_SIGNED_PROXY_USER_EMAIL') || get('AGLIT_EMAIL'),
     companyId: get('AGLIT_CODEX_SIGNED_PROXY_COMPANY_ID') || 'aglit.ai',
     companyTier: get('AGLIT_CODEX_SIGNED_PROXY_COMPANY_TIER') || 'business',
     deviceHost: get('AGLIT_CODEX_SIGNED_PROXY_DEVICE_HOST') || os.hostname(),
@@ -221,7 +224,7 @@ function resolveConfig() {
     targetBaseUrl: (get('MODEL_WORKER_BASE_URL') || DEFAULT_TARGET_BASE_URL).replace(/\/+$/, ''),
     targetIsPublicApi: get('AGLIT_CODEX_SIGNED_PROXY_TARGET_IS_PUBLIC_API') === '1',
     forceHttp2: get('AGLIT_CODEX_SIGNED_PROXY_FORCE_HTTP2') === '1',
-    workerId: get('AGLIT_CODEX_SIGNED_PROXY_WORKER_ID') || DEFAULT_WORKER_ID,
+    workerId,
   };
 }
 

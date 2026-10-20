@@ -59,10 +59,25 @@ const releaseRoot=path.join(repo,'release');if(path.dirname(output)!==releaseRoo
 if(fs.existsSync(releaseRoot))admitWindowsDirectory(releaseRoot,false);else createPrivateWindowsChild(repo,releaseRoot);
 const updateNames=['install-shared-host-controller.ps1','current-customer-host-preservation.ps1'];
 const updateResources=updateNames.map(name=>{const from=path.join(repo,'scripts/deploy',name),bytes=read(from,262144);if(!bytes.equals(require('node:child_process').execFileSync('git',['-C',repo,'show',entry.sourceCommit+':scripts/deploy/'+name],{stdio:['ignore','pipe','ignore'],maxBuffer:262144})))throw Error('Native update installer differs from frozen source');assertPublicHostBytes(bytes);return['host-update/'+name,from,bytes];});
-const publicResources=[...updateResources,['customer-host-entry.json',entryPath,entryBytes],...(!managed?[['customer-windows-guest-baseline.json',baselinePath,baselineBytes],['customer-fleet-public-keys.json',exclusionsPath,exclusionsBytes]]:[]),...templates.map(v=>[v.name,v.from,v.bytes]),...(trustPath?[['customer-guest-release-trust.json',trustPath,trustBytes]]:[])];
-const verifyInputs=()=>{controller.verify();for(const [name,file,bytes] of publicResources)if(!read(file,3*1024**2).equals(bytes))throw Error('Windows controller public input changed: '+name);};
-const verifyCopied=root=>{for(const [name,,bytes]of publicResources){const copied=read(path.join(root,name),3*1024**2);if(!copied.equals(bytes))throw Error('Copied Windows controller resource differs: '+name);assertPublicHostBytes(copied);}
+// Only full setup artifacts can prepare/restore a native VBox employee. The descriptor
+// admits fixed public code, never a fleet identity, credential or ready claim.
+const managedResources=[];
+if(!managed){
+ const signerPath=path.join(repo,'scripts/tools/aglit-codex-signed-proxy.js'),signerBytes=read(signerPath,4*1024**2);
+ if(!signerBytes.equals(require('node:child_process').execFileSync('git',['-C',repo,'show',entry.sourceCommit+':scripts/tools/aglit-codex-signed-proxy.js'],{stdio:['ignore','pipe','ignore'],maxBuffer:4*1024**2})))throw Error('Managed signer differs from frozen public source');
+ assertPublicHostBytes(signerBytes);
+ const descriptor=validate(require('./schema/managed-windows-assets.schema.json'),{kind:'aglit-managed-windows-vbox-assets-v1',sourceCommit:entry.sourceCommit,restoreSelectorVersion:1,prepareSelectorVersion:1,signer:{path:'managed-windows/aglit-codex-signed-proxy.js',sha256:hash(signerBytes),bytes:signerBytes.length}});
+ const descriptorBytes=Buffer.from(JSON.stringify(descriptor)+'\n'),compileRoot=path.dirname(controller.app);
+ admitWindowsDirectory(compileRoot,false);
+ const descriptorPath=path.join(compileRoot,'managed-windows-assets-'+hash(descriptorBytes)+'.json');
+ try{fs.writeFileSync(descriptorPath,descriptorBytes,{flag:'wx',mode:0o600});}catch(error){if(error.code!=='EEXIST'||!read(descriptorPath,16384).equals(descriptorBytes))throw error;}
+ managedResources.push(['managed-windows-assets.json',descriptorPath,descriptorBytes],[descriptor.signer.path,signerPath,signerBytes]);
+}
+const publicResources=[...updateResources,...managedResources,['customer-host-entry.json',entryPath,entryBytes],...(!managed?[['customer-windows-guest-baseline.json',baselinePath,baselineBytes],['customer-fleet-public-keys.json',exclusionsPath,exclusionsBytes]]:[]),...templates.map(v=>[v.name,v.from,v.bytes]),...(trustPath?[['customer-guest-release-trust.json',trustPath,trustBytes]]:[])];
+const verifyInputs=()=>{controller.verify();for(const [name,file,bytes] of publicResources)if(!read(file,4*1024**2).equals(bytes))throw Error('Windows controller public input changed: '+name);};
+const verifyCopied=root=>{for(const [name,,bytes]of publicResources){const copied=read(path.join(root,name),4*1024**2);if(!copied.equals(bytes))throw Error('Copied Windows controller resource differs: '+name);assertPublicHostBytes(copied);}
  const nativeRoot=path.join(root,'host-update');if(fs.readdirSync(nativeRoot).sort().join(',')!==updateNames.slice().sort().join(','))throw Error('Closed native update installer resources required');
+ if(!managed&&fs.readdirSync(path.join(root,'managed-windows')).join(',')!=='aglit-codex-signed-proxy.js')throw Error('Closed managed public signer resources required');
  const actual=fs.readdirSync(root).sort(),allowed=[...new Set(['app.asar',...publicResources.map(v=>v[0].split('/')[0])])].sort();if(actual.join(',')!==allowed.join(','))throw Error('Windows host contains guest/runtime resources');
  verifyAsar(path.join(root,'app.asar'),controller,own('@electron/asar'));};
 module.exports={appId:'ai.aglit.desktop',productName:'Aglit AI',copyright:defaults.copyright,forceCodeSigning:signed,asar:true,asarUnpack:[],npmRebuild:false,
