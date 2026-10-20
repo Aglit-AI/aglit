@@ -855,3 +855,19 @@ Keep unknown/interrupted sources, live stage owners and original release-output
 pins even with keep-completed=0, and report skipped unsettled stages separately.
 Qualification must exercise the actual native collector on those states; source
 merge does not establish adoption by retained deploy-tooling copies.
+
+
+A failed committed-source export can retain a full private native-pnpm graph even
+after the copy policy is fixed. Preserve its source files and immutable producer
+manifest. Use the existing maintenance entrypoint with
+`--prune-committed-source-cache --committed-source-dependencies-only` and an
+explicit keep count, under the original `with-heavy-deploy-lease.js` machine
+lease. The dependency-only mode admits terminal stages whose exact cache name,
+source root, original lockfile hash and bounded native pnpm11/12 JSON metadata
+still match; require the original owned v11 package store, no stage installer
+owner, complete native process/open-file closure and a fresh check before unlink.
+It removes only node_modules. Source exports, archives, docs, local store payloads
+and producer manifests remain; preparing/unknown stages, release pins and
+unrecognized graphs stay protected. A repaired import policy does not migrate
+old private copies, and deleting a source export is not necessary to retire its
+generated dependencies. Measure actual free bytes independently of graph size.

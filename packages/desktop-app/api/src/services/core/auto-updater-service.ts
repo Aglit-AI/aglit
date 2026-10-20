@@ -12,7 +12,7 @@ import { pipeline } from 'node:stream/promises';
 import log from 'electron-log/main';
 import { createPublicApiClient, type PublicApiRouteOutput } from '@aglit-ai/public-api-client';
 import { NodeHttpExecutor } from './node-http-executor';
-import { DESKTOP_RELEASE_REPO, desktopReleaseAssetUrl, publicDesktopRelease, assertInspectedDesktopUpdate } from './public-desktop-release';
+import { desktopReleaseRepository, desktopReleaseAssetUrl, publicDesktopRelease, assertInspectedDesktopUpdate } from './public-desktop-release';
 import type { ReleaseReceipt } from '../../../../../../scripts/deploy/github-package-contract.cjs';
 import { FileStorageManager } from './file-storage-manager';
 import { OAuthStorageHelper, type UnifiedOAuthStorage } from './oauth-storage-schema';
@@ -1302,7 +1302,7 @@ export class AutoUpdaterService extends EventEmitter {
   private async openSecureReleaseMetadataPage(): Promise<boolean> {
     try {
       if (this.publicGithubFeedActive) {
-        await shell.openExternal(`${DESKTOP_RELEASE_REPO}/releases`);
+        await shell.openExternal(`${desktopReleaseRepository()}/releases`);
         return true;
       }
       const client = this.createSecurePublicApiClient();

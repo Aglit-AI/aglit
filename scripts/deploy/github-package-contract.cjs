@@ -16,6 +16,13 @@ function fields(value,rule){
   default:return Object.hasOwn(rule,'const')||Boolean(rule.enum);
  }
 }
+function publicReleaseUrl(packageName,value){
+ if(!['host-app','desktop-app'].includes(packageName))throw Error('package-release-url');
+ const stable='https://github.com/Aglit-AI/'+packageName+'-release';
+ if(value===undefined)return stable;
+ if(value!==stable&&value!==stable+'-canary')throw Error('package-release-url');
+ return value;
+}
 function assetNames(version,platform,packageName='desktop-app'){
  if(!/^\d+\.\d+\.\d+$/.test(version)||!['mac','win'].includes(platform)||!['host-app','desktop-app'].includes(packageName))throw Error('package-platform-version');
  const stem=`${packageName==='host-app'?'Aglit.Customer':'Aglit.AI'}-${version}-${platform==='mac'?'mac-arm64':packageName==='host-app'?'windows-x64':'win-x64'}`;
@@ -47,4 +54,4 @@ function customerInstaller(receipt){
  const value={kind:'aglit-customer-installer',version:receipt.version,platform:windows?'windows':'mac',arch:windows?'x64':'arm64',sourceCommit:receipt.sourceCommit,fileName:asset.name,sha256:asset.sha256,size:asset.size,signed,notarized:!windows,...(windows&&signed?{publisher:receipt.publisher}:{})};
  if(!validCustomerInstaller(value,windows))throw Error('customer-installer-contract');return Object.freeze(value);
 }
-module.exports={assetNames,releaseAssetNames,parseReceipt,updater,customerInstaller,validCustomerInstaller};
+module.exports={publicReleaseUrl,assetNames,releaseAssetNames,parseReceipt,updater,customerInstaller,validCustomerInstaller};
