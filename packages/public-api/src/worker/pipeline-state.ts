@@ -508,7 +508,7 @@ export class PipelineState {
   private qualifiedWindowsGuestShell(job:PipelineJob,caller:NativeDesktopQualification|undefined):boolean {
     if(!caller||caller.platform!=='win'||caller.producer!=='managed-shell-v1'||Date.now()<caller.checkedAt||Date.now()-caller.checkedAt>=150000||
       !this.nativeWindowsDesktopQualified||!this.runnerSockets.matchesQualifiedWindowsBuild(caller)||caller.deviceId!==windowsDesktopDevice||caller.physicalHost!==windowsDesktopHost||
-      job.action!=='build'||job.listenerUpdateOnly||job.listenerInspectionOnly||job.deploymentTarget!=='guest-desktop'||!['managed-shell','standard-archive'].includes(job.buildMode??'')||
+      job.action!=='build'||job.listenerUpdateOnly||job.listenerInspectionOnly||job.deploymentTarget!=='guest-desktop'||!['managed-shell','native'].includes(job.buildMode??'')||
       typeof job.sha!=='string'||!/^[a-f0-9]{40}$/.test(job.sha)||job.deviceIds.length!==1||job.deviceIds[0]!==windowsDesktopDevice)return false;
     try{
       const scope=nativeCommandDeviceIds('win',windowsDesktopDevice,pipelineTargets().flatMap(team=>team.devices));
@@ -520,7 +520,7 @@ export class PipelineState {
   private qualifiedMacGuestArchive(job:PipelineJob,caller:NativeDesktopQualification|undefined):boolean {
     if(!caller||caller.platform!=='mac'||caller.producer!=='managed-shell-v1'||Date.now()<caller.checkedAt||Date.now()-caller.checkedAt>=150000||
       !this.nativeMacDesktopQualified||!this.runnerSockets.matchesQualifiedMacBuild(caller)||job.action!=='build'||job.listenerUpdateOnly||job.listenerInspectionOnly||
-      job.deploymentTarget!=='guest-desktop'||job.buildMode!=='standard-archive'||typeof job.sha!=='string'||!/^[a-f0-9]{40}$/.test(job.sha)||
+      job.deploymentTarget!=='guest-desktop'||job.buildMode!=='native'||typeof job.sha!=='string'||!/^[a-f0-9]{40}$/.test(job.sha)||
       job.deviceIds.length!==1||!nativeCommandScopeMatches(job.deviceIds,'mac',pipelineTargets().flatMap(team=>team.devices)))return false;
     try{
       const command=parsePipelineCommand((job as PipelineJob & {command?:PipelineCommand}).command);
