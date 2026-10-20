@@ -56,10 +56,14 @@ export async function requestPackageCdBuild(c: Context) {
     const sourceAge = source ? Date.now() - Date.parse(source.checkedAt) : Infinity;
     const web = target?.id === 'web-app' && target.packageName === '@aglit-ai/web-app' && ['build', 'default'].includes(input.stage);
     const supported = target && (web || target.id !== 'web-app' && ['@aglit-ai/desktop-app', '@aglit-ai/public-api'].includes(target.packageName));
+    const stages = JSON.stringify(target?.stages);
+    const supportedStages = target?.packageName === '@aglit-ai/desktop-app'
+      ? stages === JSON.stringify(['canary', 'verify-canary', 'default', 'verify-production'])
+      : stages === JSON.stringify(['default']) || stages === JSON.stringify(['default', 'verify-production']);
     if (age < 0 || age > Math.max(120000, report.intervalSeconds * 3000) || sourceAge < 0 || sourceAge > 120000 ||
         !target || !supported || target.buildCurrent || !source || source.sourceCommit !== input.buildSourceCommit ||
         !['attention', 'build-failed'].includes(target.phase) || target.sourceCommit !== input.sourceCommit || target.stage !== input.stage || target.failedAt !== input.failedAt ||
-        JSON.stringify(target.stages) !== JSON.stringify(target.packageName === '@aglit-ai/desktop-app' ? ['canary', 'verify-canary', 'default', 'verify-production'] : ['default'])) return c.json({error: 'The source or held occurrence changed; refresh before building'}, 409);
+        !supportedStages) return c.json({error: 'The source or held occurrence changed; refresh before building'}, 409);
     const retry = parsePackageCdRecoveryRequest(await kv.get(packageCdRecoveryKey(input.key, input.targetId)) ?? 'null');
     if (retry && (target.recovery?.requestId !== retry.requestId || ['running', 'deferred'].includes(target.recovery.status) || target.recovery.reason === 'interrupted')) return c.json({error: 'Inspect the outstanding retry before starting a new build'}, 409);
     const request = parsePackageCdBuildRequest(JSON.stringify({...binding, requestedAt: new Date().toISOString()}));

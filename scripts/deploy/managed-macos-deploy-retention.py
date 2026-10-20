@@ -368,174 +368,71 @@ def read_supervisor_status(port):
 
 def recover_stale_markers(root, slug, app_path, status, expected_id, *,
                           get_status, verify=signed_bundle_identity):
-    """Recover deleted legacy markers using a verified copy of the healthy active app.
-
-    This changes restart metadata only. It never signals a process, deletes a generation,
-    clears a pin or substitutes a pending cleanup receipt. Caller holds the retention lock.
-    """
+    """Record authenticated current metadata; never allocate a cold rollback app."""
     root, app_path = Path(root).absolute(), Path(app_path)
+    if root.resolve() != root or not re.fullmatch(r'[A-Za-z0-9._-]+', slug):
+        raise RuntimeError('Current handoff requires canonical storage and marker scope')
+    originals = {root / group / (slug + '.app-path'):
+                 marker_snapshot(root / group / (slug + '.app-path'))
+                 for group in ('current', 'rollback')}
+    return authenticated_current_handoff(root, slug, app_path, status, expected_id,
+                                         get_status=get_status, verify=verify,
+                                         originals=originals)
+
+
+def authenticated_current_handoff(root, slug, app_path, status, expected_id, *,
+                                  get_status, verify, originals, source_guard=lambda: None):
+    """Preserve signed current/delta input; settle only original restart metadata."""
+    root, app_path = Path(root).absolute(), Path(app_path)
+    if (root.resolve() != root or not re.fullmatch(r'[A-Za-z0-9._-]+', slug)
+            or immutable_generation_id(root, app_path) != expected_id
+            or app_path.resolve() != app_path):
+        raise RuntimeError('Current handoff requires the exact canonical immutable active app')
     verified_cleanup(status, expected_id, app_path)
-    if (root.resolve() != root or not re.fullmatch(r'[A-Za-z0-9._-]+', slug)):
-        raise RuntimeError('Marker recovery requires canonical storage and marker scope')
-    markers = [root / group / (slug + '.app-path') for group in ('current', 'rollback')]
-    stale = []
-    disappeared_ids = set()
-    deleted_marker = False
-    for marker in markers:
-        if marker.is_symlink() or marker.parent.resolve() != marker.parent:
-            raise RuntimeError('Recovery markers must not contain symlinks')
-        if marker.exists():
-            previous = Path(marker.read_text().strip())
-            if previous.exists():
-                # Older controller adoption wrote its independent signed bundle
-                # into rollback. The ordinary writer only accepts generations or
-                # verified recovery snapshots. Preserve that controller and make
-                # a signed recovery snapshot before repairing a retired current.
-                if (marker == markers[1] and previous.name == 'Aglit AI.app'
-                        and previous.parent.parent == root / 'controllers'
-                        and re.fullmatch(r'[a-f0-9]{64}', previous.parent.name)
-                        and previous.resolve() == previous):
-                    verify(previous)
-                    stale.append(marker)
-                continue
-            previous_id = immutable_generation_id(root, previous)
-            if not previous_id:
-                raise RuntimeError('Missing marker is not an immutable managed generation')
-            disappeared_ids.add(previous_id)
-            deleted_marker = True
-        stale.append(marker)
-    # First-time installs and a valid independent rollback use the existing writer.
-    # Recovery is only for previously recorded payloads that have actually disappeared.
-    if not deleted_marker or markers[1] not in stale:
-        return None
-    if not disappeared_ids.issubset(verified_cleanup(status, expected_id, app_path)):
-        raise RuntimeError('Disappeared marker lacks exact verified retirement evidence')
-    active = status['supervisor']['generations'][expected_id]
-    health = active.get('lastHealth') or {}
-    if (immutable_generation_id(root, app_path) != expected_id
-            or app_path.resolve() != app_path
-            or any(health.get(key) is not True for key in ('ok', 'mainOk', 'remoteOk'))):
-        raise RuntimeError('Marker recovery requires the exact healthy immutable active app')
-    def assert_current():
-        fresh = get_status()
-        retired = verified_cleanup(fresh, expected_id, app_path)
-        if not disappeared_ids.issubset(retired):
-            raise RuntimeError('Disappeared marker lacks exact verified retirement evidence')
-        health = fresh['supervisor']['generations'][expected_id].get('lastHealth') or {}
-        if any(health.get(key) is not True for key in ('ok', 'mainOk', 'remoteOk')):
-            raise RuntimeError('Active recovery source is no longer healthy')
-    assert_current()
+    source_guard()
     identity = verify(app_path)
-    recovery = root / 'recovery' / expected_id
-    if recovery.resolve() != recovery:
-        raise RuntimeError('Recovery storage must not contain symlink ancestors')
-    recovery.mkdir(parents=True, exist_ok=True)
-    snapshot = recovery / 'Aglit AI.app'
-    if snapshot.is_symlink():
-        raise RuntimeError('Recovery payload must not be a symlink')
-    if not snapshot.exists():
-        temporary = recovery / ('.copy-' + str(os.getpid()))
-        if temporary.exists() or temporary.is_symlink():
-            raise RuntimeError('Recovery copy is already present; inspect it before retrying')
-        try:
-            clone_controller_bundle(app_path, temporary)
-            if verify(temporary) != identity or verify(app_path) != identity:
-                raise RuntimeError('Recovery payload changed while copying')
-            os.rename(temporary, snapshot)
-        finally:
-            if temporary.exists():
-                shutil.rmtree(temporary)
-    if verify(snapshot) != identity:
-        raise RuntimeError('Existing recovery payload differs from the active app')
-    assert_current()
-    atomic_write(recovery / 'receipt.json', json.dumps(
-        {'generationId': expected_id, 'sourceAppPath': str(app_path), **identity}).encode())
-    # Commit independent rollback first. These are individually atomic writes, not
-    # a cross-file transaction: a failure leaves current unchanged and rollback safe.
-    # The ordinary writer validates this rollback and can finish current on retry.
-    for marker in reversed(stale):
-        assert_current()
-        marker.parent.mkdir(parents=True, exist_ok=True)
-        target = app_path if marker.parent.name == 'current' else snapshot
-        atomic_write(marker, (str(target) + '\n').encode())
-    return str(snapshot)
+    def fresh_status():
+        source_guard()
+        value = get_status()
+        if verify(app_path) != identity:
+            raise RuntimeError('Signed current source changed during metadata handoff')
+        return value
+    record_current(root, slug, app_path, promotion_status=status,
+                   expected_active_id=expected_id, get_status=fresh_status,
+                   expected_marker_snapshots=originals)
+    return str(app_path)
+
 
 
 def repair_missing_rollback(root, slug, status, expected_id, *,
                             get_status, verify=signed_bundle_identity):
-    """Restore only an independently signed restart copy; never finalize promotion.
-
-    A historical receipt may verify this one deleted payload while other retirements
-    remain pending. Current, cleanup receipts, processes and generations are untouched.
-    Caller holds the retention lock and supplies authenticated live status.
-    """
+    """Replace an absent legacy rollback selection with authenticated current metadata."""
     root = Path(root).absolute()
     if root.resolve() != root or not re.fullmatch(r'[A-Za-z0-9._-]+', slug):
         raise RuntimeError('Rollback repair requires canonical storage and marker scope')
     rollback = root / 'rollback' / (slug + '.app-path')
-    if rollback.is_symlink() or rollback.parent.resolve() != rollback.parent or not rollback.is_file():
+    original = marker_snapshot(rollback)
+    if original is None:
         raise RuntimeError('Rollback repair requires an existing regular marker')
-    original = rollback.read_bytes()
-    missing = Path(original.decode().strip())
+    missing = Path(original[1].decode().strip())
     missing_id = immutable_generation_id(root, missing)
-    if (not missing_id or missing.parent.exists() or missing.parent.is_symlink()
-            or missing.parent.parent.resolve() != missing.parent.parent):
-        raise RuntimeError('Rollback payload is not an entirely disappeared immutable generation')
+    if not missing_id:
+        raise RuntimeError('Rollback payload is not an immutable managed generation')
+    def assert_missing():
+        if (missing.parent.exists() or missing.parent.is_symlink()
+                or missing.parent.parent.resolve() != missing.parent.parent):
+            raise RuntimeError('Rollback payload is not an entirely disappeared immutable generation')
+    assert_missing()
+    supervisor = (status or {}).get('supervisor') or {}
+    generations = supervisor.get('generations') or {}
+    active = generations.get(expected_id) or {}
+    app = Path(active.get('appPath') or '')
+    current = root / 'current' / (slug + '.app-path')
+    return authenticated_current_handoff(root, slug, app, status, expected_id,
+                                         get_status=get_status, verify=verify,
+                                         originals={current: marker_snapshot(current), rollback: original},
+                                         source_guard=assert_missing)
 
-    def assert_source(value):
-        supervisor = (value or {}).get('supervisor') or {}
-        generations = supervisor.get('generations') or {}
-        active = generations.get(expected_id) or {}
-        app = Path(active.get('appPath') or '')
-        health = active.get('lastHealth') or {}
-        if (supervisor.get('activeGenerationId') != expected_id or active.get('status') != 'ready'
-                or not immutable_generation_id(root, app) or app.resolve() != app
-                or any(health.get(key) is not True for key in ('ok', 'mainOk', 'remoteOk'))):
-            raise RuntimeError('Rollback repair requires the exact healthy immutable active app')
-        proved = any(
-            missing_id in (generation.get('deployCleanup') or {}).get('generationIds', [])
-            and missing_id in (generation.get('deployCleanup') or {}).get('verifiedGenerationIds', [])
-            for generation in generations.values())
-        if not proved:
-            raise RuntimeError('Disappeared rollback lacks verified retirement evidence')
-        if rollback.read_bytes() != original or missing.parent.exists() or missing.parent.is_symlink():
-            raise RuntimeError('Rollback state changed during repair')
-        return app
-
-    app = assert_source(status)
-    if assert_source(get_status()) != app:
-        raise RuntimeError('Active recovery source changed')
-    identity = verify(app)
-    generation_id = immutable_generation_id(root, app)
-    recovery = root / 'recovery' / generation_id
-    if recovery.resolve() != recovery:
-        raise RuntimeError('Recovery storage must not contain symlink ancestors')
-    recovery.mkdir(parents=True, exist_ok=True)
-    snapshot = recovery / 'Aglit AI.app'
-    if snapshot.is_symlink():
-        raise RuntimeError('Recovery payload must not be a symlink')
-    if not snapshot.exists():
-        temporary = recovery / ('.copy-' + str(os.getpid()))
-        if temporary.exists() or temporary.is_symlink():
-            raise RuntimeError('Recovery copy already exists; inspect before retrying')
-        try:
-            clone_controller_bundle(app, temporary)
-            if verify(temporary) != identity or verify(app) != identity:
-                raise RuntimeError('Recovery payload changed while copying')
-            os.rename(temporary, snapshot)
-        finally:
-            if temporary.exists():
-                shutil.rmtree(temporary)
-    if verify(snapshot) != identity or assert_source(get_status()) != app:
-        raise RuntimeError('Recovery source or signed snapshot changed')
-    atomic_write(recovery / 'receipt.json', json.dumps({
-        'generationId': generation_id, 'sourceGenerationId': expected_id,
-        'sourceAppPath': str(app), 'replacedRollbackGenerationId': missing_id,
-        **identity}).encode())
-    if assert_source(get_status()) != app or verify(app) != identity:
-        raise RuntimeError('Active recovery source changed before marker commit')
-    atomic_write(rollback, (str(snapshot) + '\n').encode())
-    return str(snapshot)
 
 
 def record_routed_current(root, slug, app_path, expected_id, *, get_status,
@@ -574,25 +471,20 @@ def record_routed_current(root, slug, app_path, expected_id, *, get_status,
 
 def reconcile_missing_legacy_markers(root, slug, status, expected_id, *,
                                      get_status, verify=signed_bundle_identity):
-    """Repair absent historical restart selections after an exact completed promotion.
-
-    Historical retirement receipts may no longer exist. This explicit maintenance
-    operation only repairs markers for entirely absent immutable bundles; it never
-    deletes a payload, changes cleanup receipts or retires a process.
-    """
+    """Settle absent historical selections without retaining a cold app copy."""
     root = Path(root).absolute()
     if root.resolve() != root or not re.fullmatch(r'[A-Za-z0-9._-]+', slug):
         raise RuntimeError('Legacy reconciliation requires canonical marker scope')
     active = (status.get('supervisor') or {}).get('generations', {}).get(expected_id) or {}
     app = Path(active.get('appPath') or '')
-    originals = {}
-    absent = set()
+    originals, absent = {}, []
     for group in ('current', 'rollback'):
         marker = root / group / (slug + '.app-path')
-        if marker.is_symlink() or marker.parent.resolve() != marker.parent or not marker.is_file():
+        original = marker_snapshot(marker)
+        if original is None:
             raise RuntimeError('Legacy reconciliation requires existing regular markers')
-        originals[marker] = marker.read_bytes()
-        payload = Path(originals[marker].decode().strip())
+        originals[marker] = original
+        payload = Path(original[1].decode().strip())
         if payload.exists():
             if group == 'current' and payload != app:
                 raise RuntimeError('Legacy current selection still exists; use normal promotion')
@@ -602,59 +494,15 @@ def reconcile_missing_legacy_markers(root, slug, status, expected_id, *,
         if (not immutable_generation_id(root, payload) or payload.parent.exists()
                 or payload.parent.is_symlink() or payload.parent.parent.resolve() != payload.parent.parent):
             raise RuntimeError('Legacy payload is not an entirely absent immutable generation')
-        absent.add(marker)
+        absent.append(payload)
+    def assert_missing():
+        if any(payload.exists() or payload.parent.exists() or payload.parent.is_symlink()
+               for payload in absent):
+            raise RuntimeError('Legacy payload reappeared during reconciliation')
+    return authenticated_current_handoff(root, slug, app, status, expected_id,
+                                         get_status=get_status, verify=verify,
+                                         originals=originals, source_guard=assert_missing)
 
-    def assert_source(value):
-        verified_cleanup(value, expected_id, app)
-        generation = value['supervisor']['generations'][expected_id]
-        health = generation.get('lastHealth') or {}
-        if (immutable_generation_id(root, app) != expected_id or app.resolve() != app
-                or any(health.get(key) is not True for key in ('ok', 'mainOk', 'remoteOk'))):
-            raise RuntimeError('Legacy reconciliation requires the exact healthy immutable active app')
-        for marker, original in originals.items():
-            if marker.is_symlink() or marker.read_bytes() != original:
-                raise RuntimeError('Legacy marker changed during reconciliation')
-            payload = Path(original.decode().strip())
-            if marker in absent and (payload.exists() or payload.parent.exists()):
-                raise RuntimeError('Legacy payload reappeared during reconciliation')
-    assert_source(status)
-    assert_source(get_status())
-    identity = verify(app)
-    rollback = root / 'rollback' / (slug + '.app-path')
-    if not Path(originals[rollback].decode().strip()).exists():
-        identity = verify(app)
-        recovery = root / 'recovery' / expected_id
-        if recovery.resolve() != recovery:
-            raise RuntimeError('Recovery storage must not contain symlinks')
-        recovery.mkdir(parents=True, exist_ok=True)
-        snapshot = recovery / 'Aglit AI.app'
-        if snapshot.is_symlink():
-            raise RuntimeError('Recovery payload must not be a symlink')
-        if not snapshot.exists():
-            temporary = recovery / ('.copy-' + str(os.getpid()))
-            if temporary.exists() or temporary.is_symlink():
-                raise RuntimeError('Recovery copy already exists')
-            try:
-                clone_controller_bundle(app, temporary)
-                if verify(temporary) != identity or verify(app) != identity:
-                    raise RuntimeError('Signed recovery source changed')
-                os.rename(temporary, snapshot)
-            finally:
-                if temporary.exists():
-                    shutil.rmtree(temporary)
-        if verify(snapshot) != identity or verify(app) != identity:
-            raise RuntimeError('Independent signed recovery payload failed verification')
-        assert_source(get_status())
-        atomic_write(recovery / 'receipt.json', json.dumps({
-            'generationId': expected_id, 'sourceGenerationId': expected_id,
-            'sourceAppPath': str(app), 'legacyMarkerReconciliation': True, **identity}).encode())
-        assert_source(get_status())
-        atomic_write(rollback, (str(snapshot) + '\n').encode())
-        originals[rollback] = rollback.read_bytes()
-        absent.discard(rollback)
-    assert_source(get_status())
-    atomic_write(root / 'current' / (slug + '.app-path'), (str(app) + '\n').encode())
-    return str(app)
 
 
 def validate_rollback_payload(root, rollback, app_path, retired_ids):
@@ -699,6 +547,8 @@ def verified_cleanup(promotion_status, expected_active_id, app_path):
 
 def marker_snapshot(marker):
     """Bind an original private marker before a compare-bound metadata transition."""
+    if marker.parent.resolve() != marker.parent:
+        raise RuntimeError('Deployment marker parent must remain canonical')
     try:
         before = marker.lstat()
     except FileNotFoundError:
@@ -724,7 +574,7 @@ def assert_marker_snapshot(marker, original):
 
 
 def record_current(root, slug, app_path, *, promotion_status=None, expected_active_id=None,
-                   get_status=None):
+                   get_status=None, expected_marker_snapshots=None):
     """Record current only; authenticated complete promotion releases old rollback metadata."""
     root = Path(root).absolute()
     if root.resolve() != root or root.is_symlink():
@@ -754,6 +604,8 @@ def record_current(root, slug, app_path, *, promotion_status=None, expected_acti
     if marker.is_symlink() or rollback.is_symlink():
         raise RuntimeError("Deployment markers must not be symlinks")
     originals = {path: marker_snapshot(path) for path in (marker, rollback)}
+    if expected_marker_snapshots is not None and originals != expected_marker_snapshots:
+        raise RuntimeError('Original repair markers changed before authenticated current recording')
 
     def assert_current():
         fresh = get_status()
@@ -888,6 +740,121 @@ def recovery_receipt(root, candidate):
         raise RuntimeError('Recovery app differs from its signed receipt')
     assert_marker_snapshot(candidate / 'receipt.json', original)
     return original
+
+
+def verified_serving_current(root, status, *, verify=controller_bundle_identity):
+    """Bind completed process retirement to the actual signed serving build."""
+    import math
+    root = Path(root).absolute()
+    supervisor = (status or {}).get('supervisor') or {}
+    generation_id = supervisor.get('activeGenerationId')
+    generation = (supervisor.get('generations') or {}).get(generation_id) or {}
+    app = Path(generation.get('appPath') or '')
+    if (root.resolve() != root or immutable_generation_id(root, app) != generation_id
+            or app.resolve() != app):
+        raise RuntimeError('Serving proof requires the exact canonical immutable active app')
+    verified_cleanup(status, generation_id, app)
+    health = generation.get('lastHealth') or {}
+    proof = generation.get('deployServing') or {}
+    verified_at = proof.get('verifiedAt')
+    def health_is_fresh():
+        # Same 10 second pinned health window as RuntimeGenerationSupervisor; checkedAt
+        # is Date.now() epoch milliseconds. A fresh GET may carry an old probe.
+        checked_at = health.get('checkedAt')
+        return (not isinstance(checked_at, bool) and isinstance(checked_at, (int, float))
+                and math.isfinite(checked_at) and checked_at > 0
+                and 0 <= time.time() * 1000 - checked_at <= 10_000)
+    if (not health_is_fresh() or generation.get('desktopCaptureReady') is not True
+            or any(health.get(key) is not True for key in ('ok', 'mainOk', 'remoteOk'))
+            or proof.get('generationId') != generation_id or proof.get('appPath') != str(app)
+            or not all(isinstance(proof.get(key), str) and proof[key] for key in ('fingerprint', 'gitCommit'))
+            or isinstance(verified_at, bool) or not isinstance(verified_at, (int, float))
+            or not math.isfinite(verified_at) or verified_at <= 0):
+        raise RuntimeError('Healthy current serving proof is incomplete')
+    identity = verify(app)
+    roots = [app / 'Contents/Resources' / name / 'dist-electron/desktop-app'
+             for name in ('app.asar.unpacked', 'app')]
+    manifest = next((path / 'build-info.json' for path in roots
+                     if (path / 'build-info.json').is_file()), None)
+    if manifest is None:
+        raise RuntimeError('Current signed build manifest is unavailable')
+    raw = clone_source_bytes(manifest, 16 * 1024**2)
+    build = json.loads(raw)
+    if (hashlib.sha256(raw).hexdigest() != identity.get('manifestSha256')
+            or any(build.get(key) != proof[key] for key in ('fingerprint', 'gitCommit'))):
+        raise RuntimeError('Current serving proof differs from admitted app build bytes')
+    if not health_is_fresh():
+        raise RuntimeError('Current health proof aged during signed build inspection')
+    return {'generationId': generation_id, 'appPath': str(app),
+            'fingerprint': proof['fingerprint'], 'gitCommit': proof['gitCommit'],
+            'manifestSha256': identity['manifestSha256']}
+
+
+def finalize_completed_current_markers(root, *, get_status, verify=controller_bundle_identity):
+    """Retry exact current metadata handoff after the original late process drain.
+
+    Caller holds the existing retention flock and is outside an active deployment.
+    Different/paused selections and orphan rollback markers are never adopted.
+    """
+    root = Path(root).absolute()
+    def assert_idle():
+        if list(root.glob(".guest-deploy-lock-*")):
+            raise BlockingIOError("Guest deployment in progress")
+    try:
+        assert_idle()
+        status = get_status()
+        admitted = verified_serving_current(root, status, verify=verify)
+        current = root / 'current'
+        if (current.resolve() != current or not current.is_dir()
+                or current.stat().st_uid != os.getuid() or current.stat().st_mode & 0o022
+                or current.stat().st_flags):
+            raise RuntimeError('Current marker directory is unavailable')
+        markers = sorted(current.glob('*.app-path'))
+        if not 0 < len(markers) <= 32:
+            raise RuntimeError('Current marker reconciliation bound reached')
+    except BlockingIOError:
+        return {'state': 'deferred', 'reason': 'deployment-in-progress', 'markers': []}
+    except Exception:
+        return {'state': 'deferred', 'reason': 'authenticated-completed-current-proof-unavailable', 'markers': []}
+    results = []
+    app = Path(admitted['appPath'])
+    for marker in markers:
+        slug = marker.name[:-len('.app-path')]
+        try:
+            assert_idle()
+            if not re.fullmatch(r'[A-Za-z0-9._-]+', slug):
+                raise RuntimeError('Unknown marker scope')
+            original = marker_snapshot(marker)
+            if original is not None and original[0][2] & 0o077:
+                raise RuntimeError('Original current marker is not private')
+            selected = (str(app).encode(), (str(app) + '\n').encode())
+            if original is None or original[1] not in selected:
+                results.append({'slug': slug, 'action': 'protected', 'reason': 'different-current-selection'})
+                continue
+            rollback = root / 'rollback' / marker.name
+            rollback_original = marker_snapshot(rollback)
+            if rollback_original is not None and rollback_original[0][2] & 0o077:
+                raise RuntimeError('Original rollback marker is not private')
+            if rollback_original is None:
+                results.append({'slug': slug, 'action': 'unchanged', 'reason': 'no-legacy-rollback-marker'})
+                continue
+            originals = {marker: original, rollback: rollback_original}
+            def fresh_status():
+                assert_idle()
+                value = get_status()
+                if verified_serving_current(root, value, verify=verify) != admitted:
+                    raise RuntimeError('Actual current serving identity changed during finalization')
+                assert_idle()
+                return value
+            record_current(root, slug, app, promotion_status=status,
+                           expected_active_id=admitted['generationId'], get_status=fresh_status,
+                           expected_marker_snapshots=originals)
+            results.append({'slug': slug, 'action': 'finalized', 'reason': 'exact-completed-current-handoff'})
+        except BlockingIOError:
+            results.append({'slug': slug, 'action': 'protected', 'reason': 'deployment-in-progress'})
+        except Exception:
+            results.append({'slug': slug, 'action': 'protected', 'reason': 'original-selection-or-serving-proof-changed'})
+    return {'state': 'observed', 'markers': results}
 
 
 def prune(root, *, apply=False, keep=0, min_age_seconds=3600, homes=None,
@@ -1204,6 +1171,8 @@ def main():
         def collect():
             with (root / ".generation-retention.lock").open("a") as lock:
                 fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                print(json.dumps({'currentMarkerFinalization': finalize_completed_current_markers(
+                    root, get_status=lambda: read_supervisor_status(args.supervisor_port))}), flush=True)
                 return prune(root, apply=True, keep=args.keep, min_age_seconds=args.min_age_seconds,
                              include_retired_artifacts=args.include_retired_artifacts)
         scheduled_collection(root, collect)
@@ -1254,13 +1223,17 @@ def main():
             get_status = lambda: read_supervisor_status(args.supervisor_port)
             snapshot = repair_missing_rollback(root, args.slug, get_status(),
                                                args.expected_active_id, get_status=get_status)
-            print(json.dumps({'rollbackSnapshot': snapshot, 'promotionFinalized': False}))
+            print(json.dumps({'rollbackSnapshot': None, 'currentAppPath': snapshot,
+                              'rollbackRetained': False, 'promotionFinalized': False}))
             return
         source_audit = None
         if args.demo_source_audit_base64:
             namespace = {'__name__': 'managed_demo_isolation'}
             exec(compile(base64.b64decode(args.demo_source_audit_base64), '<demo-audit>', 'exec'), namespace)
             source_audit = namespace['audit_bundle']
+        if args.apply and not args.during_deploy:
+            print(json.dumps({'currentMarkerFinalization': finalize_completed_current_markers(
+                root, get_status=lambda: read_supervisor_status(args.supervisor_port))}), flush=True)
         results = prune(root, apply=args.apply, keep=args.keep, min_age_seconds=args.min_age_seconds,
                         source_audit=source_audit, during_deploy=args.during_deploy,
                         include_retired_artifacts=args.include_retired_artifacts)

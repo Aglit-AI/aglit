@@ -19,8 +19,11 @@ const {dispatchReservation,supportsDispatchReservation} = require('./package-cd-
 const {runCapacityStatus,readCapacityOwnership}=require('./package-cd-capacity-status.cjs');
 const {preserveClosedFailure}=require('./package-cd-failed-build.cjs');
 const controller=require('./package-cd-controller.cjs');
-const {mobileReleaseCapability,mobileDeploymentArguments}=require('./package-cd-mobile.cjs');
+const {mobileReleaseCapability,reportingMobileReleaseCapability,mobileDeploymentArguments}=require('./package-cd-mobile.cjs');
+const {readMobileCandidate}=require('./package-cd-mobile-candidate.cjs');
 const {storeObservations}=require('./package-cd-store-observations.cjs');
+const mobileCadence=require('./package-cd-mobile-cadence.cjs').createMobileCadence();
+const macHost=require('./package-cd-host-mac.cjs');
 const exec = promisify(execFile);
 let workerMode = false;
 
@@ -44,7 +47,8 @@ function configAt(file) {
   if (config.targets.length > 32) throw Error('At most 32 package targets');
   const ids = new Set(), directories = new Set();
   for (const target of config.targets) {
-    object(target, ['id', 'directory', 'package', 'stages', 'platform', 'inputs', 'buildScript', 'rootScriptScope'], 'CD target');
+    object(target, ['id', 'directory', 'package', 'stages', 'platform', 'inputs', 'buildScript', 'rootScriptScope', 'nativeBuildInput'], 'CD target');
+    macHost.setting(target);
     if (!/^[a-z0-9][a-z0-9-]{0,63}$/.test(target.id || '') || ids.has(target.id)) throw Error('Target IDs must be unique lowercase names');
     if (!path.isAbsolute(target.directory || '') || directories.has(path.resolve(target.directory))) throw Error('Each target needs its own absolute source directory');
     if (!/^packages\/[a-z0-9-]+(?:\/[a-z0-9-]+)?$/.test(target.package || '')) throw Error('Invalid package directory');
@@ -73,9 +77,13 @@ function write(file, value) {
   fs.writeFileSync(temporary, `${JSON.stringify(value, null, 2)}\n`, { mode: 0o600 });
   fs.renameSync(temporary, file);
 }
-async function run(directory, args, sourceCommit, stateDirectory, onCommand, nativeInstallPackage, uncachedWebBuild = false) {
+async function run(directory, args, sourceCommit, stateDirectory, onCommand, nativeInstallPackage, uncachedWebBuild = false, hostContext) {
   const command = nativePackageManager('pnpm');
   const options = { cwd: directory, stdio: 'inherit', shell: false, env: { ...process.env, NX_DAEMON:'false', AGLIT_PACKAGE_CD_SOURCE_COMMIT: sourceCommit } };
+  if(hostContext) {
+    await hostContext.admission.verify();
+    options.env={...(hostContext.environment??macHost.buildEnvironment(options.env,hostContext.admission)),NX_DAEMON:'false',AGLIT_PACKAGE_CD_SOURCE_COMMIT:sourceCommit};
+  }
   if (uncachedWebBuild) options.env.NX_SKIP_NX_CACHE = 'true';
   if (nativeInstallPackage) {
     if (!['desktop-app','public-api','web-app'].includes(nativeInstallPackage)) throw Error('Native package install scope required');
@@ -170,10 +178,22 @@ async function writeReport(config) {
   // Reporting is best effort: no reporting error may alter or replay a release.
   try {
     const mobileReaderReady=deployedReaderIncludes(config,'74fb272023a5ae725dc2b93a8664474c7bdab38b');
+    const mobileCandidateReaderReady=deployedReaderIncludes(config,'63b15a29d39f19c0d88d247f8fda3543ce72c804');
     const mobileStores=await storeObservations(config,deployedReaderIncludes(config,'3078e71a437607bb3e1e29c74316ba0ad58b8629'));
-    const targets = config.targets.filter(target => !target.platform || target.platform === process.platform).map(target => {
-      const current = targetContext(config,target), file = current.stateFile;
-      const state = fs.existsSync(file) ? JSON.parse(fs.readFileSync(file, 'utf8')) : {};
+    const targets = await Promise.all(config.targets.filter(target => !target.platform || target.platform === process.platform).map(async target => {
+      let current = targetContext(config,target), file = current.stateFile;
+      let bytes = fs.existsSync(file) ? fs.readFileSync(file, 'utf8') : '{}', state = JSON.parse(bytes);
+      let candidate;
+      if(mobileReaderReady && mobileCandidateReaderReady && reportingMobileReleaseCapability(current.target,state.sha,state)) {
+        candidate=await readMobileCandidate(current.target,state.sha,state);
+        // Artifact hashing may overlap a new occurrence, including another
+        // build at the same source. Project its latest state without borrowing
+        // the older occurrence's candidate identity.
+        const latest=targetContext(config,target), latestBytes=fs.existsSync(latest.stateFile)?fs.readFileSync(latest.stateFile,'utf8'):'{}';
+        if(latest.stateFile!==file || latestBytes!==bytes) {
+          current=latest;file=current.stateFile;bytes=latestBytes;state=JSON.parse(bytes);candidate=undefined;
+        }
+      }
       const value = { id: target.id, packageName: reportPackageName(target, state), phase: state.phase || 'not-run', stages: target.stages, gateObservations: gateReports.get(target.id) || state.gateObservations || [], completedStages: state.completedStages || [] };
       const ownership=dispatchJournal?.snapshot(dispatch.canonicalPackageOwner(target)).active;
       if(ownership && ['held','interrupted'].includes(ownership.status)) {
@@ -185,12 +205,14 @@ async function writeReport(config) {
       if (recoveryAvailable.has(target.id)) { value.recoverySupported = true; value.recoveryVersion = 2; }
       if (state.recovery !== undefined) value.recovery = state.recovery;
       if(mobileReaderReady) {
-        const capability=mobileReleaseCapability(current.target,state.sha);
-        if(capability)value.mobileRelease=capability;
+        const capability=reportingMobileReleaseCapability(current.target,state.sha,state);
+        if(capability)value.mobileRelease={...capability,...(candidate?.sourceCommit===state.sha?{candidate}:{})};
       }
       for (const [output, input] of Object.entries({sourceCommit:'sha',deployedCommit:'deployedSha',observedCommit:'observedSha',stage:'stage',startedAt:'startedAt',completedAt:'completedAt',failedAt:'failedAt',checkedAt:'checkedAt'})) if (state[input] !== undefined) value[output] = state[input];
+      const mobileWait=mobileCadence.waiting(target.id);
+      if(mobileWait && !ownership){value.phase='waiting';value.stage=mobileWait.stage;}
       return value;
-    });
+    }));
     const body = JSON.stringify(parsePackageCdReport(JSON.stringify({ reportedAt: new Date().toISOString(), intervalSeconds: config.intervalSeconds, targets,...(mobileStores===undefined?{}:{mobileStores}) })));
     if(config.report.runner){
       parsePackageCdRunnerReport(body);
@@ -288,7 +310,7 @@ async function readBuildCurrent(config, target) {
 }
 function releaseSignature(config, target) {
   const buildScript = target.buildScript ?? 'build', rootScriptScope = target.rootScriptScope ?? 'all';
-  return JSON.stringify([target.package, path.resolve(target.directory), config.branch, target.stages, target.inputs || [], ...(buildScript === 'build' ? [] : [buildScript]), ...(rootScriptScope === 'all' ? [] : [{ rootScriptScope }])]);
+  return JSON.stringify([target.package, path.resolve(target.directory), config.branch, target.stages, target.inputs || [], ...(buildScript === 'build' ? [] : [buildScript]), ...(rootScriptScope === 'all' ? [] : [{ rootScriptScope }]),...(target.nativeBuildInput===undefined?[]:[{nativeBuildInput:target.nativeBuildInput}])]);
 }
 async function release(config, target, retry, stopped, recovery = {}) {
   const directory = target.directory;
@@ -339,6 +361,17 @@ async function release(config, target, retry, stopped, recovery = {}) {
   // Observe even idle/unaffected targets, without creating a pending release.
   state.gateObservations = await Promise.all(['build', ...target.stages].map(stage => readGate(config, target, stage)));
   await save();
+  let hostAdmission;
+  if(macHost.applicable(target)) {
+    try {hostAdmission=await macHost.admit(target);}
+    catch {
+      // Preserve the existing selector and admitted artifacts. Missing genuine
+      // inputs cannot start an install or pin an unrelated new source.
+      state={...state,id:target.id,package:target.package,packageName:'@aglit-ai/host-app',signature,phase:'waiting',stage:resuming?state.stage||target.stages.find(stage=>!state.completedStages?.includes(stage))||target.stages[0]:'build',...(!resuming?{capacityBeforeFetch:true}:{}),error:'Mac Host qualified native build inputs are unavailable or changed'};
+      await save();return result();
+    }
+    if(resuming&&!pendingBuild&&state.nativeBuildInputSha256!==hostAdmission.identity)throw Error('Retained Mac Host native inputs changed after the admitted build');
+  }
   if (git(directory, ['status', '--porcelain', '--untracked-files=normal'])) throw Error(`${target.id}: source directory has uncommitted files`);
   // Check before source fetch/checkout writes as well as every package command.
   try { storage.assertCapacity(storage.configuration(directory, config.stateDirectory)); }
@@ -362,14 +395,16 @@ async function release(config, target, retry, stopped, recovery = {}) {
     }
   }
   const sha = git(directory, ['rev-parse', 'HEAD']);
+  const hostContext=hostAdmission?{admission:hostAdmission,environment:undefined}:undefined;
   if (!resuming && !recovery.sourceCommit && sha !== (recovery.packageSourceCommit||git(directory, ['rev-parse', 'FETCH_HEAD']))) throw Error('Dedicated checkout differs from the admitted integrated source');
   if (resuming && state.sha !== sha) throw Error('Pending deployment source changed; inspect it before retrying');
   recovery.onSource?.(sha,target.id);
-  if (!retry && state.observedSha === sha && state.signature === signature && state.phase === 'idle') return result();
+  const nativeInputsChanged=hostAdmission!==undefined&&state.nativeBuildInputSha256!==hostAdmission.identity;
+  if (!retry && state.observedSha === sha && state.signature === signature && state.phase === 'idle'&&!nativeInputsChanged) return result();
   const pkg = manifest(directory, target.package, buildScript);
   state.packageName = pkg.name;
   for (const stage of target.stages) if (!pkg.scripts[stage === 'default' ? 'deploy' : `deploy:${stage}`]) throw Error(`${target.package} has no deploy command for ${stage}`);
-  const changed = state.signature !== signature || affected(directory, target.package, state.deployedSha, sha, target.inputs, rootScriptScope);
+  const changed = nativeInputsChanged || state.signature !== signature || affected(directory, target.package, state.deployedSha, sha, target.inputs, rootScriptScope);
   if (!resuming && !retry && !changed) {
     state = { ...state, observedSha: sha, signature, phase: 'idle', checkedAt: new Date().toISOString() };
     await save(); return result();
@@ -395,7 +430,16 @@ async function release(config, target, retry, stopped, recovery = {}) {
         return true;
       };
       const filter = `${pkg.name}...`;
-      if (!sameInstall(state.dependencyInstall, installSnapshot(directory, filter))) {
+      if(hostAdmission) {
+        if(!await admitBuild())return result();
+        await hostAdmission.verify();
+        state.nativeBuildInputSha256=hostAdmission.identity;await save();
+        hostContext.environment=await macHost.dependencies({source:directory,revision:sha,stateDirectory:config.stateDirectory,environment:macHost.buildEnvironment(process.env,hostAdmission),run:async(command,args,options)=>{
+          if(stopped())throw Error('Mac Host dependency admission stopped');
+          await hostAdmission.verify();
+          await storage.run(command,args,options,storage.configuration(directory,config.stateDirectory),onCommand);
+        }});
+      }else if (!sameInstall(state.dependencyInstall, installSnapshot(directory, filter))) {
         delete state.dependencyInstall; await save();
         if (!await admitBuild()) return result();
         await run(directory, ['--filter', filter, 'install', '--frozen-lockfile'], sha, config.stateDirectory, onCommand, recovery.nativeInstall === true ? path.posix.basename(target.package) : undefined);
@@ -405,7 +449,7 @@ async function release(config, target, retry, stopped, recovery = {}) {
       if (stopped()) { state.phase = 'waiting'; await save(); return result(); }
       if (!await admitBuild()) return result();
       console.log(`${target.id}: ${buildScript} ${sha}`);
-      await run(directory, ['--dir', target.package, 'run', buildScript], sha, config.stateDirectory, onCommand, undefined, recovery.webBuildFromSource === true);
+      await run(directory, ['--dir', target.package, 'run', buildScript], sha, config.stateDirectory, onCommand, undefined, recovery.webBuildFromSource === true,hostContext);
       if (recovery.stage === 'build') recoveredStage = true;
       state.phase = 'ready'; delete state.stage; await save();
     }
@@ -420,6 +464,23 @@ async function release(config, target, retry, stopped, recovery = {}) {
         state.phase = gate.enabled === false ? 'paused' : 'waiting'; state.stage = stage; await save(); return result();
       }
       if (stopped()) return result();
+      if(target.package==='packages/mobile-app'&&target.buildScript==='build:ios'&&stage==='production'){
+        const capability=mobileReleaseCapability(target,sha);
+        if(!capability||JSON.stringify(target.stages)!==JSON.stringify([capability.stagingStage,capability.productionStage])){
+          state.phase='waiting';state.stage=stage;await save();return result();
+        }
+        const observed=await mobileCadence.observe(config,target,state,{production:true});
+        if(!observed.eligible){state.phase='waiting';state.stage=stage;await save();return result();}
+        const currentGate=await readGate(config,target,stage);
+        state.gateObservations=[...state.gateObservations.filter(value=>value.stage!==stage),currentGate];
+        if(stopped()||currentGate.enabled!==true){state.phase=currentGate.enabled===false?'paused':'waiting';state.stage=stage;await save();return result();}
+        if(observed.selected){
+          state.mobileProductionObservation={...observed.candidate,versionId:observed.versionId,buildId:observed.buildId,state:observed.state,checkedAt:observed.checkedAt};
+          state.completedStages.push(stage);state.phase='ready';
+          if(recovery.stage===stage)recoveredStage=true;
+          await save();continue;
+        }
+      }
       let deploymentArguments;
       try {deploymentArguments=mobileDeploymentArguments(target,sha,stage);}
       catch(error) {
@@ -429,7 +490,7 @@ async function release(config, target, retry, stopped, recovery = {}) {
       state.phase = 'deploying'; state.stage = stage; write(statusFile, state);
       console.log(`${target.id}: deploy ${stage} ${sha}`);
       // Start directly after the fresh gate read; status publication cannot delay admission.
-      const [command] = await Promise.allSettled([run(directory, ['--dir', target.package, 'run', stage === 'default' ? 'deploy' : `deploy:${stage}`,...deploymentArguments], sha, config.stateDirectory, onCommand), publishReport(config)]);
+      const [command] = await Promise.allSettled([run(directory, ['--dir', target.package, 'run', stage === 'default' ? 'deploy' : `deploy:${stage}`,...deploymentArguments], sha, config.stateDirectory, onCommand,undefined,false,hostContext), publishReport(config)]);
       if (command.status === 'rejected') throw command.reason;
       state.completedStages.push(stage); state.phase = 'ready'; delete state.legacyPublicationSettlement; await save();
       if (recovery.stage === stage) recoveredStage = true;
@@ -442,7 +503,16 @@ async function release(config, target, retry, stopped, recovery = {}) {
     delete state.error; delete state.stage; await save();
     return result();
   } catch (error) {
-    state.phase = error.nativeClosureUnconfirmed || state.phase === 'deploying' && error.packageCommandStarted !== false ? 'attention' : error.capacityReason ? 'waiting' : 'build-failed';
+    const verificationCommand = {
+      'packages/public-api': 'node infra/scripts/verify-production.cjs',
+      'packages/web-app': 'node scripts/verify-production.mjs',
+      'packages/model-proxy-service': 'node scripts/deploy-package.mjs --verify-production',
+    }[target.package];
+    const waitingForVerification = state.phase === 'deploying' && state.stage === 'verify-production' &&
+      verificationCommand !== undefined && pkg.scripts['deploy:verify-production'] === verificationCommand &&
+      !Object.hasOwn(pkg.scripts, 'predeploy:verify-production') && !Object.hasOwn(pkg.scripts, 'postdeploy:verify-production') &&
+      error.packageCommandClosed === true && error.nativeClosureUnconfirmed !== true;
+    state.phase = waitingForVerification ? 'waiting' : error.nativeClosureUnconfirmed || state.phase === 'deploying' && error.packageCommandStarted !== false ? 'attention' : error.capacityReason ? 'waiting' : 'build-failed';
     state.error = error.message; state.failedAt = new Date().toISOString();
     state.failureCommandClosed = error.nativeClosureUnconfirmed !== true && error.packageCommandClosed === true;
     await save();
@@ -540,8 +610,30 @@ async function runPass(config,targets,options,stopped,onSource,packageSourceComm
             currentContext=targetContext(config,originalTarget); file=currentContext.stateFile;
             await publishReport(config);
           }
+          // On-merge desired code publication takes priority over an unclaimed
+          // legacy Retry. Its raw request survives and can only become stale
+          // after a different admitted UUID/state exists; claimed work drains.
+          if(originalTarget.id==='public-api'&&originalTarget.package==='packages/public-api'&&currentContext.record?.status==='completed'&&failedBuild.phase==='attention'&&failedBuild.stage==='default'&&options['--retry']!==target.id&&workerAdmission){
+            const claimedRecovery=requestedRecovery&&(recoveryJournal.get(requestedRecovery.requestId)||recoveryJournal.claimed(requestedRecovery));
+            if(!claimedRecovery||!['running','deferred'].includes(claimedRecovery.status)){
+              if((await readGate(config,target,'build')).enabled!==true||stopped())continue;
+              storage.assertCapacity(storage.configuration(target.directory,config.stateDirectory));
+              let successor;
+              try{
+                successor=await freshBuild.admitLatestPublicationSuccessor({config,target:originalTarget,journal:buildJournal,signature:releaseSignature(config,originalTarget),recoveryJournal,packageSourceCommit,
+                  publish:()=>publishReport(config),assertOrdinaryClosedPredecessor:workerAdmission.assertClosedPublicationPredecessor,queuedRetry:requestedRecovery});
+              }finally{if(successor!==false){packageWorkAttempted=true;targetWorkAttempted=true;}}
+              currentContext=targetContext(config,originalTarget);file=currentContext.stateFile;
+              await publishReport(config);
+            }
+          }
           if (currentContext.record) {
             if (!['active','completed'].includes(currentContext.record.status)) continue;
+            if(currentContext.record.status==='completed' && currentContext.record.signature!==releaseSignature(config,originalTarget)) {
+              await freshBuild.adoptCompletedStagePlan({config,target:originalTarget,journal:buildJournal,
+                signatureFor:target=>releaseSignature(config,target),recoveryJournal,
+                assertClosedTargetSource:workerAdmission?.assertClosedTargetSource});
+            }
             currentContext=freshBuild.assertActive(config,originalTarget,buildJournal,releaseSignature(config,originalTarget));
             target=currentContext.target; file=currentContext.stateFile;
           }
@@ -608,6 +700,24 @@ async function observeHead(config,target) {
     const parts=stdout.trim().split(/\s+/);
     if(parts.length===2 && /^[a-f0-9]{40}$/.test(parts[0]) && parts[1]==='refs/heads/'+config.branch) return parts[0];
   } catch { /* Keep the last durable observation on a transport outage. */ }
+}
+async function admitMobileTargets(config,owner,targets,current,options){
+  if(owner!=='mobile-app')return targets.map(target=>target.id);
+  const source=current.pending?.source_commit??current.observed?.source_commit;
+  const eligible=await Promise.all(targets.map(async target=>{
+    const context=targetContext(config,target),file=context.stateFile;
+    const state=fs.existsSync(file)?JSON.parse(fs.readFileSync(file,'utf8')):{};
+    const [recovery,build]=await Promise.all([readRecovery(config,target),(!context.record||canRequeueBuild(context))?readBuildCurrent(config,target):undefined]);
+    const terminal=recovery.request&&state.recovery?.requestId===recovery.request.requestId&&['completed','blocked'].includes(state.recovery.status);
+    const control=options['--retry']===target.id||Boolean(recovery.request&&!terminal)||Boolean(build&&build.requestId!==context.record?.requestId);
+    if(!control&&(state.phase==='idle'&&state.observedSha===source&&state.signature===releaseSignature(config,context.target)&&target.stages.every(stage=>state.completedStages?.includes(stage))||state.phase==='build-failed'&&state.sha===source||state.phase==='attention')){
+      mobileCadence.clear(target.id);return null;
+    }
+    if(target.buildScript!=='build:ios')return target.id;
+    const production=state.stage==='production'||state.phase==='ready'&&state.completedStages?.some(stage=>['testflight','staging'].includes(stage));
+    return await mobileCadence.eligible(config,context.target,state,{production})?target.id:null;
+  }));
+  return eligible.filter(Boolean);
 }
 async function publishReadOnlyStatus(config,targets) {
   if(workerMode||buildJournal||dispatchJournal)throw Error('Stopped controller status owner required');
@@ -725,7 +835,18 @@ async function runMain(setInvocation) {
       },packageSourceCommit,
         {assertClosedPredecessor:source=>workerJournal.assertClosedPredecessor(workerBinding.owner,workerBinding.attemptId,source),
           assertOrdinaryClosedPredecessor:(source,targetId,failedAt)=>workerJournal.assertOrdinaryClosedPredecessor(workerBinding.owner,workerBinding.attemptId,source,targetId,failedAt),
+          assertClosedPublicationPredecessor:(source,targetId,failedAt)=>workerJournal.assertClosedPublicationPredecessor(workerBinding.owner,workerBinding.attemptId,source,targetId,failedAt),
+          assertClosedTargetSource:(source,targetId,completedAt)=>workerJournal.assertClosedTargetPredecessor(workerBinding.owner,workerBinding.attemptId,source,targetId,completedAt),
           noteTargetMetadataOnly:targetId=>workerJournal.noteTargetMetadataOnly(workerBinding.owner,workerBinding.attemptId,targetId)});
+      if(!outcome.nativeHeld&&workerBinding.owner==='mobile-app'&&targets.length===1&&['build:ios','build:android'].includes(targets[0].buildScript)){
+        // The fixed --target selector excluded the other native platform from
+        // every preparation/recovery/release path in this held worker. Preserve
+        // that positive no-work fact so a sibling's closed build can progress
+        // after Apple review without mistaking Android work for iOS work.
+        for(const target of config.targets.filter(target=>target.package==='packages/mobile-app'&&(!target.platform||target.platform===process.platform)&&['build:ios','build:android'].includes(target.buildScript)&&target.buildScript!==targets[0].buildScript)){
+          workerJournal.noteTargetMetadataOnly(workerBinding.owner,workerBinding.attemptId,target.id);
+        }
+      }
       // This receipt is written while the package lease is still held and only
       // after all awaited command/cleanup paths have returned. It says nothing
       // about publication success; per-target state remains authoritative.
@@ -737,6 +858,7 @@ async function runMain(setInvocation) {
       let failed=false;
       const workerArgs=['--target','--retry'].flatMap(key=>options[key]?[key,options[key]]:[]);
       dispatcher=dispatch.createPackageDispatcher({configPath,scriptPath:__filename,stateDirectory:config.stateDirectory,targets,intervalMs:config.intervalSeconds*1000,workerArgs,workerEnv:base=>reservation.workerEnv(base),
+        admit:(owner,configured,current)=>admitMobileTargets(config,owner,configured,current,options),
         observe:async journal=>{
           await Promise.all([...new Set(targets.map(dispatch.canonicalPackageOwner))].map(async owner=>{
             const target=targets.find(item=>dispatch.canonicalPackageOwner(item)===owner),sha=await observeHead(config,target);
@@ -774,7 +896,7 @@ async function runMain(setInvocation) {
     if(heartbeat!==undefined)clearInterval(heartbeat);
     process.off('SIGTERM',stop);process.off('SIGINT',stop);
     try{if(dispatcher){await dispatcher.drain();await dispatcher.close();}await reportPending;}
-    finally{try{buildJournal?.close();buildJournal=undefined;dispatchJournal=undefined;workerJournal?.close();}finally{lane?.close();serialLockHeld=false;lock?.close();reservation?.close();}}
+    finally{try{buildJournal?.close();buildJournal=undefined;dispatchJournal=undefined;workerJournal?.close();}finally{lane?.close?.();serialLockHeld=false;lock?.close();reservation?.close();}}
   }
 }
 if (require.main === module) main().catch(error => { console.error(error.message); process.exitCode = 1; });

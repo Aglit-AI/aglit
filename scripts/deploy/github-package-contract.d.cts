@@ -1,10 +1,10 @@
 export type ReleaseAsset = Readonly<{name:string;size:number;sha256:string;sha512:string}>;
 export type ReleaseReceipt = Readonly<{
-  kind:'aglit-github-release-v1';package:'host-app'|'desktop-app';platform:'mac'|'win';
+  kind:'aglit-github-release-v1';platform:'mac'|'win';
   version:string;sourceCommit:string;assets:readonly ReleaseAsset[];
   publisher?:Readonly<{subject:string;certificateThumbprint:string}>;
   windowsSigningPolicy?:'unsigned-user-accepted';
-}>;
+} & ({package:'host-app';hostUpdateProtocol:'warm-generation-v1'} | {package:'desktop-app';hostUpdateProtocol?:never})>;
 export function assetNames(version:string,platform:string,packageName?:string):string[];
 export function releaseAssetNames(version:string,platform:string,packageName?:string):string[];
 export function parseReceipt(value:unknown):ReleaseReceipt;

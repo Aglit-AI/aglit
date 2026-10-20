@@ -4396,6 +4396,15 @@ html.aglit-mobile-webview-embed
   background: #f3f4f7 !important;
 }
 
+/* The native bridge lays the preview and composer out as a column. A fitted
+   preview can leave spare height above the keyboard; keep that space above
+   the composer, including after the visual viewport shrinks. */
+html.aglit-mobile-webview-embed:not([data-aglit-mobile-stream-fullscreen='true'])
+  .aglit-new-chat-desktop-frame.has-stream-surface:not(.is-remote-launched-desktop)
+  .aglit-new-chat-composer-dock {
+  margin-top: auto;
+}
+
 /* The native WebView fills the screen behind the system navigation area.
    Reserve only the native safe inset; it drops to zero as Android opens its
    keyboard, keeping the flex composer directly above the keys. */
@@ -4405,8 +4414,11 @@ html.aglit-mobile-webview-embed
     padding-bottom: var(--aglit-native-safe-area-bottom, 0px);
   }
 
-  /* Keep the composer inside the visible iOS WebView above the home bar. */
-  html.aglit-mobile-webview-embed[data-aglit-native-platform='ios']
+  /* Legacy WebViews need extra room behind the home bar. Viewport-owned
+     pages already fit the visible area and reserve only the real safe inset. */
+  html.aglit-mobile-webview-embed[data-aglit-native-platform='ios']:not(
+      [data-aglit-mobile-chat-viewport='true']
+    )
     .aglit-new-chat-desktop-frame:not(.is-chat-open):not(.is-mobile-stream-expanded) {
     padding-bottom: 104px;
   }
@@ -4679,6 +4691,10 @@ html.aglit-mobile-webview-embed[data-aglit-mobile-chat-viewport="true"]:not(
 html.aglit-mobile-webview-embed[data-aglit-mobile-chat-viewport="true"]:not(
     [data-aglit-mobile-stream-fullscreen="true"]
   )
+  .aglit-app-shell,
+html.aglit-mobile-webview-embed[data-aglit-mobile-chat-viewport="true"]:not(
+    [data-aglit-mobile-stream-fullscreen="true"]
+  )
   .remote-chat-page,
 html.aglit-mobile-webview-embed[data-aglit-mobile-chat-viewport="true"]:not(
     [data-aglit-mobile-stream-fullscreen="true"]
@@ -4688,4 +4704,13 @@ html.aglit-mobile-webview-embed[data-aglit-mobile-chat-viewport="true"]:not(
   max-height: var(--aglit-mobile-chat-viewport-height, 100dvh) !important;
   min-height: 0 !important;
   overflow: hidden !important;
+}
+
+/* The keyboard replaces the home-bar area already excluded by the visible
+   viewport. Keep its safe-area reserve only while the keyboard is closed. */
+html.aglit-mobile-webview-embed[data-aglit-mobile-chat-viewport='true'][data-aglit-new-chat-keyboard-visible='true']:not(
+    [data-aglit-mobile-stream-fullscreen='true']
+  )
+  .aglit-new-chat-main-shell-padded {
+  padding-bottom: 0;
 }

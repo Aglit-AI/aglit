@@ -29,6 +29,12 @@ function jwt(header,payload,key,algorithm){
  const value=encode(header)+'.'+encode(payload);
  return value+'.'+crypto.sign(algorithm,Buffer.from(value),{key,dsaEncoding:'ieee-p1363'}).toString('base64url');
 }
+function createAppleReadClient(repo){
+ const env=credentials(repo);
+ if(env.ASC_APP_ID&&env.ASC_APP_ID!=='6754395814'||!env.ASC_ISSUER_ID||!env.ASC_KEY_ID||!env.ASC_KEY_PATH)throw Error('Existing App Store credential unavailable');
+ const privateKey=fs.readFileSync(path.isAbsolute(env.ASC_KEY_PATH)?env.ASC_KEY_PATH:path.resolve(repo,'packages/mobile-app',env.ASC_KEY_PATH));
+ return require('./ios-release-window.cjs').createReadOnlyClient({appId:'6754395814',issuerId:env.ASC_ISSUER_ID,keyId:env.ASC_KEY_ID,privateKey});
+}
 async function json(url,token,options={}){
  const response=await fetch(url,{...options,headers:{...(token?{Authorization:'Bearer '+token}:{}),...options.headers},signal:AbortSignal.timeout(12000)});
  if(!response.ok)throw Error('Store observation unavailable');
@@ -82,7 +88,7 @@ async function observe(config){
  const results=await Promise.allSettled([apple(repo,env),google(repo,env)]);
  return results.map((result,index)=>result.status==='fulfilled'?result.value:empty(index?'google-play':'app-store'));
 }
-module.exports={observe};
+module.exports={observe,createAppleReadClient};
 if(require.main===module){
  const repo=process.argv[2];
  if(!repo||!path.isAbsolute(repo)){console.error('Absolute configured repository required');process.exitCode=1;}

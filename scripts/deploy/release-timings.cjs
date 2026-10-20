@@ -5,8 +5,8 @@ const root=path.resolve(__dirname,'../..');
 const stages=new Set(['compile','package','app-sign','native-provenance-sign','app-notarize','dmg-create','dmg-sign','dmg-notarize','zip-create','windows-sign','privacy','upload']);
 function write(value){
  const file=process.env.AGLIT_GITHUB_RELEASE_TIMINGS;if(!file)return;
- const relative=path.relative(root,file);
- if(!path.isAbsolute(file)||!relative.startsWith('release'+path.sep+'github-build-')||relative.split(path.sep).includes('..')||path.basename(file)!=='timings.jsonl')throw Error('Owned release timing destination required');
+ const relative=path.relative(root,file).split(path.sep).join('/');
+ if(!path.isAbsolute(file)||!/^release\/github-(?:build|stage)-[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}\/timings\.jsonl$/.test(relative))throw Error('Owned release timing destination required');
  const parent=path.dirname(file),st=fs.lstatSync(parent);
  if(!st.isDirectory()||st.isSymbolicLink()||fs.realpathSync(parent)!==parent||process.getuid&&(st.uid!==process.getuid()||(st.mode&0o077)))throw Error('Private release timing directory required');
  const fd=fs.openSync(file,fs.constants.O_WRONLY|fs.constants.O_APPEND|fs.constants.O_CREAT|fs.constants.O_NOFOLLOW,0o600);

@@ -7,6 +7,20 @@ The main process must hold its exclusive Electron single-instance lock before
 calling `prepareManagedWindowsEmployee`. It creates no Host window or HTTP server.
 An already running primary must ignore this selector and remain running.
 
+After canonical original-host enrollment retirement, use
+`scripts/deploy/stage-managed-windows-employee-prepare.ps1` as the same runtime
+user elevated to native x64 PowerShell. Its closed arguments are `-PlanPath`,
+`-PlanSha256`, `-RegistryPath` and `-WindowsIsoPath`. The existing closed factory
+plan supplies the registry and image pins; the operator script holds and checks
+the actual source bytes and original native identity, then takes the existing
+exclusive maintenance lock. It creates the fixed protected operation directory
+without overwriting, copies and reads back the ISO and registry, and publishes
+the exact plan last. Output remains administrator/SYSTEM owned with read access
+for the original runtime SID. A failed partial operation remains protected and
+blocks replay; staging creates no VM, native owner, readiness or license record.
+The separate human Windows-license acknowledgment described below is still
+required before the installed compatible full Host may prepare the guest.
+
 The main-owned native reader admits only the fixed protected operation directory
 `ProgramData/Aglit AI Host Controller/managed/employee-prepares/<operationId>`.
 It holds `plan.json`, `registry.json`, `windows11.iso`, the protected original
@@ -54,3 +68,36 @@ actual `getConnection().enrollment` owner observation for subsequent independent
 administrative adoption. It creates no Desktop application, customer activation
 checkpoint, root configuration receipt, model selection or account grant, and
 does not claim restored employee identity, application readiness or continuity.
+
+Managed application bootstrap admits the canonical baseline's inherited private
+ACLs only beneath its held, protected application root. The root and every used
+directory and file retain their original native identity and security descriptor;
+files remain single-link, read-only held and matched to baseline sizes and hashes
+through startup. Descendants still require the original guest owner and allow
+only that SID and SYSTEM. Native owner, restore receipt, signer and other private
+resources retain their separate protected-ACL requirements.
+
+The managed restore transport seals only a fixed payload or signer slot that was
+absent during preparation and copied successfully in that same bound operation.
+It holds the protected native owner record, stage ancestry and copied file,
+checks owner, single link, canonical path, exact size and source digest, then
+protects an equivalent SID/SYSTEM DACL and reads it back through the same handle.
+No inherited permission is broadened. Existing unprotected partial files remain
+denied by preparation; restore and signer consumers keep their protected-ACL checks.
+
+The restore stager derives the required `desktopReleaseChannel` plan metadata
+from the exact hash-admitted registry row: the `canary` tag selects canary;
+otherwise the existing tags select stable. Preparation plans and restore requests
+accept no channel, URL or destination path. This preference grants no authority.
+After verified restoration, a fixed preference phase holds the native owner,
+completion proof, protected shared profile and canonical ancestry. It creates
+only `public-release-channel.json` with the matching Desktop package URL, using
+CREATE_NEW and a protected SID/SYSTEM ACL with same-handle byte readback. A valid
+matching existing record is held without rewriting; unknown, mismatched or unsafe
+records are preserved and deny startup. A missing record with a running Desktop
+also denies. This phase completes before sign-in policy or startup effects; the
+bootstrap phase reopens and retains the matching preference through launch and
+refuses to recreate it. Launchers clear an inherited `AGLIT_PUBLIC_RELEASE_URL`
+override so the shared profile preference controls the first updater check.
+Host preferences remain separate and untouched; preference configuration alone
+does not prove a live updater selection, download or adoption.

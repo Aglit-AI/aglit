@@ -57,8 +57,11 @@ function nativeReleasePlan(name: string): PipelinePageRoute['nativeRelease'] {
     { id: 'verify-production', label: 'Production workflows', description: 'Verify production demo devices received the update and run successfully.' },
   ] };
 }
-/** Previous workflow names are display metadata, never dispatch actions. */
+/** Hosted IDs identify package verification stages; retired device workflows remain display metadata. */
 export function pipelineWorkflowDefinitions(name: string) {
+  if ([publicApiPackage, pipelinePackage, teamPackage, webPackage, modelProxyPackage].some(value => packageName(value) === name)) {
+    return [{id:'verify-production',name:'Production verification'}];
+  }
   const definitions = [{id:'feature',name:'Feature acceptance'},{id:'host',name:'Host to VM control'},
     {id:'sanity',name:'Runtime sanity check'},{id:'maintenance',name:'Device cleanup'},{id:'gates',name:'Release gates'}];
   const selected = definitions.filter(value => name === 'desktop-app' || name === 'host-app' && value.id !== 'feature' || name !== 'desktop-app' && name !== 'host-app' && ['sanity','gates'].includes(value.id));

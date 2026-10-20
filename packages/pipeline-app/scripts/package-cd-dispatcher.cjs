@@ -126,6 +126,11 @@ function createDispatchJournal(stateDirectory) {
         process.env.AGLIT_PACKAGE_CD_DISPATCH_ATTEMPT !== id || process.env.AGLIT_PACKAGE_CD_PACKAGE_OWNER !== owner) throw Error('Original native package worker required');
     return current;
   };
+  // A positively recorded lane-busy exit occurred before attachWorker and any
+  // package command. It is custody history, never a failed/passed workflow.
+  const unadmittedBusy = prior => prior.status==='busy' && prior.source_commit===null && prior.exit_code===busyExitCode && prior.exit_signal===null &&
+    database.prepare("SELECT at FROM events WHERE owner=? AND attempt_id=? AND kind='worker-busy' LIMIT 1").get(prior.owner,prior.id)?.at===prior.finished_at &&
+    !database.prepare("SELECT 1 FROM events WHERE owner=? AND attempt_id=? AND (kind IN ('worker-admitted','source-admitted') OR kind LIKE 'target-source-admitted:%') LIMIT 1").get(prior.owner,prior.id);
   return {
     observe(owner, { sourceCommit, observedAt = new Date().toISOString() }) {
       validatePackageOwner(owner); timestamp(observedAt);
@@ -257,6 +262,7 @@ function createDispatchJournal(stateDirectory) {
       if (!Number.isFinite(before)) throw Error('Original package dispatch timestamp required');
       for (const prior of predecessors) {
         const created=Date.parse(prior.created_at),finished=Date.parse(prior.finished_at);
+        if(unadmittedBusy(prior) && Number.isFinite(created) && Number.isFinite(finished) && created<=finished && finished<=before && deferred.length<16){deferred.push(prior.id);before=created;continue;}
         if (prior.status!=='closed' || prior.exit_signal!==null || !Number.isFinite(created) || !Number.isFinite(finished) || created>finished || finished>before) throw Error('Previous package workflow requires native reconciliation');
         if (prior.source_commit===failedSource) return {...prior,successor_source:current.requested_source,metadata_predecessors:deferred};
         const metadataOnly=database.prepare("SELECT at FROM events WHERE owner=? AND attempt_id=? AND kind='workflow-metadata-only' LIMIT 1").get(owner,prior.id);
@@ -268,24 +274,58 @@ function createDispatchJournal(stateDirectory) {
     /** Ordinary cycles use exact per-target evidence when sibling variants
      * admitted different frozen sources. Missing historical evidence holds. */
     assertOrdinaryClosedPredecessor(owner,id,failedSource,targetId,failedAt) {
+      return this.assertClosedTargetPredecessor(owner,id,failedSource,targetId,failedAt,true);
+    },
+    /** A NEW desired Public API publication reads its own provider baselines.
+     * Intervening closed custody need not claim that those workflows did no work;
+     * none of their publication outcomes are settled or replayed here. */
+    assertClosedPublicationPredecessor(owner,id,failedSource,targetId,failedAt) {
+      if(owner!=='public-api'||targetId!=='public-api'||!commitPattern.test(failedSource||'')||typeof failedAt!=='string'||!Number.isFinite(Date.parse(failedAt)))throw Error('Exact failed Public API publication required');
+      const current=currentWorker(owner,id);
+      if(current.status!=='running'||current.source_commit!==null||!commitPattern.test(current.requested_source||'')||current.requested_source===failedSource)throw Error('Unadmitted new Public API source required');
+      const kind='target-source-admitted:'+targetId;
+      const sourceFor=attemptId=>database.prepare('SELECT source_commit,at FROM events WHERE owner=? AND attempt_id=? AND kind=? LIMIT 1').get(owner,attemptId,kind);
+      if(sourceFor(id))throw Error('Current Public API target already admitted source work');
+      const predecessors=database.prepare('SELECT * FROM attempts WHERE owner=? AND rowid<(SELECT rowid FROM attempts WHERE id=?) ORDER BY rowid DESC LIMIT 17').all(owner,id);
+      const closed=[];
+      let before=Date.parse(current.created_at);
+      if(!Number.isFinite(before))throw Error('Original package dispatch timestamp required');
+      for(const prior of predecessors){
+        const created=Date.parse(prior.created_at),finished=Date.parse(prior.finished_at),failed=Date.parse(failedAt);
+        if(prior.status!=='closed'||prior.exit_signal!==null||!Number.isFinite(created)||!Number.isFinite(finished)||created>finished||finished>before)throw Error('Previous package workflow requires native reconciliation');
+        const source=sourceFor(prior.id);
+        const legacy=!source&&prior.source_commit===failedSource&&!database.prepare('SELECT 1 FROM events WHERE owner=? AND attempt_id=? AND kind=? LIMIT 1').get(owner,prior.id,'target-metadata-only:'+targetId);
+        const matched=source?source.source_commit===failedSource&&Number.isFinite(Date.parse(source.at))&&created<=Date.parse(source.at)&&Date.parse(source.at)<=failed:legacy;
+        if(matched&&created<=failed&&failed<=finished)return {...prior,target_id:targetId,target_source_commit:failedSource,target_source_observed_at:source?.at,
+          target_source_evidence:source?'target-event':'legacy-source-and-failure-time',successor_source:current.requested_source,closed_predecessors:closed};
+        if(closed.length>=16)throw Error('Closed publication predecessor budget reached');
+        closed.push({...prior});before=created;
+      }
+      throw Error('Closed failed Public API publication predecessor unavailable');
+    },
+    /** A completed stage can continue the same source under an explicitly
+     * extended plan. The exact native lane and closed occurrence remain required. */
+    assertClosedTargetPredecessor(owner,id,failedSource,targetId,failedAt,distinctSource=false) {
+      if(typeof distinctSource!=='boolean')throw Error('Fixed package admission mode required');
       if (!commitPattern.test(failedSource||'') || !/^[a-z0-9][a-z0-9-]{0,63}$/.test(targetId||'') || typeof failedAt!=='string' || !Number.isFinite(Date.parse(failedAt))) throw Error('Exact failed target occurrence required');
       const current=currentWorker(owner,id);
-      if (current.status!=='running' || !commitPattern.test(current.requested_source||'') || current.requested_source===failedSource) throw Error('New ordinary package source required');
+      if (current.status!=='running' || !commitPattern.test(current.requested_source||'') || distinctSource&&current.requested_source===failedSource) throw Error('Original package source admission required');
       const kind='target-source-admitted:'+targetId;
       const sourceFor=attemptId=>database.prepare('SELECT source_commit,at FROM events WHERE owner=? AND attempt_id=? AND kind=? LIMIT 1').get(owner,attemptId,kind);
       const admitted=sourceFor(id);
-      if(admitted && admitted.source_commit!==current.requested_source)throw Error('Current target already admitted another source');
+      if(admitted && admitted.source_commit!==(distinctSource?current.requested_source:failedSource))throw Error('Current target already admitted another source');
       const predecessors=database.prepare('SELECT * FROM attempts WHERE owner=? AND rowid<(SELECT rowid FROM attempts WHERE id=?) ORDER BY rowid DESC LIMIT 17').all(owner,id);
       const deferred=[];
       let before=Date.parse(current.created_at);
       if(!Number.isFinite(before))throw Error('Original package dispatch timestamp required');
       for(const prior of predecessors){
         const created=Date.parse(prior.created_at),finished=Date.parse(prior.finished_at),failed=Date.parse(failedAt);
+        if(unadmittedBusy(prior) && Number.isFinite(created) && Number.isFinite(finished) && created<=finished && finished<=before && deferred.length<16){deferred.push(prior.id);before=created;continue;}
         if(prior.status!=='closed' || prior.exit_signal!==null || !Number.isFinite(created) || !Number.isFinite(finished) || created>finished || finished>before)throw Error('Previous package workflow requires native reconciliation');
         const source=sourceFor(prior.id);
         const matched=source ? source.source_commit===failedSource && Number.isFinite(Date.parse(source.at)) && created<=Date.parse(source.at) && Date.parse(source.at)<=failed : prior.source_commit===failedSource;
         if(matched && created<=failed && failed<=finished)return {...prior,target_id:targetId,target_source_commit:failedSource,target_source_observed_at:source?.at,
-          target_source_evidence:source?'target-event':'legacy-source-and-failure-time',successor_source:current.requested_source,metadata_predecessors:deferred};
+          target_source_evidence:source?'target-event':distinctSource?'legacy-source-and-failure-time':'legacy-source-and-completion-time',successor_source:current.requested_source,metadata_predecessors:deferred};
         const metadataOnly=database.prepare("SELECT at FROM events WHERE owner=? AND attempt_id=? AND kind='workflow-metadata-only' LIMIT 1").get(owner,prior.id);
         const targetMetadataOnly=database.prepare('SELECT at FROM events WHERE owner=? AND attempt_id=? AND kind=? LIMIT 1').get(owner,prior.id,'target-metadata-only:'+targetId);
         const targetIdle=targetMetadataOnly && Number.isFinite(Date.parse(targetMetadataOnly.at)) && created<=Date.parse(targetMetadataOnly.at) && Date.parse(targetMetadataOnly.at)<=finished;
@@ -355,9 +395,9 @@ function validatedWorkerBinding({ stateDirectory, owner, journal }) {
 /** One parent owns remote reports. Workers acquire their canonical package lane
  * in package-cd.cjs and must not publish remote reports. tick does not await any
  * live worker: a slow signing/upload workflow cannot delay other package polls. */
-function createPackageDispatcher({ configPath, scriptPath, stateDirectory, targets, publish = async () => {}, observe = async () => {}, onExit = async () => {}, onError = () => {}, workerEnv = baseEnv => baseEnv, workerArgs = [], intervalMs = 60000 }) {
+function createPackageDispatcher({ configPath, scriptPath, stateDirectory, targets, publish = async () => {}, observe = async () => {}, admit = async (_owner,configured) => configured.map(target=>target.id), onExit = async () => {}, onError = () => {}, workerEnv = baseEnv => baseEnv, workerArgs = [], intervalMs = 60000 }) {
   if (!path.isAbsolute(configPath || '') || !path.isAbsolute(scriptPath || '') || !Array.isArray(targets) || targets.length < 1 || targets.length > 32 || !Number.isSafeInteger(intervalMs) || intervalMs < 1000 || intervalMs > 3600000) throw Error('Invalid package dispatcher configuration');
-  for (const callback of [publish,observe,onExit,onError,workerEnv]) if (typeof callback !== 'function') throw Error('Package dispatcher callback required');
+  for (const callback of [publish,observe,admit,onExit,onError,workerEnv]) if (typeof callback !== 'function') throw Error('Package dispatcher callback required');
   const packageOwners = [...new Set(targets.map(canonicalPackageOwner))];
   if (!Array.isArray(workerArgs) || workerArgs.length > 4 || workerArgs.length % 2) throw Error('Invalid package worker selectors');
   const selectorFlags = new Set(), selectorIds = new Set();
@@ -369,10 +409,10 @@ function createPackageDispatcher({ configPath, scriptPath, stateDirectory, targe
   if (selectorIds.size > 1 || selectorIds.size && packageOwners.some(owner => !targets.some(target => selectorIds.has(target.id) && canonicalPackageOwner(target) === owner))) throw Error('Package worker selectors must share one configured owner');
   workerArgs = [...workerArgs];
   const journal = createDispatchJournal(stateDirectory), coordinator = nativeProcessIdentity();
-  const inFlight = new Map(), lastStart = new Map();
+  const inFlight = new Map(), lastStart = new Map(), admissionDeferred = new Map();
   let stopping = false, timer, pendingTick, closed = false;
   const reportError = kind => { try { onError(kind); } catch { /* Never turn an observation into release replay. */ } };
-  async function startWorker(owner) {
+  async function startWorker(owner,selectedArgs) {
     const record = journal.begin(owner,coordinator);
     if (!record) return;
     lastStart.set(owner,Date.now());
@@ -396,7 +436,7 @@ function createPackageDispatcher({ configPath, scriptPath, stateDirectory, targe
     try {
       const environment = workerEnv({...process.env});
       if (!environment || typeof environment !== 'object' || Array.isArray(environment) || Object.entries(environment).some(([key,value]) => !key || /[=\0]/.test(key) || value !== undefined && (typeof value !== 'string' || value.includes('\0')))) throw Error('Invalid package worker environment');
-      child = spawn(process.execPath,[scriptPath,'--config',configPath,'--package-worker',owner,...workerArgs],{
+      child = spawn(process.execPath,[scriptPath,'--config',configPath,'--package-worker',owner,...selectedArgs],{
         stdio:'inherit',shell:false,windowsHide:true,
         env:{...environment,NX_DAEMON:'false',AGLIT_PACKAGE_CD_DISPATCH_ATTEMPT:record.id,AGLIT_PACKAGE_CD_PACKAGE_OWNER:owner},
       });
@@ -414,14 +454,36 @@ function createPackageDispatcher({ configPath, scriptPath, stateDirectory, targe
     if (stopping || closed) return;
     try { await observe(journal,packageOwners); } catch { reportError('source-observation-unavailable'); }
     if (stopping || closed) return;
-    for (const owner of packageOwners) {
-      if (stopping) break;
-      if (inFlight.has(owner)) continue;
+    await Promise.all(packageOwners.map(async owner=>{
+      if (stopping || inFlight.has(owner)) return;
       const current = journal.snapshot(owner);
-      if (current.active || current.notBefore > Date.now()) continue;
-      if (!current.pending && Date.now()-(lastStart.get(owner) || 0) < intervalMs) continue;
-      await startWorker(owner);
-    }
+      if (current.active || current.notBefore > Date.now()) return;
+      if (!current.pending && Date.now()-(lastStart.get(owner) || 0) < intervalMs) return;
+      const configured=targets.filter(target=>canonicalPackageOwner(target)===owner);
+      let selected;
+      try{selected=await admit(owner,configured,current);}catch{
+        admissionDeferred.set(owner,{pending:current.pending?.id??null,observed:current.observed?.id??null});
+        reportError('package-admission-unavailable');return;
+      }
+      if(selected===false || Array.isArray(selected)&&selected.length===0){
+        // A finite coordinator pass can release its shared heavy reservation
+        // while the durable latest observation remains for the next poll. This
+        // says only that no worker was admitted, never that native work closed.
+        admissionDeferred.set(owner,{pending:current.pending?.id??null,observed:current.observed?.id??null});return;
+      }
+      admissionDeferred.delete(owner);
+      if(!Array.isArray(selected)||new Set(selected).size!==selected.length||selected.some(id=>!configured.some(target=>target.id===id))||selected.length!==configured.length&&selected.length!==1){reportError('package-admission-unavailable');return;}
+      let selectedArgs=workerArgs;
+      if(selected.length!==configured.length){
+        const staticSelection=workerArgs.indexOf('--target'),staticRetry=workerArgs.indexOf('--retry');
+        if(staticSelection!==-1&&workerArgs[staticSelection+1]!==selected[0]||staticRetry!==-1&&workerArgs[staticRetry+1]!==selected[0]){reportError('package-admission-unavailable');return;}
+        if(staticSelection===-1)selectedArgs=[...workerArgs,'--target',selected[0]];
+      }
+      // Eligibility may await a bounded external review read. Recheck before
+      // allocating any attempt; draining never starts a newly eligible worker.
+      if(stopping||closed||inFlight.has(owner)||journal.snapshot(owner).active)return;
+      await startWorker(owner,selectedArgs);
+    }));
     try { await publish(journal); } catch { reportError('report-unavailable'); }
   }
   function tick() {
@@ -434,6 +496,8 @@ function createPackageDispatcher({ configPath, scriptPath, stateDirectory, targe
     return packageOwners.some(owner => {
       const current = journal.snapshot(owner);
       if (current.active) return ['starting','running','held','interrupted'].includes(current.active.status);
+      const deferred=admissionDeferred.get(owner);
+      if(deferred&&deferred.pending===(current.pending?.id??null)&&deferred.observed===(current.observed?.id??null))return false;
       return current.pending !== null || current.latest?.status === 'busy';
     });
   }

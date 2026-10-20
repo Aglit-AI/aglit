@@ -46,8 +46,10 @@ if (
 }
 const args = process.argv.slice(2);
 const newInstanceOnly = args.includes('--new-instance-only');
+const verifyProductionOnly = args.includes('--verify-production-only');
+if (verifyProductionOnly && (args.length !== 1 || host !== 'mike.tailnet.ts.net' || user !== 'aglit')) throw new Error('Read-only production verification requires the original Mike identity and no deployment arguments.');
 const referenceLabel = process.env.MODEL_PROXY_MIKE_REFERENCE_LAUNCHD_LABEL || '';
-if (referenceLabel && (!/^ai\.aglit\.model-proxy[A-Za-z0-9._-]*$/.test(referenceLabel) || (!newInstanceOnly && !args.includes('--promote-existing')))) {
+if (referenceLabel && (!/^ai\.aglit\.model-proxy[A-Za-z0-9._-]*$/.test(referenceLabel) || (!newInstanceOnly && !args.includes('--promote-existing') && !verifyProductionOnly))) {
   throw new Error('An existing Mike reference selector is allowed only for isolated candidate deployment.');
 }
 const sourceCommit = process.env.MODEL_PROXY_SOURCE_COMMIT || process.env.AGLIT_PACKAGE_CD_SOURCE_COMMIT || null;
@@ -138,7 +140,7 @@ const forceReasoningEffort =
   process.env.MODEL_PROXY_CODEX_FORCE_REASONING_EFFORT ||
   null;
 const remote = `${user}@${host}`;
-const sshBaseCommand = process.env.SSHPASS ? ['sshpass', '-e', 'ssh'] : ['ssh'];
+const sshBaseCommand = verifyProductionOnly ? ['ssh', '-o', 'BatchMode=yes', '-o', 'ConnectTimeout=10'] : process.env.SSHPASS ? ['sshpass', '-e', 'ssh'] : ['ssh'];
 const scpBaseCommand = process.env.SSHPASS ? ['sshpass', '-e', 'scp'] : ['scp'];
 
 const run = (command, commandArgs, options = {}) => {
@@ -147,8 +149,10 @@ const run = (command, commandArgs, options = {}) => {
     stdio: options.capture || options.input ? ['pipe', 'pipe', 'pipe'] : 'inherit',
     encoding: 'utf8',
     env: process.env,
+    ...(verifyProductionOnly ? { timeout: 45000 } : {}),
   });
   if (result.status !== 0) {
+    if (verifyProductionOnly) { console.error('Read-only model native inspection failed or exceeded its 45-second budget.'); process.exit(1); }
     if (result.stdout) process.stderr.write(result.stdout);
     if (result.stderr) process.stderr.write(result.stderr);
     process.exit(result.status ?? 1);
@@ -161,7 +165,7 @@ const ssh = (remoteCommand, options) =>
 const scp = (...scpArgs) => run(scpBaseCommand[0], [...scpBaseCommand.slice(1), ...scpArgs]);
 
 // Promotion changes the existing connector's origin, never its process or an old model process.
-if (args.includes('--promote-existing')) {
+if (args.includes('--promote-existing') || verifyProductionOnly) {
   const built = verifyBuildManifest(new URL('../../../', import.meta.url).pathname, sourceCommit);
   ssh('python3 - ' + shellQuote(serviceDir), {
     capture: true,
@@ -170,6 +174,7 @@ root=os.path.join(sys.argv[1],'current')
 expected=${JSON.stringify(built)}
 with open(os.path.join(root,'release-manifest.json')) as f: manifest=json.load(f)
 if manifest.get('sourceCommit')!=expected['sourceCommit']: raise RuntimeError('Candidate source differs')
+if ${verifyProductionOnly ? 'True' : 'False'} and manifest.get('releaseId')!=${JSON.stringify(releaseId)}: raise RuntimeError('Saved production release identity differs')
 for name,digest in expected['files'].items():
  if name.startswith('shared-native/'):
   name='node_modules/@aglit-ai/host-setup-shared/dist/native/'+name[len('shared-native/'):]
@@ -195,6 +200,8 @@ for name,digest in expected['files'].items():
       'Promotion requires the account, tunnel, deployment token, and existing worker signer.'
     );
   }
+  if (verifyProductionOnly && (accountId !== '8ccd8a0c0c37fbe50594937c55680004' || tunnelId !== '0f2a01cc-7d67-4f11-a034-c7fef06470b3' || hostname !== 'models.aglit.ai' ||
+      !smokeBody.model.startsWith('gpt-') || codexVersion !== String(packageJson.dependencies['@openai/codex']).replace(/^[^\d]*/, ''))) throw new Error('Read-only production verification requires the original tunnel and pinned native Codex discovery.');
   const decoded = Buffer.from(privateKeyValue, 'base64');
   const privateKey = createPrivateKey(
     decoded.toString().includes('BEGIN') ? decoded : { key: decoded, format: 'der', type: 'pkcs8' }
@@ -221,6 +228,7 @@ for name,digest in expected['files'].items():
   ) {
     throw new Error('Candidate health, signer, or configured speed/task-reasoning policy failed.');
   }
+  if (verifyProductionOnly && (health.backend !== 'codex' || expectedPoolSize === null)) throw new Error('Original Codex backend and auth-home pool proof required.');
   if (health.grokHomePoolSize !== expectedGrokPoolSize) throw new Error('Candidate Grok account pool differs.');
   if (expectedPoolSize !== null && health.codexHomePoolSize !== expectedPoolSize) {
     throw new Error(
@@ -245,6 +253,7 @@ for name,digest in expected['files'].items():
       method: 'POST',
       body,
       signal: AbortSignal.timeout(90_000),
+      redirect: 'error',
       headers: {
         'Content-Type': 'application/json',
         Accept: 'text/event-stream',
@@ -288,6 +297,7 @@ for name,digest in expected['files'].items():
     const canonical = [`method=GET`, `path=${requestPath}`, `timestamp=${timestamp}`, `nonce=${nonce}`, 'workerId=mike', `bodySha256=${hash}`].join('\n');
     const response = await fetch(baseUrl + requestPath, {
       signal: AbortSignal.timeout(15000),
+      redirect: 'error',
       headers: {
         Accept: 'application/json', 'x-aglit-worker-id': 'mike',
         'x-aglit-dispatch-id': randomUUID(), 'x-aglit-request-timestamp': timestamp,
@@ -319,6 +329,7 @@ for name,digest in expected['files'].items():
     body: '{}',
     headers: { 'Content-Type': 'application/json' },
     signal: AbortSignal.timeout(10_000),
+    redirect: 'error',
   });
   if (![401, 403].includes(unsigned.status))
     throw new Error('Candidate accepted an unsigned model request.');
@@ -326,9 +337,11 @@ for name,digest in expected['files'].items():
   await verifyResponse(candidate);
   const endpoint = `https://api.cloudflare.com/client/v4/accounts/${accountId}/cfd_tunnel/${tunnelId}/configurations`;
   const tunnelRequest = async config => {
+    if (verifyProductionOnly && config !== undefined) throw new Error('Production verification cannot change tunnel routing.');
     const response = await fetch(endpoint, {
       method: config ? 'PUT' : 'GET',
       signal: AbortSignal.timeout(30_000),
+      redirect: 'error',
       headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
       ...(config ? { body: JSON.stringify({ config }) } : {}),
     });
@@ -338,10 +351,36 @@ for name,digest in expected['files'].items():
     return data.result.config;
   };
   const before = await tunnelRequest();
+  const origin = `http://127.0.0.1:${httpPort}`;
+  const verifyPublic = async () => {
+    let publicReady = false;
+    for (let attempt = 0; attempt < 20; attempt += 1) {
+      const response = await fetch(`https://${hostname}/health`, {
+        signal: AbortSignal.timeout(5000), redirect: 'error',
+      });
+      const status = response.ok ? await response.json() : null;
+      if (status?.ok && status.sourceCommit === sourceCommit && status.grokHomePoolSize === expectedGrokPoolSize &&
+          (expectedPoolSize === null || status.codexHomePoolSize === expectedPoolSize) && status.codexDisableFastPriorityServiceTier === expectedDisableFast &&
+          status.codexForceReasoningEffort === null && status.trustedWorkerPublicKeyFingerprint === fingerprint && (!verifyProductionOnly || status.backend === 'codex')) {
+        publicReady = true; break;
+      }
+      await new Promise(resolve => setTimeout(resolve, 1000));
+    }
+    if (!publicReady) throw new Error('Public model origin did not converge to the verified candidate policy.');
+    await verifyDiscovery(`https://${hostname}`);
+    await verifyResponse(`https://${hostname}`);
+  };
+  if (verifyProductionOnly) {
+    const routes = before.ingress?.filter(route => route.hostname === hostname);
+    if (routes?.length !== 1 || routes[0].service !== origin) throw new Error('Public model route is not the saved serving release; verification cannot promote it.');
+    await verifyPublic();
+    if (JSON.stringify(await tunnelRequest()) !== JSON.stringify(before)) throw new Error('Model tunnel configuration changed during verification.');
+    console.log(JSON.stringify({ verified: true, sourceCommit, hostname, signedResponseVerified: true, nativeCodexDiscoveryVerified: true, genericModelsVerified: true }));
+    process.exit(0);
+  }
   const next = structuredClone(before);
   const routes = next.ingress.filter(route => route.hostname === hostname);
   if (routes.length !== 1) throw new Error('Expected exactly one model tunnel route.');
-  const origin = `http://127.0.0.1:${httpPort}`;
   const routingChanged = routes[0].service !== origin;
   routes[0].service = origin;
   if (routingChanged) await tunnelRequest(next);
@@ -349,30 +388,7 @@ for name,digest in expected['files'].items():
     const after = await tunnelRequest();
     if (after.ingress.find(route => route.hostname === hostname)?.service !== origin)
       throw new Error('Tunnel did not retain the candidate origin.');
-    let publicReady = false;
-    for (let attempt = 0; attempt < 20; attempt += 1) {
-      const response = await fetch(`https://${hostname}/health`, {
-        signal: AbortSignal.timeout(5000),
-      });
-      const status = response.ok ? await response.json() : null;
-      if (
-        status?.ok &&
-        status.sourceCommit === sourceCommit &&
-        status.grokHomePoolSize === expectedGrokPoolSize &&
-        (expectedPoolSize === null || status.codexHomePoolSize === expectedPoolSize) &&
-        status.codexDisableFastPriorityServiceTier === expectedDisableFast &&
-        status.codexForceReasoningEffort === null &&
-        status.trustedWorkerPublicKeyFingerprint === fingerprint
-      ) {
-        publicReady = true;
-        break;
-      }
-      await new Promise(resolve => setTimeout(resolve, 1000));
-    }
-    if (!publicReady)
-      throw new Error('Public model origin did not converge to the verified candidate policy.');
-    await verifyDiscovery(`https://${hostname}`);
-    await verifyResponse(`https://${hostname}`);
+    await verifyPublic();
   } catch (error) {
     // Restore routing only. Both model processes and the connector remain alive.
     if (routingChanged) await tunnelRequest(before);

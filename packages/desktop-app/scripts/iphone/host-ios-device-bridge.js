@@ -3366,65 +3366,119 @@ async function streamMjpeg(req, res, url) {
   const boundary = `aglit-iphone-${Date.now().toString(36)}`;
   let closed = false;
 
-  res.on('close', () => {
+  let cancelWait = null;
+  const stop = () => {
     closed = true;
-  });
-  writeCorsHeaders(res);
-  res.writeHead(200, {
-    'content-type': `multipart/x-mixed-replace; boundary=${boundary}`,
-    'cache-control': 'no-store, no-cache, must-revalidate, proxy-revalidate',
-    pragma: 'no-cache',
-    connection: 'close',
-  });
-  res.flushHeaders?.();
-
-  while (!closed) {
-    try {
-      const cached = loadScreenshotCache(udid);
-      const hasFreshCache = isFreshScreenshotCache(cached);
-      const frame = hasFreshCache
-        ? {
-            ok: true,
-            pngBase64: cached.pngBase64,
-            backend: `${cached.backend}-cached`,
-          }
-        : await withTimeout(
-            screenshot({ udid }),
-            STREAM_FIRST_FRAME_TIMEOUT_MS,
-            'first iPhone stream frame'
-          );
-      if (hasFreshCache) {
-        refreshScreenshotCache(udid);
-      }
-      if (frame.ok && frame.pngBase64) {
-        const bytes = Buffer.from(frame.pngBase64, 'base64');
-        res.write(`--${boundary}\r\n`);
-        res.write('Content-Type: image/png\r\n');
-        res.write(`X-Aglit-Iphone-Frame-Backend: ${frame.backend || 'unknown'}\r\n`);
-        if (hasFreshCache) {
-          res.write(
-            `X-Aglit-Iphone-Frame-Age-Ms: ${Math.max(0, getScreenshotCacheAgeMs(cached))}\r\n`
-          );
-        }
-        res.write(`Content-Length: ${bytes.length}\r\n\r\n`);
-        res.write(bytes);
-        res.write('\r\n');
-      } else if (frame && frame.ok === false) {
-        const cacheAge = cached?.pngBase64 ? getScreenshotCacheAgeMs(cached) : null;
-        const detail = [
-          frame.error || 'iPhone stream frame capture failed',
-          cacheAge === null
-            ? 'No cached frame is available.'
-            : `Cached frame is stale (${Math.round(cacheAge / 1000)}s old) and was not used as live proof.`,
-        ].join(' ');
-        res.write(`--${boundary}\r\nContent-Type: text/plain\r\n\r\n${detail}\r\n`);
-      }
-    } catch (error) {
-      res.write(`--${boundary}\r\nContent-Type: text/plain\r\n\r\n${error.message || error}\r\n`);
+    cancelWait?.();
+  };
+  const isWritable = () => !closed && !res.destroyed && !res.writableEnded;
+  // Only one frame is produced at a time. A slow viewer must drain its existing
+  // response bytes before another frame is captured or added to the queue.
+  const wait = (drain, delayMs) => new Promise(resolve => {
+    let timer;
+    let settled = false;
+    const finish = ready => {
+      if (settled) return;
+      settled = true;
+      res.removeListener('drain', onDrain);
+      if (timer !== undefined) clearTimeout(timer);
+      if (cancelWait === cancel) cancelWait = null;
+      resolve(ready && isWritable());
+    };
+    const onDrain = () => finish(true);
+    const cancel = () => finish(false);
+    cancelWait = cancel;
+    if (!isWritable()) {
+      cancel();
+      return;
     }
-    await sleep(intervalMs);
+    if (drain) res.once('drain', onDrain);
+    else timer = setTimeout(() => finish(true), delayMs);
+    if (!isWritable()) cancel();
+  });
+  const write = async chunk => {
+    if (!isWritable()) {
+      stop();
+      return false;
+    }
+    try {
+      if (res.write(chunk)) return true;
+    } catch {
+      stop();
+      return false;
+    }
+    return wait(true);
+  };
+  req.once('aborted', stop);
+  req.once('error', stop);
+  res.once('close', stop);
+  res.once('error', stop);
+  try {
+    if (req.aborted || !isWritable()) return;
+    writeCorsHeaders(res);
+    res.writeHead(200, {
+      'content-type': `multipart/x-mixed-replace; boundary=${boundary}`,
+      'cache-control': 'no-store, no-cache, must-revalidate, proxy-revalidate',
+      pragma: 'no-cache',
+      connection: 'close',
+    });
+    res.flushHeaders?.();
+
+    while (!closed) {
+      try {
+        const cached = loadScreenshotCache(udid);
+        const hasFreshCache = isFreshScreenshotCache(cached);
+        const frame = hasFreshCache
+          ? {
+              ok: true,
+              pngBase64: cached.pngBase64,
+              backend: `${cached.backend}-cached`,
+            }
+          : await withTimeout(
+              screenshot({ udid }),
+              STREAM_FIRST_FRAME_TIMEOUT_MS,
+              'first iPhone stream frame'
+            );
+        if (!isWritable()) break;
+        if (hasFreshCache) {
+          refreshScreenshotCache(udid);
+        }
+        if (frame.ok && frame.pngBase64) {
+          const bytes = Buffer.from(frame.pngBase64, 'base64');
+          if (!await write(`--${boundary}\r\n`)) break;
+          if (!await write('Content-Type: image/png\r\n')) break;
+          if (!await write(`X-Aglit-Iphone-Frame-Backend: ${frame.backend || 'unknown'}\r\n`)) break;
+          if (hasFreshCache) {
+            if (!await write(
+              `X-Aglit-Iphone-Frame-Age-Ms: ${Math.max(0, getScreenshotCacheAgeMs(cached))}\r\n`
+            )) break;
+          }
+          if (!await write(`Content-Length: ${bytes.length}\r\n\r\n`)) break;
+          if (!await write(bytes)) break;
+          if (!await write('\r\n')) break;
+        } else if (frame && frame.ok === false) {
+          const cacheAge = cached?.pngBase64 ? getScreenshotCacheAgeMs(cached) : null;
+          const detail = [
+            frame.error || 'iPhone stream frame capture failed',
+            cacheAge === null
+              ? 'No cached frame is available.'
+              : `Cached frame is stale (${Math.round(cacheAge / 1000)}s old) and was not used as live proof.`,
+          ].join(' ');
+          if (!await write(`--${boundary}\r\nContent-Type: text/plain\r\n\r\n${detail}\r\n`)) break;
+        }
+      } catch (error) {
+        if (!await write(`--${boundary}\r\nContent-Type: text/plain\r\n\r\n${error.message || error}\r\n`)) break;
+      }
+      if (!await wait(false, intervalMs)) break;
+    }
+  } finally {
+    stop();
+    req.removeListener('aborted', stop);
+    req.removeListener('error', stop);
+    res.removeListener('close', stop);
+    res.removeListener('error', stop);
+    if (!res.destroyed && !res.writableEnded) res.destroy();
   }
-  res.end();
 }
 
 async function screenPng(res, url) {

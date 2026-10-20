@@ -17,6 +17,32 @@ import time
 import uuid
 
 PROFILE = Path(__file__).with_name("task-worktree-profile.json")
+LAST_GIT_FAILURE = None
+
+
+def write_failure_diagnostic(file, error, started):
+    """Optional private, fixed-field diagnosis; never persist Git output or argv."""
+    if not file:
+        return
+    target = Path(file)
+    parent = target.parent
+    owner = parent.lstat()
+    if (not target.is_absolute() or parent.resolve() != parent or
+            not stat.S_ISDIR(owner.st_mode) or not hasattr(os, "getuid") or
+            owner.st_uid != os.getuid() or owner.st_mode & 0o077):
+        raise ValueError("Private existing diagnostic parent required")
+    record = LAST_GIT_FAILURE or {"operation": "preflight", "cause": "validation",
+                                "elapsedMs": min(3600000, round((time.monotonic() - started) * 1000)),
+                                "timeoutMs": None, "status": None, "detail": "unclassified"}
+    fd = os.open(target, os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0), 0o600)
+    try:
+        with os.fdopen(fd, "w") as stream:
+            json.dump({"kind": "aglit-task-worktree-failure-v1", **record}, stream)
+            stream.write("\n"); stream.flush(); os.fsync(stream.fileno())
+    finally:
+        directory = os.open(parent, os.O_RDONLY)
+        try: os.fsync(directory)
+        finally: os.close(directory)
 
 
 def reuse_fresh_generated_inputs(repo, destination, head):
@@ -110,11 +136,35 @@ def reuse_fresh_generated_inputs(repo, destination, head):
 
 
 def git(repo, *args, input=None):
-    result = subprocess.run(
-        ["git", "-C", str(repo), *args], input=input, text=True,
-        capture_output=True, timeout=60,
-    )
+    global LAST_GIT_FAILURE
+    operations = {"rev-parse": "revision", "ls-tree": "source-paths", "cat-file": "source-kind",
+                  "check-ref-format": "branch-name", "config": "configuration", "reset": "source-materialize"}
+    operation = operations.get(args[0], "other")
+    if args[:2] == ("worktree", "add"): operation = "worktree-create"
+    if args[:2] == ("sparse-checkout", "init"): operation = "sparse-init"
+    if args[:2] == ("sparse-checkout", "set"): operation = "sparse-patterns"
+    started = time.monotonic()
+    def failure(cause, status=None, output=""):
+        detail = "unclassified"
+        if re.search(r"lazy fetching disabled|missing blob|unable to read|bad object|not a valid object", output, re.I): detail = "missing-object"
+        elif re.search(r"index.lock|another git process|could not lock", output, re.I): detail = "git-lock"
+        elif re.search(r"authentication failed|permission denied|could not read username", output, re.I): detail = "access"
+        elif re.search(r"could not resolve|failed to connect|connection timed out", output, re.I): detail = "transport"
+        return {"operation": operation, "cause": cause, "elapsedMs": min(3600000, round((time.monotonic() - started) * 1000)),
+                "timeoutMs": 60000, "status": status, "detail": detail}
+    try:
+        result = subprocess.run(
+            ["git", "-C", str(repo), *args], input=input, text=True,
+            capture_output=True, timeout=60,
+        )
+    except subprocess.TimeoutExpired:
+        LAST_GIT_FAILURE = failure("timeout")
+        raise
+    except OSError:
+        LAST_GIT_FAILURE = failure("spawn")
+        raise
     if result.returncode:
+        LAST_GIT_FAILURE = failure("exit", result.returncode, result.stderr)
         raise RuntimeError(result.stderr.strip() or result.stdout.strip())
     return result.stdout.strip()
 
@@ -288,10 +338,14 @@ def main():
                         help="Opt in to local workspace dependency links for an included package directory; repeatable, no install")
     parser.add_argument("--with-proof-media", action="store_true", help="Explicit opt-in for tasks that need proof/media paths")
     parser.add_argument("--min-free-gib", type=float, default=10)
+    parser.add_argument("--diagnostics-file", help="Exclusive private fixed-field failure diagnostic; no Git output")
     args = parser.parse_args()
+    started = time.monotonic()
     try:
         print(json.dumps(create(args), indent=2))
     except (ValueError, RuntimeError, OSError, subprocess.SubprocessError) as error:
+        try: write_failure_diagnostic(args.diagnostics_file, error, started)
+        except (ValueError, OSError): pass  # Preserve the original failure and any existing diagnostic.
         parser.exit(1, str(error) + "\n")
 
 

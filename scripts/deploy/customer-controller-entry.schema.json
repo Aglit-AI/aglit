@@ -14,7 +14,8 @@
     "guestActivationDefault",
     "modelExecution",
     "setupAuthentication",
-    "hostTaskRuntime"
+    "hostTaskRuntime",
+    "hostUpdateProtocol"
   ],
   "properties": {
     "kind": {
@@ -48,6 +49,9 @@
     },
     "hostTaskRuntime": {
       "const": false
+    },
+    "hostUpdateProtocol": {
+      "const": "warm-generation-v1"
     }
   }
 }
