@@ -3691,7 +3691,12 @@ function ensureTag(tagName) {
 
 function getCurrentVersion() {
   const packageJson = JSON.parse(fs.readFileSync(PACKAGE_JSON_PATH, 'utf8'));
-  return packageJson.version;
+  const version = process.env.AGLIT_PACKAGE_RELEASE_VERSION;
+  if (!version) return packageJson.version;
+  const source = getCurrentCommitSha();
+  if (process.env.AGLIT_GITHUB_RELEASE !== '1' || process.env.AGLIT_GITHUB_RELEASE_PACKAGE !== 'desktop-app' ||
+      version !== require('../../../scripts/deploy/package-release-version.cjs').packageVersion(REPO_ROOT, 'desktop-app', source, process.env.AGLIT_PACKAGE_CD_SOURCE_COMMIT === source)) throw new Error('Invalid helper-resolved desktop release version');
+  return version;
 }
 
 function bumpVersion(type = 'patch') {

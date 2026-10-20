@@ -18,7 +18,7 @@ sequenceDiagram
     Package->>GitHub: inspect, upload candidate, dispatch verifier
     GitHub-->>Package: successful public release with exact asset digests
     Package-->>Queue: deployed
-    loop Every 30 minutes
+    loop Every five minutes
         App->>GitHub: check public release
         GitHub-->>App: receipt and updater assets
     end

@@ -281,8 +281,15 @@ const gitCommit = sourceCommit || tryExec('git rev-parse HEAD');
 const gitStatus = sourceCommit ? null : tryExec('git status --porcelain');
 const dirty = sourceCommit ? false : !gitCommit || gitStatus !== '';
 
+let version = require('../package.json').version;
+if (process.env.AGLIT_PACKAGE_RELEASE_VERSION) {
+  const root = path.resolve(packageDir, '../..');
+  const expected = require('../../../scripts/deploy/package-release-version.cjs').packageVersion(root, 'desktop-app', gitCommit, process.env.AGLIT_PACKAGE_CD_SOURCE_COMMIT === gitCommit);
+  if (process.env.AGLIT_GITHUB_RELEASE !== '1' || process.env.AGLIT_GITHUB_RELEASE_PACKAGE !== 'desktop-app' || process.env.AGLIT_PACKAGE_RELEASE_VERSION !== expected) throw new Error('Invalid helper-resolved desktop build-info version');
+  version = expected;
+}
 const info = {
-  version: require('../package.json').version,
+  version,
   buildId,
   fingerprint,
   supervisorFingerprint,

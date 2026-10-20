@@ -55,7 +55,16 @@
       "{projectRoot}/shared/**/*",
       "{workspaceRoot}/packages/public-api/src/worker/**/*",
       "{workspaceRoot}/packages/sdk/src/**/*",
-      "{projectRoot}/scripts/utils/**/*"
+      "{projectRoot}/scripts/utils/**/*",
+      "{workspaceRoot}/scripts/deploy/github-package-contract.cjs",
+      "{workspaceRoot}/scripts/deploy/github-package-contract.d.cts",
+      "{workspaceRoot}/scripts/deploy/github-package-release.schema.json",
+      "{workspaceRoot}/scripts/deploy/customer-installer-manifest.schema.json",
+      "{workspaceRoot}/scripts/deploy/customer-installer-windows-manifest.schema.json",
+      "{workspaceRoot}/scripts/deploy/package-release-version.cjs",
+      {
+        "env": "AGLIT_PACKAGE_RELEASE_VERSION"
+      }
     ],
     "electronInputs": [
       "{projectRoot}/electron/**/*",
