@@ -930,6 +930,10 @@ function resolveSigningConfig() {
 }
 
 function getCurrentVersion() {
+  if(process.env.AGLIT_PACKAGE_CD_SOURCE_COMMIT!==undefined){
+    const source=execFileSync('git',['rev-parse','HEAD'],{cwd:repoRoot,encoding:'utf8',timeout:5000,maxBuffer:65536}).trim();
+    return require('../../../scripts/deploy/mobile-release-version.cjs').admittedMobileVersion(repoRoot,source);
+  }
   const packageJson = JSON.parse(fs.readFileSync(PACKAGE_JSON_PATH, 'utf8'));
   return packageJson.version;
 }
@@ -1049,7 +1053,7 @@ function prepareIosPods() {
 
 function preserveNativeBuildInputs(requireCommitted) {
   const source = execFileSync('git', ['rev-parse', 'HEAD'], { cwd: repoRoot, encoding: 'utf8' }).trim();
-  const inputs = [INFO_PLIST_PATH, PBXPROJ_PATH, path.join(IOS_PROJECT_PATH, 'Podfile.lock')].map(file => {
+  const inputs = [INFO_PLIST_PATH, PBXPROJ_PATH, path.join(IOS_PROJECT_PATH, 'Podfile.lock'), APP_JSON_PATH].map(file => {
     const stat = fs.lstatSync(file), original = fs.readFileSync(file);
     if (!stat.isFile() || stat.isSymbolicLink() || stat.uid !== process.getuid()) throw new Error('Original native build metadata required');
     if (requireCommitted) {
@@ -1061,7 +1065,7 @@ function preserveNativeBuildInputs(requireCommitted) {
   const capture = () => {
     // The completed Pod command may replace project files atomically. Record
     // only its exact owned outputs; later archive/export edits still fail closed.
-    for (const input of inputs) {
+    for (const input of inputs.slice(0,3)) {
       const stat = fs.lstatSync(input.file);
       if (!stat.isFile() || stat.isSymbolicLink() || stat.uid !== process.getuid()) throw new Error('Native dependency preparation changed source custody');
       input.stat = stat; input.expected = fs.readFileSync(input.file);
@@ -1078,6 +1082,24 @@ function preserveNativeBuildInputs(requireCommitted) {
       input.expected = Buffer.from(text.replace(pattern, input.file === INFO_PLIST_PATH ? `$1${build}$2` : `CURRENT_PROJECT_VERSION = ${build};`));
       fs.writeFileSync(input.file, input.expected);
     }
+  };
+  const applyBuildIdentity = (version,build) => {
+    if(!/^\d+\.\d+\.\d+$/.test(version))throw new Error('Native marketing version unavailable');
+    applyBuildNumber(build);
+    for(const input of inputs.slice(0,2)){
+      const text=input.expected.toString('utf8');
+      const pattern=input.file===INFO_PLIST_PATH
+        ? /(<key>CFBundleShortVersionString<\/key>\s*<string>)\d+\.\d+\.\d+(<\/string>)/
+        : /MARKETING_VERSION = \d+\.\d+\.\d+;/g;
+      if(!text.match(pattern))throw new Error('Native marketing version could not be updated');
+      input.expected=Buffer.from(text.replace(pattern,input.file===INFO_PLIST_PATH?`$1${version}$2`:`MARKETING_VERSION = ${version};`));
+      fs.writeFileSync(input.file,input.expected);
+    }
+    const input=inputs[3], app=JSON.parse(input.expected);
+    if(!app.expo?.ios)throw new Error('Original Expo native identity required');
+    app.expo.version=version;app.expo.ios.buildNumber=String(build);
+    input.expected=Buffer.from(JSON.stringify(app,null,2)+'\n');
+    fs.writeFileSync(input.file,input.expected);
   };
   const acceptResourceRestoration = restoration => {
     // Only the compiled-resource helper's own atomic Xcodeproj replacement may
@@ -1100,7 +1122,7 @@ function preserveNativeBuildInputs(requireCommitted) {
     }
     for (const input of inputs) { fs.writeFileSync(input.file, input.original); fs.chmodSync(input.file, input.mode); }
   };
-  return { capture, applyBuildNumber, acceptResourceRestoration, restore };
+  return { capture, applyBuildNumber, applyBuildIdentity, acceptResourceRestoration, restore };
 }
 
 function incrementBuildNumber() {
@@ -1413,9 +1435,8 @@ function buildArchiveWithCache(exportPath, signingConfig, derived) {
       cwd: IOS_PROJECT_PATH, logPath: path.join(logsDir, 'archive-device-build.log'),
     });
     if (!result.ok) { reportXcodeFailure(result, 'Device product build'); throw new Error('iOS device product build failed'); }
-    const app = JSON.parse(fs.readFileSync(path.join(__dirname, '../app.json'), 'utf8')).expo;
     require('./ios-device-product-archive.cjs').assembleDeviceProductArchive(
-      path.join(derived, 'Build/Products/Release-iphoneos'), archivePath, app.version, getCurrentBuildNumber()
+      path.join(derived, 'Build/Products/Release-iphoneos'), archivePath, getCurrentVersion(), getCurrentBuildNumber()
     );
     signImportedArchive(archivePath, exportPath, signingConfig);
     success('Device-product archive created and signed successfully');
@@ -1546,7 +1567,7 @@ pathlib.Path(r['entitlements']).write_bytes(plistlib.dumps(e))
   log('Imported archive signed locally with source entitlements and exact provisioning profiles.');
 }
 
-function exportArchive(archivePath, exportPath, signingConfig) {
+function exportArchive(archivePath, exportPath, signingConfig, expectedIdentity) {
   log('Exporting IPA for App Store...');
   const manualProfileEntries = signingConfig.hasDistributionProfiles
     ? buildProvisioningProfilesPlistEntries(signingConfig.distributionProfiles)
@@ -1605,7 +1626,8 @@ ${manualProfileEntries}
   );
 
   const ipaPath = path.join(exportPath, `${SCHEME}.ipa`);
-  assertExportedIpaApnsEnvironment(ipaPath);
+  const identity=assertExportedIpaApnsEnvironment(ipaPath);
+  if(expectedIdentity&&(identity.version!==expectedIdentity.version||String(identity.build)!==String(expectedIdentity.build)))throw new Error('Exported IPA differs from its admitted native version');
   success(`IPA exported: ${ipaPath}`);
   return ipaPath;
 }
@@ -2201,7 +2223,7 @@ async function deleteSupersededEditableAppStoreVersions(
   return { deleted: superseded, preservedVersions, versions };
 }
 
-async function findOrCreateAppStoreVersion(token, appId, versionString) {
+async function findOrCreateAppStoreVersion(token, appId, versionString, {preserveExisting=false}={}) {
   const queryUrl = appendQuery(`/apps/${appId}/appStoreVersions`, {
     'filter[platform]': 'IOS',
     'filter[versionString]': versionString,
@@ -2214,6 +2236,7 @@ async function findOrCreateAppStoreVersion(token, appId, versionString) {
       entry?.attributes?.versionString === versionString && entry?.attributes?.platform === 'IOS'
   );
   if (existing) {
+    if(preserveExisting)throw new Error('App Store release slot changed; preserve its existing version');
     log(
       `Using App Store version ${versionString} (${existing.id}, state=${existing.attributes?.appStoreState || 'unknown'})`
     );
@@ -2242,6 +2265,7 @@ async function findOrCreateAppStoreVersion(token, appId, versionString) {
     success(`Created App Store version ${versionString}`);
     return created.data;
   } catch (err) {
+    if(preserveExisting)throw err;
     const currentVersionConflict =
       err?.status === 409 &&
       JSON.stringify(err.payload || err.message || '').includes(
@@ -2981,7 +3005,17 @@ async function submitAppStoreVersionForReview(params) {
 
   const config = resolveAppStoreConnectApiConfig();
   let token = createAppStoreConnectJwt(config);
-  const reconciliation = await reconcilePendingAppStoreReleases({
+  const readWindow=params.packageRelease?async editableVersionId=>{
+    const reader=require('../../../scripts/deploy/ios-release-window.cjs');
+    const result=await reader.readReleaseWindow(reader.createReadOnlyClient(config),{version,build:String(build)},editableVersionId);
+    if(!result.eligible)throw new Error('App Store release waits for the existing version; no review was canceled');
+    return result;
+  }:null;
+  if(readWindow){
+    const observed=await readWindow();
+    if(observed.selected)return {state:observed.state,versionId:observed.versionId,buildId:observed.buildId,exactSelectedBuild:true};
+  }
+  const reconciliation = readWindow?{}:await reconcilePendingAppStoreReleases({
     token,
     appId: config.appId,
     targetVersionString: version,
@@ -3022,7 +3056,7 @@ async function submitAppStoreVersionForReview(params) {
       alreadyComplete: true,
     };
   }
-  const appStoreVersion = await findOrCreateAppStoreVersion(token, config.appId, version);
+  const appStoreVersion = await findOrCreateAppStoreVersion(token, config.appId, version,{preserveExisting:Boolean(readWindow)});
   const processedBuild = await waitForProcessedBuild(
     () => createAppStoreConnectJwt(config),
     config.appId,
@@ -3030,6 +3064,7 @@ async function submitAppStoreVersionForReview(params) {
     build
   );
   token = createAppStoreConnectJwt(config);
+  if(readWindow)await readWindow(appStoreVersion.id);
   await updateBuildExportCompliance(token, processedBuild.id);
 
   await attachBuildToVersion(token, appStoreVersion.id, processedBuild.id);
@@ -3497,6 +3532,7 @@ async function main() {
   const skipVersionBump = args.includes('--skip-version-bump');
   const freshBuildNumber = args.includes('--fresh-build-number');
   if (freshBuildNumber && (!buildOnly || !skipVersionBump || !skipGit || importedArchive)) throw new Error('--fresh-build-number requires a local --build-only --skip-version-bump --skip-git run');
+  if(process.env.AGLIT_PACKAGE_CD_SOURCE_COMMIT!==undefined&&!packageReceipt&&!freshBuildNumber)throw new Error('Mobile CD requires an exact package receipt or fresh native build identity');
   const skipClean = !shouldCleanIosBuild(args);
   const submitForReviewRequested = resolveSubmitForReview(args);
   const submitForReview = !buildOnly && submitForReviewRequested;
@@ -3730,7 +3766,10 @@ async function main() {
         if (!importedArchive) {
           try { prepareIosPods(); } finally { nativeInputs.capture(); }
         }
-        if (freshBuildNumber) nativeInputs.applyBuildNumber(newBuild);
+        if (freshBuildNumber) {
+          if(process.env.AGLIT_PACKAGE_CD_SOURCE_COMMIT!==undefined)nativeInputs.applyBuildIdentity(newVersion,newBuild);
+          else nativeInputs.applyBuildNumber(newBuild);
+        }
         const exportPath = resolveReleaseOutput({ args: rawArgs, repoRoot, version: newVersion, build: newBuild ?? getCurrentBuildNumber() });
         reserveReleaseOutput(exportPath, { version: newVersion, build: newBuild ?? getCurrentBuildNumber() });
         log(`Durable release output: ${exportPath}`);
@@ -3742,7 +3781,7 @@ async function main() {
           await authorizePipelineRelease();
         } else archivePath = buildArchive(exportPath, signingConfig, { clean: !skipClean, nativeInputs });
         if (importedArchive) signImportedArchive(archivePath, exportPath, signingConfig);
-        ipaPath = exportArchive(archivePath, exportPath, signingConfig);
+        ipaPath = exportArchive(archivePath, exportPath, signingConfig,freshBuildNumber?{version:newVersion,build:newBuild}:undefined);
       } finally {
         nativeInputs?.restore();
       }
@@ -3790,10 +3829,10 @@ async function main() {
         newBuild = uploadedArtifact.build;
       }
       if (submitToTestFlight && submitForReview) {
-        const targets=[['testflight',()=>submitBuildToTestFlight({version:newVersion,build:newBuild??getCurrentBuildNumber(),groupSelectors:testFlightGroupSelectors,submitBetaReview,internalOnly})],['app-store',()=>submitAppStoreVersionForReview({version:newVersion,build:newBuild??getCurrentBuildNumber()})]];
+        const targets=[['testflight',()=>submitBuildToTestFlight({version:newVersion,build:newBuild??getCurrentBuildNumber(),groupSelectors:testFlightGroupSelectors,submitBetaReview,internalOnly})],['app-store',()=>submitAppStoreVersionForReview({version:newVersion,build:newBuild??getCurrentBuildNumber(),packageRelease:Boolean(packageReceipt)})]];
         const executeTarget=async([target,operation])=>{
           const finish=require('../../../scripts/deploy/build-stage.cjs').startStage('mobile-ios',target==='testflight'?'testflight-distribution':'app-store-review-submission');
-          try{const result=await operation();if(target==='app-store'&&(result?.alreadyComplete||!result?.submissionId||result.state==='unknown'))throw new Error('App Store target needs exact selected-build submission verification; preserve the existing review');finish('succeeded');return result;}catch(error){finish('failed');throw error;}
+          try{const result=await operation();if(target==='app-store'&&(result?.state==='unknown'||!result?.exactSelectedBuild&&(result?.alreadyComplete||!result?.submissionId)))throw new Error('App Store target needs exact selected-build submission verification; preserve the existing review');finish('succeeded');return result;}catch(error){finish('failed');throw error;}
         };
         let outcomes;
         if((await authorizePipelineRelease())?.submitForReview===true){
@@ -3810,7 +3849,7 @@ async function main() {
       } else if (submitToTestFlight) {
         await submitBuildToTestFlight({version:newVersion,build:newBuild??getCurrentBuildNumber(),groupSelectors:testFlightGroupSelectors,submitBetaReview,internalOnly});
       } else if (submitForReview) {
-        await submitAppStoreVersionForReview({version:newVersion,build:newBuild??getCurrentBuildNumber()});
+        await submitAppStoreVersionForReview({version:newVersion,build:newBuild??getCurrentBuildNumber(),packageRelease:Boolean(packageReceipt)});
       } else if (agenticSubmit) {
         await maybeTriggerAgenticAppStoreSubmit({
           enabled: true,
