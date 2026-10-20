@@ -296,8 +296,8 @@ paths:
   /api/team/access:
     get:
       operationId: team_management_snapshot
-      summary: Read team access for teams administered by the authenticated user
-      description: Returns only teams where the authenticated human has a current accepted team_admin membership. Authorization is checked before returning team, workspace, agent or member metadata. Pending, revoked and ordinary member access do not qualify; no global directory or operator bypass is provided.
+      summary: Read administered teams or monitor managed team access
+      description: Requires the consolidated verified human session or OAuth identity, without impersonation. Accepted team admins see their teams. The backend platform directory monitoring permission, assigned to allen@aglit.ai, additionally permits read-only inspection of every centrally registered managed team and its member email addresses. Monitoring reads are audited in the team policy store. Each team reports canManage from fresh accepted admin membership; monitoring grants no invitations, revocations, agent/device access or email-message access. Customer installations outside the managed catalog are not included.
       responses:
         '200':
           description: Fresh access policies; failed team reads are explicit
@@ -310,6 +310,7 @@ paths:
     post:
       operationId: update_team_management_access
       summary: Invite or revoke team members, or retry failed invitations
+      description: Requires current accepted team_admin membership, a same-origin request and session CSRF validation. Platform directory monitoring alone never permits writes.
       requestBody:
         required: true
         content:
@@ -6180,16 +6181,19 @@ components:
     TeamManagementSnapshot:
       type: object
       additionalProperties: false
-      required: [teams, partial, coverage]
+      required: [teams, partial, coverage, canMonitorAllTeams]
       properties:
+        canMonitorAllTeams: { type: boolean, description: Backend-derived directory monitoring permission for the authenticated human. Grants read access only within the managed catalog. }
         coverage: { type: string, const: managed_teams }
-        teams: { type: array, maxItems: 100, description: Only teams with a current accepted team_admin membership for the authenticated user., items: { $ref: '#/components/schemas/TeamManagementTeam' } }
+        teams: { type: array, maxItems: 100, description: Teams administered by the authenticated human or all centrally registered teams when the human has platform directory monitoring permission., items: { $ref: '#/components/schemas/TeamManagementTeam' } }
         partial: { type: boolean }
     TeamManagementTeam:
       type: object
       additionalProperties: false
-      required: [teamId, teamName, workspaceId, workspaceName, revision, agents, members]
+      required: [companyId, teamId, teamName, workspaceId, workspaceName, revision, canManage, agents, members]
       properties:
+        companyId: { type: string }
+        canManage: { type: boolean, description: Fresh accepted team_admin membership. Read-only monitoring never grants this capability. }
         teamId: { type: string }
         teamName: { type: string }
         workspaceId: { type: string }

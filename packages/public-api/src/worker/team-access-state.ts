@@ -1,6 +1,7 @@
 import type { DurableObjectNamespace, DurableObjectState } from '@cloudflare/workers-types';
 import type { TeamDefinition } from './team-access-catalog';
 import type { TeamAccessDurableObject } from './team-access-durable-object';
+import { hasTeamDirectoryMonitoringPermission } from './team-directory-permissions';
 import {
   OPENAI_CODEX_REALTIME_VOICES,
   type OpenAiCodexRealtimeVoice,
@@ -72,6 +73,8 @@ export type TeamPolicy = {
   accessMigration?: { completedAt: string; completedBy: string };
   patterns?: { id: string; pattern: string; grandfathered: boolean; deviceIds: string[] }[];
 };
+/** Private policy inspection result; write authority always comes from current membership. */
+export type TeamDirectoryInspection = TeamPolicy & { canManage: boolean };
 export type TeamInvitationRequest = {
   id: string;
   email: string;
@@ -215,15 +218,20 @@ export function applyTeamOperation(
     return { ...invitation(), status: 'accepted' };
   }
 
+  const administrator = hasAcceptedTeamAccess(member) && member?.role === 'team_admin';
+  // Private inspection only. The worker supplies the verified principal, never a caller role.
+  // Check before membership so monitoring can inspect pending/revoked/unjoined teams.
+  if (op.action === 'inspect_access') {
+    if (Object.keys(op).some(key => !['action', 'email'].includes(key)))
+      throw new TeamPolicyError('Invalid or unknown directory inspection inputs', 400);
+    if (!administrator && !hasTeamDirectoryMonitoringPermission(email))
+      throw new TeamPolicyError('Accepted team administrator or directory monitor required');
+    return { ...policy, canManage: administrator } satisfies TeamDirectoryInspection;
+  }
   if (member && Object.hasOwn(member, 'legacyAccess'))
     throw new TeamPolicyError('Prior device access does not grant team management');
-  const administrator = accepted && member?.role === 'team_admin';
   const teamMember = accepted;
   if (!teamMember) throw new TeamPolicyError('Accepted team membership required');
-  if (op.action === 'inspect_access') {
-    if (!administrator) throw new TeamPolicyError('Accepted team administrator required');
-    return policy;
-  }
   if (op.action === 'view') {
     const activePolicy = { ...policy };
     delete activePolicy.patterns;
@@ -682,7 +690,14 @@ export class TeamAccessState {
           policy.accessRevision = (existing?.accessRevision ?? 0) + 1;
           await transaction.put('policy', policy);
         }
-        if (operation.action === 'view') result = applyTeamOperation(policy, body.team, operation);
+        if (operation.action === 'view' || operation.action === 'inspect_access')
+          result = applyTeamOperation(policy, body.team, operation);
+        if (operation.action === 'inspect_access' && hasTeamDirectoryMonitoringPermission(operation.email))
+          await transaction.put(`access-audit:v1:${crypto.randomUUID()}`, {
+            action: 'monitor_directory', actor: normalizedEmail(operation.email),
+            companyId: body.team.companyId, teamId: body.team.teamId,
+            accessRevision: policy.accessRevision ?? 0, at: new Date().toISOString(),
+          });
         return Response.json(result);
       });
     } catch (error) {
