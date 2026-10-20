@@ -33,7 +33,7 @@ foreach ($queueHint in $queueHints) {
     Remove-Item -LiteralPath $queueHintPath -ErrorAction Stop
   }
 }
-node -e 'if (process.argv.slice(1).some(name => process.env[name] !== undefined)) throw Error("Queue environment hints remain")' @queueHints
+node -e 'if (process.argv.slice(1).some(name => process.env[name] !== undefined)) process.exit(1)' @queueHints
 if ($LASTEXITCODE -ne 0) { throw 'Queue environment cleanup failed' }
 $env:AGLIT_LOW_RESOURCE_SERIALIZE = '1'
 ```
