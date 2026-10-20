@@ -11,6 +11,15 @@ closed local/central/end records, supported metadata and complete compressed
 stream consumption with matching sizes and CRCs. Unreferenced records, gaps,
 trailing bytes and extra compressed streams reject. The same hook runs for
 native guest archive privacy inspection; it grants no vendor or content waiver.
+The original fixed headers, descriptors and every admitted free extra field
+(including NTFS/Unix timestamps, IDs and ZIP64 values) also undergo the existing
+raw, decoded and UTF16 privacy rules. Structural validity alone cannot admit
+private bytes in metadata. Canonical member names retain the existing path and
+exact public-source admission; the Unicode path extra must equal that same name.
+Metadata has its existing envelope budgets and does not consume an additional
+logical-file count. Partial authored literal proofs run only after prefix/magic
+admission; a recognized renamed container cannot bypass it through an eligible
+main, renderer or worker filename. Exact whole-file public authority is unchanged.
 
 Inspect the bytes actually selected for release, including ASAR entries,
 unpacked files, installer extras and blockmaps. The
