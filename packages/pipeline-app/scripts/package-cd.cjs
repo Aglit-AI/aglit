@@ -251,7 +251,20 @@ async function main() {
   try {
     do {
       let failed = false;
+      const observed = [];
+      // Expose every queued build gate before the first long-running command.
       for (const target of targets) {
+        if (stopping) break;
+        try {
+          const file = path.join(config.stateDirectory, target.id + '.json');
+          const state = fs.existsSync(file) ? JSON.parse(fs.readFileSync(file, 'utf8')) : {};
+          if (!state || typeof state !== 'object' || Array.isArray(state) || state.package !== undefined && state.package !== target.package) throw Error('Existing state does not belong to this package');
+          const gateObservations = await Promise.all(['build', ...target.stages].map(stage => readGate(config, target, stage)));
+          write(file, { ...state, gateObservations }); observed.push(target);
+        } catch (error) { failed = true; console.error(`${target.id}: ${error.message}`); }
+      }
+      await publishReport(config);
+      for (const target of observed) {
         if (stopping) break;
         try { await release(config, target, options['--retry'] === target.id, () => stopping); }
         catch (error) { failed = true; console.error(`${target.id}: ${error.message}`); }
