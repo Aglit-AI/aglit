@@ -1515,25 +1515,25 @@ export class AutoUpdaterService extends EventEmitter {
         profileRoot:PathManager.getUserDataPath(),destination:zipPath,executor:this.nodeHttpExecutor});
     }
     if(!deltaDownloaded){
-    const response = await fetch(downloadUrl, { headers: headers ?? undefined, signal:AbortSignal.timeout(15*60*1000) });
-    if (!response.ok || !response.body) {
-      throw new Error(`Managed update download failed: HTTP ${response.status}`);
-    }
-    let downloadedBytes = 0;
-    const sha256 = crypto.createHash('sha256'), sha512 = crypto.createHash('sha512');
-    const verify = new Transform({
-      transform: (chunk: Buffer, _encoding, callback) => {
-        downloadedBytes += chunk.length;
-        if (downloadedBytes > this.maxUpdateDownloadBytes || inspectedAsset && downloadedBytes > inspectedAsset.size) {
-          callback(new Error('Managed update exceeds its admitted size.'));
-          return;
-        }
-        sha256.update(chunk); sha512.update(chunk);
-        callback(null, chunk);
-      },
-    });
-    await pipeline(Readable.fromWeb(response.body as any), verify, fs.createWriteStream(zipPath,{flags:'wx',mode:0o600}));
-    if (inspectedAsset && (downloadedBytes !== inspectedAsset.size || sha256.digest('hex') !== inspectedAsset.sha256 || sha512.digest('base64') !== inspectedAsset.sha512)) throw new Error('Managed update ZIP does not match its public inspection receipt.');
+      const response = await fetch(downloadUrl, { headers: headers ?? undefined, signal:AbortSignal.timeout(15*60*1000) });
+      if (!response.ok || !response.body) {
+        throw new Error(`Managed update download failed: HTTP ${response.status}`);
+      }
+      let downloadedBytes = 0;
+      const sha256 = crypto.createHash('sha256'), sha512 = crypto.createHash('sha512');
+      const verify = new Transform({
+        transform: (chunk: Buffer, _encoding, callback) => {
+          downloadedBytes += chunk.length;
+          if (downloadedBytes > this.maxUpdateDownloadBytes || inspectedAsset && downloadedBytes > inspectedAsset.size) {
+            callback(new Error('Managed update exceeds its admitted size.'));
+            return;
+          }
+          sha256.update(chunk); sha512.update(chunk);
+          callback(null, chunk);
+        },
+      });
+      await pipeline(Readable.fromWeb(response.body as any), verify, fs.createWriteStream(zipPath,{flags:'wx',mode:0o600}));
+      if (inspectedAsset && (downloadedBytes !== inspectedAsset.size || sha256.digest('hex') !== inspectedAsset.sha256 || sha512.digest('base64') !== inspectedAsset.sha512)) throw new Error('Managed update ZIP does not match its public inspection receipt.');
     }
 
     if (this.publicGithubFeedActive) {
