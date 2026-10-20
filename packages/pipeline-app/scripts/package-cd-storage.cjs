@@ -80,7 +80,7 @@ function assertCapacity(config) {
 async function run(command, args, options, config, beforeStart, onOutput) {
   if(onOutput!==undefined&&(typeof onOutput!=='function'||options.stdio!=='inherit'))throw Error('Command output capture requires an inherited terminal');
   let admission = assertCapacity(config);
-  let result;
+  let result,outcome;
   let child, pressure, closed = false, ready = false, windowsTreeStop, escalation, abort, rejectCommand, pressureAt, forced = false;
   const groupAlive = () => {
     if (!child?.pid) return false;
@@ -135,7 +135,7 @@ async function run(command, args, options, config, beforeStart, onOutput) {
       child.once('error', reject);
       child.once('close', (code, signal) => {
         closed = true;
-        const outcome={packageCommandExitCode:code,packageCommandSignal:signal};
+        outcome={packageCommandExitCode:code,packageCommandSignal:signal};
         if (pressure) reject(Object.assign(pressure,outcome));
         else if (code === 0) resolve({exitCode:code,signal});
         else {
@@ -167,11 +167,11 @@ async function run(command, args, options, config, beforeStart, onOutput) {
           if (forced) throw Object.assign(Error(`Forced package group ${child.pid} shutdown requires detached-descendant inspection before retry`), { nativeClosureUnconfirmed: true });
         }
       }
-    } catch (error) { throw Object.assign(error, { nativeClosureUnconfirmed: true, capacityReason: pressure?.capacityReason || error.capacityReason, packageCommandStarted: Boolean(child?.pid) }); }
+    } catch (error) { throw Object.assign(error, outcome, { nativeClosureUnconfirmed: true, capacityReason: pressure?.capacityReason || error.capacityReason, packageCommandStarted: Boolean(child?.pid) }); }
     finally {
       if (stop) {
         try { await stop(); }
-        catch (error) { throw Object.assign(error, { nativeClosureUnconfirmed: true, capacityReason: pressure?.capacityReason || error.capacityReason, packageCommandStarted: Boolean(child?.pid) }); }
+        catch (error) { throw Object.assign(error, outcome, { nativeClosureUnconfirmed: true, capacityReason: pressure?.capacityReason || error.capacityReason, packageCommandStarted: Boolean(child?.pid) }); }
       }
     }
   }
