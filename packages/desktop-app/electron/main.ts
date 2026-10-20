@@ -8080,6 +8080,9 @@ async function initializeServices() {
         // Clear cache if app version changed (prevents stale asset issues after updates)
         autoUpdaterService.checkAndClearCacheOnVersionChange();
         container.registerInstance('AutoUpdaterService', autoUpdaterService);
+        // Managed/headless generations never create a product window. Updating
+        // belongs to the runtime lifecycle; renderer attachment is independent.
+        autoUpdaterService.enableAutoUpdater();
         console.log('✅ Auto-updater service initialized');
       }
 
@@ -11527,8 +11530,7 @@ async function createWindow(options?: { mode?: 'local' | 'remote'; remoteUrl?: s
   // Set up auto-updater with main window
   if (autoUpdaterService) {
     autoUpdaterService.setMainWindow(mainWindow);
-    autoUpdaterService.enableAutoUpdater();
-    console.log('✅ Auto-updater enabled for main window');
+    console.log('✅ Auto-updater attached to main window');
   }
 
   if (mode !== 'remote' && !managedHostOnlyWindow && !isCustomerVmOnlyHost()) {
@@ -13142,7 +13144,7 @@ function setupAutoUpdaterHandlers() {
     }
   });
 
-  // Install update and restart
+  // Apply the verified update through the preserving native supervisor
   ipcMain.handle('updater:install-update', async () => {
     console.log('📥 [IPC] updater:install-update called');
     try {

@@ -41,7 +41,7 @@
       "role": "startup-log-template-boundary",
       "category": "developer-profile",
       "sourcePath": "packages/desktop-app/electron/main.ts",
-      "sourceSnippet": "            console.log(`🤖 Agent endpoints: http://${host}:${port}/agents/*`);\n            console.log(`👤 User endpoints: http://${host}:${port}/users/*`);\n            console.log(`💬 Chat endpoints: http://${host}:${port}/chats/*`);",
+      "sourceSnippet": "            console.log(`\ud83e\udd16 Agent endpoints: http://${host}:${port}/agents/*`);\n            console.log(`\ud83d\udc64 User endpoints: http://${host}:${port}/users/*`);\n            console.log(`\ud83d\udcac Chat endpoints: http://${host}:${port}/chats/*`);",
       "sourceSnippetSha256": "6c6b0c12acce703f4064f37ebf5eee17e9289a2145007ee82752fbcf80a6c429",
       "context": "}/users/*`),console.log(`\\u{1F4AC} Chat endpoints: http://${",
       "contextSha256": "558543e9676263dd392162d896b2f846d54c0bb7d91623c32b8f22daa3142aae",
@@ -262,18 +262,6 @@
       "context": ".get(\"/api/users/me/computer-metrics\",",
       "contextSha256": "90d7f6a291c00a16f096e4e88665481ab736753dc1a5950a444f8c7768bc97f1",
       "matchOffset": 10,
-      "matchBytes": 10,
-      "matchSha256": "76b3a3ca8dc2b6e9a52929f390b67c0e7e96cb2c71d508b994f1b791e511aaeb"
-    },
-    {
-      "role": "legacy-release-api-path-check",
-      "category": "developer-profile",
-      "sourcePath": "packages/desktop-app/api/src/services/core/auto-updater-service.ts",
-      "sourceSnippet": "url.pathname.startsWith('/api/users/me/desktop/releases/')",
-      "sourceSnippetSha256": "6d0000d58c7160722271b70e41c867b66797262be08b6a12e8c49ac711213686",
-      "context": ".pathname.startsWith(\"/api/users/me/desktop/releases/\")",
-      "contextSha256": "85d5a780402e0d588e4ee5b6db902551471f8ddc14b7ef4d25410fec256fa7e7",
-      "matchOffset": 26,
       "matchBytes": 10,
       "matchSha256": "76b3a3ca8dc2b6e9a52929f390b67c0e7e96cb2c71d508b994f1b791e511aaeb"
     },

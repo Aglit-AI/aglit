@@ -79,7 +79,13 @@ const supervisorCandidates = [
   path.join(__dirname, 'dist-electron', 'desktop-app', 'electron', 'runtime-supervisor.js'),
 ].filter(candidate => candidate && path.resolve(candidate) !== path.resolve(__filename));
 
-const wantsRuntimeSupervisor = process.argv.includes('--aglit-runtime-supervisor');
+// Packaged Desktop installations use the same stable native owner as managed
+// guests. Only runtime generations enter main directly; this prevents recursive
+// supervisors and keeps tool routing alive while replacements warm up.
+const packagedDesktop = process.type === 'browser' && require('electron').app.isPackaged &&
+  (process.platform === 'darwin' && process.arch === 'arm64' || process.platform === 'win32' && process.arch === 'x64');
+const wantsRuntimeSupervisor = process.env.AGLIT_SUPERVISED_GENERATION !== '1' &&
+  (process.argv.includes('--aglit-runtime-supervisor') || packagedDesktop);
 const targetCandidates = wantsRuntimeSupervisor ? supervisorCandidates : mainCandidates;
 const target = targetCandidates.find(candidate => fs.existsSync(candidate));
 
