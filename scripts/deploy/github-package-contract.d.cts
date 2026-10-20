@@ -6,6 +6,7 @@ export type ReleaseReceipt = Readonly<{
   windowsSigningPolicy?:'unsigned-user-accepted';
 }>;
 export function assetNames(version:string,platform:string,packageName?:string):string[];
+export function releaseAssetNames(version:string,platform:string,packageName?:string):string[];
 export function parseReceipt(value:unknown):ReleaseReceipt;
 export function updater(receipt:ReleaseReceipt,assetPath?:(name:string)=>string):string;
 export function validCustomerInstaller(value:unknown,windows:boolean):value is Record<string,unknown>;
