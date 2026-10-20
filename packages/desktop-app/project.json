@@ -63,6 +63,7 @@
       "{projectRoot}/tsconfig.electron.json",
       "{projectRoot}/scripts/build-electron-main.js",
       "{workspaceRoot}/packages/types/**/*",
+      "{workspaceRoot}/packages/host-setup-shared/src/native/local-account-vault.ts",
       "{projectRoot}/shared/**/*",
       "{projectRoot}/scripts/utils/**/*",
       "{workspaceRoot}/packages/root-workspace/**/*",
