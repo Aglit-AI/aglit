@@ -562,6 +562,9 @@ function bumpVersion(type = 'patch') {
 }
 
 function getCurrentVersionCode() {
+  if (process.env.ORG_GRADLE_PROJECT_ANDROID_VERSION_CODE !== undefined) {
+    return androidVersionCode(process.env.ORG_GRADLE_PROJECT_ANDROID_VERSION_CODE);
+  }
   const buildGradle = fs.readFileSync(BUILD_GRADLE_PATH, 'utf8');
   // Match the Gradle property default: Integer.parseInt(findProperty('ANDROID_VERSION_CODE') ?: '1')
   const match = buildGradle.match(/findProperty\('ANDROID_VERSION_CODE'\)\s*\?:\s*'(\d+)'/);
@@ -607,8 +610,8 @@ function ensureReleaseKeystore() {
     return true;
   }
 
-  if (process.env.AGLIT_PIPELINE_RESOURCE_JOB_ID || process.env.AGLIT_PIPELINE_RELEASE_AUTHORIZATION) {
-    throw new Error('Pipeline requires the admitted existing Android release signer; key generation is forbidden');
+  if (process.env.AGLIT_PIPELINE_RESOURCE_JOB_ID || process.env.AGLIT_PIPELINE_RELEASE_AUTHORIZATION || rawArgs.includes('--fresh-version-code')) {
+    throw new Error('Release build requires the existing Android release signer; key generation is forbidden');
   }
 
   log('Release keystore not found. Generating one...');
@@ -795,59 +798,151 @@ function buildAPK({ qaDebugSigning = false } = {}) {
 }
 
 
+function resolveServiceAccountKeyPath() {
+  const fromEnvPath = process.env.GOOGLE_PLAY_SERVICE_ACCOUNT_KEY_PATH;
+  if (fromEnvPath) {
+    const candidate = path.isAbsolute(fromEnvPath)
+      ? fromEnvPath
+      : path.resolve(__dirname, '..', fromEnvPath);
+    if (fs.existsSync(candidate) && fs.statSync(candidate).size > 0) return candidate;
+  }
+
+  const fromEnvJson = process.env.GOOGLE_PLAY_SERVICE_ACCOUNT_KEY_JSON;
+  if (fromEnvJson && fromEnvJson.trim().startsWith('{')) {
+    const tmpPath = path.join(os.tmpdir(), `aglit-google-play-key-${Date.now()}.json`);
+    fs.writeFileSync(tmpPath, fromEnvJson, { encoding: 'utf8', mode: 0o600 });
+    return tmpPath;
+  }
+
+  // Fallback: fetch from GCP Secret Manager if gcloud is available.
+  const secretName =
+    process.env.GOOGLE_PLAY_KEY_SECRET_NAME ||
+    (envPreset === 'development'
+      ? 'aglit-google-play-service-account-key-development'
+      : 'aglit-google-play-service-account-key-production');
+  const projectId = process.env.GCP_PROJECT_ID || 'peak-tide-473203-f4';
+  try {
+    const json = execSync(
+      `gcloud secrets versions access latest --secret=${secretName} --project=${projectId}`,
+      { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }
+    );
+    if (json && json.trim().startsWith('{')) {
+      const tmpPath = path.join(os.tmpdir(), `aglit-google-play-key-${Date.now()}.json`);
+      fs.writeFileSync(tmpPath, json, { encoding: 'utf8', mode: 0o600 });
+      return tmpPath;
+    }
+  } catch {
+    // ignore
+  }
+
+  return null;
+}
+
+async function resolveGooglePlayAccessToken() {
+  let accessToken = process.env.GOOGLE_PLAY_ACCESS_TOKEN || null;
+  const keyPath = resolveServiceAccountKeyPath();
+  if (keyPath) {
+    const serviceAccount = JSON.parse(fs.readFileSync(keyPath, 'utf8'));
+    if (!serviceAccount.client_email || !serviceAccount.private_key) {
+      throw new Error('Google Play signing account is invalid');
+    }
+    accessToken = await getGooglePlayAccessToken(serviceAccount);
+  }
+
+  if (!accessToken) {
+    accessToken = getGcloudAccessToken('https://www.googleapis.com/auth/androidpublisher');
+    if (accessToken) {
+      log('Using gcloud access token for Google Play submission.');
+    }
+  }
+
+  if (!accessToken) {
+    throw new Error('Google Play authentication is unavailable; submission did not complete');
+  }
+  return accessToken;
+}
+
+function androidVersionCode(value) {
+  if (!/^[1-9]\d*$/.test(String(value)) || !Number.isSafeInteger(Number(value)) || Number(value) > 2100000000) {
+    throw new Error('Invalid Android versionCode');
+  }
+  return Number(value);
+}
+
+// Reserve under the existing native build lease; failed builds still consume their code.
+async function reserveFreshVersionCode() {
+  const leaseRoot = process.env.AGLIT_HEAVY_DEPLOY_LOCK_ROOT || path.join(os.homedir(), '.aglit-ai/deploy/aglit-ai/.deploy-locks');
+  const pid = Number(process.env.AGLIT_HEAVY_DEPLOY_LEASE_OWNER_PID);
+  const owner = JSON.parse(fs.readFileSync(path.join(leaseRoot, 'build.lease/owner.json'), 'utf8'));
+  if (!Number.isInteger(pid) || pid < 1 || owner.pid !== pid || owner.family !== 'build') throw new Error('Fresh Android versionCode requires the existing native build lease');
+  process.kill(pid, 0);
+  const packageName = getAndroidPackageName();
+  if (!/^[A-Za-z][A-Za-z0-9_]*(?:\.[A-Za-z][A-Za-z0-9_]*)+$/.test(packageName || '')) throw new Error('Invalid Android package identity');
+  const token = await resolveGooglePlayAccessToken();
+  const base = `https://androidpublisher.googleapis.com/androidpublisher/v3/applications/${packageName}/edits`;
+  const edit = await googlePlayRequest(base, token, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}', signal: AbortSignal.timeout(20000) });
+  if (typeof edit?.id !== 'string' || !edit.id) throw new Error('Play inspection edit is unconfirmed');
+  const editUrl = `${base}/${encodeURIComponent(edit.id)}`;
+  try {
+    let maximum = getCurrentVersionCode();
+    for (const [resource, key] of [['bundles', 'bundles'], ['apks', 'apks'], ['tracks', 'tracks']]) {
+      const result = await googlePlayRequest(`${editUrl}/${resource}`, token, { method: 'GET', signal: AbortSignal.timeout(20000) });
+      if (!result || typeof result !== 'object' || !Array.isArray(result[key] ?? [])) throw new Error('Play versionCode inventory is unconfirmed');
+      for (const entry of result[key] ?? []) {
+        if (resource === 'tracks' && (!Array.isArray(entry.releases ?? []) || (entry.releases ?? []).some(release => !Array.isArray(release.versionCodes ?? [])))) throw new Error('Play track versionCodes are unconfirmed');
+        const codes = resource === 'tracks' ? (entry.releases ?? []).flatMap(release => release.versionCodes ?? []) : [entry.versionCode];
+        for (const code of codes) maximum = Math.max(maximum, androidVersionCode(code));
+      }
+    }
+    const directory = path.join(os.homedir(), '.aglit-ai/release-artifacts/android');
+    fs.mkdirSync(directory, { recursive: true, mode: 0o700 });
+    const file = path.join(directory, `version-code-${packageName}.json`);
+    if (fs.existsSync(file)) {
+      const stat = fs.lstatSync(file);
+      if (!stat.isFile() || stat.isSymbolicLink() || stat.nlink !== 1 ||
+          typeof process.getuid === 'function' && (stat.uid !== process.getuid() || stat.mode & 0o077)) throw new Error('Original Android versionCode reservation required');
+      const prior = JSON.parse(fs.readFileSync(file, 'utf8'));
+      if (prior.packageName !== packageName) throw new Error('Android reservation package identity changed');
+      maximum = Math.max(maximum, androidVersionCode(prior.versionCode));
+    }
+    const versionCode = androidVersionCode(maximum + 1);
+    const temporary = `${file}.${crypto.randomUUID()}.tmp`;
+    const fd = fs.openSync(temporary, 'wx', 0o600);
+    try { fs.writeFileSync(fd, JSON.stringify({ packageName, versionCode }) + '\n'); fs.fsyncSync(fd); } finally { fs.closeSync(fd); }
+    fs.renameSync(temporary, file);
+    if (process.platform !== 'win32') {
+      const directoryFd = fs.openSync(directory, 'r');
+      try { fs.fsyncSync(directoryFd); } finally { fs.closeSync(directoryFd); }
+    }
+    log(`Reserved Android versionCode ${versionCode}`);
+    return versionCode;
+  } finally {
+    // This is an inspection edit: never commit it, upload or assign a track here.
+    await googlePlayRequest(editUrl, token, { method: 'DELETE', signal: AbortSignal.timeout(20000) });
+  }
+}
+
+function verifiedBundleCode(bundle, sha256, expectedVersionCode) {
+  const code = String(bundle?.versionCode ?? '');
+  if (!/^[1-9]\d*$/.test(code) || !Number.isSafeInteger(Number(code)) ||
+      typeof bundle.sha256 !== 'string' || !/^[a-f0-9]{64}$/i.test(bundle.sha256) || bundle.sha256.toLowerCase() !== sha256 ||
+      expectedVersionCode !== undefined && code !== String(expectedVersionCode)) {
+    throw new Error('Google Play bundle identity/digest does not match the local AAB; refusing track changes');
+  }
+  return code;
+}
+
 async function submitToGooglePlay(artifactPath, track, options = {}) {
   const { consoleAutomation = true, sendForReview = false } = options;
   log('Submitting Android app to Google Play...');
 
   if (typeof fetch !== 'function') {
-    error('Global fetch is not available. Use Node 18+ to submit to Google Play.');
-    return;
+    throw new Error('Global fetch is not available. Use Node 18+ to submit to Google Play.');
   }
-
-  const resolveServiceAccountKeyPath = () => {
-    const fromEnvPath = process.env.GOOGLE_PLAY_SERVICE_ACCOUNT_KEY_PATH;
-    if (fromEnvPath) {
-      const candidate = path.isAbsolute(fromEnvPath)
-        ? fromEnvPath
-        : path.resolve(__dirname, '..', fromEnvPath);
-      if (fs.existsSync(candidate) && fs.statSync(candidate).size > 0) return candidate;
-    }
-
-    const fromEnvJson = process.env.GOOGLE_PLAY_SERVICE_ACCOUNT_KEY_JSON;
-    if (fromEnvJson && fromEnvJson.trim().startsWith('{')) {
-      const tmpPath = path.join(os.tmpdir(), `aglit-google-play-key-${Date.now()}.json`);
-      fs.writeFileSync(tmpPath, fromEnvJson, { encoding: 'utf8', mode: 0o600 });
-      return tmpPath;
-    }
-
-    // Fallback: fetch from GCP Secret Manager if gcloud is available.
-    const secretName =
-      process.env.GOOGLE_PLAY_KEY_SECRET_NAME ||
-      (envPreset === 'development'
-        ? 'aglit-google-play-service-account-key-development'
-        : 'aglit-google-play-service-account-key-production');
-    const projectId = process.env.GCP_PROJECT_ID || 'peak-tide-473203-f4';
-    try {
-      const json = execSync(
-        `gcloud secrets versions access latest --secret=${secretName} --project=${projectId}`,
-        { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }
-      );
-      if (json && json.trim().startsWith('{')) {
-        const tmpPath = path.join(os.tmpdir(), `aglit-google-play-key-${Date.now()}.json`);
-        fs.writeFileSync(tmpPath, json, { encoding: 'utf8', mode: 0o600 });
-        return tmpPath;
-      }
-    } catch {
-      // ignore
-    }
-
-    return null;
-  };
 
   const packageName = getAndroidPackageName();
   if (!packageName) {
-    error('Android package name not found in app.json (expo.android.package)');
-    return;
+    throw new Error('Android package name not found in app.json (expo.android.package)');
   }
 
   if(options.includeInternalTrack){
@@ -870,42 +965,13 @@ async function submitToGooglePlay(artifactPath, track, options = {}) {
     );
 
   if (!fs.existsSync(resolvedArtifact)) {
-    if (process.env.AGLIT_PIPELINE_RESOURCE_JOB_ID) throw new Error('Pipeline Android artifact is missing');
-    error(`Android App Bundle not found: ${resolvedArtifact}`);
-    error('Build an AAB first or pass --artifact <path> to submit an existing bundle.');
-    return;
+    throw new Error('Android App Bundle is missing; build first or pass --artifact <path>');
   }
 
   // Last-chance scan for submit-only mode where main() didn't have an artifactPath.
   securityScanReleaseArtifact(resolvedArtifact);
 
-  let accessToken = process.env.GOOGLE_PLAY_ACCESS_TOKEN || null;
-  const keyPath = resolveServiceAccountKeyPath();
-  if (keyPath) {
-    const serviceAccount = JSON.parse(fs.readFileSync(keyPath, 'utf8'));
-    if (!serviceAccount.client_email || !serviceAccount.private_key) {
-      if (process.env.AGLIT_PIPELINE_RESOURCE_JOB_ID) throw new Error('Pipeline Google Play signing account is invalid');
-      error('Service account JSON missing client_email or private_key');
-      return;
-    }
-    accessToken = await getGooglePlayAccessToken(serviceAccount);
-  }
-
-  if (!accessToken) {
-    accessToken = getGcloudAccessToken('https://www.googleapis.com/auth/androidpublisher');
-    if (accessToken) {
-      log('Using gcloud access token for Google Play submission.');
-    }
-  }
-
-  if (!accessToken) {
-    if (process.env.AGLIT_PIPELINE_RESOURCE_JOB_ID) throw new Error('Pipeline Google Play authentication is unavailable');
-    error('Google Play credentials not available - skipping Google Play submission');
-    error(
-      'Set GOOGLE_PLAY_SERVICE_ACCOUNT_KEY_PATH, GOOGLE_PLAY_SERVICE_ACCOUNT_KEY_JSON, GOOGLE_PLAY_ACCESS_TOKEN, or configure gcloud access.'
-    );
-    return;
-  }
+  const accessToken = await resolveGooglePlayAccessToken();
 
   const baseUrl = `https://androidpublisher.googleapis.com/androidpublisher/v3/applications/${packageName}`;
 
@@ -926,6 +992,7 @@ async function submitToGooglePlay(artifactPath, track, options = {}) {
   let versionCode = null;
   log('Uploading AAB to Google Play...');
   const bundleData = fs.readFileSync(resolvedArtifact);
+  const bundleSha256 = crypto.createHash('sha256').update(bundleData).digest('hex');
   const uploadBaseUrl = `https://androidpublisher.googleapis.com/upload/androidpublisher/v3/applications/${packageName}`;
   try {
     const uploadResult = await googlePlayRequest(
@@ -937,11 +1004,7 @@ async function submitToGooglePlay(artifactPath, track, options = {}) {
         body: bundleData,
       }
     );
-    if(process.env.AGLIT_PIPELINE_RESOURCE_JOB_ID&&uploadResult.sha256!==crypto.createHash('sha256').update(bundleData).digest('hex'))throw new Error('Google Play uploaded bundle digest differs from the admitted artifact');
-    versionCode = uploadResult.versionCode;
-    if (!versionCode) {
-      throw new Error(`Upload response missing versionCode: ${JSON.stringify(uploadResult)}`);
-    }
+    versionCode = verifiedBundleCode(uploadResult, bundleSha256);
   } catch (uploadError) {
     const errorMessage = uploadError instanceof Error ? uploadError.message : String(uploadError);
     const duplicateVersionMatch = errorMessage.match(/Version code\s+(\d+)\s+has already been used/i);
@@ -951,9 +1014,12 @@ async function submitToGooglePlay(artifactPath, track, options = {}) {
     if (process.env.AGLIT_PIPELINE_RESOURCE_JOB_ID) {
       throw new Error('Pipeline refuses to reuse an existing Play version code without artifact provenance');
     }
-    versionCode = duplicateVersionMatch[1];
+    const listed = await googlePlayRequest(`${baseUrl}/edits/${editId}/bundles`, accessToken, { method: 'GET' });
+    const matches = (Array.isArray(listed?.bundles) ? listed.bundles : []).filter(bundle => String(bundle.versionCode) === duplicateVersionMatch[1]);
+    if (matches.length !== 1) throw new Error('Existing Google Play version cannot be verified against the local AAB');
+    versionCode = verifiedBundleCode(matches[0], bundleSha256, duplicateVersionMatch[1]);
     log(
-      `AAB version code ${versionCode} is already in Play Console; reusing existing artifact for track assignment.`
+      `AAB version code ${versionCode} has the exact verified local SHA256; reusing it for track assignment.`
     );
   }
 
@@ -1090,6 +1156,7 @@ async function submitToGooglePlay(artifactPath, track, options = {}) {
           ? `Android app submitted to Google Play review (${releaseTrack} track)`
           : `Android app submitted to Google Play Console (${releaseTrack} track)`
   );
+  return { versionCode: String(versionCode), sha256: bundleSha256 };
 }
 
 function commitAndTag(version, versionCode) {
@@ -1136,6 +1203,7 @@ Options:
   --submit-only      - Submit latest build without rebuilding
   --apk              - Build APK instead of AAB (for direct install)
   --no-bump          - Skip version bump (use current version)
+  --fresh-version-code - Package build only: reserve a Play-checked code without editing tracked versions; requires the native lease
   --no-version-bump  - Keep current app version but still increment Android versionCode
   --skip-clean       - Skip Gradle clean step
   --skip-git         - Skip git commit/tag/push
@@ -1213,6 +1281,10 @@ async function main() {
   const skipMarketingVersionBump = args.includes('--no-version-bump');
   const skipClean = args.includes('--skip-clean');
   const skipGit = args.includes('--skip-git');
+  const freshVersionCode = args.includes('--fresh-version-code');
+  if (freshVersionCode && (!buildOnly || !skipVersionBump || !skipGit || submitOnly || buildAPKFlag || qaDebugSigning)) {
+    throw new Error('--fresh-version-code requires --build-only --no-bump --skip-git for a release AAB');
+  }
   const consoleAutomation = !args.includes('--no-console-automation');
   const sendForReview =
     args.includes('--send-for-review') || process.env.GOOGLE_PLAY_SEND_FOR_REVIEW === '1';
@@ -1328,6 +1400,7 @@ async function main() {
       const currentVersion = getCurrentVersion();
       const currentCode = getCurrentVersionCode();
       log(`Current version: ${currentVersion} (code ${currentCode})`);
+      if (freshVersionCode) log('Would inspect Play and reserve a fresh versionCode while preserving tracked version metadata');
 
       if (!skipVersionBump) {
         // Compute new version without writing
@@ -1371,6 +1444,10 @@ async function main() {
       updateGradleVersionName(newVersion);
       newVersionCode = incrementVersionCode();
     }
+    if (freshVersionCode) {
+      newVersionCode = await reserveFreshVersionCode();
+      process.env.ORG_GRADLE_PROJECT_ANDROID_VERSION_CODE = String(newVersionCode);
+    }
 
     // 2. Build (unless submit-only)
     let artifactPath = artifactOverride;
@@ -1390,7 +1467,8 @@ async function main() {
 
     // 3. Submit to Google Play (unless build-only)
     if (!buildOnly) {
-      await submitToGooglePlay(artifactPath, track, { consoleAutomation, sendForReview, includeInternalTrack: args.includes('--include-internal-track') });
+      const submitted = await submitToGooglePlay(artifactPath, track, { consoleAutomation, sendForReview, includeInternalTrack: args.includes('--include-internal-track') });
+      newVersionCode = androidVersionCode(submitted.versionCode);
     } else {
       success(`Build complete! Artifact: ${artifactPath}`);
       log(qaDebugSigning ? 'QA artifact: local device installation only; never submit this debug-signed APK to a store.' : 'To submit later, run with --submit-only');
@@ -1415,4 +1493,4 @@ if (require.main === module) {
   main();
 }
 
-module.exports = { validateQaBuildArgs, main, bumpVersion, buildAAB, buildAPK, submitToGooglePlay };
+module.exports = { validateQaBuildArgs, verifiedBundleCode, androidVersionCode, reserveFreshVersionCode, main, bumpVersion, buildAAB, buildAPK, submitToGooglePlay };

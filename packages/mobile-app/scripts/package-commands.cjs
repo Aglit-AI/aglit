@@ -10,7 +10,11 @@ const root = path.resolve(__dirname, '../../..');
 const pkg = path.resolve(__dirname, '..');
 const git = (...args) => execFileSync('git', args, { cwd: root, encoding: 'utf8' }).trim();
 function run(platform, args) {
-  const result = spawnSync(process.execPath, [path.join(__dirname, `deploy-${platform}.js`), ...args], { cwd: pkg, stdio: 'inherit', env: process.env });
+  const script = path.join(__dirname, `deploy-${platform}.js`);
+  const command = platform === 'android' && args.includes('--fresh-version-code')
+    ? [path.join(root, 'scripts/deploy/with-heavy-deploy-lease.js'), '--label', 'android-package-build', '--', process.execPath, script, ...args]
+    : [script, ...args];
+  const result = spawnSync(process.execPath, command, { cwd: pkg, stdio: 'inherit', env: process.env });
   if (result.error || result.status !== 0) throw Error(`Mobile ${platform} command failed (${result.status ?? 'start failure'})`);
 }
 async function digest(file) {
@@ -22,7 +26,7 @@ async function main() {
   const args = process.argv.slice(2).filter(arg => arg !== '--');
   const action = args.shift();
   if (args.includes('--help') || action === '--help') {
-    console.log('build [--ios|--android|--all]: signed native artifacts preserving the marketing version and reserving a fresh iOS build number; deploy [--ios|--android|--all]: upload those exact artifacts. Every command defaults to iOS on macOS and Android on other hosts. deploy:testflight and deploy:internal select iOS and Android explicitly; deploy:production/review keep the native default unless --all is requested. Explicit --all verifies both saved artifacts before uploading either. Build never uploads; deploy never compiles or deploys public-api.');
+    console.log('build [--ios|--android|--all]: signed native artifacts preserving the marketing version and reserving fresh native build numbers; deploy [--ios|--android|--all]: upload those exact artifacts. Every command defaults to iOS on macOS and Android on other hosts. deploy:testflight and deploy:internal select iOS and Android explicitly; deploy:production/review keep the native default unless --all is requested. Explicit --all verifies both saved artifacts before uploading either. Build never uploads; deploy never compiles or deploys public-api.');
     return;
   }
   if (!['build', 'deploy', 'testflight', 'internal', 'production'].includes(action)) throw Error('Unknown mobile package action.');
@@ -57,7 +61,7 @@ async function main() {
         run('ios', ['--build-only', '--skip-version-bump', '--fresh-build-number', '--skip-git', '--output-dir', directory]);
         artifact = path.join(directory, 'AglitAI.ipa');
       } else {
-        run('android', ['--android-only', '--build-only', '--no-bump', '--skip-git', '--skip-clean']);
+        run('android', ['--android-only', '--build-only', '--no-bump', '--fresh-version-code', '--skip-git', '--skip-clean']);
         fs.mkdirSync(directory, { recursive: true });
         artifact = path.join(directory, 'app-release.aab');
         fs.copyFileSync(path.join(pkg, 'android/app/build/outputs/bundle/release/app-release.aab'), artifact, fs.constants.COPYFILE_EXCL);
