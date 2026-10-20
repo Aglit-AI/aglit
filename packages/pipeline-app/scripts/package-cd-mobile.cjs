@@ -125,14 +125,5 @@ function reportingMobileReleaseCapability(target,sourceCommit,state){
     return sourceCapability(target,sourceCommit,file=>git(directory,['show',sourceCommit+':'+file]));
   }catch{return undefined;}
 }
-function mobileDeploymentArguments(target, sourceCommit, stage) {
-  if (target.package !== 'packages/mobile-app' || stage !== 'production') return [];
-  const capability = mobileReleaseCapability(target, sourceCommit);
-  if (!capability?.productionSupported || JSON.stringify(target.stages) !== JSON.stringify([capability.stagingStage, capability.productionStage])) {
-    throw Object.assign(Error('Mobile production requires a verified native upload continuation and ordered staging/production stages; preserve the original artifact'), {packageCommandStarted:false,mobileProductionUnavailable:true});
-  }
-  // Both mobile targets can run on macOS. Never let the process OS select iOS
-  // for an explicitly configured Android build.
-  return ['--', '--' + capability.platform];
-}
-module.exports = { mobileReleaseCapability, reportingMobileReleaseCapability, mobileDeploymentArguments };
+
+module.exports = { mobileReleaseCapability, reportingMobileReleaseCapability };
