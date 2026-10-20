@@ -81,7 +81,7 @@ const isRuntimeUpdaterPolicy = (value: unknown): value is RuntimeUpdaterPolicy =
     typeof (value as RuntimeUpdaterPolicy).automaticInstall === 'boolean');
 const currentRuntimeUpdaterPolicy = (): RuntimeUpdaterPolicy => ({
   checksEnabled: process.env.AGLIT_DISABLE_AUTO_UPDATER !== '1',
-  automaticInstall: process.env.AGLIT_AUTO_INSTALL_UPDATES !== '0',
+  automaticInstall: !['0', 'false', 'no'].includes((process.env.AGLIT_AUTO_INSTALL_UPDATES || '').trim().toLowerCase()),
 });
 const sameRuntimeUpdaterPolicy = (left: RuntimeUpdaterPolicy | undefined, right: RuntimeUpdaterPolicy): boolean =>
   Boolean(left && left.checksEnabled === right.checksEnabled && left.automaticInstall === right.automaticInstall);
