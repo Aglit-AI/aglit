@@ -140,3 +140,15 @@ Restore identity and durable work through the authorized original-host operator
 before first app launch; never seed an installed checkpoint to skip activation,
 copy old native/SDK authority, or treat restored employee data as fresh-customer
 qualification proof.
+
+Windows qualification maintenance can checkpoint a retained original Hyper-V
+enrollment after a successful exact-UUID native query observes no VM object,
+provided every Hyper-V worker/viewer is closed. The private checkpoint records
+that distinct absence and requires it again before and after restoration; the
+original enrollment, physical host/SID, app/source and file custody remain bound.
+This proves neither disk deletion nor employee replacement ownership, and it
+does not authorize execution through an external-work recovery hold. In
+particular, Joe's explicit recovery hold remains an operator prerequisite; this
+source support is no permission to act on that host. A new VBox guest still needs
+its own genuine administrative replacement binding, and restored employee data
+never counts as a fresh-customer acceptance result.

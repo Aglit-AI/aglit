@@ -202,10 +202,22 @@ function Vm-Admission([string]$enrollmentPath){
  $binding='customer-windows:'+(Hash-Bytes ([Text.Encoding]::UTF8.GetBytes($actualUuid.ToLowerInvariant())))
  Need ($value.kind -ceq 'aglit-managed-windows-hyperv-enrollment-v1' -and $value.hostBinding -ceq $binding -and $value.runtimeSid -ceq $requestValue.owner.sid -and $value.vmId -ceq $requestValue.original.vmId -and $value.deviceId -ceq $requestValue.original.deviceId -and $value.publicKeyFingerprint -ceq $requestValue.original.deviceFingerprint -and (Hex $value.registrySha256))
  Need ($value.originalHostDns -is [string] -and $value.originalHostDns -cmatch '^[a-z0-9-]+\.tail[a-z0-9]+\.ts\.net$' -and $value.vmName -is [string] -and $value.vmName -cmatch '^[A-Za-z0-9][A-Za-z0-9 ._-]{0,99}$')
- # Read the exact original VM only. No Hyper-V mutation or guest operation.
- $machine=@(Get-CimInstance -Namespace 'root\virtualization\v2' -ClassName Msvm_ComputerSystem -Filter ("Name='"+$value.vmId+"'") -OperationTimeoutSec 5)
- Need ($machine.Count -eq 1 -and $machine[0].ElementName -ceq $value.vmName)
- return [pscustomobject][ordered]@{enrollment=$enrollmentProof;enrollmentSha256=$enrollmentProof.sha256;vmId=$value.vmId;vmName=$value.vmName;enabledState=[int]$machine[0].EnabledState}
+ # Read the exact original VM only. A failed native query is never absence.
+ # Retained enrollment remains the identity authority when its original object
+ # was removed by separately authorized migration. This does not prove disk
+ # deletion/retirement or bind a replacement VM, and grants no recovery action.
+ $machine=@(Get-CimInstance -Namespace 'root\virtualization\v2' -ClassName Msvm_ComputerSystem -Filter ("Name='"+$value.vmId+"'") -OperationTimeoutSec 5 -ErrorAction Stop)
+ Need ($machine.Count -le 1)
+ if($machine.Count -eq 0){
+  # With no native object to attribute a consumer to, refuse every Hyper-V
+  # worker/viewer. The same exact absence is re-admitted during restoration.
+  $workers=Vm-Workers;Need ($workers.Count -eq 0)
+  $state='object-absent';$enabledState=$null
+ }else{
+  Need ($machine[0].ElementName -ceq $value.vmName)
+  $state='registered';$enabledState=[int]$machine[0].EnabledState
+ }
+ return [pscustomobject][ordered]@{enrollment=$enrollmentProof;enrollmentSha256=$enrollmentProof.sha256;vmId=$value.vmId;vmName=$value.vmName;state=$state;enabledState=$enabledState}
 }
 function Vm-Workers {
  $result=@();foreach($row in (Native-Rows)){
