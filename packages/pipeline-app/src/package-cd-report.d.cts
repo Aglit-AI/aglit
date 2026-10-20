@@ -16,3 +16,16 @@ export const packageCdRunner: Readonly<{
 export const packageCdRunnerToken: RegExp;
 export function parsePackageCdRunnerReport(text: string): components['schemas']['PipelinePackageCdReport'];
 export function parsePackageCdRunnerGate(text: string): components['schemas']['PipelinePackageCdGateValue'];
+
+export type PackageCdRecoveryRequest = {
+  requestId: string; action: 'retry'; targetId: string; sourceCommit: string;
+  stage: string; failedAt: string; requestedAt: string;
+};
+export type PackageCdRecoveryStatus = {
+  requestId: string; status: 'running' | 'completed' | 'blocked'; requestedAt: string;
+  reason?: 'interrupted' | 'stale-state' | 'source-changed' | 'configuration-changed' | 'retry-failed';
+  completedAt?: string;
+};
+export function packageCdRecoveryKey(key: string, targetId: string): string;
+export function parsePackageCdRecoveryRequest(text: string): PackageCdRecoveryRequest | null;
+export function parsePackageCdRecoveryStatus(value: unknown): PackageCdRecoveryStatus;
