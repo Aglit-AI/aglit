@@ -13,11 +13,15 @@ function runtimeDataBase64(repoRoot, deviceId) {
     throw new Error('Managed runtime setup requires one registered key-bound device');
   }
   createPublicKey(own[0].deviceIdentity.publicKey);
+  if (sourceRegistry.some(entry => !['mac', 'win', 'linux'].includes(entry.platform))) {
+    throw new Error('Managed runtime setup requires a known registered device platform');
+  }
   // Runtime ownership and directory lookups need these fields, not phone passcodes,
   // account records, host bootstrap settings, or any private identity material.
   const registry = sourceRegistry.map(entry => ({
     deviceId: entry.deviceId,
     deviceName: entry.deviceName,
+    platform: entry.platform,
     workspaces: entry.workspaces,
     remoteAccess: entry.remoteAccess,
     deviceIdentity: entry.deviceIdentity && {

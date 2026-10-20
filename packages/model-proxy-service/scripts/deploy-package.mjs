@@ -64,14 +64,30 @@ def admit_package_release(home,reference):
  required=max(1_000_000_000,3*payload)+1_000_000_000
  if available<required:
   raise RuntimeError('Model package staging requires %d free physical-host bytes; available %d.'%(required,available))
-matches=[]
-for path in glob.glob(os.path.expanduser('~/Library/LaunchAgents/ai.aglit.model-proxy*.plist')):
- if os.path.islink(path) or os.stat(path).st_uid!=os.getuid(): continue
- with open(path,'rb') as f: p=plistlib.load(f)
- e=p.get('EnvironmentVariables',{})
- if e.get('MODEL_PROXY_PORT')==sys.argv[1]: matches.append(p)
-if len(matches)!=1: raise RuntimeError('Current Mike service configuration is ambiguous')
-p=matches[0]
+def current_service_reference(port):
+ def loaded():
+  rows=subprocess.check_output(['/bin/launchctl','list'],text=True,timeout=5).splitlines()
+  return {v[2]:int(v[0]) for row in rows if len(v:=row.split())==3 and v[0].isdigit()}
+ active=loaded(); matches=[]
+ for path in glob.glob(os.path.expanduser('~/Library/LaunchAgents/ai.aglit.model-proxy*.plist')):
+  if os.path.islink(path) or os.stat(path).st_uid!=os.getuid(): continue
+  with open(path,'rb') as f: candidate=plistlib.load(f)
+  if candidate.get('EnvironmentVariables',{}).get('MODEL_PROXY_PORT')!=port: continue
+  label=candidate.get('Label'); pid=active.get(label)
+  # Retained rollback/recovery plists can name a port now reused by a new
+  # instance. Only its actual loaded native listener can supply live policy.
+  if pid is None: continue
+  args=candidate.get('ProgramArguments',[])
+  if len(args)!=2 or os.path.basename(path)!=label+'.plist': raise RuntimeError('Unknown loaded model reference')
+  birth=subprocess.check_output(['/bin/ps','-p',str(pid),'-o','lstart='],text=True,timeout=5).strip()
+  executable=subprocess.check_output(['/bin/ps','-p',str(pid),'-o','comm='],text=True,timeout=5).strip()
+  listener=subprocess.run(['/usr/sbin/lsof','-nP','-a','-p',str(pid),'-iTCP:'+port,'-sTCP:LISTEN'],capture_output=True,text=True,timeout=5)
+  if not birth or executable!=args[0] or listener.returncode or listener.stderr or not listener.stdout.strip(): raise RuntimeError('Loaded model reference is not the native tunnel listener')
+  if loaded().get(label)!=pid or subprocess.check_output(['/bin/ps','-p',str(pid),'-o','lstart='],text=True,timeout=5).strip()!=birth: raise RuntimeError('Native model reference occurrence changed')
+  matches.append((candidate,pid,birth))
+ if len(matches)!=1: raise RuntimeError('Current Mike native service configuration is ambiguous')
+ return matches[0]
+p,reference_pid,reference_birth=current_service_reference(sys.argv[1])
 allowed=['MODEL_PROXY_CODEX_HOME','MODEL_PROXY_CODEX_HOMES','MODEL_PROXY_CODEX_ACCOUNT_HOMES_JSON','MODEL_PROXY_CODEX_ACCOUNT_POOLS_JSON','MODEL_PROXY_CODEX_RETRY_AFTER_QUOTA_ROTATION','MODEL_PROXY_CODEX_DISABLE_FAST_PRIORITY_SERVICE_TIER','MODEL_PROXY_CODEX_FORCE_REASONING_EFFORT','MODEL_PROXY_RESPONSES_STATEFUL_REWRITE','MODEL_PROXY_CODEX_RESPONSES_COMPACT_THRESHOLD_TOKENS','MODEL_PROXY_GROK_HOME','MODEL_PROXY_GROK_HOMES']
 expected=${JSON.stringify(built)}
 directory=p['WorkingDirectory']
@@ -84,7 +100,7 @@ try:
   with open(os.path.join(directory,name),'rb') as f: same=same and hashlib.sha256(f.read()).hexdigest()==digest
 except (OSError,ValueError): same=False
 def result(port,http2):
- return {'label':p['Label'],'directory':os.path.dirname(directory),'matchesBuild':same,'nodeRuntime':os.path.dirname(os.path.dirname(p['ProgramArguments'][0])),'port':port,'http2':http2,'environment':{k:v for k,v in p['EnvironmentVariables'].items() if k in allowed}}
+ return {'label':p['Label'],'referencePid':reference_pid,'referenceBirth':reference_birth,'directory':os.path.dirname(directory),'matchesBuild':same,'nodeRuntime':os.path.dirname(os.path.dirname(p['ProgramArguments'][0])),'port':port,'http2':http2,'environment':{k:v for k,v in p['EnvironmentVariables'].items() if k in allowed}}
 if same:
  print(json.dumps(result(int(sys.argv[1]),int(p['EnvironmentVariables']['MODEL_PROXY_HTTP2_PORT'])))); sys.exit(0)
 admit_package_release(os.path.expanduser('~'),directory)

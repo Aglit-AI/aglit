@@ -38,6 +38,13 @@ runtime state, device identities and historical release artifact directories.
 
 ## Dashboard reads
 
+Package CD retains the manifest package name in each target's local release state.
+Legacy states use the controller checkout's committed manifest for that package.
+Status publication never reads an independent release checkout just to obtain its
+display name: quarantining or retiring one failed target must not hide completed
+releases from the other targets. This metadata does not alter release admission,
+gates, retries or deployed-commit receipts.
+
 The operator page loads its snapshot on entry, navigation, return to a visible tab,
 and after an operator action or explicit Refresh. It does not periodically reload
 the full dashboard. Leaving or hiding the page cancels outstanding read requests;
