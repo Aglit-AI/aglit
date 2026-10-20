@@ -37,13 +37,6 @@ export interface UserSettingsRouterDependencies {
 }
 
 /**
- * Request body for updating VM setting
- */
-export interface UpdateVMSettingRequest {
-  runInVirtualMachine: boolean;
-}
-
-/**
  * Request body for updating anywhere access setting
  */
 export interface UpdateAnywhereAccessRequest {
@@ -141,17 +134,12 @@ export function createUserSettingsRouter(
         typeof systemSettings.enableAnywhereAccess === 'boolean'
           ? systemSettings.enableAnywhereAccess
           : user.enableAnywhereAccess || false;
-      const runInVirtualMachine =
-        typeof systemSettings.runInVirtualMachine === 'boolean'
-          ? systemSettings.runInVirtualMachine
-          : false;
 
       res.json({
         success: true,
         settings: {
           providerSettings,
           enableAnywhereAccess: anywhereAccess,
-          runInVirtualMachine,
           plan: user.plan || 'Free',
         },
         user: {
@@ -267,54 +255,6 @@ export function createUserSettingsRouter(
   };
 
   /**
-   * PUT /user/settings/vm
-   * Update virtual machine setting
-   */
-  const updateVMSettingHandler = async (req: AuthenticatedRequest, res: Response) => {
-    try {
-      if (!req.userId) {
-        return res.status(401).json({
-          error: 'Unauthorized',
-          message: 'Authentication required',
-        });
-      }
-
-      const { runInVirtualMachine } = req.body as UpdateVMSettingRequest;
-
-      if (typeof runInVirtualMachine !== 'boolean') {
-        return res.status(400).json({
-          error: 'Bad Request',
-          message: 'runInVirtualMachine must be a boolean value',
-        });
-      }
-
-      const systemSettingsService = container.resolve(SystemSettingsService);
-      await systemSettingsService.updateSettings({ runInVirtualMachine });
-
-      const { user } = await userService.getUser(req.userId);
-
-      console.log(
-        `✅ [UserSettings] Updated VM setting via system settings for user ${req.userEmail}: ${runInVirtualMachine}`
-      );
-
-      res.json({
-        success: true,
-        message: 'VM setting updated successfully',
-        settings: {
-          runInVirtualMachine,
-        },
-        user,
-      });
-    } catch (error: any) {
-      console.error('❌ [UserSettings] Failed to update VM setting:', error);
-      res.status(500).json({
-        success: false,
-        error: error.message || 'Failed to update VM setting',
-      });
-    }
-  };
-
-  /**
    * PUT /user/settings/anywhere-access
    * Update anywhere access setting (for Web/Mobile app access to all agents)
    */
@@ -413,7 +353,6 @@ export function createUserSettingsRouter(
     updateAnywhereAccessHandler as any
   );
   router.put('/llm-provider', rateLimitMiddleware, authMiddleware, updateLLMProviderHandler as any);
-  router.put('/vm', rateLimitMiddleware, authMiddleware, updateVMSettingHandler as any);
   router.get(
     '/can-access-public-apis',
     rateLimitMiddleware,

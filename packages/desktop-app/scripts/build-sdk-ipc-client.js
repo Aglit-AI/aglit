@@ -4,10 +4,11 @@ const { spawnSync } = require('child_process');
 const fs = require('fs');
 const path = require('path');
 const { needsRebuild, forceRebuild, swiftBuildArguments } = require('./swift-build-cache');
+const { resolveElectronDistDir } = require('./utils/electron-dist-paths');
 
 const packageDir = path.resolve(__dirname, '..');
 const helperSourceDir = path.join(packageDir, 'native', 'sdk-xpc-client');
-const outputDir = path.join(packageDir, 'dist-electron', 'desktop-app', 'bin');
+const outputDir = path.join(resolveElectronDistDir({ packageDir }), 'desktop-app', 'bin');
 const outputBinaryPath = path.join(outputDir, 'sdk-xpc-client');
 
 const isDevBuild = process.argv.includes('--dev') || process.env.AGLIT_DEV_BUILD === '1';
@@ -26,8 +27,7 @@ function ensureSwiftBinary() {
   }
 
   if (!fs.existsSync(helperSourceDir)) {
-    log(`Source directory not found: ${helperSourceDir}`);
-    return false;
+    throw new Error(`Source directory not found: ${helperSourceDir}`);
   }
 
   // Check if rebuild is needed (skip if binary is up-to-date)

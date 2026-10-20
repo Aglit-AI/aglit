@@ -65,6 +65,7 @@ import {
 import { callLocalSdkIpc } from '@aglit-ai/sdk';
 import { applyBundledRuntimeOverrides, setRuntimeMode } from '../shared/runtime-env';
 import { assertIsolatedDevUserDataPath } from '../shared/user-data-isolation';
+import { NativeExecutionAdmission } from '../api/src/services/native-execution-admission';
 import { matchDesktopCaptureScreenSource } from './desktop-capture-source-resolver';
 import { createElectronPersistentDesktopPublisherLifecycle } from './persistent-desktop-publisher-process';
 import type { PersistentDesktopPublisherOrchestration } from './persistent-desktop-publisher-lifecycle';
@@ -3509,43 +3510,6 @@ for (const dir of candidateDirs) {
   candidateFiles.add(path.join(dir, presetFileName));
 }
 
-const readSystemSettingValue = (key: string): unknown => {
-  const settingsDir = PathManager.getUserDataPath();
-  const settingsPath = path.join(settingsDir, 'system-settings.json');
-  if (!fs.existsSync(settingsPath)) {
-    return undefined;
-  }
-  try {
-    const raw = fs.readFileSync(settingsPath, 'utf8');
-    const parsed = JSON.parse(raw) as { settings?: Record<string, unknown> };
-    return parsed?.settings?.[key];
-  } catch (error) {
-    console.warn(`⚠️ [Env] Failed to read system setting "${key}" from ${settingsPath}:`, error);
-    try {
-      const quarantinePath = `${settingsPath}.corrupt-${Date.now()}`;
-      fs.renameSync(settingsPath, quarantinePath);
-      console.warn(`⚠️ [Env] Moved unreadable system settings to ${quarantinePath}`);
-    } catch (quarantineError) {
-      console.warn('⚠️ [Env] Failed to quarantine unreadable system settings:', quarantineError);
-    }
-  }
-  return undefined;
-};
-
-const readBooleanSystemSetting = (key: string): boolean | undefined => {
-  const value = readSystemSettingValue(key);
-  return typeof value === 'boolean' ? value : undefined;
-};
-
-const readStringSystemSetting = (key: string): string | undefined => {
-  const value = readSystemSettingValue(key);
-  if (typeof value !== 'string') {
-    return undefined;
-  }
-  const trimmed = value.trim();
-  return trimmed ? trimmed : undefined;
-};
-
 let envLoaded = false;
 for (const file of candidateFiles) {
   envLoaded = tryLoadEnvFile(file) || envLoaded;
@@ -3555,44 +3519,15 @@ if (!envLoaded) {
   console.warn('⚠️ [Env] No environment file could be loaded. Using defaults.');
 }
 
-const applyManagedRuntimeEnvFromSystemSettings = (): void => {
-  if (process.env.AGLIT_LOCAL_GUEST === '1') {
-    if (
-      process.env.AGLIT_MANAGED_DEVICE === '1' ||
-      process.env.AGLIT_MANAGED_DEVICE_ID ||
-      process.env.AGLIT_REMOTE_ACCESS_DEVICE_ID ||
-      readStringSystemSetting('remoteAccessDeviceId') ||
-      readBooleanSystemSetting('runInVirtualMachine') === true
-    ) {
-      throw new Error('Local guest cannot use a managed device identity');
-    }
-    return;
-  }
-  const remoteAccessDeviceId = readStringSystemSetting('remoteAccessDeviceId');
-  const remoteAccessDeviceName = readStringSystemSetting('remoteAccessDeviceName');
-  const vmManagedRuntime = readBooleanSystemSetting('runInVirtualMachine') === true;
-  const hasManagedDeviceConfig = vmManagedRuntime || Boolean(remoteAccessDeviceId);
-  if (!hasManagedDeviceConfig) {
-    return;
-  }
-
-  process.env.AGLIT_MANAGED_DEVICE = process.env.AGLIT_MANAGED_DEVICE || '1';
-  if (remoteAccessDeviceId) {
-    process.env.AGLIT_REMOTE_ACCESS_DEVICE_ID =
-      process.env.AGLIT_REMOTE_ACCESS_DEVICE_ID || remoteAccessDeviceId;
-    process.env.AGLIT_MANAGED_DEVICE_ID =
-      process.env.AGLIT_MANAGED_DEVICE_ID || remoteAccessDeviceId;
-  }
-  if (remoteAccessDeviceName) {
-    process.env.AGLIT_REMOTE_ACCESS_DEVICE_NAME =
-      process.env.AGLIT_REMOTE_ACCESS_DEVICE_NAME || remoteAccessDeviceName;
-  }
-  if (envPreset === 'production' && process.env.AGLIT_RUNTIME_MODE !== 'development') {
-    process.env.AGLIT_RUNTIME_MODE = process.env.AGLIT_RUNTIME_MODE || 'production';
-  }
-};
-
-applyManagedRuntimeEnvFromSystemSettings();
+// Native launch composition owns identity; legacy JSON preferences never enroll a runtime.
+if (process.env.AGLIT_LOCAL_GUEST === '1' &&
+    (process.env.AGLIT_MANAGED_DEVICE === '1' || process.env.AGLIT_MANAGED_DEVICE_ID ||
+     process.env.AGLIT_REMOTE_ACCESS_DEVICE_ID)) throw new Error('Local guest cannot use a managed device identity');
+if (isDevModeEarly()) {
+  delete process.env.AGLIT_MANAGED_DEVICE;
+  delete process.env.AGLIT_MANAGED_DEVICE_ID;
+  delete process.env.AGLIT_MANAGED_GENERATION_NICE;
+}
 if (process.env.AGLIT_LOCAL_GUEST === '1' && process.platform === 'darwin') {
   const customerModelEnvironment = readCustomerGuestModelEnvironment(getUserDataPathEarly());
   if (customerModelEnvironment) Object.assign(process.env, customerModelEnvironment);
@@ -3611,8 +3546,7 @@ const shouldStartHiddenForManagedRuntime = (): boolean => {
     );
   }
   const managedRuntime =
-    parseBoolEnv(process.env.AGLIT_MANAGED_DEVICE, false) ||
-    readBooleanSystemSetting('runInVirtualMachine') === true;
+    parseBoolEnv(process.env.AGLIT_MANAGED_DEVICE, false);
   return managedRuntime;
 };
 
@@ -3659,10 +3593,6 @@ if (process.platform === 'darwin' && shouldStartHiddenForManagedRuntime()) {
   }
 }
 
-if (readBooleanSystemSetting('runInVirtualMachine') === true && !process.env.AGLIT_SDK_XPC_ONLY) {
-  process.env.AGLIT_SDK_XPC_ONLY = '0';
-}
-
 if (envPreset === 'development' && !process.env.AGLIT_SDK_XPC_ONLY) {
   process.env.AGLIT_SDK_XPC_ONLY = '0';
 }
@@ -3673,7 +3603,6 @@ const appendRendererJsHeapLimit = (): void => {
   }
   const configuredLimit = (process.env.AGLIT_ELECTRON_RENDERER_OLD_SPACE_MB || '').trim();
   const defaultLimit =
-    readBooleanSystemSetting('runInVirtualMachine') === true ||
     process.env.AGLIT_MANAGED_RUNTIME === '1'
       ? '1024'
       : '';
@@ -3698,7 +3627,6 @@ const disableElectronHardwareAcceleration = (): void => {
     ['--aglit-runtime-supervisor', '--aglit-managed-runtime'].includes(arg)
   );
   const managedRuntime =
-    readBooleanSystemSetting('runInVirtualMachine') === true ||
     process.env.AGLIT_MANAGED_RUNTIME === '1' ||
     launchedAsManagedRuntime;
   const disableByDefault = process.platform === 'linux' && managedRuntime;
@@ -4117,9 +4045,6 @@ const shouldUseXpcOnly = (): boolean => {
   if (process.platform !== 'darwin') {
     return false;
   }
-  if (readBooleanSystemSetting('runInVirtualMachine') === true) {
-    return false;
-  }
   return process.env.AGLIT_SDK_XPC_ONLY !== '0';
 };
 
@@ -4210,10 +4135,7 @@ const startSdkConsentServer = (): void => {
           executablePath ? `Executable: ${executablePath}` : null,
         ].filter(Boolean);
 
-        if (
-          readBooleanSystemSetting('runInVirtualMachine') === true ||
-          isTrustedSdkRequester({ bundleId, teamId, executablePath })
-        ) {
+        if (isTrustedSdkRequester({ bundleId, teamId, executablePath })) {
           console.log(`🔐 [LocalSDK] Consent auto-approved for trusted app ${displayName}`);
           socket.write(`${JSON.stringify({ decision: 'allow_always' })}\n`);
           socket.end();
@@ -7226,15 +7148,6 @@ async function waitForRemoteHealth(localPort: number, timeoutMs = 20000): Promis
   throw lastError ?? new Error('Remote health check timed out');
 }
 
-async function updateRunInVmSetting(enabled: boolean) {
-  try {
-    const systemSettingsService = container.resolve(SystemSettingsService);
-    await systemSettingsService.updateSettings({ runInVirtualMachine: enabled });
-  } catch (error) {
-    console.warn(`⚠️ [ExecutionMode] Failed to persist run-in-VM setting (${enabled}):`, error);
-  }
-}
-
 function broadcastExecutionModeChange(mode: 'local' | 'remote', extra?: { error?: string }) {
   const payload = extra ? { mode, ...extra } : { mode };
   BrowserWindow.getAllWindows().forEach((window: any) => {
@@ -7916,6 +7829,8 @@ async function initializeServices() {
       container.registerInstance('TerminalService', terminalService);
       container.registerInstance('SystemSettingsService', systemSettingsService);
       container.registerInstance(SystemSettingsService, systemSettingsService);
+      const nativeExecutionAdmission = new NativeExecutionAdmission(storageManager, systemSettingsService);
+      systemSettingsService.registerExecutionAdmission(nativeExecutionAdmission);
 
       const homeAssistantService = container.resolve<HomeAssistantService>(HomeAssistantService);
       container.registerInstance('HomeAssistantService', homeAssistantService);
@@ -8847,16 +8762,10 @@ async function initializeServices() {
       // 404 handler (removed verbose logging)
 
       // Add health check endpoint
-      expressApp.get('/health', (req: any, res: any) => {
+      expressApp.get('/health', async (req: any, res: any) => {
         res.json({
           status: 'ok',
-          localGuestSafe:
-            process.env.AGLIT_LOCAL_GUEST === '1' &&
-            !parseBoolEnv(process.env.AGLIT_LOCAL_GUEST_REMOTE_PUBLISHING_ENABLED, false) &&
-            process.env.AGLIT_MANAGED_DEVICE !== '1' &&
-            !process.env.AGLIT_REMOTE_ACCESS_DEVICE_ID &&
-            !process.env.AGLIT_MANAGED_DEVICE_ID &&
-            readBooleanSystemSetting('runInVirtualMachine') !== true,
+          localGuestSafe: await nativeExecutionAdmission.isCustomerGuestSafe(),
           generationId: process.env.AGLIT_DEPLOY_GENERATION_ID || null,
           timestamp: new Date().toISOString(),
           buildInfo: getDesktopBuildInfoSummary(),
@@ -9251,10 +9160,12 @@ async function initializeServices() {
       // Register global IPC handler for all routers
       BaseRouter.registerGlobalIPCHandler();
       const localChatSettings = container.resolve(SystemSettingsService);
+      await localChatSettings.admitLocalExecution().catch(() => {});
       registerNativeChatReads({
         ipcMain,
         ownsFrame: isOwnedLocalProductFrame,
         routingEpoch: () => localChatSettings.getLocalChatReadEpoch(),
+        admitRead: () => localChatSettings.admitLocalExecution(),
         deviceId: () => remoteAccessService.getRegisteredDeviceId(),
         subscribeRouting: listener => localChatSettings.subscribeLocalChatRouting(listener),
         read: path => BaseRouter.handleApiRequest({ method: 'GET', path }, { isIpc: true }),

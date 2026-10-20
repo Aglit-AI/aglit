@@ -5,6 +5,15 @@ export const nativeRecord = (value: unknown): NativeRecord =>
   value && typeof value === 'object' && !Array.isArray(value) ? value as NativeRecord : {};
 export const nativeString = (value: unknown): string | undefined =>
   typeof value === 'string' && value.trim() ? value.trim() : undefined;
+export const nativeIcon = (value: unknown): string | undefined => {
+  const icon = nativeString(value);
+  if (!icon || icon.length > 128 * 1024) return undefined;
+  if (/^data:image\/(?:png|jpeg|gif|webp|x-icon|vnd\.microsoft\.icon);base64,[A-Za-z0-9+/]+={0,2}$/.test(icon)) return icon;
+  try {
+    const url = new URL(icon);
+    return ['https:', 'http:'].includes(url.protocol) && !url.username && !url.password ? url.href : undefined;
+  } catch { return undefined; }
+};
 export const nativeTabId = (value: unknown): string | undefined => {
   const text = typeof value === 'number' ? String(value) : nativeString(value);
   return text && /^[1-9]\d{0,15}$/.test(text) && Number.isSafeInteger(Number(text))
@@ -27,6 +36,10 @@ export interface CodexNativeTarget {
   url?: string;
   browserId?: string;
   extensionInstanceId?: string;
+  /** Original exact-tab metadata, never fetched from a guessed page URL. */
+  faviconUrl?: string;
+  /** Backend-resolved application icon; distinct from a site's favicon. */
+  appIcon?: string;
   /** Chrome has an exact-tab platform focus adapter; other native families do not. */
   canFocus: boolean;
 }
@@ -60,6 +73,7 @@ export class CodexBrowserExtensionService {
       // This is a tab target, never a fabricated native OS window ID.
       windowId: id, windowName: nativeString(info.title) ?? nativeString(info.url) ?? 'Browser tab',
       tabId: id, url: nativeString(info.url), browserId,
+      faviconUrl: nativeIcon(info.faviconUrl),
       extensionInstanceId: instance, canFocus: family === 'chrome',
     });
     const targets: CodexNativeTarget[] = [];
@@ -79,7 +93,9 @@ export class CodexBrowserExtensionService {
     }
     // The screenshot carries an explicit native tab identity, so it can introduce that target.
     if (!frameTarget && explicitId) frameTarget = target(explicitId, { url: pageUrl });
-    if (frameTarget && pageUrl) frameTarget = { ...frameTarget, url: pageUrl };
+    if (frameTarget && pageUrl) frameTarget = { ...frameTarget, url: pageUrl,
+      ...(!targets.some(target => target.key === frameTarget!.key) && !samePageUrl(frameTarget.url, pageUrl)
+        ? { faviconUrl: undefined } : {}) };
     if (!frameTarget && pageUrl) {
       const candidates = new Map([...known.filter(t => t.browserId === browserId &&
         t.appId === (family === 'chrome' ? 'com.google.Chrome' : 'com.microsoft.edgemac')), ...targets]

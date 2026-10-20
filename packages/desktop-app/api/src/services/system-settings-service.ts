@@ -9,16 +9,20 @@ import {
   STTProvider,
 } from '@aglit-ai/types';
 
-export interface VmExecutionConfig {
-  selectedVmId?: string | null;
-  sshHost?: string;
-  sshPort?: number;
-  sshUser?: string;
-  sshPrivateKeyPath?: string;
-  remoteApiPort?: number;
-  localForwardPort?: number;
-  lastActivatedAt?: string;
+export interface WorkerExecutionPolicy {
   workerMode?: boolean;
+}
+
+export interface NativeExecutionAdmissionPort {
+  admitLocalExecution(): Promise<void>;
+  getLocalReadEpoch(): number | null;
+  subscribe(listener: () => void): () => void;
+}
+
+export class NativeExecutionAdmissionError extends Error {
+  readonly status = 410;
+  readonly code = 'legacy_vm_execution_retired';
+  constructor() { super('The retired VM execution selection cannot run here. Use the current native VM setup.'); }
 }
 
 export interface SystemSettings {
@@ -126,8 +130,7 @@ export interface SystemSettings {
    * Default: false
    */
   voiceBasedApprovalsEnabled?: boolean;
-  runInVirtualMachine?: boolean;
-  vmExecutionConfig?: VmExecutionConfig | null;
+  vmExecutionConfig?: WorkerExecutionPolicy | null;
   /** ISO timestamp of when the app was first installed (set once, never overwritten). */
   installedAt?: string;
   updatedAt?: string;
@@ -151,6 +154,26 @@ export class SystemSettingsService {
   private committedSettingsGeneration = 0;
   private localChatWrites = 0;
   private readonly localChatListeners = new Set<() => void>();
+  private executionSettingsEpoch = 0;
+  private executionAdmission?: NativeExecutionAdmissionPort;
+
+  registerExecutionAdmission(admission: NativeExecutionAdmissionPort): void {
+    if (this.executionAdmission && this.executionAdmission !== admission) throw new Error('Native execution admission is already registered');
+    if (this.executionAdmission) return;
+    this.executionAdmission = admission;
+    admission.subscribe(() => this.invalidateLocalChatRouting(false));
+    this.invalidateLocalChatRouting(false);
+  }
+
+  async admitLocalExecution(): Promise<void> {
+    if (!this.executionAdmission) throw new NativeExecutionAdmissionError();
+    await this.executionAdmission.admitLocalExecution();
+  }
+
+  getExecutionSettingsEpoch(): number | null {
+    return this.cachedSettings && Date.now() < this.cacheExpiresAt && this.localChatWrites === 0
+      ? this.executionSettingsEpoch : null;
+  }
 
   /** Synchronous memory-only fence. Cloud accounts are not local OS-profile authority. */
   getLocalChatReadEpoch(): number | null {
@@ -160,7 +183,7 @@ export class SystemSettingsService {
       void this.getSettings().catch(() => {});
       return null;
     }
-    return this.cachedSettings && this.localChatWrites === 0 && this.cachedSettings.runInVirtualMachine !== true
+    return this.cachedSettings && this.localChatWrites === 0 && this.executionAdmission?.getLocalReadEpoch() != null
       ? this.localChatEpoch : null;
   }
 
@@ -169,7 +192,8 @@ export class SystemSettingsService {
     return () => { this.localChatListeners.delete(listener); };
   }
 
-  private invalidateLocalChatRouting(): void {
+  private invalidateLocalChatRouting(settingsChanged = true): void {
+    if (settingsChanged) this.executionSettingsEpoch++;
     this.localChatEpoch++;
     for (const listener of this.localChatListeners) {
       try { listener(); } catch { /* Presentation listeners cannot interrupt settings writes. */ }
@@ -246,6 +270,8 @@ export class SystemSettingsService {
    * Update one or more settings
    */
   async updateSettings(updates: Partial<SystemSettings>): Promise<SystemSettings> {
+    if (Object.prototype.hasOwnProperty.call(updates, 'runInVirtualMachine')) throw new Error('VM preference is retired; use native VM setup');
+    if (Object.prototype.hasOwnProperty.call(updates, 'selectedVmId')) throw new Error('Legacy VM selection is retired');
     // Fence before the first await; no receipt may be issued across a pending write.
     this.localChatWrites++;
     this.invalidateLocalChatRouting();
@@ -254,6 +280,13 @@ export class SystemSettingsService {
     const currentSettings = await this.getSettings();
 
     const sanitizedUpdates = this.sanitizeUpdates(updates);
+    if (Object.prototype.hasOwnProperty.call(sanitizedUpdates, 'vmExecutionConfig')) {
+      const existing = currentSettings.vmExecutionConfig;
+      if (existing != null && (typeof existing !== 'object' || Array.isArray(existing)))
+        throw new Error('Preserve unsupported saved VM configuration');
+      // Current worker policy must not erase an assigned retired transport.
+      sanitizedUpdates.vmExecutionConfig = { ...existing, ...sanitizedUpdates.vmExecutionConfig };
+    }
     if (process.env.NODE_ENV !== 'production') {
       console.info('[SystemSettingsService] updateSettings (raw):', updates);
       console.info('[SystemSettingsService] updateSettings (sanitized):', sanitizedUpdates);
@@ -681,14 +714,6 @@ export class SystemSettingsService {
       result.voiceBasedApprovalsEnabled = typeof val === 'boolean' ? val : undefined;
     }
 
-    if ('runInVirtualMachine' in result) {
-      if (typeof result.runInVirtualMachine === 'boolean') {
-        result.runInVirtualMachine = result.runInVirtualMachine === true;
-      } else {
-        result.runInVirtualMachine = undefined;
-      }
-    }
-
     if ('requireAnywhereAccessTwoFactor' in result) {
       if (typeof result.requireAnywhereAccessTwoFactor === 'boolean') {
         result.requireAnywhereAccessTwoFactor = result.requireAnywhereAccessTwoFactor !== false;
@@ -827,73 +852,20 @@ export class SystemSettingsService {
     }
 
     if ('vmExecutionConfig' in result) {
-      if (result.vmExecutionConfig && typeof result.vmExecutionConfig === 'object') {
-        result.vmExecutionConfig = this.sanitizeVmExecutionConfig(result.vmExecutionConfig);
+      if (result.vmExecutionConfig && typeof result.vmExecutionConfig === 'object' && !Array.isArray(result.vmExecutionConfig)) {
+        result.vmExecutionConfig = this.sanitizeWorkerExecutionPolicy(result.vmExecutionConfig);
       } else {
-        result.vmExecutionConfig = undefined;
+        throw new Error('Legacy VM configuration removal is retired');
       }
     }
 
     return result;
   }
 
-  private sanitizeVmExecutionConfig(config: VmExecutionConfig): VmExecutionConfig {
-    const sanitized: VmExecutionConfig = {};
-
-    if (config.selectedVmId === null) {
-      sanitized.selectedVmId = null;
-    } else if (typeof config.selectedVmId === 'string' && config.selectedVmId.trim()) {
-      sanitized.selectedVmId = config.selectedVmId.trim();
-    }
-
-    if (config.sshHost === null) {
-      sanitized.sshHost = undefined;
-    } else if (typeof config.sshHost === 'string' && config.sshHost.trim()) {
-      sanitized.sshHost = config.sshHost.trim();
-    }
-
-    if (config.sshUser === null) {
-      sanitized.sshUser = undefined;
-    } else if (typeof config.sshUser === 'string' && config.sshUser.trim()) {
-      sanitized.sshUser = config.sshUser.trim();
-    }
-
-    if (config.sshPrivateKeyPath === null) {
-      sanitized.sshPrivateKeyPath = undefined;
-    } else if (typeof config.sshPrivateKeyPath === 'string' && config.sshPrivateKeyPath.trim()) {
-      sanitized.sshPrivateKeyPath = config.sshPrivateKeyPath.trim();
-    }
-
-    if (config.sshPort === null) {
-      sanitized.sshPort = undefined;
-    } else if (typeof config.sshPort === 'number' && Number.isFinite(config.sshPort)) {
-      sanitized.sshPort = Math.max(1, Math.floor(config.sshPort));
-    }
-
-    if (config.remoteApiPort === null) {
-      sanitized.remoteApiPort = undefined;
-    } else if (typeof config.remoteApiPort === 'number' && Number.isFinite(config.remoteApiPort)) {
-      sanitized.remoteApiPort = Math.max(1, Math.floor(config.remoteApiPort));
-    }
-
-    if (config.localForwardPort === null) {
-      sanitized.localForwardPort = undefined;
-    } else if (
-      typeof config.localForwardPort === 'number' &&
-      Number.isFinite(config.localForwardPort)
-    ) {
-      sanitized.localForwardPort = Math.max(1, Math.floor(config.localForwardPort));
-    }
-
-    if (typeof config.lastActivatedAt === 'string' && config.lastActivatedAt.trim()) {
-      sanitized.lastActivatedAt = config.lastActivatedAt;
-    }
-
-    if (typeof config.workerMode === 'boolean') {
-      sanitized.workerMode = config.workerMode;
-    }
-
-    return sanitized;
+  private sanitizeWorkerExecutionPolicy(config: WorkerExecutionPolicy): WorkerExecutionPolicy {
+    if (Object.keys(config).some(key => key !== 'workerMode')) throw new Error('Legacy VM transport configuration is retired');
+    if (config.workerMode !== undefined && typeof config.workerMode !== 'boolean') throw new Error('Invalid native worker policy');
+    return typeof config.workerMode === 'boolean' ? { workerMode: config.workerMode } : {};
   }
 
   /**

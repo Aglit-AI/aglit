@@ -677,6 +677,12 @@ export class FileStorageManager implements StorageInterface {
       userDataPath: this.userDataPath,
       getCapacityReadView: () => this.getCapacityReadView(),
       isCapacityReadOnly: () => true,
+      getFullFilePath: (segments: string[], options: { ensureDirectory?: boolean; ensureParent?: boolean } = {}) => {
+        if (segments.length !== 1 || segments[0] !== 'app-rsa-key.pem' ||
+            options.ensureDirectory || options.ensureParent !== false)
+          throw new Error('Capacity custody reads require the existing profile identity key');
+        return this.getFullFilePath(segments, { ensureParent: false });
+      },
       get: <T>(database: string, key: string) =>
         this.getSqliteBackend().readOnlyGet<T>(requireNamespace(database), key),
       entries: <T>(database: string, prefix?: string) => {

@@ -79,11 +79,44 @@ const writeJson = (filePath: string, value: unknown, beforeRename?: () => void):
 const isXpcOnly = (): boolean =>
   process.platform === 'darwin' && process.env.AGLIT_SDK_XPC_ONLY?.trim() === '1';
 
+const resolveMacAppBundlePath = (appPath: string): string => {
+  if (appPath.endsWith('.app')) return appPath;
+  // Source Dev records its native executable rather than the enclosing app.
+  const executableDirectory = path.dirname(appPath);
+  const contentsDirectory = path.dirname(executableDirectory);
+  const bundle = path.dirname(contentsDirectory);
+  if (path.basename(executableDirectory) !== 'MacOS' ||
+      path.basename(contentsDirectory) !== 'Contents' || !bundle.endsWith('.app')) return appPath;
+  if (!fs.statSync(appPath).isFile()) throw new Error('Generation SDK app executable is not a file');
+  fs.accessSync(appPath, fs.constants.X_OK);
+  return bundle;
+};
+
+type LocalSdkGenerationContext = { developmentEntryPath?: string };
+
+const resolveDevelopmentSdkHelper = (entry: string): string => {
+  const isMainEntry = (file: string): boolean => path.isAbsolute(file) &&
+    path.basename(file) === 'main.js' && path.basename(path.dirname(file)) === 'electron' &&
+    path.basename(path.dirname(path.dirname(file))) === 'desktop-app';
+  if (!isMainEntry(entry)) throw new Error('Generation SDK requires its selected development entry');
+  const selectedEntry = fs.realpathSync(entry);
+  if (!isMainEntry(selectedEntry) || !fs.statSync(selectedEntry).isFile())
+    throw new Error('Generation SDK development entry is not a file');
+  const helper = path.resolve(path.dirname(selectedEntry), '..', 'bin', 'sdk-xpc-client');
+  const helperStat = fs.lstatSync(helper);
+  if (!helperStat.isFile() || helperStat.isSymbolicLink() || fs.realpathSync(helper) !== helper)
+    throw new Error('Generation SDK development helper is not a regular file');
+  fs.accessSync(helper, fs.constants.X_OK);
+  return helper;
+};
+
 export const publishLocalSdkConfigForGeneration = (
   generationId: string,
   appPath: string,
   stableHttpPort: number,
-  options: { requireExistingCredentials?: boolean; assertCurrentOwner?: () => void } = {}
+  options: LocalSdkGenerationContext & {
+    requireExistingCredentials?: boolean; assertCurrentOwner?: () => void;
+  } = {}
 ): LocalSdkGenerationConfig | null => {
   const normalizedGenerationId = generationId.trim();
   if (!normalizedGenerationId) return null;
@@ -118,11 +151,14 @@ export const publishLocalSdkConfigForGeneration = (
     throw new Error('Active generation SDK socket is unavailable');
   }
   const now = new Date().toISOString();
+  const appBundlePath = process.platform === 'darwin' ? resolveMacAppBundlePath(appPath) : appPath;
   const helperPath = process.platform === 'darwin'
-    ? ['app.asar.unpacked', 'app'].map(resources => path.join(
-        appPath, 'Contents', 'Resources', resources, 'dist-electron',
-        'desktop-app', 'bin', 'sdk-xpc-client'
-      )).find(candidate => fs.existsSync(candidate))
+    ? options.developmentEntryPath !== undefined
+      ? resolveDevelopmentSdkHelper(options.developmentEntryPath)
+      : ['app.asar.unpacked', 'app'].map(resources => path.join(
+          appBundlePath, 'Contents', 'Resources', resources, 'dist-electron',
+          'desktop-app', 'bin', 'sdk-xpc-client'
+        )).find(candidate => fs.existsSync(candidate))
     : undefined;
   if (process.platform === 'darwin' && !helperPath) {
     throw new Error('Generation SDK helper is missing from the selected app');
@@ -166,7 +202,8 @@ export async function reconcileLocalSdkConfigForGeneration(
   generationId: string,
   appPath: string,
   stableHttpPort: number,
-  assertCurrentOwner: () => void
+  assertCurrentOwner: () => void,
+  context: LocalSdkGenerationContext = {}
 ): Promise<LocalSdkGenerationConfig | null> {
   assertCurrentOwner();
   const ipcDir = resolveIpcDir();
@@ -218,7 +255,7 @@ export async function reconcileLocalSdkConfigForGeneration(
   assertUnchanged();
   if (fs.readFileSync(configPath, 'utf8') !== configSnapshot) throw new Error('SDK discovery changed during owner verification');
   const published = publishLocalSdkConfigForGeneration(generationId, appPath, stableHttpPort, {
-    requireExistingCredentials: true, assertCurrentOwner: assertUnchanged,
+    ...context, requireExistingCredentials: true, assertCurrentOwner: assertUnchanged,
   });
   assertUnchanged();
   const after = JSON.parse(fs.readFileSync(configPath, 'utf8')) as LocalSdkGenerationConfig;
