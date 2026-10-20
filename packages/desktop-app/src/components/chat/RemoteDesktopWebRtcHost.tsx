@@ -1,5 +1,5 @@
 import { DesktopCaptureRegistry, withOwnedDesktopCaptureTimeout, type SharedDesktopCapture } from './remoteDesktopCaptureOwnership';
-import { acquireDesktopDisplayMedia } from './desktopDisplayMediaAcquisition';
+import { acquireDesktopDisplayMedia, isDesktopDisplayMediaAcquisitionPending } from './desktopDisplayMediaAcquisition';
 import { requireDirectWebRtcMedia } from '../../../shared/remote-media-transport-policy';
 import { useCallback, useEffect, useRef } from 'react';
 
@@ -1873,6 +1873,7 @@ export function RemoteDesktopWebRtcHostProvider({
               track: summarizeVideoTrackQuality(warmTrack),
             });
           } catch (error) {
+            if (isDesktopDisplayMediaAcquisitionPending()) throw error;
             console.warn('[RemoteDesktopWebRtcHost] Warm display media failed; falling back to source-id capture', {
               captureKey,
               error: error instanceof Error ? error.message : String(error),
@@ -2674,6 +2675,12 @@ export function RemoteDesktopWebRtcHostProvider({
             } catch (error) {
               stopMediaStreamTracks(displayStream);
               displayStream = null;
+              // A deadline does not cancel native startup or its OS consent.
+              // Starting getUserMedia here can block behind the same native
+              // capture, so allow fallback only after the first request settles.
+              if (isDesktopDisplayMediaAcquisitionPending()) {
+                throw new Error('Desktop capture is still starting. Complete any recording permission prompt on the remote computer, then retry.');
+              }
               const nativeMessage = error instanceof Error ? error.message : String(error);
               if (/could not start video source/i.test(nativeMessage)) {
                 const fallbackReady = await tryIpcFrameFallback(

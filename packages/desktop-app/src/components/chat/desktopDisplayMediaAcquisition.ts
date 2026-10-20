@@ -9,6 +9,10 @@ const renderer = globalThis as typeof globalThis & {
 };
 const state = renderer.__AGLIT_DESKTOP_DISPLAY_MEDIA_ACQUISITION__ ??= { pending: null };
 
+export function isDesktopDisplayMediaAcquisitionPending(): boolean {
+  return state.pending !== null;
+}
+
 /** Register the target and acquire its stream under one renderer-local owner. */
 export function acquireDesktopDisplayMedia(
   operation: (assertActive: () => void) => Promise<MediaStream>,
@@ -16,9 +20,9 @@ export function acquireDesktopDisplayMedia(
   timeoutMessage: string
 ): Promise<MediaStream> {
   if (state.pending) {
-    // A timed-out native request cannot be cancelled. Other captures must use
-    // the explicit source-id fallback until it settles, never overwrite its target.
-    return Promise.reject(new Error('Another display media acquisition is pending; use source-id capture.'));
+    // A timed-out native request cannot be cancelled. Do not overwrite its
+    // target or start source-id capture while native startup is still pending.
+    return Promise.reject(new Error('Another desktop capture is still starting. Complete any recording permission prompt on the remote computer, then retry.'));
   }
   let active = true;
   const deadline = performance.now() + timeoutMs;

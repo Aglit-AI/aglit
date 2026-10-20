@@ -48,6 +48,7 @@ Use this skill when desktop streams are frozen, black, delayed, not interactive,
 - Use native system loopback for speakers. An input named BlackHole may contain another viewer's forwarded microphone; neither a virtual label nor the default microphone proves system output.
 - A viewer mic must feed an explicit installed virtual cable output, with the remote app recording its paired input. Default speaker playback does not provide microphone redirection. Reject foreign-device targets before touching the primary laptop's output.
 - Keep media detached and muted until output routing succeeds. Recheck session ownership after async capture/routing and stop late captures. Audio warnings must preserve live video; if audible autoplay is denied, retry muted and require a user speaker retry.
+- A capture timeout cannot cancel macOS native startup or its permission dialog. Keep the native request owned until it actually settles; do not start source-id capture behind an unresolved display-media request. Inspect the normal OS consent surface before retrying a hung capture.
 - Source and compiler checks cannot prove that sound reaches the viewer or that a remote app records the forwarded mic. Validate those directions on the actual built desktop and an authorized physical viewer before claiming live acceptance. Never use mobile simulators.
 
 ## Viewer telemetry
