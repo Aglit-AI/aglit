@@ -258,6 +258,11 @@ if (isWin && /^pnpm(?:\.cmd|\.ps1)?$/i.test(path.basename(childCommand))) {
   if (pnpmCli && /^pnpm\.(?:cjs|mjs|js)$/i.test(path.basename(pnpmCli)) && fs.existsSync(pnpmCli)) {
     childCommand = process.execPath;
     childArgs = [pnpmCli, ...childArgs];
+  } else {
+    const { nativePackageManager } = require('../deploy/native-package-manager.cjs');
+    const manager = nativePackageManager('pnpm');
+    childCommand = manager.executable;
+    childArgs = [...manager.args, ...childArgs];
   }
 }
 

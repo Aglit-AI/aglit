@@ -59,7 +59,7 @@ const failure = () => new Error('Native qualification build supervision rejected
 const need = value => { if (!value) throw failure(); };
 const sourcePins = Object.freeze({
   'scripts/deploy/with-heavy-deploy-lease.js': 'd6442340bdb66b39717d9d219492367ed19b96a8ea43175adb5acba69ca8b086',
-  'scripts/dev/low-resource-run.js': 'dd51d67ecbc1f1bfa3d5a887de4f00be15b06e817e54fc4a586a90bebf3f050e',
+  'scripts/dev/low-resource-run.js': '9d031c99ef118c5cb28319c0110a669af5c74a9e7b1a3254ebf4c65b3ec38a41',
   'scripts/dev/cpu-work-capacity.js': 'b1cba33cdba39493faeeaf153e2ea673c042f56443ad6da79b7854c587dfb537',
   'scripts/dev/process-owner-watchdog.js': '04e65dd870757dac408e5c2e67e2afac95ae93e63c51208291c6c1f292b3f7fb',
 });
