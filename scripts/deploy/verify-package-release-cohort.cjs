@@ -86,6 +86,10 @@ async function waitMacPhysicalHost(device,connection,publicHost){
  }
 }
 
+function verificationConfigFile(env=process.env,home=require('node:os').homedir()){
+ const file=env.AGLIT_PACKAGE_VERIFICATION_CONFIG??env.AGLIT_PIPELINE_RUNNER_CONFIG??path.join(home,'.aglit-ai','package-cd','verification.json');
+ need(typeof file==='string'&&path.isAbsolute(file),'Absolute private operator connection config required');return file;
+}
 function privateJson(file){
  const s=fs.lstatSync(file);need(s.isFile()&&!s.isSymbolicLink()&&s.nlink===1&&s.size>0&&s.size<=1048576&&fs.realpathSync(file)===path.resolve(file),'Bounded original operator file required');
  if(process.platform!=='win32')need(s.uid===process.getuid()&&!(s.mode&0o077),'Private original operator file required');
@@ -263,7 +267,7 @@ async function main(argv=process.argv.slice(2)){
  const response=await fetch(repository+'/releases/download/v'+built.version+'/github-release-'+built.platform+'.json',{signal:AbortSignal.timeout(30000)});need(response.ok,'Exact public platform receipt unavailable ('+response.status+')');
  const chunks=[];let size=0;for await(const chunk of response.body){size+=chunk.length;need(size<=65536,'Bounded public receipt required');chunks.push(Buffer.from(chunk));}const receipt=admitPublic(packageName,built,JSON.parse(Buffer.concat(chunks).toString('utf8'))),receiptSha256=digest(JSON.stringify(receipt));
  const publicBuild=built.platform==='mac'?(packageName==='host-app'?publicMacHostIdentity(built,receipt):publicBuildIdentity(built,receipt)):undefined;
- const configFile=process.env.AGLIT_PACKAGE_VERIFICATION_CONFIG??process.env.AGLIT_PIPELINE_RUNNER_CONFIG;need(typeof configFile==='string'&&path.isAbsolute(configFile),'Select the existing private operator connection config with AGLIT_PACKAGE_VERIFICATION_CONFIG');const config=privateJson(configFile);
+ const config=privateJson(verificationConfigFile());
  const results=[];
  for(const device of devices){
   if(built.platform==='win'){
@@ -300,4 +304,4 @@ async function main(argv=process.argv.slice(2)){
  try{fs.writeFileSync(fd,JSON.stringify({kind:'aglit-public-release-cohort-v1',package:packageName,channel,receipt,receiptSha256,completedAt:Date.now(),devices:results})+'\n');fs.fsyncSync(fd);}finally{fs.closeSync(fd);}fs.renameSync(temporary,output);console.log('Verified '+devices.map(d=>d.deviceName).join(', ')+': '+output);
 }
 if(require.main===module)main().catch(error=>{console.error(error.message);process.exitCode=1;});
-module.exports={selection,admitPublic,publicBuildIdentity,publicMacHostIdentity,macPhysicalHostCommand,readMacPhysicalHost,waitMacPhysicalHost,guestCommand,windowsHostCommand,verifyManagedMac,main};
+module.exports={selection,admitPublic,publicBuildIdentity,publicMacHostIdentity,macPhysicalHostCommand,readMacPhysicalHost,waitMacPhysicalHost,verificationConfigFile,guestCommand,windowsHostCommand,verifyManagedMac,main};
