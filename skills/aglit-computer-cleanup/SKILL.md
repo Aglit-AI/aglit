@@ -823,6 +823,18 @@ bounds before sharing large payloads first, so tiny files cannot consume the ent
 pass before the private runtime binaries are reached. Verify the actual source,
 per-graph completion and filesystem free bytes; a protocol bump alone is not adoption.
 
+Native-sharing bookkeeping is not an unknown package dependency and is not deletion
+authority. Under the original manual dependency guards, admit only an empty private
+state directory or the exact closed native-v2 completion schema. Bind its native
+volume, module inode and root install metadata; preserve every original record byte
+in the original plan/intent and recheck it immediately before each target retires,
+including resume after the root graph is gone. A normal cache hit can advance HEAD
+without rewriting the record: retain its original source attribution and require
+that historical commit to remain available. Do not relabel an old record to the new
+HEAD. Pending, invocation, temporary, unknown, changed or unavailable-history records
+stay protected. Manual audit envelopes are bounded at 512 KiB; a directory name or
+completed flag alone never admits a source or package graph.
+
 
 
 A successful-hourly timestamp kept only in listener memory does not bound failed
