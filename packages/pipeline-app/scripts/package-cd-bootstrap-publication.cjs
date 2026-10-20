@@ -182,10 +182,12 @@ async function verifyAssets(snapshot) {
 function token() {
   return resolveCloudflareDeployToken({execute:(command,args,options)=>execFileSync(command,args,{...options,timeout:3000})});
 }
-async function inspectPublication(snapshot, credential, before, startedAt) {
+async function inspectPublication(snapshot, credential, before, startedAt, completedAt, deployedVersions) {
   const observed = [];
   for (const worker of snapshot.workers) {
     const first = await active(worker,credential);
+    if (first.versionId !== deployedVersions.find(item=>item.name===worker.name)?.versionId ||
+        Date.parse(first.createdAt) > completedAt+120000 || Date.parse(first.versionCreatedAt) > completedAt+120000) fail();
     if (before && (first.deploymentId === before.find(item=>item.name===worker.name)?.deploymentId || Date.parse(first.createdAt) < startedAt-120000 || Date.parse(first.versionCreatedAt) < startedAt-120000)) fail();
     await verifyContent(worker,credential,first);
     if (!equal(first,await active(worker,credential))) fail();
@@ -195,17 +197,38 @@ async function inspectPublication(snapshot, credential, before, startedAt) {
   for (const worker of snapshot.workers) if (!equal(observed.find(item=>item.name===worker.name),await active(worker,credential))) fail();
   return observed;
 }
-async function command(directory, name, sourceCommit, receiptPath) {
+function deployedVersions(logPath) {
+  const text = read(logPath,32*1024*1024,true).toString('utf8').replace(/\x1b\[[0-?]*[ -/]*[@-~]/g,'');
+  const lines = text.split(/\r?\n/).filter(line=>line.includes('Current Version ID:'));
+  if (lines.length !== bindings.length) fail();
+  const versions = lines.map((line,index)=>{
+    const match = /^\s*Current Version ID:\s*([a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12})\s*$/i.exec(line);
+    if (!match) fail();
+    return {name:bindings[index][1],versionId:match[1]};
+  });
+  if (new Set(versions.map(value=>value.versionId)).size !== bindings.length) fail();
+  return versions;
+}
+async function command(directory, name, sourceCommit, receiptPath, logPath) {
   const manager = require('../../../scripts/deploy/native-package-manager.cjs').nativePackageManager('pnpm');
   const storage = require('./package-cd-storage.cjs');
-  await storage.run(manager.executable,[...manager.args,'--dir','packages/public-api','run',name],
-    {cwd:directory,stdio:'inherit',shell:false,env:{...process.env,AGLIT_PACKAGE_CD_SOURCE_COMMIT:sourceCommit}},
-    storage.configuration(directory,path.dirname(receiptPath)));
+  let fd;
+  if (logPath) {
+    privateParent(logPath);
+    fd = fs.openSync(logPath,fs.constants.O_WRONLY|fs.constants.O_CREAT|fs.constants.O_EXCL|fs.constants.O_NOFOLLOW,0o600);
+  }
+  try {
+    await storage.run(manager.executable,[...manager.args,'--dir','packages/public-api','run',name],
+      {cwd:directory,stdio:fd===undefined?'inherit':['ignore',fd,fd],shell:false,env:{...process.env,AGLIT_PACKAGE_CD_SOURCE_COMMIT:sourceCommit}},
+      storage.configuration(directory,path.dirname(receiptPath)));
+  } finally {
+    if (fd!==undefined) { try { fs.fsyncSync(fd); } finally { fs.closeSync(fd); } }
+  }
 }
 /** Explicit mutation entrypoint. Never retry or resume an existing intent. */
 async function runBootstrapPublication(input) {
   const value = request(input), {directory,sourceCommit,receiptPath} = value;
-  if (fs.existsSync(receiptPath) || fs.existsSync(receiptPath+'.intent')) fail();
+  if (['','.intent','.commands','.deploy.log'].some(suffix=>fs.existsSync(receiptPath+suffix))) fail();
   const initial = source(value,false), startedAt = Date.now(), host = os.hostname(), ownerUid = process.getuid();
   writeNew(receiptPath+'.intent',{kind:'aglit-package-bootstrap-intent-v1',...value,startedAt,host,ownerUid});
   await command(directory,'build',sourceCommit,receiptPath);
@@ -214,21 +237,24 @@ async function runBootstrapPublication(input) {
   const credential = token(), before = [];
   for (const worker of snapshot.workers) before.push(await active(worker,credential));
   const deployStartedAt = Date.now();
-  await command(directory,'deploy',sourceCommit,receiptPath);
+  await command(directory,'deploy',sourceCommit,receiptPath,receiptPath+'.deploy.log');
+  const commandsCompletedAt = Date.now(), uploaded = deployedVersions(receiptPath+'.deploy.log');
   if (!equal(source(value,true),snapshot)) fail();
-  writeNew(receiptPath+'.commands',{kind:'aglit-package-bootstrap-commands-v1',...value,startedAt,deployStartedAt,commandsCompletedAt:Date.now(),host,ownerUid,snapshot,before,
-    canonicalBuildCompleted:true,canonicalDeployCompleted:true,intentSha256:hash(read(receiptPath+'.intent',2*1024*1024,true))});
+  writeNew(receiptPath+'.commands',{kind:'aglit-package-bootstrap-commands-v1',...value,startedAt,deployStartedAt,commandsCompletedAt,host,ownerUid,snapshot,before,
+    canonicalBuildCompleted:true,canonicalDeployCompleted:true,intentSha256:hash(read(receiptPath+'.intent',2*1024*1024,true)),
+    deployedVersions:uploaded,deployLogSha256:hash(read(receiptPath+'.deploy.log',32*1024*1024,true))});
   return completeBootstrapPublication(value);
 }
 function completedCommands(value) {
   const commandBytes = read(value.receiptPath+'.commands',2*1024*1024,true), proof = JSON.parse(commandBytes);
-  closed(proof,['kind','directory','sourceCommit','failedAttempt','receiptPath','startedAt','deployStartedAt','commandsCompletedAt','host','ownerUid','snapshot','before','canonicalBuildCompleted','canonicalDeployCompleted','intentSha256']);
+  closed(proof,['kind','directory','sourceCommit','failedAttempt','receiptPath','startedAt','deployStartedAt','commandsCompletedAt','host','ownerUid','snapshot','before','canonicalBuildCompleted','canonicalDeployCompleted','intentSha256','deployedVersions','deployLogSha256']);
   const intentBytes = read(value.receiptPath+'.intent',2*1024*1024,true), intent = JSON.parse(intentBytes);
   closed(intent,['kind','directory','sourceCommit','failedAttempt','receiptPath','startedAt','host','ownerUid']);
   const {kind:_kind,...scope} = intent;
   if (proof.kind !== 'aglit-package-bootstrap-commands-v1' || proof.canonicalBuildCompleted !== true || proof.canonicalDeployCompleted !== true ||
       intent.kind !== 'aglit-package-bootstrap-intent-v1' || !equal(scope,{...value,startedAt:proof.startedAt,host:proof.host,ownerUid:proof.ownerUid}) ||
       proof.intentSha256 !== hash(intentBytes) || proof.host !== os.hostname() || proof.ownerUid !== process.getuid() || !equal(proof.failedAttempt,value.failedAttempt) ||
+      proof.deployLogSha256 !== hash(read(value.receiptPath+'.deploy.log',32*1024*1024,true)) || !equal(proof.deployedVersions,deployedVersions(value.receiptPath+'.deploy.log')) ||
       proof.directory !== value.directory || proof.sourceCommit !== value.sourceCommit || proof.receiptPath !== value.receiptPath ||
       ![proof.startedAt,proof.deployStartedAt,proof.commandsCompletedAt].every(Number.isSafeInteger) || proof.startedAt < Date.parse(value.failedAttempt.failedAt) ||
       proof.deployStartedAt < proof.startedAt || proof.commandsCompletedAt < proof.deployStartedAt || proof.commandsCompletedAt > Date.now() ||
@@ -239,7 +265,7 @@ function completedCommands(value) {
  * command checkpoint. This entrypoint never builds or publishes anything. */
 async function completeBootstrapPublication(input) {
   const value = request(input), {proof,commandBytes} = completedCommands(value);
-  const after = await inspectPublication(proof.snapshot,token(),proof.before,proof.deployStartedAt);
+  const after = await inspectPublication(proof.snapshot,token(),proof.before,proof.deployStartedAt,proof.commandsCompletedAt,proof.deployedVersions);
   if (!read(value.receiptPath+'.commands',2*1024*1024,true).equals(commandBytes)) fail();
   const {kind:_kind,...binding} = proof;
   const receipt = {kind:'aglit-package-bootstrap-publication-v1',...binding,after,verifiedAt:Date.now(),commandsSha256:hash(commandBytes)};
@@ -249,13 +275,13 @@ async function completeBootstrapPublication(input) {
 /** Read-only. Exact newer publication evidence does not grant native closure. */
 async function verifyBootstrapPublication(input) {
   const value = request(input), receiptBytes = read(value.receiptPath,2*1024*1024,true), receipt = JSON.parse(receiptBytes);
-  closed(receipt,['kind','directory','sourceCommit','failedAttempt','receiptPath','startedAt','deployStartedAt','commandsCompletedAt','verifiedAt','host','ownerUid','snapshot','before','after','canonicalBuildCompleted','canonicalDeployCompleted','intentSha256','commandsSha256']);
+  closed(receipt,['kind','directory','sourceCommit','failedAttempt','receiptPath','startedAt','deployStartedAt','commandsCompletedAt','verifiedAt','host','ownerUid','snapshot','before','after','canonicalBuildCompleted','canonicalDeployCompleted','intentSha256','commandsSha256','deployedVersions','deployLogSha256']);
   const {proof,commandBytes} = completedCommands(value), {kind:_kind,...binding} = proof;
   const {kind:_receiptKind,after:_after,verifiedAt:_verifiedAt,commandsSha256:_commandsSha256,...receiptBinding} = receipt;
   if (receipt.kind !== 'aglit-package-bootstrap-publication-v1' || !equal(receiptBinding,binding) || receipt.commandsSha256 !== hash(commandBytes) ||
       !Number.isSafeInteger(receipt.verifiedAt) || receipt.verifiedAt < proof.commandsCompletedAt || receipt.verifiedAt > Date.now() ||
       !Array.isArray(receipt.after) || receipt.after.length !== 4) fail();
-  const current = await inspectPublication(receipt.snapshot,token());
+  const current = await inspectPublication(receipt.snapshot,token(),proof.before,proof.deployStartedAt,proof.commandsCompletedAt,proof.deployedVersions);
   if (!equal(current,receipt.after) || !read(value.receiptPath,2*1024*1024,true).equals(receiptBytes)) fail();
   return {kind:receipt.kind,outcome:'verified-newer-publication',sourceCommit:value.sourceCommit,failedAttempt:value.failedAttempt,
     receiptSha256:hash(receiptBytes),verifiedAt:Date.now(),nativeClosureEstablished:false};
