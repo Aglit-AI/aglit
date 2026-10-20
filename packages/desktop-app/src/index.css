@@ -3386,7 +3386,9 @@ body.aglit-stream-fullscreen-active [contenteditable='true'] {
 
   .aglit-remote-workspace-selector {
     min-width: 0;
-    flex: 1 1 auto;
+    /* Keep the action group on the same row as longer loading labels. */
+    flex: 1 1 0;
+    width: 0;
     max-width: none;
   }
 
