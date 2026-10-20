@@ -655,7 +655,8 @@ async function execute(job,supervision=null){
      // private handoff; it never enters build/dependency/publication adapters.
      await run(process.execPath,[path.join(source,'scripts/deploy/pipeline-resource-release.cjs'),job.resourceId,workspace.outputs],{cwd:source,env});
     }else await run(process.execPath,['scripts/deploy/with-heavy-deploy-lease.js','--label','pipeline-resource-'+job.id,'--wait-ms','7200000','--',process.execPath,path.join(__dirname,'pipeline-build-and-run.cjs'),job.resourceId,process.execPath,'scripts/deploy/pipeline-resource-release.cjs',job.resourceId,workspace.outputs],{cwd:source,env});
-    await authorize();
+    // The native child has closed. Record its actual publication outcome under
+    // the original running lease even if a newer source arrived after admission.
     const receiptFile=path.join(workspace.outputs,'resource-receipt.json'),receipt=JSON.parse(fs.readFileSync(receiptFile,'utf8'));
     if(receipt.jobId!==job.id||receipt.sha!==job.sha||receipt.resourceId!==job.resourceId)throw Error('Resource receipt does not match the queued source');
     const resourceReceipt={jobId:job.id,sha:job.sha,resourceId:job.resourceId,receiptDigest:crypto.createHash('sha256').update(fs.readFileSync(receiptFile)).digest('hex'),verifiedAt:Date.now(),evidence:receipt.evidence,...(downloadPlatform?{customerDownload:receipt.customerDownload}:{})};

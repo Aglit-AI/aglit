@@ -173,7 +173,8 @@ async function uploadAPNsSecrets() {
 }
 
 async function main() {
-  await verifyReleaseSource(path.resolve(__dirname, '../../../..'));
+  const repoRoot = path.resolve(__dirname, '../../../..');
+  const releaseSource = await verifyReleaseSource(repoRoot);
   verifyBuiltWorkers();
   const uiSnapshot = snapshotRemoteUi(path.resolve(__dirname, '../../remote-access-dist'));
   loadProductionEnv();
@@ -187,6 +188,19 @@ async function main() {
   console.log('\n[1/2] Deploying workers with Wrangler...\n');
 
   try {
+    // Admit the complete four-Worker activation once at its first write. Later
+    // commits cannot interrupt that activation or discard its actual outcome.
+    if (process.env.AGLIT_PIPELINE_RELEASE_AUTHORIZATION !== undefined) {
+      const authorization = await require('../../../../scripts/deploy/pipeline-release-authorize.cjs').authorizePipelineRelease();
+      if (authorization?.authorized !== true || authorization.flowId !== 'public-api' ||
+          authorization.resourceId !== 'public-worker' || authorization.listenerUpdateOnly === true ||
+          authorization.sourceSha !== releaseSource || !process.env.AGLIT_PIPELINE_RESOURCE_JOB_ID ||
+          authorization.jobId !== process.env.AGLIT_PIPELINE_RESOURCE_JOB_ID) {
+        throw new Error('Exact Pipeline Worker activation authorization required; no upload started.');
+      }
+    } else if (await verifyReleaseSource(repoRoot) !== releaseSource) {
+      throw new Error('Public API release source changed before the first upload.');
+    }
     await runWrangler(['deploy', '--config', 'wrangler.toml']);
     console.log('Public API worker deployed');
   } catch (error) {
