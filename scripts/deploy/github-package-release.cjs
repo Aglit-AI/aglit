@@ -15,7 +15,8 @@ function command(program, args, options = {}) {
   return execFileSync(program, args, { cwd: root, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], timeout: 120000, maxBuffer: 4 * 1024**2, ...options });
 }
 function gh(args, options = {}) { return command('gh', args, options); }
-function api(route, source = false) { return JSON.parse(gh(['api', route], source && process.env.GITHUB_TOKEN ? {env:{...process.env,GH_TOKEN:process.env.GITHUB_TOKEN}} : {})); }
+function sourceReadOptions() { return process.env.GITHUB_TOKEN ? {env:{...process.env,GH_TOKEN:process.env.GITHUB_TOKEN}} : {}; }
+function api(route, source = false) { return JSON.parse(gh(['api', route], source ? sourceReadOptions() : {})); }
 function repository(packageName, platform) {
   need(['desktop-app', 'host-app'].includes(packageName) && ['mac', 'win'].includes(platform), 'package-platform');
   return `Aglit-AI/${packageName}-release`;
@@ -51,12 +52,33 @@ function sourceCommitCount(source) {
 function publicRepository(repo) {
   need(api(`repos/${repo}`).private === false, 'public-release-repository-required');
 }
-function publishedAt(repo,version) {
-  const result=spawnSync('gh',['api','--include',`repos/${repo}/releases/tags/v${version}`],{encoding:'utf8',stdio:'pipe',timeout:30000,maxBuffer:4*1024**2});
-  if(!result.error && result.status===1 && /^HTTP\/\S+\s+404\b/m.test(result.stdout))return null;
+function releaseAt(repo,tag,source=false) {
+  const result=spawnSync('gh',['api','--include',`repos/${repo}/releases/tags/${tag}`],{encoding:'utf8',stdio:'pipe',timeout:30000,maxBuffer:4*1024**2,...(source?sourceReadOptions():{})});
+  if(!result.error && result.status===1 && /^HTTP\/\S+\s+404\b/m.test(result.stdout)) {
+    // REST by-tag lookup excludes drafts. Resolve their pending tag through
+    // GraphQL, then read the exact release ID (the same boundary gh uses).
+    const [owner,name]=repo.split('/');
+    const query='query($owner:String!,$name:String!,$tag:String!){repository(owner:$owner,name:$name){release(tagName:$tag){databaseId isDraft}}}';
+    const found=JSON.parse(gh(['api','graphql','-f','query='+query,'-f','owner='+owner,'-f','name='+name,'-f','tag='+tag],source?sourceReadOptions():{}));
+    need(!found.errors && found.data?.repository && Object.hasOwn(found.data.repository,'release'),'existing-version-unverifiable');
+    const draft=found.data.repository.release;
+    if(draft===null)return null;
+    need(draft.isDraft===true && Number.isSafeInteger(draft.databaseId),'existing-version-unverifiable');
+    return api(`repos/${repo}/releases/${draft.databaseId}`,source);
+  }
   need(!result.error && result.status===0,'existing-version-unverifiable');
-  return api(`repos/${repo}/releases/tags/v${version}`);
+  return api(`repos/${repo}/releases/tags/${tag}`,source);
 }
+function publishedAt(repo,version) { return releaseAt(repo,`v${version}`); }
+function candidateSnapshot(release) {
+  need(Number.isSafeInteger(release.id) && Array.isArray(release.assets),'candidate-inventory');
+  return JSON.stringify({id:release.id,draft:release.draft,prerelease:release.prerelease,assets:release.assets.map(asset=>{
+    need(Number.isSafeInteger(asset.id) && asset.state==='uploaded','candidate-inventory');
+    // Download counters change during our own inspection; immutable asset identity does not.
+    return {id:asset.id,name:asset.name,size:asset.size,digest:asset.digest,updatedAt:asset.updated_at};
+  }).sort((a,b)=>a.name.localeCompare(b.name))});
+}
+
 function inspect(directory, packageName, platform, version, source, policy='signed') {
   const unsigned = windowsSigningPolicy(packageName,platform,policy) === 'unsigned-user-accepted';
   // The inspector and its native subprocesses receive no GitHub/signing tokens.
@@ -91,19 +113,19 @@ async function digest(file) {
 async function assertAssets(directory, receipt) {
   for (const asset of receipt.assets) need(await digest(path.join(directory, asset.name)) === asset.sha256, 'release-asset-changed');
 }
-function publication(release,receipt) {
+function publication(release,receipt,draft=false,prerelease=false) {
   const metadata = Object.fromEntries([
     [receipt.platform==='mac'?'latest-mac.yml':'latest.yml',updater(receipt)],
     [`github-release-${receipt.platform}.json`,JSON.stringify(receipt)+'\n'],
   ].map(([name,bytes])=>[name,{size:Buffer.byteLength(bytes),sha256:crypto.createHash('sha256').update(bytes).digest('hex')}]));
   const expected = {...Object.fromEntries(receipt.assets.map(asset=>[asset.name,asset])),...metadata};
   const other = releaseAssetNames(receipt.version,receipt.platform==='mac'?'win':'mac',receipt.package);
-  need(release.draft===false && release.prerelease===false && Array.isArray(release.assets),'publication-unverified');
+  need(release.draft===draft && release.prerelease===prerelease && Array.isArray(release.assets),'publication-unverified');
   const assets = new Map(release.assets.map(asset=>[asset.name,asset]));
   need(assets.size===release.assets.length && [...assets.keys()].every(name=>Object.hasOwn(expected,name)||other.includes(name)), 'publication-unverified');
   need(other.every(name=>!assets.has(name))||other.every(name=>assets.has(name)), 'publication-unverified');
   for(const [name,asset] of Object.entries(expected))need(assets.get(name)?.size===asset.size && assets.get(name)?.digest==='sha256:'+asset.sha256,'publication-unverified');
-  return {published:true,url:release.html_url,package:receipt.package,platform:receipt.platform,version:receipt.version,sourceCommit:receipt.sourceCommit};
+  return {published:!draft,url:release.html_url,package:receipt.package,platform:receipt.platform,version:receipt.version,sourceCommit:receipt.sourceCommit};
 }
 async function waitForPublication(candidate,receipt,{read=api,delay=ms=>new Promise(resolve=>setTimeout(resolve,ms)),now=Date.now}={}) {
   const deadline=now()+75*60*1000;
@@ -166,11 +188,19 @@ async function stage(packageName, platform, options, wait=false) {
   }
   // Every byte is inspected before the first GitHub write, including draft assets.
   const candidate = `candidate-${packageName}-${platform}-${crypto.randomUUID()}`;
-  gh(['release','create',candidate,'--repo',repo,'--draft','--title',`${packageName} verified candidate${policy==='unsigned-user-accepted'?' (unsigned Windows)':''}`,'--notes','Installer candidate awaiting the independent release workflow.']);
+  need(api(`repos/${SOURCE_REPO}`).private === true,'private-candidate-repository-required');
+  gh(['release','create',candidate,'--repo',SOURCE_REPO,'--draft','--title',`${packageName} verified candidate${policy==='unsigned-user-accepted'?' (unsigned Windows)':''}`,'--notes','Private installer candidate awaiting the independent release workflow.']);
   for (const name of releaseAssetNames(version,platform,packageName)) {
     await assertAssets(stageRoot,receipt);
-    timing.measureSync('upload',()=>gh(['release','upload',candidate,path.join(stageRoot,name),'--repo',repo],{timeout:1800000}));
+    timing.measureSync('upload',()=>gh(['release','upload',candidate,path.join(stageRoot,name),'--repo',SOURCE_REPO],{timeout:1800000}));
   }
+  const candidateDraft = releaseAt(SOURCE_REPO,candidate);
+  need(candidateDraft?.assets?.length === releaseAssetNames(version,platform,packageName).length,'candidate-inventory');
+  publication(candidateDraft,receipt,true);
+  // Contents-read workflow tokens can fetch a published PRIVATE prerelease;
+  // draft visibility requires push authority. This never makes the bytes public.
+  gh(['release','edit',candidate,'--repo',SOURCE_REPO,'--draft=false','--prerelease','--latest=false']);
+  publication(releaseAt(SOURCE_REPO,candidate),receipt,false,true);
   gh(['workflow','run','package-github-release.yml','--repo',SOURCE_REPO,'--ref','master','-f',`package=${packageName}`,'-f',`platform=${platform}`,'-f',`candidate=${candidate}`,'-f',`source=${source}`,'-f',`version=${version}`,'-f',`windows_signing_policy=${policy}`]);
   const timings=timing.summarize(timingFile);fs.writeFileSync(path.join(workspace,'timing-summary.json'),JSON.stringify({package:packageName,platform,sourceCommit:source,timings},null,2)+'\n',{flag:'wx',mode:0o600});
   if(wait){
@@ -185,27 +215,34 @@ async function promote(packageName, platform, options) {
   need(new RegExp(`^candidate-${packageName}-${platform}-[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$`).test(candidate??''), 'candidate-tag');
   sourceAdmission(packageName,version,source);
   const repo = repository(packageName,platform);publicRepository(repo);
-  const release = JSON.parse(gh(['release','view',candidate,'--repo',repo,'--json','databaseId,isDraft,assets']));
+  let candidateRepo = SOURCE_REPO;
+  let privateCandidate = true;
+  let release = releaseAt(candidateRepo,candidate,true);
+  // Legacy manually staged public candidates remain usable only after an explicit
+  // private-source 404. Permission/network failures never select another authority.
+  if (release === null) {
+    candidateRepo = repo;privateCandidate = false;
+    release = releaseAt(candidateRepo,candidate);
+  }
+  need(release,'candidate-unavailable');
   const updateName = platform === 'mac' ? 'latest-mac.yml' : 'latest.yml';
   const names = releaseAssetNames(version,platform,packageName);
-  need(release.isDraft === true && JSON.stringify(release.assets.map(a=>a.name).sort()) === JSON.stringify([...names].sort()), 'candidate-inventory');
+  need(release.draft === !privateCandidate && release.prerelease === privateCandidate && Array.isArray(release.assets) && JSON.stringify(release.assets.map(a=>a.name).sort()) === JSON.stringify([...names].sort()), 'candidate-inventory');
+  const snapshot = candidateSnapshot(release);
   const temporary = fs.mkdtempSync(path.join(os.tmpdir(),'aglit-github-release-'));
   try {
-    for (const name of names) gh(['release','download',candidate,'--repo',repo,'--pattern',name,'--dir',temporary],{timeout:1800000});
+    for (const name of names) gh(['release','download',candidate,'--repo',candidateRepo,'--pattern',name,'--dir',temporary],{...(privateCandidate?sourceReadOptions():{}),timeout:1800000});
     need(immutableFile(path.join(temporary,`github-release-${platform}.json`)).size <= 65536 && immutableFile(path.join(temporary,updateName)).size <= 16384, 'bounded-release-metadata');
     const receipt = inspect(temporary,packageName,platform,version,source,policy);
     need(fs.readFileSync(path.join(temporary,`github-release-${platform}.json`),'utf8') === JSON.stringify(receipt)+'\n', 'candidate-receipt');
     need(fs.readFileSync(path.join(temporary,updateName),'utf8') === updater(receipt), 'updater-integrity');
     await assertAssets(temporary,receipt);
     // Refuse changed/replaced remote assets and never clobber an existing version.
-    const current = JSON.parse(gh(['release','view',candidate,'--repo',repo,'--json','databaseId,isDraft,assets']));
-    need(JSON.stringify(current) === JSON.stringify(release), 'candidate-changed');
-    const existing = spawnSync('gh',['api','--include',`repos/${repo}/releases/tags/${releaseTag(packageName,version)}`],{encoding:'utf8',stdio:'pipe',timeout:30000});
-    const absent = !existing.error && existing.status === 1 && /^HTTP\/\S+\s+404\b/m.test(existing.stdout);
+    const current = releaseAt(candidateRepo,candidate,privateCandidate);
+    need(current && candidateSnapshot(current) === snapshot, 'candidate-changed');
+    const final = publishedAt(repo,version);
     let previous;
-    if (!absent) {
-      need(!existing.error && existing.status === 0, 'existing-version-unverifiable');
-      const final=api(`repos/${repo}/releases/tags/${releaseTag(packageName,version)}`);
+    if (final !== null) {
       if(final.assets?.some(asset=>asset.name===`github-release-${platform}.json`)){
         const result=publication(final,receipt);
         if(options['--mode']==='verify'){console.log('Verified exact previously published platform.');return;}
@@ -228,12 +265,18 @@ async function promote(packageName, platform, options) {
         gh(['release','upload',releaseTag(packageName,version),path.join(temporary,name),'--repo',repo],{timeout:1800000});
       }
     } else {
-      gh(['release','edit',candidate,'--repo',repo,'--tag',releaseTag(packageName,version),'--title',`${packageName} v${version}${unsignedLabel}`,'--notes',`${packageName} installers and updater assets. Platform receipts record source and signing policy.`,'--draft=false','--latest=true']);
+      const tag = releaseTag(packageName,version);
+      gh(['release','create',tag,'--repo',repo,'--draft','--title',`${packageName} v${version}${unsignedLabel}`,'--notes',`${packageName} installers and updater assets. Platform receipts record source and signing policy.`]);
+      for (const name of names) {
+        await assertAssets(temporary,receipt);
+        gh(['release','upload',tag,path.join(temporary,name),'--repo',repo],{timeout:1800000});
+      }
+      const draft = releaseAt(repo,tag);
+      need(draft.assets?.length === names.length,'publication-unverified');
+      publication(draft,receipt,true);
+      gh(['release','edit',tag,'--repo',repo,'--draft=false','--latest=true']);
     }
-    const published = JSON.parse(gh(['release','view',releaseTag(packageName,version),'--repo',repo,'--json','isDraft,assets,url']));
-    const expected = [...names,...(previous ? previous.assets.map(a=>a.name) : [])];
-    need(published.isDraft === false && JSON.stringify(published.assets.map(a=>a.name).sort()) === JSON.stringify(expected.sort()),'publication-unverified');
-    console.log(JSON.stringify({published:true,url:published.url,package:packageName,platform,version}));
+    console.log(JSON.stringify(publication(api(`repos/${repo}/releases/tags/${releaseTag(packageName,version)}`),receipt)));
   } finally { fs.rmSync(temporary,{recursive:true,force:true}); }
 }
 async function main(argv) {
