@@ -83,6 +83,19 @@ def _packet():
     return value
 
 
+def _member_matches(source_path, member, platform):
+    if platform not in ('mac', 'win') or type(member) is not str:
+        return False
+    root = 'Contents/Resources/app.asar.unpacked/' if platform == 'mac' else 'resources/app.asar.unpacked/'
+    if member == root + 'dist-electron/desktop-app/electron/main.js':
+        return True
+    prefix = 'packages/desktop-app/api/src/'
+    if not source_path.startswith(prefix) or not source_path.endswith('.ts'):
+        return False
+    logical = 'dist-electron/desktop-app/api/src/' + source_path[len(prefix):-3] + '.js'
+    return member in (logical, root + logical)
+
+
 class Provenance:
     """Read-only projection from trusted release source to one finding span.
 
@@ -106,10 +119,12 @@ class Provenance:
         self._rules = tuple(r for r in self._packet['rules']
                             if hashes[r['sourcePath']] == r['sourceBlobSha256'])
 
+    def applies(self, member, platform):
+        return any(_member_matches(rule['sourcePath'], member, platform) for rule in self._rules)
+
     def prove(self, member, body, start, end, category, platform):
         """Return only exact interval evidence, or None. Never scans/adopts bytes."""
-        if (platform not in ('mac', 'win')
-                or type(member) is not str or member not in self._packet['logicalMembers']
+        if (not self.applies(member, platform)
                 or type(body) is not bytes or not 0 < len(body) <= _MAX_MEMBER_BYTES
                 or type(start) is not int or type(end) is not int
                 or not 0 <= start < end <= len(body)
@@ -120,7 +135,8 @@ class Provenance:
             return None
         digest = _sha(match)
         for rule in self._rules:
-            if (category != rule['category'] or end - start != rule['matchBytes']
+            if (not _member_matches(rule['sourcePath'], member, platform)
+                    or category != rule['category'] or end - start != rule['matchBytes']
                     or digest != rule['matchSha256']):
                 continue
             context = rule['_contextBytes']

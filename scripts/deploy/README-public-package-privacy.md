@@ -160,3 +160,11 @@ existing complete static-literal proof from the selected release's two exact
 API schemas. Only the original developer-profile finding interval is projected;
 all other bytes, emails, private paths, file URIs and encoded views still scan.
 The four fixed main-owned roles and technical-literal proof remain unchanged.
+
+The fixed owned-source and technical roles may also prove their own source-derived
+API module: each reviewed `packages/desktop-app/api/src/<path>.ts` rule maps only
+to `dist-electron/desktop-app/api/src/<path>.js`, packed or under the exact
+platform unpacked prefix. Every role keeps its existing main-bundle support. A
+role cannot borrow another module's member admission. Reviewed contexts, finding
+hashes, source blobs/expressions and packet pins are unchanged; no public-host,
+email-default, source-directory or whole-member exception is introduced.

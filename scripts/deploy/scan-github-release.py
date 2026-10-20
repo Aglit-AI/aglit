@@ -204,11 +204,10 @@ def inspect_owned_entry(name, stream, length):
     # A Mac ZIP has the one fixed application root; native directory inspection
     # starts at Contents. Both resolve to the verifier's closed logical member.
     logical = name.removeprefix('Aglit AI.app/')
-    fixed_main = OWNED_SOURCE_PROVENANCE is not None and logical in (
-        'resources/app.asar.unpacked/dist-electron/desktop-app/electron/main.js',
-        'Contents/Resources/app.asar.unpacked/dist-electron/desktop-app/electron/main.js')
+    fixed_member = (OWNED_SOURCE_PROVENANCE is not None and OWNED_SOURCE_PROVENANCE.applies(logical, TARGET_PLATFORM)
+                    or TECHNICAL_LITERAL_PROVENANCE is not None and TECHNICAL_LITERAL_PROVENANCE.applies(logical, TARGET_PLATFORM))
     api_member = API_ROUTE_PROVENANCE is not None and API_ROUTE_PROVENANCE.applies(logical, TARGET_PLATFORM)
-    if not fixed_main and not api_member:
+    if not fixed_member and not api_member:
         return None
     need(0 < length <= 64 * 1024**2 and count < MAX_ENTRIES and total + length <= MAX_TOTAL,
          'inspection-budget')
