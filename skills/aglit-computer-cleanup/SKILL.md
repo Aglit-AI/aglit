@@ -591,9 +591,13 @@ Persistent Pipeline lanes use the lifecycle described in
 Deploy tooling must use the reusable deployment lane rather than creating per-release
 source/dependency copies. Serialize shared package-store writers with the owned store
 lock; retire unused download data only through supported pnpm pruning in the existing
-idle heavy-lease path. Keep runtime snapshot use/completion evidence and Git-alternate
-pins. Historical snapshots without lifecycle evidence require separate owner-aware
-migration, never automatic adoption based on their names. Admission byte limits do not
+idle heavy-lease path. Resolve the original producer's actual cache namespace first.
+On Mike, pnpm11 reported a successful prune of its macOS default while 727 MB
+remained under `~/.cache/pnpm/v11`; the supported prune needed the original
+`XDG_CACHE_HOME` context. Confirm the exact namespace and measured free-byte
+change; preserve installed dependencies, provider runtimes and unknown stores.
+Keep runtime snapshot use/completion evidence and Git-alternate pins. Historical
+snapshots without lifecycle evidence require separate owner-aware migration, never automatic adoption based on their names. Admission byte limits do not
 prove a filesystem quota or actual reclaimed free bytes. Verify the installed runner
 and fresh lifecycle receipts before reporting enforcement as active.
 
@@ -829,7 +833,11 @@ the customer browser's generated session-local plugin boundary. This source corr
 does not retire dormant copies or prove installed runtime adoption. For historical
 cleanup, distinguish exact generated cache roots from provider history, state databases,
 authentication and active plugin owners; preserve unknown/modified content and measure
-actual host and guest recovery separately.
+actual host and guest recovery separately. Miki's 308 ordinary copies and Brian's
+300 copies exposed the same pool on other employees. Verify the actual guest
+provider's packaged code and source revision: updating the physical Host app
+alone does not deliver a guest adapter fix. Keep fleet cleanup and each installed
+writer's next-cycle adoption as separate completion requirements.
 
 
 Native memory recovery must measure the physical host separately from its guest.
@@ -871,6 +879,12 @@ and producer manifests remain; preparing/unknown stages, release pins and
 unrecognized graphs stay protected. A repaired import policy does not migrate
 old private copies, and deleting a source export is not necessary to retire its
 generated dependencies. Measure actual free bytes independently of graph size.
+Unlinking pnpm hardlinks can change retained source files' link counts and ctimes
+without changing their bytes. Preserve the original producer manifest; verify
+retained authored files and symlinks against the original Git objects, with their
+source/root binding and other metadata. Report those expected inode-metadata
+changes explicitly. Never replace an immutable receipt or claim complete stamp
+equality from unchanged file counts or successful dependency retirement.
 
 
 Model package retirement must admit the exact directories its installer and
