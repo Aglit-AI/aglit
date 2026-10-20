@@ -1,0 +1,106 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "aglit-managed-windows-employee-restore-v1",
+  "description": "Original-host operator restoration. Native enrollment and live key proof remain independent authority; no request contains a command, agent ID, credential or absolute path.",
+  "$defs": {
+    "sha256": { "type": "string", "pattern": "^[a-f0-9]{64}$" },
+    "uuid": { "type": "string", "pattern": "^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$" },
+    "leaf": { "type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$" },
+    "selector": {
+      "type": "object", "additionalProperties": false,
+      "required": ["version", "kind", "operationId", "requestSha256"],
+      "properties": {
+        "version": { "const": 1 }, "kind": { "const": "aglit-managed-windows-employee-restore-selector-v1" },
+        "operationId": { "$ref": "#/$defs/uuid" }, "requestSha256": { "$ref": "#/$defs/sha256" }
+      }
+    },
+    "manifest": {
+      "type": "object", "additionalProperties": false, "required": ["name", "sha256", "files", "bytes"],
+      "properties": {
+        "name": { "enum": ["verified-file-hashes.jsonl", "external-work-file-hashes.jsonl", "common-external-work-file-hashes.jsonl"] },
+        "sha256": { "$ref": "#/$defs/sha256" }, "files": { "type": "integer", "minimum": 1, "maximum": 1000000 },
+        "bytes": { "type": "integer", "minimum": 1, "maximum": 1099511627776 }
+      }
+    },
+    "treeSource": {
+      "type": "object", "additionalProperties": false,
+      "required": ["adapter", "backupDirectoryLeaf", "retirementSha256", "custodyPlanSha256", "verificationSha256", "manifests", "originalUserHomeLeaf"],
+      "properties": {
+        "adapter": { "const": "verified-user-tree-v1" },
+        "backupDirectoryLeaf": { "$ref": "#/$defs/leaf" }, "retirementSha256": { "$ref": "#/$defs/sha256" },
+        "custodyPlanSha256": { "$ref": "#/$defs/sha256" }, "verificationSha256": { "$ref": "#/$defs/sha256" },
+        "manifests": { "type": "array", "minItems": 3, "maxItems": 3, "items": { "$ref": "#/$defs/manifest" } },
+        "originalUserHomeLeaf": { "$ref": "#/$defs/leaf" }
+      }
+    },
+    "imageSource": {
+      "type": "object", "additionalProperties": false,
+      "required": ["adapter", "backupDirectoryLeaf", "retirementSha256", "custodyPlanSha256", "originalUserHomeLeaf", "imageCopyProofSha256", "criticalProofSha256", "imageSha256", "imageBytes"],
+      "properties": {
+        "adapter": { "const": "verified-readonly-image-v1" },
+        "backupDirectoryLeaf": { "$ref": "#/$defs/leaf" }, "retirementSha256": { "$ref": "#/$defs/sha256" },
+        "custodyPlanSha256": { "$ref": "#/$defs/sha256" }, "originalUserHomeLeaf": { "$ref": "#/$defs/leaf" },
+        "imageCopyProofSha256": { "$ref": "#/$defs/sha256" }, "criticalProofSha256": { "$ref": "#/$defs/sha256" },
+        "imageSha256": { "$ref": "#/$defs/sha256" }, "imageBytes": { "type": "integer", "minimum": 1, "maximum": 1099511627776 }
+      }
+    },
+    "resetSource": {
+      "type": "object", "additionalProperties": false,
+      "required": ["adapter", "backupDirectoryLeaf", "retirementSha256", "custodyPlanSha256", "verificationSha256", "copyProofSha256", "manifests", "originalUserHomeLeaf", "externalWork"],
+      "properties": {
+        "adapter": { "const": "verified-app-state-reset-v1" }, "externalWork": { "const": "not-restored-by-user-authorized-reset" },
+        "backupDirectoryLeaf": { "$ref": "#/$defs/leaf" }, "retirementSha256": { "$ref": "#/$defs/sha256" },
+        "custodyPlanSha256": { "$ref": "#/$defs/sha256" }, "verificationSha256": { "$ref": "#/$defs/sha256" }, "copyProofSha256": { "$ref": "#/$defs/sha256" },
+        "manifests": { "type": "array", "minItems": 1, "maxItems": 1, "items": { "allOf": [{ "$ref": "#/$defs/manifest" }, { "properties": { "name": { "const": "verified-file-hashes.jsonl" } } }] } },
+        "originalUserHomeLeaf": { "$ref": "#/$defs/leaf" }
+      }
+    },
+    "source": { "oneOf": [{ "$ref": "#/$defs/treeSource" }, { "$ref": "#/$defs/imageSource" }, { "$ref": "#/$defs/resetSource" }] },
+    "accounting": {
+      "type": "object", "additionalProperties": false,
+      "required": ["sourceFiles", "sourceBytes", "restoredFiles", "restoredBytes", "excludedFiles", "excludedBytes"],
+      "properties": {
+        "sourceFiles": { "type": "integer", "minimum": 1, "maximum": 1000000 }, "sourceBytes": { "type": "integer", "minimum": 1, "maximum": 1099511627776 },
+        "restoredFiles": { "type": "integer", "minimum": 4, "maximum": 1000000 }, "restoredBytes": { "type": "integer", "minimum": 1, "maximum": 1099511627776 },
+        "excludedFiles": { "type": "integer", "minimum": 0, "maximum": 1000000 }, "excludedBytes": { "type": "integer", "minimum": 0, "maximum": 1099511627776 }
+      }
+    },
+    "critical": {
+      "type": "object", "additionalProperties": false, "required": ["name", "sha256", "bytes"],
+      "properties": {
+        "name": { "enum": ["app-rsa-key.pem", "storage-v2.sqlite", "storage-v2.sqlite-wal", "storage-v2.sqlite-shm"] },
+        "sha256": { "$ref": "#/$defs/sha256" }, "bytes": { "type": "integer", "minimum": 1, "maximum": 1099511627776 }
+      }
+    },
+    "archive": {
+      "type": "object", "additionalProperties": false, "required": ["sha256", "bytes", "entries", "totalBytes", "inventorySha256"],
+      "properties": {
+        "sha256": { "$ref": "#/$defs/sha256" }, "bytes": { "type": "integer", "minimum": 1, "maximum": 1099511627776 },
+        "entries": { "type": "integer", "minimum": 4, "maximum": 1000000 }, "totalBytes": { "type": "integer", "minimum": 1, "maximum": 1099511627776 },
+        "inventorySha256": { "$ref": "#/$defs/sha256" }
+      }
+    },
+    "request": {
+      "type": "object", "additionalProperties": false,
+      "required": ["version", "kind", "operationId", "binding", "source"],
+      "properties": {
+        "version": { "const": 1 }, "kind": { "const": "aglit-managed-windows-employee-restore-request-v1" },
+        "operationId": { "$ref": "#/$defs/uuid" },
+        "binding": { "$ref": "../../../host-app/schema/managed-windows-vbox-enrollment.schema.json" },
+        "source": { "$ref": "#/$defs/source" }
+      }
+    },
+    "plan": {
+      "type": "object", "additionalProperties": false,
+      "required": ["version", "kind", "operationId", "binding", "source", "archive", "accounting", "criticalFiles"],
+      "properties": {
+        "version": { "const": 1 }, "kind": { "const": "aglit-managed-windows-employee-restore-plan-v1" },
+        "operationId": { "$ref": "#/$defs/uuid" },
+        "binding": { "$ref": "../../../host-app/schema/managed-windows-vbox-enrollment.schema.json" },
+        "source": { "$ref": "#/$defs/source" }, "archive": { "$ref": "#/$defs/archive" }, "accounting": { "$ref": "#/$defs/accounting" },
+        "criticalFiles": { "type": "array", "minItems": 4, "maxItems": 4, "items": { "$ref": "#/$defs/critical" } }
+      }
+    }
+  },
+  "oneOf": [{ "$ref": "#/$defs/selector" }, { "$ref": "#/$defs/request" }, { "$ref": "#/$defs/plan" }]
+}

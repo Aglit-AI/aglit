@@ -15,7 +15,7 @@ param(
 $ErrorActionPreference='Stop'
 # Only fixed phases and bounded native numbers may cross captured runner stderr.
 $installPhase='input';$installerExit='none'
-$currentProof=$null;$currentHolds=[Collections.Generic.List[IO.FileStream]]::new()
+$currentProof=$null;$managedVBoxProof=$null;$managedVBoxState=$null;$currentHolds=[Collections.Generic.List[IDisposable]]::new()
 trap {
  foreach($currentHeld in $currentHolds){$currentHeld.Dispose()}
  $nativeCode=0;$failure=$_.Exception
@@ -59,16 +59,31 @@ function Assert-CurrentCustomerWindowsExecutable([string]$Executable){
  # Existing unsigned NSIS policy permits Electron's retained vendor signature.
  if((Get-AuthenticodeSignature -LiteralPath $Executable).Status -notin @('Valid','NotSigned')){throw 'Current native executable signature invalid'}
 }
-if($CurrentCustomer -and ($managed -or $ExpectedDeviceId -or $ExpectedPublicKeyFingerprint -or $VerifyInstalled)){throw 'Current customer mode requires its full customer artifact and live native owner'}
 $nativeSignature=Assert-ExpectedWindowsSignature $Installer
 $target=Join-Path ([Environment]::GetFolderPath('LocalApplicationData')) 'Programs\Aglit AI'
 $enrollment=Join-Path ([Environment]::GetFolderPath('CommonApplicationData')) 'Aglit AI Host Controller\managed\host-vm-enrollment.json'
-$enrollmentHash=$null;$vmId=$null;$vmState=$null;$enrolledDevice=$null;$enrolledKey=$null
+$enrollmentHash=$null;$vmId=$null;$vmState=$null;$enrolledDevice=$null;$enrolledKey=$null;$managedVBox=$false
+function Assert-ManagedVBoxHostClosed {
+ # A VBox update handoff is not implemented. Do not contact a legacy descriptor
+ # or ask the app/broker to exit; defer until the real installed Host is closed.
+ if($managedVBox -and @(Get-CimInstance Win32_Process -OperationTimeoutSec 5 -ErrorAction Stop|Where-Object {$_.ExecutablePath -and $_.ExecutablePath.StartsWith($target+'\',[StringComparison]::OrdinalIgnoreCase) -or !$_.ExecutablePath -and $_.Name -ceq 'Aglit AI.exe'}).Count){throw 'Live or unobservable managed VBox Host has no native update handoff; preserve it and defer apply'}
+}
 if($ExpectedDeviceId -or $ExpectedPublicKeyFingerprint){if($ExpectedDeviceId -cnotmatch '^[a-f0-9]{16}$' -or $ExpectedPublicKeyFingerprint -cnotmatch '^[a-f0-9]{64}$' -or !(Test-Path -LiteralPath $enrollment)){throw 'Exact original enrolled host required'}}
-if(!$CurrentCustomer -and (Test-Path -LiteralPath $enrollment)){
- $item=Get-Item -LiteralPath $enrollment -Force;if($item.PSIsContainer -or ($item.Attributes -band [IO.FileAttributes]::ReparsePoint)){throw 'Original enrollment required'}
- $enrollmentHash=(Get-FileHash -LiteralPath $enrollment -Algorithm SHA256).Hash
+if(Test-Path -LiteralPath $enrollment){
+ $item=Get-Item -LiteralPath $enrollment -Force;if($item.PSIsContainer -or ($item.Attributes -band [IO.FileAttributes]::ReparsePoint) -or $item.Length -lt 1 -or $item.Length -gt 32768){throw 'Bounded original enrollment required'}
  $owner=Get-Content -LiteralPath $enrollment -Raw|ConvertFrom-Json
+ $managedVBox=$owner.kind -ceq 'aglit-managed-windows-vbox-enrollment-v1'
+ if($CurrentCustomer){throw 'An administrative enrollment cannot use the local-customer update protocol'}
+ if($managedVBox){
+  if($managed){throw 'Managed VBox requires the full customer Host artifact'}
+  # This must precede inspector invocation, pipe contact, staging and NSIS.
+  Assert-ManagedVBoxHostClosed
+  . (Join-Path $PSScriptRoot 'current-customer-host-preservation.ps1')
+  $managedVBoxProof=Read-ManagedVBoxInstallPreservation
+  $enrollmentHash=$managedVBoxProof.enrollmentSha256;$enrolledDevice=$managedVBoxState.binding.deviceId;$enrolledKey=$managedVBoxState.binding.publicKeyFingerprint
+  if($ExpectedDeviceId -and ($enrolledDevice -cne $ExpectedDeviceId -or $enrolledKey -cne $ExpectedPublicKeyFingerprint)){throw 'Original registered VBox enrollment differs'}
+ }else{
+ $enrollmentHash=(Get-FileHash -LiteralPath $enrollment -Algorithm SHA256).Hash
  if($owner.kind -cne 'aglit-managed-windows-hyperv-enrollment-v1' -or $owner.runtimeSid -cne [Security.Principal.WindowsIdentity]::GetCurrent().User.Value){throw 'Original enrolled runtime user required'}
  $enrolledDevice=$owner.deviceId;$enrolledKey=$owner.publicKeyFingerprint
  if($ExpectedDeviceId -and ($enrolledDevice -cne $ExpectedDeviceId -or $enrolledKey -cne $ExpectedPublicKeyFingerprint)){throw 'Original registered enrollment differs'}
@@ -77,7 +92,9 @@ if(!$CurrentCustomer -and (Test-Path -LiteralPath $enrollment)){
  foreach($path in @((Split-Path -Parent (Split-Path -Parent $enrollment)),(Split-Path -Parent $enrollment),$enrollment)){$acl=Get-Acl -LiteralPath $path;if(!$acl.AreAccessRulesProtected -or $acl.GetOwner([Security.Principal.SecurityIdentifier]).Value -notin @('S-1-5-32-544','S-1-5-18')){throw 'Administrator-owned original enrollment required'};foreach($rule in $acl.GetAccessRules($true,$true,[Security.Principal.SecurityIdentifier])){if($rule.AccessControlType -ne 'Allow' -or $rule.IdentityReference.Value -notin @('S-1-5-32-544','S-1-5-18',$sid) -or ($rule.IdentityReference.Value -eq $sid -and ([int]$rule.FileSystemRights -band 0xD0116))){throw 'Protected original enrollment required'}}}
  $vm=Get-VM -Id ([guid]$owner.vmId);if($vm.Name -cne $owner.vmName){throw 'Original VM binding changed'}
  $vmId=$vm.Id;$vmState=$vm.State
+ }
 }
+if($CurrentCustomer -and ($managed -or $ExpectedDeviceId -or $ExpectedPublicKeyFingerprint -or $VerifyInstalled)){throw 'Current customer mode requires its full customer artifact and live native owner'}
 function Read-InstalledHostController {
 # Signed mode requires our exact publisher on the installed app. Explicit internal
 # unsigned admission covers the NSIS installer only; Electron may retain its vendor signature.
@@ -95,12 +112,20 @@ if($CurrentCustomer){
  Write-CurrentCustomerPackageProvenance $receipt $installedExecutable (Join-Path $target 'resources\customer-host-entry.json') $Manifest
  return $receipt|ConvertTo-Json -Compress
 }
+ if($managedVBox){
+  Assert-CurrentCustomerWindowsExecutable $installedExecutable
+  Assert-ManagedVBoxInstallPreservation $managedVBoxProof
+  $receipt=[ordered]@{kind='aglit-managed-windows-vbox-host-install-v1';platform='win';sourceCommit=$Source;installerSha256=$Sha256;installedVersion=$m.version;nativeSignatureAdmitted=$nativeSignature;hostEntryAdmitted=$true;enrollmentPreserved=$true;nativeCustodyPreserved=$true;vmPreserved=$true;guestRuntimeModified=$false;desktopVerified=$false;modelAccountsVerified=$false;enrollmentSha256=$managedVBoxProof.enrollmentSha256;enrolledDeviceId=$enrolledDevice;enrolledPublicKeyFingerprint=$enrolledKey;vmId=$managedVBoxProof.owner.vmId;installationId=$managedVBoxProof.owner.installationId;powerState=$managedVBoxProof.powerState}
+  Write-CurrentCustomerPackageProvenance $receipt $installedExecutable (Join-Path $target 'resources\customer-host-entry.json') $Manifest -ManagedVBox
+  return $receipt|ConvertTo-Json -Compress
+ }
 if($enrollmentHash){if((Get-FileHash -LiteralPath $enrollment -Algorithm SHA256).Hash -cne $enrollmentHash){throw 'Original enrollment changed'};$vm=Get-VM -Id $vmId;if($vm.State -ne $vmState){throw 'Original VM power state changed'}}
 return [ordered]@{kind='aglit-shared-host-controller-install-v1';platform='win';checkedAt=[DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds();sourceCommit=$Source;installerSha256=$Sha256;installedVersion=$m.version;nativeSignatureAdmitted=$nativeSignature;hostEntryAdmitted=$true;enrollmentPreserved=$true;vmPreserved=$true;guestRuntimeModified=$false;desktopVerified=$false;modelAccountsVerified=$false;enrolledDeviceId=$enrolledDevice;enrolledPublicKeyFingerprint=$enrolledKey}|ConvertTo-Json -Compress
 
 }
-if($VerifyInstalled){$installPhase='verify';Read-InstalledHostController;exit}
+if($VerifyInstalled){$installPhase='verify';try{Read-InstalledHostController}finally{foreach($currentHeld in $currentHolds){$currentHeld.Dispose()}};exit}
 function Prepare-InstalledHostUpdate {
+ if($managedVBox){Assert-ManagedVBoxHostClosed;Assert-ManagedVBoxInstallPreservation $managedVBoxProof;return}
  $running=@(Get-CimInstance Win32_Process|Where-Object {$_.ExecutablePath -and $_.ExecutablePath.StartsWith($target+'\',[StringComparison]::OrdinalIgnoreCase)})
  if(!$running.Count){if($CurrentCustomer){throw 'Running current native owner required'};return}
  if(!$CurrentCustomer -and !$enrollmentHash){throw 'Running unadopted host must be closed before updating'}
@@ -173,20 +198,147 @@ public static class AglitHostUpdatePipePeer {
  elseif((Get-FileHash -LiteralPath $enrollment -Algorithm SHA256).Hash -cne $enrollmentHash -or (Get-VM -Id $vmId).State -ne $vmState){throw 'Original VM/enrollment changed during detach'}
 }
 
+function Assert-HostInstallCapacity([string]$Target,[uint64]$RequiredBytes=12000000000) {
+ # Operator-selected 10 GB reserve plus 2 GB start margin, not a reservation.
+ if($RequiredBytes -lt 12000000000){throw 'Canonical native installation capacity required'}
+ if(!('AglitHostInstallDiskV2' -as [type])){
+  $null=Add-Type -TypeDefinition @'
+using System;
+using System.Collections.Generic;
+using System.ComponentModel;
+using System.IO;
+using System.Runtime.InteropServices;
+using System.Text;
+using System.Text.RegularExpressions;
+using Microsoft.Win32.SafeHandles;
+public static class AglitHostInstallDiskV2 {
+ [StructLayout(LayoutKind.Sequential)]
+ private struct FileInfo {
+  public uint Attributes;
+  public System.Runtime.InteropServices.ComTypes.FILETIME Creation;
+  public System.Runtime.InteropServices.ComTypes.FILETIME Access;
+  public System.Runtime.InteropServices.ComTypes.FILETIME Write;
+  public uint Volume, SizeHigh, SizeLow, Links, IndexHigh, IndexLow;
+ }
+ private sealed class HeldDirectory : IDisposable {
+  public string Path;
+  public SafeFileHandle Handle;
+  public FileInfo Identity;
+  public void Dispose(){if(Handle!=null){Handle.Dispose();}}
+ }
+ [DllImport("kernel32.dll",CharSet=CharSet.Unicode,SetLastError=true)]
+ private static extern SafeFileHandle CreateFile(string name,uint access,uint share,IntPtr security,uint creation,uint flags,IntPtr template);
+ [DllImport("kernel32.dll",SetLastError=true)]
+ private static extern bool GetFileInformationByHandle(SafeFileHandle handle,out FileInfo information);
+ [DllImport("kernel32.dll",CharSet=CharSet.Unicode,SetLastError=true)]
+ private static extern uint GetFinalPathNameByHandle(SafeFileHandle handle,StringBuilder path,uint length,uint flags);
+ [DllImport("kernel32.dll",CharSet=CharSet.Unicode,SetLastError=true)]
+ private static extern uint GetLongPathName(string path,StringBuilder result,uint length);
+ [DllImport("kernel32.dll",CharSet=CharSet.Unicode,SetLastError=true)]
+ private static extern uint GetFileAttributes(string path);
+ [DllImport("kernel32.dll",CharSet=CharSet.Unicode,SetLastError=true)]
+ private static extern bool GetDiskFreeSpaceEx(string directory,out ulong available,out ulong total,out ulong free);
+ private static string Normalize(string value){
+  if(value.StartsWith(@"\\?\",StringComparison.Ordinal))value=value.Substring(4);
+  return value.Length==3?value:value.TrimEnd('\\');
+ }
+ private static void AssertCanonical(string value){
+  if(String.IsNullOrEmpty(value)||value.Length>32760||!Regex.IsMatch(value,@"^[A-Za-z]:\\")||
+     !String.Equals(System.IO.Path.GetFullPath(value),value,StringComparison.OrdinalIgnoreCase))
+   throw new IOException("Canonical local installation path required");
+  foreach(string part in value.Substring(3).Split('\\')){
+   if(part.EndsWith(".",StringComparison.Ordinal)||part.EndsWith(" ",StringComparison.Ordinal))
+    throw new IOException("Canonical installation path components required");
+  }
+ }
+ private static FileInfo Read(SafeFileHandle handle){
+  FileInfo value;
+  if(!GetFileInformationByHandle(handle,out value))throw new Win32Exception(Marshal.GetLastWin32Error());
+  if((value.Attributes&0x10)==0||(value.Attributes&0x400)!=0)
+   throw new IOException("Reparse or non-directory installation ancestor refused");
+  return value;
+ }
+ private static bool Same(FileInfo a,FileInfo b){
+  return a.Volume==b.Volume&&a.IndexHigh==b.IndexHigh&&a.IndexLow==b.IndexLow&&
+   a.Creation.dwHighDateTime==b.Creation.dwHighDateTime&&a.Creation.dwLowDateTime==b.Creation.dwLowDateTime;
+ }
+ private static void AssertNativePath(string path,SafeFileHandle handle){
+  StringBuilder final=new StringBuilder(32768);
+  uint size=GetFinalPathNameByHandle(handle,final,(uint)final.Capacity,0);
+  if(size==0||size>=final.Capacity||!String.Equals(Normalize(final.ToString()),Normalize(path),StringComparison.OrdinalIgnoreCase))
+   throw new IOException("Native installation ancestor alias refused");
+  StringBuilder expanded=new StringBuilder(32768);
+  size=GetLongPathName(path,expanded,(uint)expanded.Capacity);
+  if(size==0||size>=expanded.Capacity||!String.Equals(Normalize(expanded.ToString()),Normalize(path),StringComparison.OrdinalIgnoreCase))
+   throw new IOException("Short installation ancestor alias refused");
+ }
+ private static HeldDirectory Open(string path){
+  // FILE_READ_ATTRIBUTES, ShareRead|ShareWrite|ShareDelete, OPEN_EXISTING,
+  // FILE_FLAG_OPEN_REPARSE_POINT|FILE_FLAG_BACKUP_SEMANTICS. No write access.
+  SafeFileHandle handle=CreateFile(path,0x80,7,IntPtr.Zero,3,0x02200000,IntPtr.Zero);
+  if(handle.IsInvalid){int error=Marshal.GetLastWin32Error();handle.Dispose();throw new Win32Exception(error);}
+  try{
+   FileInfo identity=Read(handle);AssertNativePath(path,handle);
+   return new HeldDirectory{Path=path,Handle=handle,Identity=identity};
+  }catch{handle.Dispose();throw;}
+ }
+ public static ulong Available(string target){
+  AssertCanonical(target);
+  string ancestor=Normalize(target);int depth=0;
+  while(!Directory.Exists(ancestor)){
+   uint attributes=GetFileAttributes(ancestor);
+   if(attributes!=0xffffffff)throw new IOException("Existing installation ancestor is not an ordinary accessible directory");
+   int error=Marshal.GetLastWin32Error();
+   if(error!=2&&error!=3)throw new Win32Exception(error);
+   string parent=System.IO.Path.GetDirectoryName(ancestor);
+   if(String.IsNullOrEmpty(parent)||String.Equals(parent,ancestor,StringComparison.OrdinalIgnoreCase)||++depth>32)
+    throw new IOException("Native installation volume unavailable");
+   ancestor=Normalize(parent);
+  }
+  List<HeldDirectory> held=new List<HeldDirectory>();
+  try{
+   string current=ancestor;
+   while(!String.IsNullOrEmpty(current)){
+    if(held.Count>=32)throw new IOException("Installation ancestor inventory bounded");
+    held.Add(Open(current));
+    string parent=System.IO.Path.GetDirectoryName(current);
+    if(String.IsNullOrEmpty(parent))break;
+    current=Normalize(parent);
+   }
+   ulong available,total,free;
+   if(!GetDiskFreeSpaceEx(ancestor,out available,out total,out free))throw new Win32Exception(Marshal.GetLastWin32Error());
+   foreach(HeldDirectory original in held){
+    if(!Same(original.Identity,Read(original.Handle)))throw new IOException("Held installation directory identity changed");
+    AssertNativePath(original.Path,original.Handle);
+    using(HeldDirectory fresh=Open(original.Path)){
+     if(!Same(original.Identity,fresh.Identity))throw new IOException("Installation directory was replaced during capacity inventory");
+    }
+   }
+   return available;
+  }finally{foreach(HeldDirectory item in held)item.Dispose();}
+ }
+}
+'@
+ }
+ [uint64]$available=[AglitHostInstallDiskV2]::Available($Target)
+ if($available -lt $RequiredBytes){throw 'Insufficient native disk headroom before Host installation; no installer started'}
+}
+$installPhase='capacity'
+Assert-HostInstallCapacity $target
 $installPhase='detach'
 Prepare-InstalledHostUpdate
-$installPhase='backup'
+$installPhase='prepare'
+if($managedVBox){Assert-ManagedVBoxHostClosed;Assert-ManagedVBoxInstallPreservation $managedVBoxProof}
 $parent=Split-Path -Parent $target
 if(!(Test-Path -LiteralPath $parent)){New-Item -ItemType Directory -Path $parent|Out-Null}
 $parentItem=Get-Item -LiteralPath $parent -Force;if(!$parentItem.PSIsContainer -or ($parentItem.Attributes -band [IO.FileAttributes]::ReparsePoint)){throw 'Original installation parent required'}
-$stage=Join-Path $parent ('.aglit-host-install-'+[guid]::NewGuid().ToString())
-New-Item -ItemType Directory -Path $stage|Out-Null
 if(Test-Path -LiteralPath $target){
  $item=Get-Item -LiteralPath $target -Force;if(!$item.PSIsContainer -or ($item.Attributes -band [IO.FileAttributes]::ReparsePoint)){throw 'Existing installation preserved'}
  $entry=Get-Content -LiteralPath (Join-Path $target 'resources\customer-host-entry.json') -Raw|ConvertFrom-Json
  if($entry.kind -cne 'aglit-customer-controller-entry-v1'){throw 'Existing non-controller application preserved'}
- Copy-Item -LiteralPath $target -Destination (Join-Path $stage 'previous') -Recurse
 }
+# NSIS updates the admitted target in place. Recovery is a fresh deploy; do not
+# allocate or retain another complete previous application for rollback.
 # Default same-user install; no per-machine elevation, VM account or new credential.
 $installPhase='installer-custody'
 $held=[IO.File]::Open($Installer,[IO.FileMode]::Open,[IO.FileAccess]::Read,[IO.FileShare]::Read)
@@ -194,13 +346,16 @@ try{
  $hash=[Security.Cryptography.SHA256]::Create()
  try{$digest=([BitConverter]::ToString($hash.ComputeHash($held))).Replace('-','').ToLowerInvariant()}finally{$hash.Dispose()}
  if($digest -cne $Sha256){throw 'Installer changed before execution'}
+ if($managedVBox){Assert-ManagedVBoxHostClosed;Assert-ManagedVBoxInstallPreservation $managedVBoxProof}
+ $installPhase='capacity'
+ Assert-HostInstallCapacity $target
  $installPhase='launch'
- $process=Start-Process -FilePath $Installer -ArgumentList @('/S',('/D='+$target)) -PassThru
+  $process=Start-Process -FilePath $Installer -ArgumentList @('/S',('/D='+$target)) -PassThru -WindowStyle Hidden
  $installPhase='wait'
- if(!$process.WaitForExit(1200000)){throw 'Installer did not finish; retained candidate and backup require review'}
+ if(!$process.WaitForExit(1200000)){throw 'Installer did not finish; installation outcome requires review'}
  $installPhase='installer-exit'
  if($null -ne $process.ExitCode){$installerExit=[int]$process.ExitCode}
- if($process.ExitCode -ne 0){throw 'Shared installer failed; original backup retained'}
+ if($process.ExitCode -ne 0){throw 'Shared installer failed; installation outcome requires review'}
 }finally{$held.Dispose()}
 $installPhase='verify'
 try{Read-InstalledHostController}finally{foreach($currentHeld in $currentHolds){$currentHeld.Dispose()}}

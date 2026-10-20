@@ -7,19 +7,31 @@ async function verifyReleaseSource(repoRoot, env = process.env) {
   if (packageCdSource !== undefined && !/^[a-f0-9]{40}$/.test(packageCdSource)) {
     throw new Error('Public API release blocked: invalid package CD source commit.');
   }
-  const git = args =>
-    execFileSync('git', args, {
-      cwd: repoRoot,
-      encoding: 'utf8',
-      stdio: ['ignore', 'pipe', 'pipe'],
-      timeout: 60000,
-    }).trim();
-  if (fs.realpathSync(git(['rev-parse', '--show-toplevel'])) !== fs.realpathSync(repoRoot)) {
+  const git = (step, args) => {
+    const startedAt = Date.now();
+    try {
+      return execFileSync('git', args, {
+        cwd: repoRoot,
+        encoding: 'utf8',
+        stdio: ['ignore', 'pipe', 'pipe'],
+        timeout: 60000,
+        env: { ...process.env, GIT_TERMINAL_PROMPT: '0', GIT_OPTIONAL_LOCKS: '0' },
+      }).trim();
+    } catch (cause) {
+      const timedOut = cause.code === 'ETIMEDOUT';
+      const outcome = timedOut ? 'timed out' : `failed (exit ${cause.status ?? 'unavailable'})`;
+      throw Object.assign(new Error(`Public API release blocked: Git ${step} ${outcome} after ${Date.now() - startedAt} ms.`, { cause }), {
+        gitExitCode: cause.status,
+        gitTimedOut: timedOut,
+      });
+    }
+  };
+  if (fs.realpathSync(git('checkout-root', ['rev-parse', '--show-toplevel'])) !== fs.realpathSync(repoRoot)) {
     throw new Error('Public API release blocked: release Git root does not match this checkout.');
   }
   const remoteMaster = () => {
     const match = /^([a-f0-9]{40})\trefs\/heads\/master$/.exec(
-      git(['ls-remote', '--exit-code', 'origin', 'refs/heads/master'])
+      git('integrated-head', ['ls-remote', '--exit-code', 'origin', 'refs/heads/master'])
     );
     if (!match) throw new Error('Public API release blocked: exact remote master reference required.');
     return match[1];
@@ -27,12 +39,12 @@ async function verifyReleaseSource(repoRoot, env = process.env) {
   // Linked worktrees can change tracking refs concurrently. Fetch only the
   // authoritative object, without updating those refs or writing FETCH_HEAD.
   const integrated = remoteMaster();
-  git(['fetch', '--quiet', '--no-write-fetch-head', '--no-tags', '--refmap=', 'origin', integrated]);
+  git('fetch-integrated-source', ['fetch', '--quiet', '--no-auto-maintenance', '--no-recurse-submodules', '--no-write-fetch-head', '--no-tags', '--refmap=', 'origin', integrated]);
   if (packageCdSource === undefined && remoteMaster() !== integrated) {
     throw new Error('Public API release blocked: remote master changed during source verification.');
   }
-  const revision = git(['rev-parse', 'HEAD']);
-  if (git(['status', '--porcelain', '--untracked-files=normal'])) {
+  const revision = git('checkout-head', ['rev-parse', 'HEAD']);
+  if (git('checkout-cleanliness', ['status', '--porcelain', '--untracked-files=normal'])) {
     throw new Error('Public API release blocked: release requires a clean source checkout.');
   }
   if (packageCdSource !== undefined && revision !== packageCdSource) {
@@ -45,8 +57,9 @@ async function verifyReleaseSource(repoRoot, env = process.env) {
   } else {
     try {
       // A queue revision stays frozen while newer integrated commits land.
-      git(['merge-base', '--is-ancestor', revision, integrated]);
-    } catch {
+      git('integration-ancestry', ['merge-base', '--is-ancestor', revision, integrated]);
+    } catch (error) {
+      if (error.gitTimedOut || error.gitExitCode !== 1) throw error;
       throw new Error('Public API release blocked: package CD source is not integrated in origin/master.');
     }
   }

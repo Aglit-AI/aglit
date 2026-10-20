@@ -8,7 +8,7 @@ param(
 $ErrorActionPreference='Stop';$ProgressPreference='SilentlyContinue'
 # An elevated same-user task must never auto-load modules from the user's profile.
 $system='C:\Windows';$env:PSModulePath=$system+'\System32\WindowsPowerShell\v1.0\Modules';$env:PATH=$system+'\System32'
-$holds=@{};$pipe=$null;$peer=$null
+$holds=@{};$pipe=$null;$peer=$null;$absence=$false
 function Hash-Bytes([byte[]]$bytes){$h=[Security.Cryptography.SHA256]::Create();try{return ([BitConverter]::ToString($h.ComputeHash($bytes))).Replace('-','').ToLowerInvariant()}finally{$h.Dispose()}}
 function Closed($value,[string]$keys){if(!$value -or $value -is [array] -or (@($value.PSObject.Properties.Name|Sort-Object)-join ',') -cne $keys){throw 'Closed broker contract required'}}
 function Read-OnlyRights([long]$mask,[ValidateSet('file','directory','task')][string]$kind){$allowed=if($kind -ceq 'task'){0xa01200a9L}elseif($kind -ceq 'directory'){0x1200a9L}else{0x120089L};return ($mask -band (0xffffffffL -bxor $allowed)) -eq 0}
@@ -70,7 +70,18 @@ function Task-Binding {
 function Scope {
  foreach($at in @((Split-Path -Parent $enrollment), (Split-Path -Parent (Split-Path -Parent $enrollment)))){Protected $at $true}
  $bytes=Bytes $enrollment 32768 $true;if((Hash-Bytes $bytes) -cne $p.enrollmentSha256){throw 'Original enrollment changed'};$e=[Text.Encoding]::UTF8.GetString($bytes)|ConvertFrom-Json
- if($e.kind -cne 'aglit-managed-windows-hyperv-enrollment-v1'){throw 'Original managed enrollment required'}
+ if($absence){
+  Closed $e 'currentSha256,deviceId,devicePublicKey,enrollmentRevision,guestHardwareId,guestSid,hostBinding,imageSha256,installationId,kind,originalHostDns,originalVmId,originalVmName,provisioningSha256,publicKeyFingerprint,registrySha256,restoreOperationId,retiredEnrollmentSha256,runtimeSid,vmId,vmName'
+  foreach($property in $e.PSObject.Properties){if($property.Value -isnot [string] -or !$property.Value -or $property.Value.Length -gt 8192){throw 'Closed native adoption pins required'}}
+  if($e.kind -cne 'aglit-managed-windows-vbox-enrollment-v1' -or $e.vmName -cne ('aglit-'+$e.vmId) -or $e.guestHardwareId -cne $e.vmId -or $e.vmId -ceq $e.originalVmId){throw 'Separate native VBox adoption required'}
+  foreach($key in @('originalVmId','originalVmName','retiredEnrollmentSha256','restoreOperationId','installationId')){if($e.$key -cne $p.$key){throw 'Exact historical original VM custody required'}}
+  $retiredPath=Join-Path (Split-Path -Parent $enrollment) ('host-vm-enrollment.retired-'+$p.retiredEnrollmentSha256+'.json');$retired=Bytes $retiredPath 32768 $true
+  if((Hash-Bytes $retired) -cne $p.retiredEnrollmentSha256){throw 'Original retired enrollment changed'};$old=[Text.Encoding]::UTF8.GetString($retired)|ConvertFrom-Json
+  $oldKeys='deviceId,hostBinding,kind,originalHostDns,publicKeyFingerprint,registrySha256,runtimeSid,vmId,vmName';if($null -ne $old.PSObject.Properties['transport']){$oldKeys='deviceId,hostBinding,kind,originalHostDns,publicKeyFingerprint,registrySha256,runtimeSid,transport,vmId,vmName'};Closed $old $oldKeys
+  foreach($key in @('deviceId','hostBinding','kind','originalHostDns','publicKeyFingerprint','registrySha256','runtimeSid','vmId','vmName')){if($old.$key -isnot [string]){throw 'Typed historical enrollment required'}}
+  if($old.kind -cne 'aglit-managed-windows-hyperv-enrollment-v1' -or $old.vmId -cne $p.originalVmId -or $old.vmName -cne $p.originalVmName -or $old.registrySha256 -isnot [string] -or $old.registrySha256 -cnotmatch '^[a-f0-9]{64}$' -or $old.originalHostDns -cne $e.originalHostDns){throw 'Protected historical original Hyper-V enrollment required'}
+  foreach($key in @('deviceId','publicKeyFingerprint','hostBinding','runtimeSid')){if($old.$key -cne $p.$key){throw 'Original retired device binding changed'}}
+ }elseif($e.kind -cne 'aglit-managed-windows-hyperv-enrollment-v1'){throw 'Original managed enrollment required'}
  foreach($key in @('deviceId','publicKeyFingerprint','registrySha256','hostBinding','runtimeSid','vmId','vmName')){if($e.$key -cne $p.$key){throw 'Exact original host/VM/device required'}}
  return $e
 }
@@ -88,6 +99,14 @@ try{
   if($h -cne $p.physicalHardwareId -or $b -cne $p.hostBinding){throw 'Original physical host required'}
  }
  Physical
+ if($p.kind -ceq 'aglit-retired-windows-hyperv-absence-plan-v1'){
+  # Only a successful exact native query returning zero rows is absence.
+  # Access denied, missing namespace/provider and transport errors all fail.
+  $old=@(CimCmdlets\Get-CimInstance -Namespace 'root\virtualization\v2' -ClassName Msvm_ComputerSystem -Filter ("Name='"+$p.originalVmId+"'") -OperationTimeoutSec 5 -ErrorAction Stop)
+  if($old.Count -ne 0){throw 'Original Hyper-V object still present'}
+  Physical
+  [Console]::Write('{"originalObjectState":"absent"}');return
+ }
  $module=@(Get-Module -ListAvailable -Name Hyper-V|Sort-Object Version -Descending)[0]
  $moduleRoot='C:\Windows\System32\WindowsPowerShell\v1.0\Modules\Hyper-V\'
  if(!$module -or !$module.Path.StartsWith($moduleRoot,[StringComparison]::OrdinalIgnoreCase)){throw 'Native Hyper-V module required'}
@@ -112,15 +131,23 @@ try{
   if(!$child.WaitForExit(8000)){throw 'Native read-only query deadline'}
   if(!$stdout.Wait(2000) -or !$stderr.Wait(2000) -or $child.ExitCode -ne 0){throw 'Native read-only query failed'}
   $raw=$stdout.GetAwaiter().GetResult();$null=$stderr.GetAwaiter().GetResult();if([Text.Encoding]::UTF8.GetByteCount($raw) -gt 4096){throw 'Bounded query result required'};$result=$raw|ConvertFrom-Json
-  Closed $result 'guestAddresses,power';if($result.power -cnotin @('running','stopped','other') -or $result.guestAddresses -isnot [array] -or $result.guestAddresses.Count -gt 32){throw 'Native query result required'}
+   if($absence){Closed $result 'originalObjectState';if($result.originalObjectState -isnot [string] -or $result.originalObjectState -cne 'absent'){throw 'Successful native absence observation required'}}
+   else{Closed $result 'guestAddresses,power';if($result.power -cnotin @('running','stopped','other') -or $result.guestAddresses -isnot [array] -or $result.guestAddresses.Count -gt 32){throw 'Native query result required'}}
  }finally{if($started -and !$child.HasExited){$child.Kill();if(!$child.WaitForExit(2000)){throw 'Owned native query exit unconfirmed'}};$child.Dispose()}
  $null=Scope
+ if($absence){return @{vmId=$p.vmId;vmName=$p.vmName;originalVmId=$p.originalVmId;originalVmName=$p.originalVmName;retiredEnrollmentSha256=$p.retiredEnrollmentSha256;restoreOperationId=$p.restoreOperationId;installationId=$p.installationId;originalObjectState='absent';enrollmentSha256=$p.enrollmentSha256;hostBinding=$p.hostBinding;runtimeSid=$p.runtimeSid;deviceId=$p.deviceId}}
  return @{vmId=$p.vmId;vmName=$p.vmName;power=$result.power;guestAddresses=$result.guestAddresses;enrollmentSha256=$p.enrollmentSha256;hostBinding=$p.hostBinding;runtimeSid=$p.runtimeSid;deviceId=$p.deviceId}
 }
 try{
  $bytes=Bytes $PlanFile 16384 $false;if((Hash-Bytes $bytes) -cne $PlanSha256){throw 'Frozen public broker plan required'};$p=[Text.Encoding]::UTF8.GetString($bytes)|ConvertFrom-Json
- Closed $p 'deviceId,enrollmentSha256,helperSha256,hostBinding,kind,launcherSha256,launcherSourceSha256,physicalHardwareId,publicKeyFingerprint,registrySha256,runtimeSid,sourceCommit,transactionId,vmId,vmName'
- if($p.kind -cne 'aglit-original-windows-vm-inspection-plan-v1' -or $p.vmName -isnot [string] -or $p.vmName -cnotmatch '^[A-Za-z0-9][A-Za-z0-9 ._-]{0,99}$' -or $p.runtimeSid -isnot [string] -or $p.runtimeSid -cnotmatch '^S-1-5-21-(\d+-){3}\d+$' -or $p.hostBinding -isnot [string] -or $p.hostBinding -cnotmatch '^customer-windows:[a-f0-9]{64}$' -or $p.deviceId -isnot [string] -or $p.deviceId -cnotmatch '^[a-f0-9]{16}$' -or $p.sourceCommit -isnot [string] -or $p.sourceCommit -cnotmatch '^[a-f0-9]{40}$'){throw 'Typed broker scope required'}
+ $absence=$p.kind -ceq 'aglit-retired-windows-hyperv-absence-plan-v1'
+ $planKeys=if($absence){'deviceId,enrollmentSha256,helperSha256,hostBinding,installationId,kind,launcherSha256,launcherSourceSha256,originalVmId,originalVmName,physicalHardwareId,publicKeyFingerprint,registrySha256,restoreOperationId,retiredEnrollmentSha256,runtimeSid,sourceCommit,transactionId,vmId,vmName'}else{'deviceId,enrollmentSha256,helperSha256,hostBinding,kind,launcherSha256,launcherSourceSha256,physicalHardwareId,publicKeyFingerprint,registrySha256,runtimeSid,sourceCommit,transactionId,vmId,vmName'}
+ Closed $p $planKeys
+ if($p.kind -cnotin @('aglit-original-windows-vm-inspection-plan-v1','aglit-retired-windows-hyperv-absence-plan-v1') -or $p.vmName -isnot [string] -or $p.vmName -cnotmatch '^[A-Za-z0-9][A-Za-z0-9 ._-]{0,99}$' -or $p.runtimeSid -isnot [string] -or $p.runtimeSid -cnotmatch '^S-1-5-21-(\d+-){3}\d+$' -or $p.hostBinding -isnot [string] -or $p.hostBinding -cnotmatch '^customer-windows:[a-f0-9]{64}$' -or $p.deviceId -isnot [string] -or $p.deviceId -cnotmatch '^[a-f0-9]{16}$' -or $p.sourceCommit -isnot [string] -or $p.sourceCommit -cnotmatch '^[a-f0-9]{40}$'){throw 'Typed broker scope required'}
+ if($absence){
+  foreach($key in @('originalVmId','restoreOperationId','installationId')){if($p.$key -isnot [string] -or $p.$key -cnotmatch '^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$'){throw 'Closed historical native identity required'}}
+  if($p.originalVmName -isnot [string] -or $p.originalVmName -cnotmatch '^[A-Za-z0-9][A-Za-z0-9 ._-]{0,99}$' -or $p.retiredEnrollmentSha256 -isnot [string] -or $p.retiredEnrollmentSha256 -cnotmatch '^[a-f0-9]{64}$' -or $p.vmName -cne ('aglit-'+$p.vmId) -or $p.vmId -ceq $p.originalVmId){throw 'Closed retired Hyper-V scope required'}
+ }
  foreach($key in @('transactionId','physicalHardwareId','vmId')){if($p.$key -isnot [string] -or $p.$key -cnotmatch '^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$'){throw 'Original broker identity required'}}
  foreach($key in @('helperSha256','launcherSha256','launcherSourceSha256','enrollmentSha256','publicKeyFingerprint','registrySha256')){if($p.$key -isnot [string] -or $p.$key -cnotmatch '^[a-f0-9]{64}$'){throw 'Exact broker source binding required'}}
  $identity=[Security.Principal.WindowsIdentity]::GetCurrent();$sid=$identity.User.Value;$principal=[Security.Principal.WindowsPrincipal]::new($identity)
@@ -136,7 +163,7 @@ try{
  $source=Bytes $sourcePath 65536 $false;if((Hash-Bytes $source) -cne $p.helperSha256){throw 'Frozen broker helper source required'}
  $null=Scope
  if($Mode -in @('Preview','Install','Serve') -and !$principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)){throw 'Existing administrator token required for native broker setup'}
- if($Mode -eq 'Preview'){$null=Native-Inspect;[pscustomobject]@{kind='aglit-original-vm-inspection-preview-v1';sourceCommit=$p.sourceCommit;planSha256=$PlanSha256;enrollmentSha256=$p.enrollmentSha256;deviceId=$p.deviceId;vmId=$p.vmId;mutation=$false}|ConvertTo-Json -Compress;return}
+ if($Mode -eq 'Preview'){$null=Native-Inspect;[pscustomobject]@{kind=$(if($absence){'aglit-retired-hyperv-absence-preview-v1'}else{'aglit-original-vm-inspection-preview-v1'});sourceCommit=$p.sourceCommit;planSha256=$PlanSha256;enrollmentSha256=$p.enrollmentSha256;deviceId=$p.deviceId;vmId=$p.vmId;mutation=$false}|ConvertTo-Json -Compress;return}
  $scheduler=New-Object -ComObject 'Schedule.Service';$scheduler.Connect()
  if($Mode -eq 'Install'){
   if(!$LauncherFile -or !$LauncherSourceFile){throw 'Reviewed native launcher admission required'}
@@ -183,7 +210,7 @@ try{
    try{
     $read=[AglitOriginalVmPipe]::Read($pipe);if(!$read.Wait(5000)){throw 'Broker request timeout'};$request=$read.GetAwaiter().GetResult()|ConvertFrom-Json;Assert-InspectionRequest $request ([DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds())
     if([AglitOriginalVmPipe]::ClientSid($pipe) -cne $p.runtimeSid){throw 'Actual original pipe client required'}
-    $result=Native-Inspect;$result.kind='aglit-original-vm-inspection-v1';$result.nonce=$request.nonce;$result.checkedAt=[DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds();$result.planSha256=$PlanSha256
+     $result=Native-Inspect;$result.kind=if($absence){'aglit-retired-hyperv-absence-v1'}else{'aglit-original-vm-inspection-v1'};$result.nonce=$request.nonce;$result.checkedAt=[DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds();$result.planSha256=$PlanSha256
     $null=Task-Binding;$writer=[IO.StreamWriter]::new($pipe,[Text.UTF8Encoding]::new($false),4096,$true);try{$writer.WriteLine(($result|ConvertTo-Json -Depth 3 -Compress));$writer.Flush()}finally{$writer.Dispose()}
     # DisconnectNamedPipe discards unread output. Await the authenticated client
     # closing after validation; the native asynchronous read cancels at five seconds.
@@ -201,9 +228,11 @@ try{
  $random=New-Object byte[] 32;$rng=[Security.Cryptography.RandomNumberGenerator]::Create();try{$rng.GetBytes($random)}finally{$rng.Dispose()};$nonce=([BitConverter]::ToString($random)).Replace('-','').ToLowerInvariant();$issued=[DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds()
  $writer=[IO.StreamWriter]::new($pipe,[Text.UTF8Encoding]::new($false),4096,$true);try{$writer.WriteLine((@{action='inspect';nonce=$nonce;issuedAt=$issued}|ConvertTo-Json -Compress));$writer.Flush()}finally{$writer.Dispose()}
  $read=[AglitOriginalVmPipe]::Read($pipe);if(!$read.Wait(15000)){throw 'Original broker reply timeout'};$answer=$read.GetAwaiter().GetResult()|ConvertFrom-Json
- Closed $answer 'checkedAt,deviceId,enrollmentSha256,guestAddresses,hostBinding,kind,nonce,planSha256,power,runtimeSid,vmId,vmName'
- if($answer.kind -cne 'aglit-original-vm-inspection-v1' -or $answer.nonce -cne $nonce -or $answer.planSha256 -cne $PlanSha256 -or $answer.power -isnot [string] -or $answer.power -cnotin @('running','stopped','other') -or $answer.checkedAt -isnot [long] -and $answer.checkedAt -isnot [int] -or $answer.checkedAt -lt $issued -or [Math]::Abs([DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds()-[long]$answer.checkedAt) -gt 15000 -or $answer.guestAddresses -isnot [array] -or $answer.guestAddresses.Count -gt 32){throw 'Exact fresh original VM inspection required'}
+ $replyKeys=if($absence){'checkedAt,deviceId,enrollmentSha256,hostBinding,installationId,kind,nonce,originalObjectState,originalVmId,originalVmName,planSha256,restoreOperationId,retiredEnrollmentSha256,runtimeSid,vmId,vmName'}else{'checkedAt,deviceId,enrollmentSha256,guestAddresses,hostBinding,kind,nonce,planSha256,power,runtimeSid,vmId,vmName'};Closed $answer $replyKeys
+ $replyKind=if($absence){'aglit-retired-hyperv-absence-v1'}else{'aglit-original-vm-inspection-v1'}
+ if($answer.kind -cne $replyKind -or $answer.nonce -cne $nonce -or $answer.planSha256 -cne $PlanSha256 -or $answer.checkedAt -isnot [long] -and $answer.checkedAt -isnot [int] -or $answer.checkedAt -lt $issued -or [Math]::Abs([DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds()-[long]$answer.checkedAt) -gt 15000){throw 'Exact fresh original VM inspection required'}
  foreach($key in @('deviceId','enrollmentSha256','hostBinding','runtimeSid','vmId','vmName')){if($answer.$key -cne $p.$key){throw 'Original broker reply scope required'}}
- foreach($ip in $answer.guestAddresses){$parsed=$null;if($ip -isnot [string] -or ![Net.IPAddress]::TryParse($ip,[ref]$parsed)){throw 'Native VM addresses required'}}
+ if($absence){foreach($key in @('originalVmId','originalVmName','retiredEnrollmentSha256','restoreOperationId','installationId')){if($answer.$key -isnot [string] -or $answer.$key -cne $p.$key){throw 'Original retired broker reply scope required'}};if($answer.originalObjectState -isnot [string] -or $answer.originalObjectState -cne 'absent'){throw 'Actual historical UUID absence required'}}
+ else{if($answer.power -isnot [string] -or $answer.power -cnotin @('running','stopped','other') -or $answer.guestAddresses -isnot [array] -or $answer.guestAddresses.Count -gt 32){throw 'Native query result required'};foreach($ip in $answer.guestAddresses){$parsed=$null;if($ip -isnot [string] -or ![Net.IPAddress]::TryParse($ip,[ref]$parsed)){throw 'Native VM addresses required'}}}
  $peer.Alive();$null=Task-Binding;$null=Scope;$answer|ConvertTo-Json -Depth 3 -Compress
 }finally{if($peer){$peer.Dispose()};if($pipe){$pipe.Dispose()};foreach($file in $holds.Values){$file.Dispose()}}

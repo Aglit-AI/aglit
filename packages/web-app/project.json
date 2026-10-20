@@ -11,7 +11,7 @@
   "targets": {
     "build": {
       "executor": "nx:run-commands",
-      "cache": true,
+      "cache": false,
       "inputs": [
         "production",
         "^production",
@@ -32,7 +32,7 @@
     },
     "build-app": {
       "executor": "nx:run-commands",
-      "cache": true,
+      "cache": false,
       "inputs": [
         "production",
         "^production",
