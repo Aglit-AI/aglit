@@ -243,8 +243,8 @@ paths:
   /api/team/access:
     get:
       operationId: team_management_snapshot
-      summary: Read agent access and legacy migration previews for teams administered by the authenticated user
-      description: Returns only teams where the authenticated human has a current accepted team_admin membership. Authorization is checked before returning team, workspace, agent or member metadata. Pending, revoked, legacy-only and ordinary member access do not qualify; no global directory or operator bypass is provided.
+      summary: Read team access for teams administered by the authenticated user
+      description: Returns only teams where the authenticated human has a current accepted team_admin membership. Authorization is checked before returning team, workspace, agent or member metadata. Pending, revoked and ordinary member access do not qualify; no global directory or operator bypass is provided.
       responses:
         '200':
           description: Fresh access policies; failed team reads are explicit
@@ -256,7 +256,7 @@ paths:
         '503': { description: Team access storage unavailable }
     post:
       operationId: update_team_management_access
-      summary: Invite or revoke team members, retry failed invitations, or migrate a reviewed legacy policy
+      summary: Invite or revoke team members, or retry failed invitations
       requestBody:
         required: true
         content:
@@ -279,13 +279,6 @@ paths:
                     teamId: { type: string, minLength: 1, maxLength: 128 }
                     expectedRevision: { type: integer, minimum: 0 }
                     email: { type: string, format: email, maxLength: 254 }
-                - type: object
-                  additionalProperties: false
-                  required: [action, teamId, expectedRevision]
-                  properties:
-                    action: { type: string, const: migrate_legacy }
-                    teamId: { type: string, minLength: 1, maxLength: 128 }
-                    expectedRevision: { type: integer, minimum: 0 }
       responses:
         '200':
           description: Current team policy and invitation delivery status; pending invitations grant no access
@@ -6063,7 +6056,7 @@ components:
     TeamManagementTeam:
       type: object
       additionalProperties: false
-      required: [teamId, teamName, workspaceId, workspaceName, revision, agents, members, migration]
+      required: [teamId, teamName, workspaceId, workspaceName, revision, agents, members]
       properties:
         teamId: { type: string }
         teamName: { type: string }
@@ -6092,33 +6085,11 @@ components:
               email: { type: string, format: email }
               role: { type: string, enum: [team_admin, member] }
               status: { type: string, enum: [pending, accepted, revoked] }
-              scope: { type: string, enum: [team, legacy] }
+              scope: { type: string, enum: [team, agent], description: Agent scope preserves an existing exact-device grant while a whole-team invitation is pending. }
+              agentNames: { type: array, maxItems: 50, items: { type: string }, description: Agents covered by an existing limited grant. Present only for agent scope. }
               invitedBy: { type: string }
               acceptedAt: { type: string }
               delivery: { type: string, enum: [not_sent, sending, sent, failed, uncertain] }
-        migration:
-          type: object
-          additionalProperties: false
-          required: [completed, candidates, retiredPatterns, preservedEmails]
-          properties:
-            completed: { type: boolean }
-            completedAt: { type: string }
-            completedBy: { type: string }
-            candidates:
-              type: array
-              maxItems: 250
-              items:
-                type: object
-                additionalProperties: false
-                required: [email]
-                properties:
-                  email: { type: string, format: email }
-            retiredPatterns: { type: array, maxItems: 100, items: { type: string } }
-            preservedEmails:
-              description: Existing accepted, pending and revoked membership records win over legacy entries.
-              type: array
-              maxItems: 250
-              items: { type: string, format: email }
     PublicApiTeamAccess:
       type: object
       required: [teamId, teamName, managerName, managerEmail, members]
@@ -6160,36 +6131,8 @@ components:
               status: { type: string, enum: [pending, accepted, revoked] }
               invitedBy: { type: string }
               acceptedAt: { type: string }
-              legacyAccess:
-                type: object
-                additionalProperties: false
-                required: [kind, ruleId, deviceIds, restoredAt]
-                description: Preserved prior exact-email access, limited to its original devices; does not authorize notifications or administrator actions.
-                properties:
-                  kind: { type: string, const: restored-exact-email-v1 }
-                  ruleId: { type: string, maxLength: 261 }
-                  deviceIds:
-                    type: array
-                    minItems: 1
-                    maxItems: 50
-                    uniqueItems: true
-                    items: { type: string, pattern: '^[a-f0-9]{16}$' }
-                  restoredAt: { type: string, format: date-time }
               delivery: { type: string, enum: [not_sent, sending, sent, failed, uncertain] }
               deliveryError: { type: string }
-        patterns:
-          description: Retired compatibility field; always empty. Use team.aglit.ai to migrate legacy access.
-          deprecated: true
-          type: array
-          maxItems: 0
-          items:
-            type: object
-            required: [id, pattern, grandfathered, deviceIds]
-            properties:
-              id: { type: string }
-              pattern: { type: string }
-              grandfathered: { type: boolean }
-              deviceIds: { type: array, items: { type: string } }
     PublicApiTeamInvitation:
       type: object
       required: [teamId, teamName, managerName, managerEmail, status]

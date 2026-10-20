@@ -285,9 +285,11 @@ shows the agent's tools and website, folder, and app capabilities. Access opens
 the existing authenticated team access policy: allowed emails, invitations,
 approval requests and delivery status. The team.aglit.ai administration page only returns
 teams where the signed-in user has a current accepted team_admin membership. It manages
-whole-team invitations, shows the agents included in each team and retires legacy email rules through an
-audited migration. New users must accept the canonical welcome invitation before
-access is granted; individual-agent grants and wildcard grants are not supported.
+whole-team invitations and shows the agents included in each team. New users must
+accept the canonical welcome invitation before whole-team access is granted.
+Retired email lists and wildcard rules do not authorize access. Previously
+verified exact-device memberships retain their original agent scope until
+revoked or replaced by an accepted whole-team invitation.
 The selected
 workspace's team identity takes precedence over the device's employee team.
 The backend policy remains authoritative for access and management rights;

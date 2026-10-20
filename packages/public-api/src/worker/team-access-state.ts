@@ -5,8 +5,6 @@ import {
   OPENAI_CODEX_REALTIME_VOICES,
   type OpenAiCodexRealtimeVoice,
 } from '@aglit-ai/types';
-import { migrateLegacyAccess } from './team-access-migration';
-import { exactLegacyRule, memberHasDevice, type LegacyAccess, type LegacyAccount } from './team-access-legacy-exact';
 
 export type TeamAccessEnv = { TEAM_ACCESS_STATE?: DurableObjectNamespace };
 /** Internal trusted-worker contract; not a public team access action. */
@@ -52,7 +50,8 @@ export type TeamMember = {
   invitedBy?: string;
   inviterName?: string;
   acceptedAt?: string;
-  legacyAccess?: LegacyAccess;
+  /** Existing exact-device access, never sourced from the retired email list. */
+  legacyAccess?: unknown;
   invitationId?: string;
   conversation?: InvitationConversation;
   delivery?: 'not_sent' | 'sending' | 'sent' | 'failed' | 'uncertain';
@@ -69,8 +68,9 @@ export type TeamPolicy = {
   members: TeamMember[];
   invitationRequests?: TeamInvitationRequest[];
   accessRevision?: number;
+  /** Retired persisted fields, removed on the next policy operation. */
   accessMigration?: { completedAt: string; completedBy: string };
-  patterns: { id: string; pattern: string; grandfathered: boolean; deviceIds: string[] }[];
+  patterns?: { id: string; pattern: string; grandfathered: boolean; deviceIds: string[] }[];
 };
 export type TeamInvitationRequest = {
   id: string;
@@ -95,7 +95,6 @@ export type TeamOperation = {
     | 'invite'
     | 'approve_invite'
     | 'reject_invite'
-    | 'migrate_legacy'
     | 'revoke'
     | 'retry_invitation'
     | 'claim_delivery'
@@ -124,7 +123,40 @@ const singleEmail = (email: string) =>
   !email.includes('*') && /^[A-Za-z0-9.!#$%&'*+/=?^_`{|}~-]+@[A-Za-z0-9](?:[A-Za-z0-9.-]*[A-Za-z0-9])?\.[A-Za-z]{2,}$/.test(
     email
   ) && email.length <= 254;
+export const isIndividualEmail = singleEmail;
 const normalizedEmail = (email: string) => email.trim().toLowerCase();
+export const memberHasDevice = (member: TeamMember | undefined, deviceId: string): boolean => {
+  if (member?.status !== 'accepted') return false;
+  if (!Object.hasOwn(member, 'legacyAccess')) return true;
+  const scope = member.legacyAccess;
+  if (!scope || typeof scope !== 'object' || Array.isArray(scope)) return false;
+  const access = scope as Record<string, unknown>;
+  const ids = access.deviceIds;
+  return Object.keys(access).length === 4 &&
+    ['kind', 'ruleId', 'deviceIds', 'restoredAt'].every(key => Object.hasOwn(access, key)) &&
+    access.kind === 'restored-exact-email-v1' && access.ruleId === `legacy:${member.email}` &&
+    Array.isArray(ids) && ids.length > 0 && ids.length <= 50 &&
+    new Set(ids).size === ids.length &&
+    ids.every(id => typeof id === 'string' && /^[a-f0-9]{16}$/.test(id)) &&
+    ids.includes(deviceId) && typeof access.restoredAt === 'string' &&
+    Number.isFinite(Date.parse(access.restoredAt));
+};
+
+/** Retire the old email list without changing existing exact-device membership. */
+function retireLegacyEmailRules(policy: TeamPolicy, team: TeamDefinition): boolean {
+  let changed = false;
+  if (Object.hasOwn(policy, 'patterns')) { delete policy.patterns; changed = true; }
+  if (Object.hasOwn(policy, 'accessMigration')) { delete policy.accessMigration; changed = true; }
+  for (const member of policy.members) {
+    if (member.status !== 'accepted' || !Object.hasOwn(member, 'legacyAccess') ||
+        team.deviceIds.some(id => memberHasDevice(member, id))) continue;
+    member.status = 'revoked';
+    member.conversation = undefined;
+    delete member.legacyAccess;
+    changed = true;
+  }
+  return changed;
+}
 export function initialTeamPolicy(team: TeamDefinition): TeamPolicy {
   if (!team.initialAdmins.length) throw new Error('No trusted team administrator');
   return {
@@ -134,7 +166,6 @@ export function initialTeamPolicy(team: TeamDefinition): TeamPolicy {
     managerName: team.managerName,
     managerEmail: team.managerEmail,
     members: team.initialAdmins.map(email => ({ email, role: 'team_admin', status: 'accepted' })),
-    patterns: [],
     accessRevision: 0,
   };
 }
@@ -179,19 +210,25 @@ export function applyTeamOperation(
   }
   if (op.action === 'authorize') {
     if (!op.deviceId || !team.deviceIds.includes(op.deviceId)) return { authorized: false };
-    // Explicit pending/revoked records override every legacy wildcard. No static fallback after initialization.
+    // Only explicit accepted membership grants access; retired email rules are ignored.
     return {
       authorized: memberHasDevice(member, op.deviceId),
     };
   }
   if (op.action === 'mine')
-    return !member || member.status === 'revoked' || Object.hasOwn(member, 'legacyAccess')
+    return !member || member.status === 'revoked' ||
+      (Object.hasOwn(member, 'legacyAccess') && !member.invitationId)
       ? null
-      : invitation();
+      : member && Object.hasOwn(member, 'legacyAccess') ? { ...invitation(), status: 'pending' } : invitation();
   if (op.action === 'accept') {
     // Only an explicit invitation can become accepted whole-team membership.
     if (!member || member.status === 'revoked') throw new TeamPolicyError('Explicit invitation required');
     if (member.conversation?.state === 'ready') readyConversation(member, team);
+    if (Object.hasOwn(member, 'legacyAccess')) {
+      if (!member.invitationId) throw new TeamPolicyError('Explicit invitation required');
+      delete member.legacyAccess;
+      member.acceptedAt = new Date(now).toISOString();
+    }
     if (!accepted) {
       member.status = 'accepted';
       member.acceptedAt = new Date(now).toISOString();
@@ -208,23 +245,29 @@ export function applyTeamOperation(
     if (!administrator) throw new TeamPolicyError('Accepted team administrator required');
     return policy;
   }
-  if (op.action === 'view')
+  if (op.action === 'view') {
+    const activePolicy = { ...policy };
+    delete activePolicy.patterns;
+    delete activePolicy.accessMigration;
     return {
-      ...policy,
-      accessMigration: administrator ? policy.accessMigration : undefined,
+      ...activePolicy,
       canManage: administrator,
       canApprove: administrator,
       canViewMembers: administrator || !team.isDemo,
       members: administrator
-        ? policy.members
+        ? policy.members.map(entry => {
+            const publicEntry = { ...entry };
+            delete publicEntry.legacyAccess;
+            return publicEntry;
+          })
         : team.isDemo
           ? []
           : policy.members.map(({ email, role, status }) => ({ email, role, status })),
-      patterns: [],
       invitationRequests: (policy.invitationRequests ?? []).filter(
         request => administrator || request.requestedBy === email
       ),
     };
+  }
   // Revision-bound portal writes must never fall through to member invitation requests.
   if (op.expectedRevision !== undefined && !administrator)
     throw new TeamPolicyError('Accepted team administrator required');
@@ -295,11 +338,6 @@ export function applyTeamOperation(
   if (op.expectedRevision !== undefined && (!Number.isSafeInteger(op.expectedRevision) ||
       op.expectedRevision !== (policy.accessRevision ?? 0)))
     throw new TeamPolicyError('Access changed. Refresh and review the latest policy.', 409);
-  if (op.action === 'migrate_legacy') {
-    if (!Number.isSafeInteger(op.expectedRevision)) throw new TeamPolicyError('Reviewed revision required', 400);
-    migrateLegacyAccess(policy, team, email, now);
-    return policy;
-  }
   if (!singleEmail(value)) throw new TeamPolicyError('A single email address is required', 400);
   let target = policy.members.find(entry => entry.email === value);
   if (op.action === 'invite') {
@@ -315,7 +353,12 @@ export function applyTeamOperation(
         delivery: 'not_sent',
       };
       policy.members.push(target);
-    } else if (target.status === 'revoked' || Object.hasOwn(target, 'legacyAccess')) {
+    } else if (target.status === 'accepted' && Object.hasOwn(target, 'legacyAccess')) {
+      if (!target.invitationId) {
+        Object.assign(target, { invitationId: crypto.randomUUID(), invitedBy: email,
+          inviterName: op.name || email, delivery: 'not_sent', deliveryError: undefined });
+      }
+    } else if (target.status === 'revoked') {
       delete target.legacyAccess;
       Object.assign(target, {
         status: 'pending',
@@ -330,7 +373,7 @@ export function applyTeamOperation(
         deliveryStartedAt: undefined,
       });
     }
-    // Lazily migrate an explicit original invitation; repeated invites retain its generation.
+    // Older explicit invitations gain an ID without changing their generation on retry.
     else if (!target.invitationId && target.status === 'pending')
       target.invitationId = crypto.randomUUID();
     return policy;
@@ -345,6 +388,7 @@ export function applyTeamOperation(
     if (target) {
       target.status = 'revoked';
       target.conversation = undefined;
+      delete target.legacyAccess;
     } else {
       if (policy.members.length >= 250) throw new TeamPolicyError('Team member limit reached', 409);
       policy.members.push({ email: value, role: 'member', status: 'revoked' });
@@ -353,9 +397,10 @@ export function applyTeamOperation(
   }
   if (!target) throw new TeamPolicyError('Invitation not found', 400);
   if (op.action === 'retry_invitation') {
-    if (target.status !== 'pending' || target.delivery !== 'failed')
+    if (!(target.status === 'pending' || target.status === 'accepted' && Object.hasOwn(target, 'legacyAccess')) ||
+        target.delivery !== 'failed')
       throw new TeamPolicyError(
-        'Only a known failed pending invitation can be retried; inspect uncertain delivery first',
+        'Only a known failed invitation can be retried; inspect uncertain delivery first',
         409
       );
     target.delivery = 'not_sent';
@@ -367,7 +412,8 @@ export function applyTeamOperation(
       target.delivery = 'uncertain';
       target.deliveryError = 'Delivery was interrupted. Inspect Sent before retrying.';
     }
-    if (target.status !== 'pending' || target.delivery !== 'not_sent' || !op.attempt)
+    if (!(target.status === 'pending' || target.status === 'accepted' && Object.hasOwn(target, 'legacyAccess')) ||
+        target.delivery !== 'not_sent' || !op.attempt)
       return { claimed: false };
     target.delivery = 'sending';
     target.deliveryAttempt = op.attempt;
@@ -531,8 +577,7 @@ export function applyInvitationConversationOperation(
 }
 /** Private team binding. Only authenticated server principals and trusted catalog seeds cross this boundary. */
 export class TeamAccessState {
-  constructor(private readonly ctx: DurableObjectState,
-    private readonly lookupLegacyAccount?: (email: string) => Promise<LegacyAccount | null>) {}
+  constructor(private readonly ctx: DurableObjectState) {}
   /** Membership comes from the policy; the caller supplies only its authenticated principal. */
   async updateRealtimeVoicePreference(
     team: TeamDefinition,
@@ -557,7 +602,7 @@ export class TeamAccessState {
     return this.ctx.storage.transaction(async transaction => {
       const policy = await transaction.get<TeamPolicy>('policy');
       if (!policy) throw new TeamPolicyError('Team policy not initialized', 409);
-      // Reuses the existing scope check and explicit legacy membership exceptions.
+      // Reuses the existing scope check and explicit membership policy.
       applyTeamOperation(policy, team, { action: 'view', email: operation.email });
       const email = normalizedEmail(operation.email);
       if (operation.action === 'write' && !policy.members.some(member =>
@@ -607,30 +652,11 @@ export class TeamAccessState {
         assertTeamScope(policy, body.team);
         const before = JSON.stringify(existing);
         const operation = body.operation;
-        // Restore the pre-existing literal grant, not invitation eligibility or
-        // wildcard policy. The same transaction preserves concurrent revocation.
-        if (existing && !policy.accessMigration && this.lookupLegacyAccount &&
-            ['authorize', 'authorize_devices'].includes(operation.action)) {
-          const email = normalizedEmail(operation.email);
-          const rule = !email.includes('*') && singleEmail(email) ? exactLegacyRule(policy, body.team, email) : null;
-          const requested = operation.action === 'authorize' ? [operation.deviceId] : operation.deviceIds;
-          const auditKey = `legacy-exact-access:v1:${email}`;
-          if (rule && Array.isArray(requested) && requested.some(id => rule.deviceIds.includes(id!)) &&
-              !await transaction.get(auditKey)) {
-            const account = await this.lookupLegacyAccount(email);
-            if (account?.email === email) {
-              const restoredAt = new Date().toISOString();
-              const legacyAccess: LegacyAccess = { kind: 'restored-exact-email-v1',
-                ruleId: rule.id, deviceIds: [...rule.deviceIds], restoredAt };
-              const hash = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(before));
-              await transaction.put(auditKey, { kind: 'aglit-legacy-exact-access-restoration-v1',
-                companyId: body.team.companyId, teamId: body.team.teamId, account,
-                previousPolicySha256: [...new Uint8Array(hash)].map(value => value.toString(16).padStart(2, '0')).join(''),
-                originalRule: structuredClone(rule), legacyAccess });
-              policy.members.push({ email, role: 'member', status: 'accepted', legacyAccess });
-            }
-          }
-        }
+        if (retireLegacyEmailRules(policy, body.team))
+          await transaction.put(`access-audit:v1:${crypto.randomUUID()}`, {
+            action: 'retire_legacy_email_rules', actor: 'system', at: new Date().toISOString(),
+            previousPolicy: before ? JSON.parse(before) : null, nextPolicy: structuredClone(policy),
+          });
         const requests = (policy.invitationRequests ??= []);
         // Cold decisions remain separately persisted. Rehydrate only the exact
         // record needed for rejection enforcement or retry idempotency.
@@ -648,7 +674,7 @@ export class TeamAccessState {
             requests.push(archived);
         }
         let result = applyTeamOperation(policy, body.team, body.operation);
-        if (['invite', 'migrate_legacy', 'revoke', 'retry_invitation'].includes(operation.action) && before !== JSON.stringify(policy))
+        if (['invite', 'revoke', 'retry_invitation'].includes(operation.action) && before !== JSON.stringify(policy))
           await transaction.put(`access-audit:v1:${crypto.randomUUID()}`, {
             action: operation.action, actor: normalizedEmail(operation.email), at: new Date().toISOString(),
             previousPolicy: before ? JSON.parse(before) : null, nextPolicy: structuredClone(policy),

@@ -27,7 +27,7 @@ export async function teamManagementBrowser(management: typeof managementCompone
     const query = document.querySelector<HTMLInputElement>('[aria-label="Find access"]')?.value ?? '';
     root.replaceChildren();
     const back = el('a', 'Open Console'); back.href = 'https://console.aglit.ai'; back.className = 'back';
-    const intro = el('p', 'Only teams you administer are shown. Team membership gives access to every agent in that team after the invitation is accepted.');
+    const intro = el('p', 'Only teams you administer are shown. Accepted team membership gives access to every agent; existing agent access is shown separately.');
     const search = el('input'); search.type = 'search'; search.placeholder = 'Find a person, team or agent'; search.setAttribute('aria-label', 'Find access'); search.value = query;
     const coverage = el('p', 'Centrally registered managed teams. Customer installations are not synchronized yet.'); coverage.className = 'muted';
     append(root, back, intro, coverage, search);
@@ -39,7 +39,9 @@ export async function teamManagementBrowser(management: typeof managementCompone
     for (const team of snapshot.teams) {
       const card = el('section'); card.className = 'access-team'; card.setAttribute('aria-label', team.teamName + ' access');
       const heading = el('div'); heading.className = 'resource-top';
-      const counts = el('small', team.members.filter(member => member.status === 'accepted' && member.scope === 'team').length + ' accepted · ' + team.members.filter(member => member.status === 'pending').length + ' invited');
+      const counts = el('small', team.members.filter(member => member.status === 'accepted' && member.scope === 'team').length + ' team accepted · ' +
+        team.members.filter(member => member.status === 'accepted' && member.scope === 'agent').length + ' agent access · ' +
+        team.members.filter(member => member.status === 'pending').length + ' invited');
       append(heading, el('h2', team.teamName), counts);
       const agents = el('p', team.workspaceName + ' · ' + team.agents.map(agent => agent.name).join(', ')); agents.className = 'muted';
       append(card, heading, agents);
@@ -64,15 +66,17 @@ export async function teamManagementBrowser(management: typeof managementCompone
       for (const member of team.members) {
         const row = el('tr'), person = el('td', member.email);
         if (member.role === 'team_admin') append(person, el('small', 'Administrator'));
-        const status = member.status === 'accepted' ? member.scope === 'legacy' ? 'Needs migration' : 'Accepted' : member.status === 'pending' ? 'Not accepted' : 'Revoked';
+        if (member.scope === 'agent') append(person, el('small', 'Agents: ' + (member.agentNames?.join(', ') || 'none')));
+        const status = member.status === 'accepted' ? member.scope === 'agent' ? 'Agent access' : 'Accepted' : member.status === 'pending' ? 'Not accepted' : 'Revoked';
         const delivery = member.delivery === 'not_sent' ? 'Not sent yet' : member.delivery === 'sent' ? 'Sent' : member.delivery === 'failed' ? 'Delivery failed' : member.delivery === 'uncertain' ? 'Delivery uncertain · inspect first' : member.delivery === 'sending' ? 'Sending' : '—';
         const acceptance = el('td'), badge = statusBadge(status, 'access-status');
         append(acceptance, badge);
         if (member.acceptedAt && member.status === 'accepted') append(acceptance, el('small', new Date(member.acceptedAt).toLocaleDateString()));
         append(row, person, acceptance, el('td', member.status === 'accepted' && member.scope === 'team' || delivery === '—' ? '' : delivery));
         const controls = el('td');
-        if (member.status === 'pending' && (!member.delivery || member.delivery === 'not_sent' || member.delivery === 'failed'))
-          append(controls, action(member.delivery === 'failed' ? 'Retry invitation' : 'Send invitation', async () => {
+        if ((member.status === 'pending' || member.status === 'accepted' && member.scope === 'agent') &&
+            (!member.delivery || member.delivery === 'not_sent' || member.delivery === 'failed'))
+          append(controls, action(member.delivery === 'failed' ? 'Retry invitation' : member.scope === 'agent' ? 'Invite to team' : 'Send invitation', async () => {
             await finish(await write({ action: member.delivery === 'failed' ? 'retry_invitation' : 'invite', email: member.email }));
           }));
         if (member.status !== 'revoked' && !(member.role === 'team_admin' && team.members.filter(person => person.role === 'team_admin' && person.status === 'accepted').length === 1)) append(controls, action('Revoke', async () => {
@@ -80,29 +84,7 @@ export async function teamManagementBrowser(management: typeof managementCompone
         }));
         append(row, controls); append(tbody, row); rows.push({ node: row, text: member.email.toLowerCase() });
       }
-      const migration = el('details'); migration.className = 'access-migration'; append(migration, el('summary', team.migration.completed ? 'Legacy access retired' : 'Legacy migration'));
-      if (team.migration.completed) append(migration, el('p', 'Migrated by ' + team.migration.completedBy + ' · ' + new Date(team.migration.completedAt!).toLocaleString()));
-      else {
-        append(migration, el('p', team.migration.candidates.length + ' legacy users to invite to this team. Wildcard rules will be retired. Accepted team members, pending invitations and revocations are preserved.'));
-        append(migration, action('Review migration', async () => {
-          const detail = el('div'); append(detail, el('p', 'These people will receive a team invitation. They must accept before accessing any team agent. This replaces their old individual-agent access.'));
-          const list = el('ul'); for (const candidate of team.migration.candidates) append(list, el('li', candidate.email)); append(detail, list);
-          append(detail, el('p', 'Team agents: ' + team.agents.map(agent => agent.name).join(', ')));
-          if (team.migration.preservedEmails.length) append(detail, el('p', 'Existing membership retained: ' + team.migration.preservedEmails.join(', ')));
-          if (team.migration.retiredPatterns.length) { const retired = el('details'); append(retired, el('summary', 'Rules being retired'), el('p', team.migration.retiredPatterns.join(', '))); append(detail, retired); }
-          if (!await confirm('Migrate ' + team.teamName + '?', detail, 'Migrate and send team invitations')) return;
-          let result = await write({ action: 'migrate_legacy' });
-          try {
-            for (const [index, candidate] of team.migration.candidates.entries()) {
-              if (!current()) break;
-              message.textContent = 'Sending team invitations · ' + (index + 1) + ' of ' + team.migration.candidates.length;
-              result = await write({ action: 'invite', email: candidate.email }, result.revision);
-              if (result.invitationWarning) break;
-            }
-          } finally { await finish(result); }
-        }));
-      }
-      append(card, migration); append(root, card); cards.push({ node: card, team, rows });
+      append(root, card); cards.push({ node: card, team, rows });
     }
     const filter = () => {
       const query = search.value.trim().toLowerCase();
