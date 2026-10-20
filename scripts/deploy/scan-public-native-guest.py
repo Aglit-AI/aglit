@@ -39,6 +39,7 @@ def main():
                  not (getattr(before, 'st_file_attributes', 0) & 0x400) and
                  0 < before.st_size <= scanner.MAX_FILE, 'release-asset')
     scanner.TARGET_PLATFORM = platform
+    scanner.configure_source(source)
     scanner.shared_zip.inspect(str(file), platform)
     with file.open('rb') as held:
         held_before = os.fstat(held.fileno())
