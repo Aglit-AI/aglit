@@ -134,9 +134,9 @@ export class PipelineDeviceState {
       if(payload.operation==='workflow-history')return await this.serial(async()=>{
         strictObject(payload.body,['packageName']);
         const name=payload.body.packageName;
-        if(name!=='desktop-app'&&name!=='host-app')return Response.json({error:'Invalid package scope'},{status:400});
+        if(name!=='desktop-app'&&name!=='host-app'&&name!=='mobile-app')return Response.json({error:'Invalid package scope'},{status:400});
         // Preserved cloud archive only. Never forward to or initialize the retired device engine.
-        try{return Response.json(readPipelineWorkflowHistory(this.ctx.storage,name));}
+        try{return Response.json(readPipelineWorkflowHistory(this.ctx.storage,name,name==='mobile-app'?(await this.ctx.storage.get<{mobileStores?:unknown}>('github-source'))?.mobileStores:undefined));}
         catch{return Response.json({error:'Saved cloud archive unavailable'},{status:503});}
       });
       if(payload.operation==='service-status')return await this.serial(async()=>Response.json(this.serviceStatus()));

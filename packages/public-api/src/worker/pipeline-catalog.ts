@@ -58,7 +58,13 @@ function nativeReleasePlan(name: string): PipelinePageRoute['nativeRelease'] {
     { id: 'default', label: 'Publish production' }, { id: 'verify-production', label: 'Demo update checks' },
   ] };
 }
-export const pipelinePageRoutes: PipelinePageRoute[]=pipelineFlows.flatMap(flow=>(flow.packages??[]).map((pkg,index)=>{const name=pkg.pageName??packageName(pkg.packageName),releasePackageName=pkg.deploymentTarget?pkg.packageName:flow.packages?.[0]?.packageName;return {name,description:packageSummaries[name]??'',releasePackageName,nativeRelease:nativeReleasePlan(releasePackageName??''),path:'/'+name,aliases:[...(index===0&&flow.id!==name?['/'+flow.id]:[]),...(name===packageName(hostPackage)?['/downloads']:[])]};}));
+/** Previous workflow names are display metadata, never dispatch actions. */
+export function pipelineWorkflowDefinitions(name: string) {
+  const definitions = [{id:'feature',name:'Feature acceptance'},{id:'host',name:'Host to VM control'},
+    {id:'sanity',name:'Runtime sanity check'},{id:'maintenance',name:'Device cleanup'},{id:'gates',name:'Release gates'}];
+  return definitions.filter(value => name === 'desktop-app' || name === 'host-app' && value.id !== 'feature' || name !== 'desktop-app' && name !== 'host-app' && ['sanity','gates'].includes(value.id));
+}
+export const pipelinePageRoutes: PipelinePageRoute[]=pipelineFlows.flatMap(flow=>(flow.packages??[]).map((pkg,index)=>{const name=pkg.pageName??packageName(pkg.packageName),releasePackageName=pkg.deploymentTarget?pkg.packageName:flow.packages?.[0]?.packageName;return {name,description:packageSummaries[name]??'',releasePackageName,nativeRelease:nativeReleasePlan(releasePackageName??''),workflowDefinitions:pipelineWorkflowDefinitions(name),...(![desktopPackage,hostPackage].includes(pkg.packageName)?{releaseResources:flow.resources.map(({id,name,stage,provider,integration,url})=>({id,name,stage,provider,integration,...(id==='testflight'?{deployStage:'testflight'}:id==='android-internal'?{deployStage:'internal'}:{}),...(url?{url}:{})}))}:{}),path:'/'+name,aliases:[...(index===0&&flow.id!==name?['/'+flow.id]:[]),...(name===packageName(hostPackage)?['/downloads']:[])]};}));
 export function canonicalPipelinePagePath(path:string):string|null {
   if(path==='/'||path==='/pipeline')return '/';
   const normalized=path.endsWith('/')?path.slice(0,-1):path;

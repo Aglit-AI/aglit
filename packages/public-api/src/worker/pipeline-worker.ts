@@ -50,7 +50,7 @@ pipelineApp.get('/pipeline/login', c => renderStandaloneSignIn(c,'Pipelines','/'
 pipelineApp.get('/pipeline',renderPipelinePage);
 pipelineApp.get('/api/pipeline/workflow-history',c=>{
   const query=new URL(c.req.url).searchParams,name=query.get('package');
-  if([...query.keys()].some(key=>key!=='package')||query.getAll('package').length!==1||(name!=='desktop-app'&&name!=='host-app'))return c.json({error:'Invalid package scope'},400);
+  if([...query.keys()].some(key=>key!=='package')||query.getAll('package').length!==1||(name!=='desktop-app'&&name!=='host-app'&&name!=='mobile-app'))return c.json({error:'Invalid package scope'},400);
   return state(c,'workflow-history',{packageName:name});
 });
 pipelineApp.get('/api/pipeline/package-cd', async c => {

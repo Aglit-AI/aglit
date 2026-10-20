@@ -1,42 +1,52 @@
 import type { DurableObjectStorage } from '@cloudflare/workers-types';
 import type { components } from '@aglit-ai/types/generated/public-api-types';
-import { pipelineFlows } from './pipeline-catalog';
+import { pipelineFlows, pipelineWorkflowDefinitions } from './pipeline-catalog';
 import { pipelineTargets } from './pipeline-targets';
 
 type History = components['schemas']['PipelineWorkflowHistory'];
 type Job = components['schemas']['PipelineJob'];
-/** Titles from the previous native workflow UI; no dispatch or admission authority. */
-const definitions = [
-  { id: 'feature', name: 'Feature acceptance' }, { id: 'host', name: 'Host to VM control' },
-  { id: 'sanity', name: 'Runtime sanity check' }, { id: 'maintenance', name: 'Device cleanup' },
-  { id: 'gates', name: 'Release gates' },
-];
+function savedMobileStores(value: unknown): NonNullable<History['mobileStores']> {
+  if (!Array.isArray(value) || value.length > 2) return [];
+  const urls = {'app-store':'https://appstoreconnect.apple.com/apps/6754395814/distribution/reviewsubmissions','google-play':'https://play.google.com/console'};
+  const stores: NonNullable<History['mobileStores']> = [], seen = new Set<string>();
+  for (const item of value) {
+    if (!item || typeof item !== 'object' || !Object.hasOwn(urls,item.store) || seen.has(item.store) || !Number.isSafeInteger(item.checkedAt) || item.checkedAt < 0 ||
+      !['unknown','draft','waiting-for-review','in-review','rejected','approved','published'].includes(item.state) ||
+      [item.version,item.build].some((part,index) => part !== null && (typeof part !== 'string' || !part.length || part.length > (index ? 32 : 64) || /[\u0000-\u001f]/.test(part)))) continue;
+    seen.add(item.store);
+    stores.push({store:item.store,checkedAt:item.checkedAt,state:item.state,version:item.version,build:item.build,consoleUrl:urls[item.store as keyof typeof urls]});
+  }
+  return stores;
+}
 /** Existing saved data only. Missing storage fails closed without creating or migrating anything. */
-export function readPipelineWorkflowHistory(storage: Pick<DurableObjectStorage, 'sql'>, packageName: History['packageName']): History {
+export function readPipelineWorkflowHistory(storage: Pick<DurableObjectStorage, 'sql'>, packageName: History['packageName'], mobileStores?: unknown): History {
+  const mobile = packageName === 'mobile-app', flow = mobile ? 'mobile' : 'desktop';
   const target = packageName === 'host-app' ? 'host-controller' : 'guest-desktop';
+  const parentFlow = mobile ? "json_extract(parent.data,'$.flowId')='mobile'" : "json_extract(parent.data,'$.flowId') IS NULL";
+  const children = mobile ? "(json_extract(child.data,'$.flowId')='mobile' OR (json_extract(child.data,'$.flowId') IS NULL AND parent.id IS NOT NULL))" : `json_extract(child.data,'$.flowId') IS NULL AND (
+    (json_extract(child.data,'$.workflowForDeploy') IS NULL AND json_extract(child.data,'$.postDeployForJobId') IS NULL
+      AND COALESCE(json_extract(child.data,'$.deploymentTarget'),'guest-desktop')=?)
+    OR (parent.id IS NOT NULL AND COALESCE(json_extract(parent.data,'$.deploymentTarget'),'guest-desktop')=?))`;
   const jobs = [...storage.sql.exec<{ data: string; parentChannel: 'canary' | 'production' | null }>(`
     SELECT child.data, COALESCE(json_extract(parent.data,'$.channel'),
       CASE json_extract(parent.data,'$.action') WHEN 'canary' THEN 'canary' WHEN 'promote' THEN 'production' END) AS parentChannel
     FROM jobs child LEFT JOIN jobs parent
       ON parent.id=COALESCE(json_extract(child.data,'$.workflowForDeploy'),json_extract(child.data,'$.postDeployForJobId'))
-        AND json_extract(parent.data,'$.flowId') IS NULL
-    WHERE json_extract(child.data,'$.flowId') IS NULL AND (
-      (json_extract(child.data,'$.workflowForDeploy') IS NULL AND json_extract(child.data,'$.postDeployForJobId') IS NULL
-        AND COALESCE(json_extract(child.data,'$.deploymentTarget'),'guest-desktop')=?)
-      OR (parent.id IS NOT NULL AND COALESCE(json_extract(parent.data,'$.deploymentTarget'),'guest-desktop')=?))
-    ORDER BY child.created_at DESC,child.id DESC LIMIT 100`, target, target)].map(row => ({ job: JSON.parse(row.data) as Job, parentChannel: row.parentChannel }));
+        AND ${parentFlow}
+    WHERE ${children}
+    ORDER BY child.created_at DESC,child.id DESC LIMIT 100`, ...(mobile ? [] : [target, target]))].map(row => ({ job: JSON.parse(row.data) as Job, parentChannel: row.parentChannel }));
   const policies = [...storage.sql.exec<{ data: string }>(
-    "SELECT data FROM policies WHERE policy_key IN ('desktop:canary','desktop:production') ORDER BY policy_key")].map(row => JSON.parse(row.data) as History['policies'][number]);
+    "SELECT data FROM policies WHERE policy_key IN (?,?) ORDER BY policy_key", flow+':canary', flow+':production')].map(row => JSON.parse(row.data) as History['policies'][number]);
   return {
     packageName, readAt: new Date().toISOString(),
-    resources: pipelineFlows.find(flow => flow.id === 'desktop')!.resources
+    resources: pipelineFlows.find(value => value.id === flow)!.resources
       .filter(resource => packageName !== 'host-app' || resource.id !== 'desktop-download')
       .map(({ id, name, stage, provider, url }) => ({ id, name, stage, provider, ...(url ? { url } : {}) })),
-    teams: pipelineTargets().map(({ name, channel, devices }) => {
+    teams: mobile ? [] : pipelineTargets().map(({ name, channel, devices }) => {
       if (channel !== 'canary' && channel !== 'production') throw Error('Unknown saved target channel');
       return { name, channel, devices: devices.map(({ deviceId, name, platform }) => ({ deviceId, name, platform })) };
     }),
-    policies, definitions: definitions.filter(item => packageName !== 'host-app' || item.id !== 'feature'),
+    policies, definitions: pipelineWorkflowDefinitions(packageName), ...(mobile ? {mobileStores:savedMobileStores(mobileStores)} : {}),
     jobs: jobs.map(({ job, parentChannel }) => {
       const channel = job.channel ?? parentChannel;
       const outcomes: History['jobs'][number]['outcomes'] = [];

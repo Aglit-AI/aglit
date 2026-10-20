@@ -207,12 +207,12 @@ paths:
   /api/pipeline/workflow-history:
     get:
       operationId: pipeline_workflow_history
-      description: Read-only saved native workflows, policies and bounded historical outcomes. Never wakes or initializes the retired controller.
+      description: Read-only saved native/mobile workflows, policies, store observations and bounded historical outcomes. Never wakes or initializes the retired controller.
       parameters:
         - in: query
           name: package
           required: true
-          schema: { type: string, enum: [desktop-app, host-app] }
+          schema: { type: string, enum: [desktop-app, host-app, mobile-app] }
       security:
         - bearerAuth: []
       responses:
@@ -6060,8 +6060,23 @@ components:
       additionalProperties: false
       required: [packageName, readAt, resources, teams, policies, definitions, jobs]
       properties:
-        packageName: { type: string, enum: [desktop-app, host-app] }
+        packageName: { type: string, enum: [desktop-app, host-app, mobile-app] }
         readAt: { type: string, format: date-time }
+        mobileStores:
+          type: array
+          maxItems: 2
+          description: Preserved cloud observations; checkedAt is the original store observation time, not a fresh store query.
+          items:
+            type: object
+            additionalProperties: false
+            required: [store, checkedAt, state, version, build, consoleUrl]
+            properties:
+              store: { type: string, enum: [app-store, google-play] }
+              checkedAt: { type: integer }
+              state: { type: string, enum: [unknown, draft, waiting-for-review, in-review, rejected, approved, published] }
+              version: { type: [string, 'null'], maxLength: 64 }
+              build: { type: [string, 'null'], maxLength: 32 }
+              consoleUrl: { type: string }
         resources:
           type: array
           maxItems: 8
