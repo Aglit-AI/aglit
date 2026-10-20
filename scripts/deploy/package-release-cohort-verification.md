@@ -103,23 +103,45 @@ still-current runtime generation. The package writes the full required-cohort
 result to `.deploy-state/<package>-<channel>-verification.json` only after every
 member passes. Partial guest proof remains available when a later member fails.
 
-## Explicit remaining holds
+## Native qualification still required
 
-Current native VBox Windows collection is unsupported by this command and
-fails the required Windows gate. The current native owner exposes a fixed
-setup observation, not a supported release-tool invocation. The old Hyper-V
-transport and `%APPDATA%/Aglit AI` profile cannot stand in for the current native
-`LocalAppData/Aglit Customer Guest/profile`. `AGLIT_LOCAL_GUEST=1` also limits
-its normal SDK to task/chat/approval tools; the verifier does not broaden that
-grant or pretend a restored device ID changes the serving mode.
+Source support is not an adoption or tool qualification receipt. Old or missing
+native owners, unresolved intents, pending approvals, changed source/bytes and
+unavailable original transports fail their required gate. Windows uses the
+current VBox/DPAPI owner described below; old Hyper-V transport or the old guest
+profile is not a substitute. The verifier does not broaden local SDK grants.
 
-Host verification also fails until an actual supported Host controller
-source/version read is connected. Its guest's Desktop baseline is a distinct
-package identity and cannot prove which Host release is running. The published
-Host receipt is checked, but it is never substituted for installed/runtime
-proof. These holds must be resolved before claiming a complete automatic
-Mac/Windows or Host cycle. No device was installed or activated by these source
-changes.
+Mac Host collection first verifies the original **physical Mac**, independently
+of its guest Desktop runtime. It reads the existing private native update-owner
+record without sending or exposing its capability. The original UID, actual
+hardware, root-enrolled device/key/VM, private socket and current native
+PID/birth must agree. Both the executable's kernel text mapping and the held
+ASAR file descriptor must name the actual installed device/inode. Missing
+loaded-file custody fails; source/version metadata alone cannot replace it.
+
+The exact inspected public Host ZIP supplies hashes for the executable, ASAR,
+source entry, Info.plist and CodeResources. The installed signed bundle must
+match those bytes, version and source, and pass the existing Developer ID
+requirement. Original physical-host SSH requires explicit
+`physicalHostSshUser`, the registry's exact `physicalHost`, strict existing host
+keys and identities-only authentication; there is no user/host/key fallback.
+Only fixed `/usr/bin/python3` read-only system queries run on that host.
+
+The initial physical observation waits up to ten minutes for the client's
+five-minute release poll to adopt the published Host. Failed observations never
+count as adoption; only the complete exact public-byte proof admits the stage.
+
+After that physical observation, the existing authenticated original guest
+collector proves its real computer inventory JSON and owned terminal results
+and closure. Host mode records the guest's actual healthy generation/source;
+it does not require or assert that the guest Desktop source equals the Host
+release. A second physical observation must match the same native Host owner,
+loaded bytes and enrollment. An old running Host cannot pass by pointing to a
+new guest or by reading new files over its old loaded image.
+
+Actual canary and production execution on the original installations remains
+required before claiming an automatic Mac/Windows or Host cycle. This collector
+never installs, activates, quits, restarts or changes an app or VM.
 
 Windows uses the existing installed Host's fixed
 `--aglit-public-release-check=<base64url closed selector>` single-instance handoff.

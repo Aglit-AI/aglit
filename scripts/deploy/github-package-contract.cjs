@@ -54,4 +54,4 @@ function customerInstaller(receipt){
  const value={kind:'aglit-customer-installer',version:receipt.version,platform:windows?'windows':'mac',arch:windows?'x64':'arm64',sourceCommit:receipt.sourceCommit,fileName:asset.name,sha256:asset.sha256,size:asset.size,signed,notarized:!windows,...(windows&&signed?{publisher:receipt.publisher}:{})};
  if(!validCustomerInstaller(value,windows))throw Error('customer-installer-contract');return Object.freeze(value);
 }
-module.exports={publicReleaseUrl,assetNames,releaseAssetNames,parseReceipt,updater,customerInstaller,validCustomerInstaller};
+module.exports={fields,publicReleaseUrl,assetNames,releaseAssetNames,parseReceipt,updater,customerInstaller,validCustomerInstaller};
