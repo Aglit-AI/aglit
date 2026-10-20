@@ -321,24 +321,25 @@ export function pipelineBrowser(pageRoutes: PipelinePageRoute[], management: typ
     const retained = retainedRetry(target), request = entry?.request;
     const selectionMatches = request?.sourceCommit === target.sourceCommit && request?.stage === target.stage && request?.failedAt === target.failedAt;
     const selectedRequest = selectionMatches ? request : retained?.request;
-    const failed = target.phase === 'attention' && Boolean(target.sourceCommit && target.stage && target.failedAt);
+    const failed = ['attention', 'build-failed'].includes(target.phase) && Boolean(target.sourceCommit && target.stage && target.failedAt);
     const observedRequest = selectedRequest || (!failed && request?.sourceCommit === target.sourceCommit ? request : undefined);
     const native = observedRequest && target.recovery?.requestId === observedRequest.requestId ? target.recovery : undefined;
     if (!failed && !native && !selectedRequest) return undefined;
-    const interrupted = native?.status === 'blocked' && native.reason === 'interrupted';
-    const status = !fresh(queue) ? 'Retry status unknown' : native ? native.status === 'running' ? 'Retry running' : native.status === 'deferred' ? 'Retry waiting' : native.status === 'completed' ? 'Retry completed' : interrupted ? 'Retry uncertain' : 'Retry rejected' : retained?.state === 'uncertain' ? 'Retry uncertain' : selectedRequest ? 'Retry pending' : 'Failed stage';
-    const reasons = { interrupted: 'The original runner stopped before a retry outcome was recorded. Inspect the retained outcome before another request.', 'stale-state': 'The failed stage changed before this request was admitted.', 'source-changed': 'The original source checkout changed before this request was admitted.', 'configuration-changed': 'The original builder configuration changed before this request was admitted.', 'retry-failed': 'The retry failed. The original build and remaining stages are retained.' };
-    const text = !fresh(queue) ? 'Refresh for current retry status.' : native?.status === 'blocked' ? native.reason ? reasons[native.reason] : 'The original runner rejected the retry.' : native?.status === 'completed' ? 'The retry finished. The release stages show the actual outcome.' : native?.status === 'deferred' ? 'The retry is waiting for the existing progression and capacity checks.' : native?.status === 'running' ? 'The original runner is retrying the selected failed stage.' : retained?.state === 'uncertain' ? 'The request outcome is uncertain. Refresh to inspect the saved request; no request will be replayed automatically.' : selectedRequest ? 'Waiting for the original runner. Existing progression settings still apply.' : target.recoverySupported !== true ? 'Retry unavailable until the original runner updates.' : 'Retry the original failed stage with its retained source and build.';
-    const card = stageCard(platformLabel(queue) + ' · Recovery', status, text, fresh(queue) && native?.status === 'running');
+    const uncertain = native?.status === 'blocked' && ['interrupted', 'publication-unconfirmed', 'reconciliation-unavailable'].includes(native.reason || '');
+    const status = !fresh(queue) ? 'Retry status unknown' : native ? native.status === 'running' ? 'Retry running' : native.status === 'deferred' ? 'Retry waiting' : native.status === 'completed' ? 'Retry completed' : uncertain ? 'Retry uncertain' : 'Retry rejected' : retained?.state === 'uncertain' ? 'Retry uncertain' : selectedRequest ? 'Retry pending' : 'Failed stage';
+    const reasons = { 'publication-unconfirmed': 'The previous publication is not confirmed. The runner will preserve it for reconciliation.', 'native-work-active': 'Work from the previous attempt is still active. Retry will preserve that work.', 'reconciliation-unavailable': 'The original publication could not be checked. Refresh after reconciliation is available.', interrupted: 'The original runner stopped before a retry outcome was recorded. Inspect the retained outcome before another request.', 'stale-state': 'The failed stage changed before this request was admitted.', 'source-changed': 'The original source checkout changed before this request was admitted.', 'configuration-changed': 'The original builder configuration changed before this request was admitted.', 'retry-failed': 'The retry failed. The original build and remaining stages are retained.' };
+    const text = !fresh(queue) ? 'Refresh for current retry status.' : native?.status === 'blocked' ? native.reason ? reasons[native.reason] : 'The original runner rejected the retry.' : native?.status === 'completed' ? 'The retry finished. The release stages show the actual outcome.' : native?.status === 'deferred' ? 'The retry is waiting for the existing progression and capacity checks.' : native?.status === 'running' ? 'The original runner is retrying the selected failed stage.' : retained?.state === 'uncertain' ? 'The request outcome is uncertain. Refresh to inspect the saved request; no request will be replayed automatically.' : selectedRequest ? 'Waiting for the original runner. Existing progression settings still apply.' : (target.recoverySupported !== true || target.recoveryVersion !== 2) ? 'Retry unavailable until the original runner updates.' : 'Retry the original failed stage with its retained source and build.';
+    const kind = target.stage === 'build' ? 'build' : target.stage?.startsWith('verify-') ? 'workflow' : 'deployment';
+    const card = stageCard(platformLabel(queue) + ' · ' + (target.stage ? stageLabel(target.stage) : 'Recovery'), status, text, fresh(queue) && native?.status === 'running');
     card.setAttribute('role', 'status');
     const requestedAt = native?.requestedAt || (selectionMatches ? request?.requestedAt : undefined);
     if (requestedAt) append(card, element('small', 'Requested ' + date(requestedAt), 'muted'));
     if (failed) {
       append(card, element('small', stageLabel(target.stage!) + ' · ' + short(target.sourceCommit) + ' · Failed ' + date(target.failedAt!), 'muted'));
     }
-    if (failed && target.recoverySupported === true) {
-      const retry = actionButton('Retry failed stage', async () => {
-        if (retainedRetry(target) || !fresh(queue) || target.recoverySupported !== true || !entry?.available || selectionMatches || native?.status === 'running') return;
+    if (failed && target.recoverySupported === true && target.recoveryVersion === 2) {
+      const retry = actionButton('Retry ' + kind, async () => {
+        if (retainedRetry(target) || !fresh(queue) || (target.recoverySupported !== true || target.recoveryVersion !== 2) || !entry?.available || selectionMatches || native?.status === 'running') return;
         const request: RetrySelection = { action: 'retry', requestId: crypto.randomUUID(), targetId: target.id, sourceCommit: target.sourceCommit!, stage: target.stage!, failedAt: target.failedAt! };
         retainRetry(target, { request, state: 'pending' }); message.textContent = ''; render();
         try {
@@ -349,7 +350,7 @@ export function pipelineBrowser(pageRoutes: PipelinePageRoute[], management: typ
           retainRetry(target, { request, state: 'uncertain' });
         } finally { render(); await refresh(); }
       });
-      retry.disabled = !fresh(queue) || needsSignIn || target.recoverySupported !== true || !entry?.available || Boolean(selectedRequest) || native?.status === 'running';
+      retry.disabled = !fresh(queue) || needsSignIn || (target.recoverySupported !== true || target.recoveryVersion !== 2) || !entry?.available || Boolean(selectedRequest) || native?.status === 'running';
       append(card, retry);
       if (target.recoverySupported === true && !entry?.available) append(card, element('small', 'Retry request status is unavailable. Refresh before requesting recovery.', 'muted'));
     }

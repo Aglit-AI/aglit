@@ -34,7 +34,7 @@ function assertCapacity(config) {
   try { return budget.assertBuildCapacity(config); }
   catch (error) { throw Object.assign(error, { capacityReason: error.capacityReason || 'inventory', packageCommandStarted: false }); }
 }
-async function run(command, args, options, config) {
+async function run(command, args, options, config, beforeStart) {
   let admission = assertCapacity(config);
   let child, pressure, closed = false, ready = false, windowsTreeStop, escalation, abort, rejectCommand, pressureAt, forced = false;
   const groupAlive = () => {
@@ -72,6 +72,8 @@ async function run(command, args, options, config) {
     await stop.ready;
     if (pressure) throw pressure;
     admission = assertCapacity(config);
+    beforeStart?.();
+    if (pressure) throw pressure;
     ready = true;
     console.log(JSON.stringify({ kind: 'package-cd-disk-reserve-v1', pid: process.pid, requiredBytes: admission.requiredBytes, guestFreeBytes: admission.volumes.map(volume => volume.freeBytes), originalPhysicalHostFreeBytes: admission.physicalHost?.freeBytes }));
     await new Promise((resolve, reject) => {
@@ -87,6 +89,9 @@ async function run(command, args, options, config) {
     });
   } catch (error) {
     if (error.capacityReason) error.packageCommandStarted = Boolean(child?.pid);
+    // An exited wrapper with a still-live native group cannot admit a retry.
+    if (child?.pid && closed && process.platform !== 'win32' && groupAlive()) error.nativeClosureUnconfirmed = true;
+    error.packageCommandClosed = closed && error.nativeClosureUnconfirmed !== true;
     if (!child && !ready) throw Object.assign(error, { capacityReason: error.capacityReason || 'inventory', packageCommandStarted: false });
     throw error;
   } finally {

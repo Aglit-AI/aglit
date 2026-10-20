@@ -6109,6 +6109,7 @@ components:
         failedAt: { type: string, format: date-time, maxLength: 32 }
         checkedAt: { type: string, format: date-time, maxLength: 32 }
         recoverySupported: { const: true }
+        recoveryVersion: { type: integer, const: 2, description: Attempt-bound retry with native closure and publication reconciliation. }
         recovery: { $ref: '#/components/schemas/PipelinePackageCdRecoveryState' }
     PipelinePackageCdRecoveryChange:
       type: object
@@ -6157,7 +6158,7 @@ components:
         status: { type: string, enum: [running, deferred, completed, blocked] }
         requestedAt: { type: string, format: date-time, maxLength: 32 }
         completedAt: { type: string, format: date-time, maxLength: 32 }
-        reason: { type: string, enum: [interrupted, stale-state, source-changed, configuration-changed, retry-failed] }
+        reason: { type: string, enum: [interrupted, stale-state, source-changed, configuration-changed, retry-failed, publication-unconfirmed, native-work-active, reconciliation-unavailable] }
     PipelinePackageCdRecoveryEntry:
       type: object
       additionalProperties: false

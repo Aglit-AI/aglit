@@ -90,7 +90,7 @@ async function reconcileRecovery({ target, journal, report, now = () => new Date
 /** A remote request supplies only a selector for one already-failed native
  * occurrence. It never supplies a path, command, source override or new target.
  * Retained running claims are uncertain outcomes, never permission to replay. */
-async function consumeRecovery({ request, target, state, signature, sourceCommit, journal, execute, readState, report, now = () => new Date().toISOString() }) {
+async function consumeRecovery({ request, target, state, signature, sourceCommit, journal, execute, readState, report, admit, now = () => new Date().toISOString() }) {
   request = parsePackageCdRecoveryRequest(JSON.stringify(request));
   if (!request) return { retried: false, hold: false };
   const status = (phase, reason, completedAt) => recoveryStatus(request, phase, reason, completedAt);
@@ -114,8 +114,8 @@ async function consumeRecovery({ request, target, state, signature, sourceCommit
   let reason;
   if (request.targetId !== target.id || state.sha !== request.sourceCommit ||
       (existing?.status === 'deferred' ? existing.resume_digest !== resumeDigest(state) :
-        state.phase !== 'attention' || state.stage !== request.stage || state.failedAt !== request.failedAt) ||
-      !['build', ...target.stages].includes(request.stage)) reason = 'stale-state';
+        !['attention', 'build-failed'].includes(state.phase) || state.stage !== request.stage || state.failedAt !== request.failedAt) ||
+      !['build', ...target.stages].includes(request.stage) || state.completedStages?.includes(request.stage)) reason = 'stale-state';
   else if (state.signature !== signature) reason = 'configuration-changed';
   else if (sourceCommit !== request.sourceCommit) reason = 'source-changed';
   const previous = journal.claimed(request);
@@ -130,6 +130,16 @@ async function consumeRecovery({ request, target, state, signature, sourceCommit
     await report(status('blocked', reason, completedAt));
     return { retried: false, hold: reason === 'interrupted' };
   }
+  // A request is an exact retry selector, not proof that an external upload
+  // failed. Observe closure and adapter-native publication before claiming it.
+  // An unadmitted request remains in KV for the same locked owner to observe;
+  // there is no consumed failure claim and no publication may be replayed.
+  const admission = await admit({target, state, request, failureFingerprint:failureKey(request)});
+  if (admission?.allowed !== true) {
+    const reason = ['publication-unconfirmed','native-work-active','reconciliation-unavailable'].includes(admission?.reason) ? admission.reason : 'reconciliation-unavailable';
+    await report(status('blocked', reason, now()));
+    return {retried:false, hold:true};
+  }
   // A deferred claim has admitted no unsettled command. Each real command
   // boundary durably marks running before its native child can be started.
   if (!existing) journal.start(request, state, now());
@@ -142,7 +152,7 @@ async function consumeRecovery({ request, target, state, signature, sourceCommit
       // Best-effort publication cannot delay the fresh command-boundary gate.
       void report(running).catch(() => {});
       return running;
-    });
+    }, admission);
     if (result?.completed === true) outcome = 'completed';
   } catch (error) {
     if (error.recoveryCompleted === true && !error.nativeClosureUnconfirmed) outcome = 'completed';

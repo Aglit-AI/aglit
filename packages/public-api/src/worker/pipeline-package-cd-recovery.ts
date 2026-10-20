@@ -71,8 +71,8 @@ export async function requestPackageCdRecovery(c: Context) {
     const report = parsePackageCdReport(await kv.get(input.key) ?? '');
     const age = Date.now() - Date.parse(report.reportedAt);
     const target = report.targets.find(target => target.id === input.targetId);
-    if (age < 0 || age > Math.max(120000, report.intervalSeconds * 3000) || !target?.recoverySupported ||
-        target.phase !== 'attention' || !sameFailure(input, target) ||
+    if (age < 0 || age > Math.max(120000, report.intervalSeconds * 3000) || !target?.recoverySupported || target.recoveryVersion !== 2 ||
+        !['attention', 'build-failed'].includes(target.phase) || !sameFailure(input, target) || target.completedStages.includes(input.stage) ||
         input.stage !== 'build' && !target.stages?.includes(input.stage)) return c.json({error: 'The original runner or failed selection changed; refresh before retrying'}, 409);
     if (previous && (sameFailure(previous, input) || target.recovery?.requestId !== previous.requestId || ['running', 'deferred'].includes(target.recovery.status) || target.recovery.reason === 'interrupted')) {
       return c.json({error: 'Inspect the original retry outcome before requesting another'}, 409);
