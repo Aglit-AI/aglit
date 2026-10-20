@@ -70,6 +70,6 @@ export async function publicDesktopRelease(platform: 'mac' | 'win') {
   const repo = desktopReleaseRepository();
   // Every check uses the fixed public platform receipt. Missing assets remain
   // unavailable; discovery never falls back to GitHub's REST release inventory.
-  const latest = await text(`${repo}/releases/latest/download/github-release-${platform}.json`, 64 * 1024);
+  const latest = await text(`${repo}/releases/download/updates-${platform}/github-release-${platform}.json`, 64 * 1024);
   return releaseFromReceipt(parseReceipt(JSON.parse(latest)), platform);
 }

@@ -14,6 +14,7 @@ import { createCustomerLocalOsOwner, sameLocalOsSession, type CustomerLocalOsPri
 import { customerLocalSetupStorage, parseCustomerLocalDraft } from './customer-local-setup-storage';
 import { detectCustomerAccounts, type CustomerAccountDetection } from './customer-account-discovery';
 import { copyCustomerGuestAccounts } from './customer-guest-account-copy';
+import { customerCodexCopyState } from './customer-codex-copy-state';
 import { installCustomerGuestLocalOwner } from './customer-guest-local-owner';
 import { bootstrapCustomerGuestNative } from './customer-guest-native-bootstrap';
 import { inspectCustomerHostPlatform } from './customer-host-platform';
@@ -23,20 +24,20 @@ import { requestCustomerGuestNativeValidation } from './customer-guest-native-va
 import {readCustomerMacDownloadObservation} from './customer-download-guest-observation';
 import {installedCustomerGuestBaseline} from './customer-guest-baseline';
 const acceptanceContract=require('../../host-setup-shared/src/contracts/customer-download-native-acceptance.cjs');
-import type { CustomerLocalNativeValidation } from '../../host-setup-shared/src/contracts/customer-local-setup-contract';
+import { customerLocalProviders, customerLocalProviderConnectionSchema, type CustomerLocalNativeValidation } from '../../host-setup-shared/src/contracts/customer-local-setup-contract';
 
 // Internal first-party IPC contract. The read-only task inspection preload does
 // not expose this channel. No principals, file paths or launch commands are inputs.
 export const customerSetupRequestSchema = {
-  actions: ['read-resources', 'save-resources', 'stop-for-resources', 'state', 'save', 'detect-accounts', 'create-vm', 'open-vm-setup', 'vm-instructions', 'enroll-vm', 'activate-vm', 'stop-vm', 'open-devices', 'check-native-setup'] as const,
+  actions: ['read-resources', 'save-resources', 'stop-for-resources', 'state', 'save', 'detect-accounts', 'connect-provider', 'choose-downloaded-factory', 'create-vm', 'open-vm-setup', 'vm-instructions', 'enroll-vm', 'activate-vm', 'stop-vm', 'open-devices', 'check-native-setup'] as const,
   fields: ['action', 'input'] as const,
-  providers: ['codex', 'grok', 'gemini', 'claude'] as const,
-  connectionSources: ['new-login', 'existing-login'] as const,
+  providers: customerLocalProviders,
+  providerConnection: customerLocalProviderConnectionSchema,
 };
 
 export function mountCustomerSetup(deps: {
   storage: Pick<FileStorageManager, 'get' | 'put'>;
-  accounts: Pick<ReturnType<typeof mountCustomerControllerAccounts>, 'list' | 'credential' | 'enrollLocalProvider'>;
+  accounts: Pick<ReturnType<typeof mountCustomerControllerAccounts>, 'list' | 'listExisting' | 'credential' | 'enrollLocalProvider' | 'signInCodex'>;
   guestModels: (input: { enrollment: NativeCustomerGuestEnrollment; sshArgs: readonly string[]; destination: string; signal: AbortSignal;
     assertLive(): Promise<void>; assertOwner(): Promise<unknown>; provider: 'codex' | 'grok' | 'gemini' | 'claude';
     selectedAccountId: string; browserAccountId?: string; employeeName: string; systemPrompt: string; model: string }) => Promise<{ close(): Promise<void>; configuration: Promise<{ agentId: string }> }>;
@@ -68,6 +69,7 @@ export function mountCustomerSetup(deps: {
   };
   const principal = createCustomerLocalOsOwner(app.getPath('userData'), assertRuntime);
   const configuration = customerLocalSetupStorage(deps.storage, principal);
+  const codexCopy = customerCodexCopyState(deps.storage);
   const assertScope = async (owner: CustomerLocalOsPrincipal) => {
     if (!sameLocalOsSession(owner, await principal())) throw new Error('Native setup ownership changed');
   };
@@ -79,13 +81,13 @@ export function mountCustomerSetup(deps: {
       await assertScope(enrollment.owner);
       const assertLive = async () => { await assertScope(owner); await custody.assertLive(enrollment); };
       await installCustomerGuestLocalOwner({ enrollment, sshArgs, destination, signal, assertLive });
-      const setup = await configuration.read();
+      const setup = await configuration.readReady();
       const window = deps.window();
       if (!window || window.isDestroyed()) throw new Error('Open local setup to finish installation');
       if (setup?.providers.length) {
         const decision = await dialog.showMessageBox(window, { type: 'question',
-          title: 'Use your AI accounts?', message: 'Copy your selected AI accounts to this mini computer?',
-          detail: `Copy ${setup.providers.join(', ')} to ${enrollment.options.vmId}. Aglit reads only the standard local login files or exact supported Keychain items, stores an encrypted local copy, and sends it over this mini computer’s verified private connection. Original logins stay unchanged. Credentials never appear here. Separate refresh may require signing in to the provider again.`,
+          title: 'Use Codex?', message: 'Use your selected Codex login in this mini computer?',
+          detail: `For first setup, copy ${setup.providers.join(', ')} to ${enrollment.options.vmId}. If a login was already copied into this mini computer, its original account and normal refresh stay in place; a new host sign-in does not replace it. Aglit reads only the standard local login files or exact supported Keychain items, stores an encrypted local copy, and sends it over this mini computer’s verified private connection. Original logins stay unchanged. Credentials never appear here.`,
           buttons: ['Cancel', 'Copy accounts'], defaultId: 0, cancelId: 0, noLink: true });
         await assertLive(); if (signal.aborted || decision.response !== 1) throw new Error('Account copy cancelled');
         const selected = [];
@@ -93,9 +95,17 @@ export function mountCustomerSetup(deps: {
           const account = await deps.accounts.enrollLocalProvider(owner, provider, signal, assertScope);
           selected.push({ provider, accountId: account.id });
         }
+        const codex = selected.find(account => account.provider === 'codex');
+        if (!codex) throw new Error('Connect Codex before copying the account');
+        // Retain an uncertain attempt before any guest credential write. Neither
+        // cancellation nor a later host sign-in may overwrite that guest account.
+        await codexCopy.record(owner, enrollment.options.vmId, codex.accountId, 'copying');
+        await assertLive();
         await copyCustomerGuestAccounts({ principal: owner, options: enrollment.options,
           guestIp: destination.slice(destination.indexOf('@') + 1), accounts: selected,
           credential: (accountId, provider) => deps.accounts.credential(owner.installationId, accountId, provider), assertLive, signal });
+        await assertLive();
+        await codexCopy.record(owner, enrollment.options.vmId, codex.accountId, 'ready');
       }
       const native = await bootstrapCustomerGuestNative({ enrollment,
         privateIp: destination.slice(destination.indexOf('@') + 1), assertLive, signal,
@@ -111,9 +121,7 @@ export function mountCustomerSetup(deps: {
       if (native.guidedSteps.length > 10 || native.guidedSteps.some(step => typeof step !== 'string' || !step.trim() || step.length > 1000))
         throw new Error('Native setup guidance unavailable');
       nativeGuidance.set(enrollment.options.vmId, Object.freeze([...native.guidedSteps]));
-      if (!setup?.primaryProvider || !setup.model) return {
-        close: async () => {}, configuration: Promise.resolve({ readiness: 'installed' as const }),
-      };
+      if (!setup.primaryProvider || !setup.model) throw new Error('Connect Codex and choose a model before finishing setup');
       const selected = deps.accounts.list(owner.installationId).find(account => account.provider === setup.primaryProvider);
       if (!selected) throw new Error('Selected AI account unavailable');
       const browserAccount = setup.providers.includes('codex')
@@ -150,9 +158,14 @@ export function mountCustomerSetup(deps: {
     const fields = request as Record<string, unknown>;
     if (Object.keys(fields).some(key => !customerSetupRequestSchema.fields.includes(key as 'action' | 'input')) ||
         !customerSetupRequestSchema.actions.some(action => action === fields.action) ||
-        (!['save', 'save-resources', 'enroll-vm'].includes(fields.action as string) && fields.input !== undefined))
+        (!['save', 'save-resources', 'enroll-vm', 'connect-provider'].includes(fields.action as string) && fields.input !== undefined))
       throw new Error('Invalid customer setup request');
     if (fields.action === 'save') parseCustomerLocalDraft(fields.input);
+    if (fields.action === 'connect-provider' && (!fields.input || typeof fields.input !== 'object' || Array.isArray(fields.input) ||
+        Object.keys(fields.input).sort().join(',') !== customerLocalProviderConnectionSchema.required.join(',') ||
+        !customerLocalProviders.some(provider => provider === (fields.input as Record<string, unknown>).provider) ||
+        (fields.input as Record<string, unknown>).source !== customerLocalProviderConnectionSchema.properties.source.const))
+      throw new Error('Invalid Codex sign-in request');
     if (fields.action === 'save-resources') parseCustomerVmResources(fields.input, customerVmResourceLimits(os.cpus().length, os.totalmem()));
     if (fields.action === 'enroll-vm' && (!fields.input || typeof fields.input !== 'object' || Array.isArray(fields.input) ||
         Object.keys(fields.input).join(',') !== 'sshUser' ||
@@ -172,7 +185,8 @@ export function mountCustomerSetup(deps: {
       throw new Error('Mac VM resource changes require native restart recovery');
     }
     if (fields.action === 'state') {
-      const draft = await configuration.read();
+      const saved = await configuration.readStatus();
+      const draft = saved?.draft ?? null;
       let current = await custody.current();
       let validation = current.vmId ? nativeValidation.get(current.vmId) : undefined;
       let result: CustomerLocalNativeValidation | undefined;
@@ -182,22 +196,52 @@ export function mountCustomerSetup(deps: {
       }
       const platform = await inspectCustomerHostPlatform();
       current = await custody.current();
+      const codexAccountCopy = await codexCopy.state(scope, current.vmId);
       await assertOwner();
       if (!current.vmId || nativeValidation.get(current.vmId) !== validation ||
           deps.status().vmId !== current.vmId || deps.status().state === 'stopped') validation = undefined;
       if (validation && result) validation.status = result;
-      const vm = { ...current, runtime: deps.status(),
+      const vm = { ...current, runtime: deps.status(), codexAccountCopy,
         ...(current.vmId && nativeGuidance.has(current.vmId) ? { guidedSteps: nativeGuidance.get(current.vmId) } : {}),
         ...(validation?.status ? { nativeValidation: validation.status } : {}) };
-      return { localSetupAvailable: true, configurationAvailable: true, detectedAccounts, draft, vm, platform };
+      return { localSetupAvailable: true, configurationAvailable: true, requiresConfigurationSave: saved?.requiresSave ?? false,
+        detectedAccounts, draft, vm, platform };
     }
     if (fields.action === 'detect-accounts') {
       const controller = new AbortController(); active.add(controller);
       const abort = () => controller.abort(); window.webContents.once('destroyed', abort);
       try {
         detectedAccounts = await detectCustomerAccounts({ principal: scope, assertLive: assertScope, signal: controller.signal });
+        if (deps.accounts.listExisting(scope.installationId).some(account => account.provider === 'codex'))
+          detectedAccounts = [{ provider: 'codex', status: 'available', source: 'protected-local-login' }];
         await assertOwner(); return { success: true };
       } finally { window.webContents.removeListener('destroyed', abort); active.delete(controller); }
+    }
+    if (fields.action === 'connect-provider') {
+      if (configurationSaving || vmOperationPending || active.size || deps.status().state !== 'stopped')
+        throw new Error('Stop setup before signing in to Codex');
+      vmOperationPending = true;
+      const controller = new AbortController(); active.add(controller);
+      const abort = () => controller.abort(); window.webContents.once('destroyed', abort);
+      try {
+        const current = await custody.current();
+        const assertBeforeCopy = async () => {
+          await assertOwner();
+          if (await codexCopy.state(scope, current.vmId) !== 'not-copied')
+            throw new Error('The mini computer keeps its existing Codex login. Host sign-in is available only before the first account copy.');
+        };
+        await assertBeforeCopy();
+        const decision = await dialog.showMessageBox(window, { type: 'question', title: 'Sign in to Codex',
+          message: 'Sign in with ChatGPT for your mini computer?',
+          detail: 'Aglit uses the installed, verified official Codex app to open OpenAI’s browser sign-in for first setup. The login is stored encrypted for this computer’s user and copied after you approve setup. This does not replace a login already copied into a mini computer. Your existing Codex app login stays unchanged.',
+          buttons: ['Cancel', 'Sign in with ChatGPT'], defaultId: 0, cancelId: 0, noLink: true });
+        await assertOwner();
+        if (controller.signal.aborted || decision.response !== 1) throw new Error('Codex sign-in cancelled');
+        await deps.accounts.signInCodex(scope, controller.signal, async owner => { await assertScope(owner); await assertBeforeCopy(); });
+        await assertOwner();
+        detectedAccounts = [{ provider: 'codex', status: 'available', source: 'protected-local-login' }];
+        return { success: true };
+      } finally { window.webContents.removeListener('destroyed', abort); active.delete(controller); vmOperationPending = false; }
     }
     if (fields.action === 'open-devices') {
       return openCustomerDeviceConsole(assertOwner);
@@ -217,6 +261,13 @@ export function mountCustomerSetup(deps: {
         throw new Error('Mini computer setup changed during validation');
       validation.status = result;
       return { success: true };
+    }
+    if (fields.action === 'choose-downloaded-factory') {
+      if (process.platform !== 'darwin' || configurationSaving || vmOperationPending || active.size || deps.status().state !== 'stopped')
+        throw new Error('Finish the current setup step before choosing a download');
+      vmOperationPending = true;
+      try { const result = await custody.chooseDownloadedFactory(window); await assertOwner(); return result; }
+      finally { vmOperationPending = false; }
     }
     if (fields.action === 'create-vm') {
       if (configurationSaving || vmOperationPending || deps.status().state !== 'stopped')
@@ -261,11 +312,14 @@ export function mountCustomerSetup(deps: {
     }
     if (fields.action === 'activate-vm') {
       if (configurationSaving || vmOperationPending) throw new Error('Wait for the current VM operation to finish');
+      // Reject an incomplete legacy draft before starting the VM or installing apps.
+      await configuration.readReady();
       vmOperationPending = true;
       try { return await deps.startGuest(await custody.options()); }
       finally { vmOperationPending = false; }
     }
     if (fields.action === 'stop-vm') {
+      for (const controller of active) controller.abort();
       let factoryStopped = false; let factoryFailed = false; let failure: unknown; let stopped: unknown;
       try { factoryStopped = await custody.cancelFactorySetup(); } catch (error) { factoryFailed = true; failure = error; }
       // The factory owns the exact VM child; the native controller owns its
@@ -324,9 +378,12 @@ export function mountCustomerSetup(deps: {
       if(!draft?.primaryProvider||!draft.model||!held||deps.status().state!=='ready'||current.configuration?.agentId===undefined)throw Error('Original configured customer runtime required');
       await custody.assertLive(held.enrollment);const result=await held.observation(since,producerSourceCommit,viewer);
       if(result.runtime.agentId!==current.configuration.agentId||nativeValidation.get(current.vmId!)!==held||acceptanceContract.canonical(draft)!==acceptanceContract.canonical(await configuration.read()))throw Error('Original customer configuration changed');
-      const baseline=installedCustomerGuestBaseline(),provenance=held.enrollment.factoryProvenance;
+      const baseline=installedCustomerGuestBaseline(),provenance=held.enrollment.factoryProvenance,vendor=held.enrollment.vendorProvenance;
+      const source=vendor?{setupSource:'official-vendor-image',vendorProvenance:vendor,bootstrapReceiptJson:await custody.readVendorDownloadBootstrap(held.enrollment)}:
+        {factoryArchiveSha256:provenance?.archiveSha256??null,factoryCheckpointSha256:provenance?.checkpointSha256??null};
+      if(nativeValidation.get(current.vmId!)!==held||acceptanceContract.canonical(draft)!==acceptanceContract.canonical(await configuration.read()))throw Error('Original customer configuration changed');
       return {configuration:{draftSha256:acceptanceContract.hash(acceptanceContract.canonical(draft)),nameSha256:acceptanceContract.hash(draft.employeeName),instructionsSha256:acceptanceContract.hash(draft.systemPrompt),provider:draft.primaryProvider,model:draft.model},
-        guest:{vmId:held.enrollment.options.vmId,enrollmentSha256:acceptanceContract.hash(acceptanceContract.canonical({owner:{...held.enrollment.owner,nativeSessionId:null},hostEnrollmentId:held.enrollment.hostEnrollmentId,restoreId:held.enrollment.restoreId,revision:held.enrollment.revision,options:held.enrollment.options,artifact:held.enrollment.artifact,publisherTeamId:held.enrollment.publisherTeamId})),guestOwnerSha256:result.ownerSha256,guestIdentitySha256:result.guestIdentitySha256,providerIdentitySha256:result.providerIdentitySha256,guestSourceCommit:baseline.sourceCommit,guestFingerprint:baseline.baselineFingerprint,modelSelectionSha256:result.selectionSha256,providerAccountSha256:result.accountSha256,configurationSha256:result.configurationSha256,factoryArchiveSha256:provenance?.archiveSha256??null,factoryCheckpointSha256:provenance?.checkpointSha256??null},runtime:{...result.runtime,hostReadStartedAt:result.hostReadStartedAt,hostReadCompletedAt:result.hostReadCompletedAt,guestReadStartedAt:result.guestReadStartedAt,guestReadCompletedAt:result.guestReadCompletedAt},...(result.input?{input:{...result.input,hostReadStartedAt:result.hostReadStartedAt,hostReadCompletedAt:result.hostReadCompletedAt,guestReadStartedAt:result.guestReadStartedAt,guestReadCompletedAt:result.guestReadCompletedAt}}:{})};
+        guest:{vmId:held.enrollment.options.vmId,enrollmentSha256:acceptanceContract.hash(acceptanceContract.canonical({owner:{...held.enrollment.owner,nativeSessionId:null},hostEnrollmentId:held.enrollment.hostEnrollmentId,restoreId:held.enrollment.restoreId,revision:held.enrollment.revision,options:held.enrollment.options,artifact:held.enrollment.artifact,publisherTeamId:held.enrollment.publisherTeamId})),guestOwnerSha256:result.ownerSha256,guestIdentitySha256:result.guestIdentitySha256,providerIdentitySha256:result.providerIdentitySha256,guestSourceCommit:baseline.sourceCommit,guestFingerprint:baseline.baselineFingerprint,modelSelectionSha256:result.selectionSha256,providerAccountSha256:result.accountSha256,configurationSha256:result.configurationSha256,...source},runtime:{...result.runtime,hostReadStartedAt:result.hostReadStartedAt,hostReadCompletedAt:result.hostReadCompletedAt,guestReadStartedAt:result.guestReadStartedAt,guestReadCompletedAt:result.guestReadCompletedAt},...(result.input?{input:{...result.input,hostReadStartedAt:result.hostReadStartedAt,hostReadCompletedAt:result.hostReadCompletedAt,guestReadStartedAt:result.guestReadStartedAt,guestReadCompletedAt:result.guestReadCompletedAt}}:{})};
     },
   };
 }

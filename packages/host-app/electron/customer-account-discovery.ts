@@ -1,13 +1,13 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import os from 'node:os';
 import { createHash } from 'node:crypto';
 import { spawn } from 'node:child_process';
 import { app } from 'electron';
 import type { CustomerLocalOsPrincipal } from './customer-local-os-owner';
+import { customerLocalProviders, type CustomerLocalProvider, type CustomerLocalDetection } from '../../host-setup-shared/src/contracts/customer-local-setup-contract';
 
-export type CustomerLocalProvider = 'codex' | 'claude' | 'grok' | 'gemini';
-export type CustomerAccountDetection = { provider: CustomerLocalProvider; status: 'available' | 'missing' | 'unavailable'; source?: 'default-file' | 'default-keychain' };
+export type { CustomerLocalProvider } from '../../host-setup-shared/src/contracts/customer-local-setup-contract';
+export type CustomerAccountDetection = CustomerLocalDetection;
 
 /** Metadata only. Neither file contents nor keychain passwords are read here. */
 export async function detectCustomerAccounts(deps: {
@@ -24,23 +24,21 @@ export async function detectCustomerAccounts(deps: {
   if (process.platform !== 'darwin' || fs.statSync(home).uid !== process.getuid?.())
     throw new Error('Local account discovery unavailable');
   const file = (provider: CustomerLocalProvider): 'available' | 'missing' | 'unavailable' => {
-    const directory = path.join(home, { codex: '.codex', claude: '.claude', grok: '.grok', gemini: '.gemini' }[provider]);
+    const directory = path.join(home, '.' + provider);
     try {
       const dir = fs.lstatSync(directory);
       if (!dir.isDirectory() || dir.isSymbolicLink() || dir.uid !== process.getuid?.() ||
           (dir.mode & 0o022) || fs.realpathSync(directory) !== directory) return 'unavailable';
-      const stat = fs.lstatSync(path.join(directory, provider === 'claude' ? '.credentials.json' : provider === 'gemini' ? 'oauth_creds.json' : 'auth.json'));
+      const stat = fs.lstatSync(path.join(directory, 'auth.json'));
       return stat.isFile() && !stat.isSymbolicLink() && stat.uid === process.getuid?.() &&
         stat.nlink === 1 && !(stat.mode & 0o077) && stat.size > 0 && stat.size <= 1024 * 1024
         ? 'available' : 'unavailable';
     } catch (error) { return (error as NodeJS.ErrnoException).code === 'ENOENT' ? 'missing' : 'unavailable'; }
   };
-  const keychain = async (provider: 'codex' | 'claude') => {
+  const keychain = async () => {
     await live();
-    const service = provider === 'codex' ? 'Codex Auth' : 'Claude Code-credentials';
-    const account = provider === 'codex'
-      ? 'cli|' + createHash('sha256').update(path.join(home, '.codex')).digest('hex').slice(0, 16)
-      : os.userInfo().username;
+    const service = 'Codex Auth';
+    const account = 'cli|' + createHash('sha256').update(path.join(home, '.codex')).digest('hex').slice(0, 16);
     return new Promise<'available' | 'missing' | 'unavailable'>((resolve) => {
       // Deliberately omit -w and -g: test this exact item's existence only.
       const child = spawn('/usr/bin/security', ['find-generic-password', '-s', service, '-a', account], {
@@ -57,12 +55,12 @@ export async function detectCustomerAccounts(deps: {
     });
   };
   const result: CustomerAccountDetection[] = [];
-  for (const provider of ['codex', 'claude', 'grok', 'gemini'] as const) {
+  for (const provider of customerLocalProviders) {
     await live();
     const fileStatus = file(provider);
     // Match import precedence. Never silently skip an unsafe existing Codex file.
-    if (provider === 'claude' || (provider === 'codex' && fileStatus === 'missing')) {
-      const status = await keychain(provider);
+    if (fileStatus === 'missing') {
+      const status = await keychain();
       if (status !== 'missing') { result.push({ provider, status, ...(status === 'available' ? { source: 'default-keychain' as const } : {}) }); continue; }
     }
     result.push({ provider, status: fileStatus, ...(fileStatus === 'available' ? { source: 'default-file' as const } : {}) });

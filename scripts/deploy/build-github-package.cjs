@@ -62,10 +62,14 @@ function buildInside(packageName,platform,policy='signed',reservation){
    return env.AGLIT_RELEASE_DIR;
   }
   need(!process.env.AGLIT_CUSTOMER_WINDOWS_ALLOW_UNSIGNED_MANAGED);
-  const keys=platform==='mac'?['AGLIT_CUSTOMER_GUEST_BASELINE_MANIFEST','AGLIT_CUSTOMER_FLEET_PUBLIC_KEYS','AGLIT_CUSTOMER_MAC_FACTORY_BUNDLE_MANIFEST','AGLIT_CUSTOMER_RESTORE_HELPER_MANIFEST','APPLE_NOTARY_PROFILE']:['AGLIT_CUSTOMER_WINDOWS_GUEST_BASELINE_MANIFEST','AGLIT_CUSTOMER_FLEET_PUBLIC_KEYS',...(unsigned?[]:['AGLIT_CUSTOMER_WINDOWS_PUBLISHER_SUBJECT','AGLIT_CUSTOMER_WINDOWS_CERTIFICATE_THUMBPRINT'])];
+  const vendor=Object.hasOwn(env,'AGLIT_CUSTOMER_SETUP_SOURCE');
+  need(!vendor||platform==='mac'&&env.AGLIT_CUSTOMER_SETUP_SOURCE==='official-vendor-image');
+  need(!vendor||!Object.hasOwn(env,'AGLIT_CUSTOMER_MAC_FACTORY_BUNDLE_MANIFEST'));
+  need(vendor||!Object.hasOwn(env,'AGLIT_CUSTOMER_VENDOR_BOOTSTRAP_MANIFEST'));
+  const keys=platform==='mac'?['AGLIT_CUSTOMER_GUEST_BASELINE_MANIFEST','AGLIT_CUSTOMER_FLEET_PUBLIC_KEYS',vendor?'AGLIT_CUSTOMER_VENDOR_BOOTSTRAP_MANIFEST':'AGLIT_CUSTOMER_MAC_FACTORY_BUNDLE_MANIFEST','AGLIT_CUSTOMER_RESTORE_HELPER_MANIFEST','APPLE_NOTARY_PROFILE']:['AGLIT_CUSTOMER_WINDOWS_GUEST_BASELINE_MANIFEST','AGLIT_CUSTOMER_FLEET_PUBLIC_KEYS',...(unsigned?[]:['AGLIT_CUSTOMER_WINDOWS_PUBLISHER_SUBJECT','AGLIT_CUSTOMER_WINDOWS_CERTIFICATE_THUMBPRINT'])];
   for(const key of keys)need(typeof env[key]==='string'&&env[key].length>0);
   const controller=outputs.controllerOutput;
-  const schema=require('./customer-controller-entry.schema.json');
+  const schema=require(vendor?'./customer-controller-entry-v2.schema.json':'./customer-controller-entry.schema.json');
   const entry=Object.fromEntries(Object.entries(schema.properties).map(([key,rule])=>[key,key==='sourceCommit'?source:key==='version'?version:rule.const]));
   const entryPath=path.join(workspace,'customer-controller-entry.json');fs.writeFileSync(entryPath,JSON.stringify(entry),{flag:'wx',mode:0o600});
   Object.assign(env,{AGLIT_CUSTOMER_ENTRY_MANIFEST:entryPath,AGLIT_CUSTOMER_CONTROLLER_BUILD:path.join(controller,'customer-controller-build.json'),AGLIT_CUSTOMER_OUTPUT_DIR:outputs.customerOutput});

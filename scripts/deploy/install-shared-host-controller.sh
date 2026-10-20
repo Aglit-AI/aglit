@@ -220,7 +220,12 @@ admit(){
  /usr/sbin/spctl --assess --type execute --verbose=2 "$app" >"$stage/gatekeeper.txt" 2>&1 || fail 'Gatekeeper admission failed'
  /usr/bin/grep -F 'source=Notarized Developer ID' "$stage/gatekeeper.txt" >/dev/null || fail 'Notarized Developer ID required'
  entry="$app/Contents/Resources/customer-host-entry.json"
- [ "$(/usr/bin/plutil -extract kind raw -o - "$entry")" = aglit-customer-controller-entry-v1 ] && [ "$(/usr/bin/plutil -extract sourceCommit raw -o - "$entry")" = "$source" ] && [ "$(/usr/bin/plutil -extract version raw -o - "$entry")" = "$version" ] || fail 'Actual thin controller source mismatch'
+ case "$(/usr/bin/plutil -extract kind raw -o - "$entry")" in
+  aglit-customer-controller-entry-v1) ;;
+  aglit-customer-controller-entry-v2) [ "$flavor" != managed-existing-vm ] && [ "$(/usr/bin/plutil -extract setupSource raw -o - "$entry")" = official-vendor-image ] || fail 'Official vendor setup entry required' ;;
+  *) fail 'Actual thin controller entry mismatch' ;;
+ esac
+ [ "$(/usr/bin/plutil -extract sourceCommit raw -o - "$entry")" = "$source" ] && [ "$(/usr/bin/plutil -extract version raw -o - "$entry")" = "$version" ] || fail 'Actual thin controller source mismatch'
  if [ "$flavor" = managed-existing-vm ]; then [ "$(/usr/bin/plutil -extract buildFlavor raw -o - "$entry")" = managed-existing-vm ] || fail 'Managed artifact entry flavor mismatch'; else ! /usr/bin/plutil -extract buildFlavor raw -o - "$entry" >/dev/null 2>&1 || fail 'Customer artifact entry flavor mismatch'; fi
  [ "$(/usr/bin/plutil -extract CFBundleShortVersionString raw -o - "$app/Contents/Info.plist")" = "$version" ] || fail 'Installed bundle version mismatch'
 }
@@ -321,7 +326,12 @@ admit "$stage/candidate.app"
 if [ -e "$target" ]; then quiesce; fi
 [ "$(hash "$installer")" = "$expected" ] || fail 'Installer changed during preparation'
 if [ -e "$target" ]; then
- [ -d "$target" ] && [ "$(/usr/bin/plutil -extract kind raw -o - "$target/Contents/Resources/customer-host-entry.json")" = aglit-customer-controller-entry-v1 ] || fail 'Existing non-controller app preserved'
+ [ -d "$target" ] || fail 'Existing non-controller app preserved'
+ case "$(/usr/bin/plutil -extract kind raw -o - "$target/Contents/Resources/customer-host-entry.json")" in
+  aglit-customer-controller-entry-v1) ;;
+  aglit-customer-controller-entry-v2) [ "$flavor" != managed-existing-vm ] && [ "$(/usr/bin/plutil -extract setupSource raw -o - "$target/Contents/Resources/customer-host-entry.json")" = official-vendor-image ] || fail 'Existing non-controller app preserved' ;;
+  *) fail 'Existing non-controller app preserved' ;;
+ esac
  /bin/mv "$target" "$stage/previous.app"; moved=1
  if [ "$currentFactory" = 1 ]; then factoryHelper="$stage/previous.app/Contents/Resources/customer-tart-lifetime"; fi
 fi

@@ -17,7 +17,7 @@ function superviseBuildLease({child,job,api,completeNative,config,onCapacityPres
   if(closed||completed||lost||pending)return;
   if(capacityFailure){send('pipeline-build-capacity-failed',{capacityReason:capacityFailure.capacityReason});return;}
   if(!capacityReady)return;pending=true;const sentAt=Date.now();
-  try{await api({action:job.action==='resource-release'?'authorize':'heartbeat',jobId:job.id,lease:job.lease});
+  try{await api({action:'heartbeat',jobId:job.id,lease:job.lease});
    if(!closed&&!completed&&!lost&&!capacityFailure){lastConfirmed=sentAt;send('pipeline-build-lease-confirmed');}
   }catch(error){if([401,403,409].includes(error.status)||Date.now()-lastConfirmed>=60000)fail();}
   finally{pending=false;}

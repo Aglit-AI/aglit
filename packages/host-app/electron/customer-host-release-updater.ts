@@ -76,7 +76,7 @@ export async function publicHostRelease(platform: 'mac' | 'win', selectedReposit
   const repository = publicReleaseUrl('host-app', selectedRepository);
   // Every check uses the fixed public platform receipt. Missing assets remain
   // unavailable; discovery never falls back to GitHub's REST release inventory.
-  const latest = await text(`${repository}/releases/latest/download/github-release-${platform}.json`, 64 * 1024);
+  const latest = await text(`${repository}/releases/download/updates-${platform}/github-release-${platform}.json`, 64 * 1024);
   return releaseFromReceipt(parseReceipt(JSON.parse(latest)), platform, repository);
 }
 

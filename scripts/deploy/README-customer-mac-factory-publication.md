@@ -84,7 +84,7 @@ with the catalog, exact admitted native helpers, build-only bundle manifest and
 receipt. All four catalog proof references use the actual complete checkpoint's
 SHA-256: that checkpoint contains the enrollment, first/cold GUI, SecureToken and
 volume-owner evidence. No independent proof or runtime-readiness claim is invented.
-The read-only CLI uses the existing heavy-work lease and low-resource runner. It neither
+The read-only CLI uses the existing work wrapper and low-resource runner. It neither
 starts a VM nor modifies or deletes any original input.
 
 The handler reads at most 256 KiB of manifest data and streams one GitHub asset body at a

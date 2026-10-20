@@ -19,12 +19,30 @@ function matches(rule,value,root=rule){
 }
 function event(value){
  need(schema.oneOf.filter(branch=>matches(branch,value,schema)).length===1);
+ if(value.kind==='aglit-customer-native-product-event-v2')vendorGuest(value.payload);
  const {eventSha256,...observed}=value;need(hash(canonical(observed))===eventSha256);
  return Object.freeze(value);
 }
 function createEvent(name,payload,sequence,previousSha256){
- const observed={kind:'aglit-customer-native-product-event-v1',event:name,sequence,previousSha256,observedAt:Date.now(),payload};
+ const observed={kind:name==='guest'&&payload.setupSource==='official-vendor-image'?'aglit-customer-native-product-event-v2':'aglit-customer-native-product-event-v1',event:name,sequence,previousSha256,observedAt:Date.now(),payload};
  return event({...observed,eventSha256:hash(canonical(observed))});
+}
+function vendorGuest(payload){
+ const branch=schema.oneOf.find(value=>value.properties.kind.const==='aglit-customer-native-product-event-v2');
+ need(matches(branch.properties.payload,payload,schema));
+ let receipt;try{receipt=JSON.parse(payload.bootstrapReceiptJson);}catch{need(false);}
+ need(matches(schema.$defs.vendorBootstrapReceipt,receipt,schema)&&JSON.stringify(receipt)===payload.bootstrapReceiptJson);
+ // The exact source-owned serialized receipt is hashed before the event journal
+ // canonicalizes objects. No reconstructed factory/IPSW receipt is accepted.
+ const provenance=payload.vendorProvenance;
+ need(hash(payload.bootstrapReceiptJson)===provenance.bootstrapReceiptSha256&&payload.vmId===provenance.vmId&&
+  receipt.vmId===payload.vmId&&receipt.imageDigest===provenance.imageDigest&&receipt.actualGuestUuid===provenance.guestUuid&&
+  receipt.actualMac===receipt.expectedMac&&receipt.actualSerial===receipt.expectedSerial);
+ return{kind:'aglit-native-vendor-image-dependency-v1',setupSource:'official-vendor-image',
+  repository:'ghcr.io/cirruslabs/macos-tahoe-base',imageDigest:provenance.imageDigest,
+  provenanceSha256:hash(canonical(provenance)),bootstrapReceiptSha256:provenance.bootstrapReceiptSha256,
+  guestUuid:receipt.actualGuestUuid,guestGeneratedUid:receipt.guestGeneratedUid,actualMac:receipt.actualMac,
+  actualSerial:receipt.actualSerial,sshHostFingerprint:receipt.sshHostFingerprint};
 }
 function chain(values){
  need(Array.isArray(values)&&values.length>=1&&values.length<=256);let previous=null;
@@ -45,8 +63,10 @@ function complete(values){
   need(viewer.payload.framesDecodedAfter>viewer.payload.framesDecodedBefore&&viewer.payload.firstFrameSha256!==viewer.payload.secondFrameSha256&&viewer.payload.firstDecodedFrameSha256!==viewer.payload.secondDecodedFrameSha256&&input.payload.sessionId===viewer.payload.chatSessionId&&input.payload.webRtcSessionId===viewer.payload.webRtcSessionId&&input.payload.streamId===viewer.payload.streamId&&input.payload.dispatchedAt>=viewer.payload.createdAt&&input.payload.dispatchedAt<=input.payload.guestReadCompletedAt&&input.payload.hostReadCompletedAt<=input.observedAt&&viewer.payload.connectedObservedAt>=run[0].payload.startedAt&&viewer.payload.connectedObservedAt<=viewer.observedAt);
   for(const value of [runtime,input]){const p=value.payload;need(p.hostReadStartedAt<=p.hostReadCompletedAt&&p.hostReadCompletedAt<=value.observedAt&&p.guestReadStartedAt<=p.guestReadCompletedAt&&p.hostReadCompletedAt-p.hostReadStartedAt<=120000&&p.guestReadCompletedAt-p.guestReadStartedAt<=120000);}
   need(runtime.payload.provider===configured.payload.provider&&runtime.payload.model===configured.payload.model);
-  const persistence=canonical({configuration:configured.payload,guest:Object.fromEntries(['vmId','guestIdentitySha256','providerIdentitySha256','guestSourceCommit','guestFingerprint','configurationSha256','factoryArchiveSha256','factoryCheckpointSha256'].map(key=>[key,guest.payload[key]]))});if(initial===undefined)initial=persistence;else need(initial===persistence);
+  const vendor=guest.kind==='aglit-customer-native-product-event-v2';
+  if(vendor)need(configured.payload.provider==='codex'&&runtime.payload.provider==='codex');
+  const persistence=canonical({configuration:configured.payload,guest:Object.fromEntries(['vmId','guestIdentitySha256','providerIdentitySha256','guestSourceCommit','guestFingerprint','configurationSha256',...(vendor?['setupSource','vendorProvenance','bootstrapReceiptJson']:['factoryArchiveSha256','factoryCheckpointSha256'])].map(key=>[key,guest.payload[key]]))});if(initial===undefined)initial=persistence;else need(initial===persistence);
  }
  return values;
 }
-module.exports={schema,hash,canonical,matches,event,createEvent,chain,complete};
+module.exports={schema,hash,canonical,matches,event,createEvent,chain,complete,vendorGuest};

@@ -1,5 +1,36 @@
 # Host and Desktop continuous releases
 
+## Native Mac Host inputs
+
+The full customer Mac Host queue uses its own dedicated checkout, package
+`packages/host-app`, platform `darwin`, and stages
+`["canary", "verify-canary", "default", "verify-production"]`. Its
+`nativeBuildInput` is an absolute path to an owner-held private JSON file matching
+`packages/pipeline-app/scripts/package-cd-host-mac.schema.json`. It contains only
+the existing Keychain notary profile name and actual path/SHA-256 pins for the
+guest baseline, fleet public keys, qualified factory bundle and signed restore
+helper manifests. The optional fifth input, `AGLIT_CUSTOMER_MAC_GUEST_ARCHIVE`,
+pins the actual public guest ZIP matching the baseline. This lets the ordinary
+signed Host include that ZIP without requiring its public URL to exist yet.
+
+The runner waits before fetching source or installing dependencies when this
+file or its genuine qualified resources are unavailable. It never creates a
+factory catalog, replaces qualification receipts, selects the managed existing-VM
+flavor, or substitutes environment markers for native custody. Resource names
+are closed; arbitrary environment settings are rejected. Real input and sibling
+resource hashes are checked again before each Host dependency/build command.
+The ordinary builder still independently admits native signatures, qualification,
+privacy, bundled ZIP contents, copied resources and notarization.
+
+Only this target uses the existing frozen Host importer projection. Its own
+store uses native clone import with lifecycle hooks disabled; the pinned
+Electron installer is the explicit checksum-verified runtime-resource step.
+The runner needs its own exact frozen `yaml` build parser. Host input settings
+are passed to the Host build, preserving the other targets' environments and
+normal publication/cohort checks. Changing a running runner's source or stopping
+active builds is not an installation shortcut: replace its registration only
+at the existing idle/native-owner boundary.
+
 Each native platform has a dedicated checkout in the serial package queue.
 `pnpm run build` packages once. `pnpm run deploy` uploads only that build to the
 package's public GitHub release repository and waits for the existing independent
@@ -105,6 +136,22 @@ privacy check or publication gate is substituted by this parser bootstrap.
 Candidates are verified private prereleases in `Aglit-AI/monorepo`, staged with the native builder's existing source-repository authority. The builder uploads a private draft, verifies its exact inventory/digests, then finalizes it as a private prerelease with `--latest=false`; this makes it readable by the workflow's existing contents-read token without exposing any bytes publicly. The unchanged publication workflow uses its existing `GITHUB_TOKEN` for source-repository reads and private candidate downloads; public release writes use its existing `RELEASE_REPO_TOKEN`. No credentials are copied or new grants required. An explicit private candidate HTTP 404 may select an older manually staged public candidate; permission errors and unknown outcomes fail closed.
 
 The workflow independently inspects the downloaded bytes before any public write. The first platform creates a new public version draft, uploads the exact inspected inventory, verifies all asset sizes/digests including receipt and updater metadata, then publishes it. The second platform appends only its disjoint assets, with its receipt last. Exact already-published bytes can be reused; changed bytes or existing incomplete drafts are held. Private candidates, unfinished private drafts and uncertain public drafts remain for inspection on failure and are never overwritten or deleted automatically.
+
+After independent inspection, the publisher checks the authenticated current
+master again before its first public mutation. The frozen package's workspace
+dependency graph and native producer inputs select relevant paths. A newer
+relevant tree change holds the old candidate; repository guidance and changes
+outside that package's inputs do not. Comparing the two trees also permits a
+revert with no net input change. Unknown source ancestry, a changing head or a
+capped GitHub comparison fails closed. GitHub's comparison supplies at most
+300 changed files, so a 300-file result cannot prove freshness.
+
+The existing package-wide workflow serialization stays in place across both
+platforms and channels. Once this check admits the first write, the publisher
+finishes that platform's exact asset group and receipt without interrupting it
+for later source changes. An exact platform already published at that version
+still uses the original immutable-byte reconciliation path; it performs no new
+public mutation and does not need another freshness admission.
 
 ## Canary before stable
 

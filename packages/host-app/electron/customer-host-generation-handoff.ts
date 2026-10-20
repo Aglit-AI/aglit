@@ -14,7 +14,7 @@ const selector='--aglit-host-generation-standby=';
 const prefix='AGLIT_HOST_GENERATION:';
 const matches=(a:string,b:string)=>{const left=Buffer.from(a),right=Buffer.from(b);return left.length===right.length&&timingSafeEqual(left,right);};
 const frame=(raw:string):unknown=>parseFactoryJson(raw);
-const entrySource=(resources:string)=>{const entry=JSON.parse(generationRead(path.join(resources,'customer-host-entry.json'),16384).toString('utf8'));if(entry.kind!=='aglit-customer-controller-entry-v1'||typeof entry.sourceCommit!=='string'||!/^[a-f0-9]{40}$/.test(entry.sourceCommit))throw hostGenerationDenied();return entry.sourceCommit as string;};
+const entrySource=(resources:string)=>{const entry=JSON.parse(generationRead(path.join(resources,'customer-host-entry.json'),16384).toString('utf8'));if(!((entry.kind==='aglit-customer-controller-entry-v1'&&entry.hostUpdateProtocol==='warm-generation-v1')||(entry.kind==='aglit-customer-controller-entry-v2'&&entry.hostUpdateProtocol==='warm-generation-v2'&&entry.setupSource==='official-vendor-image'))||typeof entry.sourceCommit!=='string'||!/^[a-f0-9]{40}$/.test(entry.sourceCommit))throw hostGenerationDenied();return entry.sourceCommit as string;};
 function record(file:string,value:unknown){const fd=fs.openSync(file,fs.constants.O_WRONLY|fs.constants.O_CREAT|fs.constants.O_EXCL|(fs.constants.O_NOFOLLOW||0),0o600);try{fs.writeFileSync(fd,JSON.stringify(value)+'\n');fs.fsyncSync(fd);}finally{fs.closeSync(fd);}}
 function environment():NodeJS.ProcessEnv{
   const env:NodeJS.ProcessEnv={NODE_ENV:'production',PATH:process.platform==='darwin'?'/usr/bin:/bin:/usr/sbin:/sbin':path.win32.join(process.env.SystemRoot!,'System32')};
@@ -39,7 +39,7 @@ function assertActivatedCurrent(profile:string,current:ReturnType<typeof current
   const proof=parseHostGenerationReady(JSON.parse(generationPrivateRead(path.join(generationDirectoryFor(profile,value.sourceCommit),'active-'+value.requestId+'.json')).toString('utf8')));
   const pending=path.join(profile,'host-generation-pending.json'),completed=path.join(generationDirectoryFor(profile,value.sourceCommit),'completed-'+value.requestId+'.json');
   const ticket=parseHostGenerationTicket(JSON.parse(generationPrivateRead(fs.existsSync(pending)?pending:completed).toString('utf8')));
-  if(proof.phase!=='active'||proof.requestId!==value.requestId||proof.sourceCommit!==value.sourceCommit||proof.receiptSha256!==value.receiptSha256||proof.resourcesSha256!==value.resourcesSha256||proof.identitySha256!==value.identitySha256||proof.accountSha256!==value.accountSha256||proof.accountState!==value.accountState||proof.pid!==value.pid||proof.birth!==value.birth||ticket.requestId!==value.requestId||ticket.sourceCommit!==value.sourceCommit||!matches(proof.capability,ticket.capability))throw hostGenerationDenied();
+  if(proof.kind!==(value.kind==='aglit-host-generation-current-v2'?'aglit-host-generation-ready-v2':'aglit-host-generation-ready-v1')||ticket.kind!==(value.kind==='aglit-host-generation-current-v2'?'aglit-host-generation-ticket-v2':'aglit-host-generation-ticket-v1')||proof.phase!=='active'||proof.requestId!==value.requestId||proof.sourceCommit!==value.sourceCommit||proof.receiptSha256!==value.receiptSha256||proof.resourcesSha256!==value.resourcesSha256||proof.identitySha256!==value.identitySha256||proof.accountSha256!==value.accountSha256||proof.accountState!==value.accountState||proof.pid!==value.pid||proof.birth!==value.birth||ticket.requestId!==value.requestId||ticket.sourceCommit!==value.sourceCommit||!matches(proof.capability,ticket.capability))throw hostGenerationDenied();
 }
 
 /** Called before ready/profile locking. A public selector grants no authority:
@@ -70,11 +70,11 @@ export async function prepareHostGenerationStandby(app:App,profile:string):Promi
   const session=parseHostGenerationSession(frame(await next()));
   if(session.requestId!==requestId||!matches(session.capability,ticket.capability)||session.accountSha256!==ticket.accountSha256||session.accountState!==ticket.accountState)throw hostGenerationDenied();
   let active=false;
-  const send=(phase:'standby'|'active',birth:string)=>{const proof:HostGenerationReady={kind:'aglit-host-generation-ready-v1',requestId,capability:ticket.capability,sourceCommit:source,receiptSha256:ticket.receiptSha256,resourcesSha256:ticket.resourcesSha256,identitySha256:ticket.identitySha256,accountSha256:ticket.accountSha256,accountState:ticket.accountState,pid:process.pid,birth,phase};process.stdout.write(prefix+JSON.stringify(proof)+'\n');};
+  const send=(phase:'standby'|'active',birth:string)=>{const proof:HostGenerationReady={kind:ticket.kind==='aglit-host-generation-ticket-v2'?'aglit-host-generation-ready-v2':'aglit-host-generation-ready-v1',requestId,capability:ticket.capability,sourceCommit:source,receiptSha256:ticket.receiptSha256,resourcesSha256:ticket.resourcesSha256,identitySha256:ticket.identitySha256,accountSha256:ticket.accountSha256,accountState:ticket.accountState,pid:process.pid,birth,phase};process.stdout.write(prefix+JSON.stringify(proof)+'\n');};
   return{ticket,active:()=>active,restoreSession:(target)=>restoreHostConsoleSession(target,session),async activate(deps){
     await deps.ready();if(await deps.identity()!==ticket.identitySha256)throw hostGenerationDenied();const birth=await generationProcess(process.pid,generationExecutable(profile,source));send('standby',birth);
     const decision=parseHostGenerationDecision(frame(await next(20*60*1000)));
-    if(decision.requestId!==requestId||!matches(decision.capability,ticket.capability)||decision.action!=='commit')throw hostGenerationDenied();
+    if(decision.kind!==(ticket.kind==='aglit-host-generation-ticket-v2'?'aglit-host-generation-decision-v2':'aglit-host-generation-decision-v1')||decision.requestId!==requestId||!matches(decision.capability,ticket.capability)||decision.action!=='commit')throw hostGenerationDenied();
     const committed=currentGeneration(profile)?.value;
     if(!committed||committed.requestId!==requestId||committed.sourceCommit!==source||committed.receiptSha256!==ticket.receiptSha256||committed.resourcesSha256!==ticket.resourcesSha256||committed.identitySha256!==ticket.identitySha256||committed.accountSha256!==ticket.accountSha256||committed.accountState!==ticket.accountState||committed.pid!==process.pid||committed.birth!==birth)throw hostGenerationDenied();
     await deps.ready();if(await deps.identity()!==ticket.identitySha256||await generationProcess(ticket.previousPid,previous)!==ticket.previousBirth||!app.requestSingleInstanceLock())throw hostGenerationDenied();
@@ -95,8 +95,9 @@ export async function handoffHostGeneration(deps:{app:App;profile:string;resourc
   if(!before&&generationCanonical(previousExecutable)!==generationCanonical(originalExecutable(deps.profile,previousSource,deps.app)))throw hostGenerationDenied();
   const pending=path.join(deps.profile,'host-generation-pending.json');
   if(fs.existsSync(pending))throw hostGenerationDenied();
-  await admitGeneration(deps.profile,deps.sourceCommit,deps.receiptSha256,deps.resourcesSha256);
-  const ticket=parseHostGenerationTicket({kind:'aglit-host-generation-ticket-v1',mode:deps.mode,requestId:randomUUID(),capability:randomBytes(32).toString('hex'),sourceCommit:deps.sourceCommit,version:deps.version,receiptSha256:deps.receiptSha256,resourcesSha256:deps.resourcesSha256,previousSource,previousPid:process.pid,previousBirth:await generationProcess(process.pid,previousExecutable),identitySha256:await deps.identity(),...await deps.account()});
+  const targetReceipt=await admitGeneration(deps.profile,deps.sourceCommit,deps.receiptSha256,deps.resourcesSha256);
+  if(targetReceipt.hostUpdateProtocol!==(deps.mode==='vendor-customer'?'warm-generation-v2':'warm-generation-v1'))throw hostGenerationDenied();
+  const ticket=parseHostGenerationTicket({kind:deps.mode==='vendor-customer'?'aglit-host-generation-ticket-v2':'aglit-host-generation-ticket-v1',mode:deps.mode,requestId:randomUUID(),capability:randomBytes(32).toString('hex'),sourceCommit:deps.sourceCommit,version:deps.version,receiptSha256:deps.receiptSha256,resourcesSha256:deps.resourcesSha256,previousSource,previousPid:process.pid,previousBirth:await generationProcess(process.pid,previousExecutable),identitySha256:await deps.identity(),...await deps.account()});
   record(pending,ticket);
   await deps.prepareNative?.(ticket);
   const child=spawn(generationExecutable(deps.profile,deps.sourceCommit),[selector+ticket.requestId],{env:environment(),stdio:['pipe','pipe','pipe'],windowsHide:true}) as ChildProcessWithoutNullStreams;
@@ -110,7 +111,7 @@ export async function handoffHostGeneration(deps:{app:App;profile:string;resourc
     await deps.assertOwner();const session=await deps.session(ticket.requestId,ticket.capability,{accountState:ticket.accountState,accountSha256:ticket.accountSha256});child.stdin.write(prefix+JSON.stringify(session)+'\n');for(const cookie of session.cookies)cookie.value='';session.cookies.length=0;
     const ready=parseHostGenerationReady(frame(await next(20*60*1000)));
     const verify=async(proof:HostGenerationReady,phase:'standby'|'active')=>{
-      if(proof.phase!==phase||proof.requestId!==ticket.requestId||!matches(proof.capability,ticket.capability)||proof.sourceCommit!==ticket.sourceCommit||proof.receiptSha256!==ticket.receiptSha256||proof.resourcesSha256!==ticket.resourcesSha256||proof.identitySha256!==ticket.identitySha256||proof.accountSha256!==ticket.accountSha256||proof.accountState!==ticket.accountState||proof.pid!==child.pid||proof.birth!==await generationProcess(proof.pid,generationExecutable(deps.profile,ticket.sourceCommit))||child.exitCode!==null)throw hostGenerationDenied();
+      if(proof.kind!==(ticket.kind==='aglit-host-generation-ticket-v2'?'aglit-host-generation-ready-v2':'aglit-host-generation-ready-v1')||proof.phase!==phase||proof.requestId!==ticket.requestId||!matches(proof.capability,ticket.capability)||proof.sourceCommit!==ticket.sourceCommit||proof.receiptSha256!==ticket.receiptSha256||proof.resourcesSha256!==ticket.resourcesSha256||proof.identitySha256!==ticket.identitySha256||proof.accountSha256!==ticket.accountSha256||proof.accountState!==ticket.accountState||proof.pid!==child.pid||proof.birth!==await generationProcess(proof.pid,generationExecutable(deps.profile,ticket.sourceCommit))||child.exitCode!==null)throw hostGenerationDenied();
       await deps.assertOwner();if(JSON.stringify(await deps.account())!==JSON.stringify({accountState:ticket.accountState,accountSha256:ticket.accountSha256}))throw hostGenerationDenied();if(phase==='active'&&deps.assertTransferred)await deps.assertTransferred();else if(await deps.identity()!==ticket.identitySha256)throw hostGenerationDenied();
       if(!generationRead(path.join(deps.resourcesPath,'customer-host-entry.json'),16384).equals(previousEntry)||await generationProcess(process.pid,previousExecutable)!==ticket.previousBirth)throw hostGenerationDenied();
     };
@@ -119,14 +120,14 @@ export async function handoffHostGeneration(deps:{app:App;profile:string;resourc
     // From the first possible native/catalog write onward, an exception is
     // uncertain transfer and must never reactivate the incumbent's authority.
     committed=true;await deps.commitNative?.(ticket,ready);
-    commitGeneration(deps.profile,{kind:'aglit-host-generation-current-v1',requestId:ticket.requestId,sourceCommit:ticket.sourceCommit,version:ticket.version,receiptSha256:ticket.receiptSha256,resourcesSha256:ticket.resourcesSha256,previousSource,identitySha256:ticket.identitySha256,accountSha256:ticket.accountSha256,accountState:ticket.accountState,pid:ready.pid,birth:ready.birth},before?.bytes);
+    commitGeneration(deps.profile,{kind:ticket.kind==='aglit-host-generation-ticket-v2'?'aglit-host-generation-current-v2':'aglit-host-generation-current-v1',requestId:ticket.requestId,sourceCommit:ticket.sourceCommit,version:ticket.version,receiptSha256:ticket.receiptSha256,resourcesSha256:ticket.resourcesSha256,previousSource,identitySha256:ticket.identitySha256,accountSha256:ticket.accountSha256,accountState:ticket.accountState,pid:ready.pid,birth:ready.birth},before?.bytes);
     deps.app.releaseSingleInstanceLock();
-    child.stdin.write(prefix+JSON.stringify({kind:'aglit-host-generation-decision-v1',requestId:ticket.requestId,capability:ticket.capability,action:'commit'})+'\n');
+    child.stdin.write(prefix+JSON.stringify({kind:ticket.kind==='aglit-host-generation-ticket-v2'?'aglit-host-generation-decision-v2':'aglit-host-generation-decision-v1',requestId:ticket.requestId,capability:ticket.capability,action:'commit'})+'\n');
     const active=parseHostGenerationReady(frame(await next()));await verify(active,'active');
     record(path.join(generationDirectoryFor(deps.profile,ticket.sourceCommit),'active-'+ticket.requestId+'.json'),active);
     child.stdin.end();child.stdout.removeAllListeners('data');child.stdout.resume();child.unref();await deps.retire();return'applying';
   }catch(error){
-    if(!committed){release?.();child.stdin.end(prefix+JSON.stringify({kind:'aglit-host-generation-decision-v1',requestId:ticket.requestId,capability:ticket.capability,action:'abort'})+'\n');}
+    if(!committed){release?.();child.stdin.end(prefix+JSON.stringify({kind:ticket.kind==='aglit-host-generation-ticket-v2'?'aglit-host-generation-decision-v2':'aglit-host-generation-decision-v1',requestId:ticket.requestId,capability:ticket.capability,action:'abort'})+'\n');}
     // After catalog commit, old authority stays reserved. Neither an uncertain
     // candidate nor an old quiescent process may be silently replayed/killed.
     throw error;

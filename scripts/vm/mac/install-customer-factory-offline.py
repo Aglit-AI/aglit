@@ -28,6 +28,21 @@ PREPARATION_SCHEMA = HERE / "customer-factory-preparation.schema.json"
 PREPARATION_SOURCES = ("prepare-customer-factory.cjs", "clone-customer-restore.c",
                        "customer-factory-input.schema.json", PREPARATION_SCHEMA.name,
                        "customer-factory-qualification/build-supervision.cjs")
+PREPARATION_V2_IMPORTS = (
+    "scripts/vm/mac/customer-factory-qualification/capacity.cjs",
+    "scripts/vm/mac/customer-factory-qualification/build-contract.cjs",
+    "scripts/vm/mac/customer-factory-qualification/build-input.schema.json",
+    "scripts/vm/mac/customer-factory-qualification/input.schema.json",
+    "scripts/vm/mac/customer-factory-qualification/input-shared-admin-v1.schema.json",
+    "scripts/vm/mac/customer-desktop-signing.schema.json",
+    "scripts/deploy/customer-controller-restore.schema.json",
+    "scripts/deploy/customer-mac-factory-bundle.cjs",
+    "scripts/deploy/customer-mac-factory-bundle.schema.json",
+    "packages/desktop-app/electron/customer-mac-factory-consumer.schema.json",
+    "packages/host-app/electron/customer-mac-factory-consumer-v3.schema.json",
+)
+PREPARATION_V3_IMPORTS = ("scripts/vm/mac/customer-factory-input-v3.schema.json",)
+PREPARATION_V4_IMPORTS = ("scripts/vm/mac/customer-factory-input-v4.schema.json",)
 SOURCE_FILES = [Path(__file__).name, SCHEMA.name, WORKER_SCHEMA.name,
                 "customer-guest-pristine-enrollment.swift", "customer-guest-pristine-enrollment-native.swift",
                 *PREPARATION_SOURCES]
@@ -253,7 +268,7 @@ def queues(custody, owner):
         heavy_pid = int(os.environ.get("AGLIT_HEAVY_DEPLOY_LEASE_OWNER_PID", "0"))
         require(heavy_pid in ancestors, "queue")
         wrapper(custody, heavy_pid, "scripts/deploy/with-heavy-deploy-lease.js")
-        root = os.path.realpath(Path(os.environ.get("AGLIT_DEPLOY_WORK_DIR") or
+        root = os.path.realpath(os.environ.get("AGLIT_HEAVY_DEPLOY_LOCK_ROOT") or Path(os.environ.get("AGLIT_DEPLOY_WORK_DIR") or
                                str(Path(pwd.getpwuid(owner).pw_dir) / ".aglit-ai/deploy/aglit-ai")) / ".deploy-locks")
         heavy = object_json(read(custody.hold(Path(root) / "build.lease/owner.json", maximum=65536), 65536))
         require(heavy.get("pid") == heavy_pid and heavy.get("family") == "build", "queue")
@@ -574,16 +589,21 @@ def validate_output(value, name):
             reject("output")
 
 
-def source_snapshots(custody, commits, names):
+def repo_source_snapshots(custody, commits, names):
     require(all(type(commit) is str and re.fullmatch(r"[0-9a-f]{40}", commit) for commit in commits), "source")
     for name in names:
-        actual = read(custody.hold(HERE / name, maximum=1024 * 1024), 1024 * 1024)
+        require(type(name) is str and not Path(name).is_absolute() and ".." not in Path(name).parts, "source")
+        actual = read(custody.hold(REPO / name, maximum=1024 * 1024), 1024 * 1024)
         for commit in commits:
             recorded = command(["/usr/bin/git", "--no-optional-locks", "-c", "core.fsmonitor=false",
                                 "-c", "safe.directory=" + str(REPO), "cat-file", "blob",
-                                commit + ":scripts/vm/mac/" + name])
+                                commit + ":" + name])
             require(actual == recorded, "source")
     custody.stable()
+
+
+def source_snapshots(custody, commits, names):
+    repo_source_snapshots(custody, commits, ["scripts/vm/mac/" + name for name in names])
 
 
 def closed_record(value, schema, depth=0):
@@ -618,9 +638,16 @@ def preparation_artifacts(custody, factory, input, birth, preparation):
     keys = {"kind", "toolingSourceCommit", "tartVersion", "distributionEligible", "blockers", "operatorPrerequisite",
             "state", "vmName", "appleRestoreSha256", "tartExecutableSha256", "restoreStagingSha256",
             "customerCloneProven", "credentialRotationProven", "sshHostKeyRotationProven"}
+    require(type(birth) is dict and type(preparation) is dict, "source")
+    preparation_kind = birth.get("kind")
+    version_three = preparation_kind == "aglit-customer-mac-factory-preparation-v3"
+    version_four = preparation_kind == "aglit-customer-mac-factory-preparation-v4"
+    current = preparation_kind in ("aglit-customer-mac-factory-preparation-v2", "aglit-customer-mac-factory-preparation-v3", "aglit-customer-mac-factory-preparation-v4")
+    if current:
+        keys.add("capacity")
     require(type(birth) is dict and type(preparation) is dict and set(birth) == set(preparation) == keys and
-            all(birth[key] == preparation[key] for key in keys - {"state"}) and
-            birth["kind"] == "aglit-customer-mac-factory-preparation-v1" and birth["state"] == "pending" and
+            all(birth[key] == preparation[key] for key in keys - {"state", "capacity"}) and
+            preparation_kind in ("aglit-customer-mac-factory-preparation-v1", "aglit-customer-mac-factory-preparation-v2", "aglit-customer-mac-factory-preparation-v3", "aglit-customer-mac-factory-preparation-v4") and birth["state"] == "pending" and
             preparation["state"] == "created-for-operator-setup" and birth["tartVersion"] == "2.32.1" and
             birth["blockers"] == ["reviewed-first-boot-rotation-worker", "clean-image-security-audit", "independent-fresh-clone-rotation-proof"] and
             type(birth["operatorPrerequisite"]) is str and 0 < len(birth["operatorPrerequisite"]) <= 512 and
@@ -628,9 +655,29 @@ def preparation_artifacts(custody, factory, input, birth, preparation):
             all(type(birth[key]) is str and re.fullmatch(r"[0-9a-f]{64}", birth[key])
                 for key in ("appleRestoreSha256", "tartExecutableSha256", "restoreStagingSha256")), "source")
     source_snapshots(custody, (birth["toolingSourceCommit"], input["toolingSourceCommit"]), PREPARATION_SOURCES)
-    raw, staging = preparation_record(custody, factory / "restore-staging.json", "staging")
+    if current:
+        # New capacity code and its closed native source bindings are part of
+        # this preparation; historical v1 proofs keep their original source set.
+        repo_source_snapshots(custody, (birth["toolingSourceCommit"], input["toolingSourceCommit"]), PREPARATION_V2_IMPORTS)
+    if version_three:
+        repo_source_snapshots(custody, (birth["toolingSourceCommit"], input["toolingSourceCommit"]), PREPARATION_V3_IMPORTS)
+    if version_four:
+        repo_source_snapshots(custody, (birth["toolingSourceCommit"], input["toolingSourceCommit"]), PREPARATION_V4_IMPORTS)
+    record_name = "importantStagingV4" if version_four else "importantStagingV3" if version_three else "importantStaging" if current else "staging"
+    raw, staging = preparation_record(custody, factory / "restore-staging.json", record_name)
     require(sha(raw) == birth["restoreStagingSha256"] and staging["toolingSourceCommit"] == birth["toolingSourceCommit"] and
             staging["appleRestoreSha256"] == birth["appleRestoreSha256"], "source")
+    if current:
+        schema = object_json(read(custody.hold(PREPARATION_SCHEMA, maximum=65536), 65536))
+        capacity_rule = schema["$defs"][record_name]["properties"]["capacity"]
+        floor = (16 if version_four else 28 if version_three else 32) * 1024 ** 3
+        snapshots = (birth["capacity"], staging["capacity"], preparation["capacity"])
+        for snapshot in snapshots:
+            closed_record(snapshot, capacity_rule)
+            require(snapshot["basis"] == "volume-available-capacity-for-important-usage" and
+                    snapshot["requiredImportantBytes"] == 64 * 1024 ** 3 and snapshot["rawFloorBytes"] == floor and
+                    snapshot["observedImportantBytes"] >= 64 * 1024 ** 3 and snapshot["observedRawBytes"] >= floor and
+                    snapshot["restoreHelper"] == birth["capacity"]["restoreHelper"], "source")
     directory = factory / staging["localPreparationDirectory"]
     folder = custody.hold(directory, directory=True)
     require(os.fstat(folder).st_uid == custody.owner and stat.S_IMODE(os.fstat(folder).st_mode) == 0o700 and

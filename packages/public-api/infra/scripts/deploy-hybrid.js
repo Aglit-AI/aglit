@@ -23,7 +23,7 @@ function loadProductionEnv(){
 async function main(){
   if(process.env.AGLIT_PUBLIC_API_ROTATE_SECRETS!==undefined)throw Error('Credential enrollment and rotation must be completed separately from code CD');
   if(process.argv.length!==2)throw Error('Run pnpm run deploy without additional arguments');
-  await verifyReleaseSource(path.resolve(__dirname,'../../../..'));
+  const repoRoot=path.resolve(__dirname,'../../../..'),releaseSource=await verifyReleaseSource(repoRoot);
   const uiSnapshot=snapshotRemoteUi(path.resolve(__dirname,'../../remote-access-dist'));
   loadProductionEnv();
   if(process.env.AGLIT_PUBLIC_API_ROTATE_SECRETS!==undefined)throw Error('Credential enrollment and rotation must be completed separately from code CD');
@@ -31,6 +31,13 @@ async function main(){
   const publication=await beginPublication({requireAPNs});
   try{
   console.log('DEPLOYMENT: Wrangler');
+  // Admit the four-Worker activation once before its first provider write.
+  if(process.env.AGLIT_PIPELINE_RELEASE_AUTHORIZATION!==undefined){
+    const authorization=await require('../../../../scripts/deploy/pipeline-release-authorize.cjs').authorizePipelineRelease();
+    if(authorization?.authorized!==true||authorization.flowId!=='public-api'||authorization.resourceId!=='public-worker'||
+        authorization.listenerUpdateOnly===true||authorization.sourceSha!==releaseSource||!process.env.AGLIT_PIPELINE_RESOURCE_JOB_ID||
+        authorization.jobId!==process.env.AGLIT_PIPELINE_RESOURCE_JOB_ID)throw Error('Exact Pipeline Worker activation authorization required; no upload started.');
+  }else if(await verifyReleaseSource(repoRoot)!==releaseSource)throw Error('Public API release source changed before the first upload.');
   // The four canonical uploads retain their existing order and exact bundles.
   for(const config of ['wrangler.toml','wrangler-notification.toml','wrangler-subdomain-proxy.toml','wrangler-third-party-api.toml'])await publication.deploy(config);
   console.log('Existing notification and APNs provider secrets are preserved; local values are not applied by code CD');
