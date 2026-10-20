@@ -22,23 +22,22 @@ function releaseSignature(config,target) {
 // source may use a changed current plan only within the same package/root/branch.
 function targetForSignature(config,target,signature) {
   let value;try{value=JSON.parse(signature);}catch{throw Error('Original failed command signature unavailable');}
-  if(!Array.isArray(value)||value.length<5||value.length>9||value[0]!==target.package||value[1]!==path.resolve(target.directory)||value[2]!==config.branch||
+  if(!Array.isArray(value)||value.length<5||value.length>8||value[0]!==target.package||value[1]!==path.resolve(target.directory)||value[2]!==config.branch||
       !Array.isArray(value[3])||!value[3].length||value[3].length>16||new Set(value[3]).size!==value[3].length||value[3].some(stage=>typeof stage!=='string'||stage==='build'||!/^[a-z0-9][a-z0-9-]{0,63}$/.test(stage))||
       !Array.isArray(value[4])||value[4].some(input=>typeof input!=='string'||!/^[A-Za-z0-9._/-]+$/.test(input)||input.startsWith('/')||input.split('/').includes('..')))throw Error('Original failed command plan identity changed');
   const previous={...target,stages:value[3],inputs:value[4]};
-  for(const key of ['buildScript','rootScriptScope','nativeBuildInput','stageScripts'])delete previous[key];
+  for(const key of ['buildScript','rootScriptScope','nativeBuildInput'])delete previous[key];
   let index=5;
   if(typeof value[index]==='string'){
-    if(!/^[a-z0-9][a-z0-9:-]{0,63}$/.test(value[index]))throw Error('Original build script invalid');
+    if(!/^[a-z0-9][a-z0-9:-]*$/.test(value[index]))throw Error('Original build script invalid');
     previous.buildScript=value[index++];
   }
-  for(const key of ['rootScriptScope','nativeBuildInput','stageScripts']){
+  for(const key of ['rootScriptScope','nativeBuildInput']){
     const item=value[index];
     if(!item||typeof item!=='object'||Array.isArray(item)||!Object.hasOwn(item,key))continue;
     if(Object.keys(item).length!==1)throw Error('Original command plan metadata invalid');
     const field=item[key];
-    if(key==='rootScriptScope'&&!['all','inputs'].includes(field)||key==='nativeBuildInput'&&(typeof field!=='string'||!path.isAbsolute(field)||path.resolve(field)!==field||/[\x00-\x1f\x7f]/.test(field))||
-       key==='stageScripts'&&(!field||typeof field!=='object'||Array.isArray(field)||Object.keys(field).some(stage=>!previous.stages.includes(stage))||Object.values(field).some(script=>typeof script!=='string'||!/^[a-z0-9][a-z0-9:-]*$/.test(script))))throw Error('Original command plan metadata invalid');
+    if(key==='rootScriptScope'&&!['all','inputs'].includes(field)||key==='nativeBuildInput'&&(typeof field!=='string'||!path.isAbsolute(field)||path.resolve(field)!==field||/[\x00-\x1f\x7f]/.test(field)))throw Error('Original command plan metadata invalid');
     previous[key]=field;index++;
   }
   if(index!==value.length||releaseSignature(config,previous)!==signature)throw Error('Original failed command signature is not canonical');
