@@ -47,10 +47,17 @@ function snapshot(){
     const text=config.toString('utf8'),variableNames=new Set();let section='';
     // Only committed vars may replace plaintext/JSON bindings. A code release
     // must never shadow an existing opaque provider secret with a source var.
-    if(/^\s*(?:vars|secrets_file|secrets-file)\s*=/m.test(text)||/^\s*\[unsafe(?:\.|\])/m.test(text))fail();
+    if(/^\s*(?:vars(?:\s*\.|\s*=)|(?:secrets_file|secrets-file)\s*=)/m.test(text)||/^\s*["'][^=\r\n]*["']\s*(?:\.|=)/m.test(text))fail();
     for(const line of text.split(/\r?\n/)){
-      if(/^\s*\[\[/.test(line)){if(/^\s*\[\[vars(?:\.|\])/.test(line))fail();section='';continue;}
-      const header=line.match(/^\s*\[([^\]]+)\]\s*(?:#.*)?$/);if(header){section=header[1];if(section.startsWith('vars.')){if(!/^vars\.[A-Z_][A-Z0-9_]*$/.test(section))fail();variableNames.add(section.slice(5));}continue;}
+      if(/^\s*\[/.test(line)){
+        // This intentionally admits only the four committed configs' bare
+        // table spelling. Unsupported TOML reformats stop before publication.
+        const header=line.match(/^\s*(\[{1,2})([A-Za-z_][A-Za-z0-9_-]*(?:\.[A-Za-z_][A-Za-z0-9_-]*)*)(\]{1,2})\s*(?:#.*)?$/);
+        if(!header||header[1].length!==header[3].length||header[2]==='unsafe'||header[2].startsWith('unsafe.'))fail();
+        section=header[1].length===2?'':header[2];
+        if(header[1].length===2&&(header[2]==='vars'||header[2].startsWith('vars.')))fail();
+        if(section.startsWith('vars.')){if(!/^vars\.[A-Z_][A-Z0-9_]*$/.test(section))fail();variableNames.add(section.slice(5));}continue;
+      }
       if(section==='vars'&&line.trim()&&!line.trim().startsWith('#')){const key=line.match(/^\s*([A-Z_][A-Z0-9_]*)\s*=/);if(!key)fail();variableNames.add(key[1]);}
     }
     const held=artifact(path.join(root,binding.bundle));return {...binding,variableNames:[...variableNames].sort(),configSha256:files.hash(config),bundleSha256:held.sha256,bundleBytes:held.bytes.length,bundleCustody:held.custody};
