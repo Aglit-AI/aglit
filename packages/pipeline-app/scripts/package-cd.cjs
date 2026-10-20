@@ -810,7 +810,7 @@ async function runMain(setInvocation) {
     if(heartbeat!==undefined)clearInterval(heartbeat);
     process.off('SIGTERM',stop);process.off('SIGINT',stop);
     try{if(dispatcher){await dispatcher.drain();await dispatcher.close();}await reportPending;}
-    finally{try{buildJournal?.close();buildJournal=undefined;dispatchJournal=undefined;workerJournal?.close();}finally{lane?.close();serialLockHeld=false;lock?.close();reservation?.close();}}
+    finally{try{buildJournal?.close();buildJournal=undefined;dispatchJournal=undefined;workerJournal?.close();}finally{lane?.close?.();serialLockHeld=false;lock?.close();reservation?.close();}}
   }
 }
 if (require.main === module) main().catch(error => { console.error(error.message); process.exitCode = 1; });
