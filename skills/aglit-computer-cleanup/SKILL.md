@@ -738,6 +738,25 @@ and verify their terminal cleanup before treating temporary payloads as leaks.
 A merged helper is not actual writer adoption; require the next original producer's
 source/hash and allocation evidence without starting a duplicate release.
 
+Dependency import sharing is not the last writer. Agle's actual native-v3
+install completed its root and workspace passes, then beforePack recreated
+937 MB of private package-local dependencies. Use the adjacent native build-input
+copy helper for package materialization, recursive workspace copies and Python
+runtime copies. Keep their separate dereference, merge and bytecode exclusion
+profiles; publish the private cloned stage by rename without copying its files
+again. Keep temporary stages outside dependency graphs so a stopped copy cannot
+strand the existing dependency collector with an unknown entry. Node26 also preserved links in a standalone cpSync dereference=true probe;
+package materialization must produce the already-requested independent files.
+Native failure must close its private stage and stop, never fall back to a data
+copy. Read-only stage directories need owner-write permission only for private
+stage removal; never follow preserved runtime links while closing them.
+Qualify the actual beforePack functions with native allocation and caller behavior,
+then require the next original build source to include the hook and both helpers.
+Updated import helpers overlaid into an older frozen source do not update its
+packaging hook. Preserve that source and its failed output until its original
+owner completes the supported transition.
+
+
 
 
 Failed host-output receipts must not bind persistent custody to macOS's boot-local

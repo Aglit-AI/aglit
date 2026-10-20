@@ -7,6 +7,7 @@
  */
 
 const fs = require('fs');
+const { copyNativeBuildInput } = require('./utils/native-build-input-copy.cjs');
 const path = require('path');
 const https = require('https');
 const { execFileSync, spawnSync } = require('child_process');
@@ -509,12 +510,14 @@ function ensureLocalPackageFromRoot({
   fs.mkdirSync(path.dirname(targetPath), { recursive: true });
   // Resolve workspace symlinks to real files so packaged app does not depend on
   // host node_modules locations.
-  fs.cpSync(sourcePath, targetPath, {
-    recursive: true,
-    dereference: true,
-    force: true,
-    errorOnExist: false,
-  });
+  if (!copyNativeBuildInput(sourcePath, targetPath, 'package')) {
+    fs.cpSync(sourcePath, targetPath, {
+      recursive: true,
+      dereference: true,
+      force: true,
+      errorOnExist: false,
+    });
+  }
   log(`  Copied ${packageName}`);
 }
 
@@ -1041,6 +1044,8 @@ function copyRecursiveWithSymlinks(src, dest) {
     return;
   }
 
+  if (copyNativeBuildInput(src, dest, 'python')) return;
+
   fs.mkdirSync(dest, { recursive: true });
 
   const entries = fs.readdirSync(src, { withFileTypes: true });
@@ -1080,6 +1085,7 @@ function copyRecursiveWithSymlinks(src, dest) {
 
 // Helper function to copy directories recursively
 function copyRecursive(src, dest) {
+  if (copyNativeBuildInput(src, dest, 'recursive')) return;
   if (!fs.existsSync(dest)) {
     fs.mkdirSync(dest, { recursive: true });
   }
