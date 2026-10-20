@@ -439,7 +439,7 @@ export function assertEmployeeTaskArguments(
     get: ['taskId'],
     cancel: ['taskId'],
     get_run: ['taskId', 'runId'],
-    list_runs: ['taskId', 'limit'],
+    list_runs: ['taskId', 'limit', 'cursor'],
     list_pending_approvals: ['task_id', 'session_id', 'limit'],
     approve_pending_tool: ['task_id', 'session_id', 'tool_execution_id', 'reason'],
     reject_pending_tool: ['task_id', 'session_id', 'tool_execution_id', 'reason'],

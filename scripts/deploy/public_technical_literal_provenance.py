@@ -137,7 +137,8 @@ def _member_matches(source_path, member, platform):
     if platform not in ('mac', 'win') or type(member) is not str:
         return False
     root = 'Contents/Resources/app.asar.unpacked/' if platform == 'mac' else 'resources/app.asar.unpacked/'
-    if member == root + 'dist-electron/desktop-app/electron/main.js':
+    if member in (root + 'dist-electron/desktop-app/electron/main.js',
+                  root + 'dist-electron/desktop-app/standalone/mcp-stdio-server.bundle.js'):
         return True
     if _types_member(source_path, member, platform) or _renderer_member(source_path, member, platform):
         return True
