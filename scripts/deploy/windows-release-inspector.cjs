@@ -3,7 +3,6 @@
 // an engine path or a proof receipt. Fixed source buffers cross private pipes.
 const fs=require('node:fs'),path=require('node:path'),crypto=require('node:crypto');
 const {spawn,spawnSync,execFileSync}=require('node:child_process');
-const {once}=require('node:events');
 const ROOT=path.resolve(__dirname,'../..'),SELF='scripts/deploy/windows-release-inspector.cjs';
 const need=v=>{if(!v)throw Error('Owned Windows release inspection unavailable');};
 const closed=(v,keys)=>need(v&&typeof v==='object'&&!Array.isArray(v)&&Object.keys(v).sort().join(',')===[...keys].sort().join(','));
@@ -35,7 +34,7 @@ function prepare(script,args,options){
  const runtime=custody.admitWindowsArtifactFiles([process.execPath])[0];need(runtime.bytes>0&&runtime.bytes<=134217728);
  const held=[];
  try{
- for(const name of [...names,process.execPath]){const before=fs.lstatSync(name);need(before.isFile()&&!before.isSymbolicLink()&&before.nlink===1);const fd=fs.openSync(name,fs.constants.O_RDONLY|fs.constants.O_NOFOLLOW);need(stamp(fs.fstatSync(fd))===stamp(before));held.push({name,before,fd});}
+ for(const name of [...names,process.execPath]){const before=fs.lstatSync(name);need(before.isFile()&&!before.isSymbolicLink()&&before.nlink===1);const fd=fs.openSync(name,fs.constants.O_RDONLY|fs.constants.O_NOFOLLOW);held.push({name,before,fd});need(stamp(fs.fstatSync(fd))===stamp(before));}
  const recheck=()=>{
   need(git(['rev-parse','HEAD']).toString().trim()===source&&!git(['status','--porcelain','--untracked-files=no']).toString().trim());
   const actual=custody.heldPublicWindowsBatch(names,1048576);for(let i=0;i<actual.length;i++)need(actual[i].equals(bytes[i]));
@@ -50,7 +49,7 @@ function prepare(script,args,options){
 }
 // This bootstrap executes the exact admitted guardian/custody buffers. It reads
 // no module or packet source by reopening a candidate or caller-selected path.
-const BOOTSTRAP=String.raw`const fs=require('node:fs'),path=require('node:path'),vm=require('node:vm');let n=0,chunks=[],b=Buffer.alloc(65536),c;while((c=fs.readSync(0,b,0,b.length,null))){n+=c;if(n>25165824)throw Error('bound');chunks.push(Buffer.from(b.subarray(0,c)));}const v=JSON.parse(Buffer.concat(chunks).toString());if(v.kind!=='aglit-windows-release-inspector-bootstrap-v1'||!path.isAbsolute(v.root))throw Error('frame');const cache=new Map(),core=new Set(['node:fs','node:path','node:os','node:crypto','node:child_process','node:events','node:vm']);function load(id){if(cache.has(id))return cache.get(id).exports;const text=v.files[id];if(typeof text!=='string')throw Error('source');const bytes=Buffer.from(text,'base64');if(bytes.toString('base64')!==text)throw Error('source');const m={exports:{}};cache.set(id,m);if(id.endsWith('.json'))m.exports=JSON.parse(bytes);else{const r=name=>{if(core.has(name))return require(name);if(!name.startsWith('./'))throw Error('module');return load(path.posix.normalize(path.posix.join(path.posix.dirname(id),name)));};vm.runInThisContext('(function(module,exports,require,__filename,__dirname){'+bytes.toString('utf8')+'\n})',{filename:id})(m,m.exports,r,path.join(v.root,id),path.dirname(path.join(v.root,id)));}return m;}load('scripts/deploy/windows-release-inspector.cjs').guardian(v).catch(()=>{process.stderr.write((v.script==='scan-public-native-guest.py'?'Native guest privacy rejected: ':'GitHub release rejected: ')+'windows-electron-provenance-unavailable'+String.fromCharCode(10));process.exitCode=1;});`;
+const BOOTSTRAP=String.raw`const fs=require('node:fs'),path=require('node:path'),vm=require('node:vm');let n=0,chunks=[],b=Buffer.alloc(65536),c;while((c=fs.readSync(0,b,0,b.length,null))){n+=c;if(n>25165824)throw Error('bound');chunks.push(Buffer.from(b.subarray(0,c)));}const v=JSON.parse(Buffer.concat(chunks).toString());if(v.kind!=='aglit-windows-release-inspector-bootstrap-v1'||!path.isAbsolute(v.root))throw Error('frame');const cache=new Map(),core=new Set(['node:fs','node:path','node:os','node:crypto','node:child_process','node:events','node:vm']);function load(id){if(cache.has(id))return cache.get(id).exports;const text=v.files[id];if(typeof text!=='string')throw Error('source');const bytes=Buffer.from(text,'base64');if(bytes.toString('base64')!==text)throw Error('source');const m={exports:{}};cache.set(id,m);if(id.endsWith('.json'))m.exports=JSON.parse(bytes);else{const r=name=>{if(core.has(name))return require(name);if(!name.startsWith('./'))throw Error('module');return load(path.posix.normalize(path.posix.join(path.posix.dirname(id),name)));};vm.runInThisContext('(function(module,exports,require,__filename,__dirname){'+bytes.toString('utf8')+'\n})',{filename:id})(m,m.exports,r,path.join(v.root,id),path.dirname(path.join(v.root,id)));}return m.exports;}load('scripts/deploy/windows-release-inspector.cjs').guardian(v).catch(()=>{process.stderr.write((v.script==='scan-public-native-guest.py'?'Native guest privacy rejected: ':'GitHub release rejected: ')+'windows-electron-provenance-unavailable'+String.fromCharCode(10));process.exitCode=1;});`;
 function inspectSync(script,args,options={}){
  const owned=prepare(script,args,options);let result;
  try{result=spawnSync(process.execPath,['-e',BOOTSTRAP],{cwd:ROOT,env:owned.env,input:owned.input,encoding:'utf8',stdio:['pipe','pipe','pipe'],windowsHide:true,timeout:1800000,maxBuffer:4*1024**2});}
@@ -68,7 +67,11 @@ class Reader{
  constructor(stream){this.stream=stream;this.iterator=stream[Symbol.asyncIterator]();this.pending=Buffer.alloc(0);}
  async read(size,eof=false){need(Number.isSafeInteger(size)&&size>=0&&size<=65536);const chunks=[];let left=size;while(left){if(!this.pending.length){const next=await this.iterator.next();if(next.done){need(eof&&left===size);return null;}this.pending=next.value;}const take=Math.min(left,this.pending.length);chunks.push(this.pending.subarray(0,take));this.pending=this.pending.subarray(take);left-=take;}return Buffer.concat(chunks,size);}
 }
-async function write(stream,bytes){if(!stream.write(bytes))await once(stream,'drain');}
+async function write(stream,bytes){
+ need(!stream.destroyed&&!stream.errored&&!stream.writableEnded&&!stream.writableFinished);
+ await new Promise((resolve,reject)=>{let settled=false;const finish=error=>{if(settled)return;settled=true;stream.removeListener('error',onError);stream.removeListener('close',onClose);error?reject(error):resolve();};const onError=()=>finish(Error('Owned inspection pipe failed'));const onClose=()=>finish(Error('Owned inspection pipe closed'));stream.once('error',onError);stream.once('close',onClose);try{stream.write(bytes,error=>finish(error));}catch(error){finish(error);}});
+ need(!stream.destroyed&&!stream.errored);
+}
 async function jsonFrame(stream,value){const body=Buffer.from(JSON.stringify(value));need(body.length<=65536);const size=Buffer.alloc(4);size.writeUInt32LE(body.length);await write(stream,size);await write(stream,body);}
 const ENGINE_BOOTSTRAP=String.raw`const fs=require('node:fs'),path=require('node:path'),vm=require('node:vm');const source=fs.readFileSync(3),packet=fs.readFileSync(4);if(source.length>1048576||packet.length>65536)throw Error('bound');process.argv=[process.execPath,'admitted-windows-electron-engine'];const directory='public-proof',m={exports:{}};const r=name=>{if(name==='node:fs')return{readFileSync:p=>{if(p!==path.join(directory,'public-electron-windows-provenance.json'))throw Error('packet');return packet;}};if(['node:path','node:crypto','node:vm'].includes(name))return require(name);throw Error('module');};r.main=m;vm.runInThisContext('(function(module,exports,require,__dirname){'+source.toString('utf8')+'\n})',{filename:'admitted-windows-electron-engine'})(m,m.exports,r,directory);`;
 async function guardian(value){
