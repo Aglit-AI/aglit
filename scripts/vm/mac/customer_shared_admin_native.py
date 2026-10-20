@@ -26,8 +26,8 @@ SOURCES = {
     "scripts/vm/mac/customer-guest-pristine-enrollment-v3.swift": "c6db9f4f57b97b559e6d054be9c2db1de918cd072b17706496987f1767d6b828",
     "scripts/vm/mac/customer-guest-pristine-enrollment-v3.schema.json": "8578fd0d56541feff27943581080180c4032e69f603ac10f307588e9ea4f1f4f",
     "packages/desktop-app/electron/customer-mac-guest-desktop-observer-v3.swift": "09e9eaf58e9ffc2473c324dfd29be57c415c58d8b969b7adeda8425ff10b713f",
-    "packages/desktop-app/electron/customer-mac-vnc-client-v3.swift": "5910be783e8023b6e986ae45ee3695353abd079002f093ad10ba6841ba867592",
-    "packages/host-app/electron/customer-mac-desktop-continuation-v3.schema.json": "40b613a0618c5c74f9d61bdd26a4aaad3c790606c98e2da7c6070b493acdbe86",
+    "packages/desktop-app/electron/customer-mac-vnc-client-v3.swift": "f2219e30e79ed55a670782ee9f080b4b4c41ad4e2a93a5d57e886cea8c1bdc71",
+    "packages/host-app/electron/customer-mac-desktop-continuation-v3.schema.json": "4abe7eaa7428bc81c02ac9833a3c2971ef6c113c4b8cdf3a23cd88d929169a30",
 }
 HELPER_SOURCES = {
     "customer-guest-enrollment": list(SOURCES)[:2],
