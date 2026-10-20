@@ -78,6 +78,29 @@ function guestCommand(device,connection,program){
  }
  return ['-o','BatchMode=yes','-o','StrictHostKeyChecking=yes','-o','ForwardAgent=no','-o','ConnectTimeout=10','-o','ServerAliveInterval=15','-o','ServerAliveCountMax=4',destination,command];
 }
+// Fixed installed Host handoff on the original registered physical Windows
+// host. The signed/accepted-unsigned Host owns DPAPI/VBox/provider authority;
+// SSH carries a closed public selector only, never a token or tool command.
+function windowsHostCommand(device,connection,selector){
+ need(connection&&connection.transport==='windows-host'&&connection.physicalHost===(device.rolloutHostDns||device.dns)&&/^[A-Za-z0-9][A-Za-z0-9.-]{0,253}$/.test(connection.physicalHost)&&typeof connection.physicalHostSshUser==='string'&&/^[A-Za-z_][A-Za-z0-9._-]{0,63}$/.test(connection.physicalHostSshUser),'Existing original Windows physical-host SSH binding required');
+ const encoded=Buffer.from(JSON.stringify(selector)).toString('base64url');
+ const source=String.raw`$ErrorActionPreference='Stop';$ProgressPreference='SilentlyContinue'
+$exe=Join-Path ([Environment]::GetFolderPath('LocalApplicationData')) 'Programs\Aglit AI\Aglit AI.exe'
+$i=Get-Item -LiteralPath $exe -Force;if(($i.Attributes -band [IO.FileAttributes]::ReparsePoint)){throw 'Installed native Host required'}
+$start=[Diagnostics.ProcessStartInfo]::new();$start.FileName=$exe;$start.Arguments='--aglit-public-release-check=__SELECTOR__';$start.UseShellExecute=$false;$start.CreateNoWindow=$true;$start.RedirectStandardOutput=$true;$start.RedirectStandardError=$true
+Add-Type -TypeDefinition @'
+using System;using System.IO;using System.Text;using System.Threading.Tasks;
+public static class AglitReleaseClientOutput { public static async Task<string> Read(StreamReader source,int maximum){var result=new StringBuilder();var buffer=new char[4096];int count;while((count=await source.ReadAsync(buffer,0,buffer.Length))>0){if(result.Length+count>maximum)throw new InvalidOperationException("Bounded release result required");result.Append(buffer,0,count);}return result.ToString();}}
+'@
+$p=[Diagnostics.Process]::new();$p.StartInfo=$start
+try{if(!$p.Start()){throw 'Actual release client required'};$output=[AglitReleaseClientOutput]::Read($p.StandardOutput,1048576);$errors=[AglitReleaseClientOutput]::Read($p.StandardError,1024)
+if(!$p.WaitForExit(780000)){throw 'Original release client unresolved; preserve its owner and intent'}
+if($p.ExitCode -ne 0-or !$output.Wait(2000)-or !$errors.Wait(2000)-or $errors.Result.Length -gt 0){throw 'Original native verification unavailable'}
+[Console]::Write($output.Result)
+}finally{if($p.HasExited){$p.Dispose()}}
+`.replace('__SELECTOR__',encoded);
+ return ['-o','BatchMode=yes','-o','StrictHostKeyChecking=yes','-o','ForwardAgent=no','-o','ConnectTimeout=10','-o','ServerAliveInterval=15','-o','ServerAliveCountMax=4',connection.physicalHostSshUser+'@'+connection.physicalHost,'powershell.exe -NoLogo -NoProfile -NonInteractive -EncodedCommand '+Buffer.from(source,'utf16le').toString('base64')];
+}
 // Runs only inside the original managed Mac. Private SDK credentials never leave it.
 async function verifyManagedMac(input){
  const fs=require('node:fs'),path=require('node:path'),os=require('node:os'),crypto=require('node:crypto'),cp=require('node:child_process');
@@ -192,13 +215,19 @@ async function main(argv=process.argv.slice(2)){
  const repository=publicReleaseUrl(packageName,'https://github.com/Aglit-AI/'+packageName+'-release'+(channel==='canary'?'-canary':''));
  const response=await fetch(repository+'/releases/download/v'+built.version+'/github-release-'+built.platform+'.json',{signal:AbortSignal.timeout(30000)});need(response.ok,'Exact public platform receipt unavailable ('+response.status+')');
  const chunks=[];let size=0;for await(const chunk of response.body){size+=chunk.length;need(size<=65536,'Bounded public receipt required');chunks.push(Buffer.from(chunk));}const receipt=admitPublic(packageName,built,JSON.parse(Buffer.concat(chunks).toString('utf8'))),receiptSha256=digest(JSON.stringify(receipt));
- need(built.platform==='mac','Required Windows cohort verification unavailable: current native VBox owner has no supported fixed release-tool transport; no legacy Hyper-V/profile fallback');
- need(packageName==='desktop-app','Required Host cohort verification unavailable: actual Host controller source/version must be proven separately from guest Desktop runtime');
- const publicBuild=publicBuildIdentity(built,receipt);
+ const publicBuild=built.platform==='mac'?(need(packageName==='desktop-app','Required Mac Host verification unavailable: actual Host installed byte custody remains required'),publicBuildIdentity(built,receipt)):undefined;
  const configFile=process.env.AGLIT_PACKAGE_VERIFICATION_CONFIG??process.env.AGLIT_PIPELINE_RUNNER_CONFIG;need(typeof configFile==='string'&&path.isAbsolute(configFile),'Select the existing private operator connection config with AGLIT_PACKAGE_VERIFICATION_CONFIG');const config=privateJson(configFile);
  const results=[];
  for(const device of devices){
-  const input={package:packageName,channel,source:built.source,version:built.version,receiptSha256,publicBuild,deviceId:device.deviceId,fingerprint:device.deviceIdentity.publicKeyFingerprint};
+  if(built.platform==='win'){
+  const selector={kind:'aglit-public-release-check-v1',package:packageName,channel,sourceCommit:built.source,version:built.version,receiptSha256,deviceId:device.deviceId,deviceFingerprint:device.deviceIdentity.publicKeyFingerprint};
+  let result;try{result=JSON.parse(execFileSync('ssh',windowsHostCommand(device,config.devices?.[device.deviceId],selector),{encoding:'utf8',timeout:840000,maxBuffer:1048576,stdio:['ignore','pipe','pipe']}));}catch{throw Error('Required '+device.deviceName+' native Windows verification failed/unavailable/unresolved; preserve the original Host intent and chat');}
+  need(result.kind==='aglit-windows-public-release-proof-v1'&&JSON.stringify(result.selector)===JSON.stringify(selector)&&result.guest?.deviceId===selector.deviceId&&result.guest?.deviceFingerprint===selector.deviceFingerprint&&result.guest?.runtime&&result.artifact?.receipt&&JSON.stringify(parseReceipt(result.artifact.receipt))===JSON.stringify(receipt)&&result.host?.pid>1&&/^[a-f0-9]{64}$/.test(result.host.birthDigest),'Actual original Windows/public artifact proof differs');
+  if(packageName==='desktop-app')need(result.guest.runtime.sourceCommit===built.source&&result.guest.runtime.version===built.version&&result.guest.runtime.fingerprint===result.artifact.buildFingerprint,'Actual Windows Desktop adoption differs');
+  else need(result.host.sourceCommit===built.source&&result.host.version===built.version,'Actual Windows Host adoption differs');
+  results.push(result);continue;
+ }
+ const input={package:packageName,channel,source:built.source,version:built.version,receiptSha256,publicBuild,deviceId:device.deviceId,fingerprint:device.deviceIdentity.publicKeyFingerprint};
   const program='('+verifyManagedMac.toString()+')('+JSON.stringify(input)+').then(value=>process.stdout.write(JSON.stringify(value))).catch(()=>{process.stderr.write("Original release verification failed or is unresolved; inspect the private guest verification attempt");process.exitCode=1;})';
   let result;try{
    const connection=config.devices?.[device.deviceId];
@@ -214,4 +243,4 @@ async function main(argv=process.argv.slice(2)){
  try{fs.writeFileSync(fd,JSON.stringify({kind:'aglit-public-release-cohort-v1',package:packageName,channel,receipt,receiptSha256,completedAt:Date.now(),devices:results})+'\n');fs.fsyncSync(fd);}finally{fs.closeSync(fd);}fs.renameSync(temporary,output);console.log('Verified '+devices.map(d=>d.deviceName).join(', ')+': '+output);
 }
 if(require.main===module)main().catch(error=>{console.error(error.message);process.exitCode=1;});
-module.exports={selection,admitPublic,publicBuildIdentity,guestCommand,verifyManagedMac,main};
+module.exports={selection,admitPublic,publicBuildIdentity,guestCommand,windowsHostCommand,verifyManagedMac,main};

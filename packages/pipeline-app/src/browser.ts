@@ -95,7 +95,7 @@ export function pipelineBrowser(pageRoutes: PipelinePageRoute[], management: typ
     return target.phase === 'building' ? 'Waiting for build' : 'Waiting';
   }
   function stageLabel(stage: string) {
-    return page()?.nativeRelease?.stages.find(value => value.id === stage)?.label || (stage === 'default' ? 'Deployment' : stage);
+    return stage === 'build' ? 'Build' : page()?.nativeRelease?.stages.find(value => value.id === stage)?.label || (stage === 'default' ? 'Deployment' : stage);
   }
   function stageStatus(target: Target, stage: string) {
     const status = deploymentStatus(target, stage);
@@ -118,7 +118,7 @@ export function pipelineBrowser(pageRoutes: PipelinePageRoute[], management: typ
       append(article, links, element('small', 'Build platforms: ' + plan.platforms.join(' + ') + ' · Both platforms required.'));
       const workflow = element('div', undefined, 'release-workflow');
       for (const [position, stage] of plan.stages.slice(index * 2, index * 2 + 2).entries()) {
-        if (position) append(workflow, element('span', '→', 'stage-arrow'));
+        if (position) append(workflow, renderArrow(undefined, stage.id));
         append(workflow, stageCard(stage.label, 'Required', ''));
       }
       append(article, workflow); append(detail, article);
@@ -126,11 +126,11 @@ export function pipelineBrowser(pageRoutes: PipelinePageRoute[], management: typ
   }
   function renderSavedWorkflows(selected: PipelinePageRoute) {
     const section = element('section', undefined, 'saved-workflows');
-    append(section, element('h2', 'Saved workflows and settings'), element('p', 'Previous native workflow definitions and saved settings. Historical records do not start work or determine the current queue badge. Devices below are saved verification context; release destinations are the GitHub repositories above.', 'muted'));
+    append(section, element('h2', 'Saved workflows and settings'), element('p', 'Preserved cloud archive. Later records written only to the retired device service may be absent. Historical records do not start work or determine the current queue badge. Devices below are saved verification context; release destinations are the GitHub repositories above.', 'muted'));
     if (!savedHistory || savedHistory.packageName !== selected.releasePackageName?.split('/').pop()) {
       append(section, element('p', historyError || 'Loading saved workflows…', 'muted')); append(detail, section); return;
     }
-    append(section, element('small', 'Saved records read ' + date(savedHistory.readAt)));
+    append(section, element('small', 'Cloud archive read ' + date(savedHistory.readAt)));
     if (historyError) append(section, element('p', historyError + ' · Showing the last read records.', 'muted'));
     for (const channel of ['canary', 'production'] as const) {
       const card = element('article', undefined, 'release-target'), label = channel === 'canary' ? 'Staging' : 'Production';
@@ -165,33 +165,34 @@ export function pipelineBrowser(pageRoutes: PipelinePageRoute[], management: typ
     }
     append(section, history); append(detail, section);
   }
-  function renderGate(target: Target, stage: string) {
-    const gate = gates.find(value => value.targetId === target.id && value.stage === stage), value = gate?.value;
-    const observation = target.gateObservations?.find(item => item.stage === stage);
-    const row = element('div', undefined, 'progression'), copy = element('div');
-    append(copy, element('strong', stageLabel(stage) + ' progression'));
-    const requestedLabel = gate?.available && value ? value.enabled ? 'Enabled' : 'Paused' : 'Unknown';
-    const observedLabel = observation?.enabled === undefined ? 'Not observed' : observation.enabled ? 'Enabled' : 'Paused';
-    append(copy, element('small', 'Requested: ' + requestedLabel + ' · Runner: ' + observedLabel + (observation ? ' · ' + date(observation.observedAt) : '')));
-    if (value && observation?.revision !== undefined && value.revision > observation.revision) append(copy, element('small', 'Waiting for the runner to observe this change.'));
-    const toggle = actionButton(value?.enabled === false ? 'Enable progression' : 'Disable progression', async () => {
-      if (!gate?.available || !value) throw Error('Refresh the progression setting before editing.');
+  function renderArrow(target: Target | undefined, stage: string) {
+    const gate = target && gates.find(value => value.targetId === target.id && value.stage === stage), value = gate?.value;
+    const known = available && gate?.available && value;
+    const label = known ? value.enabled ? 'Enabled' : 'Disabled' : 'Unavailable';
+    const action = (value?.enabled === false ? 'Enable' : 'Disable') + ' progression into ' + stageLabel(stage);
+    const toggle = actionButton('↓ ' + label, async () => {
+      if (!target || !gate?.available || !value) throw Error('Refresh the progression setting before editing.');
       const saved = await api('packageCdGate', { key: reportKey, targetId: target.id, stage, expectedRevision: value.revision, enabled: !value.enabled }) as Gate;
       requested.set(gateId(saved), { gate: saved, requestedAt: Date.now() });
       gates = gates.map(item => item.targetId === saved.targetId && item.stage === saved.stage ? saved : item);
       render(); await refresh();
     }, { before: () => { message.textContent = ''; }, onError: error => { message.textContent = error instanceof Error ? error.message : 'Unable to update progression.'; } });
-    toggle.disabled = !available || !gate?.available || !value || needsSignIn;
-    append(row, copy, toggle); return row;
+    toggle.className = 'stage-arrow ' + (known ? value.enabled ? 'enabled' : 'disabled' : 'unavailable');
+    toggle.disabled = !known || needsSignIn;
+    toggle.setAttribute('aria-label', known ? action : stageLabel(stage) + ' progression unavailable');
+    if (known) toggle.setAttribute('aria-pressed', String(value.enabled));
+    toggle.title = known ? action + '. A command already running will finish.' : 'No current progression setting is available.';
+    return toggle;
   }
   function renderTarget(target: Target) {
     const article = element('article', undefined, 'release-target'), header = element('div', undefined, 'release-heading');
     append(header, element('h2', target.id), element('small', 'Last deployed · ' + short(target.deployedCommit), 'mono')); append(article, header);
     const workflow = element('div', undefined, 'release-workflow');
     const current = fresh(), building = current && target.phase === 'building';
-    const built = ['ready', 'deploying', 'paused', 'waiting', 'attention'].includes(target.phase) || target.phase === 'idle' && Boolean(target.deployedCommit);
-    append(workflow, stageCard('Source', current ? target.sourceCommit ? 'Ready' : 'Not reported' : 'Unknown', short(target.sourceCommit)), element('span', '→', 'stage-arrow'));
-    append(workflow, stageCard('Build', !current ? 'Unknown' : building ? 'Building' : target.phase === 'build-failed' ? 'Failed' : built ? 'Built' : 'Waiting', target.startedAt ? 'Started ' + date(target.startedAt) : '', building));
+    const beforeBuild = target.stage === 'build' && ['paused', 'waiting'].includes(target.phase);
+    const built = !beforeBuild && (['ready', 'deploying', 'paused', 'waiting', 'attention'].includes(target.phase) || target.phase === 'idle' && Boolean(target.deployedCommit));
+    append(workflow, stageCard('Source', current ? target.sourceCommit ? 'Ready' : 'Not reported' : 'Unknown', short(target.sourceCommit)), renderArrow(target, 'build'));
+    append(workflow, stageCard('Build', !current ? 'Unknown' : building ? 'Building' : beforeBuild ? target.phase === 'paused' ? 'Paused' : 'Waiting for progression setting' : target.phase === 'build-failed' ? 'Failed' : built ? 'Built' : 'Waiting', target.startedAt ? 'Started ' + date(target.startedAt) : '', building));
     for (const stage of target.stages || []) {
       const status = stageStatus(target, stage);
       const card = stageCard(stageLabel(stage), status, target.completedStages.includes(stage) && target.completedAt ? 'Completed ' + date(target.completedAt) : '', status === 'Deploying' || status === 'Checking');
@@ -200,11 +201,9 @@ export function pipelineBrowser(pageRoutes: PipelinePageRoute[], management: typ
       const cd = element('span', enabled === true ? 'Continuous Deployment' : enabled === false ? 'Continuous Deployment paused' : 'Continuous Deployment unknown', 'cd-badge stage-cd ' + (enabled === true ? 'good' : enabled === false ? 'blocked' : ''));
       cd.title = enabled === true ? 'Automatic deployment progression is enabled for this stage.' : enabled === false ? 'Automatic deployment progression is paused for this stage.' : 'Refresh to read the current deployment progression setting.';
       append(card, cd);
-      append(workflow, element('span', '→', 'stage-arrow'), card);
+      append(workflow, renderArrow(target, stage), card);
     }
     append(article, workflow);
-    for (const stage of target.stages || []) append(article, renderGate(target, stage));
-    if (target.stages?.length) append(article, element('p', 'Progression changes apply before the next deployment. A deployment already running will finish.', 'muted'));
     return article;
   }
   function render() {

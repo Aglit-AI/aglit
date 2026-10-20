@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Read-only inspection of the actual installer and update ZIP. Never execute payloads."""
+"""Read-only inspection of the actual installer and update ZIP. Never launch applications; only isolated native-handler contract methods run."""
 import base64
 import hashlib
 import gzip
@@ -31,6 +31,9 @@ _asar_spec.loader.exec_module(asar_closed)
 _npm_spec = importlib.util.spec_from_file_location('release_public_npm', pathlib.Path(__file__).with_name('public_npm_provenance.py'))
 public_npm = importlib.util.module_from_spec(_npm_spec)
 _npm_spec.loader.exec_module(public_npm)
+_native_spec = importlib.util.spec_from_file_location('native_elicitation_contract', pathlib.Path(__file__).with_name('native_elicitation_contract.py'))
+native_elicitation = importlib.util.module_from_spec(_native_spec)
+_native_spec.loader.exec_module(native_elicitation)
 
 MAX_FILE = 2 * 1024**3
 MAX_TOTAL = 16 * 1024**3
@@ -61,6 +64,8 @@ TARGET_PLATFORM = None
 # Header pre-sign metadata is never used as final unpacked-byte authority.
 ASAR_METADATA_OBSERVATIONS = []
 NPM_PROVENANCE = None
+PUBLIC_BYTE_PREFIXES = {}
+NATIVE_ELICITATION_CONTRACT = None
 
 class Rejected(Exception):
     pass
@@ -74,6 +79,7 @@ def configure_source(source, lock_bytes=None):
     """Bind npm proof to the actual release source, never the verifier's lock."""
     global NPM_PROVENANCE
     NPM_PROVENANCE = None
+    PUBLIC_BYTE_PREFIXES.clear()
     need(isinstance(source, str) and re.fullmatch('[a-f0-9]{40}', source), 'source-lock-proof')
     if lock_bytes is None:
         # Native guest callers have the admitted source object locally. GitHub
@@ -99,7 +105,7 @@ def configure_source(source, lock_bytes=None):
         raise Rejected('source-lock-proof') from None
 
 
-def inspect_npm_entry(name, stream, length):
+def inspect_npm_entry(name, stream, length, force_public=False):
     # Inspect normally first. Only a concrete string finding causes an upstream
     # lookup. Record the same held bytes, then require complete member equality;
     # a changed file retains its original rejection, never a name waiver.
@@ -113,24 +119,56 @@ def inspect_npm_entry(name, stream, length):
             self.digest.update(chunk)
             return chunk
     held = Recorded()
+    reason = public_name_reason(name) if force_public else None
     try:
-        return scan_stream(held, length)
+        digest = scan_stream(held, length)
+        if not force_public:
+            return digest
     except Rejected as error:
-        reason = str(error)
-        if reason not in {category for category, _ in RULES}:
+        if str(error) not in {category for category, _ in RULES}:
             raise
-        while held.read(1024 * 1024):
-            pass
-        need(held.seen == length, 'entry-size')
-        digest = held.digest.hexdigest()
-        try:
-            proof = NPM_PROVENANCE.prove(name, length, digest)
-        except public_npm.ProofUnavailable:
-            raise Rejected('public-npm-proof-unavailable') from None
-        need(proof is not None, reason)
-        # scan_stream already counted the full logical entry against both
-        # budgets. Complete held bytes are now independently public-bound.
-        return digest
+        reason = str(error)
+    while held.read(1024 * 1024):
+        pass
+    need(held.seen == length, 'entry-size')
+    digest = held.digest.hexdigest()
+    require_exact_public_file(name, length, digest, reason)
+    # scan_stream already counted the full logical entry against both budgets.
+    return digest
+
+
+def require_exact_public_file(name, length, digest, reason):
+    try:
+        proof = NPM_PROVENANCE.prove(name, length, digest)
+    except public_npm.ProofUnavailable:
+        raise Rejected('public-npm-proof-unavailable') from None
+    need(proof is not None, reason)
+    PUBLIC_BYTE_PREFIXES[(name, length, digest)] = length
+
+
+def public_name_reason(name):
+    parts = name.rstrip('/').split('/')
+    if any(part.casefold() == 'cookies' for part in parts):
+        return 'private-resource-path'
+    if RULES[0][1].search(name.encode()):
+        return 'email-address'
+    return None
+
+
+def public_name_sources(name):
+    if NPM_PROVENANCE is None:
+        return []
+    member = public_npm.package_member(name)
+    if public_name_reason(name) == 'private-resource-path':
+        # A library implementation directory is not a browser cookie store.
+        # Its exact official path AND every shipped file's full bytes must prove.
+        if member is None or member[0] != 'undici' or not (
+                member[1] == 'lib/web/cookies' or member[1].startswith('lib/web/cookies/')):
+            return []
+    try:
+        return NPM_PROVENANCE.path_sources(name)
+    except public_npm.ProofUnavailable:
+        raise Rejected('public-npm-proof-unavailable') from None
 
 def public_path(name):
     need(isinstance(name, str) and 0 < len(name) <= 2048 and '\\' not in name and not name.startswith('/') and not re.search(r'[\x00-\x1f\x7f:]', name), 'archive-path')
@@ -144,13 +182,13 @@ def public_path(name):
             raise Rejected('archive-path')
     underlying = [part[2:] if part.startswith('._') else part for part in parts]
     need(not FORBIDDEN.search('/'.join(underlying)), 'private-resource-path')
-    need(not any(part.casefold() in PRIVATE_STATE_NAMES or part.lower() == '.env' or
-                 part.lower().startswith('.env.') for part in underlying),
-         'private-resource-path')
+    states = [part.casefold() for part in underlying if part.casefold() in PRIVATE_STATE_NAMES]
+    need(not states or set(states) == {'cookies'} and public_name_sources(name), 'private-resource-path')
     need(not any(part.lower().endswith(('.keychain', '.keychain-db')) for part in underlying),
          'private-resource-path')
     for reason, pattern in RULES:
-        need(not pattern.search(name.encode()), reason)
+        need(not pattern.search(name.encode()) or
+             reason == 'email-address' and public_name_sources(name), reason)
     return name
 
 def member_name(name, seen):
@@ -192,12 +230,22 @@ def matches_private_data(view):
             return reason
     return None
 
-def scan_stream(stream, length, public_prefix=0):
+def scan_stream(stream, length, public_prefix=0, public_ranges=()):
     global count, total
     count += 1
     need(count <= MAX_ENTRIES and 0 <= public_prefix <= length <= MAX_FILE, 'inspection-budget')
     total += length
     need(total <= MAX_TOTAL, 'inspection-budget')
+    need(not public_prefix or not public_ranges, 'public-source-ranges')
+    ranges, range_index = [], 0
+    need(len(public_ranges) <= MAX_ENTRIES * 2, 'public-source-ranges')
+    for begin, end in sorted(public_ranges):
+        need(type(begin) is int and type(end) is int and 0 <= begin < end <= length,
+             'public-source-ranges')
+        if ranges and begin <= ranges[-1][1]:
+            ranges[-1] = (ranges[-1][0], max(end, ranges[-1][1]))
+        else:
+            ranges.append((begin, end))
     digest = hashlib.sha256()
     carry = b''
     seen = 0
@@ -208,6 +256,22 @@ def scan_stream(stream, length, public_prefix=0):
         seen += len(chunk)
         need(seen <= length, 'entry-size')
         digest.update(chunk)
+        if ranges:
+            start = seen - len(chunk)
+            while range_index < len(ranges) and ranges[range_index][1] <= start:
+                range_index += 1
+            at, replaced = range_index, None
+            while at < len(ranges) and ranges[at][0] < seen:
+                begin, end = max(start, ranges[at][0]) - start, min(seen, ranges[at][1]) - start
+                if end > begin:
+                    if replaced is None:
+                        replaced = bytearray(chunk)
+                    # Keep a separator in every representation; do not join
+                    # unrelated unproved bytes by deleting a public span.
+                    replaced[begin:end] = b' ' * (end - begin)
+                at += 1
+            if replaced is not None:
+                chunk = bytes(replaced)
         if seen <= public_prefix:
             continue
         chunk = chunk[max(0, public_prefix - (seen - len(chunk))):]
@@ -279,7 +343,12 @@ def inspect_entry(name, stream, length, depth, asar_context=None):
                 reason = str(error)
                 raise Rejected(reason if reason in ('public-vendor-content-changed', 'public-vendor-proof-unavailable') else 'public-vendor-content-changed')
             saved.seek(0)
-            return scan_stream(saved, length, prefix)
+            result = scan_stream(saved, length, prefix)
+            if public_name_reason(name):
+                require_exact_public_file(name, length, result, public_name_reason(name))
+            PUBLIC_BYTE_PREFIXES[(name, length, result)] = max(prefix,
+                PUBLIC_BYTE_PREFIXES.get((name, length, result), 0))
+            return result
     kind = archive_kind(name)
     if kind:
         need(depth < 5, 'archive-depth')
@@ -294,25 +363,36 @@ def inspect_entry(name, stream, length, depth, asar_context=None):
                 saved.write(data)
             need(copied == length, 'archive-size')
             saved.seek(0)
-            digest = scan_stream(saved, length)
-            saved.seek(0)
             if kind == 'asar':
-                inspect_asar(saved, length, depth + 1, name, asar_context)
-            elif kind == 'zip':
-                inspect_zip(saved, depth + 1)
+                spans = inspect_asar(saved, length, depth + 1, name, asar_context)
+                saved.seek(0)
+                digest = scan_stream(saved, length, public_ranges=spans)
             else:
-                inspect_tar(saved, depth + 1)
+                digest = scan_stream(saved, length)
+                saved.seek(0)
+                if kind == 'zip':
+                    inspect_zip(saved, depth + 1)
+                else:
+                    inspect_tar(saved, depth + 1)
+            if public_name_reason(name):
+                require_exact_public_file(name, length, digest, public_name_reason(name))
             return digest
     if NPM_PROVENANCE is not None and public_npm.package_member(name) is not None:
-        return inspect_npm_entry(name, stream, length)
+        return inspect_npm_entry(name, stream, length, force_public=bool(public_name_reason(name)))
     return scan_stream(stream, length)
 
 def inspect_asar(stream, length, depth, name=None, context=None):
     base, nodes, header_sha256 = asar_closed.read_inventory(stream, length, need, member_name, public_path, MAX_FILE, MAX_ENTRIES)
+    if NATIVE_ELICITATION_CONTRACT is not None:
+        NATIVE_ELICITATION_CONTRACT.observe_archive(name, nodes, depth)
     if any(node['kind'] == 'unpacked' or node['kind'] == 'link' and node['unpacked'] for node in nodes.values()):
         need(name is not None and context is not None, 'asar-unpacked-inventory-required')
         context['archives'].append((name, nodes, header_sha256))
+    spans, packed = [], {}
     for member, node in nodes.items():
+        if node['kind'] == 'link':
+            need(not public_name_reason(member) and not public_name_reason(node['target']),
+                 'private-resource-path')
         if node['kind'] != 'packed':
             continue
         size = node['size']
@@ -329,7 +409,61 @@ def inspect_asar(stream, length, depth, name=None, context=None):
                 remaining -= len(data)
             asar_closed.match_integrity(node['integrity'], reader.observation(), need)
             part.seek(0)
-            inspect_entry(member, part, size, depth)
+            digest = inspect_entry(member, part, size, depth)
+            packed[member] = {'kind': 'file', 'size': size, 'sha256': digest}
+            if NATIVE_ELICITATION_CONTRACT is not None:
+                NATIVE_ELICITATION_CONTRACT.observe(name, member, part, size, depth)
+            public_bytes = PUBLIC_BYTE_PREFIXES.get((member, size, digest), 0)
+            if public_bytes:
+                spans.append((base + node['offset'], base + node['offset'] + public_bytes))
+    # Closed metadata permits only validated paths and integrity/offset scalars.
+    # A filename token may project only after its exact public source path proves;
+    # all corresponding packed/physical bytes must independently prove below.
+    stream.seek(12)
+    json_size = struct.unpack('<I', stream.read(4))[0]
+    header = stream.read(json_size)
+    need(hashlib.sha256(header).hexdigest() == header_sha256, 'asar-header-changed')
+    public_leaves = {member.rsplit('/', 1)[-1] for member in nodes if public_name_reason(member)}
+    token = rb'"(?:[^"\\\x00-\x1f]|\\(?:["\\/bfnrt]|u[0-9a-fA-F]{4}))*"'
+    for match in re.finditer(token, header):
+        value = json.loads(match.group())
+        if value in public_leaves:
+            spans.append((16 + match.start(), 16 + match.end()))
+    if context is not None:
+        context.setdefault('public_asar_paths', []).append((name, nodes, packed))
+    else:
+        verify_public_directories({**{key: {'kind': 'directory'} for key, node in nodes.items()
+                                     if node['kind'] == 'directory'}, **packed})
+    return spans
+
+
+def exact_public_file(name, entry):
+    return entry['kind'] == 'file' and PUBLIC_BYTE_PREFIXES.get(
+        (name, entry['size'], entry['sha256']), -1) == entry['size']
+
+
+def verify_public_directories(physical):
+    for name, entry in physical.items():
+        if entry['kind'] != 'directory' or not public_name_reason(name):
+            continue
+        need(any(row['kind'] == 'directory' for row in public_name_sources(name)), 'private-resource-path')
+        need(any(child.startswith(name.rstrip('/') + '/') and exact_public_file(child, value)
+                 for child, value in physical.items()), 'private-resource-path')
+
+
+def verify_public_asar_paths(context):
+    for archive, nodes, packed in context.get('public_asar_paths', []):
+        public_files = dict(packed)
+        for name, node in nodes.items():
+            if node['kind'] == 'directory':
+                public_files[name] = {'kind': 'directory'}
+            elif node['kind'] == 'unpacked' and public_name_reason(name):
+                physical_name = archive + '.unpacked/' + name
+                actual = context['physical'].get(physical_name)
+                need(actual is not None and exact_public_file(physical_name, actual), 'private-resource-path')
+                public_files[name] = actual
+                PUBLIC_BYTE_PREFIXES[(name, actual['size'], actual['sha256'])] = actual['size']
+        verify_public_directories(public_files)
 
 
 def inspect_zip(stream, depth=0):
@@ -348,6 +482,7 @@ def inspect_zip(stream, depth=0):
             mode = entry.external_attr >> 16
             with archive.open(entry) as data:
                 if stat.S_ISLNK(mode):
+                    need(not public_name_reason(name), 'private-resource-path')
                     need(entry.file_size <= 2048, 'zip-link')
                     target = data.read().decode('utf8')
                     resolved = posixpath.normpath(posixpath.join(posixpath.dirname(name), target))
@@ -358,23 +493,31 @@ def inspect_zip(stream, depth=0):
                     context['physical'][name] = {'kind': 'link', 'target': target}
                 else:
                     reader = asar_closed.MemberReader(data, entry.file_size, need)
+                    if NATIVE_ELICITATION_CONTRACT is not None:
+                        reader = NATIVE_ELICITATION_CONTRACT.physical_reader(name, reader, entry.file_size, depth)
                     inventory[name] = ['file', inspect_entry(name, reader, entry.file_size, depth, context)]
                     context['physical'][name] = reader.observation()
     ASAR_METADATA_OBSERVATIONS.extend(asar_closed.verify_unpacked(context['archives'], context['physical'], need))
+    verify_public_asar_paths(context)
+    verify_public_directories(context['physical'])
     return inventory
 
 def inspect_tar(stream, depth):
     seen = set()
+    physical = {}
     with tarfile.open(fileobj=stream, mode='r:*') as archive:
         for entry in archive:
             member_name(entry.name, seen)
             if entry.isdir():
+                physical[entry.name.rstrip('/')] = {'kind': 'directory'}
                 continue
             need(entry.isfile(), 'embedded-tar-link')
             data = archive.extractfile(entry)
             need(data is not None, 'tar-entry')
             with data:
-                inspect_entry(entry.name, data, entry.size, depth)
+                digest = inspect_entry(entry.name, data, entry.size, depth)
+                physical[entry.name] = {'kind': 'file', 'size': entry.size, 'sha256': digest}
+    verify_public_directories(physical)
 
 def directory_inventory(root, prefix=''):
     inventory = {}
@@ -387,6 +530,7 @@ def directory_inventory(root, prefix=''):
             file = pathlib.Path(current, leaf)
             name = member_name(prefix + file.relative_to(root).as_posix(), seen)
             if file.is_symlink():
+                need(not public_name_reason(name), 'private-resource-path')
                 target = os.readlink(file)
                 need(not os.path.isabs(target) and file.resolve().is_relative_to(root.resolve()), 'native-link')
                 scan_stream(io.BytesIO(target.encode()), len(target.encode()))
@@ -403,6 +547,8 @@ def directory_inventory(root, prefix=''):
                     stamp = lambda value: (*identity(value), value.st_ctime_ns, value.st_mode)
                     need(stat.S_ISREG(held.st_mode) and identity(before) == identity(held), 'asar-native-member')
                     reader = asar_closed.MemberReader(data, held.st_size, need)
+                    if NATIVE_ELICITATION_CONTRACT is not None:
+                        reader = NATIVE_ELICITATION_CONTRACT.physical_reader(name, reader, held.st_size, 0)
                     inventory[name] = ['file', inspect_entry(name, reader, held.st_size, 0, context)]
                     context['physical'][name] = reader.observation()
                     # Windows3.14 exposes different ctime/mode projections for
@@ -412,6 +558,8 @@ def directory_inventory(root, prefix=''):
                 need(file.is_dir(), 'native-special-file')
                 context['physical'][name] = {'kind': 'directory'}
     ASAR_METADATA_OBSERVATIONS.extend(asar_closed.verify_unpacked(context['archives'], context['physical'], need))
+    verify_public_asar_paths(context)
+    verify_public_directories(context['physical'])
     return inventory
 
 def inspect_mac(installer, zipped, package):
@@ -495,13 +643,14 @@ def asset_names(version, platform, package):
     return [stem + '.dmg', stem + '.zip', stem + '.zip.blockmap'] if platform == 'mac' else [stem + '.exe', stem + '.exe.blockmap', stem + '.zip']
 
 def main():
-    global TARGET_PLATFORM
+    global TARGET_PLATFORM, NATIVE_ELICITATION_CONTRACT
     need(len(sys.argv) in (6, 7), 'arguments')
     directory, package, platform, version, source = sys.argv[1:6]
     allow_unsigned = len(sys.argv) == 7
     need(not allow_unsigned or sys.argv[6] == '--allow-unsigned-windows' and platform == 'win', 'unsigned-windows-policy')
     need(package in ('desktop-app', 'host-app') and platform in ('mac', 'win') and re.fullmatch(r'\d+\.\d+\.\d+', version) and re.fullmatch('[a-f0-9]{40}', source), 'arguments')
     TARGET_PLATFORM = platform
+    NATIVE_ELICITATION_CONTRACT = native_elicitation.ArtifactContract(package, platform, source, need)
     source_lock = sys.stdin.buffer.read(4 * 1024**2 + 1)
     configure_source(source, source_lock or None)
     root = pathlib.Path(directory)
@@ -533,6 +682,9 @@ def main():
         inspect_mac(installer, comparison_inventory, package)
     else:
         publisher = inspect_windows(installer, inventory, allow_unsigned)
+    # Source/build-info and native installer identity are admitted before any
+    # selected artifact methods run; application/module initialization never runs.
+    NATIVE_ELICITATION_CONTRACT.verify()
     assets = []
     for name in names:
         file = root / name

@@ -1,7 +1,7 @@
 # Closed ASAR inspection
 
-`scan-github-release.py` retains its whole-container privacy scan, archive hash,
-all logical member scans, signature checks and existing size/depth/entry budgets.
+`scan-github-release.py` retains aggregate privacy inspection and whole-container
+hashing, all logical member scans, signature checks and size/depth/entry budgets.
 `asar-closed-inventory.py` adds closed metadata admission before member traversal:
 strict Pickle envelope and zero alignment padding, duplicate-free JSON, closed
 entry/integrity shapes, contained existing links and complete packed payload
@@ -25,6 +25,22 @@ found61size/64whole-hash/65block differences after signing; these are not by
 themselves corruption or permission to skip final-byte inspection. Empty files and
 old streaming exact-block-boundary integrity follow the closed ASAR3.4/4.3 forms.
 
-This strengthening grants no privacy exemption. Removing aggregate inspection or
-adding exact public-file provenance is a separate reviewed change. Full actual
-native artifact privacy/signature and fresh/cold/reopen qualification still apply.
+After closed inventory and each packed member's integrity/privacy scan, an exact
+public npm member or an existing verified vendor code prefix can project only its
+proved byte range into aggregate inspection. The aggregate pass hashes all original
+bytes and scans every unproved byte in ASCII, UTF-16 and escaped forms. Spaces mark
+proved public ranges during detection so unrelated bytes never concatenate. A
+package name, extension, directory or caller-supplied header hash grants no range.
+
+Email-like filenames such as PDF.js `@2x.png` assets require an exact path in the
+official lock-bound package and full held file size/hash equality. Only those JSON
+filename tokens receive metadata projection; arbitrary header strings still fail
+the closed schema. The Undici `lib/web/cookies` source directory additionally needs
+official directory metadata and at least one fully proved descendant; every shipped
+child requires an exact public member tuple, even when its body contains no private
+pattern. Other credential/state paths remain forbidden. Links cannot use these path
+exceptions. Declared unpacked names join the same archive's actually scanned physical
+files before inspection can succeed; pre-sign header hashes never admit final bytes.
+
+This is public-origin classification, not a whole-file or vendor-name waiver.
+Full actual native privacy/signature and fresh/cold/reopen qualification still apply.

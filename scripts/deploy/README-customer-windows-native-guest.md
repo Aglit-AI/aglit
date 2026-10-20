@@ -164,7 +164,12 @@ grafts refused). The complete rename-disabled Git diff may contain only the
 explicit `postprocessingToolingPaths` list in the archive producer: its README,
 the archive producer and native privacy wrapper, the release scanner, the closed
 ASAR inspector and README, the public-package privacy README, and the named
-Electron/Anthropic vendor provenance helper/data files. No directory wildcard or
+Electron/Anthropic vendor provenance helper/data files. The Windows Electron
+byte-reproduction additions are exactly `public-electron-windows-provenance.cjs`,
+`public-electron-windows-provenance.json`, `public_electron_windows_sources.py`
+and `README-windows-electron-provenance.md`, all under `scripts/deploy/`. They
+provide build-only read-only provenance; they do not change the guest, execute its
+EXE, or make a privacy receipt sufficient by itself. No directory wildcard or
 caller-supplied list is accepted. Changed paths must remain regular Git blobs.
 All runtime, renderer, native source, shared consumer, fleet, dependency, build
 fingerprint and packaging configuration inputs remain identical; otherwise build

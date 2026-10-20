@@ -247,7 +247,7 @@ paths:
                   key: { type: string, pattern: '^package-cd:[a-z0-9][a-z0-9-]{0,63}$' }
                   gates:
                     type: array
-                    maxItems: 512
+                    maxItems: 544
                     items: { $ref: "#/components/schemas/PipelinePackageCdGateState" }
                   report:
                     anyOf:
@@ -260,7 +260,7 @@ paths:
   /api/pipeline/package-cd/gates:
     post:
       operationId: pipeline_package_cd_gate_change
-      description: Save a requested package-stage progression setting. KV revisions detect observed conflicts, not atomic concurrent-write exclusion. Running commands are not cancelled.
+      description: Save a requested package-stage progression setting. The reserved build stage is available only after its runner reports a build gate observation. KV revisions detect observed conflicts, not atomic concurrent-write exclusion. Running commands are not cancelled.
       security: [{ bearerAuth: [] }]
       requestBody:
         required: true
@@ -6007,7 +6007,7 @@ components:
           items: { type: string, pattern: '^[a-z0-9][a-z0-9-]{0,63}$' }
         gateObservations:
           type: array
-          maxItems: 16
+          maxItems: 17
           items: { $ref: '#/components/schemas/PipelinePackageCdGateObservation' }
         completedStages:
           type: array
@@ -6030,7 +6030,7 @@ components:
       type: object
       additionalProperties: false
       required: [stage, observedAt]
-      description: Missing revision and enabled means lookup unavailable. This is the runner's last observation, not instant cancellation acknowledgment.
+      description: Missing revision and enabled means lookup unavailable. The reserved build observation declares support for the Source-to-Build gate separately from deploy stages. This is the runner's last observation, not instant cancellation acknowledgment.
       properties:
         stage: { type: string, pattern: '^[a-z0-9][a-z0-9-]{0,63}$' }
         observedAt: { type: string, format: date-time, maxLength: 32 }

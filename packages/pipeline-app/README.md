@@ -54,7 +54,11 @@ Each deployment box shows a green Continuous Deployment badge when its fresh
 progression setting is enabled, a paused badge when disabled, and unknown when
 the setting or current report is unavailable. Build/deployment activity remains
 independent of whether automatic progression is enabled.
-No historical snapshot, source list, device-service status or control request runs.
+The downward arrow entering each stage is its compact enable/disable control.
+Source → Build is editable only when the runner exposes a build gate; unconfigured
+native workflow arrows remain unavailable. Changes apply before the next command
+and do not cancel a command already running.
+No retired controller dispatch or device-service control request runs.
 
 The selected visible page refreshes its small KV report every 15 seconds, on return
 to a visible tab and after an action or Refresh. Hiding or leaving stops the timer
@@ -87,3 +91,7 @@ This read bypasses retired controller initialization, qualification probes, leas
 expiry and wake logic. Missing tables return unavailable without hydration.
 Current reports and saved history load independently, so either can remain useful
 when the other is unavailable. No retired dispatch/control handler is reattached.
+The outer device-authority wrapper serves this read directly from its preserved
+cloud archive, even when execution authority was moved to the retired device.
+It never forwards the archive read or initializes that device engine. Later
+device-only records may be absent; the UI identifies this archive explicitly.
