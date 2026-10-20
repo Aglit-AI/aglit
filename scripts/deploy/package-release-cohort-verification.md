@@ -1,0 +1,117 @@
+# Public release tool checks
+
+The package stages run serially: publish canary, verify canary, publish the same
+built bytes to stable, then verify production. A verification failure fails that
+required stage. Publication and a successful HTTP response are not tool proof.
+
+```sh
+node scripts/deploy/verify-package-release-cohort.cjs \
+  --package desktop-app --channel canary \
+  --build-receipt /absolute/checkout/.deploy-state/desktop-app-package.json
+```
+
+Use `--channel stable` for the post-production check. Package wrappers validate
+the saved build and its unchanged local assets before calling this command. The
+verifier fetches the unauthenticated public, version-pinned
+`v<version>/github-release-<platform>.json` from the selected stable or canary
+repository and requires its source, version, platform and all three payload
+names/sizes/SHA256 values to match that build. There is no channel fallback.
+
+Every member of the matching platform's cohort is required:
+
+| Channel | Mac | Windows |
+| --- | --- | --- |
+| Canary | Agle, Mike, Miki | Eglit |
+| Stable / production | Milly, Brian | Iris |
+
+The reviewed registry supplies device IDs, original host/VM assignment and RSA
+fingerprints. `AGLIT_PACKAGE_VERIFICATION_CONFIG` selects an **existing private**
+operator JSON connection inventory; the existing
+`AGLIT_PIPELINE_RUNNER_CONFIG` path may also select that data. Only its `devices`
+connection records are used. No retired runner, job, policy or controller is
+started or imported. No credentials, account files or identities are copied.
+Mac connections use the original local Agle process, existing guest SSH, or the
+registered Tart VM's vmnet SSH on its original physical host. Tart lookup only
+reads `tart ip`; it never boots or relocates a VM. SSH host-key checks remain
+enabled. Physical-host and guest SSH users must be explicit valid names in the
+existing connection metadata (`physicalHostSshUser` or existing `sshUser`, and
+the existing Tart `admin` guest default).
+
+## Implemented proof
+
+The initial supported collector is the managed **Mac Desktop** runtime. It
+checks the actual private profile's public-key fingerprint and reads its SDK
+token in place. SDK requests stay on its configured loopback HTTP endpoint.
+The active supervisor inventory must name the original device, live PID,
+generation and expected source. The generation's actual main port must belong
+to that PID. Its own `/health` must return the expected version/source, clean
+build identity and generation; supervisor health alone is insufficient.
+Before creating an attempt, chat or task, it waits up to ten minutes for a
+healthy original runtime to adopt the expected public source/version, reading
+the bound runtime every fifteen seconds. Identity, authorization and process
+mismatches fail immediately. It never forces an install, quit or restart.
+Tart's inner SSH has a fifteen-minute bound and the outer SSH sixteen minutes,
+covering adoption plus the bounded one-time tool checks.
+
+The normal SDK `POST /chats/init` creates a fresh agent/device-owned verification
+chat. `p1_system set_chat_title` with `createTask:true` creates its real linked
+task; `p1_task get` verifies the canonical device/agent/chat link. These calls do
+not send a provider message, run a task, resume a paused chat, or change approval
+settings. The fixed smoke checks then:
+
+1. Read the current native computer action schema, run the documented first
+   `p1_codex_computer` call `await cua.getState()`, require its native inventory
+   result, and close only that scoped CUA runtime. It does not focus an app,
+   click, type, open a browser, or close user apps.
+2. Read the current terminal action schema, open one uniquely owned terminal,
+   execute a source/version marker and exit-status command, inspect its actual
+   idle output, then close only that terminal.
+
+Each requested tool execution ID is persisted **before** its request. HTTP 200
+or a deferred acknowledgement never passes: the collector reads the exact
+canonical tool-use record until its final completion, requires matching
+agent/session/tool/arguments and successful structured output, and preserves
+the record's SHA256. Pending approval, a final tool error, unknown outcome,
+missing proof, changed runtime or offline member fails the gate. Normal tool
+approvals remain authoritative. This is a bounded computer/terminal smoke,
+not exhaustive coverage of every custom tool or a native screenshot test.
+
+```mermaid
+sequenceDiagram
+  participant Package as Package stage
+  participant Public as Selected public release
+  participant Guest as Original managed Mac
+  participant SDK as Existing local SDK
+  Package->>Public: Read pinned platform receipt
+  Package->>Guest: Verify source/version/device/runtime
+  Guest->>SDK: Create real chat and linked task
+  Guest->>SDK: Native inventory and owned terminal smoke
+  Guest->>Guest: Inspect exact final tool-use records
+  Guest-->>Package: Actual task, session, execution and proof IDs
+```
+
+Private guest attempts live under the existing profile's
+`ipc/public-release-verification/`. An incomplete attempt remains an inspection
+hold; rerunning the stage does not resend its mutations or assign replacement
+IDs. Completed proof may be reused only for the identical public receipt and
+still-current runtime generation. The package writes the full required-cohort
+result to `.deploy-state/<package>-<channel>-verification.json` only after every
+member passes. Partial guest proof remains available when a later member fails.
+
+## Explicit remaining holds
+
+Current native VBox Windows collection is unsupported by this command and
+fails the required Windows gate. The current native owner exposes a fixed
+setup observation, not a supported release-tool invocation. The old Hyper-V
+transport and `%APPDATA%/Aglit AI` profile cannot stand in for the current native
+`LocalAppData/Aglit Customer Guest/profile`. `AGLIT_LOCAL_GUEST=1` also limits
+its normal SDK to task/chat/approval tools; the verifier does not broaden that
+grant or pretend a restored device ID changes the serving mode.
+
+Host verification also fails until an actual supported Host controller
+source/version read is connected. Its guest's Desktop baseline is a distinct
+package identity and cannot prove which Host release is running. The published
+Host receipt is checked, but it is never substituted for installed/runtime
+proof. These holds must be resolved before claiming a complete automatic
+Mac/Windows or Host cycle. No device was installed or activated by these source
+changes.
