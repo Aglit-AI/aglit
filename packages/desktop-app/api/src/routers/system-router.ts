@@ -1615,7 +1615,7 @@ export function createSystemRouter(
           const now = new Date().toISOString();
           user = {
             id: userId,
-            email: 'local@aglit.ai',
+            email: '',
             firstName: '',
             lastName: '',
             createdAt: now,
@@ -1624,7 +1624,7 @@ export function createSystemRouter(
             isAutomaticRenewalDisabled: false,
           };
           await storage.put('users', userId, user);
-          await storage.put('user-emails', user.email, userId);
+          // A local-only identity has no email alias; OAuth links real account metadata.
           console.log(`✅ [System] Created default local user: ${userId}`);
         }
 
