@@ -1,4 +1,5 @@
 import type { DurableObjectState, WebSocket as WorkerSocket } from '@cloudflare/workers-types';
+import { readPipelineWorkflowHistory } from './pipeline-workflow-history';
 import { PipelineState as PipelineEngine, type PipelineEnv } from './pipeline-state';
 import { pipelineRunnerScope, runnerCredentialDigest } from './pipeline-runner-auth';
 import { strictObject } from './pipeline-contract';
@@ -130,6 +131,14 @@ export class PipelineDeviceState {
       }
       const payload=await request.json() as Payload;
       strictObject(payload,['operation','body','actor']);
+      if(payload.operation==='workflow-history')return await this.serial(async()=>{
+        strictObject(payload.body,['packageName']);
+        const name=payload.body.packageName;
+        if(name!=='desktop-app'&&name!=='host-app')return Response.json({error:'Invalid package scope'},{status:400});
+        // Preserved cloud archive only. Never forward to or initialize the retired device engine.
+        try{return Response.json(readPipelineWorkflowHistory(this.ctx.storage,name));}
+        catch{return Response.json({error:'Saved cloud archive unavailable'},{status:503});}
+      });
       if(payload.operation==='service-status')return await this.serial(async()=>Response.json(this.serviceStatus()));
       if(payload.operation==='service-control')return await this.serial(async()=>{await this.reloadAuthority();const control=parseDeviceServiceControl(payload.body);if(control.action==='move-to-device'&&this.env.PIPELINE_DEVICE_SERVICE_READY!=='1')throw new PipelineServiceConflict('Pipeline device service is not ready for the handoff yet');await this.transfer.control(control,payload.actor);return Response.json(this.serviceStatus());});
       if(this.authority.location==='moving')return Response.json({error:'Pipeline state is moving to its original device'},{status:503});

@@ -126,11 +126,11 @@ export function pipelineBrowser(pageRoutes: PipelinePageRoute[], management: typ
   }
   function renderSavedWorkflows(selected: PipelinePageRoute) {
     const section = element('section', undefined, 'saved-workflows');
-    append(section, element('h2', 'Saved workflows and settings'), element('p', 'Previous native workflow definitions and saved settings. Historical records do not start work or determine the current queue badge. Devices below are saved verification context; release destinations are the GitHub repositories above.', 'muted'));
+    append(section, element('h2', 'Saved workflows and settings'), element('p', 'Preserved cloud archive. Later records written only to the retired device service may be absent. Historical records do not start work or determine the current queue badge. Devices below are saved verification context; release destinations are the GitHub repositories above.', 'muted'));
     if (!savedHistory || savedHistory.packageName !== selected.releasePackageName?.split('/').pop()) {
       append(section, element('p', historyError || 'Loading saved workflows…', 'muted')); append(detail, section); return;
     }
-    append(section, element('small', 'Saved records read ' + date(savedHistory.readAt)));
+    append(section, element('small', 'Cloud archive read ' + date(savedHistory.readAt)));
     if (historyError) append(section, element('p', historyError + ' · Showing the last read records.', 'muted'));
     for (const channel of ['canary', 'production'] as const) {
       const card = element('article', undefined, 'release-target'), label = channel === 'canary' ? 'Staging' : 'Production';
