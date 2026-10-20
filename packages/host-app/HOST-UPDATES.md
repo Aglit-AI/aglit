@@ -168,11 +168,61 @@ bind every download to its immutable version tag, source and SHA-256/SHA-512/siz
 No Console/private authorization headers or tokens are sent to GitHub or its CDN.
 
 Newer native installers are downloaded under the existing private Host profile
-in public-host-updates/vVERSION, with their public inspection receipt. The Mini
-computer menu reports checking, availability and downloaded version. Downloads
-do not quit the app or invoke an installer. Installation remains the existing
-explicit native installer operation, including native publisher/signature,
-installed source and original VM custody checks. Fresh Mac/VBox customers do
-not gain a VM-preserving automatic apply path from this change. Existing
-managed custody/manual updates retain their behavior. No periodic forced exit,
-direct-device Pipeline rollout or per-device acceptance is added.
+in public-host-updates/vVERSION (or public-host-updates-canary), with their public
+inspection receipt. Every five-minute check also attempts an automatic install
+when the physical Host has been idle for at least one minute, its native
+request/stream/voice transports are idle, and setup/current-native custody is
+settled. Busy Hosts retain the verified download and retry on the next check.
+The Mini computer menu distinguishes pending, installing and unavailable states.
+
+The signed/sealed Host resources carry the exact existing neutral native
+installer scripts. A same-user worker copies only those public scripts into the
+private cache, derives the existing installer manifest from the verified public
+receipt, and invokes that installer against the original installation root.
+The Mac path requires the original adopted enrollment; the Windows path selects
+the original adopted Hyper-V mode or explicit current-customer VBox mode.
+Windows unsigned-user-accepted policy remains explicit in the public receipt;
+signed Windows releases retain their exact publisher pins. No private native
+capability is passed in argv or copied: the installer reads it in place.
+
+The existing native owner rechecks idle transports and reserves them before
+detaching owned connections. The installer requires the real private handshake,
+original process exit, signature/source/hash admission and preserved VM/profile
+custody before replacing bytes. It never forces a process or VM reset. The Mac
+worker reopens the verified installed app; the existing Windows installer retains
+its normal run-after-finish behavior. Both keep the selected public channel.
+Installer exit zero is installation evidence; a subsequent actual new app
+entry/source/version is required before archiving its launch intent. Neither
+a downloaded receipt nor spawning a worker is reported as running acceptance.
+
+A private public-host-update-application.json intent is written before launch.
+Uncertain/failed handoffs retain that exact worker/result path and prevent
+automatic replay, including replacement by a newer release. Inspect the
+original native outcome before recovery. An intent is archived only when the
+actual running entry matches its target source/version and its installer
+finished successfully.
+
+Fresh factory Mac VMs remain an explicit automatic-apply hold: their controller
+currently owns VM lifetime and rejects managed-only detach. They keep fetching
+updates without stopping their VM. An older Host without the native custody
+endpoint likewise cannot apply until its supported first installation.
+Native installers require existing installation permissions; this path creates
+no grants, profiles, device enrollment, migration or direct-device Pipeline flow.
+
+```mermaid
+sequenceDiagram
+  participant Poll as Five-minute Host check
+  participant Native as Original native owner
+  participant Installer as Same-user installer worker
+  Poll->>Poll: Verify pinned receipt and cached bytes
+  alt Busy or unsupported native lifetime
+    Poll->>Poll: Retain pending download
+  else Idle, supported original installation
+    Poll->>Installer: Persist intent and launch fixed native installer
+    Installer->>Native: Authenticate original prepare-update
+    Native->>Native: Reserve idle transports and settle owned children
+    Native-->>Installer: Real quiescent acknowledgement, then clean exit
+    Installer->>Installer: Preserve VM/profile and install admitted bytes
+    Installer->>Native: Start installed Host
+  end
+```
