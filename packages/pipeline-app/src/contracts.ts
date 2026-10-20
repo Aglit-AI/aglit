@@ -5,4 +5,6 @@ export type NativeReleasePlan = {
   productionUrl: string;
   stages: { id: string; label: string }[];
 };
-export type PipelinePageRoute = { name: string; description: string; releasePackageName?: string; nativeRelease?: NativeReleasePlan; path: string; aliases: string[] };
+export type ReleaseResource = { id: string; name: string; stage: 'canary' | 'production'; provider: string; integration?: string; deployStage?: string; url?: string };
+export type WorkflowDefinition = { id: string; name: string };
+export type PipelinePageRoute = { name: string; description: string; releasePackageName?: string; nativeRelease?: NativeReleasePlan; releaseResources?: ReleaseResource[]; workflowDefinitions?: WorkflowDefinition[]; path: string; aliases: string[] };

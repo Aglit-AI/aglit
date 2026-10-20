@@ -822,8 +822,8 @@ export class PipelineState {
     const historical=value as {operation?:string;body?:{packageName?:unknown}} | null;
     if(historical?.operation==='workflow-history') {
       const name=historical.body?.packageName;
-      if(name!=='desktop-app'&&name!=='host-app')return Response.json({error:'Invalid package scope'},{status:400});
-      try{return Response.json(readPipelineWorkflowHistory(this.ctx.storage,name));}
+      if(name!=='desktop-app'&&name!=='host-app'&&name!=='mobile-app')return Response.json({error:'Invalid package scope'},{status:400});
+      try{return Response.json(readPipelineWorkflowHistory(this.ctx.storage,name,name==='mobile-app'?(await this.ctx.storage.get<{mobileStores?:unknown}>('github-source'))?.mobileStores:undefined));}
       catch{return Response.json({error:'Saved workflows unavailable'},{status:503});}
     }
     this.initialize();
