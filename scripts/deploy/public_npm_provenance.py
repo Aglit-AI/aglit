@@ -57,6 +57,21 @@ class RegistryOnly(urllib.request.HTTPRedirectHandler):
         return super().redirect_request(request, fp, code, message, headers, new_url)
 
 
+# Only these reviewed public texts may be recognized after bundling into main.
+# Full upstream source files must still match the release lock's registry tarball.
+# Neither a package name nor the email alone grants a finding exemption.
+_COPIED_LITERALS = (
+    ('dotenv-uri-format-example', 'dotenv', '16.6.1', 'lib/main.js', 10703,
+     '3381601545980775b6ecd2bf078ce369a3b24316e10a3182ab78811f01dc83b5',
+     b'INVALID_DOTENV_KEY: Wrong format. Must be in valid uri format like dotenv://:allen@aglit.ai/vault/.env.vault?environment=development',
+     b'allen@aglit.ai'),
+    ('undici-websocket-license-attribution', 'undici', '7.29.0', 'lib/web/websocket/frame.js', 3414,
+     'd848070d5865bcec4e85d8b5785b6dd3ab4fbc388b28e3cfcad9805c1a83a789',
+     b'ws. MIT License. Einar Otto Stangvik <allen@aglit.ai>',
+     b'allen@aglit.ai'),
+)
+
+
 class Provenance:
     MAX_SOURCES = 1024
     MAX_ARCHIVE = 512 * 1024**2
@@ -172,6 +187,39 @@ class Provenance:
                                                     'archiveBytes', 'archiveSha256')} | {
                     'sourcePath': 'package/' + relative, 'bytes': length,
                     'sha256': sha256, 'sourceLockSha256': self.lock_sha256}
+        return None
+
+    def prove_copied_literal(self, member, body, start, end, category, platform):
+        """Prove one exact public snippet occurrence, never its containing bundle."""
+        root = {'mac': 'Contents/Resources/app.asar.unpacked/',
+                'win': 'resources/app.asar.unpacked/'}.get(platform)
+        if (root is None or member != root + 'dist-electron/desktop-app/electron/main.js'
+                or category != 'email-address' or type(body) is not bytes
+                or not 0 < len(body) <= 64 * 1024**2
+                or type(start) is not int or type(end) is not int
+                or not 0 <= start < end <= len(body)):
+            return None
+        for role, package, version, relative, size, digest, context, match in _COPIED_LITERALS:
+            offset = context.index(match)
+            at = start - offset
+            if (body[start:end] != match or at < 0 or
+                    body[at:at + len(context)] != context or
+                    (package, version) not in self.sources):
+                continue
+            try:
+                source = self._inventory(package, version)
+            except Exception:
+                raise ProofUnavailable('public-npm-proof-unavailable') from None
+            if source['files'].get(relative) != (size, digest):
+                return None
+            return {key: source[key] for key in ('package', 'version', 'url', 'integrity',
+                                                'archiveBytes', 'archiveSha256')} | {
+                'role': role, 'sourcePath': 'package/' + relative,
+                'sourceBytes': size, 'sourceSha256': digest,
+                'sourceLockSha256': self.lock_sha256,
+                'contextSha256': hashlib.sha256(context).hexdigest(),
+                'matchSha256': hashlib.sha256(match).hexdigest(),
+                'start': start, 'end': end}
         return None
 
     def path_sources(self, name):

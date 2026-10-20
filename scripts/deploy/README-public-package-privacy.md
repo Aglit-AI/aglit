@@ -168,3 +168,12 @@ platform unpacked prefix. Every role keeps its existing main-bundle support. A
 role cannot borrow another module's member admission. Reviewed contexts, finding
 hashes, source blobs/expressions and packet pins are unchanged; no public-host,
 email-default, source-directory or whole-member exception is introduced.
+
+
+Bundled Desktop main code may preserve two reviewed public dependency strings:
+the dotenv URI-format example and the undici WebSocket MIT attribution. The npm
+provenance helper requires the exact compiled context and finding span, fixed
+upstream source member size/SHA256, and a canonical registry tarball matching the
+actual release lock's SHA512. Only that email occurrence receives a byte range;
+all other bundle bytes and categories are still classified. Missing, changed or
+unavailable public-origin proof never permits publication.
