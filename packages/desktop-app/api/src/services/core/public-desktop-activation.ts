@@ -1,0 +1,56 @@
+import fs from 'node:fs';
+import path from 'node:path';
+import crypto from 'node:crypto';
+import {execFileSync} from 'node:child_process';
+import {parseReceipt,type ReleaseReceipt} from '../../../../../../scripts/deploy/github-package-contract.cjs';
+import {createPublicReleaseSelection} from '../../../../../../scripts/deploy/public-release-selection.cjs';
+import {prepareManagedWindowsFullBundle} from '../../../../../../scripts/deploy/managed-windows-full-bundle.cjs';
+
+let selectionRoot:string|undefined;
+const selectedRepository=createPublicReleaseSelection('desktop-app',process.env.AGLIT_PUBLIC_RELEASE_URL,()=>{if(!selectionRoot)throw Error('Original update profile required');return selectionRoot;});
+
+export type PublicDesktopUpdate = {archivePath:string;receipt:ReleaseReceipt};
+export type PublicDesktopBuild = {appPath:string;sourceCommit:string;version:string;fingerprint:string;archiveSha256:string};
+
+/** Native supervisor only. Re-read the actual public receipt and extract its exact
+ * ZIP in the original profile; caller-supplied app paths are never admission. */
+export async function preparePublicDesktopActivation(input:PublicDesktopUpdate,profileRoot:string):Promise<PublicDesktopBuild> {
+  if(!input||Object.keys(input).sort().join(',')!=='archivePath,receipt')throw Error('Closed public Desktop activation required');
+  const receipt=parseReceipt(input.receipt),platform=process.platform==='darwin'?'mac':process.platform==='win32'?'win':null;
+  if(receipt.package!=='desktop-app'||receipt.platform!==platform||process.arch!==(platform==='mac'?'arm64':'x64'))throw Error('Native Desktop public platform required');
+  if(selectionRoot && selectionRoot!==profileRoot)throw Error('Original update profile changed');
+  selectionRoot??=profileRoot;const repository=selectedRepository();
+  const response=await fetch(repository+'/releases/download/v'+receipt.version+'/github-release-'+platform+'.json',{signal:AbortSignal.timeout(30000)});
+  if(!response.ok||!response.body)throw Error('Actual public Desktop receipt unavailable');
+  const chunks:Buffer[]=[];let size=0;for await(const chunk of response.body as any){size+=chunk.length;if(size>65536)throw Error('Bounded public Desktop receipt required');chunks.push(Buffer.from(chunk));}
+  if(JSON.stringify(parseReceipt(JSON.parse(Buffer.concat(chunks).toString('utf8'))))!==JSON.stringify(receipt))throw Error('Actual public Desktop receipt changed');
+  const canonical=(value:string)=>process.platform==='win32'?value.toLowerCase():value;
+  const admitted=path.resolve(profileRoot,'deploy','managed-updates'),archive=path.resolve(input.archivePath);
+  if(!canonical(archive).startsWith(canonical(admitted)+path.sep)||canonical(fs.realpathSync(archive))!==canonical(archive))throw Error('Public ZIP must remain in the original profile');
+  const asset=receipt.assets[platform==='mac'?1:2];
+  const stat=fs.lstatSync(archive);if(!stat.isFile()||stat.isSymbolicLink()||stat.nlink!==1||stat.size!==asset.size)throw Error('Actual public ZIP required');
+  const directory=fs.mkdtempSync(path.join(admitted,'native-activation-')),zip=path.join(directory,'release.zip'),extracted=path.join(directory,'app');
+  fs.copyFileSync(archive,zip,fs.constants.COPYFILE_EXCL);
+  const fd=fs.openSync(zip,fs.constants.O_RDONLY|(fs.constants.O_NOFOLLOW||0)),sha256=crypto.createHash('sha256'),sha512=crypto.createHash('sha512');
+  try{const s=fs.fstatSync(fd);if(!s.isFile()||s.nlink!==1||s.size!==asset.size)throw Error('Exact public ZIP size required');const buffer=Buffer.alloc(128*1024);let count,total=0;while((count=fs.readSync(fd,buffer,0,buffer.length,null))){total+=count;if(total>asset.size)throw Error('Public ZIP exceeded inspected bytes');sha256.update(buffer.subarray(0,count));sha512.update(buffer.subarray(0,count));}if(total!==asset.size||sha256.digest('hex')!==asset.sha256||sha512.digest('base64')!==asset.sha512)throw Error('Public ZIP digest differs');}finally{fs.closeSync(fd);}
+  fs.mkdirSync(extracted,{mode:0o700});
+  let appPath:string;
+  if(platform==='mac'){
+    execFileSync('/usr/bin/ditto',['-x','-k',zip,extracted],{stdio:'pipe',timeout:600000});
+    appPath=path.join(extracted,'Aglit AI.app');
+    execFileSync('/usr/bin/codesign',['--verify','--deep','--strict','-R','=identifier "ai.aglit.desktop" and anchor apple generic and certificate leaf[subject.OU] = "8DVJD3J343"',appPath],{stdio:'pipe',timeout:120000});
+    execFileSync('/usr/sbin/spctl',['--assess','--type','execute',appPath],{stdio:'pipe',timeout:120000});
+    execFileSync('/usr/bin/xcrun',['stapler','validate',appPath],{stdio:'pipe',timeout:120000});
+  }else{
+    // Built-in .NET extraction: reject traversal, collisions and symlinks before
+    // any entry is written. No credentials or arbitrary program are supplied.
+    const script=String.raw`$ErrorActionPreference='Stop';Add-Type -AssemblyName System.IO.Compression.FileSystem;$zip=[IO.Compression.ZipFile]::OpenRead($env:AGLIT_PUBLIC_ZIP);try{$root=[IO.Path]::GetFullPath($env:AGLIT_PUBLIC_EXTRACT).TrimEnd('\')+'\';$seen=[Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase);[long]$size=0;if($zip.Entries.Count -gt 100000){throw 'Archive inventory bound'};foreach($e in $zip.Entries){$name=$e.FullName.Replace('\','/');$parts=$name.TrimEnd('/').Split('/');if(!$name -or $name.StartsWith('/') -or $parts -contains '..' -or $parts -contains '.' -or $name.Contains(':') -or !$seen.Add($name) -or (($e.ExternalAttributes -shr 16) -band 61440) -eq 40960){throw 'Unsafe public ZIP entry'};$target=[IO.Path]::GetFullPath((Join-Path $root $name));if(!$target.StartsWith($root,[StringComparison]::OrdinalIgnoreCase)){throw 'Public ZIP path escaped'};$size+=$e.Length;if($size -gt 8GB){throw 'Expanded public ZIP bound'}}}finally{$zip.Dispose()};[IO.Compression.ZipFile]::ExtractToDirectory($env:AGLIT_PUBLIC_ZIP,$env:AGLIT_PUBLIC_EXTRACT)`;
+    execFileSync('powershell.exe',['-NoProfile','-NonInteractive','-EncodedCommand',Buffer.from(script,'utf16le').toString('base64')],{env:{...process.env,AGLIT_PUBLIC_ZIP:zip,AGLIT_PUBLIC_EXTRACT:extracted},stdio:'pipe',windowsHide:true,timeout:600000});
+    appPath=prepareManagedWindowsFullBundle(extracted,receipt.sourceCommit,{sharedInstallerSha256:asset.sha256,allowUnsignedWindows:receipt.windowsSigningPolicy==='unsigned-user-accepted'}).sourceApp;
+    const signature=String.raw`$ErrorActionPreference='Stop';$s=Get-AuthenticodeSignature -LiteralPath $env:AGLIT_PUBLIC_EXECUTABLE;if($env:AGLIT_PUBLIC_UNSIGNED -eq '1'){if($s.Status -notin @('Valid','NotSigned')){throw 'Invalid native signature'}}elseif($s.Status -ne 'Valid' -or $s.SignerCertificate.Subject -notmatch '(?:^|,\s*)CN=Aglit AI(?:,|$)'){throw 'Aglit Windows publisher required'}`;
+    execFileSync('powershell.exe',['-NoProfile','-NonInteractive','-EncodedCommand',Buffer.from(signature,'utf16le').toString('base64')],{env:{...process.env,AGLIT_PUBLIC_EXECUTABLE:path.join(appPath,'Aglit AI.exe'),AGLIT_PUBLIC_UNSIGNED:receipt.windowsSigningPolicy==='unsigned-user-accepted'?'1':'0'},stdio:'pipe',windowsHide:true,timeout:15000});
+  }
+  const info=JSON.parse(fs.readFileSync(path.join(appPath,...(platform==='mac'?['Contents','Resources']:['resources']),'app.asar.unpacked','dist-electron','desktop-app','build-info.json'),'utf8'));
+  if(info.gitCommit!==receipt.sourceCommit||info.version!==receipt.version||info.dirty!==false||!/^[a-f0-9]{64}$/.test(info.fingerprint))throw Error('Exact public staged build identity required');
+  return{appPath,sourceCommit:info.gitCommit,version:info.version,fingerprint:info.fingerprint,archiveSha256:asset.sha256};
+}

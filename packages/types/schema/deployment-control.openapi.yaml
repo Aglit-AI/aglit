@@ -30,10 +30,26 @@ components:
       enum: [cleanup, serving]
       default: cleanup
       description: Serving completion verifies active endpoints, capture and exact build identity after publisher reconciliation; retirement remains independently pending.
+    PublicDesktopUpdate:
+      type: object
+      additionalProperties: false
+      required: [archivePath, receipt]
+      properties:
+        archivePath:
+          type: string
+          minLength: 1
+          description: Existing exact public ZIP inside this original profile's managed-updates directory. The native owner re-fetches its selected channel receipt, verifies bytes and extracts the native app itself.
+        receipt:
+          $ref: '../../../scripts/deploy/github-package-release.schema.json'
     PromoteRequest:
       type: object
       additionalProperties: false
       properties:
+        publicUpdate:
+          $ref: '#/components/schemas/PublicDesktopUpdate'
+        idleOnly:
+          type: boolean
+          description: Public updater only. Require no actual conversation provider owner before staging and after native admission. Persistent native I/O remains protected by normal generation continuity and retirement.
         appPath: { type: string, minLength: 1 }
         runtimeReleasePath:
           type: string
@@ -51,6 +67,21 @@ components:
         completion:
           $ref: '#/components/schemas/DeploymentCompletion'
       allOf:
+        - if:
+            required: [publicUpdate]
+          then:
+            required: [generationId, expectedActiveGenerationId]
+            properties:
+              generationId: {type: string, pattern: '^public-update-[a-f0-9]{32}$'}
+              expectedActiveGenerationId: {type: string, minLength: 1}
+              appPath: false
+              phase: false
+              runtimeReleasePath: false
+              runtimeArchivePath: false
+        - if:
+            required: [idleOnly]
+          then:
+            required: [publicUpdate]
         - if:
             required: [phase]
           then:

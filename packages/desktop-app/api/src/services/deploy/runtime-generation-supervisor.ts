@@ -60,6 +60,7 @@ import { publishLocalSdkConfigForGeneration, reconcileLocalSdkConfigForGeneratio
 import { hasValidLocalSdkHttpAuthorization, getLocalSdkAuthorizationHeaders } from '../sdk/local-sdk-authorization';
 import { parsePersistentPublisherOrchestrationRequest, type PersistentPublisherOrchestrationRequest } from '../remote/persistent-publisher-orchestrator';
 import { getDesktopBuildInfo } from '../../build-info';
+import {preparePublicDesktopActivation,type PublicDesktopBuild} from '../core/public-desktop-activation';
 import {
   DEFAULT_SUPERVISOR_MAX_CONNECTIONS,
   GENERATION_PROXY_MAX_SOCKETS,
@@ -71,6 +72,7 @@ const generationSpawnsInFlight = new WeakSet<object>();
 
 type GenerationStatus = 'starting' | 'ready' | 'draining' | 'stopped' | 'failed';
 type RuntimeGenerationLaunchOptions = {
+  publicUpdateBuild?: Omit<PublicDesktopBuild,'appPath'>;
   id?: string;
   appPath: string;
   developmentEntryPath?: string;
@@ -81,6 +83,7 @@ type RuntimeGenerationLaunchOptions = {
 type DeploymentCompletion = DeploymentControlComponents['schemas']['DeploymentCompletion'];
 
 type RuntimeGeneration = {
+  publicUpdateBuild?: Omit<PublicDesktopBuild,'appPath'>;
   id: string;
   appPath: string;
   developmentEntryPath?: string;
@@ -3996,6 +3999,7 @@ export class RuntimeGenerationSupervisor {
     });
 
     const generation: RuntimeGeneration = {
+      ...(options.publicUpdateBuild ? {publicUpdateBuild:options.publicUpdateBuild}:{}),
       id,
       appPath,
       ...(developmentEntryPath ? { developmentEntryPath } : {}),
@@ -6660,7 +6664,9 @@ if renameatx_np(AT_FDCWD, left, AT_FDCWD, right, RENAME_SWAP) != 0:
       const body = await readRequestBody(req);
       const prepareOnly = url.pathname === `${CONTROL_PREFIX}/prepare`;
       if (
-        Object.keys(body).some(key => !['appPath', 'generationId', 'phase', 'completion', 'runtimeReleasePath', 'runtimeArchivePath', 'expectedActiveGenerationId'].includes(key)) ||
+        Object.keys(body).some(key => !['appPath', 'generationId', 'phase', 'completion', 'runtimeReleasePath', 'runtimeArchivePath', 'expectedActiveGenerationId', 'publicUpdate', 'idleOnly'].includes(key)) ||
+        (body.idleOnly !== undefined && (typeof body.idleOnly !== 'boolean' || !body.publicUpdate)) ||
+        (body.publicUpdate !== undefined && (!body.publicUpdate || typeof body.publicUpdate !== 'object' || Array.isArray(body.publicUpdate) || prepareOnly || body.appPath !== undefined || body.runtimeReleasePath !== undefined || body.runtimeArchivePath !== undefined || body.phase !== undefined || typeof body.expectedActiveGenerationId !== 'string' || typeof body.generationId !== 'string' || !/^public-update-[a-f0-9]{32}$/.test(body.generationId))) ||
         (body.expectedActiveGenerationId !== undefined && body.expectedActiveGenerationId !== null &&
           (typeof body.expectedActiveGenerationId !== 'string' || !body.expectedActiveGenerationId)) ||
         (body.runtimeArchivePath !== undefined &&
@@ -6689,12 +6695,32 @@ if renameatx_np(AT_FDCWD, left, AT_FDCWD, right, RENAME_SWAP) != 0:
         jsonResponse(res, 409, { success: false, error: 'runtime_owner_changed' });
         return;
       }
+      let publicBuild:PublicDesktopBuild|undefined;
+      if(body.publicUpdate){
+        const active=this.getActiveGeneration();
+        if(body.idleOnly){
+          try{if(!active || await countLiveProviderSessionsOwnedByGeneration(active,[])>0){jsonResponse(res,409,{success:false,error:'automatic_update_busy'});return;}}
+          catch{jsonResponse(res,409,{success:false,error:'automatic_update_busy'});return;}
+        }
+        try{
+          // Admission counts conversation owners only. Existing promotion and
+          // retirement continue protecting persistent native I/O independently.
+          if(this.promotionInFlightGenerationId){jsonResponse(res,409,{success:false,error:'automatic_update_busy'});return;}
+          const stagingOwner=String(body.generationId);this.promotionInFlightGenerationId=stagingOwner;
+          try{publicBuild=await preparePublicDesktopActivation(body.publicUpdate as any,PathManager.getUserDataPath());}
+          finally{if(this.promotionInFlightGenerationId===stagingOwner)this.promotionInFlightGenerationId=null;}
+
+        }catch(error){jsonResponse(res,409,{success:false,error:'public_update_unverified',message:error instanceof Error?error.message:'Public update admission failed'});return;}
+      }
       const activatePrepared = body.phase === 'activate';
       const completion: DeploymentCompletion = body.completion === 'serving' ? 'serving' : 'cleanup';
       const retryGeneration =
         typeof body.generationId === 'string'
           ? this.state.generations[body.generationId.trim()]
           : undefined;
+      if(retryGeneration && publicBuild && (retryGeneration.publicUpdateBuild?.sourceCommit!==publicBuild.sourceCommit || retryGeneration.publicUpdateBuild.version!==publicBuild.version || retryGeneration.publicUpdateBuild.fingerprint!==publicBuild.fingerprint || retryGeneration.publicUpdateBuild.archiveSha256!==publicBuild.archiveSha256)){
+        jsonResponse(res,409,{success:false,error:'public_update_generation_binding_mismatch'});return;
+      }
       if (retryGeneration && body.runtimeArchivePath !== undefined) {
         jsonResponse(res, 409, { success: false, error: 'runtime_generation_already_exists' }); return;
       }
@@ -6788,7 +6814,7 @@ if renameatx_np(AT_FDCWD, left, AT_FDCWD, right, RENAME_SWAP) != 0:
         return;
       }
       const appPath =
-        preparedGeneration?.appPath ??
+        publicBuild?.appPath ?? preparedGeneration?.appPath ??
         (typeof body.appPath === 'string' && body.appPath.trim()
           ? body.appPath.trim()
           : this.appPath);
@@ -6868,6 +6894,13 @@ if renameatx_np(AT_FDCWD, left, AT_FDCWD, right, RENAME_SWAP) != 0:
         });
         return;
       }
+      if(body.idleOnly){
+        try{const active=this.getActiveGeneration();if(!active || await countLiveProviderSessionsOwnedByGeneration(active,[])>0){jsonResponse(res,409,{success:false,error:'automatic_update_busy'});return;}}
+        catch{jsonResponse(res,409,{success:false,error:'automatic_update_busy'});return;}
+      }
+      // The idle admission above awaited native inspection. Acquire only after
+      // rechecking the operation owner and exact original active generation.
+      if(this.promotionInFlightGenerationId || body.expectedActiveGenerationId!==undefined && this.state.activeGenerationId!==body.expectedActiveGenerationId){jsonResponse(res,409,{success:false,error:'runtime_owner_changed'});return;}
       this.promotionInFlightGenerationId = generationId;
       let generation: RuntimeGeneration | null = null;
       let preparedApp: PreparedGenerationApp | null = null;
@@ -6959,6 +6992,7 @@ if renameatx_np(AT_FDCWD, left, AT_FDCWD, right, RENAME_SWAP) != 0:
           generation = await this.spawnGeneration({
             id: generationId,
             appPath: preparedGenerationApp.appPath,
+            ...(publicBuild ? {publicUpdateBuild:{sourceCommit:publicBuild.sourceCommit,version:publicBuild.version,fingerprint:publicBuild.fingerprint,archiveSha256:publicBuild.archiveSha256}}:{}),
             runtimeReleasePath,
           });
           promotionStage = 'candidate-readiness';
@@ -6984,6 +7018,7 @@ if renameatx_np(AT_FDCWD, left, AT_FDCWD, right, RENAME_SWAP) != 0:
           generation = await this.spawnGeneration({
             id: generationId,
             appPath: preparedGenerationApp.appPath,
+            ...(publicBuild ? {publicUpdateBuild:{sourceCommit:publicBuild.sourceCommit,version:publicBuild.version,fingerprint:publicBuild.fingerprint,archiveSha256:publicBuild.archiveSha256}}:{}),
             runtimeReleasePath,
           });
           promotionStage = 'candidate-readiness';
@@ -8275,6 +8310,8 @@ if renameatx_np(AT_FDCWD, left, AT_FDCWD, right, RENAME_SWAP) != 0:
       main.data.buildInfo?.fingerprint !== expected.fingerprint ||
       main.data.buildInfo?.gitCommit !== expected.gitCommit
     ) throw new Error(`Generation ${generation.id} serving build identity was not verified`);
+    const publicBuild=generation.publicUpdateBuild;
+    if(publicBuild && (expected.gitCommit!==publicBuild.sourceCommit || expected.fingerprint!==publicBuild.fingerprint || (main.data?.buildInfo as {version?:string}|undefined)?.version!==publicBuild.version))throw new Error('Public update actual serving identity differs from inspected archive');
     assertActive();
     generation.deployServing = {
       generationId: generation.id,

@@ -1,0 +1,1 @@
+export function prepareManagedWindowsFullBundle(root:string,expectedCommit:string,options?:{sharedInstallerSha256?:string;allowUnsignedWindows?:boolean}):{sourceApp:string;mode:string;patchMode:string;extraArgs:string[]};

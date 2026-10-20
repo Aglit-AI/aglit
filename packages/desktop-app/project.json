@@ -64,7 +64,11 @@
       "{workspaceRoot}/scripts/deploy/package-release-version.cjs",
       {
         "env": "AGLIT_PACKAGE_RELEASE_VERSION"
-      }
+      },
+      "{workspaceRoot}/scripts/deploy/managed-windows-full-bundle.cjs",
+      "{workspaceRoot}/scripts/deploy/managed-windows-full-bundle.d.cts",
+      "{workspaceRoot}/scripts/deploy/public-release-selection.cjs",
+      "{workspaceRoot}/scripts/deploy/public-release-selection.d.cts"
     ],
     "electronInputs": [
       "{projectRoot}/electron/**/*",
@@ -80,7 +84,11 @@
       "!{workspaceRoot}/packages/**/dist-*/**",
       "!{workspaceRoot}/packages/**/node_modules/**",
       "!{workspaceRoot}/packages/**/.cache/**",
-      "{workspaceRoot}/packages/model-proxy-service/src/**/*"
+      "{workspaceRoot}/packages/model-proxy-service/src/**/*",
+      "{workspaceRoot}/scripts/deploy/managed-windows-full-bundle.cjs",
+      "{workspaceRoot}/scripts/deploy/managed-windows-full-bundle.d.cts",
+      "{workspaceRoot}/scripts/deploy/public-release-selection.cjs",
+      "{workspaceRoot}/scripts/deploy/public-release-selection.d.cts"
     ],
     "runtimeInputs": [
       "{workspaceRoot}/packages/root-workspace/**/*",
@@ -121,7 +129,11 @@
       "{projectRoot}/scripts/utils/electron-dist-paths.js",
       "{projectRoot}/scripts/utils/root-skill-runtime-resources.cjs",
       "{projectRoot}/tsconfig.electron.json",
-      "{projectRoot}/package.json"
+      "{projectRoot}/package.json",
+      "{workspaceRoot}/scripts/deploy/managed-windows-full-bundle.cjs",
+      "{workspaceRoot}/scripts/deploy/managed-windows-full-bundle.d.cts",
+      "{workspaceRoot}/scripts/deploy/public-release-selection.cjs",
+      "{workspaceRoot}/scripts/deploy/public-release-selection.d.cts"
     ]
   },
   "targets": {
