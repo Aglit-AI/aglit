@@ -9,26 +9,7 @@ block reuse. An unfinished or uncertain publication keeps its original preparati
 until the original job is reconciled; it never causes an unbounded second slot.
 Historical per-revision sources remain under their existing recovery/retention ownership.
 
-An old source can still have a real compiler dependency: Agle's model proxy
-configuration pins the historical public-api installation below. Do not waive
-that pin. `pipeline-provision-model-proxy-compiler.cjs --prepare` provisions one
-fixed compiler slot using bounded copies of its exact TypeScript, YAML and Node type
-closure, resolving transitive dependencies from their own parent package. It
-retains frozen Git/source ownership and a completed dependency receipt, verifies
-every copied package byte, and exercises the unchanged model proxy compiler with
-`noEmit` against the reviewed provisioner's source. It performs no registry install,
-proxy deployment, signer change or traffic change.
-
-Both preparation and `--activate` require the original Agle machine-heavy lease,
-shared-store custody and idle lanes. Activation repeats package/semantic proof and
-conditionally replaces only `modelProxyCompilerRoot` in the unchanged private
-configuration, retaining original bytes and intent/completion receipts. The entire
-compiler copy is capped at 64 MiB; this never copies the workspace installation.
-The old install stays intact. A partial candidate resumes only from its original
-private intent and byte-identical package prefix; changed or unknown entries are
-protected in the same fixed slot. After verified activation, the
-separate manual dependency collector below can evaluate the original installation;
-its configured pin and native guards remain authoritative throughout.
+Retain historical compiler installations while configuration still references them.
 
 The reusable layout does not automatically retire an earlier installation. Agle's
 measured historical public-api lane installation has an explicit dependency-only
@@ -103,8 +84,6 @@ process groups if either volume falls below the same 25 GB reserve or accounting
 This is a circuit breaker, not a filesystem quota for arbitrary non-Pipeline writers.
 An emergency build grant cannot bypass these worker safeguards. Retention remains
 available below the admission floor. Keep these guards in every listener update.
-The focused regressions are `pipeline-disk-budget.test.cjs` and
-`pipeline-source-reuse.test.cjs`.
 
 The existing idle listener invokes retention under its canonical heavy lease, using
 helpers shipped alongside that listener. No extra scheduler is installed. Once per day,
