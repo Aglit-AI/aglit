@@ -53,9 +53,11 @@ if (!response.ok || !value.success || routes?.length !== 1 || !/^http:\/\/127\.0
 }
 const servingPort = Number(new URL(routes[0].service).port);
 const providerIdentity = result => {
-  if (result?.account_id !== env.CLOUDFLARE_ACCOUNT_ID || result?.tunnel_id !== env.MODEL_PROXY_CLOUDFLARE_TUNNEL_ID ||
+  // The authenticated account-scoped endpoint binds the account; its response
+  // account_id is optional. A returned account must still agree with that URL.
+  if ((result?.account_id !== undefined && result.account_id !== env.CLOUDFLARE_ACCOUNT_ID) || result?.tunnel_id !== env.MODEL_PROXY_CLOUDFLARE_TUNNEL_ID ||
       result?.source !== 'cloudflare' || !Number.isSafeInteger(result?.version) || result.version < 0 || !Array.isArray(result.config?.ingress)) throw new Error('Exact saved model tunnel configuration identity is unavailable.');
-  return JSON.stringify({ accountId: result.account_id, tunnelId: result.tunnel_id, version: result.version, configSha256: createHash('sha256').update(JSON.stringify(result.config)).digest('hex') });
+  return JSON.stringify({ accountId: env.CLOUDFLARE_ACCOUNT_ID, tunnelId: result.tunnel_id, version: result.version, configSha256: createHash('sha256').update(JSON.stringify(result.config)).digest('hex') });
 };
 const beforeProvider = verifyOnly ? providerIdentity(value.result) : null;
 const remote = `${env.MODEL_PROXY_MIKE_USER || 'aglit'}@${env.MODEL_PROXY_MIKE_HOST || 'mike.tailnet.ts.net'}`;

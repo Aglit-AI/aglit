@@ -1,5 +1,18 @@
 # Public customer Mac factory archives
 
+Factory-image distribution is blocked. `--stage` and `--publish` reject before
+credential lookup, output creation or any GitHub write, including when the
+publisher is called as a module. `--plan` retains its read-only native
+qualification and archive-custody inspection.
+
+Native clone qualification and an archive digest do not prove that the opaque
+factory disk contains no private credentials or user data. The public Host ZIP
+scan covers its catalog and helpers, not the separately downloaded disk image.
+Distribution requires a real canonical privacy audit of the exact archive; this
+writer has no such admission yet. No receipt flag, override or qualification
+result can substitute for that missing proof. This hold does not establish that
+an existing published image leaked data and does not change existing downloads.
+
 The signed customer installer catalog pins one immutable HTTPS `.tvm` URL, byte
 length and SHA-256. The public API serves that archive at
 `/api/downloads/customer/mac/factories/<sha256>.tvm`. It never redirects to a
@@ -48,32 +61,9 @@ failed cleanup remains evidence and cannot become publication readiness.
 Failed or missing native observations/completion reject before credentials or
 output creation. Plan performs native admission and hashing without cloud writes.
 
-`node scripts/deploy/publish-customer-mac-factory.cjs --input /absolute/private/input.json --local-stage`
-repeats that same genuine qualification admission and creates a
-new private `customer-factory-local-stage-<uuid>` directory with the catalog,
-bundle manifest, four signed helpers, part manifest and an independently hashed
-APFS clone named `factory.tvm`. It never opens GitHub storage or creates a draft,
-and its receipt says `local-qualified-bundle-prepared` and `published:false`.
-The archive and existing qualification profile remain unchanged. Unsupported
-clone filesystems fail without a full-copy fallback; partial new output is kept.
-Use this mode from the qualification's actual clean tooling source. It does not
-admit an old observation without completion or replace a failed qualification.
-
-The ordinary signed Mac app can consume that exact archive through **Use
-downloaded mini computer** before setup starts. Its native file picker accepts
-one `.tvm` file owned by the current user. The app admits its signed qualified
-catalog first, holds the original file and parent directory, verifies the entire
-catalog-pinned size and SHA-256 before accepting selection, and verifies them
-again while copying to the fresh owned setup directory. No path, alternate URL,
-digest or readiness claim is accepted from the renderer. Selection lasts only
-for the current app/OS session. Native import, account enrollment, first/cold
-desktop checks and runtime admission are unchanged; local staging alone proves
-none of those ordinary installed-app outcomes. The catalog's immutable HTTPS
-URL stays unchanged, and the normal network download remains available when no
-file was selected. This permits private local acceptance without publication.
-
-`--stage` uploads parts to a private GitHub draft using the existing machine's
-GitHub login and reads every part back. `--publish` repeats the native admission,
+The retained, currently disabled `--stage` implementation uploads parts to a
+private GitHub draft using the existing machine's GitHub login and reads every
+part back. `--publish` repeats the native admission,
 uploads and reads back the final manifest, then publishes that exact draft as a
 prerelease. It verifies the fixed repository identity and empty-source main tree;
 release tags point only to that public empty-tree commit. No source files, private
@@ -94,7 +84,7 @@ with the catalog, exact admitted native helpers, build-only bundle manifest and
 receipt. All four catalog proof references use the actual complete checkpoint's
 SHA-256: that checkpoint contains the enrollment, first/cold GUI, SecureToken and
 volume-owner evidence. No independent proof or runtime-readiness claim is invented.
-The CLI uses the existing work wrapper and low-resource runner. It neither
+The read-only CLI uses the existing work wrapper and low-resource runner. It neither
 starts a VM nor modifies or deletes any original input.
 
 The handler reads at most 256 KiB of manifest data and streams one GitHub asset body at a

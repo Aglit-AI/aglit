@@ -1,5 +1,6 @@
 import type { DurableObjectState, WebSocket as WorkerSocket } from '@cloudflare/workers-types';
 import { readPipelineWorkflowHistory } from './pipeline-workflow-history';
+import { readMobileStoreObservations, withStoreReviewNotes, type StoreReviewNote } from './pipeline-mobile-stores';
 import { PipelineState as PipelineEngine, type PipelineEnv } from './pipeline-state';
 import { pipelineRunnerScope, runnerCredentialDigest } from './pipeline-runner-auth';
 import { strictObject } from './pipeline-contract';
@@ -136,7 +137,11 @@ export class PipelineDeviceState {
         const name=payload.body.packageName;
         if(name!=='desktop-app'&&name!=='host-app'&&name!=='mobile-app')return Response.json({error:'Invalid package scope'},{status:400});
         // Preserved cloud archive only. Never forward to or initialize the retired device engine.
-        try{return Response.json(readPipelineWorkflowHistory(this.ctx.storage,name,name==='mobile-app'?(await this.ctx.storage.get<{mobileStores?:unknown}>('github-source'))?.mobileStores:undefined));}
+        try{
+          const stores=name==='mobile-app'?await readMobileStoreObservations(this.env.SCOPED_REMOTE_DEVICES,async()=>(await this.ctx.storage.get<{mobileStores?:unknown}>('github-source'))?.mobileStores):undefined;
+          const notes=name==='mobile-app'?(await Promise.all(['app-store','google-play'].map(store=>this.ctx.storage.get<StoreReviewNote>('mobile-store-review-note-'+store)))).filter((note):note is StoreReviewNote=>Boolean(note)):[];
+          return Response.json(readPipelineWorkflowHistory(this.ctx.storage,name,withStoreReviewNotes(stores,notes)));
+        }
         catch{return Response.json({error:'Saved cloud archive unavailable'},{status:503});}
       });
       if(payload.operation==='service-status')return await this.serial(async()=>Response.json(this.serviceStatus()));

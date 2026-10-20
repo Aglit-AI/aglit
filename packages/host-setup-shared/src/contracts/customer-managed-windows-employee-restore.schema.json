@@ -6,6 +6,7 @@
     "sha256": { "type": "string", "pattern": "^[a-f0-9]{64}$" },
     "uuid": { "type": "string", "pattern": "^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$" },
     "leaf": { "type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$" },
+    "desktopReleaseChannel": { "type": "string", "enum": ["stable", "canary"] },
     "selector": {
       "type": "object", "additionalProperties": false,
       "required": ["version", "kind", "operationId", "requestSha256"],
@@ -92,10 +93,11 @@
     },
     "plan": {
       "type": "object", "additionalProperties": false,
-      "required": ["version", "kind", "operationId", "binding", "source", "archive", "accounting", "criticalFiles"],
+      "required": ["version", "kind", "operationId", "binding", "source", "archive", "accounting", "criticalFiles", "desktopReleaseChannel"],
       "properties": {
         "version": { "const": 1 }, "kind": { "const": "aglit-managed-windows-employee-restore-plan-v1" },
         "operationId": { "$ref": "#/$defs/uuid" },
+        "desktopReleaseChannel": { "$ref": "#/$defs/desktopReleaseChannel" },
         "binding": { "$ref": "../../../host-app/schema/managed-windows-vbox-enrollment.schema.json" },
         "source": { "$ref": "#/$defs/source" }, "archive": { "$ref": "#/$defs/archive" }, "accounting": { "$ref": "#/$defs/accounting" },
         "criticalFiles": { "type": "array", "minItems": 4, "maxItems": 4, "items": { "$ref": "#/$defs/critical" } }

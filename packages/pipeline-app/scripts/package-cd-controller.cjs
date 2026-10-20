@@ -248,7 +248,9 @@ async function prepareCommand(requestFile) {
     '--diagnostics-file',path.join(home,'source-helper-failure.json')];
   for (const name of included) argv.push('--include', name);
   step = 'source-worktree';
-  await storage.run('/usr/bin/python3', argv, { cwd: repo.directory, stdio: 'ignore', shell: false, env: gitEnv() }, capacity);
+  // This admitted source-writing operation needs missing blobs in a partial
+  // clone. Keep controller metadata probes no-fetch; retain native admission.
+  await storage.run('/usr/bin/python3', argv, { cwd: repo.directory, stdio: 'ignore', shell: false, env: { ...gitEnv(), GIT_NO_LAZY_FETCH: '0' } }, capacity);
   step = 'source-lock';
   git(repo.directory,['worktree','lock','--reason','Persistent Package CD controller generation',source]);
   step = 'source-readback';

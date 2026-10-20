@@ -12,6 +12,11 @@ const { PART_BYTES, parsePublication, publicationPrefix, partKey } = require('./
 const {bindCheckpoint}=require('./customer-mac-factory-checkpoint.cjs');
 const repo = path.resolve(__dirname, '../..');
 const need = c.need;
+function requireReadOnlyMode(mode) {
+  // Clone qualification proves native lifecycle, not absence of private data in
+  // the original opaque disk. No canonical exact-archive privacy audit exists.
+  if (mode !== 'plan') throw Error('factory-image-privacy-audit-unavailable');
+}
 function cli(argv) {
   const result = { mode: 'plan' }; const seen = new Set();
   for (let at = 0; at < argv.length; at++) {
@@ -19,7 +24,7 @@ function cli(argv) {
     if (key === '--input') { result.input = argv[++at]; need(typeof result.input === 'string' && path.isAbsolute(result.input) && !/[\0\r\n]/.test(result.input)); }
     else { need(!seen.has('mode')); seen.add('mode'); result.mode = key.slice(2); }
   }
-  need(result.input); return result;
+  need(result.input); requireReadOnlyMode(result.mode); return result;
 }
 function rawFile(custody,item) {
   need(item.size<=1048576); const bytes=Buffer.alloc(item.size+1);let at=0;
@@ -29,6 +34,7 @@ function rawFile(custody,item) {
 async function publish(options) {
   need(options && typeof options==='object' && !Array.isArray(options) && Object.keys(options).sort().join(',')==='input,mode' &&
     ['plan','local-stage','stage','publish'].includes(options.mode) && typeof options.input==='string' && path.isAbsolute(options.input) && !/[\0\r\n]/.test(options.input));
+  requireReadOnlyMode(options.mode);
   need(process.platform==='darwin' && process.arch==='arm64' && process.getuid()>0);
   const custody=new c.Custody(); let output;
   try {
@@ -175,5 +181,5 @@ if(require.main===module)Promise.resolve().then(async()=>{
     need(!child.error&&child.status===0);return;
   }
   const result=await publish(options);process.stdout.write(JSON.stringify(result)+'\n');
-}).catch(()=>{process.stderr.write('Native qualified factory publication stopped; preserve original inputs, draft GitHub assets and any publication record.\n');process.exitCode=1;});
+}).catch(error=>{process.stderr.write(error?.message==='factory-image-privacy-audit-unavailable'?'Factory image distribution blocked: canonical exact-archive privacy audit unavailable. No upload was started.\n':'Native qualified factory publication stopped; preserve original inputs, draft GitHub assets and any publication record.\n');process.exitCode=1;});
 module.exports={publish};

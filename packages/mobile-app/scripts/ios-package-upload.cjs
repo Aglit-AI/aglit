@@ -14,6 +14,8 @@ function packageSource(receiptFile){
  const sourceRoot=path.dirname(path.dirname(receiptFile)),built=readPrivate(receiptFile);
  const git=(...args)=>execFileSync('git',['-c','core.fsmonitor=false','-c','diff.autoRefreshIndex=false',...args],{cwd:sourceRoot,encoding:'utf8',env:{...process.env,GIT_OPTIONAL_LOCKS:'0',GIT_NO_LAZY_FETCH:'1'}}).trim();
  need(built.platform==='ios'&&/^[a-f0-9]{40}$/.test(built.source)&&sourceRoot===git('rev-parse','--show-toplevel')&&built.source===git('rev-parse','HEAD')&&!git('status','--porcelain','--untracked-files=no'),'Saved iOS source differs');
+ require('../../../scripts/deploy/mobile-release-version.cjs').assertRecordedVersion(sourceRoot,built.source,built.version,{continuous:process.env.AGLIT_PACKAGE_CD_SOURCE_COMMIT===undefined?undefined:true});
+ need(process.env.AGLIT_PACKAGE_CD_SOURCE_COMMIT===undefined||process.env.AGLIT_PACKAGE_CD_SOURCE_COMMIT===built.source,'Saved iOS admitted source differs');
  return{sourceRoot,built,git};
 }
 async function packageUpload(receiptFile,ipaPath,identity){
