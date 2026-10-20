@@ -171,10 +171,18 @@ owner's real immutable GitHub release-asset HTTPS URL. No token/query parameter
 or caller-written native/signature/qualification receipt is an input.
 
 Invoke the archive-only producer inside the canonical wrappers, retaining the
-same public/unsigned environment and process-local queue preparation above:
+same public/unsigned environment and process-local queue preparation above.
+Run from the reviewed tooling repository root and resolve these exact source
+scripts there. Native queue admission requires rooted wrapper script arguments;
+relative paths are not counted as actual heavy/finite ancestors.
 
-```text
-node scripts/deploy/with-heavy-deploy-lease.js --label customer-windows-native-guest-archive --wait-ms 60000 -- node scripts/dev/low-resource-run.js -- node scripts/deploy/package-customer-windows-native-guest-archive.cjs <absolute-protected-input.json>
+```powershell
+$node = (Get-Command node.exe -CommandType Application -ErrorAction Stop).Source
+$heavyWrapper = (Resolve-Path -LiteralPath 'scripts/deploy/with-heavy-deploy-lease.js' -ErrorAction Stop).Path
+$finiteWrapper = (Resolve-Path -LiteralPath 'scripts/dev/low-resource-run.js' -ErrorAction Stop).Path
+$archiveProducer = (Resolve-Path -LiteralPath 'scripts/deploy/package-customer-windows-native-guest-archive.cjs' -ErrorAction Stop).Path
+$archiveInput = 'C:\path\to\absolute-protected-input.json'
+& $node $heavyWrapper --label customer-windows-native-guest-archive --wait-ms 60000 -- $node $finiteWrapper -- $node $archiveProducer $archiveInput
 ```
 
 For a continuous-delivery App, retain `AGLIT_PACKAGE_CD_SOURCE_COMMIT` equal to
