@@ -214,6 +214,16 @@ The Electron build flag is exactly `AGLIT_SKIP_ELECTRON_TYPE_CHECK=1`; do not us
 `AGLIT_SKIP_ELECTRON_TYPECHECK`, which silently leaves the broad typecheck enabled.
 
 Prebuild does not automatically rerun the entire dependency/helper matrix after SIGKILL/137. Record the failed component, inspect pressure and rerun that component deliberately rather than repeating successful compilation.
+For Mac signing, an SSH keychain status is not the GUI audit session's status.
+The original Agle producer failed before signing in SSH while the canonical
+GUI-session helper reported its login keychain already unlocked. One fresh
+producer through the existing `launchctl asuser` route at actual UID 501 then
+passed publisher and relocated-worker admission. Verify the reviewed helper and
+original console identity; use the existing protected unlock path without putting
+credentials in argv, environment or logs. `launchctl asuser` alone does not change
+the effective UID. Preserve failed namespaces and use a fresh producer occurrence;
+successful signing proves neither helper execution nor factory qualification.
+
 ## Supervisor builds
 
 For runtime-supervisor or runtime-generation-supervisor changes, use `pnpm --dir packages/desktop-app run build:control-plane` after the normal dependency/shared-contract bootstrap. This compiles only the two supervisor entrypoints and preserves main, preload, UI, publisher assets and API outputs. It does not run the full Electron typecheck, native helper rebuild, UI build or packaging pipeline. Use an isolated `AGLIT_ELECTRON_DIST_DIR` when comparing artifacts.
