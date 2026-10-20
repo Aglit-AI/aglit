@@ -6227,6 +6227,23 @@ if (isEntrypoint()) {
   const config = loadConfigFromEnv();
   const server = createModelProxyServer(config);
   const http2Server = createModelProxyHttp2Server(config);
+  const sessions = new Set<http2.ServerHttp2Session>();
+  http2Server.on('session', session => {
+    sessions.add(session);
+    session.once('close', () => sessions.delete(session));
+  });
+  let draining = false;
+  const drain = () => {
+    if (draining) return;
+    draining = true;
+    let closed = 0;
+    const finished = () => { if (++closed === 2) process.exit(0); };
+    server.close(finished);
+    http2Server.close(finished);
+    for (const session of sessions) session.close();
+  };
+  process.on('SIGTERM', drain);
+  process.on('SIGINT', drain);
   server.listen(config.port, config.host, () => {
     console.log(
       `[ModelProxy] Listening on http://${config.host}:${config.port} backend=${config.backend ?? 'proxy'}`
