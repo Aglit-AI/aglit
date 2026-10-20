@@ -28,7 +28,7 @@ authority. It never exempts the sibling ASAR's contents or signature metadata.
    inspector has validated it. Never pick an ASAR from another nested app/root,
    caller hash, file name alone, previous release, or unrelated archive.
 2. `public_electron_windows_sources.prepare_request(candidate, length,
-   sibling_asar, asar_length, source_commit)` reads only the retained sibling's
+   sibling_asar, asar_length, source_commit, source_lock, builder_patch)` reads only the retained sibling's
    raw header, the fixed source lock/patch, and immutable public sources. It
    returns a binary frame iterator and join context. It restores stream offsets.
    The full ASAR coverage/privacy checks must still complete normally.
@@ -51,9 +51,26 @@ authority. It never exempts the sibling ASAR's contents or signature metadata.
    establish public provenance for the entire candidate executable. It does not
    qualify an installer, guest, runtime launch, model/task behavior or release.
 
-Existing Mac vendor behavior and existing scanner files are unchanged by these
-new files. Scanner integration and native runtime admission are separate owned
-changes; the helper alone does not activate a privacy exception.
+The Windows scanner now defers each exact root main executable in its own ZIP
+or native-directory context. It retains that occurrence and the actual sibling
+ASAR header; complete ASAR privacy, inventory and unpacked mapping admission
+finishes before the proof can classify the executable. Mac behavior stays on its
+existing path.
+
+The existing publisher launches `windows-release-inspector.cjs` on its own
+natively admitted Node image. A private PID/nonce-bound inherited channel joins
+the actual Python inspector to that guardian. The guardian executes the admitted
+engine and packet buffers in an owned same-image child with a closed module
+facade, bounded framing/output, a deadline and observed process closure. Python
+never selects Node, an engine command, a proof path or an asserted success receipt.
+Native source/runtime snapshots are rechecked before returning. These snapshots
+are read proofs; the exact engine buffers, rather than a reopened source path,
+supply the executed code.
+
+The closed v2 source envelope supplies the actual artifact-source lock and builder
+patch from Git blobs. Native guest callers read those exact source objects. The
+adapter does not substitute a newer tooling lock or require those files to be
+materialized in the independent sparse publisher checkout.
 
 ## Engine API and framing
 
@@ -113,3 +130,8 @@ archive/SRI/module hashes and lock/patch/source inspection. No native payload is
 reread by its author for this change. Actual invocation of this reusable engine
 and end-to-end scanner integration remain native qualification work. No test
 files/runners, production exceptions or public release actions are included.
+
+The native Windows archive producer and the existing Pipeline separate verifier
+use the same guardian. Standalone Python has no proof-channel fallback and fails
+closed when Windows Electron transform provenance is required. A passing source
+review or one executable proof still is not a complete artifact privacy receipt.

@@ -25,7 +25,6 @@ import {
   generateECDHKeyPair,
   generateEd25519KeyPair,
   generateNonce,
-  getManagedDeviceIdentityFingerprint,
   isEncryptedEnvelope,
   prepareEncryptedRemoteSessionRequest,
   readRemoteSessionJsonResponse,
@@ -94,6 +93,8 @@ import { useMobileRemoteDevices } from './hooks/useMobileRemoteDevices';
 import { useMobileWebSessionRecovery } from './hooks/useMobileWebSessionRecovery';
 import { buildMobileWebViewBridgeScript } from './hooks/useMobileWebViewBridgeScript';
 import { usePushNotifications } from './hooks/usePushNotifications';
+import { bootstrapVerifiedMobileDeviceSession } from './remote-access/bootstrapVerifiedMobileDeviceSession';
+import { prepareMobileNotificationAuthentication, type MobileNotificationAuthentication } from './notifications/mobileNotificationAuthentication';
 import type { RegisteredMobileNotificationRecipient } from './notifications/mobilePushRegistration';
 import { logPushDiagnostic } from './notifications/mobilePushRegistration';
 import { NotificationRecipientUpdateError, updateMobileNotificationRecipient } from './notifications/mobileNotificationRecipientEnrollment';
@@ -135,7 +136,7 @@ import { useMobileRemoteSelectionStore } from './stores/mobile-remote-selection-
 import { mobileAppStyles as styles } from './styles/mobileAppStyles';
 import type { ActiveChatTarget } from './types/mobileApp';
 import { injectSafeMobileJavaScript } from './utils/mobileInjectedJavaScript';
-import { verifyMobileDeviceIdentity, mobileDeviceIdentityStorageKey } from './utils/mobileDeviceIdentity';
+import { verifyMobileDeviceIdentity } from './utils/mobileDeviceIdentity';
 import { resolveMobileLaunchTarget, serializeMobileReopenTarget } from './utils/mobileReopenTarget';
 import {
   matchesNotificationChatScope,
@@ -422,10 +423,21 @@ function AppContent(): React.JSX.Element {
   const notificationEnrollmentOutcomesRef = useRef(new Map<string, {
     binding: string; status: 'complete' | 'denied';
   }>());
+  // Notification authentication must not replace the selected employee's
+  // WebView session, active token or AES state.
+  const notificationBootstrapSessionsRef = useRef(new Map<string, {
+    accountId: string; authentication: MobileNotificationAuthentication;
+    session: RemoteSessionRecord;
+  }>());
+  const notificationCatalogRef = useRef<{ accountId: string | null; deviceIds: Set<string> }>({
+    accountId: null, deviceIds: new Set(),
+  });
   const pendingNotificationResponseRef = useRef<{
     response: Notifications.NotificationResponse; expiresAt: number;
   } | null>(null);
   const [notificationEnrollmentRevision, setNotificationEnrollmentRevision] = useState(0);
+  const [notificationSourceRevision, setNotificationSourceRevision] = useState(0);
+  const notificationResponsesInFlightRef = useRef(new Set<string>());
   const activeRemoteDeviceId = useMobileRemoteSelectionStore(state => state.selectedDeviceId);
   const setActiveRemoteDeviceId = useMobileRemoteSelectionStore(state => state.setSelectedDeviceId);
   const setRemoteSelection = useMobileRemoteSelectionStore(state => state.setSelection);
@@ -798,6 +810,9 @@ function AppContent(): React.JSX.Element {
       !remoteAuthBootstrapReady || isRestoringSession || !hasSession ||
       isPublicLoginRequired || revoking;
     notificationEnrollmentOutcomesRef.current.clear();
+    for (const [deviceId, cached] of notificationBootstrapSessionsRef.current) {
+      if (cached.accountId !== accountId) notificationBootstrapSessionsRef.current.delete(deviceId);
+    }
     if (revoking) return;
     // Preserve the authenticated account's verified anchors across cold starts.
     // Reconciliation shares the enrollment queue, so a different account is
@@ -832,19 +847,32 @@ function AppContent(): React.JSX.Element {
     }
     const recipient = notificationRecipientRef.current;
     if (!recipient || recipient.userEmail !== userEmail?.trim().toLowerCase()) return;
+    const targets = new Map<string, { session: RemoteSessionRecord;
+      authentication: Pick<Parameters<typeof updateMobileNotificationRecipient>[0], 'signing' | 'encryption'> }>();
     const signing = signingKeysRef.current;
     const encryption = encryptionKeysRef.current;
-    if (!signing || !encryption) return;
+    if (signing?.privateKeyBase64 && signing.publicKeyBase64 &&
+        encryption?.privateKeyBase64 && encryption.publicKeyBase64) {
+      for (const [deviceId, session] of Object.entries(remoteSessionByDeviceRef.current)) {
+        if (session.verifiedAccountId === recipient.userEmail) targets.set(deviceId, { session,
+          authentication: {
+            signing: { privateKeyBase64: signing.privateKeyBase64, publicKeyBase64: signing.publicKeyBase64,
+              algorithm: signing.algorithm },
+            encryption: { privateKeyBase64: encryption.privateKeyBase64, publicKeyBase64: encryption.publicKeyBase64 },
+          } });
+      }
+    }
+    for (const [deviceId, cached] of notificationBootstrapSessionsRef.current) {
+      if (cached.accountId === recipient.userEmail) targets.set(deviceId, cached);
+    }
     const controller = new AbortController();
     const timeout = setTimeout(() => controller.abort(), 8000);
     try {
       const results = await Promise.allSettled(
-        Object.entries(remoteSessionByDeviceRef.current)
-          .filter(([, session]) => session.verifiedAccountId === recipient.userEmail)
-          .map(([deviceId, session]) => updateMobileNotificationRecipient({
+        Array.from(targets, ([deviceId, { session, authentication }]) => updateMobileNotificationRecipient({
             action: 'revoke', recipient, deviceId, session,
             runtimeBaseUrl: resolveRemoteRuntimeBaseUrlForDevice(deviceId),
-            signing, encryption,
+            signing: authentication.signing, encryption: authentication.encryption,
             bearerToken: accessTokenRef.current,
             headers: buildAuthHeaders(),
             isCurrent: () => true,
@@ -1155,10 +1183,12 @@ function AppContent(): React.JSX.Element {
     remoteDevices,
     remoteDevicesLoading,
     remoteDevicesLoaded,
+    remoteDevicesAccountId,
     remoteDevicesError,
     loadRemoteDevices,
   } = useMobileRemoteDevices({
     hasSession,
+    accountId: hasSession ? userEmail?.trim().toLowerCase() ?? null : null,
     publicAuthReady: !isPublicLoginRequired,
     remoteAuthBootstrapReady,
     refreshKey: accessTokenVersion,
@@ -1170,6 +1200,21 @@ function AppContent(): React.JSX.Element {
     persistRemoteSessionMap,
     applyRemoteSessionForDevice,
   });
+
+  const notificationDeviceIdsKey = JSON.stringify(remoteDevices
+    .filter(device => device.enabled !== false).map(device => device.deviceId).sort());
+  const notificationAvailabilityKey = JSON.stringify(remoteDevices.map(device =>
+    [device.deviceId, device.enabled, device.isHealthy]).sort(([left], [right]) =>
+      String(left).localeCompare(String(right))));
+  const notificationIdentityPinsKey = JSON.stringify(Object.entries(remoteSessionByDevice)
+    .map(([deviceId, session]) => [deviceId, session.verifiedAccountId, session.verifiedIdentityFingerprint])
+    .sort(([left], [right]) => String(left).localeCompare(String(right))));
+  notificationCatalogRef.current = {
+    accountId: hasSession && !isPublicLoginRequired && remoteAuthBootstrapReady &&
+      !isRestoringSession && remoteDevicesAccountId === userEmail?.trim().toLowerCase()
+      ? remoteDevicesAccountId : null,
+    deviceIds: new Set(JSON.parse(notificationDeviceIdsKey) as string[]),
+  };
 
   const hasNoAccessibleEmployees =
     hasSession &&
@@ -1784,123 +1829,155 @@ function AppContent(): React.JSX.Element {
         `enrollment_${data.stage}`, data);
     };
     if (!hasSession || isPublicLoginRequired || notificationEnrollmentPausedRef.current || !registeredRecipient ||
-        registeredRecipient.userEmail !== userEmail?.trim().toLowerCase()) {
-      receipt({ stage: 'eligibility', outcome: 'skipped',
-        hasSession, paused: notificationEnrollmentPausedRef.current,
-        hasRegisteredRecipient: Boolean(registeredRecipient),
-        accountMatches: Boolean(registeredRecipient &&
-          registeredRecipient.userEmail === userEmail?.trim().toLowerCase()),
-      });
-      return;
-    }
-    const signing = signingKeysRef.current;
-    const encryption = encryptionKeysRef.current;
-    if (!signing || !encryption) {
-      receipt({ stage: 'key_readiness', outcome: 'skipped',
-        hasSigning: Boolean(signing), hasEncryption: Boolean(encryption) });
-      return;
-    }
+        notificationCatalogRef.current.accountId !== registeredRecipient.userEmail ||
+        registeredRecipient.userEmail !== userEmail?.trim().toLowerCase()) return;
+    const accountId = registeredRecipient.userEmail;
     const controller = new AbortController();
-    const timeout = setTimeout(() => controller.abort(), 10000);
     let disposed = false;
     let retryTimer: ReturnType<typeof setTimeout> | undefined;
-    const retryKey = JSON.stringify([registeredRecipient, accessTokenVersion,
-      signing.publicKeyBase64, encryption.publicKeyBase64, Object.entries(remoteSessionByDevice)
-        .map(([id, session]) => [id, session.sessionId, session.sessionToken, session.serverPublicKey])]);
-    if (notificationEnrollmentRetryRef.current.key !== retryKey) {
-      notificationEnrollmentRetryRef.current = { key: retryKey, attempts: 0 };
-    }
-    const eligibleSessions = Object.entries(remoteSessionByDevice)
-      .filter(([, session]) => session.verifiedAccountId === registeredRecipient.userEmail);
-    receipt({ stage: 'session_selection',
-      knownSessions: Object.keys(remoteSessionByDevice).length,
-      eligibleSessions: eligibleSessions.length });
-    const updates = eligibleSessions
-      .map(async ([deviceId, session]) => {
-        const binding = JSON.stringify([registeredRecipient, accessTokenVersion,
-          session.sessionId, session.sessionToken, session.serverPublicKey,
-          signing.publicKeyBase64, encryption.publicKeyBase64, session.verifiedIdentityPublicKey,
-          session.verifiedIdentityFingerprint]);
-        if (notificationEnrollmentOutcomesRef.current.get(deviceId)?.binding === binding) return;
-        const isCurrent = () => !controller.signal.aborted &&
-          !notificationEnrollmentPausedRef.current &&
-          nativeSessionScopeRef.current.accountId === registeredRecipient.userEmail;
-        if (!session.verifiedIdentityPublicKey) {
-          // Wait for the connection owner's verified bootstrap to supply the key.
-          // A notification side effect must never replace its session or reload its WebView.
-          receipt({ stage: 'identity_readiness',
-            outcome: 'waiting_for_verified_session_identity' });
-          return;
-        }
-        if (!session.verifiedIdentityFingerprint) return;
-        try {
-          const trusted = await setVerifiedMobileNotificationTrust({
-            accountId: registeredRecipient.userEmail, deviceId,
-            fingerprint: session.verifiedIdentityFingerprint,
-            publicKeyBase64: session.verifiedIdentityPublicKey,
-            store: SharedKeychainModule, isCurrent,
+    const accountIsCurrent = () => !disposed && !controller.signal.aborted &&
+      !notificationEnrollmentPausedRef.current && notificationRevokedAccountRef.current !== accountId &&
+      notificationCatalogRef.current.accountId === accountId &&
+      notificationRecipientRef.current === registeredRecipient;
+    const scheduleRetry = () => {
+      const attempt = notificationEnrollmentRetryRef.current.attempts++;
+      const delays = [3000, 10000, 30000];
+      if (attempt < delays.length) retryTimer = setTimeout(
+        () => setNotificationEnrollmentRevision(value => value + 1), delays[attempt]);
+    };
+    const run = async () => {
+      const authentication = await prepareMobileNotificationAuthentication({
+        accountId, expectedEncryptionPublicKey: registeredRecipient.encryptionPublicKey,
+        keyStore: SharedKeychainModule, isCurrent: accountIsCurrent,
+      });
+      if (!accountIsCurrent()) return;
+      const { signing: clientSigning, encryption: clientEncryption, clientInstanceId } = authentication;
+      const deviceIds = JSON.parse(notificationDeviceIdsKey) as string[];
+      const retryKey = JSON.stringify([registeredRecipient, accessTokenVersion,
+        clientSigning.publicKeyBase64, clientEncryption.publicKeyBase64,
+        notificationDeviceIdsKey, notificationAvailabilityKey]);
+      if (notificationEnrollmentRetryRef.current.key !== retryKey) {
+        notificationEnrollmentRetryRef.current = { key: retryKey, attempts: 0 };
+      }
+      let nextDevice = 0;
+      let retryableFailure = false;
+      const results: boolean[] = [];
+      const enroll = async (deviceId: string) => {
+        const employeeController = new AbortController();
+        const abort = () => employeeController.abort();
+        controller.signal.addEventListener('abort', abort, { once: true });
+        const timeout = setTimeout(abort, 20_000);
+        const isCurrent = () => accountIsCurrent() && !employeeController.signal.aborted &&
+          notificationCatalogRef.current.deviceIds.has(deviceId);
+        const bootstrap = async () => {
+          const session = await bootstrapVerifiedMobileDeviceSession({
+            accountId, deviceId, clientInstanceId, signing: clientSigning, encryption: clientEncryption,
+            headers: buildAuthHeaders(), signal: employeeController.signal, isCurrent,
+            // Public auth travels in explicit native headers. A background
+            // response must not replace the selected employee's remote cookie.
+            authenticate: (target, options) => requestRemoteAuthenticate(target,
+              { ...options, credentials: 'omit' }),
           });
-          if (!isCurrent()) return;
-          if (!trusted) throw new Error('Native notification trust was not stored');
-        } catch {
-          if (!isCurrent()) return;
-          receipt({ stage: 'native_trust', outcome: 'unavailable' });
-          // Use the existing bounded enrollment backoff. Never repair the desktop
-          // session or send a recipient key before native trust is confirmed.
-          throw new NotificationRecipientUpdateError(
-            'Verified native notification trust is unavailable', null, true
-          );
-        }
-        try {
-          await updateMobileNotificationRecipient({
-            action: 'enroll', recipient: registeredRecipient, deviceId, session,
-            runtimeBaseUrl: resolveRemoteRuntimeBaseUrlForDevice(deviceId),
-            signing, encryption,
-            bearerToken: accessTokenRef.current,
-            headers: buildAuthHeaders(),
-            isCurrent,
-            signal: controller.signal,
-            diagnosticContext: { apiBaseUrl: API_BASE_URL, appVersion: APP_VERSION },
+          if (!isCurrent()) throw Object.assign(new Error('Notification enrollment scope changed'), { status: 403 });
+          notificationBootstrapSessionsRef.current.set(deviceId, {
+            accountId, authentication, session,
           });
-          if (isCurrent()) notificationEnrollmentOutcomesRef.current.set(deviceId,
-            { binding, status: 'complete' });
-        } catch (error) {
-          if (!disposed && error instanceof NotificationRecipientUpdateError && !error.retryable) {
-            notificationEnrollmentOutcomesRef.current.set(deviceId, { binding, status: 'denied' });
+          setNotificationSourceRevision(value => value + 1);
+          return session;
+        };
+        try {
+          if (!isCurrent()) return;
+          const cached = notificationBootstrapSessionsRef.current.get(deviceId);
+          let session = cached?.accountId === accountId &&
+            cached.authentication.signing.publicKeyBase64 === clientSigning.publicKeyBase64 &&
+            cached.authentication.encryption.publicKeyBase64 === clientEncryption.publicKeyBase64
+            ? cached.session : await bootstrap();
+          let refreshed = false;
+          for (;;) {
+            if (!isCurrent()) return;
+            const binding = JSON.stringify([retryKey, session.sessionId, session.sessionToken,
+              session.serverPublicKey, session.verifiedIdentityFingerprint]);
+            if (notificationEnrollmentOutcomesRef.current.get(deviceId)?.binding === binding) return;
+            let trusted = false;
+            try {
+              trusted = await setVerifiedMobileNotificationTrust({
+                accountId, deviceId, fingerprint: session.verifiedIdentityFingerprint!,
+                publicKeyBase64: session.verifiedIdentityPublicKey!, store: SharedKeychainModule, isCurrent,
+              });
+            } catch {
+              if (!isCurrent()) return;
+              throw new NotificationRecipientUpdateError(
+                'Verified native notification trust is unavailable', null, true
+              );
+            }
+            if (!isCurrent()) return;
+            if (!trusted) throw new NotificationRecipientUpdateError(
+              'Verified native notification trust is unavailable', null, true
+            );
+            try {
+              await updateMobileNotificationRecipient({
+                action: 'enroll', recipient: registeredRecipient, deviceId, session,
+                runtimeBaseUrl: resolveRemoteRuntimeBaseUrlForDevice(deviceId),
+                signing: clientSigning, encryption: clientEncryption,
+                bearerToken: accessTokenRef.current, headers: buildAuthHeaders(), isCurrent,
+                signal: employeeController.signal,
+                diagnosticContext: { apiBaseUrl: API_BASE_URL, appVersion: APP_VERSION },
+              });
+            } catch (error) {
+              // Stored sessions can expire independently of the employee selector.
+              // Refresh once through the same pinned, authenticated bootstrap.
+              if (!refreshed && isCurrent() && error instanceof NotificationRecipientUpdateError &&
+                  (error.status === 401 || error.status === 403)) {
+                refreshed = true;
+                session = await bootstrap();
+                continue;
+              }
+              throw error;
+            }
+            if (isCurrent()) notificationEnrollmentOutcomesRef.current.set(deviceId,
+              { binding, status: 'complete' });
+            results.push(true);
+            return;
           }
-          throw error;
+        } catch (error) {
+          results.push(false);
+          const status = (error as { status?: number })?.status;
+          if (accountIsCurrent() && (employeeController.signal.aborted ||
+              (error instanceof NotificationRecipientUpdateError && error.retryable) ||
+              status === 408 || status === 429 || (typeof status === 'number' && status >= 500))) {
+            retryableFailure = true;
+          }
+          receipt({ stage: 'employee_finished', outcome: 'unavailable', status: status ?? 0 });
+        } finally {
+          clearTimeout(timeout);
+          controller.signal.removeEventListener('abort', abort);
         }
-      });
-    void Promise.allSettled(updates).then(results => {
-      clearTimeout(timeout);
-      receipt({ stage: 'batch_finished', disposed,
-        endpoints: results.length,
-        fulfilled: results.filter(result => result.status === 'fulfilled').length,
-        preRequestFailures: results.filter(result => result.status === 'rejected' &&
-          !(result.reason instanceof NotificationRecipientUpdateError)).length,
-        failures: results.filter(result => result.status === 'rejected').length,
-      });
-      if (!disposed && !notificationEnrollmentPausedRef.current &&
-          nativeSessionScopeRef.current.accountId === registeredRecipient.userEmail &&
-          results.some(result => result.status === 'rejected' &&
-            result.reason instanceof NotificationRecipientUpdateError && result.reason.retryable)) {
-        console.warn('[PushNotifications] Secure endpoint enrollment unavailable');
-        const attempt = notificationEnrollmentRetryRef.current.attempts++;
-        const delays = [3000, 10000, 30000];
-        if (attempt < delays.length) {
-          retryTimer = setTimeout(() => setNotificationEnrollmentRevision(value => value + 1),
-            delays[attempt]);
+      };
+      // Slow or offline employees have their own budget and cannot block the roster.
+      const worker = async () => {
+        while (accountIsCurrent() && nextDevice < deviceIds.length) {
+          await enroll(deviceIds[nextDevice++]);
         }
+      };
+      await Promise.all(Array.from({ length: Math.min(3, deviceIds.length) }, worker));
+      receipt({ stage: 'batch_finished', disposed, endpoints: deviceIds.length,
+        fulfilled: results.filter(Boolean).length, failures: results.filter(result => !result).length });
+      if (accountIsCurrent() && retryableFailure) scheduleRetry();
+    };
+    void run().catch(() => {
+      if (accountIsCurrent()) {
+        receipt({ stage: 'key_readiness', outcome: 'unavailable' });
+        scheduleRetry();
       }
     });
     return () => {
       disposed = true;
       controller.abort();
-      clearTimeout(timeout);
       if (retryTimer) clearTimeout(retryTimer);
     };
-  }, [registeredRecipient, remoteSessionByDevice, userEmail, hasSession,
+  }, [registeredRecipient, notificationIdentityPinsKey, userEmail, hasSession,
     remoteAuthBootstrapReady, isRestoringSession, isPublicLoginRequired,
+    remoteDevicesAccountId, notificationDeviceIdsKey, notificationAvailabilityKey,
     accessTokenVersion, buildAuthHeaders, notificationEnrollmentRevision]);
 
   useEffect(() => {
@@ -1928,6 +2005,16 @@ function AppContent(): React.JSX.Element {
       return;
     }
 
+    const readVerifiedNotificationSource = (deviceId: string, accountId: string) => {
+      const catalog = notificationCatalogRef.current;
+      if (catalog.accountId !== accountId || !catalog.deviceIds.has(deviceId)) return null;
+      const background = notificationBootstrapSessionsRef.current.get(deviceId);
+      const candidates = [background?.accountId === accountId ? background.session : null,
+        remoteSessionByDeviceRef.current[deviceId]];
+      return candidates.find(session => session?.verifiedAccountId === accountId &&
+        /^[0-9a-f]{64}$/.test(session.verifiedIdentityFingerprint ?? '') &&
+        Boolean(session.verifiedIdentityPublicKey)) ?? null;
+    };
     const decryptNotificationData = async (
       payload: Record<string, unknown>
     ): Promise<Record<string, unknown> | null> => {
@@ -1935,12 +2022,15 @@ function AppContent(): React.JSX.Element {
         | { senderPublicKey?: unknown; envelope?: unknown; authentication?: unknown }
         | undefined;
       const accountId = nativeSessionScopeRef.current.accountId;
+      const auth = encryptedPayload?.authentication as Record<string, unknown> | undefined;
       const isCurrent = () => !notificationEnrollmentPausedRef.current &&
-        Boolean(accountId) && nativeSessionScopeRef.current.accountId === accountId;
+        Boolean(accountId) && nativeSessionScopeRef.current.accountId === accountId &&
+        notificationCatalogRef.current.accountId === accountId &&
+        typeof auth?.sourceDeviceId === 'string' &&
+        notificationCatalogRef.current.deviceIds.has(auth.sourceDeviceId);
       if (!accountId || !isCurrent() || !encryptedPayload ||
           typeof encryptedPayload.senderPublicKey !== 'string' ||
           !isEncryptedEnvelope(encryptedPayload.envelope)) return null;
-      const auth = encryptedPayload.authentication as Record<string, unknown> | undefined;
       const hex = (bytes: Uint8Array) => Array.from(bytes,
         byte => byte.toString(16).padStart(2, '0')).join('');
       const now = Date.now();
@@ -1955,7 +2045,7 @@ function AppContent(): React.JSX.Element {
           typeof auth.expiresAt !== 'number' || !Number.isSafeInteger(auth.expiresAt) ||
           auth.createdAt > now + 60000 || auth.expiresAt <= now ||
           auth.expiresAt <= auth.createdAt || auth.expiresAt - auth.createdAt > 86400000) return null;
-      const session = remoteSessionByDeviceRef.current[auth.sourceDeviceId];
+      const session = readVerifiedNotificationSource(auth.sourceDeviceId, accountId);
       if (session?.verifiedAccountId !== accountId || !session.verifiedIdentityFingerprint ||
           !session.verifiedIdentityPublicKey) return null;
       const canonical = [
@@ -2316,56 +2406,63 @@ function AppContent(): React.JSX.Element {
     };
 
     const handleResponseOnce = async (response: Notifications.NotificationResponse) => {
-      const pending = pendingNotificationResponseRef.current;
-      if (!pending || buildMobileNotificationResponseKey(pending.response) !==
-          buildMobileNotificationResponseKey(response)) {
-        pendingNotificationResponseRef.current = { response, expiresAt: Date.now() + 120000 };
-      }
-      // A cold-start tap waits for legitimate account and verified endpoint
-      // material. Outer notification fields never trigger routing or pairing.
-      const trigger = response.notification.request.trigger as
-        | { payload?: Record<string, unknown> } | undefined;
-      const raw = { ...response.notification.request.content.data, ...trigger?.payload };
-      const envelope = readMobileNotificationEnvelope(raw.encryptedPayload) as {
-        authentication?: { sourceDeviceId?: unknown };
-      } | undefined;
-      const source = envelope?.authentication?.sourceDeviceId;
-      const account = nativeSessionScopeRef.current.accountId;
-      const sourceSession = typeof source === 'string'
-        ? remoteSessionByDeviceRef.current[source] : null;
-      if (!account || notificationEnrollmentPausedRef.current ||
-          (typeof source === 'string' && (!sourceSession?.verifiedIdentityPublicKey ||
-            sourceSession.verifiedAccountId !== account))) {
-        if (Date.now() < pendingNotificationResponseRef.current.expiresAt) return;
-        pendingNotificationResponseRef.current = null;
-        await Notifications.clearLastNotificationResponseAsync();
-        return;
-      }
-      const responseKey = buildMobileNotificationResponseKey(response);
-      if (responseKey) {
-        const stored = await SecureStore.getItemAsync('aglit_last_handled_notification_response');
-        if (stored) {
-          try {
-            const parsed = JSON.parse(stored) as { key?: unknown; handledAt?: unknown };
-            if (
-              parsed.key === responseKey &&
-              typeof parsed.handledAt === 'number' &&
-              Date.now() - parsed.handledAt < 24 * 60 * 60 * 1000
-            ) {
-              await Notifications.clearLastNotificationResponseAsync();
-              pendingNotificationResponseRef.current = null;
-              return;
+      const inFlightKey = buildMobileNotificationResponseKey(response) ?? response.notification.request.identifier;
+      if (notificationResponsesInFlightRef.current.has(inFlightKey)) return;
+      notificationResponsesInFlightRef.current.add(inFlightKey);
+      try {
+        const pending = pendingNotificationResponseRef.current;
+        if (!pending || buildMobileNotificationResponseKey(pending.response) !==
+            buildMobileNotificationResponseKey(response)) {
+          pendingNotificationResponseRef.current = { response, expiresAt: Date.now() + 120000 };
+        }
+        // A cold-start tap waits for legitimate account and verified endpoint
+        // material. Outer notification fields never trigger routing or pairing.
+        const trigger = response.notification.request.trigger as
+          | { payload?: Record<string, unknown> } | undefined;
+        const raw = { ...response.notification.request.content.data, ...trigger?.payload };
+        const envelope = readMobileNotificationEnvelope(raw.encryptedPayload) as {
+          authentication?: { sourceDeviceId?: unknown };
+        } | undefined;
+        const source = envelope?.authentication?.sourceDeviceId;
+        const account = nativeSessionScopeRef.current.accountId;
+        const sourceSession = typeof source === 'string' && account
+          ? readVerifiedNotificationSource(source, account) : null;
+        if (!account || notificationEnrollmentPausedRef.current ||
+            (typeof source === 'string' && (!sourceSession?.verifiedIdentityPublicKey ||
+              sourceSession.verifiedAccountId !== account))) {
+          if (Date.now() < pendingNotificationResponseRef.current.expiresAt) return;
+          pendingNotificationResponseRef.current = null;
+          await Notifications.clearLastNotificationResponseAsync();
+          return;
+        }
+        const responseKey = buildMobileNotificationResponseKey(response);
+        if (responseKey) {
+          const stored = await SecureStore.getItemAsync('aglit_last_handled_notification_response');
+          if (stored) {
+            try {
+              const parsed = JSON.parse(stored) as { key?: unknown; handledAt?: unknown };
+              if (
+                parsed.key === responseKey &&
+                typeof parsed.handledAt === 'number' &&
+                Date.now() - parsed.handledAt < 24 * 60 * 60 * 1000
+              ) {
+                await Notifications.clearLastNotificationResponseAsync();
+                pendingNotificationResponseRef.current = null;
+                return;
+              }
+            } catch {
+              // Ignore malformed best-effort deduplication state.
             }
-          } catch {
-            // Ignore malformed best-effort deduplication state.
           }
         }
+        const awaitingSessionReplyDispatch = await handleNotificationResponse(response);
+        if (!awaitingSessionReplyDispatch) {
+          await Notifications.clearLastNotificationResponseAsync();
+        }
+        pendingNotificationResponseRef.current = null;
+      } finally {
+        notificationResponsesInFlightRef.current.delete(inFlightKey);
       }
-      const awaitingSessionReplyDispatch = await handleNotificationResponse(response);
-      if (!awaitingSessionReplyDispatch) {
-        await Notifications.clearLastNotificationResponseAsync();
-      }
-      pendingNotificationResponseRef.current = null;
     };
 
     const subscription = Notifications.addNotificationResponseReceivedListener(response => {
@@ -2390,6 +2487,9 @@ function AppContent(): React.JSX.Element {
     userEmail,
     remoteSessionByDevice,
     registeredRecipient,
+    notificationSourceRevision,
+    remoteDevicesAccountId,
+    notificationDeviceIdsKey,
   ]);
 
   const repairMobileWebRemoteSessionAuthViaBindings = useCallback(
@@ -2586,51 +2686,17 @@ function AppContent(): React.JSX.Element {
               !encryption?.privateKeyBase64 || !encryption.publicKeyBase64 || !clientInstanceId) {
             throw Object.assign(new Error('Native client keys unavailable'), { status: 403 });
           }
-          const oldPin = await SecureStore.getItemAsync(mobileDeviceIdentityStorageKey(captured.accountId!, deviceId));
-          assertCurrent();
-          const managedPin = getManagedDeviceIdentityFingerprint(deviceId);
-          if ((!oldPin && !managedPin) || (oldPin && !/^[0-9a-f]{64}$/.test(oldPin)) ||
-              (managedPin && oldPin && managedPin !== oldPin)) throw Object.assign(new Error('Device pairing required'), { status: 403 });
-          const headers: Record<string, string> = { ...buildAuthHeaders(), 'Content-Type': 'application/json',
-            'X-Requested-With': 'XMLHttpRequest', 'X-Aglit-Client-Instance': clientInstanceId };
-          for (const name of Object.keys(headers)) {
-            if (name.toLowerCase() === 'x-aglit-remote-session' || name.toLowerCase() === 'x-aglit-encrypted' ||
-                name.toLowerCase().startsWith('x-aglit-request-')) delete headers[name as keyof typeof headers];
-          }
-          let response: Response;
-          try { response = await requestRemoteAuthenticate(deviceId, { headers, credentials: 'include', signal: controller.signal, body: {
-            deviceLabel: 'Mobile Device', clientInstanceId,
-            signingPublicKey: signing.publicKeyBase64,
-            signingKeyAlgorithm: signing.algorithm ?? inferSigningAlgorithm(signing.publicKeyBase64),
-            encryptionPublicKey: encryption.publicKeyBase64,
-          } }); } catch (error) {
-            assertCurrent();
-            throw Object.assign(new Error('Native device authentication transport failed'), {
-              status: error instanceof Error && ['AbortError', 'TimeoutError'].includes(error.name) ? 408 : error instanceof TypeError ? 503 : 403,
-            });
-          }
-          assertCurrent();
-          if (!response.ok) throw Object.assign(new Error('Device authentication failed'), { status: response.status });
-          const payload = await response.json();
-          assertCurrent();
-          if (!payload?.authenticated || !payload.sessionId || !payload.sessionToken || !payload.serverEncryptionPublicKey ||
-              payload.authenticatedEmail?.trim().toLowerCase() !== captured.accountId) {
-            throw Object.assign(new Error('Verified device bootstrap required'), { status: 403 });
-          }
-          const fingerprint = await verifyMobileDeviceIdentity({
-            accountId: captured.accountId!, proof: payload.deviceIdentityProof,
-            expected: { deviceId, sessionId: payload.sessionId, sessionToken: payload.sessionToken,
-              authenticatedEmail: captured.accountId!, clientEncryptionPublicKey: encryption.publicKeyBase64,
-              clientSigningPublicKey: signing.publicKeyBase64, serverEncryptionPublicKey: payload.serverEncryptionPublicKey },
-            isScopeCurrent: () => { try { assertCurrent(); return true; } catch { return false; } },
+          const session = await bootstrapVerifiedMobileDeviceSession({
+            accountId: captured.accountId!, deviceId, clientInstanceId,
+            signing: { privateKeyBase64: signing.privateKeyBase64, publicKeyBase64: signing.publicKeyBase64,
+              algorithm: signing.algorithm },
+            encryption: { privateKeyBase64: encryption.privateKeyBase64, publicKeyBase64: encryption.publicKeyBase64 },
+            headers: buildAuthHeaders(), signal: controller.signal,
+            isCurrent: () => { try { assertCurrent(); return true; } catch { return false; } },
+            authenticate: requestRemoteAuthenticate,
           });
           assertCurrent();
-          persistRemoteSessionMap({ ...remoteSessionByDeviceRef.current, [deviceId]: {
-            sessionId: payload.sessionId, sessionToken: payload.sessionToken,
-            serverPublicKey: payload.serverEncryptionPublicKey,
-            verifiedAccountId: captured.accountId!, verifiedIdentityFingerprint: fingerprint,
-            verifiedIdentityPublicKey: payload.deviceIdentityProof.identityPublicKey,
-          } });
+          persistRemoteSessionMap({ ...remoteSessionByDeviceRef.current, [deviceId]: session });
         })();
         nativeDeviceRefreshRef.current.set(key, pending);
         void pending.finally(() => {

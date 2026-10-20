@@ -28,38 +28,34 @@ pnpm run preview:app
 
 ## Deployment
 
-The website is deployed to Cloudflare Pages using local commands.
+The package owns both production Cloudflare Pages projects: `aglit-home` serves
+`aglit.ai` from `dist/`, and `aglit-app` serves `app.aglit.ai` from `dist-app/`.
+The package CD queue runs the same build and default deployment commands.
 
 ### Deploy Commands
 
 ```bash
-# Build and deploy to Cloudflare Pages
+# Build both sites, then deploy their existing output
+pnpm run build
 pnpm run deploy
 
-# Full production release (version bump + push + deploy)
+# Alias for the same deployment, with no version bump or Git push
 pnpm run deploy:production
 ```
 
-### Manual Deployment Steps
+Deployment snapshots both final `index.html` files, their `release.json` source
+identities, and their local script, stylesheet and module preload references
+before the first upload. Both identities must match checkout HEAD and any admitted
+package CD source. The existing security scan and authenticated Wrangler publishers
+then run in order. After each upload, bounded HTTPS reads at that site's production
+origin must match every frozen content hash before the next site can publish.
+The check compares exact decoded bytes, follows no redirects, sends no credentials,
+and does not normalize HTML. It verifies entry content, not every lazy chunk or SEO
+route, nor an authenticated application journey.
 
-1. **Build the application**:
-   ```bash
-   pnpm run build
-   ```
-
-2. **Deploy to Cloudflare Pages**:
-   ```bash
-   wrangler pages deploy dist --project-name=aglit-ai
-   ```
-
-3. **Version Management** (optional):
-   ```bash
-   # Bump version and create git tag
-   pnpm run release:patch  # or release:minor, release:major
-
-   # Push changes to remote
-   pnpm run release:push
-   ```
+A failed verification leaves the deployment unconfirmed and exits unsuccessfully.
+Preserve the original publication and inspect it before retrying; the verifier
+neither rolls back nor retries an upload. No build runs during deployment.
 
 ## Security
 

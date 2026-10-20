@@ -1,0 +1,17 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Private owned Windows Electron inspection channel",
+  "additionalProperties": false,
+  "type": "object",
+  "properties": {
+    "version": {"const": 1},
+    "helloKind": {"const": "aglit-owned-windows-electron-channel-v1"},
+    "requestKind": {"const": "aglit-owned-windows-electron-request-v1"},
+    "responseKind": {"const": "aglit-owned-windows-electron-response-v1"},
+    "maximumFrameBytes": {"const": 536870912},
+    "maximumHeaderBytes": {"const": 1024},
+    "maximumResponseBytes": {"const": 65536},
+    "maximumRequests": {"const": 16}
+  },
+  "required": ["version", "helloKind", "requestKind", "responseKind", "maximumFrameBytes", "maximumHeaderBytes", "maximumResponseBytes", "maximumRequests"]
+}

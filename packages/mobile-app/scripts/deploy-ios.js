@@ -388,7 +388,7 @@ function run(command, options = {}) {
   }
 }
 
-function runUploadCommand(command, options = {}) {
+async function runUploadCommand(command, options = {}) {
   if (!options.silent) {
     const sanitizedCommand = options.sanitize
       ? command.replace(/--password\s+"[^"]+"/g, '--password "***"')
@@ -396,10 +396,11 @@ function runUploadCommand(command, options = {}) {
     log(`Running: ${sanitizedCommand}`);
   }
 
+  const scratch = await require('../../../scripts/deploy/ios-upload-scratch.cjs').prepareUploadScratch({ sourceRoot: envRoot });
   const result = spawnSync('bash', ['-lc', command], {
     cwd: options.cwd || process.cwd(),
     encoding: 'utf8',
-    env: { ...process.env, ...options.env },
+    env: { ...process.env, ...options.env, ...scratch.env },
   });
   const stdout = result.stdout || '';
   const stderr = result.stderr || '';
@@ -410,7 +411,15 @@ function runUploadCommand(command, options = {}) {
   const uploadReportedError =
     /\bERROR:\s+\[altool\./.test(output) ||
     /A required agreement is missing or has expired/.test(output);
-  if (result.status !== 0 || uploadReportedError) {
+  const semanticSuccess = !result.error && !result.signal && result.status === 0 && !uploadReportedError;
+  try {
+    const cleanup = await scratch.complete(result, semanticSuccess);
+    if (cleanup.disposition !== 'removed') log(`Upload scratch cleanup ${cleanup.disposition}: ${cleanup.reason}; original evidence: ${cleanup.evidence}`);
+  } catch {
+    // The remote upload outcome remains authoritative when local cleanup defers.
+    log('Upload scratch cleanup deferred; preserve its original evidence.');
+  }
+  if (!semanticSuccess) {
     if (!options.allowFail) {
       const sanitizedCommand = options.sanitize
         ? command.replace(/--password\s+"[^"]+"/g, '--password "***"')
@@ -1725,7 +1734,7 @@ async function uploadToAppStore(ipaPath) {
     await authorizePipelineRelease();
     log(`Using App Store Connect API key upload auth (key=${ascUploadConfig.keyId})`);
     if (appStoreConnectAppId) {
-      runUploadCommand(
+      await runUploadCommand(
         `xcrun altool --upload-package "${ipaPath}" \
           --platform ios \
           --apple-id "${appStoreConnectAppId}" \
@@ -1742,7 +1751,7 @@ async function uploadToAppStore(ipaPath) {
         }
       );
     } else {
-      runUploadCommand(
+      await runUploadCommand(
         `xcrun altool --upload-app \
           --type ios \
           --file "${ipaPath}" \
@@ -1777,7 +1786,7 @@ async function uploadToAppStore(ipaPath) {
 
   // Use xcrun altool (Xcode command line tool) to upload
   await authorizePipelineRelease();
-  runUploadCommand(
+  await runUploadCommand(
     `xcrun altool --upload-app \
       --type ios \
       --file "${ipaPath}" \
@@ -3824,7 +3833,19 @@ if (require.main === module) {
   void main();
 }
 
+// Retention reuses the existing credentials and request parser, with GET only.
+// Importing this module never runs main or acquires a native build lease.
+function createReadOnlyAppStoreClient() {
+  const config = resolveAppStoreConnectApiConfig();
+  const token = createAppStoreConnectJwt(config);
+  return { appId: config.appId, async get(route) {
+    if (typeof route !== 'string' || !route.startsWith('/builds?')) throw Error('Fixed read-only App Store build query required');
+    return ascRequest(token, route, { method: 'GET', signal: AbortSignal.timeout(20000) });
+  } };
+}
+
 module.exports = {
+  createReadOnlyAppStoreClient,
   main,
   bumpVersion,
   buildArchive,

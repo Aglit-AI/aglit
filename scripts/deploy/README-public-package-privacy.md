@@ -174,6 +174,16 @@ Other standalone members receive no new admission. Exact schema provenance,
 complete literal matching, finding-span masks and every other privacy check remain
 unchanged.
 
+The exact platform ASAR-unpacked MCP bundle also uses the existing fixed public
+technical-expression proof used by the main bundle. A directed read of the retained
+`5.0.13064` MCP member found the authored schema sender-pattern example; its fixed
+compiled context and finding span were present in that release's source. The
+immutable packet, source-expression requirements and every other finding remain
+unchanged. This finding does not establish private managed-data leakage or qualify
+the complete artifact. New MCP builds separately use the shared managed-data
+plugin and reject private Pipeline data in their esbuild input closure, taking
+managed catalogs from the identity-bound runtime profile.
+
 The fixed owned-source and technical roles may also prove their own source-derived
 API module: each reviewed `packages/desktop-app/api/src/<path>.ts` rule maps only
 to `dist-electron/desktop-app/api/src/<path>.js`, packed or under the exact

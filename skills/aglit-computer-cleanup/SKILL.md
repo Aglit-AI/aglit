@@ -204,6 +204,25 @@ Any changed source, selector, process or configuration defers the migration.
 
 Mobile package builds must preserve their previous selected receipt until the new IPA/AAB is verified and atomically published. Keep exact previous/built receipts and build/upload outcomes in the bounded private `.package-operations` journal beside release-artifacts. A failed replacement, interrupted upload or changed source/selector must retain original custody; do not infer successful upload from a reserved output marker or return code without its binding. These records do not retire output or prove native child closure. Qualify actual package-command failure/success transitions, then implement separate guarded retention and migrate legacy outputs from original authority.
 
+New mobile v2 output retention runs under the original whole-build heavy lease,
+then accounts for the complete platform pool and actual free reserve before
+allocation. Its explicit internal-IPA policy preserves two newer verified
+TestFlight uploads, current/rollback, unknown or unfinished custody, all signed
+archives/dSYM and legacy/Android output. Use the adjacent
+packages/mobile-app/scripts/package-output-retention.md; a quota stop is not
+migration or recovered capacity. An interrupted durable intent must reconcile
+its exact original bytes and stable volume identity before new output admission.
+
+Altool can leave a complete extracted IPA in the native user temp directory
+after upload. New uploads scope only the child's TMPDIR/TMP/TEMP through
+scripts/deploy/ios-upload-scratch.cjs, with bounded private custody before
+allocation and exact successful-output unlink after fresh native reference
+closure. Cleanup deferral must preserve the actual upload outcome. This helper
+does not adopt old uninstrumented temp names; any legacy retirement needs exact
+retained-IPA byte proof and atomic original-inode custody so a new upload can
+reuse the old name safely. Keep descendant genealogy unknown when only current
+scratch/reference or recorded command-group closure has been proven.
+
 The seven original failed Agle TestFlight jobs retain compiler modules even
 after their generated dependencies retire. Use the explicit
 `scripts/deploy/retire-legacy-ios-modules.cjs` recovery and its adjacent runbook
@@ -245,6 +264,22 @@ bundle/version and existing-output checks intact. Qualify the actual assembler's
 private allocation, metadata and copied bytes. Historical debug symbols need
 separate byte/UUID-preserving sharing; a reserved output marker grants no
 publication cleanup authority.
+
+Desktop and Host package builds must retain the old selected receipt until the
+replacement is verified and atomically published. Deleting the selector before
+building strands its original output when replacement fails. Use the bounded
+private package-build operation capsule, archive exact previous/built bytes,
+reserve all UUID workspace/controller/customer paths before allocation, and hold
+artifact identities through source and selector revalidation. Preserve interrupted
+capsules; terminal outcome records do not prove native descendant closure or
+authorize output retirement. Verify the next actual producer independently.
+
+A new iOS archive can share symbols with the reusable compiler while an older
+archive becomes private when that compiler overwrites its donor. This is not
+proof that native cloning failed, and it does not make historical symbols free.
+Measure the whole retained output pool and actual free bytes. Keep signed
+archives, dSYM, IPA, current/rollback and pending Store/review protection separate;
+a qualified IPA-only collector does not retire archives or migrate legacy custody.
 
 Storage fixes must cover the existing pool and the installed writers together.
 A new target/ABI, source SHA, dependency protocol or artifact root must not create

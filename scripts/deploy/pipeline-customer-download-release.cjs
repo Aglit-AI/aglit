@@ -83,7 +83,9 @@ async function separateVerification({root,directory,platform,version,source,allo
  const environment=Object.fromEntries(['PATH','SystemRoot','ProgramFiles','TEMP','TMP','TMPDIR','LANG','LC_ALL'].filter(k=>process.env[k]!==undefined).map(k=>[k,process.env[k]]));
  let native;
  const receipt=await new Promise((resolve,reject)=>{
-  const child=spawn(platform==='win'?'python':'python3',[script,directory,'host-app',platform,version,source,...(allowUnsignedWindows?['--allow-unsigned-windows']:[])],{cwd:root,env:environment,stdio:['ignore','pipe','pipe'],windowsHide:true});
+  const args=[directory,'host-app',platform,version,source,...(allowUnsignedWindows?['--allow-unsigned-windows']:[])];
+  const owned=platform==='win'?require('./windows-release-inspector.cjs').spawnInspector('scan-github-release.py',args,{env:environment}):null;
+  const child=owned?owned.child:spawn('python3',[script,...args],{cwd:root,env:environment,stdio:['ignore','pipe','pipe'],windowsHide:true});
   let bytes=0,output='',failure;child.stderr.resume();
   child.once('spawn',()=>{
    try{
@@ -101,7 +103,7 @@ async function separateVerification({root,directory,platform,version,source,allo
   const timer=setTimeout(()=>{failure=Error('Native verification timed out; candidate retained');child.kill('SIGTERM');},1800000);
   child.once('error',()=>{failure=Error('Native byte verifier unavailable');});
   // The close event, not a signal or timeout, proves this owned verifier closed.
-  child.once('close',code=>{clearTimeout(timer);if(failure||code!==0)return reject(failure||Error('Native byte verification rejected the candidate'));try{resolve(parseReceipt(JSON.parse(output)));}catch{reject(Error('Closed native verification receipt required'));}});
+  child.once('close',code=>{clearTimeout(timer);try{owned?.close();}catch{failure=Error('Native verifier source/runtime custody changed');}if(failure||code!==0)return reject(failure||Error('Native byte verification rejected the candidate'));try{resolve(parseReceipt(JSON.parse(output)));}catch{reject(Error('Closed native verification receipt required'));}});
  });
  need(receipt.package==='host-app'&&receipt.platform===platform&&receipt.sourceCommit===source&&receipt.version===version,'Native verification candidate binding changed');
  need(native,'Actual native verifier custody required');

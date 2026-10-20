@@ -12,7 +12,7 @@ async function sha256(file){const h=crypto.createHash('sha256');for await(const 
 function packageSource(receiptFile){
  need(path.isAbsolute(receiptFile)&&path.normalize(receiptFile)===receiptFile&&path.basename(receiptFile)==='mobile-app-ios-package.json'&&path.basename(path.dirname(receiptFile))==='.deploy-state','Exact saved iOS package receipt required');
  const sourceRoot=path.dirname(path.dirname(receiptFile)),built=readPrivate(receiptFile);
- const git=(...args)=>execFileSync('git',args,{cwd:sourceRoot,encoding:'utf8'}).trim();
+ const git=(...args)=>execFileSync('git',['-c','core.fsmonitor=false','-c','diff.autoRefreshIndex=false',...args],{cwd:sourceRoot,encoding:'utf8',env:{...process.env,GIT_OPTIONAL_LOCKS:'0',GIT_NO_LAZY_FETCH:'1'}}).trim();
  need(built.platform==='ios'&&/^[a-f0-9]{40}$/.test(built.source)&&sourceRoot===git('rev-parse','--show-toplevel')&&built.source===git('rev-parse','HEAD')&&!git('status','--porcelain','--untracked-files=no'),'Saved iOS source differs');
  return{sourceRoot,built,git};
 }
