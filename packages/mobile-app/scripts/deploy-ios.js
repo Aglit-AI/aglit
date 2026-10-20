@@ -1134,10 +1134,10 @@ function buildArchiveCommand(archivePath, signingConfig, mode, derived) {
     process.env.ENTRY_FILE || path.join(__dirname, '..', 'index.js')
   );
   const commonArgs = xcodebuildCommand(`archive \
-      ${process.env.AGLIT_IOS_PROJECT_ARCHIVE === '1' ? `-project AglitAI.xcodeproj -scheme ${SCHEME} -destination 'generic/platform=iOS'` : `-workspace ${WORKSPACE} -scheme ${SCHEME}`} \
+      -workspace ${WORKSPACE} -scheme ${SCHEME} \
       -configuration Release \
       -archivePath ${quotedArchivePath} \
-      ${process.env.AGLIT_IOS_PROJECT_ARCHIVE === '1' ? projectArchiveBuildPaths(derived) : `-derivedDataPath ${quoteShellArg(derived)}`} \
+      -derivedDataPath ${quoteShellArg(derived)} \
       -sdk iphoneos \
       COMPILER_INDEX_STORE_ENABLE=NO \
       CLANG_INDEX_STORE_ENABLE=NO \
@@ -1262,6 +1262,20 @@ function buildArchiveWithCache(exportPath, signingConfig, derived) {
     // discovery. Build the workspace's CocoaPods aggregate into the exact same
     // product directory first; no simulator platform or runtime is installed.
     run(withLowResourceXcode(xcodebuildCommand(`build -project Pods/Pods.xcodeproj -target Pods-AglitAI -configuration Release -sdk iphoneos ${projectArchiveBuildPaths(derived)} COMPILER_INDEX_STORE_ENABLE=NO CLANG_INDEX_STORE_ENABLE=NO`)), { cwd: IOS_PROJECT_PATH });
+    if (!signingConfig.hasDistributionProfiles) throw new Error('Device-product archive requires exact local App Store profiles');
+    const entryFile = fs.realpathSync(process.env.ENTRY_FILE || path.join(__dirname, '..', 'index.js'));
+    const result = runWithLog(withLowResourceXcode(xcodebuildCommand(`build -project AglitAI.xcodeproj -target AglitAI -configuration Release -sdk iphoneos ${projectArchiveBuildPaths(derived)} CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY= COMPILER_INDEX_STORE_ENABLE=NO CLANG_INDEX_STORE_ENABLE=NO APS_ENVIRONMENT=production AppIdentifierPrefix=${quoteShellArg(resolveUnsignedArchiveIdentifierPrefix(signingConfig))} DEVELOPMENT_TEAM=${signingConfig.teamId} ENTRY_FILE=${quoteShellArg(entryFile)}`)), {
+      cwd: IOS_PROJECT_PATH, logPath: path.join(logsDir, 'archive-device-build.log'),
+    });
+    if (!result.ok) { reportXcodeFailure(result, 'Device product build'); throw new Error('iOS device product build failed'); }
+    const app = JSON.parse(fs.readFileSync(path.join(__dirname, '../app.json'), 'utf8')).expo;
+    require('./ios-device-product-archive.cjs').assembleDeviceProductArchive(
+      path.join(derived, 'Build/Products/Release-iphoneos'), archivePath, app.version, app.ios.buildNumber
+    );
+    signImportedArchive(archivePath, exportPath, signingConfig);
+    success('Device-product archive created and signed successfully');
+    return archivePath;
+
   }
 
   // Try the normal signed archive first. If Xcode hits a keychain CodeSign failure,

@@ -49,15 +49,11 @@ const buildPaths=['SYMROOT='+path.join(derived,'Build/Products'),'OBJROOT='+path
 const signing=['CODE_SIGNING_ALLOWED=NO','CODE_SIGNING_REQUIRED=NO','CODE_SIGN_IDENTITY='];
 run('xcodebuild',['build','-jobs','1','-project','Pods/Pods.xcodeproj','-target','Pods-AglitAI','-configuration','Release','-sdk','iphoneos',...buildPaths,...signing,'COMPILER_INDEX_STORE_ENABLE=NO','CLANG_INDEX_STORE_ENABLE=NO'],path.join(appRoot,'ios'));
 run('xcodebuild',['build','-showBuildTimingSummary','-jobs','1','-project','AglitAI.xcodeproj','-target','AglitAI',...buildPaths,'-configuration','Release','-sdk','iphoneos',...signing,'COMPILER_INDEX_STORE_ENABLE=NO','CLANG_INDEX_STORE_ENABLE=NO','APS_ENVIRONMENT=production','AppIdentifierPrefix='+recipe.prefix+'.','DEVELOPMENT_TEAM=8DVJD3J343','ENTRY_FILE='+path.join(appRoot,'index.js')],path.join(appRoot,'ios'));
-{
- const products=path.join(derived,'Build/Products/Release-iphoneos');
- const applications=path.join(archive,'Products/Applications');fs.mkdirSync(applications,{recursive:true,mode:0o700});
- fs.cpSync(path.join(products,'AglitAI.app'),path.join(applications,'AglitAI.app'),{recursive:true,dereference:false,errorOnExist:true,force:false});
- const symbols=path.join(archive,'dSYMs');fs.mkdirSync(symbols,{mode:0o700});
- for(const name of fs.readdirSync(products).filter(n=>n.endsWith('.dSYM')))fs.cpSync(path.join(products,name),path.join(symbols,name),{recursive:true,dereference:false,errorOnExist:true,force:false});
- execFileSync('python3',['-c',"import plistlib,sys,datetime; plistlib.dump({'ArchiveVersion':2,'CreationDate':datetime.datetime.now(datetime.timezone.utc).replace(tzinfo=None),'Name':'AglitAI','SchemeName':'AglitAI','ApplicationProperties':{'ApplicationPath':'Applications/AglitAI.app','Architectures':['arm64'],'CFBundleIdentifier':'ai.aglit.mobile','CFBundleShortVersionString':sys.argv[2],'CFBundleVersion':sys.argv[3]}},open(sys.argv[1],'wb'))",path.join(archive,'Info.plist'),recipe.version,recipe.build],{env,stdio:'inherit'});
- console.log('Assembled unsigned device-product archive from fresh Xcode build outputs');
-}
+require('./ios-device-product-archive.cjs').assembleDeviceProductArchive(
+ path.join(derived,'Build/Products/Release-iphoneos'),archive,recipe.version,recipe.build
+);
+console.log('Assembled unsigned device-product archive from fresh Xcode build outputs');
+
 run('ccache',['--show-stats','--verbose']);
 const application=path.join(archive,'Products/Applications/AglitAI.app');
 if(fs.existsSync(path.join(application,'_CodeSignature')))throw Error('Unsigned compiler unexpectedly signed the app');
