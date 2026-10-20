@@ -2842,6 +2842,26 @@ async function verifyInternalTestFlightAvailability(tokenProvider, buildId) {
   throw new Error('Selected build is not available in internal TestFlight; no App Store review submitted');
 }
 
+async function verifyInternalTestFlightGroupMembership(tokenProvider, buildId, groups) {
+  if (!groups.length) throw new Error('Actual internal TestFlight groups required');
+  for (const group of groups) {
+    if (group.attributes?.isInternalGroup !== true || typeof group.id !== 'string' || !/^[A-Za-z0-9-]{1,128}$/.test(group.id)) throw new Error('Actual internal TestFlight group required');
+    const route = `/betaGroups/${encodeURIComponent(group.id)}/relationships/builds`;
+    let next = `${ASC_BASE_URL}${appendQuery(route, {limit:200})}`, found = false;
+    const seen = new Set();
+    for (let page = 0; next && page < 10; page++) {
+      const url = new URL(next, `${ASC_BASE_URL}/`);
+      if (url.origin !== new URL(ASC_BASE_URL).origin || url.pathname !== `/v1${route}` || url.username || url.password || url.hash || seen.has(url.href)) throw new Error('Invalid TestFlight membership pagination');
+      seen.add(url.href);
+      const response = await ascRequest(tokenProvider(), url.href);
+      if (!Array.isArray(response?.data)) throw new Error('Invalid TestFlight membership response');
+      if (response.data.some(build => build.type === 'builds' && build.id === buildId)) { found = true; break; }
+      next = response.links?.next || null;
+    }
+    if (!found) throw new Error('Exact processed build is not linked to every selected internal TestFlight group');
+  }
+}
+
 async function submitBuildToTestFlight(params) {
   const { version, build, groupSelectors, submitBetaReview, internalOnly = false } = params;
   if (typeof globalThis.fetch !== 'function') {
@@ -2899,8 +2919,7 @@ async function submitBuildToTestFlight(params) {
   const authorization=await authorizePipelineRelease();
   const internalBuildState=internalOnly||authorization?.submitForReview===true?await verifyInternalTestFlightAvailability(()=>createAppStoreConnectJwt(config),processedBuild.id):undefined;
   if (internalOnly) {
-    const linked = await ascRequest(createAppStoreConnectJwt(config), appendQuery(`/builds/${processedBuild.id}/betaGroups`, {'fields[betaGroups]':'isInternalGroup',limit:200}));
-    if (linked.links?.next || !groups.every(group => linked.data?.some(actual => actual.id === group.id && actual.attributes?.isInternalGroup === true))) throw new Error('Exact processed build is not linked to every selected internal TestFlight group');
+    await verifyInternalTestFlightGroupMembership(() => createAppStoreConnectJwt(config), processedBuild.id, groups);
   }
   return {
     buildId: processedBuild.id,
