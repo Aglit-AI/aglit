@@ -6,11 +6,11 @@ const urls={
  'app-store':'https://appstoreconnect.apple.com/apps/6754395814/distribution/reviewsubmissions',
  'google-play':'https://play.google.com/console',
 };
-const appleStates={PREPARE_FOR_SUBMISSION:'draft',READY_FOR_REVIEW:'draft',WAITING_FOR_REVIEW:'waiting-for-review',IN_REVIEW:'in-review',REJECTED:'rejected',METADATA_REJECTED:'rejected',INVALID_BINARY:'rejected',PENDING_DEVELOPER_RELEASE:'approved',PENDING_APPLE_RELEASE:'approved',PROCESSING_FOR_DISTRIBUTION:'approved',READY_FOR_SALE:'published',READY_FOR_DISTRIBUTION:'published'};
+const appleStates={PREPARE_FOR_SUBMISSION:'draft',READY_FOR_REVIEW:'draft',DEVELOPER_REJECTED:'draft',WAITING_FOR_REVIEW:'waiting-for-review',IN_REVIEW:'in-review',REJECTED:'rejected',METADATA_REJECTED:'rejected',INVALID_BINARY:'rejected',ACCEPTED:'approved',PENDING_DEVELOPER_RELEASE:'approved',PENDING_APPLE_RELEASE:'approved',PROCESSING_FOR_DISTRIBUTION:'approved',READY_FOR_SALE:'published',READY_FOR_DISTRIBUTION:'published'};
 const playStates={RELEASE_LIFECYCLE_STATE_DRAFT:'draft',RELEASE_LIFECYCLE_STATE_NOT_SENT_FOR_REVIEW:'draft',RELEASE_LIFECYCLE_STATE_IN_REVIEW:'in-review',RELEASE_LIFECYCLE_STATE_APPROVED_NOT_PUBLISHED:'approved',RELEASE_LIFECYCLE_STATE_NOT_APPROVED:'rejected',RELEASE_LIFECYCLE_STATE_PUBLISHED:'published'};
 function credentials(repo){
  const env={};
- const allowed=/^(ASC_(?:APP_ID|ISSUER_ID|KEY_ID|KEY_PATH)|GOOGLE_PLAY_(?:SERVICE_ACCOUNT_KEY_PATH|SERVICE_ACCOUNT_KEY_JSON|ACCESS_TOKEN)|CLOUDSDK_CORE_ACCOUNT)$/;
+ const allowed=/^(ASC_(?:APP_ID|ISSUER_ID|KEY_ID|KEY_PATH)|APP_STORE_CONNECT_(?:ISSUER_ID|KEY_ID|KEY_PATH|PRIVATE_KEY_PATH)|GOOGLE_PLAY_(?:SERVICE_ACCOUNT_KEY_PATH|SERVICE_ACCOUNT_KEY_JSON|ACCESS_TOKEN)|CLOUDSDK_CORE_ACCOUNT)$/;
  for(const rel of ['.env.shared','.env.production','.env.local','packages/mobile-app/.env.local']){
   const file=path.join(repo,rel);if(!fs.existsSync(file))continue;
   for(const line of fs.readFileSync(file,'utf8').split('\n')){
@@ -19,6 +19,9 @@ function credentials(repo){
   }
  }
  for(const [key,value] of Object.entries(process.env))if(allowed.test(key)&&value)env[key]=value;
+ env.ASC_ISSUER_ID=env.APP_STORE_CONNECT_ISSUER_ID||env.ASC_ISSUER_ID;
+ env.ASC_KEY_ID=env.APP_STORE_CONNECT_KEY_ID||env.ASC_KEY_ID;
+ env.ASC_KEY_PATH=env.APP_STORE_CONNECT_KEY_PATH||env.APP_STORE_CONNECT_PRIVATE_KEY_PATH||env.ASC_KEY_PATH;
  return env;
 }
 function jwt(header,payload,key,algorithm){
@@ -44,7 +47,8 @@ async function apple(repo,env){
  const versions=response.data.filter(v=>v.attributes?.platform==='IOS').sort((a,b)=>Date.parse(b.attributes.createdDate)-Date.parse(a.attributes.createdDate));
  const version=versions[0];if(!version||!/^[-a-zA-Z0-9]+$/.test(version.id))throw Error('Invalid App Store version identity');
  const build=(await json(base+'/appStoreVersions/'+version.id+'/build',token)).data;
- const attrs=version.attributes,rawState=attrs.appStoreState;
+ // appStoreState is deprecated. Retain a fallback for an older ASC response.
+ const attrs=version.attributes,rawState=attrs.appVersionState??attrs.appStoreState;
  return {...empty('app-store'),state:appleStates[rawState]||'unknown',version:typeof attrs.versionString==='string'?attrs.versionString.slice(0,64):null,build:typeof build?.attributes?.version==='string'?build.attributes.version.slice(0,32):null,rawState:typeof rawState==='string'?rawState.slice(0,96):null};
 }
 async function playToken(repo,env){
