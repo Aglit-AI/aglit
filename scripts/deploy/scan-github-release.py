@@ -339,7 +339,7 @@ def inspect_npm_entry(name, stream, length, force_public=False):
             self.digest.update(chunk)
             return chunk
     held = Recorded()
-    reason = public_name_reason(name) if force_public else None
+    reason = (public_name_reason(name) or 'unsupported-embedded-archive') if force_public else None
     try:
         digest = scan_stream(held, length)
         if not force_public:
@@ -544,17 +544,62 @@ def scan_stream(stream, length, public_prefix=0, public_ranges=()):
     need(seen == length, 'entry-size')
     return digest.hexdigest()
 
-def archive_kind(name):
+class PrefixedReader:
+    def __init__(self, prefix, stream):
+        self.prefix, self.stream = prefix, stream
+
+    def read(self, size=-1):
+        if size < 0:
+            prefix, self.prefix = self.prefix, b''
+            return prefix + self.stream.read()
+        prefix, self.prefix = self.prefix[:size], self.prefix[size:]
+        return prefix + self.stream.read(size - len(prefix)) if len(prefix) < size else prefix
+
+
+def archive_kind(name, prefix):
     lower = name.lower()
     if lower.endswith('.asar'):
-        return 'asar'
-    if lower.endswith('.zip'):
-        return 'zip'
-    if lower.endswith(('.tar', '.tar.gz', '.tgz', '.tar.bz2', '.tar.xz')):
-        return 'tar'
-    # Unknown embedded containers are not silently declared safe.
-    need(not lower.endswith(('.7z', '.rar', '.dmg', '.iso', '.vhdx', '.img', '.qcow2', '.asar.gz')), 'unsupported-embedded-archive')
-    return None
+        kind = 'asar'
+    elif lower.endswith('.zip'):
+        kind = 'zip'
+    elif lower.endswith(('.tar', '.tar.gz', '.tgz', '.tar.bz2', '.tar.xz')):
+        kind = 'tar'
+    else:
+        kind = None
+        # These formats have no recursive privacy admission. Brotli/LZMA and
+        # disk images do not all have a reliable bounded leading signature.
+        need(not lower.endswith(('.7z', '.rar', '.dmg', '.iso', '.vhdx', '.img', '.qcow2',
+                                 '.tvm', '.gz', '.gzip', '.bz', '.bz2', '.bzip2', '.xz',
+                                 '.zst', '.zstd', '.br', '.lzma', '.lz4', '.z')),
+             'unsupported-embedded-archive')
+    detected = None
+    if prefix.startswith((b'PK\x03\x04', b'PK\x05\x06', b'PK\x07\x08')):
+        detected = 'zip'
+    elif prefix.startswith(b'\x1f\x8b'):
+        detected = 'gzip'
+    elif len(prefix) >= 4 and prefix[:3] == b'BZh' and prefix[3:4] in b'123456789':
+        detected = 'bzip2'
+    elif prefix.startswith(b'\xfd7zXZ\x00'):
+        detected = 'xz'
+    elif prefix[257:263] in (b'ustar\x00', b'ustar '):
+        detected = 'tar'
+    elif (prefix.startswith((b'7z\xbc\xaf\x27\x1c', b'Rar!\x1a\x07', b'\x28\xb5\x2f\xfd',
+                             b'\x04\x22\x4d\x18', b'\x02\x21\x4c\x18', b'\x1f\x9d',
+                             b'vhdxfile', b'QFI\xfb')) or
+          len(prefix) >= 4 and 0x50 <= prefix[0] <= 0x5f and prefix[1:4] == b'\x2a\x4d\x18'):
+        raise Rejected('unsupported-embedded-archive')
+    # Never scan a recognized compressed container as opaque raw bytes, even
+    # when it has been renamed. Only existing recursive formats may proceed.
+    compression = next((value for suffixes, value in (
+        (('.tar.gz', '.tgz'), 'gzip'), (('.tar.bz2',), 'bzip2'), (('.tar.xz',), 'xz'))
+        if lower.endswith(suffixes)), None)
+    if compression is not None:
+        need(detected == compression, 'archive-format')
+    elif detected is not None:
+        need(detected == kind and kind in ('zip', 'tar'), 'archive-format')
+    if kind == 'zip':
+        need(detected == 'zip', 'archive-format')
+    return kind
 
 def inspect_entry(name, stream, length, depth, asar_context=None):
     public_path(name)
@@ -610,7 +655,21 @@ def inspect_entry(name, stream, length, depth, asar_context=None):
             PUBLIC_BYTE_PREFIXES[(name, length, result)] = max(prefix,
                 PUBLIC_BYTE_PREFIXES.get((name, length, result), 0))
             return result
-    kind = archive_kind(name)
+    prefix = b''
+    while len(prefix) < min(length, 512):
+        chunk = stream.read(min(length, 512) - len(prefix))
+        need(chunk, 'entry-size')
+        prefix += chunk
+    stream = PrefixedReader(prefix, stream)
+    try:
+        kind = archive_kind(name, prefix)
+    except Rejected as error:
+        # Existing public npm authority proves the complete immutable member;
+        # neither a package name nor a clean scan of compressed bytes suffices.
+        if (str(error) in ('archive-format', 'unsupported-embedded-archive') and
+                NPM_PROVENANCE is not None and public_npm.package_member(name) is not None):
+            return inspect_npm_entry(name, stream, length, force_public=True)
+        raise
     if kind:
         need(depth < 5, 'archive-depth')
         with tempfile.TemporaryFile() as saved:

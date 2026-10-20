@@ -15,6 +15,17 @@ registries and workspace/team configuration files. Public vendor bytes require
 the existing immutable provenance proof; a vendor filename grants no exemption.
 Matches and surrounding private data must never appear in diagnostics.
 
+Nested containers require both an admitted filename format and agreement with
+their bounded leading signature. ZIP, tar and the existing gzip/bzip2/xz tar
+forms retain recursive inspection and its depth, member and expanded-byte
+budgets. Recognized containers renamed as ordinary files reject. Plain compressed
+streams and unsupported archive/disk formats reject instead of scanning only
+their compressed bytes; Brotli and other formats without reliable leading magic
+also reject by their suffix. Only the existing complete immutable public-vendor
+or npm-member proof can admit opaque public bytes. No new filename, source,
+credential or whole-bundle exemption is introduced. Native inspection of actual
+new Pipeline artifacts remains required; source checks are not a privacy receipt.
+
 macOS re-signing can zero the first unused byte of the original Electron
 signature allocation. Every remaining padding byte must match the hash-verified
 public vendor archive at the same offset. This permits only that single zero,
