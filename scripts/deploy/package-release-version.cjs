@@ -1,0 +1,19 @@
+'use strict';
+const {execFileSync}=require('node:child_process');
+function continuousVersion(base,count){
+ const parts=/^(\d+)\.(\d+)\.(\d+)$/.exec(base||'')?.slice(1).map(Number);
+ if(!parts||!Number.isSafeInteger(count)||count<1)throw Error('release-version-history');
+ parts[2]+=count;
+ if(parts.some(part=>!Number.isSafeInteger(part)||part<0||part>65535))throw Error('release-version-component-exhausted');
+ return parts.join('.');
+}
+function packageVersion(root,packageName,source,continuous=false){
+ if(!['desktop-app','host-app'].includes(packageName)||!/^([a-f0-9]{40})$/.test(source))throw Error('release-version-source');
+ const git=args=>execFileSync('git',args,{cwd:root,encoding:'utf8',stdio:['ignore','pipe','pipe'],timeout:60000,maxBuffer:65536}).trim();
+ const manifest=JSON.parse(git(['show',`${source}:packages/${packageName}/package.json`]));
+ if(!/^\d+\.\d+\.\d+$/.test(manifest.version))throw Error('release-version-source');
+ if(!continuous)return manifest.version;
+ if(git(['rev-parse','--is-shallow-repository'])!=='false')throw Error('release-version-history');
+ return continuousVersion(manifest.version,Number(git(['rev-list','--count',source])));
+}
+module.exports={continuousVersion,packageVersion};
