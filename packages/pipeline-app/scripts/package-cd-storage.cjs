@@ -1,0 +1,109 @@
+'use strict';
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
+const { spawn, spawnSync } = require('node:child_process');
+const budget = require('../../../scripts/deploy/pipeline-disk-budget.cjs');
+
+function configuration(directory, stateDirectory) {
+  // Reuse an existing original-host binding when present; standalone physical
+  // builders still enforce their native filesystem reserve without a controller.
+  const file = process.env.AGLIT_PIPELINE_RUNNER_CONFIG || path.join(os.homedir(), '.aglit-ai/pipeline/config.json');
+  let original = {}, found = false;
+  try {
+    if (!path.isAbsolute(file)) throw Error('Absolute existing capacity configuration required');
+    const named = fs.lstatSync(file); found = true;
+    if (!named.isFile() || named.isSymbolicLink() || named.nlink !== 1 || typeof process.getuid === 'function' && (named.uid !== process.getuid() || (named.mode & 0o077)) || named.size > 1024 * 1024) throw Error('Private existing capacity configuration required');
+    const fd = fs.openSync(file, fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW);
+    try {
+      const held = fs.fstatSync(fd);
+      if (held.ino !== named.ino || held.dev !== named.dev) throw Error('Capacity configuration changed');
+      const bytes = Buffer.alloc(1024 * 1024 + 1), count = fs.readSync(fd, bytes, 0, bytes.length, 0);
+      if (count !== held.size || count > 1024 * 1024) throw Error('Capacity configuration changed');
+      original = JSON.parse(bytes.subarray(0, count).toString('utf8'));
+      const after = fs.fstatSync(fd), current = fs.lstatSync(file);
+      if (after.ino !== held.ino || after.mtimeMs !== held.mtimeMs || after.ctimeMs !== held.ctimeMs || current.ino !== held.ino || current.dev !== held.dev) throw Error('Capacity configuration changed');
+      if (!original || typeof original !== 'object' || Array.isArray(original)) throw Error('Invalid capacity configuration');
+    } finally { fs.closeSync(fd); }
+  } catch (error) {
+    if (found || error.code !== 'ENOENT' || process.env.AGLIT_PIPELINE_RUNNER_CONFIG) throw Object.assign(Error('Native disk capacity configuration unavailable; keep package work waiting'), { capacityReason: 'configuration' });
+  }
+  return { ...original, stateDirectory: original.stateDirectory || stateDirectory, releasePipelineDirectory: directory, artifactDirectory: stateDirectory };
+}
+function assertCapacity(config) {
+  try { return budget.assertBuildCapacity(config); }
+  catch (error) { throw Object.assign(error, { capacityReason: error.capacityReason || 'inventory', packageCommandStarted: false }); }
+}
+async function run(command, args, options, config) {
+  const admission = assertCapacity(config);
+  let child, pressure, closed = false, ready = false, windowsTreeStop, escalation, abort, rejectCommand;
+  const groupAlive = () => {
+    if (!child?.pid) return false;
+    try { process.kill(-child.pid, 0); return true; }
+    catch (error) { if (error.code === 'ESRCH') return false; throw error; }
+  };
+  const signal = name => {
+    if (!child?.pid) return;
+    try {
+      if (process.platform !== 'win32') process.kill(-child.pid, name);
+      else if (!closed && windowsTreeStop === undefined) {
+        const tool = path.join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'taskkill.exe');
+        windowsTreeStop = spawnSync(tool, ['/PID', String(child.pid), '/T', '/F'], { windowsHide: true, stdio: 'ignore', timeout: 10000 });
+        if (windowsTreeStop.error || windowsTreeStop.status !== 0) child.kill('SIGKILL');
+      }
+    } catch (error) { if (error.code !== 'ESRCH') windowsTreeStop = { error }; }
+  };
+  let stop;
+  try {
+    stop = budget.watch(config, error => {
+      pressure = Object.assign(error, { capacityReason: error.capacityReason || 'inventory' });
+      signal('SIGTERM');
+      escalation = setTimeout(() => signal('SIGKILL'), 5000);
+      escalation.unref?.();
+      abort = setTimeout(() => rejectCommand?.(Object.assign(Error('Owned package closure timed out; inspect before retry'), { nativeClosureUnconfirmed: true })), 15000);
+      abort.unref?.();
+    });
+    await stop.ready;
+    if (pressure) throw pressure;
+    ready = true;
+    console.log(JSON.stringify({ kind: 'package-cd-disk-reserve-v1', pid: process.pid, requiredBytes: admission.requiredBytes, guestFreeBytes: admission.volumes.map(volume => volume.freeBytes), originalPhysicalHostFreeBytes: admission.physicalHost?.freeBytes }));
+    await new Promise((resolve, reject) => {
+      rejectCommand = reject;
+      child = spawn(command, args, { ...options, detached: process.platform !== 'win32' });
+      child.once('error', reject);
+      child.once('close', (code, signal) => {
+        closed = true;
+        if (pressure) reject(pressure);
+        else if (code === 0) resolve();
+        else reject(Error(`Package command exited ${signal || code}`));
+      });
+    });
+  } catch (error) {
+    if (error.capacityReason) error.packageCommandStarted = Boolean(child?.pid);
+    if (!child && !ready) throw Object.assign(error, { capacityReason: error.capacityReason || 'inventory', packageCommandStarted: false });
+    throw error;
+  } finally {
+    clearTimeout(escalation); clearTimeout(abort);
+    try {
+      if (pressure && child?.pid) {
+        if (process.platform === 'win32') {
+          if (!windowsTreeStop || windowsTreeStop.error || windowsTreeStop.status !== 0) throw Object.assign(Error('Owned package tree closure unconfirmed; inspect before retry'), { nativeClosureUnconfirmed: true });
+        } else {
+          const deadline = Date.now() + 10000;
+          while (groupAlive()) {
+            if (Date.now() >= deadline) throw Object.assign(Error('Owned package group closure unconfirmed; inspect before retry'), { nativeClosureUnconfirmed: true });
+            signal('SIGKILL');
+            await new Promise(resolve => setTimeout(resolve, 100));
+          }
+        }
+      }
+    } catch (error) { throw Object.assign(error, { nativeClosureUnconfirmed: true }); }
+    finally {
+      if (stop) {
+        try { await stop(); }
+        catch (error) { throw Object.assign(error, { nativeClosureUnconfirmed: true }); }
+      }
+    }
+  }
+}
+module.exports = { configuration, assertCapacity, run };
