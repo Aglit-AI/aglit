@@ -137,6 +137,22 @@ Candidates are verified private prereleases in `Aglit-AI/monorepo`, staged with 
 
 The workflow independently inspects the downloaded bytes before any public write. The first platform creates a new public version draft, uploads the exact inspected inventory, verifies all asset sizes/digests including receipt and updater metadata, then publishes it. The second platform appends only its disjoint assets, with its receipt last. Exact already-published bytes can be reused; changed bytes or existing incomplete drafts are held. Private candidates, unfinished private drafts and uncertain public drafts remain for inspection on failure and are never overwritten or deleted automatically.
 
+After independent inspection, the publisher checks the authenticated current
+master again before its first public mutation. The frozen package's workspace
+dependency graph and native producer inputs select relevant paths. A newer
+relevant tree change holds the old candidate; repository guidance and changes
+outside that package's inputs do not. Comparing the two trees also permits a
+revert with no net input change. Unknown source ancestry, a changing head or a
+capped GitHub comparison fails closed. GitHub's comparison supplies at most
+300 changed files, so a 300-file result cannot prove freshness.
+
+The existing package-wide workflow serialization stays in place across both
+platforms and channels. Once this check admits the first write, the publisher
+finishes that platform's exact asset group and receipt without interrupting it
+for later source changes. An exact platform already published at that version
+still uses the original immutable-byte reconciliation path; it performs no new
+public mutation and does not need another freshness admission.
+
 ## Canary before stable
 
 Each package has a separate public canary repository:
