@@ -19,7 +19,7 @@
     "dev:app:remote": "pnpm run dev:app:prod-proxy",
     "predev:app:prod-proxy": "node ./scripts/cleanup-dev-ports.mjs 6173",
     "dev:app:prod-proxy": "cross-env AGLIT_PUBLIC_API_PROXY_TARGET=production vite --config vite.config.app.ts",
-    "prebuild": "pnpm exec nx run @aglit-ai/web-app:build-dependencies --outputStyle=static",
+    "prebuild": "node ../../scripts/deploy/package-build-dependencies.cjs && pnpm exec nx run @aglit-ai/web-app:build-dependencies --outputStyle=static",
     "build": "pnpm run build:landing && pnpm run build:app",
     "build:landing": "pnpm exec nx run @aglit-ai/web-app:build --outputStyle=static && node --experimental-strip-types ./scripts/build-seo-artifacts.ts",
     "build:app": "pnpm exec nx run @aglit-ai/web-app:build-app --outputStyle=static",

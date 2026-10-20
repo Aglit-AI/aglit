@@ -2,13 +2,48 @@
 'use strict';
 // One native build; deploy publishes those exact bytes through the existing verified publisher.
 const fs=require('node:fs'),path=require('node:path');
-const {execFileSync,spawnSync}=require('node:child_process');
+const {execFileSync,spawnSync,spawn}=require('node:child_process');
 const {packageVersion}=require('../../../scripts/deploy/package-release-version.cjs');
 const receiptCustody=require('../../../scripts/deploy/package-build-receipt.cjs');
+const receiptFiles=require('../../../scripts/deploy/package-receipt-files.cjs');
 const root=path.resolve(__dirname,'../../..'),state=path.join(root,'.deploy-state/host-app-package.json');
 const git=(...args)=>execFileSync('git',args,{cwd:root,encoding:'utf8'}).trim();
 const platform=process.platform==='darwin'&&process.arch==='arm64'?'mac':process.platform==='win32'&&process.arch==='x64'?'win':null;
 const assets=(directory,version)=>receiptCustody.assets(directory,version,'host-app',platform);
+async function prepareNativeBuild(source){
+ const selector=process.env.AGLIT_PACKAGE_CD_NATIVE_BUILD_INPUT;
+ if(selector===undefined){
+  if(process.env.AGLIT_PACKAGE_CD_SOURCE_COMMIT!==undefined&&platform==='mac')throw Error('Mac Host CD requires its configured native input descriptor');
+  return;
+ }
+ const stateDirectory=process.env.AGLIT_PACKAGE_CD_STATE_DIRECTORY;
+ if(process.platform!=='darwin'||process.arch!=='arm64'||typeof stateDirectory!=='string'||!path.isAbsolute(stateDirectory)||path.resolve(stateDirectory)!==stateDirectory)throw Error('Canonical native Host CD input and state paths are required');
+ const native=require('./cd-native-inputs.cjs');
+ const admission=await native.admit({package:'packages/host-app',platform:'darwin',buildScript:'build',nativeBuildInput:selector});
+ const preparedTools=await native.dependencies({source:root,revision:source,stateDirectory,environment:native.buildEnvironment(process.env,admission),run:async(command,args,options)=>{
+  await admission.verify();
+  await new Promise((resolve,reject)=>{
+   const child=spawn(command,args,options);child.once('error',reject);
+   child.once('close',(code,signal)=>code===0?resolve():reject(Error('Host dependency command failed ('+(signal??code)+')')));
+  });
+ }});
+ await admission.verify();
+ // The package command owns its native environment. The controller supplies
+ // only the configured descriptor path, never individual input overrides.
+ for(const key of Object.keys(process.env))if(!(key in preparedTools.environment))delete process.env[key];
+ Object.assign(process.env,preparedTools.environment);
+ return{identity:admission.identity,async verify(){await admission.verify();preparedTools.verify();}};
+}
+function nativeReceiptFile(built){return path.join(path.dirname(built.directory),'host-native-inputs.json');}
+function nativeReceipt(built,identity){return Buffer.from(JSON.stringify({source:built.source,buildReceiptSha256:receiptFiles.hash(Buffer.from(JSON.stringify(built)+'\n')),nativeBuildInputSha256:identity})+'\n');}
+async function verifyNativeReceipt(built){
+ if(platform!=='mac'||process.env.AGLIT_PACKAGE_CD_SOURCE_COMMIT===undefined&&process.env.AGLIT_PACKAGE_CD_NATIVE_BUILD_INPUT===undefined)return;
+ const admission=await require('./cd-native-inputs.cjs').admit({package:'packages/host-app',platform:'darwin',buildScript:'build',nativeBuildInput:process.env.AGLIT_PACKAGE_CD_NATIVE_BUILD_INPUT});
+ const original=receiptFiles.read(nativeReceiptFile(built));
+ if(!original||!original.bytes.equals(nativeReceipt(built,admission.identity)))throw Error('Original Host native input receipt is unavailable or changed; preserve the saved build');
+ await admission.verify();
+}
+
 async function main(){
  const args=process.argv.slice(2).filter(arg=>arg!=='--');
  if(args.length===1&&args[0]==='--help'){
@@ -29,12 +64,16 @@ async function main(){
  if(!['signed','unsigned-user-accepted'].includes(policy)||platform!=='win'&&policy!=='signed')throw Error('Explicit Windows signing policy required');
  const source=git('rev-parse','HEAD');
  if(args[0]==='build'){
+  const nativeAdmission=await prepareNativeBuild(source);
   const continuous=process.env.AGLIT_PACKAGE_CD_SOURCE_COMMIT===source,version=packageVersion(root,'host-app',source,continuous);
   const operation=await receiptCustody.begin({packageName:'host-app',platform,sourceRoot:root,source,version,stateFile:state});
   try{
+   if(nativeAdmission)await nativeAdmission.verify();
    const directory=require('../../../scripts/deploy/build-github-package.cjs').build('host-app',platform,policy,operation.reservation);
    const built={source,version,platform,directory,continuous,windowsSigningPolicy:policy,assets:await assets(directory,version)};
-   await operation.publish(built);operation.finish(true);
+   await operation.publish(built);
+   if(nativeAdmission){await nativeAdmission.verify();receiptFiles.exclusive(nativeReceiptFile(built),nativeReceipt(built,nativeAdmission.identity));}
+   operation.finish(true);
    console.log('Built host-app '+version+': '+directory);
   }catch(error){try{operation.finish(false);}catch{/* Preserve original capsule and failure. */}throw error;}
   return;
@@ -45,6 +84,7 @@ async function main(){
   typeof built.continuous!=='boolean'||built.source!==source||built.version!==packageVersion(root,'host-app',source,built.continuous)||
   built.platform!==platform||built.windowsSigningPolicy!==policy||typeof built.directory!=='string'||!path.isAbsolute(built.directory)||
   JSON.stringify(built.assets)!==JSON.stringify(await assets(built.directory,built.version)))throw Error('Built source/version/platform/policy or artifact bytes changed; run pnpm run build again.');
+ await verifyNativeReceipt(built);
  if(verificationChannel){
   const verification=spawnSync(process.execPath,[path.join(root,'scripts/deploy/verify-package-release-cohort.cjs'),'--package','host-app','--channel',verificationChannel,'--build-receipt',state],{cwd:root,stdio:'inherit',env:process.env});
   if(verification.error||verification.status!==0)throw Error('Required Host '+verificationChannel+' cohort verification failed; saved build is retained.');

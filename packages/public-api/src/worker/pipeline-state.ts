@@ -587,7 +587,7 @@ export class PipelineState {
     if(command.action!=='build'||command.hostProducerRecipeId===undefined)return {};
     if(command.deploymentTarget!=='host-controller'||!this.env.PIPELINE_BUILD_TOKEN)throw new Conflict('Native host recipe build credential required');
     const target=pipelineTargets().flatMap(t=>t.devices).find(d=>d.deviceId===command.deviceId);
-    if(!target)throw new Conflict('Original native host target required');
+    if(!target||(target.platform!=='mac'&&target.platform!=='win'))throw new Conflict('Original native host target required');
     const row=[...this.ctx.storage.sql.exec<{observed_at:number;head_sha:string;data:string}>('SELECT observed_at,head_sha,data FROM host_producer_observations WHERE platform=?',target.platform)][0];
     const master=[...this.ctx.storage.sql.exec<{head_sha:string;checked_at:number}>('SELECT head_sha,checked_at FROM host_producer_master WHERE id=1')][0];
     if(!master||master.head_sha!==command.sha&&this.hostCd.desired(target.platform)!==command.sha||Date.now()<master.checked_at||Date.now()-master.checked_at>120000||!row||row.head_sha!==master.head_sha||Date.now()<row.observed_at||Date.now()-row.observed_at>120000)throw new Conflict('Fresh exact master host admission required');

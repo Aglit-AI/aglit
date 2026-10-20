@@ -78,6 +78,23 @@ const standaloneAllocatedCommonSource=Object.freeze({
 });
 const standaloneAllocatedIosSource=Object.freeze({...allocatedIosSource,...standaloneAllocatedCommonSource});
 const standaloneAllocatedAndroidSource=Object.freeze({...allocatedAndroidSource,...standaloneAllocatedCommonSource});
+// Repeated store submissions retain their original target receipt. Keep older
+// uploaded candidates admitted by their original recipe as well.
+const repeatableAllocatedIosSource=Object.freeze({...standaloneAllocatedIosSource,
+  'packages/mobile-app/scripts/deploy-ios.js':'15a9bb34f58c93a527e62815fccc4335b52fb54f1360fde82b7dc1c6eb562261',
+});
+const packagePreparedSource=Object.freeze({...standaloneAllocatedCommonSource,
+  'packages/mobile-app/scripts/package-commands.cjs':'21ed1b37bfee8427dc9225d4bebe7078711cb1cc02c925ccf8bb2605ec62e6ac',
+  'scripts/deploy/package-build-dependencies.cjs':'cc05963c04db54db2955c1e04b839bac2b79c81c717ea2a3429661890cc2e1af',
+});
+const packagePreparedIosSource=Object.freeze({...repeatableAllocatedIosSource,...packagePreparedSource});
+const packagePreparedAndroidSource=Object.freeze({...standaloneAllocatedAndroidSource,...packagePreparedSource});
+const artifactSelectedSource=Object.freeze({
+  'packages/mobile-app/scripts/package-commands.cjs':'cd38c0ccf356ab0ece31ba203021f480ba1de354ca7d4cebd29f1de341d66653',
+  'packages/mobile-app/scripts/package-platform.cjs':'dba1c33f5f70867c07a7e36229e383eefc04668fb892d2203bdd5b7fac809253',
+});
+const artifactSelectedIosSource=Object.freeze({...packagePreparedIosSource,...artifactSelectedSource});
+const artifactSelectedAndroidSource=Object.freeze({...packagePreparedAndroidSource,...artifactSelectedSource});
 function sourceCapability(target,sourceCommit,read){
   if (target.package !== 'packages/mobile-app' || !/^[a-f0-9]{40}$/.test(sourceCommit || '')) return undefined;
   const platform = target.buildScript === 'build:ios' ? 'ios' : target.buildScript === 'build:android' ? 'android' : undefined;
@@ -88,7 +105,7 @@ function sourceCapability(target,sourceCommit,read){
       pkg.scripts?.['deploy:' + stagingStage] !== 'node scripts/package-commands.cjs ' + stagingStage + ' --' + platform) return undefined;
   let productionSupported = false;
   if (process.platform === 'darwin' && pkg.scripts?.['deploy:production'] === 'node scripts/package-commands.cjs production') {
-    const closures=platform==='ios'?[iosSource,continuousIosSource,allocatedIosSource,standaloneAllocatedIosSource]:[androidSource,continuousAndroidSource,allocatedAndroidSource,standaloneAllocatedAndroidSource];
+    const closures=platform==='ios'?[iosSource,continuousIosSource,allocatedIosSource,standaloneAllocatedIosSource,repeatableAllocatedIosSource,packagePreparedIosSource,artifactSelectedIosSource]:[androidSource,continuousAndroidSource,allocatedAndroidSource,standaloneAllocatedAndroidSource,packagePreparedAndroidSource,artifactSelectedAndroidSource];
     productionSupported=closures.some(closure=>{try{return Object.entries(closure).every(([file,digest])=>hash(read(file))===digest);}catch{return false;}});
   }
   return {version:1,platform,sourceCommit,stagingStage,productionStage:'production',productionSupported};
@@ -114,14 +131,5 @@ function reportingMobileReleaseCapability(target,sourceCommit,state){
     return sourceCapability(target,sourceCommit,file=>git(directory,['show',sourceCommit+':'+file]));
   }catch{return undefined;}
 }
-function mobileDeploymentArguments(target, sourceCommit, stage) {
-  if (target.package !== 'packages/mobile-app' || stage !== 'production') return [];
-  const capability = mobileReleaseCapability(target, sourceCommit);
-  if (!capability?.productionSupported || JSON.stringify(target.stages) !== JSON.stringify([capability.stagingStage, capability.productionStage])) {
-    throw Object.assign(Error('Mobile production requires a verified native upload continuation and ordered staging/production stages; preserve the original artifact'), {packageCommandStarted:false,mobileProductionUnavailable:true});
-  }
-  // Both mobile targets can run on macOS. Never let the process OS select iOS
-  // for an explicitly configured Android build.
-  return ['--', '--' + capability.platform];
-}
-module.exports = { mobileReleaseCapability, reportingMobileReleaseCapability, mobileDeploymentArguments };
+
+module.exports = { mobileReleaseCapability, reportingMobileReleaseCapability };
