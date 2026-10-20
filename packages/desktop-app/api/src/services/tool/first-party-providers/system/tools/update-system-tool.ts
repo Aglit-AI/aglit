@@ -33,15 +33,15 @@ export class UpdateSystemTool extends BaseTool {
   get description(): string {
     return `Check for, download, and install system updates.
 
-Actions:
+Use action="update" with updateAction:
 - "check": Check if a new version is available. Returns version info if available.
 - "download": Download the available update. Only works after 'check' finds an update.
 - "install": Install the downloaded update and restart the application. Only works after 'download' completes.
 
 Typical flow:
-1. Call with action="check" to see if updates are available
-2. If update available, call with action="download" to download it
-3. After download completes, call with action="install" to install and restart
+1. Call with action="update", updateAction="check" to see if updates are available
+2. If update available, call with action="update", updateAction="download" to download it
+3. After download completes, call with action="update", updateAction="install" to install and restart
 
 Note: The "install" action will restart the application, so ensure all work is saved before calling it.`;
   }
@@ -72,11 +72,11 @@ Note: The "install" action will restart the application, so ensure all work is s
     args: Record<string, unknown>,
     _context?: ToolExecutionContext
   ): Promise<CallToolResult> {
-    const action = args.action as UpdateAction;
+    const action = args.updateAction as UpdateAction;
 
-    if (!action || !['check', 'download', 'install'].includes(action)) {
+    if (args.action !== 'update' || !['check', 'download', 'install'].includes(action)) {
       return this.createErrorResult(
-        'Invalid action. Must be one of: "check", "download", "install"',
+        'Use action="update" with updateAction="check", "download" or "install".',
         { windowId: 'system' }
       );
     }
@@ -122,11 +122,12 @@ Note: The "install" action will restart the application, so ensure all work is s
       return this.createSuccessResult(
         {
           success: true,
-          action: 'check',
+          action: 'update',
+          updateAction: 'check',
           updateAvailable: true,
           updateDownloaded: true,
           availableVersion: status.version,
-          message: `Update v${status.version} has already been downloaded and is ready to install. Call with action="install" to apply it.`,
+          message: `Update v${status.version} has already been downloaded and is ready to install. Call with action="update", updateAction="install" to apply it.`,
         },
         'system',
         `Update v${status.version} is downloaded and ready to install.`
@@ -138,7 +139,8 @@ Note: The "install" action will restart the application, so ensure all work is s
       return this.createSuccessResult(
         {
           success: true,
-          action: 'check',
+          action: 'update',
+          updateAction: 'check',
           updateAvailable: false,
           updateDownloaded: false,
           message: 'Already checking for updates. Please try again in a moment.',
@@ -161,13 +163,14 @@ Note: The "install" action will restart the application, so ensure all work is s
       return this.createSuccessResult(
         {
           success: true,
-          action: 'check',
+          action: 'update',
+          updateAction: 'check',
           updateAvailable: true,
           updateDownloaded: newStatus.updateDownloaded,
           availableVersion: newStatus.version,
           message: newStatus.updateDownloaded
             ? `Update v${newStatus.version} is downloaded and ready to install.`
-            : `Update v${newStatus.version} is available. Call with action="download" to download it.`,
+            : `Update v${newStatus.version} is available. Call with action="update", updateAction="download" to download it.`,
         },
         'system',
         newStatus.updateDownloaded
@@ -179,13 +182,14 @@ Note: The "install" action will restart the application, so ensure all work is s
     return this.createSuccessResult(
       {
         success: true,
-        action: 'check',
+        action: 'update',
+        updateAction: 'check',
         updateAvailable: false,
         updateDownloaded: false,
-        message: 'You are running the latest version.',
+        message: 'No available update was reported by the updater.',
       },
       'system',
-      'You are running the latest version.'
+      'No available update was reported by the updater.'
     );
   }
 
@@ -199,10 +203,11 @@ Note: The "install" action will restart the application, so ensure all work is s
       return this.createSuccessResult(
         {
           success: true,
-          action: 'download',
+          action: 'update',
+          updateAction: 'download',
           updateDownloaded: true,
           availableVersion: status.version,
-          message: `Update v${status.version} has already been downloaded. Call with action="install" to apply it.`,
+          message: `Update v${status.version} has already been downloaded. Call with action="update", updateAction="install" to apply it.`,
         },
         'system',
         `Update v${status.version} is already downloaded and ready to install.`
@@ -212,24 +217,30 @@ Note: The "install" action will restart the application, so ensure all work is s
     // Check if there's an update to download
     if (!status.version) {
       return this.createErrorResult(
-        'No update available to download. Call with action="check" first to check for updates.',
+        'No update available to download. Call with action="update", updateAction="check" first to check for updates.',
         { windowId: 'system' }
       );
     }
 
-    // Start the download
     await updaterService.downloadUpdate();
-
+    const downloaded = updaterService.getUpdateStatus();
+    if (!downloaded.updateDownloaded && !downloaded.isDownloading) {
+      return this.createErrorResult('The updater did not start or complete the download.', { windowId: 'system' });
+    }
+    const message = downloaded.updateDownloaded
+      ? `Update v${downloaded.version} is downloaded and ready to install.`
+      : `Downloading update v${downloaded.version}. Check status again to see when it completes.`;
     return this.createSuccessResult(
       {
         success: true,
-        action: 'download',
-        updateDownloaded: false, // Will be true once download completes
-        availableVersion: status.version,
-        message: `Started downloading update v${status.version}. The download is running in the background. Check status again to see when it completes.`,
+        action: 'update',
+        updateAction: 'download',
+        updateDownloaded: downloaded.updateDownloaded,
+        availableVersion: downloaded.version,
+        message,
       },
       'system',
-      `Started downloading update v${status.version}. The download is running in the background.`
+      message
     );
   }
 
@@ -242,25 +253,28 @@ Note: The "install" action will restart the application, so ensure all work is s
     if (!status.updateDownloaded) {
       if (status.version) {
         return this.createErrorResult(
-          `Update v${status.version} is available but not yet downloaded. Call with action="download" first.`,
+          `Update v${status.version} is available but not yet downloaded. Call with action="update", updateAction="download" first.`,
           { windowId: 'system' }
         );
       }
       return this.createErrorResult(
-        'No update downloaded to install. Call with action="check" and action="download" first.',
+        'No update downloaded to install. Call with action="update" and updateAction="check", then "download" first.',
         { windowId: 'system' }
       );
     }
 
     // Install the update
     this.logExecution('Triggering install and restart');
-    updaterService.installUpdate();
+    if (!updaterService.installUpdate()) {
+      return this.createErrorResult('The updater refused installation. Inspect the update error before retrying.', { windowId: 'system' });
+    }
 
     // Note: The app will restart, so this response may not be seen
     return this.createSuccessResult(
       {
         success: true,
-        action: 'install',
+        action: 'update',
+        updateAction: 'install',
         message:
           'Installing update and restarting the application. The app will restart momentarily.',
       },
