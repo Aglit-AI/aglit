@@ -62,7 +62,7 @@ function parsePackageCdRecoveryRequest(text) {
 }
 function parsePackageCdRecoveryStatus(value) {
   if (!closed(value, ['requestId', 'status', 'requestedAt', 'reason', 'completedAt']) || !recoveryId.test(value.requestId) ||
-      !['running', 'completed', 'blocked'].includes(value.status) || !timestamp(value.requestedAt) ||
+      !['running', 'deferred', 'completed', 'blocked'].includes(value.status) || !timestamp(value.requestedAt) ||
       value.reason !== undefined && !recoveryReasons.includes(value.reason) ||
       (value.status === 'running' ? value.completedAt !== undefined || value.reason !== undefined : !timestamp(value.completedAt)) ||
       (value.status === 'blocked') !== (value.reason !== undefined)) throw Error('Invalid package CD recovery status');

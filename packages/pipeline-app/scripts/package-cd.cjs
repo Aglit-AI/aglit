@@ -9,7 +9,7 @@ const { packageCdRunner, packageCdRunnerToken, parsePackageCdRunnerReport, parse
 const { resolveCloudflareDeployToken } = require('../../../scripts/deploy/cloudflare-deploy-auth.cjs');
 const { nativePackageManager } = require('../../../scripts/deploy/native-package-manager.cjs');
 const storage = require('./package-cd-storage.cjs');
-const { createRecoveryJournal, consumeRecovery } = require('./package-cd-recovery.cjs');
+const { createRecoveryJournal, reconcileRecovery, consumeRecovery, storedRequest } = require('./package-cd-recovery.cjs');
 
 function object(value, keys, label) {
   if (!value || typeof value !== 'object' || Array.isArray(value) || Object.keys(value).some(key => !keys.includes(key))) throw Error(`Invalid ${label}`);
@@ -59,8 +59,9 @@ function write(file, value) {
   fs.writeFileSync(temporary, `${JSON.stringify(value, null, 2)}\n`, { mode: 0o600 });
   fs.renameSync(temporary, file);
 }
-async function run(directory, args, sourceCommit, stateDirectory) {
+async function run(directory, args, sourceCommit, stateDirectory, onCommand) {
   const command = nativePackageManager('pnpm');
+  onCommand?.();
   await storage.run(command.executable, [...command.args, ...args], { cwd: directory, stdio: 'inherit', shell: false, env: { ...process.env, AGLIT_PACKAGE_CD_SOURCE_COMMIT: sourceCommit } }, storage.configuration(directory, stateDirectory));
 }
 function manifest(directory, packagePath, buildScript) {
@@ -219,12 +220,15 @@ function releaseSignature(config, target) {
   const buildScript = target.buildScript ?? 'build', rootScriptScope = target.rootScriptScope ?? 'all';
   return JSON.stringify([target.package, path.resolve(target.directory), config.branch, target.stages, target.inputs || [], ...(buildScript === 'build' ? [] : [buildScript]), ...(rootScriptScope === 'all' ? [] : [{ rootScriptScope }])]);
 }
-async function release(config, target, retry, stopped) {
+async function release(config, target, retry, stopped, recovery = {}) {
   const directory = target.directory;
   protectWorkspace(directory);
   const statusFile = path.join(config.stateDirectory, `${target.id}.json`);
   const save = async () => { write(statusFile, state); await publishReport(config); };
   let state = fs.existsSync(statusFile) ? JSON.parse(fs.readFileSync(statusFile, 'utf8')) : {};
+  let recoveredStage = false;
+  const result = () => ({ completed: recoveredStage });
+  const onCommand = recovery.onCommand ? () => { state.recovery = recovery.onCommand(); } : undefined;
   const buildScript = target.buildScript ?? 'build';
   const rootScriptScope = target.rootScriptScope ?? 'all';
   // Preserve default build/scope receipts while binding explicit alternatives.
@@ -250,21 +254,21 @@ async function release(config, target, retry, stopped) {
     state.phase = 'waiting';
     state.stage = resuming ? state.stage || target.stages.find(stage => !state.completedStages?.includes(stage)) || target.stages[0] : 'build';
     if (!resuming) state.capacityBeforeFetch = true;
-    state.error = error.message; await save(); return;
+    state.error = error.message; await save(); return result();
   }
   delete state.capacityBeforeFetch;
   if (!resuming) git(directory, ['pull', '--ff-only', 'origin', config.branch]);
   const sha = git(directory, ['rev-parse', 'HEAD']);
   if (!resuming && sha !== git(directory, ['rev-parse', 'FETCH_HEAD'])) throw Error('Dedicated checkout contains local commits beyond the fetched release branch');
   if (resuming && state.sha !== sha) throw Error('Pending deployment source changed; inspect it before retrying');
-  if (!retry && state.observedSha === sha && state.signature === signature && state.phase === 'idle') return;
+  if (!retry && state.observedSha === sha && state.signature === signature && state.phase === 'idle') return result();
   const pkg = manifest(directory, target.package, buildScript);
   state.packageName = pkg.name;
   for (const stage of target.stages) if (!pkg.scripts[stage === 'default' ? 'deploy' : `deploy:${stage}`]) throw Error(`${target.package} has no deploy command for ${stage}`);
   const changed = state.signature !== signature || affected(directory, target.package, state.deployedSha, sha, target.inputs, rootScriptScope);
   if (!resuming && !retry && !changed) {
     state = { ...state, observedSha: sha, signature, phase: 'idle', checkedAt: new Date().toISOString() };
-    await save(); return;
+    await save(); return result();
   }
   if (!resuming) state = { id: target.id, package: target.package, packageName: pkg.name, sha, signature, deployedSha: state.deployedSha, completedAt: state.completedAt, gateObservations: state.gateObservations, dependencyInstall: state.dependencyInstall, completedStages: [], phase: 'building', startedAt: new Date().toISOString() };
   await save();
@@ -289,40 +293,44 @@ async function release(config, target, retry, stopped) {
       const filter = `${pkg.name}...`;
       if (!sameInstall(state.dependencyInstall, installSnapshot(directory, filter))) {
         delete state.dependencyInstall; await save();
-        if (!await admitBuild()) return;
-        await run(directory, ['--filter', filter, 'install', '--frozen-lockfile'], sha, config.stateDirectory);
+        if (!await admitBuild()) return result();
+        await run(directory, ['--filter', filter, 'install', '--frozen-lockfile'], sha, config.stateDirectory, onCommand);
         const installed = installSnapshot(directory, filter);
         if (installed) { state.dependencyInstall = installed; await save(); }
       } else console.log(`${target.id}: dependency inputs and installed layout unchanged; reusing installation`);
-      if (stopped()) { state.phase = 'waiting'; await save(); return; }
-      if (!await admitBuild()) return;
+      if (stopped()) { state.phase = 'waiting'; await save(); return result(); }
+      if (!await admitBuild()) return result();
       console.log(`${target.id}: ${buildScript} ${sha}`);
-      await run(directory, ['--dir', target.package, 'run', buildScript], sha, config.stateDirectory);
+      await run(directory, ['--dir', target.package, 'run', buildScript], sha, config.stateDirectory, onCommand);
+      if (recovery.stage === 'build') recoveredStage = true;
       state.phase = 'ready'; delete state.stage; await save();
     }
     if (git(directory, ['rev-parse', 'HEAD']) !== sha) throw Error('Source commit changed during build');
     for (const stage of target.stages) {
       if (state.completedStages.includes(stage)) continue;
-      if (stopped()) return;
+      if (stopped()) return result();
       // Read again at the command boundary; observation does not cancel an in-flight command.
       const gate = await readGate(config, target, stage);
       state.gateObservations = [...(state.gateObservations || []).filter(value => value.stage !== stage), gate];
       if (gate.enabled !== true) {
-        state.phase = gate.enabled === false ? 'paused' : 'waiting'; state.stage = stage; await save(); return;
+        state.phase = gate.enabled === false ? 'paused' : 'waiting'; state.stage = stage; await save(); return result();
       }
-      if (stopped()) return;
+      if (stopped()) return result();
       state.phase = 'deploying'; state.stage = stage; write(statusFile, state);
       console.log(`${target.id}: deploy ${stage} ${sha}`);
       // Start directly after the fresh gate read; status publication cannot delay admission.
-      const [command] = await Promise.allSettled([run(directory, ['--dir', target.package, 'run', stage === 'default' ? 'deploy' : `deploy:${stage}`], sha, config.stateDirectory), publishReport(config)]);
+      const [command] = await Promise.allSettled([run(directory, ['--dir', target.package, 'run', stage === 'default' ? 'deploy' : `deploy:${stage}`], sha, config.stateDirectory, onCommand), publishReport(config)]);
       if (command.status === 'rejected') throw command.reason;
       state.completedStages.push(stage); state.phase = 'ready'; await save();
+      if (recovery.stage === stage) recoveredStage = true;
     }
     state = { ...state, phase: 'idle', deployedSha: sha, observedSha: sha, completedAt: new Date().toISOString() };
     delete state.error; delete state.stage; await save();
+    return result();
   } catch (error) {
     state.phase = error.nativeClosureUnconfirmed || state.phase === 'deploying' && error.packageCommandStarted !== false ? 'attention' : error.capacityReason ? 'waiting' : 'build-failed';
     state.error = error.message; state.failedAt = new Date().toISOString(); await save();
+    if (recoveredStage) error.recoveryCompleted = true;
     throw error;
   }
 }
@@ -376,19 +384,21 @@ async function main() {
       for (const target of observed) {
         if (stopping) break;
         try {
-          const request = recoveries.get(target.id)?.request;
-          if (request && !options['--retry']) {
-            const file = path.join(config.stateDirectory, target.id + '.json');
-            const state = JSON.parse(fs.readFileSync(file, 'utf8'));
-            recoveryJournal ??= createRecoveryJournal(config.stateDirectory);
+          const file = path.join(config.stateDirectory, target.id + '.json');
+          const readState = () => JSON.parse(fs.readFileSync(file, 'utf8'));
+          const report = async recovery => {
+            write(file, { ...readState(), recovery }); await publishReport(config);
+          };
+          recoveryJournal ??= createRecoveryJournal(config.stateDirectory);
+          if (await reconcileRecovery({ target, journal: recoveryJournal, report })) continue;
+          const deferred = recoveryJournal.deferred(target.id);
+          const request = deferred ? storedRequest(deferred) : recoveries.get(target.id)?.request;
+          if (request && (deferred || !options['--retry'])) {
+            const state = readState();
             const result = await consumeRecovery({ request, target, state, signature: releaseSignature(config, target),
-              sourceCommit: state.phase === 'attention' ? git(target.directory, ['rev-parse', 'HEAD']) : undefined,
-              journal: recoveryJournal,
-              execute: () => release(config, target, true, () => stopping),
-              report: async recovery => {
-                const current = JSON.parse(fs.readFileSync(file, 'utf8'));
-                write(file, { ...current, recovery }); await publishReport(config);
-              },
+              sourceCommit: deferred || state.phase === 'attention' ? git(target.directory, ['rev-parse', 'HEAD']) : undefined,
+              journal: recoveryJournal, readState, report,
+              execute: onCommand => release(config, target, true, () => stopping, { onCommand, stage: request.stage }),
             });
             if (result.failed) failed = true;
             if (result.retried || result.hold) continue;

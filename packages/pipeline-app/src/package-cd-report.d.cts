@@ -22,7 +22,7 @@ export type PackageCdRecoveryRequest = {
   stage: string; failedAt: string; requestedAt: string;
 };
 export type PackageCdRecoveryStatus = {
-  requestId: string; status: 'running' | 'completed' | 'blocked'; requestedAt: string;
+  requestId: string; status: 'running' | 'deferred' | 'completed' | 'blocked'; requestedAt: string;
   reason?: 'interrupted' | 'stale-state' | 'source-changed' | 'configuration-changed' | 'retry-failed';
   completedAt?: string;
 };
