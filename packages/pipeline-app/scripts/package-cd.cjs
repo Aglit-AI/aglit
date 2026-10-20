@@ -16,7 +16,7 @@ const { retryAdmission } = require('./package-cd-retry-admission.cjs');
 const { reconcilePublicApi } = require('./package-cd-public-api-reconcile.cjs');
 const dispatch = require('./package-cd-dispatcher.cjs');
 const {dispatchReservation,supportsDispatchReservation} = require('./package-cd-dispatch-reservation.cjs');
-const {runCapacityStatus,readCapacityOwnership}=require('./package-cd-capacity-status.cjs');
+const {runCapacityStatus,readCapacityOwnership,withStatusLock}=require('./package-cd-capacity-status.cjs');
 const {mobileReleaseCapability,mobileDeploymentArguments}=require('./package-cd-mobile.cjs');
 const {storeObservations}=require('./package-cd-store-observations.cjs');
 const exec = promisify(execFile);
@@ -589,31 +589,31 @@ async function observeHead(config,target) {
     if(parts.length===2 && /^[a-f0-9]{40}$/.test(parts[0]) && parts[1]==='refs/heads/'+config.branch) return parts[0];
   } catch { /* Keep the last durable observation on a transport outage. */ }
 }
+async function publishReadOnlyStatus(config,targets) {
+  if(workerMode||buildJournal||dispatchJournal)throw Error('Stopped controller status owner required');
+  buildJournal=freshBuild.createBuildJournal(config.stateDirectory,true);
+  try {
+    const nativeTargets=config.targets.filter(target=>!target.platform||target.platform===process.platform);
+    const ownership=readCapacityOwnership(config.stateDirectory,[...new Set(nativeTargets.map(dispatch.canonicalPackageOwner))]);
+    dispatchJournal={snapshot:owner=>({active:ownership.get(owner)})};
+    // Read committed state and fixed remote metadata only. No source fetch,
+    // journal reconciliation, target writes or package command is admitted.
+    await Promise.all(targets.map(async target=>{
+      const current=targetContext(config,target);
+      const [gates]=await Promise.all([Promise.all(['build',...target.stages].map(stage=>readGate(config,target,stage))),readRecovery(config,target),
+        freshBuild.supported(config,target)&&(!current.record||canRequeueBuild(current))?readBuildCurrent(config,target):undefined]);
+      gateReports.set(target.id,gates);
+    }));
+    await publishReport(config);
+  }finally{buildJournal?.close();buildJournal=undefined;dispatchJournal=undefined;}
+}
 async function reserveOrReportCapacity({config,configPath,args,reservationId,targets,watch=false,shouldStop=()=>false}) {
   for(let attempt=0;attempt<2&&!shouldStop();attempt++) {
     try {return await dispatchReservation({config,configPath,args,reservationId});}
     catch(error) {
       if(!error.capacityReason)throw error;
       console.error(error.message);
-      const status=await runCapacityStatus({config,watch,shouldStop,publish:async()=>{
-        buildJournal=freshBuild.createBuildJournal(config.stateDirectory,true);
-        try {
-          const nativeTargets=config.targets.filter(target=>!target.platform||target.platform===process.platform);
-          const ownership=readCapacityOwnership(config.stateDirectory,[...new Set(nativeTargets.map(dispatch.canonicalPackageOwner))]);
-          dispatchJournal={snapshot:owner=>({active:ownership.get(owner)})};
-          // Capacity deferral must not stale the dashboard. This owner refreshes
-          // only read-only queue/source metadata and existing committed state.
-          // ls-remote can keep New build available without fetching objects,
-          // moving source/refs, reconciling journals or admitting package work.
-          await Promise.all(targets.map(async target=>{
-            const current=targetContext(config,target);
-            const [gates]=await Promise.all([Promise.all(['build',...target.stages].map(stage=>readGate(config,target,stage))),readRecovery(config,target),
-              freshBuild.supported(config,target)&&(!current.record||canRequeueBuild(current))?readBuildCurrent(config,target):undefined]);
-            gateReports.set(target.id,gates);
-          }));
-          await publishReport(config);
-        }finally{buildJournal?.close();buildJournal=undefined;dispatchJournal=undefined;}
-      }});
+      const status=await runCapacityStatus({config,watch,shouldStop,publish:()=>publishReadOnlyStatus(config,targets)});
       if(!status.capacityReady)return {reserved:false,exitCode:0};
     }
   }

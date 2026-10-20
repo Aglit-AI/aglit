@@ -112,4 +112,13 @@ async function runCapacityStatus({ config, publish, watch = false, shouldStop = 
     lock.close();
   }
 }
-module.exports = { runCapacityStatus, readCapacityOwnership };
+/** A stopped controller can refresh committed status without admitting work.
+ * Use the same singleton lock as the mutating coordinator and capacity fallback. */
+async function withStatusLock(stateDirectory, publish) {
+  if (typeof publish !== 'function') throw Error('Read-only package status callback required');
+  const lock = acquireStatusLock(stateDirectory);
+  if (!lock) return false;
+  try { await publish(); return true; }
+  finally { lock.close(); }
+}
+module.exports = { runCapacityStatus, readCapacityOwnership, withStatusLock };
