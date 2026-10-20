@@ -18,10 +18,11 @@ remaining request, CPU, KV or Durable Object usage limits.
 
 Customer Host downloads always select the public `host-app-release` GitHub assets;
 the storage setting cannot enable an R2 fallback. Installer links point directly
-to the admitted version and filename on GitHub Releases. The legacy internal Desktop route has its
-separate `PUBLIC_API_DESKTOP_RELEASE_STORAGE` selector. The former customer
-selector remains accepted for existing deployment configurations, but no longer
-changes public installer storage. Missing or unqualified GitHub assets still return
+to the admitted version and filename on GitHub Releases. Authenticated Desktop
+release metadata, updater YAML and asset-proxy aliases have been retired; there
+is no Desktop R2 update-feed selector or fallback. The former customer selector
+remains accepted for existing deployment configurations, but does not change
+public installer storage. Missing or unqualified GitHub assets still return
 unavailable through the existing receipt and native-package checks.
 
 ```text

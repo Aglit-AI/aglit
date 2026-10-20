@@ -60,7 +60,7 @@ import { publishLocalSdkConfigForGeneration, reconcileLocalSdkConfigForGeneratio
 import { hasValidLocalSdkHttpAuthorization, getLocalSdkAuthorizationHeaders } from '../sdk/local-sdk-authorization';
 import { parsePersistentPublisherOrchestrationRequest, type PersistentPublisherOrchestrationRequest } from '../remote/persistent-publisher-orchestrator';
 import { getDesktopBuildInfo } from '../../build-info';
-import {preparePublicDesktopActivation,type PublicDesktopBuild} from '../core/public-desktop-activation';
+import {preparePublicDesktopActivation,closePublicDesktopActivation,bindPublicDesktopActivationManifest,qualifyInitialWindowsDesktopBaseline,hasPublicDesktopPreparation,type PublicDesktopBuild} from '../core/public-desktop-activation';
 import {
   DEFAULT_SUPERVISOR_MAX_CONNECTIONS,
   GENERATION_PROXY_MAX_SOCKETS,
@@ -69,9 +69,34 @@ import {
 // Keep telemetry outside instance layout so the guarded controller service adoption remains compatible.
 const controlMutationCounts = new WeakMap<object, number>();
 const generationSpawnsInFlight = new WeakSet<object>();
+const initialDesktopSetups = new WeakSet<object>();
+const initialDesktopSetupChecks = new WeakMap<object, number>();
+const initialDesktopNativeQualifications = new WeakSet<object>();
 
 type GenerationStatus = 'starting' | 'ready' | 'draining' | 'stopped' | 'failed';
+type RuntimeUpdaterPolicy = DeploymentControlComponents['schemas']['RuntimeUpdaterPolicy'];
+type OrdinaryQuitRequest = DeploymentControlComponents['schemas']['OrdinaryQuitRequest'];
+type OrdinaryQuitAttempt = {
+  request: OrdinaryQuitRequest;
+  phase: 'checking' | 'busy' | 'accepted' | 'blocked';
+  accepted: boolean;
+  generation?: RuntimeGeneration;
+  nativeOwner?: ProviderProcessOccurrence;
+};
+const ordinaryQuitRequestId = /^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/i;
+const isRuntimeUpdaterPolicy = (value: unknown): value is RuntimeUpdaterPolicy =>
+  Boolean(value && typeof value === 'object' && !Array.isArray(value) &&
+    Object.keys(value).sort().join(',') === 'automaticInstall,checksEnabled' &&
+    typeof (value as RuntimeUpdaterPolicy).checksEnabled === 'boolean' &&
+    typeof (value as RuntimeUpdaterPolicy).automaticInstall === 'boolean');
+const currentRuntimeUpdaterPolicy = (): RuntimeUpdaterPolicy => ({
+  checksEnabled: process.env.AGLIT_DISABLE_AUTO_UPDATER !== '1',
+  automaticInstall: !['0', 'false', 'no'].includes((process.env.AGLIT_AUTO_INSTALL_UPDATES || '').trim().toLowerCase()),
+});
+const sameRuntimeUpdaterPolicy = (left: RuntimeUpdaterPolicy | undefined, right: RuntimeUpdaterPolicy): boolean =>
+  Boolean(left && left.checksEnabled === right.checksEnabled && left.automaticInstall === right.automaticInstall);
 type RuntimeGenerationLaunchOptions = {
+  updaterPolicy?: RuntimeUpdaterPolicy;
   publicUpdateBuild?: Omit<PublicDesktopBuild,'appPath'>;
   id?: string;
   appPath: string;
@@ -83,6 +108,9 @@ type RuntimeGenerationLaunchOptions = {
 type DeploymentCompletion = DeploymentControlComponents['schemas']['DeploymentCompletion'];
 
 type RuntimeGeneration = {
+  initialSetup?: DeploymentControlComponents['schemas']['InitialDesktopSetup'];
+  /** Policy admitted for this candidate, never applied to a serving owner before readiness. */
+  updaterPolicy?: RuntimeUpdaterPolicy;
   publicUpdateBuild?: Omit<PublicDesktopBuild,'appPath'>;
   id: string;
   appPath: string;
@@ -2576,6 +2604,19 @@ export class RuntimeGenerationSupervisor {
     }
   >();
 
+  private ordinaryQuitState(): { active?: OrdinaryQuitAttempt; attempts: Map<string, OrdinaryQuitAttempt> } {
+    const key = Symbol.for('aglit.ordinary-desktop-quit');
+    const options = this.options as SupervisorOptions & {
+      [key: symbol]: { active?: OrdinaryQuitAttempt; attempts: Map<string, OrdinaryQuitAttempt> };
+    };
+    if (!options[key]) Object.defineProperty(options, key, { value: { attempts: new Map() } });
+    return options[key];
+  }
+
+  private ordinaryQuitReserved(): boolean {
+    return Boolean(this.ordinaryQuitState().active);
+  }
+
   constructor(private readonly options: SupervisorOptions = {}) {
     this.options.developmentControllerEntryPath ??= this.options.developmentEntryPath;
     // Cache the manifest of the loaded code before a deploy can replace canonical files.
@@ -2586,6 +2627,10 @@ export class RuntimeGenerationSupervisor {
     this.appPath = options.developmentEntryPath
       ? path.resolve(options.appPath || defaultAppPath())
       : normalizeManagedAppPath(options.appPath || defaultAppPath());
+    if (!options.developmentEntryPath) {
+      const service = readBuildInfoRecordForAppPath(this.appPath);
+      if (service?.buildInfo.files) bindPublicDesktopActivationManifest(service.artifactRoot, service.buildInfo.files);
+    }
     this.isStandby = options.standby === true;
     this.statePath = path.join(PathManager.getUserDataPath(), 'deploy', 'runtime-generations.json');
     this.storageManager = this.resolveStorageManagerSafe();
@@ -2927,8 +2972,21 @@ export class RuntimeGenerationSupervisor {
     // making enough inbound requests to advance the recovery threshold. Probe it
     // independently, using the same coalesced health/recovery path as routing.
     this.activeHealthMonitorTimer = setInterval(() => {
-      if (this.isClosing || this.activeHealthMonitorInFlight) return;
+      if (this.isClosing || this.ordinaryQuitReserved() || this.activeHealthMonitorInFlight) return;
       const active = this.getActiveGeneration();
+      if (active?.initialSetup?.state === 'pending') {
+        if (!isPidAlive(active.pid)) {
+          this.isGenerationRoutable(active);
+          this.maybeRecoverMissingActiveGeneration('initial desktop setup process exited');
+          return;
+        }
+        this.activeHealthMonitorInFlight = true;
+        void this.qualifyInitialDesktopSetup(active).catch(() => {
+          // Pending permission/login setup is not a crashed application. Keep its
+          // visible original child alive; ordinary update gates stay unchanged.
+        }).finally(() => { this.activeHealthMonitorInFlight = false; });
+        return;
+      }
       if (!active || active.status === 'starting') return;
       const activePid = active.pid;
       this.activeHealthMonitorInFlight = true;
@@ -3145,6 +3203,8 @@ export class RuntimeGenerationSupervisor {
     if (
       this.isStandby ||
       this.isClosing ||
+      this.ordinaryQuitReserved() ||
+      hasPublicDesktopPreparation() ||
       this.promotionInFlightGenerationId ||
       this.activeRecoveryPromise || this.reapPromise || this.retiringGenerationIds.size > 0
     ) {
@@ -3188,7 +3248,7 @@ export class RuntimeGenerationSupervisor {
       } finally {
         await standby.close();
       }
-      if (this.isClosing || this.promotionInFlightGenerationId || this.activeRecoveryPromise || this.reapPromise || this.retiringGenerationIds.size > 0) {
+      if (this.isClosing || this.ordinaryQuitReserved() || hasPublicDesktopPreparation() || this.promotionInFlightGenerationId || this.activeRecoveryPromise || this.reapPromise || this.retiringGenerationIds.size > 0) {
         throw new Error('Development controller changed during standby preflight');
       }
       // Service adoption must retain the listener owner, not close and rebind its
@@ -3208,6 +3268,7 @@ export class RuntimeGenerationSupervisor {
       await this.persistStateDurably();
       if (
         this.isClosing ||
+        this.ordinaryQuitReserved() || hasPublicDesktopPreparation() ||
         this.promotionInFlightGenerationId ||
         this.activeRecoveryPromise || this.reapPromise || this.retiringGenerationIds.size > 0 ||
         this.state.activeGenerationId !== selectedGenerationId
@@ -3226,6 +3287,7 @@ export class RuntimeGenerationSupervisor {
 
   async close(): Promise<void> {
     this.isClosing = true;
+    if (!this.isStandby) await closePublicDesktopActivation();
     if (this.mainServer) {
       this.mainServer.close();
       this.mainServer.closeAllConnections?.();
@@ -3759,6 +3821,7 @@ export class RuntimeGenerationSupervisor {
   }
 
   private async spawnGenerationWithPortAdmission(options: RuntimeGenerationLaunchOptions): Promise<RuntimeGeneration> {
+    if (this.ordinaryQuitReserved()) throw new Error('ordinary_quit_in_progress');
     // A retained provider/connection is a reason to defer the next rollout, never to
     // accumulate another runtime. Recheck after ordinary draining and do not yield
     // again after the final admission check and before recording the child.
@@ -3849,7 +3912,7 @@ export class RuntimeGenerationSupervisor {
     let child: ChildProcess;
     try {
       runtimeCustody?.assertCurrent();
-      if (this.isClosing || this.liveRuntimeGenerationCount() >= 2) {
+      if (this.isClosing || this.ordinaryQuitReserved() || this.liveRuntimeGenerationCount() >= 2) {
         throw Object.assign(new Error('Runtime generation admission changed during launch preparation'), {
           code: 'runtime_generation_capacity',
         });
@@ -3858,6 +3921,10 @@ export class RuntimeGenerationSupervisor {
       cwd: path.dirname(executablePath),
       env: {
         ...generationEnvironment,
+        ...(options.updaterPolicy ? {
+          AGLIT_DISABLE_AUTO_UPDATER: options.updaterPolicy.checksEnabled ? '0' : '1',
+          AGLIT_AUTO_INSTALL_UPDATES: options.updaterPolicy.automaticInstall ? '1' : '0',
+        } : {}),
         // Bootstrap runs before main installs its logger. Keep its bounded require trace
         // with this generation so pre-API failures are observable on macOS as well.
         AGLIT_BOOTSTRAP_LOG_PATH:
@@ -3999,6 +4066,7 @@ export class RuntimeGenerationSupervisor {
     });
 
     const generation: RuntimeGeneration = {
+      ...(options.updaterPolicy ? { updaterPolicy: { ...options.updaterPolicy } } : {}),
       ...(options.publicUpdateBuild ? {publicUpdateBuild:options.publicUpdateBuild}:{}),
       id,
       appPath,
@@ -4057,7 +4125,9 @@ export class RuntimeGenerationSupervisor {
         : Promise.resolve();
 
     if (shouldRecover && generation) {
-      void cleanup.then(() => this.recoverActiveGenerationAfterExit(generation));
+      void cleanup.then(() => generation.initialSetup
+        ? this.ensureActiveGeneration('initial desktop setup child exited')
+        : this.recoverActiveGenerationAfterExit(generation));
     }
   }
 
@@ -4133,11 +4203,105 @@ export class RuntimeGenerationSupervisor {
     }
   }
 
+  private async startInitialOrdinaryDesktopSetup(): Promise<boolean> {
+    if (this.options.developmentEntryPath || this.options.customerGuestServiceFactory ||
+        isManagedRuntimeSupervisor() || !['darwin', 'win32'].includes(process.platform)) return false;
+    if (initialDesktopSetups.has(this)) return true;
+    const hasNoQualifiedOwner = () => !this.getActiveGeneration() && !this.state.lastPromotedGeneration &&
+      !this.state.rollbackGenerationId && !this.promotionInFlightGenerationId &&
+      Object.values(this.state.generations).every(g => g.initialSetup?.state === 'pending' && !isPidAlive(g.pid));
+    if (!hasNoQualifiedOwner()) return false;
+    initialDesktopSetups.add(this);
+    try {
+      // This is the already executing native installation, never a requested or
+      // downloaded appPath. Metadata alone cannot admit the special setup mode.
+      const executable = fs.realpathSync(resolveAppExecutable(this.appPath));
+      if (executable !== fs.realpathSync(process.execPath)) throw new Error('Initial desktop setup requires the executing native installation');
+      const loaded = getDesktopBuildInfo();
+      const baseline = readBuildInfoForAppPath(this.appPath);
+      if (!loaded || !baseline || loaded.dirty !== false || baseline.dirty !== false ||
+          !/^[a-f0-9]{40}$/.test(loaded.gitCommit || '') || !/^[a-f0-9]{64}$/.test(loaded.fingerprint || '') ||
+          loaded.gitCommit !== baseline.gitCommit || loaded.fingerprint !== baseline.fingerprint) {
+        throw new Error('Initial desktop setup requires the exact clean executing baseline');
+      }
+      const signature = process.platform === 'darwin'
+        ? spawnSync('/usr/bin/codesign', ['--verify', '--deep', '--strict', '-R',
+            '=identifier "ai.aglit.desktop" and anchor apple generic and certificate leaf[subject.OU] = "8DVJD3J343"', this.appPath],
+            { stdio: 'pipe', timeout: 120_000 })
+        : spawnSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-EncodedCommand', Buffer.from(
+            "$ErrorActionPreference='Stop';$s=Get-AuthenticodeSignature -LiteralPath $env:AGLIT_INITIAL_DESKTOP_EXECUTABLE;if($s.Status -eq 'NotSigned'){'unsigned'}elseif($s.Status -ne 'Valid' -or $s.SignerCertificate.Subject -notmatch '(?:^|,\\s*)CN=Aglit AI(?:,|$)'){throw 'Original Aglit Desktop publisher invalid'}", 'utf16le').toString('base64')],
+            { env: { ...process.env, AGLIT_INITIAL_DESKTOP_EXECUTABLE: executable }, stdio: 'pipe', windowsHide: true, timeout: 30_000 });
+      if (signature.error || signature.status !== 0) throw new Error('Initial desktop native publisher verification failed');
+      if (!hasNoQualifiedOwner()) return false;
+      const generation = await this.spawnGeneration({
+        id: `initial-desktop-${crypto.randomBytes(16).toString('hex')}`,
+        appPath: this.appPath,
+      });
+      generation.initialSetup = { state: 'pending', sourceCommit: loaded.gitCommit!, fingerprint: loaded.fingerprint! };
+      if (process.platform === 'win32' && signature.stdout?.toString().trim() === 'unsigned') {
+        generation.initialSetup.nativeAdmission = 'unsigned-public-baseline-pending';
+      }
+      // This selects only local routing to the existing application's setup UI.
+      // It is not a successful update, capture grant or serving/rollback receipt.
+      this.state.activeGenerationId = generation.id;
+      await this.persistStateDurably();
+      this.publishActiveGenerationSdkConfig(generation, 'initial desktop setup');
+      return true;
+    } finally {
+      initialDesktopSetups.delete(this);
+    }
+  }
+
+  private async qualifyInitialDesktopSetup(generation: RuntimeGeneration): Promise<void> {
+    const pending = generation.initialSetup;
+    if (!pending || this.isClosing || this.ordinaryQuitReserved() || controllerAdoptions.has(this) || this.getActiveGeneration() !== generation || !isPidAlive(generation.pid)) return;
+    const interval = process.platform === 'win32' && !initialDesktopNativeQualifications.has(generation) ? 300_000 : 30_000;
+    if (now() - (initialDesktopSetupChecks.get(this) || 0) < interval) return;
+    initialDesktopSetupChecks.set(this, now());
+    const assertOwner = () => {
+      if (this.isClosing || this.ordinaryQuitReserved() || controllerAdoptions.has(this) || this.getActiveGeneration() !== generation || generation.initialSetup !== pending ||
+          this.promotionInFlightGenerationId || !isPidAlive(generation.pid)) throw new Error('Initial desktop setup owner changed');
+    };
+    try {
+      assertOwner();
+      const build = readGenerationBuildInfo(generation);
+      if (build?.gitCommit !== pending.sourceCommit || build.fingerprint !== pending.fingerprint) throw new Error('Initial desktop setup source changed');
+      if (process.platform === 'win32' && !initialDesktopNativeQualifications.has(generation)) {
+        await qualifyInitialWindowsDesktopBaseline(PathManager.getUserDataPath(), { sourceCommit: pending.sourceCommit, fingerprint: pending.fingerprint });
+        assertOwner();
+        initialDesktopNativeQualifications.add(generation);
+      }
+      const health = await this.checkGenerationHealth(generation, { recoveryMode: 'none' });
+      if (!isRuntimeExecutionReady(health)) return;
+      await this.verifyNativeControlBeforePromotion(generation.id);
+      await this.verifyCandidateGenerationRouting(generation.id, CANDIDATE_VERIFY_TIMEOUT_MS);
+      await this.verifyCandidateMcp(generation.id, undefined, 'candidate');
+      await this.verifyDesktopCaptureReadyBeforePromotion(generation.id, null);
+      assertOwner();
+      generation.status = 'ready';
+      await this.completeDeploymentRequest(generation, 'serving');
+      assertOwner();
+      delete generation.initialSetup;
+      generation.promotedAt = now();
+      this.state.lastPromotedGeneration = { ...generation };
+      await this.persistStateDurably();
+    } catch {
+      // A first-open permission/login/native dependency hold must never kill its
+      // visible original process or qualify unready code. Retry on the same owner.
+      if (this.getActiveGeneration() === generation && isPidAlive(generation.pid)) {
+        generation.initialSetup = pending;
+        generation.status = 'starting';
+        generation.deployServing = undefined;
+        this.persistState();
+      }
+    }
+  }
+
   private async ensureActiveGeneration(
     reason: string,
     options: { resetRestartLimiter?: boolean } = {}
   ): Promise<void> {
-    if (this.isClosing || this.getActiveGeneration()) {
+    if (this.isClosing || this.ordinaryQuitReserved() || this.getActiveGeneration()) {
       return;
     }
     if (this.repairMissingActiveGeneration(reason)) {
@@ -4146,6 +4310,7 @@ export class RuntimeGenerationSupervisor {
     if (this.activeRecoveryPromise) {
       return this.activeRecoveryPromise;
     }
+    if (await this.startInitialOrdinaryDesktopSetup()) return;
 
     if (options.resetRestartLimiter) {
       this.activeRestartAttempts = [];
@@ -4276,7 +4441,7 @@ export class RuntimeGenerationSupervisor {
   }
 
   private maybeRecoverMissingActiveGeneration(reason: string): void {
-    if (this.isClosing || this.getActiveGeneration() || this.activeRecoveryPromise) {
+    if (this.isClosing || this.ordinaryQuitReserved() || this.getActiveGeneration() || this.activeRecoveryPromise) {
       return;
     }
     if (this.repairMissingActiveGeneration(reason)) {
@@ -4292,6 +4457,8 @@ export class RuntimeGenerationSupervisor {
     failedGeneration: RuntimeGeneration,
     health: RuntimeHealth
   ): boolean {
+    if (this.ordinaryQuitReserved()) return false;
+    if (failedGeneration.initialSetup?.state === 'pending' && isPidAlive(failedGeneration.pid)) return false;
     const currentTime = now();
     // The public alias terminates at this supervisor and can remain healthy while the promoted
     // generation's own event loops are completely wedged. A live PID and a green alias therefore
@@ -4395,7 +4562,7 @@ export class RuntimeGenerationSupervisor {
     failedGeneration: RuntimeGeneration,
     reason: string
   ): Promise<void> {
-    if (this.isClosing) {
+    if (this.isClosing || this.ordinaryQuitReserved()) {
       return;
     }
     if (this.activeRecoveryPromise) {
@@ -4883,7 +5050,7 @@ if renameatx_np(AT_FDCWD, left, AT_FDCWD, right, RENAME_SWAP) != 0:
       if (publicAliasFailure) {
         void this.monitorCloudflareTunnel();
       }
-      if (health.ok && generation.status === 'starting') {
+      if (health.ok && generation.status === 'starting' && !generation.initialSetup) {
         generation.status = 'ready';
       }
       this.persistState();
@@ -5049,6 +5216,7 @@ if renameatx_np(AT_FDCWD, left, AT_FDCWD, right, RENAME_SWAP) != 0:
   }
 
   private async promoteGeneration(id: string): Promise<void> {
+    if (this.ordinaryQuitReserved()) throw new Error('ordinary_quit_in_progress');
     const next = this.state.generations[id];
     if (!next) {
       throw new Error(`Generation not found: ${id}`);
@@ -5448,6 +5616,7 @@ if renameatx_np(AT_FDCWD, left, AT_FDCWD, right, RENAME_SWAP) != 0:
       }
 
       const customerGuest = this.getCustomerGuestService();
+      let verifiedOrdinaryDefault = false;
       if (customerGuest) {
         const selectedAgent = await customerGuest.resolveCanaryAgent();
         if (agentId && agentId !== selectedAgent) throw new Error('Customer canary agent differs from sealed installation selection');
@@ -5455,6 +5624,25 @@ if renameatx_np(AT_FDCWD, left, AT_FDCWD, right, RENAME_SWAP) != 0:
       }
       if (!agentId) {
         await assertTargetGeneration();
+        if (!customerGuest && !isManagedRuntimeSupervisor()) {
+          // An ordinary signed desktop has no employee assignment or sealed guest
+          // enrollment. Ask its authenticated backend for the real default agent;
+          // an ID or mutable local record is not an authorization grant.
+          const metadata = await fetchJsonResult<{
+            success?: boolean;
+            agents?: Array<{ id?: unknown; isDefault?: unknown; hidden?: unknown }>;
+          }>(`http://127.0.0.1:${mcpTargetPort}/agents`, 8000, getLocalSdkAuthorizationHeaders());
+          const defaults = metadata.ok && metadata.data?.success === true && Array.isArray(metadata.data.agents)
+            ? metadata.data.agents.filter(agent => typeof agent.id === 'string' &&
+                agent.id.trim() && agent.isDefault === true && agent.hidden !== true)
+            : [];
+          if (defaults.length !== 1) throw new Error('Ordinary desktop has no unique authorized default agent for MCP verification');
+          await assertTargetGeneration();
+          agentId = (defaults[0].id as string).trim();
+          verifiedOrdinaryDefault = true;
+        }
+      }
+      if (!agentId) {
         // Code-owned workspace resources are authoritative. The canary is launched below with
         // an explicit read-only agent config, so it must not require a duplicate mutable agent
         // record merely to select a visible managed employee.
@@ -5479,7 +5667,7 @@ if renameatx_np(AT_FDCWD, left, AT_FDCWD, right, RENAME_SWAP) != 0:
         agentId = selectDeployCanaryAgentFromManagedResources(snapshot.agents, localAgentIds);
         await assertTargetGeneration();
       }
-      if (agentId === 'root-agent')
+      if (agentId === 'root-agent' && !verifiedOrdinaryDefault)
         throw new Error('Deployment verification cannot use root agent');
 
       const child = spawn(
@@ -5873,7 +6061,7 @@ if renameatx_np(AT_FDCWD, left, AT_FDCWD, right, RENAME_SWAP) != 0:
   }
 
   private async monitorCloudflareTunnel(): Promise<void> {
-    if (this.isClosing || this.options.startTunnel === false || (this.options.customerGuestServiceFactory && this.options.startTunnel !== true) || this.tunnelMonitorInFlight) {
+    if (this.isClosing || this.ordinaryQuitReserved() || this.options.startTunnel === false || (this.options.customerGuestServiceFactory && this.options.startTunnel !== true) || this.tunnelMonitorInFlight) {
       return;
     }
     this.tunnelMonitorInFlight = true;
@@ -6441,12 +6629,174 @@ if renameatx_np(AT_FDCWD, left, AT_FDCWD, right, RENAME_SWAP) != 0:
     return null;
   }
 
+  private async assertOrdinaryQuitIdle(generation: RuntimeGeneration): Promise<ProviderProcessOccurrence> {
+    if (this.promotionInFlightGenerationId || this.activeRecoveryPromise || this.reapPromise ||
+        this.activeHealthMonitorInFlight || this.tunnelMonitorInFlight || this.tunnelStartupPromise ||
+        this.retiringGenerationIds.size || this.generationHealthChecks.size ||
+        generationSpawnsInFlight.has(this) || controllerAdoptions.has(this) ||
+        (controlMutationCounts.get(this) || 0) > 1 || Object.keys(this.state.sessionPins).length) {
+      throw new Error('ordinary_quit_busy');
+    }
+    const generations = Object.values(this.state.generations);
+    if (generations.length > 100 || generations.some(g => g !== generation && isPidAlive(g.pid))) throw new Error('ordinary_quit_busy');
+    const before = await readProviderProcessOccurrences([process.pid, generation.pid!]);
+    const owner = before.get(generation.pid!), supervisor = before.get(process.pid);
+    if (!owner || !supervisor ||
+        fs.realpathSync(owner.executablePath) !== fs.realpathSync(resolveAppExecutable(generation.appPath)) ||
+        fs.realpathSync(supervisor.executablePath) !== fs.realpathSync(process.execPath)) throw new Error('ordinary_quit_owner_changed');
+    for (const candidate of generations) {
+      if (!candidate.pid) continue;
+      if (await countLiveProviderSessionsOwnedByGeneration(candidate) !== 0 ||
+          await this.storageManager.taskRuntime<boolean>('run.has-live-owner', { ownerId: `${candidate.id}:${candidate.pid}` }) !== false) {
+        throw new Error('ordinary_quit_busy');
+      }
+    }
+    const drain = await fetchJsonResult<{
+      success?: boolean; generationId?: string; activeProviderInvocations?: number;
+      activeProviderSessionIds?: unknown[]; activeTaskRuns?: unknown[]; unknownProviderLinkages?: number;
+    }>(`http://127.0.0.1:${generation.mainPort}/system/deploy/drain-status`, 8000, getLocalSdkAuthorizationHeaders());
+    if (!drain.ok || drain.data?.success !== true || drain.data.generationId !== generation.id ||
+        drain.data.activeProviderInvocations !== 0 || drain.data.unknownProviderLinkages !== 0 ||
+        !Array.isArray(drain.data.activeProviderSessionIds) || drain.data.activeProviderSessionIds.length ||
+        !Array.isArray(drain.data.activeTaskRuns) || drain.data.activeTaskRuns.length) throw new Error('ordinary_quit_busy');
+    // Unknown native children are a hold, including terminals and unregistered
+    // providers. Only the exact application's ordinary Electron/capture helpers
+    // are known idle UI resources for this intentional Quit.
+    const processes = await parseProcessList();
+    const tree = new Set(await listProcessTreePids(generation.pid!, processes));
+    if (tree.size > 128) throw new Error('ordinary_quit_busy');
+    const native = await readProviderProcessOccurrences([...tree], processes);
+    const helperRoot = process.platform === 'win32' ? path.dirname(generation.appPath) : generation.appPath;
+    const prefix = path.resolve(helperRoot).replace(/\\/g, '/').toLowerCase().replace(/\/$/, '') + '/';
+    for (const pid of tree) {
+      if (pid === generation.pid) continue;
+      const occurrence = native.get(pid), row = processes.find(p => p.pid === pid);
+      if (!occurrence || !row) throw new Error('ordinary_quit_busy');
+      const executable = occurrence.executablePath.replace(/\\/g, '/').toLowerCase();
+      const leaf = path.posix.basename(executable);
+      if (executable === '/usr/bin/caffeinate') continue;
+      const knownHelper = /^(?:aglit ai helper(?: \([^)]*\))?|chrome_crashpad_handler|screen-capture-helper|windows-graphics-capture-helper)(?:\.exe)?$/.test(leaf);
+      const windowsElectron = process.platform === 'win32' && leaf === 'aglit ai.exe' && /(?:^|\s)--type=\S+/.test(row.command);
+      if (!(knownHelper && executable.startsWith(prefix)) && !(windowsElectron && executable === owner.executablePath.replace(/\\/g, '/').toLowerCase())) {
+        throw new Error('ordinary_quit_busy');
+      }
+    }
+    const after = await readProviderProcessOccurrences([process.pid, generation.pid!]);
+    for (const pid of [process.pid, generation.pid!]) {
+      const left = before.get(pid), right = after.get(pid);
+      if (!left || !right || left.createdAt !== right.createdAt || left.executablePath !== right.executablePath) throw new Error('ordinary_quit_owner_changed');
+    }
+    return owner;
+  }
+
+  private async finishOrdinaryQuit(attempt: OrdinaryQuitAttempt): Promise<void> {
+    const generation = attempt.generation, expected = attempt.nativeOwner;
+    if (!generation || !expected || this.getActiveGeneration() !== generation ||
+        this.state.activeGenerationId !== attempt.request.expectedActiveGenerationId ||
+        generation.pid !== attempt.request.expectedGenerationPid || process.pid !== attempt.request.expectedSupervisorPid) {
+      attempt.phase = 'blocked'; return;
+    }
+    const current = (await readProviderProcessOccurrences([generation.pid!])).get(generation.pid!);
+    if (!current || current.createdAt !== expected.createdAt || current.executablePath !== expected.executablePath) {
+      attempt.phase = 'blocked'; return;
+    }
+    // This is deliberate local Quit, not update continuity or an atomic idle
+    // guarantee. Acceptance was flushed first. Never force an unresponsive child.
+    this.isClosing = true;
+    if (!(await terminateGenerationAppRoot(generation.pid, { forceAfterMs: 15_000 }))) {
+      attempt.phase = 'blocked'; return;
+    }
+    generation.status = 'stopped'; generation.stoppedAt = now();
+    await this.persistStateDurably();
+    for (const timer of [this.reapTimer, this.activeHealthMonitorTimer, this.tunnelMonitorTimer]) if (timer) clearInterval(timer);
+    this.reapTimer = this.activeHealthMonitorTimer = this.tunnelMonitorTimer = null;
+    await this.options.persistentPublisherLifecycle?.close();
+    // Only the direct child object belongs to this owner. An adopted connector
+    // is not swept by profile/name; uncertain external resources remain intact.
+    if (this.tunnelProcess?.pid && this.tunnelProcess.exitCode === null && this.tunnelProcess.signalCode === null) {
+      this.tunnelProcess.kill('SIGTERM');
+      await waitForPidsToExit([this.tunnelProcess.pid], 1500);
+    }
+    this.mainServer?.close(); this.mainServer?.closeAllConnections?.(); this.mainServer = null;
+    this.server.close(); this.server.closeAllConnections?.();
+    const app = require('electron').app;
+    app.exit(0);
+  }
+
+  private async handleOrdinaryQuit(req: http.IncomingMessage, res: http.ServerResponse, url: URL): Promise<void> {
+    if (this.isStandby || this.options.developmentEntryPath || this.options.customerGuestServiceFactory ||
+        this.stateWritesFrozen || process.env.NODE_ENV === 'development' ||
+        isManagedRuntimeSupervisor() || readBoolEnv('AGLIT_LOCAL_GUEST') || readBoolEnv('AGLIT_CUSTOMER_VM_ONLY_HOST') ||
+        !process.versions.electron || require('electron').app?.isPackaged !== true) {
+      jsonResponse(res, 403, { success: false, error: 'ordinary_quit_owner_required' }); return;
+    }
+    const state = this.ordinaryQuitState();
+    if (req.method === 'GET') {
+      const id = url.searchParams.get('requestId') || '';
+      if (!ordinaryQuitRequestId.test(id) || url.searchParams.getAll('requestId').length !== 1 || [...url.searchParams.keys()].some(k => k !== 'requestId')) {
+        jsonResponse(res, 400, { success: false, error: 'invalid_ordinary_quit_request' }); return;
+      }
+      const attempt = state.attempts.get(id);
+      const refused = attempt && !attempt.accepted && (attempt.phase === 'busy' || attempt.phase === 'blocked');
+      jsonResponse(res, !attempt ? 404 : refused ? 409 : 200, attempt
+        ? { success: !refused, requestId: id, status: attempt.phase, accepted: attempt.accepted }
+        : { success: false, requestId: id, error: 'ordinary_quit_not_observed' }); return;
+    }
+    const body = await readRequestBody(req);
+    if (url.search || Object.keys(body).sort().join(',') !== 'expectedActiveGenerationId,expectedGenerationPid,expectedSupervisorPid,requestId' ||
+        typeof body.requestId !== 'string' || !ordinaryQuitRequestId.test(body.requestId) ||
+        typeof body.expectedActiveGenerationId !== 'string' || !body.expectedActiveGenerationId.trim() ||
+        typeof body.expectedGenerationPid !== 'number' || !Number.isSafeInteger(body.expectedGenerationPid) || body.expectedGenerationPid <= 0 ||
+        typeof body.expectedSupervisorPid !== 'number' || !Number.isSafeInteger(body.expectedSupervisorPid) || body.expectedSupervisorPid <= 0) {
+      jsonResponse(res, 400, { success: false, error: 'invalid_ordinary_quit_request' }); return;
+    }
+    const request = body as OrdinaryQuitRequest;
+    const previous = state.attempts.get(request.requestId);
+    if (previous) {
+      if (previous.request.expectedActiveGenerationId !== request.expectedActiveGenerationId ||
+          previous.request.expectedGenerationPid !== request.expectedGenerationPid ||
+          previous.request.expectedSupervisorPid !== request.expectedSupervisorPid) {
+        jsonResponse(res, 409, { success: false, requestId: request.requestId, error: 'ordinary_quit_request_binding_mismatch' }); return;
+      }
+      jsonResponse(res, previous.accepted || previous.phase === 'checking' || previous.phase === 'accepted' ? 202 : 409,
+        { success: previous.accepted, accepted: previous.accepted, requestId: request.requestId, status: previous.phase }); return;
+    }
+    if (state.active || this.isClosing) { jsonResponse(res, 409, { success: false, accepted: false, requestId: request.requestId, error: 'ordinary_quit_busy' }); return; }
+    const generation = this.getActiveGeneration();
+    if (!generation || generation.developmentEntryPath || generation.id !== request.expectedActiveGenerationId || generation.pid !== request.expectedGenerationPid || process.pid !== request.expectedSupervisorPid) {
+      jsonResponse(res, 409, { success: false, accepted: false, requestId: request.requestId, error: 'ordinary_quit_owner_changed' }); return;
+    }
+    const attempt: OrdinaryQuitAttempt = { request: { ...request }, phase: 'checking', accepted: false, generation };
+    // Acquire synchronously before the first native await. Other lifecycle
+    // mutations/recovery cannot reinterpret this explicit user occurrence.
+    state.active = attempt; state.attempts.set(request.requestId, attempt);
+    while (state.attempts.size > 32) { const first = state.attempts.keys().next().value; if (!first || first === request.requestId) break; state.attempts.delete(first); }
+    try {
+      attempt.nativeOwner = await this.assertOrdinaryQuitIdle(generation);
+      if (this.getActiveGeneration() !== generation || generation.pid !== request.expectedGenerationPid ||
+          !isPidAlive(generation.pid)) throw new Error('ordinary_quit_owner_changed');
+      attempt.phase = 'accepted';
+      res.once('finish', () => {
+        attempt.accepted = true;
+        void this.finishOrdinaryQuit(attempt).catch(() => { attempt.phase = 'blocked'; });
+      });
+      res.once('close', () => { if (!res.writableFinished) { attempt.phase = 'blocked'; state.active = undefined; } });
+      jsonResponse(res, 202, { success: true, accepted: true, requestId: request.requestId, status: 'accepted' });
+    } catch {
+      attempt.phase = 'busy'; state.active = undefined;
+      jsonResponse(res, 409, { success: false, accepted: false, requestId: request.requestId, error: 'ordinary_quit_busy' });
+    }
+  }
+
   private async handleControlRequest(
     req: http.IncomingMessage,
     res: http.ServerResponse
   ): Promise<void> {
     const method = req.method || 'GET';
     const url = new URL(req.url || '/', `http://${req.headers.host || '127.0.0.1'}`);
+    if (url.pathname === `${CONTROL_PREFIX}/ordinary-quit` && (method === 'GET' || method === 'POST')) {
+      await this.handleOrdinaryQuit(req, res, url); return;
+    }
     if (
       (this.isStandby || this.isClosing || this.stateWritesFrozen) &&
       !(method === 'GET' && url.pathname === `${CONTROL_PREFIX}/status`)
@@ -6515,6 +6865,7 @@ if renameatx_np(AT_FDCWD, left, AT_FDCWD, right, RENAME_SWAP) != 0:
         liveRuntimeCount: this.liveRuntimeGenerationCount(),
         untrackedRuntimeCount: roots.filter(pid => !tracked.has(pid) && pid !== process.pid && pid !== this.options.persistentPublisherLifecycle?.getStatus()?.pid).length,
         generations: Object.values(this.state.generations).map(g => ({
+          ...(g.initialSetup ? { initialSetup: g.initialSetup } : {}),
           id: g.id, pid: isPidAlive(g.pid) ? g.pid : null, live: isPidAlive(g.pid), status: g.status,
           gitCommit: readGenerationBuildInfo(g)?.gitCommit || null,
           rollbackAvailable: g.id !== this.state.activeGenerationId &&
@@ -6553,12 +6904,15 @@ if renameatx_np(AT_FDCWD, left, AT_FDCWD, right, RENAME_SWAP) != 0:
             pipelineRollbackVersion: 1,
             runtimeInventoryVersion: 2,
             controllerServiceAdoptionVersion: 1,
+            warmUpdaterPolicyVersion: 1,
+            ordinaryQuitVersion: 1,
             preservesPublisherOnPromotion: true,
           },
           process: {
             pid: process.pid,
             appPath: defaultAppPath(),
             buildInfo: getSupervisorBuildIdentity(),
+            updaterPolicy: currentRuntimeUpdaterPolicy(),
             standby: this.isStandby,
           },
           cloudflareTunnel: this.getCloudflareTunnelState(),
@@ -6664,7 +7018,8 @@ if renameatx_np(AT_FDCWD, left, AT_FDCWD, right, RENAME_SWAP) != 0:
       const body = await readRequestBody(req);
       const prepareOnly = url.pathname === `${CONTROL_PREFIX}/prepare`;
       if (
-        Object.keys(body).some(key => !['appPath', 'generationId', 'phase', 'completion', 'runtimeReleasePath', 'runtimeArchivePath', 'expectedActiveGenerationId', 'publicUpdate', 'idleOnly'].includes(key)) ||
+        Object.keys(body).some(key => !['appPath', 'generationId', 'phase', 'completion', 'runtimeReleasePath', 'runtimeArchivePath', 'expectedActiveGenerationId', 'publicUpdate', 'idleOnly', 'updaterPolicy'].includes(key)) ||
+        (body.updaterPolicy !== undefined && (!isRuntimeUpdaterPolicy(body.updaterPolicy) || typeof body.generationId !== 'string' || body.expectedActiveGenerationId === undefined)) ||
         (body.idleOnly !== undefined && (typeof body.idleOnly !== 'boolean' || !body.publicUpdate)) ||
         (body.publicUpdate !== undefined && (!body.publicUpdate || typeof body.publicUpdate !== 'object' || Array.isArray(body.publicUpdate) || prepareOnly || body.appPath !== undefined || body.runtimeReleasePath !== undefined || body.runtimeArchivePath !== undefined || body.phase !== undefined || typeof body.expectedActiveGenerationId !== 'string' || typeof body.generationId !== 'string' || !/^public-update-[a-f0-9]{32}$/.test(body.generationId))) ||
         (body.expectedActiveGenerationId !== undefined && body.expectedActiveGenerationId !== null &&
@@ -6695,8 +7050,20 @@ if renameatx_np(AT_FDCWD, left, AT_FDCWD, right, RENAME_SWAP) != 0:
         jsonResponse(res, 409, { success: false, error: 'runtime_owner_changed' });
         return;
       }
+      if (this.getActiveGeneration()?.initialSetup?.state === 'pending') {
+        jsonResponse(res, 409, { success: false, error: 'initial_desktop_setup_pending' });
+        return;
+      }
       let publicBuild:PublicDesktopBuild|undefined;
       if(body.publicUpdate){
+        const admissionBusy = () => this.liveRuntimeGenerationCount() >= 2 ||
+          this.isClosing || this.isStandby || this.stateWritesFrozen || this.ordinaryQuitReserved() ||
+          Boolean(this.promotionInFlightGenerationId || this.activeRecoveryPromise || this.reapPromise) ||
+          this.retiringGenerationIds.size > 0 || generationSpawnsInFlight.has(this) || controllerAdoptions.has(this) ||
+          (controlMutationCounts.get(this) || 0) > 1;
+        // This retryable refusal is only valid before this request owns staged
+        // bytes or a candidate. Never reap or interrupt a serving slot to admit it.
+        if(admissionBusy()){jsonResponse(res,409,{success:false,error:'automatic_update_busy'});return;}
         const active=this.getActiveGeneration();
         if(body.idleOnly){
           try{if(!active || await countLiveProviderSessionsOwnedByGeneration(active,[])>0){jsonResponse(res,409,{success:false,error:'automatic_update_busy'});return;}}
@@ -6705,7 +7072,7 @@ if renameatx_np(AT_FDCWD, left, AT_FDCWD, right, RENAME_SWAP) != 0:
         try{
           // Admission counts conversation owners only. Existing promotion and
           // retirement continue protecting persistent native I/O independently.
-          if(this.promotionInFlightGenerationId){jsonResponse(res,409,{success:false,error:'automatic_update_busy'});return;}
+          if(admissionBusy()){jsonResponse(res,409,{success:false,error:'automatic_update_busy'});return;}
           const stagingOwner=String(body.generationId);this.promotionInFlightGenerationId=stagingOwner;
           try{publicBuild=await preparePublicDesktopActivation(body.publicUpdate as any,PathManager.getUserDataPath());}
           finally{if(this.promotionInFlightGenerationId===stagingOwner)this.promotionInFlightGenerationId=null;}
@@ -6718,6 +7085,11 @@ if renameatx_np(AT_FDCWD, left, AT_FDCWD, right, RENAME_SWAP) != 0:
         typeof body.generationId === 'string'
           ? this.state.generations[body.generationId.trim()]
           : undefined;
+      if (retryGeneration && body.updaterPolicy !== undefined &&
+          !sameRuntimeUpdaterPolicy(retryGeneration.updaterPolicy, body.updaterPolicy as RuntimeUpdaterPolicy)) {
+        jsonResponse(res, 409, { success: false, error: 'runtime_generation_policy_binding_mismatch' });
+        return;
+      }
       if(retryGeneration && publicBuild && (retryGeneration.publicUpdateBuild?.sourceCommit!==publicBuild.sourceCommit || retryGeneration.publicUpdateBuild.version!==publicBuild.version || retryGeneration.publicUpdateBuild.fingerprint!==publicBuild.fingerprint || retryGeneration.publicUpdateBuild.archiveSha256!==publicBuild.archiveSha256)){
         jsonResponse(res,409,{success:false,error:'public_update_generation_binding_mismatch'});return;
       }
@@ -6992,6 +7364,7 @@ if renameatx_np(AT_FDCWD, left, AT_FDCWD, right, RENAME_SWAP) != 0:
           generation = await this.spawnGeneration({
             id: generationId,
             appPath: preparedGenerationApp.appPath,
+            ...(body.updaterPolicy ? { updaterPolicy: body.updaterPolicy as RuntimeUpdaterPolicy } : {}),
             ...(publicBuild ? {publicUpdateBuild:{sourceCommit:publicBuild.sourceCommit,version:publicBuild.version,fingerprint:publicBuild.fingerprint,archiveSha256:publicBuild.archiveSha256}}:{}),
             runtimeReleasePath,
           });
@@ -7018,6 +7391,7 @@ if renameatx_np(AT_FDCWD, left, AT_FDCWD, right, RENAME_SWAP) != 0:
           generation = await this.spawnGeneration({
             id: generationId,
             appPath: preparedGenerationApp.appPath,
+            ...(body.updaterPolicy ? { updaterPolicy: body.updaterPolicy as RuntimeUpdaterPolicy } : {}),
             ...(publicBuild ? {publicUpdateBuild:{sourceCommit:publicBuild.sourceCommit,version:publicBuild.version,fingerprint:publicBuild.fingerprint,archiveSha256:publicBuild.archiveSha256}}:{}),
             runtimeReleasePath,
           });
@@ -7036,6 +7410,7 @@ if renameatx_np(AT_FDCWD, left, AT_FDCWD, right, RENAME_SWAP) != 0:
           const canonicalGeneration = await this.spawnGeneration({
             id: canonicalGenerationId,
             appPath: this.appPath,
+            ...(body.updaterPolicy ? { updaterPolicy: body.updaterPolicy as RuntimeUpdaterPolicy } : {}),
           });
           promotionStage = 'canonical-readiness';
           await this.waitForGenerationReady(canonicalGeneration.id, PROMOTE_TIMEOUT_MS);
@@ -7291,7 +7666,17 @@ if renameatx_np(AT_FDCWD, left, AT_FDCWD, right, RENAME_SWAP) != 0:
       return;
     }
     if (method === 'POST' && url.pathname === `${CONTROL_PREFIX}/restart-supervisor`) {
-      await this.handoffPackagedController();
+      const body = await readRequestBody(req);
+      if (Object.keys(body).length !== 0) {
+        jsonResponse(res, 400, { success: false, error: 'invalid_controller_adoption_request' });
+        return;
+      }
+      try {
+        await this.handoffPackagedController();
+      } catch {
+        jsonResponse(res, 409, { success: false, error: 'controller_adoption_deferred' });
+        return;
+      }
       jsonResponse(res, 200, {
         success: true,
         supervisor: clonePublicState(this.state),
@@ -7319,6 +7704,11 @@ if renameatx_np(AT_FDCWD, left, AT_FDCWD, right, RENAME_SWAP) != 0:
         success: false,
         error: 'standby_supervisor_is_read_only',
       });
+      return;
+    }
+    if (this.ordinaryQuitReserved() && url.pathname.startsWith(CONTROL_PREFIX) &&
+        url.pathname !== `${CONTROL_PREFIX}/ordinary-quit` && req.method !== 'GET' && req.method !== 'HEAD') {
+      jsonResponse(res, 409, { success: false, error: 'ordinary_quit_in_progress' });
       return;
     }
     if (url.pathname === '/health' || url.pathname === '/remote-access/api/health') {
@@ -7359,7 +7749,8 @@ if renameatx_np(AT_FDCWD, left, AT_FDCWD, right, RENAME_SWAP) != 0:
       // is ready, while capture cannot become ready until that probe creates a session.
       // Keep capture readiness in the payload for deploy/promotion and stream-routing
       // decisions, but report origin availability from the runtime health itself.
-      const runtimeHealthy =
+      const setupPending = active?.initialSetup?.state === 'pending';
+      const runtimeHealthy = !setupPending &&
         isRemoteAccessHealthAvailable(generationHealth) &&
         isRuntimeExecutionReady(generationHealth);
       // This is the stable controller/origin health endpoint, not a strict candidate probe.
@@ -7371,11 +7762,11 @@ if renameatx_np(AT_FDCWD, left, AT_FDCWD, right, RENAME_SWAP) != 0:
       // the generation-specific canary/control routes instead.
       const activeRuntimeAvailable = Boolean(active && this.isGenerationRoutable(active));
       jsonResponse(res, activeRuntimeAvailable ? 200 : 503, {
-        status: runtimeHealthy ? 'ok' : activeRuntimeAvailable ? 'degraded' : 'unavailable',
+        status: setupPending ? 'starting' : runtimeHealthy ? 'ok' : activeRuntimeAvailable ? 'degraded' : 'unavailable',
         server: 'deploy-supervisor',
         activeGenerationId: active?.id ?? null,
         generationHealth,
-        runtimeReady: isRuntimeExecutionReady(generationHealth),
+        runtimeReady: !setupPending && isRuntimeExecutionReady(generationHealth),
         cloudflareTunnel: this.getCloudflareTunnelState(),
         timestamp: new Date().toISOString(),
       });
@@ -7760,6 +8151,7 @@ if renameatx_np(AT_FDCWD, left, AT_FDCWD, right, RENAME_SWAP) != 0:
   }
 
   private reapDrainedGenerations(force = false): Promise<void> {
+    if (this.ordinaryQuitReserved()) return Promise.resolve();
     // A force caller must await a forced pass, even when an ordinary pass owns
     // the single flight. Concurrent requests share that pass instead of losing
     // their stronger intent or running destructive passes in parallel.
@@ -8274,6 +8666,7 @@ if renameatx_np(AT_FDCWD, left, AT_FDCWD, right, RENAME_SWAP) != 0:
   ): Promise<void> {
     if (completion === 'cleanup') {
       await this.completeDeploymentCleanup(generation);
+      this.adoptVerifiedUpdaterPolicy(generation);
       return;
     }
     // The request returns only after publisher reconciliation (at the call site) and fresh
@@ -8322,6 +8715,19 @@ if renameatx_np(AT_FDCWD, left, AT_FDCWD, right, RENAME_SWAP) != 0:
     };
     await this.persistStateDurably();
     assertActive();
+    this.adoptVerifiedUpdaterPolicy(generation);
+  }
+
+  private adoptVerifiedUpdaterPolicy(generation: RuntimeGeneration): void {
+    if (!generation.updaterPolicy) return;
+    if (this.isClosing || this.getActiveGeneration() !== generation || generation.status !== 'ready') {
+      throw new Error('Updater policy owner changed before verified handoff');
+    }
+    // The candidate already runs this exact policy. Adopt it for subsequent children only
+    // after normal readiness, routing and serving/cleanup verification succeeded. The
+    // retained provider/native-I/O owner keeps its own environment and lifetime.
+    process.env.AGLIT_DISABLE_AUTO_UPDATER = generation.updaterPolicy.checksEnabled ? '0' : '1';
+    process.env.AGLIT_AUTO_INSTALL_UPDATES = generation.updaterPolicy.automaticInstall ? '1' : '0';
   }
 
   private async completeDeploymentCleanup(generation: RuntimeGeneration): Promise<void> {

@@ -49,7 +49,7 @@ import {
   hashPushEncryptedAssetToken,
   PUSH_ENCRYPTED_ASSET_PREFIX,
 } from './push-notification-management-worker';
-import { createDesktopReleaseWorker, createPublicCustomerDownloadWorker } from './desktop-release-worker';
+import { createPublicCustomerDownloadWorker } from './customer-download-worker';
 import { createModelsWorker } from './models-worker';
 import { readAuthenticatedModelBody } from './model-request-body';
 import {
@@ -157,9 +157,6 @@ app.use('*', async (c, next) => {
 
 const pushNotificationManagementApp = createPushNotificationManagementWorker(
   createPushNotificationManagementWorkerDependencies()
-);
-const desktopReleaseApp = createDesktopReleaseWorker(
-  createAuthenticatedPublicApiWorkerDependencies()
 );
 const modelsApp = createModelsWorker(createAuthenticatedPublicApiWorkerDependencies());
 const musicApp = createMusicWorker();
@@ -791,10 +788,8 @@ app.route('/api/users', musicApp);
 app.route('/', createPublicCustomerDownloadWorker());
 app.route('/', userManagementApp);
 app.route('/', pushNotificationManagementApp);
-app.route('/', desktopReleaseApp);
 app.route('/api/users', userManagementApp);
 app.route('/api/users', pushNotificationManagementApp);
-app.route('/api/users', desktopReleaseApp);
 app.route('/api/users', chatStarApp);
 app.route('/api/users', openedChatApp);
 app.route('/api/companies', companyManagementApp);
@@ -814,7 +809,6 @@ validatePublicApiRouteSpecCoverage({
       routes: [
         ...userManagementRootRoutes,
         ...pushNotificationManagementApp.routes,
-        ...desktopReleaseApp.routes,
       ],
     },
     {
@@ -825,7 +819,6 @@ validatePublicApiRouteSpecCoverage({
         ...openedChatApp.routes,
         ...userManagementApiRoutes,
         ...pushNotificationManagementApp.routes,
-        ...desktopReleaseApp.routes,
       ],
     },
     {

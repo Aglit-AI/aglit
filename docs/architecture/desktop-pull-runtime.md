@@ -1,5 +1,100 @@
 # GitHub desktop runtime updates
 
+## Warm updater policy adoption
+
+Public installer updates use the stable native supervisor too. A signed ordinary
+Desktop starts the supervisor in its original OS profile; a supervised child
+starts the application rather than another supervisor. Ordinary startup does not
+set managed flags, create an employee assignment, or acquire customer enrollment.
+Its candidate MCP canary selects the unique visible default agent returned by the
+authenticated candidate backend. An unavailable or ambiguous default defers the
+update; managed and sealed customer guests retain their existing admission.
+
+On an ordinary first open with no qualified prior owner, only the exact executing
+installed baseline may start its setup UI without claiming update readiness. Its
+native publisher status and loaded clean source identity are checked first.
+Private inventory reports `initialSetup.state: pending`; health reports starting
+and `runtimeReady: false`. Permission, account/default-agent and native dependency
+holds retain that same visible process. The supervisor retries the full ordinary
+qualification gates on the same owner; no downloaded candidate can request this
+mode and update promotion defers until setup qualifies. Normal tool middleware
+continues to authorize each request.
+
+An unsigned original Windows installation may retain that same first-open UI,
+marked `nativeAdmission: unsigned-public-baseline-pending`. Qualification rechecks
+the exact executing native installation in the fixed worker. It requires the
+selected repository's current-version tag receipt with the approved unsigned
+policy, downloads and admits the complete public ZIP, then compares every public
+native, ASAR and compiled file against the installation with size, digest and
+before/after custody checks. Local build metadata alone never qualifies it. A
+missing receipt or byte mismatch leaves setup pending; checks are bounded and
+retry no more often than every five minutes. A proven public-payload mismatch
+holds for deliberate recovery without downloading identical bytes again in that
+owner. Installed application bytes are not
+changed by this qualification.
+
+Intentional ordinary-user Quit uses the authenticated private `ordinary-quit`
+route, advertised by `ordinaryQuitVersion: 1`. Its closed request binds a UUIDv4
+to the exact supervisor PID and active generation ID/PID. Managed, customer,
+development and standby owners cannot use it. Conflicting lifecycle operations,
+another live generation, known work or unknown native ownership return a known
+refusal and retain the UI. The admission snapshot is not an atomic work barrier.
+After acceptance has flushed, only the exact original child receives normal
+SIGTERM; there is no forced kill, profile sweep or update/relaunch action. The
+owner then closes its own listeners/timers and exits. Unknown responses are
+observed by GET under the same UUID. A blocked post-acceptance shutdown stays
+bound to that occurrence and cannot be replayed as another Quit.
+
+The private `prepare`/`promote` contract accepts an explicit closed `updaterPolicy`
+with boolean `checksEnabled` and `automaticInstall`, an exact generation ID and
+the expected active generation. `warmUpdaterPolicyVersion: 1` advertises support.
+The policy belongs to the new child first. After normal readiness, MCP, native
+control, capture and routed serving verification, the same listener owner adopts
+it for subsequent children; status reports its actual in-process policy. Rejected
+candidates leave the serving owner's policy and work unchanged. A retry cannot
+bind an existing generation to a different policy.
+
+ZIP preparation runs in the fixed packaged `public-desktop-activation-worker.js`,
+including all copy/hash loops, extraction, native signing and Windows full-bundle
+verification. The stable listener only validates the closed request and original
+profile, admits the worker against its own service's pinned build manifest, and
+awaits it asynchronously. The fixed source bootstrap compiles the admitted held
+byte buffer with its original packaged filename, rather than reopening a mutable
+path. Normal and control-plane builds include that worker;
+its bytes enter the supervisor identity and the normal privacy closure. A
+compatible service adoption can use its own admitted worker without replacing
+the loaded native wrapper or SQLite worker. Cooperative cancellation signals only
+the exact preparation child and waits for actual closure. HTTP timeout, partial
+output or a posted result alone never releases ownership or permits a replay.
+The worker must acknowledge that its tracked native children closed before its
+terminal exit. An abnormal exit without that acknowledgement keeps the unresolved
+owner latched; worker termination is never assumed to close a native child.
+
+```mermaid
+flowchart LR
+  Old[Original listener and serving work] --> Stage[Verify immutable candidate]
+  Stage --> Warm[Start candidate with requested policy]
+  Warm --> Ready[MCP, native, capture and routing gates]
+  Ready --> Select[Select new traffic and verify serving]
+  Select --> Policy[Adopt and persist updater policy]
+  Old --> Drain[Existing providers, terminals and native I/O drain]
+  Drain --> Retire[Normal verified retirement]
+```
+
+Managed Mac deployment defaults to checks enabled and automatic installation,
+while explicit `0`/`1` operator overrides remain supported. Early preflight retains
+the installed policy. The requested future LaunchAgent policy is persisted only
+after the candidate passes the normal serving gate, without reloading the live
+owner. A compatible controller service may adopt code on the same object after
+the existing standby, loaded-wrapper/storage hashes, state-layout and durability
+checks. Incompatible loaded artifacts defer; they never justify a pre-ready
+launchd reload. The strict two-runtime limit also defers while both slots remain
+owned, including RTC viewers, providers and native I/O. No old runtime is stopped
+to create room for an unready replacement.
+
+These are source invariants. Native overlap, real Codex tool continuity and actual
+GitHub download/apply still require evidence from an authorized rollout.
+
 The signed host package owns VM start/stop, enrollment and display. The VM owns
 the AI application and its processes. Routine application updates fetch prebuilt
 minified production files from GitHub; they do not run a dev server, dependency
@@ -7,9 +102,9 @@ installation, native rebuild, packaging, signing or notarization on the device.
 Downloadable-host packaging/profile integration stays with that task's owner.
 This change provides the runtime transport boundary, not a smaller replacement
 host installer or proof that the downloadable installer is ready. Existing
-managed MCP admission requires a managed employee identity. Anonymous customer
-guest readiness still needs a separate local OS-principal canary wired to the
-signed installer enrollment; no login/identity gate is bypassed by this draft.
+managed MCP admission retains the original assigned employee; sealed customer
+guests use their native enrollment, and ordinary Desktop uses its authenticated
+backend default. None of these paths creates an identity or bypasses tool access.
 
 ```mermaid
 flowchart LR

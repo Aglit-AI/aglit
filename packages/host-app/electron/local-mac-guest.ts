@@ -580,14 +580,17 @@ export class LocalMacGuestController {
       }).finally(() => { this.checkingAuthorization = false; });
     }, 1000);
     this.authorizationTimer.unref();
-    await this.activation!.completeHostUpdate?.();
+    if(!isNativeCustomerFactoryActivation(this.activation)||!this.activation.warmForHostUpdate)await this.activation!.completeHostUpdate?.();
     await this.assertActivation(generation);
     this.setStatus({ mode: 'remote', state: 'ready', vmId: options.vmId });
     return { status: this.getStatus(), url: `http://127.0.0.1:${port}/`, token };
   }
 
-  /** Managed viewer detach and exact SSH closure, shared by update and recovery;
-   * never adopts fresh factory VM lifetime semantics. */
+  /** Complete only an actually admitted native factory standby after old-owner commit. */
+  async completeWarmHostUpdate():Promise<void>{
+    const activation=this.activation;if(!isNativeCustomerFactoryActivation(activation)||!activation.warmForHostUpdate||!activation.completeHostUpdate||this.pending||this.stopping||this.status.state!=='ready')throw new Error('Actual warm factory activation required');
+    await this.assertActivation(this.generation);await activation.completeHostUpdate();
+  }
   async detachFactoryForUpdate():Promise<void>{
     const activation=this.activation;
     if(!isNativeCustomerFactoryActivation(activation)||!activation.detachForHostUpdate||this.status.state!=='ready'||this.pending||this.stopping)throw new Error('Original factory viewer remains busy');

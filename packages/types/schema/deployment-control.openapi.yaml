@@ -41,10 +41,43 @@ components:
           description: Existing exact public ZIP inside this original profile's managed-updates directory. The native owner re-fetches its selected channel receipt, verifies bytes and extracts the native app itself.
         receipt:
           $ref: '../../../scripts/deploy/github-package-release.schema.json'
+    OrdinaryQuitRequest:
+      type: object
+      additionalProperties: false
+      required: [requestId, expectedActiveGenerationId, expectedGenerationPid, expectedSupervisorPid]
+      properties:
+        requestId: { type: string, format: uuid, pattern: '^[a-fA-F0-9]{8}-[a-fA-F0-9]{4}-4[a-fA-F0-9]{3}-[89abAB][a-fA-F0-9]{3}-[a-fA-F0-9]{12}$' }
+        expectedActiveGenerationId: { type: string, minLength: 1 }
+        expectedGenerationPid: { type: integer, minimum: 1 }
+        expectedSupervisorPid: { type: integer, minimum: 1 }
+      description: Deliberate local ordinary-user Quit only, never an automatic update. Existing SDK authorization and exact original native owners are required. Known or unknown work defers; snapshots do not claim an atomic idle barrier.
+    InitialDesktopSetup:
+      type: object
+      additionalProperties: false
+      required: [state, sourceCommit, fingerprint]
+      properties:
+        state: { type: string, const: pending }
+        sourceCommit: { type: string, pattern: '^[a-f0-9]{40}$' }
+        fingerprint: { type: string, pattern: '^[a-f0-9]{64}$' }
+        nativeAdmission:
+          type: string
+          const: unsigned-public-baseline-pending
+          description: Initial Windows UI only. Qualification requires the selected current-version public receipt, complete admitted ZIP and byte equality of the executing native and compiled closure; local metadata alone never qualifies it.
+      description: Read-only pending setup for the original executing ordinary Desktop baseline, with no prior promoted owner. Keeps its visible UI alive for permissions and account setup; does not qualify a public update or authorize tools. macOS requires the native Aglit signature. Unsigned Windows remains pending until its actual current public baseline is verified.
+    RuntimeUpdaterPolicy:
+      type: object
+      additionalProperties: false
+      required: [checksEnabled, automaticInstall]
+      properties:
+        checksEnabled: { type: boolean }
+        automaticInstall: { type: boolean }
+      description: Explicit local operator policy for a new warm candidate. It does not change the serving owner until normal readiness and routed promotion succeed. Existing work retains its original process and policy until drained.
     PromoteRequest:
       type: object
       additionalProperties: false
       properties:
+        updaterPolicy:
+          $ref: '#/components/schemas/RuntimeUpdaterPolicy'
         publicUpdate:
           $ref: '#/components/schemas/PublicDesktopUpdate'
         idleOnly:
@@ -68,6 +101,10 @@ components:
           $ref: '#/components/schemas/DeploymentCompletion'
       allOf:
         - if:
+            required: [updaterPolicy]
+          then:
+            required: [generationId, expectedActiveGenerationId]
+        - if:
             required: [publicUpdate]
           then:
             required: [generationId, expectedActiveGenerationId]
@@ -87,6 +124,65 @@ components:
           then:
             required: [generationId]
 paths:
+  /__aglit/deploy/ordinary-quit:
+    post:
+      operationId: requestOrdinaryDesktopQuit
+      description: One exact user-initiated quit occurrence. Managed/customer/development owners and conflicting lifecycle work are denied. Accepted response must finish before graceful scoped shutdown. No forced kill, restart, profile cleanup or update activation.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/OrdinaryQuitRequest'
+      responses:
+        '202':
+          description: Exact quit request accepted or still checking. Observe this same request ID; never create a new occurrence after an unknown response.
+        '400':
+          description: Invalid or unknown request input.
+        '401':
+          description: Existing local SDK credential required.
+        '403':
+          description: Owner is not an ordinary packaged desktop.
+        '409':
+          description: Busy, unknown work, changed owner, or mismatched request binding; original UI retained.
+    get:
+      operationId: observeOrdinaryDesktopQuit
+      parameters:
+        - in: query
+          name: requestId
+          required: true
+          schema: { type: string, format: uuid, pattern: '^[a-fA-F0-9]{8}-[a-fA-F0-9]{4}-4[a-fA-F0-9]{3}-[89abAB][a-fA-F0-9]{3}-[a-fA-F0-9]{12}$' }
+      responses:
+        '200':
+          description: Same native owner's exact request state; this read never starts or repeats shutdown.
+        '400':
+          description: Unknown query input or invalid request ID.
+        '401':
+          description: Existing local SDK credential required.
+        '404':
+          description: Request not observed by this native owner. Unknown is not permission to create another occurrence.
+        '409':
+          description: Same exact request was refused before acceptance; response echoes its request ID. A blocked attempt after acceptance remains observable as accepted and must never be repeated.
+  /__aglit/deploy/restart-supervisor:
+    post:
+      operationId: adoptManagedControllerService
+      description: Adopt compatible verified service code on the original listener owner. Never reloads the native wrapper, storage worker, publisher or retained runtime processes. Incompatible loaded artifacts defer without interrupting tools.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+      responses:
+        '200':
+          description: Compatible controller service adopted; original listener and active runtime retained.
+        '400':
+          description: Unknown controller-adoption input rejected before side effects.
+        '401':
+          description: Existing runtime-local SDK credential required.
+        '409':
+          description: Busy or incompatible controller; preserve original listener and work.
   /__aglit/deploy/promote:
     post:
       operationId: promoteManagedGeneration
@@ -183,6 +279,8 @@ paths:
                         - gitCommit
                         - rollbackAvailable
                       properties:
+                        initialSetup:
+                          $ref: '#/components/schemas/InitialDesktopSetup'
                         id:
                           type: string
                         pid:
