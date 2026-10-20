@@ -138,8 +138,11 @@ async function release(config, target, retry, stopped) {
   // Preserve existing default-build receipts while binding alternate builds to their script.
   const signature = JSON.stringify([target.package, path.resolve(target.directory), config.branch, target.stages, target.inputs || [], ...(buildScript === 'build' ? [] : [buildScript])]);
   if (state.package && state.package !== target.package) throw Error(`${target.id}: existing state belongs to another package`);
+  // The controller lock cannot prove that a crashed owner's detached build
+  // children exited. Preserve its frozen source until native inspection/retry.
+  if (state.phase === 'building') { state.phase = 'attention'; state.stage = 'build'; await save(); }
   if (['deploying', 'attention'].includes(state.phase) && !retry) {
-    throw Error(`Deploy outcome needs inspection; use --retry ${target.id} after checking the package's deployment`);
+    throw Error(`Unfinished package outcome needs inspection; use --retry ${target.id} after checking the original build/deployment`);
   }
   const pendingFetch = state.phase === 'waiting' && state.stage === 'build' && state.capacityBeforeFetch === true;
   const pendingBuild = !pendingFetch && (['paused', 'waiting'].includes(state.phase) || retry && state.phase === 'attention') && state.stage === 'build';
@@ -177,7 +180,7 @@ async function release(config, target, retry, stopped) {
     if (!resuming || pendingBuild) {
       state.phase = 'building'; state.stage = 'build'; await save();
       const admitBuild = async () => {
-        if (stopped()) return false;
+        if (stopped()) { state.phase = 'waiting'; await save(); return false; }
         const gate = await readGate(config, target, 'build');
         state.gateObservations = [...state.gateObservations.filter(value => value.stage !== 'build'), gate];
         if (gate.enabled !== true) {
@@ -187,8 +190,9 @@ async function release(config, target, retry, stopped) {
         catch (error) {
           state.phase = 'waiting'; state.error = error.message; await save(); return false;
         }
+        if (stopped()) { state.phase = 'waiting'; await save(); return false; }
         write(statusFile, state);
-        return !stopped();
+        return true;
       };
       const filter = `${pkg.name}...`;
       if (!sameInstall(state.dependencyInstall, installSnapshot(directory, filter))) {
@@ -198,7 +202,7 @@ async function release(config, target, retry, stopped) {
         const installed = installSnapshot(directory, filter);
         if (installed) { state.dependencyInstall = installed; await save(); }
       } else console.log(`${target.id}: dependency inputs and installed layout unchanged; reusing installation`);
-      if (stopped()) return;
+      if (stopped()) { state.phase = 'waiting'; await save(); return; }
       if (!await admitBuild()) return;
       console.log(`${target.id}: ${buildScript} ${sha}`);
       await run(directory, ['--dir', target.package, 'run', buildScript], sha, config.stateDirectory);
