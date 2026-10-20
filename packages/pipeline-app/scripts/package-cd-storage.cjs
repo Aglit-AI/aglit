@@ -35,8 +35,8 @@ function assertCapacity(config) {
   catch (error) { throw Object.assign(error, { capacityReason: error.capacityReason || 'inventory', packageCommandStarted: false }); }
 }
 async function run(command, args, options, config) {
-  const admission = assertCapacity(config);
-  let child, pressure, closed = false, ready = false, windowsTreeStop, escalation, abort, rejectCommand;
+  let admission = assertCapacity(config);
+  let child, pressure, closed = false, ready = false, windowsTreeStop, escalation, abort, rejectCommand, pressureAt, forced = false;
   const groupAlive = () => {
     if (!child?.pid) return false;
     try { process.kill(-child.pid, 0); return true; }
@@ -45,7 +45,10 @@ async function run(command, args, options, config) {
   const signal = name => {
     if (!child?.pid) return;
     try {
-      if (process.platform !== 'win32') process.kill(-child.pid, name);
+      if (process.platform !== 'win32') {
+        process.kill(-child.pid, name);
+        if (name === 'SIGKILL') forced = true;
+      }
       else if (!closed && windowsTreeStop === undefined) {
         const tool = path.join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'taskkill.exe');
         windowsTreeStop = spawnSync(tool, ['/PID', String(child.pid), '/T', '/F'], { windowsHide: true, stdio: 'ignore', timeout: 10000 });
@@ -56,15 +59,19 @@ async function run(command, args, options, config) {
   let stop;
   try {
     stop = budget.watch(config, error => {
+      pressureAt = Date.now();
       pressure = Object.assign(error, { capacityReason: error.capacityReason || 'inventory' });
       signal('SIGTERM');
-      escalation = setTimeout(() => signal('SIGKILL'), 5000);
+      // The native heavy-lease owner drains its detached group after five
+      // seconds. Let that owner finish before escalating its enclosing group.
+      escalation = setTimeout(() => signal('SIGKILL'), 10000);
       escalation.unref?.();
-      abort = setTimeout(() => rejectCommand?.(Object.assign(Error('Owned package closure timed out; inspect before retry'), { nativeClosureUnconfirmed: true })), 15000);
+      abort = setTimeout(() => rejectCommand?.(Object.assign(Error('Owned package closure timed out; inspect before retry'), { nativeClosureUnconfirmed: true })), 25000);
       abort.unref?.();
     });
     await stop.ready;
     if (pressure) throw pressure;
+    admission = assertCapacity(config);
     ready = true;
     console.log(JSON.stringify({ kind: 'package-cd-disk-reserve-v1', pid: process.pid, requiredBytes: admission.requiredBytes, guestFreeBytes: admission.volumes.map(volume => volume.freeBytes), originalPhysicalHostFreeBytes: admission.physicalHost?.freeBytes }));
     await new Promise((resolve, reject) => {
@@ -89,19 +96,20 @@ async function run(command, args, options, config) {
         if (process.platform === 'win32') {
           if (!windowsTreeStop || windowsTreeStop.error || windowsTreeStop.status !== 0) throw Object.assign(Error('Owned package tree closure unconfirmed; inspect before retry'), { nativeClosureUnconfirmed: true });
         } else {
-          const deadline = Date.now() + 10000;
+          const deadline = pressureAt + 25000;
           while (groupAlive()) {
             if (Date.now() >= deadline) throw Object.assign(Error('Owned package group closure unconfirmed; inspect before retry'), { nativeClosureUnconfirmed: true });
-            signal('SIGKILL');
+            if (Date.now() - pressureAt >= 10000) signal('SIGKILL');
             await new Promise(resolve => setTimeout(resolve, 100));
           }
+          if (forced) throw Object.assign(Error(`Forced package group ${child.pid} shutdown requires detached-descendant inspection before retry`), { nativeClosureUnconfirmed: true });
         }
       }
-    } catch (error) { throw Object.assign(error, { nativeClosureUnconfirmed: true }); }
+    } catch (error) { throw Object.assign(error, { nativeClosureUnconfirmed: true, capacityReason: pressure?.capacityReason || error.capacityReason, packageCommandStarted: Boolean(child?.pid) }); }
     finally {
       if (stop) {
         try { await stop(); }
-        catch (error) { throw Object.assign(error, { nativeClosureUnconfirmed: true }); }
+        catch (error) { throw Object.assign(error, { nativeClosureUnconfirmed: true, capacityReason: pressure?.capacityReason || error.capacityReason, packageCommandStarted: Boolean(child?.pid) }); }
       }
     }
   }

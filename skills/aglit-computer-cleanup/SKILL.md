@@ -210,7 +210,7 @@ capacity. Guard source updates and every package install/build/deploy, reusing
 The RAM-limit bypass does not waive this reserve. Preserve pre-fetch capacity
 waits separately from a pinned build, keep already-built deployments at their
 original stage, and require inspection after an interrupted deployment or
-unconfirmed native child closure. Verify a fresh actual command's
+forced group shutdown or unconfirmed native child closure. Verify a fresh actual command's
 `package-cd-disk-reserve-v1` admission event and original-host counter; a source
 merge or an older process with updated files on disk does not prove adoption.
 
