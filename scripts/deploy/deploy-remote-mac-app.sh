@@ -424,6 +424,12 @@ for (const target of targets) {
   if (!deviceId) continue;
   target.runtimeDataBase64 = runtimeData.runtimeDataBase64(repoRoot, deviceId);
   target.runtimeDataSeedScriptBase64 = runtimeData.seedScriptBase64;
+  target.privateWorkspacePreservationScriptBase64 = fs.readFileSync(
+    path.join(repoRoot, "scripts/deploy/managed-private-workspace.py")
+  ).toString("base64");
+  target.privateWorkspaceAsarReaderScriptBase64 = fs.readFileSync(
+    path.join(repoRoot, "scripts/deploy/asar-closed-inventory.py")
+  ).toString("base64");
   if (signingKeychainBase64) {
     target.signingKeychainBase64 = signingKeychainBase64;
     target.signingKeychainPassword = process.env.AGLIT_MANAGED_SIGNING_KEYCHAIN_PASSWORD || "admin";
@@ -5534,6 +5540,35 @@ print(executable)
 '''.encode('utf-8')
     supervisor_python(vm_name, [app_path, updater_policy, auto_install_policy], script, timeout=15)
 
+def preserve_guest_private_workspaces(vm_name, guest, expected_active_id):
+    data = json.loads(base64.b64decode(guest['runtimeDataBase64'], validate=True))
+    own = [entry for entry in data.get('registry', [])
+           if entry.get('deviceId') == guest['deviceId']]
+    if data.get('version') != 1 or data.get('deviceId') != guest['deviceId'] or len(own) != 1:
+        raise RuntimeError('Source-bound workspace authority is unavailable')
+    authority = {
+        'deviceId': guest['deviceId'],
+        'deviceIdentity': own[0]['deviceIdentity'],
+        'workspaces': [{key: entry.get(key) for key in
+                        ('workspaceId', 'slug', 'primaryAssistantAgentId')}
+                       for entry in own[0].get('workspaces', [])],
+    }
+    source = base64.b64decode(guest['privateWorkspacePreservationScriptBase64'], validate=True)
+    if not source or len(source) > 65536:
+        raise RuntimeError('Committed workspace preservation helper is unavailable')
+    asar_reader = base64.b64decode(guest['privateWorkspaceAsarReaderScriptBase64'], validate=True)
+    if not asar_reader or len(asar_reader) > 65536:
+        raise RuntimeError('Committed closed ASAR reader is unavailable')
+    preamble = ('AUTHORITY = ' + repr(authority) + '\nEXPECTED_ACTIVE_GENERATION_ID = '
+                + repr(expected_active_id) + '\nASAR_INVENTORY_SOURCE = '
+                + repr(asar_reader) + '\n').encode('utf-8')
+    result = supervisor_python(vm_name, [], preamble + source, timeout=120)
+    receipt = json.loads(result.stdout.decode('utf-8'))
+    if receipt.get('success') is not True:
+        raise RuntimeError('Private workspace preservation deferred; original references retained')
+    print(json.dumps({'deployWorkspacePreservation': receipt}), flush=True)
+
+
 def preflight_managed_supervisor_handoff(vm_name, candidate_app_path, remote_port, expected_active_id):
     script = r'''
 import hashlib
@@ -7092,7 +7127,8 @@ def install_deploy_phase_timing():
     # Report phase boundaries without commands, arguments, credentials or user data.
     for name in ('build_http_payload', 'ensure_guest_managed_supervisor_preflight',
                  'ensure_guest_native_codex_permissions', 'verify_guest_chrome_extension',
-                 'sync_host_app_to_guest', 'verify_staged_app_bundle', 'prepare_guest_controller_app',
+                 'sync_host_app_to_guest', 'verify_staged_app_bundle', 'preserve_guest_private_workspaces',
+                 'prepare_guest_controller_app',
                  'promote_supervised_generation', 'install_guest_managed_launch_agent'):
         operation = globals()[name]
         def timed(*args, _operation=operation, _phase=name, **kwargs):
@@ -7475,6 +7511,8 @@ done''',
                 if not active_before_handoff:
                     print('promoting the staged recovery candidate as the first active generation')
                 candidate_app_path = target_app if supervised_canonical_replaced else stage_app
+                if active_before_handoff:
+                    preserve_guest_private_workspaces(vm_name, guest, active_before_handoff)
                 pre_promotion_handoff = preflight_managed_supervisor_handoff(
                     vm_name, candidate_app_path, supervisor_port, active_before_handoff or ''
                 )
@@ -10797,6 +10835,35 @@ print(executable)
 '''.encode('utf-8')
     supervisor_python(vm_name, [app_path, updater_policy, auto_install_policy], script, timeout=15)
 
+def preserve_guest_private_workspaces(vm_name, guest, expected_active_id):
+    data = json.loads(base64.b64decode(guest['runtimeDataBase64'], validate=True))
+    own = [entry for entry in data.get('registry', [])
+           if entry.get('deviceId') == guest['deviceId']]
+    if data.get('version') != 1 or data.get('deviceId') != guest['deviceId'] or len(own) != 1:
+        raise RuntimeError('Source-bound workspace authority is unavailable')
+    authority = {
+        'deviceId': guest['deviceId'],
+        'deviceIdentity': own[0]['deviceIdentity'],
+        'workspaces': [{key: entry.get(key) for key in
+                        ('workspaceId', 'slug', 'primaryAssistantAgentId')}
+                       for entry in own[0].get('workspaces', [])],
+    }
+    source = base64.b64decode(guest['privateWorkspacePreservationScriptBase64'], validate=True)
+    if not source or len(source) > 65536:
+        raise RuntimeError('Committed workspace preservation helper is unavailable')
+    asar_reader = base64.b64decode(guest['privateWorkspaceAsarReaderScriptBase64'], validate=True)
+    if not asar_reader or len(asar_reader) > 65536:
+        raise RuntimeError('Committed closed ASAR reader is unavailable')
+    preamble = ('AUTHORITY = ' + repr(authority) + '\nEXPECTED_ACTIVE_GENERATION_ID = '
+                + repr(expected_active_id) + '\nASAR_INVENTORY_SOURCE = '
+                + repr(asar_reader) + '\n').encode('utf-8')
+    result = supervisor_python(vm_name, [], preamble + source, timeout=120)
+    receipt = json.loads(result.stdout.decode('utf-8'))
+    if receipt.get('success') is not True:
+        raise RuntimeError('Private workspace preservation deferred; original references retained')
+    print(json.dumps({'deployWorkspacePreservation': receipt}), flush=True)
+
+
 def preflight_managed_supervisor_handoff(vm_name, candidate_app_path, remote_port, expected_active_id):
     script = r'''
 import hashlib
@@ -12344,7 +12411,8 @@ def install_deploy_phase_timing():
     # Report phase boundaries without commands, arguments, credentials or user data.
     for name in ('build_http_payload', 'ensure_guest_managed_supervisor_preflight',
                  'ensure_guest_native_codex_permissions', 'verify_guest_chrome_extension',
-                 'sync_host_app_to_guest', 'verify_staged_app_bundle', 'prepare_guest_controller_app',
+                 'sync_host_app_to_guest', 'verify_staged_app_bundle', 'preserve_guest_private_workspaces',
+                 'prepare_guest_controller_app',
                  'promote_supervised_generation', 'install_guest_managed_launch_agent'):
         operation = globals()[name]
         def timed(*args, _operation=operation, _phase=name, **kwargs):
@@ -12724,6 +12792,8 @@ done''',
                 if not active_before_handoff:
                     print('promoting the staged recovery candidate as the first active generation')
                 candidate_app_path = target_app if supervised_canonical_replaced else stage_app
+                if active_before_handoff:
+                    preserve_guest_private_workspaces(vm_name, guest, active_before_handoff)
                 pre_promotion_handoff = preflight_managed_supervisor_handoff(
                     vm_name, candidate_app_path, supervisor_port, active_before_handoff or ''
                 )
