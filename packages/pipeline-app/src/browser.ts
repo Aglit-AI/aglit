@@ -165,8 +165,11 @@ export function pipelineBrowser(pageRoutes: PipelinePageRoute[], management: typ
         input.oninput = () => { reviewDrafts.set(key, input.value); };
         const save = actionButton('Save reviewer message', async () => {
           if (!input.value.trim()) throw Error('Enter the reviewer message from ' + name + '.');
-          await api('storeReviewNote', {store: storeId, version: store.version, build: store.build, reason: input.value.trim(), expectedCheckedAt: store.checkedAt});
-          reviewDrafts.delete(key); await refresh();
+          const latest = savedHistory?.mobileStores?.find(value => value.store === storeId);
+          const age = latest ? Date.now() - latest.checkedAt : Infinity;
+          if (historyError || !latest || latest.state !== 'rejected' || latest.version !== store.version || latest.build !== store.build || age < 0 || age > 180000) throw Error('The store review changed. Refresh before recording its message.');
+          await api('storeReviewNote', {store: storeId, version: store.version, build: store.build, reason: input.value.trim(), expectedCheckedAt: latest.checkedAt});
+          reviewDrafts.delete(key); input.value = ''; save.blur(); await refresh();
         }, {before: () => { message.textContent = ''; }, onError: error => { message.textContent = error instanceof Error ? error.message : 'Unable to save reviewer message.'; }});
         save.disabled = needsSignIn; append(form, input, save); append(box, form);
       }
@@ -315,7 +318,10 @@ export function pipelineBrowser(pageRoutes: PipelinePageRoute[], management: typ
     badge.title = state.reason; return badge;
   }
   function render() {
-    const selected = page(); list.hidden = Boolean(selected); detail.hidden = !selected;
+    const selected = page();
+    // Polling still updates observations, but must not replace an active editor.
+    if (selected?.name === 'mobile-app' && detail.contains(document.activeElement) && document.activeElement?.closest('.review-note')) return;
+    list.hidden = Boolean(selected); detail.hidden = !selected;
     title.textContent = selected?.name || 'Pipelines'; back.hidden = !selected; refreshButton.hidden = false; badge.hidden = !selected;
     list.replaceChildren(); detail.replaceChildren();
     if (!selected) {
