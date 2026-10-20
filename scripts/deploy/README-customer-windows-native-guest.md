@@ -12,8 +12,7 @@ builder observation and the genuine heavy-build and priority-19 finite queue
 owners are required. Do not substitute another employee machine, reuse an
 uncertain build, or copy an installed employee App into the release directory.
 
-The normal public Desktop Electron entries, including
-`public-desktop-activation-worker.ts`, also reach Host controller source. Include
+The normal public Desktop Electron graph reaches Host controller source. Include
 these paths in the task checkout:
 
 ```text
@@ -22,8 +21,9 @@ these paths in the task checkout:
 --include packages/host-app/schema/host-generation.schema.json
 ```
 
-Trace JSON imports alongside TypeScript across all normal Electron entries;
-selected entry checks alone can miss a required schema. Materializing the exact
+Trace JSON imports alongside TypeScript across all normal Electron entries,
+including `public-desktop-activation-worker.ts`; selected entry checks alone can
+miss a required schema. Materializing the exact
 tracked `host-generation.schema.json` restored Electron compilation for
 5.0.13626 at source `285e220`; build and release acceptance remain separate.
 
