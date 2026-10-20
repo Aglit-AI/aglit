@@ -48,7 +48,7 @@ function assertX64Pe(filename) {
 
 // Shared read-only native dependency admission. Callers retain their own
 // inventory/custody, compiled identity, privacy and activation boundaries.
-function assertManagedWindowsNativeClosure(root, paths) {
+function managedWindowsNativeClosurePaths(paths) {
   for (const required of requiredFiles) {
     if (!paths.has(required)) throw new Error(`Full Windows artifact is incomplete: ${required}`);
   }
@@ -58,13 +58,17 @@ function assertManagedWindowsNativeClosure(root, paths) {
   ];
   const sqliteNative = sqliteCandidates.find(candidate => paths.has(candidate));
   if (!sqliteNative) throw new Error('Full Windows bundle is missing its x64 SQLite native addon');
-  for (const native of [
+  return Object.freeze([
     'resources/app.asar.unpacked/dist-electron/desktop-app/native/WindowsInputHelper.exe',
     sqliteNative,
     'resources/app.asar.unpacked/node_modules/cloudflared/bin/cloudflared.exe',
     'Aglit AI.exe',
     'resources/app.asar.unpacked/dist-electron/runtime/node.exe',
-  ]) assertX64Pe(path.join(root, native));
+  ]);
+}
+
+function assertManagedWindowsNativeClosure(root, paths) {
+  for (const native of managedWindowsNativeClosurePaths(paths)) assertX64Pe(path.join(root, native));
 }
 
 function inventory(root) {
@@ -161,7 +165,7 @@ function prepareManagedWindowsFullBundle(root, expectedCommit, options = {}) {
   return { sourceApp: root, mode: 'full', patchMode: 'full-app-bundle', extraArgs };
 }
 
-module.exports = { prepareManagedWindowsFullBundle, assertManagedWindowsNativeClosure, requiredFiles, receiptName };
+module.exports = { prepareManagedWindowsFullBundle, assertManagedWindowsNativeClosure, managedWindowsNativeClosurePaths, requiredFiles, receiptName };
 
 if (require.main === module) {
   const [root, commit, ...args] = process.argv.slice(2);

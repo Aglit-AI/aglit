@@ -24,17 +24,14 @@ verifyInputs();
 const config=require('./electron-builder.config.cjs');
 const output=config.directories?.output;
 if(typeof output!=='string'||!path.isAbsolute(output)||!/^release\/customer-native-guest-[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/.test(path.relative(repo,output).split(path.sep).join('/'))||fs.existsSync(output))throw Error('New isolated native Windows guest output required');
-if((config.extraResources||[]).some(row=>['customer-fleet-public-keys.json','customer-host-entry.json','customer-windows-guest-baseline.json'].includes(row?.to)))throw Error('Guest resource mapping must be unique and separate from host setup');
-// The existing v2 consumer admits nonempty files only. This mapping contains
-// only the tracked zero-byte Git placeholder, not runtime/user workspace data.
-const placeholders=(config.extraResources||[]).filter(row=>row?.to==='workspaces');
-if(placeholders.length!==1||Object.keys(placeholders[0]).sort().join(',')!=='filter,from,to'||placeholders[0].from!=='resources/workspaces'||JSON.stringify(placeholders[0].filter)!=='[".keep"]'||git(['show',source+':packages/desktop-app/resources/workspaces/.keep']).length!==0)throw Error('Exact empty workspace placeholder mapping required');
-const before=require('./scripts/before-pack.js'),after=require('./scripts/after-pack.js');
+const fleet=(config.extraResources||[]).filter(row=>row?.to==='customer-fleet-public-keys.json');
+if(fleet.length!==1||fleet[0].from!==pathInput||(config.extraResources||[]).some(row=>['customer-host-entry.json','customer-windows-guest-baseline.json','workspaces'].includes(row?.to)))throw Error('Canonical public Desktop guest resources required');
+const before=config.beforePack,after=config.afterPack;
 const copied=context=>path.join(context.appOutDir,'resources','customer-fleet-public-keys.json');
 const verifyCopied=context=>{if(!read(copied(context),262144).equals(publicBytes))throw Error('Packaged guest public exclusions differ');};
 const verifyTarget=context=>{if(context.electronPlatformName!=='win32'||context.arch!==1)throw Error('Native Windows x64 guest target required');};
 module.exports={...config,forceCodeSigning:false,
- extraResources:[...(config.extraResources||[]).filter(row=>row!==placeholders[0]),{from:pathInput,to:'customer-fleet-public-keys.json'}],
+ extraResources:config.extraResources,
  beforePack:async context=>{verifyTarget(context);verifyInputs();await before(context);verifyInputs();},
  afterPack:async context=>{verifyTarget(context);verifyInputs();await after(context);verifyCopied(context);verifyInputs();}
 };

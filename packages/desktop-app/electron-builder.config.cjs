@@ -476,4 +476,13 @@ if (gcpKmsKeyUri && gcpSigningCertPath) {
   }
 }
 
+if (process.platform === 'win32' && process.env.AGLIT_GITHUB_RELEASE === '1' && process.env.AGLIT_GITHUB_RELEASE_PACKAGE === 'desktop-app') {
+  const resources = require('../../scripts/deploy/customer-windows-desktop-resources.cjs').publicWindowsDesktopResources(path.resolve(__dirname, '../..'), config);
+  if (config.beforePack !== './scripts/before-pack.js' || config.afterPack !== './scripts/after-pack.js') throw Error('Canonical Windows Desktop packaging hooks required');
+  const before = require('./scripts/before-pack.js'), after = require('./scripts/after-pack.js');
+  config.extraResources = resources.extraResources;
+  config.beforePack = async context => { resources.verifyInputs(); await before(context); resources.verifyInputs(); };
+  config.afterPack = async context => { resources.verifyInputs(); await after(context); resources.verifyCopied(context); resources.verifyInputs(); };
+}
+
 module.exports = config;
