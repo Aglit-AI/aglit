@@ -10,6 +10,12 @@ export const HOST_RELEASE_REPO = 'https://github.com/Aglit-AI/host-app-release';
 const configuredReleaseRepo = process.env.AGLIT_PUBLIC_RELEASE_URL;
 const releaseRepository = () => publicReleaseUrl('host-app', configuredReleaseRepo);
 const MAX_METADATA_BYTES = 5 * 1024 * 1024;
+// Reviewed decimal reserve applies to new allocation, never existing checksum reads.
+const DOWNLOAD_RESERVE_BYTES=10_000_000_000;
+function downloadCapacity(directory:string,additional:number){
+  const stat=fs.statfsSync(directory),free=stat.bavail*stat.bsize;
+  if(!Number.isSafeInteger(additional)||additional<0||!Number.isSafeInteger(free)||free<DOWNLOAD_RESERVE_BYTES+additional)throw Error('Host update download capacity unavailable');
+}
 type Asset = { name: string; size: number; browser_download_url: string; digest?: string };
 type Release = { tag_name: string; draft: boolean; prerelease: boolean; name?: string; published_at?: string; assets: Asset[] };
 
@@ -153,6 +159,7 @@ export function startHostReleasePolling(deps:{
     try { await verify(file,asset); }
     catch(error) {
       if((error as NodeJS.ErrnoException).code!=='ENOENT')throw error;
+      downloadCapacity(release,asset.size);
       const partial=path.join(release,'.download-'+randomUUID());
       try {
         const response=await fetch(hostReleaseAssetUrl(receipt.version,asset.name,selectedRepository()),{
@@ -166,7 +173,7 @@ export function startHostReleasePolling(deps:{
           for(;;){
             const {value,done}=await reader.read();if(done)break;
             size+=value.length;if(size>asset.size)throw Error('Public Host download exceeds declared size');
-            for(let offset=0;offset<value.length;){const result=await output.write(value,offset,value.length-offset);if(!result.bytesWritten)throw Error('Host download write incomplete');offset+=result.bytesWritten;}
+            for(let offset=0;offset<value.length;){downloadCapacity(release,value.length-offset);const result=await output.write(value,offset,value.length-offset);if(!result.bytesWritten)throw Error('Host download write incomplete');offset+=result.bytesWritten;}
           }
           await output.sync();
         } finally { await output.close();await reader.cancel(); }

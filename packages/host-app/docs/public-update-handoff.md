@@ -10,7 +10,10 @@ receipt. It is extracted once into the original user's private
 `host-generations/<source>` directory. Inventory, CRC, archive hashes, expanded
 bounds, canonical paths, private owner/ACLs, source marker and native publisher
 are admitted before execution. The reviewed 10,000,000,000-byte reserve is required in
-addition to expansion space. Partial preparation is retained, never overwritten.
+addition to expansion space. A new download separately admits that reserve plus
+the exact ZIP size before allocation and rechecks the floor before each write.
+Existing cached checksum reads do not claim allocation headroom. Partial
+preparation is retained, never overwritten.
 An internal `managed-existing-vm` package is never relabelled as a full public
 Host release. Unsigned Windows packages do not satisfy warm publisher admission.
 
