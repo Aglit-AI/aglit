@@ -4,6 +4,8 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { spawn, execFileSync } = require('node:child_process');
 const { DatabaseSync } = require('node:sqlite');
+const { parsePackageCdReport } = require('../src/package-cd-report.cjs');
+const { resolveCloudflareDeployToken } = require('../../../scripts/deploy/cloudflare-deploy-auth.cjs');
 const { nativePackageManager } = require('../../../scripts/deploy/native-package-manager.cjs');
 
 function object(value, keys, label) {
@@ -11,19 +13,24 @@ function object(value, keys, label) {
 }
 function configAt(file) {
   const config = JSON.parse(fs.readFileSync(file, 'utf8'));
-  object(config, ['branch', 'stateDirectory', 'intervalSeconds', 'targets'], 'CD config');
+  object(config, ['branch', 'stateDirectory', 'intervalSeconds', 'targets', 'report'], 'CD config');
   if (!/^[A-Za-z0-9][A-Za-z0-9._/-]*$/.test(config.branch || '') || !path.isAbsolute(config.stateDirectory || '') || !Array.isArray(config.targets) || !config.targets.length) throw Error('Set branch, absolute stateDirectory and targets');
   if (!Number.isInteger(config.intervalSeconds) || config.intervalSeconds < 15 || config.intervalSeconds > 3600) throw Error('intervalSeconds must be 15–3600');
+  if (config.report !== undefined) {
+    object(config.report, ['accountId', 'namespaceId', 'key'], 'CD report config');
+    if (Object.values(config.report).some(value => typeof value !== 'string') || !/^[a-f0-9]{32}$/.test(config.report.accountId || '') || !/^[a-f0-9]{32}$/.test(config.report.namespaceId || '') || !/^package-cd:[a-z0-9][a-z0-9-]{0,63}$/.test(config.report.key || '')) throw Error('Invalid package CD report destination');
+  }
+  if (config.targets.length > 32) throw Error('At most 32 package targets');
   const ids = new Set(), directories = new Set();
   for (const target of config.targets) {
     object(target, ['id', 'directory', 'package', 'stages', 'platform', 'inputs', 'buildScript'], 'CD target');
-    if (!/^[a-z0-9][a-z0-9-]*$/.test(target.id || '') || ids.has(target.id)) throw Error('Target IDs must be unique lowercase names');
+    if (!/^[a-z0-9][a-z0-9-]{0,63}$/.test(target.id || '') || ids.has(target.id)) throw Error('Target IDs must be unique lowercase names');
     if (!path.isAbsolute(target.directory || '') || directories.has(path.resolve(target.directory))) throw Error('Each target needs its own absolute source directory');
     if (!/^packages\/[a-z0-9-]+(?:\/[a-z0-9-]+)?$/.test(target.package || '')) throw Error('Invalid package directory');
     if (target.buildScript !== undefined && (typeof target.buildScript !== 'string' || !/^[a-z0-9][a-z0-9:-]*$/.test(target.buildScript))) throw Error('buildScript must name one package script');
     if (target.platform && !['darwin', 'win32', 'linux'].includes(target.platform)) throw Error('Invalid target platform');
     if (target.inputs !== undefined && (!Array.isArray(target.inputs) || target.inputs.some(input => typeof input !== 'string' || !/^[A-Za-z0-9._/-]+$/.test(input) || input.startsWith('/') || input.split('/').includes('..')))) throw Error('inputs must be repository-relative paths');
-    if (!Array.isArray(target.stages) || !target.stages.length || new Set(target.stages).size !== target.stages.length || target.stages.some(stage => !/^[a-z0-9][a-z0-9-]*$/.test(stage))) throw Error('Set unique deploy stages; use default for deploy');
+    if (!Array.isArray(target.stages) || !target.stages.length || target.stages.length > 16 || new Set(target.stages).size !== target.stages.length || target.stages.some(stage => !/^[a-z0-9][a-z0-9-]{0,63}$/.test(stage))) throw Error('Set unique deploy stages; use default for deploy');
     ids.add(target.id); directories.add(path.resolve(target.directory));
   }
   return config;
@@ -67,8 +74,29 @@ function affected(directory, packagePath, previous, current, extraInputs = []) {
   include([...packages.values()].find(entry => entry.path === packagePath));
   return changed.some(file => included.size === 0 || [...included, ...extraInputs].some(prefix => file === prefix || file.startsWith(`${prefix.replace(/\/$/, '')}/`)) || file.startsWith('scripts/') || /^(package.json|pnpm-lock.yaml|pnpm-workspace.yaml|nx.json|tsconfig[^/]*|\.npmrc)$/.test(file));
 }
+async function publishReport(config) {
+  if (!config.report) return;
+  // Reporting is best effort: no reporting error may alter or replay a release.
+  try {
+    const targets = config.targets.filter(target => !target.platform || target.platform === process.platform).map(target => {
+      const file = path.join(config.stateDirectory, target.id + '.json');
+      const state = fs.existsSync(file) ? JSON.parse(fs.readFileSync(file, 'utf8')) : {};
+      const pkg = JSON.parse(fs.readFileSync(path.join(target.directory, target.package, 'package.json'), 'utf8'));
+      const value = { id: target.id, packageName: pkg.name, phase: state.phase || 'not-run', completedStages: state.completedStages || [] };
+      for (const [output, input] of Object.entries({sourceCommit:'sha',deployedCommit:'deployedSha',observedCommit:'observedSha',stage:'stage',startedAt:'startedAt',completedAt:'completedAt',failedAt:'failedAt',checkedAt:'checkedAt'})) if (state[input] !== undefined) value[output] = state[input];
+      return value;
+    });
+    const body = JSON.stringify(parsePackageCdReport(JSON.stringify({ reportedAt: new Date().toISOString(), intervalSeconds: config.intervalSeconds, targets })));
+    const token = resolveCloudflareDeployToken({ execute: (command, args, options) => execFileSync(command, args, { ...options, timeout: 2000 }) });
+    const { accountId, namespaceId, key } = config.report;
+    const response = await fetch('https://api.cloudflare.com/client/v4/accounts/' + accountId + '/storage/kv/namespaces/' + namespaceId + '/values/' + encodeURIComponent(key), {method:'PUT',headers:{Authorization:'Bearer ' + token,'Content-Type':'application/json'},body,signal:AbortSignal.timeout(3000)});
+    await response.body?.cancel();
+    if (!response.ok) throw Error('Report rejected');
+  } catch { console.error('Package CD status report unavailable; release progress is unchanged.'); }
+}
 async function release(config, target, retry, stopped) {
   const statusFile = path.join(config.stateDirectory, `${target.id}.json`);
+  const save = async () => { write(statusFile, state); await publishReport(config); };
   let state = fs.existsSync(statusFile) ? JSON.parse(fs.readFileSync(statusFile, 'utf8')) : {};
   const buildScript = target.buildScript ?? 'build';
   // Preserve existing default-build receipts while binding alternate builds to their script.
@@ -92,10 +120,10 @@ async function release(config, target, retry, stopped) {
   const changed = state.signature !== signature || affected(directory, target.package, state.deployedSha, sha, target.inputs);
   if (!resuming && !retry && !changed) {
     state = { ...state, observedSha: sha, signature, phase: 'idle', checkedAt: new Date().toISOString() };
-    write(statusFile, state); return;
+    await save(); return;
   }
-  if (!resuming) state = { id: target.id, package: target.package, sha, signature, deployedSha: state.deployedSha, completedStages: [], phase: 'building', startedAt: new Date().toISOString() };
-  write(statusFile, state);
+  if (!resuming) state = { id: target.id, package: target.package, sha, signature, deployedSha: state.deployedSha, completedAt: state.completedAt, completedStages: [], phase: 'building', startedAt: new Date().toISOString() };
+  await save();
   try {
     if (!resuming) {
       // pnpm's persistent store handles dependency caching without a second cache protocol.
@@ -103,22 +131,22 @@ async function release(config, target, retry, stopped) {
       if (stopped()) return;
       console.log(`${target.id}: ${buildScript} ${sha}`);
       await run(directory, ['--dir', target.package, 'run', buildScript], sha);
-      state.phase = 'ready'; write(statusFile, state);
+      state.phase = 'ready'; await save();
     }
     if (git(directory, ['rev-parse', 'HEAD']) !== sha) throw Error('Source commit changed during build');
     for (const stage of target.stages) {
       if (state.completedStages.includes(stage)) continue;
       if (stopped()) return;
-      state.phase = 'deploying'; state.stage = stage; write(statusFile, state);
+      state.phase = 'deploying'; state.stage = stage; await save();
       console.log(`${target.id}: deploy ${stage} ${sha}`);
       await run(directory, ['--dir', target.package, 'run', stage === 'default' ? 'deploy' : `deploy:${stage}`], sha);
-      state.completedStages.push(stage); state.phase = 'ready'; write(statusFile, state);
+      state.completedStages.push(stage); state.phase = 'ready'; await save();
     }
     state = { ...state, phase: 'idle', deployedSha: sha, observedSha: sha, completedAt: new Date().toISOString() };
-    delete state.error; delete state.stage; write(statusFile, state);
+    delete state.error; delete state.stage; await save();
   } catch (error) {
     state.phase = state.phase === 'deploying' ? 'attention' : 'build-failed';
-    state.error = error.message; state.failedAt = new Date().toISOString(); write(statusFile, state);
+    state.error = error.message; state.failedAt = new Date().toISOString(); await save();
     throw error;
   }
 }
@@ -154,10 +182,11 @@ async function main() {
         try { await release(config, target, options['--retry'] === target.id, () => stopping); }
         catch (error) { failed = true; console.error(`${target.id}: ${error.message}`); }
       }
+      await publishReport(config);
       if (!options['--watch']) { if (failed) process.exitCode = 1; break; }
       for (let seconds = 0; seconds < config.intervalSeconds && !stopping; seconds++) await new Promise(resolve => setTimeout(resolve, 1000));
     } while (!stopping);
   } finally { lock.close(); }
 }
 if (require.main === module) main().catch(error => { console.error(error.message); process.exitCode = 1; });
-module.exports = { configAt, affected };
+module.exports = { configAt, affected, publishReport };

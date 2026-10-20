@@ -193,6 +193,14 @@ export interface GeneratedPublicApiRoutes {
   "listenerCapability": string;
 };
   };
+  '/pipeline/package-cd': {
+    input: {
+  "key"?: string;
+};
+    output: {
+  "report": components['schemas']['PipelinePackageCdReport'] | null;
+};
+  };
   '/pipeline/runner': {
     input: components['schemas']['PipelineRunnerRequest'];
     output: Record<string, unknown>;
@@ -951,6 +959,14 @@ export const GENERATED_PUBLIC_API_ROUTE_SPECS = {
   },
   '/pipeline/native-recovery-capabilities': {
     pathTemplate: '/pipeline/native-recovery-capabilities',
+    method: 'GET',
+    methods: ["GET"],
+    target: 'api',
+    responseKind: 'json',
+    requestBodyKeys: null,
+  },
+  '/pipeline/package-cd': {
+    pathTemplate: '/pipeline/package-cd',
     method: 'GET',
     methods: ["GET"],
     target: 'api',

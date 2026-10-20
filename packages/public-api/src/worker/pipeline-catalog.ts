@@ -54,7 +54,7 @@ const packageSummaries:Record<string,string>={
 };
 
 /** Closed shell paths only; API and authorization routes keep their namespace. */
-export const pipelinePageRoutes=pipelineFlows.flatMap(flow=>(flow.packages??[]).map((pkg,index)=>{const name=pkg.pageName??packageName(pkg.packageName);return {name,description:packageSummaries[name]??'',path:'/'+name,aliases:index===0&&flow.id!==name?['/'+flow.id]:[]};}));
+export const pipelinePageRoutes=pipelineFlows.flatMap(flow=>(flow.packages??[]).map((pkg,index)=>{const name=pkg.pageName??packageName(pkg.packageName);return {name,description:packageSummaries[name]??'',releasePackageName:pkg.deploymentTarget?pkg.packageName:flow.packages?.[0]?.packageName,path:'/'+name,aliases:index===0&&flow.id!==name?['/'+flow.id]:[]};}));
 export function canonicalPipelinePagePath(path:string):string|null {
   if(path==='/'||path==='/pipeline')return '/';
   const normalized=path.endsWith('/')?path.slice(0,-1):path;
