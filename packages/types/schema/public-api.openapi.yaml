@@ -5559,13 +5559,13 @@ components:
         buildCurrent: { $ref: '#/components/schemas/PipelinePackageCdBuildState' }
         retainedFailure: { $ref: '#/components/schemas/PipelinePackageCdRetainedFailure' }
     PipelinePackageCdBlocker:
-      description: Fixed public reason for a currently blocked step. Raw command errors and provider responses remain private. App Store prerequisite reasons apply only to iOS production; an existing review is a normal wait.
+      description: Fixed public reason for a currently blocked step. Raw command errors and provider responses remain private. App Store prerequisite reasons apply only to iOS production; store rejection requires an exact source-bound mobile candidate. An existing review is a normal wait.
       type: object
       additionalProperties: false
       required: [stage, reason]
       properties:
         stage: { type: string, pattern: '^[a-z0-9][a-z0-9-]{0,63}$' }
-        reason: { type: string, enum: [command-failed, app-store-version-ahead, app-store-unavailable] }
+        reason: { type: string, enum: [command-failed, app-store-version-ahead, app-store-unavailable, store-rejected] }
     PipelinePackageCdMobileRelease:
       type: object
       additionalProperties: false

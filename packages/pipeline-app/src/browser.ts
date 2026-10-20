@@ -103,6 +103,7 @@ export function pipelineBrowser(pageRoutes: PipelinePageRoute[], management: typ
   }
   function stepBlocker(target?: Target) {
     const blocker = target?.blocker;
+    if (target && blocker?.reason === 'store-rejected' && !['building', 'deploying', 'build-failed'].includes(target.phase)) return blocker;
     return target && blocker && ['waiting', 'paused', 'attention', 'build-failed'].includes(target.phase) && !target.completedStages.includes(blocker.stage) ? blocker : undefined;
   }
   function blockerMessage(blocker: NonNullable<Target['blocker']>) {
@@ -110,11 +111,13 @@ export function pipelineBrowser(pageRoutes: PipelinePageRoute[], management: typ
       'command-failed': 'The package command failed. Its saved source and build are retained.',
       'app-store-version-ahead': 'The iOS candidate version is not newer than the App Store version.',
       'app-store-unavailable': 'The App Store production prerequisite could not be verified.',
+      'store-rejected': 'The store rejected this exact candidate.',
     }[blocker.reason];
   }
   function deploymentStatus(target: Target, stage: string) {
     if (!fresh(target.owner)) return 'Unknown';
-    if (stepBlocker(target)?.stage === stage) return 'Blocked';
+    const blocker = stepBlocker(target);
+    if (blocker?.stage === stage && blocker.reason !== 'store-rejected') return 'Blocked';
     if (target.completedStages.includes(stage) || target.phase === 'idle' && target.deployedCommit === target.sourceCommit && target.deployedCommit) return 'Deployed';
     if (target.phase === 'deploying' && target.stage === stage) return 'Deploying';
     if (target.phase === 'attention' && target.stage === stage) return 'Blocked';
@@ -518,7 +521,7 @@ export function pipelineBrowser(pageRoutes: PipelinePageRoute[], management: typ
           if (!capability) setup(platform.name + ': verified production continuation has not been reported for this source.');
           else if (capability.productionSupported !== true) setup(platform.name + ': this source has no verified production continuation. Preserve its existing upload.');
           const review = candidateReview(platform.productionResource, target);
-          if (review.matched && review.store?.state === 'rejected') { failedStep = true; blockers.push(platform.name + ': the store rejected this exact candidate.' + (review.store.reason ? ' ' + review.store.reason : '')); }
+          if (review.matched && review.store?.state === 'rejected' && stepBlocker(target)?.reason !== 'store-rejected') { failedStep = true; blockers.push(platform.name + ': the store rejected this exact candidate.' + (review.store.reason ? ' ' + review.store.reason : '')); }
         }
       } else {
         if (owned.length !== 1) { setup(name + ': ' + (owned.length ? 'one unambiguous package target is required.' : 'package target is not configured.')); continue; }
