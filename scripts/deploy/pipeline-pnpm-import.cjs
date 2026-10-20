@@ -1,6 +1,6 @@
 'use strict';
 const fs=require('node:fs'),path=require('node:path'),crypto=require('node:crypto');
-const PROTOCOL='aglit-darwin-pnpm-clone-v2';
+const PROTOCOL='aglit-darwin-pnpm-clone-v3';
 const present=file=>{try{fs.lstatSync(file);return true;}catch(error){if(error.code==='ENOENT')return false;throw error;}};
 function packageImportMethod(packageName,platform=process.platform){
  // CoW clones have separate writable inodes, unlike store hardlinks. Explicit
@@ -12,7 +12,7 @@ function directory(file){
  const s=fs.lstatSync(file);
  if(!s.isDirectory()||s.isSymbolicLink()||fs.realpathSync(file)!==file||s.uid!==process.getuid()||s.mode&0o077)throw Error('Private native dependency state required');
 }
-function nativeSharingPending(modules){
+function graphSharingPending(modules){
  if(typeof modules!=='string'||!path.isAbsolute(modules)||path.resolve(modules)!==modules)throw Error('Canonical native dependency graph required');
  if(!present(modules))return false;
  const graph=fs.lstatSync(modules);
@@ -23,7 +23,7 @@ function nativeSharingPending(modules){
  if(!st.isDirectory()||st.isSymbolicLink()||fs.realpathSync(state)!==state||st.uid!==process.getuid()||st.mode&0o077)throw Error('Unknown native dependency custody protected');
  return present(path.join(state,'pending.json'));
 }
-async function shareNativeDependencies({source,modules,store,revision,jobId,run,authorize,stopped}){
+async function shareNativeGraph({source,modules,store,revision,jobId,run,authorize,stopped},resumeOnly=false){
  if(process.platform!=='darwin')throw Error('Native Mac dependency sharing required');
  if(![source,modules,store].every(p=>typeof p==='string'&&path.isAbsolute(p)&&fs.realpathSync(p)===p)||path.basename(modules)!=='node_modules'||!modules.startsWith(source+path.sep)||path.basename(store)!=='package-store'||path.basename(path.dirname(store))!=='shared'||!/^[a-f0-9]{40}$/.test(revision)||!/^[A-Za-z0-9._-]{1,128}$/.test(jobId))throw Error('Original native dependency identity required');
  const lock=path.join(path.dirname(store),'.package-store-lock/owner.json');
@@ -59,10 +59,43 @@ async function shareNativeDependencies({source,modules,store,revision,jobId,run,
   check();await authorize?.();
   // Use the owner's joined async child path: lease heartbeats and cancellation
   // remain live while native hashing/reference checks run.
-  await run('/usr/bin/python3',[path.join(__dirname,'pipeline-pnpm-native-sharing.py'),file],{cwd:source,timeout:600000});
+  await run('/usr/bin/python3',[path.join(__dirname,'pipeline-pnpm-native-sharing.py'),file,...(resumeOnly?['--resume-only']:[])],{cwd:source,timeout:600000});
   check();await authorize?.();
  }finally{
   if(present(file)&&fs.readFileSync(file).equals(value))fs.unlinkSync(file);
  }
 }
-module.exports={PROTOCOL,packageImportMethod,nativeSharingPending,shareNativeDependencies};
+function workspaceGraphs(source,modules){
+ if(modules!==path.join(source,'node_modules'))return [];
+ const packages=path.join(source,'packages');if(!present(packages))return [];
+ const parent=fs.lstatSync(packages);
+ if(!parent.isDirectory()||parent.isSymbolicLink()||fs.realpathSync(packages)!==packages||parent.uid!==process.getuid()||parent.mode&0o022)throw Error('Original workspace package parent required');
+ const names=fs.readdirSync(packages);if(names.length>128)throw Error('Bounded original workspace package inventory required');
+ return names.sort().flatMap(name=>{
+  const project=path.join(packages,name),entry=fs.lstatSync(project),manifest=path.join(project,'package.json');
+  if(entry.isSymbolicLink())throw Error('Original workspace dependency project required');
+  if(!entry.isDirectory())return [];
+  const graph=path.join(project,'node_modules');if(!present(graph))return [];
+  if(!/^[a-z0-9][a-z0-9._-]*$/.test(name))throw Error('Unknown workspace dependency graph protected');
+  if(!entry.isDirectory()||entry.isSymbolicLink()||fs.realpathSync(project)!==project||entry.uid!==process.getuid()||entry.mode&0o022||!present(manifest))throw Error('Original workspace dependency project required');
+  return [graph];
+ });
+}
+function nativeSharingPending(modules){
+ if(graphSharingPending(modules))return true;
+ return workspaceGraphs(path.dirname(modules),modules).some(graphSharingPending);
+}
+async function shareNativeDependencies(options){
+ // Resolve every known graph checkpoint before a full pass can exhaust its
+ // budget. Completion still requires visiting the root and each workspace graph.
+ const graphs=[options.modules,...workspaceGraphs(options.source,options.modules)];
+ for(const modules of graphs)if(graphSharingPending(modules))await shareNativeGraph({...options,modules},true);
+ // pnpm's hoisted layout also installs private dependencies below packages/*.
+ // Preserve the one original source/store owner while admitting each exact graph.
+ for(const modules of graphs)await shareNativeGraph({...options,modules});
+}
+async function resumeNativeDependencies(options){
+ if(!graphSharingPending(options.modules))throw Error('Original pending graph custody required');
+ await shareNativeGraph(options,true);
+}
+module.exports={PROTOCOL,packageImportMethod,nativeSharingPending,shareNativeDependencies,resumeNativeDependencies};

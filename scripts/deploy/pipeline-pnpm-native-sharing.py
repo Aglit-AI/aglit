@@ -128,10 +128,10 @@ def private_file(path, maximum):
         os.close(fd)
 
 
-def capture(args, timeout, maximum):
+def capture(args, timeout, maximum, env=None):
     # Drain both pipes with a hard byte bound, and always join the exact native
     # child, including cancellation and incomplete native-inventory outcomes.
-    process = subprocess.Popen(args, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+    process = subprocess.Popen(args, stdout=subprocess.PIPE, stderr=subprocess.PIPE, env=env)
     buffers, limit = [bytearray(), bytearray()], min(DEADLINE, time.monotonic() + timeout)
     selector = selectors.DefaultSelector()
     try:
@@ -188,7 +188,9 @@ def native_closed(root):
 
 def main():
     global DEADLINE
-    require(sys.platform == 'darwin' and len(sys.argv) == 2, 'Original native importer invocation required')
+    resume_only = len(sys.argv) == 3 and sys.argv[2] == '--resume-only'
+    require(sys.platform == 'darwin' and (len(sys.argv) == 2 or resume_only),
+            'Original native importer invocation required')
     signal.signal(signal.SIGINT, stop)
     signal.signal(signal.SIGTERM, stop)
     DEADLINE = time.monotonic() + 540
@@ -207,16 +209,34 @@ def main():
             and modules.name == 'node_modules' and modules.is_relative_to(source)
             and not source.is_relative_to(store) and not store.is_relative_to(source),
             'Confined original source graph and canonical package store required')
-    # Only the canonical root or host projection, never an arbitrary source subtree.
+    # Only the canonical root, a frozen workspace package, or the host projection.
     rel = modules.relative_to(source).parts
-    require(rel == ('node_modules',) or len(rel) == 4 and rel[:2] == ('node_modules', '.pipeline-host-projects')
+    workspace_graph = (len(rel) == 3 and rel[0] == 'packages' and rel[2] == 'node_modules'
+                       and re.fullmatch(r'[a-z0-9][a-z0-9._-]*', rel[1]))
+    require(rel == ('node_modules',) or workspace_graph
+            or len(rel) == 4 and rel[:2] == ('node_modules', '.pipeline-host-projects')
             and re.fullmatch(r'[a-f0-9]{64}', rel[2]), 'Canonical dependency graph required')
+    if workspace_graph:
+        project = source / 'packages' / rel[1]
+        canonical(source / 'packages')
+        canonical(project)
+        manifest = project / 'package.json'
+        canonical(manifest, False)
+        require(manifest.stat().st_nlink == 1 and 0 < manifest.stat().st_size <= 1024**2,
+                'Bounded original workspace manifest required')
+        original_manifest = manifest.read_bytes()
+        frozen = capture(['/usr/bin/git', '-C', str(source), 'show',
+                          v['revision'] + ':packages/' + rel[1] + '/package.json'], 15, 1024**2,
+                         env={**os.environ, 'GIT_NO_LAZY_FETCH': '1', 'GIT_OPTIONAL_LOCKS': '0',
+                              'GIT_TERMINAL_PROMPT': '0'})
+        require(frozen.returncode == 0 and not frozen.stderr and frozen.stdout == original_manifest,
+                'Frozen original workspace dependency project required')
     lock = store.parent / '.package-store-lock/owner.json'
     owner_raw = private_file(lock, 16384)
     owner = json.loads(owner_raw)
     require(owner.get('pid') == os.getppid() and owner.get('jobId') == v['jobId'],
             'Original live shared-store lock required')
-    metadata = modules / '.modules.yaml'
+    metadata = (source / 'node_modules' if workspace_graph else modules) / '.modules.yaml'
     canonical(metadata, False)
     require(metadata.stat().st_size <= 4 * 1024**2, 'Bounded pnpm metadata required')
     metadata_raw = metadata.read_bytes()
@@ -483,6 +503,7 @@ def main():
 
     guard()
     native_closed(modules)
+    require(not resume_only or os.path.lexists(pending), 'Original pending graph custody required')
     if os.path.lexists(pending):
         old_raw = private_file(pending, 16384)
         old = json.loads(old_raw)
@@ -492,7 +513,18 @@ def main():
                 'Unknown or legacy interrupted sharing intent protected')
         share(old['relative'], old, old_raw)
         require(not pending.exists(), 'Interrupted sharing unresolved; original graph protected')
+    if resume_only:
+        guard()
+        native_closed(modules)
+        require(metadata.read_bytes() == metadata_raw, 'Original pnpm graph metadata changed')
+        # Settling one exact intent does not attest that the full graph was shared.
+        print(json.dumps({'kind': 'aglit-pnpm-native-sharing-resume-v2', 'identity': identity,
+                          'at': time.time(), 'totals': totals, 'resolvedPending': True,
+                          'complete': False, 'introducedSharedWritableFiles': False}))
+        return
+    payloads = []
     for parent, dirs, files in os.walk(modules, followlinks=False):
+        guard()
         totals['directories'] += 1
         require(totals['directories'] <= 50000, 'Bounded dependency directory count required')
         require(len(Path(parent).relative_to(modules).parts) <= 64, 'Bounded dependency depth required')
@@ -508,7 +540,13 @@ def main():
                     'Bounded original dependency graph required')
             if path == metadata or not stat.S_ISREG(s.st_mode):
                 continue
-            share(str(path.relative_to(modules)))
+            payloads.append((s.st_size, str(path.relative_to(modules))))
+    # A legacy graph can contain hundreds of thousands of tiny files. Reclaim
+    # its large private binaries before the bounded pass spends time on them.
+    # The same per-file held-hash, native metadata and durable intent guards apply.
+    for _, relative in sorted(payloads, key=lambda row: (-row[0], row[1])):
+        guard()
+        share(relative)
     guard()
     native_closed(modules)
     require(metadata.read_bytes() == metadata_raw, 'Original pnpm graph metadata changed')

@@ -813,6 +813,17 @@ its own exact interrupted intent. Keep external active archive owners in control
 of adoption. Never report a merged policy as live fleet enforcement or sum nominal
 dependency sizes as reclaimed bytes. See Pipeline storage lifecycle for the API.
 
+A root-only CAS pass misses pnpm's package-local `packages/*/node_modules` graphs.
+The v3 importer admits those exact owned package directories against their frozen
+Git manifests and the original root install metadata, under the same source/store
+custody. Root admission must also detect a pending package-local sharing intent;
+never start package-manager writes over one. Preserve the original host projection
+profile and native metadata/held-hash recovery guards. Inventory within the same
+bounds before sharing large payloads first, so tiny files cannot consume the entire
+pass before the private runtime binaries are reached. Verify the actual source,
+per-graph completion and filesystem free bytes; a protocol bump alone is not adoption.
+
+
 
 A successful-hourly timestamp kept only in listener memory does not bound failed
 maintenance. Agle's long failed routine pass could become eligible again
