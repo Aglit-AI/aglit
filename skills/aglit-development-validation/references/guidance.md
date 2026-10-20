@@ -194,22 +194,21 @@ Preserve the source's single-project YAML layout: a leading `---` denotes an
 environment document to pnpm. A serializer-added marker can hide the project
 lockfile. See the [official lockfile layout](https://github.com/pnpm/pnpm/blob/main/pnpm/docs/lockfile.md).
 
-Finite build/check work uses the shared low-resource queue with CPU-based concurrency. Available memory and kernel pressure do not reject new jobs or impose a pre-start memory wait. Deploys retain their shared heavy-work lease, startup cleanup, lower scheduling priority and build worker caps. The low-resource runner lowers priority without suspending process groups.
+Independent build/check commands start concurrently. The compatibility wrappers retain process-tree custody, lower scheduling priority and build worker caps, without a machine-wide lease, finite slot queue or CPU admission wait. Legacy serialization environment flags do not restore that queue. Keep source/dependency/output directories isolated. Shared mutable stores, destructive maintenance and device activation retain their own ownership checks; build concurrency does not authorize changing live traffic.
 
 Swap occupancy alone is historical and does not establish active thrashing: compare swap-in/out counters over a bounded interval and inspect current memory pressure. Do not purge swap, restart Chrome or kill serving processes to lower a number.
 
 Prebuilds default to serial on hosts with at most 16 GiB RAM; `AGLIT_SERIAL_PREBUILD=0` is an explicit opt-out. Prebuild generates interfaces but the main build compiles the API once afterward. Dependency/build caches are preserved; use `AGLIT_CLEAN_BUILD_CACHE=1` only for an identified cache problem. Prefer the smallest component build, including the supervisor-only build when appropriate.
 
-Desktop prebuild, shared-dependency builds and standard API/UI/Electron build commands enter the shared queue automatically. Nested commands inherit the existing lease. Raw targets are implementation details for an already-governed release owner; running raw targets directly bypasses the queue.
+Desktop prebuild, shared-dependency builds and standard API/UI/Electron build commands keep their supported wrappers. Each independent invocation owns its custody record; nested commands inherit verified process ownership without blocking other invocations. Raw targets must still preserve source provenance and the release authorization boundary.
 
-For a signed app-only build waiting on Apple notarization, release its heavy-build
-lease through the existing `AGLIT_HEAVY_DEPLOY_RELEASE_SIGNAL_PATH` protocol only
-after the upload has a real submission ID and native inspection proves no local
-packaging/signing child remains. Recheck the exact lease PID, label and checkout
-immediately before requesting release. Preserve the notarization process; do not
-kill a waiter or remove another owner's lock. Archive/DMG work needs its own lease.
-Unlock an approved existing signing keychain after queue admission, immediately
-before the signing stage, so waiting does not consume its unlocked interval.
+An older frozen app-only build may still expose the existing
+`AGLIT_HEAVY_DEPLOY_RELEASE_SIGNAL_PATH` protocol while waiting on Apple
+notarization. Release only that exact owned record after a real submission ID
+and native confirmation that packaging/signing children settled. New independent
+build records do not exclude other builds. Preserve the notarization process and
+never remove another owner's lock. Unlock an approved existing signing keychain
+immediately before signing, preserving native credential prompts.
 The Electron build flag is exactly `AGLIT_SKIP_ELECTRON_TYPE_CHECK=1`; do not use
 `AGLIT_SKIP_ELECTRON_TYPECHECK`, which silently leaves the broad typecheck enabled.
 

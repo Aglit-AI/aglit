@@ -26,6 +26,14 @@ without starting anything with
 
 ## Pipeline compilation caches
 
+Independent build commands start concurrently. The compatibility wrappers keep
+owned process records and lower scheduling priority without a shared build lease
+or finite slot queue. Standalone desktop `--build-only` / `--local-only` commands
+use a stable external workspace per real source checkout; Pipeline keeps its
+explicit isolated lane. Commands sharing the same mutable checkout/output still
+coordinate ownership. Real rollout, shared-store mutation and destructive
+maintenance retain their scoped protection.
+
 Pipeline builds and resource releases use an empty job-local Nx cache plus a
 private persistent tier under `<artifact root>/cache/durable-nx-v1/<platform>-<arch>`.
 Nx 22.7.1's native local cache deletes records after seven days regardless of its
