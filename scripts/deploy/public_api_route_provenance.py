@@ -4,6 +4,8 @@ The trusted parent supplies the two fixed, immutable release-source blobs. No
 source command, URL, caller catalog or filesystem lookup is accepted here. Only
 the original developer-profile finding span can be masked; no route prefix,
 member, directory, email, encoded view or arbitrary file URI is exempted.
+The fixed main bundle and compiled first-party API JavaScript paths only select
+this proof; every byte outside a proven finding remains subject to scanning.
 """
 import hashlib
 import re
@@ -12,6 +14,9 @@ SOURCE_PATHS = ('packages/types/schema/api.openapi.yaml',
                 'packages/types/schema/public-api.openapi.yaml')
 _MEMBERS = {'mac': 'Contents/Resources/app.asar.unpacked/dist-electron/desktop-app/electron/main.js',
             'win': 'resources/app.asar.unpacked/dist-electron/desktop-app/electron/main.js'}
+_API_ROOTS = {'mac': 'Contents/Resources/app.asar.unpacked/',
+              'win': 'resources/app.asar.unpacked/'}
+_API_MODULE = re.compile(r'dist-electron/desktop-app/api/src/(?:[A-Za-z0-9_-]+/)*[A-Za-z0-9_-]+\.js')
 _PATH = re.compile(rb'  (/[A-Za-z0-9_./{}:-]{1,1024}):[ \t]*$')
 _METHOD = re.compile(rb'    (get|head|post|put|patch|delete|options|trace):[ \t]*$')
 _USER_API_ROOT = re.compile(rb'^/(?:api/)?users/(?:me|auth|oauth)/')
@@ -77,8 +82,17 @@ class Provenance:
         self._catalog = hashlib.sha256(b''.join(hashlib.sha256(blobs[name]).digest()
                                                for name in SOURCE_PATHS)).hexdigest()
 
+    def applies(self, member, platform):
+        if platform not in _MEMBERS or type(member) is not str or len(member) > 2048:
+            return False
+        if member == _MEMBERS[platform]:
+            return True
+        logical = member.removeprefix(_API_ROOTS[platform])
+        return (_API_MODULE.fullmatch(logical) is not None
+                and 'node_modules' not in logical.split('/'))
+
     def prove(self, member, body, start, end, category, platform):
-        if (platform not in _MEMBERS or member != _MEMBERS[platform]
+        if (not self.applies(member, platform)
                 or category != 'developer-profile' or type(body) is not bytes
                 or not 0 < len(body) <= 64 * 1024**2
                 or type(start) is not int or type(end) is not int
