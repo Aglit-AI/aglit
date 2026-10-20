@@ -1,12 +1,28 @@
 'use strict';
 // Shared closed public shape. Never admit runner paths, logs, signatures or errors.
-const phases = ['not-run', 'idle', 'building', 'ready', 'deploying', 'build-failed', 'attention'];
+const phases = ['not-run', 'idle', 'building', 'ready', 'deploying', 'paused', 'waiting', 'build-failed', 'attention'];
 const name = /^[a-z0-9][a-z0-9-]{0,63}$/;
 const commit = /^[a-f0-9]{40}$/;
 const times = ['startedAt', 'completedAt', 'failedAt', 'checkedAt'];
-const fields = ['id', 'packageName', 'phase', 'completedStages', 'sourceCommit', 'deployedCommit', 'observedCommit', 'stage', ...times];
+const fields = ['id', 'packageName', 'phase', 'completedStages', 'sourceCommit', 'deployedCommit', 'observedCommit', 'stage', 'stages', 'gateObservations', ...times];
 const closed = (value, keys) => value && typeof value === 'object' && !Array.isArray(value) && Object.keys(value).every(key => keys.includes(key));
 const timestamp = value => typeof value === 'string' && value.length <= 32 && /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,3})?Z$/.test(value) && Number.isFinite(Date.parse(value));
+function packageCdGateKey(key, targetId, stage) {
+  if (typeof key !== 'string' || !/^package-cd:[a-z0-9][a-z0-9-]{0,63}$/.test(key) || typeof targetId !== 'string' || !name.test(targetId) || typeof stage !== 'string' || !name.test(stage)) throw Error('Invalid package CD gate scope');
+  return 'package-cd-gate:' + key.slice('package-cd:'.length) + ':' + targetId + ':' + stage;
+}
+function parsePackageCdGate(text) {
+  if (text === null) return { revision: 0, enabled: true };
+  if (typeof text !== 'string' || text.length > 1024) throw Error('Invalid package CD gate');
+  const value = JSON.parse(text);
+  if (!closed(value, ['revision', 'enabled', 'updatedAt']) || !Number.isSafeInteger(value.revision) || value.revision < 1 || value.revision >= Number.MAX_SAFE_INTEGER || typeof value.enabled !== 'boolean' || !timestamp(value.updatedAt)) throw Error('Invalid package CD gate');
+  return value;
+}
+function parsePackageCdGateChange(value) {
+  if (!closed(value, ['key', 'targetId', 'stage', 'expectedRevision', 'enabled']) || !Number.isSafeInteger(value.expectedRevision) || value.expectedRevision < 0 || value.expectedRevision >= Number.MAX_SAFE_INTEGER - 1 || typeof value.enabled !== 'boolean') throw Error('Invalid package CD gate change');
+  packageCdGateKey(value.key, value.targetId, value.stage);
+  return value;
+}
 function parsePackageCdReport(text) {
   if (typeof text !== 'string' || text.length > 65536) throw Error('Invalid package CD report');
   const report = JSON.parse(text);
@@ -14,6 +30,11 @@ function parsePackageCdReport(text) {
   const ids = new Set();
   for (const target of report.targets) {
     if (!closed(target, fields) || typeof target.id !== 'string' || !name.test(target.id) || ids.has(target.id) || typeof target.packageName !== 'string' || target.packageName.length > 128 || !/^(?:@[a-z0-9][a-z0-9._-]*\/)?[a-z0-9][a-z0-9._-]*$/.test(target.packageName) || !phases.includes(target.phase) || !Array.isArray(target.completedStages) || target.completedStages.length > 16 || new Set(target.completedStages).size !== target.completedStages.length || target.completedStages.some(stage => typeof stage !== 'string' || !name.test(stage))) throw Error('Invalid package CD target');
+    if (target.stages !== undefined && (!Array.isArray(target.stages) || !target.stages.length || target.stages.length > 16 || new Set(target.stages).size !== target.stages.length || target.stages.some(stage => typeof stage !== 'string' || !name.test(stage)))) throw Error('Invalid package CD stages');
+    if (target.gateObservations !== undefined) {
+      if (!Array.isArray(target.gateObservations) || target.gateObservations.length > 16 || new Set(target.gateObservations.map(gate => gate.stage)).size !== target.gateObservations.length) throw Error('Invalid package CD gate observations');
+      for (const gate of target.gateObservations) if (!closed(gate, ['stage', 'observedAt', 'revision', 'enabled']) || typeof gate.stage !== 'string' || !name.test(gate.stage) || !target.stages?.includes(gate.stage) || !timestamp(gate.observedAt) || (gate.revision === undefined) !== (gate.enabled === undefined) || gate.revision !== undefined && (!Number.isSafeInteger(gate.revision) || gate.revision < 0 || gate.revision >= Number.MAX_SAFE_INTEGER || typeof gate.enabled !== 'boolean')) throw Error('Invalid package CD gate observation');
+    }
     for (const key of ['sourceCommit', 'deployedCommit', 'observedCommit']) if (target[key] !== undefined && (typeof target[key] !== 'string' || !commit.test(target[key]))) throw Error('Invalid package CD commit');
     if (target.stage !== undefined && (typeof target.stage !== 'string' || !name.test(target.stage))) throw Error('Invalid package CD stage');
     for (const key of times) if (target[key] !== undefined && !timestamp(target[key])) throw Error('Invalid package CD timestamp');
@@ -21,4 +42,4 @@ function parsePackageCdReport(text) {
   }
   return report;
 }
-module.exports = { parsePackageCdReport };
+module.exports = { parsePackageCdReport, packageCdGateKey, parsePackageCdGate, parsePackageCdGateChange };

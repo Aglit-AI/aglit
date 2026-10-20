@@ -1,5 +1,5 @@
 import type { KVNamespace } from '@cloudflare/workers-types';
-import { parsePackageCdReport } from '../../../pipeline-app/src/package-cd-report.cjs';
+import { parsePackageCdReport, parsePackageCdGate, parsePackageCdGateChange, packageCdGateKey } from '../../../pipeline-app/src/package-cd-report.cjs';
 import {parseStoreReviewNote} from './pipeline-mobile-stores';
 import { canonicalPipelinePagePath } from './pipeline-catalog';
 import { pipelineRunnerScope } from './pipeline-runner-auth';
@@ -55,10 +55,34 @@ pipelineApp.get('/api/pipeline/package-cd', async c => {
   if (!kv) return c.json({error:'Package status storage unavailable'},503);
   try {
     const text = await kv.get(key);
-    if (text === null) return c.json({report:null});
-    try { return c.json({report:parsePackageCdReport(text)}); }
-    catch { return c.json({report:null}); }
+    if (text === null) return c.json({key,report:null,gates:[]});
+    let report:ReturnType<typeof parsePackageCdReport>;
+    try { report=parsePackageCdReport(text); } catch { return c.json({key,report:null,gates:[]}); }
+    const gates=await Promise.all(report.targets.flatMap(target=>(target.stages||[]).map(async stage=>{
+      try { return {targetId:target.id,stage,available:true,value:parsePackageCdGate(await kv.get(packageCdGateKey(key,target.id,stage)))}; }
+      catch { return {targetId:target.id,stage,available:false}; }
+    })));
+    return c.json({key,report,gates});
   } catch { return c.json({error:'Package status storage unavailable'},503); }
+});
+pipelineApp.post('/api/pipeline/package-cd/gates', async c => {
+  // Parent operator authentication validates session CSRF before this mutation.
+  if(c.req.header('Origin')!==new URL(c.req.url).origin)return c.json({error:'Same-origin gate control required'},403);
+  let input:ReturnType<typeof parsePackageCdGateChange>;
+  try { const text=await c.req.text();if(text.length>2048)throw Error('Too large');input=parsePackageCdGateChange(JSON.parse(text)); }
+  catch { return c.json({error:'Invalid package progression setting'},400); }
+  const kv=(c.env as PipelineEnv & {SCOPED_REMOTE_DEVICES?:KVNamespace}).SCOPED_REMOTE_DEVICES;
+  if(!kv)return c.json({error:'Package gate storage unavailable'},503);
+  try {
+    const report=parsePackageCdReport(await kv.get(input.key) ?? '');
+    if(!report.targets.some(target=>target.id===input.targetId&&target.stages?.includes(input.stage)))return c.json({error:'Target or stage is not declared by this runner'},400);
+    const key=packageCdGateKey(input.key,input.targetId,input.stage),previous=parsePackageCdGate(await kv.get(key));
+    if(previous.revision!==input.expectedRevision)return c.json({error:'Observed setting changed; refresh before editing'},409);
+    const value={revision:previous.revision+1,enabled:input.enabled,updatedAt:new Date().toISOString()};
+    // KV is eventually consistent. This revision check is not an atomic compare-and-swap.
+    await kv.put(key,JSON.stringify(value));
+    return c.json({targetId:input.targetId,stage:input.stage,available:true,value});
+  } catch { return c.json({error:'Package gate storage unavailable'},503); }
 });
 pipelineApp.get('/api/pipeline', c => state(c,'snapshot'));
 pipelineApp.get('/api/pipeline/service-status',c=>state(c,'service-status'));
