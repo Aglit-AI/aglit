@@ -227,7 +227,7 @@ if (buildApiDirectToDistElectron) {
 try {
   const sharedWorkerEntries = [
     'team-access-catalog',
-    'team-access-bootstrap',
+    'team-invitation-scope-shared',
     'team-welcome-email',
     'third-party-api/device-signature-auth',
   ];

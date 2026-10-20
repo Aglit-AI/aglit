@@ -3,7 +3,7 @@ import * as path from 'node:path';
 import type { FileStorageManager } from '../core/file-storage-manager';
 import type { TaskService } from '../task/task-service';
 import { teamDefinition } from '../../../../../public-api/src/worker/team-access-catalog';
-import { resolveInvitationConversationScope } from '../../../../../public-api/src/worker/team-access-bootstrap';
+import { resolveInvitationConversationScope } from '../../../../../public-api/src/worker/team-invitation-scope-shared';
 import type { PersistedInvitationChat } from '../../../../../public-api/src/worker/team-access-bootstrap';
 import type { InvitationConversationScope } from '../../../../../public-api/src/worker/team-access-state';
 import { getAgentSessionPath } from './session-path-resolver';
