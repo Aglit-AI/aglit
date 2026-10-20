@@ -138,50 +138,41 @@ export function pipelineBrowser(pageRoutes: PipelinePageRoute[], management: typ
     if (!history && (selected.nativeRelease || selected.name === 'mobile-app')) append(box, element('small', historyError || 'Saved state not available yet.', 'muted'));
     return box;
   }
-  function renderNativeProgression(targets: Target[], stage: string) {
-    const connector = element('div', undefined, 'native-progression');
-    connector.setAttribute('aria-label', 'Progression into ' + stageLabel(stage));
-    for (const queue of queues) {
-      const owner = targets.find(value => value.owner === queue && value.stages?.includes(stage));
-      const control = element('span', undefined, 'platform-progression');
-      const arrow = renderArrow(owner, stage); arrow.textContent = '↓';
-      append(control, element('small', platformLabel(queue)), arrow); append(connector, control);
-    }
-    return connector;
-  }
-  function renderNativeReleaseFlow(selected: PipelinePageRoute, targets: Target[]) {
-    const plan = selected.nativeRelease!, flow = element('section', undefined, 'stages native-flow');
-    const steps = [{ id: 'build', label: 'Build', description: 'Build Mac and Windows packages from the selected commit.' }, ...plan.stages];
-    for (const [index, step] of steps.entries()) {
-      if (index) append(flow, renderNativeProgression(targets, step.id));
-      const card = element('section', undefined, 'native-stage'), heading = element('div', undefined, 'native-stage-heading');
-      card.setAttribute('aria-label', step.label + ' stage');
-      append(heading, element('span', String(index + 1), 'native-stage-number'), element('h3', step.label));
-      if (step.id === 'canary' || step.id === 'default') {
-        const link = element('a', 'GitHub releases ↗'); link.href = step.id === 'canary' ? plan.canaryUrl : plan.productionUrl;
-        link.setAttribute('aria-label', link.href.replace('https://github.com/', '')); link.title = link.href;
-        append(heading, link);
-      }
-      append(card, heading, element('p', step.description, 'native-stage-description'));
-      const platforms = element('div', undefined, 'native-platforms');
-      for (const queue of queues) {
-        const owner = targets.find(value => value.owner === queue && (step.id === 'build' || value.stages?.includes(step.id)));
-        const status = step.id === 'build' ? buildStatus(owner, queue) : owner ? stageStatus(owner, step.id) : fresh(queue) ? 'Not configured' : 'Unknown';
-        const running = fresh(queue) && Boolean(owner && (step.id === 'build' ? owner.phase === 'building' : owner.phase === 'deploying' && owner.stage === step.id));
-        const row = element('div', undefined, 'native-platform-status'); row.setAttribute('aria-label', platformLabel(queue) + ': ' + status);
-        append(row, element('strong', platformLabel(queue)), statusBadge(status, running));
-        if (step.id === 'build') {
-          const arrow = renderArrow(owner, 'build'); arrow.textContent = '↓'; append(row, arrow);
-          if (owner?.sourceCommit) append(row, element('small', short(owner.sourceCommit), 'native-source'));
+  function renderPlatformFlow(selected: PipelinePageRoute, targets: Target[]) {
+    const native = selected.nativeRelease, flow = element('section', undefined, 'platform-flow');
+    const lanes = native ? queues.map(queue => ({ name: platformLabel(queue), queue, target: targets.find(target => target.owner === queue) }))
+      : ['Android', 'iOS'].map(name => ({ name, queue: queues[0], target: targets.find(target => target.stages?.includes(name === 'iOS' ? 'testflight' : 'internal')) }));
+    const commits = [...new Set(targets.map(target => target.sourceCommit).filter(Boolean))];
+    append(flow, stageCard('Source', lanes.every(lane => fresh(lane.queue) && lane.target?.sourceCommit) ? 'Ready' : 'Unknown', commits.length === 1 ? short(commits[0]) : lanes.map(lane => lane.name + ' · ' + short(lane.target?.sourceCommit)).join(' · ')));
+    const branches = element('div', undefined, 'platform-branches');
+    for (const { name, queue, target } of lanes) {
+      const lane = element('section', undefined, 'platform-lane'); lane.setAttribute('aria-label', name + ' pipeline');
+      append(lane, element('h2', name, 'platform-name'), renderArrow(target, 'build'), stageCard('Build', buildStatus(target, queue), '', Boolean(target && fresh(queue) && target.phase === 'building')));
+      for (const channel of ['canary', 'production'] as const) {
+        const resource = selected.releaseResources?.find(resource => resource.stage === channel && (name === 'iOS' ? ['testflight', 'app-store'] : ['android-internal', 'google-play']).includes(resource.id));
+        const stage = native ? channel === 'canary' ? 'canary' : 'default' : resource?.deployStage;
+        const owner = stage && target?.stages?.includes(stage) ? target : undefined;
+        append(lane, renderArrow(owner, stage || channel));
+        const card = stageCard(channel === 'canary' ? 'Canary' : 'Production', owner && stage ? stageStatus(owner, stage) : fresh(queue) ? 'Not configured' : 'Unknown', '', Boolean(owner && fresh(queue) && owner.phase === 'deploying' && owner.stage === stage));
+        const url = native ? channel === 'canary' ? native.canaryUrl : native.productionUrl : resource?.url;
+        const link = url ? element('a', native ? 'GitHub releases ↗' : resource!.name + ' ↗') : element('small', resource?.name || '');
+        if (url) (link as HTMLAnchorElement).href = url;
+        if (native || resource) append(card, link);
+        append(lane, card);
+        const verify = channel === 'canary' ? 'verify-canary' : 'verify-production';
+        if (native || target?.stages?.includes(verify)) {
+          const checkOwner = target?.stages?.includes(verify) ? target : undefined;
+          append(lane, renderArrow(checkOwner, verify));
+          const workflows = stageCard('Workflows', checkOwner ? stageStatus(checkOwner, verify) : fresh(queue) ? 'Not configured' : 'Unknown', channel === 'canary' ? 'Aglit team · update, runtime and tools' : 'Demo team · update and runtime', Boolean(checkOwner && fresh(queue) && checkOwner.phase === 'deploying' && checkOwner.stage === verify));
+          workflows.classList.add('lane-workflows'); append(lane, workflows);
         }
-        append(platforms, row);
       }
-      append(card, platforms); append(flow, card);
+      append(branches, lane);
     }
-    append(detail, flow);
+    append(flow, branches); append(detail, flow);
   }
   function renderReleaseFlow(selected: PipelinePageRoute, targets: Target[]) {
-    if (selected.nativeRelease) { renderNativeReleaseFlow(selected, targets); return; }
+    if (selected.nativeRelease || selected.name === 'mobile-app') { renderPlatformFlow(selected, targets); return; }
     const stages = element('section', undefined, 'stages'), source = element('section', undefined, 'source');
     const mobile = selected.name === 'mobile-app', target = targets[0], shown = new Set<string>();
     const shownKey = (owner: Target, stage: string) => owner.owner.key + ':' + owner.id + ':' + stage;
@@ -198,7 +189,7 @@ export function pipelineBrowser(pageRoutes: PipelinePageRoute[], management: typ
       const resources = selected.releaseResources?.filter(value => value.stage === channel) || [];
       const reportedMobile = mobile && targets.some(owner => resources.some(resource => resource.deployStage && owner.stages?.includes(resource.deployStage)));
       const known = !mobile && Boolean(target?.stages?.includes(publish));
-      const title = channel === 'canary' ? 'Staging' : 'Production';
+      const title = channel === 'canary' ? 'Canary' : 'Production';
       append(heading, element('h3', title), statusBadge(known ? stageStatus(target!, publish) : reportedMobile ? 'Reported' : fresh() ? 'Not configured' : 'Unknown'));
       append(stage, heading, cards);
       for (const resource of resources) {
@@ -236,16 +227,15 @@ export function pipelineBrowser(pageRoutes: PipelinePageRoute[], management: typ
     if (!history) return;
     const archive = element('details', undefined, 'saved-workflows'); append(archive, element('summary', 'Saved records · cloud archive'), element('p', 'Later device-only records may be absent. Read ' + date(history.readAt), 'muted'));
     for (const team of history.teams) append(archive, element('p', team.name + ' · ' + team.devices.map(device => device.name + ' (' + device.platform + ')').join(', ')));
-    if (selected.nativeRelease) for (const channel of ['canary', 'production'] as const) append(archive, renderWorkflowBox(selected, channel, undefined, true));
+    if (selected.nativeRelease || selected.name === 'mobile-app') for (const channel of ['canary', 'production'] as const) append(archive, renderWorkflowBox(selected, channel, undefined, true));
     for (const job of history.jobs) append(archive, element('p', job.action + ' · ' + job.state + ' · ' + new Date(job.updatedAt).toLocaleString() + ' · ' + short(job.sourceCommit), 'mono'));
     append(detail, archive);
   }
   function renderArrow(target: Target | undefined, stage: string) {
     const queue = target?.owner, gate = target && queue?.gates.find(value => value.targetId === target.id && value.stage === stage), value = gate?.value;
     const known = queue?.available && gate?.available && value;
-    const label = known ? value.enabled ? 'Enabled' : 'Disabled' : 'Unavailable';
     const action = (value?.enabled === false ? 'Enable' : 'Disable') + ' progression into ' + stageLabel(stage);
-    const toggle = actionButton('↓ ' + label, async () => {
+    const toggle = actionButton('↓', async () => {
       if (!queue || !target || !gate?.available || !value) throw Error('Refresh the progression setting before editing.');
       const saved = await api('packageCdGate', { key: queue.key, targetId: target.id, stage, expectedRevision: value.revision, enabled: !value.enabled }) as Gate;
       requested.set(gateId(queue.key, saved), { gate: saved, requestedAt: Date.now() });
@@ -270,40 +260,48 @@ export function pipelineBrowser(pageRoutes: PipelinePageRoute[], management: typ
     append(workflow, stageCard('Build', buildStatus(target), target?.startedAt ? 'Started ' + date(target.startedAt) : '', building));
     return workflow;
   }
-  function render() {
-    const selected = page(); list.hidden = Boolean(selected); detail.hidden = !selected;
-    title.textContent = selected?.name || 'Pipelines'; back.hidden = !selected; refreshButton.hidden = !selected; badge.hidden = !selected;
-    list.replaceChildren(); detail.replaceChildren();
-    if (!selected) {
-      sync.textContent = ''; message.textContent = '';
-      const nav = element('nav', undefined, 'pipeline-list'); nav.setAttribute('aria-label', 'Pipelines');
-      for (const route of pageRoutes) {
-        const link = element('a', undefined, 'list-row'); link.href = 'https://pipelines.aglit.ai' + route.path;
-        const copy = element('span', undefined, 'pipeline-copy'); append(copy, element('strong', route.name), element('small', route.description, 'pipeline-description'));
-        const arrow = element('span', '→', 'list-arrow'); arrow.setAttribute('aria-hidden', 'true'); append(link, copy, arrow); append(nav, link);
-      }
-      append(list, nav); return;
-    }
+  function pipelineState(selected: PipelinePageRoute) {
     const visibleQueues = selected.nativeRelease ? queues : queues.filter(queue => queue.platform === 'darwin');
     const groups = visibleQueues.map(queue => ({ queue, targets: (queue.report?.targets.filter(target => target.packageName === selected.releasePackageName) || []).map(target => ({ ...target, owner: queue })) }));
     const targets = groups.flatMap(group => group.targets);
     const disabled = groups.some(({queue, targets}) => queue.available && queue.gates.some(gate => targets.some(target => target.id === gate.targetId) && gate.available && gate.value?.enabled === false));
-    const failed = disabled || targets.some(target => fresh(target.owner) && ['build-failed', 'attention'].includes(target.phase));
-    const running = targets.some(target => fresh(target.owner) && ['building', 'deploying', 'ready'].includes(target.phase));
-    const complete = groups.every(({queue, targets}) => fresh(queue) && targets.length > 0);
-    const deployed = complete && targets.every(target => target.phase === 'idle' && target.deployedCommit === target.sourceCommit && target.deployedCommit && (!selected.nativeRelease || selected.nativeRelease.stages.every(stage => target.completedStages.includes(stage.id)))) && (!selected.nativeRelease || new Set(targets.map(target => target.deployedCommit)).size === 1);
-    badge.textContent = failed ? 'Blocked' : running ? 'In progress' : deployed && selected.name !== 'mobile-app' ? 'Deployed' : selected.nativeRelease ? targets.length ? 'Coverage unknown' : visibleQueues.every(fresh) ? 'Not configured' : 'Unknown' : 'Unknown';
-    badge.className = 'status cd-badge ' + (failed ? 'blocked' : running ? 'running' : deployed && selected.name !== 'mobile-app' ? 'good' : '');
+    const failed = targets.some(target => fresh(target.owner) && ['build-failed', 'attention'].includes(target.phase));
+    const configured = groups.every(({queue, targets}) => fresh(queue) && targets.length > 0 && targets.every(target =>
+      Boolean(target.stages?.length)
+      && ['build', ...(target.stages || [])].every(stage => queue.gates.some(gate => gate.targetId === target.id && gate.stage === stage && gate.available && gate.value?.enabled === true))
+      && (!selected.nativeRelease || selected.nativeRelease.stages.every(stage => target.stages?.includes(stage.id)))))
+      && (selected.name !== 'mobile-app' || ['testflight', 'internal', 'app-store', 'google-play'].every(stage => targets.some(target => target.stages?.includes(stage))));
+    return { visibleQueues, targets, label: disabled || failed ? 'Blocked' : configured ? 'Continuous deployment' : 'Unknown', style: disabled || failed ? 'blocked' : configured ? 'good' : '', reason: disabled ? 'A progression is disabled.' : failed ? 'A current build or release workflow failed.' : configured ? 'All required build and release progressions are enabled.' : 'Current reports or required release stages are missing.' };
+  }
+  function cdBadge(selected: PipelinePageRoute) {
+    const state = pipelineState(selected), badge = element('span', state.label, 'status cd-badge ' + state.style);
+    badge.title = state.reason; return badge;
+  }
+  function render() {
+    const selected = page(); list.hidden = Boolean(selected); detail.hidden = !selected;
+    title.textContent = selected?.name || 'Pipelines'; back.hidden = !selected; refreshButton.hidden = false; badge.hidden = !selected;
+    list.replaceChildren(); detail.replaceChildren();
+    if (!selected) {
+      const nav = element('nav', undefined, 'pipeline-list'); nav.setAttribute('aria-label', 'Pipelines');
+      for (const route of pageRoutes) {
+        const link = element('a', undefined, 'list-row'); link.href = 'https://pipelines.aglit.ai' + route.path;
+        const copy = element('span', undefined, 'pipeline-copy'); append(copy, element('strong', route.name), element('small', route.description, 'pipeline-description'));
+        const arrow = element('span', '→', 'list-arrow'); arrow.setAttribute('aria-hidden', 'true'); append(link, copy, cdBadge(route), arrow); append(nav, link);
+      }
+      append(list, nav); return;
+    }
+    const { visibleQueues, targets, label, style, reason } = pipelineState(selected);
+    badge.textContent = label; badge.title = reason; badge.className = 'status cd-badge ' + style;
     for (const queue of visibleQueues) append(detail, element('p', (selected.nativeRelease ? platformLabel(queue) + ' · ' : '') + (queue.report ? (fresh(queue) ? 'Reported ' : 'Last reported · current progress unknown · ') + date(queue.report.reportedAt) : 'Current release status is not available yet.'), 'muted'));
     renderReleaseFlow(selected, targets);
     renderSavedHistory(selected);
   }
   function schedule() {
     clearTimeout(timer);
-    if (visible() && page() && !needsSignIn) timer = setTimeout(() => { void refresh(); }, 15000);
+    if (visible() && !needsSignIn) timer = setTimeout(() => { void refresh(); }, 15000);
   }
   async function refresh() {
-    if (pending || !visible() || !page() || needsSignIn) return;
+    if (pending || !visible() || needsSignIn) return;
     pending = true; refreshButton.disabled = true; sync.textContent = 'Updating…';
     try {
       const selected = page();
