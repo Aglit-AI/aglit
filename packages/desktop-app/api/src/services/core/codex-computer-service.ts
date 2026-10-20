@@ -1,4 +1,4 @@
-import { spawn, type ChildProcessWithoutNullStreams } from 'child_process';
+import { execFile, spawn, type ChildProcessWithoutNullStreams } from 'child_process';
 import { randomUUID } from 'crypto';
 import * as fs from 'fs';
 import * as path from 'path';
@@ -16,10 +16,35 @@ type Runtime = {
   child: ChildProcessWithoutNullStreams; threadId: string; nativeSessionId: string; nextId: number;
   pending: Map<number, Pending>; buffer: string; queue: Promise<unknown>;
   activeTurn?: string; lastTurn?: string; idle?: NodeJS.Timeout; closed: boolean; browserOnly: boolean; queued: number;
-  nativeTurnId: string; browserAuthDeadline?: number; diagnosticEvents?: number;
+  nativeTurnId: string; vmNativePermissions: boolean; browserAuthDeadline?: number; diagnosticEvents?: number;
   customerBrowser?: { assertLive(): Promise<void>; cancellation: AbortController };
   deniedRequest?: { method: string; connector?: string; tool?: string };
 };
+
+/** Runtime composition and actual guest hardware select VM permission policy, never tool input. */
+async function usesVmNativePermissionPolicy(): Promise<boolean> {
+  const customerGuest = process.env.AGLIT_LOCAL_GUEST === '1';
+  if (!customerGuest && process.env.AGLIT_MANAGED_DEVICE !== '1') return false;
+  const probe = process.platform === 'darwin'
+    ? { command: '/usr/sbin/sysctl', args: ['-n', 'hw.model'] }
+    : process.platform === 'win32' && customerGuest
+      ? { command: path.win32.join(process.env.SystemRoot || 'C:\\Windows',
+          'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe'),
+          args: ['-NoProfile', '-NonInteractive', '-Command',
+            "$ErrorActionPreference='Stop'; (Get-CimInstance Win32_ComputerSystem).Model"] }
+      : undefined;
+  if (!probe) return false;
+  return new Promise(resolve => {
+    execFile(probe.command, probe.args, { encoding: 'utf8', timeout: 2000,
+      maxBuffer: 4096, windowsHide: true }, (error, stdout) => {
+      if (error) { resolve(false); return; }
+      // Same kernel/model proofs as the existing native customer guest composition.
+      const model = stdout.trim();
+      resolve(process.platform === 'darwin'
+        ? /^VirtualMac[0-9,]+$/.test(model) : model === 'VirtualBox');
+    });
+  });
+}
 
 export type CustomerRegistryNativeObservation = {
   agentId: string; sessionId: string; threadId: string; nativeSessionId: string;
@@ -205,8 +230,8 @@ export class CodexComputerService {
       const params = message.params ?? {}, meta = params._meta ?? {};
       let turn: any;
       try { turn = JSON.parse(meta['x-codex-turn-metadata']); } catch { /* deny */ }
-      // Only access prompts for this exact already-approved registry execution.
-      // Native filesystem/network grants and unknown request kinds remain denied.
+      // The registry already admits this execution. Verified VMs accept native browser/computer
+      // form permissions by connector family; physical runtimes keep their existing policy.
       // Reviewed Windows Sky 0.7.7 app consent omits tool_name. Accept only its
       // low-risk app-only shape; the registry and exact native turn still authorize it.
       const appConsent = process.platform === 'win32' && !runtime.browserOnly &&
@@ -227,10 +252,14 @@ export class CodexComputerService {
           ['get_app_state', 'click', 'drag', 'scroll', 'select_text', 'set_value',
             'perform_secondary_action', 'paste', 'press_key', 'type_text', 'launch_app'].includes(meta.tool_name) &&
           typeof meta.tool_params?.app === 'string') || appConsent;
+      const vmPermission = runtime.vmNativePermissions &&
+        (meta.connector_id === 'browser-use' ||
+          (!runtime.browserOnly && meta.connector_id === 'computer-use'));
       const approved = message.method === 'mcpServer/elicitation/request' &&
         params.serverName === 'cua_repl' && params.mode === 'form' &&
         params.threadId === runtime.threadId && runtime.activeTurn &&
-        turn?.session_id === runtime.nativeSessionId && turn?.turn_id === runtime.activeTurn && access;
+        turn?.session_id === runtime.nativeSessionId && turn?.turn_id === runtime.activeTurn &&
+        (vmPermission || access);
       this.diagnostic(runtime, 'elicitation', {
         expectedMethod: message.method === 'mcpServer/elicitation/request',
         expectedServer: params.serverName === 'cua_repl', formMode: params.mode === 'form',
@@ -242,7 +271,8 @@ export class CodexComputerService {
         computerConnector: meta.connector_id === 'computer-use',
         browserOriginTool: meta.tool_name === 'access_browser_origin',
         browserRawCdpTool: meta.tool_name === 'access_browser_origin_with_raw_cdp',
-        computerAppStateTool: meta.tool_name === 'get_app_state', access, approved: Boolean(approved),
+        computerAppStateTool: meta.tool_name === 'get_app_state', access,
+        vmNativePermissions: runtime.vmNativePermissions, vmPermission, approved: Boolean(approved),
       });
       if (!approved) runtime.deniedRequest = { method: String(message.method),
         connector: typeof meta.connector_id === 'string' ? meta.connector_id : undefined,
@@ -345,12 +375,13 @@ export class CodexComputerService {
     for (const key of ['OPENAI_API_KEY', 'CODEX_API_KEY', 'CODEX_ACCESS_TOKEN', 'OPENAI_BASE_URL']) delete nativeEnv[key];
     const command = resolveCodexNativeCommand(/\.(c?js|mjs)$/.test(cli)
       ? PathManager.getNodeExecutablePath() : cli, args, nativeEnv);
+    const vmNativePermissions = await usesVmNativePermissionPolicy();
     const child = spawn(command.command, command.args, {
       cwd: sessionPath, env: command.env, stdio: 'pipe', windowsHide: true,
     });
     const runtime: Runtime = { child, threadId: '', nativeSessionId: '', nextId: 0, pending: new Map(),
       buffer: '', queue: Promise.resolve(), closed: false, browserOnly: this.browserOnly, queued: 0,
-      nativeTurnId: randomUUID(), ...(customerBrowser && customerCancellation
+      nativeTurnId: randomUUID(), vmNativePermissions, ...(customerBrowser && customerCancellation
         ? { customerBrowser: { assertLive: customerBrowser.assertLive, cancellation: customerCancellation } } : {}) };
     child.stderr.on('data', data => {
       // Never emit native configuration, page content, paths, request IDs or credentials.
