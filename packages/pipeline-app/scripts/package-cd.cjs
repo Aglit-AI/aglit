@@ -592,7 +592,7 @@ async function runPass(config,targets,options,stopped,onSource,packageSourceComm
               let successor;
               try{
                 successor=await freshBuild.admitLatestPublicationSuccessor({config,target:originalTarget,journal:buildJournal,signature:releaseSignature(config,originalTarget),recoveryJournal,packageSourceCommit,
-                  publish:()=>publishReport(config),assertOrdinaryClosedPredecessor:workerAdmission.assertOrdinaryClosedPredecessor,queuedRetry:requestedRecovery});
+                  publish:()=>publishReport(config),assertOrdinaryClosedPredecessor:workerAdmission.assertClosedPublicationPredecessor,queuedRetry:requestedRecovery});
               }finally{if(successor!==false){packageWorkAttempted=true;targetWorkAttempted=true;}}
               currentContext=targetContext(config,originalTarget);file=currentContext.stateFile;
               await publishReport(config);
@@ -788,6 +788,7 @@ async function runMain(setInvocation) {
       },packageSourceCommit,
         {assertClosedPredecessor:source=>workerJournal.assertClosedPredecessor(workerBinding.owner,workerBinding.attemptId,source),
           assertOrdinaryClosedPredecessor:(source,targetId,failedAt)=>workerJournal.assertOrdinaryClosedPredecessor(workerBinding.owner,workerBinding.attemptId,source,targetId,failedAt),
+          assertClosedPublicationPredecessor:(source,targetId,failedAt)=>workerJournal.assertClosedPublicationPredecessor(workerBinding.owner,workerBinding.attemptId,source,targetId,failedAt),
           assertClosedTargetSource:(source,targetId,completedAt)=>workerJournal.assertClosedTargetPredecessor(workerBinding.owner,workerBinding.attemptId,source,targetId,completedAt),
           noteTargetMetadataOnly:targetId=>workerJournal.noteTargetMetadataOnly(workerBinding.owner,workerBinding.attemptId,targetId)});
       // This receipt is written while the package lease is still held and only
