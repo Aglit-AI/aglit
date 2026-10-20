@@ -113,12 +113,34 @@ export function pipelineBrowser(pageRoutes: PipelinePageRoute[], management: typ
     return target.phase === 'building' ? 'Waiting for build' : 'Waiting';
   }
   function stageLabel(stage: string) {
-    return stage === 'build' ? 'Build' : stage === 'default' && !page()?.nativeRelease ? 'Production' : page()?.nativeRelease?.stages.find(value => value.id === stage)?.label || page()?.releaseResources?.find(resource => resource.deployStage === stage)?.name || (stage === 'default' ? 'Deployment' : stage === 'verify-canary' ? 'Staging workflows' : stage === 'verify-production' ? 'Production workflows' : stage);
+    return stage === 'build' ? 'Build' : stage === 'default' && !page()?.nativeRelease ? 'Production' : page()?.nativeRelease?.stages.find(value => value.id === stage)?.label || page()?.releaseResources?.find(resource => resource.deployStage === stage)?.name || page()?.workflowDefinitions?.find(value => value.id === stage)?.name || (stage === 'default' ? 'Deployment' : stage === 'verify-canary' ? 'Staging workflows' : stage === 'verify-production' ? 'Production workflows' : stage);
   }
   function stageStatus(target: Target, stage: string) {
     const status = deploymentStatus(target, stage);
     if (!stage.startsWith('verify-')) return status;
-    return status === 'Deployed' ? 'Passed' : status === 'Deploying' ? 'Checking' : status === 'Needs attention' ? 'Failed' : status;
+    if (!fresh(target.owner) || !target.sourceCommit) return 'Unknown';
+    if (target.completedStages.includes(stage)) return 'Passed';
+    if (target.stage === stage && ['attention', 'build-failed'].includes(target.phase)) return 'Failed';
+    return status === 'Deployed' ? 'Waiting' : status === 'Deploying' ? 'Checking' : status === 'Needs attention' ? 'Failed' : status;
+  }
+  function renderHostedWorkflows(selected: PipelinePageRoute, target?: Target) {
+    const box = element('section', undefined, 'workflows production'); box.setAttribute('aria-label', 'Production workflows');
+    const heading = element('div', undefined, 'workflow-heading'); append(heading, element('h3', 'Workflows'));
+    const stage = 'verify-production', configured = target?.stages?.includes(stage), current = fresh(target?.owner || queues[0]);
+    const status = !current ? 'Unknown' : !target || !configured ? 'Setup needed' : stageStatus(target, stage);
+    const text = !current ? 'Current verification progress is unavailable.' : !target ? 'One native package target is required for this verification.' : !configured ? 'Configure Production verification after Production on the original runner.' : !target.sourceCommit ? 'Waiting for the native source identity.' : 'Source ' + short(target.sourceCommit) + ' · Verification must finish before this release completes.';
+    append(heading, renderArrow(configured ? target : undefined, stage));
+    append(box, heading, stageCard(selected.workflowDefinitions?.find(value => value.id === stage)?.name || 'Production verification', status, text, Boolean(target && current && configured && target.phase === 'deploying' && target.stage === stage)));
+    const policy = element('details', undefined, 'workflow-panel'), summary = element('summary', 'Progression settings'); append(policy, summary);
+    const required = ['build', ...new Set([...(target?.stages || ['default']), stage])];
+    for (const progression of required) {
+      const gate = target?.owner.gates.find(value => value.targetId === target.id && value.stage === progression);
+      const value = target?.owner.available && gate?.available ? gate.value : undefined;
+      const row = element('div', undefined, 'workflow-row');
+      append(row, element('span', stageLabel(progression)), element('span', value ? value.enabled ? 'Enabled' : 'Disabled' : 'Unavailable', 'status' + (value?.enabled === false ? ' blocked' : '')));
+      append(policy, row);
+    }
+    append(box, policy); return box;
   }
   function renderWorkflowBox(selected: PipelinePageRoute, channel: 'canary' | 'production' | undefined, target?: Target, archived = false) {
     const box = element('section', undefined, 'workflows ' + channel), heading = element('div', undefined, 'workflow-heading');
@@ -283,7 +305,7 @@ export function pipelineBrowser(pageRoutes: PipelinePageRoute[], management: typ
         append(cards, card);
       }
       append(stages, stage);
-      append(stages, renderWorkflowBox(selected, channel, mobile ? undefined : target));
+      append(stages, selected.workflowDefinitions?.some(value => value.id === 'verify-production') ? renderHostedWorkflows(selected, targets.length === 1 ? target : undefined) : renderWorkflowBox(selected, channel, mobile ? undefined : target));
       for (const owner of target && !mobile ? [target] : []) shown.add(shownKey(owner, channel === 'canary' ? 'verify-canary' : 'verify-production'));
     }
     for (const owner of targets) for (const stage of owner.stages || []) {
@@ -446,7 +468,7 @@ export function pipelineBrowser(pageRoutes: PipelinePageRoute[], management: typ
     const targets = groups.flatMap(group => group.targets);
     const blockers: string[] = [];
     let setupNeeded = false;
-    const stageName = (stage: string) => selected.nativeRelease?.stages.find(value => value.id === stage)?.label || (stage === 'build' ? 'Build' : stage === 'default' || stage === 'production' ? 'Production' : stage === 'testflight' ? 'TestFlight' : stage === 'internal' ? 'Internal testing' : stage);
+    const stageName = (stage: string) => selected.nativeRelease?.stages.find(value => value.id === stage)?.label || selected.workflowDefinitions?.find(value => value.id === stage)?.name || (stage === 'build' ? 'Build' : stage === 'default' || stage === 'production' ? 'Production' : stage === 'testflight' ? 'TestFlight' : stage === 'internal' ? 'Internal testing' : stage);
     const setup = (reason: string) => { setupNeeded = true; blockers.push(reason); };
     const inspect = (target: Target, name: string, stages: string[], exact: boolean) => {
       const actual = target.stages || [];
@@ -479,7 +501,7 @@ export function pipelineBrowser(pageRoutes: PipelinePageRoute[], management: typ
         }
       } else {
         if (owned.length !== 1) { setup(name + ': ' + (owned.length ? 'one unambiguous package target is required.' : 'package target is not configured.')); continue; }
-        const stages = selected.nativeRelease?.stages.map(stage => stage.id) || [...new Set(selected.releaseResources?.flatMap(resource => resource.deployStage ? [resource.deployStage] : []) || [])];
+        const stages = selected.nativeRelease?.stages.map(stage => stage.id) || [...new Set([...(selected.releaseResources?.flatMap(resource => resource.deployStage ? [resource.deployStage] : []) || []), ...(selected.workflowDefinitions?.filter(value => value.id === 'verify-production').map(value => value.id) || [])])];
         inspect(owned[0], name, stages, Boolean(selected.nativeRelease));
       }
     }
@@ -501,7 +523,7 @@ export function pipelineBrowser(pageRoutes: PipelinePageRoute[], management: typ
       return;
     }
     list.hidden = Boolean(selected); detail.hidden = !selected;
-    title.textContent = selected?.name || 'All Pipelines'; back.hidden = !selected; separator.hidden = !selected;
+    title.textContent = selected?.name || 'Pipelines'; back.hidden = !selected; separator.hidden = !selected;
     description.textContent = selected?.description || ''; description.hidden = !selected?.description;
     refreshButton.hidden = false; badge.hidden = !selected;
     list.replaceChildren(); detail.replaceChildren();
