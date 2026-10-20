@@ -3,11 +3,12 @@ import type { components } from '@aglit-ai/types/generated/public-api-types';
 import registry from '../../../pipeline-app/data/managed-device-registry.json';
 import { normalizeManagedDeviceRegistry } from './managed-device-registry-types';
 import { TEAM_ACCESS_CATALOG, type TeamDefinition } from './team-access-catalog';
-import { requestTeamPolicy, TeamPolicyError, isIndividualEmail, memberHasDevice, type TeamAccessEnv, type TeamPolicy } from './team-access-state';
+import { requestTeamPolicy, TeamPolicyError, isIndividualEmail, type TeamAccessEnv, type TeamPolicy } from './team-access-state';
 import type { TeamNotificationMembershipEnv } from './team-notification-recipient-policy';
 import { authorizeTeamManagementActor } from './team-management-access';
 import { teamManagementShell } from './team-management-shell';
 import { renderStandaloneSignIn } from './standalone-site-login';
+import type { GmailSendEnv } from './gmail-send-service';
 
 const devices = normalizeManagedDeviceRegistry(registry);
 type AccessTeam = components['schemas']['TeamManagementTeam'];
@@ -18,9 +19,7 @@ async function inspect(env: TeamAccessEnv, team: TeamDefinition, email: string):
     teamId: team.teamId, teamName: team.teamName, workspaceId: team.workspaceId, workspaceName: team.workspaceName, revision: policy.accessRevision ?? 0,
     agents: team.deviceIds.map(deviceId => ({ deviceId,
       name: devices.find(device => device.deviceId === deviceId)?.deviceName ?? deviceId })),
-    members: policy.members.map(member => ({ scope: Object.hasOwn(member, 'legacyAccess') ? 'agent' : 'team', email: member.email, role: member.role, status: member.status,
-      ...(Object.hasOwn(member, 'legacyAccess') ? { agentNames: team.deviceIds.filter(id => memberHasDevice(member, id))
-        .map(id => devices.find(device => device.deviceId === id)?.deviceName ?? id) } : {}),
+    members: policy.members.map(member => ({ scope: 'team', email: member.email, role: member.role, status: member.status,
       ...(member.invitedBy ? { invitedBy: member.invitedBy } : {}),
       ...(member.acceptedAt ? { acceptedAt: member.acceptedAt } : {}),
       ...(member.delivery ? { delivery: member.delivery } : {}),
@@ -29,7 +28,7 @@ async function inspect(env: TeamAccessEnv, team: TeamDefinition, email: string):
 }
 
 /** Consolidated human auth; every policy read and write requires actual team-admin membership. */
-export const teamManagementApp = new Hono<{ Bindings: TeamNotificationMembershipEnv }>();
+export const teamManagementApp = new Hono<{ Bindings: TeamNotificationMembershipEnv & GmailSendEnv & { ENVIRONMENT?: string } }>();
 teamManagementApp.use('/api/team/access', async (c, next) => {
   const denied = authorizeTeamManagementActor(c); if (denied) return denied;
   c.header('Cache-Control', 'private, no-store');
@@ -77,10 +76,12 @@ teamManagementApp.post('/api/team/access', async c => {
   let invitationWarning: string | undefined;
   if (body.action === 'invite' || body.action === 'retry_invitation') {
     try {
-      const { sendApprovedTeamInvitation } = await import('./team-access-worker');
-      await sendApprovedTeamInvitation(c, team, actor, (body.email as string).trim().toLowerCase());
+      const { deliverTeamInvitation } = await import('./team-access-worker');
+      const delivery = await deliverTeamInvitation(c.env, team, actor, (body.email as string).trim().toLowerCase());
+      if (delivery === 'failed') invitationWarning = 'Invitation saved, but the email was not sent. Check the sender configuration, then enter this email again to retry.';
+      if (delivery === 'uncertain') invitationWarning = 'Email delivery is uncertain. Check Sent before trying again.';
     } catch {
-      invitationWarning = 'Invitation saved, but the welcome or email flow could not finish. Check delivery status and retry when the team manager is available.';
+      invitationWarning = 'Invitation saved, but email delivery could not finish. Refresh to check its status before trying again.';
     }
   }
   if (body.action === 'revoke') {

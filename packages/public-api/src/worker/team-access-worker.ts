@@ -1,7 +1,7 @@
 import { Hono, type Context } from 'hono';
 
 import type { GmailSendEnv } from './gmail-send-service';
-import { GmailSendUncertainError, sendGmailRawMessage } from './gmail-send-service';
+import { GmailSendUncertainError, getGmailSendFromEmail, sendGmailRawMessage } from './gmail-send-service';
 import {
   bootstrapInvitationConversation,
   resolveInvitationConversationScope,
@@ -70,7 +70,7 @@ export async function deliverTeamInvitation(
     value,
     attempt,
   });
-  if (!claim.claimed || !claim.member) return;
+  if (!claim.claimed || !claim.member) return null;
   let delivery: 'sent' | 'failed' | 'uncertain' = 'sent';
   let error: string | undefined;
   try {
@@ -79,11 +79,12 @@ export async function deliverTeamInvitation(
       delivery = result.delivery;
       error = result.error;
     } else {
+      const senderEmail = getGmailSendFromEmail(env, team.managerEmail);
       await sendGmailRawMessage(
         env,
-        buildTeamWelcomeEmail(team, claim.member, env.ENVIRONMENT).raw,
+        buildTeamWelcomeEmail(team, claim.member, env.ENVIRONMENT, senderEmail).raw,
         {
-          fromEmail: team.managerEmail,
+          fromEmail: senderEmail,
         }
       );
     }
@@ -99,8 +100,9 @@ export async function deliverTeamInvitation(
     delivery,
     error,
   });
+  return delivery;
 }
-/** Shared welcome-chat and email flow for ordinary settings and Pipeline team invitations. */
+/** Welcome-chat flow for invitations sent through the ordinary team settings API. */
 export async function sendApprovedTeamInvitation(c: Context, team: TeamDefinition, actorEmail: string, value: string) {
   const approved = await requestTeamPolicy<TeamPolicy>(c.env, team, {
     action: 'view',
