@@ -12,7 +12,7 @@ function assertArchiveCapacity(directory, bytes) {
   const disk = fs.statfsSync(directory), free = disk.bavail * disk.bsize;
   if (!Number.isSafeInteger(bytes) || bytes < 0 || !Number.isSafeInteger(free) ||
       free < bytes + RUNNING_RESERVE_BYTES) {
-    throw Object.assign(Error('Insufficient disk headroom for release archive staging; 25 GB reserve required'),
+    throw Object.assign(Error('Insufficient disk headroom for release archive staging; 10 GB reserve required'),
       { capacityReason: 'low-space' });
   }
 }

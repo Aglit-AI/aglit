@@ -1089,3 +1089,14 @@ need no recreation; present stores and parents must retain canonical owned
 directory custody. Preserve symlinks, unrelated stores, preparing stages, native
 owners and release pins. Retire only node_modules through the existing locked
 dependency-only maintenance entrypoint; preserve source and producer records.
+
+
+The October 20 full-CD operator request sets the canonical Pipeline admission and
+running disk reserve to 10,000,000,000 bytes (10 decimal GB). Heavy-work allocation
+keeps its additional writer allowance; mobile output admission keeps its additional
+1 GB allowance and quota. Original physical-host counters and continuous reserve
+monitoring remain required. Update an existing stronger `minimumBuildFreeBytes`
+only under that operator request, preserving its exact config bytes in private
+recovery evidence. A 10 GB gate does not recover capacity: retain the allocation
+investigation, supported cleanup and 15-minute monitoring, and prove actual
+existing package-stage progress separately from admission.
