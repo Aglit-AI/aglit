@@ -285,7 +285,7 @@ under its original machine-heavy lease and a fresh idle-lane check. It inspects
 at most 64 entries per pass, without changing current v2 or compiler caches.
 
 For explicit recovery, use the same reviewed source's
-`with-heavy-deploy-lease.js --label pipeline-legacy-nx-cache-retention --wait-ms 0 --`
+`with-heavy-deploy-lease.js --disk-mode maintenance --label pipeline-legacy-nx-cache-retention --wait-ms 0 --`
 followed by the native Node executable, `pipeline-automatic-retention.cjs` and
 `--plan-legacy-nx-cache`, then `--recover-legacy-nx-cache`. Preserve the installed
 private `AGLIT_PIPELINE_RUNNER_CONFIG`; never print/copy credentials or replace

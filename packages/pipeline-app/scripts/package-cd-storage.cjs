@@ -4,6 +4,49 @@ const os = require('node:os');
 const path = require('node:path');
 const { spawn, spawnSync } = require('node:child_process');
 const budget = require('../../../scripts/deploy/pipeline-disk-budget.cjs');
+const { parseWaitingFrame } = require('../../../scripts/deploy/heavy-deploy-lease-disk-admission.cjs');
+
+function terminalCapacityObserver() {
+  const maximum = 128 * 1024, pending = new Map();
+  let frame, invalid = false, footerExit, footers = 0;
+  const line = bytes => {
+    if (bytes.at(-1) === 13) bytes = bytes.subarray(0, -1);
+    const text = bytes.toString('utf8');
+    if (!Buffer.from(text).equals(bytes)) { invalid = true; return; }
+    if (!text.trim()) return;
+    const parsed = parseWaitingFrame(bytes);
+    if (parsed) { if (frame) invalid = true; else frame = parsed; return; }
+    // These exact pnpm 11/12 native failure trailers may follow a terminal
+    // package error. An unrelated later line can never inherit an earlier wait.
+    const footer = /^\[ELIFECYCLE\] Command failed with exit code (1|75)\.$/.exec(text);
+    if (footer) { footerExit = Number(footer[1]); if (++footers > 1) invalid = true; return; }
+    if (frame || text.includes('heavy-deploy-disk-capacity-v1') && text.includes('"waiting"')) invalid = true;
+  };
+  const feed = (stream, bytes) => {
+    let value = pending.get(stream) || { bytes: Buffer.alloc(0), overflow: false }, offset = 0;
+    while (offset < bytes.length) {
+      const newline = bytes.indexOf(10, offset), end = newline < 0 ? bytes.length : newline;
+      if (!value.overflow) {
+        const piece = bytes.subarray(offset, end);
+        if (value.bytes.length + piece.length > maximum) { invalid = true; value = { bytes: Buffer.alloc(0), overflow: true }; }
+        else value.bytes = Buffer.concat([value.bytes, piece]);
+      }
+      if (newline < 0) break;
+      if (!value.overflow) line(value.bytes);
+      value = { bytes: Buffer.alloc(0), overflow: false }; offset = newline + 1;
+    }
+    pending.set(stream, value);
+  };
+  return {
+    feed,
+    finish(code, signal) {
+      for (const value of pending.values()) if (!value.overflow && value.bytes.length) line(value.bytes);
+      pending.clear();
+      if (invalid || !frame || signal || ![1, 75].includes(code) || footers && footerExit !== code || code === 1 && footers !== 1) return null;
+      return frame;
+    },
+  };
+}
 
 function configuration(directory, stateDirectory) {
   // Reuse an existing original-host binding when present; standalone physical
@@ -76,13 +119,23 @@ async function run(command, args, options, config) {
     console.log(JSON.stringify({ kind: 'package-cd-disk-reserve-v1', pid: process.pid, requiredBytes: admission.requiredBytes, guestFreeBytes: admission.volumes.map(volume => volume.freeBytes), originalPhysicalHostFreeBytes: admission.physicalHost?.freeBytes }));
     await new Promise((resolve, reject) => {
       rejectCommand = reject;
-      child = spawn(command, args, { ...options, detached: process.platform !== 'win32' });
+      const terminal = options.stdio === 'inherit' ? terminalCapacityObserver() : null;
+      child = spawn(command, args, { ...options, ...(terminal ? { stdio: ['inherit', 'pipe', 'pipe'] } : {}), detached: process.platform !== 'win32' });
+      if (terminal) for (const name of ['stdout', 'stderr']) {
+        child[name].on('data', bytes => {
+          terminal.feed(name, bytes);
+          if (!process[name].write(bytes)) { child[name].pause(); process[name].once('drain', () => child[name].resume()); }
+        });
+      }
       child.once('error', reject);
       child.once('close', (code, signal) => {
         closed = true;
         if (pressure) reject(pressure);
         else if (code === 0) resolve();
-        else reject(Error(`Package command exited ${signal || code}`));
+        else {
+          const frame = terminal?.finish(code, signal);
+          reject(Object.assign(Error(`Package command exited ${signal || code}`), frame ? { capacityReason: frame.capacityReason } : {}));
+        }
       });
     });
   } catch (error) {

@@ -57,7 +57,7 @@ The standalone helper defaults to read-only preview:
 
 ```
 node packages/mobile-app/scripts/package-output-retention.cjs --preview
-node scripts/deploy/with-heavy-deploy-lease.js --label mobile-package-retention --wait-ms 0 -- node packages/mobile-app/scripts/package-output-retention.cjs --apply
+node scripts/deploy/with-heavy-deploy-lease.js --disk-mode maintenance --label mobile-package-retention --wait-ms 0 -- node packages/mobile-app/scripts/package-output-retention.cjs --apply
 ```
 
 A pre-intent lookup/inventory failure defers cleanup; an otherwise valid build must

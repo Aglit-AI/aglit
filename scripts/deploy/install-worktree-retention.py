@@ -18,7 +18,8 @@ LABEL = 'ai.aglit.prune-merged-worktrees'
 FILES = ('scripts/deploy/prune-merged-worktrees.py',
          'scripts/deploy/install-worktree-retention.py',
          'scripts/deploy/with-heavy-deploy-lease.js',
-         'scripts/dev/cpu-work-capacity.js')
+         'scripts/dev/cpu-work-capacity.js',
+         'scripts/deploy/heavy-deploy-lease-disk-admission.cjs')
 
 
 def interrupted(signum, _frame):
@@ -145,7 +146,7 @@ def main():
     if not node.is_absolute() or not node.is_file():
         raise RuntimeError('Existing native Node executable required')
     if args.apply and not os.environ.get('AGLIT_HEAVY_DEPLOY_LEASE_OWNER_PID'):
-        command = [node, source / FILES[2], '--label', 'pipeline-merged-worktree-install',
+        command = [node, source / FILES[2], '--disk-mode', 'maintenance', '--label', 'pipeline-merged-worktree-install',
                    '--wait-ms', '0', '--', sys.executable, Path(__file__).resolve(),
                    '--repo', repo, '--apply']
         for root in args.allowed_root:
@@ -191,7 +192,7 @@ def main():
     if (maximum, budget) == ('2', '30'):
         maximum, budget = '8', '90'
     cursor = option(old_args, '--state-file', str(maintenance / 'prune-merged-worktrees.cursor.json'))
-    program = [str(node), str(bundle / FILES[2]), '--label', 'pipeline-merged-worktree-retention',
+    program = [str(node), str(bundle / FILES[2]), '--disk-mode', 'maintenance', '--label', 'pipeline-merged-worktree-retention',
                '--wait-ms', '0', '--', sys.executable, str(bundle / FILES[0]), '--repo', str(repo)]
     for root in roots:
         program.extend(['--allowed-root', root])

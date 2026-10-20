@@ -800,7 +800,7 @@ async function execute(job,supervision=null){
    // Heavy lease + deploy lock protect active source caches, generations and owners.
    {
     await authorize();
-    await run(process.execPath,[path.join(__dirname,'with-heavy-deploy-lease.js'),'--label','pipeline-cleanup-'+job.id,'--wait-ms','240000','--',process.execPath,'packages/desktop-app/scripts/deploy.js','--cleanup-only'],{env:{AGLIT_DEPLOY_CONFIG_ROOT:config.operatorConfigRoot||config.repo,AGLIT_DEPLOY_WORK_DIR:buildWorkspace(config,job.id).cache}});
+    await run(process.execPath,[path.join(__dirname,'with-heavy-deploy-lease.js'),'--disk-mode','maintenance','--label','pipeline-cleanup-'+job.id,'--wait-ms','240000','--',process.execPath,'packages/desktop-app/scripts/deploy.js','--cleanup-only'],{env:{AGLIT_DEPLOY_CONFIG_ROOT:config.operatorConfigRoot||config.repo,AGLIT_DEPLOY_WORK_DIR:buildWorkspace(config,job.id).cache}});
    }
    if(job.action==='build')await run(process.execPath,[path.join(__dirname,'pipeline-artifact-retention.cjs'),configPath]);
    if(job.action!=='build'&&releaseState(job.releaseId)===artifacts&&!useMarker){
@@ -1038,7 +1038,7 @@ async function execute(job,supervision=null){
    if(!require('./pipeline-retention-cadence.cjs').routineRetentionDue(config.stateDirectory))return;
    lastRetentionAttemptAt=now;retentionPending=true;
    try{
-    await run(process.execPath,[path.join(__dirname,'with-heavy-deploy-lease.js'),'--label','pipeline-retention','--wait-ms','0','--',process.execPath,path.join(__dirname,'pipeline-automatic-retention.cjs')],{timeout:1100000});
+    await run(process.execPath,[path.join(__dirname,'with-heavy-deploy-lease.js'),'--disk-mode','maintenance','--label','pipeline-retention','--wait-ms','0','--',process.execPath,path.join(__dirname,'pipeline-automatic-retention.cjs')],{timeout:1100000});
     // Only an acquired routine attempt consumes shared hourly cadence; busy
     // lease acquisition stays retryable without running collector work.
     lastRetentionAt=Date.now();

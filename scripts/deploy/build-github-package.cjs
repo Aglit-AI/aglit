@@ -5,6 +5,7 @@ const fs=require('node:fs'),path=require('node:path'),crypto=require('node:crypt
 const {spawnSync,execFileSync}=require('node:child_process');
 const {createRequire}=require('node:module');
 const receiptCustody=require('./package-build-receipt.cjs');
+const {parseWaitingFrame}=require('./heavy-deploy-lease-disk-admission.cjs');
 const root=path.resolve(__dirname,'../..');
 function need(value){if(!value)throw Error('Native GitHub package prerequisites are incomplete');}
 function signingPolicy(packageName,platform,policy='signed'){
@@ -77,14 +78,27 @@ function buildInside(packageName,platform,policy='signed',reservation){
   return output;
  }finally{fs.closeSync(log);if(fs.existsSync(timingFile))fs.writeFileSync(path.join(workspace,'timing-summary.json'),JSON.stringify({package:packageName,platform,sourceCommit:source,stages:timing.summarize(timingFile)},null,2)+'\n',{flag:'wx',mode:0o600});}
 }
+function terminalCapacityFailure(result){
+ if(result.error||result.signal||result.status!==75||typeof result.stderr!=='string'||Buffer.byteLength(result.stderr)>128*1024)return null;
+ let frame=null;
+ for(const line of result.stderr.split(/\r?\n/)){
+  if(!line.trim())continue;
+  const parsed=parseWaitingFrame(line);
+  if(parsed){if(frame)return null;frame=parsed;}
+  else if(frame||line.includes('heavy-deploy-disk-capacity-v1')&&line.includes('"waiting"'))return null;
+ }
+ return frame;
+}
 function build(packageName,platform,policy='signed',reservation){
  signingPolicy(packageName,platform,policy);
  const env={...process.env};
  if(reservation)env.AGLIT_PACKAGE_BUILD_RESERVATION=JSON.stringify(reservation);else delete env.AGLIT_PACKAGE_BUILD_RESERVATION;
  const result=spawnSync(process.execPath,[path.join(__dirname,'with-heavy-deploy-lease.js'),'--label','github-package-build','--wait-ms','60000','--',process.execPath,path.join(root,'scripts/dev/low-resource-run.js'),'--',process.execPath,__filename,'--inside',packageName,platform,...(policy==='signed'?[]:['--windows-signing-policy',policy])],{cwd:root,env,encoding:'utf8',stdio:['ignore','pipe','pipe'],maxBuffer:65536});
+ const capacity=terminalCapacityFailure(result);
+ if(capacity)throw Object.assign(Error(JSON.stringify(capacity)),{capacityReason:capacity.capacityReason});
  need(!result.error&&result.status===0);
  const records=result.stdout.split(/\r?\n/).filter(line=>line.startsWith('{')).map(line=>JSON.parse(line));
  need(records.length===1&&path.isAbsolute(records[0].releaseDirectory));return records[0].releaseDirectory;
 }
-if(require.main===module){try{const args=process.argv.slice(2),inside=args[0]==='--inside';if(inside)args.shift();need(args.length===2||args.length===4&&args[2]==='--windows-signing-policy');const policy=signingPolicy(args[0],args[1],args[3]);const metadata=process.env.AGLIT_PACKAGE_BUILD_RESERVATION;need(metadata===undefined||metadata.length<=16384);const reservation=metadata===undefined?undefined:JSON.parse(metadata);console.log(JSON.stringify({releaseDirectory:(inside?buildInside:build)(args[0],args[1],policy,reservation)}));}catch{console.error('Native package build stopped; private build logs are retained locally. Nothing was uploaded.');process.exitCode=1;}}
+if(require.main===module){try{const args=process.argv.slice(2),inside=args[0]==='--inside';if(inside)args.shift();need(args.length===2||args.length===4&&args[2]==='--windows-signing-policy');const policy=signingPolicy(args[0],args[1],args[3]);const metadata=process.env.AGLIT_PACKAGE_BUILD_RESERVATION;need(metadata===undefined||metadata.length<=16384);const reservation=metadata===undefined?undefined:JSON.parse(metadata);console.log(JSON.stringify({releaseDirectory:(inside?buildInside:build)(args[0],args[1],policy,reservation)}));}catch(error){const frame=parseWaitingFrame(error?.message);if(frame&&error.capacityReason===frame.capacityReason){console.error(JSON.stringify(frame));process.exitCode=75;}else{console.error('Native package build stopped; private build logs are retained locally. Nothing was uploaded.');process.exitCode=1;}}}
 module.exports={build};
