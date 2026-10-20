@@ -6174,9 +6174,19 @@ components:
         stagingStage: { type: string, enum: [testflight, internal] }
         productionStage: { type: string, const: production }
         productionSupported: { type: boolean }
+        candidate: { $ref: '#/components/schemas/PipelinePackageCdMobileCandidate' }
       oneOf:
         - properties: { platform: { const: ios }, stagingStage: { const: testflight } }
         - properties: { platform: { const: android }, stagingStage: { const: internal } }
+    PipelinePackageCdMobileCandidate:
+      description: Exact saved native artifact identity for the outer mobile platform and source. This does not prove store submission or approval. Google Play matches the authoritative version code in build; its release name is display metadata.
+      type: object
+      additionalProperties: false
+      required: [sourceCommit, version, build]
+      properties:
+        sourceCommit: { type: string, pattern: '^[a-f0-9]{40}$' }
+        version: { type: string, maxLength: 64, pattern: '^\d+\.\d+\.\d+$' }
+        build: { type: string, maxLength: 32, pattern: '^[1-9][0-9]*$' }
     PipelinePackageCdBuildChange:
       type: object
       additionalProperties: false

@@ -150,15 +150,26 @@ export function pipelineBrowser(pageRoutes: PipelinePageRoute[], management: typ
     if (!history && (selected.nativeRelease || selected.name === 'mobile-app')) append(box, element('small', historyError || 'Saved state not available yet.', 'muted'));
     return box;
   }
-  function renderMobileReview(storeId: 'app-store' | 'google-play') {
+  function renderMobileReview(storeId: 'app-store' | 'google-play', target?: Target) {
     const store = savedHistory?.packageName === 'mobile-app' ? savedHistory.mobileStores?.find(value => value.store === storeId) : undefined;
     const age = store ? Date.now() - store.checkedAt : Infinity;
     const current = !historyError && age >= 0 && age <= 180000;
+    const mobile = target?.mobileRelease, candidate = mobile?.candidate;
+    const bound = Boolean(target && mobile && candidate && mobile.platform === (storeId === 'app-store' ? 'ios' : 'android') && mobile.sourceCommit === target.sourceCommit && candidate.sourceCommit === target.sourceCommit);
+    const candidateCurrent = Boolean(target && bound && fresh(target.owner) && !['building', 'build-failed'].includes(target.phase));
+    const matched = candidateCurrent && current && store?.build === candidate?.build && (storeId === 'google-play' || store?.version === candidate?.version);
     const name = storeId === 'app-store' ? 'App Store' : 'Google Play';
     const box = element('section', undefined, 'workflows lane-workflows'); box.setAttribute('aria-label', name + ' review workflow');
     const heading = element('div', undefined, 'workflow-heading');
-    append(heading, element('h3', 'Check ' + name + ' approval'), statusBadge(current && store ? store.state.replace(/-/g, ' ') : 'Unknown'));
+    append(heading, element('h3', 'Current candidate review'), statusBadge(matched && store ? store.state.replace(/-/g, ' ') : 'Unverified'));
     append(box, heading);
+    if (bound && candidate) append(box, element('p', 'Candidate version ' + candidate.version + ' · Build ' + candidate.build + ' · Source ' + short(candidate.sourceCommit)));
+    if (!matched) append(box, element('p', !target || !fresh(target.owner) ? 'Current package status is unavailable.' : !bound ? 'Awaiting exact candidate identity.' : !candidateCurrent ? 'Waiting for the current build outcome.' : !current ? 'A fresh store status check is required.' : 'The latest store build does not match this candidate.'));
+    const latest = element('div', undefined, 'workflow-heading');
+    // This observation describes the latest store version. Only the exact
+    // source-bound candidate above can receive an approval/publication badge.
+    append(latest, element('h4', 'Latest ' + name + ' version'), element('span', current && store ? store.state.replace(/-/g, ' ') : 'Unknown', 'status'));
+    append(box, latest);
     if (!store) { append(box, element('p', historyError || 'Waiting for the store status check.')); return box; }
     append(box, element('p', 'Last checked ' + date(new Date(store.checkedAt).toISOString()) + (current ? '' : ' · Current review status unavailable')));
     append(box, element('p', 'Version ' + (store.version || 'Unknown') + ' · Build ' + (store.build || 'Unknown')));
@@ -230,7 +241,7 @@ export function pipelineBrowser(pageRoutes: PipelinePageRoute[], management: typ
           workflows.classList.add('lane-workflows'); append(lane, workflows);
         }
       }
-      if (mobile) append(lane, renderMobileReview(mobile.productionResource));
+      if (mobile) append(lane, renderMobileReview(mobile.productionResource, target));
       append(branches, lane);
     }
     append(flow, branches); append(detail, flow);
