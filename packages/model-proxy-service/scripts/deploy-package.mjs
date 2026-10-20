@@ -8,6 +8,9 @@ import auth from '../../../scripts/deploy/cloudflare-deploy-auth.cjs';
 import { verifyBuildManifest } from './deployment-bundle.mjs';
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '../../..');
+const args = process.argv.slice(2);
+const verifyOnly = args.length === 1 && args[0] === '--verify-production';
+if (args.length && !verifyOnly) throw new Error('Usage: deploy-package.mjs [--verify-production]');
 const git = args => execFileSync('git', args, { cwd: root, encoding: 'utf8' }).trim();
 const source = git(['rev-parse', 'HEAD']);
 if (git(['status', '--porcelain', '--untracked-files=normal']) ||
@@ -15,7 +18,7 @@ if (git(['status', '--porcelain', '--untracked-files=normal']) ||
     process.env.AGLIT_PACKAGE_CD_SOURCE_COMMIT !== source) {
   throw new Error('Model release requires its exact clean package source checkout.');
 }
-git(['fetch', '--quiet', 'origin', 'master']);
+if (!verifyOnly) git(['fetch', '--quiet', 'origin', 'master']);
 git(['merge-base', '--is-ancestor', source, 'origin/master']);
 const built = verifyBuildManifest(root, source);
 const serverHash = createHash('sha256')
@@ -25,6 +28,11 @@ env.CLOUDFLARE_API_TOKEN = auth.resolveCloudflareDeployToken();
 env.CLOUDFLARE_ACCOUNT_ID ||= '8ccd8a0c0c37fbe50594937c55680004';
 env.MODEL_PROXY_CLOUDFLARE_TUNNEL_ID ||= '0f2a01cc-7d67-4f11-a034-c7fef06470b3';
 env.MODEL_PROXY_PUBLIC_HOSTNAME ||= 'models.aglit.ai';
+if (verifyOnly && ((env.MODEL_PROXY_MIKE_HOST || 'mike.tailnet.ts.net') !== 'mike.tailnet.ts.net' ||
+    (env.MODEL_PROXY_MIKE_USER || 'aglit') !== 'aglit' || env.CLOUDFLARE_ACCOUNT_ID !== '8ccd8a0c0c37fbe50594937c55680004' ||
+    env.MODEL_PROXY_CLOUDFLARE_TUNNEL_ID !== '0f2a01cc-7d67-4f11-a034-c7fef06470b3' || env.MODEL_PROXY_PUBLIC_HOSTNAME !== 'models.aglit.ai')) {
+  throw new Error('Production verification requires the existing original Mike and model tunnel identity.');
+}
 // Worktrees use the original operator credential file in place, never a copy.
 if (!env.AGLIT_REMOTE_WORKER_IDENTITY_PRIVATE_KEY) {
   const common = git(['rev-parse', '--path-format=absolute', '--git-common-dir']);
@@ -36,7 +44,7 @@ if (!env.AGLIT_REMOTE_WORKER_IDENTITY_PRIVATE_KEY) {
 if (!env.AGLIT_REMOTE_WORKER_IDENTITY_PRIVATE_KEY) throw new Error('Existing worker signer unavailable.');
 const endpoint = `https://api.cloudflare.com/client/v4/accounts/${env.CLOUDFLARE_ACCOUNT_ID}/cfd_tunnel/${env.MODEL_PROXY_CLOUDFLARE_TUNNEL_ID}/configurations`;
 const response = await fetch(endpoint, {
-  headers: { Authorization: `Bearer ${env.CLOUDFLARE_API_TOKEN}` }, signal: AbortSignal.timeout(20000),
+  headers: { Authorization: `Bearer ${env.CLOUDFLARE_API_TOKEN}` }, signal: AbortSignal.timeout(20000), redirect: 'error',
 });
 const value = await response.json();
 const routes = value.result?.config?.ingress?.filter(route => route.hostname === env.MODEL_PROXY_PUBLIC_HOSTNAME);
@@ -44,12 +52,19 @@ if (!response.ok || !value.success || routes?.length !== 1 || !/^http:\/\/127\.0
   throw new Error('Current model tunnel origin is unavailable or ambiguous.');
 }
 const servingPort = Number(new URL(routes[0].service).port);
+const providerIdentity = result => {
+  if (result?.account_id !== env.CLOUDFLARE_ACCOUNT_ID || result?.tunnel_id !== env.MODEL_PROXY_CLOUDFLARE_TUNNEL_ID ||
+      result?.source !== 'cloudflare' || !Number.isSafeInteger(result?.version) || result.version < 0 || !Array.isArray(result.config?.ingress)) throw new Error('Exact saved model tunnel configuration identity is unavailable.');
+  return JSON.stringify({ accountId: result.account_id, tunnelId: result.tunnel_id, version: result.version, configSha256: createHash('sha256').update(JSON.stringify(result.config)).digest('hex') });
+};
+const beforeProvider = verifyOnly ? providerIdentity(value.result) : null;
 const remote = `${env.MODEL_PROXY_MIKE_USER || 'aglit'}@${env.MODEL_PROXY_MIKE_HOST || 'mike.tailnet.ts.net'}`;
 const bypassMemoryLimits = process.env.AGLIT_PACKAGE_CD_BYPASS_MEMORY_LIMITS === '1';
 if (bypassMemoryLimits) console.warn('[model-proxy deploy] Temporary physical-memory-pressure admission bypass enabled; disk and release proofs remain required.');
-const inspect = execFileSync('ssh', ['-o', 'BatchMode=yes', remote, 'python3 - ' + servingPort], {
+const inspectCurrent = () => execFileSync('ssh', ['-o', 'BatchMode=yes', ...(verifyOnly ? ['-o', 'ConnectTimeout=10'] : []), remote, 'python3 - ' + servingPort], {
   encoding: 'utf8', timeout: 30000,
-  input: `import glob,hashlib,json,os,plistlib,socket,subprocess,sys
+  input: `import glob,hashlib,json,os,plistlib,socket,stat,subprocess,sys
+verify_only=${verifyOnly ? 'True' : 'False'}
 def admit_package_release(home,reference):
  # Free disk space cannot establish RAM headroom on the original physical host.
  # In particular, its guest can be healthy while the host is compressing/swapping.
@@ -96,6 +111,7 @@ allowed=['MODEL_PROXY_CODEX_HOME','MODEL_PROXY_CODEX_HOMES','MODEL_PROXY_CODEX_A
 expected=${JSON.stringify(built)}
 directory=p['WorkingDirectory']
 same=False
+manifest=None
 try:
  with open(os.path.join(directory,'release-manifest.json')) as f: manifest=json.load(f)
  same=manifest.get('sourceCommit')==expected['sourceCommit']
@@ -103,8 +119,50 @@ try:
   if name.startswith('shared-native/'): name='node_modules/@aglit-ai/host-setup-shared/dist/native/'+name[len('shared-native/'):]
   with open(os.path.join(directory,name),'rb') as f: same=same and hashlib.sha256(f.read()).hexdigest()==digest
 except (OSError,ValueError): same=False
+identity=None
+if verify_only:
+ if not same: raise RuntimeError('Current model source or compiled runtime differs; verification cannot deploy it')
+ def owned(file,kind):
+  s=os.lstat(file)
+  if s.st_uid!=os.getuid() or (not stat.S_ISLNK(s.st_mode) and s.st_mode&0o022) or not kind(s.st_mode): raise RuntimeError('Original model release custody unavailable')
+  return s
+ if os.path.expanduser('~')!='/Users/aglit': raise RuntimeError('Original Mike operator home unavailable')
+ service=os.path.dirname(directory); release=os.path.realpath(directory)
+ if directory!=service+'/current' or not service.startswith('/Users/aglit/aglit-model-proxy-'): raise RuntimeError('Original saved model service unavailable')
+ owned(service,stat.S_ISDIR);owned(directory,stat.S_ISLNK);owned(os.path.dirname(release),stat.S_ISDIR);owned(release,stat.S_ISDIR)
+ release_id=manifest.get('releaseId')
+ if not isinstance(release_id,str) or not 1<=len(release_id)<=160 or release_id in ['.','..'] or '/' in release_id or release!=service+'/releases/'+release_id: raise RuntimeError('Saved model release identity changed')
+ if manifest.get('name')!='@aglit-ai/model-proxy-service' or manifest.get('version')!=${JSON.stringify(JSON.parse(readFileSync(join(root, 'packages/model-proxy-service/package.json'), 'utf8')).version)} or manifest.get('codexVersion')!=${JSON.stringify(String(JSON.parse(readFileSync(join(root, 'packages/model-proxy-service/package.json'), 'utf8')).dependencies['@openai/codex']).replace(/^[^\d]*/, ''))} or manifest.get('serverSha256')!=${JSON.stringify(serverHash)}: raise RuntimeError('Saved model manifest identity differs')
+ environment=p.get('EnvironmentVariables',{})
+ if environment.get('MODEL_PROXY_BACKEND')!='codex' or environment.get('MODEL_PROXY_SOURCE_COMMIT')!=expected['sourceCommit']: raise RuntimeError('Original Codex backend/source policy unavailable')
+ for key in ['MODEL_PROXY_CODEX_HOME','MODEL_PROXY_CODEX_HOMES','MODEL_PROXY_CODEX_ACCOUNT_HOMES_JSON','MODEL_PROXY_CODEX_ACCOUNT_POOLS_JSON']:
+  if key in environment and not isinstance(environment[key],str): raise RuntimeError('Original Codex home policy malformed')
+ if not any(environment.get(key,'').strip() for key in ['MODEL_PROXY_CODEX_HOME','MODEL_PROXY_CODEX_HOMES','MODEL_PROXY_CODEX_ACCOUNT_HOMES_JSON','MODEL_PROXY_CODEX_ACCOUNT_POOLS_JSON']): raise RuntimeError('Original Codex auth-home policy unavailable')
+ def protected_hash(file):
+  before=owned(file,stat.S_ISREG)
+  if before.st_nlink!=1 or not 0<before.st_size<=16777216: raise RuntimeError('Bounded original model file required')
+  fd=os.open(file,os.O_RDONLY|os.O_NOFOLLOW)
+  try:
+   with os.fdopen(fd,'rb',closefd=False) as f: content=f.read(before.st_size+1)
+   after=os.lstat(file);held=os.fstat(fd)
+   keys=['st_dev','st_ino','st_uid','st_mode','st_nlink','st_size','st_mtime_ns','st_ctime_ns']
+   if len(content)!=before.st_size or any(getattr(before,k)!=getattr(after,k) or getattr(before,k)!=getattr(held,k) for k in keys): raise RuntimeError('Original model file changed')
+   return hashlib.sha256(content).hexdigest()
+  finally: os.close(fd)
+ for name,digest in expected['files'].items():
+  if name.startswith('shared-native/'): name='node_modules/@aglit-ai/host-setup-shared/dist/native/'+name[len('shared-native/'):]
+  file=os.path.join(release,name)
+  if not os.path.realpath(file).startswith(release+'/') or protected_hash(file)!=digest: raise RuntimeError('Saved model runtime bytes changed')
+ codex_package=os.path.join(release,'node_modules/@openai/codex/package.json')
+ protected_hash(codex_package)
+ with open(codex_package) as f: installed_codex=json.load(f)
+ cli=os.path.realpath(environment.get('MODEL_PROXY_CODEX_CLI_PATH',''))
+ if installed_codex.get('version')!=manifest['codexVersion'] or cli!=os.path.realpath(os.path.join(release,'node_modules/.bin/codex')) or not cli.startswith(release+'/node_modules/@openai/codex/'): raise RuntimeError('Saved native Codex installation differs')
+ protected_hash(cli)
+ plist_file=os.path.expanduser('~/Library/LaunchAgents/'+p['Label']+'.plist')
+ identity={'releaseId':release_id,'releaseDirectory':release,'manifestSha256':protected_hash(os.path.join(release,'release-manifest.json')),'plistSha256':protected_hash(plist_file),'policySha256':hashlib.sha256(json.dumps(environment,sort_keys=True).encode()).hexdigest()}
 def result(port,http2):
- return {'label':p['Label'],'referencePid':reference_pid,'referenceBirth':reference_birth,'directory':os.path.dirname(directory),'matchesBuild':same,'nodeRuntime':os.path.dirname(os.path.dirname(p['ProgramArguments'][0])),'port':port,'http2':http2,'environment':{k:v for k,v in p['EnvironmentVariables'].items() if k in allowed}}
+ return {'label':p['Label'],'referencePid':reference_pid,'referenceBirth':reference_birth,'directory':os.path.dirname(directory),'matchesBuild':same,'nodeRuntime':os.path.dirname(os.path.dirname(p['ProgramArguments'][0])),'port':port,'http2':http2,'environment':{k:v for k,v in p['EnvironmentVariables'].items() if k in allowed},'identity':identity}
 if same:
  print(json.dumps(result(int(sys.argv[1]),int(p['EnvironmentVariables']['MODEL_PROXY_HTTP2_PORT'])))); sys.exit(0)
 admit_package_release(os.path.expanduser('~'),directory)
@@ -120,13 +178,14 @@ for port in range(49780,50780,4):
 else: raise RuntimeError('No unused model candidate listeners available')
 `,
 });
-const current = JSON.parse(inspect);
+const current = JSON.parse(inspectCurrent());
 const healthResponse = await fetch(`http://${env.MODEL_PROXY_MIKE_HOST || 'mike.tailnet.ts.net'}:${servingPort}/health`, { signal: AbortSignal.timeout(10000) });
 const health = await healthResponse.json();
 if (!healthResponse.ok || !health.ok || !health.codexHomePoolSize || health.codexForceReasoningEffort !== null) {
   throw new Error('Current model service policy cannot be preserved by normal promotion.');
 }
-const release = `package-${source.slice(0, 12)}-${Date.now()}`;
+const release = verifyOnly ? current.identity?.releaseId : `package-${source.slice(0, 12)}-${Date.now()}`;
+if (verifyOnly && !release) throw new Error('Exact saved model release identity unavailable.');
 Object.assign(env, current.environment, {
   MODEL_PROXY_SOURCE_COMMIT: source,
   MODEL_PROXY_MIKE_SERVICE_DIR: current.matchesBuild ? current.directory : `/Users/aglit/aglit-model-proxy-${release}`,
@@ -139,10 +198,24 @@ Object.assign(env, current.environment, {
   MODEL_PROXY_EXPECTED_GROK_HOME_POOL_SIZE: String(health.grokHomePoolSize),
 });
 const deploy = flag => {
-  const child = spawnSync(process.execPath, [join(root, 'packages/model-proxy-service/scripts/deploy-mike.mjs'), flag], { cwd: root, env, stdio: 'inherit' });
-  if (child.error) throw child.error;
+  const child = spawnSync(process.execPath, [join(root, 'packages/model-proxy-service/scripts/deploy-mike.mjs'), flag], { cwd: root, env, stdio: 'inherit', ...(verifyOnly ? {timeout:600000} : {}) });
+  if (child.error) {
+    if (verifyOnly) throw new Error('Read-only model verification did not finish within its ten-minute command budget.');
+    throw child.error;
+  }
   if (child.status !== 0) throw new Error(`Model package ${flag} failed; preserve the candidate and inspect before retry.`);
 };
+if (verifyOnly) {
+  deploy('--verify-production-only');
+  const finalResponse = await fetch(endpoint, { headers: { Authorization: `Bearer ${env.CLOUDFLARE_API_TOKEN}` }, signal: AbortSignal.timeout(20000), redirect: 'error' });
+  const finalValue = await finalResponse.json();
+  if (!finalResponse.ok || !finalValue.success || providerIdentity(finalValue.result) !== beforeProvider || JSON.stringify(JSON.parse(inspectCurrent())) !== JSON.stringify(current) ||
+      git(['rev-parse', 'HEAD']) !== source || git(['status', '--porcelain', '--untracked-files=normal'])) throw new Error('Model production identity changed during verification.');
+  verifyBuildManifest(root, source);
+  console.log(JSON.stringify({ verified: true, sourceCommit: source, releaseId: release, nativeInstance: current.label, tunnelVersion: value.result.version,
+    signedResponseVerified: true, nativeCodexDiscoveryVerified: true, genericModelsVerified: true }));
+  process.exit(0);
+}
 console.log(JSON.stringify({ source, serverHash, target: remote, previousOrigin: routes[0].service, reference: current.label, candidatePort: current.port, release, alreadyServing: current.matchesBuild }));
 if (!current.matchesBuild) deploy('--new-instance-only');
 deploy('--promote-existing');
