@@ -9,11 +9,16 @@ function readPrivate(file){
  try{need(stamp(fs.fstatSync(fd))===stamp(s),'Package receipt changed');const bytes=fs.readFileSync(fd);need(bytes.length===s.size&&stamp(fs.fstatSync(fd))===stamp(s)&&stamp(fs.lstatSync(file))===stamp(s),'Package receipt changed');return JSON.parse(bytes);}finally{fs.closeSync(fd);}
 }
 async function sha256(file){const h=crypto.createHash('sha256');for await(const b of fs.createReadStream(file))h.update(b);return h.digest('hex');}
-async function packageUpload(receiptFile,ipaPath,identity){
+function packageSource(receiptFile){
  need(path.isAbsolute(receiptFile)&&path.normalize(receiptFile)===receiptFile&&path.basename(receiptFile)==='mobile-app-ios-package.json'&&path.basename(path.dirname(receiptFile))==='.deploy-state','Exact saved iOS package receipt required');
  const sourceRoot=path.dirname(path.dirname(receiptFile)),built=readPrivate(receiptFile);
  const git=(...args)=>execFileSync('git',args,{cwd:sourceRoot,encoding:'utf8'}).trim();
- need(built.platform==='ios'&&/^[a-f0-9]{40}$/.test(built.source)&&built.source===git('rev-parse','HEAD')&&!git('status','--porcelain','--untracked-files=no')&&built.version===identity.version&&identity.bundleId==='ai.aglit.mobile'&&/^\d+$/.test(identity.build),'Saved iOS source/native identity differs');
+ need(built.platform==='ios'&&/^[a-f0-9]{40}$/.test(built.source)&&sourceRoot===git('rev-parse','--show-toplevel')&&built.source===git('rev-parse','HEAD')&&!git('status','--porcelain','--untracked-files=no'),'Saved iOS source differs');
+ return{sourceRoot,built,git};
+}
+async function packageUpload(receiptFile,ipaPath,identity){
+ const{sourceRoot,built,git}=packageSource(receiptFile);
+ need(built.version===identity.version&&identity.bundleId==='ai.aglit.mobile'&&/^\d+$/.test(identity.build),'Saved iOS native identity differs');
  need(built.artifact===ipaPath&&built.directory===path.dirname(ipaPath)&&path.isAbsolute(ipaPath)&&fs.realpathSync(ipaPath)===ipaPath&&/^[a-f0-9]{64}$/.test(built.sha256)&&await sha256(ipaPath)===built.sha256,'Saved iOS artifact bytes differ');
  const dir=fs.lstatSync(built.directory);need(dir.isDirectory()&&!dir.isSymbolicLink()&&fs.realpathSync(built.directory)===built.directory&&dir.uid===process.getuid()&&!(dir.mode&0o022),'Original release output owner required');
  const binding={source:built.source,sha256:built.sha256,...identity};
@@ -32,4 +37,4 @@ async function packageUpload(receiptFile,ipaPath,identity){
  async function verify(){need(await sha256(ipaPath)===built.sha256&&JSON.stringify(readPrivate(receiptFile))===JSON.stringify(built)&&git('rev-parse','HEAD')===built.source&&!git('status','--porcelain','--untracked-files=no'),'Package bytes/source changed during upload');}
  return{uploaded:previous?.state==='uploaded',async begin(){await verify();need(!previous,'Already uploaded package must not upload again');write('uploading',true);},async complete(){await verify();write('uploaded',false);}};
 }
-module.exports={packageUpload};
+module.exports={packageSource,packageUpload};
