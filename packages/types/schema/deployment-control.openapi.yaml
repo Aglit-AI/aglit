@@ -41,6 +41,16 @@ components:
           description: Existing exact public ZIP inside this original profile's managed-updates directory. The native owner re-fetches its selected channel receipt, verifies bytes and extracts the native app itself.
         receipt:
           $ref: '../../../scripts/deploy/github-package-release.schema.json'
+    OrdinaryQuitRequest:
+      type: object
+      additionalProperties: false
+      required: [requestId, expectedActiveGenerationId, expectedGenerationPid, expectedSupervisorPid]
+      properties:
+        requestId: { type: string, format: uuid, pattern: '^[a-fA-F0-9]{8}-[a-fA-F0-9]{4}-4[a-fA-F0-9]{3}-[89abAB][a-fA-F0-9]{3}-[a-fA-F0-9]{12}$' }
+        expectedActiveGenerationId: { type: string, minLength: 1 }
+        expectedGenerationPid: { type: integer, minimum: 1 }
+        expectedSupervisorPid: { type: integer, minimum: 1 }
+      description: Deliberate local ordinary-user Quit only, never an automatic update. Existing SDK authorization and exact original native owners are required. Known or unknown work defers; snapshots do not claim an atomic idle barrier.
     InitialDesktopSetup:
       type: object
       additionalProperties: false
@@ -110,6 +120,45 @@ components:
           then:
             required: [generationId]
 paths:
+  /__aglit/deploy/ordinary-quit:
+    post:
+      operationId: requestOrdinaryDesktopQuit
+      description: One exact user-initiated quit occurrence. Managed/customer/development owners and conflicting lifecycle work are denied. Accepted response must finish before graceful scoped shutdown. No forced kill, restart, profile cleanup or update activation.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/OrdinaryQuitRequest'
+      responses:
+        '202':
+          description: Exact quit request accepted or still checking. Observe this same request ID; never create a new occurrence after an unknown response.
+        '400':
+          description: Invalid or unknown request input.
+        '401':
+          description: Existing local SDK credential required.
+        '403':
+          description: Owner is not an ordinary packaged desktop.
+        '409':
+          description: Busy, unknown work, changed owner, or mismatched request binding; original UI retained.
+    get:
+      operationId: observeOrdinaryDesktopQuit
+      parameters:
+        - in: query
+          name: requestId
+          required: true
+          schema: { type: string, format: uuid, pattern: '^[a-fA-F0-9]{8}-[a-fA-F0-9]{4}-4[a-fA-F0-9]{3}-[89abAB][a-fA-F0-9]{3}-[a-fA-F0-9]{12}$' }
+      responses:
+        '200':
+          description: Same native owner's exact request state; this read never starts or repeats shutdown.
+        '400':
+          description: Unknown query input or invalid request ID.
+        '401':
+          description: Existing local SDK credential required.
+        '404':
+          description: Request not observed by this native owner. Unknown is not permission to create another occurrence.
+        '409':
+          description: Same exact request was refused before acceptance; response echoes its request ID. A blocked attempt after acceptance remains observable as accepted and must never be repeated.
   /__aglit/deploy/restart-supervisor:
     post:
       operationId: adoptManagedControllerService

@@ -20,6 +20,18 @@ qualification gates on the same owner; no downloaded candidate can request this
 mode and update promotion defers until setup qualifies. Normal tool middleware
 continues to authorize each request.
 
+Intentional ordinary-user Quit uses the authenticated private `ordinary-quit`
+route, advertised by `ordinaryQuitVersion: 1`. Its closed request binds a UUIDv4
+to the exact supervisor PID and active generation ID/PID. Managed, customer,
+development and standby owners cannot use it. Conflicting lifecycle operations,
+another live generation, known work or unknown native ownership return a known
+refusal and retain the UI. The admission snapshot is not an atomic work barrier.
+After acceptance has flushed, only the exact original child receives normal
+SIGTERM; there is no forced kill, profile sweep or update/relaunch action. The
+owner then closes its own listeners/timers and exits. Unknown responses are
+observed by GET under the same UUID. A blocked post-acceptance shutdown stays
+bound to that occurrence and cannot be replayed as another Quit.
+
 The private `prepare`/`promote` contract accepts an explicit closed `updaterPolicy`
 with boolean `checksEnabled` and `automaticInstall`, an exact generation ID and
 the expected active generation. `warmUpdaterPolicyVersion: 1` advertises support.

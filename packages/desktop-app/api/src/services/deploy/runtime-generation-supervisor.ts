@@ -74,6 +74,15 @@ const initialDesktopSetupChecks = new WeakMap<object, number>();
 
 type GenerationStatus = 'starting' | 'ready' | 'draining' | 'stopped' | 'failed';
 type RuntimeUpdaterPolicy = DeploymentControlComponents['schemas']['RuntimeUpdaterPolicy'];
+type OrdinaryQuitRequest = DeploymentControlComponents['schemas']['OrdinaryQuitRequest'];
+type OrdinaryQuitAttempt = {
+  request: OrdinaryQuitRequest;
+  phase: 'checking' | 'busy' | 'accepted' | 'blocked';
+  accepted: boolean;
+  generation?: RuntimeGeneration;
+  nativeOwner?: ProviderProcessOccurrence;
+};
+const ordinaryQuitRequestId = /^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/i;
 const isRuntimeUpdaterPolicy = (value: unknown): value is RuntimeUpdaterPolicy =>
   Boolean(value && typeof value === 'object' && !Array.isArray(value) &&
     Object.keys(value).sort().join(',') === 'automaticInstall,checksEnabled' &&
@@ -2594,6 +2603,19 @@ export class RuntimeGenerationSupervisor {
     }
   >();
 
+  private ordinaryQuitState(): { active?: OrdinaryQuitAttempt; attempts: Map<string, OrdinaryQuitAttempt> } {
+    const key = Symbol.for('aglit.ordinary-desktop-quit');
+    const options = this.options as SupervisorOptions & {
+      [key: symbol]: { active?: OrdinaryQuitAttempt; attempts: Map<string, OrdinaryQuitAttempt> };
+    };
+    if (!options[key]) Object.defineProperty(options, key, { value: { attempts: new Map() } });
+    return options[key];
+  }
+
+  private ordinaryQuitReserved(): boolean {
+    return Boolean(this.ordinaryQuitState().active);
+  }
+
   constructor(private readonly options: SupervisorOptions = {}) {
     this.options.developmentControllerEntryPath ??= this.options.developmentEntryPath;
     // Cache the manifest of the loaded code before a deploy can replace canonical files.
@@ -2945,7 +2967,7 @@ export class RuntimeGenerationSupervisor {
     // making enough inbound requests to advance the recovery threshold. Probe it
     // independently, using the same coalesced health/recovery path as routing.
     this.activeHealthMonitorTimer = setInterval(() => {
-      if (this.isClosing || this.activeHealthMonitorInFlight) return;
+      if (this.isClosing || this.ordinaryQuitReserved() || this.activeHealthMonitorInFlight) return;
       const active = this.getActiveGeneration();
       if (active?.initialSetup?.state === 'pending') {
         if (!isPidAlive(active.pid)) {
@@ -3176,6 +3198,7 @@ export class RuntimeGenerationSupervisor {
     if (
       this.isStandby ||
       this.isClosing ||
+      this.ordinaryQuitReserved() ||
       this.promotionInFlightGenerationId ||
       this.activeRecoveryPromise || this.reapPromise || this.retiringGenerationIds.size > 0
     ) {
@@ -3219,7 +3242,7 @@ export class RuntimeGenerationSupervisor {
       } finally {
         await standby.close();
       }
-      if (this.isClosing || this.promotionInFlightGenerationId || this.activeRecoveryPromise || this.reapPromise || this.retiringGenerationIds.size > 0) {
+      if (this.isClosing || this.ordinaryQuitReserved() || this.promotionInFlightGenerationId || this.activeRecoveryPromise || this.reapPromise || this.retiringGenerationIds.size > 0) {
         throw new Error('Development controller changed during standby preflight');
       }
       // Service adoption must retain the listener owner, not close and rebind its
@@ -3790,6 +3813,7 @@ export class RuntimeGenerationSupervisor {
   }
 
   private async spawnGenerationWithPortAdmission(options: RuntimeGenerationLaunchOptions): Promise<RuntimeGeneration> {
+    if (this.ordinaryQuitReserved()) throw new Error('ordinary_quit_in_progress');
     // A retained provider/connection is a reason to defer the next rollout, never to
     // accumulate another runtime. Recheck after ordinary draining and do not yield
     // again after the final admission check and before recording the child.
@@ -3880,7 +3904,7 @@ export class RuntimeGenerationSupervisor {
     let child: ChildProcess;
     try {
       runtimeCustody?.assertCurrent();
-      if (this.isClosing || this.liveRuntimeGenerationCount() >= 2) {
+      if (this.isClosing || this.ordinaryQuitReserved() || this.liveRuntimeGenerationCount() >= 2) {
         throw Object.assign(new Error('Runtime generation admission changed during launch preparation'), {
           code: 'runtime_generation_capacity',
         });
@@ -4219,11 +4243,11 @@ export class RuntimeGenerationSupervisor {
 
   private async qualifyInitialDesktopSetup(generation: RuntimeGeneration): Promise<void> {
     const pending = generation.initialSetup;
-    if (!pending || this.isClosing || this.getActiveGeneration() !== generation || !isPidAlive(generation.pid)) return;
+    if (!pending || this.isClosing || this.ordinaryQuitReserved() || this.getActiveGeneration() !== generation || !isPidAlive(generation.pid)) return;
     if (now() - (initialDesktopSetupChecks.get(this) || 0) < 30_000) return;
     initialDesktopSetupChecks.set(this, now());
     const assertOwner = () => {
-      if (this.isClosing || this.getActiveGeneration() !== generation || generation.initialSetup !== pending ||
+      if (this.isClosing || this.ordinaryQuitReserved() || this.getActiveGeneration() !== generation || generation.initialSetup !== pending ||
           this.promotionInFlightGenerationId || !isPidAlive(generation.pid)) throw new Error('Initial desktop setup owner changed');
     };
     try {
@@ -4260,7 +4284,7 @@ export class RuntimeGenerationSupervisor {
     reason: string,
     options: { resetRestartLimiter?: boolean } = {}
   ): Promise<void> {
-    if (this.isClosing || this.getActiveGeneration()) {
+    if (this.isClosing || this.ordinaryQuitReserved() || this.getActiveGeneration()) {
       return;
     }
     if (this.repairMissingActiveGeneration(reason)) {
@@ -4400,7 +4424,7 @@ export class RuntimeGenerationSupervisor {
   }
 
   private maybeRecoverMissingActiveGeneration(reason: string): void {
-    if (this.isClosing || this.getActiveGeneration() || this.activeRecoveryPromise) {
+    if (this.isClosing || this.ordinaryQuitReserved() || this.getActiveGeneration() || this.activeRecoveryPromise) {
       return;
     }
     if (this.repairMissingActiveGeneration(reason)) {
@@ -4416,6 +4440,7 @@ export class RuntimeGenerationSupervisor {
     failedGeneration: RuntimeGeneration,
     health: RuntimeHealth
   ): boolean {
+    if (this.ordinaryQuitReserved()) return false;
     if (failedGeneration.initialSetup?.state === 'pending' && isPidAlive(failedGeneration.pid)) return false;
     const currentTime = now();
     // The public alias terminates at this supervisor and can remain healthy while the promoted
@@ -4520,7 +4545,7 @@ export class RuntimeGenerationSupervisor {
     failedGeneration: RuntimeGeneration,
     reason: string
   ): Promise<void> {
-    if (this.isClosing) {
+    if (this.isClosing || this.ordinaryQuitReserved()) {
       return;
     }
     if (this.activeRecoveryPromise) {
@@ -5174,6 +5199,7 @@ if renameatx_np(AT_FDCWD, left, AT_FDCWD, right, RENAME_SWAP) != 0:
   }
 
   private async promoteGeneration(id: string): Promise<void> {
+    if (this.ordinaryQuitReserved()) throw new Error('ordinary_quit_in_progress');
     const next = this.state.generations[id];
     if (!next) {
       throw new Error(`Generation not found: ${id}`);
@@ -6018,7 +6044,7 @@ if renameatx_np(AT_FDCWD, left, AT_FDCWD, right, RENAME_SWAP) != 0:
   }
 
   private async monitorCloudflareTunnel(): Promise<void> {
-    if (this.isClosing || this.options.startTunnel === false || (this.options.customerGuestServiceFactory && this.options.startTunnel !== true) || this.tunnelMonitorInFlight) {
+    if (this.isClosing || this.ordinaryQuitReserved() || this.options.startTunnel === false || (this.options.customerGuestServiceFactory && this.options.startTunnel !== true) || this.tunnelMonitorInFlight) {
       return;
     }
     this.tunnelMonitorInFlight = true;
@@ -6586,12 +6612,174 @@ if renameatx_np(AT_FDCWD, left, AT_FDCWD, right, RENAME_SWAP) != 0:
     return null;
   }
 
+  private async assertOrdinaryQuitIdle(generation: RuntimeGeneration): Promise<ProviderProcessOccurrence> {
+    if (this.promotionInFlightGenerationId || this.activeRecoveryPromise || this.reapPromise ||
+        this.activeHealthMonitorInFlight || this.tunnelMonitorInFlight || this.tunnelStartupPromise ||
+        this.retiringGenerationIds.size || this.generationHealthChecks.size ||
+        generationSpawnsInFlight.has(this) || controllerAdoptions.has(this) ||
+        (controlMutationCounts.get(this) || 0) > 1 || Object.keys(this.state.sessionPins).length) {
+      throw new Error('ordinary_quit_busy');
+    }
+    const generations = Object.values(this.state.generations);
+    if (generations.length > 100 || generations.some(g => g !== generation && isPidAlive(g.pid))) throw new Error('ordinary_quit_busy');
+    const before = await readProviderProcessOccurrences([process.pid, generation.pid!]);
+    const owner = before.get(generation.pid!), supervisor = before.get(process.pid);
+    if (!owner || !supervisor ||
+        fs.realpathSync(owner.executablePath) !== fs.realpathSync(resolveAppExecutable(generation.appPath)) ||
+        fs.realpathSync(supervisor.executablePath) !== fs.realpathSync(process.execPath)) throw new Error('ordinary_quit_owner_changed');
+    for (const candidate of generations) {
+      if (!candidate.pid) continue;
+      if (await countLiveProviderSessionsOwnedByGeneration(candidate) !== 0 ||
+          await this.storageManager.taskRuntime<boolean>('run.has-live-owner', { ownerId: `${candidate.id}:${candidate.pid}` }) !== false) {
+        throw new Error('ordinary_quit_busy');
+      }
+    }
+    const drain = await fetchJsonResult<{
+      success?: boolean; generationId?: string; activeProviderInvocations?: number;
+      activeProviderSessionIds?: unknown[]; activeTaskRuns?: unknown[]; unknownProviderLinkages?: number;
+    }>(`http://127.0.0.1:${generation.mainPort}/system/deploy/drain-status`, 8000, getLocalSdkAuthorizationHeaders());
+    if (!drain.ok || drain.data?.success !== true || drain.data.generationId !== generation.id ||
+        drain.data.activeProviderInvocations !== 0 || drain.data.unknownProviderLinkages !== 0 ||
+        !Array.isArray(drain.data.activeProviderSessionIds) || drain.data.activeProviderSessionIds.length ||
+        !Array.isArray(drain.data.activeTaskRuns) || drain.data.activeTaskRuns.length) throw new Error('ordinary_quit_busy');
+    // Unknown native children are a hold, including terminals and unregistered
+    // providers. Only the exact application's ordinary Electron/capture helpers
+    // are known idle UI resources for this intentional Quit.
+    const processes = await parseProcessList();
+    const tree = new Set(await listProcessTreePids(generation.pid!, processes));
+    if (tree.size > 128) throw new Error('ordinary_quit_busy');
+    const native = await readProviderProcessOccurrences([...tree], processes);
+    const helperRoot = process.platform === 'win32' ? path.dirname(generation.appPath) : generation.appPath;
+    const prefix = path.resolve(helperRoot).replace(/\\/g, '/').toLowerCase().replace(/\/$/, '') + '/';
+    for (const pid of tree) {
+      if (pid === generation.pid) continue;
+      const occurrence = native.get(pid), row = processes.find(p => p.pid === pid);
+      if (!occurrence || !row) throw new Error('ordinary_quit_busy');
+      const executable = occurrence.executablePath.replace(/\\/g, '/').toLowerCase();
+      const leaf = path.posix.basename(executable);
+      if (executable === '/usr/bin/caffeinate') continue;
+      const knownHelper = /^(?:aglit ai helper(?: \([^)]*\))?|chrome_crashpad_handler|screen-capture-helper|windows-graphics-capture-helper)(?:\.exe)?$/.test(leaf);
+      const windowsElectron = process.platform === 'win32' && leaf === 'aglit ai.exe' && /(?:^|\s)--type=\S+/.test(row.command);
+      if (!(knownHelper && executable.startsWith(prefix)) && !(windowsElectron && executable === owner.executablePath.replace(/\\/g, '/').toLowerCase())) {
+        throw new Error('ordinary_quit_busy');
+      }
+    }
+    const after = await readProviderProcessOccurrences([process.pid, generation.pid!]);
+    for (const pid of [process.pid, generation.pid!]) {
+      const left = before.get(pid), right = after.get(pid);
+      if (!left || !right || left.createdAt !== right.createdAt || left.executablePath !== right.executablePath) throw new Error('ordinary_quit_owner_changed');
+    }
+    return owner;
+  }
+
+  private async finishOrdinaryQuit(attempt: OrdinaryQuitAttempt): Promise<void> {
+    const generation = attempt.generation, expected = attempt.nativeOwner;
+    if (!generation || !expected || this.getActiveGeneration() !== generation ||
+        this.state.activeGenerationId !== attempt.request.expectedActiveGenerationId ||
+        generation.pid !== attempt.request.expectedGenerationPid || process.pid !== attempt.request.expectedSupervisorPid) {
+      attempt.phase = 'blocked'; return;
+    }
+    const current = (await readProviderProcessOccurrences([generation.pid!])).get(generation.pid!);
+    if (!current || current.createdAt !== expected.createdAt || current.executablePath !== expected.executablePath) {
+      attempt.phase = 'blocked'; return;
+    }
+    // This is deliberate local Quit, not update continuity or an atomic idle
+    // guarantee. Acceptance was flushed first. Never force an unresponsive child.
+    this.isClosing = true;
+    if (!(await terminateGenerationAppRoot(generation.pid, { forceAfterMs: 15_000 }))) {
+      attempt.phase = 'blocked'; return;
+    }
+    generation.status = 'stopped'; generation.stoppedAt = now();
+    await this.persistStateDurably();
+    for (const timer of [this.reapTimer, this.activeHealthMonitorTimer, this.tunnelMonitorTimer]) if (timer) clearInterval(timer);
+    this.reapTimer = this.activeHealthMonitorTimer = this.tunnelMonitorTimer = null;
+    await this.options.persistentPublisherLifecycle?.close();
+    // Only the direct child object belongs to this owner. An adopted connector
+    // is not swept by profile/name; uncertain external resources remain intact.
+    if (this.tunnelProcess?.pid && this.tunnelProcess.exitCode === null && this.tunnelProcess.signalCode === null) {
+      this.tunnelProcess.kill('SIGTERM');
+      await waitForPidsToExit([this.tunnelProcess.pid], 1500);
+    }
+    this.mainServer?.close(); this.mainServer?.closeAllConnections?.(); this.mainServer = null;
+    this.server.close(); this.server.closeAllConnections?.();
+    const app = require('electron').app;
+    app.exit(0);
+  }
+
+  private async handleOrdinaryQuit(req: http.IncomingMessage, res: http.ServerResponse, url: URL): Promise<void> {
+    if (this.isStandby || this.options.developmentEntryPath || this.options.customerGuestServiceFactory ||
+        this.stateWritesFrozen || process.env.NODE_ENV === 'development' ||
+        isManagedRuntimeSupervisor() || readBoolEnv('AGLIT_LOCAL_GUEST') || readBoolEnv('AGLIT_CUSTOMER_VM_ONLY_HOST') ||
+        !process.versions.electron || require('electron').app?.isPackaged !== true) {
+      jsonResponse(res, 403, { success: false, error: 'ordinary_quit_owner_required' }); return;
+    }
+    const state = this.ordinaryQuitState();
+    if (req.method === 'GET') {
+      const id = url.searchParams.get('requestId') || '';
+      if (!ordinaryQuitRequestId.test(id) || url.searchParams.getAll('requestId').length !== 1 || [...url.searchParams.keys()].some(k => k !== 'requestId')) {
+        jsonResponse(res, 400, { success: false, error: 'invalid_ordinary_quit_request' }); return;
+      }
+      const attempt = state.attempts.get(id);
+      const refused = attempt && !attempt.accepted && (attempt.phase === 'busy' || attempt.phase === 'blocked');
+      jsonResponse(res, !attempt ? 404 : refused ? 409 : 200, attempt
+        ? { success: !refused, requestId: id, status: attempt.phase, accepted: attempt.accepted }
+        : { success: false, requestId: id, error: 'ordinary_quit_not_observed' }); return;
+    }
+    const body = await readRequestBody(req);
+    if (url.search || Object.keys(body).sort().join(',') !== 'expectedActiveGenerationId,expectedGenerationPid,expectedSupervisorPid,requestId' ||
+        typeof body.requestId !== 'string' || !ordinaryQuitRequestId.test(body.requestId) ||
+        typeof body.expectedActiveGenerationId !== 'string' || !body.expectedActiveGenerationId.trim() ||
+        typeof body.expectedGenerationPid !== 'number' || !Number.isSafeInteger(body.expectedGenerationPid) || body.expectedGenerationPid <= 0 ||
+        typeof body.expectedSupervisorPid !== 'number' || !Number.isSafeInteger(body.expectedSupervisorPid) || body.expectedSupervisorPid <= 0) {
+      jsonResponse(res, 400, { success: false, error: 'invalid_ordinary_quit_request' }); return;
+    }
+    const request = body as OrdinaryQuitRequest;
+    const previous = state.attempts.get(request.requestId);
+    if (previous) {
+      if (previous.request.expectedActiveGenerationId !== request.expectedActiveGenerationId ||
+          previous.request.expectedGenerationPid !== request.expectedGenerationPid ||
+          previous.request.expectedSupervisorPid !== request.expectedSupervisorPid) {
+        jsonResponse(res, 409, { success: false, requestId: request.requestId, error: 'ordinary_quit_request_binding_mismatch' }); return;
+      }
+      jsonResponse(res, previous.accepted || previous.phase === 'checking' || previous.phase === 'accepted' ? 202 : 409,
+        { success: previous.accepted, accepted: previous.accepted, requestId: request.requestId, status: previous.phase }); return;
+    }
+    if (state.active || this.isClosing) { jsonResponse(res, 409, { success: false, accepted: false, requestId: request.requestId, error: 'ordinary_quit_busy' }); return; }
+    const generation = this.getActiveGeneration();
+    if (!generation || generation.developmentEntryPath || generation.id !== request.expectedActiveGenerationId || generation.pid !== request.expectedGenerationPid || process.pid !== request.expectedSupervisorPid) {
+      jsonResponse(res, 409, { success: false, accepted: false, requestId: request.requestId, error: 'ordinary_quit_owner_changed' }); return;
+    }
+    const attempt: OrdinaryQuitAttempt = { request: { ...request }, phase: 'checking', accepted: false, generation };
+    // Acquire synchronously before the first native await. Other lifecycle
+    // mutations/recovery cannot reinterpret this explicit user occurrence.
+    state.active = attempt; state.attempts.set(request.requestId, attempt);
+    while (state.attempts.size > 32) { const first = state.attempts.keys().next().value; if (!first || first === request.requestId) break; state.attempts.delete(first); }
+    try {
+      attempt.nativeOwner = await this.assertOrdinaryQuitIdle(generation);
+      if (this.getActiveGeneration() !== generation || generation.pid !== request.expectedGenerationPid ||
+          !isPidAlive(generation.pid)) throw new Error('ordinary_quit_owner_changed');
+      attempt.phase = 'accepted';
+      res.once('finish', () => {
+        attempt.accepted = true;
+        void this.finishOrdinaryQuit(attempt).catch(() => { attempt.phase = 'blocked'; });
+      });
+      res.once('close', () => { if (!res.writableFinished) { attempt.phase = 'blocked'; state.active = undefined; } });
+      jsonResponse(res, 202, { success: true, accepted: true, requestId: request.requestId, status: 'accepted' });
+    } catch {
+      attempt.phase = 'busy'; state.active = undefined;
+      jsonResponse(res, 409, { success: false, accepted: false, requestId: request.requestId, error: 'ordinary_quit_busy' });
+    }
+  }
+
   private async handleControlRequest(
     req: http.IncomingMessage,
     res: http.ServerResponse
   ): Promise<void> {
     const method = req.method || 'GET';
     const url = new URL(req.url || '/', `http://${req.headers.host || '127.0.0.1'}`);
+    if (url.pathname === `${CONTROL_PREFIX}/ordinary-quit` && (method === 'GET' || method === 'POST')) {
+      await this.handleOrdinaryQuit(req, res, url); return;
+    }
     if (
       (this.isStandby || this.isClosing || this.stateWritesFrozen) &&
       !(method === 'GET' && url.pathname === `${CONTROL_PREFIX}/status`)
@@ -6700,6 +6888,7 @@ if renameatx_np(AT_FDCWD, left, AT_FDCWD, right, RENAME_SWAP) != 0:
             runtimeInventoryVersion: 2,
             controllerServiceAdoptionVersion: 1,
             warmUpdaterPolicyVersion: 1,
+            ordinaryQuitVersion: 1,
             preservesPublisherOnPromotion: true,
           },
           process: {
@@ -7492,6 +7681,11 @@ if renameatx_np(AT_FDCWD, left, AT_FDCWD, right, RENAME_SWAP) != 0:
       });
       return;
     }
+    if (this.ordinaryQuitReserved() && url.pathname.startsWith(CONTROL_PREFIX) &&
+        url.pathname !== `${CONTROL_PREFIX}/ordinary-quit` && req.method !== 'GET' && req.method !== 'HEAD') {
+      jsonResponse(res, 409, { success: false, error: 'ordinary_quit_in_progress' });
+      return;
+    }
     if (url.pathname === '/health' || url.pathname === '/remote-access/api/health') {
       const isPublicAliasProbe = url.searchParams.get('__aglit_public_alias_probe') === '1';
       if (!this.getActiveGeneration()) {
@@ -7932,6 +8126,7 @@ if renameatx_np(AT_FDCWD, left, AT_FDCWD, right, RENAME_SWAP) != 0:
   }
 
   private reapDrainedGenerations(force = false): Promise<void> {
+    if (this.ordinaryQuitReserved()) return Promise.resolve();
     // A force caller must await a forced pass, even when an ordinary pass owns
     // the single flight. Concurrent requests share that pass instead of losing
     // their stronger intent or running destructive passes in parallel.
