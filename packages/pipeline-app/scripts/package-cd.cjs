@@ -86,6 +86,7 @@ async function run(directory, args, sourceCommit, stateDirectory, onCommand, nat
   const options = { cwd: directory, stdio: 'inherit', shell: false, env: { ...process.env, NX_DAEMON:'false', AGLIT_PACKAGE_CD_SOURCE_COMMIT: sourceCommit } };
   if(hostContext) {
     await hostContext.admission.verify();
+    hostContext.verifyTools?.();
     options.env={...(hostContext.environment??macHost.buildEnvironment(options.env,hostContext.admission)),NX_DAEMON:'false',AGLIT_PACKAGE_CD_SOURCE_COMMIT:sourceCommit};
   }
   if (uncachedWebBuild) options.env.NX_SKIP_NX_CACHE = 'true';
@@ -487,11 +488,12 @@ async function release(config, target, retry, stopped, recovery = {}) {
         if(!await admitBuild())return result();
         await hostAdmission.verify();
         state.nativeBuildInputSha256=hostAdmission.identity;await save();
-        hostContext.environment=await macHost.dependencies({source:directory,revision:sha,stateDirectory:config.stateDirectory,environment:macHost.buildEnvironment(process.env,hostAdmission),run:async(command,args,options)=>{
+        const preparedTools=await macHost.dependencies({source:directory,revision:sha,stateDirectory:config.stateDirectory,environment:macHost.buildEnvironment(process.env,hostAdmission),run:async(command,args,options)=>{
           if(stopped())throw Error('Mac Host dependency admission stopped');
           await hostAdmission.verify();
           await storage.run(command,args,options,storage.configuration(directory,config.stateDirectory),onCommand);
         }});
+        hostContext.environment=preparedTools.environment;hostContext.verifyTools=preparedTools.verify;
       }else if (!sameInstall(state.dependencyInstall, installSnapshot(directory, filter))) {
         delete state.dependencyInstall; await save();
         if (!await admitBuild()) return result();

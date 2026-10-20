@@ -107,7 +107,18 @@ fixed committed files are required before source preparation; missing files hold
 the new build without modifying the retained failed checkout.
 
 Mac Host dependency preparation also works with a source-only selected
-controller. After genuine native build-input admission, the queue provisions only
+controller. After genuine native build-input admission, its existing owned queue
+first prepares the official `@pnpm/exe.darwin-arm64@12.6.0` resource into that
+target's private tools directory. Committed archive size, SHA-256 and registry
+SHA-512 integrity, exact native executable bytes/hash, source package-manager pin
+and `--version` must all agree. Downloads, bounded fixed-member extraction and
+version execution stay inside the normal native capacity/child-custody wrapper.
+Partial or unknown resources remain preserved and fail closed. The target
+prepends only its admitted private binary directory to its own environment and
+rechecks the resource before later package commands. Global Corepack defaults,
+other target environments and shared dependency roots are unchanged.
+
+The queue then provisions only
 the committed `yaml@2.8.4` parser project in private
 `state/host-mac-tools/<source-path-hash>/yaml-<input-hash>` state. Its frozen lock
 pins the registry integrity and package-manager version. The original source
@@ -132,6 +143,18 @@ registry credentials. The same queued capacity watcher and native heavy wrapper
 own this command and the later Host install. No operator-selected dependency
 path, another checkout's `node_modules`, factory qualification, signing, artifact
 privacy check or publication gate is substituted by this parser bootstrap.
+
+The original `199fa26d` Host failure stopped before packaging because Corepack's
+global version differed from the frozen package-manager pin. A separate
+historical pre-package proof can admit a newer ordinary source only on the
+original Mac, under the actual native package lane and exact naturally closed
+workflow. It binds the frozen preparer recipe, original state/selector hashes,
+worker absence and bounded native build-output/operation absence. The old state,
+including its false command-closure flag, stays byte-identical in the archive;
+the new admission has its own `aglit-closed-host-prepackage-successor-v1` kind.
+It never retries or publishes that older source. Ordinary predecessor lookup
+uses bounded keyset pages down to the exact failure time, retaining every
+intervening closed metadata-only predicate and holding on uncertain native work.
 
 Candidates are verified private prereleases in `Aglit-AI/monorepo`, staged with the native builder's existing source-repository authority. The builder uploads a private draft, verifies its exact inventory/digests, then finalizes it as a private prerelease with `--latest=false`; this makes it readable by the workflow's existing contents-read token without exposing any bytes publicly. The unchanged publication workflow uses its existing `GITHUB_TOKEN` for source-repository reads and private candidate downloads; public release writes use its existing `RELEASE_REPO_TOKEN`. No credentials are copied or new grants required. An explicit private candidate HTTP 404 may select an older manually staged public candidate; permission errors and unknown outcomes fail closed.
 

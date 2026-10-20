@@ -16,7 +16,7 @@ const git=(directory,args)=>execFileSync('git',['--no-optional-locks','-c','core
 }).trim();
 function releaseSignature(config,target) {
   const build=target.buildScript??'build',scope=target.rootScriptScope??'all';
-  return JSON.stringify([target.package,path.resolve(target.directory),config.branch,target.stages,target.inputs||[],...(build==='build'?[]:[build]),...(scope==='all'?[]:[{rootScriptScope:scope}])]);
+  return JSON.stringify([target.package,path.resolve(target.directory),config.branch,target.stages,target.inputs||[],...(build==='build'?[]:[build]),...(scope==='all'?[]:[{rootScriptScope:scope}]),...(target.nativeBuildInput===undefined?[]:[{nativeBuildInput:target.nativeBuildInput}])]);
 }
 function recoveryClosed(state) {
   if (state.recovery===undefined) return true;
@@ -75,7 +75,8 @@ async function preserveClosedOccurrence({config,target,stateFile,nextSource,asse
       JSON.stringify(target.stages)===JSON.stringify(['default','verify-production']) && state.phase==='waiting' && state.stage==='verify-production' &&
       JSON.stringify(state.completedStages)===JSON.stringify(['default']) && typeof state.error==='string' && state.error.length>0
     : state.phase==='build-failed' && state.stage==='build' && Array.isArray(state.completedStages) && state.completedStages.length===0;
-  if (!matchingFailure || state.failureCommandClosed!==true || state.id!==target.id || state.package!==target.package ||
+  const historicalHost=!verification&&process.platform==='darwin'&&target.package==='packages/host-app'&&state.failureCommandClosed===false;
+  if (!matchingFailure || state.failureCommandClosed!==true&&!historicalHost || state.id!==target.id || state.package!==target.package ||
       !commit.test(state.sha||'') || state.sha===nextSource || !instant(state.failedAt) ||
       state.legacyPublicationSettlement!==undefined || state.legacyStageMigrationRequired===true || !recoveryClosed(state)) return false;
   const signature=releaseSignature(config,target);
@@ -86,6 +87,7 @@ async function preserveClosedOccurrence({config,target,stateFile,nextSource,asse
       Object.hasOwn(scripts,'predeploy:verify-production')||Object.hasOwn(scripts,'postdeploy:verify-production'))return false;
   }
   const owner=canonicalPackageOwner(target);
+  let originalPredecessor;
   function nativeClosure() {
     assertRecoveryClosed();
     if (process.platform==='win32') {
@@ -98,6 +100,7 @@ async function preserveClosedOccurrence({config,target,stateFile,nextSource,asse
     if (!previous || previous.owner!==owner || previous.target_id!==target.id || previous.status!=='closed' || admittedSource!==state.sha || previous.successor_source!==nextSource ||
         previous.exit_signal!==null || !instant(previous.created_at) || !instant(previous.finished_at) ||
         Date.parse(previous.created_at)>Date.parse(state.failedAt) || Date.parse(state.failedAt)>Date.parse(previous.finished_at)) throw Error('Exact failed build command closure required');
+    originalPredecessor=previous;
     return {kind:'package-dispatch-closed-v1',id:previous.id,owner,targetId:target.id,sourceCommit:admittedSource,packageSourceCommit:previous.source_commit,
       sourceEvidence:previous.target_source_evidence,sourceObservedAt:previous.target_source_observed_at,createdAt:previous.created_at,finishedAt:previous.finished_at,
       worker:{pid:previous.worker_pid,birth:previous.worker_birth}};
@@ -108,6 +111,9 @@ async function preserveClosedOccurrence({config,target,stateFile,nextSource,asse
     files.unchanged(stateFile,original);
   }
   const predecessor=nativeClosure();
+  const preparationProof=()=>historicalHost?require('./package-cd-host-prepackage-failure.cjs').admitHostPrePackageFailure({config,target,state,predecessor:originalPredecessor}):null;
+  const prePackageFailure=preparationProof();
+  if(historicalHost&&!prePackageFailure)return false;
   sourceUnchanged();
   const fingerprint=files.hash(Buffer.from(JSON.stringify([target.id,state.sha,state.stage,state.failedAt,original.sha256,signature])));
   const root=path.join(config.stateDirectory,'recovery',verification?'closed-verifications':'closed-builds',target.id,fingerprint);
@@ -122,12 +128,13 @@ async function preserveClosedOccurrence({config,target,stateFile,nextSource,asse
   }
   // Different newer candidates retain separate admissions of the SAME exact
   // archived failure. Stable predecessor fields permit byte-identical restarts.
-  const receipt=Buffer.from(JSON.stringify({kind:verification?'aglit-closed-verification-successor-v1':'aglit-closed-build-successor-v1',targetId:target.id,package:target.package,sourceCommit:state.sha,
-    failedAt:state.failedAt,signature,stateFile,stateSha256:original.sha256,nextSource,integration:'requires-normal-exact-fetch-and-fast-forward',predecessor})+'\n');
+  const receipt=Buffer.from(JSON.stringify({kind:verification?'aglit-closed-verification-successor-v1':prePackageFailure?'aglit-closed-host-prepackage-successor-v1':'aglit-closed-build-successor-v1',targetId:target.id,package:target.package,sourceCommit:state.sha,
+    failedAt:state.failedAt,signature,stateFile,stateSha256:original.sha256,nextSource,integration:'requires-normal-exact-fetch-and-fast-forward',predecessor,...(prePackageFailure?{prePackageFailure}:{})})+'\n');
   if (receipt.length>65536) throw Error('Bounded closed build archive required');
   const stateArchive=path.join(root,'failed-state.json'),admissionArchive=path.join(root,nextSource+'.json');
   const assertUnchanged=()=>{
     if (JSON.stringify(nativeClosure())!==JSON.stringify(predecessor)) throw Error('Closed build predecessor changed');
+    if(prePackageFailure&&JSON.stringify(preparationProof())!==JSON.stringify(prePackageFailure))throw Error('Historical Host pre-package proof changed');
     sourceUnchanged();
   };
   assertUnchanged();
