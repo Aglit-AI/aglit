@@ -126,7 +126,7 @@ function affected(directory, packagePath, previous, current, extraInputs = [], r
   include([...packages.values()].find(entry => entry.path === packagePath));
   return changed.some(file => included.size === 0 || [...included, ...extraInputs].some(prefix => file === prefix || file.startsWith(`${prefix.replace(/\/$/, '')}/`)) || (rootScriptScope === 'all' && file.startsWith('scripts/')) || /^(package.json|pnpm-lock.yaml|pnpm-workspace.yaml|nx.json|tsconfig[^/]*|\.npmrc)$/.test(file));
 }
-function latestRemoteHead(directory, branch) {
+async function latestRemoteHead(directory, branch, stateDirectory) {
   const ref = `refs/heads/${branch}`;
   const observe = () => {
     const rows = git(directory, ['ls-remote', '--exit-code', '--refs', 'origin', ref]).split('\n');
@@ -139,8 +139,8 @@ function latestRemoteHead(directory, branch) {
     const sha = observe();
     // Import objects only. Keep the frozen checkout, index, FETCH_HEAD and
     // remote-tracking refs unchanged while inspecting a newer release source.
-    git(directory, ['fetch', '--no-tags', '--no-auto-maintenance', '--no-recurse-submodules',
-      '--no-write-fetch-head', '--refmap=', 'origin', sha]);
+    await storage.run('git', ['fetch', '--no-tags', '--no-auto-maintenance', '--no-recurse-submodules',
+      '--no-write-fetch-head', '--refmap=', 'origin', sha],{cwd:directory,stdio:'inherit',shell:false,env:{...process.env,GIT_TERMINAL_PROMPT:'0'}},storage.configuration(directory,stateDirectory));
     if (observe() === sha) return sha;
   }
   throw Error('Release branch changed during freshness verification');
@@ -452,8 +452,9 @@ async function release(config, target, retry, stopped, recovery = {}) {
       let newest;
       try {
         storage.assertCapacity(storage.configuration(directory, config.stateDirectory));
-        newest = latestRemoteHead(directory, config.branch);
+        newest = await latestRemoteHead(directory, config.branch, config.stateDirectory);
       } catch (error) {
+        if(error.nativeClosureUnconfirmed){state.stage=stage;throw error;}
         state.phase = 'waiting'; state.stage = stage;
         state.error = error.capacityReason ? 'Release source check is waiting for storage capacity'
           : 'Latest release source could not be verified; publication remains pending';
