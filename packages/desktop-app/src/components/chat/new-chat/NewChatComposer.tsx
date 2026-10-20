@@ -391,10 +391,20 @@ export const NewChatComposer = React.memo(function NewChatComposer({
         stage.style.setProperty('--aglit-new-chat-loading-height', `${Math.floor(loadingHeight)}px`);
       }
     };
+    // Native focus can settle after the last viewport resize. Refresh on the
+    // next frame so keyboard padding follows the final focused element.
+    let focusUpdateFrame = 0;
+    const scheduleKeyboardInset = () => {
+      window.cancelAnimationFrame(focusUpdateFrame);
+      focusUpdateFrame = window.requestAnimationFrame(updateKeyboardInset);
+    };
     updateKeyboardInset();
     viewport.addEventListener('resize', updateKeyboardInset);
     viewport.addEventListener('scroll', updateKeyboardInset);
     window.addEventListener('resize', updateKeyboardInset);
+    window.addEventListener('aglitMobileBridgeReady', scheduleKeyboardInset);
+    document.addEventListener('focusin', scheduleKeyboardInset);
+    document.addEventListener('focusout', scheduleKeyboardInset);
     const dock = inputRef.current?.closest('.aglit-new-chat-composer-dock');
     const stage = dock
       ?.closest('.aglit-new-chat-desktop-frame')
@@ -408,6 +418,10 @@ export const NewChatComposer = React.memo(function NewChatComposer({
       viewport.removeEventListener('resize', updateKeyboardInset);
       viewport.removeEventListener('scroll', updateKeyboardInset);
       window.removeEventListener('resize', updateKeyboardInset);
+      window.removeEventListener('aglitMobileBridgeReady', scheduleKeyboardInset);
+      document.removeEventListener('focusin', scheduleKeyboardInset);
+      document.removeEventListener('focusout', scheduleKeyboardInset);
+      window.cancelAnimationFrame(focusUpdateFrame);
       resizeObserver?.disconnect();
       stage?.removeEventListener('loadedmetadata', updateKeyboardInset, true);
       streamObserver?.disconnect();
