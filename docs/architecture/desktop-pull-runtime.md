@@ -12,13 +12,26 @@ update; managed and sealed customer guests retain their existing admission.
 
 On an ordinary first open with no qualified prior owner, only the exact executing
 installed baseline may start its setup UI without claiming update readiness. Its
-native publisher signature and loaded clean source identity are checked first.
+native publisher status and loaded clean source identity are checked first.
 Private inventory reports `initialSetup.state: pending`; health reports starting
 and `runtimeReady: false`. Permission, account/default-agent and native dependency
 holds retain that same visible process. The supervisor retries the full ordinary
 qualification gates on the same owner; no downloaded candidate can request this
 mode and update promotion defers until setup qualifies. Normal tool middleware
 continues to authorize each request.
+
+An unsigned original Windows installation may retain that same first-open UI,
+marked `nativeAdmission: unsigned-public-baseline-pending`. Qualification rechecks
+the exact executing native installation in the fixed worker. It requires the
+selected repository's current-version tag receipt with the approved unsigned
+policy, downloads and admits the complete public ZIP, then compares every public
+native, ASAR and compiled file against the installation with size, digest and
+before/after custody checks. Local build metadata alone never qualifies it. A
+missing receipt or byte mismatch leaves setup pending; checks are bounded and
+retry no more often than every five minutes. A proven public-payload mismatch
+holds for deliberate recovery without downloading identical bytes again in that
+owner. Installed application bytes are not
+changed by this qualification.
 
 Intentional ordinary-user Quit uses the authenticated private `ordinary-quit`
 route, advertised by `ordinaryQuitVersion: 1`. Its closed request binds a UUIDv4
@@ -40,6 +53,17 @@ control, capture and routed serving verification, the same listener owner adopts
 it for subsequent children; status reports its actual in-process policy. Rejected
 candidates leave the serving owner's policy and work unchanged. A retry cannot
 bind an existing generation to a different policy.
+
+ZIP preparation runs in the fixed packaged `public-desktop-activation-worker.js`,
+including all copy/hash loops, extraction, native signing and Windows full-bundle
+verification. The stable listener only validates the closed request and original
+profile, admits the worker against its own service's pinned build manifest, and
+awaits it asynchronously. Normal and control-plane builds include that worker;
+its bytes enter the supervisor identity and the normal privacy closure. A
+compatible service adoption can use its own admitted worker without replacing
+the loaded native wrapper or SQLite worker. Cooperative cancellation signals only
+the exact preparation child and waits for actual closure. HTTP timeout, partial
+output or a posted result alone never releases ownership or permits a replay.
 
 ```mermaid
 flowchart LR

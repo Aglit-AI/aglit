@@ -59,7 +59,11 @@ components:
         state: { type: string, const: pending }
         sourceCommit: { type: string, pattern: '^[a-f0-9]{40}$' }
         fingerprint: { type: string, pattern: '^[a-f0-9]{64}$' }
-      description: Read-only pending setup for the original executing signed ordinary Desktop baseline, with no prior promoted owner. Keeps its visible UI alive for permissions and account setup; does not qualify a public update or authorize tools.
+        nativeAdmission:
+          type: string
+          const: unsigned-public-baseline-pending
+          description: Initial Windows UI only. Qualification requires the selected current-version public receipt, complete admitted ZIP and byte equality of the executing native and compiled closure; local metadata alone never qualifies it.
+      description: Read-only pending setup for the original executing ordinary Desktop baseline, with no prior promoted owner. Keeps its visible UI alive for permissions and account setup; does not qualify a public update or authorize tools. macOS requires the native Aglit signature. Unsigned Windows remains pending until its actual current public baseline is verified.
     RuntimeUpdaterPolicy:
       type: object
       additionalProperties: false

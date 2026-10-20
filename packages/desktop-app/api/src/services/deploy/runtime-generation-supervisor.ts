@@ -60,7 +60,7 @@ import { publishLocalSdkConfigForGeneration, reconcileLocalSdkConfigForGeneratio
 import { hasValidLocalSdkHttpAuthorization, getLocalSdkAuthorizationHeaders } from '../sdk/local-sdk-authorization';
 import { parsePersistentPublisherOrchestrationRequest, type PersistentPublisherOrchestrationRequest } from '../remote/persistent-publisher-orchestrator';
 import { getDesktopBuildInfo } from '../../build-info';
-import {preparePublicDesktopActivation,type PublicDesktopBuild} from '../core/public-desktop-activation';
+import {preparePublicDesktopActivation,closePublicDesktopActivation,bindPublicDesktopActivationManifest,qualifyInitialWindowsDesktopBaseline,hasPublicDesktopPreparation,type PublicDesktopBuild} from '../core/public-desktop-activation';
 import {
   DEFAULT_SUPERVISOR_MAX_CONNECTIONS,
   GENERATION_PROXY_MAX_SOCKETS,
@@ -71,6 +71,7 @@ const controlMutationCounts = new WeakMap<object, number>();
 const generationSpawnsInFlight = new WeakSet<object>();
 const initialDesktopSetups = new WeakSet<object>();
 const initialDesktopSetupChecks = new WeakMap<object, number>();
+const initialDesktopNativeQualifications = new WeakSet<object>();
 
 type GenerationStatus = 'starting' | 'ready' | 'draining' | 'stopped' | 'failed';
 type RuntimeUpdaterPolicy = DeploymentControlComponents['schemas']['RuntimeUpdaterPolicy'];
@@ -2626,6 +2627,10 @@ export class RuntimeGenerationSupervisor {
     this.appPath = options.developmentEntryPath
       ? path.resolve(options.appPath || defaultAppPath())
       : normalizeManagedAppPath(options.appPath || defaultAppPath());
+    if (!options.developmentEntryPath) {
+      const service = readBuildInfoRecordForAppPath(this.appPath);
+      if (service?.buildInfo.files) bindPublicDesktopActivationManifest(service.artifactRoot, service.buildInfo.files);
+    }
     this.isStandby = options.standby === true;
     this.statePath = path.join(PathManager.getUserDataPath(), 'deploy', 'runtime-generations.json');
     this.storageManager = this.resolveStorageManagerSafe();
@@ -3199,6 +3204,7 @@ export class RuntimeGenerationSupervisor {
       this.isStandby ||
       this.isClosing ||
       this.ordinaryQuitReserved() ||
+      hasPublicDesktopPreparation() ||
       this.promotionInFlightGenerationId ||
       this.activeRecoveryPromise || this.reapPromise || this.retiringGenerationIds.size > 0
     ) {
@@ -3242,7 +3248,7 @@ export class RuntimeGenerationSupervisor {
       } finally {
         await standby.close();
       }
-      if (this.isClosing || this.ordinaryQuitReserved() || this.promotionInFlightGenerationId || this.activeRecoveryPromise || this.reapPromise || this.retiringGenerationIds.size > 0) {
+      if (this.isClosing || this.ordinaryQuitReserved() || hasPublicDesktopPreparation() || this.promotionInFlightGenerationId || this.activeRecoveryPromise || this.reapPromise || this.retiringGenerationIds.size > 0) {
         throw new Error('Development controller changed during standby preflight');
       }
       // Service adoption must retain the listener owner, not close and rebind its
@@ -3280,6 +3286,7 @@ export class RuntimeGenerationSupervisor {
 
   async close(): Promise<void> {
     this.isClosing = true;
+    if (!this.isStandby) await closePublicDesktopActivation();
     if (this.mainServer) {
       this.mainServer.close();
       this.mainServer.closeAllConnections?.();
@@ -4221,7 +4228,7 @@ export class RuntimeGenerationSupervisor {
             '=identifier "ai.aglit.desktop" and anchor apple generic and certificate leaf[subject.OU] = "8DVJD3J343"', this.appPath],
             { stdio: 'pipe', timeout: 120_000 })
         : spawnSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-EncodedCommand', Buffer.from(
-            "$ErrorActionPreference='Stop';$s=Get-AuthenticodeSignature -LiteralPath $env:AGLIT_INITIAL_DESKTOP_EXECUTABLE;if($s.Status -ne 'Valid' -or $s.SignerCertificate.Subject -notmatch '(?:^|,\\s*)CN=Aglit AI(?:,|$)'){throw 'Original signed Aglit Desktop required'}", 'utf16le').toString('base64')],
+            "$ErrorActionPreference='Stop';$s=Get-AuthenticodeSignature -LiteralPath $env:AGLIT_INITIAL_DESKTOP_EXECUTABLE;if($s.Status -eq 'NotSigned'){'unsigned'}elseif($s.Status -ne 'Valid' -or $s.SignerCertificate.Subject -notmatch '(?:^|,\\s*)CN=Aglit AI(?:,|$)'){throw 'Original Aglit Desktop publisher invalid'}", 'utf16le').toString('base64')],
             { env: { ...process.env, AGLIT_INITIAL_DESKTOP_EXECUTABLE: executable }, stdio: 'pipe', windowsHide: true, timeout: 30_000 });
       if (signature.error || signature.status !== 0) throw new Error('Initial desktop native publisher verification failed');
       if (!hasNoQualifiedOwner()) return false;
@@ -4230,6 +4237,9 @@ export class RuntimeGenerationSupervisor {
         appPath: this.appPath,
       });
       generation.initialSetup = { state: 'pending', sourceCommit: loaded.gitCommit!, fingerprint: loaded.fingerprint! };
+      if (process.platform === 'win32' && signature.stdout?.toString().trim() === 'unsigned') {
+        generation.initialSetup.nativeAdmission = 'unsigned-public-baseline-pending';
+      }
       // This selects only local routing to the existing application's setup UI.
       // It is not a successful update, capture grant or serving/rollback receipt.
       this.state.activeGenerationId = generation.id;
@@ -4244,7 +4254,8 @@ export class RuntimeGenerationSupervisor {
   private async qualifyInitialDesktopSetup(generation: RuntimeGeneration): Promise<void> {
     const pending = generation.initialSetup;
     if (!pending || this.isClosing || this.ordinaryQuitReserved() || this.getActiveGeneration() !== generation || !isPidAlive(generation.pid)) return;
-    if (now() - (initialDesktopSetupChecks.get(this) || 0) < 30_000) return;
+    const interval = process.platform === 'win32' && !initialDesktopNativeQualifications.has(generation) ? 300_000 : 30_000;
+    if (now() - (initialDesktopSetupChecks.get(this) || 0) < interval) return;
     initialDesktopSetupChecks.set(this, now());
     const assertOwner = () => {
       if (this.isClosing || this.ordinaryQuitReserved() || this.getActiveGeneration() !== generation || generation.initialSetup !== pending ||
@@ -4254,6 +4265,11 @@ export class RuntimeGenerationSupervisor {
       assertOwner();
       const build = readGenerationBuildInfo(generation);
       if (build?.gitCommit !== pending.sourceCommit || build.fingerprint !== pending.fingerprint) throw new Error('Initial desktop setup source changed');
+      if (process.platform === 'win32' && !initialDesktopNativeQualifications.has(generation)) {
+        await qualifyInitialWindowsDesktopBaseline(PathManager.getUserDataPath(), { sourceCommit: pending.sourceCommit, fingerprint: pending.fingerprint });
+        assertOwner();
+        initialDesktopNativeQualifications.add(generation);
+      }
       const health = await this.checkGenerationHealth(generation, { recoveryMode: 'none' });
       if (!isRuntimeExecutionReady(health)) return;
       await this.verifyNativeControlBeforePromotion(generation.id);
