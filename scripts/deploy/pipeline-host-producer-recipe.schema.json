@@ -54,6 +54,9 @@
         },
         "AGLIT_CUSTOMER_WINDOWS_GUEST_ARCHIVE": {
           "$ref": "#/$defs/input"
+        },
+        "AGLIT_CUSTOMER_MAC_GUEST_ARCHIVE": {
+          "$ref": "#/$defs/input"
         }
       }
     },
@@ -182,7 +185,8 @@
             "properties": {
               "AGLIT_CUSTOMER_GUEST_BASELINE_MANIFEST": false,
               "AGLIT_CUSTOMER_MAC_FACTORY_BUNDLE_MANIFEST": false,
-              "AGLIT_CUSTOMER_RESTORE_HELPER_MANIFEST": false
+              "AGLIT_CUSTOMER_RESTORE_HELPER_MANIFEST": false,
+              "AGLIT_CUSTOMER_MAC_GUEST_ARCHIVE": false
             }
           },
           "publisherIdentity": false,

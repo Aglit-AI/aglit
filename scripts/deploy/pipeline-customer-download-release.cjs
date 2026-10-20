@@ -166,7 +166,7 @@ async function release({root,output,run}){
  persist(intentFile,intent,true);
  const authorize=async()=>{const a=await authorizePipelineRelease();need(a?.authorized===true&&a.jobId===jobId&&a.sourceSha===source&&a.resourceId===resource&&producer.canonical(a.customerDownloadProducer)===producer.canonical(frozen),'Original customer release lease changed');};
  await require('./pipeline-host-producer.cjs').admitInputs(selected.producer);await authorize();
- const resourceKeys=['AGLIT_CUSTOMER_GUEST_BASELINE_MANIFEST','AGLIT_CUSTOMER_FLEET_PUBLIC_KEYS','AGLIT_CUSTOMER_MAC_FACTORY_BUNDLE_MANIFEST','AGLIT_CUSTOMER_RESTORE_HELPER_MANIFEST','AGLIT_CUSTOMER_WINDOWS_GUEST_BASELINE_MANIFEST','AGLIT_CUSTOMER_WINDOWS_GUEST_ARCHIVE','AGLIT_CUSTOMER_GUEST_RELEASE_TRUST'];
+ const resourceKeys=['AGLIT_CUSTOMER_GUEST_BASELINE_MANIFEST','AGLIT_CUSTOMER_MAC_GUEST_ARCHIVE','AGLIT_CUSTOMER_FLEET_PUBLIC_KEYS','AGLIT_CUSTOMER_MAC_FACTORY_BUNDLE_MANIFEST','AGLIT_CUSTOMER_RESTORE_HELPER_MANIFEST','AGLIT_CUSTOMER_WINDOWS_GUEST_BASELINE_MANIFEST','AGLIT_CUSTOMER_WINDOWS_GUEST_ARCHIVE','AGLIT_CUSTOMER_GUEST_RELEASE_TRUST'];
  need(!resourceKeys.some(key=>process.env[key]&&!Object.hasOwn(selected.producer.inputs,key)),'Unbound inherited customer resource input denied');
  need(!['SKIP_CODE_SIGNING','APPLE_SKIP_NOTARIZE','AGLIT_MANAGED_PLAIN_FILES','AGLIT_DESKTOP_DIST_SOURCE'].some(key=>(process.env[key]||'').trim()),'Existing native signing policy cannot be bypassed');
  const env=Object.fromEntries(Object.entries(selected.producer.inputs).map(([k,v])=>[k,v.path]));

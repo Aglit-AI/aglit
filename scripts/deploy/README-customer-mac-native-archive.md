@@ -42,9 +42,20 @@ retains only private partials and a fixed-category diagnostic; no descriptor is
 emitted. The old rejected private native App/ZIP cannot satisfy the archive-only
 build-info boundary and must not be relabeled or modified.
 
-Before putting this descriptor in a public host installer, publish only the
-fresh admitted bytes and verify an anonymous HTTPS download against the exact
-hash/length. Keep historical private release repositories private: they contain
+The Mac Host installer may carry this exact v2 ZIP as the fixed signed resource
+`customer-guest-runtime.zip`. Set build-only `AGLIT_CUSTOMER_MAC_GUEST_ARCHIVE`
+to the canonical absolute archive path alongside the reviewed baseline manifest.
+Packaging binds its complete hash/length, native ZIP privacy admission and actual
+build-info source/version/fingerprint, then verifies copied bytes before and
+after signing. The complete Host app must still fit the existing 2 GiB native
+publisher-tree budget. Managed existing-VM packages reject this resource/input.
+
+Setup prefers an existing signed guest-release selection, then the bundled ZIP,
+then the descriptor's public HTTPS transport only when the bundled file is
+absent. A present invalid file stops setup. The resource grants no signing,
+release-key or account authority. A network-only installer requires publishing
+the fresh admitted bytes and verifying an anonymous HTTPS download against the
+exact hash/length. Keep historical private release repositories private: they contain
 unadmitted legacy artifacts. Native installation, new-agent name/instructions,
 provider/model selection, real inference/tool execution, reopen and actual CD
 update acceptance remain separate requirements on Agle/Eglit. None is inferred
