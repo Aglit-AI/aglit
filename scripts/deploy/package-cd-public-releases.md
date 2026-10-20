@@ -70,6 +70,11 @@ Host controller bundles already use minification without source maps. Neither
 minification nor an additional obfuscator is a substitute for the independent
 package privacy gate; no additional obfuscation layer is introduced here.
 
+Retained Desktop builds also materialize the shared Host viewer policy source
+and Windows guest credential schema imported by Host Electron code. These two
+fixed committed files are required before source preparation; missing files hold
+the new build without modifying the retained failed checkout.
+
 Candidates are verified private prereleases in `Aglit-AI/monorepo`, staged with the native builder's existing source-repository authority. The builder uploads a private draft, verifies its exact inventory/digests, then finalizes it as a private prerelease with `--latest=false`; this makes it readable by the workflow's existing contents-read token without exposing any bytes publicly. The unchanged publication workflow uses its existing `GITHUB_TOKEN` for source-repository reads and private candidate downloads; public release writes use its existing `RELEASE_REPO_TOKEN`. No credentials are copied or new grants required. An explicit private candidate HTTP 404 may select an older manually staged public candidate; permission errors and unknown outcomes fail closed.
 
 The workflow independently inspects the downloaded bytes before any public write. The first platform creates a new public version draft, uploads the exact inspected inventory, verifies all asset sizes/digests including receipt and updater metadata, then publishes it. The second platform appends only its disjoint assets, with its receipt last. Exact already-published bytes can be reused; changed bytes or existing incomplete drafts are held. Private candidates, unfinished private drafts and uncertain public drafts remain for inspection on failure and are never overwritten or deleted automatically.
