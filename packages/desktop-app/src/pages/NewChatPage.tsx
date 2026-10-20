@@ -1788,7 +1788,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
       (!isDefaultWorkspace(selectedWorkspace) ? selectedWorkspace.id : null)
     );
   }, [isRemoteScopedPage, remoteHeaderWorkspaces, selectedWorkspace, selectedWorkspaceTaskScopeId]);
-  const effectiveRemoteDeviceId = nativeAgent ? null : resolveSelectedRemoteDesktopDeviceId({
+  const effectiveRemoteDeviceId = nativeAgent ? `agent:${nativeAgent.id}` : resolveSelectedRemoteDesktopDeviceId({
     headerDeviceId: remoteHeaderSelectedDeviceId,
     routeDeviceId,
     scopeDeviceId: remoteScopeDeviceId,
@@ -3881,8 +3881,10 @@ export const NewChatPage = React.memo(function NewChatPage() {
       return '#';
     }
     const url = new URL(window.location.href);
-    const deviceId = effectiveRemoteDeviceId || '';
-    if (deviceId && embeddedStreamWorkspaceId) {
+    const deviceId = nativeAgent ? '' : effectiveRemoteDeviceId || '';
+    if (nativeAgent) {
+      url.pathname = '/';
+    } else if (deviceId && embeddedStreamWorkspaceId) {
       url.pathname = buildRemoteAccessViewPath(deviceId, {
         page: 'new-chat',
         sessionId: null,
@@ -3906,7 +3908,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
     }
     url.searchParams.delete('mode');
     return `${url.pathname}${url.search}${url.hash}`;
-  }, [embeddedStreamWorkspaceId, remoteHeaderSelectedDeviceId, remoteScopeDeviceId, routeDeviceId]);
+  }, [embeddedStreamWorkspaceId, nativeAgent, effectiveRemoteDeviceId, remoteHeaderSelectedDeviceId, remoteScopeDeviceId, routeDeviceId]);
   const taskChatReturn = useTaskChatReturnStore(state => state.context);
   const activeConversationAgentId = useSessionConversationStore(state =>
     activeRouteSessionId
@@ -3927,7 +3929,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
       return '#';
     }
     const url = new URL(window.location.href);
-    const deviceId = taskReturnScope?.deviceId || effectiveRemoteDeviceId || '';
+    const deviceId = nativeAgent ? '' : taskReturnScope?.deviceId || effectiveRemoteDeviceId || '';
     if (deviceId) {
       url.pathname = buildRemoteAccessViewPath(deviceId, {
         page: 'tasks',
@@ -3953,7 +3955,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
       url.searchParams.delete(key);
     }
     return `${url.pathname}${url.search}${url.hash}`;
-  }, [embeddedStreamWorkspaceId, effectiveRemoteDeviceId, taskReturnScope]);
+  }, [embeddedStreamWorkspaceId, nativeAgent, effectiveRemoteDeviceId, taskReturnScope]);
   const canUseWindowedOverlay =
     typeof window !== 'undefined' &&
     !isRemoteScopedLocation() &&
