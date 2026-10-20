@@ -91,7 +91,7 @@ export function pipelineBrowser(pageRoutes: PipelinePageRoute[], management: typ
     } finally { clearTimeout(timeout); reads.delete(controller); }
   }
   function statusBadge(status: string, running = false) {
-    const state = ['Ready', 'Built', 'Deployed', 'Passed', 'published', 'approved', 'Retry completed'].includes(status) ? 'good' : ['Failed', 'Needs attention', 'Blocked by build', 'rejected', 'Retry rejected', 'Retry uncertain'].includes(status) ? 'failed' : status === 'Paused' ? 'blocked' : running ? 'running' : '';
+    const state = ['Ready', 'Built', 'Deployed', 'Passed', 'published', 'approved', 'Retry completed'].includes(status) ? 'good' : ['Blocked', 'Failed', 'Needs attention', 'Blocked by build', 'rejected', 'Retry rejected', 'Retry uncertain'].includes(status) ? 'failed' : status === 'Paused' ? 'blocked' : running ? 'running' : '';
     return element('span', status, 'status ' + state + (running ? ' stage-activity' : ''));
   }
   function stageCard(name: string, status: string, text: string, running = false) {
@@ -101,11 +101,26 @@ export function pipelineBrowser(pageRoutes: PipelinePageRoute[], management: typ
     if (text) append(card, element('small', text, 'workflow-detail'));
     return card;
   }
+  function stepBlocker(target?: Target) {
+    const blocker = target?.blocker;
+    if (target && blocker?.reason === 'store-rejected' && !['building', 'deploying', 'build-failed'].includes(target.phase)) return blocker;
+    return target && blocker && ['waiting', 'paused', 'attention', 'build-failed'].includes(target.phase) && !target.completedStages.includes(blocker.stage) ? blocker : undefined;
+  }
+  function blockerMessage(blocker: NonNullable<Target['blocker']>) {
+    return {
+      'command-failed': 'The package command failed. Its saved source and build are retained.',
+      'app-store-version-ahead': 'The iOS candidate version is not newer than the App Store version.',
+      'app-store-unavailable': 'The App Store release prerequisite could not be verified.',
+      'store-rejected': 'The store rejected this exact candidate.',
+    }[blocker.reason];
+  }
   function deploymentStatus(target: Target, stage: string) {
     if (!fresh(target.owner)) return 'Unknown';
+    const blocker = stepBlocker(target);
+    if (blocker?.stage === stage && blocker.reason !== 'store-rejected') return 'Blocked';
     if (target.completedStages.includes(stage) || target.phase === 'idle' && target.deployedCommit === target.sourceCommit && target.deployedCommit) return 'Deployed';
     if (target.phase === 'deploying' && target.stage === stage) return 'Deploying';
-    if (target.phase === 'attention' && target.stage === stage) return 'Needs attention';
+    if (target.phase === 'attention' && target.stage === stage) return 'Blocked';
     if (target.phase === 'build-failed') return 'Blocked by build';
     const gate = target.owner.gates.find(value => value.targetId === target.id && value.stage === stage);
     if (gate?.available && gate.value?.enabled === false || target.phase === 'paused' && target.stage === stage) return 'Paused';
@@ -120,8 +135,8 @@ export function pipelineBrowser(pageRoutes: PipelinePageRoute[], management: typ
     if (!stage.startsWith('verify-')) return status;
     if (!fresh(target.owner) || !target.sourceCommit) return 'Unknown';
     if (target.completedStages.includes(stage)) return 'Passed';
-    if (target.stage === stage && ['attention', 'build-failed'].includes(target.phase)) return 'Failed';
-    return status === 'Deployed' ? 'Waiting' : status === 'Deploying' ? 'Checking' : status === 'Needs attention' ? 'Failed' : status;
+    if (target.stage === stage && ['attention', 'build-failed'].includes(target.phase)) return 'Blocked';
+    return status === 'Deployed' ? 'Waiting' : status === 'Deploying' ? 'Checking' : status;
   }
   function renderHostedWorkflows(selected: PipelinePageRoute, target?: Target) {
     const box = element('section', undefined, 'workflows production'); box.setAttribute('aria-label', 'Production workflows');
@@ -172,7 +187,7 @@ export function pipelineBrowser(pageRoutes: PipelinePageRoute[], management: typ
     if (!history && (selected.nativeRelease || selected.name === 'mobile-app')) append(box, element('small', historyError || 'Saved state not available yet.', 'muted'));
     return box;
   }
-  function renderMobileReview(storeId: 'app-store' | 'google-play', target?: Target) {
+  function candidateReview(storeId: 'app-store' | 'google-play', target?: Target) {
     const store = savedHistory?.packageName === 'mobile-app' ? savedHistory.mobileStores?.find(value => value.store === storeId) : undefined;
     const age = store ? Date.now() - store.checkedAt : Infinity;
     const current = !historyError && age >= 0 && age <= 180000;
@@ -180,10 +195,14 @@ export function pipelineBrowser(pageRoutes: PipelinePageRoute[], management: typ
     const bound = Boolean(target && mobile && candidate && mobile.platform === (storeId === 'app-store' ? 'ios' : 'android') && mobile.sourceCommit === target.sourceCommit && candidate.sourceCommit === target.sourceCommit);
     const candidateCurrent = Boolean(target && bound && fresh(target.owner) && !['building', 'build-failed'].includes(target.phase));
     const matched = candidateCurrent && current && store?.build === candidate?.build && (storeId === 'google-play' || store?.version === candidate?.version);
+    return {store, current, candidate, bound, candidateCurrent, matched};
+  }
+  function renderMobileReview(storeId: 'app-store' | 'google-play', target?: Target) {
+    const {store, current, candidate, bound, candidateCurrent, matched} = candidateReview(storeId, target);
     const name = storeId === 'app-store' ? 'App Store' : 'Google Play';
     const box = element('section', undefined, 'workflows lane-workflows'); box.setAttribute('aria-label', name + ' review workflow');
     const heading = element('div', undefined, 'workflow-heading');
-    const candidateStatus = statusBadge(matched && store ? store.state.replace(/-/g, ' ') : 'Unverified'); candidateStatus.classList.add('candidate-review-status');
+    const candidateStatus = statusBadge(matched && store ? store.state === 'rejected' ? 'Blocked' : store.state.replace(/-/g, ' ') : 'Unverified'); candidateStatus.classList.add('candidate-review-status');
     append(heading, element('h3', 'Current candidate review'), candidateStatus);
     append(box, heading);
     if (bound && candidate) append(box, element('p', 'Candidate version ' + candidate.version + ' · Build ' + candidate.build + ' · Source ' + short(candidate.sourceCommit)));
@@ -249,7 +268,8 @@ export function pipelineBrowser(pageRoutes: PipelinePageRoute[], management: typ
         const production = Boolean(mobile && channel === 'production'), supported = !production || target?.mobileRelease?.productionSupported === true;
         const reported = owner && stage ? stageStatus(owner, stage) : fresh(queue) ? 'Not configured' : 'Unknown';
         const status = production && owner && fresh(queue) && !supported ? 'Unavailable' : production && reported === 'Deployed' ? 'Submitted' : reported;
-        const text = production && owner && fresh(queue) && !supported ? 'The native source has no verified production continuation. Preserve its existing upload.' : production && reported === 'Deployed' ? 'Store approval and publication are checked below.' : '';
+        const blocker = stepBlocker(owner);
+        const text = blocker && blocker.stage === stage ? blockerMessage(blocker) : production && owner && fresh(queue) && !supported ? 'The native source has no verified production continuation. Preserve its existing upload.' : production && reported === 'Deployed' ? 'Store approval and publication are checked below.' : '';
         const card = stageCard(channel === 'canary' ? 'Canary' : 'Production', status, text, Boolean(owner && supported && fresh(queue) && owner.phase === 'deploying' && owner.stage === stage));
         const url = native ? channel === 'canary' ? native.canaryUrl : native.productionUrl : resource?.url;
         const link = url ? element('a', native ? 'GitHub releases ↗' : resource!.name + ' ↗') : element('small', resource?.name || '');
@@ -454,7 +474,7 @@ export function pipelineBrowser(pageRoutes: PipelinePageRoute[], management: typ
   function buildStatus(target?: Target, queue = target?.owner || queues[0]) {
     const beforeBuild = target?.stage === 'build' && ['paused', 'waiting'].includes(target.phase);
     const built = target && !beforeBuild && (['ready', 'deploying', 'paused', 'waiting', 'attention'].includes(target.phase) || target.phase === 'idle' && Boolean(target.deployedCommit));
-    return !fresh(queue) ? 'Unknown' : !target ? 'Not configured' : target.phase === 'building' ? 'Building' : beforeBuild ? target.phase === 'paused' ? 'Paused' : 'Waiting for progression setting' : target.phase === 'build-failed' ? 'Failed' : built ? 'Built' : 'Waiting';
+    return !fresh(queue) ? 'Unknown' : !target ? 'Not configured' : target.phase === 'building' ? 'Building' : stepBlocker(target)?.stage === 'build' || target.phase === 'build-failed' || target.phase === 'attention' && target.stage === 'build' ? 'Blocked' : beforeBuild ? target.phase === 'paused' ? 'Paused' : 'Waiting for progression setting' : built ? 'Built' : 'Waiting';
   }
   function renderSourceBuild(target?: Target) {
     const workflow = element('div', undefined, 'release-workflow'), building = Boolean(target && fresh(target.owner) && target.phase === 'building');
@@ -467,7 +487,7 @@ export function pipelineBrowser(pageRoutes: PipelinePageRoute[], management: typ
     const groups = visibleQueues.map(queue => ({ queue, targets: (queue.report?.targets.filter(target => target.packageName === selected.releasePackageName) || []).map(target => ({ ...target, owner: queue })) }));
     const targets = groups.flatMap(group => group.targets);
     const blockers: string[] = [];
-    let setupNeeded = false;
+    let setupNeeded = false, failedStep = false;
     const stageName = (stage: string) => selected.nativeRelease?.stages.find(value => value.id === stage)?.label || selected.workflowDefinitions?.find(value => value.id === stage)?.name || (stage === 'build' ? 'Build' : stage === 'default' || stage === 'production' ? 'Production' : stage === 'testflight' ? 'TestFlight' : stage === 'internal' ? 'Internal testing' : stage);
     const setup = (reason: string) => { setupNeeded = true; blockers.push(reason); };
     const inspect = (target: Target, name: string, stages: string[], exact: boolean) => {
@@ -476,7 +496,9 @@ export function pipelineBrowser(pageRoutes: PipelinePageRoute[], management: typ
       else if (exact ? JSON.stringify(actual) !== JSON.stringify(stages) : stages.some((stage, index) => !actual.includes(stage) || index > 0 && actual.indexOf(stage) <= actual.indexOf(stages[index - 1]))) {
         setup(name + ': configure ' + stages.map(stageName).join(' → ') + ' in order.');
       }
-      if (target.phase === 'build-failed' || target.phase === 'attention') blockers.push(name + ': ' + stageName(target.stage || 'build') + (target.phase === 'attention' ? ' needs inspection.' : ' failed.'));
+      const blocker = stepBlocker(target);
+      if (blocker) { failedStep = true; blockers.push(name + ': ' + stageName(blocker.stage) + ' blocked. ' + blockerMessage(blocker)); }
+      else if (target.phase === 'build-failed' || target.phase === 'attention') { failedStep = true; blockers.push(name + ': ' + stageName(target.stage || 'build') + (target.phase === 'attention' ? ' needs inspection.' : ' failed.')); }
       for (const stage of ['build', ...actual]) {
         const gate = target.owner.gates.find(value => value.targetId === target.id && value.stage === stage);
         if (!gate?.available || !gate.value) blockers.push(name + ': ' + stageName(stage) + ' progression status is unavailable.');
@@ -498,6 +520,8 @@ export function pipelineBrowser(pageRoutes: PipelinePageRoute[], management: typ
           inspect(target, platform.name, [platform.stagingStage, platform.productionStage], true);
           if (!capability) setup(platform.name + ': verified production continuation has not been reported for this source.');
           else if (capability.productionSupported !== true) setup(platform.name + ': this source has no verified production continuation. Preserve its existing upload.');
+          const review = candidateReview(platform.productionResource, target);
+          if (review.matched && review.store?.state === 'rejected' && stepBlocker(target)?.reason !== 'store-rejected') { failedStep = true; blockers.push(platform.name + ': the store rejected this exact candidate.' + (review.store.reason ? ' ' + review.store.reason : '')); }
         }
       } else {
         if (owned.length !== 1) { setup(name + ': ' + (owned.length ? 'one unambiguous package target is required.' : 'package target is not configured.')); continue; }
@@ -507,7 +531,7 @@ export function pipelineBrowser(pageRoutes: PipelinePageRoute[], management: typ
     }
     const configured = groups.length > 0 && blockers.length === 0;
     if (!groups.length) blockers.push('Required native runner configuration is missing.');
-    return { visibleQueues, targets, blockers, label: configured ? 'Continuous deployment' : setupNeeded ? 'Setup needed' : 'Blocked', style: configured ? 'good' : 'blocked', reason: configured ? 'All required build and release progressions are enabled.' : blockers.join(' ') };
+    return { visibleQueues, targets, blockers, label: configured ? 'Continuous deployment' : failedStep ? 'Blocked' : setupNeeded ? 'Setup needed' : 'Blocked', style: configured ? 'good' : 'blocked', reason: configured ? 'All required build and release progressions are enabled.' : blockers.join(' ') };
   }
   function cdBadge(selected: PipelinePageRoute) {
     const state = pipelineState(selected), badge = element('span', state.label, 'status cd-badge ' + state.style);
@@ -517,6 +541,8 @@ export function pipelineBrowser(pageRoutes: PipelinePageRoute[], management: typ
     const selected = page();
     // Polling still updates observations, but must not replace an active editor.
     if (selected?.name === 'mobile-app' && detail.contains(document.activeElement) && document.activeElement?.closest('.review-note')) {
+      const current = pipelineState(selected);
+      badge.textContent = current.label; badge.title = current.reason; badge.className = 'status cd-badge ' + current.style;
       // Preserve the editor without retaining an approval badge across a fresh
       // report or an expired observation while rendering is deferred.
       for (const status of detail.querySelectorAll<HTMLElement>('.candidate-review-status')) { status.textContent = 'Unverified'; status.className = 'status candidate-review-status'; }

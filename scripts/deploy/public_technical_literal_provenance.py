@@ -28,6 +28,13 @@ _WINDOWS_MEMBER_ROLES = {
     'resources/app.asar.unpacked/dist-electron/desktop-app/electron/runtime-generation-supervisor.js':
         _WINDOWS_SCHEMA_SUPPORT_ROLES | frozenset(('public-tiktok-link',)),
 }
+_MAC_MEMBER_ROLES = {
+    'Contents/Resources/app.asar.unpacked/dist-electron/desktop-app/electron/customer-mac-guest-worker.js': _WINDOWS_SCHEMA_SUPPORT_ROLES,
+    'Contents/Resources/app.asar.unpacked/dist-electron/desktop-app/electron/customer-mac-model-admission.js': _WINDOWS_SCHEMA_SUPPORT_ROLES,
+    'Contents/Resources/app.asar.unpacked/dist-electron/desktop-app/electron/runtime-supervisor.js': _WINDOWS_SCHEMA_SUPPORT_ROLES,
+    'Contents/Resources/app.asar.unpacked/dist-electron/desktop-app/electron/runtime-generation-supervisor.js':
+        _WINDOWS_SCHEMA_SUPPORT_ROLES | frozenset(('public-tiktok-link',)),
+}
 
 
 def _sha(value):
@@ -175,8 +182,8 @@ def _member_matches(source_path, member, platform, role=None):
     if platform not in ('mac', 'win') or type(member) is not str:
         return False
     root = 'Contents/Resources/app.asar.unpacked/' if platform == 'mac' else 'resources/app.asar.unpacked/'
-    # Each measured Windows bundle gets only its own fixed role set. A Mac-named
-    # module does not confer Mac-platform or arbitrary customer-module scope.
+    # Each measured platform/member gets only its own fixed role set. A module
+    # name alone does not confer another platform or customer-module scope.
     if platform == 'win' and member in _WINDOWS_MEMBER_ROLES:
         return role in _WINDOWS_MEMBER_ROLES[member]
     if platform == 'mac' and member in _MAC_MEMBER_ROLES:

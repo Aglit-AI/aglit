@@ -6,6 +6,29 @@ const {spawn,spawnSync,execFileSync}=require('node:child_process');
 const ROOT=path.resolve(__dirname,'../..'),SELF='scripts/deploy/windows-release-inspector.cjs';
 const need=v=>{if(!v)throw Error('Owned Windows release inspection unavailable');};
 const closed=(v,keys)=>need(v&&typeof v==='object'&&!Array.isArray(v)&&Object.keys(v).sort().join(',')===[...keys].sort().join(','));
+// One closed public-source diagnostic, never arbitrary subprocess stderr.
+function parseInspectionFailure(stderr,prefix='GitHub release rejected'){
+ try{
+  need(['GitHub release rejected','Native guest privacy rejected'].includes(prefix));
+  const text=Buffer.isBuffer(stderr)?stderr.toString('utf8'):stderr;need(typeof text==='string'&&Buffer.byteLength(text)<=4096);
+  const lines=text.trimEnd().split(/\r?\n/),last=lines.pop(),match=new RegExp('^'+prefix+': ([a-z-]{1,64})$').exec(last);need(match&&lines.length<=1);
+  const category=match[1];let diagnostic=null;
+  if(lines.length){
+   const start='Public npm source failure: ';need(category==='public-npm-proof-unavailable'&&lines[0].startsWith(start));
+   const raw=lines[0].slice(start.length);need(Buffer.byteLength(lines[0]+'\n')<=1024);const row=JSON.parse(raw);
+   closed(row,['kind','package','version','line','errorClass','causeClass','httpStatus','fetches','fetchedBytes','expandedBytes','entries','deadlineExpired']);
+   need(JSON.stringify(row)===raw&&row.kind==='aglit-public-npm-source-failure-v1');
+   const classes=new Set(['ProofUnavailable','HTTPError','URLError','TimeoutError','ConnectionError','ConnectionResetError','OSError','SSLError','SSLCertVerificationError','ReadError','CompressionError','EOFError','UnicodeDecodeError','ValueError','KeyError','Other']);
+   need(classes.has(row.errorClass)&&(row.causeClass===null||classes.has(row.causeClass)));
+   need(row.package===null&&row.version===null||typeof row.package==='string'&&/^(?:@[a-z0-9][a-z0-9._-]{0,127}\/)?[a-z0-9][a-z0-9._-]{0,127}$/.test(row.package)&&typeof row.version==='string'&&row.version.length<=128&&/^[0-9]+\.[0-9]+\.[0-9]+(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?$/.test(row.version));
+   const bounded=(value,max)=>Number.isSafeInteger(value)&&value>=0&&value<=max;
+   need(bounded(row.line,1000000)&&bounded(row.fetches,1024)&&bounded(row.fetchedBytes,2*1024**3+1024**2)&&bounded(row.expandedBytes,10*1024**3)&&bounded(row.entries,150001)&&typeof row.deadlineExpired==='boolean');
+   need(row.httpStatus===null||row.errorClass==='HTTPError'&&Number.isSafeInteger(row.httpStatus)&&row.httpStatus>=100&&row.httpStatus<=599);
+   diagnostic=start+JSON.stringify({kind:row.kind,package:row.package,version:row.version,line:row.line,errorClass:row.errorClass,causeClass:row.causeClass,httpStatus:row.httpStatus,fetches:row.fetches,fetchedBytes:row.fetchedBytes,expandedBytes:row.expandedBytes,entries:row.entries,deadlineExpired:row.deadlineExpired})+'\n';
+  }
+  return{category,diagnostic,stderr:(diagnostic||'')+prefix+': '+category+'\n'};
+ }catch{return null;}
+}
 const sourceNames=[SELF,'scripts/deploy/public-electron-windows-provenance.cjs','scripts/deploy/public-electron-windows-provenance.json',
  'scripts/deploy/customer-controller-windows-custody.cjs','scripts/deploy/customer-controller-windows-custody.schema.json',
  'scripts/deploy/pipeline-resource-windows-occurrence.cjs','scripts/deploy/windows-electron-inspection.schema.json',
@@ -117,9 +140,9 @@ async function guardian(value){
   }})();
   requests.catch(stop);
   const end=await closure;await requests;need(!failed&&!end.signal);
-  if(end.code!==0){const diagnostic=Buffer.concat(errors).toString('utf8');need(/^(?:GitHub release rejected|Native guest privacy rejected): [a-z-]{1,64}\s*$/.test(diagnostic));process.stderr.write(diagnostic);process.exitCode=1;finished=true;return;}
+  if(end.code!==0){const failure=parseInspectionFailure(Buffer.concat(errors),value.script==='scan-public-native-guest.py'?'Native guest privacy rejected':'GitHub release rejected');need(failure);process.stderr.write(failure.stderr);process.exitCode=1;finished=true;return;}
   need(JSON.stringify(custody.admitWindowsArtifactFiles([process.execPath])[0])===JSON.stringify(runtime));
   need(errorBytes===0);process.stdout.write(Buffer.concat(output));finished=true;
  }finally{clearTimeout(timer);clearInterval(watchdog);if(!finished)stop();await Promise.allSettled([pythonClosed,engineClosed].filter(Boolean));}
 }
-module.exports={inspectSync,spawnInspector,guardian};
+module.exports={inspectSync,spawnInspector,guardian,parseInspectionFailure};

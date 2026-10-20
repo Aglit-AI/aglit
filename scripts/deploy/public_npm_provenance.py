@@ -8,6 +8,7 @@ import base64
 import hashlib
 import json
 import re
+import sys
 import tarfile
 import tempfile
 import time
@@ -150,6 +151,51 @@ class Provenance:
         self.opener = urllib.request.build_opener(RegistryOnly())
 
     def _inventory(self, package, version):
+        try:
+            return self._load_inventory(package, version)
+        except Exception as error:
+            # Diagnostics cannot replace an exception, admit bytes or expose
+            # remote messages, artifact members, URLs or local traceback paths.
+            try:
+                known = (type(package) is str and type(version) is str and
+                         re.fullmatch(PACKAGE, package) is not None and
+                         len(version) <= 128 and re.fullmatch(VERSION, version) is not None and
+                         (package, version) in self.sources)
+                classes = {'ProofUnavailable', 'HTTPError', 'URLError', 'TimeoutError',
+                           'ConnectionError', 'ConnectionResetError', 'OSError', 'SSLError',
+                           'SSLCertVerificationError', 'ReadError', 'CompressionError',
+                           'EOFError', 'UnicodeDecodeError', 'ValueError', 'KeyError'}
+                def error_class(value):
+                    name = type(value).__name__
+                    return name if name in classes else 'Other'
+                line, trace = 0, error.__traceback__
+                while trace is not None:
+                    if trace.tb_frame.f_code is Provenance._load_inventory.__code__:
+                        line = trace.tb_lineno
+                    trace = trace.tb_next
+                status = getattr(error, 'code', None)
+                status = status if error_class(error) == 'HTTPError' and type(status) is int and 100 <= status <= 599 else None
+                cause = getattr(error, 'reason', None)
+                counter = lambda value: value if type(value) is int and 0 <= value <= 2**53 - 1 else 0
+                record = {
+                    'kind': 'aglit-public-npm-source-failure-v1',
+                    'package': package if known else None, 'version': version if known else None,
+                    'line': line, 'errorClass': error_class(error),
+                    'causeClass': error_class(cause) if isinstance(cause, BaseException) else None,
+                    'httpStatus': status, 'fetches': counter(self.fetches),
+                    'fetchedBytes': counter(self.fetched), 'expandedBytes': counter(self.expanded),
+                    'entries': counter(self.entries), 'deadlineExpired': time.monotonic() >= self.deadline,
+                }
+                encoded = json.dumps(record, separators=(',', ':'), allow_nan=False)
+                diagnostic = 'Public npm source failure: ' + encoded + '\n'
+                if len(diagnostic.encode('utf-8')) <= 1024:
+                    sys.stderr.write(diagnostic)
+                    sys.stderr.flush()
+            except Exception:
+                pass
+            raise
+
+    def _load_inventory(self, package, version):
         key = package, version
         if key in self.cache:
             return self.cache[key]

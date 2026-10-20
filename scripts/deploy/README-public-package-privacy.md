@@ -29,6 +29,15 @@ addresses, environment files, private account/profile stores, internal device
 registries and workspace/team configuration files. Public vendor bytes require
 the existing immutable provenance proof; a vendor filename grants no exemption.
 Matches and surrounding private data must never appear in diagnostics.
+After repeated opaque upstream-proof failures, the npm source loader emits at
+most one bounded failure record at its failing load boundary. It contains only
+an exact selected-lock package/version (or null), an internal helper line,
+whitelisted error classes, numeric HTTP status/counters and a deadline flag.
+No exception text, URL, response, artifact member, match or local path is emitted.
+Guardian, publisher and native-guest caller accept the closed record only with the original
+`public-npm-proof-unavailable` failure, reserialize known fields and retain
+closed failure; unknown, additional or malformed stderr remains rejected.
+Logging never changes source lookup, cache, SRI, limits, privacy or admission.
 
 Nested generic ZIP and tar containers, including compressed tar, reject unless
 their complete immutable public-vendor or npm-member bytes are independently
@@ -224,6 +233,18 @@ roles through an explicit member-to-role map. Their names do not grant Mac-platf
 scope. Each occurrence still requires its unchanged hash-pinned packet, actual
 release source expression and complete compiled context. Other roles and findings
 in either member reject.
+
+The four separately measured Mac ASAR-unpacked members use the same fixed role
+limits through explicit Mac entries: `customer-mac-guest-worker.js`,
+`customer-mac-model-admission.js` and `runtime-supervisor.js` admit only those
+eight existing roles; `runtime-generation-supervisor.js` additionally selects
+the existing `public-tiktok-link` role. All four remain under the exact
+`Contents/Resources/app.asar.unpacked/dist-electron/desktop-app/electron/`
+prefix. Only that exact Mac runtime-generation member also selects the existing
+complete declared API-route proof. No other worker or customer module is added.
+Every source-expression, complete context, packet hash and original finding-span
+requirement remains unchanged; these member observations do not qualify the
+complete release artifact.
 
 The fixed owned-source and technical roles may also prove their own source-derived
 API module: each reviewed `packages/desktop-app/api/src/<path>.ts` rule maps only
