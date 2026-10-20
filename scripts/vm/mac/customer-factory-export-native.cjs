@@ -5,7 +5,9 @@ const path = require('node:path');
 const c = require('./customer-factory-qualification/build-contract.cjs');
 const { admitCapacity, RAW_FLOOR } = require('./customer-factory-qualification/capacity.cjs');
 const schema = require('./customer-factory-export.schema.json');
-const prepSchema = require('./customer-factory-input.schema.json');
+const legacyPrepSchema = require('./customer-factory-input.schema.json');
+const lifetimePins = require('./customer-factory-qualification/input-shared-admin-v1.schema.json')
+  .properties.lifetimeHelper.allOf[1].properties;
 const ARCHIVE_LIMIT = 64 * 1024 ** 3;
 function main(argv) {
   c.need(argv.length === 2 && ['--capacity', '--material'].includes(argv[0]) && path.resolve(argv[1]) === argv[1]);
@@ -19,7 +21,11 @@ function main(argv) {
     const input = c.parse(custody.small(item).toString('utf8')); c.validate(input, schema, 0, schema);
     const prepItem = custody.file(input.preparationInput, 65536, true);
     c.need(custody.hash(prepItem) === input.preparationInputSha256);
-    const prep = c.parse(custody.small(prepItem).toString('utf8')); c.validate(prep, prepSchema, 0, prepSchema);
+    const prep = c.parse(custody.small(prepItem).toString('utf8'));
+    c.need(['aglit-customer-mac-factory-input-v2', 'aglit-customer-mac-factory-input-v3'].includes(prep.kind));
+    const prepSchema = prep.kind === 'aglit-customer-mac-factory-input-v3'
+      ? require('./customer-factory-input-v3.schema.json') : legacyPrepSchema;
+    c.validate(prep, prepSchema, 0, prepSchema);
     const native = path.join(input.candidateDirectory, 'native-inputs'); custody.directory(native, true);
     c.need(fs.readdirSync(native).sort().join(',') === Object.keys(input.nativeInputs).sort().join(','));
     for (const [name, pin] of Object.entries(input.nativeInputs)) {
@@ -28,7 +34,12 @@ function main(argv) {
       if (name === 'customer-tart-channel') {
         c.signedCurrentArchiveCloneHelper(file);
         c.need(c.native(file, ['--archive-clone-version']) === 'native-local-archive-clone-v1');
-      } else if (name === 'customer-tart-lifetime') c.signedCurrentLifetimeHelper(file);
+      } else if (name === 'customer-tart-lifetime') {
+        // Admit the existing material's fixed signed pins before a heavy export,
+        // as well as the independent normalized native-code binding.
+        c.need(pin.sha256 === lifetimePins.sha256.const && pin.bytes === lifetimePins.bytes.const);
+        c.signedCurrentLifetimeHelper(file);
+      }
       else if (name === 'customer-restore-image') {
         c.need(pin.bytes === prep.restoreHelper.bytes && pin.sha256 === prep.restoreHelper.sha256);
         c.signedRestoreHelper(file, prep.restoreHelper);
