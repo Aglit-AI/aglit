@@ -101,7 +101,9 @@ function createDispatchJournal(stateDirectory) {
     CREATE TABLE IF NOT EXISTS attempts (id TEXT PRIMARY KEY, owner TEXT NOT NULL, observation_id INTEGER, requested_source TEXT, source_commit TEXT, status TEXT NOT NULL,
       created_at TEXT NOT NULL, finished_at TEXT, coordinator_pid INTEGER NOT NULL, coordinator_birth TEXT, worker_pid INTEGER, worker_birth TEXT, exit_code INTEGER, exit_signal TEXT);
     CREATE TABLE IF NOT EXISTS events (id INTEGER PRIMARY KEY, owner TEXT NOT NULL, attempt_id TEXT, kind TEXT NOT NULL, source_commit TEXT, at TEXT NOT NULL);
-    CREATE INDEX IF NOT EXISTS attempts_owner ON attempts(owner, created_at);`);
+    CREATE INDEX IF NOT EXISTS attempts_owner ON attempts(owner, created_at);
+    CREATE INDEX IF NOT EXISTS attempts_owner_sequence ON attempts(owner);
+    CREATE INDEX IF NOT EXISTS events_attempt_kind ON events(owner,attempt_id,kind);`);
   const row = owner => database.prepare('SELECT * FROM owners WHERE owner = ?').get(validatePackageOwner(owner));
   const attempt = id => database.prepare('SELECT * FROM attempts WHERE id = ?').get(id);
   const observation = id => id == null ? null : database.prepare('SELECT * FROM observations WHERE id = ?').get(id);
@@ -202,18 +204,43 @@ function createDispatchJournal(stateDirectory) {
       });
     },
     noteSource(owner, sourceCommit) { return this.noteActive(owner,process.env.AGLIT_PACKAGE_CD_DISPATCH_ATTEMPT,sourceCommit); },
+    /** A successor may cross only naturally closed metadata-only deferrals. A
+     * held/interrupted workflow or any different admitted source is a barrier.
+     * currentWorker proves this exact process still holds its OS package lane. */
+    assertClosedPredecessor(owner,id,failedSource) {
+      if (!commitPattern.test(failedSource||'')) throw Error('Exact failed package source required');
+      const current=currentWorker(owner,id);
+      if (current.status!=='running' || current.source_commit!==null || !commitPattern.test(current.requested_source||'') || current.requested_source===failedSource) throw Error('Unadmitted successor package worker required');
+      const predecessors=database.prepare('SELECT * FROM attempts WHERE owner=? AND rowid<(SELECT rowid FROM attempts WHERE id=?) ORDER BY rowid DESC LIMIT 17').all(owner,id);
+      const deferred=[];
+      let before=Date.parse(current.created_at);
+      if (!Number.isFinite(before)) throw Error('Original package dispatch timestamp required');
+      for (const prior of predecessors) {
+        const created=Date.parse(prior.created_at),finished=Date.parse(prior.finished_at);
+        if (prior.status!=='closed' || prior.exit_signal!==null || !Number.isFinite(created) || !Number.isFinite(finished) || created>finished || finished>before) throw Error('Previous package workflow requires native reconciliation');
+        if (prior.source_commit===failedSource) return {...prior,successor_source:current.requested_source,metadata_predecessors:deferred};
+        const metadataOnly=database.prepare("SELECT at FROM events WHERE owner=? AND attempt_id=? AND kind='workflow-metadata-only' LIMIT 1").get(owner,prior.id);
+        if (prior.source_commit!==null || metadataOnly?.at!==prior.finished_at || deferred.length>=16) throw Error('Exact closed failed package predecessor required');
+        deferred.push(prior.id);before=created;
+      }
+      throw Error('Closed failed package predecessor unavailable');
+    },
     /** Call while holding the lane AFTER real command/finally completion. closed
      * describes custody only, never successful publication. held preserves an
      * uncertain native outcome and requires separate protected reconciliation. */
-    complete(owner, id, { outcome = 'closed', delayMs = 0 } = {}) {
-      if (!['closed','held'].includes(outcome) || !Number.isSafeInteger(delayMs) || delayMs < 0 || delayMs > 3600000) throw Error('Invalid package completion');
+    complete(owner, id, { outcome = 'closed', delayMs = 0, metadataOnly = false } = {}) {
+      if (!['closed','held'].includes(outcome) || typeof metadataOnly!=='boolean' || !Number.isSafeInteger(delayMs) || delayMs < 0 || delayMs > 3600000) throw Error('Invalid package completion');
       return transaction(() => {
         const current = currentWorker(owner,id);
         if (current.status !== 'running') throw Error('Admitted package worker completion required');
+        if (outcome==='closed' && metadataOnly && current.source_commit!==null) throw Error('Admitted package source cannot be metadata-only');
         const at = new Date().toISOString();
         database.prepare('UPDATE attempts SET status = ?, finished_at = ? WHERE id = ?').run(outcome,at,id);
         if (outcome === 'closed') database.prepare('UPDATE owners SET active_id = NULL, not_before = ? WHERE owner = ?').run(Date.now()+delayMs,owner);
         event(owner,id,'workflow-'+outcome,current.source_commit,at);
+        // The worker tracks ALL targets' preparation/release/recovery attempts;
+        // absence of noteSource alone never proves this positive no-work fact.
+        if (outcome==='closed' && metadataOnly) event(owner,id,'workflow-metadata-only',null,at);
       });
     },
     recordExit(owner, id, { exitCode = null, signal = null, spawnFailed = false, delayMs = 15000 } = {}) {

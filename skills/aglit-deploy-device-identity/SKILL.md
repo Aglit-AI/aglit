@@ -7,6 +7,10 @@ Use this skill for work in the aglit-ai repository. Read [the task guidance](ref
 
 On the managed VM, the repository is /Users/admin/Projects/aglit-ai (SSH: agle.tailnet.ts.net). Resolve current device registration when targeting other devices; this host is a source checkout, not a universal rollout target.
 
+For read-only native store diagnostics, inherit the canonical runner's allowlisted `PATH` and executable configuration in memory; verify CLI resolution before classifying authentication or provider failure.
+A bare SSH shell without `gcloud` produced false Google `Unknown` while both stores were published.
+Never print environment or token values, or broaden the configured account or OAuth scopes.
+
 For SSH transport failures, rejected guest credentials, blocked generation admission, or post-deploy cleanup, read [SSH deployment and generation cleanup](references/ssh-deployment-and-cleanup.md). Continue through existing authorized access paths before asking the user to repair access.
 
 ## Release handoff
