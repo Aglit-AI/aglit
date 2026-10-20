@@ -22,6 +22,7 @@ const controller=require('./package-cd-controller.cjs');
 const {mobileReleaseCapability,mobileDeploymentArguments}=require('./package-cd-mobile.cjs');
 const {readMobileCandidate}=require('./package-cd-mobile-candidate.cjs');
 const {storeObservations}=require('./package-cd-store-observations.cjs');
+const macHost=require('./package-cd-host-mac.cjs');
 const exec = promisify(execFile);
 let workerMode = false;
 
@@ -45,7 +46,8 @@ function configAt(file) {
   if (config.targets.length > 32) throw Error('At most 32 package targets');
   const ids = new Set(), directories = new Set();
   for (const target of config.targets) {
-    object(target, ['id', 'directory', 'package', 'stages', 'platform', 'inputs', 'buildScript', 'rootScriptScope'], 'CD target');
+    object(target, ['id', 'directory', 'package', 'stages', 'platform', 'inputs', 'buildScript', 'rootScriptScope', 'nativeBuildInput'], 'CD target');
+    macHost.setting(target);
     if (!/^[a-z0-9][a-z0-9-]{0,63}$/.test(target.id || '') || ids.has(target.id)) throw Error('Target IDs must be unique lowercase names');
     if (!path.isAbsolute(target.directory || '') || directories.has(path.resolve(target.directory))) throw Error('Each target needs its own absolute source directory');
     if (!/^packages\/[a-z0-9-]+(?:\/[a-z0-9-]+)?$/.test(target.package || '')) throw Error('Invalid package directory');
@@ -74,9 +76,13 @@ function write(file, value) {
   fs.writeFileSync(temporary, `${JSON.stringify(value, null, 2)}\n`, { mode: 0o600 });
   fs.renameSync(temporary, file);
 }
-async function run(directory, args, sourceCommit, stateDirectory, onCommand, nativeInstallPackage, uncachedWebBuild = false) {
+async function run(directory, args, sourceCommit, stateDirectory, onCommand, nativeInstallPackage, uncachedWebBuild = false, hostContext) {
   const command = nativePackageManager('pnpm');
   const options = { cwd: directory, stdio: 'inherit', shell: false, env: { ...process.env, NX_DAEMON:'false', AGLIT_PACKAGE_CD_SOURCE_COMMIT: sourceCommit } };
+  if(hostContext) {
+    await hostContext.admission.verify();
+    options.env={...(hostContext.environment??macHost.buildEnvironment(options.env,hostContext.admission)),NX_DAEMON:'false',AGLIT_PACKAGE_CD_SOURCE_COMMIT:sourceCommit};
+  }
   if (uncachedWebBuild) options.env.NX_SKIP_NX_CACHE = 'true';
   if (nativeInstallPackage) {
     if (!['desktop-app','public-api','web-app'].includes(nativeInstallPackage)) throw Error('Native package install scope required');
@@ -301,7 +307,7 @@ async function readBuildCurrent(config, target) {
 }
 function releaseSignature(config, target) {
   const buildScript = target.buildScript ?? 'build', rootScriptScope = target.rootScriptScope ?? 'all';
-  return JSON.stringify([target.package, path.resolve(target.directory), config.branch, target.stages, target.inputs || [], ...(buildScript === 'build' ? [] : [buildScript]), ...(rootScriptScope === 'all' ? [] : [{ rootScriptScope }])]);
+  return JSON.stringify([target.package, path.resolve(target.directory), config.branch, target.stages, target.inputs || [], ...(buildScript === 'build' ? [] : [buildScript]), ...(rootScriptScope === 'all' ? [] : [{ rootScriptScope }]),...(target.nativeBuildInput===undefined?[]:[{nativeBuildInput:target.nativeBuildInput}])]);
 }
 async function release(config, target, retry, stopped, recovery = {}) {
   const directory = target.directory;
@@ -352,6 +358,17 @@ async function release(config, target, retry, stopped, recovery = {}) {
   // Observe even idle/unaffected targets, without creating a pending release.
   state.gateObservations = await Promise.all(['build', ...target.stages].map(stage => readGate(config, target, stage)));
   await save();
+  let hostAdmission;
+  if(macHost.applicable(target)) {
+    try {hostAdmission=await macHost.admit(target);}
+    catch {
+      // Preserve the existing selector and admitted artifacts. Missing genuine
+      // inputs cannot start an install or pin an unrelated new source.
+      state={...state,id:target.id,package:target.package,packageName:'@aglit-ai/host-app',signature,phase:'waiting',stage:resuming?state.stage||target.stages.find(stage=>!state.completedStages?.includes(stage))||target.stages[0]:'build',...(!resuming?{capacityBeforeFetch:true}:{}),error:'Mac Host qualified native build inputs are unavailable or changed'};
+      await save();return result();
+    }
+    if(resuming&&!pendingBuild&&state.nativeBuildInputSha256!==hostAdmission.identity)throw Error('Retained Mac Host native inputs changed after the admitted build');
+  }
   if (git(directory, ['status', '--porcelain', '--untracked-files=normal'])) throw Error(`${target.id}: source directory has uncommitted files`);
   // Check before source fetch/checkout writes as well as every package command.
   try { storage.assertCapacity(storage.configuration(directory, config.stateDirectory)); }
@@ -375,14 +392,16 @@ async function release(config, target, retry, stopped, recovery = {}) {
     }
   }
   const sha = git(directory, ['rev-parse', 'HEAD']);
+  const hostContext=hostAdmission?{admission:hostAdmission,environment:undefined}:undefined;
   if (!resuming && !recovery.sourceCommit && sha !== (recovery.packageSourceCommit||git(directory, ['rev-parse', 'FETCH_HEAD']))) throw Error('Dedicated checkout differs from the admitted integrated source');
   if (resuming && state.sha !== sha) throw Error('Pending deployment source changed; inspect it before retrying');
   recovery.onSource?.(sha,target.id);
-  if (!retry && state.observedSha === sha && state.signature === signature && state.phase === 'idle') return result();
+  const nativeInputsChanged=hostAdmission!==undefined&&state.nativeBuildInputSha256!==hostAdmission.identity;
+  if (!retry && state.observedSha === sha && state.signature === signature && state.phase === 'idle'&&!nativeInputsChanged) return result();
   const pkg = manifest(directory, target.package, buildScript);
   state.packageName = pkg.name;
   for (const stage of target.stages) if (!pkg.scripts[stage === 'default' ? 'deploy' : `deploy:${stage}`]) throw Error(`${target.package} has no deploy command for ${stage}`);
-  const changed = state.signature !== signature || affected(directory, target.package, state.deployedSha, sha, target.inputs, rootScriptScope);
+  const changed = nativeInputsChanged || state.signature !== signature || affected(directory, target.package, state.deployedSha, sha, target.inputs, rootScriptScope);
   if (!resuming && !retry && !changed) {
     state = { ...state, observedSha: sha, signature, phase: 'idle', checkedAt: new Date().toISOString() };
     await save(); return result();
@@ -408,7 +427,16 @@ async function release(config, target, retry, stopped, recovery = {}) {
         return true;
       };
       const filter = `${pkg.name}...`;
-      if (!sameInstall(state.dependencyInstall, installSnapshot(directory, filter))) {
+      if(hostAdmission) {
+        if(!await admitBuild())return result();
+        await hostAdmission.verify();
+        state.nativeBuildInputSha256=hostAdmission.identity;await save();
+        hostContext.environment=await macHost.dependencies({source:directory,revision:sha,stateDirectory:config.stateDirectory,environment:macHost.buildEnvironment(process.env,hostAdmission),run:async(command,args,options)=>{
+          if(stopped())throw Error('Mac Host dependency admission stopped');
+          await hostAdmission.verify();
+          await storage.run(command,args,options,storage.configuration(directory,config.stateDirectory),onCommand);
+        }});
+      }else if (!sameInstall(state.dependencyInstall, installSnapshot(directory, filter))) {
         delete state.dependencyInstall; await save();
         if (!await admitBuild()) return result();
         await run(directory, ['--filter', filter, 'install', '--frozen-lockfile'], sha, config.stateDirectory, onCommand, recovery.nativeInstall === true ? path.posix.basename(target.package) : undefined);
@@ -418,7 +446,7 @@ async function release(config, target, retry, stopped, recovery = {}) {
       if (stopped()) { state.phase = 'waiting'; await save(); return result(); }
       if (!await admitBuild()) return result();
       console.log(`${target.id}: ${buildScript} ${sha}`);
-      await run(directory, ['--dir', target.package, 'run', buildScript], sha, config.stateDirectory, onCommand, undefined, recovery.webBuildFromSource === true);
+      await run(directory, ['--dir', target.package, 'run', buildScript], sha, config.stateDirectory, onCommand, undefined, recovery.webBuildFromSource === true,hostContext);
       if (recovery.stage === 'build') recoveredStage = true;
       state.phase = 'ready'; delete state.stage; await save();
     }
@@ -442,7 +470,7 @@ async function release(config, target, retry, stopped, recovery = {}) {
       state.phase = 'deploying'; state.stage = stage; write(statusFile, state);
       console.log(`${target.id}: deploy ${stage} ${sha}`);
       // Start directly after the fresh gate read; status publication cannot delay admission.
-      const [command] = await Promise.allSettled([run(directory, ['--dir', target.package, 'run', stage === 'default' ? 'deploy' : `deploy:${stage}`,...deploymentArguments], sha, config.stateDirectory, onCommand), publishReport(config)]);
+      const [command] = await Promise.allSettled([run(directory, ['--dir', target.package, 'run', stage === 'default' ? 'deploy' : `deploy:${stage}`,...deploymentArguments], sha, config.stateDirectory, onCommand,undefined,false,hostContext), publishReport(config)]);
       if (command.status === 'rejected') throw command.reason;
       state.completedStages.push(stage); state.phase = 'ready'; delete state.legacyPublicationSettlement; await save();
       if (recovery.stage === stage) recoveredStage = true;
@@ -564,7 +592,7 @@ async function runPass(config,targets,options,stopped,onSource,packageSourceComm
               let successor;
               try{
                 successor=await freshBuild.admitLatestPublicationSuccessor({config,target:originalTarget,journal:buildJournal,signature:releaseSignature(config,originalTarget),recoveryJournal,packageSourceCommit,
-                  publish:()=>publishReport(config),assertOrdinaryClosedPredecessor:workerAdmission.assertOrdinaryClosedPredecessor,queuedRetry:requestedRecovery});
+                  publish:()=>publishReport(config),assertOrdinaryClosedPredecessor:workerAdmission.assertClosedPublicationPredecessor,queuedRetry:requestedRecovery});
               }finally{if(successor!==false){packageWorkAttempted=true;targetWorkAttempted=true;}}
               currentContext=targetContext(config,originalTarget);file=currentContext.stateFile;
               await publishReport(config);
@@ -760,6 +788,7 @@ async function runMain(setInvocation) {
       },packageSourceCommit,
         {assertClosedPredecessor:source=>workerJournal.assertClosedPredecessor(workerBinding.owner,workerBinding.attemptId,source),
           assertOrdinaryClosedPredecessor:(source,targetId,failedAt)=>workerJournal.assertOrdinaryClosedPredecessor(workerBinding.owner,workerBinding.attemptId,source,targetId,failedAt),
+          assertClosedPublicationPredecessor:(source,targetId,failedAt)=>workerJournal.assertClosedPublicationPredecessor(workerBinding.owner,workerBinding.attemptId,source,targetId,failedAt),
           assertClosedTargetSource:(source,targetId,completedAt)=>workerJournal.assertClosedTargetPredecessor(workerBinding.owner,workerBinding.attemptId,source,targetId,completedAt),
           noteTargetMetadataOnly:targetId=>workerJournal.noteTargetMetadataOnly(workerBinding.owner,workerBinding.attemptId,targetId)});
       // This receipt is written while the package lease is still held and only

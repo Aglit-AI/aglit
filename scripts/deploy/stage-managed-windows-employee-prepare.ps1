@@ -77,7 +77,7 @@ Add-Type -TypeDefinition $native -Language CSharp -ErrorAction Stop
 function Need([bool]$v){if(!$v){throw 'Original Windows preparation source staging unavailable; preserve partials'}}
 function Closed($v,[string]$keys){Need ($null -ne $v -and $v -isnot [array] -and (@($v.PSObject.Properties.Name|Sort-Object)-join ',') -ceq $keys)}
 function Text($v,[string]$pattern,[int]$maximum=8192){return $v -is [string] -and $v.Length -le $maximum -and $v -cmatch $pattern}
-function Json([byte[]]$bytes){$raw=[Text.UTF8Encoding]::new($false,$true).GetString($bytes);Need (!$raw.StartsWith([string][char]0xFEFF));[AglitManagedWindowsPrepareCustody]::UniqueObjectKeys($raw);return ,($raw|ConvertFrom-Json)}
+function Json([byte[]]$bytes){$raw=[Text.UTF8Encoding]::new($false,$true).GetString($bytes);Need (!$raw.StartsWith([string][char]0xFEFF,[StringComparison]::Ordinal));[AglitManagedWindowsPrepareCustody]::UniqueObjectKeys($raw);return ,($raw|ConvertFrom-Json)}
 $scope=$null
 try{
  $scope=[AglitManagedWindowsPrepareCustody+PrepareStage]::new($sid)

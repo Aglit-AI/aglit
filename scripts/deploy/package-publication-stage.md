@@ -11,6 +11,13 @@ Fresh staging reserves a private original operation under
 `github-build-*` output is never adopted. The original build, current/rollback
 selectors, installed applications and public release outcomes are not retired.
 
+Numeric release timings use `release/github-build-<UUID>/timings.jsonl` when the
+selected build belongs to this checkout, or the new owned
+`release/github-stage-<UUID>/timings.jsonl` when publishing another producer's
+artifacts. Both exact namespaces retain the canonical private-directory,
+regular-file, single-link and size checks. This telemetry admission does not
+replace privacy, native custody or publication verification.
+
 Both native platforms use a single exclusive admission lock, at most eight
 pending operations, a 16 GiB aggregate reservation budget, at most 4096 durable
 capsules, and actual filesystem free space of 10,000,000,000 bytes plus the exact
