@@ -1,0 +1,116 @@
+'use strict';
+// The existing publisher owns this native guardian. Python never selects Node,
+// an engine path or a proof receipt. Fixed source buffers cross private pipes.
+const fs=require('node:fs'),path=require('node:path'),crypto=require('node:crypto');
+const {spawn,spawnSync,execFileSync}=require('node:child_process');
+const {once}=require('node:events');
+const ROOT=path.resolve(__dirname,'../..'),SELF='scripts/deploy/windows-release-inspector.cjs';
+const need=v=>{if(!v)throw Error('Owned Windows release inspection unavailable');};
+const closed=(v,keys)=>need(v&&typeof v==='object'&&!Array.isArray(v)&&Object.keys(v).sort().join(',')===[...keys].sort().join(','));
+const sourceNames=[SELF,'scripts/deploy/public-electron-windows-provenance.cjs','scripts/deploy/public-electron-windows-provenance.json',
+ 'scripts/deploy/customer-controller-windows-custody.cjs','scripts/deploy/customer-controller-windows-custody.schema.json',
+ 'scripts/deploy/pipeline-resource-windows-occurrence.cjs','scripts/deploy/windows-electron-inspection.schema.json',
+ 'scripts/deploy/windows_electron_inspection.py','scripts/deploy/public_electron_windows_sources.py',
+ 'scripts/deploy/scan-github-release.py','scripts/deploy/scan-public-native-guest.py','scripts/deploy/public_vendor_provenance.py'];
+function checkedArgs(script,args){
+ need(process.platform==='win32'&&Array.isArray(args)&&args.every(v=>typeof v==='string'&&v.length<=4096&&!/[\x00-\x1f\x7f]/.test(v)));
+ if(script==='scan-github-release.py')need((args.length===5||args.length===6&&args[5]==='--allow-unsigned-windows')&&path.isAbsolute(args[0])&&['desktop-app','host-app'].includes(args[1])&&args[2]==='win'&&/^\d+\.\d+\.\d+$/.test(args[3])&&/^[a-f0-9]{40}$/.test(args[4]));
+ else need(script==='scan-public-native-guest.py'&&args.length===3&&path.isAbsolute(args[0])&&args[1]==='win'&&/^[a-f0-9]{40}$/.test(args[2]));
+ return args[script==='scan-github-release.py'?4:2];
+}
+const environment=given=>{
+ const env=Object.fromEntries(['PATH','SystemRoot','ProgramFiles','TEMP','TMP','TMPDIR','LANG','LC_ALL','AGLIT_NATIVE_ELICITATION_TYPESCRIPT'].filter(k=>given[k]!==undefined).map(k=>[k,given[k]]));
+ env.PATH=path.dirname(process.execPath)+path.delimiter+(env.PATH||'');return env;
+};
+const stamp=s=>[s.dev,s.ino,s.size,s.mtimeMs,s.ctimeMs,s.mode,s.nlink].join(':');
+function prepare(script,args,options){
+ checkedArgs(script,args);need(options&&Object.keys(options).every(key=>['env','input'].includes(key))&&Buffer.byteLength(options.input||'')<=16*1024**2);
+ const custody=require('./customer-controller-windows-custody.cjs');
+ const gitArgs={cwd:ROOT,env:{...process.env,GIT_NO_REPLACE_OBJECTS:'1',GIT_NO_LAZY_FETCH:'1',GIT_CONFIG_NOSYSTEM:'1',GIT_CONFIG_GLOBAL:'NUL',GIT_CONFIG_SYSTEM:'NUL',GIT_TERMINAL_PROMPT:'0'},stdio:['ignore','pipe','pipe'],timeout:15000,maxBuffer:8*1024**2};
+ const git=args=>execFileSync('git',['--no-replace-objects',...args],gitArgs);
+ const source=git(['rev-parse','HEAD']).toString().trim();need(/^[a-f0-9]{40}$/.test(source)&&!git(['status','--porcelain','--untracked-files=no']).toString().trim());
+ const common=git(['rev-parse','--path-format=absolute','--git-common-dir']).toString().trim();need(!fs.existsSync(path.join(common,'info/grafts')));
+ const names=sourceNames.map(name=>path.join(ROOT,name)),bytes=custody.heldPublicWindowsBatch(names,1048576),files={};
+ for(const [index,name]of sourceNames.entries()){need(bytes[index].equals(git(['show',source+':'+name])));files[name]=bytes[index];}
+ const runtime=custody.admitWindowsArtifactFiles([process.execPath])[0];need(runtime.bytes>0&&runtime.bytes<=134217728);
+ const held=[];
+ try{
+ for(const name of [...names,process.execPath]){const before=fs.lstatSync(name);need(before.isFile()&&!before.isSymbolicLink()&&before.nlink===1);const fd=fs.openSync(name,fs.constants.O_RDONLY|fs.constants.O_NOFOLLOW);need(stamp(fs.fstatSync(fd))===stamp(before));held.push({name,before,fd});}
+ const recheck=()=>{
+  need(git(['rev-parse','HEAD']).toString().trim()===source&&!git(['status','--porcelain','--untracked-files=no']).toString().trim());
+  const actual=custody.heldPublicWindowsBatch(names,1048576);for(let i=0;i<actual.length;i++)need(actual[i].equals(bytes[i]));
+  need(JSON.stringify(custody.admitWindowsArtifactFiles([process.execPath])[0])===JSON.stringify(runtime));
+  for(const row of held)need(stamp(fs.fstatSync(row.fd))===stamp(row.before)&&stamp(fs.lstatSync(row.name))===stamp(row.before));
+ };
+ let closed=false;const close=()=>{if(closed)return;closed=true;try{recheck();}finally{for(const row of held)fs.closeSync(row.fd);}};
+ const data={kind:'aglit-windows-release-inspector-bootstrap-v1',root:ROOT,script,args,input:Buffer.from(options.input||'').toString('base64'),files:Object.fromEntries(Object.entries(files).map(([name,body])=>[name,body.toString('base64')]))};
+ const input=Buffer.from(JSON.stringify(data));need(input.length<=24*1024**2);
+ return {input,env:environment(options.env||process.env),close};
+ }catch(error){for(const row of held)fs.closeSync(row.fd);throw error;}
+}
+// This bootstrap executes the exact admitted guardian/custody buffers. It reads
+// no module or packet source by reopening a candidate or caller-selected path.
+const BOOTSTRAP=String.raw`const fs=require('node:fs'),path=require('node:path'),vm=require('node:vm');let n=0,chunks=[],b=Buffer.alloc(65536),c;while((c=fs.readSync(0,b,0,b.length,null))){n+=c;if(n>25165824)throw Error('bound');chunks.push(Buffer.from(b.subarray(0,c)));}const v=JSON.parse(Buffer.concat(chunks).toString());if(v.kind!=='aglit-windows-release-inspector-bootstrap-v1'||!path.isAbsolute(v.root))throw Error('frame');const cache=new Map(),core=new Set(['node:fs','node:path','node:os','node:crypto','node:child_process','node:events','node:vm']);function load(id){if(cache.has(id))return cache.get(id).exports;const text=v.files[id];if(typeof text!=='string')throw Error('source');const bytes=Buffer.from(text,'base64');if(bytes.toString('base64')!==text)throw Error('source');const m={exports:{}};cache.set(id,m);if(id.endsWith('.json'))m.exports=JSON.parse(bytes);else{const r=name=>{if(core.has(name))return require(name);if(!name.startsWith('./'))throw Error('module');return load(path.posix.normalize(path.posix.join(path.posix.dirname(id),name)));};vm.runInThisContext('(function(module,exports,require,__filename,__dirname){'+bytes.toString('utf8')+'\n})',{filename:id})(m,m.exports,r,path.join(v.root,id),path.dirname(path.join(v.root,id)));}return m;}load('scripts/deploy/windows-release-inspector.cjs').guardian(v).catch(()=>{process.stderr.write((v.script==='scan-public-native-guest.py'?'Native guest privacy rejected: ':'GitHub release rejected: ')+'windows-electron-provenance-unavailable'+String.fromCharCode(10));process.exitCode=1;});`;
+function inspectSync(script,args,options={}){
+ const owned=prepare(script,args,options);let result;
+ try{result=spawnSync(process.execPath,['-e',BOOTSTRAP],{cwd:ROOT,env:owned.env,input:owned.input,encoding:'utf8',stdio:['pipe','pipe','pipe'],windowsHide:true,timeout:1800000,maxBuffer:4*1024**2});}
+ finally{owned.close();}
+ if(result.error||result.status!==0){const error=Error('Native Windows release inspection rejected');error.stderr=Buffer.from(result.stderr||'');throw error;}
+ need(!result.stderr);return result.stdout;
+}
+function spawnInspector(script,args,options={}){
+ const owned=prepare(script,args,options);let child;
+ try{child=spawn(process.execPath,['-e',BOOTSTRAP],{cwd:ROOT,env:owned.env,stdio:['pipe','pipe','pipe'],windowsHide:true});child.once('error',()=>{});child.stdin.on('error',()=>{});child.stdin.end(owned.input);}
+ catch(error){owned.close();throw error;}
+ return {child,close:owned.close};
+}
+class Reader{
+ constructor(stream){this.stream=stream;this.iterator=stream[Symbol.asyncIterator]();this.pending=Buffer.alloc(0);}
+ async read(size,eof=false){need(Number.isSafeInteger(size)&&size>=0&&size<=65536);const chunks=[];let left=size;while(left){if(!this.pending.length){const next=await this.iterator.next();if(next.done){need(eof&&left===size);return null;}this.pending=next.value;}const take=Math.min(left,this.pending.length);chunks.push(this.pending.subarray(0,take));this.pending=this.pending.subarray(take);left-=take;}return Buffer.concat(chunks,size);}
+}
+async function write(stream,bytes){if(!stream.write(bytes))await once(stream,'drain');}
+async function jsonFrame(stream,value){const body=Buffer.from(JSON.stringify(value));need(body.length<=65536);const size=Buffer.alloc(4);size.writeUInt32LE(body.length);await write(stream,size);await write(stream,body);}
+const ENGINE_BOOTSTRAP=String.raw`const fs=require('node:fs'),path=require('node:path'),vm=require('node:vm');const source=fs.readFileSync(3),packet=fs.readFileSync(4);if(source.length>1048576||packet.length>65536)throw Error('bound');process.argv=[process.execPath,'admitted-windows-electron-engine'];const directory='public-proof',m={exports:{}};const r=name=>{if(name==='node:fs')return{readFileSync:p=>{if(p!==path.join(directory,'public-electron-windows-provenance.json'))throw Error('packet');return packet;}};if(['node:path','node:crypto','node:vm'].includes(name))return require(name);throw Error('module');};r.main=m;vm.runInThisContext('(function(module,exports,require,__dirname){'+source.toString('utf8')+'\n})',{filename:'admitted-windows-electron-engine'})(m,m.exports,r,directory);`;
+async function guardian(value){
+ closed(value,['kind','root','script','args','input','files']);need(value.kind==='aglit-windows-release-inspector-bootstrap-v1'&&value.root===ROOT);const source=checkedArgs(value.script,value.args);
+ closed(value.files,sourceNames);const files=Object.fromEntries(Object.entries(value.files).map(([name,text])=>{need(typeof text==='string');const bytes=Buffer.from(text,'base64');need(bytes.length>0&&bytes.length<=1048576&&bytes.toString('base64')===text);return[name,bytes];}));
+ const protocol=JSON.parse(files['scripts/deploy/windows-electron-inspection.schema.json']).properties;
+ const policy=Object.fromEntries(Object.entries(protocol).map(([name,rule])=>[name,rule.const]));
+ const custody=require('./customer-controller-windows-custody.cjs'),occurrence=require('./pipeline-resource-windows-occurrence.cjs');
+ const runtime=custody.admitWindowsArtifactFiles([process.execPath])[0],parent=occurrence.identity(process.ppid);
+ const env=environment(process.env),nonce=crypto.randomBytes(32).toString('hex');let python,engine,pythonClosed,engineClosed,failed=false,finished=false,timer,watchdog;
+ const stop=()=>{failed=true;if(engine&&!engine.killed)engine.kill();if(python&&!python.killed)python.kill();};
+ const input=Buffer.from(value.input,'base64');need(input.length<=16*1024**2&&input.toString('base64')===value.input);
+ try{
+  python=spawn('python',['-I','-B',path.join(ROOT,'scripts/deploy',value.script),...value.args],{cwd:ROOT,env,stdio:['pipe','pipe','pipe','pipe','pipe'],windowsHide:true});
+  let output=[],errors=[],outputBytes=0,errorBytes=0;
+  python.stdout.on('data',chunk=>{outputBytes+=chunk.length;if(outputBytes>4*1024**2)stop();else output.push(chunk);});
+  python.stderr.on('data',chunk=>{errorBytes+=chunk.length;if(errorBytes>4096)stop();else errors.push(chunk);});
+  python.stdin.on('error',()=>{});python.stdio[4].on('error',()=>{});python.stdin.end(input);
+  const closure=pythonClosed=new Promise(resolve=>{python.once('error',()=>{failed=true;});python.once('close',(code,signal)=>resolve({code,signal}));});
+  timer=setTimeout(stop,1740000);
+  watchdog=setInterval(()=>{try{need(JSON.stringify(occurrence.identity(process.ppid))===JSON.stringify(parent));}catch{stop();}},15000);
+  const onSignal=()=>stop();process.once('SIGTERM',onSignal);process.once('SIGINT',onSignal);
+  await jsonFrame(python.stdio[4],{kind:policy.helloKind,sourceCommit:source,nonce,guardianPid:process.pid,scannerPid:python.pid});
+  const requests=(async()=>{const reader=new Reader(python.stdio[3]);for(let sequence=1;sequence<=policy.maximumRequests+1;sequence++){
+   const size=await reader.read(4,true);if(size===null)return;need(sequence<=policy.maximumRequests);const headerSize=size.readUInt32LE();need(headerSize>0&&headerSize<=policy.maximumHeaderBytes);
+   const header=JSON.parse((await reader.read(headerSize)).toString('utf8'));closed(header,['kind','sequence','nonce','bytes']);need(header.kind===policy.requestKind&&header.sequence===sequence&&header.nonce===nonce&&Number.isSafeInteger(header.bytes)&&header.bytes>0&&header.bytes<=policy.maximumFrameBytes);
+   need(!failed&&JSON.stringify(custody.admitWindowsArtifactFiles([process.execPath])[0])===JSON.stringify(runtime));
+   engine=spawn(process.execPath,['--max-old-space-size=2048','-e',ENGINE_BOOTSTRAP],{cwd:ROOT,env,stdio:['pipe','pipe','pipe','pipe','pipe'],windowsHide:true});
+   engine.stdin.on('error',()=>{});engine.stdio[3].on('error',()=>{});engine.stdio[4].on('error',()=>{});engine.stdio[3].end(files['scripts/deploy/public-electron-windows-provenance.cjs']);engine.stdio[4].end(files['scripts/deploy/public-electron-windows-provenance.json']);
+   let result=[],stderr=[],bytes=0,errBytes=0,bad=false;
+   engine.stdout.on('data',chunk=>{bytes+=chunk.length;if(bytes>policy.maximumResponseBytes){bad=true;engine.kill();}else result.push(chunk);});
+   engine.stderr.on('data',chunk=>{errBytes+=chunk.length;if(errBytes>4096){bad=true;engine.kill();}else stderr.push(chunk);});
+   const actual=engine,closedChild=engineClosed=new Promise(resolve=>{actual.once('error',()=>{bad=true;});actual.once('close',(code,signal)=>resolve({code,signal}));});
+   const deadline=setTimeout(()=>{bad=true;actual.kill();},180000);
+   try{let remaining=header.bytes;while(remaining){const chunk=await reader.read(Math.min(65536,remaining));await write(actual.stdin,chunk);remaining-=chunk.length;}actual.stdin.end();const end=await closedChild;need(!bad&&!failed&&end.code===0&&!end.signal&&bytes>0&&errBytes===0);const proof=JSON.parse(Buffer.concat(result).toString('utf8'));await jsonFrame(python.stdio[4],{kind:policy.responseKind,sequence,nonce,proof});}
+   finally{clearTimeout(deadline);if(actual.exitCode===null&&!actual.signalCode){actual.kill();await closedChild;}engine=undefined;engineClosed=undefined;}
+  }})();
+  requests.catch(stop);
+  const end=await closure;await requests;need(!failed&&!end.signal);
+  if(end.code!==0){const diagnostic=Buffer.concat(errors).toString('utf8');need(/^(?:GitHub release rejected|Native guest privacy rejected): [a-z-]{1,64}\s*$/.test(diagnostic));process.stderr.write(diagnostic);process.exitCode=1;finished=true;return;}
+  need(JSON.stringify(custody.admitWindowsArtifactFiles([process.execPath])[0])===JSON.stringify(runtime));
+  need(errorBytes===0);process.stdout.write(Buffer.concat(output));finished=true;
+ }finally{clearTimeout(timer);clearInterval(watchdog);if(!finished)stop();await Promise.allSettled([pythonClosed,engineClosed].filter(Boolean));}
+}
+module.exports={inspectSync,spawnInspector,guardian};

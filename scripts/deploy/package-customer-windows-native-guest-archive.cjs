@@ -44,6 +44,9 @@ const postprocessingToolingPaths=new Set([
  'scripts/deploy/public-electron-windows-provenance.cjs',
  'scripts/deploy/public-electron-windows-provenance.json',
  'scripts/deploy/public_electron_windows_sources.py',
+ 'scripts/deploy/windows-release-inspector.cjs',
+ 'scripts/deploy/windows-electron-inspection.schema.json',
+ 'scripts/deploy/windows_electron_inspection.py',
  'scripts/deploy/public-vendor-provenance-windows.json',
  'scripts/deploy/public-vendor-provenance.json',
  'scripts/deploy/public_vendor_provenance.py',
@@ -271,7 +274,7 @@ async function packageArchive(input){
  stage='zip-contract';contract.parseCustomerWindowsGuestBaseline(descriptor);
  require('../../packages/host-app/scripts/bundled-windows-guest.cjs').admitBundledWindowsGuestArchive(archive,descriptor,custody.admitWindowsDirectory);
  stage='privacy';let privacy;
- try{privacy=JSON.parse(command('python',['-I','-B',path.join(__dirname,'scan-public-native-guest.py'),archive,'win',value.sourceCommit],{timeout:1800000,maxBuffer:65536}));}
+ try{privacy=JSON.parse(require('./windows-release-inspector.cjs').inspectSync('scan-public-native-guest.py',[archive,'win',value.sourceCommit]));}
  catch(error){const category=/^Native guest privacy rejected: ([a-z-]{1,64})\s*$/.exec(error?.stderr?.toString()??'')?.[1]??'inspection-incomplete';writeJson(output,'privacy-rejection.json',{kind:'aglit-native-guest-private-privacy-rejection-v1',category});throw Error('Native Windows archive privacy was not admitted');}
  const privacySchema=require('./public-native-guest-privacy.schema.json');need(privacy&&Object.keys(privacy).sort().join(',')===privacySchema.required.slice().sort().join(',')&&privacy.kind===privacySchema.properties.kind.const&&privacy.platform==='win'&&privacy.sourceCommit===value.sourceCommit&&privacy.archiveBytes===proof.bytes&&privacy.archiveSha256===proof.sha256);
  stage='final-tree';need(JSON.stringify(inventory(value.appPath,contract))===JSON.stringify(before),'Native Windows build tree changed during packaging');const final=buildInfo(value.appPath,value.sourceCommit,before);need(final.info.fingerprint===admitted.info.fingerprint);stage='final-source';frozen(value.toolingSourceCommit);require('./customer-windows-portable-git.cjs').admitOriginalWindowsBuilder();
