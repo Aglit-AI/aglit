@@ -31,7 +31,7 @@ function configAt(file) {
     if (target.buildScript !== undefined && (typeof target.buildScript !== 'string' || !/^[a-z0-9][a-z0-9:-]*$/.test(target.buildScript))) throw Error('buildScript must name one package script');
     if (target.platform && !['darwin', 'win32', 'linux'].includes(target.platform)) throw Error('Invalid target platform');
     if (target.inputs !== undefined && (!Array.isArray(target.inputs) || target.inputs.some(input => typeof input !== 'string' || !/^[A-Za-z0-9._/-]+$/.test(input) || input.startsWith('/') || input.split('/').includes('..')))) throw Error('inputs must be repository-relative paths');
-    if (!Array.isArray(target.stages) || !target.stages.length || target.stages.length > 16 || new Set(target.stages).size !== target.stages.length || target.stages.some(stage => !/^[a-z0-9][a-z0-9-]{0,63}$/.test(stage))) throw Error('Set unique deploy stages; use default for deploy');
+    if (!Array.isArray(target.stages) || !target.stages.length || target.stages.length > 16 || new Set(target.stages).size !== target.stages.length || target.stages.some(stage => stage === 'build' || !/^[a-z0-9][a-z0-9-]{0,63}$/.test(stage))) throw Error('Set unique deploy stages; use default for deploy; build is reserved');
     ids.add(target.id); directories.add(path.resolve(target.directory));
   }
   return config;
@@ -137,10 +137,11 @@ async function release(config, target, retry, stopped) {
   if (['deploying', 'attention'].includes(state.phase) && !retry) {
     throw Error(`Deploy outcome needs inspection; use --retry ${target.id} after checking the package's deployment`);
   }
+  const pendingBuild = ['paused', 'waiting'].includes(state.phase) && state.stage === 'build';
   const resuming = ['ready', 'paused', 'waiting'].includes(state.phase) || retry && ['deploying', 'attention'].includes(state.phase);
   if (resuming && state.signature !== signature) throw Error('Restore the original build script and stage list before retrying a deployment');
   // Observe even idle/unaffected targets, without creating a pending release.
-  state.gateObservations = await Promise.all(target.stages.map(stage => readGate(config, target, stage)));
+  state.gateObservations = await Promise.all(['build', ...target.stages].map(stage => readGate(config, target, stage)));
   await save();
   if (git(directory, ['status', '--porcelain', '--untracked-files=normal'])) throw Error(`${target.id}: source directory has uncommitted files`);
   if (!resuming) git(directory, ['pull', '--ff-only', 'origin', config.branch]);
@@ -159,18 +160,31 @@ async function release(config, target, retry, stopped) {
   if (!resuming) state = { id: target.id, package: target.package, packageName: pkg.name, sha, signature, deployedSha: state.deployedSha, completedAt: state.completedAt, gateObservations: state.gateObservations, dependencyInstall: state.dependencyInstall, completedStages: [], phase: 'building', startedAt: new Date().toISOString() };
   await save();
   try {
-    if (!resuming) {
+    if (!resuming || pendingBuild) {
+      state.phase = 'building'; state.stage = 'build'; await save();
+      const admitBuild = async () => {
+        if (stopped()) return false;
+        const gate = await readGate(config, target, 'build');
+        state.gateObservations = [...state.gateObservations.filter(value => value.stage !== 'build'), gate];
+        if (gate.enabled !== true) {
+          state.phase = gate.enabled === false ? 'paused' : 'waiting'; await save(); return false;
+        }
+        write(statusFile, state);
+        return !stopped();
+      };
       const filter = `${pkg.name}...`;
       if (!sameInstall(state.dependencyInstall, installSnapshot(directory, filter))) {
         delete state.dependencyInstall; await save();
+        if (!await admitBuild()) return;
         await run(directory, ['--filter', filter, 'install', '--frozen-lockfile'], sha);
         const installed = installSnapshot(directory, filter);
         if (installed) { state.dependencyInstall = installed; await save(); }
       } else console.log(`${target.id}: dependency inputs and installed layout unchanged; reusing installation`);
       if (stopped()) return;
+      if (!await admitBuild()) return;
       console.log(`${target.id}: ${buildScript} ${sha}`);
       await run(directory, ['--dir', target.package, 'run', buildScript], sha);
-      state.phase = 'ready'; await save();
+      state.phase = 'ready'; delete state.stage; await save();
     }
     if (git(directory, ['rev-parse', 'HEAD']) !== sha) throw Error('Source commit changed during build');
     for (const stage of target.stages) {
