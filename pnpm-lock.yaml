@@ -622,6 +622,9 @@ importers:
       '@aglit-ai/crypto':
         specifier: workspace:*
         version: link:../crypto
+      '@aglit-ai/host-setup-shared':
+        specifier: workspace:*
+        version: link:../host-setup-shared
       '@aglit-ai/public-api-client':
         specifier: workspace:*
         version: link:../public-api-client
