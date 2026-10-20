@@ -190,6 +190,19 @@ failed resource as failed-build authority, settle publication, or purge its
 products/archives. Keep the source and every unselected file; record actual free
 bytes separately from the module size total and preserve interrupted intents.
 
+The direct model-proxy package deployer is also a physical-host writer. Five
+October 19 automatic promotions created separate roughly 320 MB Mike directories
+and five live LaunchAgents; promotion explicitly preserved every predecessor.
+Those are outside the original guest disk and sparse-worktree retention. Before
+allocating another package instance, its source-owned admission checks native
+physical-host free bytes (25 GB reserve plus 2 GB install allowance) and refuses
+an existing two-instance package pool. Verifying an already-serving identical
+build remains read-only. This guard does not retire or drain old direct clients:
+keep current, rollback, original service homes and unknown/native owners, record
+the actual disposition, and complete guarded retirement before allocating a
+replacement. A rejected admission is prevention, not recovered capacity or a
+successful deployment. Do not stop all model services or purge their roots.
+
 Storage fixes must cover the existing pool and the installed writers together.
 A new target/ABI, source SHA, dependency protocol or artifact root must not create
 an unbounded replacement pool while leaving the previous pool outside retention.
