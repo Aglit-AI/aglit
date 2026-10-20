@@ -104,6 +104,7 @@ let stopping = false;
 let shutdownMonitor;
 let killTimer;
 let windowsTreeStopped = false;
+let dispatchExitMonitor;
 
 function processExists(pid) {
   if (!Number.isInteger(pid) || pid <= 0) return false;
@@ -459,6 +460,25 @@ async function main() {
   });
   child.once('exit', (code, signal) => {
     if (stopping) return;
+    if (dispatchStopFile) {
+      // A coordinator can exit while its package workers remain in this group.
+      // Keep the real global owner and heartbeat until those admitted workers
+      // close naturally. An exit status is neither native closure nor a reason
+      // to signal unrelated package workflows.
+      const pid = child?.pid;
+      const exitCode = signal ? 128 + (os.constants.signals[signal] || 15) : Number.isInteger(code) ? code : 1;
+      requestDispatchDrain();
+      const finish = () => {
+        if (childGroupAlive(pid)) return;
+        clearInterval(dispatchExitMonitor);
+        child = undefined;
+        release();
+        process.exitCode = exitCode;
+      };
+      dispatchExitMonitor = setInterval(finish, 100);
+      finish();
+      return;
+    }
     if (process.platform !== 'win32' && (signal || code !== 0)) {
       terminate(signal || 'SIGTERM', signal ? 128 + (os.constants.signals[signal] || 15) : Number.isInteger(code) ? code : 1);
       return;
