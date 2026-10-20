@@ -580,7 +580,7 @@ async function execute(job,supervision=null){
  const heartbeat=supervision?null:setInterval(async()=>{
   if(heartbeatPending)return;heartbeatPending=true;
   const sentAt=Date.now();
-  try{await api({action:job.action==='resource-release'?'authorize':'heartbeat',jobId:job.id,lease:job.lease});lastConfirmedLease=sentAt;}
+  try{await api({action:'heartbeat',jobId:job.id,lease:job.lease});lastConfirmedLease=sentAt;}
   catch(error){
    if(executionFinished)return;
    // Retry transient transport errors within the confirmed lease; never run beyond it.
