@@ -2422,7 +2422,8 @@ export class RuntimeGenerationSupervisor {
         getSelectedRuntime: () => {
           const generation = this.getActiveGeneration();
           if (this.isClosing || !generation || generation.status !== 'ready' || !this.isGenerationRoutable(generation) || !isRuntimeExecutionReady(generation.lastHealth)) return null;
-          const source = generation.runtimeReleasePath ? generation.runtimeBuildInfo?.gitCommit : getDesktopBuildInfo()?.gitCommit;
+          const source = generation.runtimeReleasePath ? generation.runtimeBuildInfo?.gitCommit :
+            (process.platform === 'darwin' ? generation.publicUpdateBuild?.sourceCommit : undefined) ?? getDesktopBuildInfo()?.gitCommit;
           return source && /^[a-f0-9]{40}$/.test(source) ? Object.freeze({ generationId: generation.id, source }) : null;
         },
         acquireRuntimeWorker: () => this.acquireCustomerRuntimeWorker(),
@@ -2480,6 +2481,67 @@ export class RuntimeGenerationSupervisor {
     return options[key];
   }
 
+  private async holdCustomerPublicNativeWorker(generation: RuntimeGeneration): Promise<{
+    root: string; source: string; files: Array<{ path: string; sha256: string; bytes: number }>;
+    assertCurrent(): void; close(): void;
+  }> {
+    // A selected generation ID or its persisted build claims are not admission.
+    // Only the actual signed Mac bundle may authorize its held worker manifest.
+    const expected = generation.publicUpdateBuild && { ...generation.publicUpdateBuild };
+    if (process.platform !== 'darwin' || !expected || generation.runtimeReleasePath || generation.developmentEntryPath ||
+      !generation.appPath.endsWith('.app') || generation.appPath === this.appPath ||
+      Object.keys(expected).sort().join(',') !== 'archiveSha256,fingerprint,sourceCommit,version' ||
+      !/^[a-f0-9]{40}$/.test(expected.sourceCommit) || !/^[a-f0-9]{64}$/.test(expected.fingerprint) ||
+      !/^[a-f0-9]{64}$/.test(expected.archiveSha256) || !/^\d+\.\d+\.\d+$/.test(expected.version)) {
+      throw new Error('Selected public native worker admission required');
+    }
+    const root = path.join(generation.appPath, 'Contents', 'Resources', 'app.asar.unpacked');
+    const manifest = path.join(root, 'dist-electron', 'desktop-app', 'build-info.json');
+    const appStat = fs.lstatSync(generation.appPath), rootStat = fs.lstatSync(root), before = fs.lstatSync(manifest);
+    const directory = (file: string, initial: fs.Stats) => {
+      const current = fs.lstatSync(file);
+      if (!initial.isDirectory() || initial.isSymbolicLink() || !current.isDirectory() || current.isSymbolicLink() ||
+        ![0, process.getuid!()].includes(initial.uid) || (initial.mode & 0o022) ||
+        current.dev !== initial.dev || current.ino !== initial.ino || current.uid !== initial.uid || current.mode !== initial.mode ||
+        fs.realpathSync(file) !== file) throw new Error('Public native worker root changed');
+    };
+    if (!before.isFile() || before.isSymbolicLink() || before.nlink !== 1 || before.size < 1 || before.size > 8 * 1024 * 1024 ||
+      ![0, process.getuid!()].includes(before.uid) || (before.mode & 0o022) || fs.realpathSync(manifest) !== manifest) {
+      throw new Error('Held public native worker manifest required');
+    }
+    const descriptor = fs.openSync(manifest, fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW);
+    const stamp = (stat: fs.Stats) => [stat.dev, stat.ino, stat.uid, stat.gid, stat.mode, stat.nlink, stat.size, stat.mtimeMs, stat.ctimeMs].join(':');
+    let closed = false;
+    const close = () => { if (!closed) { closed = true; fs.closeSync(descriptor); } };
+    const assertCurrent = () => {
+      if (closed) throw new Error('Public native worker manifest is closed');
+      directory(generation.appPath, appStat); directory(root, rootStat);
+      if (stamp(fs.fstatSync(descriptor)) !== stamp(before) || stamp(fs.lstatSync(manifest)) !== stamp(before) ||
+        fs.realpathSync(manifest) !== manifest) throw new Error('Public native worker manifest changed');
+    };
+    try {
+      assertCurrent(); const bytes = fs.readFileSync(descriptor); assertCurrent();
+      if (bytes.length !== before.size) throw new Error('Public native worker manifest is incomplete');
+      const info = JSON.parse(bytes.toString('utf8'));
+      // Verification is asynchronous and bounded, leaving serving API/Codex owners running.
+      await new Promise<void>((resolve, reject) => {
+        execFile('/usr/bin/codesign', ['--verify', '--deep', '--strict', '-R',
+          '=identifier "ai.aglit.desktop" and anchor apple generic and certificate leaf[subject.OU] = "8DVJD3J343"', generation.appPath],
+        { timeout: 30000, maxBuffer: 262144 }, error => error ? reject(new Error('Public native worker publisher verification failed')) : resolve());
+      });
+      assertCurrent();
+      if (!info || info.dirty !== false || info.gitCommit !== expected.sourceCommit || info.version !== expected.version ||
+        info.fingerprint !== expected.fingerprint || !Array.isArray(info.files)) throw new Error('Public native worker identity differs');
+      const files = ['electron/customer-mac-guest-worker.js', 'electron/customer-gemini-worker.js'].map(relative => {
+        const rows = info.files.filter((file: { path?: unknown }) => file?.path === relative), row = rows[0];
+        if (rows.length !== 1 || !/^[a-f0-9]{64}$/.test(row.sha256) || !Number.isSafeInteger(row.bytes) ||
+          row.bytes < 1 || row.bytes > 64 * 1024 * 1024) throw new Error('Closed public native worker record required');
+        return Object.freeze({ path: relative, sha256: row.sha256 as string, bytes: row.bytes as number });
+      });
+      return { root, source: expected.sourceCommit, files, assertCurrent, close };
+    } catch (error) { close(); throw error; }
+  }
+
   private async acquireCustomerRuntimeWorker(): Promise<CustomerGuestRuntimeWorkerLease> {
     if (this.isClosing || this.isStandby || !this.options.customerGuestServiceFactory) throw new Error('Customer runtime owner unavailable');
     const generation = this.getActiveGeneration();
@@ -2503,6 +2565,12 @@ export class RuntimeGenerationSupervisor {
       childRecord = verified.manifest.files.find((file: { path: string }) => file.path === `dist-electron/desktop-app/${childRelative}`);
       rootCustody = await holdRuntimeCustody(root, PathManager.getUserDataPath());
       assertRootCurrent = () => rootCustody!.assertCurrent();
+    } else if (generation.appPath !== this.appPath && generation.publicUpdateBuild && process.platform === 'darwin') {
+      const native = await this.holdCustomerPublicNativeWorker(generation);
+      rootCustody = native; root = native.root; source = native.source;
+      record = native.files.find(file => file.path === relative);
+      childRecord = native.files.find(file => file.path === childRelative);
+      assertRootCurrent = () => native.assertCurrent();
     } else {
       // The first worker is admitted by the immutable manifest of this executing
       // native controller. Do not trust a later named app's mutable manifest.
@@ -2523,6 +2591,7 @@ export class RuntimeGenerationSupervisor {
     let heldChild: { file: string; assertCurrent(): void; close(): void } | undefined;
     let held: { workerExports: Record<string, unknown>; assertCurrent(): void; close(): void } | undefined;
     try {
+      if (this.isClosing || this.isStandby || this.getActiveGeneration() !== generation) throw new Error('Selected worker changed during admission');
       if (!source || !/^[a-f0-9]{40}$/.test(source) || !record || !childRecord) throw new Error('Selected release has no admitted customer worker');
       heldChild = holdCustomerGuestWorkerFile({ file: path.join(root, 'dist-electron/desktop-app', childRelative), record: childRecord, assertRootCurrent });
       held = loadHeldCustomerGuestWorker({ file: path.join(root, 'dist-electron/desktop-app', relative), record, assertRootCurrent });
