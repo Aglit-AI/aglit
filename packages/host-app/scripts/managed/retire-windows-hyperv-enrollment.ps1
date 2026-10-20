@@ -1,6 +1,7 @@
 # Internal fixed-path retirement primitive used by enroll-windows-hyperv -Retire.
 # Archives only the exact stale administrative selector. Never removes a VM,
 # disk, profile, credential or registration and never enrolls a replacement.
+# May initialize only the fixed serialization lock after native admission.
 param(
  [Parameter(Mandatory=$true)][ValidatePattern('^[a-f0-9]{64}$')][string]$ExpectedEnrollmentSha256,
  [Parameter(Mandatory=$true)][string]$ExpectedHostBinding,
@@ -21,14 +22,19 @@ Add-Type -TypeDefinition @'
 using System;using System.IO;using System.Text;using System.Collections.Generic;using System.Security.AccessControl;using System.Security.Principal;using System.Security.Cryptography;using System.Runtime.InteropServices;using Microsoft.Win32.SafeHandles;
 public sealed class AglitHyperVEnrollmentRetirement:IDisposable {
  [StructLayout(LayoutKind.Sequential)]struct Info{public uint Attributes;public System.Runtime.InteropServices.ComTypes.FILETIME Creation,Access,Write;public uint Volume,HighSize,LowSize,Links,HighIndex,LowIndex;}
+ [StructLayout(LayoutKind.Sequential)]struct SecurityAttributes{public uint Length;public IntPtr Descriptor;public bool Inherit;}
  [DefaultDllImportSearchPaths(DllImportSearchPath.System32)][DllImport("kernel32.dll",CharSet=CharSet.Unicode,SetLastError=true)]static extern SafeFileHandle CreateFile(string p,uint a,uint s,IntPtr d,uint c,uint f,IntPtr t);
+ [DefaultDllImportSearchPaths(DllImportSearchPath.System32)][DllImport("kernel32.dll",EntryPoint="CreateFileW",CharSet=CharSet.Unicode,ExactSpelling=true,SetLastError=true)]static extern SafeFileHandle CreateProtectedFile(string p,uint a,uint s,ref SecurityAttributes d,uint c,uint f,IntPtr t);
  [DefaultDllImportSearchPaths(DllImportSearchPath.System32)][DllImport("kernel32.dll",SetLastError=true)]static extern bool GetFileInformationByHandle(SafeFileHandle h,out Info i);
  [DefaultDllImportSearchPaths(DllImportSearchPath.System32)][DllImport("kernel32.dll",CharSet=CharSet.Unicode,SetLastError=true)]static extern uint GetFinalPathNameByHandle(SafeFileHandle h,StringBuilder p,uint n,uint f);
  [DefaultDllImportSearchPaths(DllImportSearchPath.System32)][DllImport("advapi32.dll")]static extern uint GetSecurityInfo(SafeFileHandle h,uint t,uint f,out IntPtr o,out IntPtr g,out IntPtr d,out IntPtr s,out IntPtr p);
  [DefaultDllImportSearchPaths(DllImportSearchPath.System32)][DllImport("advapi32.dll")]static extern uint GetSecurityDescriptorLength(IntPtr p);
  [DefaultDllImportSearchPaths(DllImportSearchPath.System32)][DllImport("kernel32.dll")]static extern IntPtr LocalFree(IntPtr p);
+ [DefaultDllImportSearchPaths(DllImportSearchPath.System32)][DllImport("advapi32.dll",CharSet=CharSet.Unicode,SetLastError=true)]static extern bool ConvertStringSecurityDescriptorToSecurityDescriptor(string s,uint r,out IntPtr p,out uint n);
+ [DefaultDllImportSearchPaths(DllImportSearchPath.System32)][DllImport("kernel32.dll",SetLastError=true)]static extern bool WriteFile(SafeFileHandle h,byte[] b,uint n,out uint w,IntPtr o);
+ [DefaultDllImportSearchPaths(DllImportSearchPath.System32)][DllImport("kernel32.dll",SetLastError=true)]static extern bool FlushFileBuffers(SafeFileHandle h);
  [DefaultDllImportSearchPaths(DllImportSearchPath.System32)][DllImport("kernel32.dll",SetLastError=true)]static extern bool SetFileInformationByHandle(SafeFileHandle h,int c,IntPtr b,uint n);
- readonly List<SafeFileHandle> parents=new List<SafeFileHandle>();readonly List<string> parentNames=new List<string>();readonly string sid,expected,path,destination;readonly SafeFileHandle source,maintenanceLock;readonly string maintenanceLockPath;readonly FileStream stream;readonly Info original;readonly string securityHash;bool moved;
+ readonly List<SafeFileHandle> parents=new List<SafeFileHandle>();readonly List<string> parentNames=new List<string>();readonly string sid,expected,path,destination;readonly SafeFileHandle source;readonly string maintenanceLockPath;readonly FileStream stream;readonly Info original;readonly string securityHash;SafeFileHandle maintenanceLock,renameSource;Info lockIdentity;string lockSecurityHash;bool moved;
  static void Need(bool ok){if(!ok)throw new IOException("Original enrollment custody unavailable; retain both fixed names");}
  static string Hash(byte[] b){using(var h=SHA256.Create())return BitConverter.ToString(h.ComputeHash(b)).Replace("-","").ToLowerInvariant();}
  static Info Meta(SafeFileHandle h){Info i=default(Info);Need(!h.IsInvalid&&GetFileInformationByHandle(h,out i)&&(i.Attributes&0x400)==0);return i;}
@@ -37,12 +43,32 @@ public sealed class AglitHyperVEnrollmentRetirement:IDisposable {
  static byte[] Security(SafeFileHandle h){IntPtr o,g,d,s,p;Need(GetSecurityInfo(h,1,7,out o,out g,out d,out s,out p)==0&&p!=IntPtr.Zero);try{uint n=GetSecurityDescriptorLength(p);Need(n>=20&&n<=65536);var b=new byte[n];Marshal.Copy(p,b,0,(int)n);return b;}finally{LocalFree(p);}}
  void Protected(SafeFileHandle h){var sd=new RawSecurityDescriptor(Security(h),0);Need(sd.Owner!=null&&(sd.Owner.Value=="S-1-5-32-544"||sd.Owner.Value=="S-1-5-18")&&(sd.ControlFlags&ControlFlags.DiscretionaryAclProtected)!=0&&sd.DiscretionaryAcl!=null);uint writes=(uint)(FileSystemRights.Write|FileSystemRights.Delete|FileSystemRights.DeleteSubdirectoriesAndFiles|FileSystemRights.ChangePermissions|FileSystemRights.TakeOwnership)|0x50000000;foreach(GenericAce raw in sd.DiscretionaryAcl){var a=raw as CommonAce;Need(a!=null&&a.AceQualifier==AceQualifier.AccessAllowed);string who=a.SecurityIdentifier.Value;Need(who=="S-1-5-32-544"||who=="S-1-5-18"||who==sid&&((uint)a.AccessMask&writes)==0);}}
  static bool Same(Info a,Info b){return a.Volume==b.Volume&&a.HighIndex==b.HighIndex&&a.LowIndex==b.LowIndex&&a.HighSize==b.HighSize&&a.LowSize==b.LowSize&&a.Attributes==b.Attributes&&a.Links==b.Links&&a.Creation.dwHighDateTime==b.Creation.dwHighDateTime&&a.Creation.dwLowDateTime==b.Creation.dwLowDateTime&&a.Write.dwHighDateTime==b.Write.dwHighDateTime&&a.Write.dwLowDateTime==b.Write.dwLowDateTime;}
- public AglitHyperVEnrollmentRetirement(string runtimeSid,string sha){Need(!String.IsNullOrEmpty(sha)&&sha.Length==64&&Array.TrueForAll(sha.ToCharArray(),c=>c>='0'&&c<='9'||c>='a'&&c<='f'));sid=runtimeSid;expected=sha;string parent=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData),"Aglit AI Host Controller","managed");path=Path.Combine(parent,"host-vm-enrollment.json");destination=Path.Combine(parent,"host-vm-enrollment.retired-"+sha+".json");try{string at=parent;while(!String.IsNullOrEmpty(at)){var h=Open(at,true,false);parents.Add(h);parentNames.Add(at);string next=Path.GetDirectoryName(at);if(next==at)break;at=next;}Need(parents.Count>=3);Protected(parents[0]);Protected(parents[1]);string maintenance=Path.Combine(Path.GetDirectoryName(parent),"customer-qualification-maintenance");var mp=Open(maintenance,true,false);parents.Add(mp);parentNames.Add(maintenance);Protected(mp);maintenanceLockPath=Path.Combine(maintenance,"maintenance.lock");maintenanceLock=CreateFile(maintenanceLockPath,0x20081,0,IntPtr.Zero,3,0x2200000,IntPtr.Zero);Info li=Meta(maintenanceLock);Need((li.Attributes&0x10)==0&&li.Links==1&&li.HighSize==0&&li.LowSize==1&&String.Equals(Name(maintenanceLock),maintenanceLockPath,StringComparison.OrdinalIgnoreCase));Protected(maintenanceLock);source=Open(path,false,true);Protected(source);original=Meta(source);long length=((long)original.HighSize<<32)|original.LowSize;Need(original.Links==1&&length>0&&length<=32768);securityHash=Hash(Security(source));stream=new FileStream(source,FileAccess.Read,4096,false);Current();}catch{Dispose();throw;}}
+ public AglitHyperVEnrollmentRetirement(string runtimeSid,string sha){Need(!String.IsNullOrEmpty(sha)&&sha.Length==64&&Array.TrueForAll(sha.ToCharArray(),c=>c>='0'&&c<='9'||c>='a'&&c<='f'));sid=runtimeSid;expected=sha;string parent=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData),"Aglit AI Host Controller","managed");path=Path.Combine(parent,"host-vm-enrollment.json");destination=Path.Combine(parent,"host-vm-enrollment.retired-"+sha+".json");try{string at=parent;while(!String.IsNullOrEmpty(at)){var h=Open(at,true,false);parents.Add(h);parentNames.Add(at);string next=Path.GetDirectoryName(at);if(next==at)break;at=next;}Need(parents.Count>=3);Protected(parents[0]);Protected(parents[1]);string maintenance=Path.Combine(Path.GetDirectoryName(parent),"customer-qualification-maintenance");var mp=Open(maintenance,true,false);parents.Add(mp);parentNames.Add(maintenance);Protected(mp);maintenanceLockPath=Path.Combine(maintenance,"maintenance.lock");source=Open(path,false,false);Protected(source);original=Meta(source);long length=((long)original.HighSize<<32)|original.LowSize;Need(original.Links==1&&length>0&&length<=32768);securityHash=Hash(Security(source));stream=new FileStream(source,FileAccess.Read,4096,false);BeforeLock();}catch{Dispose();throw;}}
  public byte[] Bytes(){Need(stream!=null);stream.Position=0;var b=new byte[stream.Length];int at=0;while(at<b.Length){int n=stream.Read(b,at,b.Length-at);Need(n>0);at+=n;}Need(Hash(b)==expected);return b;}
- public void Current(){for(int i=0;i<parents.Count;i++)Need(String.Equals(Name(parents[i]),parentNames[i],StringComparison.OrdinalIgnoreCase)&&(Meta(parents[i]).Attributes&0x10)!=0);Protected(parents[0]);Protected(parents[1]);Protected(maintenanceLock);Need(String.Equals(Name(maintenanceLock),maintenanceLockPath,StringComparison.OrdinalIgnoreCase)&&Meta(maintenanceLock).Links==1);Need(Same(original,Meta(source))&&Hash(Security(source))==securityHash&&String.Equals(Name(source),moved?destination:path,StringComparison.OrdinalIgnoreCase));byte[] b=Bytes();Array.Clear(b,0,b.Length);}
- public string Retire(){Need(!moved);Current();Need(!File.Exists(destination)&&!Directory.Exists(destination));byte[] leaf=Encoding.Unicode.GetBytes(Path.GetFileName(destination));IntPtr buffer=Marshal.AllocHGlobal(20+leaf.Length);try{for(int i=0;i<20+leaf.Length;i++)Marshal.WriteByte(buffer,i,0);Marshal.WriteIntPtr(buffer,8,parents[0].DangerousGetHandle());Marshal.WriteInt32(buffer,16,leaf.Length);Marshal.Copy(leaf,0,IntPtr.Add(buffer,20),leaf.Length);Need(SetFileInformationByHandle(source,3,buffer,(uint)(20+leaf.Length)));moved=true;}finally{Marshal.FreeHGlobal(buffer);}Current();using(var named=Open(destination,false,false)){Need(Same(original,Meta(named))&&Hash(Security(named))==securityHash);}return Path.GetFileName(destination);}
+ void CurrentSource(){for(int i=0;i<parents.Count;i++)Need(String.Equals(Name(parents[i]),parentNames[i],StringComparison.OrdinalIgnoreCase)&&(Meta(parents[i]).Attributes&0x10)!=0);Protected(parents[0]);Protected(parents[1]);Protected(parents[parents.Count-1]);Need(Same(original,Meta(source))&&Hash(Security(source))==securityHash&&String.Equals(Name(source),moved?destination:path,StringComparison.OrdinalIgnoreCase));byte[] b=Bytes();Array.Clear(b,0,b.Length);}
+ public void BeforeLock(){Need(maintenanceLock==null&&renameSource==null&&!moved);CurrentSource();}
+ void LockAdmission(SafeFileHandle h){Info i=Meta(h);Need((i.Attributes&0x10)==0&&i.Links==1&&i.HighSize==0&&i.LowSize==1&&String.Equals(Name(h),maintenanceLockPath,StringComparison.OrdinalIgnoreCase));Protected(h);}
+ public void AcquireMaintenanceLock(){
+  BeforeLock();SafeFileHandle h=CreateFile(maintenanceLockPath,0x20081,0,IntPtr.Zero,3,0x2200000,IntPtr.Zero);
+  try{
+   if(h.IsInvalid){
+    int error=Marshal.GetLastWin32Error();h.Dispose();h=null;Need(error==2);
+    // CREATE_NEW is the only creation path. The held protected parent and
+    // creation-time DACL exclude a writable interval or an existing-file repair.
+    CurrentSource();IntPtr sd;uint size;Need(ConvertStringSecurityDescriptorToSecurityDescriptor("O:BAG:BAD:P(A;;FA;;;BA)(A;;FA;;;SY)",1,out sd,out size));
+    try{var attributes=new SecurityAttributes{Length=(uint)Marshal.SizeOf(typeof(SecurityAttributes)),Descriptor=sd,Inherit=false};h=CreateProtectedFile(maintenanceLockPath,0xC0020000,0,ref attributes,1,0x2200000,IntPtr.Zero);}finally{LocalFree(sd);}
+    Need(!h.IsInvalid);uint written;Need(WriteFile(h,new byte[]{1},1,out written,IntPtr.Zero)&&written==1&&FlushFileBuffers(h));
+   }
+   LockAdmission(h);lockIdentity=Meta(h);lockSecurityHash=Hash(Security(h));maintenanceLock=h;
+   // Until the lock was acquired the observation handle allowed the existing
+   // qualification owner to rename normally. Rename authority is reserved now.
+   renameSource=Open(path,false,true);Need(Same(original,Meta(renameSource))&&Hash(Security(renameSource))==securityHash);Current();
+  }catch{if(maintenanceLock==null&&h!=null)h.Dispose();throw;}
+ }
+ public void Current(){CurrentSource();Need(maintenanceLock!=null&&renameSource!=null);LockAdmission(maintenanceLock);Need(Same(lockIdentity,Meta(maintenanceLock))&&Hash(Security(maintenanceLock))==lockSecurityHash&&Same(original,Meta(renameSource))&&Hash(Security(renameSource))==securityHash&&String.Equals(Name(renameSource),moved?destination:path,StringComparison.OrdinalIgnoreCase));}
+ public string Retire(){Need(!moved);Current();Need(!File.Exists(destination)&&!Directory.Exists(destination));byte[] leaf=Encoding.Unicode.GetBytes(Path.GetFileName(destination));IntPtr buffer=Marshal.AllocHGlobal(20+leaf.Length);try{for(int i=0;i<20+leaf.Length;i++)Marshal.WriteByte(buffer,i,0);Marshal.WriteIntPtr(buffer,8,parents[0].DangerousGetHandle());Marshal.WriteInt32(buffer,16,leaf.Length);Marshal.Copy(leaf,0,IntPtr.Add(buffer,20),leaf.Length);Need(SetFileInformationByHandle(renameSource,3,buffer,(uint)(20+leaf.Length)));moved=true;}finally{Marshal.FreeHGlobal(buffer);}Current();using(var named=Open(destination,false,false)){Need(Same(original,Meta(named))&&Hash(Security(named))==securityHash);}return Path.GetFileName(destination);}
  public static void UniqueKeys(string raw){var stack=new Stack<HashSet<string>>();for(int i=0;i<raw.Length;i++){if(raw[i]=='{')stack.Push(new HashSet<string>(StringComparer.OrdinalIgnoreCase));else if(raw[i]=='}'){Need(stack.Count>0);stack.Pop();}else if(raw[i]=='"'){int start=++i;bool escaped=false;for(;i<raw.Length;i++){if(raw[i]=='\\'){escaped=true;i++;continue;}if(raw[i]=='"')break;}Need(i<raw.Length);int end=i+1;while(end<raw.Length&&Char.IsWhiteSpace(raw[end]))end++;if(end<raw.Length&&raw[end]==':')Need(stack.Count>0&&!escaped&&stack.Peek().Add(raw.Substring(start,i-start)));}}Need(stack.Count==0);}
- public void Dispose(){if(stream!=null)stream.Dispose();else if(source!=null)source.Dispose();if(maintenanceLock!=null)maintenanceLock.Dispose();foreach(var h in parents)h.Dispose();parents.Clear();}
+ public void Dispose(){if(renameSource!=null)renameSource.Dispose();if(stream!=null)stream.Dispose();else if(source!=null)source.Dispose();if(maintenanceLock!=null)maintenanceLock.Dispose();foreach(var h in parents)h.Dispose();parents.Clear();}
 }
 '@
 $scope=$null;$raw=$null
@@ -61,6 +87,7 @@ try{
  if((@($record.PSObject.Properties.Name|Sort-Object)-join ',') -cne (@($fields|Sort-Object)-join ',') -or $record.kind -cne 'aglit-managed-windows-hyperv-enrollment-v1' -or $record.runtimeSid -cne $sid -or $sid -cnotmatch '^S-1-5-21-(\d+-){3}\d+$' -or $record.vmId -cnotmatch '^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$' -or $record.deviceId -cnotmatch '^[a-f0-9]{16}$' -or $record.vmName -cnotmatch '^[A-Za-z0-9][A-Za-z0-9 ._-]{0,99}$' -or $record.originalHostDns -cnotmatch '^[a-z0-9-]+\.tail[a-z0-9]+\.ts\.net$' -or $record.publicKeyFingerprint -cnotmatch '^[a-f0-9]{64}$' -or $record.registrySha256 -cnotmatch '^[a-f0-9]{64}$'){throw 'Exact same-user original enrollment required'}
  foreach($pair in @(@('hostBinding',$ExpectedHostBinding),@('originalHostDns',$ExpectedOriginalHostDns),@('runtimeSid',$ExpectedRuntimeSid),@('deviceId',$ExpectedDeviceId),@('publicKeyFingerprint',$ExpectedPublicKeyFingerprint),@('vmName',$ExpectedVmName))){if($record.($pair[0]) -cne $pair[1]){throw 'Protected original enrollment differs from reviewed registry/native scope'}}
  function Assert-RetiredOriginal {
+  param([switch]$BeforeLock)
   $hardware=[string](Get-CimInstance Win32_ComputerSystemProduct -ErrorAction Stop).UUID
   if(!$hardware -or $hardware -eq '00000000-0000-0000-0000-000000000000'){throw 'Original physical hardware required'}
   $sha=[Security.Cryptography.SHA256]::Create();try{$binding='customer-windows:'+([BitConverter]::ToString($sha.ComputeHash([Text.Encoding]::UTF8.GetBytes($hardware.ToLowerInvariant())))).Replace('-','').ToLowerInvariant()}finally{$sha.Dispose()}
@@ -73,8 +100,12 @@ try{
   if($workers.Count -ne 0){throw 'Hyper-V consumer remains; enrollment preserved'}
   $active=Join-Path ([Environment]::GetFolderPath('CommonApplicationData')) 'Aglit AI Host Controller\customer-qualification-maintenance\active.json'
   if(Test-Path -LiteralPath $active -ErrorAction Stop){throw 'Original qualification scope remains active; enrollment preserved'}
-  $scope.Current()
+  if($BeforeLock){$scope.BeforeLock()}else{$scope.Current()}
  }
+ # Initial creation is permitted only after the real original-host checks.
+ # Recheck them under the same exclusive lock before any selector rename.
+ Assert-RetiredOriginal -BeforeLock
+ $scope.AcquireMaintenanceLock()
  Assert-RetiredOriginal
  $archive=$scope.Retire()
  Assert-RetiredOriginal

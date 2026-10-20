@@ -187,6 +187,18 @@ provider command, shell input, approval or arbitrary path. Hosts without a live
 supported native protocol owner fail before a new Host instance can be started or
 focused as a substitute.
 
+When the Windows package runner is on the original physical cohort host, its
+private verification connection may instead select `transport: "windows-host-local"`
+with the same `physicalHost` and `physicalHostSshUser` fields. The closed local
+connection schema rejects extra inputs. This invokes the same fixed installed
+Host client through native Windows PowerShell, after checking the current account
+and that the registry's exact host address belongs to this computer. It needs no
+self-SSH key, server or access grant. A remote host cannot use this connection:
+its address must match a local interface, and the original live Host still admits
+SID/physical-host/DPAPI/VBox custody and the selected employee key independently.
+This changes transport only; the original public artifact, runtime/tool checks
+and unresolved-intent rules remain the same.
+
 The native owner re-fetches the exact public GitHub receipt and hashes the
 receipt's retained public ZIP. Desktop checks derive and recompute that ZIP's
 build manifest fingerprint and bind it to the actual original serving generation,

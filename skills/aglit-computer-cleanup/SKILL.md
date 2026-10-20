@@ -246,6 +246,22 @@ private allocation, metadata and copied bytes. Historical debug symbols need
 separate byte/UUID-preserving sharing; a reserved output marker grants no
 publication cleanup authority.
 
+Desktop and Host package builds must retain the old selected receipt until the
+replacement is verified and atomically published. Deleting the selector before
+building strands its original output when replacement fails. Use the bounded
+private package-build operation capsule, archive exact previous/built bytes,
+reserve all UUID workspace/controller/customer paths before allocation, and hold
+artifact identities through source and selector revalidation. Preserve interrupted
+capsules; terminal outcome records do not prove native descendant closure or
+authorize output retirement. Verify the next actual producer independently.
+
+A new iOS archive can share symbols with the reusable compiler while an older
+archive becomes private when that compiler overwrites its donor. This is not
+proof that native cloning failed, and it does not make historical symbols free.
+Measure the whole retained output pool and actual free bytes. Keep signed
+archives, dSYM, IPA, current/rollback and pending Store/review protection separate;
+a qualified IPA-only collector does not retire archives or migrate legacy custody.
+
 Storage fixes must cover the existing pool and the installed writers together.
 A new target/ABI, source SHA, dependency protocol or artifact root must not create
 an unbounded replacement pool while leaving the previous pool outside retention.
