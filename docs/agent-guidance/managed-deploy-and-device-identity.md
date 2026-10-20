@@ -147,6 +147,8 @@ original device selector/runtime user and exact `-ExpectedEnrollmentSha256`. It
 requires the retained protected enrollment to match those independently checked
 registry/native host facts, a successful exact original UUID query observing no
 Hyper-V object, no Hyper-V worker/viewer, and no active qualification scope. It
+holds the existing qualification maintenance lock exclusively through the
+archive and final observation; a missing, inaccessible or busy lock blocks. It
 archives the same held file object, without overwriting, as
 `host-vm-enrollment.retired-<sha256>.json` beside its original protected path. It
 does not delete a record, VM, disk, profile or credential, create a replacement
