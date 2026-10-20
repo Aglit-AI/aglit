@@ -225,7 +225,8 @@ def inspect_owned_entry(name, stream, length):
     logical = name.removeprefix('Aglit AI.app/')
     fixed_member = (OWNED_SOURCE_PROVENANCE is not None and OWNED_SOURCE_PROVENANCE.applies(logical, TARGET_PLATFORM)
                     or TECHNICAL_LITERAL_PROVENANCE is not None and TECHNICAL_LITERAL_PROVENANCE.applies(logical, TARGET_PLATFORM)
-                    or RENDERER_LITERAL_PROVENANCE is not None and RENDERER_LITERAL_PROVENANCE.applies(logical, TARGET_PLATFORM))
+                    or RENDERER_LITERAL_PROVENANCE is not None and RENDERER_LITERAL_PROVENANCE.applies(logical, TARGET_PLATFORM)
+                    or NPM_PROVENANCE is not None and public_npm.copied_literal_member(logical, TARGET_PLATFORM))
     api_member = API_ROUTE_PROVENANCE is not None and API_ROUTE_PROVENANCE.applies(logical, TARGET_PLATFORM)
     if not fixed_member and not api_member:
         return None
@@ -235,7 +236,7 @@ def inspect_owned_entry(name, stream, length):
     need(type(body) is bytes and len(body) == length, 'entry-size')
     ranges, matches = [], 0
     for category, pattern in RULES:
-        if category not in ('email-address', 'developer-profile', 'access-token'):
+        if category not in ('email-address', 'private-key', 'developer-profile', 'access-token'):
             continue
         for found in pattern.finditer(body):
             matches += 1

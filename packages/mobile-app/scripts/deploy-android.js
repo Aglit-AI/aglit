@@ -975,6 +975,13 @@ async function submitToGooglePlay(artifactPath, track, options = {}) {
 
   const baseUrl = `https://androidpublisher.googleapis.com/androidpublisher/v3/applications/${packageName}`;
 
+  if (options.packageProductionReceipt !== undefined && options.packageProductionReceipt !== null) {
+    if (track !== 'production' || !sendForReview || consoleAutomation !== false || options.includeInternalTrack) {
+      throw new Error('Package production continuation requires production review without Console automation or another internal assignment');
+    }
+    return require('./android-package-production.cjs').continueProduction({receiptFile:options.packageProductionReceipt,artifactPath:resolvedArtifact,packageName,accessToken});
+  }
+
   log(`Creating edit for ${packageName}...`);
   const edit = await googlePlayRequest(`${baseUrl}/edits`, accessToken, {
     method: 'POST',
@@ -1212,6 +1219,7 @@ Options:
   --artifact <path>  - Override artifact path for submission
   --send-for-review  - Send Play changes for review; uses Play Console automation when API review send is blocked
   --no-console-automation - Disable Play Console UI automation fallback for review send/cancel
+  --package-production-receipt <path> - Continue the exact saved internal AAB into production without uploading it again
   --sync-google-services - Refresh android/app/google-services.json from Firebase via gcloud
   --android-only     - (Legacy) Android only mode (default behavior)
 
@@ -1307,6 +1315,15 @@ async function main() {
       ? args[artifactIndex + 1]
       : null;
 
+  const productionReceiptIndex = args.indexOf('--package-production-receipt');
+  if (args.some(arg => arg.startsWith('--package-production') && arg !== '--package-production-receipt')) throw new Error('Use --package-production-receipt followed by its exact saved receipt path');
+  const packageProductionReceipt = productionReceiptIndex === -1 ? null : args[productionReceiptIndex + 1];
+  if (productionReceiptIndex !== -1 && (args.lastIndexOf('--package-production-receipt') !== productionReceiptIndex ||
+      !packageProductionReceipt || !path.isAbsolute(packageProductionReceipt) || !submitOnly || !skipVersionBump || !skipGit || buildOnly || buildAPKFlag || qaDebugSigning ||
+      isDryRun || track !== 'production' || !sendForReview || consoleAutomation || args.includes('--include-internal-track'))) {
+    throw new Error('Use the saved Android package production command; no upload, build or Console fallback is permitted');
+  }
+
   const ignoredIndexes = new Set();
   if (trackIndex !== -1) {
     ignoredIndexes.add(trackIndex);
@@ -1322,6 +1339,7 @@ async function main() {
   if (artifactInline) {
     ignoredIndexes.add(args.indexOf(artifactInline));
   }
+  if (productionReceiptIndex !== -1) { ignoredIndexes.add(productionReceiptIndex); ignoredIndexes.add(productionReceiptIndex + 1); }
 
   const versionType =
     args.find((arg, index) => !arg.startsWith('-') && !ignoredIndexes.has(index)) || 'patch';
@@ -1436,7 +1454,7 @@ async function main() {
 
     // 1. Bump version and version code (unless submit-only or skipVersionBump)
     let newVersion = getCurrentVersion();
-    let newVersionCode = getCurrentVersionCode();
+    let newVersionCode = packageProductionReceipt ? null : getCurrentVersionCode();
     if (!submitOnly && !skipVersionBump) {
       if (!skipMarketingVersionBump) {
         newVersion = bumpVersion(versionType);
@@ -1467,7 +1485,7 @@ async function main() {
 
     // 3. Submit to Google Play (unless build-only)
     if (!buildOnly) {
-      const submitted = await submitToGooglePlay(artifactPath, track, { consoleAutomation, sendForReview, includeInternalTrack: args.includes('--include-internal-track') });
+      const submitted = await submitToGooglePlay(artifactPath, track, { consoleAutomation, sendForReview, includeInternalTrack: args.includes('--include-internal-track'), packageProductionReceipt });
       newVersionCode = androidVersionCode(submitted.versionCode);
     } else {
       success(`Build complete! Artifact: ${artifactPath}`);

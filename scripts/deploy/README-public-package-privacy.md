@@ -184,6 +184,13 @@ the complete artifact. New MCP builds separately use the shared managed-data
 plugin and reject private Pipeline data in their esbuild input closure, taking
 managed catalogs from the identity-bound runtime profile.
 
+The exact Windows ASAR-unpacked
+`dist-electron/desktop-app/electron/customer-mac-guest-worker.js` additionally
+uses only the eight measured schema sender/recipient, checkout placeholder and
+public-support roles. Its name does not grant Mac-platform scope. Each occurrence
+still requires its unchanged hash-pinned packet, actual release source expression
+and complete compiled context. Other roles and findings in that worker reject.
+
 The fixed owned-source and technical roles may also prove their own source-derived
 API module: each reviewed `packages/desktop-app/api/src/<path>.ts` rule maps only
 to `dist-electron/desktop-app/api/src/<path>.js`, packed or under the exact
@@ -200,6 +207,21 @@ upstream source member size/SHA256, and a canonical registry tarball matching th
 actual release lock's SHA512. Only that email occurrence receives a byte range;
 all other bundle bytes and categories are still classified. Missing, changed or
 unavailable public-origin proof never permits publication.
+
+The exact Windows ASAR-unpacked
+`dist-electron/desktop-app/electron/customer-gemini-worker.js` has its own fixed
+copied-literal roles: the `systeminformation` 5.25.11 package author property,
+three `@google-cloud/logging` 11.2.1 ACL expressions and the existing undici
+attribution, plus the `google-gax` 4.6.1 client-certificate parser regex. The author
+proof includes the complete author property; logging
+proofs include the fixed `addGroup` call or complete `groupByEmail`/`members`
+property. The scanner and helper share one exact member/role predicate. Existing
+main roles stay restricted to main, and no other worker, platform, dependency
+string or finding gains admission. Every role has its own fixed category. The
+key-parser role requires the entire upstream regex, including its delimiters,
+and masks only its header-recognition span; actual PEM material remains rejected.
+Absolute developer paths require source
+removal and a fresh build; their presence in Git never makes them public proofs.
 
 
 Fixed types-package copies of UI strings and schema examples retain the same
