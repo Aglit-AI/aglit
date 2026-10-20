@@ -75,6 +75,14 @@ function affected(directory, packagePath, previous, current, extraInputs = []) {
   include([...packages.values()].find(entry => entry.path === packagePath));
   return changed.some(file => included.size === 0 || [...included, ...extraInputs].some(prefix => file === prefix || file.startsWith(`${prefix.replace(/\/$/, '')}/`)) || file.startsWith('scripts/') || /^(package.json|pnpm-lock.yaml|pnpm-workspace.yaml|nx.json|tsconfig[^/]*|\.npmrc)$/.test(file));
 }
+function reportPackageName(target, state) {
+  if (state.package !== undefined && state.package !== target.package) throw Error('Report state belongs to another package');
+  // Retired/quarantined release checkouts may be absent. Keep display metadata
+  // from release admission; legacy states use the controller's committed manifest.
+  const name = state.packageName ?? JSON.parse(fs.readFileSync(path.join(__dirname, '../../..', target.package, 'package.json'), 'utf8')).name;
+  if (typeof name !== 'string' || name.length > 128 || !/^(?:@[a-z0-9][a-z0-9._-]*\/)?[a-z0-9][a-z0-9._-]*$/.test(name)) throw Error('Invalid report package name');
+  return name;
+}
 async function publishReport(config) {
   if (!config.report) return;
   // Reporting is best effort: no reporting error may alter or replay a release.
@@ -82,8 +90,7 @@ async function publishReport(config) {
     const targets = config.targets.filter(target => !target.platform || target.platform === process.platform).map(target => {
       const file = path.join(config.stateDirectory, target.id + '.json');
       const state = fs.existsSync(file) ? JSON.parse(fs.readFileSync(file, 'utf8')) : {};
-      const pkg = JSON.parse(fs.readFileSync(path.join(target.directory, target.package, 'package.json'), 'utf8'));
-      const value = { id: target.id, packageName: pkg.name, phase: state.phase || 'not-run', stages: target.stages, gateObservations: state.gateObservations || [], completedStages: state.completedStages || [] };
+      const value = { id: target.id, packageName: reportPackageName(target, state), phase: state.phase || 'not-run', stages: target.stages, gateObservations: state.gateObservations || [], completedStages: state.completedStages || [] };
       for (const [output, input] of Object.entries({sourceCommit:'sha',deployedCommit:'deployedSha',observedCommit:'observedSha',stage:'stage',startedAt:'startedAt',completedAt:'completedAt',failedAt:'failedAt',checkedAt:'checkedAt'})) if (state[input] !== undefined) value[output] = state[input];
       return value;
     });
@@ -134,13 +141,14 @@ async function release(config, target, retry, stopped) {
   if (resuming && state.sha !== sha) throw Error('Pending deployment source changed; inspect it before retrying');
   if (!retry && state.observedSha === sha && state.signature === signature && state.phase === 'idle') return;
   const pkg = manifest(directory, target.package, buildScript);
+  state.packageName = pkg.name;
   for (const stage of target.stages) if (!pkg.scripts[stage === 'default' ? 'deploy' : `deploy:${stage}`]) throw Error(`${target.package} has no deploy command for ${stage}`);
   const changed = state.signature !== signature || affected(directory, target.package, state.deployedSha, sha, target.inputs);
   if (!resuming && !retry && !changed) {
     state = { ...state, observedSha: sha, signature, phase: 'idle', checkedAt: new Date().toISOString() };
     await save(); return;
   }
-  if (!resuming) state = { id: target.id, package: target.package, sha, signature, deployedSha: state.deployedSha, completedAt: state.completedAt, gateObservations: state.gateObservations, dependencyInstall: state.dependencyInstall, completedStages: [], phase: 'building', startedAt: new Date().toISOString() };
+  if (!resuming) state = { id: target.id, package: target.package, packageName: pkg.name, sha, signature, deployedSha: state.deployedSha, completedAt: state.completedAt, gateObservations: state.gateObservations, dependencyInstall: state.dependencyInstall, completedStages: [], phase: 'building', startedAt: new Date().toISOString() };
   await save();
   try {
     if (!resuming) {
