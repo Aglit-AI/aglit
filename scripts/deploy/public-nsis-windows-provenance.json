@@ -1,0 +1,37 @@
+{
+  "kind": "aglit-public-windows-nsis-outer-v1",
+  "builder": {
+    "package": "app-builder-lib",
+    "version": "26.15.3",
+    "url": "https://registry.npmjs.org/app-builder-lib/-/app-builder-lib-26.15.3.tgz",
+    "bytes": 1310397,
+    "sha256": "6dac5ca3c9b5d4437889fd70575254e7bee6ad13b91c89a7f7874e9ccdd08308",
+    "integrity": "sha512-2VnyWkqsP5v5XbBhL3tD5Syx8iNPBYsoU7kY4S2fz7wg8Rj/nztWKCUzGKaFRTv0Xwf3/H058CR1Kvtd/3lRow==",
+    "modules": [
+      {
+        "member": "package/out/toolsets/windows.js",
+        "bytes": 13694,
+        "sha256": "a6e3009ca9680aec48646793289224a8df26cfb9c8dafba1e3b08323f09a331b"
+      },
+      {
+        "member": "package/out/targets/nsis/NsisTarget.js",
+        "bytes": 39661,
+        "sha256": "43a6cb5c64b0f0f889bc9dd9d66fa351e5294cd6a7baedfa834c0067fd123372"
+      }
+    ]
+  },
+  "source": {
+    "vendor": "electron-builder-binaries",
+    "version": "3.4.1",
+    "url": "https://github.com/electron-userland/electron-builder-binaries/releases/download/nsis-resources-3.4.1/nsis-resources-3.4.1.7z",
+    "bytes": 730800,
+    "sha256": "593a9a92ef958321293ac6a2ee61e64bf1bd543142a5bd6b3d310709cc924103",
+    "sha512": "Dqd6g+2buwwvoG1Vyf6BHR1b+25QMmPcwZx40atOT57gH27rkjOei1L0JTldxZu4NFoEmW4kJgZ3DlSWVON3+Q=="
+  },
+  "file": {
+    "member": "$PLUGINSDIR/StdUtils.dll",
+    "sourceMember": "plugins/x86-unicode/StdUtils.dll",
+    "bytes": 102400,
+    "sha256": "b72e9013a6204e9f01076dc38dabbf30870d44dfc66962adbf73619d4331601e"
+  }
+}
