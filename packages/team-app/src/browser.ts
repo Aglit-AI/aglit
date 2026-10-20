@@ -14,6 +14,7 @@ export async function teamManagementBrowser(management: typeof managementCompone
         'X-AGLIT-CSRF': csrf ? decodeURIComponent(csrf.slice(csrf.indexOf('=') + 1)) : '' } : {},
       body: body ? JSON.stringify(body) : undefined });
     const data = await response.json() as { error?: string };
+    if (response.status === 401 || response.status === 403) root.replaceChildren();
     if (!response.ok) throw Error(data.error || 'Unable to read team access. Refresh to retry.');
     return data;
   };
@@ -27,53 +28,57 @@ export async function teamManagementBrowser(management: typeof managementCompone
     const query = document.querySelector<HTMLInputElement>('[aria-label="Find access"]')?.value ?? '';
     root.replaceChildren();
     const back = el('a', 'Open Console'); back.href = 'https://console.aglit.ai'; back.className = 'back';
-    const intro = el('p', 'Only teams you administer are shown. An invitation email is sent when you add a person. They get access to every team agent after accepting.');
+    const intro = el('p', snapshot.canMonitorAllTeams
+      ? 'Monitoring all managed teams. Member emails and access status are visible. You can change access only for teams you administer.'
+      : 'Only teams you administer are shown. An invitation email is sent when you add a person. They get access to every team agent after accepting.');
     const search = el('input'); search.type = 'search'; search.placeholder = 'Find a person, team or agent'; search.setAttribute('aria-label', 'Find access'); search.value = query;
     const coverage = el('p', 'Centrally registered managed teams. Customer installations are not synchronized yet.'); coverage.className = 'muted';
     append(root, back, intro, coverage, search);
     if (snapshot.partial) {
       const warning = el('p', 'Some team policies could not be read. Refresh before making changes; missing teams do not mean nobody has access.'); warning.setAttribute('role', 'alert'); append(root, warning);
     }
-    if (!snapshot.teams.length) append(root, el('p', 'No administered teams available.'));
+    if (!snapshot.teams.length) append(root, el('p', snapshot.canMonitorAllTeams ? 'No managed teams available.' : 'No administered teams available.'));
     const cards: { node: HTMLElement; team: Team; rows: { node: HTMLElement; text: string }[] }[] = [];
     for (const team of snapshot.teams) {
       const card = el('section'); card.className = 'access-team'; card.setAttribute('aria-label', team.teamName + ' access');
       const heading = el('div'); heading.className = 'resource-top';
       const counts = el('small', team.members.filter(member => member.status === 'accepted').length + ' accepted · ' +
         team.members.filter(member => member.status === 'pending').length + ' pending');
-      append(heading, el('h2', team.teamName), counts);
-      const agents = el('p', team.workspaceName + ' · Team agents: ' + team.agents.map(agent => agent.name).join(', ')); agents.className = 'muted';
+      append(heading, el('h2', team.teamName), counts, statusBadge(team.canManage ? 'Administrator' : 'Read-only monitoring', 'access-status'));
+      const agents = el('p', team.companyId + ' · ' + team.workspaceName + ' · Team agents: ' + team.agents.map(agent => agent.name).join(', ')); agents.className = 'muted';
       append(card, heading, agents);
-      const form = el('form'); form.className = 'access-add';
-      const email = el('input'); email.type = 'email'; email.required = true; email.maxLength = 254; email.placeholder = 'person@example.com'; email.setAttribute('aria-label', team.teamName + ' email');
-      const save = el('button', 'Send invitation'); save.type = 'submit'; save.className = 'primary';
-      append(form, email, save); append(card, form);
       const write = async (body: Record<string, unknown>, revision = team.revision) => request({ ...body, teamId: team.teamId, expectedRevision: revision }) as Promise<Team>;
       const finish = async (result: Team) => { await load(); if (current()) message.textContent = result.invitationWarning ?? ''; };
-      form.onsubmit = async event => {
-        event.preventDefault();
-        const recipient = email.value.trim().toLowerCase();
-        const existing = team.members.find(member => member.email === recipient);
-        if (existing?.status === 'accepted') { message.textContent = 'This person already has team access.'; return; }
-        if (existing?.status === 'pending' && existing.delivery === 'sent') { message.textContent = 'Invitation already sent. This person still needs to accept it.'; return; }
-        if (existing?.status === 'pending' && (existing.delivery === 'uncertain' || existing.delivery === 'sending')) {
-          message.textContent = 'Delivery may already be in progress. Check the sender’s Sent mail before trying again.'; return;
-        }
-        save.disabled = true; save.textContent = 'Sending…'; message.textContent = 'Sending invitation to ' + recipient + '…';
-        try {
-          const result = await write({ action: existing?.status === 'pending' && existing.delivery === 'failed' ? 'retry_invitation' : 'invite', email: recipient });
-          await load();
-          if (current()) {
-            const updated = result.members.find(member => member.email === recipient);
-            message.textContent = result.invitationWarning ?? (updated?.delivery === 'sent'
-              ? 'Invitation sent to ' + recipient + '. They can accept it using that email address.'
-              : updated?.delivery === 'failed' ? 'Email delivery failed. Check the sender, then enter this email to retry.'
-              : updated?.delivery === 'uncertain' ? 'Delivery is uncertain. Check Sent before trying again.'
-              : 'Invitation saved, but email delivery is not confirmed. Refresh to check its status.');
+      if (team.canManage) {
+        const form = el('form'); form.className = 'access-add';
+        const email = el('input'); email.type = 'email'; email.required = true; email.maxLength = 254; email.placeholder = 'person@example.com'; email.setAttribute('aria-label', team.teamName + ' email');
+        const save = el('button', 'Send invitation'); save.type = 'submit'; save.className = 'primary';
+        append(form, email, save); append(card, form);
+        form.onsubmit = async event => {
+          event.preventDefault();
+          const recipient = email.value.trim().toLowerCase();
+          const existing = team.members.find(member => member.email === recipient);
+          if (existing?.status === 'accepted') { message.textContent = 'This person already has team access.'; return; }
+          if (existing?.status === 'pending' && existing.delivery === 'sent') { message.textContent = 'Invitation already sent. This person still needs to accept it.'; return; }
+          if (existing?.status === 'pending' && (existing.delivery === 'uncertain' || existing.delivery === 'sending')) {
+            message.textContent = 'Delivery may already be in progress. Check the sender’s Sent mail before trying again.'; return;
           }
-        } catch (error) { await load().catch(() => {}); message.textContent = error instanceof Error ? error.message : 'Invitation could not finish'; }
-        finally { save.disabled = false; save.textContent = 'Send invitation'; }
-      };
+          save.disabled = true; save.textContent = 'Sending…'; message.textContent = 'Sending invitation to ' + recipient + '…';
+          try {
+            const result = await write({ action: existing?.status === 'pending' && existing.delivery === 'failed' ? 'retry_invitation' : 'invite', email: recipient });
+            await load();
+            if (current()) {
+              const updated = result.members.find(member => member.email === recipient);
+              message.textContent = result.invitationWarning ?? (updated?.delivery === 'sent'
+                ? 'Invitation sent to ' + recipient + '. They can accept it using that email address.'
+                : updated?.delivery === 'failed' ? 'Email delivery failed. Check the sender, then enter this email to retry.'
+                : updated?.delivery === 'uncertain' ? 'Delivery is uncertain. Check Sent before trying again.'
+                : 'Invitation saved, but email delivery is not confirmed. Refresh to check its status.');
+            }
+          } catch (error) { await load().catch(() => {}); message.textContent = error instanceof Error ? error.message : 'Invitation could not finish'; }
+          finally { save.disabled = false; save.textContent = 'Send invitation'; }
+        };
+      }
       const tableWrap = el('div'); tableWrap.className = 'access-table-wrap';
       const table = el('table'); table.className = 'access-table'; table.setAttribute('aria-label', team.teamName + ' members');
       const head = el('tr'); append(head, el('th', 'Person'), el('th', 'Acceptance'), el('th', 'Invitation'), el('th', 'Actions'));
@@ -89,7 +94,7 @@ export async function teamManagementBrowser(management: typeof managementCompone
         if (member.acceptedAt && member.status === 'accepted') append(acceptance, el('small', new Date(member.acceptedAt).toLocaleDateString()));
         append(row, person, acceptance, el('td', member.status !== 'pending' || delivery === '—' ? '' : delivery));
         const controls = el('td');
-        if (member.status !== 'revoked' && !(member.role === 'team_admin' && team.members.filter(person => person.role === 'team_admin' && person.status === 'accepted').length === 1)) append(controls, action('Revoke', async () => {
+        if (team.canManage && member.status !== 'revoked' && !(member.role === 'team_admin' && team.members.filter(person => person.role === 'team_admin' && person.status === 'accepted').length === 1)) append(controls, action('Revoke', async () => {
           if (await confirm('Revoke team access?', el('p', 'Remove ' + member.email + ' from ' + team.teamName + ' and all its agents?'), 'Revoke access')) await finish(await write({ action: 'revoke', email: member.email }));
         }));
         append(row, controls); append(tbody, row); rows.push({ node: row, text: member.email.toLowerCase() });
@@ -99,7 +104,7 @@ export async function teamManagementBrowser(management: typeof managementCompone
     const filter = () => {
       const query = search.value.trim().toLowerCase();
       for (const card of cards) {
-        const matchesTeam = (card.team.teamName + ' ' + card.team.agents.map(agent => agent.name).join(' ')).toLowerCase().includes(query);
+        const matchesTeam = (card.team.companyId + ' ' + card.team.teamName + ' ' + card.team.agents.map(agent => agent.name).join(' ')).toLowerCase().includes(query);
         for (const row of card.rows) row.node.hidden = !matchesTeam && !row.text.includes(query);
         card.node.hidden = !matchesTeam && !card.rows.some(row => !row.node.hidden);
       }
