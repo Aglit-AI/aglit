@@ -16,9 +16,9 @@
       "sourceLine": 88,
       "matchSha256": "3ca667fb1eb23c7e57b35c2e70a819be1ec4b3cd387fc1e241b6d0e5f69beb02",
       "matchBytes": 21,
-      "context": "dir:r,filepath:c});let o=t||`Version ${e}`,s=new Date().toISOString(),a=await NG.default.commit({fs:NB,dir:r,message:o,author:{name:\"Aglit Tool Builder\",email:\"tool-builder@aglit.ai\",timestamp:Date.now()}});return console.log(`\\u{1F4DD} [tool-git] Created commit ${a} for version ${e} at ${r}`),{oid:a,timestamp:s}}var NB,iur,NG,wtt=L(()=>{\"",
-      "contextSha256": "35f530e9520a60dd585b78d0a971a8bf86eaac39d5baa70986732a1881df0881",
-      "matchOffset": 160
+      "context": "author:{name:\"Aglit Tool Builder\",email:\"tool-builder@aglit.ai\",timestamp:Date.now()}",
+      "contextSha256": "021528efa3bdff70cfaf3638c9fec93d56c94c78c649eb2e7b1e18038a6d9baa",
+      "matchOffset": 41
     },
     {
       "role": "reserved-websocket-fallback",
@@ -28,9 +28,9 @@
       "sourceLine": 3158,
       "matchSha256": "ab5ce17225ea9b05323e1e91f97f91738ba9fafb5cc9b3beb9233f3a70543bb9",
       "matchBytes": 31,
-      "context": "(y&&v&&w),b=m.searchParams.get(\"e2e\")===\"1\";try{let S=Ip.container.resolve(ns),I=d.headers[\"x-aglit-user-email\"]?.trim()||m.searchParams.get(\"email\")?.trim()||\"websocket-session@local.invalid\",P=d.headers[\"x-aglit-client-instance\"]?.trim()||m.searchParams.get(\"clientInstanceId\")?.trim()||void 0,k=null,E;if(h){let _=await S.validateSessionToken({sess",
-      "contextSha256": "608c6b6d1a216b51ced213358575e902acbb43bad601a8555a530789a94d025e",
-      "matchOffset": 160
+      "context": ".searchParams.get(\"email\")?.trim()||\"websocket-session@local.invalid\",",
+      "contextSha256": "88a4ba82b9dfa36a9dec66128065d1f9bbe44ca176d75962452ea6b647f831ae",
+      "matchOffset": 37
     },
     {
       "role": "telemetry-template-boundary",
@@ -40,9 +40,9 @@
       "sourceLine": 61,
       "matchSha256": "ccbb17dec64ee3f15cbad84ef8baeca00675186d6af5c4d08e2b444a467ea83f",
       "matchBytes": 24,
-      "context": "s.RESPOND_TO_USER_MESSAGE_TAG=\"telemetry_kind:respond_to_user_message\"}buildTelemetryEndpoints(){let e=ake().replace(/\\/+$/,\"\");return Array.from(new Set([`${e}/users/telemetry`,`${e}/telemetry`]))}normalizeTelemetryValue(e,t=120){if(typeof e==\"string\"){let i=e.trim();if(i.length>0)return i.slice(0,t)}return typeof e==\"number\"||typeof e==\"boo",
-      "contextSha256": "9417bb8c90222ba4322216a05652bea56fa5dff0e891c15a840f56cc5e9f78a7",
-      "matchOffset": 160
+      "context": "`${e}/users/telemetry`,`${e}/telemetry`",
+      "contextSha256": "28d8a2ad122d73ab09004f32c4a2a30fa0541e3212bd0ba3e79c3871c337fe8a",
+      "matchOffset": 5
     },
     {
       "role": "startup-log-template-boundary",
@@ -52,9 +52,9 @@
       "sourceLine": 9472,
       "matchSha256": "0809f6da265b7bfc27278a08a86898ab6c62c60ed0c7c111c047907fae87b1c1",
       "matchBytes": 25,
-      "context": "eck: http://${Gi}:${fo}/health`),console.log(`\\u{1F916} Agent endpoints: http://${Gi}:${fo}/agents/*`),console.log(`\\u{1F464} User endpoints: http://${Gi}:${fo}/users/*`),console.log(`\\u{1F4AC} Chat endpoints: http://${Gi}:${fo}/chats/*`),console.log(`\\u{1F9E0} Model endpoints: http://${Gi}:${fo}/models/*`),console.log(`\\u{1F310} Proxy endpoin",
-      "contextSha256": "261b345310e647b811b333a54678ab53d732ea205f035e6b7b8cf4675a68541e",
-      "matchOffset": 160
+      "context": "}/users/*`),console.log(`\\u{1F4AC} Chat endpoints: http://${",
+      "contextSha256": "558543e9676263dd392162d896b2f846d54c0bb7d91623c32b8f22daa3142aae",
+      "matchOffset": 1
     }
   ]
 }
