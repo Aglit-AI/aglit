@@ -330,16 +330,20 @@ export class CustomerWindowsGuestCustody {
     // whose stopped predicate requires the exact native poweroff state.
     return { state: 'setup', vmId: record.vmId, runtime: info === 'running' ? 'running' : 'stopped' };
   }
-  private async verifyVm(record: CustomerWindowsGuestRecord): Promise<string> {
+  private async verifyVm(record: CustomerWindowsGuestRecord, requireInitialAudio = false): Promise<string> {
     const raw = await this.run(['showvminfo', record.vmId, '--machinereadable']);
     const fields = new Map<string,string>();
     for (const line of raw.split(/\r?\n/)) {
-      const match = /^(UUID|CfgFile|VMState)=(".*")$/.exec(line);
+      const match = /^(UUID|CfgFile|VMState|audio|audio_out|audio_in)=(".*")$/.exec(line);
       if (match) fields.set(match[1], JSON.parse(match[2]));
     }
     const expected = path.win32.join(this.root,'machines','aglit-'+record.vmId,'aglit-'+record.vmId+'.vbox');
     if (fields.get('UUID') !== record.vmId || fields.get('CfgFile')?.toLowerCase() !== expected.toLowerCase())
       throw new Error('Exact locally enrolled VM required');
+    // Only newly created guests must satisfy this initial profile. Do not rewrite
+    // an existing VM's devices or invalidate its resource-custody journal.
+    if (requireInitialAudio && (fields.get('audio') !== 'was' || fields.get('audio_out') !== 'on' || fields.get('audio_in') !== 'off'))
+      throw new Error('New Windows guest requires speaker output with host microphone capture disabled');
     const folder = path.win32.dirname(expected);
     await this.directory(folder);
     for (const file of [expected, path.win32.join(folder,'system.vdi'), path.win32.join(this.root,'installation.iso')]) {
@@ -401,6 +405,10 @@ export class CustomerWindowsGuestCustody {
       await this.directory(folder);
       await this.run(['modifyvm',record.vmId,'--memory',memoryMiB,'--cpus',cpuCount,'--hardware-uuid',record.vmId,'--system-uuid-le','on','--firmware','efi','--tpm-type','2.0',
         '--vm-execution-engine','native-api','--graphicscontroller','vboxsvga','--vram','128','--accelerate-3d','off',
+        // A guest render endpoint is needed for WASAPI/system-audio capture.
+        // Viewer microphone injection needs its own selected virtual recording
+        // route; enabling VirtualBox audio-in would capture the physical host.
+        '--audio-controller','hda','--audio-codec','stac9221','--audio-driver','was','--audio-enabled','on','--audio-out','on','--audio-in','off',
         '--nic1','nat','--nic2','none','--clipboard-mode','disabled','--drag-and-drop','disabled','--vrde','off','--usb','off',
         '--boot1','dvd','--boot2','disk','--boot3','none','--boot4','none']);
       await this.run(['modifynvram',record.vmId,'inituefivarstore']);
@@ -413,7 +421,7 @@ export class CustomerWindowsGuestCustody {
       await this.run(['storageattach',record.vmId,'--storagectl','SATA','--port','0','--device','0','--type','hdd','--medium',disk]);
       await this.run(['storageattach',record.vmId,'--storagectl','SATA','--port','1','--device','0','--type','dvddrive','--medium',privateImage]);
       record.phase = 'setup';
-      await this.verifyVm(record);
+      await this.verifyVm(record, true);
       await this.write(record);
       return Object.freeze({ ...record });
     } finally { this.busy = false; }
