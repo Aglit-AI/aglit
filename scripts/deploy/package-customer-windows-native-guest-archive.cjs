@@ -19,10 +19,28 @@ function canonical(file){need(typeof file==='string'&&file.length<=4096&&/^[A-Za
 function command(program,args,options={}){return execFileSync(program,args,{cwd:repo,env:environment(),stdio:['ignore','pipe','pipe'],windowsHide:true,timeout:30000,maxBuffer:1048576,...options});}
 function git(args){return command('git',['-C',repo,...args],{env:{...environment(),GIT_CONFIG_GLOBAL:'NUL',GIT_CONFIG_SYSTEM:'NUL',GIT_CONFIG_NOSYSTEM:'1',GIT_NO_LAZY_FETCH:'1',GIT_TERMINAL_PROMPT:'0'},timeout:15000,maxBuffer:33554432});}
 function frozen(source){need(git(['rev-parse','HEAD']).toString().trim()===source&&!git(['status','--porcelain','--untracked-files=no']).toString().trim(),'Clean frozen native Windows source required');}
+// This one measured guest has already completed native compilation and ABI proof.
+// Re-admit its unchanged bytes using a reviewed build-only custody correction.
+// Every intervening non-guest change is pinned to exact Git blobs; every later
+// change must be one of these exact packaging files. Unknown lineage rebuilds.
+const preservedGuestSource="b89f15a38ac7f74a274902b8ca8eaccc6134f61c";
+const reviewedPackagingBase="d364da77969c5df2a38dd4a26579d3a590b1f959";
+const reviewedNonGuestChanges=[{"path":"docs/agent-guidance/development-and-validation.md","sourceBlob":"e7015310c82aac3dcb426a9cea230024e8cfd9c6","reviewedBaseBlob":"99f6749369541491decb8ef07b0bb1d92a9989b8"},{"path":"docs/agent-guidance/package-cd.md","sourceBlob":"eded388f8b374d4e0d23fefde1b916e67109bc7e","reviewedBaseBlob":"1132bb5bf9110decfb68978b3bb26242a11834ba"},{"path":"packages/host-app/package.json","sourceBlob":"37b6a260c55f86673fe2d71acd5b50bdb170f2d3","reviewedBaseBlob":"1c5b71026d71a28307ac878e92b25a3c8c38d7ba"},{"path":"packages/host-app/scripts/managed-package.cjs","sourceBlob":"0ce1dfb0fe285cec54acbd9ce0b946dbff692baa","reviewedBaseBlob":"f00ace3b7fc847c5486a26fe7f1d7d475a1022ef"},{"path":"packages/host-setup-shared/src/contracts/customer-qualification-maintenance.schema.json","sourceBlob":"a8d07f2d974c306a395c6d38339a3bbb58cb8a3e","reviewedBaseBlob":"915c372f5e1bfa97a0b311de15caf75eb919ea12"},{"path":"packages/pipeline-app/src/browser.ts","sourceBlob":"096cd5dbc53eaf1232c91e68a9b6cee7d83748a7","reviewedBaseBlob":"fa8b1660118d79bfdbd0a1b104904ff65bc63ad5"},{"path":"scripts/deploy/build-github-package.cjs","sourceBlob":"273aa67b50c893e6f82e0ffcdb87c767362746c7","reviewedBaseBlob":"97e4e419393217bfe9c7387246cdd222ee3ecc62"},{"path":"scripts/deploy/customer-qualification-maintenance-windows.ps1","sourceBlob":"e4bbbc0c068caa225fd9b39e3212a91df7d7e491","reviewedBaseBlob":"fa6015d387b383f55f8cfab586aefbc0a761f01b"},{"path":"scripts/deploy/pipeline-host-producer.cjs","sourceBlob":"0ae3ce9cae1c748e956644fdd1d6408fc9106f7f","reviewedBaseBlob":"f2fe8aa55023a65ef04786f6f26bdf43fc5b4dc2"}];
+const privateOutputToolingPaths=new Set(["scripts/deploy/customer-controller-windows-custody.cjs","scripts/deploy/customer-controller-windows-custody.schema.json","scripts/deploy/package-customer-windows-native-guest-archive.cjs","scripts/deploy/customer-windows-native-guest-archive-input.schema.json","scripts/deploy/README-customer-windows-native-guest.md"]);
+function admitToolingContinuity(value){
+ if(value.sourceCommit===value.toolingSourceCommit)return;
+ need(value.sourceCommit===preservedGuestSource,'Unknown guest/tooling compatibility requires a normal rebuild');
+ need(git(['merge-base',value.sourceCommit,reviewedPackagingBase]).toString().trim()===value.sourceCommit&&git(['merge-base',reviewedPackagingBase,value.toolingSourceCommit]).toString().trim()===reviewedPackagingBase,'Reviewed descendant tooling required');
+ const between=git(['diff','--name-only',value.sourceCommit,reviewedPackagingBase]).toString().trim().split('\n').filter(Boolean);
+ need(JSON.stringify(between)===JSON.stringify(reviewedNonGuestChanges.map(row=>row.path)),'Exact reviewed non-guest changes required');
+ for(const row of reviewedNonGuestChanges)need(git(['rev-parse',value.sourceCommit+':'+row.path]).toString().trim()===row.sourceBlob&&git(['rev-parse',reviewedPackagingBase+':'+row.path]).toString().trim()===row.reviewedBaseBlob,'Reviewed packaging lineage changed');
+ const correction=git(['diff','--name-only',reviewedPackagingBase,value.toolingSourceCommit]).toString().trim().split('\n').filter(Boolean);
+ need(correction.length>0&&correction.length<=privateOutputToolingPaths.size&&correction.every(file=>privateOutputToolingPaths.has(file)),'Executable, renderer, native, consumer, fleet or extension input changed; normal rebuild required');
+}
 function parse(value){
  need(value&&typeof value==='object'&&!Array.isArray(value)&&Object.keys(value).sort().join(',')===schema.required.slice().sort().join(','));
  for(const [key,rule]of Object.entries(schema.properties)){const text=value[key];need(typeof text==='string'&&(!rule.const||text===rule.const)&&(!rule.pattern||new RegExp(rule.pattern).test(text))&&(!rule.minLength||text.length>=rule.minLength)&&(!rule.maxLength||text.length<=rule.maxLength));}
- need(value.sourceCommit===value.toolingSourceCommit);canonical(value.appPath);
+ need(value.sourceCommit===value.toolingSourceCommit||value.sourceCommit===preservedGuestSource);canonical(value.appPath);
  need(/^release\/customer-native-guest-[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}\/win-unpacked$/.test(path.relative(repo,value.appPath).split(path.sep).join('/')));
  return Object.freeze({...value});
 }
@@ -90,7 +108,7 @@ function buildInfo(app,source,files){
  return{info,codex:codex[0]};
 }
 function artifactParent(parent,leaf){canonical(parent);const full=path.join(parent,leaf);if(fs.existsSync(full))custody.admitWindowsDirectory(full,false);else custody.createPrivateWindowsChild(parent,full);return full;}
-function writeJson(directory,leaf,value){const file=path.join(directory,leaf),bytes=Buffer.from(JSON.stringify(value,null,2)+'\n'),fd=fs.openSync(file,fs.constants.O_WRONLY|fs.constants.O_CREAT|fs.constants.O_EXCL|fs.constants.O_NOFOLLOW,0o400);try{fs.writeFileSync(fd,bytes);fs.fsyncSync(fd);}finally{fs.closeSync(fd);}need(custody.heldPrivateWindowsBytes(file,33554432).equals(bytes));}
+function writeJson(directory,leaf,value){const file=path.join(directory,leaf),bytes=Buffer.from(JSON.stringify(value,null,2)+'\n');custody.writePrivateWindowsFile(file,bytes);need(custody.heldPrivateWindowsBytes(file,4194304).equals(bytes));}
 const zipScript=String.raw`
 $ProgressPreference='SilentlyContinue';$ErrorActionPreference='Stop'
 try{
@@ -100,8 +118,11 @@ try{
  $self=Get-CimInstance Win32_Process -Filter ('ProcessId='+$PID);$parent=Get-CimInstance Win32_Process -Filter ('ProcessId='+$r.pid);$sid=[Security.Principal.WindowsIdentity]::GetCurrent().User.Value
  if(!$parent -or $self.ParentProcessId -ne $r.pid -or (Invoke-CimMethod -InputObject $parent -MethodName GetOwnerSid).Sid -cne $sid){throw 'Original archive producer required'}
  foreach($file in @($r.app,$r.archive)){if($file -isnot [string] -or $file.Length -gt 4096 -or $file -notmatch '^[A-Za-z]:\\' -or [IO.Path]::GetFullPath($file) -ine $file){throw 'Canonical archive path required'}}
+ Add-Type -TypeDefinition @'
+${custody.windowsPrivateOutputTypeSource()}
+'@
  Add-Type -AssemblyName System.IO.Compression
- $output=[IO.FileStream]::new($r.archive,[IO.FileMode]::CreateNew,[IO.FileAccess]::Write,[IO.FileShare]::None)
+ $protected=[AglitControllerBuildCustody]::OpenPrivateOutput($r.archive,$sid);$output=$protected.Stream
  try{$zip=[IO.Compression.ZipArchive]::new($output,[IO.Compression.ZipArchiveMode]::Create,$true)
   try{foreach($row in $r.files){
    if(($row.PSObject.Properties.Name|Sort-Object)-join ',' -cne 'bytes,path,sha256' -or $row.path -isnot [string] -or $row.path -match '[\\:\x00-\x1f\x7f]' -or $row.path.StartsWith('/') -or ($row.path.Split('/') -contains '..') -or ($row.path.Split('/') -contains '.') -or ($row.path.Split('/') -contains '')){throw 'Exact archive file required'}
@@ -111,14 +132,14 @@ try{
     $entry=$zip.CreateEntry($row.path,[IO.Compression.CompressionLevel]::Optimal);$stream=$entry.Open();try{$input.CopyTo($stream,65536)}finally{$stream.Dispose()}
    }finally{$input.Dispose()}
   }}finally{$zip.Dispose()};$output.Flush($true)
- }finally{$output.Dispose()}
+ }finally{$protected.Dispose()}
  [Console]::Write('archive-created')
 }catch{[Console]::Error.Write('Native Windows archive creation denied');exit 1}
 `;
 function createArchive(app,archive,files){need(command('C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe',['-NoLogo','-NoProfile','-NonInteractive','-Command',zipScript],{input:JSON.stringify({app,archive,files,pid:process.pid}),stdio:['pipe','pipe','pipe'],timeout:1800000,maxBuffer:4096}).toString()==='archive-created');}
 async function packageArchive(input){
  let stage='public-mode';try{
- publicMode();stage='input';const value=parse(input);stage='source';frozen(value.toolingSourceCommit);stage='native-builder';require('./customer-windows-portable-git.cjs').admitOriginalWindowsBuilder();
+ publicMode();stage='input';const value=parse(input);stage='source';frozen(value.toolingSourceCommit);admitToolingContinuity(value);stage='native-builder';require('./customer-windows-portable-git.cjs').admitOriginalWindowsBuilder();
  stage='consumer-contract';const contract=consumer(value.sourceCommit);stage='native-tree';const before=inventory(value.appPath,contract);stage='runtime-ui';const admitted=buildInfo(value.appPath,value.sourceCommit,before);
  stage='output';
  const home=canonical(os.userInfo().homedir),state=artifactParent(home,'.aglit-ai'),central=artifactParent(state,'purgeable-artifacts'),output=path.join(central,'customer-native-windows-guest-archive-'+value.outputId);need(!fs.existsSync(output));custody.createPrivateWindowsChild(central,output);

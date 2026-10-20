@@ -22,7 +22,8 @@
     },
     "toolingSourceCommit": {
       "type": "string",
-      "pattern": "^[a-f0-9]{40}$"
+      "pattern": "^[a-f0-9]{40}$",
+      "description": "Exact clean reviewed tooling HEAD. Normally equals sourceCommit; the producer permits only its fixed measured guest source plus exact pinned descendant packaging-only continuity, never arbitrary mixed source."
     },
     "appPath": {
       "type": "string",

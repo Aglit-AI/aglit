@@ -102,7 +102,8 @@
             "queues",
             "private-child-files",
             "files",
-            "artifact-files"
+            "artifact-files",
+            "write-private-file"
           ]
         },
         "file": {
@@ -138,6 +139,12 @@
         "pid": {
           "type": "integer",
           "minimum": 2
+        },
+        "bytes": {
+          "type": "string",
+          "minLength": 4,
+          "maxLength": 5592408,
+          "pattern": "^[A-Za-z0-9+/]+={0,2}$"
         }
       },
       "allOf": [
@@ -188,6 +195,35 @@
               "maximum": {
                 "maximum": 134217728
               }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "operation": {
+                "const": "write-private-file"
+              }
+            }
+          },
+          "then": {
+            "required": [
+              "bytes"
+            ],
+            "properties": {
+              "private": {
+                "const": true
+              },
+              "maximum": {
+                "maximum": 4194304
+              }
+            }
+          },
+          "else": {
+            "not": {
+              "required": [
+                "bytes"
+              ]
             }
           }
         }
