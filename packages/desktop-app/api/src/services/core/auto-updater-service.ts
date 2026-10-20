@@ -1,5 +1,6 @@
 import { autoUpdater } from 'electron-updater';
 import { getLocalSdkAuthorizationHeaders } from '../sdk/local-sdk-authorization';
+import { PathManager } from '../../utils/path-manager';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -1485,8 +1486,10 @@ export class AutoUpdaterService extends EventEmitter {
       throw new Error('Sign in is required to download secure desktop updates.');
     }
 
+    // Generations use a separate Chromium profile. The stable supervisor admits
+    // updates only in the shared Aglit profile, which survives worker promotion.
     const updateRoot = path.join(
-      app.getPath('userData'),
+      PathManager.getUserDataPath(),
       'deploy',
       'managed-updates',
       `${version}-${Date.now()}`

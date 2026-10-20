@@ -28,6 +28,11 @@ The pipeline publishes releases; installed applications own fetching and applyin
 updates through their existing native updater. No pipeline device cohorts or native
 acceptance dispatch are required to publish a package.
 
+Supervised Desktop downloads live under the shared Aglit profile's
+`deploy/managed-updates` directory, matching the stable supervisor's activation
+boundary. A generation's separate Chromium profile is never the update root;
+that profile can change across promotions.
+
 Continuous builds use `major.minor.(basePatch + ancestorCommitCount)` from their
 frozen Git source. Both platforms derive the same version without editing tracked
 marketing versions or allocating a clock-based build number. Native builds require full Git history. The publisher verifies the same count
