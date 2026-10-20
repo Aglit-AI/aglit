@@ -1,8 +1,0 @@
-{
-  "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "title": "Original device Pipeline engine update over its private Unix socket",
-  "type": "object",
-  "additionalProperties": false,
-  "required": ["sourceRoot"],
-  "properties": {"sourceRoot": {"type": "string", "maxLength": 4096}}
-}
