@@ -3268,6 +3268,7 @@ export class RuntimeGenerationSupervisor {
       await this.persistStateDurably();
       if (
         this.isClosing ||
+        this.ordinaryQuitReserved() || hasPublicDesktopPreparation() ||
         this.promotionInFlightGenerationId ||
         this.activeRecoveryPromise || this.reapPromise || this.retiringGenerationIds.size > 0 ||
         this.state.activeGenerationId !== selectedGenerationId
@@ -4253,12 +4254,12 @@ export class RuntimeGenerationSupervisor {
 
   private async qualifyInitialDesktopSetup(generation: RuntimeGeneration): Promise<void> {
     const pending = generation.initialSetup;
-    if (!pending || this.isClosing || this.ordinaryQuitReserved() || this.getActiveGeneration() !== generation || !isPidAlive(generation.pid)) return;
+    if (!pending || this.isClosing || this.ordinaryQuitReserved() || controllerAdoptions.has(this) || this.getActiveGeneration() !== generation || !isPidAlive(generation.pid)) return;
     const interval = process.platform === 'win32' && !initialDesktopNativeQualifications.has(generation) ? 300_000 : 30_000;
     if (now() - (initialDesktopSetupChecks.get(this) || 0) < interval) return;
     initialDesktopSetupChecks.set(this, now());
     const assertOwner = () => {
-      if (this.isClosing || this.ordinaryQuitReserved() || this.getActiveGeneration() !== generation || generation.initialSetup !== pending ||
+      if (this.isClosing || this.ordinaryQuitReserved() || controllerAdoptions.has(this) || this.getActiveGeneration() !== generation || generation.initialSetup !== pending ||
           this.promotionInFlightGenerationId || !isPidAlive(generation.pid)) throw new Error('Initial desktop setup owner changed');
     };
     try {

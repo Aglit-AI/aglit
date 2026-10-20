@@ -1,4 +1,5 @@
 import fs from 'node:fs/promises';
+import { constants, type Stats } from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import { Worker } from 'node:worker_threads';
@@ -20,6 +21,17 @@ let initialBaselineRequests = 0;
 let preparationsClosed = false;
 let workerManifest: { sha256: string; bytes: number } | undefined;
 const rejectedInitialBaselines = new Set<string>();
+const fileStamp = (s: Stats): string => [s.dev, s.ino, s.uid, s.mode, s.nlink, s.size, s.mtimeMs, s.ctimeMs].join(':');
+// Source-owned bootstrap only: compile the exact admitted buffer, preserving its
+// packaged filename and module resolution. Never reopen a mutable entry path.
+const workerBootstrap = `import { createRequire } from 'node:module';
+import { workerData } from 'node:worker_threads';
+const require = createRequire(workerData.entryFilename);
+const Module = require('node:module');
+const entry = new Module(workerData.entryFilename);
+entry.filename = workerData.entryFilename;
+entry.paths = Module._nodeModulePaths(require('node:path').dirname(entry.filename));
+entry._compile(Buffer.from(workerData.entryBytes).toString('utf8'), entry.filename);`;
 
 /** Bind this service module to its own admitted packaged artifact directory.
  * A preserving service adoption may use a new worker without replacing the
@@ -112,15 +124,28 @@ async function runPreparation<T>(data: Record<string, unknown>, validate: (messa
       stat.size > 2 * 1024 * 1024 || canonical(await fs.realpath(workerPath)) !== canonical(workerPath)) {
     throw Error('Fixed native Desktop activation worker required');
   }
-  const bytes = await fs.readFile(workerPath);
+  const handle = await fs.open(workerPath, constants.O_RDONLY | (constants.O_NOFOLLOW || 0));
+  const bytes = Buffer.alloc(expected.bytes);
+  try {
+    if (fileStamp(await handle.stat()) !== fileStamp(stat)) throw Error('Native worker custody changed');
+    let offset = 0;
+    while (offset < bytes.length) {
+      const read = await handle.read(bytes, offset, bytes.length - offset, offset);
+      if (!read.bytesRead) throw Error('Native worker bytes incomplete');
+      offset += read.bytesRead;
+    }
+    if (fileStamp(await handle.stat()) !== fileStamp(stat) || fileStamp(await fs.lstat(workerPath)) !== fileStamp(stat)) {
+      throw Error('Native worker custody changed');
+    }
+  } finally { await handle.close(); }
   if (bytes.length !== expected.bytes || crypto.createHash('sha256').update(bytes).digest('hex') !== expected.sha256) {
     throw Error('Native Desktop activation worker differs from loaded manifest');
   }
   // This check and ownership assignment are synchronous after all parent I/O.
   if (preparationsClosed || preparation) throw Error('Native Desktop activation unavailable');
   const cancelled = new Int32Array(new SharedArrayBuffer(4));
-  const worker = new Worker(workerPath, {
-    workerData: { ...data, cancelled: cancelled.buffer },
+  const worker = new Worker(new URL('data:text/javascript,' + encodeURIComponent(workerBootstrap)), {
+    workerData: { entryFilename: workerPath, entryBytes: bytes, request: { ...data, cancelled: cancelled.buffer } },
     execArgv: [], resourceLimits: { maxOldGenerationSizeMb: 256, maxYoungGenerationSizeMb: 16, stackSizeMb: 4 },
   });
   const owner: Preparation = { worker, cancelled, promise: undefined! };
@@ -128,13 +153,20 @@ async function runPreparation<T>(data: Record<string, unknown>, validate: (messa
   owner.promise = new Promise<T>((resolve, reject) => {
     let result: T | undefined;
     let failure: Error | undefined;
+    let nativeClosureAcknowledged = false;
     const timer = setTimeout(() => {
       Atomics.store(cancelled, 0, 1);
-      worker.postMessage('cancel');
+      try { worker.postMessage('cancel'); } catch { /* Abnormal exit stays owned below. */ }
     }, 30 * 60_000);
     timer.unref?.();
     worker.on('message', (message: unknown) => {
-      try { if (result !== undefined) throw Error('Duplicate preparation result'); result = validate(message); }
+      try {
+        if (nativeClosureAcknowledged || !message || typeof message !== 'object' || Array.isArray(message)) throw Error('Invalid preparation terminal');
+        const terminal = message as Record<string, unknown>;
+        if (Object.keys(terminal).sort().join(',') !== 'nativeChildrenClosed,result' || terminal.nativeChildrenClosed !== true) throw Error('Native child closure unavailable');
+        nativeClosureAcknowledged = true;
+        result = validate(terminal.result);
+      }
       catch (error) { failure = error instanceof Error ? error : Error('Invalid native preparation result'); }
     });
     worker.once('error', () => { failure = Error('Native preparation worker failed'); });
@@ -142,6 +174,10 @@ async function runPreparation<T>(data: Record<string, unknown>, validate: (messa
     // its exact native child close. HTTP timeout never admits another attempt.
     worker.once('exit', code => {
       clearTimeout(timer);
+      // Resource-limit/OOM/uncaught exits can orphan a native child. Retain the
+      // unresolved occurrence and transition owner until genuine native closure
+      // is established; worker exit alone never admits another attempt.
+      if (!nativeClosureAcknowledged) return;
       if (preparation === owner) preparation = undefined;
       if (code === 0 && !failure && result && Atomics.load(cancelled, 0) === 0) resolve(result);
       else reject(failure || Error('Native public Desktop preparation did not complete'));
@@ -158,6 +194,6 @@ export async function closePublicDesktopActivation(): Promise<void> {
   const owner = preparation;
   if (!owner) return;
   Atomics.store(owner.cancelled, 0, 1);
-  owner.worker.postMessage('cancel');
+  try { owner.worker.postMessage('cancel'); } catch { /* Unknown native closure remains held. */ }
   await owner.promise.catch(() => undefined);
 }

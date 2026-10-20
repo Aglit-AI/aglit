@@ -58,12 +58,17 @@ ZIP preparation runs in the fixed packaged `public-desktop-activation-worker.js`
 including all copy/hash loops, extraction, native signing and Windows full-bundle
 verification. The stable listener only validates the closed request and original
 profile, admits the worker against its own service's pinned build manifest, and
-awaits it asynchronously. Normal and control-plane builds include that worker;
+awaits it asynchronously. The fixed source bootstrap compiles the admitted held
+byte buffer with its original packaged filename, rather than reopening a mutable
+path. Normal and control-plane builds include that worker;
 its bytes enter the supervisor identity and the normal privacy closure. A
 compatible service adoption can use its own admitted worker without replacing
 the loaded native wrapper or SQLite worker. Cooperative cancellation signals only
 the exact preparation child and waits for actual closure. HTTP timeout, partial
 output or a posted result alone never releases ownership or permits a replay.
+The worker must acknowledge that its tracked native children closed before its
+terminal exit. An abnormal exit without that acknowledgement keeps the unresolved
+owner latched; worker termination is never assumed to close a native child.
 
 ```mermaid
 flowchart LR

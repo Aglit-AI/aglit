@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
-import {execFile} from 'node:child_process';
+import {execFile,type ChildProcess} from 'node:child_process';
 import {isMainThread} from 'node:worker_threads';
 import {parseReceipt,type ReleaseReceipt} from '../../../../../../scripts/deploy/github-package-contract.cjs';
 import {createPublicReleaseSelection} from '../../../../../../scripts/deploy/public-release-selection.cjs';
@@ -9,6 +9,8 @@ import {prepareManagedWindowsFullBundle} from '../../../../../../scripts/deploy/
 
 let selectionRoot:string|undefined;
 const selectedRepository=createPublicReleaseSelection('desktop-app',process.env.AGLIT_PUBLIC_RELEASE_URL,()=>{if(!selectionRoot)throw Error('Original update profile required');return selectionRoot;});
+const nativeChildren=new Set<ChildProcess>();
+export const nativePreparationChildrenClosed=():boolean=>nativeChildren.size===0;
 
 export type PublicDesktopUpdate = {archivePath:string;receipt:ReleaseReceipt};
 export type PublicDesktopBuild = {appPath:string;sourceCommit:string;version:string;fingerprint:string;archiveSha256:string};
@@ -69,8 +71,10 @@ export async function runNative(file:string,args:string[],signal:AbortSignal,tim
   return new Promise<string>((resolve,reject)=>{
     let failed=false,output='';
     const child=execFile(file,args,{env,signal,timeout,killSignal:'SIGTERM',windowsHide:true,maxBuffer:1024*1024},(error,stdout)=>{if(error)failed=true;output=stdout;});
+    nativeChildren.add(child);
     child.once('error',()=>{failed=true;});
     child.once('close',(code,exitSignal)=>{
+      nativeChildren.delete(child);
       if(failed||code!==0||exitSignal||signal.aborted)reject(Error('Native Desktop artifact verification failed'));
       else resolve(output);
     });

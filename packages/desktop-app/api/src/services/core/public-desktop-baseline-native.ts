@@ -87,6 +87,42 @@ export async function qualifyInitialWindowsDesktopBaselineNative(profileRoot: st
   const full = JSON.parse(fs.readFileSync(path.join(publicRoot, 'managed-full-windows-app.json'), 'utf8'));
   if (!Array.isArray(full.files) || full.files.length < 1 || full.files.length > 50_000 ||
       full.gitCommit !== expected.sourceCommit || full.fingerprint !== expected.fingerprint) throw Error('Public baseline file closure unavailable');
+  const expectedPaths = new Set(full.files.map((row: { path: string }) => row.path));
+  if (expectedPaths.size !== full.files.length) throw Error('Duplicate public baseline path');
+  const receiptBytes = fs.readFileSync(path.join(publicRoot, 'managed-full-windows-app.json'));
+  const installedInventory = (): Map<string, string> => {
+    const paths = new Map<string, string>(), seen = new Set<string>(); let entries = 0, files = 0;
+    const visit = (directory: string, prefix = '') => {
+      running();
+      const before = fs.lstatSync(directory);
+      if (!before.isDirectory() || before.isSymbolicLink() || fs.realpathSync(directory).toLowerCase() !== path.resolve(directory).toLowerCase()) throw Error('Installed baseline directory differs');
+      paths.set(prefix + '/', stamp(before));
+      for (const name of fs.readdirSync(directory).sort()) {
+        running();
+        if (++entries > 100_000 || /[\x00-\x1f\\:<>"|?*]/.test(name) || /[. ]$/.test(name) ||
+            /^(?:con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\.|$)/i.test(name) ||
+            /^(?:\.git|\.codex|codex-home|codex-proxy-home|\.env(?:\..*)?)$/i.test(name)) throw Error('Unsafe installed baseline entry');
+        const relative = prefix ? `${prefix}/${name}` : name, filename = path.join(directory, name), stat = fs.lstatSync(filename);
+        if (seen.has(relative.toLowerCase()) || stat.isSymbolicLink()) throw Error('Installed baseline link or collision');
+        seen.add(relative.toLowerCase());
+        if (stat.isDirectory()) visit(filename, relative);
+        else if (stat.isFile() && stat.nlink === 1) {
+          if (++files > 50_000) throw Error('Installed baseline file bound');
+          if (relative === 'managed-full-windows-app.json') {
+            // Only this genuine non-code installer receipt may sit outside its
+            // own file list, and only with byte equality to the admitted receipt.
+            if (stat.size !== receiptBytes.length || !fs.readFileSync(filename).equals(receiptBytes) || stamp(fs.lstatSync(filename)) !== stamp(stat)) throw Error('Installed baseline receipt differs');
+          } else if (!expectedPaths.has(relative)) throw Error('Undeclared installed baseline file');
+          paths.set(relative, stamp(stat));
+        } else throw Error('Unsupported installed baseline entry');
+      }
+      if (stamp(fs.lstatSync(directory)) !== stamp(before)) throw Error('Installed baseline directory changed');
+    };
+    visit(root);
+    for (const expectedPath of expectedPaths) if (!paths.has(expectedPath as string)) throw Error('Installed baseline file missing');
+    return paths;
+  };
+  const beforeInventory = installedInventory();
   const buffer = Buffer.alloc(128 * 1024);
   for (const row of full.files) {
     running();
@@ -108,6 +144,10 @@ export async function qualifyInitialWindowsDesktopBaselineNative(profileRoot: st
         throw Error('Installed public baseline bytes differ');
       }
     } finally { fs.closeSync(fd); }
+  }
+  const afterInventory = installedInventory();
+  if (beforeInventory.size !== afterInventory.size || [...beforeInventory].some(([entry, identity]) => afterInventory.get(entry) !== identity)) {
+    throw Error('Installed baseline inventory changed during qualification');
   }
   if (stamp(fs.lstatSync(executable)) !== stamp(original)) throw Error('Executing baseline changed during public qualification');
   return { kind: 'public-unsigned', ...expected };
