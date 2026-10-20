@@ -98,6 +98,10 @@ export class AutoUpdaterService extends EventEmitter {
   private lastInstallAttemptAt = 0;
   private lastInstallAttemptVersion: string | null = null;
   private managedStagedAppPath: string | null = null;
+  private managedPublicUpdate: {archivePath:string;receipt:ReleaseReceipt} | null = null;
+  private managedPromotionGenerationId: string | null = null;
+  private managedPromotionSent = false;
+  private automaticInstallInFlight = false;
 
   constructor(storageManager?: FileStorageManager) {
     super();
@@ -118,9 +122,9 @@ export class AutoUpdaterService extends EventEmitter {
 
   private isManagedSupervisedRuntimeUpdate(): boolean {
     return (
-      this.isManagedDeviceRuntime() &&
+      (this.isManagedDeviceRuntime() || process.env.AGLIT_LOCAL_GUEST === '1') &&
       process.env.AGLIT_SUPERVISED_GENERATION === '1' &&
-      process.platform === 'darwin'
+      ['darwin','win32'].includes(process.platform)
     );
   }
 
@@ -1070,24 +1074,9 @@ export class AutoUpdaterService extends EventEmitter {
           clearTimeout(this.autoInstallTimer);
           this.autoInstallTimer = null;
         }
-        this.autoInstallTimer = setTimeout(async () => {
-          this.autoInstallTimer = null;
-          try {
-            // Wait for the extracted update to be properly signed before installing
-            // This helps mitigate race conditions with Squirrel.Mac's ShipIt
-            const updateReady = await this.waitForUpdateSignature();
-            if (updateReady) {
-              console.log('🚀 Auto-install: calling installUpdate()...');
-              this.installUpdate();
-            } else {
-              console.warn('⚠️ Update signature not verified, proceeding anyway...');
-              this.installUpdate();
-            }
-          } catch (error) {
-            console.error('❌ Auto-install after download failed:', error);
-            // Still try to install even if verification failed
-            this.installUpdate();
-          }
+        this.autoInstallTimer = setTimeout(() => {
+          this.autoInstallTimer=null;
+          void this.tryAutomaticInstall().catch(error=>this.emitUpdateError(this.toError(error)));
         }, UPDATE_READY_DELAY_MS);
       } else {
         console.log('⏸️ Auto-install disabled; waiting for user to click Restart & Install');
@@ -1359,7 +1348,7 @@ export class AutoUpdaterService extends EventEmitter {
     );
   }
 
-  private pickManagedMacZipAsset(
+  private pickManagedZipAsset(
     metadata: DesktopReleaseMetadata
   ): { name: string; url: string; size: number | null } | null {
     const assets = Array.isArray(metadata.assets) ? metadata.assets : [];
@@ -1393,7 +1382,7 @@ export class AutoUpdaterService extends EventEmitter {
         throw new Error('Secure desktop update metadata is unavailable.');
       }
       const version = this.resolveManagedUpdateVersion(metadata);
-      const asset = this.pickManagedMacZipAsset(metadata);
+      const asset = this.pickManagedZipAsset(metadata);
       if (!this.isNewerThanCurrentVersion(version) || !asset) {
         this.emitUpdateNotAvailable({ version });
         return;
@@ -1472,8 +1461,9 @@ export class AutoUpdaterService extends EventEmitter {
     if (!metadata) {
       throw new Error('Secure desktop update metadata is unavailable.');
     }
+    const nativeReceipt = this.publicReleaseReceipt;
     const version = this.resolveManagedUpdateVersion(metadata);
-    const asset = this.pickManagedMacZipAsset(metadata);
+    const asset = this.pickManagedZipAsset(metadata);
     if (!asset) {
       throw new Error('Managed macOS safe update requires a .zip release asset.');
     }
@@ -1512,7 +1502,7 @@ export class AutoUpdaterService extends EventEmitter {
       assetName: asset.name,
       size: this.formatBytes(asset.size),
     });
-    const inspectedAsset = this.publicReleaseReceipt?.assets.find(row => row.name === asset.name);
+    const inspectedAsset = nativeReceipt?.assets.find(row => row.name === asset.name);
     if (this.publicGithubFeedActive && (!inspectedAsset || inspectedAsset.size !== asset.size)) throw new Error('Managed update is missing its exact inspected ZIP.');
     const response = await fetch(downloadUrl, { headers: headers ?? undefined });
     if (!response.ok || !response.body) {
@@ -1534,6 +1524,19 @@ export class AutoUpdaterService extends EventEmitter {
     await pipeline(Readable.fromWeb(response.body as any), verify, fs.createWriteStream(zipPath));
     if (inspectedAsset && (downloadedBytes !== inspectedAsset.size || sha256.digest('hex') !== inspectedAsset.sha256 || sha512.digest('base64') !== inspectedAsset.sha512)) throw new Error('Managed update ZIP does not match its public inspection receipt.');
 
+    if (this.publicGithubFeedActive) {
+      if (!nativeReceipt) throw new Error('Exact public ZIP receipt required.');
+      this.managedPublicUpdate = {archivePath:zipPath,receipt:nativeReceipt};
+      this.managedPromotionGenerationId = null;
+      this.managedPromotionSent = false;
+      this.availableVersion = version;
+      this.updateDownloaded = true;
+      this.isDownloadingUpdate = false;
+      this.emit('update-downloaded', {version});
+      this.sendToRenderer('update-downloaded', {version});
+      return; // Native supervisor verifies/extracts/activates these exact bytes.
+    }
+
     execFileSync('ditto', ['-x', '-k', zipPath, extractDir], { stdio: 'pipe' });
     const stagedApp = this.findAppBundle(extractDir);
     if (!stagedApp) {
@@ -1549,61 +1552,67 @@ export class AutoUpdaterService extends EventEmitter {
     this.sendToRenderer('update-downloaded', { version });
   }
 
-  private async promoteManagedStagedUpdate(): Promise<void> {
-    if (!this.managedStagedAppPath) {
-      throw new Error('No managed staged update is ready to promote.');
-    }
+  private async promoteManagedStagedUpdate(automatic = false): Promise<void> {
+    if (!this.managedStagedAppPath && !this.managedPublicUpdate) throw new Error('No verified native update is pending.');
+    const port = Number(process.env.AGLIT_RUNTIME_SUPERVISOR_PORT);
+    const host = (process.env.AGLIT_RUNTIME_SUPERVISOR_HOST || '127.0.0.1').trim();
+    if (!Number.isInteger(port) || port <= 0 || port > 65535 || !['127.0.0.1','localhost','::1'].includes(host)) throw new Error('Original loopback supervisor required.');
+    const base = `http://${host === '::1' ? '[::1]' : host}:${port}`;
+    const headers = {...getLocalSdkAuthorizationHeaders(),'Content-Type':'application/json'};
+    const read = async (route:string) => {
+      const response=await fetch(base+route,{headers,signal:AbortSignal.timeout(15000),redirect:'error'});
+      if(!response.ok)throw new Error('Native update observation unavailable.');
+      return response.json() as Promise<any>;
+    };
+    const status=await read('/__aglit/deploy/status'),supervisor=status.supervisor;
+    if(!status.success || !supervisor?.activeGenerationId)throw new Error('Original active native owner unavailable.');
+    const receipt=this.managedPublicUpdate?.receipt;
+    const receiptSha256=receipt?crypto.createHash('sha256').update(JSON.stringify(receipt)).digest('hex'):null;
+    if(receipt && !this.storageManager)throw new Error('Original durable native update storage unavailable.');
+    this.managedPromotionGenerationId ??= 'public-update-'+(receiptSha256?.slice(0,32)??crypto.randomUUID());
+    const generationId=this.managedPromotionGenerationId,attemptKey='public-update-'+receiptSha256;
+    const previous=receipt?await this.storageManager!.get<{generationId:string;receiptSha256:string;sent:boolean}>('deploy',attemptKey):null;
+    if(previous){if(previous.generationId!==generationId || previous.receiptSha256!==receiptSha256 || typeof previous.sent!=='boolean')throw new Error('Original native update attempt differs.');this.managedPromotionSent ||= previous.sent;}
+    const recordAttempt=async(sent:boolean,proof?:unknown)=>{if(receipt)await this.storageManager!.put('deploy',attemptKey,{generationId,receiptSha256,sent,...(proof?{proof}:{} )});};
 
-    const supervisorPort = Number.parseInt(process.env.AGLIT_RUNTIME_SUPERVISOR_PORT || '', 10);
-    if (!Number.isFinite(supervisorPort) || supervisorPort <= 0) {
-      throw new Error('Runtime supervisor port is unavailable for managed update promotion.');
-    }
-    const supervisorHost = (process.env.AGLIT_RUNTIME_SUPERVISOR_HOST || '127.0.0.1').trim();
-    const generationId = `auto-update-${Date.now().toString(36)}`;
-    const controller = new AbortController();
-    const timeout = setTimeout(() => controller.abort(), 180_000);
-    timeout.unref?.();
+    const observe = async (state:any):Promise<boolean> => {
+      const g=state?.generations?.[generationId],proof=g?.publicUpdateBuild;
+      if(!receipt || state?.activeGenerationId!==generationId || g?.status!=='ready')return false;
+      const asset=receipt.assets[receipt.platform==='mac'?1:2];
+      if(proof?.sourceCommit!==receipt.sourceCommit || proof.version!==receipt.version || proof.archiveSha256!==asset.sha256 || !/^[a-f0-9]{64}$/.test(proof.fingerprint))throw new Error('Native applied update provenance differs.');
+      if(!Number.isInteger(g.mainPort) || g.mainPort<=0 || g.mainPort>65535)throw new Error('Native applied runtime port unavailable.');
+      const response=await fetch(`http://127.0.0.1:${g.mainPort}/health`,{headers,signal:AbortSignal.timeout(15000),redirect:'error'});
+      const health=await response.json();
+      if(!response.ok || health.status!=='ok' || health.generationId!==generationId || health.buildInfo?.gitCommit!==receipt.sourceCommit || health.buildInfo.version!==receipt.version || health.buildInfo.fingerprint!==proof.fingerprint || health.buildInfo.dirty!==false)throw new Error('New native runtime source/version is not serving.');
+      const current=await read('/__aglit/deploy/status');
+      if(current.supervisor?.activeGenerationId!==generationId || current.supervisor.generations?.[generationId]?.pid!==g.pid)throw new Error('Applied runtime owner changed during observation.');
+      this.appendUpdaterInstallTrace('Verified native public update is serving',{generationId,sourceCommit:receipt.sourceCommit,version:receipt.version,fingerprint:proof.fingerprint});
+      await recordAttempt(true,{sourceCommit:receipt.sourceCommit,version:receipt.version,fingerprint:proof.fingerprint,generationId,pid:g.pid,verifiedAt:Date.now()});
+      this.updateDownloaded=false;this.managedPublicUpdate=null;this.managedStagedAppPath=null;
+      if(process.env.AGLIT_DEPLOY_GENERATION_ID!==generationId && this.updateCheckTimer){clearInterval(this.updateCheckTimer);this.updateCheckTimer=null;}
+      return true;
+    };
+    if(await observe(supervisor))return;
+    if(this.managedPromotionSent || supervisor.generations?.[generationId])return; // Unknown outcome: inspect the same occurrence, never replay.
+    await recordAttempt(true);this.managedPromotionSent=true;
+    const response=await fetch(base+'/__aglit/deploy/promote',{method:'POST',headers,signal:AbortSignal.timeout(180000),redirect:'error',body:JSON.stringify({generationId,expectedActiveGenerationId:supervisor.activeGenerationId,completion:'serving',...(this.managedPublicUpdate?{publicUpdate:this.managedPublicUpdate,idleOnly:automatic}:{appPath:this.managedStagedAppPath})})});
+    const body=await response.json();
+    if(response.status===409 && body.error==='automatic_update_busy'){await recordAttempt(false);this.managedPromotionSent=false;return;}
+    if(!response.ok || body.success!==true)throw new Error('Native update activation is unconfirmed; original pending bytes retained.');
+    if(receipt){if(!await observe((await read('/__aglit/deploy/status')).supervisor))throw new Error('Expected public update is not the active native runtime.');}
+    else {this.updateDownloaded=false;this.managedStagedAppPath=null;}
+  }
+
+  private async tryAutomaticInstall(): Promise<void> {
+    if(!this.updateDownloaded || !this.autoInstallAfterDownload || this.automaticInstallInFlight)return;
+    this.automaticInstallInFlight=true;
     try {
-      const response = await fetch(
-        `http://${supervisorHost}:${supervisorPort}/__aglit/deploy/promote`,
-        {
-          method: 'POST',
-          signal: controller.signal,
-          headers: {
-            'Content-Type': 'application/json',
-            Accept: 'application/json',
-            ...getLocalSdkAuthorizationHeaders(),
-          },
-          body: JSON.stringify({ appPath: this.managedStagedAppPath, generationId }),
-        }
-      );
-      const text = await response.text();
-      const body = text
-        ? (() => {
-            try {
-              return JSON.parse(text) as { success?: boolean; message?: string; error?: string };
-            } catch {
-              return null;
-            }
-          })()
-        : null;
-      if (!response.ok || body?.success !== true) {
-        throw new Error(
-          `Managed update promotion failed: HTTP ${response.status} ${
-            body?.message || body?.error || text.slice(0, 400)
-          }`
-        );
-      }
-    } finally {
-      clearTimeout(timeout);
-    }
-    this.appendUpdaterInstallTrace('Managed supervised update promoted', {
-      generationId,
-      appPath: this.managedStagedAppPath,
-      version: this.availableVersion,
-    });
-    this.updateDownloaded = false;
-    this.managedStagedAppPath = null;
+      if(this.isManagedSupervisedRuntimeUpdate()){await this.promoteManagedStagedUpdate(true);return;}
+      const {getActiveProviderInvocations}=await import('../chat/chat-orchestrator-service');
+      if(getActiveProviderInvocations(true).some(owner=>owner.status!=='ended'))return;
+      if(this.isWindowsGenerationRuntimeUpdate())return;
+      if(await this.waitForUpdateSignature())this.installUpdate();
+    } finally {this.automaticInstallInFlight=false;}
   }
 
   private hasCachedMacUpdateZip(): boolean {
@@ -2263,7 +2272,7 @@ export class AutoUpdaterService extends EventEmitter {
       try {
         await this.downloadManagedStagedUpdate();
         if (this.autoInstallAfterDownload) {
-          await this.promoteManagedStagedUpdate();
+          await this.tryAutomaticInstall();
         }
       } catch (error) {
         const normalizedError = error instanceof Error ? error : new Error(String(error));
@@ -2354,7 +2363,7 @@ export class AutoUpdaterService extends EventEmitter {
         this.verifyInspectedDesktopFile(verified.file, verified.receipt);
       } catch (error) { autoUpdater.autoInstallOnAppQuit = false; this.updateDownloaded = false; this.emitUpdateError(this.toError(error)); return false; }
     }
-    if (this.isWindowsGenerationRuntimeUpdate()) {
+    if (this.isWindowsGenerationRuntimeUpdate() && !this.isManagedSupervisedRuntimeUpdate()) {
       this.emitUpdateError(new Error('Verified update is downloaded. This Windows guest generation requires activation by its native installation owner.'));
       return false;
     }
@@ -2667,7 +2676,7 @@ export class AutoUpdaterService extends EventEmitter {
     }
 
     // Fresh-open policy: auto-apply available update on launch.
-    this.autoInstallAfterDownload = !this.isWindowsGenerationRuntimeUpdate();
+    this.autoInstallAfterDownload = this.shouldAutoInstallAfterDownload(false);
     console.log(
       `🚀 [AutoUpdater] Fresh-open auto-update enabled; downloading v${this.availableUpdateInfo.version} (auto-install: ${this.autoInstallAfterDownload}).`
     );
@@ -2686,6 +2695,8 @@ export class AutoUpdaterService extends EventEmitter {
     if (!this.updateCheckTimer) {
       this.updateCheckTimer = setInterval(() => {
         if (this.isDownloadingUpdate) return;
+        this.autoInstallAfterDownload=this.shouldAutoInstallAfterDownload(false,true);
+        if(this.updateDownloaded){void this.tryAutomaticInstall().catch(error=>this.emitUpdateError(this.toError(error)));return;}
         void this.checkForUpdates().then(async () => {
           if (this.publicGithubFeedActive && this.availableUpdateInfo && !this.updateDownloaded && !this.isDownloadingUpdate && this.shouldAllowAutoDownload()) {
             this.autoInstallAfterDownload = this.shouldAutoInstallAfterDownload(false, true);
@@ -2724,22 +2735,11 @@ export class AutoUpdaterService extends EventEmitter {
     return text.includes('<!-- REQUIRED_UPDATE -->');
   }
 
-  private shouldAutoInstallAfterDownload(_runningInDev: boolean, periodic = false): boolean {
-    if (this.isWindowsGenerationRuntimeUpdate()) return false;
-    if (this.isManagedSupervisedRuntimeUpdate() && !periodic) {
-      return true;
-    }
-
-    const raw = (process.env.AGLIT_AUTO_INSTALL_UPDATES || '').trim().toLowerCase();
-    if (raw === '1' || raw === 'true' || raw === 'yes') {
-      return true;
-    }
-    if (raw === '0' || raw === 'false' || raw === 'no') {
-      return false;
-    }
-    // Default: do NOT auto-install after download.
-    // This avoids unexpected app exits on unstable update channels and lets users
-    // explicitly restart when ready.
-    return false;
+  private shouldAutoInstallAfterDownload(runningInDev: boolean, _periodic = false): boolean {
+    if(runningInDev)return false;
+    const raw=(process.env.AGLIT_AUTO_INSTALL_UPDATES||'').trim().toLowerCase();
+    if(['0','false','no'].includes(raw))return false;
+    if(this.isWindowsGenerationRuntimeUpdate()&&!this.isManagedSupervisedRuntimeUpdate())return false;
+    return this.publicGithubFeedActive || this.isManagedSupervisedRuntimeUpdate() || ['1','true','yes'].includes(raw);
   }
 }
