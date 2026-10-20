@@ -72,7 +72,12 @@ closed inspection receipt, read back with a 64 KiB limit and exact size/SHA-256
 verification. Pointer releases use `--latest=false`; GitHub's global latest release
 does not control platform discovery. A newer pointer is never downgraded, and a
 same-version receipt must match exactly. Unknown or incomplete pointer state stops
-that pointer write. Replacing this one metadata asset can briefly return unavailable;
+that pointer write unless its fixed release body already contains a canonical
+desired receipt verified against the original complete version. That receipt is
+written before asset replacement and preserves the version floor. A later run can
+finish an empty draft or public pointer, or supersede it with a newer verified
+version. Unexpected asset names or invalid metadata remain rejected.
+Replacing this one metadata asset can briefly return unavailable;
 the next ordinary five-minute check retries the same fixed URL.
 
 The receipt still selects its original `v<version>` payloads and exact updater YAML.
