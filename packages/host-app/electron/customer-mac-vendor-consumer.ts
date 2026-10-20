@@ -112,19 +112,29 @@ export class CustomerMacVendorConsumer {
     if (this.signal.aborted && !options.cleanup) throw Error('Mini computer setup cancelled');
     return new Promise((resolve, reject) => {
       const child = spawn(executable, [...args], {env: this.environment(record), stdio: ['pipe','pipe','pipe']});
-      this.children.add(child); let output = Buffer.alloc(0); let failed = false; let kill: ReturnType<typeof setTimeout> | undefined;
+      this.children.add(child); let output = Buffer.alloc(0); let diagnostics = Buffer.alloc(0); let failed = false; let kill: ReturnType<typeof setTimeout> | undefined;
       const stop = () => { failed = true; if (child.exitCode === null && child.signalCode === null) child.kill('SIGTERM');
         kill ??= setTimeout(() => { if (child.exitCode === null && child.signalCode === null) child.kill('SIGKILL'); }, 1500); };
       const timer = setTimeout(stop, options.timeout ?? 30000);
       if(!options.cleanup)this.signal.addEventListener('abort', stop, {once: true});
       child.on('error', () => { failed = true; }); child.stdin.on('error', () => { failed = true; });
-      child.stderr.on('data', (chunk: Buffer) => { chunk.fill(0); });
+      child.stderr.on('data', (chunk: Buffer) => {if(diagnostics.length+chunk.length<=16384)diagnostics=Buffer.concat([diagnostics,chunk]);chunk.fill(0);});
       child.stdout.on('data', (chunk: Buffer) => {
         if (output.length + chunk.length > (options.maximum ?? 65536)) stop();
         else output = Buffer.concat([output, chunk]);
       });
       child.once('close', status => {
         clearTimeout(timer); if (kill) clearTimeout(kill); this.signal.removeEventListener('abort', stop); this.children.delete(child);
+        if(status!==0){
+          const phases=['admission','input','existing-admin','keychain-preflight','autologin-preflight','pending','guest-security','credential-rotation','ssh-trust','receipt'];
+          for(const line of diagnostics.toString('utf8').split('\n'))try{
+            const value=JSON.parse(line);
+            if(value?.kind==='aglit-customer-vendor-bootstrap-failed-v1'&&Object.keys(value).sort().join(',')==='kind,nativeStatus,phase,runtimeReady'&&
+                phases.includes(value.phase)&&value.runtimeReady===false&&(value.nativeStatus===null||Number.isSafeInteger(value.nativeStatus)))
+              console.warn(JSON.stringify(value));
+          }catch{/* Only the closed public native failure record may reach logs. */}
+        }
+        diagnostics.fill(0);
         if (failed || status === null || (!options.allowFailure && status !== 0)) { output.fill(0); reject(Error('Mini computer setup command could not finish')); }
         else resolve({status, stdout: output});
       });
