@@ -81,7 +81,7 @@ async function main() {
       continue;
     }
     const built = builds.get(platform);
-    if (platform === 'ios') run('ios', ['--upload-only', '--skip-git', '--output-dir', built.directory, ...(action === 'production' ? ['--submit-for-review', '--automatic-publication'] : ['--no-submit-for-review']), '--testflight']);
+    if (platform === 'ios') run('ios', ['--upload-only', '--skip-git', '--output-dir', built.directory, '--package-build-receipt', state, ...(action === 'testflight' ? ['--testflight-internal-only'] : []), ...(action === 'production' ? ['--submit-for-review', '--automatic-publication'] : ['--no-submit-for-review']), '--testflight']);
     else run('android', ['--android-only', '--submit-only', '--no-bump', '--skip-git', '--artifact', built.artifact, '--track', action === 'production' ? 'production' : 'internal', ...(action === 'production' ? ['--include-internal-track', '--send-for-review'] : [])]);
   }
 }

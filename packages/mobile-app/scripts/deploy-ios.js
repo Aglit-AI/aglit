@@ -2838,7 +2838,7 @@ async function verifyInternalTestFlightAvailability(tokenProvider, buildId) {
 }
 
 async function submitBuildToTestFlight(params) {
-  const { version, build, groupSelectors, submitBetaReview } = params;
+  const { version, build, groupSelectors, submitBetaReview, internalOnly = false } = params;
   if (typeof globalThis.fetch !== 'function') {
     throw new Error('TestFlight automation requires Node.js with global fetch (Node 18+).');
   }
@@ -2852,7 +2852,9 @@ async function submitBuildToTestFlight(params) {
   );
   const token = createAppStoreConnectJwt(config);
   await updateBuildExportCompliance(token, processedBuild.id);
-  const groups = await resolveBetaGroups(token, config.appId, groupSelectors);
+  const selected = await resolveBetaGroups(token, config.appId, internalOnly && !groupSelectors.length ? ['all'] : groupSelectors);
+  const groups = internalOnly ? selected.filter(group => group.attributes?.isInternalGroup === true) : selected;
+  if (internalOnly && !groups.length) throw new Error('No actual internal TestFlight group selected');
   const internalGroups = groups.filter(group => group.attributes?.isInternalGroup !== false);
   const externalGroups = groups.filter(group => group.attributes?.isInternalGroup === false);
   const hasExternalGroup = externalGroups.length > 0;
@@ -2890,7 +2892,11 @@ async function submitBuildToTestFlight(params) {
   }
 
   const authorization=await authorizePipelineRelease();
-  const internalBuildState=authorization?.submitForReview===true?await verifyInternalTestFlightAvailability(()=>createAppStoreConnectJwt(config),processedBuild.id):undefined;
+  const internalBuildState=internalOnly||authorization?.submitForReview===true?await verifyInternalTestFlightAvailability(()=>createAppStoreConnectJwt(config),processedBuild.id):undefined;
+  if (internalOnly) {
+    const linked = await ascRequest(createAppStoreConnectJwt(config), appendQuery(`/builds/${processedBuild.id}/betaGroups`, {'fields[betaGroups]':'isInternalGroup',limit:200}));
+    if (linked.links?.next || !groups.every(group => linked.data?.some(actual => actual.id === group.id && actual.attributes?.isInternalGroup === true))) throw new Error('Exact processed build is not linked to every selected internal TestFlight group');
+  }
   return {
     buildId: processedBuild.id,
     ...(internalBuildState?{internalBuildState}:{}),
@@ -3376,6 +3382,8 @@ Options:
   --testflight-groups <names-or-ids> - Comma-separated TestFlight group names or IDs
   --submit-beta-review - Submit external TestFlight build for beta review (default with --testflight)
   --no-submit-beta-review - Skip external TestFlight beta review
+  --testflight-internal-only - Require actual internal build/group availability; never submit external review
+  --package-build-receipt <path> - Bind upload/resume to saved source/IPA bytes; with --submit-only explicitly recover a previously proven successful upload
   --agentic-submit   - Fallback: use local Aglit/Computer Use to submit in App Store Connect UI
   --skip-git         - Skip git commit/tag/push
 
@@ -3434,6 +3442,11 @@ async function main() {
   if (process.env.AGLIT_IOS_RETAINED_RELEASE_RECEIPT) await authorizePipelineRelease();
   const uploadOnly = args.includes('--upload-only');
   const submitOnly = args.includes('--submit-only');
+  const packageReceipt = getArgValue(args, '--package-build-receipt');
+  const internalOnly = args.includes('--testflight-internal-only');
+  if (args.includes('--package-build-receipt') && (!packageReceipt || packageReceipt.startsWith('--'))) throw new Error('--package-build-receipt requires the exact saved receipt path');
+  if (packageReceipt && (!uploadOnly && !submitOnly || buildOnly || importedArchive || !args.includes('--skip-git'))) throw new Error('Package receipt requires an upload/distribution-only --skip-git invocation');
+  if (internalOnly && (resolveSubmitForReview(args) || args.includes('--submit-beta-review'))) throw new Error('Internal TestFlight distribution cannot submit App Store or external beta review');
   const clearSupersededReleasesOnly = args.includes('--clear-superseded-releases');
   const skipGit = args.includes('--skip-git');
   const skipVersionBump = args.includes('--skip-version-bump');
@@ -3453,8 +3466,9 @@ async function main() {
     !buildOnly &&
     process.env.IOS_SUBMIT_TESTFLIGHT !== '0' &&
     process.env.IOS_SUBMIT_TESTFLIGHT !== 'false';
+  if (internalOnly && !submitToTestFlight) throw new Error('Internal package distribution requires enabled TestFlight submission');
   const submitBetaReview =
-    !args.includes('--no-submit-beta-review') &&
+    !internalOnly && !args.includes('--no-submit-beta-review') &&
     (submitToTestFlight ||
       args.includes('--submit-beta-review') ||
       process.env.IOS_SUBMIT_BETA_REVIEW === '1');
@@ -3690,6 +3704,15 @@ async function main() {
       log(`Using current version/build: ${newVersion} (${getCurrentBuildNumber()})`);
     }
 
+    let packageUpload;
+    if (packageReceipt) {
+      if (submitOnly) ipaPath = path.join(resolveReleaseOutput({args:rawArgs,repoRoot,uploadOnly:true}), `${SCHEME}.ipa`);
+      const identity = assertExportedIpaApnsEnvironment(ipaPath);
+      packageUpload = await require('./ios-package-upload.cjs').packageUpload(packageReceipt, ipaPath, identity);
+      newVersion = identity.version;
+      newBuild = identity.build;
+    }
+
     // 3. Security scan before any upload step.
     if (!submitOnly) {
       securityScanReleaseArtifact(ipaPath);
@@ -3700,15 +3723,17 @@ async function main() {
       // Local archive, export/signing and security scanning are complete.
       // Upload and Apple processing must not occupy the shared CPU build slot.
       requestHeavyDeployLeaseRelease('local heavy work complete');
-      if (!submitOnly) {
+      if (!submitOnly && !packageUpload?.uploaded) {
+        await packageUpload?.begin();
         const finishUpload=startStage('mobile-ios','store-upload');
         let uploadedArtifact;
         try{uploadedArtifact=await uploadToAppStore(ipaPath);finishUpload('succeeded');}catch(error){finishUpload('failed');throw error;}
+        await packageUpload?.complete();
         newVersion = uploadedArtifact.version;
         newBuild = uploadedArtifact.build;
       }
       if (submitToTestFlight && submitForReview) {
-        const targets=[['testflight',()=>submitBuildToTestFlight({version:newVersion,build:newBuild??getCurrentBuildNumber(),groupSelectors:testFlightGroupSelectors,submitBetaReview})],['app-store',()=>submitAppStoreVersionForReview({version:newVersion,build:newBuild??getCurrentBuildNumber()})]];
+        const targets=[['testflight',()=>submitBuildToTestFlight({version:newVersion,build:newBuild??getCurrentBuildNumber(),groupSelectors:testFlightGroupSelectors,submitBetaReview,internalOnly})],['app-store',()=>submitAppStoreVersionForReview({version:newVersion,build:newBuild??getCurrentBuildNumber()})]];
         const executeTarget=async([target,operation])=>{
           const finish=require('../../../scripts/deploy/build-stage.cjs').startStage('mobile-ios',target==='testflight'?'testflight-distribution':'app-store-review-submission');
           try{const result=await operation();if(target==='app-store'&&(result?.alreadyComplete||!result?.submissionId||result.state==='unknown'))throw new Error('App Store target needs exact selected-build submission verification; preserve the existing review');finish('succeeded');return result;}catch(error){finish('failed');throw error;}
@@ -3726,7 +3751,7 @@ async function main() {
         fs.writeFileSync(path.join(destination,'store-targets.json'),JSON.stringify({version:newVersion,build:String(newBuild??getCurrentBuildNumber()),checkedAt:Date.now(),targets:outcomes.map((r,i)=>({target:targets[i][0],state:r.status==='fulfilled'?'submitted':'failed',...(r.status==='fulfilled'?{result:r.value}:{})}))})+'\n',{flag:'wx',mode:0o600});
         if(outcomes.some(r=>r.status==='rejected'))throw new Error('One or more Store targets failed; preserve the uploaded build and target receipts');
       } else if (submitToTestFlight) {
-        await submitBuildToTestFlight({version:newVersion,build:newBuild??getCurrentBuildNumber(),groupSelectors:testFlightGroupSelectors,submitBetaReview});
+        await submitBuildToTestFlight({version:newVersion,build:newBuild??getCurrentBuildNumber(),groupSelectors:testFlightGroupSelectors,submitBetaReview,internalOnly});
       } else if (submitForReview) {
         await submitAppStoreVersionForReview({version:newVersion,build:newBuild??getCurrentBuildNumber()});
       } else if (agenticSubmit) {

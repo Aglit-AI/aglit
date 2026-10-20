@@ -130,3 +130,11 @@ sequenceDiagram
 Remote-desktop security-key forwarding on iOS uses NFC FIDO2 keys on an NFC-capable iPhone. The key must already be registered with the website. For keys requiring a PIN, enter the PIN and tap the same key again. iPads without NFC cannot provide this capability.
 
 The iOS provider does not open Lightning accessory connections or declare UISupportedExternalAccessoryProtocols. Keep the NFC reader usage description, FIDO application identifier, and NFC tag-reading entitlement when building or regenerating native configuration. NFC-only support does not require Yubico MFi product-plan registration.
+
+### Package TestFlight retries
+
+`pnpm run deploy:testflight` distributes only to selected actual ASC internal groups and requires the exact build to be `IN_BETA_TESTING` and linked to those groups. Configured external groups do not trigger beta review from this package stage. Explicit manual external TestFlight and App Store review commands retain their existing behavior.
+
+Package uploads bind the saved `.deploy-state/mobile-app-ios-package.json` source, IPA SHA256 and native version/build to a private output-local checkpoint. An uploaded checkpoint resumes distribution without uploading again. An interrupted/unknown upload or a changed checkpoint/source/artifact holds for inspection; it is never automatically replayed.
+
+For an upload proven successful before this checkpoint existed, an operator may explicitly run the reviewed `deploy-ios.js --submit-only --skip-git --no-submit-for-review --testflight --testflight-internal-only --package-build-receipt <absolute-original-saved-receipt> --output-dir <original-artifact-directory>`. This reads the reserved native build from the admitted IPA, rather than tracked build metadata, and performs no upload. Independently review the original exact upload evidence first; ASC version/build alone does not prove IPA bytes. This mode does not create a success checkpoint, cancel external beta review, or submit production review.
