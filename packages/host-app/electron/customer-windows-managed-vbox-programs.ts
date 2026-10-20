@@ -62,10 +62,43 @@ $key=Join-Path $profile 'app-rsa-key.pem';[void](PrivateItem $key $false)
 $application=Join-Path $nativeParent 'application';[void](PrivateItem $application $true)
 $baseline=$r.baseline
 if($baseline.launcher -cne 'Aglit AI.exe' -or $baseline.sourceCommit -cnotmatch '^[a-f0-9]{40}$' -or $baseline.baselineFingerprint -cnotmatch '^[a-f0-9]{64}$'){throw 'Actual admitted native baseline required'}
-foreach($row in $baseline.files){
- $file=Join-Path $application ($row.path.Replace('/','\'));$s=PrivateItem $file $false
- if($s.Length -ne $row.bytes -or (Get-FileHash -LiteralPath $file -Algorithm SHA256).Hash.ToLowerInvariant() -cne $row.sha256){throw 'Admitted baseline bytes changed'}
+Add-Type -TypeDefinition @'
+using System;using System.IO;using System.Text;using System.Collections.Generic;using System.Runtime.InteropServices;using System.Security.AccessControl;using System.Security.Cryptography;using Microsoft.Win32.SafeHandles;
+public sealed class AglitManagedBootstrapBaseline:IDisposable {
+ [StructLayout(LayoutKind.Sequential)]struct Info{public uint Attributes;public System.Runtime.InteropServices.ComTypes.FILETIME Created,Accessed,Written;public uint Volume,HighSize,LowSize,Links,HighIndex,LowIndex;}
+ [DefaultDllImportSearchPaths(DllImportSearchPath.System32)][DllImport("kernel32.dll",CharSet=CharSet.Unicode,ExactSpelling=true,EntryPoint="CreateFileW",SetLastError=true)]static extern SafeFileHandle Open(string p,uint access,uint share,IntPtr security,uint create,uint flags,IntPtr template);
+ [DefaultDllImportSearchPaths(DllImportSearchPath.System32)][DllImport("kernel32.dll",SetLastError=true)]static extern bool GetFileInformationByHandle(SafeFileHandle h,out Info i);
+ [DefaultDllImportSearchPaths(DllImportSearchPath.System32)][DllImport("kernel32.dll",CharSet=CharSet.Unicode,ExactSpelling=true,EntryPoint="GetFinalPathNameByHandleW",SetLastError=true)]static extern uint GetFinalPathNameByHandle(SafeFileHandle h,StringBuilder b,uint n,uint flags);
+ [DefaultDllImportSearchPaths(DllImportSearchPath.System32)][DllImport("advapi32.dll")]static extern uint GetSecurityInfo(SafeFileHandle h,uint type,uint flags,out IntPtr owner,out IntPtr group,out IntPtr dacl,out IntPtr sacl,out IntPtr descriptor);
+ [DefaultDllImportSearchPaths(DllImportSearchPath.System32)][DllImport("advapi32.dll")]static extern uint GetSecurityDescriptorLength(IntPtr p);
+ [DefaultDllImportSearchPaths(DllImportSearchPath.System32)][DllImport("kernel32.dll")]static extern IntPtr LocalFree(IntPtr p);
+ sealed class Held{public string Path,Security;public SafeFileHandle Handle;public FileStream Stream;public Info Before;public bool Directory,Private;}
+ readonly string root,sid;readonly List<Held> held=new List<Held>();readonly Dictionary<string,Held> names=new Dictionary<string,Held>(StringComparer.OrdinalIgnoreCase);bool closed;
+ static void Need(bool v){if(!v)throw new IOException("Held private managed baseline required");}
+ static long Length(Info i){return ((long)i.HighSize<<32)|i.LowSize;}
+ static bool Time(System.Runtime.InteropServices.ComTypes.FILETIME a,System.Runtime.InteropServices.ComTypes.FILETIME b){return a.dwHighDateTime==b.dwHighDateTime&&a.dwLowDateTime==b.dwLowDateTime;}
+ static Info Inspect(SafeFileHandle h,string p,bool directory){Info i=default(Info);Need(!h.IsInvalid&&GetFileInformationByHandle(h,out i)&&(i.Attributes&0x400)==0&&((i.Attributes&0x10)!=0)==directory&&(directory||i.Links==1));var name=new StringBuilder(32768);uint n=GetFinalPathNameByHandle(h,name,(uint)name.Capacity,0);Need(n>4&&n<name.Capacity&&name.ToString().StartsWith(@"\\?\")&&String.Equals(name.ToString().Substring(4),p,StringComparison.OrdinalIgnoreCase));return i;}
+ static byte[] Security(SafeFileHandle h){IntPtr o,g,d,s,p;Need(GetSecurityInfo(h,1,7,out o,out g,out d,out s,out p)==0&&p!=IntPtr.Zero);try{uint n=GetSecurityDescriptorLength(p);Need(n>=20&&n<=65536);var raw=new byte[n];Marshal.Copy(p,raw,0,(int)n);return raw;}finally{LocalFree(p);}}
+ static string Hash(byte[] b){using(var h=SHA256.Create())return BitConverter.ToString(h.ComputeHash(b)).Replace("-","").ToLowerInvariant();}
+ void Access(byte[] raw,bool protectedRoot){var a=new RawSecurityDescriptor(raw,0);Need(a.Owner!=null&&a.Owner.Value==sid&&a.DiscretionaryAcl!=null&&(!protectedRoot||(a.ControlFlags&ControlFlags.DiscretionaryAclProtected)!=0));foreach(GenericAce value in a.DiscretionaryAcl){var rule=value as CommonAce;Need(rule!=null&&rule.AceQualifier==AceQualifier.AccessAllowed&&!rule.IsCallback&&rule.OpaqueLength==0&&(rule.SecurityIdentifier.Value==sid||rule.SecurityIdentifier.Value=="S-1-5-18"));}}
+ Held Keep(string p,bool directory,bool privatePath){Need(!closed&&Path.GetFullPath(p)==p&&p.IndexOf(':',2)<0);var h=Open(p,directory?0x20080u:0x80020080u,1,IntPtr.Zero,3,0x02200000,IntPtr.Zero);try{Info i=Inspect(h,p,directory);byte[] security=Security(h);if(privatePath)Access(security,String.Equals(p,root,StringComparison.OrdinalIgnoreCase));var v=new Held{Path=p,Handle=h,Before=i,Security=Hash(security),Directory=directory,Private=privatePath};if(!directory)v.Stream=new FileStream(h,FileAccess.Read,65536,false);held.Add(v);names.Add(p,v);return v;}catch{h.Dispose();throw;}}
+ void Check(Held v){Info i=Inspect(v.Handle,v.Path,v.Directory);Need(i.Volume==v.Before.Volume&&i.HighIndex==v.Before.HighIndex&&i.LowIndex==v.Before.LowIndex&&Time(i.Created,v.Before.Created));if(!v.Directory)Need(i.Attributes==v.Before.Attributes&&i.Links==v.Before.Links&&Length(i)==Length(v.Before)&&Time(i.Written,v.Before.Written));byte[] security=Security(v.Handle);Need(Hash(security)==v.Security);if(v.Private)Access(security,String.Equals(v.Path,root,StringComparison.OrdinalIgnoreCase));}
+ void Directory(string p){if(names.ContainsKey(p)){Check(names[p]);return;}Need(p.StartsWith(root+Path.DirectorySeparatorChar,StringComparison.OrdinalIgnoreCase));Directory(Path.GetDirectoryName(p));Keep(p,true,true);}
+ public AglitManagedBootstrapBaseline(string application,string runtimeSid){root=application;sid=runtimeSid;try{Need(Path.GetFullPath(root)==root);var parents=new List<string>();for(string at=root;!String.IsNullOrEmpty(at);at=Path.GetDirectoryName(at))parents.Add(at);parents.Reverse();foreach(string at in parents)Keep(at,true,String.Equals(at,root,StringComparison.OrdinalIgnoreCase));Current();}catch{Dispose();throw;}}
+ public void Pin(string p,long bytes,string sha256){Need(!closed&&bytes>=0&&System.Text.RegularExpressions.Regex.IsMatch(sha256,@"^[a-f0-9]{64}$")&&p.StartsWith(root+Path.DirectorySeparatorChar,StringComparison.OrdinalIgnoreCase)&&!names.ContainsKey(p));Check(names[root]);Directory(Path.GetDirectoryName(p));var v=Keep(p,false,true);Need(v.Stream.Length==bytes);using(var hash=SHA256.Create())Need(BitConverter.ToString(hash.ComputeHash(v.Stream)).Replace("-","").ToLowerInvariant()==sha256);Check(v);Check(names[root]);}
+ public void Current(){Need(!closed);foreach(var v in held)Check(v);}
+ public void Dispose(){if(closed)return;closed=true;for(int i=held.Count-1;i>=0;i--){if(held[i].Stream!=null)held[i].Stream.Dispose();else held[i].Handle.Dispose();}held.Clear();names.Clear();}
 }
+'@
+$baselineLease=$null
+try{
+ # The canonical extractor protects application root; its descendants inherit
+ # the private SID/SYSTEM ACL. Keep that root, paths and verified files held.
+ $baselineLease=[AglitManagedBootstrapBaseline]::new($application,$sid.Value)
+foreach($row in $baseline.files){
+ $file=Join-Path $application ($row.path.Replace('/','\'));$baselineLease.Pin($file,[long]$row.bytes,[string]$row.sha256)
+}
+$baselineLease.Current()
 $exe=Join-Path $application 'Aglit AI.exe';$node=Join-Path $application 'resources\app.asar.unpacked\dist-electron\runtime\node.exe'
 $signer=Join-Path $stage 'aglit-codex-signed-proxy.js';$s=PrivateItem $signer $false
 if($s.Length -ne $r.signer.bytes -or (Get-FileHash -LiteralPath $signer -Algorithm SHA256).Hash.ToLowerInvariant() -cne $r.signer.sha256){throw 'Reviewed managed signer required'}
@@ -91,6 +124,7 @@ function Task([string]$name,[string]$script){
  }
  return $name
 }
+$baselineLease.Current()
 $signerTask=Task ('Aglit Managed Signer '+$e.installationId) $signerLauncher
 $listener=@(Get-NetTCPConnection -LocalPort 49281 -State Listen -ErrorAction SilentlyContinue)
 if($listener.Count -eq 0){Start-ScheduledTask -TaskName $signerTask}else{if($listener.Count -ne 1){throw 'Conflicting model signer preserved'}}
@@ -101,6 +135,7 @@ $listener=@(Get-NetTCPConnection -LocalPort 49281 -State Listen -ErrorAction Sto
 if($listener.Count -ne 1){throw 'Conflicting model signer preserved'}
 $process=Get-CimInstance Win32_Process -Filter ('ProcessId='+[int]$listener[0].OwningProcess);$processOwner=Invoke-CimMethod -InputObject $process -MethodName GetOwnerSid
 if($process.ExecutablePath -ine $node -or $process.CommandLine -cne ('"'+$node+'" "'+$signer+'"') -or $processOwner.ReturnValue -ne 0 -or $processOwner.Sid -cne $sid.Value){throw 'Original native managed signer process required'}
+$baselineLease.Current()
 $appTask=Task ('Aglit Managed Employee '+$e.installationId) $launcher
 $existing=@(Get-CimInstance Win32_Process -Filter "Name='Aglit AI.exe'"|Where-Object {$_.ExecutablePath -ieq $exe})
 $started=$false
@@ -109,5 +144,7 @@ if($existing.Count -eq 0){Start-ScheduledTask -TaskName $appTask;$started=$true}
  if($supervisors.Count -ne 1){throw 'Existing guest application preserved'}
  $principal=Invoke-CimMethod -InputObject $supervisors[0] -MethodName GetOwnerSid;if($principal.ReturnValue -ne 0 -or $principal.Sid -cne $sid.Value){throw 'Existing guest application owner changed'}
 }
+$baselineLease.Current()
 [pscustomobject]@{kind='aglit-managed-windows-vbox-bootstrap-v1';deviceId=$e.deviceId;vmId=$e.vmId;sourceCommit=$baseline.sourceCommit;baselineFingerprint=$baseline.baselineFingerprint;started=$started;gatewayPreflight=$true}|ConvertTo-Json -Compress
+}finally{if($baselineLease){$baselineLease.Dispose()}}
 `;
