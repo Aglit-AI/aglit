@@ -52,8 +52,8 @@ Each package has a separate public canary repository:
 The existing stable repositories remain unchanged. Run one `pnpm run build`,
 then `pnpm run deploy:canary`, `pnpm run deploy:verify-canary`, `pnpm run deploy`,
 and `pnpm run deploy:verify-production` from the same checkout. A serial queue uses
-stages `["canary", "verify-canary", "default", "verify-production"]`; both stages verify the same
-saved source/version/platform and payload hashes without rebuilding. Direct
+stages `["canary", "verify-canary", "default", "verify-production"]`; all four stages use the same saved build,
+verifying its source/version/platform and payload hashes without rebuilding. Direct
 `release:github` calls accept `--channel canary|stable`, defaulting to stable.
 
 Canary candidates have a closed `canary-candidate-<package>-<platform>-<uuid>`
@@ -70,8 +70,9 @@ Agle squad client processes select their package's exact canary repository with
 Only that exact URL or the package's stable URL is accepted, and an absent value
 selects stable. Invalid values fail the update check rather than fall back to
 another channel. Clients keep their existing five-minute checks and update
-application safeguards. This source change does not configure clients or publish
-any release; the operator owns enabling the canary URL and advancing the stage.
+application safeguards. This source change does not configure clients, activate the native queue or publish
+any release. Once channels and required stages are configured, the queue advances
+automatically after their checks pass, unless progression is explicitly disabled.
 
 ## Required native cohort verification
 
