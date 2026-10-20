@@ -175,7 +175,7 @@ function parsePackageCdReport(text) {
         blocker.stage!=='build'&&!target.stages?.includes(blocker.stage)||!['command-failed','app-store-version-ahead','app-store-unavailable','store-rejected'].includes(blocker.reason)||
         blocker.reason==='command-failed'&&(target.stage!==blocker.stage||!timestamp(target.failedAt))||
         blocker.reason==='store-rejected'&&(target.packageName!=='@aglit-ai/mobile-app'||!target.mobileRelease?.candidate||blocker.stage!=='production')||
-        ['app-store-version-ahead','app-store-unavailable'].includes(blocker.reason)&&(target.packageName!=='@aglit-ai/mobile-app'||target.mobileRelease?.platform!=='ios'||blocker.stage!=='production'))throw Error('Invalid package CD blocker');
+        ['app-store-version-ahead','app-store-unavailable'].includes(blocker.reason)&&(target.packageName!=='@aglit-ai/mobile-app'||target.mobileRelease?.platform!=='ios'||!['build','production'].includes(blocker.stage)))throw Error('Invalid package CD blocker');
     }
     for (const key of ['sourceCommit', 'deployedCommit', 'observedCommit']) if (target[key] !== undefined && (typeof target[key] !== 'string' || !commit.test(target[key]))) throw Error('Invalid package CD commit');
     if (target.stage !== undefined && (typeof target.stage !== 'string' || !name.test(target.stage))) throw Error('Invalid package CD stage');

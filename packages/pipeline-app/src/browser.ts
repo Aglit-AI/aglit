@@ -110,7 +110,7 @@ export function pipelineBrowser(pageRoutes: PipelinePageRoute[], management: typ
     return {
       'command-failed': 'The package command failed. Its saved source and build are retained.',
       'app-store-version-ahead': 'The iOS candidate version is not newer than the App Store version.',
-      'app-store-unavailable': 'The App Store production prerequisite could not be verified.',
+      'app-store-unavailable': 'The App Store release prerequisite could not be verified.',
       'store-rejected': 'The store rejected this exact candidate.',
     }[blocker.reason];
   }

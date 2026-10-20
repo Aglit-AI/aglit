@@ -3,7 +3,7 @@
 The public Package CD target may carry a closed `blocker` with a configured stage
 and one fixed reason: `command-failed`, `app-store-version-ahead`,
 `app-store-unavailable` or `store-rejected`. Raw command errors, paths and provider responses remain
-private. App Store reasons require the exact iOS capability and production stage;
+private. App Store reasons require the exact iOS capability and build or production stage;
 an existing review is an ordinary wait rather than an error.
 
 The reader shows Blocked for failed build/deploy/workflow steps, including a
