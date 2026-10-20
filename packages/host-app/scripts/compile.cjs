@@ -14,6 +14,7 @@ function own(name){const file=require.resolve(name+'/package.json',{paths:[contr
  const lines=section?.split('\n'),at=lines?.indexOf('      '+name+':'),version=at>=0?lines.slice(at+1,at+5).find(x=>x.startsWith('        version: '))?.slice(17).split('(')[0]:undefined;
  if(!version||p.version!==version)throw Error('Exact controller importer dependency required');return require(path.dirname(real));}
 function sourceAllowed(relative){
+ if(['github-package-contract.cjs','github-package-release.schema.json','customer-installer-manifest.schema.json','customer-installer-windows-manifest.schema.json'].some(name=>relative==='scripts/deploy/'+name))return true;
  if(relative.includes('node_modules/'))return !/(@openai|@anthropic|gemini|qwen|copilot|onnx|transformers|mediapipe|better-sqlite|robotjs|sharp|cloudflared)/i.test(relative)&&!/(?:^|\/)(?:react|react-dom|postcss|tailwindcss)(?:@|\/|$)/i.test(relative);
  // The existing native credential-policy module imports this authoritative contract.
  if(relative==='packages/host-app/schema/customer-windows-guest-credential-policy.schema.json')return true;
@@ -116,7 +117,7 @@ async function build(output){
   fs.writeFileSync(path.join(app,'renderer/setup.js'),'\"use strict\";\n',{flag:'wx',mode:0o400});
   fs.writeFileSync(path.join(app,'renderer/setup.css'),css,{flag:'wx',mode:0o400});
   fs.writeFileSync(path.join(app,'renderer/index.html'),html,{flag:'wx',mode:0o400});
-  const version=JSON.parse(fs.readFileSync(path.join(controller,'package.json'))).version;if(typeof version!=='string'||!/^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/.test(version))throw Error('Native host release version required');
+  const version=process.env.AGLIT_PACKAGE_RELEASE_VERSION||JSON.parse(fs.readFileSync(path.join(controller,'package.json'))).version;if(typeof version!=='string'||!/^\d+\.\d+\.\d+$/.test(version)||version.split('.').some(part=>Number(part)>65535))throw Error('Native host release version required');
   fs.writeFileSync(path.join(app,'package.json'),JSON.stringify({name:'aglit-host-app',version,main:'controller/main.cjs',private:true,dependencies:{}}),{flag:'wx',mode:0o400});
   const paths=require('../../../scripts/deploy/customer-controller-package.schema.json').properties.files.items.properties.path.enum;
   compileStage='privacy';

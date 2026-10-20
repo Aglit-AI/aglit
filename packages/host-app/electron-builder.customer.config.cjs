@@ -20,7 +20,8 @@ const entryBytes=read(entryPath,16384),entryValue=JSON.parse(entryBytes),managed
 const baselinePath=managed?null:input('AGLIT_CUSTOMER_GUEST_BASELINE_MANIFEST'),exclusionsPath=managed?null:input('AGLIT_CUSTOMER_FLEET_PUBLIC_KEYS');
 if(managed&&[baselineInput,exclusionsInput,process.env.AGLIT_CUSTOMER_MAC_FACTORY_BUNDLE_MANIFEST,process.env.AGLIT_CUSTOMER_RESTORE_HELPER_MANIFEST,process.env.AGLIT_CUSTOMER_GUEST_RELEASE_TRUST].some(Boolean))throw Error('Managed existing-VM artifact cannot contain fresh setup resources');
 const controller=admit(input('AGLIT_CUSTOMER_CONTROLLER_BUILD'),entry.sourceCommit,repo);
-if(entry.version!==require('./package.json').version||controller.manifest.version!==entry.version)throw Error('Controller version/source differ');
+const releaseVersion=process.env.AGLIT_PACKAGE_RELEASE_VERSION||require('./package.json').version;
+if(!/^\d+\.\d+\.\d+$/.test(releaseVersion)||releaseVersion.split('.').some(part=>Number(part)>65535)||entry.version!==releaseVersion||controller.manifest.version!==entry.version)throw Error('Controller release source/version differ');
 const baselineBytes=managed?null:read(baselinePath,16384);
 const trustPath=process.env.AGLIT_CUSTOMER_GUEST_RELEASE_TRUST?input('AGLIT_CUSTOMER_GUEST_RELEASE_TRUST'):null;
 const trustBytes=trustPath?read(trustPath,16384):null;
@@ -65,7 +66,7 @@ const verifyCopied=root=>{if(managed){for(const leaf of ['customer-mac-factory.j
  for(const [name,bytes]of [['customer-host-entry.json',entryBytes],...(!managed?[['customer-guest-baseline.json',baselineBytes],['customer-fleet-public-keys.json',exclusionsBytes]]:[]),...(trustBytes?[['customer-guest-release-trust.json',trustBytes]]:[])]){const copied=read(path.join(root,name),262144);if(!copied.equals(bytes))throw Error('Packaged public controller resource differs');assertPublicHostBytes(copied);}
  verifyAsar(path.join(root,'app.asar'),controller,controllerRequire('@electron/asar'));};
 module.exports={appId:'ai.aglit.desktop',productName:'Aglit AI',copyright:defaults.copyright,forceCodeSigning:true,asar:true,asarUnpack:[],
- directories:{app:controller.app,output},files:['!node_modules{,/**/*}',{from:controller.app,to:'.',filter:controller.manifest.files.map(row=>row.path)}],
+ extraMetadata:{version:entry.version},directories:{app:controller.app,output},files:['!node_modules{,/**/*}',{from:controller.app,to:'.',filter:controller.manifest.files.map(row=>row.path)}],
  mac:{icon:defaults.mac.icon,target:defaults.mac.target,category:defaults.mac.category,hardenedRuntime:true,gatekeeperAssess:false,notarize:false,
   entitlements:path.join(__dirname,'resources/entitlements.customer-controller.plist'),entitlementsInherit:path.join(__dirname,'resources/entitlements.customer-controller.plist'),
   extendInfo:{LSUIElement:false,NSLocalNetworkUsageDescription:'Aglit connects to your mini computer on this Mac.'},
@@ -73,7 +74,7 @@ module.exports={appId:'ai.aglit.desktop',productName:'Aglit AI',copyright:defaul
    const root=path.join(fs.realpathSync(options.app),'Contents/Resources');verifyInputs();verifyCopied(root);const inherited=managed?options.ignore:factory.signingIgnore(root,options.ignore),fixed=path.join(root,'customer-restore-image');
    const builder=createRequire(controllerRequire.resolve('electron-builder/package.json'));
    await measure('app-sign',()=>builder('app-builder-lib/out/codeSign/macCodeSign').sign({...options,...(managed?{}:{ignore:file=>path.resolve(file)===fixed||inherited(file)})}));verifyCopied(root);}},
- beforePack:async()=>verifyInputs(),afterPack:async context=>{verifyInputs();verifyCopied(resources(context));},
+ beforePack:async context=>{if(context.packager.appInfo.version!==entry.version)throw Error('Packaged Host version differs');verifyInputs();},afterPack:async context=>{verifyInputs();verifyCopied(resources(context));},
  afterSign:async context=>{const root=resources(context);verifyCopied(root);const profile=process.env.APPLE_NOTARY_PROFILE;
   if(typeof profile!=='string'||! /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/.test(profile))throw Error('Existing public Keychain notary profile required');
   const appPath=path.dirname(path.dirname(root)),notary=controllerRequire('@electron/notarize');if(typeof notary.notarize!=='function')throw Error('Pinned notarization helper unavailable');

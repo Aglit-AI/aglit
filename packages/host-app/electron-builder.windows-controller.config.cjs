@@ -36,7 +36,8 @@ const entryPath=input('AGLIT_CUSTOMER_ENTRY_MANIFEST'),entryBytes=read(entryPath
 if(managed&&!signed&&!allowUnsignedManaged||!managed&&allowUnsignedManaged)throw Error('Managed existing-VM artifact requires exact native signer or explicit internal policy');
 if(managed&&process.env.ELECTRON_BUILDER_COMPRESSION_LEVEL!==undefined)throw Error('Managed Windows archive compression cannot be overridden');
 const controller=admit(input('AGLIT_CUSTOMER_CONTROLLER_BUILD'),entry.sourceCommit,repo);
-if(entry.version!==require('./package.json').version||controller.manifest.version!==entry.version)throw Error('Windows controller source/version mismatch');
+const releaseVersion=process.env.AGLIT_PACKAGE_RELEASE_VERSION||require('./package.json').version;
+if(!/^\d+\.\d+\.\d+$/.test(releaseVersion)||releaseVersion.split('.').some(part=>Number(part)>65535)||entry.version!==releaseVersion||controller.manifest.version!==entry.version)throw Error('Controller release source/version differ');
 if(managed&&[process.env.AGLIT_CUSTOMER_WINDOWS_GUEST_BASELINE_MANIFEST,process.env.AGLIT_CUSTOMER_WINDOWS_GUEST_ARCHIVE,process.env.AGLIT_CUSTOMER_FLEET_PUBLIC_KEYS,process.env.AGLIT_CUSTOMER_GUEST_RELEASE_TRUST].some(Boolean))throw Error('Managed existing-VM artifact cannot contain fresh setup resources');
 const baselinePath=managed?null:input('AGLIT_CUSTOMER_WINDOWS_GUEST_BASELINE_MANIFEST'),baselineBytes=managed?null:read(baselinePath,3*1024**2);
 const baseline=managed?null:require(path.join(controller.app,'controller/baseline-admission.cjs')).parseCustomerWindowsGuestBaseline(JSON.parse(baselineBytes));
@@ -64,10 +65,10 @@ const verifyCopied=root=>{for(const [name,,bytes]of publicResources){const copie
 module.exports={appId:'ai.aglit.desktop',productName:'Aglit AI',copyright:defaults.copyright,forceCodeSigning:signed,asar:true,asarUnpack:[],npmRebuild:false,
  // Copy managed archives without compression's per-worker memory allocation.
  ...(managed?{compression:'store'}:{}),
- directories:{app:controller.app,output},files:['!node_modules{,/**/*}',{from:controller.app,to:'.',filter:controller.manifest.files.map(v=>v.path)}],
+ extraMetadata:{version:entry.version},directories:{app:controller.app,output},files:['!node_modules{,/**/*}',{from:controller.app,to:'.',filter:controller.manifest.files.map(v=>v.path)}],
  win:{icon:defaults.win.icon,signAndEditExecutable:signed,signtoolOptions,target:[{target:'nsis',arch:['x64']},{target:'zip',arch:['x64']}],artifactName:managed?'Aglit.Managed-${version}-windows-x64.${ext}':'Aglit.Customer-${version}-windows-x64.${ext}'},
  nsis:{oneClick:true,perMachine:false,allowElevation:false,allowToChangeInstallationDirectory:false,runAfterFinish:true},
- beforePack:async()=>verifyInputs(),afterPack:async context=>{if(context.electronPlatformName!=='win32'||context.arch!==1)throw Error('Windows x64 controller target required');verifyInputs();verifyCopied(path.join(context.appOutDir,'resources'));},
+ beforePack:async context=>{if(context.packager.appInfo.version!==entry.version)throw Error('Packaged Host version differs');verifyInputs();},afterPack:async context=>{if(context.electronPlatformName!=='win32'||context.arch!==1)throw Error('Windows x64 controller target required');verifyInputs();verifyCopied(path.join(context.appOutDir,'resources'));},
  afterSign:async context=>{if(signed){const file=path.join(context.appOutDir,'Aglit AI.exe');admitWindowsSignature(file,publisher);signedAppExecutable=file;}},
  afterAllArtifactBuild:async()=>{verifyInputs();if(signed&&!signedAppExecutable)throw Error('Actual host signature proof required before installer manifest');return [await require('../../scripts/deploy/write-customer-windows-manifest.cjs').writeCustomerWindowsInstallerManifest({output,sourceCommit:entry.sourceCommit,version:entry.version,publisher,...(managed?{buildFlavor:'managed-existing-vm',allowUnsignedWindows:allowUnsignedManaged}:{}),...(signed?{appExecutable:signedAppExecutable}:{})})];},
  extraResources:publicResources.map(([to,from])=>({from,to}))};
