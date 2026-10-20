@@ -112,7 +112,13 @@ async function preserveClosedOccurrence({config,target,stateFile,nextSource,asse
   const fingerprint=files.hash(Buffer.from(JSON.stringify([target.id,state.sha,state.stage,state.failedAt,original.sha256,signature])));
   const root=path.join(config.stateDirectory,'recovery',verification?'closed-verifications':'closed-builds',target.id,fingerprint);
   for (const directory of [path.dirname(path.dirname(path.dirname(root))),path.dirname(path.dirname(root)),path.dirname(root),root]) {
-    await files.privateDirectory(directory);files.syncDirectory(path.dirname(directory));
+    if(verification && directory===path.join(config.stateDirectory,'recovery')){
+      // Existing recovery consumers share this owned parent. Its children and
+      // receipts remain private inside the already-private state directory.
+      try{fs.mkdirSync(directory,{mode:0o700});}catch(error){if(error.code!=='EEXIST')throw error;}
+      files.directory(directory);
+    }else await files.privateDirectory(directory);
+    files.syncDirectory(path.dirname(directory));
   }
   // Different newer candidates retain separate admissions of the SAME exact
   // archived failure. Stable predecessor fields permit byte-identical restarts.
