@@ -16,6 +16,7 @@ const { retryAdmission } = require('./package-cd-retry-admission.cjs');
 const { reconcilePublicApi } = require('./package-cd-public-api-reconcile.cjs');
 const dispatch = require('./package-cd-dispatcher.cjs');
 const {dispatchReservation,supportsDispatchReservation} = require('./package-cd-dispatch-reservation.cjs');
+const {runCapacityStatus}=require('./package-cd-capacity-status.cjs');
 const exec = promisify(execFile);
 let workerMode = false;
 
@@ -538,6 +539,30 @@ async function observeHead(config,target) {
     if(parts.length===2 && /^[a-f0-9]{40}$/.test(parts[0]) && parts[1]==='refs/heads/'+config.branch) return parts[0];
   } catch { /* Keep the last durable observation on a transport outage. */ }
 }
+async function reserveOrReportCapacity({config,configPath,args,reservationId,targets,watch=false,shouldStop=()=>false}) {
+  for(let attempt=0;attempt<2&&!shouldStop();attempt++) {
+    try {return await dispatchReservation({config,configPath,args,reservationId});}
+    catch(error) {
+      if(!error.capacityReason)throw error;
+      console.error(error.message);
+      const status=await runCapacityStatus({config,watch,shouldStop,publish:async()=>{
+        buildJournal=freshBuild.createBuildJournal(config.stateDirectory,true);
+        try {
+          // Capacity deferral must not stale the dashboard. This owner refreshes
+          // only gates/recovery metadata and reports existing committed state.
+          // It never observes Git, reconciles journals or admits package work.
+          await Promise.all(targets.map(async target=>{
+            const [gates]=await Promise.all([Promise.all(['build',...target.stages].map(stage=>readGate(config,target,stage))),readRecovery(config,target)]);
+            gateReports.set(target.id,gates);
+          }));
+          await publishReport(config);
+        }finally{buildJournal?.close();buildJournal=undefined;}
+      }});
+      if(!status.capacityReady)return {reserved:false,exitCode:0};
+    }
+  }
+  return {reserved:false,exitCode:0};
+}
 async function main() {
   const args=process.argv.slice(2).filter(arg=>arg!=='--'), options={};
   for(let i=0;i<args.length;i++) {
@@ -570,14 +595,14 @@ async function main() {
       process.on('SIGTERM',stopOuter);process.on('SIGINT',stopOuter);
       try {
         do {
-          const result=await dispatchReservation({config,configPath,args:args.filter(arg=>arg!=='--watch')});
+          const result=await reserveOrReportCapacity({config,configPath,args:args.filter(arg=>arg!=='--watch'),targets,watch:true,shouldStop:()=>outerStopping});
           if(result.exitCode)process.exitCode=result.exitCode;
           for(let seconds=0;seconds<config.intervalSeconds&&!outerStopping;seconds++)await new Promise(resolve=>setTimeout(resolve,1000));
         }while(!outerStopping);
       }finally{process.off('SIGTERM',stopOuter);process.off('SIGINT',stopOuter);}
       return;
     }
-    reservation=await dispatchReservation({config,configPath,args,reservationId:options['--dispatch-reserved']});
+    reservation=await reserveOrReportCapacity({config,configPath,args,reservationId:options['--dispatch-reserved'],targets});
     if(!reservation.reserved){process.exitCode=reservation.exitCode;return;}
   }
   fs.mkdirSync(config.stateDirectory,{recursive:true,mode:0o700});
