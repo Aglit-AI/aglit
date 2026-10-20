@@ -48,6 +48,20 @@ An old completed build cannot authorize a superseded source. Recovery requests
 retain their exact original source and outcome rather than adopting a newer
 commit silently.
 
+Freshness applies before a publication begins. Once an activation starts, retain
+its original running lease and record its actual receipt even if a later source
+arrives. The Public API adapter admits its four sequential Worker uploads once
+at the first write; it does not introduce a separate candidate-health or
+WebSocket drain guarantee for the hosting platform.
+
+Normal managed desktop updates start a separate generation and wait for health
+before switching the stable listener. Live Codex invocations, terminal server
+handles, connections and durable task owners retain the draining generation.
+At the two-generation limit, another rollout waits. The native Host viewer may
+reconnect during its own replacement while its guest remains running. Preserve
+these lifecycle guards when changing build scheduling; the separate unmanaged
+desktop restart path and explicit force cleanup do not share this drain contract.
+
 ```mermaid
 flowchart LR
   Source[Verified forward source comparison] --> Scope[Latest relevant source per target]
