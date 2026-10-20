@@ -94,6 +94,9 @@ if (process.env.AGLIT_GITHUB_RELEASE === '1' && process.env.AGLIT_GITHUB_RELEASE
   // Compiler caches and employee-bound control-plane schema inputs are not
   // customer runtime resources. Keep the generated client and tool schemas.
   for (const pattern of [
+    // Failed compiler staging remains diagnostic evidence, never runtime output.
+    '!dist-electron/desktop-app/_electron-tmp-*{,/**}',
+    '!dist-electron/desktop-app/_control-plane-tmp-*{,/**}',
     '!**/*.tsbuildinfo',
     '!**/schema/public-api.openapi.yaml',
     '!**/schema/pipeline-native-recovery-job.schema.json',
