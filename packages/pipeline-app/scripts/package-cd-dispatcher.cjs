@@ -194,6 +194,11 @@ function createDispatchJournal(stateDirectory) {
           database.prepare('UPDATE attempts SET source_commit = ? WHERE id = ?').run(sourceCommit,id);
           event(owner,id,'source-admitted',sourceCommit,new Date().toISOString());
         }
+        const pending = observation(row(owner).pending_id);
+        if (pending?.source_commit === sourceCommit) {
+          database.prepare('UPDATE owners SET pending_id = NULL WHERE owner = ?').run(owner);
+          event(owner,id,'pending-admitted',sourceCommit,new Date().toISOString());
+        }
       });
     },
     noteSource(owner, sourceCommit) { return this.noteActive(owner,process.env.AGLIT_PACKAGE_CD_DISPATCH_ATTEMPT,sourceCommit); },
