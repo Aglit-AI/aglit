@@ -108,6 +108,9 @@ function Stage-ManagedWindowsEmployeeRestore([string]$operationId,$hostAssets){
   $local=@(Get-NetIPAddress|ForEach-Object {$_.IPAddress});$assigned=@([Net.Dns]::GetHostAddresses($native.originalHostDns)|ForEach-Object {$_.IPAddressToString});Assert-ManagedEmployeeNeed (@($assigned|Where-Object {$local -contains $_}).Count -gt 0)
   $registry=Read-ManagedEmployeeJson (Join-Path $op 'registry.json') $sid 3 $native.registrySha256;$rows=@($registry|Where-Object {$_.deviceId -ceq $native.deviceId})
   Assert-ManagedEmployeeNeed ($rows.Count -eq 1 -and $rows[0].platform -ceq 'win' -and $rows[0].rolloutEnabled -eq $true -and $rows[0].deviceIdentity.publicKeyFingerprint -ceq $native.publicKeyFingerprint -and $rows[0].deviceIdentity.publicKey -ceq $native.devicePublicKey -and $rows[0].vmName -ceq $native.originalVmName)
+  # Public updater preference only; the pinned registry remains independent enrollment authority.
+  Assert-ManagedEmployeeNeed ($rows[0].tags -is [Array]);foreach($tag in $rows[0].tags){Assert-ManagedEmployeeNeed ($tag -is [string])}
+  $desktopReleaseChannel=if($rows[0].tags -ccontains 'canary'){'canary'}else{'stable'}
   $hostDns=if($rows[0].rolloutHostDns){$rows[0].rolloutHostDns}else{$rows[0].dns};Assert-ManagedEmployeeNeed ($hostDns -ceq $native.originalHostDns)
   $old=Read-ManagedEmployeeJson (Join-Path $managed ('host-vm-enrollment.retired-'+$native.retiredEnrollmentSha256+'.json')) $sid 3 $native.retiredEnrollmentSha256
   foreach($field in @('hostBinding','runtimeSid','deviceId','publicKeyFingerprint')){Assert-ManagedEmployeeNeed ($old.$field -ceq $native.$field)};Assert-ManagedEmployeeNeed ($old.vmId -ceq $native.originalVmId -and $old.vmName -ceq $native.originalVmName)
@@ -204,7 +207,7 @@ function Stage-ManagedWindowsEmployeeRestore([string]$operationId,$hostAssets){
   Set-ManagedEmployeeAdminFile $partial $sid;$payload=Join-Path $op 'payload.zip';[IO.File]::Move($partial,$payload);$archive=[AglitEmployeeRestoreCustody]::Read($payload,$false,$sid,3,1099511627776)
   # No completed plan is published until the exact owned read-only attachment is gone.
   if($imageProjection){$imageProjection.native.Current();$imageProjection.backing.Current();try{$imageProjection.native.Dispose()}finally{$imageProjection.backing.Dispose()};$imageProjection=$null}
-  $plan=[ordered]@{version=1;kind='aglit-managed-windows-employee-restore-plan-v1';operationId=$operationId;binding=$native;source=$s;archive=[ordered]@{sha256=$archive.sha256;bytes=$archive.bytes;entries=$all.Count;totalBytes=$restoredBytes;inventorySha256=[AglitEmployeeRestoreCustody]::Hash($inventoryBytes)};accounting=$accounting;criticalFiles=$critical.ToArray()}
+  $plan=[ordered]@{version=1;kind='aglit-managed-windows-employee-restore-plan-v1';operationId=$operationId;desktopReleaseChannel=$desktopReleaseChannel;binding=$native;source=$s;archive=[ordered]@{sha256=$archive.sha256;bytes=$archive.bytes;entries=$all.Count;totalBytes=$restoredBytes;inventorySha256=[AglitEmployeeRestoreCustody]::Hash($inventoryBytes)};accounting=$accounting;criticalFiles=$critical.ToArray()}
   $requestSha=Write-ManagedEmployeeExclusiveJson (Join-Path $op 'plan.json') $plan $sid;$guard.Current();$null=Read-ManagedEmployeeJson (Join-Path $op 'plan.json') $sid 3 $requestSha
   Remove-Item -LiteralPath (Join-Path $op 'staging.pending.json') -Force
   return [pscustomobject]@{version=1;kind='aglit-managed-windows-employee-restore-selector-v1';operationId=$operationId;requestSha256=$requestSha}

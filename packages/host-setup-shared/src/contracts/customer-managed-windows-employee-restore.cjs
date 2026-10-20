@@ -10,6 +10,7 @@ const relative=value=>{need(typeof value==='string'&&value.length>0&&value.lengt
 function parseManagedWindowsEmployeeRestoreSelector(value){
  closed(value,contract.$defs.selector.required);need(value.version===1&&value.kind===contract.$defs.selector.properties.kind.const&&uuid.test(value.operationId));hash(value.requestSha256);return Object.freeze({...value});
 }
+function parseManagedWindowsDesktopReleaseChannel(value){need(typeof value==='string'&&contract.$defs.desktopReleaseChannel.enum.includes(value));return value;}
 function source(value){
  const definition={'verified-user-tree-v1':'treeSource','verified-readonly-image-v1':'imageSource','verified-app-state-reset-v1':'resetSource'}[value?.adapter];need(definition);closed(value,contract.$defs[definition].required);need(typeof value.backupDirectoryLeaf==='string'&&typeof value.originalUserHomeLeaf==='string'&&leaf.test(value.backupDirectoryLeaf)&&leaf.test(value.originalUserHomeLeaf));relative(value.backupDirectoryLeaf);relative(value.originalUserHomeLeaf);
  for(const name of ['retirementSha256','custodyPlanSha256'])hash(value[name]);
@@ -22,6 +23,7 @@ function source(value){
  * This module validates the restoration contract, never grants enrollment authority. */
 function parseManagedWindowsEmployeeRestorePlan(value,parseNativeBinding){
  closed(value,contract.$defs.plan.required);need(typeof parseNativeBinding==='function'&&value.version===1&&value.kind===contract.$defs.plan.properties.kind.const&&uuid.test(value.operationId));
+ parseManagedWindowsDesktopReleaseChannel(value.desktopReleaseChannel);
  const binding=parseNativeBinding(value.binding);need(binding.restoreOperationId===value.operationId);source(value.source);
  closed(value.archive,contract.$defs.archive.required);hash(value.archive.sha256);hash(value.archive.inventorySha256);count(value.archive.bytes,1099511627776,1);count(value.archive.entries,1000000,4);count(value.archive.totalBytes,1099511627776,1);
  closed(value.accounting,contract.$defs.accounting.required);for(const key of Object.keys(value.accounting))count(value.accounting[key],key.endsWith('Files')?1000000:1099511627776);
@@ -65,7 +67,7 @@ function Closed($v,[string]$keys){Need ($null -ne $v -and (@($v.PSObject.Propert
 function Sha($v){return $v -is [string] -and $v -cmatch '^[a-f0-9]{64}$'}
 function Rel([string]$v){Need ($v -and $v.Length -le 2048 -and $v -cnotmatch '[\\:\x00-\x1f\x7f<>"|?*]');foreach($part in $v.Split('/')){Need ($part -and $part -cnotin @('.','..') -and $part -notmatch '[. ]$' -and $part -notmatch '^(con|prn|aux|nul|com[1-9]|lpt[1-9])(\.|$)')}}
 Closed $r 'binding,plan,tools';$b=$r.binding;$p=$r.plan
-Closed $p 'accounting,archive,binding,criticalFiles,kind,operationId,source,version'
+Closed $p 'accounting,archive,binding,criticalFiles,desktopReleaseChannel,kind,operationId,source,version';Need ($p.desktopReleaseChannel -is [string] -and $p.desktopReleaseChannel -cin @('stable','canary'))
 Need ($p.version -eq 1 -and $p.kind -ceq 'aglit-managed-windows-employee-restore-plan-v1' -and $p.operationId -cmatch '^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$' -and ($b|ConvertTo-Json -Depth 8 -Compress) -ceq ($p.binding|ConvertTo-Json -Depth 8 -Compress) -and $b.restoreOperationId -ceq $p.operationId)
 $sid=[Security.Principal.WindowsIdentity]::GetCurrent().User.Value
 Need ($sid -ceq $b.guestSid -and (Get-CimInstance Win32_ComputerSystem).Model -ceq 'VirtualBox' -and (Get-CimInstance Win32_ComputerSystemProduct).UUID.ToLowerInvariant() -ceq $b.vmId -and $b.guestHardwareId -ceq $b.vmId)
@@ -155,4 +157,4 @@ ProtectFile $completed
 Private $pending;[AglitEmployeeRestorePathLease]::RemovePending($pending,$pendingBytes);[Console]::Write([Text.Encoding]::UTF8.GetString($out))
 }finally{foreach($handle in $toolHandles){$handle.Dispose()}}
 `;
-module.exports={contract,parseManagedWindowsEmployeeRestoreSelector,parseManagedWindowsEmployeeRestorePlan,parseManagedWindowsEmployeeRestoreTools,parseManagedWindowsEmployeeRestoreResult,managedWindowsEmployeeWorkerFiles:workerFiles,managedWindowsEmployeeNodePath:nodePath,managedWindowsEmployeeRelativePath:relative,managedWindowsEmployeeGuestRestoreProgram};
+module.exports={contract,parseManagedWindowsEmployeeRestoreSelector,parseManagedWindowsDesktopReleaseChannel,parseManagedWindowsEmployeeRestorePlan,parseManagedWindowsEmployeeRestoreTools,parseManagedWindowsEmployeeRestoreResult,managedWindowsEmployeeWorkerFiles:workerFiles,managedWindowsEmployeeNodePath:nodePath,managedWindowsEmployeeRelativePath:relative,managedWindowsEmployeeGuestRestoreProgram};

@@ -25,7 +25,7 @@ import {openCustomerManagedWindowsAssets} from './customer-windows-managed-asset
 import {prepareManagedWindowsVBoxPayload,sealManagedWindowsVBoxPayload,assertManagedWindowsVBoxRestored,bootstrapManagedWindowsVBoxApplication} from './customer-windows-managed-vbox-programs';
 import {parseCustomerManagedWindowsVBoxEnrollment} from '../../host-setup-shared/src/contracts/customer-managed-windows-vbox';
 import {parseCustomerManagedWindowsPayloadSealRequest} from '../../host-setup-shared/src/contracts/customer-managed-windows-payload-seal';
-import {parseManagedWindowsEmployeeRestorePlan,parseManagedWindowsEmployeeRestoreTools,parseManagedWindowsEmployeeRestoreResult,
+import {parseManagedWindowsDesktopReleaseChannel,parseManagedWindowsEmployeeRestorePlan,parseManagedWindowsEmployeeRestoreTools,parseManagedWindowsEmployeeRestoreResult,type ManagedWindowsDesktopReleaseChannel,
  managedWindowsEmployeeGuestRestoreProgram,managedWindowsEmployeeNodePath,managedWindowsEmployeeWorkerFiles} from '../../host-setup-shared/src/contracts/customer-managed-windows-employee-restore.cjs';
 import {parseCustomerWindowsActivation,parseCustomerWindowsApplicationBootstrap,
  type CustomerWindowsActivationCheckpoint,type CustomerWindowsApplicationBootstrap} from '../../host-setup-shared/src/contracts/customer-local-setup-contract';
@@ -372,14 +372,17 @@ export class CustomerWindowsGuestRuntime {
   });
  }
  /** First managed bootstrap only. Existing VM/app/signer processes are preserved. */
- async startManagedApplication(binding:CustomerManagedWindowsVBoxBinding,signal:AbortSignal){
+ async startManagedApplication(binding:CustomerManagedWindowsVBoxBinding,signal:AbortSignal,desktopReleaseChannel:ManagedWindowsDesktopReleaseChannel){
+  desktopReleaseChannel=parseManagedWindowsDesktopReleaseChannel(desktopReleaseChannel);
   return this.managedVBox(binding,async(v,held)=>{signal=AbortSignal.any([signal,held.signal]);signal.throwIfAborted();const assets=openCustomerManagedWindowsAssets();try{
    assets.assertCurrent();const baseline=installedCustomerWindowsGuestBaseline();
    if(await this.run(assertManagedWindowsVBoxRestored,{binding:binding.enrollment},signal)!=='restored')throw Error('Actual completed employee restore required');
+   const request={binding:binding.enrollment,baseline,signer:assets.descriptor.signer,desktopReleaseChannel};
+   if(await this.run(bootstrapManagedWindowsVBoxApplication,{...request,phase:'preference'},signal)!=='configured')throw Error('Actual managed Desktop public release preference required');
    // Reuse the native sign-in policy without rewriting the sealed provisioning
    // record or accepting a changed administrator ciphertext pin.
    if(await this.run(customerWindowsGuestSignIn,{owner:v.enrollment,user:v.user,mode:'automatic',password:v.password,oldPassword:v.password,changePassword:false},signal)!=='configured')throw Error('Actual managed guest sign-in policy required');
-   const result=JSON.parse(await this.run(bootstrapManagedWindowsVBoxApplication,{binding:binding.enrollment,baseline,signer:assets.descriptor.signer},signal,15*60*1000));
+   const result=JSON.parse(await this.run(bootstrapManagedWindowsVBoxApplication,{...request,phase:'bootstrap'},signal,15*60*1000));
    if(!result||Object.keys(result).sort().join(',')!=='baselineFingerprint,deviceId,gatewayPreflight,kind,sourceCommit,started,vmId'||result.kind!=='aglit-managed-windows-vbox-bootstrap-v1'||result.deviceId!==binding.enrollment.deviceId||result.vmId!==binding.enrollment.vmId||result.sourceCommit!==baseline.sourceCommit||result.baselineFingerprint!==baseline.baselineFingerprint||typeof result.started!=='boolean'||result.gatewayPreflight!==true)throw Error('Actual ordinary managed bootstrap required');
    assets.assertCurrent();return Object.freeze(result);
   }finally{assets.close();}});
