@@ -60,6 +60,19 @@ def _packet():
     return packet['rules']
 
 
+def _member_matches(source_path, member, platform):
+    if platform not in ('mac', 'win') or type(member) is not str:
+        return False
+    root = 'Contents/Resources/app.asar.unpacked/' if platform == 'mac' else 'resources/app.asar.unpacked/'
+    if member == root + 'dist-electron/desktop-app/electron/main.js':
+        return True
+    prefix = 'packages/desktop-app/api/src/'
+    if not source_path.startswith(prefix) or not source_path.endswith('.ts'):
+        return False
+    logical = 'dist-electron/desktop-app/api/src/' + source_path[len(prefix):-3] + '.js'
+    return member in (logical, root + logical)
+
+
 class Provenance:
     def __init__(self, source, blobs):
         if (type(source) is not str or not re.fullmatch('[a-f0-9]{40}', source)
@@ -72,10 +85,11 @@ class Provenance:
         self._rules = tuple(rule for rule in _packet()
                             if rule['_snippet'] in blobs[rule['sourcePath']])
 
+    def applies(self, member, platform):
+        return any(_member_matches(rule['sourcePath'], member, platform) for rule in self._rules)
+
     def prove(self, member, body, start, end, category, platform):
-        if (platform not in ('mac', 'win') or member != (
-                'Contents/Resources/app.asar.unpacked/dist-electron/desktop-app/electron/main.js'
-                if platform == 'mac' else 'resources/app.asar.unpacked/dist-electron/desktop-app/electron/main.js')
+        if (not self.applies(member, platform)
                 or type(body) is not bytes or not 0 < len(body) <= 64 * 1024**2
                 or type(start) is not int or type(end) is not int
                 or not 0 <= start < end <= len(body)
@@ -83,7 +97,8 @@ class Provenance:
             return None
         digest = _sha(body[start:end])
         for rule in self._rules:
-            if (rule['category'] != category or rule['matchBytes'] != end - start
+            if (not _member_matches(rule['sourcePath'], member, platform)
+                    or rule['category'] != category or rule['matchBytes'] != end - start
                     or rule['matchSha256'] != digest):
                 continue
             at = start - rule['matchOffset']
