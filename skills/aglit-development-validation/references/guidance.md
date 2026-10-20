@@ -120,11 +120,18 @@ Report failures through fixed categories such as `auth_denied`, `host_unreachabl
 
 For Windows release dependencies compiled by node-gyp, set process-local
 `npm_package_config_node_gyp_devdir` to the owned task's header directory outside
-the user profile before the filtered dependency installation or rebuild. Release
-assertions can embed the header's absolute `__FILE__` path in native runtime code;
-stripping PDBs does not remove it. Exclude native compiler projects, logs and
-intermediates before ASAR creation, retain required runtime binaries, and check
-the fresh native bytes and actual packaged ASAR/unpacked output before release.
+the user profile before the filtered dependency installation or rebuild. Verify
+the effective header path in the actual node-gyp/compiler log; the environment
+value alone is not proof. PNPM 12.6.0 lifecycle execution can strip or override it.
+If installation still uses profile-local headers, preserve the previous owned
+build metadata privately and directly invoke the task's installed node-gyp with
+`rebuild --directory <owned-addon> --devdir <owned-header-directory> --jobs 1`
+under the normal resource queue wrappers, then verify the effective header path.
+Release assertions can embed the header's absolute `__FILE__` path in runtime
+code; stripping PDBs does not remove it. Keep privacy scanning strict, exclude
+native compiler projects, logs and intermediates before ASAR creation, retain
+required runtime binaries, and check the fresh native bytes and actual packaged
+ASAR/unpacked output before release.
 
 Use the smallest relevant syntax or compilation check, and targeted authenticated product or physical-device checks for native input, capture, tunnel routing, signing/TCC or runtime continuity. Report exactly what was verified. SSH transfer, signature assessment, installer completion and startup/health checks prove only those phases. They do not satisfy a requested visible end-to-end journey or video. For Download → install → fresh VM setup → account reuse → AI browser control, validate the actual product journey on the assigned device and record the requested visible steps and original successful browser action. Label partial checks and blocker recordings accurately; keep E2E/video acceptance open until the journey and recording have actually been inspected. Do not add test files or test runners. For visual changes, inspect the affected rendered surface when available; record unavailable product access without launching unrelated journeys.
 
