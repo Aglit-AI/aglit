@@ -16,6 +16,18 @@ function run(program, args, env = process.env) {
   if (result.error || result.status !== 0) throw Error(`Managed Host command failed: ${program}`);
 }
 const node = (file, args = [], env) => run(process.execPath, [path.join(root, file), ...args], env);
+function localDeviceId() {
+  // Discovery supplies only a selector; the existing installer rechecks native
+  // enrollment custody, original host/user/VM and registered public-key pins.
+  const options = { encoding: 'utf8', timeout: 12000, maxBuffer: 16384 };
+  const id = platform === 'mac'
+    ? execFileSync('/usr/bin/plutil', ['-extract', 'deviceId', 'raw', '-o', '-',
+      '/Library/Application Support/Aglit AI/managed/host-vm-enrollment.json'], options).trim()
+    : execFileSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-EncodedCommand',
+      Buffer.from("$ErrorActionPreference='Stop';$file=Join-Path ([Environment]::GetFolderPath('CommonApplicationData')) 'Aglit AI Host Controller/managed/host-vm-enrollment.json';$record=Get-Content -LiteralPath $file -Raw|ConvertFrom-Json;[Console]::Write([string]$record.deviceId)", 'utf16le').toString('base64')], options).trim();
+  if (!/^[a-f0-9]{16}$/.test(id)) throw Error('Exact existing local enrolled device ID required');
+  return id;
+}
 async function digest(file) {
   const hash = crypto.createHash('sha256');
   for await (const bytes of fs.createReadStream(file)) hash.update(bytes);
@@ -97,20 +109,22 @@ async function build(source, version) {
 async function main() {
   const [action, ...args] = process.argv.slice(2).filter(arg => arg !== '--');
   if (action === '--help' || args.includes('--help')) {
-    console.log('build: signed existing-VM Host component; deploy --device-id <registered-id> [--manifest <absolute.json>]: install prebuilt bytes locally on the original physical host. No customer publication, VM provisioning or runtime-health claim.');
+    console.log('build: signed existing-VM Host component; deploy --device-id <registered-id> or deploy-local [--manifest <absolute.json>]: install prebuilt bytes locally on the original physical host. No customer publication, VM provisioning or runtime-health claim.');
     return;
   }
-  if (!platform || !['build', 'deploy'].includes(action)) throw Error('Native Mac ARM64 or Windows x64 build/deploy required');
+  if (!platform || !['build', 'deploy', 'deploy-local'].includes(action)) throw Error('Native Mac ARM64 or Windows x64 build/deploy required');
   const options = {};
   for (let i = 0; i < args.length; i += 2) {
-    if (action !== 'deploy' || !['--device-id', '--manifest'].includes(args[i]) || options[args[i]] || !args[i + 1]) {
-      throw Error('Use deploy --device-id <id> [--manifest <absolute.json>]');
+    if (!['deploy', 'deploy-local'].includes(action) || !['--device-id', '--manifest'].includes(args[i]) ||
+        (action === 'deploy-local' && args[i] === '--device-id') || options[args[i]] || !args[i + 1]) {
+      throw Error('Use deploy --device-id <id> or deploy-local [--manifest <absolute.json>]');
     }
     options[args[i]] = args[i + 1];
   }
   if (git('status', '--porcelain', '--untracked-files=no')) throw Error('Committed source checkout required');
   const source = git('rev-parse', 'HEAD'), version = require('../package.json').version;
   if (action === 'build') return build(source, version);
+  if (action === 'deploy-local') options['--device-id'] = localDeviceId();
   const registry = JSON.parse(fs.readFileSync(path.join(root, 'packages/pipeline-app/data/managed-device-registry.json')));
   const device = registry.find(item => item.deviceId === options['--device-id']);
   if (!device || !device.rolloutEnabled || device.platform !== (platform === 'mac' ? 'mac' : 'win') ||

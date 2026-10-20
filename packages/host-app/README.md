@@ -7,6 +7,18 @@ checks and compatibility with the established installers.
 
 Build with `pnpm --filter @aglit-ai/host-app run build` (optionally append an absolute output directory). The entry point enters both canonical resource queues, selects production compilation and uses native priority 19; the frozen compiler still verifies the actual leases and source. Package Mac releases with `package:mac` through the required release queues and signing gates. The packaged application contains only the explicit compiled host closure. Fresh setup first opens the existing public Console setup route without requiring login; a network/HTTP failure displays a small static retry page. The host bundles no React renderer, CSS framework or public-api UI package. VM setup, provisioning, native account consent, guest authentication and lifecycle logic remain in the native main process. Only that exact setup main frame can invoke the fixed native setup bridge, which retains native-owner checks and account-copy consent.
 
+For an already enrolled managed host, `pnpm run build:managed` builds the signed
+Host component and `pnpm run deploy:managed-local` installs that prebuilt artifact
+on this same physical host. The local stage reads only the device selector from
+the existing canonical `host-vm-enrollment.json`: under `/Library/Application Support/Aglit AI/managed`
+on Mac, or the native Windows CommonApplicationData `Aglit AI Host Controller/managed`
+directory. Missing enrollment fails; the stage accepts no device-ID override.
+The existing registry, signature, artifact digest, native enrollment custody,
+original host/user/VM and public-key checks still gate installation. For an
+explicit selector, `deploy:managed -- --device-id <registered-id>` remains available.
+Both stages accept an optional absolute `--manifest` for the same committed build.
+Neither stage creates enrollment, changes VM identity or performs remote rollout.
+
 [VM maintenance](VM-MAINTENANCE.md) documents operator backup, restore, download and clearing commands. Fleet-specific metadata stays in Pipeline and is never included in the customer host application. These commands require explicit device-operation authorization; installing the app never triggers a backup, restore or clearing operation.
 
 The current rollout installs a pinned, publisher-verified desktop application archive into the VM. Public source repositories and Git-based guest updates are not prerequisites. The Mac archive descriptor `aglit-customer-native-guest-archive-v2` binds the app version, source revision, fingerprint, archive size and SHA-256, and Apple publisher identity without requiring a Git executable or release feed. Windows uses `aglit-customer-windows-native-archive-v2` with the same archive-only approach, retaining the exact Electron, native helper, Chrome extension and Codex executable file hashes. Legacy v1 descriptors remain readable for existing installations.
