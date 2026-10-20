@@ -14,6 +14,8 @@ It does not mark the failed verification successful. The target's old state is
 preserved until normal watched fetch/fast-forward succeeds. The newer source then
 runs a complete normal build, production deployment and verification through the
 existing gates and capacity guards. Later source changes remain coalesced.
+An explicit stop or capacity deferral before source preparation records positive
+no-work custody; an attempted fetch or fast-forward never receives that proof.
 
 Same-source readiness checks still retry the frozen verifier on normal polls.
 Native/mobile verification and Public API/Web fresh recovery contexts are outside

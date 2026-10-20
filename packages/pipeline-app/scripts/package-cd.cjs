@@ -361,7 +361,7 @@ async function release(config, target, retry, stopped, recovery = {}) {
   const pendingBuild = !pendingFetch && (['paused', 'waiting'].includes(state.phase) || retry && ['attention','build-failed'].includes(state.phase)) && state.stage === 'build';
   const resuming = !verificationSuccessor && (!pendingFetch && ['ready', 'paused', 'waiting'].includes(state.phase) || retry && ['deploying', 'attention','build-failed'].includes(state.phase));
   if (resuming && state.signature !== signature) throw Error('Restore the original build script and stage list before retrying a deployment');
-  if(verificationSuccessor && stopped())return result();
+  if(verificationSuccessor && stopped())return {...result(),metadataOnly:true};
   // Observe even idle/unaffected targets, without creating a pending release.
   state.gateObservations = await Promise.all(['build', ...target.stages].map(stage => readGate(config, target, stage)));
   if(!verificationSuccessor)await save();
@@ -381,7 +381,7 @@ async function release(config, target, retry, stopped, recovery = {}) {
   // Check before source fetch/checkout writes as well as every package command.
   try { storage.assertCapacity(storage.configuration(directory, config.stateDirectory)); }
   catch (error) {
-    if(verificationSuccessor){console.error(error.message);return result();}
+    if(verificationSuccessor){console.error(error.message);return {...result(),metadataOnly:true};}
     state.phase = 'waiting';
     state.stage = resuming ? state.stage || target.stages.find(stage => !state.completedStages?.includes(stage)) || target.stages[0] : 'build';
     if (!resuming) state.capacityBeforeFetch = true;
@@ -389,7 +389,7 @@ async function release(config, target, retry, stopped, recovery = {}) {
   }
   delete state.capacityBeforeFetch;
   if (recovery.sourceCommit && git(directory, ['rev-parse','HEAD']) !== recovery.sourceCommit) throw Error('Admitted new-build source changed');
-  if(verificationSuccessor && stopped())return result();
+  if(verificationSuccessor && stopped())return {...result(),metadataOnly:true};
   if (!resuming && !recovery.sourceCommit) {
     if(recovery.packageSourceCommit) {
       if(!/^[a-f0-9]{40}$/.test(recovery.packageSourceCommit))throw Error('Complete package dispatch source required');
@@ -697,8 +697,12 @@ async function runPass(config,targets,options,stopped,onSource,packageSourceComm
             if(!admitted)continue;
             freshOptions.packageSourceCommit=nextSource;
           }
+          const previousPackageWork=packageWorkAttempted,previousTargetWork=targetWorkAttempted;
           packageWorkAttempted=true;targetWorkAttempted=true;
-          await release(config, target, options['--retry'] === target.id, stopped, {...freshOptions,expiresAt:cliAdmission?.expiresAt,onSource});
+          const released=await release(config, target, options['--retry'] === target.id, stopped, {...freshOptions,expiresAt:cliAdmission?.expiresAt,onSource});
+          // Only the successor's explicit pre-fetch deferral proves no source
+          // preparation or package command was attempted in this release call.
+          if(released.metadataOnly===true){packageWorkAttempted=previousPackageWork;targetWorkAttempted=previousTargetWork;}
           if (currentContext.record?.status === 'active') {
             const finished=readState();
             if (finished.phase === 'idle' && finished.sha === currentContext.executionSource && finished.deployedSha === finished.sha && target.stages.every(stage=>finished.completedStages?.includes(stage))) buildJournal.finish(target.id,'completed');
