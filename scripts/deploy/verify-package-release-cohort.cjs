@@ -127,11 +127,14 @@ function guestCommand(device,connection,program){
 }
 // Fixed installed Host handoff on the original registered physical Windows
 // host. The signed/accepted-unsigned Host owns DPAPI/VBox/provider authority;
-// SSH carries a closed public selector only, never a token or tool command.
+// SSH or the original local OS session carries only the same closed selector.
 function windowsHostCommand(device,connection,selector){
- need(connection&&connection.transport==='windows-host'&&connection.physicalHost===(device.rolloutHostDns||device.dns)&&/^[A-Za-z0-9][A-Za-z0-9.-]{0,253}$/.test(connection.physicalHost)&&typeof connection.physicalHostSshUser==='string'&&/^[A-Za-z_][A-Za-z0-9._-]{0,63}$/.test(connection.physicalHostSshUser),'Existing original Windows physical-host SSH binding required');
+ const local=connection?.transport==='windows-host-local';
+ need(connection&&(local||connection.transport==='windows-host')&&connection.physicalHost===(device.rolloutHostDns||device.dns)&&/^[A-Za-z0-9][A-Za-z0-9.-]{0,253}$/.test(connection.physicalHost)&&typeof connection.physicalHostSshUser==='string'&&/^[A-Za-z_][A-Za-z0-9._-]{0,63}$/.test(connection.physicalHostSshUser),'Existing original Windows physical-host binding required');
+ if(local)need(process.platform==='win32'&&fields(connection,require('./package-windows-local-host-verification.schema.json')),'Closed original local Windows connection required');
  const encoded=Buffer.from(JSON.stringify(selector)).toString('base64url');
  const source=String.raw`$ErrorActionPreference='Stop';$ProgressPreference='SilentlyContinue'
+__LOCAL_GUARD__
 $exe=Join-Path ([Environment]::GetFolderPath('LocalApplicationData')) 'Programs\Aglit AI\Aglit AI.exe'
 $i=Get-Item -LiteralPath $exe -Force;if(($i.Attributes -band [IO.FileAttributes]::ReparsePoint)){throw 'Installed native Host required'}
 $start=[Diagnostics.ProcessStartInfo]::new();$start.FileName=$exe;$start.Arguments='--aglit-public-release-check=__SELECTOR__';$start.UseShellExecute=$false;$start.CreateNoWindow=$true;$start.RedirectStandardOutput=$true;$start.RedirectStandardError=$true
@@ -145,8 +148,22 @@ if(!$p.WaitForExit(780000)){throw 'Original release client unresolved; preserve 
 if($p.ExitCode -ne 0-or !$output.Wait(2000)-or !$errors.Wait(2000)-or $errors.Result.Length -gt 0){throw 'Original native verification unavailable'}
 [Console]::Write($output.Result)
 }finally{if($p.HasExited){$p.Dispose()}}
-`.replace('__SELECTOR__',encoded);
+`.replace('__SELECTOR__',encoded).replace('__LOCAL_GUARD__',local?String.raw`$env:PSModulePath=Join-Path ([Environment]::SystemDirectory) 'WindowsPowerShell\v1.0\Modules'
+$identity=[Security.Principal.WindowsIdentity]::GetCurrent()
+if($identity.User.Value -cnotmatch '^S-1-5-21-(\d+-){3}\d+$' -or ($identity.Name.Split('\')[-1]) -ine '${connection.physicalHostSshUser}'){throw 'Original local runtime account required'}
+$local=@(Get-NetIPAddress -ErrorAction Stop|ForEach-Object {$_.IPAddress})
+$assigned=@([Net.Dns]::GetHostAddresses('${connection.physicalHost}')|ForEach-Object {$_.IPAddressToString})
+if(!@($assigned|Where-Object {$local -contains $_}).Count){throw 'Original registered physical Windows host required'}
+`:'');
+ if(local)return ['-NoLogo','-NoProfile','-NonInteractive','-EncodedCommand',Buffer.from(source,'utf16le').toString('base64')];
  return ['-o','BatchMode=yes','-o','StrictHostKeyChecking=yes','-o','ForwardAgent=no','-o','ConnectTimeout=10','-o','ServerAliveInterval=15','-o','ServerAliveCountMax=4',connection.physicalHostSshUser+'@'+connection.physicalHost,'powershell.exe -NoLogo -NoProfile -NonInteractive -EncodedCommand '+Buffer.from(source,'utf16le').toString('base64')];
+}
+function windowsHostInvocation(device,connection,selector){
+ const args=windowsHostCommand(device,connection,selector);
+ if(connection.transport!=='windows-host-local')return {file:'ssh',args};
+ const systemRoot=process.env.SystemRoot;
+ need(typeof systemRoot==='string'&&/^[A-Za-z]:\\[^\r\n\x00]+$/.test(systemRoot),'Native Windows system directory required');
+ return {file:path.win32.join(systemRoot,'System32','WindowsPowerShell','v1.0','powershell.exe'),args};
 }
 // Runs only inside the original managed Mac. Private SDK credentials never leave it.
 async function verifyManagedMac(input){
@@ -394,7 +411,7 @@ async function main(argv=process.argv.slice(2)){
  for(const device of devices){
   if(built.platform==='win'){
   const selector={kind:'aglit-public-release-check-v1',package:packageName,channel,sourceCommit:built.source,version:built.version,receiptSha256,deviceId:device.deviceId,deviceFingerprint:device.deviceIdentity.publicKeyFingerprint};
-  let result;try{result=JSON.parse(execFileSync('ssh',windowsHostCommand(device,config.devices?.[device.deviceId],selector),{encoding:'utf8',timeout:840000,maxBuffer:1048576,stdio:['ignore','pipe','pipe']}));}catch{throw Error('Required '+device.deviceName+' native Windows verification failed/unavailable/unresolved; preserve the original Host intent and chat');}
+  let result;try{const command=windowsHostInvocation(device,config.devices?.[device.deviceId],selector);result=JSON.parse(execFileSync(command.file,command.args,{encoding:'utf8',timeout:840000,maxBuffer:1048576,stdio:['ignore','pipe','pipe']}));}catch{throw Error('Required '+device.deviceName+' native Windows verification failed/unavailable/unresolved; preserve the original Host intent and chat');}
   need(result.kind==='aglit-windows-public-release-proof-v1'&&JSON.stringify(result.selector)===JSON.stringify(selector)&&result.guest?.deviceId===selector.deviceId&&result.guest?.deviceFingerprint===selector.deviceFingerprint&&result.guest?.runtime&&result.artifact?.receipt&&JSON.stringify(parseReceipt(result.artifact.receipt))===JSON.stringify(receipt)&&result.host?.pid>1&&/^[a-f0-9]{64}$/.test(result.host.birthDigest),'Actual original Windows/public artifact proof differs');
   if(packageName==='desktop-app')need(result.guest.runtime.sourceCommit===built.source&&result.guest.runtime.version===built.version&&result.guest.runtime.fingerprint===result.artifact.buildFingerprint,'Actual Windows Desktop adoption differs');
   else need(result.host.sourceCommit===built.source&&result.host.version===built.version,'Actual Windows Host adoption differs');
@@ -426,4 +443,4 @@ async function main(argv=process.argv.slice(2)){
  try{fs.writeFileSync(fd,JSON.stringify({kind:'aglit-public-release-cohort-v1',package:packageName,channel,receipt,receiptSha256,completedAt:Date.now(),devices:results})+'\n');fs.fsyncSync(fd);}finally{fs.closeSync(fd);}fs.renameSync(temporary,output);console.log('Verified '+devices.map(d=>d.deviceName).join(', ')+': '+output);
 }
 if(require.main===module)main().catch(error=>{console.error(error.message);process.exitCode=1;});
-module.exports={managedMacSuite,managedMacChecks,completeManagedMacProof,selection,admitPublic,publicBuildIdentity,publicMacHostIdentity,macPhysicalHostCommand,readMacPhysicalHost,waitMacPhysicalHost,verificationConfigFile,guestCommand,windowsHostCommand,verifyManagedMac,main};
+module.exports={managedMacSuite,managedMacChecks,completeManagedMacProof,selection,admitPublic,publicBuildIdentity,publicMacHostIdentity,macPhysicalHostCommand,readMacPhysicalHost,waitMacPhysicalHost,verificationConfigFile,guestCommand,windowsHostCommand,windowsHostInvocation,verifyManagedMac,main};
