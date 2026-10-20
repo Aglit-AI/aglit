@@ -17,6 +17,8 @@ const { reconcilePublicApi } = require('./package-cd-public-api-reconcile.cjs');
 const dispatch = require('./package-cd-dispatcher.cjs');
 const {dispatchReservation,supportsDispatchReservation} = require('./package-cd-dispatch-reservation.cjs');
 const {runCapacityStatus,readCapacityOwnership}=require('./package-cd-capacity-status.cjs');
+const {preserveClosedFailure}=require('./package-cd-failed-build.cjs');
+const controller=require('./package-cd-controller.cjs');
 const {mobileReleaseCapability,mobileDeploymentArguments}=require('./package-cd-mobile.cjs');
 const {storeObservations}=require('./package-cd-store-observations.cjs');
 const exec = promisify(execFile);
@@ -362,7 +364,7 @@ async function release(config, target, retry, stopped, recovery = {}) {
   const sha = git(directory, ['rev-parse', 'HEAD']);
   if (!resuming && !recovery.sourceCommit && sha !== (recovery.packageSourceCommit||git(directory, ['rev-parse', 'FETCH_HEAD']))) throw Error('Dedicated checkout differs from the admitted integrated source');
   if (resuming && state.sha !== sha) throw Error('Pending deployment source changed; inspect it before retrying');
-  recovery.onSource?.(sha);
+  recovery.onSource?.(sha,target.id);
   if (!retry && state.observedSha === sha && state.signature === signature && state.phase === 'idle') return result();
   const pkg = manifest(directory, target.package, buildScript);
   state.packageName = pkg.name;
@@ -487,7 +489,7 @@ async function runPass(config,targets,options,stopped,onSource,packageSourceComm
     await publishReport(config);
       for (const originalTarget of observed) {
         if (stopped()) break;
-        let target=originalTarget;
+        let target=originalTarget,targetWorkAttempted=false;
         try {
           let currentContext=targetContext(config,originalTarget);
           let file=currentContext.stateFile;
@@ -503,7 +505,7 @@ async function runPass(config,targets,options,stopped,onSource,packageSourceComm
             const request=storedRequest(pendingRecovery),state=readState();
             const outcome=await consumeRecovery({request,target,state,signature:releaseSignature(config,target),sourceCommit:git(target.directory,['rev-parse','HEAD']),journal:recoveryJournal,readState,report,
               admit:input=>retryAdmission({...input,reconcilePublicApi}),
-              execute:(onCommand,admission)=>{packageWorkAttempted=true;return release(config,target,true,stopped,{onCommand,onSource,stage:request.stage,expiresAt:admission.expiresAt});},
+              execute:(onCommand,admission)=>{packageWorkAttempted=true;targetWorkAttempted=true;return release(config,target,true,stopped,{onCommand,onSource,stage:request.stage,expiresAt:admission.expiresAt});},
             });
             if(outcome.failed)failed=true;
             if(outcome.hold&&readState().recovery?.reason==='interrupted'){nativeHeld=true;break;}
@@ -513,14 +515,16 @@ async function runPass(config,targets,options,stopped,onSource,packageSourceComm
           if (buildRequest && (!currentContext.record || canRequeueBuild(currentContext)) && !recoveryJournal.deferred(target.id)) {
             if ((await readGate(config,target,'build')).enabled !== true || stopped()) continue;
             storage.assertCapacity(storage.configuration(target.directory,config.stateDirectory));
-            packageWorkAttempted=true;
+            packageWorkAttempted=true;targetWorkAttempted=true;
             await freshBuild.admitBuild({config,target,request:buildRequest,journal:buildJournal,signature:releaseSignature(config,target),recoveryJournal,readState,sourceCommit:packageSourceCommit,publish:()=>publishReport(config)});
             currentContext=targetContext(config,originalTarget);
             await publishReport(config);
             if (!currentContext.record) continue;
           }
           const failedBuild=readState(), requestedRecovery=recoveries.get(target.id)?.request;
-          const matchingRetry=options['--retry']===target.id || requestedRecovery && requestedRecovery.sourceCommit===failedBuild.sha && requestedRecovery.stage===failedBuild.stage && requestedRecovery.failedAt===failedBuild.failedAt;
+          const recoveryClaim=requestedRecovery&&(recoveryJournal.get(requestedRecovery.requestId)||recoveryJournal.claimed(requestedRecovery));
+          const retryPending=!recoveryClaim||['deferred','running'].includes(recoveryClaim.status)||recoveryClaim.reason==='interrupted';
+          const matchingRetry=options['--retry']===target.id || retryPending && requestedRecovery && requestedRecovery.sourceCommit===failedBuild.sha && requestedRecovery.stage===failedBuild.stage && requestedRecovery.failedAt===failedBuild.failedAt;
           if (currentContext.record?.status==='active' && failedBuild.phase==='build-failed' && !matchingRetry && workerAdmission && packageSourceCommit!==currentContext.executionSource) {
             if ((await readGate(config,target,'build')).enabled !== true || stopped()) continue;
             storage.assertCapacity(storage.configuration(target.directory,config.stateDirectory));
@@ -531,7 +535,7 @@ async function runPass(config,targets,options,stopped,onSource,packageSourceComm
             } finally {
               // Only an explicit pre-claim deferral proves no source preparation
               // was attempted. Throws and partial preparation stay conservative.
-              if(successor!==false)packageWorkAttempted=true;
+              if(successor!==false){packageWorkAttempted=true;targetWorkAttempted=true;}
             }
             currentContext=targetContext(config,originalTarget); file=currentContext.stateFile;
             await publishReport(config);
@@ -550,7 +554,7 @@ async function runPass(config,targets,options,stopped,onSource,packageSourceComm
               sourceCommit: deferred || ['attention','build-failed'].includes(state.phase) ? git(target.directory, ['rev-parse', 'HEAD']) : undefined,
               journal: recoveryJournal, readState, report,
               admit: input => retryAdmission({...input,reconcilePublicApi}),
-              execute: (onCommand, admission) => {packageWorkAttempted=true;return release(config, target, true, stopped, { ...freshOptions, onCommand, onSource, stage: request.stage, expiresAt:admission.expiresAt });},
+              execute: (onCommand, admission) => {packageWorkAttempted=true;targetWorkAttempted=true;return release(config, target, true, stopped, { ...freshOptions, onCommand, onSource, stage: request.stage, expiresAt:admission.expiresAt });},
             });
             if (result.failed) failed = true;
             if (result.hold && readState().recovery?.reason === 'interrupted') { nativeHeld=true; break; }
@@ -569,7 +573,21 @@ async function runPass(config,targets,options,stopped,onSource,packageSourceComm
           // A closed build may get a separate successor above; exact retries
           // continue only through their existing recovery admission.
           if (currentContext.record?.status==='active' && current.phase==='build-failed' && options['--retry']!==target.id) continue;
-          packageWorkAttempted=true;
+          if (current.phase==='build-failed' && options['--retry']!==target.id) {
+            // Periodic polling is not a Retry. A different integrated source
+            // starts a new ordinary cycle only after preserving exact closure.
+            const nextSource=packageSourceCommit||await observeHead(config,target);
+            if (!nextSource || nextSource===current.sha || matchingRetry || stopped() || (await readGate(config,target,'build')).enabled!==true) continue;
+            storage.assertCapacity(storage.configuration(target.directory,config.stateDirectory));
+            const admitted=await preserveClosedFailure({config,target,stateFile:file,nextSource,
+              assertOrdinaryClosedPredecessor:workerAdmission?.assertOrdinaryClosedPredecessor,serialOwner:workerAdmission?.serialOwner,
+              assertRecoveryClosed:()=>{
+                if(recoveryJournal.unresolved(target.id)||recoveryJournal.deferred(target.id))throw Error('Pending recovery retains the original failed build');
+              }});
+            if(!admitted)continue;
+            freshOptions.packageSourceCommit=nextSource;
+          }
+          packageWorkAttempted=true;targetWorkAttempted=true;
           await release(config, target, options['--retry'] === target.id, stopped, {...freshOptions,expiresAt:cliAdmission?.expiresAt,onSource});
           if (currentContext.record?.status === 'active') {
             const finished=readState();
@@ -577,6 +595,7 @@ async function runPass(config,targets,options,stopped,onSource,packageSourceComm
           }
         }
         catch (error) { failed = true; console.error(`${target.id}: ${error.message}`); if (error.nativeClosureUnconfirmed) { nativeHeld = true; break; } }
+        finally { if(!targetWorkAttempted&&!nativeHeld)workerAdmission?.noteTargetMetadataOnly?.(originalTarget.id); }
       }
 
     await publishReport(config);
@@ -590,53 +609,71 @@ async function observeHead(config,target) {
     if(parts.length===2 && /^[a-f0-9]{40}$/.test(parts[0]) && parts[1]==='refs/heads/'+config.branch) return parts[0];
   } catch { /* Keep the last durable observation on a transport outage. */ }
 }
+async function publishReadOnlyStatus(config,targets) {
+  if(workerMode||buildJournal||dispatchJournal)throw Error('Stopped controller status owner required');
+  buildJournal=freshBuild.createBuildJournal(config.stateDirectory,true);
+  try {
+    const nativeTargets=config.targets.filter(target=>!target.platform||target.platform===process.platform);
+    const ownership=readCapacityOwnership(config.stateDirectory,[...new Set(nativeTargets.map(dispatch.canonicalPackageOwner))]);
+    dispatchJournal={snapshot:owner=>({active:ownership.get(owner)})};
+    // Read committed state and fixed remote metadata only. No source fetch,
+    // journal reconciliation, target writes or package command is admitted.
+    await Promise.all(targets.map(async target=>{
+      const current=targetContext(config,target);
+      const [gates]=await Promise.all([Promise.all(['build',...target.stages].map(stage=>readGate(config,target,stage))),readRecovery(config,target),
+        freshBuild.supported(config,target)&&(!current.record||canRequeueBuild(current))?readBuildCurrent(config,target):undefined]);
+      gateReports.set(target.id,gates);
+    }));
+    await publishReport(config);
+  }finally{buildJournal?.close();buildJournal=undefined;dispatchJournal=undefined;}
+}
 async function reserveOrReportCapacity({config,configPath,args,reservationId,targets,watch=false,shouldStop=()=>false}) {
   for(let attempt=0;attempt<2&&!shouldStop();attempt++) {
     try {return await dispatchReservation({config,configPath,args,reservationId});}
     catch(error) {
       if(!error.capacityReason)throw error;
       console.error(error.message);
-      const status=await runCapacityStatus({config,watch,shouldStop,publish:async()=>{
-        buildJournal=freshBuild.createBuildJournal(config.stateDirectory,true);
-        try {
-          const nativeTargets=config.targets.filter(target=>!target.platform||target.platform===process.platform);
-          const ownership=readCapacityOwnership(config.stateDirectory,[...new Set(nativeTargets.map(dispatch.canonicalPackageOwner))]);
-          dispatchJournal={snapshot:owner=>({active:ownership.get(owner)})};
-          // Capacity deferral must not stale the dashboard. This owner refreshes
-          // only read-only queue/source metadata and existing committed state.
-          // ls-remote can keep New build available without fetching objects,
-          // moving source/refs, reconciling journals or admitting package work.
-          await Promise.all(targets.map(async target=>{
-            const current=targetContext(config,target);
-            const [gates]=await Promise.all([Promise.all(['build',...target.stages].map(stage=>readGate(config,target,stage))),readRecovery(config,target),
-              freshBuild.supported(config,target)&&(!current.record||canRequeueBuild(current))?readBuildCurrent(config,target):undefined]);
-            gateReports.set(target.id,gates);
-          }));
-          await publishReport(config);
-        }finally{buildJournal?.close();buildJournal=undefined;dispatchJournal=undefined;}
-      }});
+      const status=await runCapacityStatus({config,watch,shouldStop,publish:()=>publishReadOnlyStatus(config,targets)});
       if(!status.capacityReady)return {reserved:false,exitCode:0};
     }
   }
   return {reserved:false,exitCode:0};
 }
 async function main() {
+  let invocation;
+  try { return await runMain(value=>{invocation=value;}); }
+  finally { invocation?.close(); }
+}
+async function runMain(setInvocation) {
   const args=process.argv.slice(2).filter(arg=>arg!=='--'), options={};
   for(let i=0;i<args.length;i++) {
     const key=args[i];
     if(['--watch','--status','--plan'].includes(key)) options[key]=true;
-    else if(['--config','--target','--retry','--package-worker','--dispatch-reserved'].includes(key) && args[i+1] && !args[i+1].startsWith('--') && !Object.hasOwn(options,key)) options[key]=args[++i];
+    else if(['--config','--target','--retry','--package-worker','--dispatch-reserved','--controller-generation'].includes(key) && args[i+1] && !args[i+1].startsWith('--') && !Object.hasOwn(options,key)) options[key]=args[++i];
     else throw Error('Usage: package-cd.cjs --config <file> [--watch | --status | --plan] [--target <id>] [--retry <id>]');
   }
   if(!options['--config'])throw Error('Provide --config <file>');
   if(options['--watch']&&options['--retry'])throw Error('Retry is a one-time operator action');
   const configPath=fs.realpathSync(path.resolve(options['--config'])),config=configAt(configPath);
+  let invocation;
+  if(options['--controller-generation']) {
+    invocation=controller.validateInvocation({config,configPath,args,entryScript:__filename});
+    setInvocation(invocation);
+    args.splice(0,args.length,...invocation.args);
+    delete options['--controller-generation'];
+  }else if(process.env.AGLIT_PACKAGE_CD_CONTROLLER_INVOCATION!==undefined)throw Error('Original controller generation invocation required');
   workerMode=options['--package-worker']!==undefined;
   if(workerMode && (options['--watch']||options['--plan']||options['--status']||options['--dispatch-reserved']||!supportsDispatchReservation()))throw Error('Invalid internal package worker mode');
   if(options['--dispatch-reserved']&&!supportsDispatchReservation())throw Error('Reserved dispatch is unavailable on this platform');
   if(workerMode)dispatch.validatePackageOwner(options['--package-worker']);
   const targets=config.targets.filter(target=>(!target.platform||target.platform===process.platform)&&(!options['--target']||target.id===options['--target'])&&(!options['--retry']||target.id===options['--retry'])&&(!workerMode||dispatch.canonicalPackageOwner(target)===options['--package-worker']));
   if(!targets.length)throw Error('No matching targets on this platform');
+  // Keep the canonical four-argument LaunchAgent stable. Its source-only
+  // launcher adopts integrated controller changes after admitted work drains.
+  if(process.platform==='darwin'&&config.report?.key==='package-cd:agle'&&!invocation&&args.length===2&&args[0]==='--config'&&args[1]===configPath) {
+    const result=await controller.runController({config,configPath,args,entryScript:__filename,publishStatus:()=>publishReadOnlyStatus(config,targets)});
+    process.exitCode=result.exitCode;return;
+  }
   if(options['--plan']) { console.log(JSON.stringify(targets.map(target=>({...target,commands:[`pnpm run ${target.buildScript??'build'}`,...target.stages.map(stage=>stage==='default'?'pnpm run deploy':`pnpm run deploy:${stage}`)]})),null,2));return; }
   if(options['--status']) {
     const journal=process.platform==='darwin'?freshBuild.createBuildJournal(config.stateDirectory,true):undefined;
@@ -659,12 +696,12 @@ async function main() {
       }finally{process.off('SIGTERM',stopOuter);process.off('SIGINT',stopOuter);}
       return;
     }
-    reservation=await reserveOrReportCapacity({config,configPath,args,reservationId:options['--dispatch-reserved'],targets});
+    reservation=await reserveOrReportCapacity({config,configPath,args,reservationId:options['--dispatch-reserved'],targets,shouldStop:()=>invocation?.shouldStop()===true});
     if(!reservation.reserved){process.exitCode=reservation.exitCode;return;}
   }
   fs.mkdirSync(config.stateDirectory,{recursive:true,mode:0o700});
-  let lock,lane,workerJournal,workerBinding,dispatcher,heartbeat,stopping=false;
-  const stopped=()=>stopping||reservation?.shouldStop()===true;
+  let lock,lane,workerJournal,workerBinding,dispatcher,heartbeat,stopping=false,serialLockHeld=false;
+  const stopped=()=>stopping||reservation?.shouldStop()===true||invocation?.shouldStop()===true;
   const stop=()=>{stopping=true;};
   process.on('SIGTERM',stop);process.on('SIGINT',stop);
   try {
@@ -676,14 +713,19 @@ async function main() {
       workerJournal.attachWorker(workerBinding.owner,workerBinding.attemptId,workerBinding);
     } else {
       lock=new DatabaseSync(path.join(config.stateDirectory,'runner-lock.sqlite'));
-      try {lock.exec('BEGIN EXCLUSIVE');}catch{throw Error('Another package CD runner is active');}
+      try {lock.exec('BEGIN EXCLUSIVE');serialLockHeld=true;}catch{throw Error('Another package CD runner is active');}
     }
     if(process.platform==='darwin'&&targets.some(target=>freshBuild.supported(config,target)))buildJournal=freshBuild.createBuildJournal(config.stateDirectory);
     if(workerMode) {
       let noted=false;
       const packageSourceCommit=workerJournal.snapshot(workerBinding.owner).active.requested_source;
-      const outcome=await runPass(config,targets,options,stopped,sha=>{if(!noted){workerJournal.noteSource(workerBinding.owner,sha);noted=true;}},packageSourceCommit,
-        {assertClosedPredecessor:source=>workerJournal.assertClosedPredecessor(workerBinding.owner,workerBinding.attemptId,source)});
+      const outcome=await runPass(config,targets,options,stopped,(sha,targetId)=>{
+        workerJournal.noteTargetSource(workerBinding.owner,workerBinding.attemptId,targetId,sha);
+        if(!noted){workerJournal.noteSource(workerBinding.owner,sha);noted=true;}
+      },packageSourceCommit,
+        {assertClosedPredecessor:source=>workerJournal.assertClosedPredecessor(workerBinding.owner,workerBinding.attemptId,source),
+          assertOrdinaryClosedPredecessor:(source,targetId,failedAt)=>workerJournal.assertOrdinaryClosedPredecessor(workerBinding.owner,workerBinding.attemptId,source,targetId,failedAt),
+          noteTargetMetadataOnly:targetId=>workerJournal.noteTargetMetadataOnly(workerBinding.owner,workerBinding.attemptId,targetId)});
       // This receipt is written while the package lease is still held and only
       // after all awaited command/cleanup paths have returned. It says nothing
       // about publication success; per-target state remains authoritative.
@@ -721,7 +763,8 @@ async function main() {
       // qualified. Its existing serial runner still advances every enabled step.
       heartbeat=config.report?setInterval(()=>{if(!reportPending)void publishReport(config);},60000):undefined;
       do {
-        const result=await runPass(config,targets,options,stopped);
+        const result=await runPass(config,targets,options,stopped,undefined,undefined,
+          {serialOwner:()=>!workerMode&&serialLockHeld&&lock?.isOpen===true});
         if(result.failed)process.exitCode=1;
         if(!options['--watch'])break;
         for(let seconds=0;seconds<config.intervalSeconds&&!stopped();seconds++)await new Promise(resolve=>setTimeout(resolve,1000));
@@ -731,7 +774,7 @@ async function main() {
     if(heartbeat!==undefined)clearInterval(heartbeat);
     process.off('SIGTERM',stop);process.off('SIGINT',stop);
     try{if(dispatcher){await dispatcher.drain();await dispatcher.close();}await reportPending;}
-    finally{try{buildJournal?.close();buildJournal=undefined;dispatchJournal=undefined;workerJournal?.close();}finally{lane?.close();lock?.close();reservation?.close();}}
+    finally{try{buildJournal?.close();buildJournal=undefined;dispatchJournal=undefined;workerJournal?.close();}finally{lane?.close();serialLockHeld=false;lock?.close();reservation?.close();}}
   }
 }
 if (require.main === module) main().catch(error => { console.error(error.message); process.exitCode = 1; });
