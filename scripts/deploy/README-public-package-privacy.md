@@ -91,6 +91,22 @@ This changes normal link inputs, with no post-build stripping or scanner waiver.
 Both generated GL copies and the final signed app still require actual native
 private-path checks and the complete privacy scan.
 
+Four reviewed first-party occurrences use the fixed
+`public_owned_source_occurrences.py` helper and packet. The publisher obtains
+the lock and four complete source blobs from the exact release commit using
+authenticated GitHub tree/blob reads and independently recomputes each Git blob
+identity. Only those bytes cross the credential-free inspector's bounded stdin
+envelope. Native guest inspection reads the same immutable Git objects directly;
+it never substitutes its tooling checkout's files or follows Git replacements.
+
+An occurrence requires an exact authored-source blob hash, logical compiled
+member, complete reviewed context, category, match bytes and offset. Only the
+proven interval is masked for privacy detection; the original complete member
+is still hashed and all remaining ASCII, UTF-16 and escaped views are scanned.
+Private suffixes, altered contexts and other members retain their rejection.
+No email, domain, route prefix or compiled bundle receives a general exemption.
+Mac and Windows postprocessing admit only the two named helper/data files.
+
 Apple documents `-oso_prefix` as removal of the specified prefix from generated
 OSO paths in its [linker manual](https://github.com/apple-oss-distributions/ld64/blob/main/doc/man/man1/ld-classic.1).
 The [GYP Make generator](https://github.com/nodejs/gyp-next/blob/main/pylib/gyp/generator/make.py)
