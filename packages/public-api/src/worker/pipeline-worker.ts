@@ -1,3 +1,5 @@
+import type { KVNamespace } from '@cloudflare/workers-types';
+import { parsePackageCdReport } from '../../../pipeline-app/src/package-cd-report.cjs';
 import {parseStoreReviewNote} from './pipeline-mobile-stores';
 import { canonicalPipelinePagePath } from './pipeline-catalog';
 import { pipelineRunnerScope } from './pipeline-runner-auth';
@@ -46,6 +48,18 @@ function renderPipelinePage(c:Context){
 pipelineApp.use('*',async(c,next)=>{const url=new URL(c.req.url);if(c.req.method==='GET'&&url.hostname==='pipeline.aglit.ai'&&url.pathname!=='/pipeline'&&isPipelinePageRequest(url))return renderPipelinePage(c);return next();});
 pipelineApp.get('/pipeline/login', c => renderStandaloneSignIn(c,'Pipeline','/'));
 pipelineApp.get('/pipeline',renderPipelinePage);
+pipelineApp.get('/api/pipeline/package-cd', async c => {
+  const query = new URL(c.req.url).searchParams, key = query.get('key') ?? 'package-cd:agle';
+  if ([...query.keys()].some(name => name !== 'key') || query.getAll('key').length > 1 || !/^package-cd:[a-z0-9][a-z0-9-]{0,63}$/.test(key)) return c.json({error:'Invalid report key'},400);
+  const kv = (c.env as PipelineEnv & {SCOPED_REMOTE_DEVICES?:KVNamespace}).SCOPED_REMOTE_DEVICES;
+  if (!kv) return c.json({error:'Package status storage unavailable'},503);
+  try {
+    const text = await kv.get(key);
+    if (text === null) return c.json({report:null});
+    try { return c.json({report:parsePackageCdReport(text)}); }
+    catch { return c.json({report:null}); }
+  } catch { return c.json({error:'Package status storage unavailable'},503); }
+});
 pipelineApp.get('/api/pipeline', c => state(c,'snapshot'));
 pipelineApp.get('/api/pipeline/service-status',c=>state(c,'service-status'));
 pipelineApp.post('/api/pipeline/service-controls',async c=>{

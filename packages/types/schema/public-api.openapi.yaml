@@ -204,6 +204,33 @@ paths:
           description: Stale state or conflict
         "503":
           description: Pipeline dependency unavailable
+  /api/pipeline/package-cd:
+    get:
+      operationId: pipeline_package_cd_report
+      parameters:
+        - in: query
+          name: key
+          schema: { type: string, pattern: '^package-cd:[a-z0-9][a-z0-9-]{0,63}$', default: 'package-cd:agle' }
+      description: Last bounded package queue report; read-only, independent of historical Pipeline state.
+      security: [{ bearerAuth: [] }]
+      responses:
+        '200':
+          description: Last reported status, or null when unavailable. Report timestamps determine freshness.
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [report]
+                properties:
+                  report:
+                    anyOf:
+                      - { $ref: '#/components/schemas/PipelinePackageCdReport' }
+                      - { type: 'null', enum: [null] }
+        '400': { description: Invalid report key or unknown query input }
+        '401': { description: Authentication required }
+        '403': { description: Pipeline operator required }
+        '503': { description: Report storage unavailable }
   /api/pipeline:
     get:
       operationId: pipeline_snapshot
@@ -5901,6 +5928,38 @@ components:
         receiptDigest:
           type: string
         build: *a1
+    PipelinePackageCdReport:
+      type: object
+      additionalProperties: false
+      required: [reportedAt, intervalSeconds, targets]
+      properties:
+        reportedAt: { type: string, format: date-time, maxLength: 32 }
+        intervalSeconds: { type: integer, minimum: 15, maximum: 3600 }
+        targets:
+          type: array
+          maxItems: 32
+          items: { $ref: '#/components/schemas/PipelinePackageCdTarget' }
+    PipelinePackageCdTarget:
+      type: object
+      additionalProperties: false
+      required: [id, packageName, phase, completedStages]
+      properties:
+        id: { type: string, pattern: '^[a-z0-9][a-z0-9-]{0,63}$' }
+        packageName: { type: string, maxLength: 128, pattern: '^(?:@[a-z0-9][a-z0-9._-]*/)?[a-z0-9][a-z0-9._-]*$' }
+        phase: { type: string, enum: [not-run, idle, building, ready, deploying, build-failed, attention] }
+        sourceCommit: { type: string, pattern: '^[a-f0-9]{40}$' }
+        deployedCommit: { type: string, pattern: '^[a-f0-9]{40}$' }
+        observedCommit: { type: string, pattern: '^[a-f0-9]{40}$' }
+        stage: { type: string, pattern: '^[a-z0-9][a-z0-9-]{0,63}$' }
+        completedStages:
+          type: array
+          maxItems: 16
+          uniqueItems: true
+          items: { type: string, pattern: '^[a-z0-9][a-z0-9-]{0,63}$' }
+        startedAt: { type: string, format: date-time, maxLength: 32 }
+        completedAt: { type: string, format: date-time, maxLength: 32 }
+        failedAt: { type: string, format: date-time, maxLength: 32 }
+        checkedAt: { type: string, format: date-time, maxLength: 32 }
     PipelineSnapshot:
       type: object
       additionalProperties: false

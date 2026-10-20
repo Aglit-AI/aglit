@@ -53,6 +53,35 @@ export function pipelineBrowser(cleanupCompleted: PipelineCleanupCompleted, inde
   }
   async function command(body:Record<string,unknown>){await api('command',{...body,requestId:crypto.randomUUID()});await refresh();}
   type Snapshot=components['schemas']['PipelineSnapshot'];
+  type PackageReport=components['schemas']['PipelinePackageCdReport'];
+  let currentReport:PackageReport|null=null,currentReportAvailable=false;
+  const selectedPage=()=>pageRoutes.find(page=>cleanPaths?page.path===location.pathname:page.name===location.hash.slice(1));
+  const currentCd=(packageName?:string,targetId?:string)=>{
+    const age=currentReport?Date.now()-Date.parse(currentReport.reportedAt):Infinity;
+    const fresh=currentReportAvailable&&age>=0&&age<=Math.max(120000,(currentReport?.intervalSeconds??30)*3000);
+    const targets=currentReport?.targets.filter(target=>target.packageName===packageName&&(!targetId||target.id===targetId))??[];
+    const failed=fresh&&targets.some(target=>['build-failed','attention'].includes(target.phase));
+    const running=fresh&&targets.some(target=>['building','deploying','ready'].includes(target.phase));
+    const deployed=fresh&&targets.length>0&&targets.every(target=>target.phase==='idle'&&target.deployedCommit);
+    return {label:failed?'Blocked':running?'In progress':deployed?'Deployed':'Unknown',className:failed?'blocked':running?'running':deployed?'good':'',title:!targets.length?'No current package queue report for this package.':!fresh?'Last reported status; current progress is unknown.':targets.map(target=>target.id+' · '+target.phase+(target.stage?' · '+target.stage:'')).join('\n')};
+  };
+  function renderCurrentReport(){
+    const root=document.querySelector('#package-cd');if(!root||!pageVisible())return;
+    root.replaceChildren();append(root,element('h2','Current package releases'));
+    const page=selectedPage(),targets=currentReport?.targets.filter(target=>!page||target.packageName===page.releasePackageName)??[];
+    const age=currentReport?Date.now()-Date.parse(currentReport.reportedAt):Infinity;
+    const fresh=currentReportAvailable&&age>=0&&age<=Math.max(120000,(currentReport?.intervalSeconds??30)*3000);
+    append(root,element('p',currentReport?(fresh?'Reported ':'Last reported · current progress unknown · ')+new Date(currentReport.reportedAt).toLocaleString():'Status unknown · no package queue report is available.','muted'));
+    if(!targets.length&&currentReport)append(root,element('p','No package queue target is reported for this page.','muted'));
+    for(const target of targets){
+      const row=element('article',undefined,'resource'),cd=currentCd(target.packageName,target.id);
+      append(row,element('strong',target.packageName),statusBadge(cd.label,'status '+cd.className),element('p',(fresh?'':'Last reported · ')+target.phase+(target.stage?' · '+target.stage:'')),element('p','Source · '+(target.sourceCommit?.slice(0,12)||'Unknown')+' · Last deployed · '+(target.deployedCommit?.slice(0,12)||'Unknown'),'mono'));
+      if(target.completedAt)append(row,element('small','Last deployment completed '+new Date(target.completedAt).toLocaleString()));
+      append(root,row);
+    }
+    const badge=document.querySelector<HTMLElement>('#cd-badge');if(badge){badge.hidden=!page;if(page){const cd=currentCd(page.releasePackageName);badge.className='status cd-badge '+cd.className;badge.textContent=cd.label;badge.title=cd.title;}}
+    for(const row of document.querySelectorAll<HTMLElement>('[data-release-package]')){const badge=row.querySelector<HTMLElement>('.cd-badge');if(badge){const cd=currentCd(row.dataset.releasePackage);badge.className='status cd-badge '+cd.className;badge.textContent=cd.label;badge.title=cd.title;}}
+  }
   type ServiceStatus=components['schemas']['PipelineDeviceServiceStatus'];
   function renderService(service?:ServiceStatus){
     if(!service||!pageVisible())return;
@@ -117,11 +146,13 @@ export function pipelineBrowser(cleanupCompleted: PipelineCleanupCompleted, inde
     if(!pageActive||document.visibilityState!=='visible')return;
     const startedRevision=actionRevision;
     syncState.textContent='Updating…';syncState.dataset.state='loading';
+    const reportRead=api('packageCd').then(value=>{currentReport=(value as {report:PackageReport|null}).report;currentReportAvailable=true;renderCurrentReport();}).catch(()=>{currentReportAvailable=false;renderCurrentReport();});
     let data:Snapshot;let source:Source|null;
     try{[data,source]=await Promise.all([api('snapshot') as Promise<Snapshot>,commits(forceCommits)]);}
-    catch(error){if(!pageVisible()||error instanceof DOMException&&error.name==='AbortError')return;try{renderService(await api('serviceStatus') as ServiceStatus);}catch{}syncState.textContent='Update failed · Retry refresh';syncState.dataset.state='error';throw error;}
+    catch(error){await reportRead;if(!pageVisible()||error instanceof DOMException&&error.name==='AbortError')return;try{renderService(await api('serviceStatus') as ServiceStatus);}catch{}syncState.textContent='Historical view update failed · Retry refresh';syncState.dataset.state='error';throw error;}
     if(!pageVisible())return;
     if(startedRevision!==actionRevision){syncState.textContent='Update pending';return;}
+    await reportRead;
     renderService(data.service);
     const hostBuildProducer=(deviceId:string,sha:string)=>{
       const device=data.teams.flatMap(team=>team.devices).find(d=>d.deviceId===deviceId);
@@ -214,19 +245,19 @@ export function pipelineBrowser(cleanupCompleted: PipelineCleanupCompleted, inde
     document.querySelector('#pipeline-title')!.textContent=selectedFlow?.name||'Pipelines';
     const cdBadge=document.querySelector<HTMLElement>('#cd-badge')!;
     cdBadge.hidden=!selectedFlow;
-    if(selectedFlow){const cd=flowCd(selectedFlow);cdBadge.className='status cd-badge '+(cd.blocked?'blocked':'good');cdBadge.textContent=cd.blocked?'Blocked':'Continuous Deployment';cdBadge.title=cd.title;}
+    if(selectedFlow){const cd=currentCd(selectedPage()?.releasePackageName);cdBadge.className='status cd-badge '+cd.className;cdBadge.textContent=cd.label;cdBadge.title=cd.title;}
     if(!selectedFlow){
       sourceRoot.setAttribute('hidden','');
       (document.querySelector('#history') as HTMLElement).hidden=true;
       const list=element('nav',undefined,'pipeline-list');list.setAttribute('aria-label','Pipelines');
-      for(const flow of packages){const link=element('a',undefined,'list-row');link.href=cleanPaths?(pageRoutes.find(page=>page.name===flow.name)?.path||'/'):'https://pipeline.aglit.ai'+(pageRoutes.find(page=>page.name===flow.name)?.path||'/');const arrow=element('span','→','list-arrow');arrow.setAttribute('aria-hidden','true');const cd=flowCd(flow),badge=statusBadge(cd.blocked?'Blocked':'Continuous Deployment','status cd-badge '+(cd.blocked?'blocked':'good'));badge.title=cd.title;const copy=element('span',undefined,'pipeline-copy');append(copy,element('strong',flow.name));const description=pageRoutes.find(page=>page.name===flow.name)?.description;if(description){const summary=element('small',description,'pipeline-description');summary.title=description;append(copy,summary);}append(link,copy,badge,arrow);append(list,link);}
+      for(const flow of packages){const link=element('a',undefined,'list-row');link.href=cleanPaths?(pageRoutes.find(page=>page.name===flow.name)?.path||'/'):'https://pipeline.aglit.ai'+(pageRoutes.find(page=>page.name===flow.name)?.path||'/');const arrow=element('span','→','list-arrow');arrow.setAttribute('aria-hidden','true');const releasePackageName=pageRoutes.find(page=>page.name===flow.name)?.releasePackageName;link.dataset.releasePackage=releasePackageName||'';const cd=currentCd(releasePackageName),badge=statusBadge(cd.label,'status cd-badge '+cd.className);badge.title=cd.title;const copy=element('span',undefined,'pipeline-copy');append(copy,element('strong',flow.name));const description=pageRoutes.find(page=>page.name===flow.name)?.description;if(description){const summary=element('small',description,'pipeline-description');summary.title=description;append(copy,summary);}append(link,copy,badge,arrow);append(list,link);}
       append(root,list);
       finishRender();return;
     }
-    sourceRoot.removeAttribute('hidden');const back=element('a','← All pipelines','back') as HTMLAnchorElement;back.href=cleanPaths?'/':'https://pipeline.aglit.ai/';append(root,back);
+    sourceRoot.removeAttribute('hidden');append(root,element('h2','Historical Pipeline controls and executions'),element('p','These retained policies and execution records belong to the previous Pipeline. They do not govern or prove the current package queue release.','muted'));const back=element('a','← All pipelines','back') as HTMLAnchorElement;back.href=cleanPaths?'/':'https://pipeline.aglit.ai/';append(root,back);
     for(const flow of selectedFlow?[selectedFlow]:[]){
       const row=element('section',undefined,'flow');const heading=element('div',undefined,'flow-title');append(heading,element('h2',flow.name),element('span',flow.id==='desktop'?'Device canary → managed teams + customer installers':'Independent release flow'));append(row,heading);
-      const stages=element('div',undefined,'stages');append(stages,sourceRoot);append(row,stages);append(root,row);
+      const historical=flowCd(flow);append(heading,statusBadge(historical.blocked?'Historical · Blocked':'Historical policies','status '+(historical.blocked?'blocked':'')));heading.lastElementChild!.setAttribute('title',historical.title);const stages=element('div',undefined,'stages');append(stages,sourceRoot);append(row,stages);append(root,row);
       for(const channel of ['canary','production'] as const){
         const policy=data.policies?.find(p=>p.flowId===flow.id&&p.channel===channel)||{flowId:flow.id,channel,revision:0,deployEnabled:false,rollbackEnabled:false,autoRollbackEnabled:false,autoDeployEnabled:false,steps:[],approvals:[]};
         const disabled=stageDisabled(flow,channel);
@@ -563,7 +594,7 @@ export function pipelineBrowser(cleanupCompleted: PipelineCleanupCompleted, inde
         append(panel,element('p','Enable “Automatically release changed packages” in each guest desktop transition. Manual QA, release windows, native approvals and unqualified builders remain visible blockers. No enrolled device or legacy installation is counted as a completed rollout.','muted'));append(row,panel);
       }
     }
-    const history=document.querySelector<HTMLDetailsElement>('#history')!;const historyWasOpen=history.open;const openJobs=new Set(Array.from(history.querySelectorAll<HTMLDetailsElement>('details[open]')).map(d=>d.dataset.jobId));history.replaceChildren(element('summary','Recent '+selectedFlow.name+' executions'));history.open=historyWasOpen;
+    const history=document.querySelector<HTMLDetailsElement>('#history')!;const historyWasOpen=history.open;const openJobs=new Set(Array.from(history.querySelectorAll<HTMLDetailsElement>('details[open]')).map(d=>d.dataset.jobId));history.replaceChildren(element('summary','Historical '+selectedFlow.name+' executions'));history.open=historyWasOpen;
     const packageJobs=selectedFlow.id==='desktop'?desktopJobs:observedJobs.filter(j=>j.flowId===selectedFlow.id);
     const packageJobIds=new Set(packageJobs.map(j=>j.id));
     const historyJobs=[...packageJobs,...observedJobs.filter(j=>(!!j.workflowForDeploy&&packageJobIds.has(j.workflowForDeploy))||(j.action==='reconcile'&&!!j.targetJobId&&packageJobIds.has(j.targetJobId)))].filter((j,i,jobs)=>jobs.findIndex(other=>other.id===j.id)===i).sort((a,b)=>b.createdAt-a.createdAt);
