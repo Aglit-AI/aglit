@@ -68,6 +68,7 @@ CODEX_WINDOWS_PROVENANCE = None
 SOURCE_LOCK_BYTES = None
 OWNED_SOURCE_PROVENANCE = None
 API_ROUTE_PROVENANCE = None
+TECHNICAL_LITERAL_PROVENANCE = None
 PUBLIC_BYTE_RANGES = {}
 OWNED_SOURCE_PATHS = (
     'packages/desktop-app/api/src/services/tool/shared/tool-git.ts',
@@ -76,6 +77,14 @@ OWNED_SOURCE_PATHS = (
     'packages/desktop-app/electron/main.ts',
     'packages/types/schema/api.openapi.yaml',
     'packages/types/schema/public-api.openapi.yaml',
+    'packages/desktop-app/api/src/middleware/remote-api-access-security-middleware.ts',
+    'packages/desktop-app/api/src/routers/workspaces-router.ts',
+    'packages/desktop-app/api/src/services/chat/invitation-email-sender.ts',
+    'packages/desktop-app/api/src/services/core/auto-updater-service.ts',
+    'packages/desktop-app/api/src/services/provider/model-proxy-token.ts',
+    'packages/desktop-app/api/src/services/task/task-email-relay-service.ts',
+    'packages/types/src/i18n/translations/en.ts',
+    'packages/types/src/social-links.ts',
 )
 PUBLIC_BYTE_PREFIXES = {}
 NATIVE_ELICITATION_CONTRACT = None
@@ -131,12 +140,13 @@ def read_source_input(raw, source):
 
 def configure_source(source, lock_bytes=None, owned_blobs=None):
     """Bind npm proof to the actual release source, never the verifier's lock."""
-    global NPM_PROVENANCE, CODEX_WINDOWS_PROVENANCE, SOURCE_LOCK_BYTES, OWNED_SOURCE_PROVENANCE, API_ROUTE_PROVENANCE
+    global NPM_PROVENANCE, CODEX_WINDOWS_PROVENANCE, SOURCE_LOCK_BYTES, OWNED_SOURCE_PROVENANCE, API_ROUTE_PROVENANCE, TECHNICAL_LITERAL_PROVENANCE
     NPM_PROVENANCE = None
     CODEX_WINDOWS_PROVENANCE = None
     SOURCE_LOCK_BYTES = None
     OWNED_SOURCE_PROVENANCE = None
     API_ROUTE_PROVENANCE = None
+    TECHNICAL_LITERAL_PROVENANCE = None
     PUBLIC_BYTE_PREFIXES.clear()
     PUBLIC_BYTE_RANGES.clear()
     need(isinstance(source, str) and re.fullmatch('[a-f0-9]{40}', source), 'source-lock-proof')
@@ -163,15 +173,26 @@ def configure_source(source, lock_bytes=None, owned_blobs=None):
         except Exception:
             raise Rejected('source-blob-proof') from None
     route_provenance = None
-    if owned_blobs is not None and all(name in owned_blobs for name in OWNED_SOURCE_PATHS[4:]):
+    if owned_blobs is not None and all(name in owned_blobs for name in OWNED_SOURCE_PATHS[4:6]):
         try:
             spec = importlib.util.spec_from_file_location('release_public_api_routes',
                 pathlib.Path(__file__).with_name('public_api_route_provenance.py'))
             module = importlib.util.module_from_spec(spec)
             spec.loader.exec_module(module)
-            route_provenance = module.Provenance(source, {name: owned_blobs[name] for name in OWNED_SOURCE_PATHS[4:]})
+            route_provenance = module.Provenance(source, {name: owned_blobs[name] for name in OWNED_SOURCE_PATHS[4:6]})
         except Exception:
             raise Rejected('source-api-route-proof') from None
+    technical_provenance = None
+    if owned_blobs is not None and all(name in owned_blobs for name in OWNED_SOURCE_PATHS):
+        try:
+            spec = importlib.util.spec_from_file_location('release_public_technical_literals',
+                pathlib.Path(__file__).with_name('public_technical_literal_provenance.py'))
+            module = importlib.util.module_from_spec(spec)
+            spec.loader.exec_module(module)
+            technical_provenance = module.Provenance(source, {name: owned_blobs[name] for name in module.SOURCE_PATHS})
+        except Exception:
+            raise Rejected('source-technical-literal-proof') from None
+    TECHNICAL_LITERAL_PROVENANCE = technical_provenance
     API_ROUTE_PROVENANCE = route_provenance
     NPM_PROVENANCE = npm_provenance
     SOURCE_LOCK_BYTES = lock_bytes
@@ -202,6 +223,9 @@ def inspect_owned_entry(name, stream, length):
             if proof is None and API_ROUTE_PROVENANCE is not None:
                 proof = API_ROUTE_PROVENANCE.prove(logical, body, found.start(), found.end(),
                                                    category, TARGET_PLATFORM)
+            if proof is None and TECHNICAL_LITERAL_PROVENANCE is not None:
+                proof = TECHNICAL_LITERAL_PROVENANCE.prove(logical, body, found.start(), found.end(),
+                                                           category, TARGET_PLATFORM)
             if proof:
                 ranges.append((found.start(), found.end()))
     digest = scan_stream(io.BytesIO(body), length, public_ranges=ranges)

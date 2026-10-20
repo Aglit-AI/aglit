@@ -108,6 +108,14 @@ function sourceInspectionInput(source) {
     'packages/desktop-app/electron/main.ts',
     'packages/types/schema/api.openapi.yaml',
     'packages/types/schema/public-api.openapi.yaml',
+    'packages/desktop-app/api/src/middleware/remote-api-access-security-middleware.ts',
+    'packages/desktop-app/api/src/routers/workspaces-router.ts',
+    'packages/desktop-app/api/src/services/chat/invitation-email-sender.ts',
+    'packages/desktop-app/api/src/services/core/auto-updater-service.ts',
+    'packages/desktop-app/api/src/services/provider/model-proxy-token.ts',
+    'packages/desktop-app/api/src/services/task/task-email-relay-service.ts',
+    'packages/types/src/i18n/translations/en.ts',
+    'packages/types/src/social-links.ts',
   ];
   const owned=Object.fromEntries(paths.map(name=>[name,sourceBlob(source,name,2*1024**2).toString('base64')]));
   const input=JSON.stringify({kind:'aglit-release-inspection-sources-v1',sourceCommit:source,lock:sourceLock(source).toString('base64'),owned});
