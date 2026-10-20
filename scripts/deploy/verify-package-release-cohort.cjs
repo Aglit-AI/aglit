@@ -4,6 +4,7 @@
 const fs=require('node:fs'),path=require('node:path'),crypto=require('node:crypto');
 const {execFileSync}=require('node:child_process');
 const {parseReceipt,publicReleaseUrl}=require('./github-package-contract.cjs');
+const {computeBuildIdentity}=require('../../packages/desktop-app/scripts/utils/build-info-fingerprint.js');
 const root=path.resolve(__dirname,'../..');
 const need=(value,message)=>{if(!value)throw Error(message);};
 const digest=value=>crypto.createHash('sha256').update(value).digest('hex');
@@ -23,6 +24,30 @@ function admitPublic(packageName,built,value){
  need(receipt.package===packageName&&receipt.platform===built.platform&&receipt.sourceCommit===built.source&&receipt.version===built.version,'Published package source/version/platform differs from saved build');
  need(JSON.stringify(receipt.assets.map(({name,size,sha256})=>({name,size,sha256})))===JSON.stringify(built.assets),'Published package bytes differ from saved build');
  return receipt;
+}
+function publicBuildIdentity(built,receipt){
+ need(receipt.package==='desktop-app'&&receipt.platform==='mac'&&typeof built.directory==='string'&&path.isAbsolute(built.directory),'Actual public Mac Desktop artifact required');
+ const asset=receipt.assets.find(row=>row.name.endsWith('.zip'));
+ need(asset&&built.assets.some(row=>row.name===asset.name&&row.size===asset.size&&row.sha256===asset.sha256),'Exact inspected public ZIP required');
+ const file=path.join(built.directory,asset.name),stat=fs.lstatSync(file);
+ const stamp=s=>[s.dev,s.ino,s.size,s.mtimeMs,s.ctimeMs,s.mode,s.nlink].join(':');
+ need(stat.isFile()&&!stat.isSymbolicLink()&&stat.nlink===1&&stat.size===asset.size&&stat.size>0&&stat.size<=8*1024**3&&fs.realpathSync(file)===file,'Original regular public ZIP required');
+ const fd=fs.openSync(file,fs.constants.O_RDONLY|(fs.constants.O_NOFOLLOW||0)|(fs.constants.O_NONBLOCK||0));
+ try{
+  need(stamp(fs.fstatSync(fd))===stamp(stat),'Public ZIP changed before inspection');
+  const hash=crypto.createHash('sha256'),buffer=Buffer.alloc(128*1024);let total=0,count;
+  while((count=fs.readSync(fd,buffer,0,buffer.length,null))){total+=count;need(total<=asset.size,'Public ZIP grew');hash.update(buffer.subarray(0,count));}
+  need(total===asset.size&&hash.digest('hex')===asset.sha256,'Public ZIP bytes differ from inspected receipt');
+  // The fixed reader inherits this same held occurrence; no artifact path, code,
+  // installed metadata or caller-asserted fingerprint supplies the build identity.
+  const bytes=execFileSync('python3',['-I','-B',path.join(__dirname,'read-public-release-build-info.py')],{stdio:['ignore','pipe','pipe',fd],timeout:120000,maxBuffer:1024*1024});
+  need(stamp(fs.fstatSync(fd))===stamp(stat)&&stamp(fs.lstatSync(file))===stamp(stat)&&fs.realpathSync(file)===file,'Public ZIP changed during identity inspection');
+  const info=JSON.parse(bytes.toString('utf8')),seen=new Set();
+  need(info.gitCommit===receipt.sourceCommit&&info.version===receipt.version&&info.dirty===false&&/^[a-f0-9]{64}$/.test(info.fingerprint)&&Array.isArray(info.files)&&info.files.length>0&&info.files.length<=50000,'Actual public source/version/build manifest differs');
+  for(const row of info.files){need(row&&typeof row.path==='string'&&row.path.length>0&&row.path.length<=2048&&!seen.has(row.path)&&/^[a-f0-9]{64}$/.test(row.sha256)&&Number.isSafeInteger(row.bytes)&&row.bytes>=0,'Actual public runtime file identity required');seen.add(row.path);}
+  need(computeBuildIdentity(info).fingerprint===info.fingerprint&&info.buildId===info.fingerprint.slice(0,12),'Public build manifest identity differs');
+  return Object.freeze({zipName:asset.name,zipBytes:asset.size,zipSha256:asset.sha256,buildInfoSha256:digest(bytes),buildFingerprint:info.fingerprint});
+ }finally{fs.closeSync(fd);}
 }
 function privateJson(file){
  const s=fs.lstatSync(file);need(s.isFile()&&!s.isSymbolicLink()&&s.nlink===1&&s.size>0&&s.size<=1048576&&fs.realpathSync(file)===path.resolve(file),'Bounded original operator file required');
@@ -86,6 +111,7 @@ async function verifyManagedMac(input){
   const health=await request('/health',undefined,new URL('http://127.0.0.1:'+g.mainPort)),b=health.buildInfo;
   need(health.status==='ok'&&health.generationId===g.id&&b?.gitCommit===row.gitCommit&&b.dirty===false&&/^[a-f0-9]{64}$/.test(b.fingerprint),'Actual serving build identity differs');
   const value={generationId:g.id,pid:g.pid,mainPort:g.mainPort,sourceCommit:b.gitCommit,version:b.version??null,buildFingerprint:b.fingerprint};
+  if(value.sourceCommit===input.source&&value.version===input.version)need(value.buildFingerprint===input.publicBuild.buildFingerprint,'Serving runtime differs from the actual inspected public build');
   if(generation)need(JSON.stringify(value)===JSON.stringify(generation),'Serving runtime changed during verification');return value;
  }
  // Public clients poll every five minutes. Only healthy original old runtimes
@@ -97,10 +123,10 @@ async function verifyManagedMac(input){
  try{fs.mkdirSync(directory,{mode:0o700});}catch(error){if(error.code!=='EEXIST')throw error;}privatePath(directory,true);
  const file=path.join(directory,hash(JSON.stringify([input.package,input.channel,input.receiptSha256,input.deviceId,generation.generationId]))+'.json');
  if(fs.existsSync(file)){
-  const previous=JSON.parse(read(file));need(previous.state==='completed'&&previous.receiptSha256===input.receiptSha256&&JSON.stringify(previous.runtime)===JSON.stringify(generation),'Original verification is unresolved; inspect its real session/executions, do not replay');
+  const previous=JSON.parse(read(file));need(previous.state==='completed'&&previous.receiptSha256===input.receiptSha256&&JSON.stringify(previous.publicBuild)===JSON.stringify(input.publicBuild)&&JSON.stringify(previous.runtime)===JSON.stringify(generation),'Original verification is unresolved; inspect its real session/executions, do not replay');
   return previous;
  }
- const attempt={kind:'aglit-public-release-tools-v1',attemptId:crypto.randomUUID(),state:'attention',package:input.package,channel:input.channel,receiptSha256:input.receiptSha256,deviceId:input.deviceId,deviceFingerprint:fingerprint,runtime:generation,startedAt:Date.now(),agentId:null,sessionId:null,taskId:null,executions:[]};
+ const attempt={kind:'aglit-public-release-tools-v1',attemptId:crypto.randomUUID(),state:'attention',package:input.package,channel:input.channel,receiptSha256:input.receiptSha256,publicBuild:input.publicBuild,deviceId:input.deviceId,deviceFingerprint:fingerprint,runtime:generation,startedAt:Date.now(),agentId:null,sessionId:null,taskId:null,executions:[]};
  const fd=fs.openSync(file,fs.constants.O_WRONLY|fs.constants.O_CREAT|fs.constants.O_EXCL|fs.constants.O_NOFOLLOW,0o600);try{fs.writeFileSync(fd,JSON.stringify(attempt)+'\n');fs.fsyncSync(fd);}finally{fs.closeSync(fd);}
  function save(){privatePath(file);const temp=file+'.'+crypto.randomUUID();const fd=fs.openSync(temp,fs.constants.O_WRONLY|fs.constants.O_CREAT|fs.constants.O_EXCL|fs.constants.O_NOFOLLOW,0o600);try{fs.writeFileSync(fd,JSON.stringify(attempt)+'\n');fs.fsyncSync(fd);}finally{fs.closeSync(fd);}fs.renameSync(temp,file);}
  const unpack=value=>{const r=value?.result??value;let result=r?._meta?.result??r?.structuredContent;try{result??=JSON.parse(r?.content?.find(c=>c.type==='text')?.text);}catch{}return{raw:r,result};};
@@ -168,10 +194,11 @@ async function main(argv=process.argv.slice(2)){
  const chunks=[];let size=0;for await(const chunk of response.body){size+=chunk.length;need(size<=65536,'Bounded public receipt required');chunks.push(Buffer.from(chunk));}const receipt=admitPublic(packageName,built,JSON.parse(Buffer.concat(chunks).toString('utf8'))),receiptSha256=digest(JSON.stringify(receipt));
  need(built.platform==='mac','Required Windows cohort verification unavailable: current native VBox owner has no supported fixed release-tool transport; no legacy Hyper-V/profile fallback');
  need(packageName==='desktop-app','Required Host cohort verification unavailable: actual Host controller source/version must be proven separately from guest Desktop runtime');
+ const publicBuild=publicBuildIdentity(built,receipt);
  const configFile=process.env.AGLIT_PACKAGE_VERIFICATION_CONFIG??process.env.AGLIT_PIPELINE_RUNNER_CONFIG;need(typeof configFile==='string'&&path.isAbsolute(configFile),'Select the existing private operator connection config with AGLIT_PACKAGE_VERIFICATION_CONFIG');const config=privateJson(configFile);
  const results=[];
  for(const device of devices){
-  const input={package:packageName,channel,source:built.source,version:built.version,receiptSha256,deviceId:device.deviceId,fingerprint:device.deviceIdentity.publicKeyFingerprint};
+  const input={package:packageName,channel,source:built.source,version:built.version,receiptSha256,publicBuild,deviceId:device.deviceId,fingerprint:device.deviceIdentity.publicKeyFingerprint};
   const program='('+verifyManagedMac.toString()+')('+JSON.stringify(input)+').then(value=>process.stdout.write(JSON.stringify(value))).catch(()=>{process.stderr.write("Original release verification failed or is unresolved; inspect the private guest verification attempt");process.exitCode=1;})';
   let result;try{
    const connection=config.devices?.[device.deviceId];
@@ -179,7 +206,7 @@ async function main(argv=process.argv.slice(2)){
     need(device.deviceId==='6274c588cc041450'&&connection.guestDns===device.dns&&connection.physicalHost===(device.rolloutHostDns||device.dns),'Original local Agle binding required');result=await verifyManagedMac(input);
    }else result=JSON.parse(execFileSync('ssh',guestCommand(device,connection,program),{encoding:'utf8',timeout:960000,maxBuffer:1048576,stdio:['ignore','pipe','pipe']}));
   }catch{throw Error('Required '+device.deviceName+' verification failed/offline/unresolved; preserve original guest proof, session and terminal');}
-  need(result.state==='completed'&&result.deviceId===device.deviceId&&result.receiptSha256===receiptSha256&&result.runtime?.sourceCommit===built.source&&result.runtime?.version===built.version,'Actual cohort proof differs');results.push(result);
+  need(result.state==='completed'&&result.deviceId===device.deviceId&&result.receiptSha256===receiptSha256&&JSON.stringify(result.publicBuild)===JSON.stringify(publicBuild)&&result.runtime?.sourceCommit===built.source&&result.runtime?.version===built.version&&result.runtime?.buildFingerprint===publicBuild.buildFingerprint,'Actual cohort proof differs');results.push(result);
  }
  const output=path.join(root,'.deploy-state',packageName+'-'+channel+'-verification.json');fs.mkdirSync(path.dirname(output),{recursive:true});
  need(!fs.lstatSync(path.dirname(output)).isSymbolicLink(),'Original package evidence directory required');if(fs.existsSync(output))privateJson(output);
@@ -187,4 +214,4 @@ async function main(argv=process.argv.slice(2)){
  try{fs.writeFileSync(fd,JSON.stringify({kind:'aglit-public-release-cohort-v1',package:packageName,channel,receipt,receiptSha256,completedAt:Date.now(),devices:results})+'\n');fs.fsyncSync(fd);}finally{fs.closeSync(fd);}fs.renameSync(temporary,output);console.log('Verified '+devices.map(d=>d.deviceName).join(', ')+': '+output);
 }
 if(require.main===module)main().catch(error=>{console.error(error.message);process.exitCode=1;});
-module.exports={selection,admitPublic,guestCommand,verifyManagedMac,main};
+module.exports={selection,admitPublic,publicBuildIdentity,guestCommand,verifyManagedMac,main};

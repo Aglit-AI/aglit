@@ -16,6 +16,11 @@ verifier fetches the unauthenticated public, version-pinned
 `v<version>/github-release-<platform>.json` from the selected stable or canary
 repository and requires its source, version, platform and all three payload
 names/sizes/SHA256 values to match that build. There is no channel fallback.
+The verifier also rehashes the exact inspected Mac Desktop ZIP through a held
+file descriptor, reads its bounded build-info with the existing closed ZIP
+inspector, and recomputes the canonical build fingerprint. The adopted runtime
+must match that fingerprint as well as source/version, including final and
+reused proof. A different build of the same source/version cannot pass.
 
 Every member of the matching platform's cohort is required:
 
