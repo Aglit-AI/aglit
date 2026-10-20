@@ -183,3 +183,12 @@ identity while separately requiring each complete path and handle projection
 (including ctime, mode and attributes) to stay stable. Windows Python projects
 ctime/mode differently through those APIs; it must not compare them across APIs.
 Single-link, reparse, regular-file and byte-budget checks remain enforced.
+
+Windows Codex alias findings additionally use the fixed
+`public_codex_windows_provenance.py` and
+`public-codex-windows-provenance.json` helpers. The scanner binds the actual
+release-source lock's wrapper, optional alias, platform package and SRI, then
+compares the entire held member's size and SHA-256 against one of the seventeen
+reviewed public upstream files. Only that exact proven member is public; changed
+bytes, other paths and private-state filenames retain their normal rejection.
+These two literal helper paths are admitted as postprocessing tooling only.
