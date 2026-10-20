@@ -198,3 +198,18 @@ the public tunnel origin. It checks the public source and model response after
 the switch and restores routing if that verification fails. Older proxy processes
 and direct HTTP/2 clients remain running. A failed or uncertain deployment needs
 inspection before retry; it does not authorize restarting the old process.
+
+Package admission measures free bytes on original physical Mike, using three times
+its serving payload (at least 1 GB staging) plus a 1 GB reserve. The roughly 317 MiB
+package therefore needs about 2 GB, rather than an unrelated 27 GB build reserve.
+Existing retained instances do not prevent an otherwise admitted release.
+
+After signed public verification succeeds, the package records promotion in its
+existing release manifest and attempts bounded retention. It keeps the current
+and previous instances and all original, foreign, uncertain or older servers
+without graceful-drain support. Eligible older package servers disable restart,
+close HTTP/1 listeners and HTTP/2 sessions on SIGTERM, and finish active work
+naturally. There is no forced termination timeout. Unfinished drains, unknown
+custody or native holders defer removal without failing or replaying deployment.
+This bounds drain-capable generations; preexisting non-draining instances remain
+held for separate authorized retirement, without a daemon or cleanup scheduler.

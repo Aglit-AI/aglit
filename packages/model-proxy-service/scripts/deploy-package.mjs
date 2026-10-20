@@ -47,28 +47,23 @@ const servingPort = Number(new URL(routes[0].service).port);
 const remote = `${env.MODEL_PROXY_MIKE_USER || 'aglit'}@${env.MODEL_PROXY_MIKE_HOST || 'mike.tailnet.ts.net'}`;
 const inspect = execFileSync('ssh', ['-o', 'BatchMode=yes', remote, 'python3 - ' + servingPort], {
   encoding: 'utf8', timeout: 30000,
-  input: `import glob,hashlib,json,os,plistlib,re,socket,stat,sys
-def admit_package_release(home):
- # This SSH process runs on the original physical Mike host, where the new
- # release is installed. Guest free space cannot protect its backing volume.
+  input: `import glob,hashlib,json,os,plistlib,socket,subprocess,sys
+def admit_package_release(home,reference):
+ # Free disk space cannot establish RAM headroom on the original physical host.
+ # In particular, its guest can be healthy while the host is compressing/swapping.
+ try:
+  pressure=subprocess.check_output(['/usr/sbin/sysctl','-n','kern.memorystatus_vm_pressure_level'],text=True,timeout=5).strip()
+ except (OSError,subprocess.SubprocessError):
+  raise RuntimeError('Model package staging deferred: native physical-host memory pressure is unavailable.') from None
+ if pressure!='1':
+  raise RuntimeError('Model package staging deferred: physical-host memory pressure is not normal; drain obsolete services before allocating another release.')
+ # Budget actual serving payload expansion plus a small physical-host reserve.
+ payload=int(subprocess.check_output(['/usr/bin/du','-sk',os.path.realpath(reference)],text=True,timeout=10).split()[0])*1024
  usage=os.statvfs(home)
  available=usage.f_bavail*usage.f_frsize
- required=27_000_000_000  # 25 GB reserve plus 2 GB for upload/install expansion.
+ required=max(1_000_000_000,3*payload)+1_000_000_000
  if available<required:
-  raise RuntimeError('Model package admission requires %d free physical-host bytes; available %d. Reclaim retained deployments before allocating another release.'%(required,available))
- retained=[]
- with os.scandir(home) as entries:
-  for entry in entries:
-   if not re.fullmatch(r'aglit-model-proxy-package-[a-f0-9]{12}-[0-9]{13}',entry.name): continue
-   value=entry.stat(follow_symlinks=False)
-   if not stat.S_ISDIR(value.st_mode) or value.st_uid!=os.getuid() or value.st_mode&0o022:
-    raise RuntimeError('Unknown package deployment custody; preserve it and defer admission.')
-   retained.append(entry.name)
- # Promotion deliberately preserves direct clients and the prior process. Do
- # not allocate an unbounded replacement pool while those instances are pinned.
- if len(retained)>=2:
-  raise RuntimeError('Two package deployment slots are retained. Complete native guarded retirement of obsolete instances before allocating another; current, rollback and direct clients remain protected.')
- return available
+  raise RuntimeError('Model package staging requires %d free physical-host bytes; available %d.'%(required,available))
 matches=[]
 for path in glob.glob(os.path.expanduser('~/Library/LaunchAgents/ai.aglit.model-proxy*.plist')):
  if os.path.islink(path) or os.stat(path).st_uid!=os.getuid(): continue
@@ -92,7 +87,7 @@ def result(port,http2):
  return {'label':p['Label'],'directory':os.path.dirname(directory),'matchesBuild':same,'nodeRuntime':os.path.dirname(os.path.dirname(p['ProgramArguments'][0])),'port':port,'http2':http2,'environment':{k:v for k,v in p['EnvironmentVariables'].items() if k in allowed}}
 if same:
  print(json.dumps(result(int(sys.argv[1]),int(p['EnvironmentVariables']['MODEL_PROXY_HTTP2_PORT'])))); sys.exit(0)
-admit_package_release(os.path.expanduser('~'))
+admit_package_release(os.path.expanduser('~'),directory)
 for port in range(49780,50780,4):
  held=[]
  try:
@@ -131,3 +126,90 @@ const deploy = flag => {
 console.log(JSON.stringify({ source, serverHash, target: remote, previousOrigin: routes[0].service, reference: current.label, candidatePort: current.port, release, alreadyServing: current.matchesBuild }));
 if (!current.matchesBuild) deploy('--new-instance-only');
 deploy('--promote-existing');
+
+// Retirement cannot change the successful deployment outcome. Unknown/old servers
+// without graceful drain remain held; live direct clients are never force-killed.
+try {
+  const routed = await fetch(endpoint, { headers: { Authorization: `Bearer ${env.CLOUDFLARE_API_TOKEN}` }, signal: AbortSignal.timeout(10000) });
+  const latest = await routed.json();
+  const origins = latest.result?.config?.ingress?.filter(route => route.hostname === env.MODEL_PROXY_PUBLIC_HOSTNAME);
+  if (!routed.ok || !latest.success || origins?.length !== 1 || origins[0].service !== `http://127.0.0.1:${current.port}`) throw Error('Serving origin changed; retention deferred.');
+  const output = execFileSync('ssh', ['-o', 'BatchMode=yes', remote, 'python3 -'], {
+    encoding: 'utf8', timeout: 45000,
+    input: `import glob,hashlib,json,os,plistlib,re,shlex,shutil,stat,subprocess,time
+home=os.path.expanduser('~')
+deadline=time.monotonic()+30
+keep=${JSON.stringify([env.MODEL_PROXY_MIKE_SERVICE_DIR, current.directory])}
+def run(args):
+ if time.monotonic()>=deadline:raise RuntimeError('retention budget exhausted')
+ return subprocess.run(args,capture_output=True,text=True,timeout=min(5,deadline-time.monotonic()))
+def owned(file):
+ s=os.lstat(file)
+ if s.st_uid!=os.getuid() or s.st_mode&0o022 or stat.S_ISLNK(s.st_mode): raise RuntimeError('unknown custody')
+ return s
+def retire(file):
+ original=owned(file)
+ with open(file,'rb') as f:p=plistlib.load(f)
+ label=p.get('Label','')
+ suffix=re.fullmatch(r'ai\\.aglit\\.model-proxy\\.(package-[a-f0-9]{12}-[0-9]{13})',label)
+ if not suffix:return
+ directory=os.path.join(home,'aglit-model-proxy-'+suffix[1])
+ if directory in keep:return
+ root=owned(directory)
+ if p.get('WorkingDirectory')!=directory+'/current':raise RuntimeError('unknown working directory')
+ current=os.path.realpath(directory+'/current')
+ if not current.startswith(directory+'/releases/'):raise RuntimeError('unknown release selection')
+ manifestFile=current+'/release-manifest.json';owned(manifestFile)
+ with open(manifestFile) as f:m=json.load(f)
+ if m.get('name')!='@aglit-ai/model-proxy-service' or m.get('gracefulDrain') is not True or not m.get('promotedAt'):raise RuntimeError('verified promoted graceful server unavailable')
+ server=current+'/src/server.js';owned(server)
+ if hashlib.sha256(open(server,'rb').read()).hexdigest()!=m.get('serverSha256'):raise RuntimeError('runtime changed')
+ args=p.get('ProgramArguments',[])
+ if len(args)!=2 or os.path.realpath(args[1])!=server:raise RuntimeError('unknown executable')
+ if set(os.listdir(directory))-{'current','releases','uploads','logs'}:raise RuntimeError('unknown retained content')
+ domain='gui/'+str(os.getuid())+'/'+label
+ live=run(['/bin/launchctl','print',domain]);pid=re.search(r'^\\s*pid = (\\d+)\\s*$',live.stdout,re.M)
+ if live.returncode!=0:raise RuntimeError('unknown service state')
+ if pid:
+  command=run(['/bin/ps','-p',pid[1],'-o','command='])
+  if command.returncode or shlex.split(command.stdout.strip())!=args:raise RuntimeError('unknown process')
+ # Disable restart before asking this exact owned server to close its listeners
+ # and finish HTTP/1 requests and HTTP/2 streams. Never use bootout to stop it.
+ if run(['/bin/launchctl','disable',domain]).returncode:raise RuntimeError('disable unavailable')
+ if pid and run(['/bin/launchctl','kill','SIGTERM',domain]).returncode:raise RuntimeError('drain unavailable')
+ for attempt in range(10):
+  live=run(['/bin/launchctl','print',domain])
+  if live.returncode:raise RuntimeError('drain observation unavailable')
+  if not re.search(r'^\\s*pid = (\\d+)\\s*$',live.stdout,re.M):break
+  time.sleep(0.5)
+ else:raise RuntimeError('active connections draining; retained')
+ if (owned(file).st_ino,owned(directory).st_ino)!=(original.st_ino,root.st_ino):raise RuntimeError('custody changed')
+ if run(['/bin/launchctl','bootout',domain]).returncode:raise RuntimeError('unload unavailable')
+ refs=run(['/usr/sbin/lsof','-nP','+D',directory])
+ if refs.returncode!=1 or refs.stdout.strip() or refs.stderr.strip():raise RuntimeError('native references unavailable or held')
+ # Original service homes, credentials, current and previous never enter here.
+ if owned(directory).st_ino!=root.st_ino:raise RuntimeError('directory changed')
+ shutil.rmtree(directory)
+ if owned(file).st_ino!=original.st_ino:raise RuntimeError('plist changed')
+ os.unlink(file)
+ print(json.dumps({'retired':label}))
+# Mark only this just-verified public origin as promoted. An unpromoted or
+# interrupted candidate is uncertain and never enters automatic retirement.
+selected=os.path.join(keep[0],'current','release-manifest.json');owned(selected)
+with open(selected) as f:selection=json.load(f)
+if selection.get('gracefulDrain') is not True:raise RuntimeError('selected runtime cannot prove graceful retirement')
+if selection.get('sourceCommit')!=${JSON.stringify(source)}:raise RuntimeError('selected source changed')
+selection.setdefault('promotedAt',time.time())
+temporary=selected+'.promotion-'+str(os.getpid())
+with open(temporary,'x') as f:json.dump(selection,f)
+os.replace(temporary,selected)
+previous=selection.get('previousLaunchdLabel') or ''
+match=re.fullmatch(r'ai\\.aglit\\.model-proxy\\.(package-[a-f0-9]{12}-[0-9]{13})',previous)
+if match:keep.append(os.path.join(home,'aglit-model-proxy-'+match[1]))
+for file in sorted(glob.glob(home+'/Library/LaunchAgents/ai.aglit.model-proxy.package-*.plist'))[:32]:
+ try:retire(file)
+ except Exception as error:print(json.dumps({'retained':os.path.basename(file),'reason':str(error)}))
+`,
+  });
+  if (output.trim()) console.log(output.trim());
+} catch { console.warn('Model release verified; optional prior-package retirement deferred.'); }

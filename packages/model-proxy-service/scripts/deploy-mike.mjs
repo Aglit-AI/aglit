@@ -453,6 +453,8 @@ try {
         nodeVersion,
         codexVersion,
         builtAt: new Date().toISOString(),
+        gracefulDrain: true,
+        previousLaunchdLabel: referenceLabel || null,
       },
       null,
       2

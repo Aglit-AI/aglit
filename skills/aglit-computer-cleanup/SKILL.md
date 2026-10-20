@@ -830,3 +830,18 @@ does not retire dormant copies or prove installed runtime adoption. For historic
 cleanup, distinguish exact generated cache roots from provider history, state databases,
 authentication and active plugin owners; preserve unknown/modified content and measure
 actual host and guest recovery separately.
+
+
+Native memory recovery must measure the physical host separately from its guest.
+Mike's original 16 GiB host had warning pressure and about 2.9 GiB swap while
+its 12 GiB guest reported normal pressure; the VZ process accounted for 12.91 GB
+physical footprint. RSS omitted most compressed ownership. Use native
+proc_pid_rusage physical footprint with PID occurrence binding, and preserve
+active VM/task ownership. Purging disk does not release running guest RAM.
+The model-package allocation admission must require normal native physical-host
+memory pressure before upload/install; unavailable or warning/critical evidence
+defers new allocation. Re-verifying an already-serving identical build remains
+read-only. Retire only exact superseded instances after current/rollback route,
+original plist/source/PID, repeated no-connection/no-child and saved direct-client
+reference checks; preserve unknown older clients, sidecar references and recovery
+configuration. Source admission qualification is separate from live CD adoption.
