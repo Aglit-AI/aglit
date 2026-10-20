@@ -1,6 +1,7 @@
 import { getLocalSdkAuthorizationHeaders } from '../sdk/local-sdk-authorization';
 import { PathManager } from '../../utils/path-manager';
 import { tryPublicDesktopZipDelta } from './public-desktop-delta';
+import { assertDesktopDownloadCapacity } from './public-desktop-download-capacity';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -156,6 +157,7 @@ export class AutoUpdaterService extends EventEmitter {
       if (!asset || !inspected || inspected.size !== asset.size || !url) throw new Error('Exact inspected public ZIP required.');
       this.availableUpdateSizeBytes = inspected.size;
       if (!this.shouldAllowAutoDownload()) { await this.showManualDownloadDialog(); return; }
+      assertDesktopDownloadCapacity(PathManager.getUserDataPath(), inspected.size);
       const updateRoot = path.join(PathManager.getUserDataPath(), 'deploy', 'managed-updates',
         `${receipt.version}-${crypto.randomUUID()}`);
       const downloadDir = path.join(updateRoot, 'download');
@@ -165,6 +167,7 @@ export class AutoUpdaterService extends EventEmitter {
       const differential = await tryPublicDesktopZipDelta({ baseline, receipt, repository: desktopReleaseRepository(),
         profileRoot: PathManager.getUserDataPath(), destination: zipPath, executor: this.nodeHttpExecutor });
       if (!differential) {
+        assertDesktopDownloadCapacity(PathManager.getUserDataPath(), inspected.size);
         const response = await fetch(url, { headers: { Accept: 'application/octet-stream', 'User-Agent': 'Aglit-Desktop-Updater' },
           signal: AbortSignal.timeout(15 * 60 * 1000) });
         if (!response.ok || !response.body) throw new Error(`Public desktop download failed: HTTP ${response.status}`);
@@ -174,6 +177,8 @@ export class AutoUpdaterService extends EventEmitter {
         const verify = new Transform({ transform: (chunk: Buffer, _encoding, callback) => {
           size += chunk.length;
           if (size > inspected.size) { callback(new Error('Public desktop ZIP exceeds its inspected size.')); return; }
+          try { assertDesktopDownloadCapacity(PathManager.getUserDataPath(), chunk.length); }
+          catch (error) { callback(this.toError(error)); return; }
           sha256.update(chunk); sha512.update(chunk);
           const progress = { transferred: size, total: inspected.size, percent: size / inspected.size * 100,
             bytesPerSecond: size * 1000 / Math.max(1, Date.now() - started) };
