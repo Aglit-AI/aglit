@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Clone one admitted controller baseline without a full-copy fallback."""
+"""Clone admitted Apple product trees without a full-copy fallback."""
 import ctypes
 import json
 import os
@@ -9,11 +9,10 @@ import sys
 import time
 
 
-def clone_app(source, destination):
+def _aglit_native_clone_tree(source, destination):
     if sys.platform != 'darwin':
         raise ValueError('Native macOS cloning required')
     if (not source.is_absolute() or not destination.is_absolute()
-            or source.name != 'Aglit AI.app' or destination.name != 'Aglit AI.app'
             or source.resolve() != source or destination.parent.resolve() != destination.parent
             or os.path.lexists(destination)
             or source in destination.parents or destination in source.parents):
@@ -101,11 +100,30 @@ def clone_app(source, destination):
     return {'version': 1, 'method': 'native-copyfile-clone-force', **counts}
 
 
+def clone_app(source, destination):
+    # Keep the original controller admission unchanged for bundled recovery.
+    if source.name != 'Aglit AI.app' or destination.name != 'Aglit AI.app':
+        raise ValueError('Separate canonical app paths required')
+    return _aglit_native_clone_tree(source, destination)
+
+
+def clone_ios_product(source, destination):
+    name = source.name
+    if (name != destination.name
+            or not (name == 'AglitAI.app' or (name.endswith('.dSYM') and name != '.dSYM'))):
+        raise ValueError('Exact iOS app or symbol bundle required')
+    return _aglit_native_clone_tree(source, destination)
+
+
 if __name__ == '__main__':
     try:
-        if len(sys.argv) != 3:
+        if len(sys.argv) == 4 and sys.argv[1] == '--ios-device-product':
+            result = clone_ios_product(Path(sys.argv[2]), Path(sys.argv[3]))
+        elif len(sys.argv) == 3:
+            result = clone_app(Path(sys.argv[1]), Path(sys.argv[2]))
+        else:
             raise ValueError('Exact source and output required')
-        print(json.dumps(clone_app(Path(sys.argv[1]), Path(sys.argv[2]))))
+        print(json.dumps(result))
     except (OSError, ValueError):
         # Do not disclose source contents, paths or native stderr. The original
         # assembly owner retains responsibility for its unsealed partial output.
