@@ -269,7 +269,7 @@ export class CustomerWindowsGuestRuntime {
   const v=await this.load();if(!v||!v.enrollment||v.state!=='enrolled')throw new Error('Actual enrolled Windows VM required');await this.assertEnrolledVm(v.vmId);
   const enrollment=Object.freeze({...v.enrollment});
   return Object.freeze({enrollment,
-   verifyPublicRelease:async(data:{selector:CustomerPublicReleaseCheck;requestId:string;buildFingerprint?:string;observe?:true})=>{
+   verifyPublicRelease:async(data:{selector:CustomerPublicReleaseCheck;requestId:string;buildFingerprint?:string;observe?:true;agentId:string})=>{
     await this.assertEnrolledVm(v.vmId);const baseline=installedCustomerWindowsGuestBaseline();
     const node=baseline.files.find(file=>file.path==='resources/app.asar.unpacked/dist-electron/runtime/node.exe');
     if(!node)throw Error('Original admitted guest Node required');

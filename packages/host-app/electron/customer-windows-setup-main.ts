@@ -213,7 +213,7 @@ export function mountCustomerWindowsFirstPartySetup(deps: {
     verifyPublicRelease:async(data:{selector:CustomerPublicReleaseCheck;requestId:string;buildFingerprint?:string;observe?:true})=>{
       assertRuntime();assertNoQualificationOwner();const state=await setup.getState(),draft=await choices.read();
       if(state.vm.runtime?.state!=='ready'||!state.vm.configuration?.agentId||!draft)throw Error('Original configured Windows guest required');
-      const connection=await setup.getConnection(),result=await connection.verifyPublicRelease(data);
+      const connection=await setup.getConnection(),result=await connection.verifyPublicRelease({...data,agentId:state.vm.configuration.agentId});
       if(result.agentId!==state.vm.configuration.agentId||result.vmId!==connection.enrollment.vmId||result.provider!==draft.primaryProvider||result.model!==draft.model||acceptanceContract.canonical(draft)!==acceptanceContract.canonical(await choices.read()))throw Error('Original release verification configuration changed');
       assertRuntime();assertNoQualificationOwner();return result;
     },

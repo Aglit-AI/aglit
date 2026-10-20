@@ -44,7 +44,7 @@ const account=json('provider-account-copies/'+selection.provider+'.json');need(a
 const directory=path.join(root,'public-release-check-v1');
 if(data.observe===true){
  const proof=json('public-release-check-v1/completed-'+data.requestId+'.json',65536);
- need(proof.requestId===data.requestId&&proof.deviceId===data.selector.deviceId&&proof.deviceFingerprint===data.selector.deviceFingerprint&&proof.ownerSha256===hash(canonical(owner))&&canonical(proof.runtime)===canonical(runtime)&&proof.selectionSha256===hash(canonical(selection))&&proof.accountSha256===hash(canonical(account)));
+ need(proof.agentId===data.agentId&&proof.requestId===data.requestId&&proof.deviceId===data.selector.deviceId&&proof.deviceFingerprint===data.selector.deviceFingerprint&&proof.ownerSha256===hash(canonical(owner))&&canonical(proof.runtime)===canonical(runtime)&&proof.selectionSha256===hash(canonical(selection))&&proof.accountSha256===hash(canonical(account)));
  const chat=(await request('/chats/'+encodeURIComponent(proof.sessionId)+'?includeMessages=true&includeToolExecutions=true&includeFullToolData=true')).conversation;
  const job=await request('/customer-guest/session-job-state',{sessionId:proof.sessionId});
  need(chat?.agentId===proof.agentId&&chat.id===proof.sessionId&&hash(canonical(chat.toolExecutions||[]))===proof.ledgerSha256&&job.state==='completed'&&job.local_installation_id===owner.installationId);
@@ -60,7 +60,7 @@ function write(phase,value){
  need(cp.execFileSync(ps,['-NoLogo','-NoProfile','-NonInteractive','-Command',source],{input:JSON.stringify({phase,id:data.requestId,bytes:Buffer.from(JSON.stringify(value)).toString('base64')}),encoding:'utf8',timeout:10000,maxBuffer:1024,windowsHide:true}).trim()==='written');
 }
 const startedAt=Date.now();write('intent',{requestId:data.requestId,selector:data.selector,runtime,ownerSha256:hash(canonical(owner)),startedAt});
-const agents=await request('/agents'),list=Array.isArray(agents)?agents:agents.agents;need(Array.isArray(list)&&list.length===1&&typeof list[0].id==='string'&&/^[A-Za-z0-9_-]{1,128}$/.test(list[0].id));const agentId=list[0].id;
+need(typeof data.agentId==='string'&&/^[A-Za-z0-9_-]{1,128}$/.test(data.agentId));const agent=(await request('/agents/'+encodeURIComponent(data.agentId))).agent;need(agent?.id===data.agentId);const agentId=agent.id;
 const created=await request('/chats/init',{agentId,context:'public-release-verification',remotelyInitiated:true,focus:false});need(created.success===true&&created.agentId===agentId&&/^[A-Za-z0-9_-]{1,128}$/.test(created.sessionId));const sessionId=created.sessionId;
 write('session',{requestId:data.requestId,agentId,sessionId,startedAt});
 // These literal, harmless tool arguments are source-owned. A caller cannot
