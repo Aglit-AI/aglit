@@ -41,8 +41,9 @@ extracts no files and creates no release receipt.
 
 ## Proof sequence
 
-1. Validate the closed source and reviewed JSON packet before consuming candidate
-   content. The packet owns exactly six NAudio component names, the 2.2.1 NuGet
+1. Validate the closed source and the JSON packet's exact reviewed byte hash
+   before parsing the packet or consuming candidate content. The packet owns
+   exactly six NAudio component names, the 2.2.1 NuGet
    archive and member pins, CodeView record pins and measured profile-span pins.
 2. Parse the outer x64 PE and find the unique actual AppHost bundle marker inside
    a readable, file-backed native section. Follow its header pointer; do not

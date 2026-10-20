@@ -17,6 +17,7 @@ import xml.etree.ElementTree as ET
 SOURCE_PATHS = ('packages/desktop-app/native/windows-audio-capture-helper/WindowsAudioCaptureHelper.csproj',)
 MEMBER = 'resources/app.asar.unpacked/dist-electron/desktop-app/native/WindowsAudioCaptureHelper.exe'
 _PACKAGES = ('NAudio', 'NAudio.Asio', 'NAudio.Core', 'NAudio.Midi', 'NAudio.Wasapi', 'NAudio.WinMM')
+_PACKET_SHA256 = 'd7b03e933fbc7fe8ee16b4c72898ac54e585f6804e07d01316c6bd79e370ef07'
 _MARKER = bytes.fromhex('8b1202b96a612038727b930214d7a03213f5b9e6efae3318ee3b2dce24b36aae')
 _MAX_FILE = 128 * 1024**2
 _PROFILE = re.compile(rb'''(?:/Users/|[A-Z]:\\Users\\)[^\s/\\"'<>]{1,128}[\\/]''', re.I)
@@ -55,7 +56,7 @@ def _digest(value):
 @lru_cache(maxsize=1)
 def _packet():
     raw = Path(__file__).with_name('public-dotnet-component-provenance-windows.json').read_bytes()
-    _need(0 < len(raw) <= 16384)
+    _need(0 < len(raw) <= 16384 and _sha(raw) == _PACKET_SHA256)
     value = json.loads(raw, object_pairs_hook=_unique)
     _need(type(value) is dict and set(value) == {
         'kind', 'platform', 'member', 'sourceProject', 'packageReference', 'bundleVersion', 'components'})
