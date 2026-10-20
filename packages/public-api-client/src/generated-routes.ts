@@ -201,8 +201,13 @@ export interface GeneratedPublicApiRoutes {
   "key": "package-cd:agle" | "package-cd:eglit";
   "gates": components['schemas']['PipelinePackageCdGateState'][];
   "recoveries": components['schemas']['PipelinePackageCdRecoveryEntry'][];
+  "builds": components['schemas']['PipelinePackageCdBuildEntry'][];
   "report": components['schemas']['PipelinePackageCdReport'] | null;
 };
+  };
+  '/pipeline/package-cd/build-current': {
+    input: components['schemas']['PipelinePackageCdBuildChange'];
+    output: components['schemas']['PipelinePackageCdBuildEntry'];
   };
   '/pipeline/package-cd/gates': {
     input: components['schemas']['PipelinePackageCdGateChange'];
@@ -1006,6 +1011,14 @@ export const GENERATED_PUBLIC_API_ROUTE_SPECS = {
     target: 'api',
     responseKind: 'json',
     requestBodyKeys: null,
+  },
+  '/pipeline/package-cd/build-current': {
+    pathTemplate: '/pipeline/package-cd/build-current',
+    method: 'POST',
+    methods: ["POST"],
+    target: 'api',
+    responseKind: 'json',
+    requestBodyKeys: ["key","requestId","action","targetId","sourceCommit","stage","failedAt","buildSourceCommit"],
   },
   '/pipeline/package-cd/gates': {
     pathTemplate: '/pipeline/package-cd/gates',

@@ -307,6 +307,27 @@ paths:
         '403': { description: Operator authentication, CSRF and same origin required }
         '409': { description: Failed state changed, runner unavailable, or an existing retry remains unresolved }
         '503': { description: Recovery storage unavailable; request outcome unconfirmed }
+  /api/pipeline/package-cd/build-current:
+    post:
+      operationId: pipeline_package_cd_build_current
+      description: Start one distinct original Agle Mac Desktop or Public API attempt at the exact native-observed current master source. Preserves the held occurrence and its checkout. Requires fresh native capability, operator authentication, CSRF and same origin. Native durable consumption prevents duplicate attempts.
+      security: [{ bearerAuth: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/PipelinePackageCdBuildChange' }
+      responses:
+        '200':
+          description: Idempotently saved source-bound intent. Actual execution is reported by the original native queue.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/PipelinePackageCdBuildEntry' }
+        '400': { description: Invalid or unknown input }
+        '401': { description: Authentication required }
+        '403': { description: Pipeline operator and same origin required }
+        '409': { description: Source, held occurrence or native capability changed }
+        '503': { description: Intent storage unavailable }
   /api/pipeline/package-cd:
     get:
       operationId: pipeline_package_cd_report
@@ -324,7 +345,7 @@ paths:
               schema:
                 type: object
                 additionalProperties: false
-                required: [key, report, gates, recoveries]
+                required: [key, report, gates, recoveries, builds]
                 properties:
                   key: { type: string, enum: ['package-cd:agle', 'package-cd:eglit'] }
                   gates:
@@ -335,6 +356,10 @@ paths:
                     type: array
                     maxItems: 32
                     items: { $ref: '#/components/schemas/PipelinePackageCdRecoveryEntry' }
+                  builds:
+                    type: array
+                    maxItems: 32
+                    items: { $ref: '#/components/schemas/PipelinePackageCdBuildEntry' }
                   report:
                     anyOf:
                       - { $ref: '#/components/schemas/PipelinePackageCdReport' }
@@ -6111,6 +6136,81 @@ components:
         recoverySupported: { const: true }
         recoveryVersion: { type: integer, const: 2, description: Attempt-bound retry with native closure and publication reconciliation. }
         recovery: { $ref: '#/components/schemas/PipelinePackageCdRecoveryState' }
+        buildCurrentSource:
+          type: object
+          additionalProperties: false
+          required: [sourceCommit, checkedAt]
+          properties:
+            sourceCommit: { type: string, pattern: '^[a-f0-9]{40}$' }
+            checkedAt: { type: string, format: date-time, maxLength: 32 }
+        buildCurrent: { $ref: '#/components/schemas/PipelinePackageCdBuildState' }
+        retainedFailure: { $ref: '#/components/schemas/PipelinePackageCdRetainedFailure' }
+    PipelinePackageCdBuildChange:
+      type: object
+      additionalProperties: false
+      required: [key, requestId, action, targetId, sourceCommit, stage, failedAt, buildSourceCommit]
+      properties:
+        key: { const: 'package-cd:agle' }
+        requestId: { type: string, format: uuid }
+        action: { const: build-current }
+        targetId: { type: string, pattern: '^[a-z0-9][a-z0-9-]{0,63}$' }
+        sourceCommit: { type: string, pattern: '^[a-f0-9]{40}$' }
+        stage: { type: string, pattern: '^[a-z0-9][a-z0-9-]{0,63}$' }
+        failedAt: { type: string, format: date-time, maxLength: 32 }
+        buildSourceCommit: { type: string, pattern: '^[a-f0-9]{40}$' }
+    PipelinePackageCdBuildRequest:
+      type: object
+      additionalProperties: false
+      required: [requestId, action, targetId, sourceCommit, stage, failedAt, buildSourceCommit, requestedAt]
+      properties:
+        requestId: { type: string, format: uuid }
+        action: { const: build-current }
+        targetId: { type: string, pattern: '^[a-z0-9][a-z0-9-]{0,63}$' }
+        sourceCommit: { type: string, pattern: '^[a-f0-9]{40}$' }
+        stage: { type: string, pattern: '^[a-z0-9][a-z0-9-]{0,63}$' }
+        failedAt: { type: string, format: date-time, maxLength: 32 }
+        buildSourceCommit: { type: string, pattern: '^[a-f0-9]{40}$' }
+        requestedAt: { type: string, format: date-time, maxLength: 32 }
+    PipelinePackageCdBuildState:
+      type: object
+      additionalProperties: false
+      required: [requestId, status, sourceCommit, requestedAt]
+      properties:
+        requestId: { type: string, format: uuid }
+        status: { type: string, enum: [preparing, active, completed, blocked] }
+        sourceCommit: { type: string, pattern: '^[a-f0-9]{40}$' }
+        requestedAt: { type: string, format: date-time, maxLength: 32 }
+        reason: { type: string, enum: [interrupted, stale-state, source-changed, configuration-changed, preparation-failed, native-work-active, reconciliation-unavailable] }
+      oneOf:
+        - properties: { status: { enum: [preparing, active, completed] } }
+          not: { required: [reason] }
+        - properties: { status: { const: blocked } }
+          required: [reason]
+    PipelinePackageCdRetainedFailure:
+      type: object
+      additionalProperties: false
+      required: [sourceCommit, stage, failedAt, phase, completedStages]
+      properties:
+        sourceCommit: { type: string, pattern: '^[a-f0-9]{40}$' }
+        stage: { type: string, pattern: '^[a-z0-9][a-z0-9-]{0,63}$' }
+        failedAt: { type: string, format: date-time, maxLength: 32 }
+        phase: { type: string, enum: [attention, build-failed] }
+        completedStages:
+          type: array
+          maxItems: 16
+          uniqueItems: true
+          items: { type: string, pattern: '^[a-z0-9][a-z0-9-]{0,63}$' }
+    PipelinePackageCdBuildEntry:
+      type: object
+      additionalProperties: false
+      required: [targetId, available]
+      properties:
+        targetId: { type: string, pattern: '^[a-z0-9][a-z0-9-]{0,63}$' }
+        available: { type: boolean }
+        request:
+          anyOf:
+            - { $ref: '#/components/schemas/PipelinePackageCdBuildRequest' }
+            - { type: 'null', enum: [null] }
     PipelinePackageCdRecoveryChange:
       type: object
       additionalProperties: false
