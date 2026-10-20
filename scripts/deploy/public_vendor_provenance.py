@@ -1,5 +1,6 @@
 """Admit immutable public vendor bytes; never infer publicity from a file name."""
 import hashlib
+import io
 import base64
 from functools import lru_cache
 import json
@@ -27,7 +28,14 @@ def require(value):
         raise VendorChanged('public-vendor-content-changed')
 
 
-def macho_prefix(stream, length, expected):
+def macho_prefix(stream, length, expected, original_signature_bytes=None):
+    if original_signature_bytes is not None:
+        require(type(original_signature_bytes) is bytes and
+                12 <= len(original_signature_bytes) <= 16 * 1024**2 and
+                type(expected.get('originalBytes')) is int and
+                type(expected.get('codePrefixBytes')) is int and
+                len(original_signature_bytes) ==
+                expected['originalBytes'] - expected['codePrefixBytes'])
     stream.seek(0)
     header = stream.read(32)
     require(len(header) == 32)
@@ -77,7 +85,8 @@ def macho_prefix(stream, length, expected):
     magic, used, slots = struct.unpack_from('>III', blob)
     require(magic == 0xfade0cc0 and 0 < slots <= 64 and 12 + slots * 8 <= used <= len(blob))
     if any(blob[used:]):
-        original = original_signature(expected)
+        original = (original_signature(expected) if original_signature_bytes is None
+                    else original_signature_bytes)
         # macOS signing can zero the first unused byte while retaining the
         # old public allocation. The remaining padding must match every
         # immutable vendor byte; signing grants no new trust.
@@ -122,6 +131,63 @@ def manifest(platform):
 
 _signatures = {}
 
+
+
+def macho_source_record(stream, length, full_sha256):
+    """Derive native metadata only from a caller's completely proven public file."""
+    require(type(length) is int and 32 <= length <= 2 * 1024**3 and
+            type(full_sha256) is str and re.fullmatch('[a-f0-9]{64}', full_sha256))
+    stream.seek(0)
+    header = stream.read(32)
+    require(len(header) == 32)
+    if header[:4] == b'\xca\xfe\xba\xbe':
+        # Only this immutable public fsevents 2.3.3 FAT member is projected.
+        # The ARM64 archive stages its exact ARM slice before ASAR/signing.
+        require(length == 163626 and full_sha256 ==
+                '40f2f51199e4f5fc46fa6b985fb3461bb63e6cd86c62bfa9bcee45ed4438d5fb')
+        stream.seek(0)
+        body = stream.read(length + 1)
+        require(len(body) == length and hashlib.sha256(body).hexdigest() == full_sha256 and
+                struct.unpack_from('>I', body, 4)[0] == 2 and
+                struct.unpack_from('>IIIII', body, 8) == (16777223, 3, 16384, 81088, 14) and
+                struct.unpack_from('>IIIII', body, 28) == (16777228, 0, 98304, 65322, 14))
+        arm = body[98304:]
+        arm_sha256 = hashlib.sha256(arm).hexdigest()
+        require(len(arm) == 65322 and arm_sha256 ==
+                '60ecfd7939025ecf4228a83ffa27d9fc671469a8749075cf0fad10f276ffb651')
+        row = macho_source_record(io.BytesIO(arm), len(arm), arm_sha256)
+        return row | {'sourceBytes': length, 'sourceSha256': full_sha256}
+    magic, cpu, subtype, kind, count, size = struct.unpack_from('<IIIIII', header)
+    require(magic == 0xfeedfacf and cpu in (0x1000007, 0x100000c) and
+            kind in (2, 6, 8) and 0 < count <= 128 and
+            0 < size <= 1024 * 1024 and 32 + size <= length)
+    commands = stream.read(size)
+    require(len(commands) == size)
+    cursor, signature = 0, None
+    for _ in range(count):
+        require(cursor + 8 <= size)
+        command, command_size = struct.unpack_from('<II', commands, cursor)
+        require(command_size >= 8 and command_size % 8 == 0 and
+                cursor + command_size <= size)
+        if command == 0x1d:
+            require(signature is None and command_size == 16)
+            signature = struct.unpack_from('<II', commands, cursor + 8)
+        cursor += command_size
+    require(cursor == size and signature is not None)
+    offset, signature_size = signature
+    require(32 + size <= offset and offset + signature_size == length and
+            12 <= signature_size <= 16 * 1024**2)
+    stream.seek(offset)
+    original = stream.read(signature_size + 1)
+    require(len(original) == signature_size)
+    row = {'format': 'macho', 'cpu': cpu, 'subtype': subtype, 'machoKind': kind,
+           'originalBytes': length, 'originalSha256': full_sha256,
+           'codePrefixBytes': offset}
+    digest, observed = macho_prefix(stream, length, row,
+                                     original_signature_bytes=original)
+    require(observed == offset)
+    return row | {'codePrefixSha256': digest, 'originalSignatureBytes': original,
+                  'sourceBytes': length, 'sourceSha256': full_sha256}
 
 def original_signature(row):
     key = row['originalSha256']

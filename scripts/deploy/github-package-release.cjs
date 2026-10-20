@@ -124,6 +124,7 @@ function sourceInspectionInput(source,platform) {
     'packages/desktop-app/src/components/aglit/RemoteEmployeeSelector.model.ts',
     'packages/desktop-app/src/components/settings/TeamAccessSettings.tsx',
   ];
+  if(platform==='mac') paths.push('packages/sdk/LICENSE','packages/sdk/package.json');
   const owned=Object.fromEntries(paths.map(name=>[name,sourceBlob(source,name,2*1024**2).toString('base64')]));
   const builderPatch=platform==='win'?sourceBlob(source,'patches/app-builder-lib@26.15.3.patch',65536).toString('base64'):null;
   const input=JSON.stringify({kind:'aglit-release-inspection-sources-v2',sourceCommit:source,lock:sourceLock(source).toString('base64'),builderPatch,owned});
