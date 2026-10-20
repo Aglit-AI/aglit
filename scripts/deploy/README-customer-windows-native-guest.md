@@ -56,7 +56,7 @@ blanket filtering, source modification or consumer relaxation occurs.
 Create one protected input matching
 `customer-windows-native-guest-archive-input.schema.json`. `appPath` is that exact
 source-contained `release/customer-native-guest-<uuid>/win-unpacked` directory;
-`sourceCommit` records the actual compiled guest, while `toolingSourceCommit` records the clean reviewed packaging HEAD. They normally match. The producer contains one explicit compatibility admission for the measured `b89f15a38ac7f74a274902b8ca8eaccc6134f61c` guest: every intervening non-guest source change is pinned to exact old/new Git blobs, the reviewed tooling base must be an ancestor, and subsequent changes are restricted to the five exact private-output packaging/schema/documentation files. Any other change requires a normal rebuild. Build-info, Chrome receipt, consumer, fleet bytes and descriptor/privacy provenance retain the original guest source; no runtime is relabelled. Supply a
+`sourceCommit` records the actual compiled guest, while `toolingSourceCommit` records the clean reviewed packaging HEAD. They normally match. The producer contains one explicit compatibility admission for the measured `b89f15a38ac7f74a274902b8ca8eaccc6134f61c` guest: every intervening non-guest source change is pinned to exact old/new Git blobs, the reviewed tooling base must be an ancestor, and subsequent changes are restricted to the six exact archive-tooling/schema/documentation files. Any other change requires a normal rebuild. Build-info, Chrome receipt, consumer, fleet bytes and descriptor/privacy provenance retain the original guest source; no runtime is relabelled. Supply a
 fresh output UUID, `signingPolicy: "unsigned-user-accepted"`, and the release
 owner's real immutable GitHub release-asset HTTPS URL. No token/query parameter
 or caller-written native/signature/qualification receipt is an input.
@@ -123,3 +123,11 @@ original parent chain through write/fsync/close, and proves the actual bytes.
 JSON receipts use that writer; ZIP streaming uses the same exclusive native
 output stream. Unknown existing paths are refused and failed private files are
 retained. No post-write ACL repair or Administrators-owner exception is used.
+
+The original-builder observation launches the exact vendor-signed Tailscale
+status command with an owned process, a 10-second query deadline, stdout capped
+at 64 KiB and stderr at 4 KiB. It requires real exit zero, EOF on both pipes,
+empty stderr and the same PID/birth before accepting the existing exact DNS
+check. Timeout cleanup targets only that retained read-only child (up to five
+seconds to observe closure); it never signals a daemon, VM or product task.
+The qualification worker keeps its separate scrubbed Git environment.

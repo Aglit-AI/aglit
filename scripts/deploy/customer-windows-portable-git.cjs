@@ -72,8 +72,29 @@ $machine=Get-CimInstance Win32_ComputerSystem
 if($machine.Name -cne 'DESKTOP-M7SSBMQ' -or $machine.Model -cne 'MS-7D98'){throw 'Original trusted physical Windows builder required'}
 $tailscale='C:\Program Files\Tailscale\tailscale.exe'
 if(!(Test-Path -LiteralPath $tailscale -PathType Leaf) -or (Get-AuthenticodeSignature -LiteralPath $tailscale).Status -ne 'Valid'){throw 'Official original builder Tailscale required'}
-$status=(& $tailscale status --json --peers=false)|ConvertFrom-Json
-if($LASTEXITCODE -ne 0 -or !$status.Self -or ([string]$status.Self.DNSName).TrimEnd('.').ToLowerInvariant() -cne 'allens-windows.tailnet.ts.net'){throw 'Exact original builder DNS required'}
+# A bare native call can be suppressed after the request consumed redirected
+# stdin. Own the actual signed status child and drain its bounded pipes instead.
+Add-Type -TypeDefinition @'
+using System;
+using System.IO;
+using System.Text;
+using System.Diagnostics;
+using System.Threading.Tasks;
+public static class AglitOriginalBuilderStatus {
+ static async Task<byte[]> ReadBounded(Stream stream,int maximum){using(var bytes=new MemoryStream()){byte[] buffer=new byte[4096];while(true){int count=await stream.ReadAsync(buffer,0,buffer.Length).ConfigureAwait(false);if(count==0)return bytes.ToArray();if(bytes.Length+count>maximum)throw new InvalidOperationException("Original status output limit");bytes.Write(buffer,0,count);}}}
+ public static string Read(string file){using(var process=new Process()){bool started=false;int pid=0;long birth=0;Task<byte[]> output=null,error=null;var deadline=Stopwatch.StartNew();
+  process.StartInfo=new ProcessStartInfo(file,"status --json --peers=false"){UseShellExecute=false,CreateNoWindow=true,RedirectStandardOutput=true,RedirectStandardError=true};
+  try{if(!process.Start())throw new InvalidOperationException("Original status child unavailable");started=true;pid=process.Id;birth=process.StartTime.ToUniversalTime().Ticks;
+   output=ReadBounded(process.StandardOutput.BaseStream,65536);error=ReadBounded(process.StandardError.BaseStream,4096);
+   int remaining=Math.Max(0,10000-(int)deadline.ElapsedMilliseconds);if(remaining==0||!process.WaitForExit(remaining))throw new InvalidOperationException("Original status query timed out");
+   remaining=Math.Max(0,10000-(int)deadline.ElapsedMilliseconds);if(remaining==0||!Task.WaitAll(new Task[]{output,error},remaining)||process.Id!=pid||process.StartTime.ToUniversalTime().Ticks!=birth||!process.HasExited||process.ExitCode!=0||error.Result.Length!=0||output.Result.Length==0)throw new InvalidOperationException("Original status child not successfully closed");
+   return new UTF8Encoding(false,true).GetString(output.Result);
+  }finally{if(started&&!process.HasExited){if(process.Id!=pid||process.StartTime.ToUniversalTime().Ticks!=birth)throw new InvalidOperationException("Original status occurrence changed");process.Kill();if(!process.WaitForExit(5000))throw new InvalidOperationException("Owned readonly status closure not observed");}if(output!=null&&error!=null){try{Task.WaitAll(new Task[]{output,error},1000);}catch{}}}
+ }}
+}
+'@
+$status=[AglitOriginalBuilderStatus]::Read($tailscale)|ConvertFrom-Json
+if(!$status.Self -or ([string]$status.Self.DNSName).TrimEnd('.').ToLowerInvariant() -cne 'allens-windows.tailnet.ts.net'){throw 'Exact original builder DNS required'}
 if($r.operation -ceq 'identity'){[Console]::Write('original-builder');exit 0}
 Add-Type -TypeDefinition @'
 using System;
