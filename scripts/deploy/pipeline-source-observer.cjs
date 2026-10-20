@@ -81,7 +81,7 @@ function createSourceObserver({config,buildPlatform,api,mobileSourceSha,sourceMe
    const selected=capabilities.get(mobileSource.sha)??{paired:false,review:false,automaticPublication:false,compileOnly:false};
    const runtimeBranches=[];
    const source={branch:'master',headSha:commits[0].sha,checkedAt:Date.now(),commits,runtimeBranches,resourceAdapters:buildPlatform==='mac'?['public-worker','testflight','google-play','website','web-app']:[]};
-   const downloadObservation=()=>{
+   const downloadObservation=async()=>{
     const download=require('./pipeline-customer-download-producer.cjs');
     if(!download.references(config).some(p=>p.platform===buildPlatform))return{downloadProducers:[],resourceAdapters:[]};
     const pinned=cursor?.downloadSources??[];
@@ -91,6 +91,7 @@ function createSourceObserver({config,buildPlatform,api,mobileSourceSha,sourceMe
     const value=github('contents/packages/host-app/package.json?ref='+sourceSha);
     if(value.encoding!=='base64'||typeof value.content!=='string')throw Error('Verified customer host version unavailable');
     const version=JSON.parse(Buffer.from(value.content,'base64').toString('utf8')).version;
+    if(download.usesContinuousVersion(config,buildPlatform))await completeGitPaths(config,sourceSha,sourceSha,commit.commit.tree.sha);
     const selected=download.select(config,buildPlatform,sourceSha,commit.commit.tree.sha,version);
     let sourceReady=false;
     if(download.adapterAvailable())try{
@@ -123,14 +124,14 @@ function createSourceObserver({config,buildPlatform,api,mobileSourceSha,sourceMe
     // Negotiate read-only first. An older Worker must never receive the empty
     // legacy source shape and overwrite the independent Mac adapter observation.
     const producers=await observeHostProducers(true),checkedAt=Date.now();
-    const download=cursor.customerDownloadProducerSupported===true?downloadObservation():undefined;
+    const download=cursor.customerDownloadProducerSupported===true?await downloadObservation():undefined;
     const observed=await api({action:'source',source:{...source,checkedAt,hostProducers:[{platform:'win',observedAt:checkedAt,count:producers.length,producers}],...(download?{downloadProducers:download.downloadProducers.map(p=>({...p,observedAt:checkedAt})),resourceAdapters:download.resourceAdapters}:{})}});
     return {headSha:source.headSha,mobileSourceSha:mobileSource.sha,iosReviewSubmissionSupported:observed.iosReviewSubmissionSupported===true,iosReviewSubmissionObserved:false,iosCompileOnlyObserved:false};
    }
    // A known capable backend must see platform revocation before this first
    // observation can schedule work against a prior fresh producer. Metadata-only
    // bootstrap remains non-admitting; unknown older APIs still negotiate first.
-   const initialDownload=!sourceMetadataOnly&&cursor?.customerDownloadProducerSupported===true?downloadObservation():undefined;
+   const initialDownload=!sourceMetadataOnly&&cursor?.customerDownloadProducerSupported===true?await downloadObservation():undefined;
    const observed=await api({action:'source',source:{...source,...(initialDownload?{downloadProducers:initialDownload.downloadProducers.map(p=>({...p,observedAt:source.checkedAt})),resourceAdapters:[...source.resourceAdapters,...initialDownload.resourceAdapters]}:{})}});
    if(sourceMetadataOnly){
     // Bootstrap a stopped change report without advertising admissions that an
@@ -163,7 +164,7 @@ function createSourceObserver({config,buildPlatform,api,mobileSourceSha,sourceMe
     enriched.hostProducers=[{platform:buildPlatform,observedAt:enriched.checkedAt,count:producers.length,producers}];publish=true;
    }
    if(observed.customerDownloadProducerSupported===true){
-    const download=initialDownload??downloadObservation();enriched.downloadProducers=download.downloadProducers.map(p=>({...p,observedAt:enriched.checkedAt}));
+    const download=initialDownload??await downloadObservation();enriched.downloadProducers=download.downloadProducers.map(p=>({...p,observedAt:enriched.checkedAt}));
     enriched.resourceAdapters.push(...download.resourceAdapters);publish=true;
    }
    if(publish)await api({action:'source',source:enriched});
