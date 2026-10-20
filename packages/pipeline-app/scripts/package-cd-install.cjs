@@ -19,9 +19,9 @@ function installSnapshot(directory, filter) {
     const read = (hash, relative) => add(hash, relative, fs.readFileSync(checked(path.join(root, relative))));
     const execute = (command, args) => execFileSync(command, args, { cwd: root, encoding: 'utf8', timeout: 5000, maxBuffer: 2 * 1024 * 1024, stdio: ['ignore', 'pipe', 'pipe'] }).trim();
     const pm = nativePackageManager('pnpm'), version = execute(pm.executable, [...pm.args, '--version']);
-    const node = JSON.parse(execute('node', ['-p', 'JSON.stringify({version:process.version,executable:process.execPath})']));
+    const node = JSON.parse(execute('node', ['-p', 'JSON.stringify({version:process.version,executable:process.execPath,platform:process.platform,arch:process.arch,modules:process.versions.modules})']));
     const launcher = path.isAbsolute(pm.executable) ? pm.executable : (process.env.PATH || '').split(path.delimiter).map(dir => path.join(dir, pm.executable)).find(file => fs.existsSync(file));
-    if (!launcher || !/^\d+\.\d+\.\d+$/.test(version) || !node.version || !node.executable) fail();
+    if (!launcher || !/^\d+\.\d+\.\d+$/.test(version) || !node.version || !node.executable || !node.platform || !node.arch || !node.modules) fail();
     const configText = execute(pm.executable, [...pm.args, 'config', 'list', '--json']), config = JSON.parse(configText);
     if (Object.keys(config).some(key => /pnpmfile|hooks/i.test(key))) fail();
     add(input, 'identity', Buffer.from(JSON.stringify({filter,command:['install','--frozen-lockfile'],platform:process.platform,arch:process.arch,node,runnerNode:process.version,pnpm:version,launcher:fs.realpathSync(launcher),args:pm.args,config:ordered(config),env:Object.fromEntries(Object.entries(process.env).filter(([key]) => /^(npm_config_|PNPM_|AGLIT_)/i.test(key) && key !== 'AGLIT_PACKAGE_CD_SOURCE_COMMIT' || ['CI','NODE_ENV','NODE_OPTIONS'].includes(key)).sort())})));
@@ -60,6 +60,7 @@ function installSnapshot(directory, filter) {
     if (!/^(?:@[a-z0-9._-]+\/)?[a-z0-9._-]+\.\.\.$/.test(filter) || !projects.has(filter.slice(0,-3))) fail();
     visit(filter.slice(0,-3));
     for (const file of new Set(projectFiles)) {
+      read(input, path.relative(root, file));
       const project = json(file), cwd = path.dirname(file);
       for (const [hook, command] of Object.entries(project.scripts || {})) if (['preinstall','install','postinstall','prepare','prepublish','pnpm:devPreinstall'].includes(hook) && !['node ../../scripts/install/ensure-pnpm.js','node scripts/run-electron-builder-install-app-deps.js && pnpm run patch:gradient-string'].includes(command)) fail();
       if (project.scripts?.postinstall && project.scripts['patch:gradient-string'] !== 'node scripts/patch-gradient-string.js') fail();
