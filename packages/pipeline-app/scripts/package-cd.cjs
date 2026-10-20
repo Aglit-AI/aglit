@@ -16,6 +16,7 @@ const {pipelineRunKey,pipelineRunIndexKey,pipelineCurrentKey,pipelineLogKey,pars
 const { createRecoveryJournal, reconcileRecovery, consumeRecovery, storedRequest } = require('./package-cd-recovery.cjs');
 const freshBuild = require('./package-cd-build-current.cjs');
 const { retryAdmission } = require('./package-cd-retry-admission.cjs');
+const {automaticRetryDecision}=require('./package-cd-automatic-retry.cjs');
 const dispatch = require('./package-cd-dispatcher.cjs');
 const {dispatchReservation,supportsDispatchReservation} = require('./package-cd-dispatch-reservation.cjs');
 const {runCapacityStatus,readCapacityOwnership}=require('./package-cd-capacity-status.cjs');
@@ -376,10 +377,14 @@ async function release(config, target, retry, stopped, recovery = {}) {
   let state = fs.existsSync(statusFile) ? JSON.parse(fs.readFileSync(statusFile, 'utf8')) : {};
   let recoveredStage = false;
   const result = () => ({ completed: recoveredStage });
-  const onCommand = recovery.onCommand || recovery.assertAdmission ? () => {
+  const onCommand = () => {
     if (recovery.assertAdmission) recovery.assertAdmission();
     if (recovery.onCommand) state.recovery = recovery.onCommand();
-  } : undefined;
+    // A new native child cannot inherit the previous command's closure proof,
+    // including when optional execution telemetry is unavailable after a crash.
+    state.failureCommandClosed = false;
+    write(statusFile, state);
+  };
   const buildScript = target.buildScript ?? 'build';
   const rootScriptScope = target.rootScriptScope ?? 'all';
   // Preserve default build/scope receipts while binding explicit alternatives.
@@ -589,19 +594,20 @@ async function runPass(config,targets,options,stopped,onSource,packageSourceComm
           const failedCommand=['build-failed','attention'].includes(failedBuild.phase)||failedBuild.phase==='waiting'&&failedBuild.error&&failedBuild.failureCommandClosed===true;
           if(failedCommand&&!matchingRetry&&options['--retry']!==target.id){
             const nextSource=packageSourceCommit||await observeHead(config,currentContext.target);
-            if(!nextSource||nextSource===failedBuild.sha||stopped())continue;
-            if(!affected(currentContext.target.directory,currentContext.target.package,failedBuild.sha,nextSource,currentContext.target.inputs,currentContext.target.rootScriptScope??'all'))continue;
-            if((await readGate(config,target,'build')).enabled!==true)continue;
-            storage.assertCapacity(storage.configuration(currentContext.target.directory,config.stateDirectory));
-            let successor;
-            try{
-              successor=await freshBuild.admitLatestCommandSuccessor({config,target:originalTarget,journal:buildJournal,signature:releaseSignature(config,originalTarget),recoveryJournal,packageSourceCommit:nextSource,
-                publish:()=>publishReport(config),assertClosedCommandPredecessor:workerAdmission?.assertClosedCommandPredecessor,serialOwner:workerAdmission?.serialOwner,shouldStop:stopped});
-            }finally{if(successor!==false&&!successor?.ordinary){packageWorkAttempted=true;targetWorkAttempted=true;}}
-            ordinarySuccessor=successor?.ordinary;
-            currentContext=targetContext(config,originalTarget);file=currentContext.stateFile;
-            await publishReport(config);
-            if(!successor)continue;
+            if(stopped())continue;
+            if(nextSource&&nextSource!==failedBuild.sha&&affected(currentContext.target.directory,currentContext.target.package,failedBuild.sha,nextSource,currentContext.target.inputs,currentContext.target.rootScriptScope??'all')){
+              if((await readGate(config,target,'build')).enabled!==true)continue;
+              storage.assertCapacity(storage.configuration(currentContext.target.directory,config.stateDirectory));
+              let successor;
+              try{
+                successor=await freshBuild.admitLatestCommandSuccessor({config,target:originalTarget,journal:buildJournal,signature:releaseSignature(config,originalTarget),recoveryJournal,packageSourceCommit:nextSource,
+                  publish:()=>publishReport(config),assertClosedCommandPredecessor:workerAdmission?.assertClosedCommandPredecessor,serialOwner:workerAdmission?.serialOwner,shouldStop:stopped});
+              }finally{if(successor!==false&&!successor?.ordinary){packageWorkAttempted=true;targetWorkAttempted=true;}}
+              ordinarySuccessor=successor?.ordinary;
+              currentContext=targetContext(config,originalTarget);file=currentContext.stateFile;
+              await publishReport(config);
+              if(!successor)continue;
+            }
           }
           if (currentContext.record) {
             if (!freshBuild.continuesQueue(currentContext.record)) continue;
@@ -634,12 +640,19 @@ async function runPass(config,targets,options,stopped,onSource,packageSourceComm
             const cliAdmission = await retryAdmission({target,state:current,request});
             if (!cliAdmission.allowed) throw Error('Original package retry requires native closure: ' + cliAdmission.reason);
           }
-          // Polling the same frozen failure is never an implicit Retry. A
-          // different desired source uses the archived successor above.
-          if((['attention','build-failed'].includes(current.phase)||current.phase==='waiting'&&current.error&&current.failureCommandClosed===true)&&options['--retry']!==target.id&&!ordinarySuccessor)continue;
+          let automaticRetry=false;
+          if((['attention','build-failed'].includes(current.phase)||current.phase==='waiting'&&current.error&&current.failureCommandClosed===true)&&options['--retry']!==target.id&&!ordinarySuccessor){
+            if(stopped()||recoveryJournal.deferred(target.id)||recoveryJournal.unresolved(target.id))continue;
+            const decision=automaticRetryDecision({state:current,target,signature:releaseSignature(config,target),sourceCommit:git(target.directory,['rev-parse','HEAD']),intervalSeconds:config.intervalSeconds,runnerId:config.report?.runner||'agle',
+              pkg:manifest(target.directory,target.package,target.buildScript??'build')});
+            if(!decision.due)continue;
+            const admission=await retryAdmission({target,state:current,request:{targetId:target.id,sourceCommit:current.sha,stage:current.stage,failedAt:current.failedAt}});
+            if(!admission.allowed)continue;
+            automaticRetry=true;
+          }
           const previousPackageWork=packageWorkAttempted,previousTargetWork=targetWorkAttempted;
           packageWorkAttempted=true;targetWorkAttempted=true;
-          const released=await release(config, target, options['--retry'] === target.id, stopped, {...freshOptions,onSource});
+          const released=await release(config, target, options['--retry'] === target.id||automaticRetry, stopped, {...freshOptions,onSource});
           // Only the successor's explicit pre-fetch deferral proves no source
           // preparation or package command was attempted in this release call.
           if(released.metadataOnly===true){packageWorkAttempted=previousPackageWork;targetWorkAttempted=previousTargetWork;}
