@@ -20,6 +20,11 @@ line. Capacity reason and native closure uncertainty remain distinct from a Git
 timeout. Inner diagnostics cannot clear outer native uncertainty or claim outer
 command closure.
 
+A partial durable repository may lack required source blobs. The mandatory
+source-writing helper uses normal trusted-promisor retrieval under the existing
+real heavy lease and capacity watch. Controller observation, ancestry and other
+metadata probes retain `GIT_NO_LAZY_FETCH=1`; no new remote or access is granted.
+
 The Git subprocess timeout remains 60 seconds, and all existing source custody,
 mandatory sparse profile, original-host capacity and native closure guards remain
 in force. Existing partial generations and index locks are retained for their
