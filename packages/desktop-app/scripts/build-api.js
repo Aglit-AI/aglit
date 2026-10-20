@@ -33,8 +33,15 @@ const commandEnv = {
 
 function shouldPrunePackagedApiFile(entryPath) {
   const normalizedPath = entryPath.split(path.sep).join('/');
+  const packagedRelativePath = path.relative(packagedApiOutDir, entryPath).split(path.sep).join('/');
 
   return (
+    // Developer-only benchmark helpers/data have no packaged runtime caller.
+    packagedRelativePath === 'src/services/agent/system/osworld-benchmark-data.json' ||
+    packagedRelativePath === 'src/services/agent/system/osworld-benchmark-prompts.js' ||
+    packagedRelativePath === 'src/services/agent/system/spreadsheetbench-benchmark-data.json' ||
+    packagedRelativePath === 'src/services/agent/system/spreadsheetbench-benchmark-prompts.js' ||
+    packagedRelativePath === 'src/services/agent/system/run-spreadsheetbench-evaluation.py' ||
     normalizedPath.includes('/__tests__/') ||
     normalizedPath.includes('/src/testing/') ||
     /\.(d\.ts|d\.ts\.map|js\.map)$/.test(normalizedPath) ||
