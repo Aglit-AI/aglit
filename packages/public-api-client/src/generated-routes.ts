@@ -233,7 +233,7 @@ export interface GeneratedPublicApiRoutes {
   };
   '/pipeline/workflow-history': {
     input: {
-  "package": "desktop-app" | "host-app";
+  "package": "desktop-app" | "host-app" | "mobile-app";
 };
     output: components['schemas']['PipelineWorkflowHistory'];
   };
