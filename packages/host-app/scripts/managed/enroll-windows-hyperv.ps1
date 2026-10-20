@@ -8,9 +8,11 @@ param(
  [string]$GuestAddress,[string]$SshUser,[string]$SshHostKeyAlias,[string]$SshIdentityFile,[string]$SshKnownHostsFile,
  [string]$CredentialFile,
  [string]$GuestSid,[string]$GuestHardwareId,[string]$GuestNodePath,[string]$GuestNodeSha256,
- [ValidatePattern('^[a-f0-9]{64}$')][string]$ExpectedEnrollmentSha256
+ [ValidatePattern('^[a-f0-9]{64}$')][string]$ExpectedEnrollmentSha256,
+ [switch]$Retire
 )
 $ErrorActionPreference='Stop'
+if($Retire){$env:PSModulePath=Join-Path ([Environment]::SystemDirectory) 'WindowsPowerShell\v1.0\Modules'}
 $identity=[Security.Principal.WindowsIdentity]::GetCurrent()
 $principal=New-Object Security.Principal.WindowsPrincipal($identity)
 if(!$principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)){throw 'Native administrator enrollment required'}
@@ -37,8 +39,11 @@ if($hostDns -cnotmatch '^[a-z0-9-]+\.tail[a-z0-9]+\.ts\.net$'){throw 'Original p
 $local=@(Get-NetIPAddress|ForEach-Object {$_.IPAddress})
 $assigned=@([Net.Dns]::GetHostAddresses($hostDns)|ForEach-Object {$_.IPAddressToString})
 if(!@($assigned|Where-Object {$local -contains $_}).Count){throw 'Registry physical host is not this computer'}
-$vm=@(Get-VM -Name $device.vmName)
-if($vm.Count -ne 1 -or $vm[0].Name -cne $device.vmName){throw 'Exact original Hyper-V VM required'}
+$vm=@()
+if(!$Retire){
+ $vm=@(Get-VM -Name $device.vmName)
+ if($vm.Count -ne 1 -or $vm[0].Name -cne $device.vmName){throw 'Exact original Hyper-V VM required'}
+}
 $account=@(Get-LocalUser -Name $RuntimeUser)
 if($account.Count -ne 1 -or !$account[0].Enabled -or $account[0].SID.Value -notmatch '^S-1-5-21-(\d+-){3}\d+$'){throw 'Existing enabled runtime user required'}
 $key=[string]$device.deviceIdentity.publicKey
@@ -53,6 +58,13 @@ try{
  if(!$hardware -or $hardware -eq '00000000-0000-0000-0000-000000000000'){throw 'Native physical identity required'}
  $binding='customer-windows:'+([BitConverter]::ToString($sha.ComputeHash([Text.Encoding]::UTF8.GetBytes($hardware.ToLowerInvariant())))).Replace('-','').ToLowerInvariant()
 }finally{$sha.Dispose()}
+if($Retire){
+ if(!$ExpectedEnrollmentSha256 -or $GuestTransport -or @(@($GuestAddress,$SshUser,$SshHostKeyAlias,$SshIdentityFile,$SshKnownHostsFile,$CredentialFile,$GuestSid,$GuestHardwareId,$GuestNodePath,$GuestNodeSha256)|Where-Object {$_}).Count -gt 0){throw 'Exact original enrollment hash and no guest transport inputs required for retirement'}
+ # The existing reviewed registry/native host checks above remain authority.
+ # Retirement only archives the obsolete selector, never a VM or its data.
+ & (Join-Path $PSScriptRoot 'retire-windows-hyperv-enrollment.ps1') -ExpectedEnrollmentSha256 $ExpectedEnrollmentSha256 -ExpectedHostBinding $binding -ExpectedOriginalHostDns $hostDns -ExpectedRuntimeSid $account[0].SID.Value -ExpectedDeviceId $DeviceId -ExpectedPublicKeyFingerprint $fingerprint -ExpectedVmName $device.vmName
+ return
+}
 $record=[ordered]@{kind='aglit-managed-windows-hyperv-enrollment-v1';hostBinding=$binding;originalHostDns=$hostDns;runtimeSid=$account[0].SID.Value;vmId=$vm[0].Id.ToString().ToLowerInvariant();vmName=$device.vmName;deviceId=$DeviceId;publicKeyFingerprint=$fingerprint;registrySha256=$RegistrySha256}
 function ExistingPrivateFile([string]$file){
  if(!$file -or ![IO.Path]::IsPathRooted($file) -or [IO.Path]::GetFullPath($file) -ine $file){throw 'Canonical existing private guest transport file required'}
