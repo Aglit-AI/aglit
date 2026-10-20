@@ -291,8 +291,7 @@ async function readRecovery(config, target) {
   } catch { return { available: false }; }
 }
 async function readBuildCurrent(config, target) {
-  currentBuildSources.delete(target.id);
-  if (!freshBuild.supported(config,target)) return undefined;
+  if (!freshBuild.supported(config,target)) {currentBuildSources.delete(target.id);return undefined;}
   try {
     const {accountId,namespaceId,key}=config.report, recordKey=packageCdBuildKey(key,target.id);
     const token=resolveCloudflareDeployToken({execute:(command,args,options)=>execFileSync(command,args,{...options,timeout:2000})});
@@ -304,9 +303,11 @@ async function readBuildCurrent(config, target) {
     const request=parsePackageCdBuildRequest(value===null?'null':value);
     if(request&&request.targetId!==target.id)throw Error('Invalid build scope');
     const source=await freshBuild.observeMaster(config,target);
-    if(source)currentBuildSources.set(target.id,source);
+    // Reports may publish while these reads are pending. Replace or revoke the
+    // last complete observation only after the whole lookup has settled.
+    if(source)currentBuildSources.set(target.id,source);else currentBuildSources.delete(target.id);
     return request;
-  } catch { return undefined; }
+  } catch { currentBuildSources.delete(target.id);return undefined; }
 }
 function releaseSignature(config, target) {
   const buildScript = target.buildScript ?? 'build', rootScriptScope = target.rootScriptScope ?? 'all';
