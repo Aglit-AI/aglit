@@ -44,7 +44,16 @@ function snapshot(){
   const workers=bindings.map(binding=>{
     const config=committed('packages/public-api/'+binding.config),top=config.toString('utf8').split(/^\s*\[/m)[0];
     if(top.match(/^name\s*=\s*"([^"]+)"\s*(?:#.*)?$/m)?.[1]!==binding.name||top.match(/^account_id\s*=\s*"([^"]+)"\s*(?:#.*)?$/m)?.[1]!==accountId)fail();
-    const held=artifact(path.join(root,binding.bundle));return {...binding,configSha256:files.hash(config),bundleSha256:held.sha256,bundleBytes:held.bytes.length,bundleCustody:held.custody};
+    const text=config.toString('utf8'),variableNames=new Set();let section='';
+    // Only committed vars may replace plaintext/JSON bindings. A code release
+    // must never shadow an existing opaque provider secret with a source var.
+    if(/^\s*(?:vars|secrets_file|secrets-file)\s*=/m.test(text)||/^\s*\[unsafe(?:\.|\])/m.test(text))fail();
+    for(const line of text.split(/\r?\n/)){
+      if(/^\s*\[\[/.test(line)){if(/^\s*\[\[vars(?:\.|\])/.test(line))fail();section='';continue;}
+      const header=line.match(/^\s*\[([^\]]+)\]\s*(?:#.*)?$/);if(header){section=header[1];if(section.startsWith('vars.')){if(!/^vars\.[A-Z_][A-Z0-9_]*$/.test(section))fail();variableNames.add(section.slice(5));}continue;}
+      if(section==='vars'&&line.trim()&&!line.trim().startsWith('#')){const key=line.match(/^\s*([A-Z_][A-Z0-9_]*)\s*=/);if(!key)fail();variableNames.add(key[1]);}
+    }
+    const held=artifact(path.join(root,binding.bundle));return {...binding,variableNames:[...variableNames].sort(),configSha256:files.hash(config),bundleSha256:held.sha256,bundleBytes:held.bytes.length,bundleCustody:held.custody};
   });
   const uiRoot=path.join(packageRoot,'remote-access-dist'),uiEntries=['index.html','chat.html'].map(name=>{
     const held=artifact(path.join(uiRoot,name),2*1024*1024);return {name,sha256:held.sha256,size:held.bytes.length,custody:held.custody};
@@ -91,13 +100,24 @@ async function version(worker,id,credential,deadline){
   if(!uuid.test(id||''))fail();const value=await jsonProvider(worker,'/versions/'+id,credential,deadline);
   if(value.id!==id||typeof value.resources?.script?.etag!=='string'||!value.resources.script.etag||!Number.isFinite(Date.parse(value.metadata?.created_on))||Date.parse(value.metadata.created_on)>Date.now()+120000)fail();return value;
 }
+function secretBindings(detail){
+  const bindings=detail.resources?.bindings;if(!Array.isArray(bindings)||bindings.length>512||new Set(bindings.map(binding=>binding.name)).size!==bindings.length)fail();
+  return bindings.filter(binding=>['secret_text','secret_key'].includes(binding.type)).map(binding=>{
+    if(typeof binding.name!=='string'||!/^[_A-Za-z][_A-Za-z0-9]{0,127}$/.test(binding.name))fail();return {name:binding.name,type:binding.type};
+  }).sort((a,b)=>a.name.localeCompare(b.name));
+}
+function resourcesDigest(detail){
+  // Opaque values, if ever included in a provider response, never enter a
+  // receipt or its hashes. Secret preservation uses Wrangler's deploy contract.
+  secretBindings(detail);return files.hash(JSON.stringify(ordered({...detail.resources,bindings:detail.resources.bindings.map(binding=>['secret_text','secret_key'].includes(binding.type)?{name:binding.name,type:binding.type}:binding)})));
+}
 async function active(worker,credential,deadline){
   const result=await jsonProvider(worker,'/deployments',credential,deadline),deployment=result.deployments?.[0];
   if(!uuid.test(deployment?.id||'')||deployment.strategy!=='percentage'||!Number.isFinite(Date.parse(deployment.created_on))||Date.parse(deployment.created_on)>Date.now()+120000||
       !Array.isArray(deployment.versions)||deployment.versions.length!==1||deployment.versions[0].percentage!==100||!uuid.test(deployment.versions[0].version_id||''))fail();
   const detail=await version(worker,deployment.versions[0].version_id,credential,deadline);
   return {name:worker.name,deploymentId:deployment.id,createdAt:deployment.created_on,versionId:detail.id,versionCreatedAt:detail.metadata.created_on,
-    scriptEtag:detail.resources.script.etag,resourcesSha256:files.hash(JSON.stringify(ordered(detail.resources)))};
+    scriptEtag:detail.resources.script.etag,resourcesSha256:resourcesDigest(detail),secretBindings:secretBindings(detail)};
 }
 async function verifyContent(worker,credential,observed,deadline){
   const response=await provider(worker,'/content/v2',credential,deadline),type=response.headers.get('content-type')||'';
