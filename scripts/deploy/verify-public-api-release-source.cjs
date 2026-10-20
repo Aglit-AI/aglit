@@ -12,11 +12,25 @@ async function verifyReleaseSource(repoRoot, env = process.env) {
       cwd: repoRoot,
       encoding: 'utf8',
       stdio: ['ignore', 'pipe', 'pipe'],
+      timeout: 60000,
     }).trim();
   if (fs.realpathSync(git(['rev-parse', '--show-toplevel'])) !== fs.realpathSync(repoRoot)) {
     throw new Error('Public API release blocked: release Git root does not match this checkout.');
   }
-  git(['fetch', '--quiet', 'origin', 'master']);
+  // Linked package worktrees share origin/master. Another legitimate fetch can
+  // advance that ref between Git's read and compare-and-swap update. Retry only
+  // that observed race; never remove locks or accept an unverified source.
+  for (let attempt = 0; ; attempt++) {
+    try {
+      git(['fetch', '--quiet', 'origin', 'master']);
+      break;
+    } catch (error) {
+      const stderr = String(error?.stderr ?? '');
+      const concurrentUpdate = /cannot lock ref 'refs\/remotes\/origin\/master': is at [a-f0-9]{40} but expected [a-f0-9]{40}/.test(stderr);
+      if (!concurrentUpdate || attempt >= 2) throw error;
+      await new Promise(resolve => setTimeout(resolve, 250 * (attempt + 1)));
+    }
+  }
   const integrated = git(['rev-parse', 'origin/master']);
   const revision = git(['rev-parse', 'HEAD']);
   if (git(['status', '--porcelain', '--untracked-files=normal'])) {
