@@ -483,7 +483,16 @@ async function release(config, target, retry, stopped, recovery = {}) {
     delete state.error; delete state.stage; await save();
     return result();
   } catch (error) {
-    state.phase = error.nativeClosureUnconfirmed || state.phase === 'deploying' && error.packageCommandStarted !== false ? 'attention' : error.capacityReason ? 'waiting' : 'build-failed';
+    const verificationCommand = {
+      'packages/public-api': 'node infra/scripts/verify-production.cjs',
+      'packages/web-app': 'node scripts/verify-production.mjs',
+      'packages/model-proxy-service': 'node scripts/deploy-package.mjs --verify-production',
+    }[target.package];
+    const waitingForVerification = state.phase === 'deploying' && state.stage === 'verify-production' &&
+      verificationCommand !== undefined && pkg.scripts['deploy:verify-production'] === verificationCommand &&
+      !Object.hasOwn(pkg.scripts, 'predeploy:verify-production') && !Object.hasOwn(pkg.scripts, 'postdeploy:verify-production') &&
+      error.packageCommandClosed === true && error.nativeClosureUnconfirmed !== true;
+    state.phase = waitingForVerification ? 'waiting' : error.nativeClosureUnconfirmed || state.phase === 'deploying' && error.packageCommandStarted !== false ? 'attention' : error.capacityReason ? 'waiting' : 'build-failed';
     state.error = error.message; state.failedAt = new Date().toISOString();
     state.failureCommandClosed = error.nativeClosureUnconfirmed !== true && error.packageCommandClosed === true;
     await save();
@@ -592,7 +601,7 @@ async function runPass(config,targets,options,stopped,onSource,packageSourceComm
               let successor;
               try{
                 successor=await freshBuild.admitLatestPublicationSuccessor({config,target:originalTarget,journal:buildJournal,signature:releaseSignature(config,originalTarget),recoveryJournal,packageSourceCommit,
-                  publish:()=>publishReport(config),assertOrdinaryClosedPredecessor:workerAdmission.assertOrdinaryClosedPredecessor,queuedRetry:requestedRecovery});
+                  publish:()=>publishReport(config),assertOrdinaryClosedPredecessor:workerAdmission.assertClosedPublicationPredecessor,queuedRetry:requestedRecovery});
               }finally{if(successor!==false){packageWorkAttempted=true;targetWorkAttempted=true;}}
               currentContext=targetContext(config,originalTarget);file=currentContext.stateFile;
               await publishReport(config);
@@ -788,6 +797,7 @@ async function runMain(setInvocation) {
       },packageSourceCommit,
         {assertClosedPredecessor:source=>workerJournal.assertClosedPredecessor(workerBinding.owner,workerBinding.attemptId,source),
           assertOrdinaryClosedPredecessor:(source,targetId,failedAt)=>workerJournal.assertOrdinaryClosedPredecessor(workerBinding.owner,workerBinding.attemptId,source,targetId,failedAt),
+          assertClosedPublicationPredecessor:(source,targetId,failedAt)=>workerJournal.assertClosedPublicationPredecessor(workerBinding.owner,workerBinding.attemptId,source,targetId,failedAt),
           assertClosedTargetSource:(source,targetId,completedAt)=>workerJournal.assertClosedTargetPredecessor(workerBinding.owner,workerBinding.attemptId,source,targetId,completedAt),
           noteTargetMetadataOnly:targetId=>workerJournal.noteTargetMetadataOnly(workerBinding.owner,workerBinding.attemptId,targetId)});
       // This receipt is written while the package lease is still held and only
