@@ -15,7 +15,11 @@ the exact ZIP size before allocation and rechecks the floor before each write.
 Existing cached checksum reads do not claim allocation headroom. Partial
 preparation is retained, never overwritten.
 An internal `managed-existing-vm` package is never relabelled as a full public
-Host release. Unsigned Windows packages do not satisfy warm publisher admission.
+Host release. Public Host receipts and the exact signed package entry must carry
+`hostUpdateProtocol: warm-generation-v1`. Legacy closed receipt parsers reject
+this new field before download or installer handoff, preventing publication from
+triggering their old stop-first updater. The new parser requires that field for
+Host releases and forbids it on Desktop receipts. Unsigned Windows packages do not satisfy warm publisher admission.
 
 The incumbent opens one exact admitted candidate through a private child pipe.
 The one-use ticket binds the source, receipt, original process birth and actual

@@ -77,7 +77,7 @@ export async function admitGeneration(profile:string,source:string,receiptSha256
   if(process.platform==='win32')await verifyHostGenerationClosure(generationDirectoryFor(profile,source),generationApplication(profile,source),receipt);
   const entry=JSON.parse(generationRead(path.join(generationResources(profile,source),'customer-host-entry.json'),16384).toString('utf8'));
   // Public Host generation admission never relabels an internal managed-only artifact.
-  if(entry.kind!=='aglit-customer-controller-entry-v1'||entry.sourceCommit!==source||entry.version!==receipt.version||Object.hasOwn(entry,'buildFlavor'))throw hostGenerationDenied();
+  if(entry.kind!=='aglit-customer-controller-entry-v1'||entry.sourceCommit!==source||entry.version!==receipt.version||entry.hostUpdateProtocol!==receipt.hostUpdateProtocol||Object.hasOwn(entry,'buildFlavor'))throw hostGenerationDenied();
   const proofBytes=generationRead(path.join(generationDirectoryFor(profile,source),'resources.json'));if(generationHash(proofBytes)!==resourcesSha256)throw hostGenerationDenied();
   const proof=JSON.parse(proofBytes.toString('utf8'));
   if(!proof||typeof proof!=='object'||Array.isArray(proof)||Object.keys(proof).sort().join(',')!=='appAsarSha256,entrySha256,kind'||proof.kind!=='aglit-host-generation-resources-v1'||typeof proof.appAsarSha256!=='string'||typeof proof.entrySha256!=='string'||!/^([a-f0-9]{64})$/.test(proof.appAsarSha256)||!/^([a-f0-9]{64})$/.test(proof.entrySha256)||
