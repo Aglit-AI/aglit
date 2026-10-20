@@ -15,6 +15,92 @@ while [ "$#" -gt 0 ]; do
  case "$option" in --installer) installer=$value;; --manifest) manifest=$value;; --source) source=$value;; --sha256) expected=$value;; --target) target=$value;; --expected-device-id) expectedDevice=$value;; --expected-public-key) expectedKey=$value;; esac
 done
 fail(){ echo "$1" >&2; exit 1; }
+# This helper uses macOS' existing Perl/core modules and native tools only.
+# It never adopts an older stage: retirement receives this invocation's mktemp.
+host_storage(){
+ /usr/bin/perl - "$@" <<'AGLIT_HOST_STORAGE_PERL'
+use strict;use warnings;use Fcntl qw(O_RDONLY O_WRONLY O_CREAT O_EXCL O_NOFOLLOW O_SYMLINK O_NONBLOCK);use Digest::SHA qw(sha256_hex sha512_hex);use JSON::PP;use IO::Handle;use IPC::Open3;use IO::Select;use Symbol qw(gensym);use Time::HiRes qw(time);use POSIX qw(:sys_wait_h);
+my($mode,@args)=@ARGV;my$end=time()+180;my$uid=$<;my$json=JSON::PP->new->canonical(1);my$entries=0;
+sub need{die "$_[1]\n" unless $_[0]}sub bounded{need(time()<$end,'Host storage operation timed out; preserve payload')}
+sub native{
+ my(@a)=@_;bounded();my$err=gensym;my($in,$out);my$pid=open3($in,$out,$err,@a);close$in;my$sel=IO::Select->new($out,$err);my%v=(fileno($out)=>'',fileno($err)=>'');my$error;my$status;
+ eval{while($sel->count){bounded();my@ready=$sel->can_read(.1);for my$f(@ready){my$n=sysread($f,my$b,65536);need(defined$n,'Native storage inventory read failed');if(!$n){$sel->remove($f);next}$v{fileno($f)}.=$b;need(length($v{fileno($out)})+length($v{fileno($err)})<=67108864,'Native storage inventory exceeds bound')}}while(waitpid($pid,WNOHANG)==0){bounded();select undef,undef,undef,.02}$status=$?;1}or$error=$@;
+ if($error){kill 'KILL',$pid;waitpid($pid,0)}my($stdout,$stderr)=($v{fileno($out)},$v{fileno($err)});close$out;close$err;die$error if$error;need($status==0&&!length($stderr),'Complete successful native storage inventory required');return$stdout;
+}
+sub st{my($f)=@_;my@a=Time::HiRes::stat($f);need(@a==13,'Held native identity unavailable');$a[8]=0;$a[11]=0;$a[12]=0;return\@a}
+sub lst{my($p)=@_;my@a=Time::HiRes::lstat($p);need(@a==13,'Native entry unavailable');$a[8]=0;$a[11]=0;$a[12]=0;return\@a}
+sub same{my($a,$b)=@_;return$json->encode($a)eq$json->encode($b)}
+sub dir{
+ my($p,$private,$readOnly)=@_;my$l=lst($p);need(($l->[2]&0170000)==0040000&&($readOnly||(($l->[4]==$uid||(!$private&&$l->[4]==0))&&!($l->[2]&($private?077:022)))),'Original owned directory required');
+ # Darwin Perl cannot opendir /dev/fd aliases. Bind both native descriptors and
+ # recheck the named lstat; a symlink or inode substitution fails before use.
+ sysopen(my$held,$p,O_RDONLY|O_NOFOLLOW|O_NONBLOCK)or die"No-follow directory open refused\n";need(same(st($held),$l),'No-follow directory changed while opening');
+ opendir(my$d,$p)or die"Original directory enumeration refused\n";need(same(st($d),st($held))&&same(st($held),lst($p)),'Named directory changed after descriptor open');close$held;return$d;
+}
+sub syncdir{my($d)=@_;chdir($d)or die"Directory sync binding refused\n";sysopen(my$f,'.',O_RDONLY|O_NOFOLLOW)or die"Directory sync open refused\n";need(same(st($f),st($d)),'Directory sync identity changed');$f->sync or die"Native directory sync unavailable\n";close$f}
+sub members{my($d)=@_;rewinddir$d;my@names=grep{$_ ne'.'&&$_ ne'..'}readdir$d;need(@names<=10000,'Directory membership exceeds bound');for(@names){need(!m{/|\0|\n|\r},'Unknown native member protected')}return sort@names}
+sub leaf{
+ my($name,$readOnly)=@_;my$l=lst($name);my$type=$l->[2]&0170000;need(($type==0100000||$type==0120000)&&($readOnly||($l->[4]==$uid&&$l->[3]==1)),'Unknown/shared native app member protected');sysopen(my$f,$name,O_RDONLY|O_NONBLOCK|($type==0120000?O_SYMLINK:O_NOFOLLOW))or die"No-follow app member open refused\n";need(same(st($f),$l),'App member changed while opening');return($f,$l,$type);
+}
+sub attributes{
+ my($name,$identity)=@_;my$n=native('/usr/bin/stat','-f','%i:%B:%f',$name);need($n=~/\A([0-9]+):([0-9]+):0\n\z/&&$1==$identity->[1],'Flagged/unknown native app metadata protected');my$birth=$2;my$x=native('/usr/bin/xattr','-lsx',$name);need(length($x)<=4194304,'Native app xattrs exceed bound');my$acl=native('/bin/ls','-lde',$name);$acl=~s/\A[^\n]*\n//;need(length($acl)<=65536,'Native app ACL exceeds bound');return[$birth,sha512_hex($x),sha512_hex($acl)];
+}
+sub hashed{
+ my($f)=@_;seek($f,0,0)or die"App hash seek refused\n";my$h=Digest::SHA->new(512);while(1){bounded();my$n=sysread($f,my$b,1048576);need(defined$n,'App hash read refused');last unless$n;$h->add($b)}return$h->hexdigest;
+}
+sub closed{
+ my($root,$outside)=@_;chdir($outside)or die"Native inventory cwd binding refused\n";my$p=native('/bin/ps','-axo','pid=,ppid=,command=','-ww');for(split/\n/,$p){need(/^\s*([0-9]+)\s+([0-9]+)\s+(.+)$/,'Incomplete native process inventory');need($1==$$||index($3,$root)<0,'Native app argument reference protects payload')}
+ my$l=native('/usr/sbin/lsof','-nP','-Fpn');my$pid;for(split/\n/,$l){if(/^p([0-9]+)$/){$pid=$1}elsif(/^n(.*)$/){need(defined$pid,'Incomplete native reference owner');my$n=$1;need($pid==$$||!($n eq$root||index($n,$root.'/')==0),'Native cwd/open/mapped reference protects payload')}}
+}
+sub walk{
+ my($root,$callback,$readOnly)=@_;my$base=dir($root,0,$readOnly);my$treeDevice=st($base)->[0];my$visit;$visit=sub{
+  my($d,$relative,$depth)=@_;need($depth<=40,'App depth exceeds bound');chdir($d)or die"Held app directory binding refused\n";my$id=st($d);need($id->[0]==$treeDevice,'Nested native app filesystem protects payload');$callback->($relative,'directory',$id,$d,'.');for my$name(members($d)){bounded();need(++$entries<=20000,'App membership exceeds bound');chdir($d)or die"Held app directory binding refused\n";my$l=lst($name);need($l->[0]==$treeDevice,'Nested native app filesystem protects payload');my$rel=$relative eq'.'?$name:$relative.'/'.$name;
+   if(($l->[2]&0170000)==0040000){my$child=dir($name,0,$readOnly);$visit->($child,$rel,$depth+1);closedir$child}else{my($f,$s,$type)=leaf($name,$readOnly);need($s->[0]==$treeDevice,'Nested native app filesystem protects payload');$callback->($rel,$type==0120000?'symlink':'file',$s,$f,$name);close$f}
+  }
+ };$visit->($base,'.',0);closedir$base;
+}
+sub private_write{
+ my($path,$value)=@_;my$raw=$json->encode($value)."\n";need(length($raw)<=8388608,'Private custody evidence exceeds bound');sysopen(my$f,$path,O_WRONLY|O_CREAT|O_EXCL|O_NOFOLLOW,0600)or die"Exclusive private evidence creation refused\n";print {$f} $raw or die"Private evidence write refused\n";$f->sync or die"Durable private evidence unavailable\n";close$f;my($parent)=$path=~m{\A(.+)/[^/]+\z};my$d=dir($parent,1);syncdir($d);closedir$d;return sha256_hex($raw);
+}
+sub owner_process{
+ my($pid)=@_;need($pid=~/\A[1-9][0-9]{0,8}\z/,'Original installer owner PID required');my$p=native('/bin/ps','-p',$pid,'-o','uid=','-o','lstart=');need($p=~/\A\s*([0-9]+)\s+(.+)\n\z/&&$1==$uid,'Original native installer owner unavailable');my$start=sha256_hex($p);my$ancestor=getppid();my$found=0;
+ for(1..8){if($ancestor==$pid){$found=1;last}my$q=native('/bin/ps','-p',$ancestor,'-o','ppid=');need($q=~/\A\s*([0-9]+)\s*\z/&&$1>1,'Original installer ancestry unavailable');$ancestor=$1}need($found,'Caller is not the original native installer ancestor');return$start;
+}
+sub invariant{my($s)=@_;return[$s->[0],$s->[1],$s->[2],$s->[4],$s->[5]]}
+if($mode eq'lease-acquire'||$mode eq'lease-release'){
+ my($parent,$pid,$source,$installer,$token)=@args;need($source=~/\A[a-f0-9]{40}\z/&&$installer=~/\A[a-f0-9]{64}\z/,'Exact original installer source/hash required');my$start=owner_process($pid);my$p=dir($parent,0);my$parentIdentity=invariant(st($p));my$path=$parent.'/.aglit-host-install.lease';chdir$p or die"Installer lease parent binding refused\n";
+ if($mode eq'lease-acquire'){
+  mkdir('.aglit-host-install.lease',0700)or die"Host installer parent lease is occupied or unknown; reconcile its original owner without removing or replaying it: $path\n";my$l=dir('.aglit-host-install.lease',1);need(st($l)->[0]==st($p)->[0]&&same(invariant(lst($parent)),$parentIdentity),'Installer parent lease filesystem changed');chdir$l or die"Installer lease binding refused\n";my$leaseIdentity=invariant(st($l));my$attrs=attributes('.',st($l));my$owner={kind=>'aglit-host-installer-parent-lease-v1',sourceCommit=>$source,installerSha256=>$installer,parent=>$parent,parentIdentity=>$parentIdentity,leaseIdentity=>$leaseIdentity,leaseNativeAttributes=>$attrs,pid=>0+$pid,uid=>0+$uid,nativeStartSha256=>$start};my$hash=private_write($path.'/owner.json',$owner);syncdir($l);syncdir($p);closedir$l;closedir$p;print"$hash\n";exit 0;
+ }
+ need(defined$token&&$token=~/\A[a-f0-9]{64}\z/,'Exact original installer lease receipt hash required');my$l=dir('.aglit-host-install.lease',1);chdir$l or die"Original installer lease binding refused\n";my@names=members($l);need(@names==1&&$names[0]eq'owner.json','Unknown installer lease contents protected');sysopen(my$f,'owner.json',O_RDONLY|O_NOFOLLOW|O_NONBLOCK)or die"Original private lease receipt unavailable\n";my$s=st($f);need(($s->[2]&0170000)==0100000&&$s->[4]==$uid&&$s->[3]==1&&!($s->[2]&077)&&$s->[7]>0&&$s->[7]<=16384&&same($s,lst('owner.json')),'Original private lease receipt changed');my$raw='';while(length($raw)<=$s->[7]){my$n=sysread($f,my$part,16385);need(defined$n,'Original lease receipt read refused');last unless$n;$raw.=$part}need(length($raw)==$s->[7]&&sha256_hex($raw)eq$token&&same($s,st($f))&&same($s,lst('owner.json')),'Exact original lease receipt bytes changed');my$o=$json->decode($raw);need($o->{kind}eq'aglit-host-installer-parent-lease-v1'&&$o->{sourceCommit}eq$source&&$o->{installerSha256}eq$installer&&$o->{parent}eq$parent&&same($o->{parentIdentity},$parentIdentity)&&same($o->{leaseIdentity},invariant(st($l)))&&same($o->{leaseNativeAttributes},attributes('.',st($l)))&&$o->{pid}==$pid&&$o->{uid}==$uid&&$o->{nativeStartSha256}eq$start,'Original native installer lease custody changed');
+ unlink'owner.json'or die"Exact original lease receipt unlink refused\n";syncdir($l);need(st($f)->[3]==0,'Held original lease receipt unlink unconfirmed');close$f;chdir$p or die"Original lease parent rebound refused\n";need(same(invariant(lst('.aglit-host-install.lease')),invariant(st($l)))&&same(invariant(lst($parent)),$parentIdentity),'Original installer lease path replaced');rmdir'.aglit-host-install.lease'or die"Exact empty original installer lease release refused\n";syncdir($p);closedir$l;closedir$p;exit 0;
+}
+
+if($mode eq'admit'){
+ my($parent,$allowance)=@args;need(defined$allowance&&$allowance=~/\A[0-9]{1,13}\z/&&$allowance<=1099511627776,'Bounded allocation allowance required');my$p=dir($parent,0);my$count=0;my@pending;chdir$p or die"Application parent binding refused\n";for my$name(members($p)){next unless$name=~/\A\.aglit-host-install\.[A-Za-z0-9]{8}\z/;my$l=lst($name);need(($l->[2]&0170000)==0040000,'Unknown installer stage requires reconciliation');my$s=dir($name,1);chdir$s or die"Stage inventory binding refused\n";for my$n(qw(candidate.app previous.app)){if(lstat$n){$count++;push@pending,$parent.'/'.$name.'/'.$n if@pending<2}}chdir$p or die"Application parent rebound refused\n";closedir$s}
+ need($count<2,'Host installer inactive payload limit reached; reconcile these exact inactive payloads before another installation: '.join(', ',@pending));my$df=native('/bin/df','-Pk',$parent);my@lines=grep{length}split/\n/,$df;need(@lines==2&&$lines[1]=~/\A\S+\s+([0-9]+)\s+([0-9]+)\s+([0-9]+)\s+[0-9]+%\s+.+\z/,'Native filesystem capacity unavailable');my($total,$used,$available)=($1,$2,$3);need($total>0&&$used<=$total&&$available<=$total&&$total<=9007199254740991/1024,'Native filesystem capacity invalid');need($available*1024>=10000000000+$allowance+536870912,'Host installer requires 10 GB free plus this payload allowance and 512 MiB before allocation');closedir$p;exit 0;
+}
+if($mode eq'allowance'){
+ my$bytes=0;$entries=0;walk($args[0],sub{my($rel,$kind,$s)=@_;need($s->[7]>=0,'Invalid native app logical length');$bytes+=$kind eq'file'?$s->[7]:4096;need($bytes<=1099511627776,'App allocation allowance exceeds bound')},1);print"$bytes\n";exit 0;
+}
+need($mode eq'retire','Unknown host storage operation');my($stage,$current,$source,$installer)=@args;need($source=~/\A[a-f0-9]{40}\z/&&$installer=~/\A[a-f0-9]{64}\z/,'Exact successful install identity required');my$outside=dir($stage,1);my$stageIdentity=st($outside);need($stage=~m{\A(?:\Q$ENV{HOME}\E/Applications|/Applications)/\.aglit-host-install\.[A-Za-z0-9]{8}\z},'Only this fresh successful installer stage is eligible');my$root=$stage.'/previous.app';my$receipt=$stage.'/retention-complete.json';my$currentIdentity=lst($current);need(($currentIdentity->[2]&0170000)==0040000,'Current installed app binding unavailable');my$requirement='=anchor apple generic and identifier "ai.aglit.desktop" and certificate leaf[subject.OU] = "8DVJD3J343"';
+sub current_guard{my$stageNow=lst($stage);need($stageNow->[0]==$stageIdentity->[0]&&$stageNow->[1]==$stageIdentity->[1]&&$stageNow->[2]==$stageIdentity->[2]&&$stageNow->[4]==$stageIdentity->[4]&&$stageNow->[5]==$stageIdentity->[5],'Fresh installer stage binding changed');need(same(lst($current),$currentIdentity),'Current installed app identity changed');native('/usr/bin/codesign','--verify','--deep','--strict','--all-architectures','-R',$requirement,$current);my$p=native('/usr/bin/plutil','-extract','sourceCommit','raw','-o','-',$current.'/Contents/Resources/customer-host-entry.json');need($p eq$source."\n",'Current installed source changed')}
+current_guard();private_write($stage.'/installed-complete.json',{kind=>'aglit-host-installed-custody-v1',state=>'installed',sourceCommit=>$source,installerSha256=>$installer,cleanupDisposition=>'pending',historicalDescendantClosureVerified=>JSON::PP::false});chdir$outside or die"Fresh stage binding refused\n";need(!lstat('candidate.app'),'Unexpected candidate payload protected');my$present=lstat('previous.app');if(!$present){private_write($receipt,{kind=>'aglit-host-inactive-app-retention-v1',state=>'complete',installedSource=>$source,installerSha256=>$installer,inactiveAppsRemoved=>0,historicalDescendantClosureVerified=>JSON::PP::false});closedir$outside;exit 0}
+closed($root,$outside);native('/usr/bin/codesign','--verify','--deep','--strict','--all-architectures','-R',$requirement,$root);my%frozen;my$originalRoot=dir($root,0);need(st($originalRoot)->[0]==$stageIdentity->[0],'Inactive app must remain on the fresh stage filesystem');closedir$originalRoot;$entries=0;
+walk($root,sub{my($rel,$kind,$s,$f,$leaf)=@_;need($s->[4]==$uid,'Unknown app owner protected');my$a=attributes($leaf,$s);my$v={kind=>$kind,identity=>$s,attributes=>$a};$v->{sha512}=hashed($f)if$kind eq'file';$v->{linkText}=readlink($leaf)if$kind eq'symlink';need(same(st($f),$s),'App member changed while frozen');$frozen{$rel}=$v});chdir$outside or die"Fresh stage rebound refused\n";my$snapshot=$stage.'/retention-intent.json';my$intentHash=private_write($snapshot,{kind=>'aglit-host-inactive-app-retirement-intent-v1',sourceCommit=>$source,installerSha256=>$installer,freshStageIdentity=>$stageIdentity,root=>$root,members=>\%frozen,historicalDescendantClosureVerified=>JSON::PP::false});closed($root,$outside);current_guard();
+my$journal=$stage.'/retention-journal.jsonl';sysopen(my$j,$journal,O_WRONLY|O_CREAT|O_EXCL|O_NOFOLLOW,0600)or die"Original private retirement journal unavailable\n";my$journalId=st($j);my$sequence=0;my$chain='0'x64;my$journalHash=Digest::SHA->new(256);
+sub journal{my($event,$rel,$v)=@_;need(same(st($j),lst($journal)),'Held retirement journal path changed');my$raw=$json->encode({sequence=>++$sequence,previousSha256=>$chain,event=>$event,relative=>$rel,original=>$v})."\n";print {$j} $raw or die"Retirement intent append refused\n";$j->sync or die"Durable retirement intent unavailable\n";$chain=sha256_hex($raw);$journalHash->add($raw)}
+sub fresh_bindings{my$s=lst($stage);my$r=lst($root);my$w=$frozen{'.'}{identity};need($s->[0]==$stageIdentity->[0]&&$s->[1]==$stageIdentity->[1]&&$s->[2]==$stageIdentity->[2]&&$s->[4]==$stageIdentity->[4]&&$s->[5]==$stageIdentity->[5]&&$r->[0]==$stageIdentity->[0]&&$r->[0]==$w->[0]&&$r->[1]==$w->[1]&&$r->[2]==$w->[2]&&$r->[4]==$w->[4]&&$r->[5]==$w->[5],'Original stage/root filesystem or identity changed')}
+my$open_parent=sub{my($rel)=@_;fresh_bindings();my@parts=split m{/},$rel;pop@parts;my$d=dir($root,0);my$rootStat=st($d);my$rootWanted=$frozen{'.'}{identity};need($rootStat->[0]==$rootWanted->[0]&&$rootStat->[1]==$rootWanted->[1]&&$rootStat->[2]==$rootWanted->[2]&&$rootStat->[4]==$rootWanted->[4]&&$rootStat->[5]==$rootWanted->[5],'Original retirement root changed');chdir$d or die"Retirement root binding refused\n";my$p='.';for my$name(@parts){my$next=dir($name,0);$p=$p eq'.'?$name:$p.'/'.$name;need(exists$frozen{$p}&&$frozen{$p}{kind}eq'directory','Unknown original ancestor protected');my$s=st($next);my$w=$frozen{$p}{identity};need($s->[0]==$w->[0]&&$s->[1]==$w->[1]&&$s->[2]==$w->[2]&&$s->[4]==$w->[4]&&$s->[5]==$w->[5],'Original ancestor changed');closedir$d;$d=$next;chdir$d or die"Held ancestor binding refused\n"}return$d};my$removed=0;
+for my$rel(sort grep{$frozen{$_}{kind}ne'directory'}keys%frozen){bounded();closed($root,$outside)if$removed%32==0;current_guard()if$removed%128==0;my$d=$open_parent->($rel);my($leaf)=$rel=~m{([^/]+)\z};my($f,$s,$type)=leaf($leaf);my$w=$frozen{$rel};need(same($s,$w->{identity})&&same(attributes($leaf,$s),$w->{attributes}),'Original app metadata changed before retirement');need($w->{kind}eq'file'?hashed($f)eq$w->{sha512}:defined(readlink$leaf)&&readlink($leaf)eq$w->{linkText},'Original app bytes or link changed');journal('unlink-intent',$rel,$w);need(same(lst($leaf),st($f))&&same(st($f),$w->{identity}),'Original held app member replaced after intent');unlink$leaf or die"Exact original app unlink refused\n";syncdir($d);need(st($f)->[3]==0,'Held original app unlink unconfirmed');journal('unlink-complete',$rel,undef);close$f;closedir$d;$removed++}
+closed($root,$outside);current_guard();my$directoriesRemoved=0;for my$rel(sort{scalar(split m{/},$b)<=>scalar(split m{/},$a)||$b cmp$a}grep{$frozen{$_}{kind}eq'directory'}keys%frozen){fresh_bindings();closed($root,$outside)if$directoriesRemoved%32==0;current_guard()if$directoriesRemoved%128==0;$directoriesRemoved++;my$d=$rel eq'.'?$outside:$open_parent->($rel);chdir$d or die"Empty directory parent binding refused\n";my($name)=$rel eq'.'?('previous.app'):($rel=~m{([^/]+)\z});my$child=dir($name,0);my$s=st($child);my$w=$frozen{$rel};need($s->[0]==$w->{identity}[0]&&$s->[1]==$w->{identity}[1]&&$s->[2]==$w->{identity}[2]&&$s->[4]==$w->{identity}[4]&&$s->[5]==$w->{identity}[5]&&same(attributes($name,$s),$w->{attributes}),'Unknown/changed remaining app directory protected');my@contents=members($child);need(@contents==0,'Unknown remaining app member protected');journal('rmdir-intent',$rel,$w);need(lst($name)->[1]==st($child)->[1],'Original empty app directory replaced');rmdir$name or die"Exact empty app directory removal refused\n";syncdir($d);journal('rmdir-complete',$rel,undef);closedir$child;closedir$d if$rel ne'.'}
+chdir$outside or die"Final stage binding refused\n";current_guard();need(!lstat('previous.app')&&!lstat('candidate.app'),'Inactive app remains');$j->sync or die"Retirement journal sync unavailable\n";close$j;private_write($receipt,{kind=>'aglit-host-inactive-app-retention-v1',state=>'complete',installedSource=>$source,installerSha256=>$installer,inactiveAppsRemoved=>1,regularAndSymlinkMembersRemoved=>$removed,directoriesRemoved=>$directoriesRemoved,intentSha256=>$intentHash,journalChainSha256=>$chain,journalSha256=>$journalHash->clone->hexdigest,historicalDescendantClosureVerified=>JSON::PP::false});
+# The large original intent is retained only on deferral/interruption. A successful
+# exact retirement leaves the small completed receipt and its hash commitments.
+for my$p($snapshot,$journal){my$l=lst($p);need(($l->[2]&0170000)==0100000&&$l->[3]==1&&$l->[4]==$uid,'Private completed evidence changed');sysopen(my$f,$p,O_RDONLY|O_NOFOLLOW)or die"Completed evidence open refused\n";need(same(st($f),$l),'Completed evidence changed while opening');my$h=Digest::SHA->new(256);$h->addfile($f);need($h->hexdigest eq($p eq$snapshot?$intentHash:$journalHash->clone->hexdigest),'Completed evidence bytes changed');unlink$p or die"Completed private evidence retirement refused\n";need(st($f)->[3]==0,'Completed evidence unlink unconfirmed');close$f}syncdir($outside);closedir$outside;
+AGLIT_HOST_STORAGE_PERL
+}
+
 [ "$launch" = 0 ] || { [ "$verifyOnly" = 0 ] && [ "$currentFactory" = 0 ]; } || fail 'Launch requires an original managed installation, not verification or factory handoff'
 [ "$(/usr/bin/uname -s)" = Darwin ] && [ "$(/usr/bin/uname -m)" = arm64 ] || fail 'Apple silicon Mac required'
 printf '%s' "$source" | /usr/bin/grep -Eq '^[a-f0-9]{40}$' || fail 'Exact source required'
@@ -45,6 +131,7 @@ parent=$(/usr/bin/dirname "$target")
 [ ! -L "$parent" ] && [ ! -L "$target" ] || fail 'Application links are not installation targets'
 [ -d "$parent" ] || /bin/mkdir -m 755 "$parent"
 [ -w "$parent" ] || fail 'Existing installation permission required'
+[ "$(CDPATH= cd -P "$parent" && /bin/pwd -P)" = "$parent" ] || fail 'Canonical Applications parent required'
 if [ "$currentFactory" = 1 ]; then [ -d "$target" ] && [ ! -L "$target" ] || fail 'Existing original factory installation required'; fi
 # An update must not invoke the old app quit handler: that could stop a guest.
 enrollment='/Library/Application Support/Aglit AI/managed/host-vm-enrollment.json'
@@ -93,13 +180,38 @@ if [ -e "$enrollment" ]; then
  fi
 fi
 [ "$launch" = 0 ] || [ -n "$enrollmentHash" ] || fail 'Original enrolled host required for launch'
+# Serialize all allocating installers for this Applications parent. Unknown or
+# interrupted owners require reconciliation; no invocation reaps a stale lease.
+installerLeaseHeld=0; installerLeaseToken=
+releaseInstallerLease(){
+ if [ "$installerLeaseHeld" = 1 ]; then
+  if ! host_storage lease-release "$parent" "$$" "$source" "$expected" "$installerLeaseToken"; then
+   printf 'Host installer lease release deferred; original custody retained in %s/.aglit-host-install.lease\n' "$parent" >&2
+  fi
+  installerLeaseHeld=0
+ fi
+}
+finishBeforeStage(){ status=$?; trap - EXIT HUP INT TERM; releaseInstallerLease; exit "$status"; }
+if [ "$verifyOnly" = 0 ]; then
+ trap finishBeforeStage EXIT
+ trap 'exit 129' HUP; trap 'exit 130' INT; trap 'exit 143' TERM
+ installerLeaseToken=$(host_storage lease-acquire "$parent" "$$" "$source" "$expected") || fail 'Host installer parent lease admission refused'
+ printf '%s' "$installerLeaseToken" | /usr/bin/grep -Eq '^[a-f0-9]{64}$' || fail 'Original host installer lease receipt unavailable'
+ installerLeaseHeld=1
+fi
+# Capacity is a current observation, not a reservation. Refuse before allocating
+# another payload when deferred/unknown old stages have reached the bounded pool.
+if [ "$verifyOnly" = 0 ]; then
+ host_storage admit "$parent" "$(readkey size)" || fail 'Host installer storage admission refused before staging'
+fi
 stage=$(/usr/bin/mktemp -d "$parent/.aglit-host-install.XXXXXXXX")
 /bin/chmod 700 "$stage"
 mount="$stage/image"; /bin/mkdir -m 700 "$mount"
 mounted=0; moved=0; installed=0
 factoryProof= factoryHelper= factoryHelperHash= factoryEndpoint= factoryGuardian= factoryVm= factoryConfig= factoryNonce=
-finish(){ status=$?; trap - EXIT HUP INT TERM; if [ "$mounted" = 1 ]; then /usr/bin/hdiutil detach "$mount" >/dev/null 2>&1 || :; fi; if [ "$status" -ne 0 ] && [ "$moved" = 1 ] && [ ! -e "$target" ]; then /bin/mv "$stage/previous.app" "$target" || :; fi; exit "$status"; }
-trap finish EXIT HUP INT TERM
+finish(){ status=$?; trap - EXIT HUP INT TERM; if [ "$mounted" = 1 ]; then /usr/bin/hdiutil detach "$mount" >/dev/null 2>&1 || :; fi; if [ "$status" -ne 0 ] && [ "$moved" = 1 ] && [ ! -e "$target" ]; then /bin/mv "$stage/previous.app" "$target" || :; fi; releaseInstallerLease; exit "$status"; }
+trap finish EXIT
+trap 'exit 129' HUP; trap 'exit 130' INT; trap 'exit 143' TERM
 requirement='=anchor apple generic and identifier "ai.aglit.desktop" and certificate leaf[subject.OU] = "8DVJD3J343"'
 admit(){
  app=$1
@@ -202,6 +314,8 @@ mounted=1
 candidate="$mount/Aglit AI.app"
 
 admit "$candidate"
+candidateBytes=$(host_storage allowance "$candidate") || fail 'Mounted app allocation allowance unavailable'
+host_storage admit "$parent" "$candidateBytes" || fail 'Host installer storage admission refused before app copy'
 /usr/bin/ditto "$candidate" "$stage/candidate.app"
 admit "$stage/candidate.app"
 if [ -e "$target" ]; then quiesce; fi
@@ -225,5 +339,10 @@ if [ "$launch" = 1 ]; then
  else [ "$?" = 1 ] || fail 'Native launch process inventory unreadable'; fi
  /usr/bin/open "$target" || fail 'Native Host launch request failed; installed app retained'
  preserve
+fi
+# The handoff, installed publisher/source admission and preserving checks are
+# complete. Cleanup never converts this known successful install into a retry.
+if ! host_storage retire "$stage" "$target" "$source" "$expected"; then
+ printf 'Host installation succeeded; inactive app retirement deferred for exact reconciliation in %s\n' "$stage" >&2
 fi
 emit
