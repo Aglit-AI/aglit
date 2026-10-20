@@ -39,11 +39,42 @@ const phases = ['not-run', 'idle', 'building', 'ready', 'deploying', 'paused', '
 const name = /^[a-z0-9][a-z0-9-]{0,63}$/;
 const commit = /^[a-f0-9]{40}$/;
 const times = ['startedAt', 'completedAt', 'failedAt', 'checkedAt'];
-const fields = ['id', 'packageName', 'phase', 'completedStages', 'sourceCommit', 'deployedCommit', 'observedCommit', 'stage', 'stages', 'gateObservations', 'recoverySupported', 'recoveryVersion', 'recovery', ...times];
+const fields = ['id', 'packageName', 'phase', 'completedStages', 'sourceCommit', 'deployedCommit', 'observedCommit', 'stage', 'stages', 'gateObservations', 'recoverySupported', 'recoveryVersion', 'recovery', 'buildCurrentSource', 'buildCurrent', 'retainedFailure', ...times];
 const closed = (value, keys) => value && typeof value === 'object' && !Array.isArray(value) && Object.keys(value).every(key => keys.includes(key));
 const timestamp = value => typeof value === 'string' && value.length <= 32 && /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,3})?Z$/.test(value) && Number.isFinite(Date.parse(value));
 const recoveryId = /^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/;
 const recoveryReasons = ['interrupted', 'stale-state', 'source-changed', 'configuration-changed', 'retry-failed', 'publication-unconfirmed', 'native-work-active', 'reconciliation-unavailable'];
+function packageCdBuildKey(key, targetId) {
+  if (key !== 'package-cd:agle') throw Error('Mac build scope required');
+  packageCdGateKey(key, targetId, 'build');
+  return 'package-cd-build:agle:' + targetId;
+}
+function parsePackageCdBuildRequest(text) {
+  if (typeof text !== 'string' || text.length > 4096) throw Error('Invalid package CD build intent');
+  const value = JSON.parse(text);
+  if (value === null) return null;
+  const keys = ['requestId', 'action', 'targetId', 'sourceCommit', 'stage', 'failedAt', 'buildSourceCommit', 'requestedAt'];
+  const properties = [...text.matchAll(/("(?:[^"\\]|\\.)*")\s*:/g)].map(match => JSON.parse(match[1]));
+  if (!closed(value, keys) || Object.keys(value).length !== keys.length || properties.length !== keys.length || new Set(properties).size !== properties.length ||
+      !recoveryId.test(value.requestId) || value.action !== 'build-current' || typeof value.targetId !== 'string' || !name.test(value.targetId) ||
+      !commit.test(value.sourceCommit) || !commit.test(value.buildSourceCommit) || value.sourceCommit === value.buildSourceCommit ||
+      typeof value.stage !== 'string' || !name.test(value.stage) || !timestamp(value.failedAt) || !timestamp(value.requestedAt)) throw Error('Invalid package CD build intent');
+  return value;
+}
+function parsePackageCdBuildStatus(value) {
+  if (!closed(value, ['requestId', 'status', 'sourceCommit', 'requestedAt', 'reason']) || !recoveryId.test(value.requestId) ||
+      !['preparing', 'active', 'completed', 'blocked'].includes(value.status) || !commit.test(value.sourceCommit) || !timestamp(value.requestedAt) ||
+      (value.status === 'blocked') !== (value.reason !== undefined) || value.reason !== undefined &&
+      !['interrupted', 'stale-state', 'source-changed', 'configuration-changed', 'preparation-failed', 'native-work-active', 'reconciliation-unavailable'].includes(value.reason)) throw Error('Invalid package CD build status');
+  return value;
+}
+function parseRetainedFailure(value) {
+  if (!closed(value, ['sourceCommit', 'stage', 'failedAt', 'phase', 'completedStages']) || Object.keys(value).length !== 5 || !commit.test(value.sourceCommit) ||
+      typeof value.stage !== 'string' || !name.test(value.stage) || !timestamp(value.failedAt) || !['attention', 'build-failed'].includes(value.phase) ||
+      !Array.isArray(value.completedStages) || value.completedStages.length > 16 || new Set(value.completedStages).size !== value.completedStages.length ||
+      value.completedStages.some(stage => typeof stage !== 'string' || !name.test(stage))) throw Error('Invalid retained package failure');
+  return value;
+}
 function packageCdRecoveryKey(key, targetId) {
   packageCdGateKey(key, targetId, 'build');
   return 'package-cd-recovery:' + key.slice('package-cd:'.length) + ':' + targetId;
@@ -99,6 +130,9 @@ function parsePackageCdReport(text) {
       if (!Array.isArray(target.gateObservations) || target.gateObservations.length > 17 || new Set(target.gateObservations.map(gate => gate.stage)).size !== target.gateObservations.length) throw Error('Invalid package CD gate observations');
       for (const gate of target.gateObservations) if (!closed(gate, ['stage', 'observedAt', 'revision', 'enabled']) || typeof gate.stage !== 'string' || !name.test(gate.stage) || (gate.stage !== 'build' && !target.stages?.includes(gate.stage)) || !timestamp(gate.observedAt) || (gate.revision === undefined) !== (gate.enabled === undefined) || gate.revision !== undefined && (!Number.isSafeInteger(gate.revision) || gate.revision < 0 || gate.revision >= Number.MAX_SAFE_INTEGER || typeof gate.enabled !== 'boolean')) throw Error('Invalid package CD gate observation');
     }
+    if (target.buildCurrentSource !== undefined && (!closed(target.buildCurrentSource, ['sourceCommit', 'checkedAt']) || Object.keys(target.buildCurrentSource).length !== 2 || !commit.test(target.buildCurrentSource.sourceCommit) || !timestamp(target.buildCurrentSource.checkedAt))) throw Error('Invalid current build source');
+    if (target.buildCurrent !== undefined) parsePackageCdBuildStatus(target.buildCurrent);
+    if (target.retainedFailure !== undefined) parseRetainedFailure(target.retainedFailure);
     if (target.recoverySupported !== undefined && target.recoverySupported !== true) throw Error('Invalid package CD recovery capability');
     if (target.recoveryVersion !== undefined && (target.recoveryVersion !== 2 || target.recoverySupported !== true)) throw Error('Invalid package CD recovery version');
     if (target.recovery !== undefined) parsePackageCdRecoveryStatus(target.recovery);
@@ -109,4 +143,4 @@ function parsePackageCdReport(text) {
   }
   return report;
 }
-module.exports = { packageCdRunner, packageCdRunnerToken, parsePackageCdRunnerReport, parsePackageCdRunnerGate, packageCdReportSources, parsePackageCdReport, packageCdGateKey, parsePackageCdGate, parsePackageCdGateChange, packageCdGateStages, packageCdRecoveryKey, parsePackageCdRecoveryRequest, parsePackageCdRecoveryStatus };
+module.exports = { packageCdBuildKey, parsePackageCdBuildRequest, parsePackageCdBuildStatus, parseRetainedFailure, packageCdRunner, packageCdRunnerToken, parsePackageCdRunnerReport, parsePackageCdRunnerGate, packageCdReportSources, parsePackageCdReport, packageCdGateKey, parsePackageCdGate, parsePackageCdGateChange, packageCdGateStages, packageCdRecoveryKey, parsePackageCdRecoveryRequest, parsePackageCdRecoveryStatus };

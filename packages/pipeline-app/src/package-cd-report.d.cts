@@ -29,3 +29,9 @@ export type PackageCdRecoveryStatus = {
 export function packageCdRecoveryKey(key: string, targetId: string): string;
 export function parsePackageCdRecoveryRequest(text: string): PackageCdRecoveryRequest | null;
 export function parsePackageCdRecoveryStatus(value: unknown): PackageCdRecoveryStatus;
+
+export type PackageCdBuildRequest = components['schemas']['PipelinePackageCdBuildRequest'];
+export function packageCdBuildKey(key: string, targetId: string): string;
+export function parsePackageCdBuildRequest(text: string): PackageCdBuildRequest | null;
+export function parsePackageCdBuildStatus(value: unknown): components['schemas']['PipelinePackageCdBuildState'];
+export function parseRetainedFailure(value: unknown): components['schemas']['PipelinePackageCdRetainedFailure'];

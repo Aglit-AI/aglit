@@ -1,6 +1,7 @@
 import type { KVNamespace } from '@cloudflare/workers-types';
 import { packageCdRunner, packageCdReportSources, parsePackageCdReport, parsePackageCdGate, parsePackageCdGateChange, packageCdGateKey, packageCdGateStages } from '../../../pipeline-app/src/package-cd-report.cjs';
 import { readPackageCdRunnerReport } from './pipeline-package-cd-auth';
+import { readPackageCdBuilds, requestPackageCdBuild } from './pipeline-package-cd-build';
 import { readEglitPackageCdRecovery, readPackageCdRecoveries, requestPackageCdRecovery } from './pipeline-package-cd-recovery';
 import {parseStoreReviewNote} from './pipeline-mobile-stores';
 import { canonicalPipelinePagePath } from './pipeline-catalog';
@@ -81,6 +82,7 @@ pipelineApp.get('/api/pipeline/package-cd/runners/eglit/gates', async c => {
 });
 pipelineApp.get('/api/pipeline/package-cd/runners/eglit/recovery', readEglitPackageCdRecovery);
 pipelineApp.post('/api/pipeline/package-cd/recovery', requestPackageCdRecovery);
+pipelineApp.post('/api/pipeline/package-cd/build-current', requestPackageCdBuild);
 pipelineApp.get('/api/pipeline/package-cd', async c => {
   const query = new URL(c.req.url).searchParams, key = query.get('key') ?? 'package-cd:agle';
   if ([...query.keys()].some(name => name !== 'key') || query.getAll('key').length > 1 || !packageCdReportSources.some(source => source.key === key)) return c.json({error:'Invalid report key'},400);
@@ -88,15 +90,16 @@ pipelineApp.get('/api/pipeline/package-cd', async c => {
   if (!kv) return c.json({error:'Package status storage unavailable'},503);
   try {
     const text = await kv.get(key);
-    if (text === null) return c.json({key,report:null,gates:[],recoveries:[]});
+    if (text === null) return c.json({key,report:null,gates:[],recoveries:[],builds:[]});
     let report:ReturnType<typeof parsePackageCdReport>;
-    try { report=parsePackageCdReport(text); } catch { return c.json({key,report:null,gates:[],recoveries:[]}); }
+    try { report=parsePackageCdReport(text); } catch { return c.json({key,report:null,gates:[],recoveries:[],builds:[]}); }
     const gates=await Promise.all(report.targets.flatMap(target=>packageCdGateStages(target).map(async stage=>{
       try { return {targetId:target.id,stage,available:true,value:parsePackageCdGate(await kv.get(packageCdGateKey(key,target.id,stage)))}; }
       catch { return {targetId:target.id,stage,available:false}; }
     })));
     const recoveries=await readPackageCdRecoveries(kv,key,report.targets);
-    return c.json({key,report,gates,recoveries});
+    const builds=await readPackageCdBuilds(kv,key,report.targets);
+    return c.json({key,report,gates,recoveries,builds});
   } catch { return c.json({error:'Package status storage unavailable'},503); }
 });
 pipelineApp.post('/api/pipeline/package-cd/gates', async c => {
