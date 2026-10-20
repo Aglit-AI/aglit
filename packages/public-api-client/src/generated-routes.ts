@@ -174,7 +174,8 @@ export interface GeneratedPublicApiRoutes {
   };
   '/pipeline/archived-history': {
     input: {
-  "packageName": "@aglit-ai/desktop-app" | "@aglit-ai/host-app" | "@aglit-ai/mobile-app";
+  "packageName": "@aglit-ai/public-api" | "@aglit-ai/web-app" | "@aglit-ai/model-proxy-service" | "@aglit-ai/desktop-app" | "@aglit-ai/host-app" | "@aglit-ai/mobile-app";
+  "cursor"?: string;
 };
     output: components['schemas']['PipelineArchivedHistory'];
   };
