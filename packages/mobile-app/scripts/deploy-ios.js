@@ -68,8 +68,13 @@ function loadEnvFile(envPath, options = {}) {
 // Load env from repo root (shared first, then development, then local override)
 const repoRoot = path.join(__dirname, '..', '..', '..');
 const LOW_RESOURCE_RUN_PATH = path.join(repoRoot, 'scripts', 'dev', 'low-resource-run.js');
-loadEnvFile(path.join(repoRoot, '.env.shared'));
 const rawArgs = process.argv.slice(2);
+// Only explicit saved-artifact recovery reads the original frozen source/auth in place.
+const recoveryReceipt = rawArgs.includes('--submit-only') && rawArgs.includes('--testflight-internal-only') ? getArgValue(rawArgs, '--package-build-receipt') : null;
+const recoverySource = recoveryReceipt ? require('./ios-package-upload.cjs').packageSource(recoveryReceipt).sourceRoot : null;
+const envRoot = recoverySource || repoRoot;
+const sourcePackageRoot = path.join(envRoot, 'packages/mobile-app');
+loadEnvFile(path.join(envRoot, '.env.shared'));
 const envPreset =
   (process.env.AGLIT_ENV_PRESET || process.env.ENV_PRESET || '').trim().toLowerCase() ||
   (rawArgs.includes('--prod') || rawArgs.includes('--production') ? 'production' : '') ||
@@ -77,9 +82,9 @@ const envPreset =
   // Deploy scripts should default to production creds.
   (process.env.NODE_ENV === 'development' ? 'development' : 'production');
 const rootEnvFile = envPreset === 'development' ? '.env.development' : '.env.production';
-loadEnvFile(path.join(repoRoot, rootEnvFile));
-loadEnvFile(path.join(repoRoot, '.env.local'), { override: true });
-loadEnvFile(path.join(__dirname, '..', '.env.local'), { override: true });
+loadEnvFile(path.join(envRoot, rootEnvFile));
+loadEnvFile(path.join(envRoot, '.env.local'), { override: true });
+loadEnvFile(path.join(sourcePackageRoot, '.env.local'), { override: true });
 // A release-specific signing selection must survive local env loading and the lease child.
 if (explicitCodeSignKeychain) {
   process.env.AGLIT_IOS_CODE_SIGN_KEYCHAIN = explicitCodeSignKeychain;
@@ -88,7 +93,7 @@ if (explicitCodeSignKeychain) {
 // Configuration
 const PACKAGE_JSON_PATH = path.join(__dirname, '..', 'package.json');
 const APP_JSON_PATH = path.join(__dirname, '..', 'app.json');
-const IOS_PROJECT_PATH = path.join(__dirname, '..', 'ios');
+const IOS_PROJECT_PATH = path.join(sourcePackageRoot, 'ios');
 const INFO_PLIST_PATH = path.join(__dirname, '..', 'ios', 'AglitAI', 'Info.plist');
 const PBXPROJ_PATH = path.join(__dirname, '..', 'ios', 'AglitAI.xcodeproj', 'project.pbxproj');
 const IOS_ICON_SOURCE_PATH = path.join(__dirname, '..', 'assets', 'icon-ios.png');
@@ -1816,7 +1821,7 @@ function readAscPrivateKey(keyPathRaw) {
 
   const keyPath = path.isAbsolute(keyPathRaw)
     ? keyPathRaw
-    : path.resolve(__dirname, '..', keyPathRaw);
+    : path.resolve(sourcePackageRoot, keyPathRaw);
   if (!fs.existsSync(keyPath)) {
     throw new Error(`App Store Connect API key not found at ${keyPath}`);
   }
@@ -3552,6 +3557,18 @@ async function main() {
       version: getCurrentVersion(),
       dryRun: isDryRun,
     });
+    return;
+  }
+
+  if (recoveryReceipt) {
+    if (agenticSubmit || !internalOnly || !submitOnly || !submitToTestFlight || submitForReview) throw new Error('Saved artifact recovery supports internal TestFlight distribution only');
+    const output = resolveReleaseOutput({args:rawArgs,repoRoot,uploadOnly:true});
+    const ipa = path.join(output, `${SCHEME}.ipa`);
+    const identity = assertExportedIpaApnsEnvironment(ipa);
+    await require('./ios-package-upload.cjs').packageUpload(packageReceipt, ipa, identity);
+    if (isDryRun) { log(`Validated saved IPA ${identity.version} (${identity.build}); no upload or distribution performed`); return; }
+    requestHeavyDeployLeaseRelease('saved artifact validation complete');
+    await submitBuildToTestFlight({...identity,groupSelectors:testFlightGroupSelectors,submitBetaReview:false,internalOnly:true});
     return;
   }
 
