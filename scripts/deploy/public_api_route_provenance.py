@@ -19,7 +19,7 @@ _API_ROOTS = {'mac': 'Contents/Resources/app.asar.unpacked/',
 _API_MODULE = re.compile(r'dist-electron/desktop-app/api/src/(?:[A-Za-z0-9_-]+/)*[A-Za-z0-9_-]+\.js')
 _PATH = re.compile(rb'  (/[A-Za-z0-9_./{}:-]{1,1024}):[ \t]*$')
 _METHOD = re.compile(rb'    (get|head|post|put|patch|delete|options|trace):[ \t]*$')
-_USER_API_ROOT = re.compile(rb'^/(?:api/)?users/(?:me|auth|oauth)/')
+_USER_API_ROOT = re.compile(rb'^/(?:api/)?users/')
 _PARAM = re.compile(rb'\{([A-Za-z_][A-Za-z0-9_]*)\}')
 
 
@@ -88,6 +88,9 @@ class Provenance:
         if member == _MEMBERS[platform]:
             return True
         logical = member.removeprefix(_API_ROOTS[platform])
+        if (logical == 'dist/aglit-web-push-sw.js'
+                or re.fullmatch(r'dist/assets/[A-Za-z0-9_-]{1,128}\.js', logical)):
+            return True
         if logical in {
                 'node_modules/@aglit-ai/public-api-client/dist/generated-routes.js',
                 'node_modules/@aglit-ai/public-api-client/dist/index.js',
@@ -106,8 +109,8 @@ class Provenance:
             return None
         for quote in (b'"', b"'", b'`'):
             begin = body.rfind(quote, max(0, start - 1100), start)
-            finish = body.find(quote, end, min(len(body), end + 1100))
-            if begin < 0 or finish < 0:
+            finish = body.find(quote, start, min(len(body), start + 1100))
+            if begin < 0 or finish <= start:
                 continue
             literal = body[begin + 1:finish]
             if literal not in self._routes:
@@ -118,5 +121,6 @@ class Provenance:
             return {'role': 'complete-authored-api-route-literal',
                     'sourceCommit': self._source, 'catalogSha256': self._catalog,
                     'literalSha256': hashlib.sha256(literal).hexdigest(),
-                    'start': start, 'end': end}
+                    'start': start, 'end': end,
+                    'maskStart': start, 'maskEnd': start + 1}
         return None

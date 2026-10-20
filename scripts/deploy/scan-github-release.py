@@ -31,6 +31,9 @@ _asar_spec.loader.exec_module(asar_closed)
 _npm_spec = importlib.util.spec_from_file_location('release_public_npm', pathlib.Path(__file__).with_name('public_npm_provenance.py'))
 public_npm = importlib.util.module_from_spec(_npm_spec)
 _npm_spec.loader.exec_module(public_npm)
+_renderer_spec = importlib.util.spec_from_file_location('release_renderer_literals', pathlib.Path(__file__).with_name('public_renderer_literal_provenance.py'))
+public_renderer = importlib.util.module_from_spec(_renderer_spec)
+_renderer_spec.loader.exec_module(public_renderer)
 _native_spec = importlib.util.spec_from_file_location('native_elicitation_contract', pathlib.Path(__file__).with_name('native_elicitation_contract.py'))
 native_elicitation = importlib.util.module_from_spec(_native_spec)
 _native_spec.loader.exec_module(native_elicitation)
@@ -69,6 +72,7 @@ SOURCE_LOCK_BYTES = None
 OWNED_SOURCE_PROVENANCE = None
 API_ROUTE_PROVENANCE = None
 TECHNICAL_LITERAL_PROVENANCE = None
+RENDERER_LITERAL_PROVENANCE = None
 PUBLIC_BYTE_RANGES = {}
 OWNED_SOURCE_PATHS = (
     'packages/desktop-app/api/src/services/tool/shared/tool-git.ts',
@@ -86,7 +90,7 @@ OWNED_SOURCE_PATHS = (
     'packages/types/src/i18n/translations/en.ts',
     'packages/types/src/social-links.ts',
     'packages/public-api/src/worker/team-access-catalog-shared.ts',
-)
+) + public_renderer.SOURCE_PATHS
 PUBLIC_BYTE_PREFIXES = {}
 NATIVE_ELICITATION_CONTRACT = None
 
@@ -141,13 +145,14 @@ def read_source_input(raw, source):
 
 def configure_source(source, lock_bytes=None, owned_blobs=None):
     """Bind npm proof to the actual release source, never the verifier's lock."""
-    global NPM_PROVENANCE, CODEX_WINDOWS_PROVENANCE, SOURCE_LOCK_BYTES, OWNED_SOURCE_PROVENANCE, API_ROUTE_PROVENANCE, TECHNICAL_LITERAL_PROVENANCE
+    global NPM_PROVENANCE, CODEX_WINDOWS_PROVENANCE, SOURCE_LOCK_BYTES, OWNED_SOURCE_PROVENANCE, API_ROUTE_PROVENANCE, TECHNICAL_LITERAL_PROVENANCE, RENDERER_LITERAL_PROVENANCE
     NPM_PROVENANCE = None
     CODEX_WINDOWS_PROVENANCE = None
     SOURCE_LOCK_BYTES = None
     OWNED_SOURCE_PROVENANCE = None
     API_ROUTE_PROVENANCE = None
     TECHNICAL_LITERAL_PROVENANCE = None
+    RENDERER_LITERAL_PROVENANCE = None
     PUBLIC_BYTE_PREFIXES.clear()
     PUBLIC_BYTE_RANGES.clear()
     need(isinstance(source, str) and re.fullmatch('[a-f0-9]{40}', source), 'source-lock-proof')
@@ -193,6 +198,12 @@ def configure_source(source, lock_bytes=None, owned_blobs=None):
             technical_provenance = module.Provenance(source, {name: owned_blobs[name] for name in module.SOURCE_PATHS})
         except Exception:
             raise Rejected('source-technical-literal-proof') from None
+    if owned_blobs is not None and all(name in owned_blobs for name in public_renderer.SOURCE_PATHS):
+        try:
+            RENDERER_LITERAL_PROVENANCE = public_renderer.Provenance(
+                source, {name: owned_blobs[name] for name in public_renderer.SOURCE_PATHS})
+        except Exception:
+            raise Rejected('source-renderer-literal-proof') from None
     TECHNICAL_LITERAL_PROVENANCE = technical_provenance
     API_ROUTE_PROVENANCE = route_provenance
     NPM_PROVENANCE = npm_provenance
@@ -205,7 +216,8 @@ def inspect_owned_entry(name, stream, length):
     # starts at Contents. Both resolve to the verifier's closed logical member.
     logical = name.removeprefix('Aglit AI.app/')
     fixed_member = (OWNED_SOURCE_PROVENANCE is not None and OWNED_SOURCE_PROVENANCE.applies(logical, TARGET_PLATFORM)
-                    or TECHNICAL_LITERAL_PROVENANCE is not None and TECHNICAL_LITERAL_PROVENANCE.applies(logical, TARGET_PLATFORM))
+                    or TECHNICAL_LITERAL_PROVENANCE is not None and TECHNICAL_LITERAL_PROVENANCE.applies(logical, TARGET_PLATFORM)
+                    or RENDERER_LITERAL_PROVENANCE is not None and RENDERER_LITERAL_PROVENANCE.applies(logical, TARGET_PLATFORM))
     api_member = API_ROUTE_PROVENANCE is not None and API_ROUTE_PROVENANCE.applies(logical, TARGET_PLATFORM)
     if not fixed_member and not api_member:
         return None
@@ -215,7 +227,7 @@ def inspect_owned_entry(name, stream, length):
     need(type(body) is bytes and len(body) == length, 'entry-size')
     ranges, matches = [], 0
     for category, pattern in RULES:
-        if category not in ('email-address', 'developer-profile'):
+        if category not in ('email-address', 'developer-profile', 'access-token'):
             continue
         for found in pattern.finditer(body):
             matches += 1
@@ -229,6 +241,9 @@ def inspect_owned_entry(name, stream, length):
             if proof is None and TECHNICAL_LITERAL_PROVENANCE is not None:
                 proof = TECHNICAL_LITERAL_PROVENANCE.prove(logical, body, found.start(), found.end(),
                                                            category, TARGET_PLATFORM)
+            if proof is None and RENDERER_LITERAL_PROVENANCE is not None:
+                proof = RENDERER_LITERAL_PROVENANCE.prove(logical, body, found.start(), found.end(),
+                                                          category, TARGET_PLATFORM)
             if proof is None and NPM_PROVENANCE is not None:
                 try:
                     proof = NPM_PROVENANCE.prove_copied_literal(logical, body, found.start(), found.end(),
@@ -236,7 +251,10 @@ def inspect_owned_entry(name, stream, length):
                 except public_npm.ProofUnavailable:
                     raise Rejected('public-npm-proof-unavailable') from None
             if proof:
-                ranges.append((found.start(), found.end()))
+                begin, finish = proof.get('maskStart', found.start()), proof.get('maskEnd', found.end())
+                need(type(begin) is int and type(finish) is int and
+                     found.start() <= begin < finish <= found.end(), 'public-source-ranges')
+                ranges.append((begin, finish))
     digest = scan_stream(io.BytesIO(body), length, public_ranges=ranges)
     if ranges:
         PUBLIC_BYTE_RANGES[(name, length, digest)] = ranges

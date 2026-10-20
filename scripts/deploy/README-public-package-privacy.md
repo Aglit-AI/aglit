@@ -214,3 +214,35 @@ mixed roots, a root-level file, unsafe names and traversal reject. This changes
 only public-source lookup inside the same release-lock/SRI-verified archive.
 Complete member bytes and the pinned metadata transformation still have to match;
 release artifact paths and source-lock authority remain unchanged.
+
+
+Renderer chunks and the fixed web-push service worker can preserve complete user
+API routes from the exact release OpenAPI catalogs. JavaScript backticks can make
+the raw profile regex extend across a closing delimiter. The proof masks only
+the public literal's intersection with that finding; following code stays in
+all raw, decoded and other-category scans. A route prefix alone never qualifies.
+
+Fixed authored UI examples require their unchanged source expression and complete
+compiled field/expression. Compiler identifier spelling is bounded only for the
+specific bug-reporter fallback and employee-alias template; arbitrary email
+values, field names and source expressions do not qualify. Renderer blobs extend
+the closed native/GitHub source envelope together; missing or additional blobs
+reject. The optional file-editor root example uses a generic project path.
+
+The Objective-C highlighter keyword array requires the whole reviewed public
+highlight.js source file under the release lock/SRI and the complete compiled
+keyword table. Excalidraw WASM data requires an entire canonical quoted base64
+literal equal to one in that package's SRI-verified public source. Only bounded
+Excalidraw distribution modules are considered, and their decoded data must have
+WASM magic/version bytes. The inspector records complete source and data hashes,
+then masks only the original incidental token span. No renderer file, arbitrary
+base64 region, email domain or key-shaped string receives a blanket exemption.
+
+```mermaid
+flowchart TD
+    A[Exact release Git blobs and lock] --> P[Verify complete public source and context]
+    B[Actual immutable artifact finding] --> P
+    P --> M[Mask only the proved finding bytes]
+    M --> S[Scan every remaining byte and representation]
+    S --> G[Native signatures and device workflow gates]
+```

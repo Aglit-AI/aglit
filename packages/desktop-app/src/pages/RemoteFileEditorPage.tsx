@@ -251,7 +251,7 @@ export const RemoteFileEditorPage = memo(function RemoteFileEditorPage({
             <input
               value={rootPath}
               onChange={event => setRootPath(event.target.value)}
-              placeholder="Optional root, for example /Users/admin/Projects"
+              placeholder="Optional root, for example /path/to/project"
               className="h-10 rounded-lg border border-white/10 bg-slate-900 px-3 text-sm text-slate-100 outline-none transition placeholder:text-slate-600 focus:border-sky-400/60"
             />
           </div>
