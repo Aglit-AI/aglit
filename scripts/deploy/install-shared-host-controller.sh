@@ -110,7 +110,7 @@ admit(){
  [ "$(/usr/bin/plutil -extract CFBundleShortVersionString raw -o - "$app/Contents/Info.plist")" = "$version" ] || fail 'Installed bundle version mismatch'
 }
 factoryInspect(){
- [ -n "$factoryProof" ] || return
+ [ -n "$factoryProof" ] || return 0
  [ -f "$factoryHelper" ] && [ ! -L "$factoryHelper" ] && [ "$(hash "$factoryHelper")" = "$factoryHelperHash" ] || fail 'Original fixed native inspector changed'
  /usr/bin/codesign --verify --strict -R '=anchor apple generic and certificate leaf[subject.OU] = "8DVJD3J343"' "$factoryHelper" >/dev/null 2>&1 || fail 'Original native inspector publisher unavailable'
  printf '{"kind":"aglit-customer-tart-lifetime-inspect-v1","nonce":"%s","endpoint":"%s","guardianPid":"%s","vmId":"%s","configurationSha256":"%s"}\n' "$factoryNonce" "$factoryEndpoint" "$factoryGuardian" "$factoryVm" "$factoryConfig" | "$factoryHelper" --inspect-update-private > "$stage/factory-observed.json" || fail 'Original native VM remains unresolved; installation held'
