@@ -2,6 +2,7 @@
 """Read-only inspection of the actual installer and update ZIP. Never launch applications; only isolated native-handler contract methods run."""
 import base64
 import hashlib
+import contextlib
 import gzip
 import io
 import importlib.util
@@ -171,7 +172,8 @@ def configure_source(source, lock_bytes=None, owned_blobs=None, builder_patch=No
                        for name in OWNED_SOURCE_PATHS}
     need(type(lock_bytes) is bytes and 0 < len(lock_bytes) <= 4 * 1024**2, 'source-lock-proof')
     try:
-        npm_provenance = public_npm.Provenance(lock_bytes)
+        npm_provenance = public_npm.Provenance(lock_bytes,
+            mac_native_source=public_vendor.macho_source_record if TARGET_PLATFORM == 'mac' else None)
     except Exception:
         raise Rejected('source-lock-proof') from None
     owned_provenance = None
@@ -316,35 +318,59 @@ def inspect_owned_entry(name, stream, length):
 
 
 def inspect_npm_entry(name, stream, length, force_public=False):
-    # Inspect normally first. Only a concrete string finding causes an upstream
-    # lookup. Record the same held bytes, then require complete member equality;
-    # a changed file retains its original rejection, never a name waiver.
-    class Recorded:
-        def __init__(self):
-            self.seen, self.digest = 0, hashlib.sha256()
-        def read(self, size=-1):
-            chunk = stream.read(size)
-            self.seen += len(chunk)
-            need(self.seen <= length, 'entry-size')
-            self.digest.update(chunk)
-            return chunk
-    held = Recorded()
-    reason = public_name_reason(name) if force_public else None
-    try:
-        digest = scan_stream(held, length)
-        if not force_public:
-            return digest
-    except Rejected as error:
-        if str(error) not in {category for category, _ in RULES}:
-            raise
-        reason = str(error)
-    while held.read(1024 * 1024):
-        pass
-    need(held.seen == length, 'entry-size')
-    digest = held.digest.hexdigest()
-    require_exact_public_file(name, length, digest, reason)
-    # scan_stream already counted the full logical entry against both budgets.
-    return digest
+    # A signed Mac member needs held bytes for exact public native-code
+    # comparison. Other platforms retain their ordinary full-member proof.
+    with (tempfile.TemporaryFile() if TARGET_PLATFORM == 'mac' else contextlib.nullcontext()) as saved:
+        class Recorded:
+            def __init__(self):
+                self.seen, self.digest = 0, hashlib.sha256()
+            def read(self, size=-1):
+                chunk = stream.read(size)
+                self.seen += len(chunk)
+                need(self.seen <= length, 'entry-size')
+                self.digest.update(chunk)
+                if TARGET_PLATFORM == 'mac':
+                    saved.write(chunk)
+                return chunk
+        held = Recorded()
+        reason = public_name_reason(name) if force_public else None
+        try:
+            digest = scan_stream(held, length)
+            if not force_public:
+                return digest
+        except Rejected as error:
+            if str(error) not in {category for category, _ in RULES}:
+                raise
+            reason = str(error)
+        while held.read(1024 * 1024):
+            pass
+        need(held.seen == length, 'entry-size')
+        digest = held.digest.hexdigest()
+        if TARGET_PLATFORM == 'mac':
+            # Prefer the existing complete public-member proof when unchanged.
+            try:
+                require_exact_public_file(name, length, digest, reason)
+                return digest
+            except Rejected as error:
+                if str(error) != reason:
+                    raise
+            saved.seek(0)
+            try:
+                prefix = NPM_PROVENANCE.prove_native_prefix(name, saved, length, digest,
+                    TARGET_PLATFORM, public_vendor.macho_prefix)
+            except public_npm.ProofUnavailable:
+                raise Rejected('public-npm-proof-unavailable') from None
+            if prefix is not None:
+                saved.seek(0)
+                # Charge the repeated verification to the existing budgets too;
+                # every actual Apple-signature byte still passes every rule.
+                result = scan_stream(saved, length, prefix)
+                need(result == digest, 'entry-size')
+                PUBLIC_BYTE_PREFIXES[(name, length, result)] = prefix
+                return result
+        require_exact_public_file(name, length, digest, reason)
+        # scan_stream already counted the full logical entry against both budgets.
+        return digest
 
 
 def require_exact_public_file(name, length, digest, reason):
@@ -631,7 +657,8 @@ def inspect_entry(name, stream, length, depth, asar_context=None):
             if public_name_reason(name):
                 require_exact_public_file(name, length, digest, public_name_reason(name))
             return digest
-    if NPM_PROVENANCE is not None and public_npm.package_member(name) is not None:
+    if NPM_PROVENANCE is not None and (public_npm.package_member(name) is not None or
+            TARGET_PLATFORM == 'mac' and NPM_PROVENANCE.mac_native_member(name) is not None):
         return inspect_npm_entry(name, stream, length, force_public=bool(public_name_reason(name)))
     return scan_stream(stream, length)
 
