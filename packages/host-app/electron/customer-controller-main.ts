@@ -26,6 +26,7 @@ import { app, BrowserWindow, dialog, Menu, powerMonitor } from 'electron';
 import { configureCustomerHostProfile, isCustomerControllerPackage } from './customer-host-package';
 import { isCustomerHostRuntime } from './customer-host-runtime';
 import { createCustomerControllerStorage } from './customer-controller-storage';
+import { prepareCustomerControllerStorage } from './customer-controller-storage-preparation';
 import { mountCustomerControllerAccounts } from './customer-controller-accounts';
 import { mountCustomerSetup } from './customer-setup-main';
 import { mountCustomerWindowsFirstPartySetup } from './customer-windows-setup-main';
@@ -54,9 +55,10 @@ function recordStartupFailure(error: unknown) {
   const classes = ['Error','TypeError','ReferenceError','SyntaxError','AggregateError'];
   const codes = ['EACCES','EPERM','ENOENT','EAGAIN','EMFILE','ENFILE','ENOMEM','EINVAL','ABORT_ERR','EEXIST','EADDRINUSE','ENAMETOOLONG','ETIMEDOUT','ECONNREFUSED','EHOSTUNREACH','ENETUNREACH','EHOSTDOWN','ENETDOWN','EPIPE','ENOBUFS','AGLIT_CUSTOMER_PROFILE_DENIED','ERR_ABORTED','ERR_FAILED','ERR_NAME_NOT_RESOLVED','ERR_CONNECTION_REFUSED','ERR_CONNECTION_RESET','ERR_CERT_AUTHORITY_INVALID','ERR_TIMED_OUT'];
   const messages = ['Installed customer controller required','Original private controller profile required','Native controller ownership changed','This signed host artifact requires existing administrator-enrolled original VM','Original private host profile required','Native profile ownership changed','Local owner directory must be private and owned','Local owner identity must be private and owned','Invalid local owner identity','Invalid native local OS principal','Native runtime is not a recognized physical Mac','Native physical-host binding unavailable','Original managed host native verification failed','Existing official Tart application required for managed adoption','Original managed enrollment custody required','Managed host enrollment revoked','Original managed VM configuration changed','Original managed guest network connection unavailable','Managed device identity verification failed','Guest local viewer credential unavailable','Authenticated guest SSH connection failed','Guest API did not become healthy','Native adopted host update handoff unavailable','Customer profile initialization denied','Native Windows verification failed','Native Windows verification unavailable','Windows capability verification unavailable','Invalid native Windows capability result','Closed original managed host enrollment required','Original signed guest UI authorization unavailable','Existing authenticated guest transport must be administratively enrolled','Registered original guest public key required','Closed existing guest SSH enrollment required'];
+  messages.push('Earlier app data is preserved; explicit controller preparation is required','Setup preparation cancelled; earlier app data stays in place','Existing full-runtime setup is preserved; explicit controller migration is required');
   try { const name=failure?.name, code=failure?.code, message=failure?.message;
     const sshExit=failure?.sshExitCode, sshSignal=failure?.sshSignal, sshTermination=failure?.sshTermination, sshStderr=failure?.sshStderrCategory, sshNetwork=failure?.sshNetworkFailure;
-    console.error(JSON.stringify({kind:'aglit-host-startup-failure-v1',phase:startupPhase,
+    const record={kind:'aglit-host-startup-failure-v1',phase:startupPhase,
       errorClass:typeof name==='string'&&classes.includes(name)?name:'unknown',
       nativeCode:typeof code==='string'&&codes.includes(code)?code:null,
       category:typeof message==='string'&&messages.includes(message)?message:'unclassified',
@@ -64,7 +66,23 @@ function recordStartupFailure(error: unknown) {
       sshSignal:typeof sshSignal==='string'&&['SIGTERM','SIGKILL','SIGABRT','SIGSEGV','SIGINT','SIGHUP'].includes(sshSignal)?sshSignal:null,
       sshTermination:typeof sshTermination==='string'&&['spawn-error','timeout','output-limit','signal','exit'].includes(sshTermination)?sshTermination:null,
       sshNetworkFailure:typeof sshNetwork==='string'&&['no-route','unreachable','refused','connect-timeout'].includes(sshNetwork)?sshNetwork:null,
-      sshStderrCategory:typeof sshStderr==='string'&&['host-key','key-load','permission','network','connection-closed','unclassified'].includes(sshStderr)?sshStderr:null})); } catch { /* Diagnostics cannot replace cleanup or the original dialog. */ }
+      sshStderrCategory:typeof sshStderr==='string'&&['host-key','key-load','permission','network','connection-closed','unclassified'].includes(sshStderr)?sshStderr:null};
+    try{console.error(JSON.stringify(record));}catch{/* Native private classification remains available if stderr is closed. */}
+    // LaunchServices may discard stderr. Persist only this closed, bounded
+    // classification after the exact native private profile is admitted.
+    const profile=app.getPath('userData');
+    if(process.platform!=='darwin'||profile!==path.join(app.getPath('appData'),'Aglit Customer Host')||!isPrivateCustomerProfile(profile))return;
+    const original=fs.lstatSync(profile,{bigint:true}),target=path.join(profile,'customer-host-startup-failures-v1.jsonl');
+    const fd=fs.openSync(target,fs.constants.O_WRONLY|fs.constants.O_APPEND|fs.constants.O_CREAT|fs.constants.O_NOFOLLOW,0o600);
+    try{
+      const held=fs.fstatSync(fd,{bigint:true}),named=fs.lstatSync(target,{bigint:true}),current=fs.lstatSync(profile,{bigint:true});
+      const bytes=Buffer.from(JSON.stringify(record)+'\n');
+      if(!held.isFile()||held.uid!==BigInt(process.getuid!())||held.nlink!==1n||(held.mode&0o7777n)!==0o600n||
+          held.size+BigInt(bytes.length)>65536n||held.dev!==named.dev||held.ino!==named.ino||
+          current.dev!==original.dev||current.ino!==original.ino||current.mode!==original.mode||current.uid!==original.uid||!isPrivateCustomerProfile(profile))return;
+      fs.writeSync(fd,bytes);fs.fsyncSync(fd);
+    }finally{fs.closeSync(fd);}
+  } catch { /* Diagnostics cannot replace cleanup or the original dialog. */ }
 }
 
 /** Fixed signed host controller. The guest supervisor owns application/provider code.
@@ -326,6 +344,9 @@ async function startController() {
     await showPrimary();return{success:true,...active.status};
   };
   if (process.platform === 'darwin' && !managed) {
+    startupPhase='customer-storage-preparation';
+    await prepareCustomerControllerStorage(app.getPath('userData'), assertRuntime, window);
+    startupPhase='customer-storage-admission';
     const storage = createCustomerControllerStorage(app.getPath('userData'), assertRuntime);
     accounts = mountCustomerControllerAccounts(assertRuntime);
     setup = mountCustomerSetup({ storage, accounts,active:()=>!standby||standby.active(), window: () => window.isDestroyed() ? null : window, origin,
