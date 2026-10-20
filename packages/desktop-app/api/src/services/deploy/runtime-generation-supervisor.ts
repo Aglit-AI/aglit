@@ -22,6 +22,7 @@ import { signedManagedDeviceRequest } from '@aglit-ai/crypto/managed-device-requ
 import type { DeviceTunnelTokenApiResponse } from '@aglit-ai/types';
 import type { components as DeploymentControlComponents } from '@aglit-ai/types/generated/deployment-control-api';
 import * as http from 'http';
+import * as net from 'net';
 import * as crypto from 'crypto';
 import * as fs from 'fs';
 import * as os from 'os';
@@ -66,8 +67,17 @@ import {
 } from './supervisor-socket-limits';
 // Keep telemetry outside instance layout so the guarded controller service adoption remains compatible.
 const controlMutationCounts = new WeakMap<object, number>();
+const generationSpawnsInFlight = new WeakSet<object>();
 
 type GenerationStatus = 'starting' | 'ready' | 'draining' | 'stopped' | 'failed';
+type RuntimeGenerationLaunchOptions = {
+  id?: string;
+  appPath: string;
+  developmentEntryPath?: string;
+  runtimeReleasePath?: string;
+  mainPort?: number;
+  remotePort?: number;
+};
 type DeploymentCompletion = DeploymentControlComponents['schemas']['DeploymentCompletion'];
 
 type RuntimeGeneration = {
@@ -677,6 +687,32 @@ const listListeningPidsForPort = (port: number): number[] => {
     .map(line => Number.parseInt(line.trim(), 10))
     .filter(pid => Number.isFinite(pid) && pid > 0);
 };
+
+// PID visibility is not socket availability: an unprivileged lsof can miss a
+// root-owned listener. Bind exactly as the candidate will, without serving data.
+export const isRuntimeGenerationPortAvailable = (port: number, host: string): Promise<boolean> =>
+  new Promise(resolve => {
+    const server = net.createServer({ pauseOnConnect: true });
+    let settled = false;
+    const finish = (available: boolean) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timeout);
+      server.close(error => resolve(available && !error));
+    };
+    const timeout = setTimeout(() => finish(false), 1000);
+    timeout.unref?.();
+    server.on('error', () => finish(false));
+    server.once('listening', () => {
+      if (settled) { server.close(); return; }
+      finish(true);
+    });
+    try {
+      server.listen({ port, host, exclusive: true });
+    } catch {
+      finish(false);
+    }
+  });
 
 export const selectAvailableRuntimeGenerationPortPair = (options: {
   baseMainPort: number;
@@ -3650,7 +3686,7 @@ export class RuntimeGenerationSupervisor {
     }
   }
 
-  private nextPortPair(): { mainPort: number; remotePort: number } {
+  private async nextPortPair(remoteHost: string): Promise<{ mainPort: number; remotePort: number }> {
     const baseMainPort = readIntEnv(
       'AGLIT_RUNTIME_SUPERVISOR_GENERATION_MAIN_PORT_BASE',
       this.options.firstGenerationMainPort ?? DEFAULT_MAIN_PORT
@@ -3670,12 +3706,23 @@ export class RuntimeGenerationSupervisor {
       used.add(generation.mainPort);
       used.add(generation.remotePort);
     }
-    return selectAvailableRuntimeGenerationPortPair({
-      baseMainPort,
-      baseRemotePort,
-      usedPorts: used,
-      isPortOccupied: port => listListeningPidsForPort(port).length > 0,
-    });
+    // The selector bounds this to its existing 40-pair range. Each failed bind
+    // excludes that pair; ownership inspection remains separate for retirement.
+    while (true) {
+      const ports = selectAvailableRuntimeGenerationPortPair({
+        baseMainPort,
+        baseRemotePort,
+        usedPorts: used,
+        isPortOccupied: () => false,
+      });
+      const available = await Promise.all([
+        isRuntimeGenerationPortAvailable(ports.mainPort, '127.0.0.1'),
+        isRuntimeGenerationPortAvailable(ports.remotePort, remoteHost),
+      ]);
+      if (available.every(Boolean)) return ports;
+      used.add(ports.mainPort);
+      used.add(ports.remotePort);
+    }
   }
 
   private liveRuntimeGenerationCount(): number {
@@ -3684,33 +3731,43 @@ export class RuntimeGenerationSupervisor {
     ).length;
   }
 
-  private async spawnGeneration(options: {
-    id?: string;
-    appPath: string;
-    developmentEntryPath?: string;
-    runtimeReleasePath?: string;
-    mainPort?: number;
-    remotePort?: number;
-  }): Promise<RuntimeGeneration> {
+  private async spawnGeneration(options: RuntimeGenerationLaunchOptions): Promise<RuntimeGeneration> {
+    if (generationSpawnsInFlight.has(this)) {
+      throw Object.assign(new Error('A runtime generation launch is already in progress'), {
+        code: 'runtime_generation_spawn_in_progress',
+      });
+    }
+    generationSpawnsInFlight.add(this);
+    try {
+      return await this.spawnGenerationWithPortAdmission(options);
+    } finally {
+      generationSpawnsInFlight.delete(this);
+    }
+  }
+
+  private async spawnGenerationWithPortAdmission(options: RuntimeGenerationLaunchOptions): Promise<RuntimeGeneration> {
     // A retained provider/connection is a reason to defer the next rollout, never to
     // accumulate another runtime. Recheck after ordinary draining and do not yield
-    // again between this admission check and recording the spawned child.
+    // again after the final admission check and before recording the child.
     if (this.liveRuntimeGenerationCount() >= 2) await this.reapDrainedGenerations();
     if (this.liveRuntimeGenerationCount() >= 2) {
       throw Object.assign(new Error('Two runtime generations remain live; wait for draining work'), {
         code: 'runtime_generation_capacity',
       });
     }
+    const customerEnvironment = await this.getCustomerGuestService()?.environment();
+    const remoteHost = customerEnvironment?.REMOTE_ACCESS_HOST || process.env.REMOTE_ACCESS_HOST || '127.0.0.1';
     const requestedPorts =
       options.mainPort && options.remotePort
         ? { mainPort: options.mainPort, remotePort: options.remotePort }
         : null;
-    const requestedPortsOccupied = Boolean(
-      requestedPorts &&
-      (listListeningPidsForPort(requestedPorts.mainPort).length > 0 ||
-        listListeningPidsForPort(requestedPorts.remotePort).length > 0)
-    );
-    const ports = requestedPorts && !requestedPortsOccupied ? requestedPorts : this.nextPortPair();
+    const requestedPortsOccupied = requestedPorts
+      ? !(await Promise.all([
+          isRuntimeGenerationPortAvailable(requestedPorts.mainPort, '127.0.0.1'),
+          isRuntimeGenerationPortAvailable(requestedPorts.remotePort, remoteHost),
+        ])).every(Boolean)
+      : false;
+    const ports = requestedPorts && !requestedPortsOccupied ? requestedPorts : await this.nextPortPair(remoteHost);
     if (requestedPorts && requestedPortsOccupied) {
       console.warn(
         `[DeploySupervisor] Requested generation ports ${requestedPorts.mainPort}/${requestedPorts.remotePort} are owned outside supervisor state; using ${ports.mainPort}/${ports.remotePort}`
@@ -3777,8 +3834,12 @@ export class RuntimeGenerationSupervisor {
     const runtimeCustody = productionRuntime ? await holdRuntimeCustody(productionRuntime.root, PathManager.getUserDataPath()) : undefined;
     let child: ChildProcess;
     try {
-      const customerEnvironment = await this.getCustomerGuestService()?.environment();
       runtimeCustody?.assertCurrent();
+      if (this.isClosing || this.liveRuntimeGenerationCount() >= 2) {
+        throw Object.assign(new Error('Runtime generation admission changed during launch preparation'), {
+          code: 'runtime_generation_capacity',
+        });
+      }
       child = spawn(launchCommand.command, launchCommand.args, {
       cwd: path.dirname(executablePath),
       env: {
