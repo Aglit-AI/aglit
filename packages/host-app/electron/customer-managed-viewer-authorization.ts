@@ -1,4 +1,5 @@
 import {isNativeCustomerFactoryActivation} from './customer-mac-guest-authority';
+import {isManagedMacGuestActivation} from './customer-managed-mac-adoption';
 import { spawn } from 'node:child_process';
 import type { IncomingHttpHeaders } from 'node:http';
 import { managedViewerSdkSecured } from '../src/managed-viewer-route-policy';
@@ -24,7 +25,8 @@ export async function openCustomerViewerAuthorization(activation: CustomerGuestA
   // macOS stat(1) on /dev/fd/N describes its devfs entry (including mode 0400),
   // not the opened credential inode. Use the system Perl's actual fstat instead.
   const factory=isNativeCustomerFactoryActivation(activation);
-  if(activation.ownedVm&&!factory)throw Error('Original native factory capability required');
+  if(activation.ownedVm&&!factory&&!isManagedMacGuestActivation(activation))
+    throw Error('Original native guest capability required');
   await activation.assertLive();
   const command = String.raw`/usr/bin/perl -e '
 use strict; use warnings;
