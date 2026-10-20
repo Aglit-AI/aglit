@@ -762,6 +762,10 @@ export class TaskTool extends BaseTool {
   ): Promise<CallToolResult> {
     if (Object.prototype.hasOwnProperty.call(args, '_nativeConsoleAuthority'))
       return this.createErrorResult('Private task authority is not a tool input.');
+    if (args.action === 'list_runs' && !validateGeneratedToolInput('p1_task', args, {
+      authenticatedEmployeeDelegation: Boolean(context?.employeeTaskDelegation),
+    }).ok)
+      return this.createErrorResult('Invalid run list input; use limit 1–50 and the cursor from this task.');
     args = omitRetiredWorkspaceSelectors(args);
     const inputArgs = args as TaskToolArgs;
     const { action } = inputArgs;
@@ -3850,16 +3854,19 @@ export class TaskTool extends BaseTool {
       return this.createErrorResult(`Task not found: ${taskId}`);
     }
 
-    const runs = await this.taskService.getTaskRunList(task.id);
+    const page = await this.taskService.getTaskRunSummaryPageForCanonicalTaskId(task.id, {
+      limit: args.limit,
+      cursor: args.cursor,
+    });
     const taskAgentId = getConfiguredTaskAgentId(task);
-    const runItems = Array.isArray(runs) ? runs : (runs.runs ?? []);
     return this.createSuccessResult({
       success: true,
       action: 'list_runs',
       taskId: task.id,
       ...(taskAgentId ? { agentId: taskAgentId } : {}),
-      runs: runItems.map(run => {
-        const runAgentId = extractTaskRunAgentId(run) ?? taskAgentId;
+      ...page,
+      runs: page.runs.map(run => {
+        const runAgentId = run.agentId ?? taskAgentId;
         return {
           ...run,
           ...(runAgentId ? { agentId: runAgentId } : {}),

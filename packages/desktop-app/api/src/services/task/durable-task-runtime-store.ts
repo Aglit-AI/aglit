@@ -1,7 +1,11 @@
 import { randomUUID } from 'node:crypto';
 import { inject, singleton } from 'tsyringe';
 import { FileStorageManager } from '../core/file-storage-manager';
-import type { TaskRunDetail } from '@aglit-ai/types';
+import type { TaskRunDetail, P1TaskListRunsOutput } from '@aglit-ai/types';
+
+export type TaskRunSummaryPage = Pick<
+  P1TaskListRunsOutput, 'runs' | 'has_more' | 'next_cursor' | 'detail_read_required'
+> & { legacyImportMissing: boolean };
 
 export type DurableTaskPriority = 'p0' | 'p1' | 'p2';
 export type DurableTaskRunState =
@@ -462,6 +466,10 @@ export class DurableTaskRuntimeStore {
   /** Scalar latest-run identities for an authorized page; no run payloads or history writes. */
   async getLatestRunSummaries(taskIds: string[]): Promise<TaskRunDetail[]> {
     return this.storage.taskRuntime<TaskRunDetail[]>('run.get-latest-summaries', { taskIds });
+  }
+
+  async listRunSummaries(input: { taskId: string; limit?: number; cursor?: string }): Promise<TaskRunSummaryPage> {
+    return this.storage.taskRuntime<TaskRunSummaryPage>('run.list-summaries', input);
   }
 
   /** One indexed, read-only batch of exact latest-run identities; never scans native runs. */
