@@ -52,15 +52,15 @@ const escapeHtml = (value: string) => value.replace(/[&<>"']/g, character =>
 
 /** Shared, metadata-free corporate sign-in for standalone management sites. */
 export function managementSignInDocument(nonce: string, options: {
-  title: string; returnPath: string; requestCodePath: string; verifyCodePath: string;
+  title: string; returnPath: string; requestCodePath: string; verifyCodePath: string; googleSignInUrl: string;
   favicon?: ManagementFavicon;
 }) {
   return managementDocument(nonce, {
     title: 'Sign in to '+options.title, eyebrow: 'Aglit / Sign in', favicon: options.favicon,
     headingHtml: 'Sign in to '+escapeHtml(options.title),
-    descriptionHtml: 'Use your corporate email to continue.', refreshHtml: '',
-    bodyHtml: '<form id="sign-in-email"><label>Email<input id="email" type="email" autocomplete="email" required maxlength="254"></label><button type="submit" class="primary">Send sign-in code</button></form><form id="sign-in-code" hidden><label>Sign-in code<input id="code" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9]{6}" maxlength="6" required></label><button type="submit" class="primary">Sign in</button><button id="change-email" type="button">Use another email</button></form>',
-    style: 'main{max-width:480px;margin:8vh auto}input{display:block;width:100%;margin-top:8px}header .refresh-tools{display:none}',
+    descriptionHtml: 'Use your Aglit account to continue.', refreshHtml: '',
+    bodyHtml: '<a class="google-sign-in" href="'+escapeHtml(options.googleSignInUrl)+'"><svg viewBox="0 0 24 24" aria-hidden="true"><path fill="#4285F4" d="M21.6 12.23c0-.71-.06-1.39-.18-2.05H12v3.88h5.38a4.6 4.6 0 0 1-2 3.02v2.51h3.24c1.9-1.75 2.98-4.33 2.98-7.36Z"/><path fill="#34A853" d="M12 22c2.7 0 4.96-.9 6.62-2.41l-3.24-2.51c-.9.6-2.05.96-3.38.96-2.6 0-4.8-1.76-5.59-4.12H3.07v2.59A10 10 0 0 0 12 22Z"/><path fill="#FBBC05" d="M6.41 13.92a6 6 0 0 1 0-3.84V7.49H3.07a10 10 0 0 0 0 9.02l3.34-2.59Z"/><path fill="#EA4335" d="M12 5.96c1.47 0 2.79.5 3.82 1.49l2.87-2.87A9.6 9.6 0 0 0 12 2a10 10 0 0 0-8.93 5.49l3.34 2.59C7.2 7.72 9.4 5.96 12 5.96Z"/></svg>Continue with Google</a><div class="sign-in-divider">or continue with email</div><form id="sign-in-email"><label>Email<input id="email" type="email" autocomplete="email" required maxlength="254"></label><button type="submit">Send sign-in code</button></form><form id="sign-in-code" hidden><label>Sign-in code<input id="code" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9]{6}" maxlength="6" required></label><button type="submit" class="primary">Sign in</button><button id="change-email" type="button">Use another email</button></form>',
+    style: 'main{max-width:480px;margin:8vh auto}input{display:block;width:100%;margin-top:8px}header .refresh-tools{display:none}.google-sign-in{display:flex;align-items:center;justify-content:center;gap:12px;background:#fff;border:1px solid #cfcfcf;border-radius:8px;min-height:44px;font-size:14px;font-weight:600}.google-sign-in:hover{background:#f5f5f5;text-decoration:none}.google-sign-in svg{width:20px;height:20px}.sign-in-divider{display:flex;align-items:center;gap:14px;margin:24px 0 18px;color:var(--muted);font-size:12px}.sign-in-divider:before,.sign-in-divider:after{content:"";height:1px;flex:1;background:var(--line)}',
     script: `const __name=(target,value)=>Object.defineProperty(target,'name',{value,configurable:true});(${managementSignInBrowser.toString()})(${JSON.stringify(options)});`,
   });
 }
