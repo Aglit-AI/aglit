@@ -33,7 +33,7 @@ export class LocalModelGrantStore<Principal> {
       }
       const account = this.authority.resolveAccount(ownerId, accountId);
       if (!account || account.id !== accountId ||
-          !['codex', 'grok'].includes(account.provider) || !account.models.includes(model)) {
+          (account.provider !== 'codex' && account.provider !== 'grok') || !account.models.includes(model)) {
         throw new Error('Local model grant unavailable.');
       }
       const id = randomUUID();
