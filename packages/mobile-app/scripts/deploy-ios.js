@@ -1053,6 +1053,18 @@ function preserveNativeBuildInputs(requireCommitted) {
       fs.writeFileSync(input.file, input.expected);
     }
   };
+  const acceptResourceRestoration = restoration => {
+    // Only the compiled-resource helper's own atomic Xcodeproj replacement may
+    // change this occurrence. Exact expected bytes and both custody ends join.
+    const input = inputs.find(input => input.file === PBXPROJ_PATH);
+    const row = restoration.find(row => row.file === PBXPROJ_PATH);
+    const same = (a, b) => ['ino', 'dev', 'mode', 'uid'].every(key => a[key] === b[key]);
+    const stat = fs.lstatSync(input.file);
+    if (!row || !same(row.before, input.stat) || !same(row.after, stat) ||
+        !stat.isFile() || stat.isSymbolicLink() || stat.uid !== input.stat.uid || stat.mode !== input.stat.mode || stat.dev !== input.stat.dev ||
+        !row.original.equals(input.expected) || !fs.readFileSync(input.file).equals(input.expected)) throw new Error('Native resource restoration changed source custody');
+    input.stat = stat;
+  };
   const restore = () => {
     if (execFileSync('git', ['rev-parse', 'HEAD'], { cwd: repoRoot, encoding: 'utf8' }).trim() !== source) throw new Error('Source changed; native metadata preserved for inspection');
     for (const input of inputs) {
@@ -1062,7 +1074,7 @@ function preserveNativeBuildInputs(requireCommitted) {
     }
     for (const input of inputs) { fs.writeFileSync(input.file, input.original); fs.chmodSync(input.file, input.mode); }
   };
-  return { capture, applyBuildNumber, restore };
+  return { capture, applyBuildNumber, acceptResourceRestoration, restore };
 }
 
 function incrementBuildNumber() {
@@ -1287,10 +1299,10 @@ function prepareCompiledIosResources() {
   };
   const inputs = names.map(name => {
     const file = path.join(IOS_PROJECT_PATH, name);
-    return { file, original: read(file) };
+    return { file, original: read(file), before: fs.lstatSync(file) };
   });
   const manifest = helper.applyCompiledResources(repoRoot, source, receipt, process.env);
-  for (const input of inputs) input.applied = read(input.file);
+  for (const input of inputs) { input.applied = read(input.file); input.appliedStat = fs.lstatSync(input.file); }
   let restored = false;
   return {
     verify(archivePath) {
@@ -1306,16 +1318,20 @@ function prepareCompiledIosResources() {
     },
     restore() {
       if (restored) return;
-      if (inputs.some(input => !read(input.file).equals(input.applied))) {
+      if (inputs.some(input => {
+        const stat = fs.lstatSync(input.file);
+        return ['ino', 'dev', 'mode', 'uid'].some(key => stat[key] !== input.appliedStat[key]) || !read(input.file).equals(input.applied);
+      })) {
         throw new Error('Native resource inputs changed after preparation; checkout preserved');
       }
       for (const input of inputs) fs.writeFileSync(input.file, input.original);
       restored = true;
+      return inputs.map(input => ({ file: input.file, before: input.before, after: fs.lstatSync(input.file), original: input.original }));
     },
   };
 }
 
-function buildArchive(exportPath, signingConfig, { clean = false } = {}) {
+function buildArchive(exportPath, signingConfig, { clean = false, nativeInputs } = {}) {
   if (fs.readdirSync(exportPath).some(name => name !== '.aglit-release-output.json')) {
     throw new Error('Archive output is not empty; select a new --output-dir');
   }
@@ -1331,12 +1347,16 @@ function buildArchive(exportPath, signingConfig, { clean = false } = {}) {
     if (resources) {
       const receipt = resources.verify(archive);
       fs.writeFileSync(path.join(exportPath, 'compiled-resources.json'), JSON.stringify(receipt) + '\n', { flag: 'wx', mode: 0o600 });
-      resources.restore();
+      const restoration = resources.restore();
+      nativeInputs?.acceptResourceRestoration(restoration);
     }
     cache.close();
     return archive;
   } catch (error) {
-    try { resources?.restore(); } catch (guard) { console.error(guard.message); }
+    try {
+      const restoration = resources?.restore();
+      if (restoration) nativeInputs?.acceptResourceRestoration(restoration);
+    } catch (guard) { console.error(guard.message); }
     try { cache.closeAfterFailure(); } catch (guard) { console.error(guard.message); }
     throw error;
   } finally {
@@ -1369,7 +1389,7 @@ function buildArchiveWithCache(exportPath, signingConfig, derived) {
     if (!result.ok) { reportXcodeFailure(result, 'Device product build'); throw new Error('iOS device product build failed'); }
     const app = JSON.parse(fs.readFileSync(path.join(__dirname, '../app.json'), 'utf8')).expo;
     require('./ios-device-product-archive.cjs').assembleDeviceProductArchive(
-      path.join(derived, 'Build/Products/Release-iphoneos'), archivePath, app.version, app.ios.buildNumber
+      path.join(derived, 'Build/Products/Release-iphoneos'), archivePath, app.version, getCurrentBuildNumber()
     );
     signImportedArchive(archivePath, exportPath, signingConfig);
     success('Device-product archive created and signed successfully');
@@ -3649,7 +3669,7 @@ async function main() {
         if (importedArchive) {
           archivePath = await validateImportedUnsignedArchive(importedArchive,exportPath,newVersion,newBuild);
           await authorizePipelineRelease();
-        } else archivePath = buildArchive(exportPath, signingConfig, { clean: !skipClean });
+        } else archivePath = buildArchive(exportPath, signingConfig, { clean: !skipClean, nativeInputs });
         if (importedArchive) signImportedArchive(archivePath, exportPath, signingConfig);
         ipaPath = exportArchive(archivePath, exportPath, signingConfig);
       } finally {
