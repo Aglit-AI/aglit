@@ -121,7 +121,8 @@ bytes remain required. No identifier wildcard, route-prefix or email-value
 exception is added. Historical and current compiled contexts must both satisfy
 the same invariant; extra private text remains subject to normal scanning.
 
-Complete static API route strings in the compiled main member may use
+Complete static API route strings in compiled main/API members and the fixed
+`@aglit-ai/public-api-client/dist/generated-routes.js` module may use
 `public_api_route_provenance.py`. The trusted inspector source envelope includes
 the exact release's Desktop and public OpenAPI schema blobs. Only authored paths,
 the existing `/api` and parameter-spelling projections, and actual declared
