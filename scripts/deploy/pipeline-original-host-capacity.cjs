@@ -56,10 +56,11 @@ function watch(config,onPressure,minimum){
  const p=profile(config);if(!p)return Object.assign(()=>Promise.resolve(),{ready:Promise.resolve()});
  let last=inspect(config),buffer='',closed=false,failed=false,streamReady=false,receivedStreamFrame=false,resolveReady,rejectReady,resolveClosed,rejectClosed,killTimer,closeDeadline,pendingCheck;
  const started=performance.now(),boundedMs=value=>Math.max(-86400000,Math.min(86400000,Math.round(value)));
- let frameCount=0,lastReceive,lastFrameGapMs=null,lastReceiveGapMs=null,lastCheck=started,maxCheckDelayMs=0;
+ let frameCount=0,lastReceive,lastFrameGapMs=null,lastReceiveGapMs=null,lastCheck=started,lastCheckDelayMs=0,maxCheckDelayMs=0;
  const diagnostics=observed=>Object.freeze({watchElapsedMs:boundedMs(performance.now()-started),frameCount,
   frameAgeMs:observed?boundedMs(Date.now()-observed.observedAt):null,receiveAgeMs:lastReceive===undefined?null:boundedMs(performance.now()-lastReceive),
-  lastFrameGapMs,lastReceiveGapMs,maxCheckDelayMs:boundedMs(Math.max(maxCheckDelayMs,performance.now()-lastCheck-1000)),lastFreeBytes:observed?.freeBytes??null,minimumBytes:minimum});
+  lastFrameGapMs,lastReceiveGapMs,checkDelayMs:boundedMs(Math.max(lastCheckDelayMs,performance.now()-lastCheck-1000)),
+  maxCheckDelayMs:boundedMs(Math.max(maxCheckDelayMs,performance.now()-lastCheck-1000)),lastFreeBytes:observed?.freeBytes??null,minimumBytes:minimum});
  const ready=new Promise((resolve,reject)=>{resolveReady=resolve;rejectReady=reject;});ready.catch(()=>{});
  const settled=new Promise((resolve,reject)=>{resolveClosed=resolve;rejectClosed=reject;});settled.catch(()=>{});
  const nonce=crypto.randomUUID(),child=spawn('/usr/bin/ssh',command(p,nonce,true),{stdio:['ignore','pipe','pipe']});
@@ -70,7 +71,7 @@ function watch(config,onPressure,minimum){
   try{onPressure(error);}finally{try{process.stderr.write(JSON.stringify({kind:'aglit-original-host-capacity-failure-v1',reason:error.capacityReason,...error.capacityDiagnostics})+'\n');}catch{}}
  };
  const check=()=>{if(closed||failed)return;try{
-  const checkedAt=performance.now();maxCheckDelayMs=Math.max(maxCheckDelayMs,checkedAt-lastCheck-1000);lastCheck=checkedAt;
+  const checkedAt=performance.now();lastCheckDelayMs=Math.max(0,checkedAt-lastCheck-1000);maxCheckDelayMs=Math.max(maxCheckDelayMs,lastCheckDelayMs);lastCheck=checkedAt;
   if(!last||Date.now()-last.observedAt>5000)return fail('stale-frame');
   if(last.observedAt-Date.now()>2000)return fail('future-frame');
   if(last.freeBytes<minimum)return fail('low-space');
