@@ -173,3 +173,24 @@ class Provenance:
                     'sourcePath': 'package/' + relative, 'bytes': length,
                     'sha256': sha256, 'sourceLockSha256': self.lock_sha256}
         return None
+
+    def path_sources(self, name):
+        """Public filename metadata only; callers must still prove file bytes."""
+        member = package_member(name)
+        if member is None:
+            return []
+        package, relative = member
+        result = []
+        for key in sorted(self.sources):
+            if key[0] != package:
+                continue
+            try:
+                source = self._inventory(*key)
+            except Exception:
+                raise ProofUnavailable('public-npm-proof-unavailable') from None
+            if relative in source['files']:
+                size, digest = source['files'][relative]
+                result.append({'kind': 'file', 'bytes': size, 'sha256': digest})
+            elif relative in source['directories']:
+                result.append({'kind': 'directory'})
+        return result
