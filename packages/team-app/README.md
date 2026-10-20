@@ -71,3 +71,23 @@ membership grants no extra authority. Coverage remains `managed_teams`, bounded
 to 100 catalog entries with three concurrent policy reads. Unsynchronized
 customer installations are explicitly outside this directory. Failed policy
 reads remain visible through `partial`; permissions are never cached.
+
+## Continuous delivery
+
+Teams ships as part of the `@aglit-ai/public-api` package release, through the
+active package CD queue shown on `https://pipeline.aglit.ai/team-app`.
+`public-api` declares `team-app` as a workspace dependency, so recursive package
+change detection includes Teams source and its dependencies. The public API
+prerequisite build compiles `team-app build:module`; its Nx inputs include
+dependency source and its cached outputs include `team-app/dist`. The Worker
+imports that compiled renderer, so frontend and authorization changes ship
+together from the same committed revision.
+
+The package queue follows integrated `master`, installs the selected dependency
+closure, builds it, and observes the public API deployment progression gate
+immediately before publishing. The deploy command verifies the clean integrated
+source, uploads the built Worker artifacts and verifies hosted UI asset hashes
+before returning success. A build/upload/verification failure cannot advance the
+deployed commit. The current package release and its deployed commit are the
+delivery signal; the historical Pipeline controls below it do not govern the
+active package queue. No separate Teams deployment or desktop rollout is needed.
