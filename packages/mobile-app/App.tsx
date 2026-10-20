@@ -848,7 +848,7 @@ function AppContent(): React.JSX.Element {
     const recipient = notificationRecipientRef.current;
     if (!recipient || recipient.userEmail !== userEmail?.trim().toLowerCase()) return;
     const targets = new Map<string, { session: RemoteSessionRecord;
-      authentication: Pick<MobileNotificationAuthentication, 'signing' | 'encryption'> }>();
+      authentication: Pick<Parameters<typeof updateMobileNotificationRecipient>[0], 'signing' | 'encryption'> }>();
     const signing = signingKeysRef.current;
     const encryption = encryptionKeysRef.current;
     if (signing?.privateKeyBase64 && signing.publicKeyBase64 &&
