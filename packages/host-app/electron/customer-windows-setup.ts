@@ -8,6 +8,7 @@ import {createCustomerWindowsAccounts} from './customer-windows-accounts';
 import { acquireCustomerWindowsEngine, CUSTOMER_WINDOWS_DOWNLOAD_URL, CUSTOMER_WINDOWS_ISO_SHA256, CUSTOMER_VBOX_WINDOWS } from './customer-windows-acquisition';
 import type {CustomerLocalDraft} from '../../host-setup-shared/src/contracts/customer-local-setup-contract';
 import {parseCustomerLocalDraft} from './customer-local-setup-storage';
+import {isCustomerWindowsConfiguredAgentId,customerWindowsPreservedRootAgentId} from '../../host-setup-shared/src/contracts/customer-windows-configured-agent';
 
 export interface CustomerWindowsSetupState {
   platform: CustomerHostPlatform;
@@ -20,7 +21,7 @@ export interface CustomerWindowsSetupDependencies {
   profile: string;
   protectedStorage:CustomerWindowsProtectedStorage;
   prepareGuest?:(connection:Awaited<ReturnType<CustomerWindowsGuestRuntime['getConnection']>>,signal:AbortSignal)=>Promise<void>;
-  configureGuest?:(connection:Awaited<ReturnType<CustomerWindowsGuestRuntime['getConnection']>>,signal:AbortSignal)=>Promise<{agentId?:string}>;
+  configureGuest?:(connection:Awaited<ReturnType<CustomerWindowsGuestRuntime['getConnection']>>,signal:AbortSignal)=>Promise<{agentId?:string;preservedRoot?:true}>;
   accounts?:ReturnType<typeof createCustomerWindowsAccounts>;
   assertRuntime(): void;
   assertConsent(action:'install-mini-computer-engine'|'prepare-windows'|'create-mini-computer'|'open-mini-computer'|'stop-mini-computer'|'install-windows-in-mini-computer'|'bootstrap-mini-computer'|'change-mini-computer-description',vmId?:string):Promise<void>;
@@ -150,7 +151,8 @@ export function createCustomerWindowsSetup(deps:CustomerWindowsSetupDependencies
           return {state:'waiting-for-codex-installation' as const};
         }
         const result=await deps.configureGuest(connection,signal);
-        if(result.agentId!==undefined&&!/^[a-f0-9-]{36}$/.test(result.agentId))throw new Error('Native configured agent unavailable');
+        if(result.agentId!==undefined&&(!isCustomerWindowsConfiguredAgentId(result.agentId)||
+          result.agentId===customerWindowsPreservedRootAgentId&&result.preservedRoot!==true))throw new Error('Native configured agent unavailable');
         await runtime.recordActivation('installed',result.agentId);configuration={state:'installed',agentId:result.agentId};return result;
       }catch{if(configuration?.state==='bootstrapping'){await runtime.recordActivation('error').catch(()=>{});configuration={state:'error'};}throw new Error('Mini computer setup could not finish; open it and retry');}
     }),

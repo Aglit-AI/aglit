@@ -86,6 +86,33 @@ export class CustomerGuestConfigurationService {
       }
       const root = DefaultAgentService.getAgentById(ROOT_AGENT_ID);
       if (!root) throw new LocalHostTargetError(503, 'guest_default_tools_unavailable');
+      if (agentId === ROOT_AGENT_ID) {
+        // Only an existing exact Windows native-owner receipt can select root;
+        // requests never contain an agent ID and the fresh path creates UUIDs.
+        if (grant.owner.kind !== 'local-os' || grant.owner.principal.kind !== 'customer-windows-local-guest-owner-v1')
+          throw new LocalHostTargetError(403, 'guest_configuration_owner_changed');
+        const owner = grant.owner.principal;
+        const currentRootReceipt = async () => {
+          await live();
+          const current = await this.storage.get<LocalReceipt>(localDatabase, 'agent');
+          if (!matchesCustomerGuestLocalConfigurationReceipt(current, owner) || current.agentId !== ROOT_AGENT_ID)
+            throw new LocalHostTargetError(403, 'guest_configuration_owner_changed');
+          await live();
+        };
+        await currentRootReceipt();
+        const preserved = await this.agents.getAgent(ROOT_AGENT_ID);
+        await live();
+        const harness = (provider: unknown) => provider === 'grok' || provider === 'gemini' ? 'codex' : provider;
+        if (!preserved || input.employeeName !== preserved.name || input.systemPrompt !== '' ||
+            harness(preserved.providerSettings?.chatProvider) !== harness(input.provider) ||
+            preserved.providerSettings?.chatModel !== input.model)
+          throw new LocalHostTargetError(409, 'preserved_root_configuration_mismatch');
+        // Root prompt/tools/provider inheritance and all restored work stay intact.
+        // Do not call updateAgent, which forbids editing the code-owned root base.
+        await currentRootReceipt();
+        return {local_installation_id: grant.owner.principal.installationId,
+          agentId: ROOT_AGENT_ID, configured: true as const, preservedRoot: true as const};
+      }
       const existing = await this.agents.getAgent(agentId, { skipProviderHydration: true });
       await live();
       const configuration = { name: input.employeeName, systemPrompt: input.systemPrompt,

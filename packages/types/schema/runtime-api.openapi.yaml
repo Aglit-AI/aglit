@@ -123,7 +123,7 @@ components:
             action: { type: string, enum: [configure] }
             grantId: { type: string, format: uuid }
             employeeName: { type: string, minLength: 1, maxLength: 100 }
-            systemPrompt: { type: string, maxLength: 16000 }
+            systemPrompt: { type: string, maxLength: 16000, description: "For an already bound Windows canonical root only, empty means preserve its code-owned prompt; no replacement prompt is accepted." }
             provider:
               type: string
               enum: [codex, grok, gemini, claude]
@@ -146,6 +146,15 @@ components:
             local_installation_id: { type: string, format: uuid }
             agentId: { type: string, format: uuid }
             configured: { type: boolean, enum: [true] }
+        - type: object
+          additionalProperties: false
+          required: [local_installation_id, agentId, configured, preservedRoot]
+          description: Existing Windows native-owner receipt binds the preserved canonical root. Name and resolved provider/model must already match; its code-owned prompt is preserved, never updated from the request.
+          properties:
+            local_installation_id: { type: string, format: uuid }
+            agentId: { type: string, enum: [root-agent] }
+            configured: { type: boolean, enum: [true] }
+            preservedRoot: { type: boolean, enum: [true] }
         - type: object
           additionalProperties: false
           required: [ownerId, ownerEmail, grantId]

@@ -4,6 +4,7 @@ import os from 'node:os';
 import { execFileSync } from 'node:child_process';
 
 import { readCustomerWindowsGuestLocalOwner, type CustomerWindowsGuestLocalOwner } from './customer-windows-guest-local-owner';
+import {customerWindowsPreservedRootAgentId} from '../../../../../host-setup-shared/src/contracts/customer-windows-configured-agent';
 
 export interface CustomerMacGuestLocalOwner {
   kind: 'customer-local-guest-owner-v1';
@@ -67,7 +68,8 @@ export function customerGuestLocalConfigurationReceipt(owner: Readonly<CustomerG
 export function matchesCustomerGuestLocalConfigurationReceipt(value: unknown, owner: Readonly<CustomerGuestLocalOwner>): value is CustomerGuestLocalConfigurationReceipt {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
   const receipt = value as Record<string, unknown>;
-  if (typeof receipt.agentId !== 'string' || !uuid.test(receipt.agentId)) return false;
+  if (typeof receipt.agentId !== 'string' || !(uuid.test(receipt.agentId) ||
+      owner.kind === 'customer-windows-local-guest-owner-v1' && receipt.agentId === customerWindowsPreservedRootAgentId)) return false;
   const expected = customerGuestLocalConfigurationReceipt(owner, receipt.agentId);
   return Object.keys(receipt).sort().join(',') === Object.keys(expected).sort().join(',') &&
     Object.entries(expected).every(([key, field]) => receipt[key] === field);

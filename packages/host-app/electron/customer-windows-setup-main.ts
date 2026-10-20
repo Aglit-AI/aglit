@@ -11,6 +11,7 @@ import { createCustomerWindowsAccounts } from './customer-windows-accounts';
 import { openCustomerDeviceConsole } from './customer-device-console';
 import { parseCustomerNativeValidation, type CustomerLocalNativeValidation } from '../../host-setup-shared/src/contracts/customer-local-setup-contract';
 import {installedCustomerWindowsGuestBaseline} from './customer-windows-guest-baseline-install';
+import {parseCustomerWindowsConfiguredAgent} from '../../host-setup-shared/src/contracts/customer-windows-configured-agent';
 const acceptanceContract=require('../../host-setup-shared/src/contracts/customer-download-native-acceptance.cjs');
 
 const actions = ['read-resources', 'save-resources', 'stop-for-resources', 'state', 'save', 'detect-accounts', 'prepare-windows', 'install-vm-engine',
@@ -84,11 +85,9 @@ export function mountCustomerWindowsFirstPartySetup(deps: {
       const result = await connection.invokeLocalSdk('/customer-guest/configuration', { action: 'configure',
         grantId: grant.grantId, employeeName: draft.employeeName, systemPrompt: draft.systemPrompt,
         provider: draft.primaryProvider, model: draft.model }, signal);
-      if (Object.keys(result).sort().join(',') !== 'agentId,configured,local_installation_id' || result.configured !== true ||
-          typeof result.agentId !== 'string' || !/^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/.test(result.agentId))
-        throw new Error('Native guest configuration unavailable');
+      const configured = parseCustomerWindowsConfiguredAgent(result, connection.enrollment.installationId);
       await setup.assertEnrolledVm(vmId); assertWindow();
-      return { agentId: result.agentId };
+      return configured;
     },
     assertConsent: async (action, vmId) => {
       if (action === 'open-mini-computer' || action === 'stop-mini-computer') { assertWindow(); return; }

@@ -1,3 +1,4 @@
+import {customerWindowsConfiguredAgentIdPattern} from './customer-windows-configured-agent';
 /** Native setup contract. These fields never authenticate a backend account. */
 export const customerLocalProviders = ['codex', 'claude', 'grok', 'gemini'] as const;
 export type CustomerLocalProvider = typeof customerLocalProviders[number];
@@ -38,7 +39,7 @@ export const customerWindowsActivationSchema = {
   type: 'object', additionalProperties: false, required: ['state'],
   properties: {
     state: { enum: ['bootstrapping', 'waiting-for-codex-installation', 'installed', 'error'] },
-    agentId: { type: 'string', pattern: '^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$' },
+    agentId: { type: 'string', pattern: customerWindowsConfiguredAgentIdPattern },
   },
   if: { required: ['agentId'] }, then: { properties: { state: { const: 'installed' } } },
 } as const;
