@@ -77,6 +77,7 @@
     "build:asar:delta": "node scripts/update-packaged-asar-from-dist.js",
     "sync:managed:runtime": "node scripts/sync-managed-unpacked-runtime.js",
     "bundle:node": "node scripts/bundle-node.js",
+    "prebuild": "node ../../scripts/deploy/package-build-dependencies.cjs",
     "build": "node scripts/package-commands.cjs build",
     "build:skip": "echo \"Reusing existing dist artifacts (pnpm run build if out of date)\"",
     "rebuild": "node scripts/rebuild-native.js",
