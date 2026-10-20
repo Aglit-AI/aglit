@@ -55,7 +55,7 @@ function exclusiveOrSame(file,bytes) {
  * nextSource is a candidate from native integrated-head admission. This archive
  * is NOT ancestry or publication proof: the ordinary release must still perform
  * its exact watched fetch/fast-forward and verify the resulting admitted SHA. */
-async function preserveClosedFailure({config,target,stateFile,nextSource,assertOrdinaryClosedPredecessor,serialOwner,assertRecoveryClosed}) {
+async function preserveClosedOccurrence({config,target,stateFile,nextSource,assertOrdinaryClosedPredecessor,serialOwner,assertRecoveryClosed},verification=false) {
   if (!['darwin','win32'].includes(process.platform) || config.branch!=='master' || target.platform && target.platform!==process.platform ||
       !commit.test(nextSource||'')) return false;
   if (typeof target.id!=='string' || !/^[a-z0-9][a-z0-9-]{0,63}$/.test(target.id) || !path.isAbsolute(config.stateDirectory) ||
@@ -70,11 +70,21 @@ async function preserveClosedFailure({config,target,stateFile,nextSource,assertO
   const original=files.read(stateFile);
   if (!original) throw Error('Original failed build state unavailable');
   const state=JSON.parse(original.bytes);
-  if (state.phase!=='build-failed' || state.stage!=='build' || state.failureCommandClosed!==true || state.id!==target.id || state.package!==target.package ||
-      !commit.test(state.sha||'') || state.sha===nextSource || !instant(state.failedAt) || !Array.isArray(state.completedStages) || state.completedStages.length ||
+  const matchingFailure=verification
+    ? process.platform==='darwin' && target.package==='packages/model-proxy-service' && (target.buildScript??'build')==='build' &&
+      JSON.stringify(target.stages)===JSON.stringify(['default','verify-production']) && state.phase==='waiting' && state.stage==='verify-production' &&
+      JSON.stringify(state.completedStages)===JSON.stringify(['default']) && typeof state.error==='string' && state.error.length>0
+    : state.phase==='build-failed' && state.stage==='build' && Array.isArray(state.completedStages) && state.completedStages.length===0;
+  if (!matchingFailure || state.failureCommandClosed!==true || state.id!==target.id || state.package!==target.package ||
+      !commit.test(state.sha||'') || state.sha===nextSource || !instant(state.failedAt) ||
       state.legacyPublicationSettlement!==undefined || state.legacyStageMigrationRequired===true || !recoveryClosed(state)) return false;
   const signature=releaseSignature(config,target);
   if (state.signature!==signature || typeof assertRecoveryClosed!=='function') throw Error('Original failed build configuration and recovery custody required');
+  if(verification){
+    const scripts=JSON.parse(git(target.directory,['show',state.sha+':'+target.package+'/package.json'])).scripts;
+    if(scripts?.['deploy:verify-production']!=='node scripts/deploy-package.mjs --verify-production'||
+      Object.hasOwn(scripts,'predeploy:verify-production')||Object.hasOwn(scripts,'postdeploy:verify-production'))return false;
+  }
   const owner=canonicalPackageOwner(target);
   function nativeClosure() {
     assertRecoveryClosed();
@@ -100,13 +110,13 @@ async function preserveClosedFailure({config,target,stateFile,nextSource,assertO
   const predecessor=nativeClosure();
   sourceUnchanged();
   const fingerprint=files.hash(Buffer.from(JSON.stringify([target.id,state.sha,state.stage,state.failedAt,original.sha256,signature])));
-  const root=path.join(config.stateDirectory,'recovery','closed-builds',target.id,fingerprint);
+  const root=path.join(config.stateDirectory,'recovery',verification?'closed-verifications':'closed-builds',target.id,fingerprint);
   for (const directory of [path.dirname(path.dirname(path.dirname(root))),path.dirname(path.dirname(root)),path.dirname(root),root]) {
     await files.privateDirectory(directory);files.syncDirectory(path.dirname(directory));
   }
   // Different newer candidates retain separate admissions of the SAME exact
   // archived failure. Stable predecessor fields permit byte-identical restarts.
-  const receipt=Buffer.from(JSON.stringify({kind:'aglit-closed-build-successor-v1',targetId:target.id,package:target.package,sourceCommit:state.sha,
+  const receipt=Buffer.from(JSON.stringify({kind:verification?'aglit-closed-verification-successor-v1':'aglit-closed-build-successor-v1',targetId:target.id,package:target.package,sourceCommit:state.sha,
     failedAt:state.failedAt,signature,stateFile,stateSha256:original.sha256,nextSource,integration:'requires-normal-exact-fetch-and-fast-forward',predecessor})+'\n');
   if (receipt.length>65536) throw Error('Bounded closed build archive required');
   const stateArchive=path.join(root,'failed-state.json'),admissionArchive=path.join(root,nextSource+'.json');
@@ -119,6 +129,8 @@ async function preserveClosedFailure({config,target,stateFile,nextSource,assertO
   const archivedAdmission=exclusiveOrSame(admissionArchive,receipt);
   assertUnchanged();
   files.unchanged(stateArchive,archivedState);files.unchanged(admissionArchive,archivedAdmission);
-  return true;
+  return verification?{nextSource,stateFile,stateSha256:original.sha256,signature}:true;
 }
-module.exports={preserveClosedFailure};
+const preserveClosedFailure=input=>preserveClosedOccurrence(input);
+const preserveClosedVerificationFailure=input=>preserveClosedOccurrence(input,true);
+module.exports={preserveClosedFailure,preserveClosedVerificationFailure};
