@@ -611,7 +611,7 @@ const fetchLatestRelease = async (
     const required = releaseAssetNames(version, target.platform, 'desktop-app') as string[];
     const allowed = new Set([...required, ...releaseAssetNames(version, target.platform === 'mac' ? 'win' : 'mac', 'desktop-app')]);
     const actual = release.assets.map(asset => asset.name);
-    return new Set(actual).size === actual.length && actual.every(name => allowed.has(name)) && required.every(name => actual.includes(name));
+    return new Set(actual).size === actual.length && actual.every(name => typeof name === 'string' && allowed.has(name)) && required.every(name => actual.includes(name));
   };
   if (complete(latest)) return latest;
   // Mac and Windows can finish independently. A release without this OS's
