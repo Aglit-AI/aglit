@@ -7,6 +7,7 @@ const custody=require('./package-receipt-custody.cjs');
 const files=require('../../../scripts/deploy/package-receipt-files.cjs');
 const {assertRecordedVersion}=require('../../../scripts/deploy/mobile-release-version.cjs');
 const {observeCandidate}=require('../../../scripts/deploy/pipeline-mobile-stores.cjs');
+const {savedPackagePlatform}=require('./package-platform.cjs');
 const root=path.resolve(__dirname,'../../..');
 const need=(value,message)=>{if(!value)throw Error(message);};
 const same=(file,held)=>{const current=custody.read(file);need(current&&current.stamp===held.stamp&&current.bytes.equals(held.bytes),'Saved store candidate changed during verification');};
@@ -54,8 +55,8 @@ async function savedCandidate(platform){
  return {store:platform==='ios'?'app-store':'google-play',sourceCommit:built.source,version:built.version,build,unchanged};
 }
 async function main(args=process.argv.slice(2)){
- need(args.length===1&&['--ios','--android'].includes(args[0]),'Use exactly one --ios or --android store workflow selector');
- const candidate=await savedCandidate(args[0].slice(2));
+ need(args.length===0||args.length===1&&['--ios','--android'].includes(args[0]),'Use an optional --ios or --android store workflow selector');
+ const candidate=await savedCandidate(args.length?args[0].slice(2):await savedPackagePlatform(root));
  const observed=await observeCandidate(operatorConfig(),{store:candidate.store,version:candidate.version,build:candidate.build});
  await candidate.unchanged();
  need(observed.build===candidate.build&&(candidate.store==='google-play'||observed.version===candidate.version),'Store response does not match the exact saved candidate');

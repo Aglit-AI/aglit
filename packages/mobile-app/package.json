@@ -36,6 +36,7 @@
     "deploy:android:review": "node scripts/package-commands.cjs production --android",
     "verify:ios:review": "node scripts/verify-store-review.cjs --ios",
     "verify:android:review": "node scripts/verify-store-review.cjs --android",
+    "deploy:verify-production": "node scripts/verify-store-review.cjs",
     "deploy:android-review": "node scripts/package-commands.cjs production --android",
     "status:play": "node scripts/play-status.js",
     "status:asc": "node scripts/asc-status.js",
