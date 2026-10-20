@@ -137,10 +137,11 @@ export async function runCustomerWindowsVerification(script: string, input?: unk
   });
 }
 
-export async function ensureCustomerWindowsPrivateDirectory(directory: string): Promise<void> {
+export async function ensureCustomerWindowsPrivateDirectory(directory: string, requireNew = false): Promise<void> {
     let created = false;
     try { await fs.promises.mkdir(directory); created = true; }
     catch (error) { if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error; }
+    if(requireNew&&!created)throw new Error('New private Windows directory required');
     const st = await fs.promises.lstat(directory);
     if (!st.isDirectory() || st.isSymbolicLink() || (await fs.promises.realpath(directory)).toLowerCase() !== directory.toLowerCase())
       throw new Error('Canonical private Windows directory required');

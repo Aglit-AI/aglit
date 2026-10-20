@@ -59,7 +59,7 @@ function parsePackageCdBuildRequest(text) {
   if (!closed(value, keys) || Object.keys(value).length !== keys.length || properties.length !== keys.length || new Set(properties).size !== properties.length ||
       (typeof value.requestId !== 'string' || !recoveryId.test(value.requestId)) || value.action !== 'build-current' || typeof value.targetId !== 'string' || !name.test(value.targetId) ||
       (typeof value.sourceCommit !== 'string' || !commit.test(value.sourceCommit)) || (typeof value.buildSourceCommit !== 'string' || !commit.test(value.buildSourceCommit)) || value.sourceCommit === value.buildSourceCommit ||
-      typeof value.stage !== 'string' || !name.test(value.stage) || !timestamp(value.failedAt) || !timestamp(value.requestedAt)) throw Error('Invalid package CD build intent');
+      typeof value.stage !== 'string' || !name.test(value.stage) || value.targetId === 'web-app' && !['build', 'default'].includes(value.stage) || !timestamp(value.failedAt) || !timestamp(value.requestedAt)) throw Error('Invalid package CD build intent');
   return value;
 }
 function parsePackageCdBuildStatus(value) {
@@ -159,9 +159,15 @@ function parsePackageCdReport(text) {
     if (target.recovery !== undefined) parsePackageCdRecoveryStatus(target.recovery);
     if (target.mobileRelease !== undefined) {
       const mobile = target.mobileRelease;
-      if (target.packageName !== '@aglit-ai/mobile-app' || !closed(mobile, ['version', 'platform', 'sourceCommit', 'stagingStage', 'productionStage', 'productionSupported']) || Object.keys(mobile).length !== 6 ||
+      if (target.packageName !== '@aglit-ai/mobile-app' || !closed(mobile, ['version', 'platform', 'sourceCommit', 'stagingStage', 'productionStage', 'productionSupported', 'candidate']) || Object.keys(mobile).length !== (mobile.candidate === undefined ? 6 : 7) ||
           mobile.version !== 1 || !['ios', 'android'].includes(mobile.platform) || mobile.sourceCommit !== target.sourceCommit || !commit.test(mobile.sourceCommit) ||
           mobile.stagingStage !== (mobile.platform === 'ios' ? 'testflight' : 'internal') || mobile.productionStage !== 'production' || typeof mobile.productionSupported !== 'boolean') throw Error('Invalid mobile release capability');
+      if (mobile.candidate !== undefined) {
+        const candidate = mobile.candidate;
+        if (!closed(candidate, ['sourceCommit', 'version', 'build']) || Object.keys(candidate).length !== 3 || candidate.sourceCommit !== mobile.sourceCommit ||
+            typeof candidate.version !== 'string' || candidate.version.length > 64 || !/^\d+\.\d+\.\d+$/.test(candidate.version) ||
+            typeof candidate.build !== 'string' || candidate.build.length > 32 || !/^[1-9][0-9]*$/.test(candidate.build)) throw Error('Invalid mobile candidate identity');
+      }
     }
     for (const key of ['sourceCommit', 'deployedCommit', 'observedCommit']) if (target[key] !== undefined && (typeof target[key] !== 'string' || !commit.test(target[key]))) throw Error('Invalid package CD commit');
     if (target.stage !== undefined && (typeof target.stage !== 'string' || !name.test(target.stage))) throw Error('Invalid package CD stage');

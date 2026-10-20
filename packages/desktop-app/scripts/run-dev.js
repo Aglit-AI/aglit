@@ -274,7 +274,6 @@ if (enablePublicApiDev) {
 }
 
 const commands = [
-  'node scripts/run-dev-service.js --label update-feed --port 5500 --host localhost -- pnpm run dev:update-server',
   `node scripts/run-dev-service.js --label desktop-vite --port ${desktopVitePort} --host 127.0.0.1 -- pnpm run dev:web`,
 ];
 

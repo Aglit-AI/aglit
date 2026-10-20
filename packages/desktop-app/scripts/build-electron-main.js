@@ -36,6 +36,7 @@ const entryPoints = {
     packageDir,
     'api/src/services/deploy/runtime-generation-supervisor.ts'
   ),
+  'public-desktop-activation-worker': path.join(electronDir, 'public-desktop-activation-worker.ts'),
   preload: path.join(electronDir, 'preload.ts'),
   'customer-setup-preload': path.join(electronDir, 'customer-setup-preload.ts'),
   'customer-host-session-preload': path.join(electronDir, 'customer-host-session-preload.ts'),
@@ -48,7 +49,7 @@ const entryPoints = {
 };
 if (controlPlaneOnly) {
   for (const name of Object.keys(entryPoints)) {
-    if (!['runtime-supervisor', 'runtime-generation-supervisor'].includes(name)) {
+    if (!['runtime-supervisor', 'runtime-generation-supervisor', 'public-desktop-activation-worker'].includes(name)) {
       delete entryPoints[name];
     }
   }

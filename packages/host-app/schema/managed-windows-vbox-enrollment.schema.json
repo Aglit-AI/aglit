@@ -1,0 +1,35 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "aglit-managed-windows-vbox-enrollment-v1",
+  "description": "Native administrator-installed adoption fence and expected pins only. Never authenticates a guest or claims restoration/readiness.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["kind", "hostBinding", "originalHostDns", "runtimeSid", "deviceId", "devicePublicKey", "publicKeyFingerprint", "registrySha256", "retiredEnrollmentSha256", "originalVmId", "originalVmName", "restoreOperationId", "installationId", "vmId", "vmName", "imageSha256", "currentSha256", "provisioningSha256", "guestSid", "guestHardwareId", "enrollmentRevision"],
+  "properties": {
+    "kind": {"const": "aglit-managed-windows-vbox-enrollment-v1"},
+    "hostBinding": {"type": "string", "pattern": "^customer-windows:[a-f0-9]{64}$"},
+    "originalHostDns": {"type": "string", "pattern": "^[a-z0-9-]+\\.tail[a-z0-9]+\\.ts\\.net$", "maxLength": 253},
+    "runtimeSid": {"type": "string", "pattern": "^S-1-5-21-(\\d+-){3}\\d+$", "maxLength": 128},
+    "deviceId": {"type": "string", "pattern": "^[a-f0-9]{16}$"},
+    "devicePublicKey": {"type": "string", "minLength": 256, "maxLength": 8192, "pattern": "^-----BEGIN PUBLIC KEY-----\\r?\\n[A-Za-z0-9+/=\\r\\n]+-----END PUBLIC KEY-----\\r?\\n?$", "description": "Registered RSA SPKI PEM, modulus at least 2048 bits; canonical DER SHA-256 must equal publicKeyFingerprint."},
+    "publicKeyFingerprint": {"$ref": "#/$defs/sha256"},
+    "registrySha256": {"$ref": "#/$defs/sha256"},
+    "retiredEnrollmentSha256": {"$ref": "#/$defs/sha256"},
+    "originalVmId": {"$ref": "#/$defs/uuid"},
+    "originalVmName": {"type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9 ._-]{0,99}$"},
+    "restoreOperationId": {"$ref": "#/$defs/uuid"},
+    "installationId": {"$ref": "#/$defs/uuid"},
+    "vmId": {"$ref": "#/$defs/uuid"},
+    "vmName": {"type": "string", "pattern": "^aglit-[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$", "description": "Must equal aglit- followed by vmId."},
+    "imageSha256": {"$ref": "#/$defs/sha256"},
+    "currentSha256": {"$ref": "#/$defs/sha256"},
+    "provisioningSha256": {"$ref": "#/$defs/sha256", "description": "Ciphertext bytes only; no claim about the encrypted provisioning state."},
+    "guestSid": {"type": "string", "pattern": "^S-1-5-21-(\\d+-){3}\\d+$", "maxLength": 128},
+    "guestHardwareId": {"$ref": "#/$defs/uuid", "description": "Expected actual guest hardware UUID; must equal vmId."},
+    "enrollmentRevision": {"$ref": "#/$defs/uuid", "description": "Expected native guest owner revision, independently matched inside Host runtime."}
+  },
+  "$defs": {
+    "sha256": {"type": "string", "pattern": "^[a-f0-9]{64}$"},
+    "uuid": {"type": "string", "pattern": "^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$"}
+  }
+}

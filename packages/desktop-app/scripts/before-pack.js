@@ -239,6 +239,7 @@ module.exports = async function beforePack(context) {
     if (fs.existsSync(sourcePkg)) {
       log(`  Copying @aglit-ai/${pkg}...`);
 
+      unlinkExpectedWorkspacePackageLink(sourcePkg, targetPkg);
       // Copy the entire package directory
       copyRecursive(sourcePkg, targetPkg);
 
@@ -1081,6 +1082,34 @@ function copyRecursiveWithSymlinks(src, dest) {
       fs.copyFileSync(srcPath, destPath);
     }
   }
+}
+
+// Materialize only the installer's own pnpm workspace links. Unknown links stay
+// intact for inspection; never let the recursive publisher follow them.
+function unlinkExpectedWorkspacePackageLink(source, destination) {
+  if (process.platform !== 'darwin') return;
+  let original;
+  try {
+    original = fs.lstatSync(destination);
+  } catch (error) {
+    if (error.code === 'ENOENT') return;
+    throw error;
+  }
+  if (!original.isSymbolicLink()) return;
+  const target = fs.readlinkSync(destination);
+  if (original.uid !== process.getuid() ||
+      path.resolve(path.dirname(destination), target) !== path.resolve(source) ||
+      fs.realpathSync(destination) !== fs.realpathSync(source)) {
+    throw new Error('Unexpected workspace package link preserved');
+  }
+  const current = fs.lstatSync(destination);
+  if (!current.isSymbolicLink() ||
+      ['dev', 'ino', 'mode', 'uid', 'gid', 'nlink', 'size', 'mtimeMs', 'ctimeMs']
+        .some(key => current[key] !== original[key]) ||
+      fs.readlinkSync(destination) !== target) {
+    throw new Error('Changed workspace package link preserved');
+  }
+  fs.unlinkSync(destination);
 }
 
 // Helper function to copy directories recursively

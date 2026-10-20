@@ -10,9 +10,17 @@ const {assetNames,releaseAssetNames,updater,parseReceipt}=require('./github-pack
 const {continuousVersion}=require('./package-release-version.cjs');
 const root = path.resolve(__dirname, '../..');
 const SOURCE_REPO = 'Aglit-AI/monorepo';
+let publicationStage = null;
 function need(value, reason) { if (!value) throw Error(reason); }
 function command(program, args, options = {}) {
-  return execFileSync(program, args, { cwd: root, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], timeout: 120000, maxBuffer: 4 * 1024**2, ...options });
+  const nativeOptions = { cwd: root, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], timeout: 120000, maxBuffer: 4 * 1024**2, ...options };
+  if (!publicationStage?.observes(args, nativeOptions)) return execFileSync(program, args, nativeOptions);
+  const result = publicationStage.run(program, args, nativeOptions);
+  if (result.error || result.signal || result.status !== 0) {
+    const error = result.error || Error('publication-command-failed');
+    Object.assign(error, { stderr: result.stderr, stdout: result.stdout, status: result.status, signal: result.signal }); throw error;
+  }
+  return result.stdout;
 }
 function gh(args, options = {}) { return command('gh', args, options); }
 function sourceReadOptions() { return process.env.GITHUB_TOKEN ? {env:{...process.env,GH_TOKEN:process.env.GITHUB_TOKEN}} : {}; }
@@ -225,27 +233,31 @@ async function stage(packageName, platform, options, wait=false) {
   const repo = repository(packageName,platform,channel);publicRepository(repo);
   const directory = options['--release-dir'] ?? require('./build-github-package.cjs').build(packageName,platform,policy);
   need(typeof directory === 'string' && path.isAbsolute(directory) && fs.realpathSync(directory) === directory, 'absolute-release-directory-required');
-  const workspace = path.join(root,'release','github-build-'+crypto.randomUUID());fs.mkdirSync(workspace,{recursive:true,mode:0o700});
-  const stageRoot = path.join(workspace,'artifacts');fs.mkdirSync(stageRoot,{mode:0o700});
+  // A matching published version needs inspection, never another staging copy.
+  const alreadyPublished = publishedAt(repo,version);
+  if(alreadyPublished?.assets?.some(asset=>asset.name===`github-release-${platform}.json`)) {
+    const receipt = inspect(directory,packageName,platform,version,source,policy); await assertAssets(directory,receipt);
+    console.log(JSON.stringify({...publication(alreadyPublished,receipt),repository:repo,reused:true})); return;
+  }
+  const staging = await require('./package-publication-stage.cjs').prepare({sourceRoot:root,directory,packageName,platform,version,source});
+  const {workspace,directory:stageRoot} = staging;
+  const previousStage = publicationStage; publicationStage = staging;
+  try {
   const timing = require('./release-timings.cjs');
   const buildTiming = path.join(path.dirname(directory),'timings.jsonl');
   const buildRelative = path.relative(root,buildTiming);
   const timingFile = buildRelative.startsWith('release'+path.sep+'github-build-') && fs.existsSync(buildTiming) ? buildTiming : path.join(workspace,'timings.jsonl');
   process.env.AGLIT_GITHUB_RELEASE_TIMINGS=timingFile;
-  const names = assetNames(version,platform,packageName);
-  for (const name of names) {
-    const inputName = name;
-    const input = path.join(directory,inputName);immutableFile(input);
-    fs.copyFileSync(input,path.join(stageRoot,name),fs.constants.COPYFILE_EXCL);
-  }
   const receipt = timing.measureSync('privacy',()=>inspect(stageRoot,packageName,platform,version,source,policy));
   const updateName = platform === 'mac' ? 'latest-mac.yml' : 'latest.yml';
   fs.writeFileSync(path.join(stageRoot,updateName),updater(receipt),{flag:'wx',mode:0o400});
   fs.writeFileSync(path.join(stageRoot,`github-release-${platform}.json`),JSON.stringify(receipt)+'\n',{flag:'wx',mode:0o400});
-  await assertAssets(stageRoot,receipt);
+  await assertAssets(stageRoot,receipt); await staging.seal(receipt);
   const existing=publishedAt(repo,version);
   if(existing?.assets?.some(asset=>asset.name===`github-release-${platform}.json`)){
-    console.log(JSON.stringify({...publication(existing,receipt),repository:repo,reused:true}));return;
+    const published = publication(existing,receipt); const storage = await staging.complete(published);
+    console.error('Publication staging: '+JSON.stringify(storage));
+    console.log(JSON.stringify({...published,repository:repo,reused:true}));return;
   }
   // Every byte is inspected before the first GitHub write, including draft assets.
   const candidate = `${channel==='canary'?'canary-':''}candidate-${packageName}-${platform}-${crypto.randomUUID()}`;
@@ -264,11 +276,15 @@ async function stage(packageName, platform, options, wait=false) {
   publication(releaseAt(SOURCE_REPO,candidate),receipt,false,true);
   gh(['workflow','run','package-github-release.yml','--repo',SOURCE_REPO,'--ref','master','-f',`package=${packageName}`,'-f',`platform=${platform}`,'-f',`candidate=${candidate}`,'-f',`source=${source}`,'-f',`version=${version}`,'-f',`windows_signing_policy=${policy}`]);
   const timings=timing.summarize(timingFile);fs.writeFileSync(path.join(workspace,'timing-summary.json'),JSON.stringify({package:packageName,platform,sourceCommit:source,timings},null,2)+'\n',{flag:'wx',mode:0o600});
+  staging.pending();
   if(wait){
     console.error(`Awaiting public ${packageName} ${platform} release ${candidate}.`);
     const published=await waitForPublication(candidate,receipt);
+    console.error('Publication staging: '+JSON.stringify(await staging.complete(published)));
     console.log(JSON.stringify({...published,candidate,repository:repo,workflowDispatched:true,timings}));
   }else console.log(JSON.stringify({package:packageName,platform,version,candidate,repository:repo,workflowDispatched:true,published:false,timings}));
+  } catch(error) { staging.attention(); throw error; }
+  finally { publicationStage = previousStage; }
 }
 async function promote(packageName, platform, options) {
   const policy = windowsSigningPolicy(packageName,platform,options['--windows-signing-policy']);

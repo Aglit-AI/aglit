@@ -44,14 +44,14 @@ EOF
 }
 
 # This is an app-local startup policy, distinct from public release selection.
-# Existing deployments remain disabled unless the operator explicitly opts in.
-# A capable signed native owner may request fetch+apply with DISABLE=0 and AUTO_INSTALL=1.
-export AGLIT_DISABLE_AUTO_UPDATER="${AGLIT_DISABLE_AUTO_UPDATER-1}"
+# Signed native owners check and install by default. Explicit operator 0/1
+# overrides are retained; an existing live owner's policy changes only after warm readiness.
+export AGLIT_DISABLE_AUTO_UPDATER="${AGLIT_DISABLE_AUTO_UPDATER-0}"
 case "$AGLIT_DISABLE_AUTO_UPDATER" in
   0|1) ;;
   *) echo "AGLIT_DISABLE_AUTO_UPDATER must be 0 or 1." >&2; exit 1 ;;
 esac
-export AGLIT_AUTO_INSTALL_UPDATES="${AGLIT_AUTO_INSTALL_UPDATES-0}"
+export AGLIT_AUTO_INSTALL_UPDATES="${AGLIT_AUTO_INSTALL_UPDATES-1}"
 case "$AGLIT_AUTO_INSTALL_UPDATES" in
   0|1) ;;
   *) echo "AGLIT_AUTO_INSTALL_UPDATES must be 0 or 1." >&2; exit 1 ;;
@@ -1766,9 +1766,9 @@ def write_launch_agent(app_path, target):
         'NODE_ENV': 'production',
         'AGLIT_RUNTIME_MODE': 'production',
         'AGLIT_IS_PACKAGED': '1',
-        'AGLIT_DISABLE_AUTO_UPDATER': os.environ.get('AGLIT_DISABLE_AUTO_UPDATER', '1'),
+        'AGLIT_DISABLE_AUTO_UPDATER': os.environ.get('AGLIT_DISABLE_AUTO_UPDATER', '0'),
         'AGLIT_AUTO_UPDATE_ON_FRESH_OPEN': os.environ.get('AGLIT_AUTO_UPDATE_ON_FRESH_OPEN', '0'),
-        'AGLIT_AUTO_INSTALL_UPDATES': os.environ.get('AGLIT_AUTO_INSTALL_UPDATES', '0'),
+        'AGLIT_AUTO_INSTALL_UPDATES': os.environ.get('AGLIT_AUTO_INSTALL_UPDATES', '1'),
         'AGLIT_MANAGED_DEVICE': '1',
         'AGLIT_REMOTE_ACCESS_DEVICE_ID': target.get('deviceId') or '',
         'AGLIT_MANAGED_DEVICE_ID': target.get('deviceId') or '',
@@ -2078,9 +2078,9 @@ def write_launch_agent(app_path, target):
         'NODE_ENV': 'production',
         'AGLIT_RUNTIME_MODE': 'production',
         'AGLIT_IS_PACKAGED': '1',
-        'AGLIT_DISABLE_AUTO_UPDATER': os.environ.get('AGLIT_DISABLE_AUTO_UPDATER', '1'),
+        'AGLIT_DISABLE_AUTO_UPDATER': os.environ.get('AGLIT_DISABLE_AUTO_UPDATER', '0'),
         'AGLIT_AUTO_UPDATE_ON_FRESH_OPEN': os.environ.get('AGLIT_AUTO_UPDATE_ON_FRESH_OPEN', '0'),
-        'AGLIT_AUTO_INSTALL_UPDATES': os.environ.get('AGLIT_AUTO_INSTALL_UPDATES', '0'),
+        'AGLIT_AUTO_INSTALL_UPDATES': os.environ.get('AGLIT_AUTO_INSTALL_UPDATES', '1'),
         'AGLIT_MANAGED_DEVICE': '1',
         'AGLIT_REMOTE_ACCESS_DEVICE_ID': target.get('deviceId') or '',
         'AGLIT_MANAGED_DEVICE_ID': target.get('deviceId') or '',
@@ -3004,9 +3004,9 @@ payload = {
         'NODE_ENV': 'production',
         'AGLIT_RUNTIME_MODE': 'production',
         'AGLIT_IS_PACKAGED': '1',
-        'AGLIT_DISABLE_AUTO_UPDATER': os.environ.get('AGLIT_DISABLE_AUTO_UPDATER', '1'),
+        'AGLIT_DISABLE_AUTO_UPDATER': os.environ.get('AGLIT_DISABLE_AUTO_UPDATER', '0'),
         'AGLIT_AUTO_UPDATE_ON_FRESH_OPEN': '0',
-        'AGLIT_AUTO_INSTALL_UPDATES': os.environ.get('AGLIT_AUTO_INSTALL_UPDATES', '0'),
+        'AGLIT_AUTO_INSTALL_UPDATES': os.environ.get('AGLIT_AUTO_INSTALL_UPDATES', '1'),
         'AGLIT_MANAGED_DEVICE': '1',
         'AGLIT_MANAGED_REQUIRE_TWO_FACTOR': os.environ.get('AGLIT_MANAGED_REQUIRE_TWO_FACTOR', '0'),
         'AGLIT_DISABLE_BACKGROUND_THROTTLING': '0',
@@ -3931,7 +3931,7 @@ def reclaim_guest_generations_for_space(vm_name):
     tart_shell(
         vm_name,
         f'''set -e
-python3 -c {q(retention_command)} --deploy-root {q(deploy_root)} --apply --during-deploy --keep {q(str(max(1, int(os.environ.get("AGLIT_MANAGED_GENERATIONS_KEEP", "1")))))} --min-age-seconds 60
+python3 -c {q(retention_command)} --deploy-root {q(deploy_root)} --apply --during-deploy --keep 0 --min-age-seconds 60
 ''',
         timeout=900,
     )
@@ -3965,7 +3965,7 @@ while :; do
   rm -f "$lock_dir/rerun"
   # Stages and backups use the same fail-closed reference/session/rollback checks as generations.
   # Session-aware retention is off the promotion path. A failed inventory leaves bundles intact.
-  python3 -c {q(retention_command)} --deploy-root {q(deploy_root)} --apply --keep {q(str(max(1, int(os.environ.get('AGLIT_MANAGED_GENERATIONS_KEEP', '1')))))} --include-retired-artifacts || echo "Generation retention deferred; see error above."
+  python3 -c {q(retention_command)} --deploy-root {q(deploy_root)} --apply --keep 0 --include-retired-artifacts || echo "Generation retention deferred; see error above."
 
   rm -f "$lock_dir/owner-pid"
   if [ -f "$lock_dir/rerun" ]; then
@@ -3985,7 +3985,7 @@ done
         vm_name,
         f'''set -e
 mkdir -p {q(deploy_root)}
-python3 -c {q(retention_command)} --deploy-root {q(deploy_root)} --install-schedule-source-base64 {q(managed_macos_retention_script_b64)} --keep {q(str(max(1, int(os.environ.get('AGLIT_MANAGED_GENERATIONS_KEEP', '1')))))}
+python3 -c {q(retention_command)} --deploy-root {q(deploy_root)} --install-schedule-source-base64 {q(managed_macos_retention_script_b64)} --keep 0
 nohup /bin/sh -c {q(decoded_command)} </dev/null > {q(os.path.join(deploy_root, 'deploy-cache-prune.log'))} 2>&1 &
 ''',
         timeout=20,
@@ -4780,9 +4780,9 @@ if os.path.exists(plist_path):
 env = dict(payload.get('EnvironmentVariables') or {})
 # Early preflight retains the existing policy until signed candidate admission.
 if updater_policy == '-':
-    updater_policy = env.get('AGLIT_DISABLE_AUTO_UPDATER', '1')
+    updater_policy = env.get('AGLIT_DISABLE_AUTO_UPDATER', '0')
 if auto_install_policy == '-':
-    auto_install_policy = env.get('AGLIT_AUTO_INSTALL_UPDATES', '0')
+    auto_install_policy = env.get('AGLIT_AUTO_INSTALL_UPDATES', '1')
 if updater_policy not in ('0', '1') or auto_install_policy not in ('0', '1'):
     raise RuntimeError('Managed updater policies must be 0 or 1')
 program_args = payload.get('ProgramArguments') or []
@@ -5049,8 +5049,8 @@ def promotion_requires_recovery(vm_name, remote_port, generation_id):
 
 
 def generation_promotion_payload(app_path, generation_id):
-    # Maintenance permits the explicit controller reload above. Generation promotion
-    # still uses the normal health-gated contract; do not reject the maintenance flag.
+    # Promotion warms an immutable candidate before routing changes. Controller
+    # policy is admitted separately and never justifies stopping the serving owner.
     return json.dumps({'appPath': app_path, 'generationId': generation_id})
 
 def promote_supervised_generation(vm_name, app_path, remote_port, generation_id):
@@ -5105,6 +5105,7 @@ def read_status_snapshot():
             "activeGenerationId": supervisor.get("activeGenerationId"),
             "generations": compact_generations,
             "capabilities": supervisor.get("capabilities") or {},
+            "process": supervisor.get("process") or {},
         }
     except Exception as status_error:
         return {"statusSnapshotError": f"{type(status_error).__name__}: {status_error}"}
@@ -5127,6 +5128,26 @@ if not requested_build.get("fingerprint") or not requested_build.get("gitCommit"
 initial_status = read_status_snapshot()
 if initial_status.get("statusSnapshotError"):
     raise RuntimeError("Authenticated deployment status unavailable before promotion")
+payload["expectedActiveGenerationId"] = initial_status.get("activeGenerationId")
+requested_policy = {"checksEnabled": sys.argv[4] == "0", "automaticInstall": sys.argv[5] == "1"}
+if sys.argv[4] not in ("0", "1") or sys.argv[5] not in ("0", "1"):
+    raise RuntimeError("Requested updater policies must be 0 or 1")
+if (initial_status.get("capabilities") or {}).get("warmUpdaterPolicyVersion") == 1:
+    payload["updaterPolicy"] = requested_policy
+else:
+    # Older owners cannot admit a changed policy. Read only their two startup
+    # flags; do not send unknown inputs or reload a live native listener.
+    import re, subprocess
+    owner_pid = (initial_status.get("process") or {}).get("pid")
+    if not isinstance(owner_pid, int) or isinstance(owner_pid, bool) or owner_pid <= 0:
+        raise RuntimeError("Original controller policy owner unavailable")
+    owner_environment = subprocess.check_output(["ps", "eww", "-p", str(owner_pid)], text=True, timeout=10)
+    flags = {key: next(iter(re.findall(r"(?:^|\s)" + key + r"=([^\s]*)", owner_environment)), None)
+             for key in ("AGLIT_DISABLE_AUTO_UPDATER", "AGLIT_AUTO_INSTALL_UPDATES")}
+    current_policy = {"checksEnabled": flags["AGLIT_DISABLE_AUTO_UPDATER"] != "1",
+                      "automaticInstall": flags["AGLIT_AUTO_INSTALL_UPDATES"] == "1"}
+    if current_policy != requested_policy:
+        raise RuntimeError("Updater policy change deferred: warm policy adoption unavailable")
 serving_version = (initial_status.get("capabilities") or {}).get("servingDeploymentCompletionVersion")
 if isinstance(serving_version, int) and not isinstance(serving_version, bool) and serving_version >= 1:
     payload["completion"] = "serving"
@@ -5308,7 +5329,7 @@ if not success and last_err:
     promote_timeout = max(30, int(PROMOTE_TIMEOUT_SECONDS))
     result = supervisor_python(
         vm_name,
-        [str(remote_port), payload, str(promote_timeout)],
+        [str(remote_port), payload, str(promote_timeout), os.environ['AGLIT_DISABLE_AUTO_UPDATER'], os.environ['AGLIT_AUTO_INSTALL_UPDATES']],
         script,
         timeout=promote_timeout + 90,
         # Promotion consumes the staged path. Recover by reading exact generation state,
@@ -5464,18 +5485,36 @@ with urllib.request.urlopen(req, timeout=30) as response:
     supervisor_python(vm_name, [str(remote_port), generation_id], script, timeout=10)
 
 def restart_supervisor(vm_name, remote_port):
-    # A loaded storage worker or Electron owner cannot be hot-adopted into a new
-    # bundle. Reload the launchd controller only when no session is pinned; the
-    # caller then verifies the same active generation and candidate fingerprint.
+    # Service adoption keeps the original HTTP/WS/publisher/native-child owner.
+    # A changed loaded Electron wrapper/storage worker must defer, never reload
+    # launchd before a warm replacement has proved serving continuity.
     status = supervisor_status(vm_name, remote_port)
-    if not status or not status.get('supervisor'):
-        raise RuntimeError('managed controller status unavailable before restart')
-    pins = (status['supervisor'].get('sessionPins') or {})
-    if pins:
-        raise RuntimeError(
-            f'managed controller update deferred: {len(pins)} pinned session(s) are active'
-        )
-    return reload_managed_supervisor_launch_agent(vm_name, remote_port)
+    supervisor = (status or {}).get('supervisor') or {}
+    if (supervisor.get('capabilities') or {}).get('controllerServiceAdoptionVersion') != 1:
+        raise RuntimeError('managed controller update deferred: preserving service adoption unavailable')
+    before_pid = (supervisor.get('process') or {}).get('pid')
+    before_active = supervisor.get('activeGenerationId')
+    script = r'''
+import json, os, sys, urllib.request
+port = int(sys.argv[1])
+config_path = (os.environ.get('AGLIT_API_SDK_IPC_CONFIG_PATH') or os.environ.get('AGLIT_SDK_IPC_CONFIG_PATH') or os.path.join(os.environ.get('AGLIT_SDK_IPC_DIR') or os.path.expanduser('~/Library/Application Support/Aglit AI/ipc'), 'sdk-ipc.json'))
+with open(config_path, 'r', encoding='utf-8') as handle:
+    token = str((json.load(handle) or {}).get('token') or '').strip()
+if not token:
+    raise RuntimeError('SDK credential unavailable; refusing controller adoption')
+request = urllib.request.Request(f'http://127.0.0.1:{port}/__aglit/deploy/restart-supervisor', data=b'{}', headers={'content-type': 'application/json', 'x-aglit-sdk-authorization': token}, method='POST')
+with urllib.request.urlopen(request, timeout=180) as response:
+    result = json.load(response)
+if result.get('success') is not True:
+    raise RuntimeError('Preserving controller adoption was not acknowledged')
+print(json.dumps({'success': True}))
+'''.encode('utf-8')
+    supervisor_python(vm_name, [str(remote_port)], script, timeout=195)
+    observed = (supervisor_status(vm_name, remote_port) or {}).get('supervisor') or {}
+    if ((observed.get('process') or {}).get('pid') != before_pid
+            or observed.get('activeGenerationId') != before_active):
+        raise RuntimeError('Controller adoption changed original listener/runtime ownership; retain for inspection')
+    return observed
 
 def prepare_guest_controller_app(vm_name, app_path):
     # The stable Electron owner must never execute from a disposable serving generation.
@@ -5638,14 +5677,22 @@ current_process = current_supervisor.get('process') or {}
 owner_pid = current_process.get('pid')
 if not isinstance(owner_pid, int) or owner_pid <= 0:
     raise RuntimeError('Supervisor has no verifiable process for updater policy')
-owner_environment = subprocess.check_output(['ps', 'eww', '-p', str(owner_pid)], text=True, timeout=10)
-import re
-policy_match = re.search(r'(?:^|\s)AGLIT_DISABLE_AUTO_UPDATER=([^\s]*)', owner_environment)
-current_updater_policy = '1' if policy_match and policy_match.group(1) == '1' else '0'
-install_policy_match = re.search(r'(?:^|\s)AGLIT_AUTO_INSTALL_UPDATES=([^\s]*)', owner_environment)
-current_auto_install_policy = install_policy_match.group(1) if install_policy_match else '0'
-if current_auto_install_policy not in ('0', '1'):
-    raise RuntimeError('Observed auto-install policy must be 0 or 1')
+policy = current_process.get('updaterPolicy')
+if (current_supervisor.get('capabilities') or {}).get('warmUpdaterPolicyVersion') == 1:
+    if (not isinstance(policy, dict) or set(policy) != {'checksEnabled', 'automaticInstall'}
+            or type(policy['checksEnabled']) is not bool or type(policy['automaticInstall']) is not bool):
+        raise RuntimeError('Running controller did not provide a closed updater policy')
+    current_updater_policy = '0' if policy['checksEnabled'] else '1'
+    current_auto_install_policy = '1' if policy['automaticInstall'] else '0'
+else:
+    owner_environment = subprocess.check_output(['ps', 'eww', '-p', str(owner_pid)], text=True, timeout=10)
+    import re
+    policy_match = re.search(r'(?:^|\s)AGLIT_DISABLE_AUTO_UPDATER=([^\s]*)', owner_environment)
+    current_updater_policy = '1' if policy_match and policy_match.group(1) == '1' else '0'
+    install_policy_match = re.search(r'(?:^|\s)AGLIT_AUTO_INSTALL_UPDATES=([^\s]*)', owner_environment)
+    current_auto_install_policy = install_policy_match.group(1) if install_policy_match else '0'
+    if current_auto_install_policy not in ('0', '1'):
+        raise RuntimeError('Observed auto-install policy must be 0 or 1')
 actual_active_id = current_supervisor.get('activeGenerationId')
 active = (current_supervisor.get('generations') or {}).get(actual_active_id) or {}
 if not actual_active_id and expected_active_id:
@@ -6492,7 +6539,7 @@ def prune_guest_demo_source_bundles(vm_name, guest):
         return
     try:
         tart_python(vm_name, [
-            '--deploy-root', deploy_root, '--apply', '--keep', '1', '--min-age-seconds', '60',
+            '--deploy-root', deploy_root, '--apply', '--keep', '0', '--min-age-seconds', '60',
             '--demo-source-audit-base64', guest['demoIsolationScriptBase64'],
         ], base64.b64decode(managed_macos_retention_script_b64), timeout=600)
         verify_guest_demo_isolation(vm_name, guest, target_app)
@@ -6780,9 +6827,9 @@ payload = {{
         'NODE_ENV': 'production',
         'AGLIT_RUNTIME_MODE': 'production',
         'AGLIT_IS_PACKAGED': '1',
-        'AGLIT_DISABLE_AUTO_UPDATER': os.environ.get('AGLIT_DISABLE_AUTO_UPDATER', '1'),
+        'AGLIT_DISABLE_AUTO_UPDATER': os.environ.get('AGLIT_DISABLE_AUTO_UPDATER', '0'),
         'AGLIT_AUTO_UPDATE_ON_FRESH_OPEN': os.environ.get('AGLIT_AUTO_UPDATE_ON_FRESH_OPEN', '0'),
-        'AGLIT_AUTO_INSTALL_UPDATES': os.environ.get('AGLIT_AUTO_INSTALL_UPDATES', '0'),
+        'AGLIT_AUTO_INSTALL_UPDATES': os.environ.get('AGLIT_AUTO_INSTALL_UPDATES', '1'),
         'AGLIT_MANAGED_DEVICE': '1',
         'AGLIT_MANAGED_REQUIRE_TWO_FACTOR': managed_require_two_factor,
         'AGLIT_DISABLE_BACKGROUND_THROTTLING': '0',
@@ -6961,9 +7008,9 @@ def open_guest_app(vm_name, app_path, env_overrides=None):
         'NODE_ENV': 'production',
         'AGLIT_RUNTIME_MODE': 'production',
         'AGLIT_IS_PACKAGED': '1',
-        'AGLIT_DISABLE_AUTO_UPDATER': os.environ.get('AGLIT_DISABLE_AUTO_UPDATER', '1'),
+        'AGLIT_DISABLE_AUTO_UPDATER': os.environ.get('AGLIT_DISABLE_AUTO_UPDATER', '0'),
         'AGLIT_AUTO_UPDATE_ON_FRESH_OPEN': os.environ.get('AGLIT_AUTO_UPDATE_ON_FRESH_OPEN', '0'),
-        'AGLIT_AUTO_INSTALL_UPDATES': os.environ.get('AGLIT_AUTO_INSTALL_UPDATES', '0'),
+        'AGLIT_AUTO_INSTALL_UPDATES': os.environ.get('AGLIT_AUTO_INSTALL_UPDATES', '1'),
         'AGLIT_SDK_XPC_ONLY': '0',
         'AGLIT_MANAGED_DEVICE': '1',
         'AGLIT_MANAGED_REQUIRE_TWO_FACTOR': os.environ.get('AGLIT_MANAGED_REQUIRE_TWO_FACTOR', '0'),
@@ -7534,95 +7581,43 @@ done''',
                 promotion_app_path = candidate_app_path
                 supervisor_bundle_mismatch = pre_promotion_handoff.get('installedBundleMatches') is False
                 controller_adopted_before_promotion = False
-                # Readiness behavior is controller-owned. Adopt changed verified controller
-                # bytes before checking a new generation, even when publisher code is unchanged.
-                # The normal restart contract retains active generations and defers pinned work.
-                if supervisor_lacks_safe_promotion or supervisor_bundle_mismatch or supervisor_fingerprint_changed or updater_policy_changed:
-                    if not supervisor_fingerprint_changed and not supervisor_bundle_mismatch and not updater_policy_changed:
-                        raise RuntimeError(
-                            'running supervisor lacks the current safe-promotion readiness contract '
-                            'and the staged build does not provide a newer controller'
-                        )
-                    previous_supervisor_app = pre_promotion_handoff['currentAppPath']
+                # Adopt compatible service code on the original native owner. Never reload
+                # the listener or retire a generation before a new runtime is warm/serving.
+                if supervisor_lacks_safe_promotion or supervisor_bundle_mismatch or supervisor_fingerprint_changed:
                     previous_fingerprint = (pre_promotion_handoff.get('currentBuild') or {}).get('supervisorFingerprint')
                     candidate_fingerprint = (pre_promotion_handoff.get('candidateBuild') or {}).get('supervisorFingerprint')
-                    print(
-                        'bootstrapping the current safe-promotion readiness contract from the staged '
-                        f'supervisor ({previous_fingerprint} -> {candidate_fingerprint})'
-                    )
                     if os.path.normpath(candidate_app_path) != os.path.normpath(target_app):
                         install_staged_app_for_supervised_promotion(
                             vm_name, candidate_app_path, target_app, backup_app
                         )
                         supervised_canonical_replaced = True
                     promotion_app_path = target_app
-                    set_managed_supervisor_app_path(vm_name, target_app)
                     try:
-                        # Reloading the controller rehydrates the durable active generation.
-                        # Normal cutover defers while sessions are pinned; explicit maintenance
-                        # may use the disruptive path below.
-                        if allow_active_webrtc_promotion:
-                            # Explicit maintenance may reconnect viewers and recover a stopped
-                            # generation. Normal rollouts continue to preserve the listener.
-                            reload_managed_supervisor_launch_agent(vm_name)
-                        else:
-                            restart_supervisor(vm_name, supervisor_port)
+                        restart_supervisor(vm_name, supervisor_port)
                         handoff_status = verify_managed_supervisor_handoff(
-                            vm_name,
-                            supervisor_port,
-                            active_before_handoff,
-                            candidate_fingerprint,
-                            allow_generation_recovery=allow_active_webrtc_promotion,
+                            vm_name, supervisor_port, active_before_handoff, candidate_fingerprint
                         )
-                        if allow_active_webrtc_promotion:
-                            active_before_handoff = (handoff_status.get('supervisor') or {}).get('activeGenerationId')
-                        observed_policy = preflight_managed_supervisor_handoff(
-                            vm_name, target_app, supervisor_port, active_before_handoff or ''
-                        )
-                        if (observed_policy['currentUpdaterPolicy'] != os.environ['AGLIT_DISABLE_AUTO_UPDATER']
-                                or observed_policy['currentAutoInstallPolicy'] != os.environ['AGLIT_AUTO_INSTALL_UPDATES']):
-                            raise RuntimeError('Replacement supervisor did not adopt the requested updater startup policy')
-
+                        if (handoff_status.get('supervisor', {}).get('process') or {}).get('pid') != previous_supervisor_pid:
+                            raise RuntimeError('Original controller listener owner changed during service adoption')
                     except Exception as handoff_error:
-                        try:
-                            observed = supervisor_status(vm_name, supervisor_port).get('supervisor') or {}
-                        except Exception:
-                            if not allow_active_webrtc_promotion:
-                                raise
-                            observed = {}
-                        observed_fingerprint = ((observed.get('process') or {}).get('buildInfo') or {}).get('supervisorFingerprint')
-                        if not allow_active_webrtc_promotion and (
-                            observed_fingerprint != previous_fingerprint
-                            or (observed.get('process') or {}).get('pid') != previous_supervisor_pid
-                        ):
-                            raise RuntimeError(
-                                f'controller adoption outcome is not the original service; '
-                                f'retaining canonical bytes and listener for inspection: {handoff_error}'
-                            ) from handoff_error
-                        print(f'controller adoption failed before switching service: {handoff_error}', file=sys.stderr)
+                        observed = (supervisor_status(vm_name, supervisor_port) or {}).get('supervisor') or {}
+                        observed_process = observed.get('process') or {}
+                        observed_fingerprint = (observed_process.get('buildInfo') or {}).get('supervisorFingerprint')
+                        if (observed_process.get('pid') != previous_supervisor_pid
+                                or observed_fingerprint != previous_fingerprint):
+                            raise RuntimeError('Controller adoption outcome changed; retaining original owners/artifacts for inspection') from handoff_error
+                        # The old service remains selected. Restore only canonical staged
+                        # bytes; do not touch the LaunchAgent, its policy, or native owners.
                         restore_supervised_canonical_app(vm_name, target_app, backup_app)
-                        set_managed_supervisor_app_path(vm_name, previous_supervisor_app, previous_updater_policy, previous_auto_install_policy)
-                        if allow_active_webrtc_promotion:
-                            reload_managed_supervisor_launch_agent(vm_name)
-                        # Failed normal preflight leaves the original listener alive.
-                        verify_managed_supervisor_handoff(
-                            vm_name,
-                            supervisor_port,
-                            active_before_handoff,
-                            previous_fingerprint,
-                            allow_generation_recovery=allow_active_webrtc_promotion,
-                        )
-                        raise RuntimeError(
-                            f'safe-promotion supervisor bootstrap failed and was rolled back: {handoff_error}'
-                        ) from handoff_error
-                    if not supervisor_supports_safe_promotion(
-                        vm_name, supervisor_port, status=handoff_status
-                    ):
-                        raise RuntimeError(
-                            'upgraded supervisor did not report the current safe-promotion readiness contract'
-                        )
+                        raise RuntimeError('Compatible preserving controller adoption deferred; serving runtime retained') from handoff_error
+                    if not supervisor_supports_safe_promotion(vm_name, supervisor_port, status=handoff_status):
+                        raise RuntimeError('Adopted controller lacks the required safe-promotion contract')
                     supervisor_bootstrap_verified = True
                     controller_adopted_before_promotion = True
+                if updater_policy_changed:
+                    policy_status = (supervisor_status(vm_name, supervisor_port) or {}).get('supervisor') or {}
+                    if (policy_status.get('capabilities') or {}).get('warmUpdaterPolicyVersion') != 1:
+                        raise RuntimeError('Updater policy change deferred until preserving warm adoption is available')
                 if supervisor_fingerprint_changed:
                     current_fingerprint = (pre_promotion_handoff.get('currentBuild') or {}).get('supervisorFingerprint')
                     candidate_fingerprint = (pre_promotion_handoff.get('candidateBuild') or {}).get('supervisorFingerprint')
@@ -7681,6 +7676,10 @@ done''',
                 )
                 if observed_controller_fingerprint != expected_promoted_supervisor_fingerprint:
                     raise RuntimeError('controller identity changed during generation promotion')
+                if (handoff['currentUpdaterPolicy'] != os.environ['AGLIT_DISABLE_AUTO_UPDATER']
+                        or handoff['currentAutoInstallPolicy'] != os.environ['AGLIT_AUTO_INSTALL_UPDATES']):
+                    raise RuntimeError('Warm serving candidate did not adopt the requested updater policy')
+                set_managed_supervisor_app_path(vm_name, generation_app_path)
                 if (handoff.get('updateRequired') and not allow_active_webrtc_promotion
                         and not supervisor_lacks_safe_promotion and not supervisor_bundle_mismatch
                         and not publisher_fingerprint_changed
@@ -7691,17 +7690,7 @@ done''',
                         raise RuntimeError('compatible controller lost its safe-promotion contract')
                     print('application generation is serving; compatible controller update remains deferred')
                 elif handoff.get('updateRequired'):
-                    candidate_fingerprint = (handoff.get('candidateBuild') or {}).get('supervisorFingerprint')
-                    set_managed_supervisor_app_path(vm_name, generation_app_path)
-                    print(f'supervisor code changed; activating controller {candidate_fingerprint}')
-                    expected_promoted_supervisor_fingerprint = candidate_fingerprint
-                    restart_supervisor(vm_name, supervisor_port)
-                    verify_managed_supervisor_handoff(
-                        vm_name,
-                        supervisor_port,
-                        generation_id,
-                        candidate_fingerprint,
-                    )
+                    raise RuntimeError('Application is serving; incompatible native controller update remains deferred without listener reload')
                 else:
                     current_fingerprint = (handoff.get('currentBuild') or {}).get('supervisorFingerprint')
                     # The supervisor owns the stable localhost listener used by native provider
@@ -8316,9 +8305,9 @@ payload = {
         'NODE_ENV': 'production',
         'AGLIT_RUNTIME_MODE': 'production',
         'AGLIT_IS_PACKAGED': '1',
-        'AGLIT_DISABLE_AUTO_UPDATER': os.environ.get('AGLIT_DISABLE_AUTO_UPDATER', '1'),
+        'AGLIT_DISABLE_AUTO_UPDATER': os.environ.get('AGLIT_DISABLE_AUTO_UPDATER', '0'),
         'AGLIT_AUTO_UPDATE_ON_FRESH_OPEN': '0',
-        'AGLIT_AUTO_INSTALL_UPDATES': os.environ.get('AGLIT_AUTO_INSTALL_UPDATES', '0'),
+        'AGLIT_AUTO_INSTALL_UPDATES': os.environ.get('AGLIT_AUTO_INSTALL_UPDATES', '1'),
         'AGLIT_MANAGED_DEVICE': '1',
         'AGLIT_MANAGED_REQUIRE_TWO_FACTOR': os.environ.get('AGLIT_MANAGED_REQUIRE_TWO_FACTOR', '0'),
         'AGLIT_DISABLE_BACKGROUND_THROTTLING': '0',
@@ -9224,7 +9213,7 @@ def reclaim_guest_generations_for_space(vm_name):
     tart_shell(
         vm_name,
         f'''set -e
-python3 -c {q(retention_command)} --deploy-root {q(deploy_root)} --apply --during-deploy --keep {q(str(max(1, int(os.environ.get("AGLIT_MANAGED_GENERATIONS_KEEP", "1")))))} --min-age-seconds 60
+python3 -c {q(retention_command)} --deploy-root {q(deploy_root)} --apply --during-deploy --keep 0 --min-age-seconds 60
 ''',
         timeout=900,
     )
@@ -9258,7 +9247,7 @@ while :; do
   rm -f "$lock_dir/rerun"
   # Stages and backups use the same fail-closed reference/session/rollback checks as generations.
   # Session-aware retention is off the promotion path. A failed inventory leaves bundles intact.
-  python3 -c {q(retention_command)} --deploy-root {q(deploy_root)} --apply --keep {q(str(max(1, int(os.environ.get('AGLIT_MANAGED_GENERATIONS_KEEP', '1')))))} --include-retired-artifacts || echo "Generation retention deferred; see error above."
+  python3 -c {q(retention_command)} --deploy-root {q(deploy_root)} --apply --keep 0 --include-retired-artifacts || echo "Generation retention deferred; see error above."
 
   rm -f "$lock_dir/owner-pid"
   if [ -f "$lock_dir/rerun" ]; then
@@ -9278,7 +9267,7 @@ done
         vm_name,
         f'''set -e
 mkdir -p {q(deploy_root)}
-python3 -c {q(retention_command)} --deploy-root {q(deploy_root)} --install-schedule-source-base64 {q(managed_macos_retention_script_b64)} --keep {q(str(max(1, int(os.environ.get('AGLIT_MANAGED_GENERATIONS_KEEP', '1')))))}
+python3 -c {q(retention_command)} --deploy-root {q(deploy_root)} --install-schedule-source-base64 {q(managed_macos_retention_script_b64)} --keep 0
 nohup /bin/sh -c {q(decoded_command)} </dev/null > {q(os.path.join(deploy_root, 'deploy-cache-prune.log'))} 2>&1 &
 ''',
         timeout=20,
@@ -10075,9 +10064,9 @@ if os.path.exists(plist_path):
 env = dict(payload.get('EnvironmentVariables') or {})
 # Early preflight retains the existing policy until signed candidate admission.
 if updater_policy == '-':
-    updater_policy = env.get('AGLIT_DISABLE_AUTO_UPDATER', '1')
+    updater_policy = env.get('AGLIT_DISABLE_AUTO_UPDATER', '0')
 if auto_install_policy == '-':
-    auto_install_policy = env.get('AGLIT_AUTO_INSTALL_UPDATES', '0')
+    auto_install_policy = env.get('AGLIT_AUTO_INSTALL_UPDATES', '1')
 if updater_policy not in ('0', '1') or auto_install_policy not in ('0', '1'):
     raise RuntimeError('Managed updater policies must be 0 or 1')
 program_args = payload.get('ProgramArguments') or []
@@ -10344,8 +10333,8 @@ def promotion_requires_recovery(vm_name, remote_port, generation_id):
 
 
 def generation_promotion_payload(app_path, generation_id):
-    # Maintenance permits the explicit controller reload above. Generation promotion
-    # still uses the normal health-gated contract; do not reject the maintenance flag.
+    # Promotion warms an immutable candidate before routing changes. Controller
+    # policy is admitted separately and never justifies stopping the serving owner.
     return json.dumps({'appPath': app_path, 'generationId': generation_id})
 
 def promote_supervised_generation(vm_name, app_path, remote_port, generation_id):
@@ -10400,6 +10389,7 @@ def read_status_snapshot():
             "activeGenerationId": supervisor.get("activeGenerationId"),
             "generations": compact_generations,
             "capabilities": supervisor.get("capabilities") or {},
+            "process": supervisor.get("process") or {},
         }
     except Exception as status_error:
         return {"statusSnapshotError": f"{type(status_error).__name__}: {status_error}"}
@@ -10422,6 +10412,26 @@ if not requested_build.get("fingerprint") or not requested_build.get("gitCommit"
 initial_status = read_status_snapshot()
 if initial_status.get("statusSnapshotError"):
     raise RuntimeError("Authenticated deployment status unavailable before promotion")
+payload["expectedActiveGenerationId"] = initial_status.get("activeGenerationId")
+requested_policy = {"checksEnabled": sys.argv[4] == "0", "automaticInstall": sys.argv[5] == "1"}
+if sys.argv[4] not in ("0", "1") or sys.argv[5] not in ("0", "1"):
+    raise RuntimeError("Requested updater policies must be 0 or 1")
+if (initial_status.get("capabilities") or {}).get("warmUpdaterPolicyVersion") == 1:
+    payload["updaterPolicy"] = requested_policy
+else:
+    # Older owners cannot admit a changed policy. Read only their two startup
+    # flags; do not send unknown inputs or reload a live native listener.
+    import re, subprocess
+    owner_pid = (initial_status.get("process") or {}).get("pid")
+    if not isinstance(owner_pid, int) or isinstance(owner_pid, bool) or owner_pid <= 0:
+        raise RuntimeError("Original controller policy owner unavailable")
+    owner_environment = subprocess.check_output(["ps", "eww", "-p", str(owner_pid)], text=True, timeout=10)
+    flags = {key: next(iter(re.findall(r"(?:^|\s)" + key + r"=([^\s]*)", owner_environment)), None)
+             for key in ("AGLIT_DISABLE_AUTO_UPDATER", "AGLIT_AUTO_INSTALL_UPDATES")}
+    current_policy = {"checksEnabled": flags["AGLIT_DISABLE_AUTO_UPDATER"] != "1",
+                      "automaticInstall": flags["AGLIT_AUTO_INSTALL_UPDATES"] == "1"}
+    if current_policy != requested_policy:
+        raise RuntimeError("Updater policy change deferred: warm policy adoption unavailable")
 serving_version = (initial_status.get("capabilities") or {}).get("servingDeploymentCompletionVersion")
 if isinstance(serving_version, int) and not isinstance(serving_version, bool) and serving_version >= 1:
     payload["completion"] = "serving"
@@ -10603,7 +10613,7 @@ if not success and last_err:
     promote_timeout = max(30, int(PROMOTE_TIMEOUT_SECONDS))
     result = supervisor_python(
         vm_name,
-        [str(remote_port), payload, str(promote_timeout)],
+        [str(remote_port), payload, str(promote_timeout), os.environ['AGLIT_DISABLE_AUTO_UPDATER'], os.environ['AGLIT_AUTO_INSTALL_UPDATES']],
         script,
         timeout=promote_timeout + 90,
         # Promotion consumes the staged path. Recover by reading exact generation state,
@@ -10759,18 +10769,36 @@ with urllib.request.urlopen(req, timeout=5) as response:
     supervisor_python(vm_name, [str(remote_port), generation_id], script, timeout=10)
 
 def restart_supervisor(vm_name, remote_port):
-    # A loaded storage worker or Electron owner cannot be hot-adopted into a new
-    # bundle. Reload the launchd controller only when no session is pinned; the
-    # caller then verifies the same active generation and candidate fingerprint.
+    # Service adoption keeps the original HTTP/WS/publisher/native-child owner.
+    # A changed loaded Electron wrapper/storage worker must defer, never reload
+    # launchd before a warm replacement has proved serving continuity.
     status = supervisor_status(vm_name, remote_port)
-    if not status or not status.get('supervisor'):
-        raise RuntimeError('managed controller status unavailable before restart')
-    pins = (status['supervisor'].get('sessionPins') or {})
-    if pins:
-        raise RuntimeError(
-            f'managed controller update deferred: {len(pins)} pinned session(s) are active'
-        )
-    return reload_managed_supervisor_launch_agent(vm_name, remote_port)
+    supervisor = (status or {}).get('supervisor') or {}
+    if (supervisor.get('capabilities') or {}).get('controllerServiceAdoptionVersion') != 1:
+        raise RuntimeError('managed controller update deferred: preserving service adoption unavailable')
+    before_pid = (supervisor.get('process') or {}).get('pid')
+    before_active = supervisor.get('activeGenerationId')
+    script = r'''
+import json, os, sys, urllib.request
+port = int(sys.argv[1])
+config_path = (os.environ.get('AGLIT_API_SDK_IPC_CONFIG_PATH') or os.environ.get('AGLIT_SDK_IPC_CONFIG_PATH') or os.path.join(os.environ.get('AGLIT_SDK_IPC_DIR') or os.path.expanduser('~/Library/Application Support/Aglit AI/ipc'), 'sdk-ipc.json'))
+with open(config_path, 'r', encoding='utf-8') as handle:
+    token = str((json.load(handle) or {}).get('token') or '').strip()
+if not token:
+    raise RuntimeError('SDK credential unavailable; refusing controller adoption')
+request = urllib.request.Request(f'http://127.0.0.1:{port}/__aglit/deploy/restart-supervisor', data=b'{}', headers={'content-type': 'application/json', 'x-aglit-sdk-authorization': token}, method='POST')
+with urllib.request.urlopen(request, timeout=180) as response:
+    result = json.load(response)
+if result.get('success') is not True:
+    raise RuntimeError('Preserving controller adoption was not acknowledged')
+print(json.dumps({'success': True}))
+'''.encode('utf-8')
+    supervisor_python(vm_name, [str(remote_port)], script, timeout=195)
+    observed = (supervisor_status(vm_name, remote_port) or {}).get('supervisor') or {}
+    if ((observed.get('process') or {}).get('pid') != before_pid
+            or observed.get('activeGenerationId') != before_active):
+        raise RuntimeError('Controller adoption changed original listener/runtime ownership; retain for inspection')
+    return observed
 
 def prepare_guest_controller_app(vm_name, app_path):
     # The stable Electron owner must never execute from a disposable serving generation.
@@ -10933,14 +10961,22 @@ current_process = current_supervisor.get('process') or {}
 owner_pid = current_process.get('pid')
 if not isinstance(owner_pid, int) or owner_pid <= 0:
     raise RuntimeError('Supervisor has no verifiable process for updater policy')
-owner_environment = subprocess.check_output(['ps', 'eww', '-p', str(owner_pid)], text=True, timeout=10)
-import re
-policy_match = re.search(r'(?:^|\s)AGLIT_DISABLE_AUTO_UPDATER=([^\s]*)', owner_environment)
-current_updater_policy = '1' if policy_match and policy_match.group(1) == '1' else '0'
-install_policy_match = re.search(r'(?:^|\s)AGLIT_AUTO_INSTALL_UPDATES=([^\s]*)', owner_environment)
-current_auto_install_policy = install_policy_match.group(1) if install_policy_match else '0'
-if current_auto_install_policy not in ('0', '1'):
-    raise RuntimeError('Observed auto-install policy must be 0 or 1')
+policy = current_process.get('updaterPolicy')
+if (current_supervisor.get('capabilities') or {}).get('warmUpdaterPolicyVersion') == 1:
+    if (not isinstance(policy, dict) or set(policy) != {'checksEnabled', 'automaticInstall'}
+            or type(policy['checksEnabled']) is not bool or type(policy['automaticInstall']) is not bool):
+        raise RuntimeError('Running controller did not provide a closed updater policy')
+    current_updater_policy = '0' if policy['checksEnabled'] else '1'
+    current_auto_install_policy = '1' if policy['automaticInstall'] else '0'
+else:
+    owner_environment = subprocess.check_output(['ps', 'eww', '-p', str(owner_pid)], text=True, timeout=10)
+    import re
+    policy_match = re.search(r'(?:^|\s)AGLIT_DISABLE_AUTO_UPDATER=([^\s]*)', owner_environment)
+    current_updater_policy = '1' if policy_match and policy_match.group(1) == '1' else '0'
+    install_policy_match = re.search(r'(?:^|\s)AGLIT_AUTO_INSTALL_UPDATES=([^\s]*)', owner_environment)
+    current_auto_install_policy = install_policy_match.group(1) if install_policy_match else '0'
+    if current_auto_install_policy not in ('0', '1'):
+        raise RuntimeError('Observed auto-install policy must be 0 or 1')
 actual_active_id = current_supervisor.get('activeGenerationId')
 active = (current_supervisor.get('generations') or {}).get(actual_active_id) or {}
 if not actual_active_id and expected_active_id:
@@ -11779,7 +11815,7 @@ def prune_guest_demo_source_bundles(vm_name, guest):
         return
     try:
         tart_python(vm_name, [
-            '--deploy-root', deploy_root, '--apply', '--keep', '1', '--min-age-seconds', '60',
+            '--deploy-root', deploy_root, '--apply', '--keep', '0', '--min-age-seconds', '60',
             '--demo-source-audit-base64', guest['demoIsolationScriptBase64'],
         ], base64.b64decode(managed_macos_retention_script_b64), timeout=600)
         verify_guest_demo_isolation(vm_name, guest, target_app)
@@ -12067,9 +12103,9 @@ payload = {{
         'NODE_ENV': 'production',
         'AGLIT_RUNTIME_MODE': 'production',
         'AGLIT_IS_PACKAGED': '1',
-        'AGLIT_DISABLE_AUTO_UPDATER': os.environ.get('AGLIT_DISABLE_AUTO_UPDATER', '1'),
+        'AGLIT_DISABLE_AUTO_UPDATER': os.environ.get('AGLIT_DISABLE_AUTO_UPDATER', '0'),
         'AGLIT_AUTO_UPDATE_ON_FRESH_OPEN': os.environ.get('AGLIT_AUTO_UPDATE_ON_FRESH_OPEN', '0'),
-        'AGLIT_AUTO_INSTALL_UPDATES': os.environ.get('AGLIT_AUTO_INSTALL_UPDATES', '0'),
+        'AGLIT_AUTO_INSTALL_UPDATES': os.environ.get('AGLIT_AUTO_INSTALL_UPDATES', '1'),
         'AGLIT_MANAGED_DEVICE': '1',
         'AGLIT_MANAGED_REQUIRE_TWO_FACTOR': managed_require_two_factor,
         'AGLIT_DISABLE_BACKGROUND_THROTTLING': '0',
@@ -12248,9 +12284,9 @@ def open_guest_app(vm_name, app_path, env_overrides=None):
         'NODE_ENV': 'production',
         'AGLIT_RUNTIME_MODE': 'production',
         'AGLIT_IS_PACKAGED': '1',
-        'AGLIT_DISABLE_AUTO_UPDATER': os.environ.get('AGLIT_DISABLE_AUTO_UPDATER', '1'),
+        'AGLIT_DISABLE_AUTO_UPDATER': os.environ.get('AGLIT_DISABLE_AUTO_UPDATER', '0'),
         'AGLIT_AUTO_UPDATE_ON_FRESH_OPEN': os.environ.get('AGLIT_AUTO_UPDATE_ON_FRESH_OPEN', '0'),
-        'AGLIT_AUTO_INSTALL_UPDATES': os.environ.get('AGLIT_AUTO_INSTALL_UPDATES', '0'),
+        'AGLIT_AUTO_INSTALL_UPDATES': os.environ.get('AGLIT_AUTO_INSTALL_UPDATES', '1'),
         'AGLIT_SDK_XPC_ONLY': '0',
         'AGLIT_MANAGED_DEVICE': '1',
         'AGLIT_MANAGED_REQUIRE_TWO_FACTOR': os.environ.get('AGLIT_MANAGED_REQUIRE_TWO_FACTOR', '0'),
@@ -12815,95 +12851,43 @@ done''',
                 promotion_app_path = candidate_app_path
                 supervisor_bundle_mismatch = pre_promotion_handoff.get('installedBundleMatches') is False
                 controller_adopted_before_promotion = False
-                # Readiness behavior is controller-owned. Adopt changed verified controller
-                # bytes before checking a new generation, even when publisher code is unchanged.
-                # The normal restart contract retains active generations and defers pinned work.
-                if supervisor_lacks_safe_promotion or supervisor_bundle_mismatch or supervisor_fingerprint_changed or updater_policy_changed:
-                    if not supervisor_fingerprint_changed and not supervisor_bundle_mismatch and not updater_policy_changed:
-                        raise RuntimeError(
-                            'running supervisor lacks the current safe-promotion readiness contract '
-                            'and the staged build does not provide a newer controller'
-                        )
-                    previous_supervisor_app = pre_promotion_handoff['currentAppPath']
+                # Adopt compatible service code on the original native owner. Never reload
+                # the listener or retire a generation before a new runtime is warm/serving.
+                if supervisor_lacks_safe_promotion or supervisor_bundle_mismatch or supervisor_fingerprint_changed:
                     previous_fingerprint = (pre_promotion_handoff.get('currentBuild') or {}).get('supervisorFingerprint')
                     candidate_fingerprint = (pre_promotion_handoff.get('candidateBuild') or {}).get('supervisorFingerprint')
-                    print(
-                        'bootstrapping the current safe-promotion readiness contract from the staged '
-                        f'supervisor ({previous_fingerprint} -> {candidate_fingerprint})'
-                    )
                     if os.path.normpath(candidate_app_path) != os.path.normpath(target_app):
                         install_staged_app_for_supervised_promotion(
                             vm_name, candidate_app_path, target_app, backup_app
                         )
                         supervised_canonical_replaced = True
                     promotion_app_path = target_app
-                    set_managed_supervisor_app_path(vm_name, target_app)
                     try:
-                        # Reloading the controller rehydrates the durable active generation.
-                        # Normal cutover defers while sessions are pinned; explicit maintenance
-                        # may use the disruptive path below.
-                        if allow_active_webrtc_promotion:
-                            # Explicit maintenance may reconnect viewers and recover a stopped
-                            # generation. Normal rollouts continue to preserve the listener.
-                            reload_managed_supervisor_launch_agent(vm_name)
-                        else:
-                            restart_supervisor(vm_name, supervisor_port)
+                        restart_supervisor(vm_name, supervisor_port)
                         handoff_status = verify_managed_supervisor_handoff(
-                            vm_name,
-                            supervisor_port,
-                            active_before_handoff,
-                            candidate_fingerprint,
-                            allow_generation_recovery=allow_active_webrtc_promotion,
+                            vm_name, supervisor_port, active_before_handoff, candidate_fingerprint
                         )
-                        if allow_active_webrtc_promotion:
-                            active_before_handoff = (handoff_status.get('supervisor') or {}).get('activeGenerationId')
-                        observed_policy = preflight_managed_supervisor_handoff(
-                            vm_name, target_app, supervisor_port, active_before_handoff or ''
-                        )
-                        if (observed_policy['currentUpdaterPolicy'] != os.environ['AGLIT_DISABLE_AUTO_UPDATER']
-                                or observed_policy['currentAutoInstallPolicy'] != os.environ['AGLIT_AUTO_INSTALL_UPDATES']):
-                            raise RuntimeError('Replacement supervisor did not adopt the requested updater startup policy')
-
+                        if (handoff_status.get('supervisor', {}).get('process') or {}).get('pid') != previous_supervisor_pid:
+                            raise RuntimeError('Original controller listener owner changed during service adoption')
                     except Exception as handoff_error:
-                        try:
-                            observed = supervisor_status(vm_name, supervisor_port).get('supervisor') or {}
-                        except Exception:
-                            if not allow_active_webrtc_promotion:
-                                raise
-                            observed = {}
-                        observed_fingerprint = ((observed.get('process') or {}).get('buildInfo') or {}).get('supervisorFingerprint')
-                        if not allow_active_webrtc_promotion and (
-                            observed_fingerprint != previous_fingerprint
-                            or (observed.get('process') or {}).get('pid') != previous_supervisor_pid
-                        ):
-                            raise RuntimeError(
-                                f'controller adoption outcome is not the original service; '
-                                f'retaining canonical bytes and listener for inspection: {handoff_error}'
-                            ) from handoff_error
-                        print(f'controller adoption failed before switching service: {handoff_error}', file=sys.stderr)
+                        observed = (supervisor_status(vm_name, supervisor_port) or {}).get('supervisor') or {}
+                        observed_process = observed.get('process') or {}
+                        observed_fingerprint = (observed_process.get('buildInfo') or {}).get('supervisorFingerprint')
+                        if (observed_process.get('pid') != previous_supervisor_pid
+                                or observed_fingerprint != previous_fingerprint):
+                            raise RuntimeError('Controller adoption outcome changed; retaining original owners/artifacts for inspection') from handoff_error
+                        # The old service remains selected. Restore only canonical staged
+                        # bytes; do not touch the LaunchAgent, its policy, or native owners.
                         restore_supervised_canonical_app(vm_name, target_app, backup_app)
-                        set_managed_supervisor_app_path(vm_name, previous_supervisor_app, previous_updater_policy, previous_auto_install_policy)
-                        if allow_active_webrtc_promotion:
-                            reload_managed_supervisor_launch_agent(vm_name)
-                        # Failed normal preflight leaves the original listener alive.
-                        verify_managed_supervisor_handoff(
-                            vm_name,
-                            supervisor_port,
-                            active_before_handoff,
-                            previous_fingerprint,
-                            allow_generation_recovery=allow_active_webrtc_promotion,
-                        )
-                        raise RuntimeError(
-                            f'safe-promotion supervisor bootstrap failed and was rolled back: {handoff_error}'
-                        ) from handoff_error
-                    if not supervisor_supports_safe_promotion(
-                        vm_name, supervisor_port, status=handoff_status
-                    ):
-                        raise RuntimeError(
-                            'upgraded supervisor did not report the current safe-promotion readiness contract'
-                        )
+                        raise RuntimeError('Compatible preserving controller adoption deferred; serving runtime retained') from handoff_error
+                    if not supervisor_supports_safe_promotion(vm_name, supervisor_port, status=handoff_status):
+                        raise RuntimeError('Adopted controller lacks the required safe-promotion contract')
                     supervisor_bootstrap_verified = True
                     controller_adopted_before_promotion = True
+                if updater_policy_changed:
+                    policy_status = (supervisor_status(vm_name, supervisor_port) or {}).get('supervisor') or {}
+                    if (policy_status.get('capabilities') or {}).get('warmUpdaterPolicyVersion') != 1:
+                        raise RuntimeError('Updater policy change deferred until preserving warm adoption is available')
                 if supervisor_fingerprint_changed:
                     current_fingerprint = (pre_promotion_handoff.get('currentBuild') or {}).get('supervisorFingerprint')
                     candidate_fingerprint = (pre_promotion_handoff.get('candidateBuild') or {}).get('supervisorFingerprint')
@@ -12962,6 +12946,10 @@ done''',
                 )
                 if observed_controller_fingerprint != expected_promoted_supervisor_fingerprint:
                     raise RuntimeError('controller identity changed during generation promotion')
+                if (handoff['currentUpdaterPolicy'] != os.environ['AGLIT_DISABLE_AUTO_UPDATER']
+                        or handoff['currentAutoInstallPolicy'] != os.environ['AGLIT_AUTO_INSTALL_UPDATES']):
+                    raise RuntimeError('Warm serving candidate did not adopt the requested updater policy')
+                set_managed_supervisor_app_path(vm_name, generation_app_path)
                 if (handoff.get('updateRequired') and not allow_active_webrtc_promotion
                         and not supervisor_lacks_safe_promotion and not supervisor_bundle_mismatch
                         and not publisher_fingerprint_changed
@@ -12972,20 +12960,7 @@ done''',
                         raise RuntimeError('compatible controller lost its safe-promotion contract')
                     print('application generation is serving; compatible controller update remains deferred')
                 elif handoff.get('updateRequired'):
-                    candidate_fingerprint = (handoff.get('candidateBuild') or {}).get('supervisorFingerprint')
-                    set_managed_supervisor_app_path(vm_name, generation_app_path)
-                    print(f'supervisor code changed; activating controller {candidate_fingerprint}')
-                    expected_promoted_supervisor_fingerprint = candidate_fingerprint
-                    if allow_active_webrtc_promotion:
-                        reload_managed_supervisor_launch_agent(vm_name)
-                    else:
-                        restart_supervisor(vm_name, supervisor_port)
-                    verify_managed_supervisor_handoff(
-                        vm_name,
-                        supervisor_port,
-                        generation_id,
-                        candidate_fingerprint,
-                    )
+                    raise RuntimeError('Application is serving; incompatible native controller update remains deferred without listener reload')
                 else:
                     current_fingerprint = (handoff.get('currentBuild') or {}).get('supervisorFingerprint')
                     # The supervisor owns the stable localhost listener used by native provider
