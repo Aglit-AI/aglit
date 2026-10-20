@@ -325,6 +325,8 @@ export class CustomerWindowsGuestCustody {
     if (!record) return { state: 'new' };
     if (record.phase === 'creating') return { state: 'creating', vmId: record.vmId };
     const info = await this.verifyVm(record);
+    // Presentation only: authority-sensitive shutdown checks use readResources()
+    // whose stopped predicate requires the exact native poweroff state.
     return { state: 'setup', vmId: record.vmId, runtime: info === 'running' ? 'running' : 'stopped' };
   }
   private async verifyVm(record: CustomerWindowsGuestRecord): Promise<string> {

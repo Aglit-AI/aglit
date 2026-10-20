@@ -112,3 +112,10 @@ Fresh customer builds do not require exporting private Pipeline workspaces. Both
 compilers reject private workspace/registry bytes in their executable input closure;
 do not solve a missing private workspace output by compiling it into the customer
 app, externalizing the required invitation module, or replacing it with a stub.
+
+Windows VBox final-installer cleanup requires the existing native resource
+snapshot's exact `poweroff` state, not the UI's grouped non-running state. The
+host must also observe closure of every guest UI relay it spawned, including
+failed opens, after normal product detach and before recording cleanup or quit.
+An uncertain owned relay remains a blocker; never clear it or stop the VM to
+manufacture successful qualification.

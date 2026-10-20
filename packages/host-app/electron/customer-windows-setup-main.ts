@@ -204,7 +204,12 @@ export function mountCustomerWindowsFirstPartySetup(deps: {
       return{configuration:{draftSha256:acceptanceContract.hash(acceptanceContract.canonical(draft)),nameSha256:acceptanceContract.hash(draft.employeeName),instructionsSha256:acceptanceContract.hash(draft.systemPrompt),provider:draft.primaryProvider,model:draft.model},
         guest:{vmId:connection.enrollment.vmId,enrollmentSha256:acceptanceContract.hash(acceptanceContract.canonical(connection.enrollment)),guestOwnerSha256:result.ownerSha256,guestIdentitySha256:result.guestIdentitySha256,providerIdentitySha256:result.providerIdentitySha256,guestSourceCommit:baseline.sourceCommit,guestFingerprint:baseline.baselineFingerprint,modelSelectionSha256:result.selectionSha256,providerAccountSha256:result.accountSha256,configurationSha256:result.configurationSha256,factoryArchiveSha256:null,factoryCheckpointSha256:null},runtime:{...result.runtime,hostReadStartedAt:result.hostReadStartedAt,hostReadCompletedAt:result.hostReadCompletedAt,guestReadStartedAt:result.guestReadStartedAt,guestReadCompletedAt:result.guestReadCompletedAt},...(result.input?{input:{...result.input,hostReadStartedAt:result.hostReadStartedAt,hostReadCompletedAt:result.hostReadCompletedAt,guestReadStartedAt:result.guestReadStartedAt,guestReadCompletedAt:result.guestReadCompletedAt}}:{})};
     },
-    assertDownloadCleanup:async()=>{const state=await setup.getState();if(state.vm.guestPower!=='stopped')throw Error('Original Windows guest shutdown remains unconfirmed');},
+    assertDownloadCleanup:async()=>{
+      // UI guestPower groups non-running states. Only the native resource
+      // snapshot's exact poweroff predicate proves shutdown for qualification.
+      const resources=await setup.readResources();
+      if(!resources.stopped)throw Error('Original Windows guest shutdown remains unconfirmed');
+    },
     openReadyProductUi:async()=>{
     assertRuntime();const state=await setup.getState();
     if(!['installed','ready'].includes(state.vm.configuration?.state??''))return null;
