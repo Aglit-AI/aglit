@@ -276,6 +276,18 @@
       "matchOffset": 26,
       "matchBytes": 10,
       "matchSha256": "76b3a3ca8dc2b6e9a52929f390b67c0e7e96cb2c71d508b994f1b791e511aaeb"
+    },
+    {
+      "role": "runtime-manager-alias-template",
+      "category": "email-address",
+      "sourcePath": "packages/public-api/src/worker/team-access-catalog-shared.ts",
+      "sourceSnippet": "`${managerName.toLowerCase()}@aglit.ai`",
+      "sourceSnippetSha256": "2079ae736ec109e246b356ea65773a53908d42cc0ce0cb66ad22d82f9d157a10",
+      "context": ".toLowerCase()}@aglit.ai`",
+      "contextSha256": "e90542972084d8636fe94c11b09db92e34c1ef46d7f15a05ebe479b534c95085",
+      "matchOffset": 14,
+      "matchBytes": 10,
+      "matchSha256": "ae103706e066e74d5d17e4e8ed665a0e858fb5092504970d5c1f4ead8aed1a7a"
     }
   ]
 }

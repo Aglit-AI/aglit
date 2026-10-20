@@ -85,6 +85,7 @@ OWNED_SOURCE_PATHS = (
     'packages/desktop-app/api/src/services/task/task-email-relay-service.ts',
     'packages/types/src/i18n/translations/en.ts',
     'packages/types/src/social-links.ts',
+    'packages/public-api/src/worker/team-access-catalog-shared.ts',
 )
 PUBLIC_BYTE_PREFIXES = {}
 NATIVE_ELICITATION_CONTRACT = None

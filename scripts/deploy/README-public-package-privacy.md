@@ -132,7 +132,7 @@ remain subject to normal scanning. No `/users/` prefix is exempted.
 
 Fixed public technical expressions additionally use
 `public_technical_literal_provenance.py` and its hash-pinned closed packet.
-Twenty-three reviewed rules cover synthetic identities, public support/social
+Twenty-four reviewed rules cover synthetic identities, public support/social
 strings, checkout/schema examples, generated message IDs, public transport
 endpoints and the four existing owned roles. Each requires its exact authored
 expression in the selected release's authenticated Git blob and a complete
@@ -141,7 +141,7 @@ hash. An unrelated edit elsewhere in the source file does not disable the same
 unchanged expression; changing the expression does. This permits ordinary CD
 without approving an entire source file or compiled member.
 
-The source envelope carries fourteen named source blobs and the lock. Only each
+The source envelope carries fifteen named source blobs and the lock. Only each
 original proven finding interval is masked; the complete original member is
 still hashed and every remaining ASCII, encoded and ASAR view is inspected.
 No arbitrary email, domain, filesystem prefix, caller catalog or identifier
