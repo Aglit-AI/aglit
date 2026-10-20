@@ -5,7 +5,26 @@ checks and compatibility with the established installers.
 
 `@aglit-ai/host-app` owns the native controller entry points and VM maintenance tooling. The controller sets up and displays the local mini computer; AI and browser execution run inside the VM. Native setup, controller lifecycle and host packaging live in `packages/host-app/electron` and this package’s build scripts/configs. `@aglit-ai/host-setup-shared` contains only setup UI, native protocols and the small shared account/hardware primitives. The guest desktop retains compatibility re-exports; the host compiler rejects desktop-package source. Product chat, tasks and controllable-stream UI remain the existing guest/Console product, rather than a second host dashboard.
 
-Build with `pnpm --filter @aglit-ai/host-app run build` (optionally append an absolute output directory). The entry point enters both canonical resource queues, selects production compilation and uses native priority 19; the frozen compiler still verifies the actual leases and source. Package Mac releases with `package:mac` through the required release queues and signing gates. The packaged application contains only the explicit compiled host closure. Fresh setup first opens the existing public Console setup route without requiring login; a network/HTTP failure displays a small static retry page. The host bundles no React renderer, CSS framework or public-api UI package. VM setup, provisioning, native account consent, guest authentication and lifecycle logic remain in the native main process. Only that exact setup main frame can invoke the fixed native setup bridge, which retains native-owner checks and account-copy consent.
+Build with `pnpm --filter @aglit-ai/host-app run build` (optionally append an absolute output directory). The entry point selects production compilation and native priority 19; the frozen compiler verifies actual invocation ownership and source. Package Mac releases with `package:mac` through the required signing gates. The packaged application contains only the explicit compiled host closure.
+
+Fresh setup opens the app's bundled copy of the same `CustomerSetupEntry` used by
+Console. Its separate browser bundle contains React, React DOM and the shared
+setup components; Tailwind produces static CSS during compilation. Both bundles
+retain frozen input custody and closed, separate source allowlists. The setup
+renderer has no Node/Electron imports, external modules, network requests or guest
+runtime. Its eight packaged file names and existing loopback-only CSP stay fixed.
+The exact native window/main-frame checks, original host owner, native account
+consent and fixed action validation still gate every setup operation. After VM
+readiness, the existing Console/guest product UI opens as before. A web visitor
+without the native bridge still receives the normal open/download-app guidance.
+
+```mermaid
+flowchart LR
+  App[Signed installed Host] --> Setup[Bundled shared setup UI]
+  Setup --> Bridge[Fixed native bridge and original-owner checks]
+  Bridge --> VM[Local mini computer]
+  VM --> Product[Existing Console or authenticated guest UI]
+```
 
 For an already enrolled managed host, `pnpm run build:managed` builds the signed
 Host component and `pnpm run deploy:managed-local` installs that prebuilt artifact
