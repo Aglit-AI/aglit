@@ -65,7 +65,10 @@ function inspect(config,owner){
    const workspace=buildWorkspace(config,owner.jobId);directory(workspace.root);
    requireCondition(!fs.existsSync(path.join(workspace.root,'resource-lifecycle.json')),'Resource publication uses are protected');
    const native=bytes(workspace.manifest),job=JSON.parse(native);
-   requireCondition(job.version===2&&job.jobId===owner.jobId&&job.source===owner.sha&&job.ownerPid===p.pid&&job.state==='failed'&&job.finished===true&&Array.isArray(job.children)&&job.children.length===0&&job.buildMode==='host-controller'&&job.outputs===workspace.outputs&&Number.isSafeInteger(job.createdAt)&&job.createdAt>=p.startedAt&&job.createdAt<=owner.failedUpdatedAt,'Original closed failed host build receipt required');
+   // These are all canonical BUILD modes. A closed failed desktop build has
+   // the same runtime-use custody as a host build; resource publication stays
+   // protected above, and fresh authenticated failed-owner authority is required.
+   requireCondition(job.version===2&&job.jobId===owner.jobId&&job.source===owner.sha&&job.ownerPid===p.pid&&job.state==='failed'&&job.finished===true&&Array.isArray(job.children)&&job.children.length===0&&['host-controller','native','managed-shell','managed-runtime'].includes(job.buildMode)&&job.outputs===workspace.outputs&&Number.isSafeInteger(job.createdAt)&&job.createdAt>=p.startedAt&&job.createdAt<=owner.failedUpdatedAt,'Original closed failed build receipt required');
    matches.push({parent:directory(s.parent),source:s.source,sha:s.life.sha,pin,pinSha256:hash(raw),lifecycleSha256:hash(bytes(s.file)),sourceOwnerSha256:hash(markerBytes),manifest:workspace.manifest,manifestSha256:hash(native),pid:p.pid});
   }
  }
