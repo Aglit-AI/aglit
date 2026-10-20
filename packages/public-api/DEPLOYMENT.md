@@ -16,6 +16,13 @@ plain-text, JSON and secret variable count must fit the Free plan's 64-variable 
 Verify the actual deployed count after publication; grouping does not establish the
 remaining request, CPU, KV or Durable Object usage limits.
 
+Customer Host downloads select the public `host-app-release` GitHub assets with
+the grouped `PUBLIC_API_CUSTOMER_RELEASE_STORAGE=github` setting. Desktop has its
+separate `PUBLIC_API_DESKTOP_RELEASE_STORAGE` selector. Keep both grouped keys in
+the HTTP allowlist; setting only the Desktop selector leaves the web Download
+button on its legacy R2 backend. Missing or unqualified GitHub assets still return
+unavailable through the existing receipt and native-package checks.
+
 ```text
 request -> expand public HTTP settings -> KV/CORS/auth middleware -> existing route
 ```
