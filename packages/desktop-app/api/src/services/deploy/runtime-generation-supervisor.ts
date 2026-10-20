@@ -693,20 +693,30 @@ const listListeningPidsForPort = (port: number): number[] => {
 export const isRuntimeGenerationPortAvailable = (port: number, host: string): Promise<boolean> =>
   new Promise(resolve => {
     const server = net.createServer({ pauseOnConnect: true });
+    const sockets = new Set<net.Socket>();
     let settled = false;
-    const finish = (available: boolean) => {
+    const settle = (available: boolean) => {
       if (settled) return;
       settled = true;
       clearTimeout(timeout);
-      server.close(error => resolve(available && !error));
+      resolve(available);
     };
-    const timeout = setTimeout(() => finish(false), 1000);
+    const finish = (available: boolean) => {
+      for (const socket of sockets) socket.destroy();
+      server.close(error => settle(available && !error));
+    };
+    const timeout = setTimeout(() => {
+      finish(false);
+      settle(false);
+    }, 1000);
     timeout.unref?.();
-    server.on('error', () => finish(false));
-    server.once('listening', () => {
-      if (settled) { server.close(); return; }
-      finish(true);
+    server.on('connection', socket => {
+      sockets.add(socket);
+      socket.once('close', () => sockets.delete(socket));
+      socket.destroy();
     });
+    server.on('error', () => finish(false));
+    server.once('listening', () => finish(!settled));
     try {
       server.listen({ port, host, exclusive: true });
     } catch {
