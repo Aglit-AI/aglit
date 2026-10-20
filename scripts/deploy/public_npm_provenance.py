@@ -127,7 +127,7 @@ class Provenance:
                     saved.write(chunk)
             require('sha512-' + base64.b64encode(digest.digest()).decode() == self.sources[key])
             saved.seek(0)
-            files, directories, names = {}, set(), set()
+            files, directories, names, aliases = {}, set(), set(), []
             manifest = None
             with tarfile.open(fileobj=saved, mode='r:gz') as archive:
                 for entry in archive:
@@ -135,10 +135,14 @@ class Provenance:
                     require(self.entries <= self.MAX_ENTRIES and time.monotonic() < self.deadline)
                     path = entry.name.rstrip('/')
                     parts = path.split('/')
-                    require(parts[0] == 'package' and all(part not in ('', '.', '..') for part in parts) and
+                    require(parts[0] == 'package' and all(part not in ('', '..') for part in parts) and
                             not re.search(r'[\x00-\x1f\x7f:\\]', path) and path not in names)
                     names.add(path)
-                    relative = '/'.join(parts[1:])
+                    redundant = '.' in parts
+                    # Public tar aliases grant no new member: a regular-file copy
+                    # must equal a separately present canonical member in full.
+                    require(not redundant or entry.isfile())
+                    relative = '/'.join(part for part in parts[1:] if part != '.')
                     if entry.isdir():
                         directories.add(relative)
                         continue
@@ -152,7 +156,7 @@ class Provenance:
                     body = archive.extractfile(entry)
                     require(body is not None)
                     member_sha256, seen = hashlib.sha256(), 0
-                    captured = bytearray() if relative == 'package.json' and entry.size <= self.MAX_MANIFEST else None
+                    captured = bytearray() if not redundant and relative == 'package.json' and entry.size <= self.MAX_MANIFEST else None
                     with body:
                         while chunk := body.read(1024 * 1024):
                             seen += len(chunk)
@@ -161,12 +165,17 @@ class Provenance:
                             if captured is not None:
                                 captured.extend(chunk)
                     require(seen == entry.size)
+                    if redundant:
+                        aliases.append((relative, (seen, member_sha256.hexdigest())))
+                        require(len(aliases) <= 1024)
+                        continue
                     if captured is not None:
                         manifest = bytes(captured)
                     files[relative] = (seen, member_sha256.hexdigest())
                     for at in range(1, len(parts) - 1):
                         directories.add('/'.join(parts[1:at + 1]))
-            require('package.json' in files)
+            require('package.json' in files and
+                    all(files.get(relative) == observation for relative, observation in aliases))
         result = {'package': package, 'version': version, 'url': url,
                   'integrity': self.sources[key], 'archiveBytes': size,
                   'archiveSha256': archive_sha256.hexdigest(),
