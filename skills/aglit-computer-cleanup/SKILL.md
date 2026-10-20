@@ -885,3 +885,14 @@ remain protected. A loaded job that has closed its listener while draining canno
 supply current-origin policy; only a positively bound native listener can.
 Verify actual old-process closure, removed roots and settled physical free space
 after source integration; a successful new deployment is not retirement proof.
+
+
+A loaded launchd job with KeepAlive=true can restart after a clean SIGTERM exit
+even after launchctl disable. Mike native verification exposed five replacement
+PIDs while the initial graceful-retention loop misreported active drains. New
+model jobs use KeepAlive={SuccessfulExit:false} plus RunAtLoad=true: clean drains
+stay stopped and crashes still restart. Qualify the actual producer XML on native
+launchd, including both clean and abnormal exits, and unload every owned fixture.
+Do not repeatedly signal legacy always-restart jobs or call their restarted PIDs
+a completed drain. Preserve them for separate current/rollback, direct-reference,
+repeated no-connection/no-child and exact occurrence checks before idle retirement.
