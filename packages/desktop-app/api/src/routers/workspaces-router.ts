@@ -5650,18 +5650,9 @@ const ADMIN_ROLE_SET = new Set<NonNullable<CompanyRolePayload['role']>>([
   'organization_admin',
   'team_admin',
 ]);
-const DEMO_WORKSPACE_PUBLISHER_EMAIL = 'allen@aglit.ai';
 
 function isAglitEmployeeEmail(email?: string): boolean {
   return isInternalAdminEmail(email);
-}
-
-function isDemoWorkspacePublisherEmail(email?: string): boolean {
-  const normalized = toOptionalTrimmedString(email);
-  if (!normalized) {
-    return false;
-  }
-  return normalized.toLowerCase() === DEMO_WORKSPACE_PUBLISHER_EMAIL;
 }
 
 function hasAdminRole(roles: CompanyRolePayload[]): boolean {
@@ -5761,7 +5752,7 @@ async function fetchCurrentPublishEligibility(
     };
   }
 
-  if (isAglitEmployeeEmail(userEmail) || isDemoWorkspacePublisherEmail(userEmail)) {
+  if (isAglitEmployeeEmail(userEmail)) {
     return {
       success: true,
       eligible: true,

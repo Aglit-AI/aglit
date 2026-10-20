@@ -318,7 +318,7 @@ paths:
     get:
       operationId: team_management_snapshot
       summary: Read administered teams or monitor managed team access
-      description: Requires the consolidated verified human session or OAuth identity, without impersonation. Accepted team admins see their teams. The backend platform directory monitoring permission, assigned to allen@aglit.ai, additionally permits read-only inspection of every centrally registered managed team and its member email addresses. Monitoring reads are audited in the team policy store. Each team reports canManage from fresh accepted admin membership; monitoring grants no invitations, revocations, agent/device access or email-message access. Customer installations outside the managed catalog are not included.
+      description: Requires the consolidated verified human session or OAuth identity, without impersonation. Accepted team admins see their teams. The backend platform directory monitoring permission additionally permits read-only inspection of every centrally registered managed team and its member email addresses. Monitoring reads are audited in the team policy store. Each team reports canManage from fresh accepted admin membership; monitoring grants no invitations, revocations, agent/device access or email-message access. Customer installations outside the managed catalog are not included.
       responses:
         '200':
           description: Fresh access policies; failed team reads are explicit
