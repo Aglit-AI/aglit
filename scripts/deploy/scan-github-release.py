@@ -25,6 +25,9 @@ _vendor_spec.loader.exec_module(public_vendor)
 _shared_spec = importlib.util.spec_from_file_location('shared_zip', pathlib.Path(__file__).with_name('inspect-shared-release-zip.py'))
 shared_zip = importlib.util.module_from_spec(_shared_spec)
 _shared_spec.loader.exec_module(shared_zip)
+_asar_spec = importlib.util.spec_from_file_location('asar_closed_inventory', pathlib.Path(__file__).with_name('asar-closed-inventory.py'))
+asar_closed = importlib.util.module_from_spec(_asar_spec)
+_asar_spec.loader.exec_module(asar_closed)
 
 MAX_FILE = 2 * 1024**3
 MAX_TOTAL = 16 * 1024**3
@@ -51,6 +54,9 @@ PRIVATE_STATE_NAMES = {
 count = 0
 total = 0
 TARGET_PLATFORM = None
+# Private structural observations; public release receipt remains its closed schema.
+# Header pre-sign metadata is never used as final unpacked-byte authority.
+ASAR_METADATA_OBSERVATIONS = []
 
 class Rejected(Exception):
     pass
@@ -166,7 +172,7 @@ def archive_kind(name):
     need(not lower.endswith(('.7z', '.rar', '.dmg', '.iso', '.vhdx', '.img', '.qcow2', '.asar.gz')), 'unsupported-embedded-archive')
     return None
 
-def inspect_entry(name, stream, length, depth):
+def inspect_entry(name, stream, length, depth, asar_context=None):
     public_path(name)
     if TARGET_PLATFORM == 'mac' and name.startswith('__MACOSX/') and posixpath.basename(name).startswith('._'):
         # A ditto sidecar such as ._app.asar is AppleDouble metadata, not ASAR.
@@ -224,7 +230,7 @@ def inspect_entry(name, stream, length, depth):
             digest = scan_stream(saved, length)
             saved.seek(0)
             if kind == 'asar':
-                inspect_asar(saved, length, depth + 1)
+                inspect_asar(saved, length, depth + 1, name, asar_context)
             elif kind == 'zip':
                 inspect_zip(saved, depth + 1)
             else:
@@ -232,55 +238,34 @@ def inspect_entry(name, stream, length, depth):
             return digest
     return scan_stream(stream, length)
 
-def inspect_asar(stream, length, depth):
-    prefix = stream.read(16)
-    need(len(prefix) == 16, 'asar-header')
-    size_length, header_size, payload_size, json_size = struct.unpack('<IIII', prefix)
-    need(size_length == 4 and 8 <= header_size <= 32 * 1024**2 and payload_size + 4 == header_size and 0 < json_size <= header_size - 8 and 8 + header_size <= length, 'asar-header')
-    raw = stream.read(json_size)
-    def unique_fields(pairs):
-        result = {}
-        for key, value in pairs:
-            need(key not in result, 'asar-header')
-            result[key] = value
-        return result
-    header = json.loads(raw, object_pairs_hook=unique_fields)
-    need(isinstance(header, dict) and set(header) == {'files'}, 'asar-header')
-    base = 8 + header_size
-    seen = set()
-    def visit(files, parent=''):
-        need(isinstance(files, dict), 'asar-header')
-        for leaf, entry in files.items():
-            need(isinstance(leaf, str) and '/' not in leaf and isinstance(entry, dict), 'asar-header')
-            name = member_name(parent + leaf, seen)
-            if 'files' in entry:
-                visit(entry['files'], name + '/')
-            elif 'link' in entry:
-                public_path(entry['link'])
-            elif entry.get('unpacked'):
-                # Its physical file is inspected separately in the outer ZIP.
-                need(type(entry.get('size')) is int and 0 <= entry['size'] <= MAX_FILE, 'asar-unpacked')
-            else:
-                size = entry.get('size')
-                offset = entry.get('offset')
-                need(type(size) is int and 0 <= size <= MAX_FILE and isinstance(offset, str) and re.fullmatch(r'[0-9]{1,20}', offset), 'asar-entry')
-                start = base + int(offset)
-                need(base <= start <= length and start + size <= length, 'asar-entry')
-                stream.seek(start)
-                # Bound this view to one entry; adjacent content cannot be read.
-                with tempfile.TemporaryFile() as part:
-                    remaining = size
-                    while remaining:
-                        data = stream.read(min(1024 * 1024, remaining))
-                        need(data, 'asar-entry')
-                        part.write(data)
-                        remaining -= len(data)
-                    part.seek(0)
-                    inspect_entry(name, part, size, depth)
-    visit(header['files'])
+def inspect_asar(stream, length, depth, name=None, context=None):
+    base, nodes, header_sha256 = asar_closed.read_inventory(stream, length, need, member_name, public_path, MAX_FILE, MAX_ENTRIES)
+    if any(node['kind'] == 'unpacked' or node['kind'] == 'link' and node['unpacked'] for node in nodes.values()):
+        need(name is not None and context is not None, 'asar-unpacked-inventory-required')
+        context['archives'].append((name, nodes, header_sha256))
+    for member, node in nodes.items():
+        if node['kind'] != 'packed':
+            continue
+        size = node['size']
+        stream.seek(base + node['offset'])
+        # Keep every logical member's existing privacy/provenance scan, even
+        # when the pinned ASAR writer deduplicates two exact payload ranges.
+        with tempfile.TemporaryFile() as part:
+            reader = asar_closed.MemberReader(stream, size, need)
+            remaining = size
+            while remaining:
+                data = reader.read(min(1024 * 1024, remaining))
+                need(data, 'asar-entry')
+                part.write(data)
+                remaining -= len(data)
+            asar_closed.match_integrity(node['integrity'], reader.observation(), need)
+            part.seek(0)
+            inspect_entry(member, part, size, depth)
+
 
 def inspect_zip(stream, depth=0):
     inventory = {}
+    context = {'archives': [], 'physical': {}}
     seen = set()
     with zipfile.ZipFile(stream) as archive:
         entries = archive.infolist()
@@ -289,6 +274,7 @@ def inspect_zip(stream, depth=0):
             name = member_name(entry.filename, seen)
             need(name not in inventory and not entry.flag_bits & 1, 'zip-inventory')
             if entry.is_dir():
+                context['physical'][name.rstrip('/')] = {'kind': 'directory'}
                 continue
             mode = entry.external_attr >> 16
             with archive.open(entry) as data:
@@ -300,8 +286,12 @@ def inspect_zip(stream, depth=0):
                     public_path(resolved)
                     scan_stream(io.BytesIO(target.encode()), len(target.encode()))
                     inventory[name] = ['link', target]
+                    context['physical'][name] = {'kind': 'link', 'target': target}
                 else:
-                    inventory[name] = ['file', inspect_entry(name, data, entry.file_size, depth)]
+                    reader = asar_closed.MemberReader(data, entry.file_size, need)
+                    inventory[name] = ['file', inspect_entry(name, reader, entry.file_size, depth, context)]
+                    context['physical'][name] = reader.observation()
+    ASAR_METADATA_OBSERVATIONS.extend(asar_closed.verify_unpacked(context['archives'], context['physical'], need))
     return inventory
 
 def inspect_tar(stream, depth):
@@ -319,6 +309,7 @@ def inspect_tar(stream, depth):
 
 def directory_inventory(root, prefix=''):
     inventory = {}
+    context = {'archives': [], 'physical': {}}
     seen = set()
     def unreadable(_error):
         raise Rejected('unreadable-native-resource')
@@ -331,11 +322,27 @@ def directory_inventory(root, prefix=''):
                 need(not os.path.isabs(target) and file.resolve().is_relative_to(root.resolve()), 'native-link')
                 scan_stream(io.BytesIO(target.encode()), len(target.encode()))
                 inventory[name] = ['link', target]
+                context['physical'][name] = {'kind': 'link', 'target': target}
             elif file.is_file():
-                with file.open('rb') as data:
-                    inventory[name] = ['file', inspect_entry(name, data, file.stat().st_size, 0)]
+                before = file.lstat()
+                need(stat.S_ISREG(before.st_mode) and before.st_nlink == 1 and
+                     file.resolve().is_relative_to(root.resolve()), 'asar-native-member')
+                descriptor = os.open(file, os.O_RDONLY | getattr(os, 'O_NOFOLLOW', 0) | getattr(os, 'O_BINARY', 0))
+                with os.fdopen(descriptor, 'rb') as data:
+                    held = os.fstat(data.fileno())
+                    identity = lambda value: (value.st_dev, value.st_ino, value.st_size, value.st_mtime_ns, value.st_nlink)
+                    stamp = lambda value: (*identity(value), value.st_ctime_ns, value.st_mode)
+                    need(stat.S_ISREG(held.st_mode) and identity(before) == identity(held), 'asar-native-member')
+                    reader = asar_closed.MemberReader(data, held.st_size, need)
+                    inventory[name] = ['file', inspect_entry(name, reader, held.st_size, 0, context)]
+                    context['physical'][name] = reader.observation()
+                    # Windows3.14 exposes different ctime/mode projections for
+                    # lstat and fstat; each API's full observation must stay exact.
+                    need(stamp(before) == stamp(file.lstat()) and stamp(held) == stamp(os.fstat(data.fileno())), 'asar-native-member-changed')
             else:
                 need(file.is_dir(), 'native-special-file')
+                context['physical'][name] = {'kind': 'directory'}
+    ASAR_METADATA_OBSERVATIONS.extend(asar_closed.verify_unpacked(context['archives'], context['physical'], need))
     return inventory
 
 def inspect_mac(installer, zipped, package):
