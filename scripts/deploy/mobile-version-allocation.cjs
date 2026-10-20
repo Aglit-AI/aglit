@@ -6,6 +6,20 @@ const files=require('./package-receipt-files.cjs');
 const policy=require('./mobile-release-version.cjs');
 const {readReleaseWindow,compareVersion}=require('./ios-release-window.cjs');
 const {createAppleReadClient}=require('./pipeline-mobile-stores.cjs');
+function operatorRoot(root){
+ // Native package worktrees carry root release helpers, not the controller app.
+ // Read its existing private binding without loading command/capacity machinery.
+ const explicit=process.env.AGLIT_PIPELINE_RUNNER_CONFIG;
+ const file=explicit||path.join(os.homedir(),'.aglit-ai/pipeline/config.json');
+ if(!path.isAbsolute(file))throw Error('Absolute existing mobile operator configuration required');
+ const held=files.read(file);
+ if(!held){if(explicit)throw Error('Existing mobile operator configuration unavailable');return root;}
+ let config;try{config=JSON.parse(held.bytes);}catch{throw Error('Existing mobile operator configuration invalid');}
+ if(!config||typeof config!=='object'||Array.isArray(config))throw Error('Existing mobile operator configuration invalid');
+ const selected=config.operatorConfigRoot??config.repo??root;
+ if(typeof selected!=='string'||!path.isAbsolute(selected)||path.normalize(selected)!==selected)throw Error('Absolute original mobile operator root required');
+ files.directory(selected);files.unchanged(file,held);return selected;
+}
 async function allocateMobileVersion(root,source,platform){
  const continuous=process.env.AGLIT_PACKAGE_CD_SOURCE_COMMIT!==undefined;
  if(continuous&&process.env.AGLIT_PACKAGE_CD_SOURCE_COMMIT!==source)throw Error('Mobile allocation source differs');
@@ -19,8 +33,7 @@ async function allocateMobileVersion(root,source,platform){
  const policyVersion=policy.mobileVersion(root,source,continuous);
  let baseline=null;
  if(platform==='ios'){
-  const config=require('../../packages/pipeline-app/scripts/package-cd-storage.cjs').configuration(root,path.join(os.homedir(),'.aglit-ai/package-cd/state'));
-  const window=await readReleaseWindow(createAppleReadClient(config.operatorConfigRoot??config.repo??root));
+  const window=await readReleaseWindow(createAppleReadClient(operatorRoot(root)));
   if(!window.eligible)throw Error('Existing App Store release must finish before a new mobile build');
   baseline=window.baseline;
  }
