@@ -214,6 +214,15 @@ forced group shutdown or unconfirmed native child closure. Verify a fresh actual
 `package-cd-disk-reserve-v1` admission event and original-host counter; a source
 merge or an older process with updated files on disk does not prove adoption.
 
+Native mobile archive assembly is another copy producer. A reusable compiler
+cache does not share the exported app and debug-symbol bundles when the assembler
+uses plain Node copies. Use the admitted iOS-product profile of the native
+`COPYFILE_CLONE_FORCE` engine; keep controller admission and the caller's device,
+bundle/version and existing-output checks intact. Qualify the actual assembler's
+private allocation, metadata and copied bytes. Historical debug symbols need
+separate byte/UUID-preserving sharing; a reserved output marker grants no
+publication cleanup authority.
+
 Storage fixes must cover the existing pool and the installed writers together.
 A new target/ABI, source SHA, dependency protocol or artifact root must not create
 an unbounded replacement pool while leaving the previous pool outside retention.
