@@ -12,7 +12,7 @@ import { pipeline } from 'node:stream/promises';
 import log from 'electron-log/main';
 import { createPublicApiClient, type PublicApiRouteOutput } from '@aglit-ai/public-api-client';
 import { NodeHttpExecutor } from './node-http-executor';
-import { DESKTOP_RELEASE_REPO, desktopReleaseAssetUrl, publicDesktopRelease } from './public-desktop-release';
+import { DESKTOP_RELEASE_REPO, desktopReleaseAssetUrl, publicDesktopRelease, assertInspectedDesktopUpdate } from './public-desktop-release';
 import type { ReleaseReceipt } from '../../../../../../scripts/deploy/github-package-contract.cjs';
 import { FileStorageManager } from './file-storage-manager';
 import { OAuthStorageHelper, type UnifiedOAuthStorage } from './oauth-storage-schema';
@@ -70,6 +70,10 @@ export class AutoUpdaterService extends EventEmitter {
   private customFeedActive = false;
   private publicGithubFeedActive = false;
   private publicReleaseReceipt: ReleaseReceipt | null = null;
+  private publicCheckReceipt: ReleaseReceipt | null = null;
+  private publicAvailableReceipt: ReleaseReceipt | null = null;
+  private publicDownloadReceipt: ReleaseReceipt | null = null;
+  private publicVerifiedDownload: {file:string;receipt:ReleaseReceipt} | null = null;
   private updateCheckTimer: NodeJS.Timeout | null = null;
   private availableVersion: string | null = null;
   private availableUpdateInfo: UpdateInfo | null = null;
@@ -716,15 +720,17 @@ export class AutoUpdaterService extends EventEmitter {
   }
 
   private async checkForUpdatesWithRetry(contextLabel: string): Promise<void> {
+    const receipt = this.publicCheckReceipt;
     const attempts = this.getUpdateCheckAttempts();
     let lastError: Error | null = null;
 
     for (let attemptIndex = 0; attemptIndex < attempts.length; attemptIndex += 1) {
       const attempt = attempts[attemptIndex];
       try {
-        await this.runWithHttpExecutor(attempt.useNodeExecutor ? this.nodeHttpExecutor : null, () =>
+        const result = await this.runWithHttpExecutor(attempt.useNodeExecutor ? this.nodeHttpExecutor : null, () =>
           autoUpdater.checkForUpdates()
         );
+        if (this.publicGithubFeedActive) assertInspectedDesktopUpdate(result?.updateInfo, receipt);
         return;
       } catch (error) {
         const normalizedError = this.toError(error);
@@ -932,6 +938,22 @@ export class AutoUpdaterService extends EventEmitter {
     return null;
   }
 
+  private verifyInspectedDesktopFile(file:unknown, receipt:ReleaseReceipt|null):string {
+    const asset = receipt?.assets[receipt.platform === 'mac' ? 1 : 0];
+    const canonical = (value:string) => process.platform === 'win32' ? value.toLowerCase() : value;
+    if (!asset || typeof file !== 'string' || !path.isAbsolute(file) || canonical(fs.realpathSync(file)) !== canonical(file)) throw new Error('Actual inspected update file required.');
+    const fd = fs.openSync(file, fs.constants.O_RDONLY | (fs.constants.O_NOFOLLOW || 0));
+    const same = (a:fs.Stats,b:fs.Stats) => ['dev','ino','size','mtimeMs','ctimeMs'].every(key => a[key as keyof fs.Stats] === b[key as keyof fs.Stats]);
+    try {
+      const before = fs.fstatSync(fd), named = fs.lstatSync(file), sha256 = crypto.createHash('sha256'), sha512 = crypto.createHash('sha512');
+      if (!before.isFile() || named.isSymbolicLink() || before.nlink !== 1 || before.size !== asset.size || !same(before,named)) throw new Error('Actual update size/custody differs from its receipt.');
+      const buffer = Buffer.alloc(128 * 1024); let count, total = 0;
+      while ((count = fs.readSync(fd,buffer,0,buffer.length,null))) { total += count; if (total > asset.size) throw new Error('Actual update exceeds its inspected size.'); sha256.update(buffer.subarray(0,count)); sha512.update(buffer.subarray(0,count)); }
+      if (!same(before,fs.fstatSync(fd)) || !same(before,fs.lstatSync(file)) || canonical(fs.realpathSync(file)) !== canonical(file) || total !== asset.size || sha256.digest('hex') !== asset.sha256 || sha512.digest('base64') !== asset.sha512) throw new Error('Actual downloaded update differs from its inspection receipt.');
+      return file;
+    } finally { fs.closeSync(fd); }
+  }
+
   private registerAutoUpdaterEvents(): void {
     if (this.autoUpdaterEventsRegistered) {
       return;
@@ -944,17 +966,28 @@ export class AutoUpdaterService extends EventEmitter {
     });
 
     autoUpdater.on('update-available', info => {
+      if (this.publicGithubFeedActive) {
+        try { assertInspectedDesktopUpdate(info, this.publicCheckReceipt); }
+        catch (error) { autoUpdater.autoInstallOnAppQuit = false; this.emitUpdateError(this.toError(error)); return; }
+        this.publicAvailableReceipt = this.publicCheckReceipt;
+        this.publicVerifiedDownload = null;
+        autoUpdater.autoInstallOnAppQuit = false;
+      }
       this.availableUpdateInfo = info;
       this.availableUpdateSizeBytes = this.extractUpdateSizeBytes(info);
       this.emitUpdateAvailable(info);
 
-      if (process.env.AGLIT_AUTOUPDATE_DEBUG_AUTO_DOWNLOAD === '1') {
+      if (process.env.AGLIT_AUTOUPDATE_DEBUG_AUTO_DOWNLOAD === '1' && (!this.publicGithubFeedActive || !this.isDownloadingUpdate)) {
         console.log('🧪 [AutoUpdater] Auto-downloading update for debug verification');
         void this.downloadUpdate();
       }
     });
 
     autoUpdater.on('update-not-available', info => {
+      if (this.publicGithubFeedActive) {
+        try { assertInspectedDesktopUpdate(info, this.publicCheckReceipt); }
+        catch (error) { this.emitUpdateError(this.toError(error)); return; }
+      }
       this.availableUpdateInfo = null;
       this.availableUpdateSizeBytes = null;
       this.emitUpdateNotAvailable(info);
@@ -984,6 +1017,23 @@ export class AutoUpdaterService extends EventEmitter {
     });
 
     autoUpdater.on('update-downloaded', info => {
+      if (this.publicGithubFeedActive) {
+        // This listener must finish verification synchronously: the native
+        // updater can register/install-on-quit immediately after emit returns.
+        try {
+          const receipt = this.publicDownloadReceipt;
+          assertInspectedDesktopUpdate(info, receipt);
+          const file = this.verifyInspectedDesktopFile((info as {downloadedFile?:unknown}).downloadedFile, receipt);
+          this.publicVerifiedDownload = {file,receipt:receipt!};
+          autoUpdater.autoInstallOnAppQuit = !this.isWindowsGenerationRuntimeUpdate();
+        } catch (error) {
+          this.publicVerifiedDownload = null;
+          autoUpdater.autoInstallOnAppQuit = false;
+          this.updateDownloaded = false;
+          this.emitUpdateError(this.toError(error));
+          return;
+        }
+      }
       console.log('✅ Update downloaded, ready to install:', info.version);
       console.log(`📋 Auto-install setting: ${this.autoInstallAfterDownload}`);
       // Keep installer cache pinned to the currently installed app version.
@@ -2147,6 +2197,7 @@ export class AutoUpdaterService extends EventEmitter {
       return;
     }
 
+    if (this.publicGithubFeedActive && this.publicDownloadReceipt && this.isDownloadingUpdate) return;
     if (this.isChecking) {
       console.log('⏳ Already checking for updates...');
       return;
@@ -2156,6 +2207,7 @@ export class AutoUpdaterService extends EventEmitter {
     if (this.publicGithubFeedActive) {
       try {
         publicMetadata = await this.fetchSecureReleaseMetadata();
+        this.publicCheckReceipt = this.publicReleaseReceipt;
         // Continue polling while an update waits to install. Keep that staged
         // version intact unless the public receipt offers a newer version.
         if (this.updateDownloaded && this.availableVersion && publicMetadata &&
@@ -2193,6 +2245,10 @@ export class AutoUpdaterService extends EventEmitter {
   }
 
   public async downloadUpdate(options?: { isRetry?: boolean }): Promise<void> {
+    if (this.publicGithubFeedActive && !options?.isRetry) {
+      if (this.publicDownloadReceipt && this.isDownloadingUpdate) return;
+      this.publicDownloadReceipt = null;
+    }
     if (!this.autoUpdaterEnabled) {
       console.log('🔧 Auto-updater not enabled; skipping download.');
       return;
@@ -2237,13 +2293,23 @@ export class AutoUpdaterService extends EventEmitter {
       }
     }
 
+    if (this.publicGithubFeedActive) {
+      try { assertInspectedDesktopUpdate(this.availableUpdateInfo, this.publicAvailableReceipt); }
+      catch (error) { this.emitUpdateError(this.toError(error)); return; }
+    }
     this.configureWindowsDifferentialDownload();
 
     if (!this.shouldAllowAutoDownload()) {
+      this.isDownloadingUpdate = false;
       await this.showManualDownloadDialog();
       return;
     }
 
+    if (this.publicGithubFeedActive) {
+      this.publicDownloadReceipt = this.publicAvailableReceipt;
+      this.publicVerifiedDownload = null;
+      autoUpdater.autoInstallOnAppQuit = false;
+    }
     try {
       this.applyBlockmapBaseUrlOverride();
       const useNodeExecutor = this.shouldUseNodeHttpExecutor();
@@ -2281,6 +2347,13 @@ export class AutoUpdaterService extends EventEmitter {
       return false;
     }
 
+    if (this.publicGithubFeedActive && !this.isManagedSupervisedRuntimeUpdate()) {
+      try {
+        const verified = this.publicVerifiedDownload;
+        if (!verified) throw new Error('Actual inspected update download is not ready.');
+        this.verifyInspectedDesktopFile(verified.file, verified.receipt);
+      } catch (error) { autoUpdater.autoInstallOnAppQuit = false; this.updateDownloaded = false; this.emitUpdateError(this.toError(error)); return false; }
+    }
     if (this.isWindowsGenerationRuntimeUpdate()) {
       this.emitUpdateError(new Error('Verified update is downloaded. This Windows guest generation requires activation by its native installation owner.'));
       return false;
