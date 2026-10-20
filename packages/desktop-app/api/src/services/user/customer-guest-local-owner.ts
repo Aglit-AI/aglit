@@ -4,7 +4,7 @@ import os from 'node:os';
 import { execFileSync } from 'node:child_process';
 
 import { readCustomerWindowsGuestLocalOwner, type CustomerWindowsGuestLocalOwner } from './customer-windows-guest-local-owner';
-import {customerWindowsPreservedRootAgentId} from '../../../../../host-setup-shared/src/contracts/customer-windows-configured-agent';
+import type {customerWindowsPreservedRootAgentId} from '../../../../../host-setup-shared/src/contracts/customer-windows-configured-agent';
 
 export interface CustomerMacGuestLocalOwner {
   kind: 'customer-local-guest-owner-v1';
@@ -16,6 +16,9 @@ export interface CustomerMacGuestLocalOwner {
 }
 export type CustomerGuestLocalOwner = CustomerMacGuestLocalOwner | CustomerWindowsGuestLocalOwner;
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
+// Type-join the native contract without introducing a shared runtime dependency
+// into the separately transpiled desktop API layout.
+const preservedWindowsRootId: typeof customerWindowsPreservedRootAgentId = 'root-agent';
 
 /** Private native enrollment, never a request field, claimed email or backend role. */
 export function readCustomerGuestLocalOwner(): Readonly<CustomerGuestLocalOwner> | null {
@@ -69,7 +72,7 @@ export function matchesCustomerGuestLocalConfigurationReceipt(value: unknown, ow
   if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
   const receipt = value as Record<string, unknown>;
   if (typeof receipt.agentId !== 'string' || !(uuid.test(receipt.agentId) ||
-      owner.kind === 'customer-windows-local-guest-owner-v1' && receipt.agentId === customerWindowsPreservedRootAgentId)) return false;
+      owner.kind === 'customer-windows-local-guest-owner-v1' && receipt.agentId === preservedWindowsRootId)) return false;
   const expected = customerGuestLocalConfigurationReceipt(owner, receipt.agentId);
   return Object.keys(receipt).sort().join(',') === Object.keys(expected).sort().join(',') &&
     Object.entries(expected).every(([key, field]) => receipt[key] === field);
