@@ -693,6 +693,10 @@ def inspect_entry(name, stream, length, depth, asar_context=None):
     stream = PrefixedReader(prefix, stream)
     try:
         kind = archive_kind(name, prefix, length)
+        # Generic nested archives do not prove complete compressed-byte or tar
+        # metadata coverage. Keep them private unless exact immutable upstream
+        # bytes are independently proved below. Closed ASAR coverage is separate.
+        need(kind not in ('zip', 'tar'), 'unsupported-embedded-archive')
     except Rejected as error:
         # Existing public npm authority proves the complete immutable member;
         # neither a package name nor a clean scan of compressed bytes suffices.
@@ -713,19 +717,12 @@ def inspect_entry(name, stream, length, depth, asar_context=None):
                 saved.write(data)
             need(copied == length, 'archive-size')
             saved.seek(0)
-            if kind == 'asar':
-                spans = inspect_asar(saved, length, depth + 1, name, asar_context)
-                saved.seek(0)
-                digest = scan_stream(saved, length, public_ranges=spans)
-                if TARGET_PLATFORM == 'win' and asar_context is not None:
-                    asar_context['windows_electron'].observe_asar(name, saved, length, digest)
-            else:
-                digest = scan_stream(saved, length)
-                saved.seek(0)
-                if kind == 'zip':
-                    inspect_zip(saved, depth + 1)
-                else:
-                    inspect_tar(saved, depth + 1)
+            need(kind == 'asar', 'unsupported-embedded-archive')
+            spans = inspect_asar(saved, length, depth + 1, name, asar_context)
+            saved.seek(0)
+            digest = scan_stream(saved, length, public_ranges=spans)
+            if TARGET_PLATFORM == 'win' and asar_context is not None:
+                asar_context['windows_electron'].observe_asar(name, saved, length, digest)
             if public_name_reason(name):
                 require_exact_public_file(name, length, digest, public_name_reason(name))
             return digest
@@ -875,23 +872,6 @@ def inspect_zip(stream, depth=0):
         if context['windows_electron'] is not None:
             context['windows_electron'].close()
 
-
-def inspect_tar(stream, depth):
-    seen = set()
-    physical = {}
-    with tarfile.open(fileobj=stream, mode='r:*') as archive:
-        for entry in archive:
-            member_name(entry.name, seen)
-            if entry.isdir():
-                physical[entry.name.rstrip('/')] = {'kind': 'directory'}
-                continue
-            need(entry.isfile(), 'embedded-tar-link')
-            data = archive.extractfile(entry)
-            need(data is not None, 'tar-entry')
-            with data:
-                digest = inspect_entry(entry.name, data, entry.size, depth)
-                physical[entry.name] = {'kind': 'file', 'size': entry.size, 'sha256': digest}
-    verify_public_directories(physical)
 
 def directory_inventory(root, prefix=''):
     inventory = {}
