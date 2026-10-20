@@ -15,7 +15,8 @@
     "modelExecution",
     "setupAuthentication",
     "hostTaskRuntime",
-    "setupSource"
+    "setupSource",
+    "hostUpdateProtocol"
   ],
   "properties": {
     "kind": {
@@ -52,6 +53,9 @@
     },
     "setupSource": {
       "const": "official-vendor-image"
+    },
+    "hostUpdateProtocol": {
+      "const": "warm-generation-v2"
     }
   }
 }

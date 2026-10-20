@@ -8,6 +8,11 @@ The installed controller owns the pinned official image selection and local
 bootstrap. Existing v1 factory packages and managed existing-VM packages retain
 their original contracts.
 
+The vendor entry requires `hostUpdateProtocol: "warm-generation-v2"`, matching
+the separate vendor generation protocol. Release inspection reads that marker
+from the signed app before issuing the release receipt. The v2 protocol is
+accepted only for Mac Host releases; factory and Windows releases keep v1.
+
 Four genuine inputs are required:
 
 - `AGLIT_CUSTOMER_GUEST_BASELINE_MANIFEST`

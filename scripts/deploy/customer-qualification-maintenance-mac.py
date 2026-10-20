@@ -269,7 +269,8 @@ def app_admission(app, source, candidate=None):
                     'runtimeMode': 'production', 'managedIdentity': False,
                     'anywhereAccessDefault': False, 'guestActivationDefault': False,
                     'modelExecution': 'guest', 'setupAuthentication': 'native-local-os-owner',
-                    'hostTaskRuntime': False, 'setupSource': 'official-vendor-image'}
+                    'hostTaskRuntime': False, 'setupSource': 'official-vendor-image',
+                    'hostUpdateProtocol': 'warm-generation-v2'}
         closed(entry, set(expected) | {'sourceCommit', 'version'})
         need(all(type(entry[key]) is type(value) and entry[key] == value
                  for key, value in expected.items()) and

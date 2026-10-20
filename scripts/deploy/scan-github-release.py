@@ -1142,7 +1142,8 @@ def main():
                         'runtimeMode': 'production', 'managedIdentity': False,
                         'anywhereAccessDefault': False, 'guestActivationDefault': False,
                         'modelExecution': 'guest', 'setupAuthentication': 'native-local-os-owner',
-                        'hostTaskRuntime': False, 'setupSource': 'official-vendor-image'}
+                        'hostTaskRuntime': False, 'setupSource': 'official-vendor-image',
+                        'hostUpdateProtocol': 'warm-generation-v2'}
             need(platform == 'mac' and set(entry) == set(expected) | {'sourceCommit', 'version'} and
                  all(type(entry[key]) is type(value) and entry[key] == value
                      for key, value in expected.items()) and
@@ -1150,6 +1151,7 @@ def main():
                  'fresh-host-source-binding')
         else:
             need(entry.get('sourceCommit') == source and entry.get('version') == version and entry.get('kind') == 'aglit-customer-controller-entry-v1' and entry.get('hostUpdateProtocol') == 'warm-generation-v1' and 'buildFlavor' not in entry, 'fresh-host-source-binding')
+        host_update_protocol = entry['hostUpdateProtocol']
     else:
         need(not any(name.endswith('/customer-host-entry.json') for name in inventory), 'desktop-package-binding')
         marker = ('Aglit AI.app/Contents/Resources/' if platform == 'mac' else 'resources/') + 'app.asar.unpacked/dist-electron/desktop-app/build-info.json'
@@ -1194,7 +1196,7 @@ def main():
     if package == 'host-app':
         # Legacy closed receipt parsers reject this field before download/apply.
         # The exact signed package marker above must advertise the same protocol.
-        receipt['hostUpdateProtocol'] = 'warm-generation-v1'
+        receipt['hostUpdateProtocol'] = host_update_protocol
     if platform == 'win':
         if allow_unsigned:
             receipt['windowsSigningPolicy'] = 'unsigned-user-accepted'

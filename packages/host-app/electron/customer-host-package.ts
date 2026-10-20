@@ -106,14 +106,14 @@ export function isCustomerHostPackage(runtime: {
     // owner, device, guest, inference or publishing authority.
     if(Object.hasOwn(entry??{},'buildFlavor')&&entry.buildFlavor!=='managed-existing-vm')return false;
     const vendor = entry?.kind === 'aglit-customer-controller-entry-v2';
-    if (vendor && (entry.setupSource !== 'official-vendor-image' || Object.hasOwn(entry, 'buildFlavor'))) return false;
+    if (vendor && (runtime.platform !== 'darwin' || entry.setupSource !== 'official-vendor-image' || Object.hasOwn(entry, 'buildFlavor'))) return false;
     const expected: Record<string, unknown> = entry?.kind === 'aglit-customer-controller-entry-v1' || vendor ? {
       ...(entry.buildFlavor==='managed-existing-vm'?{buildFlavor:'managed-existing-vm'}:{}),
       ...(vendor ? { setupSource: 'official-vendor-image' } : {}),
       kind: vendor ? 'aglit-customer-controller-entry-v2' : 'aglit-customer-controller-entry-v1', runtimeMode: 'production', managedIdentity: false,
       anywhereAccessDefault: false, guestActivationDefault: false, modelExecution: 'guest',
       setupAuthentication: 'native-local-os-owner', hostTaskRuntime: false,
-      ...(vendor ? {} : { hostUpdateProtocol: 'warm-generation-v1' }),
+      hostUpdateProtocol: vendor ? 'warm-generation-v2' : 'warm-generation-v1',
     } : {
       kind: 'aglit-customer-host-entry', runtimeMode: 'production', managedIdentity: false,
       anywhereAccessDefault: false, guestActivationDefault: false, hostLeaseMounted: true,

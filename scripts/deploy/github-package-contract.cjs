@@ -34,7 +34,8 @@ function releaseAssetNames(version,platform,packageName){
 function parseReceipt(value){
  if(!fields(value,receiptSchema))throw Error('closed-inspection-receipt');
  const windowsHost=value.package==='host-app'&&value.platform==='win',unsigned=value.windowsSigningPolicy==='unsigned-user-accepted';
- if((value.package==='host-app'?value.hostUpdateProtocol!=='warm-generation-v1':Object.hasOwn(value,'hostUpdateProtocol'))||unsigned&&value.platform!=='win'||Object.hasOwn(value,'publisher')!==(windowsHost&&!unsigned)||JSON.stringify(value.assets.map(a=>a.name))!==JSON.stringify(assetNames(value.version,value.platform,value.package)))throw Error('closed-inspection-receipt');
+ const hostProtocol=value.hostUpdateProtocol==='warm-generation-v1'||value.platform==='mac'&&value.hostUpdateProtocol==='warm-generation-v2';
+ if((value.package==='host-app'?!hostProtocol:Object.hasOwn(value,'hostUpdateProtocol'))||unsigned&&value.platform!=='win'||Object.hasOwn(value,'publisher')!==(windowsHost&&!unsigned)||JSON.stringify(value.assets.map(a=>a.name))!==JSON.stringify(assetNames(value.version,value.platform,value.package)))throw Error('closed-inspection-receipt');
  for(const row of value.assets)Object.freeze(row);Object.freeze(value.assets);if(value.publisher)Object.freeze(value.publisher);return Object.freeze(value);
 }
 function updater(receipt,assetPath=name=>name){
