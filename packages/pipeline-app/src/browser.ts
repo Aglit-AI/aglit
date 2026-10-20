@@ -54,16 +54,23 @@ export function pipelineBrowser(cleanupCompleted: PipelineCleanupCompleted, inde
   async function command(body:Record<string,unknown>){await api('command',{...body,requestId:crypto.randomUUID()});await refresh();}
   type Snapshot=components['schemas']['PipelineSnapshot'];
   type PackageReport=components['schemas']['PipelinePackageCdReport'];
-  let currentReport:PackageReport|null=null,currentReportAvailable=false;
+  type GateState=components['schemas']['PipelinePackageCdGateState'];
+  let currentReport:PackageReport|null=null,currentReportAvailable=false,currentReportKey='';
+  let currentGates:GateState[]=[];
+  const requestedGates=new Map<string,GateState>();
+  const gateId=(gate:Pick<GateState,'targetId'|'stage'>)=>currentReportKey+':'+gate.targetId+':'+gate.stage;
   const selectedPage=()=>pageRoutes.find(page=>cleanPaths?page.path===location.pathname:page.name===location.hash.slice(1));
   const currentCd=(packageName?:string,targetId?:string)=>{
     const age=currentReport?Date.now()-Date.parse(currentReport.reportedAt):Infinity;
     const fresh=currentReportAvailable&&age>=0&&age<=Math.max(120000,(currentReport?.intervalSeconds??30)*3000);
     const targets=currentReport?.targets.filter(target=>target.packageName===packageName&&(!targetId||target.id===targetId))??[];
-    const failed=fresh&&targets.some(target=>['build-failed','attention'].includes(target.phase));
-    const running=fresh&&targets.some(target=>['building','deploying','ready'].includes(target.phase));
-    const deployed=fresh&&targets.length>0&&targets.every(target=>target.phase==='idle'&&target.deployedCommit);
-    return {label:failed?'Blocked':running?'In progress':deployed?'Deployed':'Unknown',className:failed?'blocked':running?'running':deployed?'good':'',title:!targets.length?'No current package queue report for this package.':!fresh?'Last reported status; current progress is unknown.':targets.map(target=>target.id+' · '+target.phase+(target.stage?' · '+target.stage:'')).join('\n')};
+    const gates=currentGates.filter(gate=>targets.some(target=>target.id===gate.targetId));
+    const disabled=currentReportAvailable&&gates.some(gate=>gate.available&&gate.value?.enabled===false);
+    const unknown=gates.some(gate=>!gate.available)||targets.some(target=>target.phase==='waiting'||target.gateObservations?.some(gate=>gate.enabled===undefined));
+    const failed=disabled||fresh&&targets.some(target=>['build-failed','attention'].includes(target.phase));
+    const running=fresh&&targets.some(target=>['building','deploying','ready','paused','waiting'].includes(target.phase));
+    const deployed=fresh&&!unknown&&targets.length>0&&targets.every(target=>target.phase==='idle'&&target.deployedCommit);
+    return {label:failed?'Blocked':unknown?'Unknown':running?'In progress':deployed?'Deployed':'Unknown',className:failed?'blocked':!unknown&&running?'running':deployed?'good':'',title:disabled?'Saved stage progression is disabled. A running command is not cancelled; see runner observation below.':!targets.length?'No current package queue report for this package.':!fresh?'Last reported status; current progress is unknown.':targets.map(target=>target.id+' · '+target.phase+(target.stage?' · '+target.stage:'')).join('\n')};
   };
   function renderCurrentReport(){
     const root=document.querySelector('#package-cd');if(!root||!pageVisible())return;
@@ -77,8 +84,21 @@ export function pipelineBrowser(cleanupCompleted: PipelineCleanupCompleted, inde
       const row=element('article',undefined,'resource'),cd=currentCd(target.packageName,target.id);
       append(row,element('strong',target.packageName),statusBadge(cd.label,'status '+cd.className),element('p',(fresh?'':'Last reported · ')+target.phase+(target.stage?' · '+target.stage:'')),element('p','Source · '+(target.sourceCommit?.slice(0,12)||'Unknown')+' · Last deployed · '+(target.deployedCommit?.slice(0,12)||'Unknown'),'mono'));
       if(target.completedAt)append(row,element('small','Last deployment completed '+new Date(target.completedAt).toLocaleString()));
+      for(const stage of target.stages||[]){
+        const setting=currentGates.find(gate=>gate.targetId===target.id&&gate.stage===stage),value=setting?.value,observed=target.gateObservations?.find(gate=>gate.stage===stage);
+        const gateRow=element('div',undefined,'workflow-row');
+        append(gateRow,element('span',(stage==='default'?'Deployment':stage)+' progression · '+(setting?.available&&value?(value.revision===0?'Enabled by default · no saved setting':(value.enabled?'Enabled':'Blocked')+' · requested revision '+value.revision):'Unknown')));
+        const toggle=button(value?.enabled===false?'Enable progression':'Disable progression',async()=>{
+          if(!setting?.available||!value)throw Error('Refresh the current progression setting before editing.');
+          const saved=await api('packageCdGate',{key:currentReportKey,targetId:target.id,stage,expectedRevision:value.revision,enabled:!value.enabled}) as GateState;
+          requestedGates.set(gateId(saved),saved);currentGates=currentGates.map(gate=>gate.targetId===saved.targetId&&gate.stage===saved.stage?saved:gate);renderCurrentReport();
+        });
+        toggle.disabled=!currentReportAvailable||!setting?.available||!value;append(gateRow,toggle);append(row,gateRow);
+        append(row,element('small',observed?(observed.enabled===undefined?'Runner lookup unavailable':(observed.enabled?'Runner observed enabled':'Runner observed disabled')+' · revision '+observed.revision)+' · '+new Date(observed.observedAt).toLocaleString():'No runner observation yet'));
+      }
       append(root,row);
     }
+    if(targets.some(target=>target.stages?.length))append(root,element('p','Settings take effect after the runner observes them before its next deploy command. Already-running commands finish normally; the setting does not cancel them. Concurrent saves use eventual KV state, not atomic revision locking.','muted'));
     const badge=document.querySelector<HTMLElement>('#cd-badge');if(badge){badge.hidden=!page;if(page){const cd=currentCd(page.releasePackageName);badge.className='status cd-badge '+cd.className;badge.textContent=cd.label;badge.title=cd.title;}}
     for(const row of document.querySelectorAll<HTMLElement>('[data-release-package]')){const badge=row.querySelector<HTMLElement>('.cd-badge');if(badge){const cd=currentCd(row.dataset.releasePackage);badge.className='status cd-badge '+cd.className;badge.textContent=cd.label;badge.title=cd.title;}}
   }
@@ -146,7 +166,7 @@ export function pipelineBrowser(cleanupCompleted: PipelineCleanupCompleted, inde
     if(!pageActive||document.visibilityState!=='visible')return;
     const startedRevision=actionRevision;
     syncState.textContent='Updating…';syncState.dataset.state='loading';
-    const reportRead=api('packageCd').then(value=>{currentReport=(value as {report:PackageReport|null}).report;currentReportAvailable=true;renderCurrentReport();}).catch(()=>{currentReportAvailable=false;renderCurrentReport();});
+    const reportRead=api('packageCd').then(value=>{const response=value as {key:string;report:PackageReport|null;gates:GateState[]};currentReport=response.report;currentReportKey=response.key;currentGates=response.gates.map(gate=>{const requested=requestedGates.get(gateId(gate));return requested?.value&&gate.value&&(requested.value.revision>gate.value.revision||requested.value.revision===gate.value.revision&&(requested.value.updatedAt||'')>(gate.value.updatedAt||''))?requested:gate;});currentReportAvailable=true;renderCurrentReport();}).catch(()=>{currentReportAvailable=false;renderCurrentReport();});
     let data:Snapshot;let source:Source|null;
     try{[data,source]=await Promise.all([api('snapshot') as Promise<Snapshot>,commits(forceCommits)]);}
     catch(error){await reportRead;if(!pageVisible()||error instanceof DOMException&&error.name==='AbortError')return;try{renderService(await api('serviceStatus') as ServiceStatus);}catch{}syncState.textContent='Historical view update failed · Retry refresh';syncState.dataset.state='error';throw error;}

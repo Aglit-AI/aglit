@@ -198,8 +198,14 @@ export interface GeneratedPublicApiRoutes {
   "key"?: string;
 };
     output: {
+  "key": string;
+  "gates": components['schemas']['PipelinePackageCdGateState'][];
   "report": components['schemas']['PipelinePackageCdReport'] | null;
 };
+  };
+  '/pipeline/package-cd/gates': {
+    input: components['schemas']['PipelinePackageCdGateChange'];
+    output: components['schemas']['PipelinePackageCdGateState'];
   };
   '/pipeline/runner': {
     input: components['schemas']['PipelineRunnerRequest'];
@@ -972,6 +978,14 @@ export const GENERATED_PUBLIC_API_ROUTE_SPECS = {
     target: 'api',
     responseKind: 'json',
     requestBodyKeys: null,
+  },
+  '/pipeline/package-cd/gates': {
+    pathTemplate: '/pipeline/package-cd/gates',
+    method: 'POST',
+    methods: ["POST"],
+    target: 'api',
+    responseKind: 'json',
+    requestBodyKeys: ["key","targetId","stage","expectedRevision","enabled"],
   },
   '/pipeline/runner': {
     pathTemplate: '/pipeline/runner',

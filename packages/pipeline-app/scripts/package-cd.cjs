@@ -4,7 +4,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { spawn, execFileSync } = require('node:child_process');
 const { DatabaseSync } = require('node:sqlite');
-const { parsePackageCdReport } = require('../src/package-cd-report.cjs');
+const { parsePackageCdReport, parsePackageCdGate, packageCdGateKey } = require('../src/package-cd-report.cjs');
 const { resolveCloudflareDeployToken } = require('../../../scripts/deploy/cloudflare-deploy-auth.cjs');
 const { nativePackageManager } = require('../../../scripts/deploy/native-package-manager.cjs');
 
@@ -82,7 +82,7 @@ async function publishReport(config) {
       const file = path.join(config.stateDirectory, target.id + '.json');
       const state = fs.existsSync(file) ? JSON.parse(fs.readFileSync(file, 'utf8')) : {};
       const pkg = JSON.parse(fs.readFileSync(path.join(target.directory, target.package, 'package.json'), 'utf8'));
-      const value = { id: target.id, packageName: pkg.name, phase: state.phase || 'not-run', completedStages: state.completedStages || [] };
+      const value = { id: target.id, packageName: pkg.name, phase: state.phase || 'not-run', stages: target.stages, gateObservations: state.gateObservations || [], completedStages: state.completedStages || [] };
       for (const [output, input] of Object.entries({sourceCommit:'sha',deployedCommit:'deployedSha',observedCommit:'observedSha',stage:'stage',startedAt:'startedAt',completedAt:'completedAt',failedAt:'failedAt',checkedAt:'checkedAt'})) if (state[input] !== undefined) value[output] = state[input];
       return value;
     });
@@ -93,6 +93,20 @@ async function publishReport(config) {
     await response.body?.cancel();
     if (!response.ok) throw Error('Report rejected');
   } catch { console.error('Package CD status report unavailable; release progress is unchanged.'); }
+}
+async function readGate(config, target, stage) {
+  const observation = { stage, observedAt: new Date().toISOString() };
+  if (!config.report) return { ...observation, revision: 0, enabled: true };
+  try {
+    const { accountId, namespaceId, key } = config.report, gateKey = packageCdGateKey(key, target.id, stage);
+    const token = resolveCloudflareDeployToken({ execute: (command, args, options) => execFileSync(command, args, { ...options, timeout: 2000 }) });
+    const response = await fetch('https://api.cloudflare.com/client/v4/accounts/' + accountId + '/storage/kv/namespaces/' + namespaceId + '/bulk/get', {method:'POST',headers:{Authorization:'Bearer ' + token,'Content-Type':'application/json'},body:JSON.stringify({keys:[gateKey],type:'text'}),signal:AbortSignal.timeout(3000)});
+    if (!response.ok) throw Error('Gate unavailable');
+    const result = await response.json();
+    if (result.success !== true || !Object.hasOwn(result.result?.values || {}, gateKey)) throw Error('Gate unavailable');
+    const gate = parsePackageCdGate(result.result.values[gateKey]);
+    return { ...observation, revision: gate.revision, enabled: gate.enabled };
+  } catch { return observation; }
 }
 async function release(config, target, retry, stopped) {
   const statusFile = path.join(config.stateDirectory, `${target.id}.json`);
@@ -105,8 +119,11 @@ async function release(config, target, retry, stopped) {
   if (['deploying', 'attention'].includes(state.phase) && !retry) {
     throw Error(`Deploy outcome needs inspection; use --retry ${target.id} after checking the package's deployment`);
   }
-  const resuming = state.phase === 'ready' || retry && ['deploying', 'attention'].includes(state.phase);
+  const resuming = ['ready', 'paused', 'waiting'].includes(state.phase) || retry && ['deploying', 'attention'].includes(state.phase);
   if (resuming && state.signature !== signature) throw Error('Restore the original build script and stage list before retrying a deployment');
+  // Observe even idle/unaffected targets, without creating a pending release.
+  state.gateObservations = await Promise.all(target.stages.map(stage => readGate(config, target, stage)));
+  await save();
   const directory = target.directory;
   if (git(directory, ['rev-parse', '--show-toplevel']) !== fs.realpathSync(directory)) throw Error('Target directory must be a dedicated Git checkout root');
   if (git(directory, ['status', '--porcelain', '--untracked-files=normal'])) throw Error(`${target.id}: source directory has uncommitted files`);
@@ -122,7 +139,7 @@ async function release(config, target, retry, stopped) {
     state = { ...state, observedSha: sha, signature, phase: 'idle', checkedAt: new Date().toISOString() };
     await save(); return;
   }
-  if (!resuming) state = { id: target.id, package: target.package, sha, signature, deployedSha: state.deployedSha, completedAt: state.completedAt, completedStages: [], phase: 'building', startedAt: new Date().toISOString() };
+  if (!resuming) state = { id: target.id, package: target.package, sha, signature, deployedSha: state.deployedSha, completedAt: state.completedAt, gateObservations: state.gateObservations, completedStages: [], phase: 'building', startedAt: new Date().toISOString() };
   await save();
   try {
     if (!resuming) {
@@ -137,9 +154,18 @@ async function release(config, target, retry, stopped) {
     for (const stage of target.stages) {
       if (state.completedStages.includes(stage)) continue;
       if (stopped()) return;
-      state.phase = 'deploying'; state.stage = stage; await save();
+      // Read again at the command boundary; observation does not cancel an in-flight command.
+      const gate = await readGate(config, target, stage);
+      state.gateObservations = [...(state.gateObservations || []).filter(value => value.stage !== stage), gate];
+      if (gate.enabled !== true) {
+        state.phase = gate.enabled === false ? 'paused' : 'waiting'; state.stage = stage; await save(); return;
+      }
+      if (stopped()) return;
+      state.phase = 'deploying'; state.stage = stage; write(statusFile, state);
       console.log(`${target.id}: deploy ${stage} ${sha}`);
-      await run(directory, ['--dir', target.package, 'run', stage === 'default' ? 'deploy' : `deploy:${stage}`], sha);
+      // Start directly after the fresh gate read; status publication cannot delay admission.
+      const [command] = await Promise.allSettled([run(directory, ['--dir', target.package, 'run', stage === 'default' ? 'deploy' : `deploy:${stage}`], sha), publishReport(config)]);
+      if (command.status === 'rejected') throw command.reason;
       state.completedStages.push(stage); state.phase = 'ready'; await save();
     }
     state = { ...state, phase: 'idle', deployedSha: sha, observedSha: sha, completedAt: new Date().toISOString() };
@@ -189,4 +215,4 @@ async function main() {
   } finally { lock.close(); }
 }
 if (require.main === module) main().catch(error => { console.error(error.message); process.exitCode = 1; });
-module.exports = { configAt, affected, publishReport };
+module.exports = { configAt, affected, publishReport, readGate };
