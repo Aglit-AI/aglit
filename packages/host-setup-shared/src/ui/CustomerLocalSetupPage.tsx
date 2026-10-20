@@ -133,6 +133,7 @@ export function CustomerLocalSetupPage({ embedded = false }: { embedded?: boolea
     draft.primaryProvider !== null && draft.providers.includes(draft.primaryProvider) &&
     PROVIDER_MODELS[draft.primaryProvider].some(model => model.id === draft.model);
   const codexDetection = state?.detectedAccounts.find(account => account.provider === 'codex');
+  const guestCodexPreserved = state?.vm.codexAccountCopy === 'copying' || state?.vm.codexAccountCopy === 'ready';
   const models = draft.primaryProvider ? PROVIDER_MODELS[draft.primaryProvider].map(model => model.id) : [];
   const requiresConfigurationSave = state?.requiresConfigurationSave === true;
   const currentStep = state?.vm.state === 'enrolled' ? requiresConfigurationSave ? 1 : state.vm.configuration ? 2 : 1 : 0;
@@ -264,8 +265,10 @@ export function CustomerLocalSetupPage({ embedded = false }: { embedded?: boolea
           <p>If you already signed in on this computer, Aglit can reuse the default Codex login. Custom login locations and API keys aren’t supported.</p>
         </div>}
         {state?.platform.os === 'mac' && bridge?.connectProvider && <div className="space-y-2 text-sm text-neutral-600">
-          <p>Sign in with ChatGPT to connect a new account or replace an expired login. Finish the OpenAI sign-in in your browser. The official Codex app must be installed in Applications on this computer.</p>
-          <button className={primaryButton} disabled={busy || !editable} onClick={() => void run('Signing in to Codex…', async () => {
+          <p>Before the first account copy, sign in with ChatGPT to connect Codex or repair a login for setup. Finish the OpenAI sign-in in your browser. The official Codex app must be installed in Applications on this computer.</p>
+          <p>A new sign-in here does not replace a login already copied into a mini computer.</p>
+          {guestCodexPreserved && <p role="status">Your mini computer keeps its original Codex login. Its account copy has already started, so signing in here is unavailable.</p>}
+          <button className={primaryButton} disabled={busy || !editable || guestCodexPreserved} onClick={() => void run('Signing in to Codex…', async () => {
             await bridge.connectProvider!({ provider: 'codex', source: 'new-login' });
             if (live.current) setDraft(current => ({ ...current, providers: [...customerLocalProviders], primaryProvider: 'codex',
               model: current.primaryProvider === 'codex' && PROVIDER_MODELS.codex.some(model => model.id === current.model)

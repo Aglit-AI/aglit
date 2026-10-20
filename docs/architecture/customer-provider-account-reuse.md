@@ -20,7 +20,7 @@ provider logins. Provider secrets stay out of renderer state and progress record
 On Mac, **Sign in with ChatGPT** requests native confirmation before opening the
 official browser login. The host verifies the installed official Codex app and
 its fixed native CLI with OpenAI's signing identity. The action stays available
-while stopped even when default-file metadata or a prior vault record exists.
+while stopped before the first account copy, even when default-file metadata or a prior vault record exists.
 It runs only `login` and
 `login status` with a private temporary home, ChatGPT authentication and file
 credential storage, then seals the normalized OAuth record in the existing
@@ -34,9 +34,15 @@ its installation in Applications. Windows continues to reuse its default local
 Codex login. [Official Codex authentication](https://learn.chatgpt.com/docs/auth)
 defines the browser login and `cli_auth_credentials_store` behavior.
 
-Replacing credentials already seeded into a guest still requires the native
-guest-copy refresh/rotation protocol and actual guest acceptance. Host-vault
-rotation alone does not prove that an existing guest adopted the new login.
+Host sign-in repairs first setup only. Native host history records the exact
+Codex account copy attempt before sending credentials, then records its confirmed
+receipt. Once that boundary is reached for the current VM, both native admission
+and the shared setup UI disable host re-login; an uncertain copy stays preserved.
+Older installations without that history still receive explicit confirmation
+that a host sign-in does not replace an already-copied guest login. Replacing a
+seeded account requires a separate guest-bound consent and drained model/browser
+rotation protocol plus actual guest acceptance. Ordinary guest OAuth refresh
+continues to update its own credential and receipt.
 
 ```mermaid
 sequenceDiagram

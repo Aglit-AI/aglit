@@ -14,6 +14,7 @@ import { createCustomerLocalOsOwner, sameLocalOsSession, type CustomerLocalOsPri
 import { customerLocalSetupStorage, parseCustomerLocalDraft } from './customer-local-setup-storage';
 import { detectCustomerAccounts, type CustomerAccountDetection } from './customer-account-discovery';
 import { copyCustomerGuestAccounts } from './customer-guest-account-copy';
+import { customerCodexCopyState } from './customer-codex-copy-state';
 import { installCustomerGuestLocalOwner } from './customer-guest-local-owner';
 import { bootstrapCustomerGuestNative } from './customer-guest-native-bootstrap';
 import { inspectCustomerHostPlatform } from './customer-host-platform';
@@ -67,6 +68,7 @@ export function mountCustomerSetup(deps: {
   };
   const principal = createCustomerLocalOsOwner(app.getPath('userData'), assertRuntime);
   const configuration = customerLocalSetupStorage(deps.storage, principal);
+  const codexCopy = customerCodexCopyState(deps.storage);
   const assertScope = async (owner: CustomerLocalOsPrincipal) => {
     if (!sameLocalOsSession(owner, await principal())) throw new Error('Native setup ownership changed');
   };
@@ -92,9 +94,17 @@ export function mountCustomerSetup(deps: {
           const account = await deps.accounts.enrollLocalProvider(owner, provider, signal, assertScope);
           selected.push({ provider, accountId: account.id });
         }
+        const codex = selected.find(account => account.provider === 'codex');
+        if (!codex) throw new Error('Connect Codex before copying the account');
+        // Retain an uncertain attempt before any guest credential write. Neither
+        // cancellation nor a later host sign-in may overwrite that guest account.
+        await codexCopy.record(owner, enrollment.options.vmId, codex.accountId, 'copying');
+        await assertLive();
         await copyCustomerGuestAccounts({ principal: owner, options: enrollment.options,
           guestIp: destination.slice(destination.indexOf('@') + 1), accounts: selected,
           credential: (accountId, provider) => deps.accounts.credential(owner.installationId, accountId, provider), assertLive, signal });
+        await assertLive();
+        await codexCopy.record(owner, enrollment.options.vmId, codex.accountId, 'ready');
       }
       const native = await bootstrapCustomerGuestNative({ enrollment,
         privateIp: destination.slice(destination.indexOf('@') + 1), assertLive, signal,
@@ -185,11 +195,12 @@ export function mountCustomerSetup(deps: {
       }
       const platform = await inspectCustomerHostPlatform();
       current = await custody.current();
+      const codexAccountCopy = await codexCopy.state(scope, current.vmId);
       await assertOwner();
       if (!current.vmId || nativeValidation.get(current.vmId) !== validation ||
           deps.status().vmId !== current.vmId || deps.status().state === 'stopped') validation = undefined;
       if (validation && result) validation.status = result;
-      const vm = { ...current, runtime: deps.status(),
+      const vm = { ...current, runtime: deps.status(), codexAccountCopy,
         ...(current.vmId && nativeGuidance.has(current.vmId) ? { guidedSteps: nativeGuidance.get(current.vmId) } : {}),
         ...(validation?.status ? { nativeValidation: validation.status } : {}) };
       return { localSetupAvailable: true, configurationAvailable: true, requiresConfigurationSave: saved?.requiresSave ?? false,
@@ -212,13 +223,20 @@ export function mountCustomerSetup(deps: {
       const controller = new AbortController(); active.add(controller);
       const abort = () => controller.abort(); window.webContents.once('destroyed', abort);
       try {
+        const current = await custody.current();
+        const assertBeforeCopy = async () => {
+          await assertOwner();
+          if (await codexCopy.state(scope, current.vmId) !== 'not-copied')
+            throw new Error('The mini computer keeps its existing Codex login. Host sign-in is available only before the first account copy.');
+        };
+        await assertBeforeCopy();
         const decision = await dialog.showMessageBox(window, { type: 'question', title: 'Sign in to Codex',
           message: 'Sign in with ChatGPT for your mini computer?',
-          detail: 'Aglit uses the installed, verified official Codex app to open OpenAI’s browser sign-in. The new login is stored encrypted for this computer’s user and copied only to your mini computer after you approve setup. Your existing Codex login stays unchanged.',
+          detail: 'Aglit uses the installed, verified official Codex app to open OpenAI’s browser sign-in for first setup. The login is stored encrypted for this computer’s user and copied after you approve setup. This does not replace a login already copied into a mini computer. Your existing Codex app login stays unchanged.',
           buttons: ['Cancel', 'Sign in with ChatGPT'], defaultId: 0, cancelId: 0, noLink: true });
         await assertOwner();
         if (controller.signal.aborted || decision.response !== 1) throw new Error('Codex sign-in cancelled');
-        await deps.accounts.signInCodex(scope, controller.signal, async owner => { await assertScope(owner); await assertOwner(); });
+        await deps.accounts.signInCodex(scope, controller.signal, async owner => { await assertScope(owner); await assertBeforeCopy(); });
         await assertOwner();
         detectedAccounts = [{ provider: 'codex', status: 'available', source: 'protected-local-login' }];
         return { success: true };
