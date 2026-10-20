@@ -16,12 +16,12 @@ const git=(directory,args)=>execFileSync('git',['--no-optional-locks','-c','core
 }).trim();
 function releaseSignature(config,target) {
   const build=target.buildScript??'build',scope=target.rootScriptScope??'all';
-  return JSON.stringify([target.package,path.resolve(target.directory),config.branch,target.stages,target.inputs||[],...(build==='build'?[]:[build]),...(scope==='all'?[]:[{rootScriptScope:scope}])]);
+  return JSON.stringify([target.package,path.resolve(target.directory),config.branch,target.stages,target.inputs||[],...(build==='build'?[]:[build]),...(scope==='all'?[]:[{rootScriptScope:scope}]),...(target.stageScripts===undefined?[]:[{stageScripts:Object.fromEntries(target.stages.filter(stage=>Object.hasOwn(target.stageScripts,stage)).map(stage=>[stage,target.stageScripts[stage]]))}])]);
 }
 function recoveryClosed(state) {
   if (state.recovery===undefined) return true;
   const recovery=parsePackageCdRecoveryStatus(state.recovery);
-  const terminal=recovery.status==='completed' || recovery.status==='blocked' && ['retry-failed','stale-state','configuration-changed','source-changed'].includes(recovery.reason);
+  const terminal=recovery.status==='completed' || recovery.status==='blocked';
   return terminal && Date.parse(recovery.completedAt)>=Date.parse(state.failedAt);
 }
 // A partial or foreign file is preserved. Only a byte-identical, privately held
@@ -29,7 +29,7 @@ function recoveryClosed(state) {
 function exclusiveOrSame(file,bytes) {
   const existing=files.read(file);
   if (existing) {
-    if (!existing.bytes.equals(bytes)) throw Error('Closed build archive differs; preserve the original evidence');
+    if (!existing.bytes.equals(bytes)) throw Error('Closed command archive differs; preserve the original evidence');
     return existing;
   }
   let descriptor;
@@ -37,25 +37,25 @@ function exclusiveOrSame(file,bytes) {
   catch(error) {
     if (error.code!=='EEXIST') throw error;
     const raced=files.read(file);
-    if (!raced?.bytes.equals(bytes)) throw Error('Closed build archive ownership changed');
+    if (!raced?.bytes.equals(bytes)) throw Error('Closed command archive ownership changed');
     return raced;
   }
   try { fs.writeFileSync(descriptor,bytes);fs.fsyncSync(descriptor); }
   finally { fs.closeSync(descriptor); }
   files.syncDirectory(path.dirname(file));
   const saved=files.read(file);
-  if (!saved?.bytes.equals(bytes)) throw Error('Closed build archive bytes changed');
+  if (!saved?.bytes.equals(bytes)) throw Error('Closed command archive bytes changed');
   return saved;
 }
 
-/** Preserve an ordinary target's closed build failure before a NEW source cycle.
+/** Preserve a target's closed command failure before a NEW source cycle.
  * Call only after fresh build-gate/capacity and matching-Retry checks. Native
  * callbacks close over the actual held package lane/serial runner and recovery
  * journal; caller-supplied IDs, a missing PID or a state marker alone grant none.
  * nextSource is a candidate from native integrated-head admission. This archive
  * is NOT ancestry or publication proof: the ordinary release must still perform
  * its exact watched fetch/fast-forward and verify the resulting admitted SHA. */
-async function preserveClosedOccurrence({config,target,stateFile,nextSource,assertOrdinaryClosedPredecessor,serialOwner,assertRecoveryClosed},verification=false) {
+async function preserveClosedCommandFailure({config,target,stateFile,nextSource,assertClosedCommandPredecessor,serialOwner,assertRecoveryClosed}) {
   if (!['darwin','win32'].includes(process.platform) || config.branch!=='master' || target.platform && target.platform!==process.platform ||
       !commit.test(nextSource||'')) return false;
   if (typeof target.id!=='string' || !/^[a-z0-9][a-z0-9-]{0,63}$/.test(target.id) || !path.isAbsolute(config.stateDirectory) ||
@@ -68,23 +68,18 @@ async function preserveClosedOccurrence({config,target,stateFile,nextSource,asse
   files.directory(config.stateDirectory,true);
   files.directory(target.directory);
   const original=files.read(stateFile);
-  if (!original) throw Error('Original failed build state unavailable');
+  if (!original) throw Error('Original failed command state unavailable');
   const state=JSON.parse(original.bytes);
-  const matchingFailure=verification
-    ? process.platform==='darwin' && target.package==='packages/model-proxy-service' && (target.buildScript??'build')==='build' &&
-      JSON.stringify(target.stages)===JSON.stringify(['default','verify-production']) && state.phase==='waiting' && state.stage==='verify-production' &&
-      JSON.stringify(state.completedStages)===JSON.stringify(['default']) && typeof state.error==='string' && state.error.length>0
-    : state.phase==='build-failed' && state.stage==='build' && Array.isArray(state.completedStages) && state.completedStages.length===0;
-  if (!matchingFailure || state.failureCommandClosed!==true || state.id!==target.id || state.package!==target.package ||
-      !commit.test(state.sha||'') || state.sha===nextSource || !instant(state.failedAt) ||
+  const stageIndex=target.stages?.indexOf(state.stage);
+  const completed=state.stage==='build'?[]:stageIndex>=0?target.stages.slice(0,stageIndex):undefined;
+  if (!['build-failed','attention','waiting'].includes(state.phase) || !completed ||
+      JSON.stringify(state.completedStages)!==JSON.stringify(completed) || typeof state.error!=='string' || !state.error ||
+      state.failureCommandClosed!==true || state.nativeClosureUnconfirmed===true || state.id!==target.id || state.package!==target.package ||
+      !commit.test(state.sha||'') || state.sha===nextSource || !instant(state.startedAt) || !instant(state.failedAt) ||
+      Date.parse(state.startedAt)>Date.parse(state.failedAt) || state.capacityBeforeFetch===true ||
       state.legacyPublicationSettlement!==undefined || state.legacyStageMigrationRequired===true || !recoveryClosed(state)) return false;
   const signature=releaseSignature(config,target);
-  if (state.signature!==signature || typeof assertRecoveryClosed!=='function') throw Error('Original failed build configuration and recovery custody required');
-  if(verification){
-    const scripts=JSON.parse(git(target.directory,['show',state.sha+':'+target.package+'/package.json'])).scripts;
-    if(scripts?.['deploy:verify-production']!=='node scripts/deploy-package.mjs --verify-production'||
-      Object.hasOwn(scripts,'predeploy:verify-production')||Object.hasOwn(scripts,'postdeploy:verify-production'))return false;
-  }
+  if (state.signature!==signature || typeof assertRecoveryClosed!=='function') throw Error('Original failed command configuration and recovery custody required');
   const owner=canonicalPackageOwner(target);
   function nativeClosure() {
     assertRecoveryClosed();
@@ -92,27 +87,28 @@ async function preserveClosedOccurrence({config,target,stateFile,nextSource,asse
       if (typeof serialOwner!=='function' || serialOwner()!==true) throw Error('Original exclusive Windows runner required');
       return {kind:'original-exclusive-serial-runner-v1',platform:'win32',sourceCommit:state.sha,failedAt:state.failedAt,failureCommandClosed:true};
     }
-    if (typeof assertOrdinaryClosedPredecessor!=='function') throw Error('Original package lane predecessor required');
-    const previous=assertOrdinaryClosedPredecessor(state.sha,target.id,state.failedAt);
+    if (typeof assertClosedCommandPredecessor!=='function') throw Error('Original package lane predecessor required');
+    const previous=assertClosedCommandPredecessor(state.sha,target.id,state.failedAt);
     const admittedSource=previous?.target_source_commit??previous?.source_commit;
     if (!previous || previous.owner!==owner || previous.target_id!==target.id || previous.status!=='closed' || admittedSource!==state.sha || previous.successor_source!==nextSource ||
-        previous.exit_signal!==null || !instant(previous.created_at) || !instant(previous.finished_at) ||
-        Date.parse(previous.created_at)>Date.parse(state.failedAt) || Date.parse(state.failedAt)>Date.parse(previous.finished_at)) throw Error('Exact failed build command closure required');
+        previous.exit_signal!==null || !Number.isSafeInteger(previous.worker_pid) || previous.worker_pid<2 || typeof previous.worker_birth!=='string' || !previous.worker_birth ||
+        !Array.isArray(previous.closed_predecessors) || previous.closed_predecessors.length>16 || !instant(previous.created_at) || !instant(previous.finished_at) ||
+        Date.parse(previous.created_at)>Date.parse(state.failedAt) || Date.parse(state.failedAt)>Date.parse(previous.finished_at)) throw Error('Exact failed command closure required');
     return {kind:'package-dispatch-closed-v1',id:previous.id,owner,targetId:target.id,sourceCommit:admittedSource,packageSourceCommit:previous.source_commit,
       sourceEvidence:previous.target_source_evidence,sourceObservedAt:previous.target_source_observed_at,createdAt:previous.created_at,finishedAt:previous.finished_at,
-      worker:{pid:previous.worker_pid,birth:previous.worker_birth}};
+      worker:{pid:previous.worker_pid,birth:previous.worker_birth,exitCode:previous.exit_code},closedPredecessors:previous.closed_predecessors};
   }
-  function sourceUnchanged() {
-    if (!samePath(git(target.directory,['rev-parse','--show-toplevel']),target.directory) || git(target.directory,['rev-parse','HEAD'])!==state.sha ||
-        git(target.directory,['status','--porcelain','--untracked-files=normal'])) throw Error('Closed failed build source changed');
+  function sourceUnchanged(inspectSource=true) {
+    if (inspectSource && (!samePath(git(target.directory,['rev-parse','--show-toplevel']),target.directory) || git(target.directory,['rev-parse','HEAD'])!==state.sha ||
+        git(target.directory,['status','--porcelain','--untracked-files=normal']))) throw Error('Closed failed command source changed');
     files.unchanged(stateFile,original);
   }
   const predecessor=nativeClosure();
   sourceUnchanged();
   const fingerprint=files.hash(Buffer.from(JSON.stringify([target.id,state.sha,state.stage,state.failedAt,original.sha256,signature])));
-  const root=path.join(config.stateDirectory,'recovery',verification?'closed-verifications':'closed-builds',target.id,fingerprint);
+  const root=path.join(config.stateDirectory,'recovery','closed-commands',target.id,fingerprint);
   for (const directory of [path.dirname(path.dirname(path.dirname(root))),path.dirname(path.dirname(root)),path.dirname(root),root]) {
-    if(verification && directory===path.join(config.stateDirectory,'recovery')){
+    if(directory===path.join(config.stateDirectory,'recovery')){
       // Existing recovery consumers share this owned parent. Its children and
       // receipts remain private inside the already-private state directory.
       try{fs.mkdirSync(directory,{mode:0o700});}catch(error){if(error.code!=='EEXIST')throw error;}
@@ -122,21 +118,23 @@ async function preserveClosedOccurrence({config,target,stateFile,nextSource,asse
   }
   // Different newer candidates retain separate admissions of the SAME exact
   // archived failure. Stable predecessor fields permit byte-identical restarts.
-  const receipt=Buffer.from(JSON.stringify({kind:verification?'aglit-closed-verification-successor-v1':'aglit-closed-build-successor-v1',targetId:target.id,package:target.package,sourceCommit:state.sha,
-    failedAt:state.failedAt,signature,stateFile,stateSha256:original.sha256,nextSource,integration:'requires-normal-exact-fetch-and-fast-forward',predecessor})+'\n');
-  if (receipt.length>65536) throw Error('Bounded closed build archive required');
-  const stateArchive=path.join(root,'failed-state.json'),admissionArchive=path.join(root,nextSource+'.json');
-  const assertUnchanged=()=>{
-    if (JSON.stringify(nativeClosure())!==JSON.stringify(predecessor)) throw Error('Closed build predecessor changed');
-    sourceUnchanged();
+  const receipt=Buffer.from(JSON.stringify({kind:'aglit-closed-command-successor-v1',targetId:target.id,package:target.package,sourceCommit:state.sha,
+    stage:state.stage,failedAt:state.failedAt,signature,stateFile,stateSha256:original.sha256,nextSource,integration:'requires-normal-exact-fetch-and-fast-forward',predecessor})+'\n');
+  if (receipt.length>65536) throw Error('Bounded closed command archive required');
+  const stateArchive=path.join(root,'failed-state.json'),admissionArchive=path.join(root,nextSource+'.'+files.hash(receipt)+'.json');
+  let archivedState,archivedAdmission;
+  const assertUnchanged=(inspectSource=true)=>{
+    if (JSON.stringify(nativeClosure())!==JSON.stringify(predecessor)) throw Error('Closed command predecessor changed');
+    sourceUnchanged(inspectSource);
+    if(archivedState)files.unchanged(stateArchive,archivedState);
+    if(archivedAdmission)files.unchanged(admissionArchive,archivedAdmission);
   };
   assertUnchanged();
-  const archivedState=exclusiveOrSame(stateArchive,original.bytes);
-  const archivedAdmission=exclusiveOrSame(admissionArchive,receipt);
+  archivedState=exclusiveOrSame(stateArchive,original.bytes);
+  archivedAdmission=exclusiveOrSame(admissionArchive,receipt);
   assertUnchanged();
   files.unchanged(stateArchive,archivedState);files.unchanged(admissionArchive,archivedAdmission);
-  return verification?{nextSource,stateFile,stateSha256:original.sha256,signature}:true;
+  return {nextSource,stateFile,stateSha256:original.sha256,signature,sourceCommit:state.sha,stage:state.stage,failedAt:state.failedAt,
+    archiveFile:stateArchive,archiveSha256:archivedState.sha256,admissionFile:admissionArchive,admissionSha256:archivedAdmission.sha256,nativeClosure:predecessor,assertUnchanged};
 }
-const preserveClosedFailure=input=>preserveClosedOccurrence(input);
-const preserveClosedVerificationFailure=input=>preserveClosedOccurrence(input,true);
-module.exports={preserveClosedFailure,preserveClosedVerificationFailure};
+module.exports={preserveClosedCommandFailure};
