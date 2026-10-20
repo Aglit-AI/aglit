@@ -6136,6 +6136,7 @@ components:
         recoverySupported: { const: true }
         recoveryVersion: { type: integer, const: 2, description: Attempt-bound retry with native closure and publication reconciliation. }
         recovery: { $ref: '#/components/schemas/PipelinePackageCdRecoveryState' }
+        mobileRelease: { $ref: '#/components/schemas/PipelinePackageCdMobileRelease' }
         buildCurrentSource:
           type: object
           additionalProperties: false
@@ -6145,6 +6146,21 @@ components:
             checkedAt: { type: string, format: date-time, maxLength: 32 }
         buildCurrent: { $ref: '#/components/schemas/PipelinePackageCdBuildState' }
         retainedFailure: { $ref: '#/components/schemas/PipelinePackageCdRetainedFailure' }
+    PipelinePackageCdMobileRelease:
+      type: object
+      additionalProperties: false
+      description: Read-only native source capability for an explicit mobile package target. This does not authorize store actions or prove publication.
+      required: [version, platform, sourceCommit, stagingStage, productionStage, productionSupported]
+      properties:
+        version: { type: integer, const: 1 }
+        platform: { type: string, enum: [ios, android] }
+        sourceCommit: { type: string, pattern: '^[a-f0-9]{40}$' }
+        stagingStage: { type: string, enum: [testflight, internal] }
+        productionStage: { type: string, const: production }
+        productionSupported: { type: boolean }
+      oneOf:
+        - properties: { platform: { const: ios }, stagingStage: { const: testflight } }
+        - properties: { platform: { const: android }, stagingStage: { const: internal } }
     PipelinePackageCdBuildChange:
       type: object
       additionalProperties: false
