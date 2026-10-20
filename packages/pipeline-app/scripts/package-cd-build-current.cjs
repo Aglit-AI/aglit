@@ -201,7 +201,7 @@ function includes(directory, source, target) {
   };
   visit([...packages.values()].find(entry => entry.directory === target.package));
   if (!selected.has(target.package)) throw Error('Package source closure unavailable');
-  const fixed = ['scripts','patches','assets/icons','skills/aglit-product-architecture','packages/pipeline-app','packages/chrome-extension','packages/desktop-app','packages/host-setup-shared','packages/web-app/public'];
+  const fixed = ['scripts','patches','assets/icons','skills/aglit-product-architecture','packages/pipeline-app','packages/chrome-extension','packages/desktop-app','packages/host-app','packages/host-setup-shared','packages/web-app/public'];
   for (const name of fixed) visit([...packages.values()].find(entry=>entry.directory===name));
   // All workspace manifests keep filtered frozen-lockfile resolution complete;
   // their unselected executable sources/dependencies are not materialized.
