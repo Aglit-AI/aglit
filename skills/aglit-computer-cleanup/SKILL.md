@@ -203,6 +203,17 @@ the actual disposition, and complete guarded retirement before allocating a
 replacement. A rejected admission is prevention, not recovered capacity or a
 successful deployment. Do not stop all model services or purge their roots.
 
+The standalone package CD path must enforce the same native disk budget as the
+older Pipeline listener. Its stage gates and CPU-heavy lease do not measure disk
+capacity. Guard source updates and every package install/build/deploy, reusing
+`pipeline-disk-budget.cjs` and an existing original-host binding when available.
+The RAM-limit bypass does not waive this reserve. Preserve pre-fetch capacity
+waits separately from a pinned build, keep already-built deployments at their
+original stage, and require inspection after an interrupted deployment or
+forced group shutdown or unconfirmed native child closure. Verify a fresh actual command's
+`package-cd-disk-reserve-v1` admission event and original-host counter; a source
+merge or an older process with updated files on disk does not prove adoption.
+
 Storage fixes must cover the existing pool and the installed writers together.
 A new target/ABI, source SHA, dependency protocol or artifact root must not create
 an unbounded replacement pool while leaving the previous pool outside retention.
