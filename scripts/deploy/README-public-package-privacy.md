@@ -187,3 +187,13 @@ email match's leading apostrophe when present in that exact property. Only the
 original finding span is masked; no whitespace, route-prefix or domain waiver is
 introduced. Runtime schemas remain shipped for SDK resolution. Desktop packaging
 excludes only the types package's build-time branding generator.
+
+
+Dependency package metadata may use the exact reviewed electron-builder 26.15.3
+cleanup form. The inspector retains at most 64 KiB of each SRI-verified public
+package.json, removes only that transform's source fields, and compares every
+reconstructed byte by length/SHA256. The release lock must also bind the public
+builder package and its exact reviewed transformer source. Artifact metadata is
+never cleaned before comparison: added fields (including underscore-prefixed
+fields), changed authors or any other changed byte retain their rejection.
+Unchanged files keep their original whole-file public-origin proof.

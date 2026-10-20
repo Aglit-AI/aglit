@@ -6,6 +6,7 @@ No installed package metadata, filename, or node_modules prefix is evidence.
 """
 import base64
 import hashlib
+import json
 import re
 import tarfile
 import tempfile
@@ -79,6 +80,7 @@ class Provenance:
     MAX_EXPANDED = 8 * 1024**3
     MAX_MEMBER = 2 * 1024**3
     MAX_ENTRIES = 150000
+    MAX_MANIFEST = 64 * 1024
 
     def __init__(self, lock_bytes):
         require(type(lock_bytes) is bytes and 0 < len(lock_bytes) <= 4 * 1024**2)
@@ -126,6 +128,7 @@ class Provenance:
             require('sha512-' + base64.b64encode(digest.digest()).decode() == self.sources[key])
             saved.seek(0)
             files, directories, names = {}, set(), set()
+            manifest = None
             with tarfile.open(fileobj=saved, mode='r:gz') as archive:
                 for entry in archive:
                     self.entries += 1
@@ -149,12 +152,17 @@ class Provenance:
                     body = archive.extractfile(entry)
                     require(body is not None)
                     member_sha256, seen = hashlib.sha256(), 0
+                    captured = bytearray() if relative == 'package.json' and entry.size <= self.MAX_MANIFEST else None
                     with body:
                         while chunk := body.read(1024 * 1024):
                             seen += len(chunk)
                             require(seen <= entry.size and time.monotonic() < self.deadline)
                             member_sha256.update(chunk)
+                            if captured is not None:
+                                captured.extend(chunk)
                     require(seen == entry.size)
+                    if captured is not None:
+                        manifest = bytes(captured)
                     files[relative] = (seen, member_sha256.hexdigest())
                     for at in range(1, len(parts) - 1):
                         directories.add('/'.join(parts[1:at + 1]))
@@ -162,9 +170,61 @@ class Provenance:
         result = {'package': package, 'version': version, 'url': url,
                   'integrity': self.sources[key], 'archiveBytes': size,
                   'archiveSha256': archive_sha256.hexdigest(),
-                  'files': files, 'directories': directories}
+                  'files': files, 'directories': directories, 'packageJson': manifest}
         self.cache[key] = result
         return result
+
+    def _manifest_proof(self, source, length, sha256):
+        # Reconstruct only the reviewed dependency transform FROM PUBLIC SOURCE.
+        # The artifact is never parsed or cleaned: every derived byte must match.
+        raw = source.get('packageJson')
+        builder = ('app-builder-lib', '26.15.3')
+        transformer = (4707, '0c4e855d5c9c6682a165c78dfc7206f35b17fd57321627cbb5259dce433c6ec9')
+        if (type(raw) is not bytes or not 0 < len(raw) <= self.MAX_MANIFEST
+                or source['files'].get('package.json') != (len(raw), hashlib.sha256(raw).hexdigest())
+                or builder not in self.sources):
+            return None
+        def unique(pairs):
+            value = {}
+            for key, item in pairs:
+                if key in value:
+                    raise ValueError('Duplicate manifest key')
+                value[key] = item
+            return value
+        def nonfinite(_):
+            raise ValueError('Non-finite manifest value')
+        try:
+            data = json.loads(raw.decode('utf-8'), object_pairs_hook=unique, parse_constant=nonfinite)
+            if (type(data) is not dict or data.get('name') != source['package']
+                    or data.get('version') != source['version']):
+                return None
+            ignored = {'dist', 'gitHead', 'build', 'jspm', 'ava', 'xo', 'nyc',
+                       'eslintConfig', 'contributors', 'bundleDependencies', 'tags', 'bugs'}
+            deps = data.get('dependencies')
+            remove_babel = type(deps) is dict and not any(key.startswith('babel') for key in deps)
+            for scripts, keywords in ((True, True), (True, False), (False, True), (False, False)):
+                cleaned = {key: value for key, value in data.items() if not (
+                    key.startswith('_') or key in ignored or scripts and key == 'scripts'
+                    or keywords and key == 'keywords' or remove_babel and key == 'babel')}
+                if len(cleaned) == len(data):
+                    continue
+                encoded = json.dumps(cleaned, ensure_ascii=False, indent=2, allow_nan=False).encode()
+                if len(encoded) != length or hashlib.sha256(encoded).hexdigest() != sha256:
+                    continue
+                code = self._inventory(*builder)
+                if code['files'].get('out/fileTransformer.js') != transformer:
+                    return None
+                return {key: source[key] for key in ('package', 'version', 'url', 'integrity',
+                                                    'archiveBytes', 'archiveSha256')} | {
+                    'sourcePath': 'package/package.json', 'sourceBytes': len(raw),
+                    'sourceSha256': hashlib.sha256(raw).hexdigest(), 'bytes': length,
+                    'sha256': sha256, 'sourceLockSha256': self.lock_sha256,
+                    'transformation': 'electron-builder-26.15.3-dependency-metadata',
+                    'removePackageScripts': scripts, 'removePackageKeywords': keywords,
+                    'transformerSourceSha256': transformer[1], 'transformerIntegrity': code['integrity']}
+        except (ValueError, TypeError, UnicodeError, RecursionError):
+            return None
+        return None
 
     def prove(self, name, length, sha256):
         """Return an exact public-origin record or None, never inferred publicity."""
@@ -187,6 +247,13 @@ class Provenance:
                                                     'archiveBytes', 'archiveSha256')} | {
                     'sourcePath': 'package/' + relative, 'bytes': length,
                     'sha256': sha256, 'sourceLockSha256': self.lock_sha256}
+            if relative == 'package.json':
+                try:
+                    proof = self._manifest_proof(source, length, sha256)
+                except Exception:
+                    raise ProofUnavailable('public-npm-proof-unavailable') from None
+                if proof is not None:
+                    return proof
         return None
 
     def prove_copied_literal(self, member, body, start, end, category, platform):
