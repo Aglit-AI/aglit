@@ -494,7 +494,8 @@ if ($DevelopmentToolchainOnly) {
           # Candidate bundles may contain a shallow HEAD snapshot. Bundle headers do
           # not retain .git/shallow, so ordinary clone incorrectly traverses parents.
           Invoke-CandidateGit -GitArguments @('init', $candidateRepo)
-          Invoke-CandidateGit -GitArguments @('-C', $candidateRepo, 'config', 'core.autocrlf', 'false')
+          Invoke-CandidateGit -GitArguments @('-C', $candidateRepo, 'config', '--local', 'core.autocrlf', 'false')
+          Invoke-CandidateGit -GitArguments @('-C', $candidateRepo, 'config', '--local', 'core.eol', 'lf')
           Invoke-CandidateGit -GitArguments @('-C', $candidateRepo, 'config', 'core.longpaths', 'true')
           Invoke-CandidateGit -GitArguments @('-C', $candidateRepo, 'remote', 'add', 'origin', $sourceFiles.bundle.path)
           Invoke-CandidateGit -GitArguments @('-C', $candidateRepo, 'bundle', 'unbundle', $sourceFiles.bundle.path)

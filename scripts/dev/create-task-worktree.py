@@ -237,6 +237,10 @@ def create(args):
     git(repo, "worktree", "add", "--no-checkout", "-b", args.branch,
         "--", str(destination), head)
     try:
+        # Only this new checkout is owned here. Frozen native inputs must not
+        # inherit a Windows user's CRLF conversion or affect sibling worktrees.
+        git(destination, "config", "--worktree", "core.autocrlf", "false")
+        git(destination, "config", "--worktree", "core.eol", "lf")
         git(destination, "sparse-checkout", "init", "--no-cone")
         patterns = ["/" + p for p in roots]
         patterns += ["/" + p + "/" if path_types[p] == "tree"

@@ -65,7 +65,12 @@ directory contains them. A task that explicitly needs archived media can add
 
 The helper refuses an existing destination, checks disk headroom, creates with
 `--no-checkout`, writes per-worktree rules, materializes the resolved commit, and verifies
-excluded tracked files are absent. It never changes another worktree's sparse selection.
+excluded tracked files are absent. Before materialization, it pins `core.autocrlf=false`
+and `core.eol=lf` in the new worktree configuration so Windows user defaults cannot
+convert frozen source bytes. Fresh standalone release/bootstrap checkouts use the
+same checkout-local settings. Existing checkouts are not rewritten or repaired; raw-byte
+preflight guards still reject mismatches for their owner to resolve. It never changes
+another worktree's sparse selection.
 If setup fails after creation it retains that exact new checkout for inspection rather
 than deleting data. Plain Git commands can bypass this helper: the mandatory agent rule
 is the repo convention, not a Git-wide interception hook. Do not rely on
