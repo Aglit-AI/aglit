@@ -61,6 +61,7 @@ if (inheritedRoot && Number.isInteger(inheritedOwnerPid) && inheritedOwnerPid > 
   try {
     const owner = JSON.parse(fs.readFileSync(path.join(inheritedRoot, 'build.lease/owner.json'), 'utf8'));
     inheritedLease = owner.pid === inheritedOwnerPid && owner.family === family && processExists(inheritedOwnerPid) &&
+      processIsAncestor(inheritedOwnerPid) &&
       (!maintenanceMutex || inheritedRoot === sharedLeaseRoot);
   } catch { /* A stale inherited selector does not own a new invocation. */ }
 }
@@ -93,6 +94,27 @@ function processExists(pid) {
   } catch (error) {
     return error?.code === 'EPERM';
   }
+}
+
+function processIsAncestor(expected) {
+  try {
+    if (process.platform === 'win32') {
+      const script = `$taskAncestorPid=${process.ppid};for($taskDepth=0;$taskDepth -lt 64 -and $taskAncestorPid -gt 0;$taskDepth++){if($taskAncestorPid -eq ${expected}){Write-Output 'ancestor';exit 0};$taskParent=Get-CimInstance Win32_Process -Filter ('ProcessId='+$taskAncestorPid) -ErrorAction Stop;if(!$taskParent){exit 1};$taskAncestorPid=[int]$taskParent.ParentProcessId};exit 1`;
+      return execFileSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', script],
+        { encoding: 'utf8', timeout: 10000, maxBuffer: 4096, windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] }).trim() === 'ancestor';
+    }
+    let candidate = process.ppid;
+    const seen = new Set();
+    for (let count = 0; count < 64 && candidate > 1 && !seen.has(candidate); count++) {
+      if (candidate === expected) return true;
+      seen.add(candidate);
+      const parent = execFileSync('/bin/ps', ['-p', String(candidate), '-o', 'ppid='],
+        { encoding: 'utf8', timeout: 5000, maxBuffer: 64, stdio: ['ignore', 'pipe', 'pipe'] }).trim();
+      if (!/^[1-9]\d*$/.test(parent)) return false;
+      candidate = Number(parent);
+    }
+  } catch { /* Unknown ownership never licenses shared maintenance. */ }
+  return false;
 }
 
 function readOwner() {

@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 
 const { spawn } = require('child_process');
-const { execFile } = require('child_process');
+const { execFile, execFileSync } = require('child_process');
 const fs = require('fs');
 const http = require('http');
 const https = require('https');
@@ -33,6 +33,27 @@ function pidIsAlive(pid) {
   catch (error) { return error?.code === 'EPERM'; }
 }
 
+function processIsAncestor(expected) {
+  try {
+    if (isWin) {
+      const script = `$taskAncestorPid=${process.ppid};for($taskDepth=0;$taskDepth -lt 64 -and $taskAncestorPid -gt 0;$taskDepth++){if($taskAncestorPid -eq ${expected}){Write-Output 'ancestor';exit 0};$taskParent=Get-CimInstance Win32_Process -Filter ('ProcessId='+$taskAncestorPid) -ErrorAction Stop;if(!$taskParent){exit 1};$taskAncestorPid=[int]$taskParent.ParentProcessId};exit 1`;
+      return execFileSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', script],
+        { encoding: 'utf8', timeout: 10000, maxBuffer: 4096, windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] }).trim() === 'ancestor';
+    }
+    let candidate = process.ppid;
+    const seen = new Set();
+    for (let count = 0; count < 64 && candidate > 1 && !seen.has(candidate); count++) {
+      if (candidate === expected) return true;
+      seen.add(candidate);
+      const parent = execFileSync('/bin/ps', ['-p', String(candidate), '-o', 'ppid='],
+        { encoding: 'utf8', timeout: 5000, maxBuffer: 64, stdio: ['ignore', 'pipe', 'pipe'] }).trim();
+      if (!/^[1-9]\d*$/.test(parent)) return false;
+      candidate = Number(parent);
+    }
+  } catch { /* An unrelated record is not inherited process custody. */ }
+  return false;
+}
+
 async function openWorkInvocation() {
   const inheritedRoot = process.env.AGLIT_LOW_RESOURCE_LOCK_ROOT;
   if (process.env.AGLIT_LOW_RESOURCE_LEASE_HELD === '1' && inheritedRoot) {
@@ -41,7 +62,7 @@ async function openWorkInvocation() {
     const lockPath = path.join(inheritedRoot, records[0]);
     const ownerPath = path.join(lockPath, 'owner.json');
     const owner = JSON.parse(fs.readFileSync(ownerPath, 'utf8'));
-    if (!pidIsAlive(owner.pid)) throw new Error('Original work invocation owner is unavailable');
+    if (!pidIsAlive(owner.pid) || !processIsAncestor(owner.pid)) throw new Error('Original work invocation owner is unavailable');
     return { inherited: true, lockRoot: inheritedRoot, lockPath, ownerPath };
   }
   const base = process.env.AGLIT_LOW_RESOURCE_LOCK_ROOT || os.tmpdir();
