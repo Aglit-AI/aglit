@@ -30,7 +30,8 @@ if(signingRequire('@electron/osx-sign/package.json').version!=='1.3.3'||typeof s
 module.exports={...config,extraMetadata:{...(config.extraMetadata||{}),author:'Aglit AI'},forceCodeSigning:true,extraResources:[...(config.extraResources||[]),{from:fleetPath,to:'customer-fleet-public-keys.json'}],mac:{...config.mac,target:[{target:'zip',arch:['arm64']}],sign:async options=>{
  if(!options||options.platform!=='darwin'||typeof options.app!=='string'||!path.isAbsolute(options.app))throw Error('Actual native guest App signing options required');
  verifyInputs();native.verifyCopiedGit(options.app,expected);native.verifyCopiedFleet(options.app);
- await signing.sign({...options,ignore:native.signingIgnore(native.resources(options.app),options.ignore)});
+ // Match the canonical Developer ID signer: no automatic profile scan is needed.
+ await signing.sign({...options,...(options.platform==='darwin'&&!options.provisioningProfile?{preEmbedProvisioningProfile:false}:{}),ignore:native.signingIgnore(native.resources(options.app),options.ignore)});
  native.verifyCopiedGit(options.app,expected);native.verifyCopiedFleet(options.app);verifyInputs();
 }},beforePack:async context=>{verifyInputs();await before(context);verifyInputs();},afterPack:async context=>{verifyInputs();await after(context);native.verifyCopiedGit(app(context),expected);native.verifyCopiedFleet(app(context));verifyInputs();},afterSign:async context=>{
  verifyInputs();native.verifyCopiedGit(app(context),expected);
