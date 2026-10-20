@@ -2,8 +2,8 @@
 // Machine free space is checked before claiming work and throughout its writes.
 // Retention can defer safely; low capacity must keep work queued, never bypass it.
 const fs = require('node:fs'), path = require('node:path'), os = require('node:os');
-const BUILD_HEADROOM_BYTES = 25_000_000_000;
-const RUNNING_RESERVE_BYTES = 25_000_000_000;
+const BUILD_HEADROOM_BYTES = 10_000_000_000;
+const RUNNING_RESERVE_BYTES = BUILD_HEADROOM_BYTES;
 function existingAncestor(target) {
   if (!path.isAbsolute(target)) throw Error('Absolute Pipeline storage path required');
   for (let current = target; ; current = path.dirname(current)) {

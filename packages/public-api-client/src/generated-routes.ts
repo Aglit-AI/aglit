@@ -198,6 +198,7 @@ export interface GeneratedPublicApiRoutes {
   "key"?: "package-cd:agle" | "package-cd:eglit";
 };
     output: {
+  "mobileStoreObservationsVersion": 1;
   "key": "package-cd:agle" | "package-cd:eglit";
   "gates": components['schemas']['PipelinePackageCdGateState'][];
   "recoveries": components['schemas']['PipelinePackageCdRecoveryEntry'][];

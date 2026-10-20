@@ -147,9 +147,16 @@ original device selector/runtime user and exact `-ExpectedEnrollmentSha256`. It
 requires the retained protected enrollment to match those independently checked
 registry/native host facts, a successful exact original UUID query observing no
 Hyper-V object, no Hyper-V worker/viewer, and no active qualification scope. It
-holds the existing qualification maintenance lock exclusively through the
-archive and final observation; a missing, inaccessible or busy lock blocks. It
-archives the same held file object, without overwriting, as
+holds the qualification maintenance lock exclusively through the archive and
+final observation. If that fixed lock is absent, after the initial original-host
+checks it creates only the one-byte lock atomically under the already held,
+protected maintenance parent with Administrators ownership and a protected
+Administrators/SYSTEM-only DACL. It then repeats the original-host checks under
+the same exclusive handle before any rename. An existing lock is never rewritten
+or repaired; an inaccessible, busy, invalid or colliding lock blocks. A partial
+new lock is preserved for inspection. Missing or unprotected maintenance parents
+still block. This initializes serialization only, never qualification state or
+acceptance. It archives the same held file object, without overwriting, as
 `host-vm-enrollment.retired-<sha256>.json` beside its original protected path. It
 does not delete a record, VM, disk, profile or credential, create a replacement
 binding, or grant native access. Existing unknown or conflicting names block.
@@ -157,7 +164,8 @@ binding, or grant native access. Existing unknown or conflicting names block.
 Complete and retain the real retirement/data-custody evidence before invoking
 this metadata retirement, including Joe's separate external-work recovery hold.
 Run it only after any initial fresh-installer qualification has fully restored
-its original checkpoint. Removing the obsolete active Hyper-V selector through
+its original checkpoint; no qualification is required when none was started.
+Removing the obsolete active Hyper-V selector through
 this guarded command lets the normal full customer Host use its existing VBox
 setup/current/native-owner custody. Restore and verify the original registered
 key/device identity through the existing guest lifecycle before conflicting

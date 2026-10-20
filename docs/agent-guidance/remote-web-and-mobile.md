@@ -23,6 +23,24 @@ so a concurrent refresh cannot restore its trust. Re-enrolling the same enabled
 account and sender key preserves the native generation and in-flight alerts;
 changed anchors still revoke the prior presentation generation.
 
+The phone retains one installation encryption key. Notification enrollment covers
+every enabled employee in the authenticated native `/users/me/devices` catalog,
+not just employees opened in the selector. Bind the catalog to the account that
+fetched it. Reconcile on startup, foreground, auth and catalog refresh (including
+new employees); authenticate each sender through the shared pinned bootstrap and
+verify its complete identity proof before storing native trust and enrolling the
+phone's public key. Unpaired personal computers still require pairing.
+Background notification sessions use an account-scoped signing identity and client
+instance separate from chat authentication; their ECDH key is the existing native
+notification key. This avoids the server's same-client token rotation/revocation.
+Bootstrap uses explicit native public-auth headers and omits ambient cookies so
+its response cannot replace the selected WebView's remote-session cookie.
+These sessions stay separate from the selected employee's WebView, active
+credentials and AES state. Three workers use individual timeouts
+and bounded retries so offline employees cannot hold up healthy ones. Account,
+key, entitlement and sign-out guards reject stale work after every asynchronous
+boundary. Sign-out revocation includes these background notification sessions.
+
 When iOS delivers the unmodified alert while the app is foregrounded, the Expo
 handler suppresses that outer alert. Native verification uses the same replay
 gate before the app schedules a local notification with decrypted text. Its
@@ -35,6 +53,14 @@ sequenceDiagram
   participant APNs as APNs
   participant Extension as iOS service extension
   participant App as Foreground app
+  participant Catalog as Authenticated device catalog
+  App->>Catalog: Fetch all entitled employees
+  loop Each enabled employee, independently of selection
+    App->>Sender: Authenticated device bootstrap
+    Sender-->>App: Account and client-key bound identity proof
+    App->>App: Verify pinned identity and store native sender trust
+    App->>Sender: Encrypted enrollment of phone public key
+  end
   Sender->>APNs: Generic alert and signed ciphertext
   alt Background delivery
     APNs->>Extension: Deliver private push

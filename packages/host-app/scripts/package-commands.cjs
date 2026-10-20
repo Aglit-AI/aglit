@@ -1,24 +1,14 @@
 #!/usr/bin/env node
 'use strict';
 // One native build; deploy publishes those exact bytes through the existing verified publisher.
-const fs=require('node:fs'),path=require('node:path'),crypto=require('node:crypto');
+const fs=require('node:fs'),path=require('node:path');
 const {execFileSync,spawnSync}=require('node:child_process');
 const {packageVersion}=require('../../../scripts/deploy/package-release-version.cjs');
-const {assetNames}=require('../../../scripts/deploy/github-package-contract.cjs');
+const receiptCustody=require('../../../scripts/deploy/package-build-receipt.cjs');
 const root=path.resolve(__dirname,'../../..'),state=path.join(root,'.deploy-state/host-app-package.json');
 const git=(...args)=>execFileSync('git',args,{cwd:root,encoding:'utf8'}).trim();
 const platform=process.platform==='darwin'&&process.arch==='arm64'?'mac':process.platform==='win32'&&process.arch==='x64'?'win':null;
-async function assets(directory,version){
- const rows=[];
- for(const name of assetNames(version,platform,'host-app')){
-  const file=path.join(directory,name),stat=fs.lstatSync(file);
-  if(!stat.isFile()||stat.isSymbolicLink()||stat.nlink!==1)throw Error('Exact built Host assets required');
-  const hash=crypto.createHash('sha256');
-  for await(const chunk of fs.createReadStream(file))hash.update(chunk);
-  rows.push({name,size:stat.size,sha256:hash.digest('hex')});
- }
- return rows;
-}
+const assets=(directory,version)=>receiptCustody.assets(directory,version,'host-app',platform);
 async function main(){
  const args=process.argv.slice(2).filter(arg=>arg!=='--');
  if(args.length===1&&args[0]==='--help'){
@@ -39,13 +29,14 @@ async function main(){
  if(!['signed','unsigned-user-accepted'].includes(policy)||platform!=='win'&&policy!=='signed')throw Error('Explicit Windows signing policy required');
  const source=git('rev-parse','HEAD');
  if(args[0]==='build'){
-  fs.rmSync(state,{force:true});
   const continuous=process.env.AGLIT_PACKAGE_CD_SOURCE_COMMIT===source,version=packageVersion(root,'host-app',source,continuous);
-  const directory=require('../../../scripts/deploy/build-github-package.cjs').build('host-app',platform,policy);
-  const built={source,version,platform,directory,continuous,windowsSigningPolicy:policy,assets:await assets(directory,version)};
-  fs.mkdirSync(path.dirname(state),{recursive:true});
-  fs.writeFileSync(state,JSON.stringify(built)+'\n',{mode:0o600});
-  console.log('Built host-app '+version+': '+directory);
+  const operation=await receiptCustody.begin({packageName:'host-app',platform,sourceRoot:root,source,version,stateFile:state});
+  try{
+   const directory=require('../../../scripts/deploy/build-github-package.cjs').build('host-app',platform,policy,operation.reservation);
+   const built={source,version,platform,directory,continuous,windowsSigningPolicy:policy,assets:await assets(directory,version)};
+   await operation.publish(built);operation.finish(true);
+   console.log('Built host-app '+version+': '+directory);
+  }catch(error){try{operation.finish(false);}catch{/* Preserve original capsule and failure. */}throw error;}
   return;
  }
  if(!fs.existsSync(state))throw Error('Run pnpm run build first in this checkout.');

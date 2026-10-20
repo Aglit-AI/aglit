@@ -178,6 +178,16 @@ def original_signature(row):
         raise VendorChanged('public-vendor-proof-unavailable') from None
 
 
+SOURCE_LOCK_BYTES = None
+
+def configure_source_lock(value):
+    global SOURCE_LOCK_BYTES
+    require(type(value) is bytes and 0 < len(value) <= 4 * 1024**2)
+    SOURCE_LOCK_BYTES = value
+    anthropic_windows_records.cache_clear()
+    records.cache_clear()
+
+
 @lru_cache(maxsize=1)
 def anthropic_windows_records():
     # This fixed npm source is separate from Electron's ZIP/signature provenance.
@@ -204,13 +214,10 @@ def anthropic_windows_records():
     version = '2.1.241'
     wrapper, binary = '@anthropic-ai/claude-code', '@anthropic-ai/claude-code-win32-x64'
     require(type(value['sources']) is list and len(value['sources']) == 2)
-    lock = Path(__file__).resolve().parents[2] / 'pnpm-lock.yaml'
-    # The retained lock digest attributes the original proof. The current source
-    # must still resolve these exact two packages/SRIs; unrelated lock updates do
-    # not relabel the original public evidence or admit another Claude version.
-    with lock.open('rb') as body:
-        lock_bytes = body.read(4 * 1024**2 + 1)
-    require(0 < len(lock_bytes) <= 4 * 1024**2)
+    # The scanner supplies this exact release's admitted source lock. A sparse
+    # independent publisher must not substitute its tooling checkout's lock.
+    lock_bytes = SOURCE_LOCK_BYTES
+    require(type(lock_bytes) is bytes and 0 < len(lock_bytes) <= 4 * 1024**2)
     lock_text = lock_bytes.decode('utf-8')
     sources = {}
     for source in value['sources']:

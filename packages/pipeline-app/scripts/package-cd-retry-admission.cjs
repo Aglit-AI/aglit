@@ -36,7 +36,10 @@ function nativeActivityObservation(directory) {
 }
 
 function nativeRetryQuiescence(directory, state) {
-  return state.failureCommandClosed === true ? nativeActivityObservation(directory) : 'reconciliation-unavailable';
+  // The package worker owns the durable package lane. A daemon/editor with a
+  // checkout in its argv or cwd is not a release owner. Retrying the same failed
+  // occurrence still requires its explicit native-command closure receipt.
+  return state.failureCommandClosed === true ? null : 'reconciliation-unavailable';
 }
 
 async function retryAdmission({target, state, request, failureFingerprint, reconcilePublicApi}) {

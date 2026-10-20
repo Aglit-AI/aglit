@@ -3,8 +3,7 @@
 // Compile/package once, then publish those exact bytes through independent inspection.
 const fs = require('node:fs');
 const path = require('node:path');
-const crypto = require('node:crypto');
-const { assetNames } = require('../../../scripts/deploy/github-package-contract.cjs');
+const receiptCustody = require('../../../scripts/deploy/package-build-receipt.cjs');
 const { execFileSync, spawnSync } = require('node:child_process');
 const { packageVersion } = require('../../../scripts/deploy/package-release-version.cjs');
 const root = path.resolve(__dirname, '../../..');
@@ -15,17 +14,7 @@ function policy(value = 'signed') {
   if (!['signed', 'unsigned-user-accepted'].includes(value) || value !== 'signed' && platform !== 'win') throw Error('Unsigned policy is supported only for explicitly accepted Windows releases.');
   return value;
 }
-async function assets(directory, version) {
-  const result = [];
-  for (const name of assetNames(version, platform, 'desktop-app')) {
-    const file = path.join(directory, name), info = fs.lstatSync(file);
-    if (!info.isFile() || info.isSymbolicLink()) throw Error('Native package asset must be a regular file.');
-    const hash = crypto.createHash('sha256');
-    for await (const chunk of fs.createReadStream(file)) hash.update(chunk);
-    result.push({ name, size: info.size, sha256: hash.digest('hex') });
-  }
-  return result;
-}
+const assets = (directory, version) => receiptCustody.assets(directory, version, 'desktop-app', platform);
 async function main() {
   const [action, ...args] = process.argv.slice(2).filter(arg => arg !== '--');
   if (args.includes('--help') || action === '--help') {
@@ -42,12 +31,17 @@ async function main() {
     const version = packageVersion(root, 'desktop-app', source, continuous);
     const windowsSigningPolicy = policy(process.env.AGLIT_GITHUB_WINDOWS_SIGNING_POLICY);
     if (process.env.AGLIT_GITHUB_WINDOWS_SIGNING_POLICY === 'signed') delete process.env.AGLIT_GITHUB_WINDOWS_SIGNING_POLICY;
-    fs.rmSync(state, { force: true });
-    const directory = require('../../../scripts/deploy/build-github-package.cjs').build('desktop-app', platform, windowsSigningPolicy);
-    const value = { source, version, platform, directory, continuous, windowsSigningPolicy, assets: await assets(directory, version) };
-    fs.mkdirSync(path.dirname(state), { recursive: true });
-    fs.writeFileSync(state, JSON.stringify(value) + '\n', { mode: 0o600 });
-    console.log(`Built desktop-app ${value.version}: ${directory}`);
+    const operation = await receiptCustody.begin({ packageName: 'desktop-app', platform, sourceRoot: root, source, version, stateFile: state });
+    try {
+      const directory = require('../../../scripts/deploy/build-github-package.cjs').build('desktop-app', platform, windowsSigningPolicy, operation.reservation);
+      const value = { source, version, platform, directory, continuous, windowsSigningPolicy, assets: await assets(directory, version) };
+      await operation.publish(value);
+      operation.finish(true);
+      console.log(`Built desktop-app ${value.version}: ${directory}`);
+    } catch (error) {
+      try { operation.finish(false); } catch { /* Preserve the original capsule and failure. */ }
+      throw error;
+    }
     return;
   }
   if (!fs.existsSync(state)) throw Error('Run pnpm run build first in this checkout.');

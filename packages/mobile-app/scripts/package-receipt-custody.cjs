@@ -138,7 +138,7 @@ async function begin(options) {
   syncDirectory(root);
   if (previous) exclusive(path.join(capsule, 'previous-package-receipt.json'), previous.bytes);
   const file = path.join(capsule, 'operation.json');
-  let record = { version: 1, id, action, platform, sourceRoot, source, marketingVersion: version, outputDirectory, artifact, stateFile, createdAt: new Date().toISOString(), owner: { pid: process.pid, parentPid: process.ppid, platform: process.platform }, previousReceiptSha256: previous?.sha256 || null, state: action === 'build' ? 'building' : 'uploading' };
+  let record = { version: process.platform === 'darwin' ? 2 : 1, ...(process.platform === 'darwin' ? { retentionPolicy: platform === 'ios' ? 'superseded-internal-ipa-v1' : null, nativeChildren: [] } : {}), id, action, platform, sourceRoot, source, marketingVersion: version, outputDirectory, artifact, stateFile, createdAt: new Date().toISOString(), owner: { pid: process.pid, parentPid: process.ppid, platform: process.platform }, previousReceiptSha256: previous?.sha256 || null, state: action === 'build' ? 'building' : 'uploading' };
   exclusive(file, `${JSON.stringify(record)}\n`);
   let expected = read(file), closed = false, published = false;
   function update(fields) {
@@ -148,6 +148,20 @@ async function begin(options) {
   }
   return {
     evidence: file,
+    nativeStarted(pid, isolatedProcessGroup) {
+      need(!closed && Number.isSafeInteger(pid) && pid > 1 && typeof isolatedProcessGroup === 'boolean', 'Original native package command required');
+      const children = record.nativeChildren || [];
+      need(children.length < 4 && !children.some(child => child.pid === pid), 'Native package command evidence budget reached');
+      update({ nativeChildren: [...children, { pid, isolatedProcessGroup, startedAt: new Date().toISOString() }] });
+    },
+    nativeExited(pid, exitCode) {
+      const children = record.nativeChildren || [];
+      need(!closed && children.some(child => child.pid === pid && !child.exitedAt), 'Original pending native package command required');
+      const child = children.find(item => item.pid === pid);
+      const groupAbsent = process.platform === 'darwin' && child.isolatedProcessGroup && require('./package-output-retention.cjs').groupAbsent(pid);
+      update({ nativeChildren: children.map(item => item.pid === pid ? { ...item, exitCode, exitedAt: new Date().toISOString(), groupAbsent: Boolean(groupAbsent) } : item) });
+      return Boolean(groupAbsent);
+    },
     async publish(built) {
       need(action === 'build' && !closed && !published, 'Original pending build operation required');
       validateBuild(built);
@@ -165,7 +179,8 @@ async function begin(options) {
       need(!closed && typeof success === 'boolean', 'Original unfinished package operation required');
       if (success) need(action !== 'build' || published, 'Successful build receipt must be published');
       if (action !== 'build') unchanged(stateFile, previous);
-      update({ state: success ? action === 'build' ? 'built' : 'upload-succeeded' : action === 'build' ? 'build-attention' : 'upload-attention', selectedReceiptPublished: published, finishedAt: new Date().toISOString(), nativeDescendantClosureVerified: false });
+      const nativeClosed = process.platform === 'darwin' && record.nativeChildren?.length > 0 && record.nativeChildren.every(child => child.isolatedProcessGroup && child.exitCode === 0 && child.groupAbsent && require('./package-output-retention.cjs').groupAbsent(child.pid));
+      update({ state: success ? action === 'build' ? 'built' : 'upload-succeeded' : action === 'build' ? 'build-attention' : 'upload-attention', selectedReceiptPublished: published, finishedAt: new Date().toISOString(), nativeDescendantClosureVerified: false, ownedNativeCommandGroupsClosed: Boolean(nativeClosed) });
       closed = true;
     },
   };

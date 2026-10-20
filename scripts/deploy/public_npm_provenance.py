@@ -58,19 +58,54 @@ class RegistryOnly(urllib.request.HTTPRedirectHandler):
         return super().redirect_request(request, fp, code, message, headers, new_url)
 
 
-# Only these reviewed public texts may be recognized after bundling into main.
+# Only these reviewed public texts may be recognized in their fixed bundles.
 # Full upstream source files must still match the release lock's registry tarball.
 # Neither a package name nor the email alone grants a finding exemption.
 _COPIED_LITERALS = (
-    ('dotenv-uri-format-example', 'dotenv', '16.6.1', 'lib/main.js', 10703,
+    ('dotenv-uri-format-example', 'email-address', 'dotenv', '16.6.1', 'lib/main.js', 10703,
      '3381601545980775b6ecd2bf078ce369a3b24316e10a3182ab78811f01dc83b5',
      b'INVALID_DOTENV_KEY: Wrong format. Must be in valid uri format like dotenv://:allen@aglit.ai/vault/.env.vault?environment=development',
      b'allen@aglit.ai'),
-    ('undici-websocket-license-attribution', 'undici', '7.29.0', 'lib/web/websocket/frame.js', 3414,
+    ('undici-websocket-license-attribution', 'email-address', 'undici', '7.29.0', 'lib/web/websocket/frame.js', 3414,
      'd848070d5865bcec4e85d8b5785b6dd3ab4fbc388b28e3cfcad9805c1a83a789',
      b'ws. MIT License. Einar Otto Stangvik <allen@aglit.ai>',
      b'allen@aglit.ai'),
+    ('systeminformation-package-author', 'email-address', 'systeminformation', '5.25.11', 'package.json', 1903,
+     'e77d204db8b2ebf52235b86bed3b87bed723b57baa86aa110372e6cd0f01039f',
+     b'author:"Sebastian Hildebrandt <allen@aglit.ai> (https://plus-innovations.com)"',
+     b'allen@aglit.ai'),
+    ('google-cloud-logging-bucket-add-group', 'email-address', '@google-cloud/logging', '11.2.1', 'build/src/index.js', 39704,
+     '342feba8cce296f9812c8751514a0a8e954bf1672c5d03640c8eb4906e6f57ed',
+     b'.addGroup("allen@aglit.ai")',
+     b'allen@aglit.ai'),
+    ('google-cloud-logging-dataset-group', 'email-address', '@google-cloud/logging', '11.2.1', 'build/src/index.js', 39704,
+     '342feba8cce296f9812c8751514a0a8e954bf1672c5d03640c8eb4906e6f57ed',
+     b'groupByEmail:"allen@aglit.ai"',
+     b'allen@aglit.ai'),
+    ('google-cloud-logging-topic-members', 'email-address', '@google-cloud/logging', '11.2.1', 'build/src/index.js', 39704,
+     '342feba8cce296f9812c8751514a0a8e954bf1672c5d03640c8eb4906e6f57ed',
+     b'members:["serviceAccount:allen@aglit.ai"]',
+     b'allen@aglit.ai'),
+    ('google-gax-client-certificate-key-regex', 'private-key', 'google-gax', '4.6.1', 'build/src/grpc.js', 21475,
+     '04be99b61216b959a1f7c088a89e5325b27d9e8f5922a93e36576f1896fa1362',
+     b'/(?<key>REDACTED PRIVATE KEY)/s',
+     b'-----BEGIN PRIVATE KEY-----'),
 )
+
+
+def copied_literal_member(member, platform, role=None):
+    """Select only a measured bundle and its own fixed copied-literal roles."""
+    root = {'mac': 'Contents/Resources/app.asar.unpacked/',
+            'win': 'resources/app.asar.unpacked/'}.get(platform)
+    roles = ()
+    if root is not None and member == root + 'dist-electron/desktop-app/electron/main.js':
+        roles = ('dotenv-uri-format-example', 'undici-websocket-license-attribution')
+    elif (platform == 'win' and member == root +
+          'dist-electron/desktop-app/electron/customer-gemini-worker.js'):
+        roles = ('systeminformation-package-author', 'undici-websocket-license-attribution',
+                 'google-cloud-logging-bucket-add-group', 'google-cloud-logging-dataset-group',
+                 'google-cloud-logging-topic-members', 'google-gax-client-certificate-key-regex')
+    return bool(roles) if role is None else role in roles
 
 
 class Provenance:
@@ -373,15 +408,15 @@ class Provenance:
             renderer = self.prove_renderer_keyword_table(member, body, start, end, category, platform)
         if renderer is not None:
             return renderer
-        root = {'mac': 'Contents/Resources/app.asar.unpacked/',
-                'win': 'resources/app.asar.unpacked/'}.get(platform)
-        if (root is None or member != root + 'dist-electron/desktop-app/electron/main.js'
-                or category != 'email-address' or type(body) is not bytes
+        if (not copied_literal_member(member, platform)
+                or category not in ('email-address', 'private-key') or type(body) is not bytes
                 or not 0 < len(body) <= 64 * 1024**2
                 or type(start) is not int or type(end) is not int
                 or not 0 <= start < end <= len(body)):
             return None
-        for role, package, version, relative, size, digest, context, match in _COPIED_LITERALS:
+        for role, expected_category, package, version, relative, size, digest, context, match in _COPIED_LITERALS:
+            if category != expected_category or not copied_literal_member(member, platform, role):
+                continue
             offset = context.index(match)
             at = start - offset
             if (body[start:end] != match or at < 0 or

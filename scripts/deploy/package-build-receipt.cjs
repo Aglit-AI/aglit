@@ -1,0 +1,95 @@
+'use strict';
+// Preserve selector provenance before native allocation. These records never retire outputs.
+const fs = require('node:fs'), path = require('node:path'), os = require('node:os'), crypto = require('node:crypto');
+const { execFileSync } = require('node:child_process');
+const files = require('./package-receipt-files.cjs');
+const { assetNames } = require('./github-package-contract.cjs');
+const { need, hash } = files;
+const UUID = /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/;
+function identity(packageName, platform) { need(['desktop-app', 'host-app'].includes(packageName) && ['mac', 'win'].includes(platform), 'Exact native package identity required'); }
+function sourceHead(root) {
+  const probe = args => execFileSync('git', ['-c', 'core.fsmonitor=false', '-c', 'core.untrackedCache=false', '-c', 'diff.autoRefreshIndex=false', '-c', 'credential.interactive=false', ...args], { cwd: root, encoding: 'utf8', timeout: 10000, maxBuffer: 1048576, env: { ...process.env, GIT_OPTIONAL_LOCKS: '0', GIT_NO_LAZY_FETCH: '1', GIT_TERMINAL_PROMPT: '0', GCM_INTERACTIVE: 'never' } }).trim();
+  const head = probe(['rev-parse', 'HEAD']);
+  need(probe(['status', '--porcelain=v1', '--untracked-files=no']) === '', 'Package source changed; tracked files must remain clean');
+  need(probe(['rev-parse', 'HEAD']) === head, 'Package source changed during inspection');
+  return head;
+}
+function plannedOutputs(root, packageName, platform, suffix) {
+  identity(packageName, platform); files.canonical(root); need(UUID.test(suffix), 'Reserved native package output identity required');
+  const workspace = path.join(root, 'release', 'github-build-' + suffix);
+  const customerOutput = packageName === 'host-app' ? path.join(root, 'release', 'customer-' + suffix) : null;
+  return { workspace, outputDirectory: packageName === 'host-app' && platform === 'win' ? customerOutput : path.join(workspace, 'artifacts'), customerOutput, controllerOutput: packageName === 'host-app' ? path.join(root, 'packages/host-app/.build/customer-controller-' + suffix) : null };
+}
+function validateBuild(built, packageName, platform) {
+  identity(packageName, platform);
+  need(built && typeof built === 'object' && !Array.isArray(built) && Object.keys(built).sort().join(',') === 'assets,continuous,directory,platform,source,version,windowsSigningPolicy' && built.platform === platform && /^[a-f0-9]{40}$/.test(built.source) && /^\d+\.\d+\.\d+$/.test(built.version) && typeof built.continuous === 'boolean' && ['signed', 'unsigned-user-accepted'].includes(built.windowsSigningPolicy) && (platform === 'win' || built.windowsSigningPolicy === 'signed') && typeof built.directory === 'string' && path.isAbsolute(built.directory) && path.normalize(built.directory) === built.directory && Array.isArray(built.assets), 'Exact native package build receipt required');
+  const names = assetNames(built.version, platform, packageName);
+  need(built.assets.length === names.length && built.assets.every((row, i) => row && Object.keys(row).sort().join(',') === 'name,sha256,size' && row.name === names[i] && Number.isSafeInteger(row.size) && row.size > 0 && /^[a-f0-9]{64}$/.test(row.sha256)), 'Exact native package asset receipt required');
+}
+async function assets(directory, version, packageName, platform) {
+  identity(packageName, platform);
+  const held = await files.holdAssets(directory, assetNames(version, platform, packageName), (packageName === 'host-app' ? 32 : 8) * 1024 ** 3);
+  try { return held.assets; } finally { held.close(); }
+}
+function assertBuildReservation(reference, packageName, platform, sourceRoot, source, resourceJobId) {
+  identity(packageName, platform);
+  need(reference && Object.keys(reference).sort().join(',') === 'evidence,id,sha256' && UUID.test(reference.id) && /^[a-f0-9]{64}$/.test(reference.sha256), 'Original package build reservation required');
+  files.canonical(reference.evidence); files.directory(path.dirname(reference.evidence), true); files.directory(path.dirname(path.dirname(reference.evidence)), true);
+  const original = files.read(reference.evidence);
+  need(original && original.sha256 === reference.sha256, 'Original package build reservation changed');
+  const record = JSON.parse(original.bytes);
+  need(record.kind === 'aglit-native-package-build-operation-v1' && record.version === 1 && record.id === reference.id && record.packageName === packageName && record.platform === platform && record.sourceRoot === sourceRoot && record.source === source && record.state === 'building' && record.resourceJobId === (resourceJobId ?? null) && record.outputSuffix === (resourceJobId ?? record.id) && UUID.test(record.outputSuffix), 'Package build reservation differs from selected producer');
+  need(path.basename(reference.evidence) === 'operation.json' && path.basename(path.dirname(reference.evidence)) === reference.id && path.basename(path.dirname(path.dirname(reference.evidence))) === '.package-operations-' + packageName, 'Original private package operation capsule required');
+  const outputs = plannedOutputs(sourceRoot, packageName, platform, record.outputSuffix);
+  need(JSON.stringify(record.plannedOutputs) === JSON.stringify(outputs), 'Package build output reservation changed');
+  return { outputSuffix: record.outputSuffix, outputs };
+}
+async function begin(options) {
+  const { packageName, platform, sourceRoot, source, version, stateFile, home = os.homedir() } = options;
+  identity(packageName, platform);
+  need(/^[a-f0-9]{40}$/.test(source) && /^\d+\.\d+\.\d+$/.test(version), 'Native package operation source required');
+  files.directory(sourceRoot); files.directory(home);
+  need(stateFile === path.join(sourceRoot, '.deploy-state', packageName + '-package.json') && sourceHead(sourceRoot) === source, 'Original selected package source required');
+  files.canonical(stateFile); const previous = files.read(stateFile);
+  if (previous) validateBuild(JSON.parse(previous.bytes), packageName, platform);
+  const resourceJobId = process.env.AGLIT_PIPELINE_RESOURCE_JOB_ID;
+  need(resourceJobId === undefined || UUID.test(resourceJobId), 'Original Pipeline resource job identity required');
+  const id = crypto.randomUUID(), outputSuffix = resourceJobId ?? id, outputs = plannedOutputs(sourceRoot, packageName, platform, outputSuffix);
+  for (const output of Object.values(outputs).filter(Boolean)) { files.canonical(output); need(!fs.existsSync(output), 'Reserved package output already exists; preserve original build'); }
+  const releaseRoot = path.join(home, '.aglit-ai', 'release-artifacts');
+  files.canonical(releaseRoot); fs.mkdirSync(releaseRoot, { recursive: true }); files.directory(releaseRoot);
+  const root = path.join(releaseRoot, '.package-operations-' + packageName); await files.privateDirectory(root);
+  const inventory = fs.opendirSync(root); let entries = 0;
+  try { while (inventory.readSync() !== null) need(++entries < 4096, 'Package operation evidence budget reached; reconcile original records'); } finally { inventory.closeSync(); }
+  const capsule = path.join(root, id); files.exclusiveDirectory(capsule);
+  if (previous) files.exclusive(path.join(capsule, 'previous-package-receipt.json'), previous.bytes);
+  const file = path.join(capsule, 'operation.json');
+  let record = { kind: 'aglit-native-package-build-operation-v1', version: 1, id, action: 'build', packageName, platform, sourceRoot, source, marketingVersion: version, stateFile, resourceJobId: resourceJobId ?? null, outputSuffix, plannedOutputs: outputs, createdAt: new Date().toISOString(), owner: { pid: process.pid, parentPid: process.ppid, platform: process.platform }, previousReceiptSha256: previous?.sha256 || null, state: 'building' };
+  files.exclusive(file, `${JSON.stringify(record)}\n`); let expected = files.read(file), closed = false, published = false;
+  const reservation = { id, evidence: file, sha256: expected.sha256 };
+  function update(fields) { const next = { ...record, ...fields }; files.replace(file, `${JSON.stringify(next)}\n`, expected); record = next; expected = files.read(file); }
+  return {
+    evidence: file, reservation, plannedOutputs: outputs,
+    async publish(built) {
+      need(!closed && !published, 'Original pending package build required'); validateBuild(built, packageName, platform);
+      need(built.source === source && built.version === version && built.directory === outputs.outputDirectory, 'Completed package build identity changed');
+      const held = await files.holdAssets(built.directory, assetNames(version, platform, packageName), (packageName === 'host-app' ? 32 : 8) * 1024 ** 3);
+      try {
+        need(JSON.stringify(held.assets) === JSON.stringify(built.assets), 'Completed package bytes differ from build receipt');
+        const bytes = Buffer.from(`${JSON.stringify(built)}\n`);
+        files.exclusive(path.join(capsule, 'built-package-receipt.json'), bytes);
+        update({ state: 'selecting', builtReceiptSha256: hash(bytes) });
+        files.canonical(path.dirname(stateFile));
+        if (process.platform === 'win32') await files.privateDirectory(path.dirname(stateFile));
+        else { fs.mkdirSync(path.dirname(stateFile), { recursive: true, mode: 0o700 }); files.directory(path.dirname(stateFile)); }
+        files.replace(stateFile, bytes, previous, () => { need(sourceHead(sourceRoot) === source, 'Package source changed; preserve prior selected build'); held.assertUnchanged(); }, () => { published = true; });
+        update({ selectedReceiptSha256: hash(bytes), selectedReceiptPublished: true, state: 'built' });
+      } finally { held.close(); }
+    },
+    finish(success) {
+      need(!closed && typeof success === 'boolean' && (!success || published), 'Original unfinished package build required');
+      update({ state: success ? 'built' : 'build-attention', selectedReceiptPublished: published, finishedAt: new Date().toISOString(), nativeDescendantClosureVerified: false }); closed = true;
+    },
+  };
+}
+module.exports = { begin, assets, validateBuild, plannedOutputs, assertBuildReservation };

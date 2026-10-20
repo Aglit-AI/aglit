@@ -2509,7 +2509,6 @@ const loadManagedDevicePublicKeys = (): Map<string, string> => {
     process.env.AGLIT_MANAGED_DEVICE_REGISTRY_PATH?.trim(),
     join(process.cwd(), 'managed-device-registry.json'),
     join(process.cwd(), 'packages/public-api/src/worker/managed-device-registry.json'),
-    '/Users/admin/Projects/aglit-ai/packages/public-api/src/worker/managed-device-registry.json',
   ].filter((value): value is string => Boolean(value));
   for (const candidate of candidates) {
     if (!existsSync(candidate)) {

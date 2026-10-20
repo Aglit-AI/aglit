@@ -1,6 +1,7 @@
 $defs:
   P1TaskListRunsInput:
     type: object
+    description: Discover recent run summaries. Read the exact fresh get_run before continuation, cleanup or any ownership-sensitive operation; omitted provider, wait and pending-interaction details never imply inactivity.
     additionalProperties: false
     required:
       - action
@@ -9,15 +10,73 @@ $defs:
       action:
         type: string
         const: list_runs
-        description: Action to perform.
+        description: Discover compact run summaries; use a fresh exact get_run for decisions about execution ownership or continuation.
       taskId:
         type: string
+        minLength: 1
+        maxLength: 256
         description: Task ID to list runs for.
+      limit:
+        type: integer
+        minimum: 1
+        maximum: 50
+        default: 10
+        description: Maximum recent run summaries per page. Use get_run for full run details.
+      cursor:
+        type: string
+        minLength: 1
+        maxLength: 1024
+        pattern: '^[A-Za-z0-9_-]+$'
+        description: Opaque next_cursor from the previous page for this exact task.
+  P1TaskRunListSummary:
+    type: object
+    additionalProperties: false
+    required: [id, taskId, status, startedAt, execution_state, blocked_state]
+    properties:
+      id:
+        type: string
+        minLength: 1
+        maxLength: 256
+      taskId:
+        type: string
+        minLength: 1
+        maxLength: 256
+      status:
+        type: string
+        enum: [pending, running, succeeded, failed, cancelled]
+      startedAt:
+        type: string
+        minLength: 1
+        maxLength: 64
+      execution_state:
+        type: string
+        enum: [waiting, starting, running, paused, succeeded, failed, cancelled, unknown]
+        description: Current scalar state of the exact task runtime record, or unknown when absent. This is not an ownership or descendant-closure check.
+      blocked_state:
+        type: string
+        enum: [blocked, unknown]
+        description: Blocked only when the exact runtime record is waiting or paused. Otherwise unknown; never infer inactivity or absence of pending interactions.
+      finishedAt:
+        type: string
+        maxLength: 64
+      sessionId:
+        type: string
+        maxLength: 256
+      chatSessionId:
+        type: string
+        maxLength: 256
+      agentId:
+        type: string
+        maxLength: 256
   P1TaskListRunsOutput:
     type: object
     required:
       - success
       - action
+      - taskId
+      - runs
+      - has_more
+      - detail_read_required
     properties:
       action:
         type: string
@@ -35,7 +94,19 @@ $defs:
         description: Agent ID configured by the task sequence for these runs.
       runs:
         type: array
+        maxItems: 50
         items:
-          $ref: "#/$defs/TaskRunDef"
-        description: Runs.
+          $ref: "#/$defs/P1TaskRunListSummary"
+        description: Recent run summaries ordered by startedAt descending and run key ascending. Full history remains available through subsequent pages and get_run.
+      has_more:
+        type: boolean
+        description: Whether an older page is available.
+      detail_read_required:
+        type: boolean
+        const: true
+        description: Summaries are discovery only. Read the exact fresh get_run before continuation, cleanup or any ownership-sensitive mutation. Omitted provider, wait and pending-interaction fields do not establish inactivity.
+      next_cursor:
+        type: string
+        maxLength: 1024
+        description: Cursor for the next older page. Omitted when has_more is false.
     additionalProperties: false

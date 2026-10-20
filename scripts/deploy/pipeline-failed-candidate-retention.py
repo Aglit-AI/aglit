@@ -48,6 +48,25 @@ LEGACY_PIPELINE_DEPENDENCY_HEADS = {
     "public-api/darwin-arm64-node26/source": "5cd23018a6cb18ae6be3fe74716f907ee067b9d8",
 }
 
+# This closed, published one-time bootstrap predates the sibling task directory.
+# Admit only its original native producer; never generalize the allowed parent.
+BOOTSTRAP_SOURCE = Path("/Users/admin/Projects/aglit-pipeline-bootstrap-dfe718-20261020")
+BOOTSTRAP_HEAD = "b2acb3fa2c36ff8444243865414c62d83216920a"
+BOOTSTRAP_BRANCH = "refs/heads/codex/pipeline-bootstrap-dfe718-20261020"
+BOOTSTRAP_RECEIPTS = {
+    "attempt2-build-status.json": "c89b227eb0570cff3fb463e66883fcf283474433acbd6792a7b29bfd25048a71",
+    "publish-status.json": "57d60749722942fa6eb78e201fd30203e7b795f820d9064a629a5ba8bb1308c1",
+    "publication-verified.json": "b6484afe0e3b81737b44b9be25d3d76c57c2a3f5cf2398bfaff83905fe2206b7",
+    "provider-after.json": "65e25101438c7ff1dc6d610cf689595b232843c147e4c0a941579a3061f43047",
+    "intent.json": "a66f2f048e5477dd46404978c623bddabf62a6eb6e5e7cab80a59a03f790abd1",
+}
+BOOTSTRAP_PNPM_HEADERS = {
+    "1ed1dc94ffab7effa196f364ccf8870702be83f95265eaac41a87a8bcb3493d5.01a15a1a3b1c-46536-1": "9a702760fab3c6bf927c26ec2da726e13d19d58a86172f8b43fac62a866de66d",
+    "1ed1dc94ffab7effa196f364ccf8870702be83f95265eaac41a87a8bcb3493d5.01a15a1e5369-50185-1": "614f1c3e507d4bc73d5decad9c3ac4429f04c16cda8fdf6d18f564ef02a6ae1f",
+    "a616d16b4836a3f2c48e1bf7d5f788e4a383ec6854869209741736f4d4973248.01a15a1ad05f-47274-1": "b2edfcca83a653f6681ce3d56c32dc83ecd539ac3c394b7eff12288afe4ace8e",
+    "b785c69eb1612b76c71dcba67b940023911d7e861e50e264e7eb1b6712847cd6.01a15a1ed8c9-51290-1": "4a8bd34f7551c0203538d86b3017619281cd13e4cfd27b81ca0cb5a87ed9bffb",
+}
+
 
 def require(condition, reason):
     if not condition:
@@ -312,6 +331,59 @@ def manual_pipeline_clone_identity(repo, source, sha, common, config):
     return branch
 
 
+def manual_bootstrap_identity(source, sha, common):
+    if source != BOOTSTRAP_SOURCE:
+        return False
+    require(sha == BOOTSTRAP_HEAD and sys.platform == "darwin"
+            and os.uname().machine == "arm64" and os.getuid() == 501
+            and Path.home() == Path("/Users/admin")
+            and common == Path("/Users/admin/Projects/aglit-ai/.git"),
+            "manual-original-bootstrap-identity-required")
+    require(not guards.git(source, "status", "--porcelain=v1", "--untracked-files=normal",
+                           timeout=15).stdout.strip(), "manual-bootstrap-source-changed")
+    area = Path("/Users/admin/.aglit-ai/package-cd/state/recovery/pipeline-bootstrap-b2ac-20261020")
+    directory(area)
+    require(area.stat().st_uid == 501 and not area.stat().st_mode & 0o077,
+            "manual-private-bootstrap-custody-required")
+    receipts = {}
+    for name, expected in BOOTSTRAP_RECEIPTS.items():
+        value, raw = private_manual_record(area / name)
+        require(hashlib.sha256(raw).hexdigest() == expected,
+                "manual-original-bootstrap-receipt-changed")
+        receipts[name] = value
+    build, publication = receipts["attempt2-build-status.json"], receipts["publication-verified.json"]
+    require(build["state"] == "ready-to-publish" and build["sourceCommit"] == sha
+            and receipts["publish-status.json"]["state"] == "native-deploy-passed"
+            and publication["sourceCommit"] == sha and publication["nativeExit"] == "success"
+            and publication["ownNativeProcessesClosed"] is True
+            and len(publication["workers"]) == 4
+            and all(w["moduleExact"] is True and w["percentage"] == 100 for w in publication["workers"]),
+            "manual-verified-bootstrap-publication-required")
+    retained_ref = "refs/heads/codex/pipeline-bootstrap-dfe718-retained-20261020"
+    require(receipts["intent.json"]["retainedRef"] == retained_ref
+            and guards.git(source, "rev-parse", "--verify", retained_ref).stdout.strip()
+            == "dfe718a21b5e15c5fcdb9b52a718d9e4fb256541",
+            "manual-retained-bootstrap-reference-changed")
+    artifacts = [(source / row["path"], row["bytes"], row["sha256"]) for row in build["artifacts"]]
+    artifacts += [(Path(row["retained"]), row["bytes"], row["sha256"])
+                  for row in receipts["intent.json"]["outputs"]]
+    require(len(artifacts) == 8, "manual-complete-bootstrap-artifacts-required")
+    for file, size, expected in artifacts:
+        require(file.resolve() == file and (source in file.parents or area / "retained-dfe" == file.parent),
+                "manual-bootstrap-artifact-path-changed")
+        fd = os.open(file, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+        with os.fdopen(fd, "rb") as stream:
+            before = os.fstat(stream.fileno())
+            require(stat.S_ISREG(before.st_mode) and before.st_uid == 501 and before.st_nlink == 1
+                    and not before.st_mode & 0o022 and before.st_size == size and 0 < size <= 16 * 1024 ** 2,
+                    "manual-bootstrap-artifact-custody-changed")
+            digest = hashlib.sha256(stream.read(size + 1)).hexdigest()
+            stamp = lambda s: (s.st_dev, s.st_ino, s.st_size, s.st_mtime_ns, s.st_ctime_ns)
+            require(digest == expected and stamp(before) == stamp(os.fstat(stream.fileno()))
+                    == stamp(file.lstat()), "manual-preserved-bootstrap-artifact-changed")
+    return True
+
+
 def manual_source_identity(repo, source, sha):
     require(source.is_absolute(), "absolute-manual-worktree-required")
     directory(source)
@@ -324,17 +396,19 @@ def manual_source_identity(repo, source, sha):
     pipeline_branch = manual_pipeline_clone_identity(repo, source, sha, common, config)
     if pipeline_branch is not None:
         return pipeline_branch
+    bootstrap = manual_bootstrap_identity(source, sha, common)
     allowed = common.parent.parent / "aglit-task-worktrees"
     legacy_parent = Path(config["stateDirectory"]).parent / "pipeline-sources"
     legacy_resource = (source.parent == legacy_parent
                        and LEGACY_RESOURCE_DEPENDENCY_HEADS.get(source.name) == sha)
-    require((source.parent == allowed or legacy_resource) and source != repo,
+    require((source.parent == allowed or legacy_resource or bootstrap) and source != repo,
             "manual-worktree-outside-exact-owning-parent-or-legacy-cohort")
     entry = next((row for row in guards.worktrees(repo) if row["worktree"] == str(source)), None)
     require(entry and "locked" not in entry and "prunable" not in entry and entry.get("HEAD") == sha
             and entry.get("branch", "").startswith("refs/heads/")
             and entry.get("branch") != "refs/heads/master", "manual-registration-head-or-lock-changed")
     branch = entry["branch"]
+    require(not bootstrap or branch == BOOTSTRAP_BRANCH, "manual-original-bootstrap-branch-changed")
     if legacy_resource:
         require(branch == "refs/heads/codex/pipeline-resource-" + source.name,
                 "manual-legacy-resource-recovery-branch-changed")
@@ -370,31 +444,54 @@ def manual_pnpm_locations(modules):
     return locations
 
 
+def bootstrap_historical_pnpm_files(source):
+    if source != BOOTSTRAP_SOURCE:
+        return {}
+    # These original interrupted headers are preserved as such, never finished.
+    return {name + suffix: digest for name, header in BOOTSTRAP_PNPM_HEADERS.items()
+            for suffix, digest in ((".jsonl", header), (".published", hashlib.sha256(b"").hexdigest()))}
+
+
 def manual_pnpm_task_state(source, manager):
     relative = ".pnpm-task-run-state-v1"
     root = source / "node_modules" / relative
     if not os.path.lexists(root):
+        require(source != BOOTSTRAP_SOURCE, "manual-original-bootstrap-task-state-required")
         return {}
     require(re.fullmatch(r"pnpm@12\.[0-9]+\.[0-9]+", manager), "manual-unknown-pnpm-task-producer")
     directory(root)
     original = root.lstat()
     names = sorted(p.name for p in root.iterdir())
     require(2 <= len(names) <= 66 and "latest.json" in names, "manual-unknown-pnpm-task-state")
+    historical = bootstrap_historical_pnpm_files(source)
+    require(set(historical) <= set(names), "manual-original-bootstrap-task-history-required")
+    latest_stamp = (root / "latest.json").lstat()
     metadata, latest = {}, None
     for name in names:
-        require(name == "latest.json" or re.fullmatch(r"[a-f0-9]{64}\.[A-Za-z0-9_-]{1,128}\.finished", name),
+        require(name == "latest.json" or name in historical
+                or re.fullmatch(r"[a-f0-9]{64}\.[A-Za-z0-9_-]{1,128}\.finished", name),
                 "manual-unknown-pnpm-task-entry")
         path = root / name
         st = path.lstat()
         require(stat.S_ISREG(st.st_mode) and not path.is_symlink() and st.st_nlink == 1
                 and st.st_uid == os.getuid() and not st.st_mode & 0o077
-                and (0 < st.st_size <= 1024 if name == "latest.json" else st.st_size == 0),
+                and (0 < st.st_size <= 1024 if name == "latest.json"
+                     else st.st_size == 123 if name in historical and name.endswith(".jsonl")
+                     else st.st_size == 0),
                 "manual-pnpm-task-record-protected")
         raw = path.read_bytes()
         after = path.lstat()
         require((st.st_dev, st.st_ino, st.st_size, st.st_mtime_ns, st.st_ctime_ns)
                 == (after.st_dev, after.st_ino, after.st_size, after.st_mtime_ns, after.st_ctime_ns),
                 "manual-pnpm-task-record-changed")
+        if name in historical:
+            require(hashlib.sha256(raw).hexdigest() == historical[name]
+                    and st.st_mtime_ns < latest_stamp.st_mtime_ns,
+                    "manual-original-bootstrap-task-history-changed")
+            if name.endswith(".jsonl"):
+                invocation, run = name[:-6].split(".", 1)
+                require(json.loads(raw) == {"version": 1, "invocation": invocation, "run": run},
+                        "manual-original-bootstrap-task-header-changed")
         metadata[relative + "/" + name] = {"sha256": hashlib.sha256(raw).hexdigest(), "dev": st.st_dev,
                                             "ino": st.st_ino, "mtimeNs": st.st_mtime_ns,
                                             "ctimeNs": st.st_ctime_ns}
@@ -537,6 +634,15 @@ def manual_inspect(repo, state, source, sha):
     branch = manual_source_identity(repo, source, sha)
     snapshot = dependency_snapshot(source, sha, int(time.time() * 1000))
     modules = json.loads((source / "node_modules/.modules.yaml").read_text())
+    if source == BOOTSTRAP_SOURCE:
+        store = Path("/Users/admin/Library/pnpm/store/v11")
+        directory(store)
+        require(modules.get("storeDir") == str(store) and store.stat().st_uid == 501
+                and store.stat().st_ino == 447748245 and not store.stat().st_mode & 0o022
+                and store.stat().st_dev == source.stat().st_dev
+                and snapshot["metadata"][".modules.yaml"]["sha256"]
+                == "c46dbdb30792efba29c81285726dbdf832be9da34488379fc943fdb8685fe7be",
+                "manual-original-bootstrap-pnpm-producer-changed")
     locations = manual_pnpm_locations(modules)
     declared_manager = json.loads((source / "package.json").read_text()).get("packageManager")
     require(isinstance(modules["packageManager"], str)
@@ -687,11 +793,19 @@ def manual_resume_selection(repo, state, source, sha, plan_path, intent):
     require(isinstance(metadata, dict) and base_metadata <= set(metadata),
             "manual-original-pnpm-evidence-required")
     task_keys = set(metadata) - base_metadata
+    require(source != BOOTSTRAP_SOURCE or task_keys, "manual-original-bootstrap-task-state-required")
     if task_keys:
         prefix = ".pnpm-task-run-state-v1"
+        historical = {prefix + "/" + name: digest
+                      for name, digest in bootstrap_historical_pnpm_files(source).items()}
+        require(set(historical) <= task_keys
+                and all(metadata[key]["sha256"] == digest
+                        and metadata[key]["mtimeNs"] < metadata[prefix + "/latest.json"]["mtimeNs"]
+                        for key, digest in historical.items()),
+                "manual-original-bootstrap-task-history-changed")
         names = sorted(key[len(prefix) + 1:] for key in task_keys if key != prefix)
         require(3 <= len(task_keys) <= 67 and {prefix, prefix + "/latest.json"} <= task_keys
-                and all(key == prefix or key == prefix + "/latest.json"
+                and all(key == prefix or key == prefix + "/latest.json" or key in historical
                         or re.fullmatch(re.escape(prefix) + r"/[a-f0-9]{64}\.[A-Za-z0-9_-]{1,128}\.finished", key)
                         and metadata[key]["sha256"] == hashlib.sha256(b"").hexdigest() for key in task_keys)
                 and metadata[prefix]["sha256"] == hashlib.sha256(json.dumps(names).encode()).hexdigest(),

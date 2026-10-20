@@ -1,6 +1,6 @@
 import { readPipelineWorkflowHistory } from './pipeline-workflow-history';
 import {downloadPlatform,isDownloadResource,parseDownloadProducer,downloadProducerMatches,parseDownloadReceipt,type DownloadProducer} from './pipeline-download-release';
-import {parseMobileStores,parseStoreReviewNote,withStoreReviewNotes,type StoreReviewNote} from './pipeline-mobile-stores';
+import {parseMobileStores,readMobileStoreObservations,parseStoreReviewNote,withStoreReviewNotes,type StoreReviewNote} from './pipeline-mobile-stores';
 import { mobileReviewIntent } from './pipeline-mobile-review-intent';
 import { readHostSnapshotJobs } from './pipeline-host-snapshot';
 import { pipelineSqlCost } from './pipeline-sql-cost';
@@ -34,6 +34,7 @@ import registry from '../../../pipeline-app/data/managed-device-registry.json';
 import { normalizeManagedDeviceRegistry } from './managed-device-registry-types';
 import { sdkReadinessUnknown, parseHostControllerReceipt, parsePipelineCommand, parseInventory, parseObservation, parseMaintenanceRequest, parseMaintenanceCapacity, parseMaintenanceCompletion, pipelineCleanupCompleted, pipelineIndependentNativeHostBuild, strictObject, idPattern, pipelineOwnedDeviceIds, retainedWorkOnly, type PipelineCommand, type PipelineInventory, type PipelineObservation, type PipelineJob } from './pipeline-contract';
 export type PipelineEnv = {
+  SCOPED_REMOTE_DEVICES?: import('@cloudflare/workers-types').KVNamespace;
   PIPELINE_DEVICE_SERVICE_READY?: string;
   PIPELINE_STATE?: import('@cloudflare/workers-types').DurableObjectNamespace;
   PIPELINE_INGRESS_TOKEN?: string; PIPELINE_GITHUB_TOKEN?: string; PIPELINE_RUNNER_TOKEN?: string; PIPELINE_BUILD_TOKEN?: string;
@@ -849,9 +850,9 @@ export class PipelineState {
       const name=historical.body?.packageName;
       if(name!=='desktop-app'&&name!=='host-app'&&name!=='mobile-app')return Response.json({error:'Invalid package scope'},{status:400});
       try{
-        const source=name==='mobile-app'?await this.ctx.storage.get<components['schemas']['PipelineSource']>('github-source'):undefined;
+        const stores=name==='mobile-app'?await readMobileStoreObservations(this.env.SCOPED_REMOTE_DEVICES,async()=>(await this.ctx.storage.get<components['schemas']['PipelineSource']>('github-source'))?.mobileStores):undefined;
         const notes=name==='mobile-app'?(await Promise.all(['app-store','google-play'].map(store=>this.ctx.storage.get<StoreReviewNote>('mobile-store-review-note-'+store)))).filter((note):note is StoreReviewNote=>Boolean(note)):[];
-        return Response.json(readPipelineWorkflowHistory(this.ctx.storage,name,withStoreReviewNotes(source?.mobileStores,notes)));
+        return Response.json(readPipelineWorkflowHistory(this.ctx.storage,name,withStoreReviewNotes(stores,notes)));
       }
       catch{return Response.json({error:'Saved workflows unavailable'},{status:503});}
     }
@@ -1053,8 +1054,8 @@ export class PipelineState {
       if(operation==='store-review-note'){
         const note=parseStoreReviewNote(body);
         await this.ctx.storage.transaction(async tx=>{
-          const source=await tx.get<components['schemas']['PipelineSource']>('github-source');
-          const store=source?.mobileStores?.find(s=>s.store===note.store);
+          const stores=await readMobileStoreObservations(this.env.SCOPED_REMOTE_DEVICES,async()=>(await tx.get<components['schemas']['PipelineSource']>('github-source'))?.mobileStores);
+          const store=stores?.find(s=>s.store===note.store);
           if(!store||store.checkedAt!==note.expectedCheckedAt||Date.now()-store.checkedAt>180000||store.checkedAt>Date.now()||store.state!=='rejected'||store.version!==note.version||store.build!==note.build)throw new Conflict('Refresh the exact rejected store version before recording its reviewer message');
           await tx.put('mobile-store-review-note-'+note.store,{...note,recordedAt:Date.now(),actor:actor!} satisfies StoreReviewNote);
         });

@@ -242,6 +242,10 @@ def wrapper(custody, pid, relative):
     require(file.is_absolute() and file.name == Path(relative).name and os.path.normpath(str(file)) == str(file), "queue")
     expected = REPO / relative
     require(sha(read(custody.hold(file), 1024 * 1024)) == sha(read(custody.hold(expected), 1024 * 1024)), "queue")
+    if file.name == "with-heavy-deploy-lease.js":
+        helper = Path("scripts/deploy/heavy-deploy-lease-disk-admission.cjs")
+        require(sha(read(custody.hold(file.parent / helper.name), 1024 * 1024)) ==
+                sha(read(custody.hold(REPO / helper), 1024 * 1024)), "queue")
     actual_dev = file.parent if file.parent.name == "dev" else file.parent.parent / "dev"
     for name in ("cpu-work-capacity.js",) + (("process-owner-watchdog.js",) if file.name == "low-resource-run.js" else ()):
         require(sha(read(custody.hold(actual_dev / name), 1024 * 1024)) ==

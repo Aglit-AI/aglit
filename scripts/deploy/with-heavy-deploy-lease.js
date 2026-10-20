@@ -5,13 +5,14 @@ const { spawn, execFileSync } = require('child_process');
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
+const diskAdmission = require('./heavy-deploy-lease-disk-admission.cjs');
 const { randomUUID } = require('crypto');
 
 const argv = process.argv.slice(2);
 const separator = argv.indexOf('--');
 if (separator < 0 || separator === argv.length - 1) {
   console.error(
-    'Usage: with-heavy-deploy-lease.js [--label name] [--wait-ms ms] [--maintenance-script deploy.js] -- command [args]'
+    'Usage: with-heavy-deploy-lease.js [--label name] [--wait-ms ms] [--maintenance-script deploy.js] [--disk-mode allocating|maintenance] [--disk-allowance-bytes bytes] [--disk-output-root absolute-path] -- command [args]'
   );
   process.exit(2);
 }
@@ -35,9 +36,46 @@ const pollMs = Math.max(100, Number(process.env.AGLIT_HEAVY_DEPLOY_POLL_MS || 50
 const heartbeatMs = Math.max(500, Number(process.env.AGLIT_HEAVY_DEPLOY_HEARTBEAT_MS || 15000));
 const command = argv[separator + 1];
 const commandArgs = argv.slice(separator + 2);
+// Only the Package CD coordinator can request a cooperative stop. Its admitted
+// workers retain their native command guards and drain before this lease ends.
+const dispatchStopFile = option('--dispatch-stop-file', '');
+let dispatchDraining = false;
+if (dispatchStopFile) {
+  const id = path.basename(path.dirname(dispatchStopFile));
+  const reserved = commandArgs.indexOf('--dispatch-reserved');
+  const parent = fs.lstatSync(path.dirname(dispatchStopFile));
+  if (label !== 'package-cd-dispatch' || !path.isAbsolute(dispatchStopFile) ||
+      path.resolve(dispatchStopFile) !== dispatchStopFile || path.basename(dispatchStopFile) !== 'stop' ||
+      path.basename(path.dirname(path.dirname(dispatchStopFile))) !== 'dispatch-reservations' ||
+      !/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/.test(id) ||
+      command !== process.execPath || commandArgs[0] !== path.resolve(__dirname, '../../packages/pipeline-app/scripts/package-cd.cjs') ||
+      reserved < 0 || commandArgs[reserved + 1] !== id || !parent.isDirectory() || parent.isSymbolicLink() ||
+      fs.realpathSync(path.dirname(dispatchStopFile)) !== path.dirname(dispatchStopFile) ||
+      typeof process.getuid !== 'function' || parent.uid !== process.getuid() || parent.mode & 0o077) {
+    throw new Error('Original private Package CD dispatch stop binding required');
+  }
+}
+function dispatchStopRequested() {
+  if (!dispatchStopFile) return false;
+  try {
+    const file = fs.lstatSync(dispatchStopFile);
+    if (!file.isFile() || file.isSymbolicLink() || file.nlink !== 1 || file.uid !== process.getuid() || file.mode & 0o077 || file.size > 32) throw new Error('Invalid dispatch stop marker');
+    return true;
+  } catch (error) { if (error.code === 'ENOENT') return false; throw error; }
+}
+function requestDispatchDrain() {
+  dispatchDraining = true;
+  try { fs.writeFileSync(dispatchStopFile, 'stop\n', { flag: 'wx', mode: 0o600 }); }
+  catch (error) {
+    let known = false;
+    try { known = error.code === 'EEXIST' && dispatchStopRequested(); } catch {}
+    if (!known) console.error('[HeavyDeployLease] Dispatch stop marker unavailable; preserving admitted work until it closes.');
+  }
+  console.log('[HeavyDeployLease] Package CD drain requested; retaining process custody until admitted work closes.');
+}
 function leaseFamily() {
-  // All release build types share one machine budget, including nested wrappers.
-  // The child can release this lease once local heavy work ends and external polling begins.
+  // Nested wrappers retain the original invocation custody.
+  // The child may release its record after owned native work closes.
   return 'build';
 }
 
@@ -85,6 +123,7 @@ let stopping = false;
 let shutdownMonitor;
 let killTimer;
 let windowsTreeStopped = false;
+let dispatchExitMonitor;
 
 function processExists(pid) {
   if (!Number.isInteger(pid) || pid <= 0) return false;
@@ -208,6 +247,7 @@ async function acquire() {
   const deadline = Date.now() + Math.max(0, waitMs);
   let reportedOwner = '';
   for (;;) {
+    if (dispatchStopRequested()) { dispatchDraining = true; return; }
     try {
       fs.mkdirSync(leaseDir);
       const now = new Date().toISOString();
@@ -320,8 +360,8 @@ function terminate(signal, exitCode = 128 + (os.constants.signals[signal] || 15)
   finish();
 }
 
-process.on('SIGINT', () => terminate('SIGINT'));
-process.on('SIGTERM', () => terminate('SIGTERM'));
+process.on('SIGINT', () => dispatchStopFile ? requestDispatchDrain() : terminate('SIGINT'));
+process.on('SIGTERM', () => dispatchStopFile ? requestDispatchDrain() : terminate('SIGTERM'));
 process.on('exit', () => {
   if (!childGroupAlive(child?.pid)) release();
 });
@@ -371,9 +411,10 @@ function verifyBoundReleaseSource() {
 }
 
 async function main() {
+  const diskPolicy = diskAdmission.policy(argv.slice(0, separator));
   verifyBoundReleaseSource();
   await acquire();
-  if (stopping) return;
+  if (stopping || dispatchDraining || dispatchStopRequested()) { release(); return; }
   if (finiteWorktreeMaintenance) {
     maintenanceDeadlineMs = Date.now() + maintenanceRuntimeMs;
     maintenanceTimer = setTimeout(() => {
@@ -419,6 +460,7 @@ async function main() {
   if (stopping) return;
   // Cap Go (esbuild), Rayon (SWC), and Node's background thread pool only
   // for the build process tree. The serving runtime keeps its own CPU budget.
+  if (stopping || dispatchDraining || dispatchStopRequested()) { release(); return; }
   const buildMaxProcs = String(
     Math.max(
       1,
@@ -431,7 +473,7 @@ async function main() {
   console.log(
     `[HeavyDeployLease] Starting without a machine admission queue; build worker cap ${buildMaxProcs}.`
   );
-  child = spawn(command, commandArgs, {
+  child = diskAdmission.start(diskPolicy, sharedLeaseRoot, () => spawn(command, commandArgs, {
     cwd: process.cwd(),
     env: {
       ...process.env,
@@ -452,7 +494,7 @@ async function main() {
     stdio: 'inherit',
     detached: process.platform !== 'win32',
     shell: process.platform === 'win32' && !/\.exe$/i.test(command),
-  });
+  }));
   child.once('error', error => {
     console.error(`[HeavyDeployLease] Failed to start ${label}: ${error.message}`);
     if (stopping) return;
@@ -462,6 +504,25 @@ async function main() {
   });
   child.once('exit', (code, signal) => {
     if (stopping) return;
+    if (dispatchStopFile) {
+      // A coordinator can exit while its package workers remain in this group.
+      // Keep the real global owner and heartbeat until those admitted workers
+      // close naturally. An exit status is neither native closure nor a reason
+      // to signal unrelated package workflows.
+      const pid = child?.pid;
+      const exitCode = signal ? 128 + (os.constants.signals[signal] || 15) : Number.isInteger(code) ? code : 1;
+      requestDispatchDrain();
+      const finish = () => {
+        if (childGroupAlive(pid)) return;
+        clearInterval(dispatchExitMonitor);
+        child = undefined;
+        release();
+        process.exitCode = exitCode;
+      };
+      dispatchExitMonitor = setInterval(finish, 100);
+      finish();
+      return;
+    }
     if (process.platform !== 'win32' && (signal || code !== 0)) {
       terminate(signal || 'SIGTERM', signal ? 128 + (os.constants.signals[signal] || 15) : Number.isInteger(code) ? code : 1);
       return;
@@ -477,5 +538,6 @@ main().catch(error => {
   if (child?.pid) { terminate('SIGTERM', error.exitCode || 1); return; }
   if (stopping) return;
   release();
+  if (error.capacityReason) console.error(JSON.stringify(diskAdmission.frame(error)));
   process.exitCode = error.exitCode || 1;
 });

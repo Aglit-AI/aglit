@@ -1,0 +1,54 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "aglit-managed-windows-employee-prepare-v1",
+  "$defs": {
+    "sha256": { "type": "string", "pattern": "^[a-f0-9]{64}$" },
+    "uuid": { "type": "string", "pattern": "^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$" },
+    "operationId": { "type": "string", "pattern": "^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$" },
+    "selector": {
+      "type": "object", "additionalProperties": false,
+      "required": ["version", "kind", "operationId", "requestSha256"],
+      "properties": {
+        "version": { "const": 1 },
+        "kind": { "const": "aglit-managed-windows-employee-prepare-selector-v1" },
+        "operationId": { "$ref": "#/$defs/operationId" },
+        "requestSha256": { "$ref": "#/$defs/sha256" }
+      }
+    },
+    "plan": {
+      "type": "object", "additionalProperties": false,
+      "required": ["version", "kind", "operationId", "deviceId", "hostBinding", "runtimeSid", "originalHostDns", "originalVmId", "originalVmName", "retiredEnrollmentSha256", "registrySha256", "publicKeyFingerprint", "image"],
+      "properties": {
+        "version": { "const": 1 },
+        "kind": { "const": "aglit-managed-windows-employee-prepare-plan-v1" },
+        "operationId": { "$ref": "#/$defs/operationId" },
+        "deviceId": { "type": "string", "pattern": "^[a-f0-9]{16}$" },
+        "hostBinding": { "type": "string", "pattern": "^customer-windows:[a-f0-9]{64}$" },
+        "runtimeSid": { "type": "string", "maxLength": 128, "pattern": "^S-1-5-21-(?:[0-9]+-){3}[0-9]+$" },
+        "originalHostDns": { "type": "string", "maxLength": 253, "pattern": "^[a-z0-9-]+\\.tail[a-z0-9]+\\.ts\\.net$" },
+        "originalVmId": { "$ref": "#/$defs/uuid" },
+        "originalVmName": { "type": "string", "maxLength": 100, "pattern": "^[A-Za-z0-9][A-Za-z0-9 ._-]{0,99}$" },
+        "retiredEnrollmentSha256": { "$ref": "#/$defs/sha256" },
+        "registrySha256": { "$ref": "#/$defs/sha256" },
+        "publicKeyFingerprint": { "$ref": "#/$defs/sha256" },
+        "image": {
+          "type": "object", "additionalProperties": false, "required": ["sha256", "bytes"],
+          "properties": { "sha256": { "$ref": "#/$defs/sha256" }, "bytes": { "type": "integer", "minimum": 1073741824, "maximum": 17179869184 } }
+        }
+      }
+    },
+    "windowsLicenseAcknowledgment": {
+      "type": "object", "additionalProperties": false,
+      "required": ["version", "kind", "operationId", "imageSha256", "windowsLicenseConfirmed"],
+      "properties": {
+        "version": { "const": 1 },
+        "kind": { "const": "aglit-managed-windows-employee-windows-license-acknowledgment-v1" },
+        "operationId": { "$ref": "#/$defs/operationId" },
+        "imageSha256": { "$ref": "#/$defs/sha256" },
+        "windowsLicenseConfirmed": { "const": true }
+      },
+      "$comment": "Operator acknowledgment only, written after actual human confirmation. This grants no identity, device access, or deployment authority. operationId and imageSha256 must equal the admitted plan."
+    }
+  },
+  "oneOf": [{ "$ref": "#/$defs/selector" }, { "$ref": "#/$defs/plan" }, { "$ref": "#/$defs/windowsLicenseAcknowledgment" }]
+}

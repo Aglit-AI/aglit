@@ -345,8 +345,12 @@ paths:
               schema:
                 type: object
                 additionalProperties: false
-                required: [key, report, gates, recoveries, builds]
+                required: [key, report, gates, recoveries, builds, mobileStoreObservationsVersion]
                 properties:
+                  mobileStoreObservationsVersion:
+                    description: Reader capability for the optional Mac-owned mobile store observations. Producers must verify this version before emitting that report field.
+                    type: integer
+                    enum: [1]
                   key: { type: string, enum: ['package-cd:agle', 'package-cd:eglit'] }
                   gates:
                     type: array
@@ -4433,7 +4437,7 @@ components:
       required: [store, checkedAt, state, version, build, rawState, reason, reasonSource, consoleUrl]
       properties:
         store: { type: string, enum: [app-store, google-play] }
-        checkedAt: { type: integer, minimum: 0 }
+        checkedAt: { type: integer, minimum: 0, maximum: 8640000000000000 }
         state: { type: string, enum: [unknown, draft, waiting-for-review, in-review, rejected, approved, published] }
         version: { type: [string, 'null'], minLength: 1, maxLength: 64 }
         build: { type: [string, 'null'], minLength: 1, maxLength: 32 }
@@ -4441,6 +4445,13 @@ components:
         reason: { type: [string, 'null'], minLength: 1, maxLength: 4000 }
         reasonSource: { type: string, enum: [store-api, operator, unavailable] }
         consoleUrl: { type: string, enum: ['https://appstoreconnect.apple.com/apps/6754395814/distribution/reviewsubmissions', 'https://play.google.com/console'] }
+    PipelineMobileStoreObservation:
+      description: Store API observation from the original Mac package queue. Operator notes are stored separately and cannot be claimed by a reporter.
+      allOf:
+        - { $ref: '#/components/schemas/PipelineMobileStoreStatus' }
+        - type: object
+          properties:
+            reasonSource: { type: string, enum: [store-api, unavailable] }
     PipelineStoreReviewNoteRequest:
       type: object
       additionalProperties: false
@@ -6107,10 +6118,15 @@ components:
           type: string
         build: *a1
     PipelinePackageCdReport:
+      description: Host-owned status. Only the original Mac report may include mobileStores; observation times are preserved independently of the report heartbeat.
       type: object
       additionalProperties: false
       required: [reportedAt, intervalSeconds, targets]
       properties:
+        mobileStores:
+          type: array
+          maxItems: 2
+          items: { $ref: '#/components/schemas/PipelineMobileStoreObservation' }
         reportedAt: { type: string, format: date-time, maxLength: 32 }
         intervalSeconds: { type: integer, minimum: 15, maximum: 3600 }
         targets:
@@ -6151,6 +6167,7 @@ components:
         recoverySupported: { const: true }
         recoveryVersion: { type: integer, const: 2, description: Attempt-bound retry with native closure and publication reconciliation. }
         recovery: { $ref: '#/components/schemas/PipelinePackageCdRecoveryState' }
+        mobileRelease: { $ref: '#/components/schemas/PipelinePackageCdMobileRelease' }
         buildCurrentSource:
           type: object
           additionalProperties: false
@@ -6160,6 +6177,21 @@ components:
             checkedAt: { type: string, format: date-time, maxLength: 32 }
         buildCurrent: { $ref: '#/components/schemas/PipelinePackageCdBuildState' }
         retainedFailure: { $ref: '#/components/schemas/PipelinePackageCdRetainedFailure' }
+    PipelinePackageCdMobileRelease:
+      type: object
+      additionalProperties: false
+      description: Read-only native source capability for an explicit mobile package target. This does not authorize store actions or prove publication.
+      required: [version, platform, sourceCommit, stagingStage, productionStage, productionSupported]
+      properties:
+        version: { type: integer, const: 1 }
+        platform: { type: string, enum: [ios, android] }
+        sourceCommit: { type: string, pattern: '^[a-f0-9]{40}$' }
+        stagingStage: { type: string, enum: [testflight, internal] }
+        productionStage: { type: string, const: production }
+        productionSupported: { type: boolean }
+      oneOf:
+        - properties: { platform: { const: ios }, stagingStage: { const: testflight } }
+        - properties: { platform: { const: android }, stagingStage: { const: internal } }
     PipelinePackageCdBuildChange:
       type: object
       additionalProperties: false
@@ -6286,33 +6318,35 @@ components:
             - { $ref: '#/components/schemas/PipelinePackageCdRecoveryRequest' }
             - { type: 'null', enum: [null] }
     PipelinePackageCdEglitReport:
-      description: Windows-only Eglit report; platform/owner are fixed server-side, never supplied by the caller. At most its two prepared native targets, with package association checked before write.
-      allOf:
-        - { $ref: '#/components/schemas/PipelinePackageCdReport' }
-        - type: object
-          properties:
-            targets:
-              type: array
-              maxItems: 2
-              items:
-                allOf:
-                  - { $ref: '#/components/schemas/PipelinePackageCdTarget' }
-                  - type: object
-                    required: [stages]
-                    properties:
-                      stages:
-                        type: array
-                        minItems: 1
-                        maxItems: 4
-                        uniqueItems: true
-                        items: { type: string, enum: [canary, verify-canary, default, verify-production] }
-                    oneOf:
-                      - properties:
-                          id: { const: desktop-app-win }
-                          packageName: { const: '@aglit-ai/desktop-app' }
-                      - properties:
-                          id: { const: host-app-win }
-                          packageName: { const: '@aglit-ai/host-app' }
+      description: Windows-only Eglit report; platform/owner are fixed server-side, never supplied by the caller. Mobile store observations are forbidden. At most its two prepared native targets, with package association checked before write.
+      type: object
+      additionalProperties: false
+      required: [reportedAt, intervalSeconds, targets]
+      properties:
+        reportedAt: { type: string, format: date-time, maxLength: 32 }
+        intervalSeconds: { type: integer, minimum: 15, maximum: 3600 }
+        targets:
+          type: array
+          maxItems: 2
+          items:
+            allOf:
+              - { $ref: '#/components/schemas/PipelinePackageCdTarget' }
+              - type: object
+                required: [stages]
+                properties:
+                  stages:
+                    type: array
+                    minItems: 1
+                    maxItems: 4
+                    uniqueItems: true
+                    items: { type: string, enum: [canary, verify-canary, default, verify-production] }
+                oneOf:
+                  - properties:
+                      id: { const: desktop-app-win }
+                      packageName: { const: '@aglit-ai/desktop-app' }
+                  - properties:
+                      id: { const: host-app-win }
+                      packageName: { const: '@aglit-ai/host-app' }
     PipelinePackageCdGateValue:
       type: object
       additionalProperties: false
@@ -6361,20 +6395,7 @@ components:
           type: array
           maxItems: 2
           description: Preserved read-only store review checks, including the original observation time and exact-version reviewer message when available. Reading history never queries or changes a store.
-          items:
-            type: object
-            additionalProperties: false
-            required: [store, checkedAt, state, version, build, consoleUrl]
-            properties:
-              store: { type: string, enum: [app-store, google-play] }
-              checkedAt: { type: integer }
-              state: { type: string, enum: [unknown, draft, waiting-for-review, in-review, rejected, approved, published] }
-              version: { type: [string, 'null'], maxLength: 64 }
-              build: { type: [string, 'null'], maxLength: 32 }
-              rawState: { type: [string, 'null'], minLength: 1, maxLength: 96 }
-              reason: { type: [string, 'null'], minLength: 1, maxLength: 4000 }
-              reasonSource: { type: string, enum: [store-api, operator, unavailable] }
-              consoleUrl: { type: string }
+          items: { $ref: '#/components/schemas/PipelineMobileStoreStatus' }
         resources:
           type: array
           maxItems: 8

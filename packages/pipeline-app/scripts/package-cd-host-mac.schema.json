@@ -1,0 +1,31 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Private Mac Host continuous release build inputs",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["kind", "notaryProfile", "inputs"],
+  "properties": {
+    "kind": {"const": "aglit-package-cd-mac-host-input-v1"},
+    "notaryProfile": {"type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$"},
+    "inputs": {
+      "type": "object", "additionalProperties": false,
+      "required": ["AGLIT_CUSTOMER_GUEST_BASELINE_MANIFEST", "AGLIT_CUSTOMER_FLEET_PUBLIC_KEYS", "AGLIT_CUSTOMER_MAC_FACTORY_BUNDLE_MANIFEST", "AGLIT_CUSTOMER_RESTORE_HELPER_MANIFEST"],
+      "properties": {
+        "AGLIT_CUSTOMER_GUEST_BASELINE_MANIFEST": {"$ref": "#/$defs/input"},
+        "AGLIT_CUSTOMER_FLEET_PUBLIC_KEYS": {"$ref": "#/$defs/input"},
+        "AGLIT_CUSTOMER_MAC_FACTORY_BUNDLE_MANIFEST": {"$ref": "#/$defs/input"},
+        "AGLIT_CUSTOMER_RESTORE_HELPER_MANIFEST": {"$ref": "#/$defs/input"},
+        "AGLIT_CUSTOMER_MAC_GUEST_ARCHIVE": {"$ref": "#/$defs/input"}
+      }
+    }
+  },
+  "$defs": {
+    "input": {
+      "type": "object", "additionalProperties": false, "required": ["path", "sha256"],
+      "properties": {
+        "path": {"type": "string", "minLength": 1, "maxLength": 4096, "pattern": "^/[^\\u0000-\\u001f\\u007f]+$"},
+        "sha256": {"type": "string", "pattern": "^[a-f0-9]{64}$"}
+      }
+    }
+  }
+}

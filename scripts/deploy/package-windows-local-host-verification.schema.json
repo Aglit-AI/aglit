@@ -1,0 +1,12 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Original local Windows Host verification connection",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["transport", "physicalHost", "physicalHostSshUser"],
+  "properties": {
+    "transport": { "const": "windows-host-local" },
+    "physicalHost": { "type": "string", "pattern": "^[a-z0-9-]+\\.tail[a-z0-9]+\\.ts\\.net$" },
+    "physicalHostSshUser": { "type": "string", "pattern": "^[A-Za-z_][A-Za-z0-9._-]{0,63}$" }
+  }
+}

@@ -11,6 +11,7 @@ import {managedWindowsKnownHostsOption} from './customer-windows-ssh-options';
 import {managedWindowsGuestSshProgram} from './customer-windows-managed-guest-program';
 import {managedWindowsDirectProgram} from './customer-windows-managed-direct-program';
 import {openCustomerWindowsGuestUi,type CustomerWindowsGuestUiLease} from './customer-windows-guest-ui';
+export {openManagedWindowsVBoxProductUi,assertManagedWindowsVBoxRelaysClosed} from './customer-windows-managed-vbox-ui';
 
 const digest=(bytes:Buffer)=>createHash('sha256').update(bytes).digest('hex');
 const directHelpers=new Set<string>();

@@ -69,6 +69,10 @@ ASAR_METADATA_OBSERVATIONS = []
 NPM_PROVENANCE = None
 CODEX_WINDOWS_PROVENANCE = None
 SOURCE_LOCK_BYTES = None
+SOURCE_PATCH_BYTES = None
+SOURCE_COMMIT = None
+WINDOWS_ELECTRON_CHANNEL = None
+WINDOWS_ELECTRON_MODULE = None
 OWNED_SOURCE_PROVENANCE = None
 API_ROUTE_PROVENANCE = None
 TECHNICAL_LITERAL_PROVENANCE = None
@@ -129,23 +133,23 @@ def read_source_input(raw, source):
         return value
     try:
         value = json.loads(raw, object_pairs_hook=unique)
-        need(type(value) is dict and set(value) == {'kind', 'sourceCommit', 'lock', 'owned'} and
-             value['kind'] == 'aglit-release-inspection-sources-v1' and value['sourceCommit'] == source and
+        need(type(value) is dict and set(value) == {'kind', 'sourceCommit', 'lock', 'builderPatch', 'owned'} and
+             value['kind'] == 'aglit-release-inspection-sources-v2' and value['sourceCommit'] == source and
              type(value['owned']) is dict and set(value['owned']) == set(OWNED_SOURCE_PATHS), 'source-blob-proof')
         def decode(text, maximum):
             need(type(text) is str and 0 < len(text) <= (maximum + 2) // 3 * 4, 'source-blob-proof')
             data = base64.b64decode(text, validate=True)
             need(0 < len(data) <= maximum and base64.b64encode(data).decode() == text, 'source-blob-proof')
             return data
-        return decode(value['lock'], 4 * 1024**2), {
+        return decode(value['lock'], 4 * 1024**2), (decode(value['builderPatch'], 65536) if value['builderPatch'] is not None else None), {
             name: decode(value['owned'][name], 2 * 1024**2) for name in OWNED_SOURCE_PATHS}
     except Exception:
         raise Rejected('source-blob-proof') from None
 
 
-def configure_source(source, lock_bytes=None, owned_blobs=None):
+def configure_source(source, lock_bytes=None, owned_blobs=None, builder_patch=None):
     """Bind npm proof to the actual release source, never the verifier's lock."""
-    global NPM_PROVENANCE, CODEX_WINDOWS_PROVENANCE, SOURCE_LOCK_BYTES, OWNED_SOURCE_PROVENANCE, API_ROUTE_PROVENANCE, TECHNICAL_LITERAL_PROVENANCE, RENDERER_LITERAL_PROVENANCE
+    global SOURCE_PATCH_BYTES, SOURCE_COMMIT, NPM_PROVENANCE, CODEX_WINDOWS_PROVENANCE, SOURCE_LOCK_BYTES, OWNED_SOURCE_PROVENANCE, API_ROUTE_PROVENANCE, TECHNICAL_LITERAL_PROVENANCE, RENDERER_LITERAL_PROVENANCE
     NPM_PROVENANCE = None
     CODEX_WINDOWS_PROVENANCE = None
     SOURCE_LOCK_BYTES = None
@@ -161,6 +165,7 @@ def configure_source(source, lock_bytes=None, owned_blobs=None):
         # publishers supply the authenticated exact-source blob on stdin instead;
         # the inspector never receives repository credentials.
         lock_bytes = release_source_blob(source, 'pnpm-lock.yaml', 4 * 1024**2)
+        builder_patch = release_source_blob(source, 'patches/app-builder-lib@26.15.3.patch', 65536) if TARGET_PLATFORM == 'win' else None
         owned_blobs = {name: release_source_blob(source, name, 2 * 1024**2)
                        for name in OWNED_SOURCE_PATHS}
     need(type(lock_bytes) is bytes and 0 < len(lock_bytes) <= 4 * 1024**2, 'source-lock-proof')
@@ -208,6 +213,9 @@ def configure_source(source, lock_bytes=None, owned_blobs=None):
     API_ROUTE_PROVENANCE = route_provenance
     NPM_PROVENANCE = npm_provenance
     SOURCE_LOCK_BYTES = lock_bytes
+    public_vendor.configure_source_lock(lock_bytes)
+    need(TARGET_PLATFORM != 'win' or type(builder_patch) is bytes and 0 < len(builder_patch) <= 65536, 'source-blob-proof')
+    SOURCE_PATCH_BYTES, SOURCE_COMMIT = builder_patch, source
     OWNED_SOURCE_PROVENANCE = owned_provenance
 
 
@@ -217,7 +225,8 @@ def inspect_owned_entry(name, stream, length):
     logical = name.removeprefix('Aglit AI.app/')
     fixed_member = (OWNED_SOURCE_PROVENANCE is not None and OWNED_SOURCE_PROVENANCE.applies(logical, TARGET_PLATFORM)
                     or TECHNICAL_LITERAL_PROVENANCE is not None and TECHNICAL_LITERAL_PROVENANCE.applies(logical, TARGET_PLATFORM)
-                    or RENDERER_LITERAL_PROVENANCE is not None and RENDERER_LITERAL_PROVENANCE.applies(logical, TARGET_PLATFORM))
+                    or RENDERER_LITERAL_PROVENANCE is not None and RENDERER_LITERAL_PROVENANCE.applies(logical, TARGET_PLATFORM)
+                    or NPM_PROVENANCE is not None and public_npm.copied_literal_member(logical, TARGET_PLATFORM))
     api_member = API_ROUTE_PROVENANCE is not None and API_ROUTE_PROVENANCE.applies(logical, TARGET_PLATFORM)
     if not fixed_member and not api_member:
         return None
@@ -227,7 +236,7 @@ def inspect_owned_entry(name, stream, length):
     need(type(body) is bytes and len(body) == length, 'entry-size')
     ranges, matches = [], 0
     for category, pattern in RULES:
-        if category not in ('email-address', 'developer-profile', 'access-token'):
+        if category not in ('email-address', 'private-key', 'developer-profile', 'access-token'):
             continue
         for found in pattern.finditer(body):
             matches += 1
@@ -494,6 +503,8 @@ def archive_kind(name):
 
 def inspect_entry(name, stream, length, depth, asar_context=None):
     public_path(name)
+    if TARGET_PLATFORM == 'win' and asar_context is not None and name == 'Aglit AI.exe':
+        return asar_context['windows_electron'].capture(stream, length)
     owned_digest = inspect_owned_entry(name, stream, length)
     if owned_digest is not None:
         return owned_digest
@@ -559,6 +570,8 @@ def inspect_entry(name, stream, length, depth, asar_context=None):
                 spans = inspect_asar(saved, length, depth + 1, name, asar_context)
                 saved.seek(0)
                 digest = scan_stream(saved, length, public_ranges=spans)
+                if TARGET_PLATFORM == 'win' and asar_context is not None:
+                    asar_context['windows_electron'].observe_asar(name, saved, length, digest)
             else:
                 digest = scan_stream(saved, length)
                 saved.seek(0)
@@ -660,41 +673,61 @@ def verify_public_asar_paths(context):
         verify_public_directories(public_files)
 
 
+def inspection_context():
+    global WINDOWS_ELECTRON_MODULE
+    windows = None
+    if TARGET_PLATFORM == 'win':
+        if WINDOWS_ELECTRON_MODULE is None:
+            spec = importlib.util.spec_from_file_location('owned_windows_electron', pathlib.Path(__file__).with_name('windows_electron_inspection.py'))
+            module = importlib.util.module_from_spec(spec)
+            spec.loader.exec_module(module)
+            WINDOWS_ELECTRON_MODULE = module
+        windows = WINDOWS_ELECTRON_MODULE.Container(globals())
+    return {'archives': [], 'physical': {}, 'windows_electron': windows}
+
+
 def inspect_zip(stream, depth=0):
     inventory = {}
-    context = {'archives': [], 'physical': {}}
-    seen = set()
-    with zipfile.ZipFile(stream) as archive:
-        entries = archive.infolist()
-        need(0 < len(entries) <= MAX_ENTRIES, 'zip-inventory')
-        for entry in entries:
-            name = member_name(entry.filename, seen)
-            need(name not in inventory and not entry.flag_bits & 1, 'zip-inventory')
-            if entry.is_dir():
-                context['physical'][name.rstrip('/')] = {'kind': 'directory'}
-                continue
-            mode = entry.external_attr >> 16
-            with archive.open(entry) as data:
-                if stat.S_ISLNK(mode):
-                    need(not public_name_reason(name), 'private-resource-path')
-                    need(entry.file_size <= 2048, 'zip-link')
-                    target = data.read().decode('utf8')
-                    resolved = posixpath.normpath(posixpath.join(posixpath.dirname(name), target))
-                    need(not target.startswith('/') and not resolved.startswith('../') and '\\' not in target, 'zip-link')
-                    public_path(resolved)
-                    scan_stream(io.BytesIO(target.encode()), len(target.encode()))
-                    inventory[name] = ['link', target]
-                    context['physical'][name] = {'kind': 'link', 'target': target}
-                else:
-                    reader = asar_closed.MemberReader(data, entry.file_size, need)
-                    if NATIVE_ELICITATION_CONTRACT is not None:
-                        reader = NATIVE_ELICITATION_CONTRACT.physical_reader(name, reader, entry.file_size, depth)
-                    inventory[name] = ['file', inspect_entry(name, reader, entry.file_size, depth, context)]
-                    context['physical'][name] = reader.observation()
-    ASAR_METADATA_OBSERVATIONS.extend(asar_closed.verify_unpacked(context['archives'], context['physical'], need))
-    verify_public_asar_paths(context)
-    verify_public_directories(context['physical'])
-    return inventory
+    context = inspection_context()
+    try:
+        seen = set()
+        with zipfile.ZipFile(stream) as archive:
+            entries = archive.infolist()
+            need(0 < len(entries) <= MAX_ENTRIES, 'zip-inventory')
+            for entry in entries:
+                name = member_name(entry.filename, seen)
+                need(name not in inventory and not entry.flag_bits & 1, 'zip-inventory')
+                if entry.is_dir():
+                    context['physical'][name.rstrip('/')] = {'kind': 'directory'}
+                    continue
+                mode = entry.external_attr >> 16
+                with archive.open(entry) as data:
+                    if stat.S_ISLNK(mode):
+                        need(not public_name_reason(name), 'private-resource-path')
+                        need(entry.file_size <= 2048, 'zip-link')
+                        target = data.read().decode('utf8')
+                        resolved = posixpath.normpath(posixpath.join(posixpath.dirname(name), target))
+                        need(not target.startswith('/') and not resolved.startswith('../') and '\\' not in target, 'zip-link')
+                        public_path(resolved)
+                        scan_stream(io.BytesIO(target.encode()), len(target.encode()))
+                        inventory[name] = ['link', target]
+                        context['physical'][name] = {'kind': 'link', 'target': target}
+                    else:
+                        reader = asar_closed.MemberReader(data, entry.file_size, need)
+                        if NATIVE_ELICITATION_CONTRACT is not None:
+                            reader = NATIVE_ELICITATION_CONTRACT.physical_reader(name, reader, entry.file_size, depth)
+                        inventory[name] = ['file', inspect_entry(name, reader, entry.file_size, depth, context)]
+                        context['physical'][name] = reader.observation()
+        ASAR_METADATA_OBSERVATIONS.extend(asar_closed.verify_unpacked(context['archives'], context['physical'], need))
+        verify_public_asar_paths(context)
+        verify_public_directories(context['physical'])
+        if context['windows_electron'] is not None:
+            context['windows_electron'].verify()
+        return inventory
+    finally:
+        if context['windows_electron'] is not None:
+            context['windows_electron'].close()
+
 
 def inspect_tar(stream, depth):
     seen = set()
@@ -715,46 +748,53 @@ def inspect_tar(stream, depth):
 
 def directory_inventory(root, prefix=''):
     inventory = {}
-    context = {'archives': [], 'physical': {}}
-    seen = set()
-    def unreadable(_error):
-        raise Rejected('unreadable-native-resource')
-    for current, directories, files in os.walk(root, followlinks=False, onerror=unreadable):
-        for leaf in sorted(directories + files):
-            file = pathlib.Path(current, leaf)
-            name = member_name(prefix + file.relative_to(root).as_posix(), seen)
-            if file.is_symlink():
-                need(not public_name_reason(name), 'private-resource-path')
-                target = os.readlink(file)
-                need(not os.path.isabs(target) and file.resolve().is_relative_to(root.resolve()), 'native-link')
-                scan_stream(io.BytesIO(target.encode()), len(target.encode()))
-                inventory[name] = ['link', target]
-                context['physical'][name] = {'kind': 'link', 'target': target}
-            elif file.is_file():
-                before = file.lstat()
-                need(stat.S_ISREG(before.st_mode) and before.st_nlink == 1 and
-                     file.resolve().is_relative_to(root.resolve()), 'asar-native-member')
-                descriptor = os.open(file, os.O_RDONLY | getattr(os, 'O_NOFOLLOW', 0) | getattr(os, 'O_BINARY', 0))
-                with os.fdopen(descriptor, 'rb') as data:
-                    held = os.fstat(data.fileno())
-                    identity = lambda value: (value.st_dev, value.st_ino, value.st_size, value.st_mtime_ns, value.st_nlink)
-                    stamp = lambda value: (*identity(value), value.st_ctime_ns, value.st_mode)
-                    need(stat.S_ISREG(held.st_mode) and identity(before) == identity(held), 'asar-native-member')
-                    reader = asar_closed.MemberReader(data, held.st_size, need)
-                    if NATIVE_ELICITATION_CONTRACT is not None:
-                        reader = NATIVE_ELICITATION_CONTRACT.physical_reader(name, reader, held.st_size, 0)
-                    inventory[name] = ['file', inspect_entry(name, reader, held.st_size, 0, context)]
-                    context['physical'][name] = reader.observation()
-                    # Windows3.14 exposes different ctime/mode projections for
-                    # lstat and fstat; each API's full observation must stay exact.
-                    need(stamp(before) == stamp(file.lstat()) and stamp(held) == stamp(os.fstat(data.fileno())), 'asar-native-member-changed')
-            else:
-                need(file.is_dir(), 'native-special-file')
-                context['physical'][name] = {'kind': 'directory'}
-    ASAR_METADATA_OBSERVATIONS.extend(asar_closed.verify_unpacked(context['archives'], context['physical'], need))
-    verify_public_asar_paths(context)
-    verify_public_directories(context['physical'])
-    return inventory
+    context = inspection_context()
+    try:
+        seen = set()
+        def unreadable(_error):
+            raise Rejected('unreadable-native-resource')
+        for current, directories, files in os.walk(root, followlinks=False, onerror=unreadable):
+            for leaf in sorted(directories + files):
+                file = pathlib.Path(current, leaf)
+                name = member_name(prefix + file.relative_to(root).as_posix(), seen)
+                if file.is_symlink():
+                    need(not public_name_reason(name), 'private-resource-path')
+                    target = os.readlink(file)
+                    need(not os.path.isabs(target) and file.resolve().is_relative_to(root.resolve()), 'native-link')
+                    scan_stream(io.BytesIO(target.encode()), len(target.encode()))
+                    inventory[name] = ['link', target]
+                    context['physical'][name] = {'kind': 'link', 'target': target}
+                elif file.is_file():
+                    before = file.lstat()
+                    need(stat.S_ISREG(before.st_mode) and before.st_nlink == 1 and
+                         file.resolve().is_relative_to(root.resolve()), 'asar-native-member')
+                    descriptor = os.open(file, os.O_RDONLY | getattr(os, 'O_NOFOLLOW', 0) | getattr(os, 'O_BINARY', 0))
+                    with os.fdopen(descriptor, 'rb') as data:
+                        held = os.fstat(data.fileno())
+                        identity = lambda value: (value.st_dev, value.st_ino, value.st_size, value.st_mtime_ns, value.st_nlink)
+                        stamp = lambda value: (*identity(value), value.st_ctime_ns, value.st_mode)
+                        need(stat.S_ISREG(held.st_mode) and identity(before) == identity(held), 'asar-native-member')
+                        reader = asar_closed.MemberReader(data, held.st_size, need)
+                        if NATIVE_ELICITATION_CONTRACT is not None:
+                            reader = NATIVE_ELICITATION_CONTRACT.physical_reader(name, reader, held.st_size, 0)
+                        inventory[name] = ['file', inspect_entry(name, reader, held.st_size, 0, context)]
+                        context['physical'][name] = reader.observation()
+                        # Windows3.14 exposes different ctime/mode projections for
+                        # lstat and fstat; each API's full observation must stay exact.
+                        need(stamp(before) == stamp(file.lstat()) and stamp(held) == stamp(os.fstat(data.fileno())), 'asar-native-member-changed')
+                else:
+                    need(file.is_dir(), 'native-special-file')
+                    context['physical'][name] = {'kind': 'directory'}
+        ASAR_METADATA_OBSERVATIONS.extend(asar_closed.verify_unpacked(context['archives'], context['physical'], need))
+        verify_public_asar_paths(context)
+        verify_public_directories(context['physical'])
+        if context['windows_electron'] is not None:
+            context['windows_electron'].verify()
+        return inventory
+    finally:
+        if context['windows_electron'] is not None:
+            context['windows_electron'].close()
+
 
 def inspect_mac(installer, zipped, package):
     need(sys.platform == 'darwin', 'native-mac-inspection-required')
@@ -847,8 +887,8 @@ def main():
     NATIVE_ELICITATION_CONTRACT = native_elicitation.ArtifactContract(package, platform, source, need)
     source_input = sys.stdin.buffer.read(16 * 1024**2 + 1)
     if source_input:
-        lock_bytes, owned_blobs = read_source_input(source_input, source)
-        configure_source(source, lock_bytes, owned_blobs)
+        lock_bytes, builder_patch, owned_blobs = read_source_input(source_input, source)
+        configure_source(source, lock_bytes, owned_blobs, builder_patch)
     else:
         configure_source(source)
     root = pathlib.Path(directory)
