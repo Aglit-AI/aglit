@@ -9,6 +9,17 @@
   },
   "scripts": {
     "build": "pnpm --filter @aglit-ai/host-app run build",
-    "deploy": "pnpm --filter @aglit-ai/host-app run deploy"
+    "deploy": "pnpm --filter @aglit-ai/host-app run deploy",
+    "build:native": "tsc -p tsconfig.native.json"
+  },
+  "exports": {
+    "./native/local-account-vault": {
+      "types": "./dist/native/local-account-vault.d.ts",
+      "default": "./dist/native/local-account-vault.js"
+    }
+  },
+  "devDependencies": {
+    "@types/node": "^20.0.0",
+    "typescript": "^5.3.3"
   }
 }

@@ -1,2 +1,2 @@
-// Compatibility only; native controller ownership lives outside the guest package.
-export * from '../../host-setup-shared/src/native/local-account-vault';
+// Compatibility export; native storage remains owned by the shared package.
+export * from '@aglit-ai/host-setup-shared/native/local-account-vault';

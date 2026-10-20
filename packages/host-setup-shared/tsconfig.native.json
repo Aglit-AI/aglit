@@ -1,0 +1,14 @@
+{
+  "extends": "../../tsconfig.base.json",
+  "compilerOptions": {
+    "target": "ES2022",
+    "module": "NodeNext",
+    "moduleResolution": "NodeNext",
+    "lib": ["ES2022"],
+    "rootDir": "src/native",
+    "outDir": "dist/native",
+    "declaration": true,
+    "types": ["node"]
+  },
+  "include": ["src/native/local-account-vault.ts"]
+}

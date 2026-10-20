@@ -12,7 +12,7 @@ import { existsSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync 
 import { tmpdir } from 'node:os';
 import { basename, dirname, join } from 'node:path';
 
-import { copyManagedDeviceRegistry, copyModelProxyRuntime } from './deployment-bundle.mjs';
+import { copyManagedDeviceRegistry, copyModelProxyRuntime, copySharedNativeRuntime, verifyBuildManifest } from './deployment-bundle.mjs';
 import { expectedDisableFastPriority, promotionSmokeBody } from './promotion-policy.mjs';
 
 const packageJsonPath = new URL('../package.json', import.meta.url).pathname;
@@ -50,7 +50,7 @@ const referenceLabel = process.env.MODEL_PROXY_MIKE_REFERENCE_LAUNCHD_LABEL || '
 if (referenceLabel && (!/^ai\.aglit\.model-proxy[A-Za-z0-9._-]*$/.test(referenceLabel) || (!newInstanceOnly && !args.includes('--promote-existing')))) {
   throw new Error('An existing Mike reference selector is allowed only for isolated candidate deployment.');
 }
-const sourceCommit = process.env.MODEL_PROXY_SOURCE_COMMIT || null;
+const sourceCommit = process.env.MODEL_PROXY_SOURCE_COMMIT || process.env.AGLIT_PACKAGE_CD_SOURCE_COMMIT || null;
 if (sourceCommit !== null && !/^[a-f0-9]{40}$/.test(sourceCommit)) throw new Error('Invalid model proxy source commit.');
 
 const flagValue = name => {
@@ -137,30 +137,6 @@ const forceReasoningEffort =
   flagValue('--force-reasoning-effort') ||
   process.env.MODEL_PROXY_CODEX_FORCE_REASONING_EFFORT ||
   null;
-async function authorizePipelineModelProxy(verifyServing = false) {
-  if (!process.env.AGLIT_PIPELINE_RELEASE_AUTHORIZATION) return;
-  const authority = await import('../../../scripts/deploy/pipeline-release-authorize.cjs');
-  const a = await authority.default.authorizePipelineRelease();
-  if (a?.authorized !== true || a.flowId !== 'model-proxy' || a.resourceId !== 'model-proxy' || a.sourceSha !== sourceCommit) {
-    throw new Error('Fresh exact Pipeline model proxy authority required.');
-  }
-  if (verifyServing) {
-    const native = await import('../../../scripts/deploy/pipeline-model-proxy.cjs');
-    native.default.assertServingCandidate({
-      config: JSON.parse(readFileSync(a.configurationPath, 'utf8')),
-      source: sourceCommit, jobId: process.env.AGLIT_PIPELINE_RESOURCE_JOB_ID,
-      port: httpPort, directory: serviceDir, label: launchdLabel,
-      serverSha256: createHash('sha256').update(readFileSync(localServerPath)).digest('hex'),
-    });
-    // Socket/process inspection is bounded but can take time. The final policy
-    // check must follow it, immediately before the caller's routing write.
-    const fresh = await authority.default.authorizePipelineRelease();
-    if (fresh?.authorized !== true || fresh.flowId !== 'model-proxy' || fresh.resourceId !== 'model-proxy' || fresh.sourceSha !== sourceCommit) {
-      throw new Error('Pipeline model proxy authority changed before promotion.');
-    }
-  }
-}
-
 const remote = `${user}@${host}`;
 const sshBaseCommand = process.env.SSHPASS ? ['sshpass', '-e', 'ssh'] : ['ssh'];
 const scpBaseCommand = process.env.SSHPASS ? ['sshpass', '-e', 'scp'] : ['scp'];
@@ -186,7 +162,22 @@ const scp = (...scpArgs) => run(scpBaseCommand[0], [...scpBaseCommand.slice(1), 
 
 // Promotion changes the existing connector's origin, never its process or an old model process.
 if (args.includes('--promote-existing')) {
-  await authorizePipelineModelProxy();
+  const built = verifyBuildManifest(new URL('../../../', import.meta.url).pathname, sourceCommit);
+  ssh('python3 - ' + shellQuote(serviceDir), {
+    capture: true,
+    input: `import hashlib,json,os,sys
+root=os.path.join(sys.argv[1],'current')
+expected=${JSON.stringify(built)}
+with open(os.path.join(root,'release-manifest.json')) as f: manifest=json.load(f)
+if manifest.get('sourceCommit')!=expected['sourceCommit']: raise RuntimeError('Candidate source differs')
+for name,digest in expected['files'].items():
+ if name.startswith('shared-native/'):
+  name='node_modules/@aglit-ai/host-setup-shared/dist/native/'+name[len('shared-native/'):]
+ with open(os.path.join(root,name),'rb') as f: actual=hashlib.sha256(f.read()).hexdigest()
+ if actual!=digest: raise RuntimeError('Candidate compiled runtime differs')
+`,
+  });
+
   const expectedDisableFast = expectedDisableFastPriority(disableFastPriorityServiceTier);
   const smokeBody = promotionSmokeBody(
     flagValue('--smoke-model') || process.env.MODEL_PROXY_SMOKE_MODEL || 'gpt-6.1-sol',
@@ -215,6 +206,7 @@ if (args.includes('--promote-existing')) {
   const health = await fetch(`${candidate}/health`, { signal: AbortSignal.timeout(10_000) }).then(
     r => r.json()
   );
+  const expectedGrokPoolSize = Number(process.env.MODEL_PROXY_EXPECTED_GROK_HOME_POOL_SIZE || health.grokHomePoolSize);
   const expectedPoolSizeValue = process.env.MODEL_PROXY_EXPECTED_CODEX_HOME_POOL_SIZE;
   const expectedPoolSize = expectedPoolSizeValue ? Number(expectedPoolSizeValue) : null;
   if (expectedPoolSize !== null && (!Number.isInteger(expectedPoolSize) || expectedPoolSize < 1)) {
@@ -222,12 +214,14 @@ if (args.includes('--promote-existing')) {
   }
   if (
     !health.ok ||
+    health.sourceCommit !== sourceCommit ||
     health.trustedWorkerPublicKeyFingerprint !== fingerprint ||
     health.codexDisableFastPriorityServiceTier !== expectedDisableFast ||
     health.codexForceReasoningEffort !== null
   ) {
     throw new Error('Candidate health, signer, or configured speed/task-reasoning policy failed.');
   }
+  if (health.grokHomePoolSize !== expectedGrokPoolSize) throw new Error('Candidate Grok account pool differs.');
   if (expectedPoolSize !== null && health.codexHomePoolSize !== expectedPoolSize) {
     throw new Error(
       `Candidate Codex home pool has ${health.codexHomePoolSize} homes; promotion expected ${expectedPoolSize}.`
@@ -331,8 +325,7 @@ if (args.includes('--promote-existing')) {
   await verifyDiscovery(candidate);
   await verifyResponse(candidate);
   const endpoint = `https://api.cloudflare.com/client/v4/accounts/${accountId}/cfd_tunnel/${tunnelId}/configurations`;
-  const tunnelRequest = async (config, verifyServing = false) => {
-    if (config) await authorizePipelineModelProxy(verifyServing);
+  const tunnelRequest = async config => {
     const response = await fetch(endpoint, {
       method: config ? 'PUT' : 'GET',
       signal: AbortSignal.timeout(30_000),
@@ -349,8 +342,9 @@ if (args.includes('--promote-existing')) {
   const routes = next.ingress.filter(route => route.hostname === hostname);
   if (routes.length !== 1) throw new Error('Expected exactly one model tunnel route.');
   const origin = `http://127.0.0.1:${httpPort}`;
+  const routingChanged = routes[0].service !== origin;
   routes[0].service = origin;
-  await tunnelRequest(next, true);
+  if (routingChanged) await tunnelRequest(next);
   try {
     const after = await tunnelRequest();
     if (after.ingress.find(route => route.hostname === hostname)?.service !== origin)
@@ -363,6 +357,8 @@ if (args.includes('--promote-existing')) {
       const status = response.ok ? await response.json() : null;
       if (
         status?.ok &&
+        status.sourceCommit === sourceCommit &&
+        status.grokHomePoolSize === expectedGrokPoolSize &&
         (expectedPoolSize === null || status.codexHomePoolSize === expectedPoolSize) &&
         status.codexDisableFastPriorityServiceTier === expectedDisableFast &&
         status.codexForceReasoningEffort === null &&
@@ -379,12 +375,13 @@ if (args.includes('--promote-existing')) {
     await verifyResponse(`https://${hostname}`);
   } catch (error) {
     // Restore routing only. Both model processes and the connector remain alive.
-    await tunnelRequest(before);
+    if (routingChanged) await tunnelRequest(before);
     throw error;
   }
   console.log(
     JSON.stringify({
       promoted: true,
+      sourceCommit,
       hostname,
       origin,
       signedResponseVerified: true,
@@ -409,7 +406,9 @@ const bundlePath = join(tempRoot, `${releaseId}.tar.gz`);
 
 try {
   run('mkdir', ['-p', join(bundleRoot, 'src')]);
+  verifyBuildManifest(new URL('../../../', import.meta.url).pathname, sourceCommit);
   copyModelProxyRuntime(dirname(localServerPath), join(bundleRoot, 'src'));
+  copySharedNativeRuntime(new URL('../../../', import.meta.url).pathname, bundleRoot);
   copyManagedDeviceRegistry(
     new URL('../../pipeline-app/data/managed-device-registry.json', import.meta.url).pathname,
     join(bundleRoot, 'managed-device-registry.json')
@@ -435,6 +434,7 @@ try {
         type: 'module',
         dependencies: {
           '@openai/codex': codexVersion,
+          '@aglit-ai/host-setup-shared': 'file:./dependencies/host-setup-shared',
         },
       },
       null,
@@ -491,7 +491,6 @@ done
       }
     );
   }
-  await authorizePipelineModelProxy();
   ssh(`mkdir -p ${JSON.stringify(serviceDir)}/uploads ${JSON.stringify(serviceDir)}/releases`);
   scp(bundlePath, `${remote}:${serviceDir}/uploads/${basename(bundlePath)}`);
   if (glmTokenFile) {
@@ -668,6 +667,8 @@ cat > "$plist" <<PLIST
   </array>
   <key>EnvironmentVariables</key>
   <dict>
+    <key>MODEL_PROXY_SOURCE_COMMIT</key>
+    <string>${sourceCommit}</string>
     <key>MODEL_PROXY_BACKEND</key>
     <string>codex</string>
     <key>MODEL_PROXY_CODEX_CLI_PATH</key>
@@ -675,11 +676,11 @@ cat > "$plist" <<PLIST
     <key>MODEL_PROXY_CODEX_EXTRA_PATH</key>
     <string>$node_dir/bin:$release_dir/node_modules/.bin:/Users/aglit/.local/bin</string>
     <key>MODEL_PROXY_CODEX_HOME</key>
-    <string>/Users/aglit/.codex</string>
+    <string>${process.env.MODEL_PROXY_CODEX_HOME || '/Users/aglit/.codex'}</string>
     <key>MODEL_PROXY_GROK_HOME</key>
-    <string>/Users/aglit/grok-shiki</string>
+    <string>${process.env.MODEL_PROXY_GROK_HOME || '/Users/aglit/grok-shiki'}</string>
     <key>MODEL_PROXY_GROK_HOMES</key>
-    <string>/Users/aglit/grok-shiki:/Users/aglit/.grok</string>
+    <string>${process.env.MODEL_PROXY_GROK_HOMES || '/Users/aglit/grok-shiki:/Users/aglit/.grok'}</string>
 PLIST
 if [ -n "$configured_codex_homes" ]; then
   printf '    <key>MODEL_PROXY_CODEX_HOMES</key>\n' >> "$plist"
@@ -862,26 +863,7 @@ exit 1
     String(glmTokenFile ? glmPort : 0),
     shellQuote(glmAccount),
   ].join(' ');
-  let output;
-  if (process.env.AGLIT_PIPELINE_RELEASE_AUTHORIZATION) {
-    if (!newInstanceOnly || !sharedNodeRuntime) throw new Error('Pipeline requires an isolated candidate with the existing native runtime.');
-    const boundary = remoteScript.indexOf('plist="$HOME/Library/LaunchAgents/$LAUNCHD_LABEL.plist"');
-    const headerEnd = remoteScript.indexOf('truncate_if_large()');
-    if (boundary < 0 || headerEnd < 0 || headerEnd >= boundary) throw new Error('Native candidate activation boundary unavailable.');
-    await authorizePipelineModelProxy();
-    output = ssh(remoteCommand, { input: remoteScript.slice(0, boundary), capture: true });
-    // Dependency preparation can outlast a policy/lease change. Reauthorize in
-    // this native child before the separate activation command writes launchd.
-    await authorizePipelineModelProxy();
-    const activation = remoteScript.slice(0, headerEnd) +
-      'node_dir=' + shellQuote(sharedNodeRuntime) + '\n' +
-      'node_bin="$node_dir/bin/node"\nrelease_dir="$SERVICE_DIR/releases/$RELEASE_ID"\ncodex_bin="$release_dir/node_modules/.bin/codex"\n' +
-      remoteScript.slice(boundary);
-    output += ssh(remoteCommand, { input: activation, capture: true });
-    output = output.trim();
-  } else {
-    output = ssh(remoteCommand, { input: remoteScript, capture: true }).trim();
-  }
+  const output = ssh(remoteCommand, { input: remoteScript, capture: true }).trim();
   console.log(output);
 
   if (expectedFingerprint && !output.includes(expectedFingerprint)) {

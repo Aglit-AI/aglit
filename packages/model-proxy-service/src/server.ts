@@ -5546,6 +5546,7 @@ const handleProxyRequest = async (
     ).length;
     json(res, 200, {
       ok: true,
+      sourceCommit: process.env.MODEL_PROXY_SOURCE_COMMIT || null,
       backend: config.backend ?? 'proxy',
       trustedWorkerPublicKeyFingerprint: trustedWorkerPublicKeyFingerprint(config),
       grokHomePoolSize: grokHomes.length,

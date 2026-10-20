@@ -173,3 +173,28 @@ New shell-wrapper installations default to the stable authenticated upstream `ht
 Changing installer defaults does not migrate running local signers. The wrapper reuses a healthy signer, and the installer restarts its LaunchAgent with `bootout` / `kickstart -k`; the signer has no graceful drain or live configuration reload. Do not rerun that restart path while it serves active sessions. The existing local signer on `49281` and its old upstream must remain running until their callers have naturally retired. Installer configuration changes and diagnostic streams alone are not proof of autonomous task migration.
 
 Task reasoning defaults to `low` when absent. Explicit adapter/task effort is preserved. `MODEL_PROXY_CODEX_FORCE_REASONING_EFFORT` is unset (`none` in managed deployment) by default; an explicit operator override still forces that value. Managed deployments default to normal speed. Verify the running service and a real streamed response before claiming these defaults are deployed.
+
+
+## Package build and deployment
+
+`pnpm run build` compiles the shared native vault prerequisite and the service,
+then records the exact source commit and compiled file hashes in
+`dist/build-source.json`. The shared vault remains a native-only package export;
+the deployed bundle installs its compiled bytes through a local file dependency.
+Host UI/default build and deployment commands are unchanged.
+
+`pnpm run deploy` verifies those bytes against the clean source checkout, resolves
+the current models.aglit.ai tunnel route and its original Mike launchd settings,
+and starts a separate candidate on unused listeners. If the current serving source
+and all compiled bytes already match, it reuses that instance and verifies the
+public response without creating a candidate or changing routing. It uses the existing machine
+Cloudflare credential resolver and reads only the worker signer from the original
+operator `.env.production` in place (or `MODEL_PROXY_SIGNER_ENV_FILE`). It copies
+no credentials. Existing account homes, pools and model policy are retained.
+
+The existing promotion command verifies source-bearing health, signed discovery,
+an unsigned rejection and an actual signed model response before changing only
+the public tunnel origin. It checks the public source and model response after
+the switch and restores routing if that verification fails. Older proxy processes
+and direct HTTP/2 clients remain running. A failed or uncertain deployment needs
+inspection before retry; it does not authorize restarting the old process.

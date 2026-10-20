@@ -6,17 +6,18 @@
   "main": "dist/src/server.js",
   "types": "dist/src/server.d.ts",
   "scripts": {
-    "build": "tsc",
+    "build": "node scripts/build.mjs",
     "start": "node dist/src/server.js",
     "dev": "tsx src/server.ts",
     "type-check": "tsc --noEmit",
     "smoke": "tsx scripts/smoke.ts",
     "summarize:usage": "node scripts/summarize-usage.mjs",
-    "deploy": "node scripts/deploy-mike.mjs",
+    "deploy": "node scripts/deploy-package.mjs",
     "deploy:mike": "pnpm run deploy"
   },
   "dependencies": {
-    "@openai/codex": "0.155.1"
+    "@openai/codex": "0.155.1",
+    "@aglit-ai/host-setup-shared": "workspace:*"
   },
   "devDependencies": {
     "@types/node": "^20.0.0",

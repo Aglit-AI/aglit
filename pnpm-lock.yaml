@@ -609,6 +609,13 @@ importers:
       react:
         specifier: ^19.2.8
         version: 19.2.8
+    devDependencies:
+      '@types/node':
+        specifier: ^20.0.0
+        version: 20.19.39
+      typescript:
+        specifier: ^5.3.3
+        version: 5.9.3
 
   packages/desktop-app:
     dependencies:
@@ -1300,6 +1307,9 @@ importers:
 
   packages/model-proxy-service:
     dependencies:
+      '@aglit-ai/host-setup-shared':
+        specifier: workspace:*
+        version: link:../host-setup-shared
       '@openai/codex':
         specifier: 0.155.1
         version: 0.155.1

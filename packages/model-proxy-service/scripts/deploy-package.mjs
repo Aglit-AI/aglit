@@ -1,0 +1,111 @@
+#!/usr/bin/env node
+import { spawnSync, execFileSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
+import { readFileSync } from 'node:fs';
+import { dirname, join, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import auth from '../../../scripts/deploy/cloudflare-deploy-auth.cjs';
+import { verifyBuildManifest } from './deployment-bundle.mjs';
+
+const root = resolve(dirname(fileURLToPath(import.meta.url)), '../../..');
+const git = args => execFileSync('git', args, { cwd: root, encoding: 'utf8' }).trim();
+const source = git(['rev-parse', 'HEAD']);
+if (git(['status', '--porcelain', '--untracked-files=normal']) ||
+    process.env.AGLIT_PACKAGE_CD_SOURCE_COMMIT !== undefined &&
+    process.env.AGLIT_PACKAGE_CD_SOURCE_COMMIT !== source) {
+  throw new Error('Model release requires its exact clean package source checkout.');
+}
+git(['fetch', '--quiet', 'origin', 'master']);
+git(['merge-base', '--is-ancestor', source, 'origin/master']);
+const built = verifyBuildManifest(root, source);
+const serverHash = createHash('sha256')
+  .update(readFileSync(join(root, 'packages/model-proxy-service/dist/src/server.js'))).digest('hex');
+const env = { ...process.env, MODEL_PROXY_SOURCE_COMMIT: source };
+env.CLOUDFLARE_API_TOKEN = auth.resolveCloudflareDeployToken();
+env.CLOUDFLARE_ACCOUNT_ID ||= '8ccd8a0c0c37fbe50594937c55680004';
+env.MODEL_PROXY_CLOUDFLARE_TUNNEL_ID ||= '0f2a01cc-7d67-4f11-a034-c7fef06470b3';
+env.MODEL_PROXY_PUBLIC_HOSTNAME ||= 'models.aglit.ai';
+// Worktrees use the original operator credential file in place, never a copy.
+if (!env.AGLIT_REMOTE_WORKER_IDENTITY_PRIVATE_KEY) {
+  const common = git(['rev-parse', '--path-format=absolute', '--git-common-dir']);
+  const file = process.env.MODEL_PROXY_SIGNER_ENV_FILE || join(dirname(common), '.env.production');
+  const line = readFileSync(file, 'utf8').split(/\r?\n/)
+    .find(line => /^AGLIT_REMOTE_WORKER_IDENTITY_PRIVATE_KEY\s*=/.test(line));
+  env.AGLIT_REMOTE_WORKER_IDENTITY_PRIVATE_KEY = line?.slice(line.indexOf('=') + 1).trim().replace(/^(['"])(.*)\1$/, '$2');
+}
+if (!env.AGLIT_REMOTE_WORKER_IDENTITY_PRIVATE_KEY) throw new Error('Existing worker signer unavailable.');
+const endpoint = `https://api.cloudflare.com/client/v4/accounts/${env.CLOUDFLARE_ACCOUNT_ID}/cfd_tunnel/${env.MODEL_PROXY_CLOUDFLARE_TUNNEL_ID}/configurations`;
+const response = await fetch(endpoint, {
+  headers: { Authorization: `Bearer ${env.CLOUDFLARE_API_TOKEN}` }, signal: AbortSignal.timeout(20000),
+});
+const value = await response.json();
+const routes = value.result?.config?.ingress?.filter(route => route.hostname === env.MODEL_PROXY_PUBLIC_HOSTNAME);
+if (!response.ok || !value.success || routes?.length !== 1 || !/^http:\/\/127\.0\.0\.1:\d+$/.test(routes[0].service)) {
+  throw new Error('Current model tunnel origin is unavailable or ambiguous.');
+}
+const servingPort = Number(new URL(routes[0].service).port);
+const remote = `${env.MODEL_PROXY_MIKE_USER || 'aglit'}@${env.MODEL_PROXY_MIKE_HOST || 'mike.tailnet.ts.net'}`;
+const inspect = execFileSync('ssh', ['-o', 'BatchMode=yes', remote, 'python3 - ' + servingPort], {
+  encoding: 'utf8', timeout: 30000,
+  input: `import glob,hashlib,json,os,plistlib,socket,sys
+matches=[]
+for path in glob.glob(os.path.expanduser('~/Library/LaunchAgents/ai.aglit.model-proxy*.plist')):
+ if os.path.islink(path) or os.stat(path).st_uid!=os.getuid(): continue
+ with open(path,'rb') as f: p=plistlib.load(f)
+ e=p.get('EnvironmentVariables',{})
+ if e.get('MODEL_PROXY_PORT')==sys.argv[1]: matches.append(p)
+if len(matches)!=1: raise RuntimeError('Current Mike service configuration is ambiguous')
+p=matches[0]
+allowed=['MODEL_PROXY_CODEX_HOME','MODEL_PROXY_CODEX_HOMES','MODEL_PROXY_CODEX_ACCOUNT_HOMES_JSON','MODEL_PROXY_CODEX_ACCOUNT_POOLS_JSON','MODEL_PROXY_CODEX_RETRY_AFTER_QUOTA_ROTATION','MODEL_PROXY_CODEX_DISABLE_FAST_PRIORITY_SERVICE_TIER','MODEL_PROXY_CODEX_FORCE_REASONING_EFFORT','MODEL_PROXY_RESPONSES_STATEFUL_REWRITE','MODEL_PROXY_CODEX_RESPONSES_COMPACT_THRESHOLD_TOKENS','MODEL_PROXY_GROK_HOME','MODEL_PROXY_GROK_HOMES']
+expected=${JSON.stringify(built)}
+directory=p['WorkingDirectory']
+same=False
+try:
+ with open(os.path.join(directory,'release-manifest.json')) as f: manifest=json.load(f)
+ same=manifest.get('sourceCommit')==expected['sourceCommit']
+ for name,digest in expected['files'].items():
+  if name.startswith('shared-native/'): name='node_modules/@aglit-ai/host-setup-shared/dist/native/'+name[len('shared-native/'):]
+  with open(os.path.join(directory,name),'rb') as f: same=same and hashlib.sha256(f.read()).hexdigest()==digest
+except (OSError,ValueError): same=False
+def result(port,http2):
+ return {'label':p['Label'],'directory':os.path.dirname(directory),'matchesBuild':same,'nodeRuntime':os.path.dirname(os.path.dirname(p['ProgramArguments'][0])),'port':port,'http2':http2,'environment':{k:v for k,v in p['EnvironmentVariables'].items() if k in allowed}}
+if same:
+ print(json.dumps(result(int(sys.argv[1]),int(p['EnvironmentVariables']['MODEL_PROXY_HTTP2_PORT'])))); sys.exit(0)
+for port in range(49780,50780,4):
+ held=[]
+ try:
+  for selected in [port,port+2]:
+   s=socket.socket(); held.append(s); s.bind(('0.0.0.0',selected))
+  print(json.dumps(result(port,port+2))); break
+ except OSError: pass
+ finally:
+  for s in held: s.close()
+else: raise RuntimeError('No unused model candidate listeners available')
+`,
+});
+const current = JSON.parse(inspect);
+const healthResponse = await fetch(`http://${env.MODEL_PROXY_MIKE_HOST || 'mike.tailnet.ts.net'}:${servingPort}/health`, { signal: AbortSignal.timeout(10000) });
+const health = await healthResponse.json();
+if (!healthResponse.ok || !health.ok || !health.codexHomePoolSize || health.codexForceReasoningEffort !== null) {
+  throw new Error('Current model service policy cannot be preserved by normal promotion.');
+}
+const release = `package-${source.slice(0, 12)}-${Date.now()}`;
+Object.assign(env, current.environment, {
+  MODEL_PROXY_SOURCE_COMMIT: source,
+  MODEL_PROXY_MIKE_SERVICE_DIR: current.matchesBuild ? current.directory : `/Users/aglit/aglit-model-proxy-${release}`,
+  MODEL_PROXY_MIKE_LAUNCHD_LABEL: current.matchesBuild ? current.label : `ai.aglit.model-proxy.${release}`,
+  MODEL_PROXY_MIKE_REFERENCE_LAUNCHD_LABEL: current.label,
+  MODEL_PROXY_SHARED_NODE_RUNTIME: current.nodeRuntime,
+  MODEL_PROXY_PORT: String(current.port), MODEL_PROXY_HTTP2_PORT: String(current.http2),
+  MODEL_PROXY_RELEASE_ID: release,
+  MODEL_PROXY_EXPECTED_CODEX_HOME_POOL_SIZE: String(health.codexHomePoolSize),
+  MODEL_PROXY_EXPECTED_GROK_HOME_POOL_SIZE: String(health.grokHomePoolSize),
+});
+const deploy = flag => {
+  const child = spawnSync(process.execPath, [join(root, 'packages/model-proxy-service/scripts/deploy-mike.mjs'), flag], { cwd: root, env, stdio: 'inherit' });
+  if (child.error) throw child.error;
+  if (child.status !== 0) throw new Error(`Model package ${flag} failed; preserve the candidate and inspect before retry.`);
+};
+console.log(JSON.stringify({ source, serverHash, target: remote, previousOrigin: routes[0].service, reference: current.label, candidatePort: current.port, release, alreadyServing: current.matchesBuild }));
+if (!current.matchesBuild) deploy('--new-instance-only');
+deploy('--promote-existing');
