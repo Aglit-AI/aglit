@@ -142,7 +142,12 @@ def scan_stream(stream, length, public_prefix=0):
         # so a token crossing read boundaries is still inspected.
         window = carry + chunk
         unescaped = re.sub(rb'\\(?:u00|x)([a-f0-9]{2})', lambda match: bytes([int(match[1], 16)]), window, flags=re.I).replace(b'\\\\', b'\\')
-        for view in (window, window.replace(b'\x00', b''), unescaped):
+        views = (window, window.replace(b'\x00', b''), unescaped)
+        for index, view in enumerate(views):
+            # Plain source text often has three byte-identical views. Scan each
+            # distinct representation once; retain every encoding and rule.
+            if any(view == previous for previous in views[:index]):
+                continue
             reason = matches_private_data(view)
             need(reason is None, reason)
         carry = window[-4096:]
