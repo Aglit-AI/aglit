@@ -27,9 +27,9 @@ function sourceAllowed(relative){
  return false;
 }
 function browserSourceAllowed(relative){
- if(relative==='packages/host-app/src/setup-renderer.tsx'||relative==='packages/types/src/provider-types.ts')return true;
+ if(['packages/host-app/src/setup-renderer.tsx','packages/types/src/provider-types.ts','packages/types/src/realtime-voice-selection.ts'].includes(relative))return true;
  if(['CustomerSetupEntry.tsx','CustomerLocalSetupPage.tsx','CustomerVmResourceSettings.tsx','customerSetupBridge.ts'].some(name=>relative==='packages/host-setup-shared/src/ui/'+name))return true;
- if(relative==='packages/host-setup-shared/src/contracts/customer-local-setup-contract.ts')return true;
+ if(['customer-local-setup-contract.ts','customer-windows-configured-agent.ts'].some(name=>relative==='packages/host-setup-shared/src/contracts/'+name))return true;
  // Only React's browser renderer closure; no Node, Electron or provider runtime.
  return /(?:^|\/)node_modules\/(?:react|react-dom|scheduler)\//.test(relative);
 }
