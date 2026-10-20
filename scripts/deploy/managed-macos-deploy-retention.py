@@ -797,7 +797,11 @@ def finalize_completed_current_markers(root, *, get_status, verify=controller_bu
     Different/paused selections and orphan rollback markers are never adopted.
     """
     root = Path(root).absolute()
+    def assert_idle():
+        if list(root.glob(".guest-deploy-lock-*")):
+            raise BlockingIOError("Guest deployment in progress")
     try:
+        assert_idle()
         status = get_status()
         admitted = verified_serving_current(root, status, verify=verify)
         current = root / 'current'
@@ -808,6 +812,8 @@ def finalize_completed_current_markers(root, *, get_status, verify=controller_bu
         markers = sorted(current.glob('*.app-path'))
         if not 0 < len(markers) <= 32:
             raise RuntimeError('Current marker reconciliation bound reached')
+    except BlockingIOError:
+        return {'state': 'deferred', 'reason': 'deployment-in-progress', 'markers': []}
     except Exception:
         return {'state': 'deferred', 'reason': 'authenticated-completed-current-proof-unavailable', 'markers': []}
     results = []
@@ -815,6 +821,7 @@ def finalize_completed_current_markers(root, *, get_status, verify=controller_bu
     for marker in markers:
         slug = marker.name[:-len('.app-path')]
         try:
+            assert_idle()
             if not re.fullmatch(r'[A-Za-z0-9._-]+', slug):
                 raise RuntimeError('Unknown marker scope')
             original = marker_snapshot(marker)
@@ -833,14 +840,18 @@ def finalize_completed_current_markers(root, *, get_status, verify=controller_bu
                 continue
             originals = {marker: original, rollback: rollback_original}
             def fresh_status():
+                assert_idle()
                 value = get_status()
                 if verified_serving_current(root, value, verify=verify) != admitted:
                     raise RuntimeError('Actual current serving identity changed during finalization')
+                assert_idle()
                 return value
             record_current(root, slug, app, promotion_status=status,
                            expected_active_id=admitted['generationId'], get_status=fresh_status,
                            expected_marker_snapshots=originals)
             results.append({'slug': slug, 'action': 'finalized', 'reason': 'exact-completed-current-handoff'})
+        except BlockingIOError:
+            results.append({'slug': slug, 'action': 'protected', 'reason': 'deployment-in-progress'})
         except Exception:
             results.append({'slug': slug, 'action': 'protected', 'reason': 'original-selection-or-serving-proof-changed'})
     return {'state': 'observed', 'markers': results}
