@@ -7,7 +7,6 @@ const http = require('http');
 const https = require('https');
 const os = require('os');
 const path = require('path');
-const { getCpuWorkCapacity } = require('./cpu-work-capacity');
 
 const separatorIndex = process.argv.indexOf('--');
 const commandArgs =
@@ -25,157 +24,52 @@ const isWin = process.platform === 'win32';
 // steps indefinitely when Chrome, WindowServer, and task providers are active.
 const niceLevel = parseInt(process.env.AGLIT_LOW_RESOURCE_NICE || '20', 10);
 const alreadyActive = process.env.AGLIT_LOW_RESOURCE_ACTIVE === '1';
-// Lowered priority does not imply a parent owns the finite-work queue.
-const inheritedFiniteWorkLease = process.env.AGLIT_LOW_RESOURCE_LEASE_HELD === '1';
-
-function shouldSerializeCommand(args) {
-  if (process.env.AGLIT_LOW_RESOURCE_ALLOW_CONCURRENT === '1') return false;
-  if (process.env.AGLIT_LOW_RESOURCE_SERIALIZE === '0') return false;
-  if (process.env.AGLIT_LOW_RESOURCE_SERIALIZE === '1') return true;
-
-  const command = args.join(' ').toLowerCase();
-  // Development servers intentionally coexist and must never hold the finite-work lease forever.
-  if (
-    /(^|[\s:])(dev|watch|serve)(?=[:\s]|$)/.test(command) ||
-    /run-public-api-stack\.sh|metro-only|test:watch/.test(command)
-  ) {
-    return false;
-  }
-  if (/(?:^|[/\\])(?:run-commit-typecheck|run-prebuild)\.js(?:\s|$)/.test(command)) return true;
-  if (/(?:^|[/\\])git(?:\s+-c\s+\S+|\s+-C\s+\S+)*\s+(?:worktree\s+add|reset\s+--hard|add\s+(?:-u|--all|\.)|gc|repack|clone)(?:\s|$)/.test(command)) return true;
-  return /(^|[\s:/])(jest|vitest|mocha|tsc|prettier|eslint|xcodebuild|gradle)(?=[\s:]|$)|(^|[\s:])(build|test|type-check|typecheck|lint|format|deploy)(?=[:\s]|$)/.test(
-    command
-  );
-}
-
+// Legacy serialization flags remain accepted, but no machine queue or CPU slot
+// controls admission. Native producers still verify an actual ancestor-owned
+// invocation record rather than trusting a LEASE_HELD marker.
 function pidIsAlive(pid) {
   if (!Number.isInteger(pid) || pid <= 0) return false;
-  try {
-    process.kill(pid, 0);
-    return true;
-  } catch (error) {
-    return error?.code === 'EPERM';
-  }
+  try { process.kill(pid, 0); return true; }
+  catch (error) { return error?.code === 'EPERM'; }
 }
 
-async function acquireFiniteWorkLease() {
-  if (inheritedFiniteWorkLease || !shouldSerializeCommand(commandArgs)) return null;
-
-  // The VM's worktrees share one CPU budget. A checkout-relative lock let every
-  // agent run a full test/build at once even though they used the same machine.
-  const lockRoot = process.env.AGLIT_LOW_RESOURCE_LOCK_ROOT || os.tmpdir();
-  const lockPrefix = `aglit-low-resource-${os.userInfo().uid}`;
-  const waitNoticeMs = Math.max(
-    1_000,
-    Number.parseInt(
-      process.env.AGLIT_LOW_RESOURCE_WAIT_NOTICE_MS ||
-        process.env.AGLIT_LOW_RESOURCE_LOCK_TIMEOUT_MS ||
-        '30000',
-      10
-    )
-  );
-  const reserveWaitMs = Math.max(
-    0,
-    Number.parseInt(process.env.AGLIT_LOW_RESOURCE_CPU_RESERVE_WAIT_MS || '15000', 10)
-  );
-  const reserveDeadline = Date.now() + reserveWaitMs;
-  const admissionIdlePercent = 20 + 100 / Math.max(1, os.cpus().length);
-  let nextWaitNoticeAt = Date.now() + waitNoticeMs;
-  let announcedWait = false;
-  let announcedReserve = false;
-
-  fs.mkdirSync(lockRoot, { recursive: true });
-  for (;;) {
-    const capacity = await getCpuWorkCapacity();
-    if (capacity.idlePercent < admissionIdlePercent && Date.now() < reserveDeadline) {
-      if (!announcedReserve) {
-        console.error(
-          `[low-resource-run] CPU idle ${capacity.idlePercent.toFixed(0)}% below ` +
-            `${admissionIdlePercent.toFixed(0)}% admission headroom (20% reserve plus one worker); ` +
-            'waiting briefly before starting finite work.'
-        );
-        announcedReserve = true;
-      }
-      await new Promise(resolve => setTimeout(resolve, 1000));
-      continue;
-    }
-    let ownerPid = null;
-    let activeSlots = 0;
-    for (let slot = 0; slot < 2; slot += 1) {
-      const lockPath = path.join(lockRoot, `${lockPrefix}-${slot}.lock`);
-      const ownerPath = path.join(lockPath, 'owner.json');
-      if (!fs.existsSync(lockPath)) continue;
-      let slotOwnerPid = null;
-      try {
-        slotOwnerPid = Number.parseInt(JSON.parse(fs.readFileSync(ownerPath, 'utf8')).pid, 10);
-      } catch {
-        // A fresh incomplete lock belongs to the process still writing its metadata.
-      }
-      let lockAgeMs = 0;
-      try {
-        lockAgeMs = Date.now() - fs.statSync(lockPath).mtimeMs;
-      } catch {
-        continue;
-      }
-      if ((!slotOwnerPid && lockAgeMs > 5_000) || (slotOwnerPid && !pidIsAlive(slotOwnerPid))) {
-        fs.rmSync(lockPath, { recursive: true, force: true });
-      } else {
-        activeSlots += 1;
-        ownerPid = slotOwnerPid || ownerPid;
-      }
-    }
-    if (activeSlots < capacity.finiteWorkSlots) {
-      for (let slot = 0; slot < capacity.finiteWorkSlots; slot += 1) {
-        const lockPath = path.join(lockRoot, `${lockPrefix}-${slot}.lock`);
-        const ownerPath = path.join(lockPath, 'owner.json');
-        try {
-          fs.mkdirSync(lockPath);
-          fs.writeFileSync(
-            ownerPath,
-            JSON.stringify({
-              pid: process.pid,
-              startedAt: new Date().toISOString(),
-              command: commandArgs,
-            })
-          );
-          return { lockPath, ownerPath };
-        } catch (error) {
-          if (error?.code !== 'EEXIST') throw error;
-        }
-      }
-    }
-    if (!announcedWait) {
-      console.error(
-        `[low-resource-run] Waiting for finite-work lease held by pid ${ownerPid || 'starting'} ` +
-          `(CPU idle ${capacity.idlePercent.toFixed(0)}%, slots ${capacity.finiteWorkSlots}); ` +
-          'ordinary work can continue.'
-      );
-      announcedWait = true;
-    }
-    if (Date.now() >= nextWaitNoticeAt) {
-      console.error(
-        '[low-resource-run] Still queued for the shared CPU budget; the current job remains active.'
-      );
-      nextWaitNoticeAt = Date.now() + waitNoticeMs;
-    }
-    await new Promise(resolve => setTimeout(resolve, 500));
+async function openWorkInvocation() {
+  const inheritedRoot = process.env.AGLIT_LOW_RESOURCE_LOCK_ROOT;
+  if (process.env.AGLIT_LOW_RESOURCE_LEASE_HELD === '1' && inheritedRoot) {
+    const records = fs.readdirSync(inheritedRoot).filter(name => /^aglit-low-resource--?\d+-0\.lock$/.test(name));
+    if (records.length !== 1) throw new Error('Original work invocation record is unavailable');
+    const lockPath = path.join(inheritedRoot, records[0]);
+    const ownerPath = path.join(lockPath, 'owner.json');
+    const owner = JSON.parse(fs.readFileSync(ownerPath, 'utf8'));
+    if (!pidIsAlive(owner.pid)) throw new Error('Original work invocation owner is unavailable');
+    return { inherited: true, lockRoot: inheritedRoot, lockPath, ownerPath };
   }
+  const base = process.env.AGLIT_LOW_RESOURCE_LOCK_ROOT || os.tmpdir();
+  if (!path.isAbsolute(base)) throw new Error('Work invocation root must be absolute');
+  fs.mkdirSync(base, { recursive: true });
+  const lockRoot = fs.mkdtempSync(path.join(base, 'aglit-work-invocation-'));
+  const lockPath = path.join(lockRoot, `aglit-low-resource-${os.userInfo().uid}-0.lock`);
+  const ownerPath = path.join(lockPath, 'owner.json');
+  fs.mkdirSync(lockPath, { mode: 0o700 });
+  fs.writeFileSync(ownerPath, JSON.stringify({ pid: process.pid,
+    startedAt: new Date().toISOString(), command: commandArgs }), { flag: 'wx', mode: 0o600 });
+  return { inherited: false, lockRoot, lockPath, ownerPath };
 }
 
-function releaseFiniteWorkLease(lease) {
-  if (!lease) return;
+function closeWorkInvocation(lease) {
+  if (!lease || lease.inherited) return;
   try {
     const owner = JSON.parse(fs.readFileSync(lease.ownerPath, 'utf8'));
     if (owner.pid !== process.pid) return;
   } catch {
     return;
   }
-  fs.rmSync(lease.lockPath, { recursive: true, force: true });
+  fs.rmSync(lease.lockRoot, { recursive: true, force: true });
 }
 
 async function start() {
-const finiteWorkLease = await acquireFiniteWorkLease();
-process.on('exit', () => releaseFiniteWorkLease(finiteWorkLease));
+const workInvocation = await openWorkInvocation();
+process.on('exit', () => closeWorkInvocation(workInvocation));
 // This wrapper only lowers scheduling priority. Process-group suspension made unrelated runtime
 // work appear frozen and could deadlock builds holding shared leases, so legacy throttle flags are
 // intentionally ignored.
@@ -282,7 +176,8 @@ const child = spawn(childCommand, childArgs, {
   env: {
     ...process.env,
     AGLIT_LOW_RESOURCE_ACTIVE: '1',
-    AGLIT_LOW_RESOURCE_LEASE_HELD: inheritedFiniteWorkLease || finiteWorkLease ? '1' : '0',
+    AGLIT_LOW_RESOURCE_LEASE_HELD: '1',
+    AGLIT_LOW_RESOURCE_LOCK_ROOT: workInvocation.lockRoot,
     NX_DAEMON: process.env.NX_DAEMON || 'false',
     // Keep Go-based build tools such as esbuild from fanning out across every
     // VM core. This preserves minification while leaving interactive runtime

@@ -46,6 +46,7 @@ if (process.argv.length > 3 || !['darwin', 'win32'].includes(process.platform)) 
     // finite leases here rather than presenting that outer lease as either.
     env.AGLIT_LOW_RESOURCE_ALLOW_CONCURRENT = '0';
     env.AGLIT_LOW_RESOURCE_LEASE_HELD = '0';
+    delete env.AGLIT_LOW_RESOURCE_LOCK_ROOT;
     delete env.AGLIT_HEAVY_DEPLOY_LEASE_OWNER_PID;
     delete env.AGLIT_HEAVY_DEPLOY_LOCK_ROOT;
     delete env.AGLIT_HEAVY_DEPLOY_RELEASE_SIGNAL_PATH;

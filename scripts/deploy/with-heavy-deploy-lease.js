@@ -5,7 +5,7 @@ const { spawn, execFileSync } = require('child_process');
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
-const { getCpuWorkCapacity } = require('../dev/cpu-work-capacity');
+const { randomUUID } = require('crypto');
 
 const argv = process.argv.slice(2);
 const separator = argv.indexOf('--');
@@ -42,15 +42,32 @@ function leaseFamily() {
 }
 
 const family = leaseFamily(label);
-// Scratch workspaces must not create independent machine build budgets.
-const sharedLeaseRoot = process.env.AGLIT_HEAVY_DEPLOY_LOCK_ROOT ||
-  path.join(os.homedir(), '.aglit-ai', 'deploy', 'aglit-ai', '.deploy-locks');
-// Pipeline compilers own isolated source/output lanes. Keep process-tree custody
-// without making independent builds wait for the machine-wide deployment lease.
-// Device activation and non-build operations keep their existing serialization.
-const pipelineBuild = label.match(/^pipeline-(?:build|resource|host|runtime-build|cleanup)-([a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12})$/);
-const leaseRoot = pipelineBuild && !process.env.AGLIT_HEAVY_DEPLOY_LEASE_OWNER_PID
-  ? path.join(sharedLeaseRoot, 'pipeline-builds', pipelineBuild[1]) : sharedLeaseRoot;
+// Records prove source/process custody; independent build commands never share
+// an admission mutex. Destructive maintenance retains its separate global mutex.
+const inheritedRoot = process.env.AGLIT_HEAVY_DEPLOY_LOCK_ROOT;
+const globalRoot = path.join(os.homedir(), '.aglit-ai', 'deploy', 'aglit-ai', '.deploy-locks');
+const maintenanceCommands = new Set(['pipeline-automatic-retention.cjs', 'pipeline-controller-maintenance.cjs',
+  'pipeline-share-git-objects.cjs', 'pipeline-share-git-objects.py', 'share-registered-generated-inputs.py',
+  'retire-legacy-ios-modules.cjs', 'retire-legacy-ios-modules.py', 'checkpointed-mike-native-adapter.cjs',
+  'install-worktree-retention.py']);
+const maintenanceMutex = finiteWorktreeMaintenance || /retention|^pipeline-cleanup-/.test(label) ||
+  label === 'deploy-startup-cleanup' || commandArgs.includes('--cleanup-only') ||
+  commandArgs.some(arg => maintenanceCommands.has(path.basename(arg)));
+const sharedLeaseRoot = inheritedRoot && ['build-invocations', 'pipeline-builds'].includes(path.basename(path.dirname(inheritedRoot)))
+  ? path.dirname(path.dirname(inheritedRoot)) : inheritedRoot || globalRoot;
+const inheritedOwnerPid = Number(process.env.AGLIT_HEAVY_DEPLOY_LEASE_OWNER_PID);
+let inheritedLease = false;
+if (inheritedRoot && Number.isInteger(inheritedOwnerPid) && inheritedOwnerPid > 1) {
+  try {
+    const owner = JSON.parse(fs.readFileSync(path.join(inheritedRoot, 'build.lease/owner.json'), 'utf8'));
+    inheritedLease = owner.pid === inheritedOwnerPid && owner.family === family && processExists(inheritedOwnerPid) &&
+      (!maintenanceMutex || inheritedRoot === sharedLeaseRoot);
+  } catch { /* A stale inherited selector does not own a new invocation. */ }
+}
+const pipelineBuild = label.match(/^pipeline-(?:build|resource|host|runtime-build)-([a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12})$/);
+const leaseRoot = inheritedLease ? inheritedRoot : maintenanceMutex ? sharedLeaseRoot : pipelineBuild
+  ? path.join(sharedLeaseRoot, 'pipeline-builds', pipelineBuild[1])
+  : path.join(sharedLeaseRoot, 'build-invocations', randomUUID());
 if (!path.isAbsolute(leaseRoot)) throw new Error('Heavy deploy lock root must be absolute');
 const leaseDir = path.join(leaseRoot, `${family}.lease`);
 const ownerPath = path.join(leaseDir, 'owner.json');
@@ -123,6 +140,9 @@ function release() {
   if (releaseSignalPath) {
     fs.rmSync(releaseSignalPath, { force: true });
   }
+  if (!maintenanceMutex) {
+    try { fs.rmdirSync(leaseRoot); } catch { /* Preserve any still-owned sibling record. */ }
+  }
   console.log(`[HeavyDeployLease] Released ${label}.`);
 }
 
@@ -149,9 +169,9 @@ function removeStaleLease() {
 
 async function acquire() {
   fs.mkdirSync(path.dirname(leaseDir), { recursive: true });
-  const inheritedOwnerPid = Number(process.env.AGLIT_HEAVY_DEPLOY_LEASE_OWNER_PID);
   const inheritedOwner = readOwner();
   if (
+    inheritedLease &&
     Number.isInteger(inheritedOwnerPid) &&
     inheritedOwnerPid > 0 &&
     inheritedOwner?.pid === inheritedOwnerPid &&
@@ -357,10 +377,12 @@ async function main() {
     if (!fs.readFileSync(scriptPath, 'utf8').includes("args.includes('--cleanup-only')")) {
       throw new Error('Deploy maintenance entrypoint is unavailable in this tooling revision.');
     }
-    console.log('[HeavyDeployLease] Running locked deploy cleanup before starting the build.');
+    console.log('[HeavyDeployLease] Running separately locked deploy cleanup before starting the build.');
     await new Promise((resolve, reject) => {
-      child = spawn(process.execPath, [scriptPath, '--cleanup-only'], {
-        cwd: process.cwd(), env: process.env, stdio: 'inherit', windowsHide: true,
+      child = spawn(process.execPath, [__filename, '--label', 'deploy-startup-cleanup', '--wait-ms', String(waitMs), '--',
+        process.execPath, scriptPath, '--cleanup-only'], {
+        cwd: process.cwd(), env: { ...process.env, AGLIT_HEAVY_DEPLOY_LOCK_ROOT: sharedLeaseRoot,
+          AGLIT_HEAVY_DEPLOY_LEASE_OWNER_PID: '', AGLIT_DEPLOY_STARTUP_CLEANUP_DONE: '1' }, stdio: 'inherit', windowsHide: true,
         detached: process.platform !== 'win32',
       });
       child.once('error', reject);
@@ -372,23 +394,20 @@ async function main() {
     });
     process.env.AGLIT_DEPLOY_STARTUP_CLEANUP_DONE = '1';
   }
+  if (stopping) return;
   // Cap Go (esbuild), Rayon (SWC), and Node's background thread pool only
   // for the build process tree. The serving runtime keeps its own CPU budget.
-  const capacity = await getCpuWorkCapacity();
-  if (stopping) return;
-
   const buildMaxProcs = String(
     Math.max(
       1,
       Number.parseInt(
-        process.env.AGLIT_BUILD_MAX_PROCS || String(capacity.buildMaxProcs),
+        process.env.AGLIT_BUILD_MAX_PROCS || '1',
         10
-      ) || capacity.buildMaxProcs
+      ) || 1
     )
   );
   console.log(
-    `[HeavyDeployLease] CPU idle ${capacity.idlePercent.toFixed(0)}%; ` +
-      `build worker cap ${buildMaxProcs}.`
+    `[HeavyDeployLease] Starting without a machine admission queue; build worker cap ${buildMaxProcs}.`
   );
   child = spawn(command, commandArgs, {
     cwd: process.cwd(),
@@ -401,9 +420,9 @@ async function main() {
         ? { AGLIT_WORKTREE_MAINTENANCE_DEADLINE_MS: String(maintenanceDeadlineMs) }
         : {}),
       AGLIT_HEAVY_DEPLOY_LEASE_OWNER_PID:
-        process.env.AGLIT_HEAVY_DEPLOY_LEASE_OWNER_PID || String(process.pid),
-      ...(pipelineBuild ? { AGLIT_HEAVY_DEPLOY_LOCK_ROOT: leaseRoot,
-        AGLIT_LOW_RESOURCE_ALLOW_CONCURRENT: '1' } : {}),
+        inheritedLease ? String(inheritedOwnerPid) : String(process.pid),
+      AGLIT_HEAVY_DEPLOY_LOCK_ROOT: leaseRoot,
+      AGLIT_LOW_RESOURCE_ALLOW_CONCURRENT: '1',
       ...(ownsLease && releaseSignalPath
         ? { AGLIT_HEAVY_DEPLOY_RELEASE_SIGNAL_PATH: releaseSignalPath }
         : {}),

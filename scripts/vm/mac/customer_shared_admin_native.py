@@ -12,7 +12,7 @@ HERE = Path(__file__).resolve().parent
 REPO = HERE.parents[2]
 SCHEMA = HERE / "customer-shared-admin-native.schema.json"
 GUARD_SOURCE = HERE / "install-customer-factory-offline.py"
-GUARD_SHA256 = "c169c612a4b1d8aecb6dd5f515612f4dc0383de56a757ff976761bd01b90493b"
+GUARD_SHA256 = "9c96ebe02f795166d431e48cdc1d240885a5567672af6be07dc010e43ddfb238"
 POLICY = "shared-admin-v1"
 IDENTIFIER = "ai.aglit.customer.shared-admin-native-v1"
 IDENTITY = "Developer ID Application: Aglit AI, Inc. (8DVJD3J343)"
@@ -34,7 +34,7 @@ HELPER_SOURCES = {
     "customer-guest-desktop-observer": ["packages/desktop-app/electron/customer-mac-guest-desktop-observer-v3.swift"],
     "customer-mac-vnc-client": ["packages/desktop-app/electron/customer-mac-vnc-client-v3.swift"],
 }
-QUEUE_KEYS = ("AGLIT_DEPLOY_WORK_DIR", "AGLIT_HEAVY_DEPLOY_LEASE_OWNER_PID", "AGLIT_LOW_RESOURCE_LOCK_ROOT",
+QUEUE_KEYS = ("AGLIT_DEPLOY_WORK_DIR", "AGLIT_HEAVY_DEPLOY_LEASE_OWNER_PID", "AGLIT_HEAVY_DEPLOY_LOCK_ROOT", "AGLIT_LOW_RESOURCE_LOCK_ROOT",
               "AGLIT_LOW_RESOURCE_ACTIVE", "AGLIT_LOW_RESOURCE_LEASE_HELD", "AGLIT_LOW_RESOURCE_SERIALIZE",
               "AGLIT_LOW_RESOURCE_NICE", "TMPDIR")
 
