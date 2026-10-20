@@ -95,3 +95,12 @@ Apple documents `-oso_prefix` as removal of the specified prefix from generated
 OSO paths in its [linker manual](https://github.com/apple-oss-distributions/ld64/blob/main/doc/man/man1/ld-classic.1).
 The [GYP Make generator](https://github.com/nodejs/gyp-next/blob/main/pylib/gyp/generator/make.py)
 passes inherited `LDFLAGS` to Mac bundle and executable link commands.
+
+The four owned-source occurrence contexts pin their stable code structures:
+the complete synthetic Git author object, the query-email fallback expression,
+the telemetry endpoint pair, and the adjacent User/Chat endpoint-log boundary.
+They omit unrelated minified aliases outside those structures. Exact source
+blob hashes, member names, finding hashes/categories and complete fixed context
+bytes remain required. No identifier wildcard, route-prefix or email-value
+exception is added. Historical and current compiled contexts must both satisfy
+the same invariant; extra private text remains subject to normal scanning.

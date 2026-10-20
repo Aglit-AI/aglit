@@ -19,6 +19,10 @@ and a reserved local fallback only, without changing their auth behavior.
 These source-only rules do not establish artifact qualification. New source or
 compiled contexts require an independently reviewed packet change. The two
 bundled dotenv/ws findings need their separate locked public-module proof.
+
+Contexts contain the fixed author object, query-email fallback, endpoint pair
+or adjacent endpoint-log syntax. Unrelated minified aliases outside those
+structures are excluded; identifiers are never normalized or wildcarded.
 """
 
 import hashlib
@@ -27,7 +31,7 @@ import pathlib
 import re
 
 
-_PACKET_SHA256 = 'e6be580670b30fa63559bf2b4f349d2a56a429f1590a52bc35f20aa261f95ac3'
+_PACKET_SHA256 = 'd39ebc0bd1db50d7c832cff647e809e2a7aacac3bcb24ace3763ab1847aaddd5'
 _ROLES = frozenset(('tool-git-author', 'reserved-websocket-fallback',
                     'telemetry-template-boundary', 'startup-log-template-boundary'))
 _MAX_MEMBER_BYTES = 64 * 1024**2
