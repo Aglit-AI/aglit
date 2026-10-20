@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Read-only inspection of the actual installer and update ZIP. Never execute payloads."""
+"""Read-only inspection of the actual installer and update ZIP. Never launch applications; only isolated native-handler contract methods run."""
 import base64
 import hashlib
 import gzip
@@ -31,6 +31,9 @@ _asar_spec.loader.exec_module(asar_closed)
 _npm_spec = importlib.util.spec_from_file_location('release_public_npm', pathlib.Path(__file__).with_name('public_npm_provenance.py'))
 public_npm = importlib.util.module_from_spec(_npm_spec)
 _npm_spec.loader.exec_module(public_npm)
+_native_spec = importlib.util.spec_from_file_location('native_elicitation_contract', pathlib.Path(__file__).with_name('native_elicitation_contract.py'))
+native_elicitation = importlib.util.module_from_spec(_native_spec)
+_native_spec.loader.exec_module(native_elicitation)
 
 MAX_FILE = 2 * 1024**3
 MAX_TOTAL = 16 * 1024**3
@@ -62,6 +65,7 @@ TARGET_PLATFORM = None
 ASAR_METADATA_OBSERVATIONS = []
 NPM_PROVENANCE = None
 PUBLIC_BYTE_PREFIXES = {}
+NATIVE_ELICITATION_CONTRACT = None
 
 class Rejected(Exception):
     pass
@@ -379,6 +383,8 @@ def inspect_entry(name, stream, length, depth, asar_context=None):
 
 def inspect_asar(stream, length, depth, name=None, context=None):
     base, nodes, header_sha256 = asar_closed.read_inventory(stream, length, need, member_name, public_path, MAX_FILE, MAX_ENTRIES)
+    if NATIVE_ELICITATION_CONTRACT is not None:
+        NATIVE_ELICITATION_CONTRACT.observe_archive(name, nodes, depth)
     if any(node['kind'] == 'unpacked' or node['kind'] == 'link' and node['unpacked'] for node in nodes.values()):
         need(name is not None and context is not None, 'asar-unpacked-inventory-required')
         context['archives'].append((name, nodes, header_sha256))
@@ -405,6 +411,8 @@ def inspect_asar(stream, length, depth, name=None, context=None):
             part.seek(0)
             digest = inspect_entry(member, part, size, depth)
             packed[member] = {'kind': 'file', 'size': size, 'sha256': digest}
+            if NATIVE_ELICITATION_CONTRACT is not None:
+                NATIVE_ELICITATION_CONTRACT.observe(name, member, part, size, depth)
             public_bytes = PUBLIC_BYTE_PREFIXES.get((member, size, digest), 0)
             if public_bytes:
                 spans.append((base + node['offset'], base + node['offset'] + public_bytes))
@@ -485,6 +493,8 @@ def inspect_zip(stream, depth=0):
                     context['physical'][name] = {'kind': 'link', 'target': target}
                 else:
                     reader = asar_closed.MemberReader(data, entry.file_size, need)
+                    if NATIVE_ELICITATION_CONTRACT is not None:
+                        reader = NATIVE_ELICITATION_CONTRACT.physical_reader(name, reader, entry.file_size, depth)
                     inventory[name] = ['file', inspect_entry(name, reader, entry.file_size, depth, context)]
                     context['physical'][name] = reader.observation()
     ASAR_METADATA_OBSERVATIONS.extend(asar_closed.verify_unpacked(context['archives'], context['physical'], need))
@@ -537,6 +547,8 @@ def directory_inventory(root, prefix=''):
                     stamp = lambda value: (*identity(value), value.st_ctime_ns, value.st_mode)
                     need(stat.S_ISREG(held.st_mode) and identity(before) == identity(held), 'asar-native-member')
                     reader = asar_closed.MemberReader(data, held.st_size, need)
+                    if NATIVE_ELICITATION_CONTRACT is not None:
+                        reader = NATIVE_ELICITATION_CONTRACT.physical_reader(name, reader, held.st_size, 0)
                     inventory[name] = ['file', inspect_entry(name, reader, held.st_size, 0, context)]
                     context['physical'][name] = reader.observation()
                     # Windows3.14 exposes different ctime/mode projections for
@@ -631,13 +643,14 @@ def asset_names(version, platform, package):
     return [stem + '.dmg', stem + '.zip', stem + '.zip.blockmap'] if platform == 'mac' else [stem + '.exe', stem + '.exe.blockmap', stem + '.zip']
 
 def main():
-    global TARGET_PLATFORM
+    global TARGET_PLATFORM, NATIVE_ELICITATION_CONTRACT
     need(len(sys.argv) in (6, 7), 'arguments')
     directory, package, platform, version, source = sys.argv[1:6]
     allow_unsigned = len(sys.argv) == 7
     need(not allow_unsigned or sys.argv[6] == '--allow-unsigned-windows' and platform == 'win', 'unsigned-windows-policy')
     need(package in ('desktop-app', 'host-app') and platform in ('mac', 'win') and re.fullmatch(r'\d+\.\d+\.\d+', version) and re.fullmatch('[a-f0-9]{40}', source), 'arguments')
     TARGET_PLATFORM = platform
+    NATIVE_ELICITATION_CONTRACT = native_elicitation.ArtifactContract(package, platform, source, need)
     source_lock = sys.stdin.buffer.read(4 * 1024**2 + 1)
     configure_source(source, source_lock or None)
     root = pathlib.Path(directory)
@@ -669,6 +682,9 @@ def main():
         inspect_mac(installer, comparison_inventory, package)
     else:
         publisher = inspect_windows(installer, inventory, allow_unsigned)
+    # Source/build-info and native installer identity are admitted before any
+    # selected artifact methods run; application/module initialization never runs.
+    NATIVE_ELICITATION_CONTRACT.verify()
     assets = []
     for name in names:
         file = root / name
