@@ -151,6 +151,19 @@ _MAC_MCP_ROLES = frozenset((
 ))
 
 
+_MAC_SCHEMA_SUPPORT_ROLES = frozenset((
+    'schema-sender-email-pattern-example', 'schema-recipient-email-pattern-example',
+    'checkout-email-placeholder', 'public-support-question', 'public-support-billing',
+    'public-support-seat-upgrade', 'public-support-subscription-status',
+    'public-support-plan-change',
+))
+_MAC_MEMBER_ROLES = {
+    'Contents/Resources/app.asar.unpacked/dist-electron/desktop-app/electron/customer-mac-guest-worker.js': _MAC_SCHEMA_SUPPORT_ROLES,
+    'Contents/Resources/app.asar.unpacked/dist-electron/desktop-app/electron/runtime-supervisor.js': _MAC_SCHEMA_SUPPORT_ROLES,
+    'Contents/Resources/app.asar.unpacked/dist-electron/desktop-app/electron/customer-mac-model-admission.js': _MAC_SCHEMA_SUPPORT_ROLES,
+    'Contents/Resources/app.asar.unpacked/dist-electron/desktop-app/electron/runtime-generation-supervisor.js': _MAC_MCP_ROLES,
+}
+
 
 def _member_matches(source_path, member, platform, role=None):
     if platform not in ('mac', 'win') or type(member) is not str:
@@ -160,6 +173,8 @@ def _member_matches(source_path, member, platform, role=None):
     # module does not confer Mac-platform or arbitrary customer-module scope.
     if platform == 'win' and member in _WINDOWS_MEMBER_ROLES:
         return role in _WINDOWS_MEMBER_ROLES[member]
+    if platform == 'mac' and member in _MAC_MEMBER_ROLES:
+        return role in _MAC_MEMBER_ROLES[member]
     if (platform == 'mac' and member == root +
             'dist-electron/desktop-app/standalone/mcp-stdio-server.bundle.js'):
         return role in _MAC_MCP_ROLES

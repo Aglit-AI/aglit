@@ -87,6 +87,9 @@ class Provenance:
             return False
         if member == _MEMBERS[platform]:
             return True
+        if (platform == 'mac' and member == _API_ROOTS[platform] +
+                'dist-electron/desktop-app/electron/runtime-generation-supervisor.js'):
+            return True
         logical = member.removeprefix(_API_ROOTS[platform])
         if (logical == 'dist/aglit-web-push-sw.js'
                 or re.fullmatch(r'dist/assets/[A-Za-z0-9_-]{1,128}\.js', logical)):
