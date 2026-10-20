@@ -41,10 +41,29 @@ components:
           description: Existing exact public ZIP inside this original profile's managed-updates directory. The native owner re-fetches its selected channel receipt, verifies bytes and extracts the native app itself.
         receipt:
           $ref: '../../../scripts/deploy/github-package-release.schema.json'
+    InitialDesktopSetup:
+      type: object
+      additionalProperties: false
+      required: [state, sourceCommit, fingerprint]
+      properties:
+        state: { type: string, const: pending }
+        sourceCommit: { type: string, pattern: '^[a-f0-9]{40}$' }
+        fingerprint: { type: string, pattern: '^[a-f0-9]{64}$' }
+      description: Read-only pending setup for the original executing signed ordinary Desktop baseline, with no prior promoted owner. Keeps its visible UI alive for permissions and account setup; does not qualify a public update or authorize tools.
+    RuntimeUpdaterPolicy:
+      type: object
+      additionalProperties: false
+      required: [checksEnabled, automaticInstall]
+      properties:
+        checksEnabled: { type: boolean }
+        automaticInstall: { type: boolean }
+      description: Explicit local operator policy for a new warm candidate. It does not change the serving owner until normal readiness and routed promotion succeed. Existing work retains its original process and policy until drained.
     PromoteRequest:
       type: object
       additionalProperties: false
       properties:
+        updaterPolicy:
+          $ref: '#/components/schemas/RuntimeUpdaterPolicy'
         publicUpdate:
           $ref: '#/components/schemas/PublicDesktopUpdate'
         idleOnly:
@@ -68,6 +87,10 @@ components:
           $ref: '#/components/schemas/DeploymentCompletion'
       allOf:
         - if:
+            required: [updaterPolicy]
+          then:
+            required: [generationId, expectedActiveGenerationId]
+        - if:
             required: [publicUpdate]
           then:
             required: [generationId, expectedActiveGenerationId]
@@ -87,6 +110,26 @@ components:
           then:
             required: [generationId]
 paths:
+  /__aglit/deploy/restart-supervisor:
+    post:
+      operationId: adoptManagedControllerService
+      description: Adopt compatible verified service code on the original listener owner. Never reloads the native wrapper, storage worker, publisher or retained runtime processes. Incompatible loaded artifacts defer without interrupting tools.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+      responses:
+        '200':
+          description: Compatible controller service adopted; original listener and active runtime retained.
+        '400':
+          description: Unknown controller-adoption input rejected before side effects.
+        '401':
+          description: Existing runtime-local SDK credential required.
+        '409':
+          description: Busy or incompatible controller; preserve original listener and work.
   /__aglit/deploy/promote:
     post:
       operationId: promoteManagedGeneration
@@ -183,6 +226,8 @@ paths:
                         - gitCommit
                         - rollbackAvailable
                       properties:
+                        initialSetup:
+                          $ref: '#/components/schemas/InitialDesktopSetup'
                         id:
                           type: string
                         pid:

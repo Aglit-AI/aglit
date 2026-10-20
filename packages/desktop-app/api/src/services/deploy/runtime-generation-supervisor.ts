@@ -69,9 +69,24 @@ import {
 // Keep telemetry outside instance layout so the guarded controller service adoption remains compatible.
 const controlMutationCounts = new WeakMap<object, number>();
 const generationSpawnsInFlight = new WeakSet<object>();
+const initialDesktopSetups = new WeakSet<object>();
+const initialDesktopSetupChecks = new WeakMap<object, number>();
 
 type GenerationStatus = 'starting' | 'ready' | 'draining' | 'stopped' | 'failed';
+type RuntimeUpdaterPolicy = DeploymentControlComponents['schemas']['RuntimeUpdaterPolicy'];
+const isRuntimeUpdaterPolicy = (value: unknown): value is RuntimeUpdaterPolicy =>
+  Boolean(value && typeof value === 'object' && !Array.isArray(value) &&
+    Object.keys(value).sort().join(',') === 'automaticInstall,checksEnabled' &&
+    typeof (value as RuntimeUpdaterPolicy).checksEnabled === 'boolean' &&
+    typeof (value as RuntimeUpdaterPolicy).automaticInstall === 'boolean');
+const currentRuntimeUpdaterPolicy = (): RuntimeUpdaterPolicy => ({
+  checksEnabled: process.env.AGLIT_DISABLE_AUTO_UPDATER !== '1',
+  automaticInstall: process.env.AGLIT_AUTO_INSTALL_UPDATES !== '0',
+});
+const sameRuntimeUpdaterPolicy = (left: RuntimeUpdaterPolicy | undefined, right: RuntimeUpdaterPolicy): boolean =>
+  Boolean(left && left.checksEnabled === right.checksEnabled && left.automaticInstall === right.automaticInstall);
 type RuntimeGenerationLaunchOptions = {
+  updaterPolicy?: RuntimeUpdaterPolicy;
   publicUpdateBuild?: Omit<PublicDesktopBuild,'appPath'>;
   id?: string;
   appPath: string;
@@ -83,6 +98,9 @@ type RuntimeGenerationLaunchOptions = {
 type DeploymentCompletion = DeploymentControlComponents['schemas']['DeploymentCompletion'];
 
 type RuntimeGeneration = {
+  initialSetup?: DeploymentControlComponents['schemas']['InitialDesktopSetup'];
+  /** Policy admitted for this candidate, never applied to a serving owner before readiness. */
+  updaterPolicy?: RuntimeUpdaterPolicy;
   publicUpdateBuild?: Omit<PublicDesktopBuild,'appPath'>;
   id: string;
   appPath: string;
@@ -2929,6 +2947,19 @@ export class RuntimeGenerationSupervisor {
     this.activeHealthMonitorTimer = setInterval(() => {
       if (this.isClosing || this.activeHealthMonitorInFlight) return;
       const active = this.getActiveGeneration();
+      if (active?.initialSetup?.state === 'pending') {
+        if (!isPidAlive(active.pid)) {
+          this.isGenerationRoutable(active);
+          this.maybeRecoverMissingActiveGeneration('initial desktop setup process exited');
+          return;
+        }
+        this.activeHealthMonitorInFlight = true;
+        void this.qualifyInitialDesktopSetup(active).catch(() => {
+          // Pending permission/login setup is not a crashed application. Keep its
+          // visible original child alive; ordinary update gates stay unchanged.
+        }).finally(() => { this.activeHealthMonitorInFlight = false; });
+        return;
+      }
       if (!active || active.status === 'starting') return;
       const activePid = active.pid;
       this.activeHealthMonitorInFlight = true;
@@ -3858,6 +3889,10 @@ export class RuntimeGenerationSupervisor {
       cwd: path.dirname(executablePath),
       env: {
         ...generationEnvironment,
+        ...(options.updaterPolicy ? {
+          AGLIT_DISABLE_AUTO_UPDATER: options.updaterPolicy.checksEnabled ? '0' : '1',
+          AGLIT_AUTO_INSTALL_UPDATES: options.updaterPolicy.automaticInstall ? '1' : '0',
+        } : {}),
         // Bootstrap runs before main installs its logger. Keep its bounded require trace
         // with this generation so pre-API failures are observable on macOS as well.
         AGLIT_BOOTSTRAP_LOG_PATH:
@@ -3999,6 +4034,7 @@ export class RuntimeGenerationSupervisor {
     });
 
     const generation: RuntimeGeneration = {
+      ...(options.updaterPolicy ? { updaterPolicy: { ...options.updaterPolicy } } : {}),
       ...(options.publicUpdateBuild ? {publicUpdateBuild:options.publicUpdateBuild}:{}),
       id,
       appPath,
@@ -4057,7 +4093,9 @@ export class RuntimeGenerationSupervisor {
         : Promise.resolve();
 
     if (shouldRecover && generation) {
-      void cleanup.then(() => this.recoverActiveGenerationAfterExit(generation));
+      void cleanup.then(() => generation.initialSetup
+        ? this.ensureActiveGeneration('initial desktop setup child exited')
+        : this.recoverActiveGenerationAfterExit(generation));
     }
   }
 
@@ -4133,6 +4171,91 @@ export class RuntimeGenerationSupervisor {
     }
   }
 
+  private async startInitialOrdinaryDesktopSetup(): Promise<boolean> {
+    if (this.options.developmentEntryPath || this.options.customerGuestServiceFactory ||
+        isManagedRuntimeSupervisor() || !['darwin', 'win32'].includes(process.platform)) return false;
+    if (initialDesktopSetups.has(this)) return true;
+    const hasNoQualifiedOwner = () => !this.getActiveGeneration() && !this.state.lastPromotedGeneration &&
+      !this.state.rollbackGenerationId && !this.promotionInFlightGenerationId &&
+      Object.values(this.state.generations).every(g => g.initialSetup?.state === 'pending' && !isPidAlive(g.pid));
+    if (!hasNoQualifiedOwner()) return false;
+    initialDesktopSetups.add(this);
+    try {
+      // This is the already executing native installation, never a requested or
+      // downloaded appPath. Metadata alone cannot admit the special setup mode.
+      const executable = fs.realpathSync(resolveAppExecutable(this.appPath));
+      if (executable !== fs.realpathSync(process.execPath)) throw new Error('Initial desktop setup requires the executing native installation');
+      const loaded = getDesktopBuildInfo();
+      const baseline = readBuildInfoForAppPath(this.appPath);
+      if (!loaded || !baseline || loaded.dirty !== false || baseline.dirty !== false ||
+          !/^[a-f0-9]{40}$/.test(loaded.gitCommit || '') || !/^[a-f0-9]{64}$/.test(loaded.fingerprint || '') ||
+          loaded.gitCommit !== baseline.gitCommit || loaded.fingerprint !== baseline.fingerprint) {
+        throw new Error('Initial desktop setup requires the exact clean executing baseline');
+      }
+      const signature = process.platform === 'darwin'
+        ? spawnSync('/usr/bin/codesign', ['--verify', '--deep', '--strict', '-R',
+            '=identifier "ai.aglit.desktop" and anchor apple generic and certificate leaf[subject.OU] = "8DVJD3J343"', this.appPath],
+            { stdio: 'pipe', timeout: 120_000 })
+        : spawnSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-EncodedCommand', Buffer.from(
+            "$ErrorActionPreference='Stop';$s=Get-AuthenticodeSignature -LiteralPath $env:AGLIT_INITIAL_DESKTOP_EXECUTABLE;if($s.Status -ne 'Valid' -or $s.SignerCertificate.Subject -notmatch '(?:^|,\\s*)CN=Aglit AI(?:,|$)'){throw 'Original signed Aglit Desktop required'}", 'utf16le').toString('base64')],
+            { env: { ...process.env, AGLIT_INITIAL_DESKTOP_EXECUTABLE: executable }, stdio: 'pipe', windowsHide: true, timeout: 30_000 });
+      if (signature.error || signature.status !== 0) throw new Error('Initial desktop native publisher verification failed');
+      if (!hasNoQualifiedOwner()) return false;
+      const generation = await this.spawnGeneration({
+        id: `initial-desktop-${crypto.randomBytes(16).toString('hex')}`,
+        appPath: this.appPath,
+      });
+      generation.initialSetup = { state: 'pending', sourceCommit: loaded.gitCommit!, fingerprint: loaded.fingerprint! };
+      // This selects only local routing to the existing application's setup UI.
+      // It is not a successful update, capture grant or serving/rollback receipt.
+      this.state.activeGenerationId = generation.id;
+      await this.persistStateDurably();
+      this.publishActiveGenerationSdkConfig(generation, 'initial desktop setup');
+      return true;
+    } finally {
+      initialDesktopSetups.delete(this);
+    }
+  }
+
+  private async qualifyInitialDesktopSetup(generation: RuntimeGeneration): Promise<void> {
+    const pending = generation.initialSetup;
+    if (!pending || this.isClosing || this.getActiveGeneration() !== generation || !isPidAlive(generation.pid)) return;
+    if (now() - (initialDesktopSetupChecks.get(this) || 0) < 30_000) return;
+    initialDesktopSetupChecks.set(this, now());
+    const assertOwner = () => {
+      if (this.isClosing || this.getActiveGeneration() !== generation || generation.initialSetup !== pending ||
+          this.promotionInFlightGenerationId || !isPidAlive(generation.pid)) throw new Error('Initial desktop setup owner changed');
+    };
+    try {
+      assertOwner();
+      const build = readGenerationBuildInfo(generation);
+      if (build?.gitCommit !== pending.sourceCommit || build.fingerprint !== pending.fingerprint) throw new Error('Initial desktop setup source changed');
+      const health = await this.checkGenerationHealth(generation, { recoveryMode: 'none' });
+      if (!isRuntimeExecutionReady(health)) return;
+      await this.verifyNativeControlBeforePromotion(generation.id);
+      await this.verifyCandidateGenerationRouting(generation.id, CANDIDATE_VERIFY_TIMEOUT_MS);
+      await this.verifyCandidateMcp(generation.id, undefined, 'candidate');
+      await this.verifyDesktopCaptureReadyBeforePromotion(generation.id, null);
+      assertOwner();
+      generation.status = 'ready';
+      await this.completeDeploymentRequest(generation, 'serving');
+      assertOwner();
+      delete generation.initialSetup;
+      generation.promotedAt = now();
+      this.state.lastPromotedGeneration = { ...generation };
+      await this.persistStateDurably();
+    } catch {
+      // A first-open permission/login/native dependency hold must never kill its
+      // visible original process or qualify unready code. Retry on the same owner.
+      if (this.getActiveGeneration() === generation && isPidAlive(generation.pid)) {
+        generation.initialSetup = pending;
+        generation.status = 'starting';
+        generation.deployServing = undefined;
+        this.persistState();
+      }
+    }
+  }
+
   private async ensureActiveGeneration(
     reason: string,
     options: { resetRestartLimiter?: boolean } = {}
@@ -4146,6 +4269,7 @@ export class RuntimeGenerationSupervisor {
     if (this.activeRecoveryPromise) {
       return this.activeRecoveryPromise;
     }
+    if (await this.startInitialOrdinaryDesktopSetup()) return;
 
     if (options.resetRestartLimiter) {
       this.activeRestartAttempts = [];
@@ -4292,6 +4416,7 @@ export class RuntimeGenerationSupervisor {
     failedGeneration: RuntimeGeneration,
     health: RuntimeHealth
   ): boolean {
+    if (failedGeneration.initialSetup?.state === 'pending' && isPidAlive(failedGeneration.pid)) return false;
     const currentTime = now();
     // The public alias terminates at this supervisor and can remain healthy while the promoted
     // generation's own event loops are completely wedged. A live PID and a green alias therefore
@@ -4883,7 +5008,7 @@ if renameatx_np(AT_FDCWD, left, AT_FDCWD, right, RENAME_SWAP) != 0:
       if (publicAliasFailure) {
         void this.monitorCloudflareTunnel();
       }
-      if (health.ok && generation.status === 'starting') {
+      if (health.ok && generation.status === 'starting' && !generation.initialSetup) {
         generation.status = 'ready';
       }
       this.persistState();
@@ -5448,6 +5573,7 @@ if renameatx_np(AT_FDCWD, left, AT_FDCWD, right, RENAME_SWAP) != 0:
       }
 
       const customerGuest = this.getCustomerGuestService();
+      let verifiedOrdinaryDefault = false;
       if (customerGuest) {
         const selectedAgent = await customerGuest.resolveCanaryAgent();
         if (agentId && agentId !== selectedAgent) throw new Error('Customer canary agent differs from sealed installation selection');
@@ -5455,6 +5581,25 @@ if renameatx_np(AT_FDCWD, left, AT_FDCWD, right, RENAME_SWAP) != 0:
       }
       if (!agentId) {
         await assertTargetGeneration();
+        if (!customerGuest && !isManagedRuntimeSupervisor()) {
+          // An ordinary signed desktop has no employee assignment or sealed guest
+          // enrollment. Ask its authenticated backend for the real default agent;
+          // an ID or mutable local record is not an authorization grant.
+          const metadata = await fetchJsonResult<{
+            success?: boolean;
+            agents?: Array<{ id?: unknown; isDefault?: unknown; hidden?: unknown }>;
+          }>(`http://127.0.0.1:${mcpTargetPort}/agents`, 8000, getLocalSdkAuthorizationHeaders());
+          const defaults = metadata.ok && metadata.data?.success === true && Array.isArray(metadata.data.agents)
+            ? metadata.data.agents.filter(agent => typeof agent.id === 'string' &&
+                agent.id.trim() && agent.isDefault === true && agent.hidden !== true)
+            : [];
+          if (defaults.length !== 1) throw new Error('Ordinary desktop has no unique authorized default agent for MCP verification');
+          await assertTargetGeneration();
+          agentId = (defaults[0].id as string).trim();
+          verifiedOrdinaryDefault = true;
+        }
+      }
+      if (!agentId) {
         // Code-owned workspace resources are authoritative. The canary is launched below with
         // an explicit read-only agent config, so it must not require a duplicate mutable agent
         // record merely to select a visible managed employee.
@@ -5479,7 +5624,7 @@ if renameatx_np(AT_FDCWD, left, AT_FDCWD, right, RENAME_SWAP) != 0:
         agentId = selectDeployCanaryAgentFromManagedResources(snapshot.agents, localAgentIds);
         await assertTargetGeneration();
       }
-      if (agentId === 'root-agent')
+      if (agentId === 'root-agent' && !verifiedOrdinaryDefault)
         throw new Error('Deployment verification cannot use root agent');
 
       const child = spawn(
@@ -6515,6 +6660,7 @@ if renameatx_np(AT_FDCWD, left, AT_FDCWD, right, RENAME_SWAP) != 0:
         liveRuntimeCount: this.liveRuntimeGenerationCount(),
         untrackedRuntimeCount: roots.filter(pid => !tracked.has(pid) && pid !== process.pid && pid !== this.options.persistentPublisherLifecycle?.getStatus()?.pid).length,
         generations: Object.values(this.state.generations).map(g => ({
+          ...(g.initialSetup ? { initialSetup: g.initialSetup } : {}),
           id: g.id, pid: isPidAlive(g.pid) ? g.pid : null, live: isPidAlive(g.pid), status: g.status,
           gitCommit: readGenerationBuildInfo(g)?.gitCommit || null,
           rollbackAvailable: g.id !== this.state.activeGenerationId &&
@@ -6553,12 +6699,14 @@ if renameatx_np(AT_FDCWD, left, AT_FDCWD, right, RENAME_SWAP) != 0:
             pipelineRollbackVersion: 1,
             runtimeInventoryVersion: 2,
             controllerServiceAdoptionVersion: 1,
+            warmUpdaterPolicyVersion: 1,
             preservesPublisherOnPromotion: true,
           },
           process: {
             pid: process.pid,
             appPath: defaultAppPath(),
             buildInfo: getSupervisorBuildIdentity(),
+            updaterPolicy: currentRuntimeUpdaterPolicy(),
             standby: this.isStandby,
           },
           cloudflareTunnel: this.getCloudflareTunnelState(),
@@ -6664,7 +6812,8 @@ if renameatx_np(AT_FDCWD, left, AT_FDCWD, right, RENAME_SWAP) != 0:
       const body = await readRequestBody(req);
       const prepareOnly = url.pathname === `${CONTROL_PREFIX}/prepare`;
       if (
-        Object.keys(body).some(key => !['appPath', 'generationId', 'phase', 'completion', 'runtimeReleasePath', 'runtimeArchivePath', 'expectedActiveGenerationId', 'publicUpdate', 'idleOnly'].includes(key)) ||
+        Object.keys(body).some(key => !['appPath', 'generationId', 'phase', 'completion', 'runtimeReleasePath', 'runtimeArchivePath', 'expectedActiveGenerationId', 'publicUpdate', 'idleOnly', 'updaterPolicy'].includes(key)) ||
+        (body.updaterPolicy !== undefined && (!isRuntimeUpdaterPolicy(body.updaterPolicy) || typeof body.generationId !== 'string' || body.expectedActiveGenerationId === undefined)) ||
         (body.idleOnly !== undefined && (typeof body.idleOnly !== 'boolean' || !body.publicUpdate)) ||
         (body.publicUpdate !== undefined && (!body.publicUpdate || typeof body.publicUpdate !== 'object' || Array.isArray(body.publicUpdate) || prepareOnly || body.appPath !== undefined || body.runtimeReleasePath !== undefined || body.runtimeArchivePath !== undefined || body.phase !== undefined || typeof body.expectedActiveGenerationId !== 'string' || typeof body.generationId !== 'string' || !/^public-update-[a-f0-9]{32}$/.test(body.generationId))) ||
         (body.expectedActiveGenerationId !== undefined && body.expectedActiveGenerationId !== null &&
@@ -6695,6 +6844,10 @@ if renameatx_np(AT_FDCWD, left, AT_FDCWD, right, RENAME_SWAP) != 0:
         jsonResponse(res, 409, { success: false, error: 'runtime_owner_changed' });
         return;
       }
+      if (this.getActiveGeneration()?.initialSetup?.state === 'pending') {
+        jsonResponse(res, 409, { success: false, error: 'initial_desktop_setup_pending' });
+        return;
+      }
       let publicBuild:PublicDesktopBuild|undefined;
       if(body.publicUpdate){
         const active=this.getActiveGeneration();
@@ -6718,6 +6871,11 @@ if renameatx_np(AT_FDCWD, left, AT_FDCWD, right, RENAME_SWAP) != 0:
         typeof body.generationId === 'string'
           ? this.state.generations[body.generationId.trim()]
           : undefined;
+      if (retryGeneration && body.updaterPolicy !== undefined &&
+          !sameRuntimeUpdaterPolicy(retryGeneration.updaterPolicy, body.updaterPolicy as RuntimeUpdaterPolicy)) {
+        jsonResponse(res, 409, { success: false, error: 'runtime_generation_policy_binding_mismatch' });
+        return;
+      }
       if(retryGeneration && publicBuild && (retryGeneration.publicUpdateBuild?.sourceCommit!==publicBuild.sourceCommit || retryGeneration.publicUpdateBuild.version!==publicBuild.version || retryGeneration.publicUpdateBuild.fingerprint!==publicBuild.fingerprint || retryGeneration.publicUpdateBuild.archiveSha256!==publicBuild.archiveSha256)){
         jsonResponse(res,409,{success:false,error:'public_update_generation_binding_mismatch'});return;
       }
@@ -6992,6 +7150,7 @@ if renameatx_np(AT_FDCWD, left, AT_FDCWD, right, RENAME_SWAP) != 0:
           generation = await this.spawnGeneration({
             id: generationId,
             appPath: preparedGenerationApp.appPath,
+            ...(body.updaterPolicy ? { updaterPolicy: body.updaterPolicy as RuntimeUpdaterPolicy } : {}),
             ...(publicBuild ? {publicUpdateBuild:{sourceCommit:publicBuild.sourceCommit,version:publicBuild.version,fingerprint:publicBuild.fingerprint,archiveSha256:publicBuild.archiveSha256}}:{}),
             runtimeReleasePath,
           });
@@ -7018,6 +7177,7 @@ if renameatx_np(AT_FDCWD, left, AT_FDCWD, right, RENAME_SWAP) != 0:
           generation = await this.spawnGeneration({
             id: generationId,
             appPath: preparedGenerationApp.appPath,
+            ...(body.updaterPolicy ? { updaterPolicy: body.updaterPolicy as RuntimeUpdaterPolicy } : {}),
             ...(publicBuild ? {publicUpdateBuild:{sourceCommit:publicBuild.sourceCommit,version:publicBuild.version,fingerprint:publicBuild.fingerprint,archiveSha256:publicBuild.archiveSha256}}:{}),
             runtimeReleasePath,
           });
@@ -7036,6 +7196,7 @@ if renameatx_np(AT_FDCWD, left, AT_FDCWD, right, RENAME_SWAP) != 0:
           const canonicalGeneration = await this.spawnGeneration({
             id: canonicalGenerationId,
             appPath: this.appPath,
+            ...(body.updaterPolicy ? { updaterPolicy: body.updaterPolicy as RuntimeUpdaterPolicy } : {}),
           });
           promotionStage = 'canonical-readiness';
           await this.waitForGenerationReady(canonicalGeneration.id, PROMOTE_TIMEOUT_MS);
@@ -7291,7 +7452,17 @@ if renameatx_np(AT_FDCWD, left, AT_FDCWD, right, RENAME_SWAP) != 0:
       return;
     }
     if (method === 'POST' && url.pathname === `${CONTROL_PREFIX}/restart-supervisor`) {
-      await this.handoffPackagedController();
+      const body = await readRequestBody(req);
+      if (Object.keys(body).length !== 0) {
+        jsonResponse(res, 400, { success: false, error: 'invalid_controller_adoption_request' });
+        return;
+      }
+      try {
+        await this.handoffPackagedController();
+      } catch {
+        jsonResponse(res, 409, { success: false, error: 'controller_adoption_deferred' });
+        return;
+      }
       jsonResponse(res, 200, {
         success: true,
         supervisor: clonePublicState(this.state),
@@ -7359,7 +7530,8 @@ if renameatx_np(AT_FDCWD, left, AT_FDCWD, right, RENAME_SWAP) != 0:
       // is ready, while capture cannot become ready until that probe creates a session.
       // Keep capture readiness in the payload for deploy/promotion and stream-routing
       // decisions, but report origin availability from the runtime health itself.
-      const runtimeHealthy =
+      const setupPending = active?.initialSetup?.state === 'pending';
+      const runtimeHealthy = !setupPending &&
         isRemoteAccessHealthAvailable(generationHealth) &&
         isRuntimeExecutionReady(generationHealth);
       // This is the stable controller/origin health endpoint, not a strict candidate probe.
@@ -7371,11 +7543,11 @@ if renameatx_np(AT_FDCWD, left, AT_FDCWD, right, RENAME_SWAP) != 0:
       // the generation-specific canary/control routes instead.
       const activeRuntimeAvailable = Boolean(active && this.isGenerationRoutable(active));
       jsonResponse(res, activeRuntimeAvailable ? 200 : 503, {
-        status: runtimeHealthy ? 'ok' : activeRuntimeAvailable ? 'degraded' : 'unavailable',
+        status: setupPending ? 'starting' : runtimeHealthy ? 'ok' : activeRuntimeAvailable ? 'degraded' : 'unavailable',
         server: 'deploy-supervisor',
         activeGenerationId: active?.id ?? null,
         generationHealth,
-        runtimeReady: isRuntimeExecutionReady(generationHealth),
+        runtimeReady: !setupPending && isRuntimeExecutionReady(generationHealth),
         cloudflareTunnel: this.getCloudflareTunnelState(),
         timestamp: new Date().toISOString(),
       });
@@ -8274,6 +8446,7 @@ if renameatx_np(AT_FDCWD, left, AT_FDCWD, right, RENAME_SWAP) != 0:
   ): Promise<void> {
     if (completion === 'cleanup') {
       await this.completeDeploymentCleanup(generation);
+      this.adoptVerifiedUpdaterPolicy(generation);
       return;
     }
     // The request returns only after publisher reconciliation (at the call site) and fresh
@@ -8322,6 +8495,19 @@ if renameatx_np(AT_FDCWD, left, AT_FDCWD, right, RENAME_SWAP) != 0:
     };
     await this.persistStateDurably();
     assertActive();
+    this.adoptVerifiedUpdaterPolicy(generation);
+  }
+
+  private adoptVerifiedUpdaterPolicy(generation: RuntimeGeneration): void {
+    if (!generation.updaterPolicy) return;
+    if (this.isClosing || this.getActiveGeneration() !== generation || generation.status !== 'ready') {
+      throw new Error('Updater policy owner changed before verified handoff');
+    }
+    // The candidate already runs this exact policy. Adopt it for subsequent children only
+    // after normal readiness, routing and serving/cleanup verification succeeded. The
+    // retained provider/native-I/O owner keeps its own environment and lifetime.
+    process.env.AGLIT_DISABLE_AUTO_UPDATER = generation.updaterPolicy.checksEnabled ? '0' : '1';
+    process.env.AGLIT_AUTO_INSTALL_UPDATES = generation.updaterPolicy.automaticInstall ? '1' : '0';
   }
 
   private async completeDeploymentCleanup(generation: RuntimeGeneration): Promise<void> {

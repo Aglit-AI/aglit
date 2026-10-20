@@ -1,5 +1,59 @@
 # GitHub desktop runtime updates
 
+## Warm updater policy adoption
+
+Public installer updates use the stable native supervisor too. A signed ordinary
+Desktop starts the supervisor in its original OS profile; a supervised child
+starts the application rather than another supervisor. Ordinary startup does not
+set managed flags, create an employee assignment, or acquire customer enrollment.
+Its candidate MCP canary selects the unique visible default agent returned by the
+authenticated candidate backend. An unavailable or ambiguous default defers the
+update; managed and sealed customer guests retain their existing admission.
+
+On an ordinary first open with no qualified prior owner, only the exact executing
+installed baseline may start its setup UI without claiming update readiness. Its
+native publisher signature and loaded clean source identity are checked first.
+Private inventory reports `initialSetup.state: pending`; health reports starting
+and `runtimeReady: false`. Permission, account/default-agent and native dependency
+holds retain that same visible process. The supervisor retries the full ordinary
+qualification gates on the same owner; no downloaded candidate can request this
+mode and update promotion defers until setup qualifies. Normal tool middleware
+continues to authorize each request.
+
+The private `prepare`/`promote` contract accepts an explicit closed `updaterPolicy`
+with boolean `checksEnabled` and `automaticInstall`, an exact generation ID and
+the expected active generation. `warmUpdaterPolicyVersion: 1` advertises support.
+The policy belongs to the new child first. After normal readiness, MCP, native
+control, capture and routed serving verification, the same listener owner adopts
+it for subsequent children; status reports its actual in-process policy. Rejected
+candidates leave the serving owner's policy and work unchanged. A retry cannot
+bind an existing generation to a different policy.
+
+```mermaid
+flowchart LR
+  Old[Original listener and serving work] --> Stage[Verify immutable candidate]
+  Stage --> Warm[Start candidate with requested policy]
+  Warm --> Ready[MCP, native, capture and routing gates]
+  Ready --> Select[Select new traffic and verify serving]
+  Select --> Policy[Adopt and persist updater policy]
+  Old --> Drain[Existing providers, terminals and native I/O drain]
+  Drain --> Retire[Normal verified retirement]
+```
+
+Managed Mac deployment defaults to checks enabled and automatic installation,
+while explicit `0`/`1` operator overrides remain supported. Early preflight retains
+the installed policy. The requested future LaunchAgent policy is persisted only
+after the candidate passes the normal serving gate, without reloading the live
+owner. A compatible controller service may adopt code on the same object after
+the existing standby, loaded-wrapper/storage hashes, state-layout and durability
+checks. Incompatible loaded artifacts defer; they never justify a pre-ready
+launchd reload. The strict two-runtime limit also defers while both slots remain
+owned, including RTC viewers, providers and native I/O. No old runtime is stopped
+to create room for an unready replacement.
+
+These are source invariants. Native overlap, real Codex tool continuity and actual
+GitHub download/apply still require evidence from an authorized rollout.
+
 The signed host package owns VM start/stop, enrollment and display. The VM owns
 the AI application and its processes. Routine application updates fetch prebuilt
 minified production files from GitHub; they do not run a dev server, dependency
@@ -7,9 +61,9 @@ installation, native rebuild, packaging, signing or notarization on the device.
 Downloadable-host packaging/profile integration stays with that task's owner.
 This change provides the runtime transport boundary, not a smaller replacement
 host installer or proof that the downloadable installer is ready. Existing
-managed MCP admission requires a managed employee identity. Anonymous customer
-guest readiness still needs a separate local OS-principal canary wired to the
-signed installer enrollment; no login/identity gate is bypassed by this draft.
+managed MCP admission retains the original assigned employee; sealed customer
+guests use their native enrollment, and ordinary Desktop uses its authenticated
+backend default. None of these paths creates an identity or bypasses tool access.
 
 ```mermaid
 flowchart LR
