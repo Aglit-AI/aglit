@@ -58,6 +58,13 @@ only at its exact maintenance path with its original argument list and reviewed
 source hash. Unknown archived helpers remain protected. Adoption preserves the
 existing cadence, scopes, limits and pauses while explicitly replacing the
 collector-owned ProcessType, Nice and LowPriorityIO settings.
+For helper-only adoption, use an already present reviewed revision or a supported
+transport of the exact reviewed helper bytes and hash manifest. Do not fetch shared
+repository history merely to materialize the installer: an exact-commit fetch with
+`--filter=blob:none` allocated approximately 3 GB on Mike and 5.67 GB on Miki during
+October 20 adoption. Record a missing helper transport as a packaging gap. Preserve
+the shared Git objects; never compensate by unlinking packs or repacking active
+repositories. Include source preparation in the before/after capacity accounting.
 Use standard launchd I/O scheduling with CPU nice level 15. Whole-job background
 I/O throttling can starve Git and native-reference inventory until their bounded
 safety deadlines expire, preserving every tree even while direct collection works.
