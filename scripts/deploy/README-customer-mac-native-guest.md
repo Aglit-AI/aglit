@@ -212,3 +212,30 @@ resolves the three internal JSON imports into virtual runtime-loader modules
 before filesystem reads; the old filter used the stale `pipeline/data` path.
 Its team catalog uses only identity-bound runtime workspace data, and rejects a
 compile closure containing private workspace sources or unredirected data.
+
+
+## Baseline from a normal public Desktop package
+
+The archive helper also accepts `aglit-customer-mac-package-guest-archive-input-v1`
+with `toolingSourceCommit`, the original absolute `.deploy-state/desktop-app-package.json`
+`buildReceipt`, a fresh `outputId`, and `channel` (`canary` or `stable`). Run the same
+`package-customer-mac-native-guest-archive.cjs <absolute-input.json>` entry point on
+the original Mac builder under the canonical heavy and finite-work queues.
+
+This mode consumes the genuine completed normal package and its already published
+GitHub release. It reruns the normal full privacy/native inspection, matches every
+saved asset hash, verifies published release metadata, and derives the existing
+archive-v2 baseline from that exact signed ZIP and source/version/fingerprint.
+It does not rebuild, copy, republish, install or relabel the guest. The descriptor
+uses the canonical public Desktop release URL. This archive path has no obsolete
+compiled Git feed or embedded fleet requirement; Host keeps its independent fleet
+exclusions and qualified factory/restore inputs. The historical native packagers
+and their admission rules are unchanged. A failed check leaves the original build
+and publication records intact.
+
+```mermaid
+flowchart TD
+  A[Normal signed Desktop package] --> B[Full native inspection and public GitHub release]
+  B --> C[Existing archive-v2 guest baseline descriptor]
+  C --> D[Normal Host build with independent factory and restore inputs]
+```

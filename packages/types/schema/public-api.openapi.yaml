@@ -6136,7 +6136,7 @@ components:
         mobileStores:
           type: array
           maxItems: 2
-          description: Preserved cloud observations; checkedAt is the original store observation time, not a fresh store query.
+          description: Preserved read-only store review checks, including the original observation time and exact-version reviewer message when available. Reading history never queries or changes a store.
           items:
             type: object
             additionalProperties: false
@@ -6147,6 +6147,9 @@ components:
               state: { type: string, enum: [unknown, draft, waiting-for-review, in-review, rejected, approved, published] }
               version: { type: [string, 'null'], maxLength: 64 }
               build: { type: [string, 'null'], maxLength: 32 }
+              rawState: { type: [string, 'null'], minLength: 1, maxLength: 96 }
+              reason: { type: [string, 'null'], minLength: 1, maxLength: 4000 }
+              reasonSource: { type: string, enum: [store-api, operator, unavailable] }
               consoleUrl: { type: string }
         resources:
           type: array

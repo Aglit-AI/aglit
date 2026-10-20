@@ -13,7 +13,7 @@ import { github, type PipelineEnv } from './pipeline-state';
 import { pipelineShell } from './pipeline-shell';
 import { renderStandaloneSignIn } from './standalone-site-login';
 export function isPipelineRequest(url: URL, routedPath: string) { return url.hostname === 'pipelines.aglit.ai' || routedPath === '/pipeline' || routedPath.startsWith('/pipeline/') || routedPath.startsWith('/api/pipeline'); }
-export function isPipelinePageRequest(url:URL){return url.pathname==='/pipeline'||url.hostname==='pipelines.aglit.ai'&&canonicalPipelinePagePath(url.pathname)!==null;}
+export function isPipelinePageRequest(url:URL){return url.hostname==='pipelines.aglit.ai'&&canonicalPipelinePagePath(url.pathname)!==null;}
 /** Private Agle bridge only. Forwarded IPs and claimed Tailscale identities never grant access. */
 export async function isPipelineIngress(request: Request, env: PipelineEnv): Promise<boolean> {
   if (!env.PIPELINE_INGRESS_TOKEN) return false;
@@ -41,6 +41,9 @@ pipelineApp.use('*',async(c,next)=>{
   else{c.header('Cache-Control','private, no-store');await next();}
 });
 function renderPipelinePage(c:Context){
+  // Legacy page URLs redirect in the consolidated boundary. Never serve a
+  // second Pipeline shell on the console, a vanity host or a local API origin.
+  if(new URL(c.req.url).hostname!=='pipelines.aglit.ai')return c.json({error:'Not found'},404);
   const nonce=crypto.randomUUID();c.header('Content-Security-Policy',`default-src 'none'; script-src 'nonce-${nonce}'; style-src 'nonce-${nonce}'; img-src 'self' data:; connect-src 'self'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'`);
   return c.html(pipelineShell(nonce));
 }

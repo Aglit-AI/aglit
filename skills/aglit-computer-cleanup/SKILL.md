@@ -202,6 +202,8 @@ Any changed source, selector, process or configuration defers the migration.
 
 ## Build accumulation prevention
 
+Mobile package builds must preserve their previous selected receipt until the new IPA/AAB is verified and atomically published. Keep exact previous/built receipts and build/upload outcomes in the bounded private `.package-operations` journal beside release-artifacts. A failed replacement, interrupted upload or changed source/selector must retain original custody; do not infer successful upload from a reserved output marker or return code without its binding. These records do not retire output or prove native child closure. Qualify actual package-command failure/success transitions, then implement separate guarded retention and migrate legacy outputs from original authority.
+
 The seven original failed Agle TestFlight jobs retain compiler modules even
 after their generated dependencies retire. Use the explicit
 `scripts/deploy/retire-legacy-ios-modules.cjs` recovery and its adjacent runbook
