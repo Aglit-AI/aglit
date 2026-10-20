@@ -83,6 +83,7 @@ const supervisorCandidates = [
 // guests. Only runtime generations enter main directly; this prevents recursive
 // supervisors and keeps tool routing alive while replacements warm up.
 const packagedDesktop = process.type === 'browser' && require('electron').app.isPackaged &&
+  process.env.NODE_ENV !== 'development' && !require('electron').app.getVersion().includes('-local.') &&
   (process.platform === 'darwin' && process.arch === 'arm64' || process.platform === 'win32' && process.arch === 'x64');
 const wantsRuntimeSupervisor = process.env.AGLIT_SUPERVISED_GENERATION !== '1' &&
   (process.argv.includes('--aglit-runtime-supervisor') || packagedDesktop);

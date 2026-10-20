@@ -12847,6 +12847,78 @@ if (shouldStartElectronApp) {
   process.on('SIGTERM', () => requestGracefulQuitFromSignal('SIGTERM'));
   process.on('SIGINT', () => requestGracefulQuitFromSignal('SIGINT'));
 
+  let ordinaryQuitAttempt: { requestId: string; sent: boolean } | null = null;
+  let ordinaryQuitInFlight = false;
+  const requestOrdinarySupervisorQuit = async (): Promise<void> => {
+    if (ordinaryQuitInFlight) return;
+    ordinaryQuitInFlight = true;
+    const inform = async (message: string, detail: string): Promise<void> => {
+      console.warn(`[DesktopApp] ${message} ${detail}`);
+      if (mainWindow && !mainWindow.isDestroyed()) {
+        await dialog.showMessageBox(mainWindow, {
+          type: 'info', title: 'Aglit is still running', message, detail, buttons: ['Keep Running'],
+        }).catch(() => { /* The original process stays alive if its window closes. */ });
+      }
+    };
+    try {
+      const host = process.env.AGLIT_RUNTIME_SUPERVISOR_HOST || '127.0.0.1';
+      const port = Number(process.env.AGLIT_RUNTIME_SUPERVISOR_PORT);
+      if (!['127.0.0.1', 'localhost', '[::1]', '::1'].includes(host) ||
+          !Number.isInteger(port) || port < 1 || port > 65535) throw new Error('Original local supervisor unavailable');
+      const base = `http://${host === '::1' ? '[::1]' : host}:${port}/__aglit/deploy`;
+      const headers = { ...getLocalSdkAuthorizationHeaders(), 'Content-Type': 'application/json' };
+      let response: Response;
+      if (ordinaryQuitAttempt?.sent) {
+        // An uncertain user request is observed under the same occurrence. It
+        // never becomes another shutdown mutation or a replacement request ID.
+        response = await fetch(`${base}/ordinary-quit?requestId=${ordinaryQuitAttempt.requestId}`, {
+          headers, redirect: 'error', signal: AbortSignal.timeout(15000),
+        });
+      } else {
+        const statusResponse = await fetch(`${base}/status`, {
+          headers, redirect: 'error', signal: AbortSignal.timeout(15000),
+        });
+        if (!statusResponse.ok) throw new Error('Original local supervisor status unavailable');
+        const status = await statusResponse.json();
+        const supervisor = status.supervisor;
+        const generationId = process.env.AGLIT_DEPLOY_GENERATION_ID;
+        if (status.success !== true || supervisor?.capabilities?.ordinaryQuitVersion !== 1 ||
+            supervisor.activeGenerationId !== generationId || supervisor.generations?.[generationId || '']?.pid !== process.pid ||
+            !Number.isSafeInteger(supervisor.process?.pid) || supervisor.process.pid < 2) {
+          throw new Error('Original ordinary Desktop quit owner unavailable');
+        }
+        ordinaryQuitAttempt = { requestId: randomUUID(), sent: true };
+        response = await fetch(`${base}/ordinary-quit`, {
+          method: 'POST', headers, redirect: 'error', signal: AbortSignal.timeout(15000),
+          body: JSON.stringify({ requestId: ordinaryQuitAttempt.requestId, expectedActiveGenerationId: generationId,
+            expectedGenerationPid: process.pid, expectedSupervisorPid: supervisor.process.pid }),
+        });
+      }
+      const result = await response.json();
+      if (response.ok && result.success === true && result.accepted === true && result.status === 'blocked' &&
+          result.requestId === ordinaryQuitAttempt?.requestId) {
+        await inform('The original process has not finished quitting.',
+          'Aglit preserved the unfinished work. Try Quit again to check this same request.');
+        return;
+      }
+      if (response.ok && result.success === true && result.accepted === true &&
+          result.requestId === ordinaryQuitAttempt?.requestId) {
+        // Keep serving until the native owner sends its normal graceful signal.
+        console.log('[DesktopApp] Original supervisor accepted deliberate user Quit');
+        return;
+      }
+      if (response.status === 409 && result.requestId === ordinaryQuitAttempt?.requestId) {
+        ordinaryQuitAttempt = null;
+        await inform('Aglit is finishing work before quitting.', 'Try Quit again after tasks and device connections have finished.');
+        return;
+      }
+      throw new Error('Original Quit outcome is unconfirmed');
+    } catch (error) {
+      console.warn('[DesktopApp] Kept ordinary Desktop running after unconfirmed Quit:', error);
+      await inform('The Quit request could not be confirmed.', 'Aglit kept running. Try Quit again to check the same request.');
+    } finally { ordinaryQuitInFlight = false; }
+  };
+
   app.on('before-quit', (event: Event) => {
     if (
       isSupervisedRuntimeGeneration &&
@@ -12857,6 +12929,13 @@ if (shouldStartElectronApp) {
       event.preventDefault();
       (app as any).isQuitting = false;
       ensureSupervisedGenerationKeepAlive();
+      if (app.isPackaged && process.env.NODE_ENV !== 'development' &&
+          !parseBoolEnv(process.env.AGLIT_MANAGED_DEVICE, false) &&
+          !process.env.AGLIT_MANAGED_DEVICE_ID?.trim() && !process.env.AGLIT_REMOTE_ACCESS_DEVICE_ID?.trim() &&
+          process.env.AGLIT_LOCAL_GUEST !== '1' && !isCustomerVmOnlyHost() && !isCustomerHostPackage()) {
+        void requestOrdinarySupervisorQuit();
+        return;
+      }
       console.warn(
         '[Startup] Prevented unsignaled quit in supervised runtime generation; keeping candidate alive for deploy/readiness probes.'
       );
