@@ -176,7 +176,7 @@ function resolveLocalRemoteAccessDeviceId() {
       .export({ format: 'der', type: 'spki' });
     const registry = JSON.parse(
       fs.readFileSync(
-        path.join(REPO_ROOT, 'packages/public-api/src/worker/managed-device-registry.json'),
+        path.join(REPO_ROOT, 'packages/pipeline-app/data/managed-device-registry.json'),
         'utf8'
       )
     );
@@ -198,7 +198,7 @@ const LOCAL_REMOTE_ACCESS_DEVICE_ID = resolveLocalRemoteAccessDeviceId();
 const developmentSquadRegistry = process.env.AGLIT_DEV_SQUAD_CONFIG
   ? JSON.parse(
       fs.readFileSync(
-        path.join(REPO_ROOT, 'packages/public-api/src/worker/managed-device-registry.json'),
+        path.join(REPO_ROOT, 'packages/pipeline-app/data/managed-device-registry.json'),
         'utf8'
       )
     )
