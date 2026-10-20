@@ -44,7 +44,7 @@ function snapshot(){
   const workers=bindings.map(binding=>{
     const config=committed('packages/public-api/'+binding.config),top=config.toString('utf8').split(/^\s*\[/m)[0];
     if(top.match(/^name\s*=\s*"([^"]+)"\s*(?:#.*)?$/m)?.[1]!==binding.name||top.match(/^account_id\s*=\s*"([^"]+)"\s*(?:#.*)?$/m)?.[1]!==accountId)fail();
-    const text=config.toString('utf8'),variableNames=new Set();let section='';
+    const text=config.toString('utf8'),variableNames=new Set();let section='',apnsBundleConfigured=false;
     // Only committed vars may replace plaintext/JSON bindings. A code release
     // must never shadow an existing opaque provider secret with a source var.
     if(/^\s*(?:vars(?:\s*\.|\s*=)|(?:secrets_file|secrets-file)\s*=)/m.test(text)||/^\s*["'][^=\r\n]*["']\s*(?:\.|=)/m.test(text))fail();
@@ -59,8 +59,12 @@ function snapshot(){
         if(section.startsWith('vars.')){if(!/^vars\.[A-Z_][A-Z0-9_]*$/.test(section))fail();variableNames.add(section.slice(5));}continue;
       }
       if(section==='vars'&&line.trim()&&!line.trim().startsWith('#')){const key=line.match(/^\s*([A-Z_][A-Z0-9_]*)\s*=/);if(!key)fail();variableNames.add(key[1]);}
+      // Nested HTTP config fields are public settings, not separate Worker bindings.
+      if(['vars','vars.PUBLIC_API_HTTP_CONFIG'].includes(section)&&/^\s*APPLE_BUNDLE_ID\s*=/.test(line)){
+        if(!/^\s*APPLE_BUNDLE_ID\s*=\s*"[A-Za-z0-9]+(?:[.-][A-Za-z0-9]+)+"\s*(?:#.*)?$/.test(line))fail();apnsBundleConfigured=true;
+      }
     }
-    const held=artifact(path.join(root,binding.bundle));return {...binding,variableNames:[...variableNames].sort(),configSha256:files.hash(config),bundleSha256:held.sha256,bundleBytes:held.bytes.length,bundleCustody:held.custody};
+    const held=artifact(path.join(root,binding.bundle));return {...binding,variableNames:[...variableNames].sort(),apnsBundleConfigured,configSha256:files.hash(config),bundleSha256:held.sha256,bundleBytes:held.bytes.length,bundleCustody:held.custody};
   });
   const uiRoot=path.join(packageRoot,'remote-access-dist'),uiEntries=['index.html','chat.html'].map(name=>{
     const held=artifact(path.join(uiRoot,name),2*1024*1024);return {name,sha256:held.sha256,size:held.bytes.length,custody:held.custody};

@@ -9,11 +9,12 @@ const {nativePackageManager}=require('../../../../scripts/deploy/native-package-
 const proof=require('./production-evidence.cjs');
 const store=path.join(proof.root,'.deploy-state/public-api-production'),selector=path.join(store,'selected.json');
 const identitySecret='AGLIT_REMOTE_WORKER_IDENTITY_PRIVATE_KEY';
-const apnsSecrets=['APNS_KEY','APNS_KEY_ID','APNS_TEAM_ID','APPLE_BUNDLE_ID','APNS_USE_SANDBOX'];
+// Bundle identity is a committed var; sandbox selection is optional at runtime.
+const apnsSecrets=['APNS_KEY','APNS_KEY_ID','APNS_TEAM_ID'];
 function enrolled(worker,observed,requireAPNs){
   if(!Array.isArray(observed.secretBindings)||worker.variableNames.some(name=>observed.secretBindings.some(binding=>binding.name===name)))proof.fail();
   const has=name=>observed.secretBindings.some(binding=>binding.name===name&&binding.type==='secret_text');
-  if(['wrangler.toml','wrangler-notification.toml'].includes(worker.config)&&!has(identitySecret)||worker.config==='wrangler.toml'&&(requireAPNs||apnsSecrets.some(has))&&!apnsSecrets.every(has))throw Error('Required provider secret enrollment is incomplete; enroll or rotate credentials separately before code CD');
+  if(['wrangler.toml','wrangler-notification.toml'].includes(worker.config)&&!has(identitySecret)||worker.config==='wrangler.toml'&&(requireAPNs||apnsSecrets.some(has))&&(!apnsSecrets.every(has)||worker.apnsBundleConfigured!==true))throw Error('Required provider secret enrollment is incomplete; enroll or rotate credentials separately before code CD');
 }
 const json=bytes=>JSON.parse(bytes.toString('utf8'));
 const write=(file,value)=>{const bytes=Buffer.from(JSON.stringify(value)+'\n');if(bytes.length>65536)proof.fail();files.exclusive(file,bytes);return files.read(file);};
