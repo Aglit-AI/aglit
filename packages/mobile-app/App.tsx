@@ -97,7 +97,7 @@ import { usePushNotifications } from './hooks/usePushNotifications';
 import type { RegisteredMobileNotificationRecipient } from './notifications/mobilePushRegistration';
 import { logPushDiagnostic } from './notifications/mobilePushRegistration';
 import { NotificationRecipientUpdateError, updateMobileNotificationRecipient } from './notifications/mobileNotificationRecipientEnrollment';
-import { clearMobileNotificationTrust, readMobileNotificationEnvelope, setVerifiedMobileNotificationTrust, verifyMobileNotificationSource } from './notifications/mobileNotificationTrust';
+import { clearMobileNotificationTrust, readMobileNotificationEnvelope, reconcileMobileNotificationAccount, setVerifiedMobileNotificationTrust, verifyMobileNotificationSource } from './notifications/mobileNotificationTrust';
 import { sha256 } from '@noble/hashes/sha256';
 import { parseCompositeAgentId } from './lib/mobileAppHelpers';
 import { toAbsoluteUrl } from './lib/mobilePreviewHelpers';
@@ -417,6 +417,7 @@ function AppContent(): React.JSX.Element {
   const remoteSessionByDeviceRef = useRef<Record<string, RemoteSessionRecord>>({});
   const notificationRecipientRef = useRef<RegisteredMobileNotificationRecipient | null>(null);
   const notificationEnrollmentPausedRef = useRef(false);
+  const notificationRevokedAccountRef = useRef<string | null>(null);
   const notificationEnrollmentRetryRef = useRef({ key: '', attempts: 0 });
   const notificationEnrollmentOutcomesRef = useRef(new Map<string, {
     binding: string; status: 'complete' | 'denied';
@@ -787,16 +788,38 @@ function AppContent(): React.JSX.Element {
   });
   notificationRecipientRef.current = registeredRecipient;
   useEffect(() => {
-    notificationEnrollmentPausedRef.current = !hasSession;
+    let disposed = false;
+    const accountId = userEmail?.trim().toLowerCase() ?? null;
+    if (!hasSession || notificationRevokedAccountRef.current !== accountId) {
+      notificationRevokedAccountRef.current = null;
+    }
+    const revoking = Boolean(accountId && notificationRevokedAccountRef.current === accountId);
+    notificationEnrollmentPausedRef.current =
+      !remoteAuthBootstrapReady || isRestoringSession || !hasSession ||
+      isPublicLoginRequired || revoking;
     notificationEnrollmentOutcomesRef.current.clear();
-    // Account changes retire the previous account marker before any new
-    // identity verification or enrollment can make notifications visible.
-    void clearMobileNotificationTrust(SharedKeychainModule).catch(() =>
-      console.warn('[PushNotifications] Native account marker clear unavailable')
+    if (revoking) return;
+    // Preserve the authenticated account's verified anchors across cold starts.
+    // Reconciliation shares the enrollment queue, so a different account is
+    // denied before any new source anchor can be installed.
+    void reconcileMobileNotificationAccount({
+      bootstrapReady: remoteAuthBootstrapReady,
+      isRestoringSession,
+      hasSession: hasSession && !isPublicLoginRequired,
+      userEmail,
+      store: SharedKeychainModule,
+      isCurrent: () => !disposed && (!accountId ||
+        notificationRevokedAccountRef.current !== accountId),
+    }).catch(() =>
+      console.warn('[PushNotifications] Native notification account reconciliation unavailable')
     );
-  }, [hasSession, userEmail]);
+    return () => { disposed = true; };
+  }, [hasSession, userEmail, remoteAuthBootstrapReady, isRestoringSession, isPublicLoginRequired]);
 
   const revokeNotificationRecipients = useCallback(async () => {
+    // Hold the account denied while sign-out waits for remote revocations. A
+    // concurrent auth-refresh completion must not reactivate its old anchors.
+    notificationRevokedAccountRef.current = userEmail?.trim().toLowerCase() ?? null;
     notificationEnrollmentPausedRef.current = true;
     if (Platform.OS !== 'web') {
       let cleared = false;
@@ -1760,7 +1783,7 @@ function AppContent(): React.JSX.Element {
       void logPushDiagnostic({ apiBaseUrl: API_BASE_URL, appVersion: APP_VERSION },
         `enrollment_${data.stage}`, data);
     };
-    if (!hasSession || notificationEnrollmentPausedRef.current || !registeredRecipient ||
+    if (!hasSession || isPublicLoginRequired || notificationEnrollmentPausedRef.current || !registeredRecipient ||
         registeredRecipient.userEmail !== userEmail?.trim().toLowerCase()) {
       receipt({ stage: 'eligibility', outcome: 'skipped',
         hasSession, paused: notificationEnrollmentPausedRef.current,
@@ -1877,6 +1900,7 @@ function AppContent(): React.JSX.Element {
       if (retryTimer) clearTimeout(retryTimer);
     };
   }, [registeredRecipient, remoteSessionByDevice, userEmail, hasSession,
+    remoteAuthBootstrapReady, isRestoringSession, isPublicLoginRequired,
     accessTokenVersion, buildAuthHeaders, notificationEnrollmentRevision]);
 
   useEffect(() => {

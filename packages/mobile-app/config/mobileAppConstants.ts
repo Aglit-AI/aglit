@@ -34,6 +34,7 @@ export const HOME_RESOURCE_SCOPE_ALL_VALUE = '__all_resources__';
 interface SharedKeychainModuleInterface {
   setNotificationTrust(userEmail: string, deviceId: string, managedPublicKeyPem: string): Promise<boolean>;
   clearNotificationTrust(): Promise<boolean>;
+  activateNotificationAccount?(userEmail: string): Promise<boolean>;
   setNotificationKeyFingerprint(publicKeyBase64: string): Promise<boolean>;
   storeEncryptionKey(privateKeyBase64: string): Promise<boolean>;
   getEncryptionKey(): Promise<string | null>;

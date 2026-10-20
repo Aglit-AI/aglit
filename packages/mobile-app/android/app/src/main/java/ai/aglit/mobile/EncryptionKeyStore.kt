@@ -28,12 +28,33 @@ object EncryptionKeyStore {
   fun notificationTrustAllowed(context: Context): Boolean = !gate(context).getBoolean("denied", true)
 
   @Synchronized
+  fun activateNotificationAccount(context: Context, email: String): Boolean {
+    val normalized = email.trim().lowercase()
+    val account = java.security.MessageDigest.getInstance("SHA-256").digest(normalized.toByteArray(Charsets.UTF_8))
+      .joinToString("") { "%02x".format(it) }
+    val previous = getNotificationTrust(context)
+    val anchors = previous?.optJSONObject("anchors")
+    if (normalized.isNotEmpty() && previous?.optString("activeAccountHash") == account &&
+        anchors != null && anchors.length() > 0 && anchors.keys().asSequence().all {
+          it.isNotEmpty() && anchors.optString(it).contains("BEGIN PUBLIC KEY")
+        }) {
+      if (!notificationTrustAllowed(context) && !gate(context).edit().putBoolean("denied", false).commit())
+        throw IllegalStateException("Cannot activate notification trust")
+      return true
+    }
+    if (!clearNotificationTrust(context)) throw IllegalStateException("Cannot clear notification trust")
+    return false
+  }
+
+  @Synchronized
   fun storeNotificationTrust(context: Context, email: String, deviceId: String, pem: String): Boolean {
-    if (!gate(context).edit().putBoolean("denied", true).commit()) return false
     return try {
       val account = java.security.MessageDigest.getInstance("SHA-256").digest(email.trim().lowercase().toByteArray(Charsets.UTF_8))
         .joinToString("") { "%02x".format(it) }
       val previous = getNotificationTrust(context)
+      if (notificationTrustAllowed(context) && previous?.optString("activeAccountHash") == account &&
+          previous?.optJSONObject("anchors")?.optString(deviceId) == pem) return true
+      if (!gate(context).edit().putBoolean("denied", true).commit()) return false
       val anchors = if (previous?.optString("activeAccountHash") == account)
         previous?.optJSONObject("anchors") ?: org.json.JSONObject() else org.json.JSONObject()
       anchors.put(deviceId, pem)

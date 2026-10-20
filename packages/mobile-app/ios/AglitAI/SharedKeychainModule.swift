@@ -188,6 +188,43 @@ class SharedKeychainModule: NSObject {
 
     private static let notificationTrustService = "ai.aglit.mobile.notificationTrust"
 
+    private static func storedNotificationTrust() -> [String: Any]? {
+        let query: [String: Any] = [kSecClass as String: kSecClassGenericPassword,
+            kSecAttrService as String: notificationTrustService,
+            kSecAttrAccessGroup as String: resolveKeychainAccessGroup(),
+            kSecReturnData as String: true, kSecMatchLimit as String: kSecMatchLimitOne]
+        var result: AnyObject?
+        guard SecItemCopyMatching(query as CFDictionary, &result) == errSecSuccess,
+              let data = result as? Data else { return nil }
+        return (try? JSONSerialization.jsonObject(with: data)) as? [String: Any]
+    }
+
+    // Called only after native authentication restoration has settled. A cold
+    // start must not destroy pinned senders while their desktops are offline.
+    @objc
+    func activateNotificationAccount(_ userEmail: String, resolver: @escaping RCTPromiseResolveBlock,
+                                     rejecter: @escaping RCTPromiseRejectBlock) {
+        if !Thread.isMainThread {
+            DispatchQueue.main.async { self.activateNotificationAccount(userEmail, resolver: resolver, rejecter: rejecter) }
+            return
+        }
+        let email = userEmail.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        let accountHash = SHA256.hash(data: Data(email.utf8)).map { String(format: "%02x", $0) }.joined()
+        if !email.isEmpty, let trust = Self.storedNotificationTrust(),
+           trust["activeAccountHash"] as? String == accountHash,
+           let generation = trust["generation"] as? String, UUID(uuidString: generation) != nil,
+           let anchors = trust["anchors"] as? [String: String], !anchors.isEmpty,
+           anchors.allSatisfy({ !$0.key.isEmpty && $0.value.contains("BEGIN PUBLIC KEY") }) {
+            guard Self.notificationTrustIsEnabled() || Self.notificationDenyMarker(false) else {
+                rejecter("KEYCHAIN_ERROR", "Cannot activate notification trust", nil); return
+            }
+            resolver(true)
+            return
+        }
+        // A different account cannot inherit the previous account's senders.
+        clearNotificationTrust({ _ in resolver(false) }, rejecter: rejecter)
+    }
+
     @objc
     func setNotificationTrust(_ userEmail: String, deviceId: String, managedPublicKeyPem: String,
                               resolver: @escaping RCTPromiseResolveBlock, rejecter: @escaping RCTPromiseRejectBlock) {
@@ -195,26 +232,29 @@ class SharedKeychainModule: NSObject {
             DispatchQueue.main.async { self.setNotificationTrust(userEmail, deviceId: deviceId, managedPublicKeyPem: managedPublicKeyPem, resolver: resolver, rejecter: rejecter) }
             return
         }
-        AglitForegroundNotificationPresenter.shared.revoke()
-        guard Self.notificationDenyMarker(true) else {
-            rejecter("KEYCHAIN_ERROR", "Cannot persist notification deny marker", nil); return
-        }
         let email = userEmail.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         guard !email.isEmpty, !deviceId.isEmpty, managedPublicKeyPem.contains("BEGIN PUBLIC KEY") else {
             rejecter("INVALID_TRUST", "Notification trust identity is incomplete", nil); return
         }
         let accountHash = SHA256.hash(data: Data(email.utf8)).map { String(format: "%02x", $0) }.joined()
+        let previous = Self.storedNotificationTrust()
+        if Self.notificationTrustIsEnabled(), previous?["activeAccountHash"] as? String == accountHash,
+           let generation = previous?["generation"] as? String, UUID(uuidString: generation) != nil,
+           (previous?["anchors"] as? [String: String])?[deviceId] == managedPublicKeyPem {
+            // Routine enrollment retries must not revoke an in-flight alert or
+            // replace the account generation that its presentation verified.
+            resolver(true)
+            return
+        }
+        AglitForegroundNotificationPresenter.shared.revoke()
+        guard Self.notificationDenyMarker(true) else {
+            rejecter("KEYCHAIN_ERROR", "Cannot persist notification deny marker", nil); return
+        }
         let query: [String: Any] = [kSecClass as String: kSecClassGenericPassword,
             kSecAttrService as String: Self.notificationTrustService,
             kSecAttrAccessGroup as String: Self.resolveKeychainAccessGroup()]
-        var read = query
-        read[kSecReturnData as String] = true
-        read[kSecMatchLimit as String] = kSecMatchLimitOne
-        var result: AnyObject?
         var anchors: [String: String] = [:]
-        if SecItemCopyMatching(read as CFDictionary, &result) == errSecSuccess,
-           let data = result as? Data,
-           let previous = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+        if let previous,
            previous["activeAccountHash"] as? String == accountHash {
             anchors = previous["anchors"] as? [String: String] ?? [:]
         }
