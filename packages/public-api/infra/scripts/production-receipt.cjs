@@ -44,11 +44,14 @@ function output(file,type,worker,args){
   return {held,record};
 }
 function secretVersion(file,name){
-  const held=required(file),text=held.bytes.toString('utf8').replace(/\x1b\[[0-?]*[ -/]*[@-~]/g,'');
+  const held=required(file);return {held,id:returnedSecretVersion(held.bytes.toString('utf8'),name)};
+}
+function returnedSecretVersion(output,name){
+  const text=output.replace(/\x1b\[[0-?]*[ -/]*[@-~]/g,'');
   // This is the exact pinned Wrangler 4.113 versions-secret response. Unlike
   // immediate secret put, it positively returns the newly uploaded version.
   const matches=[...text.matchAll(/^\s*✨ Success! Created version ([a-f0-9-]{36}) with secret ([A-Z0-9_]+)\.\s*$/gm)];
-  if(matches.length!==1||!proof.uuid.test(matches[0][1])||matches[0][2]!==name)proof.fail();return {held,id:matches[0][1]};
+  if(matches.length!==1||!proof.uuid.test(matches[0][1])||matches[0][2]!==name)proof.fail();return matches[0][1];
 }
 function uploadSession(file,args){
   const held=required(file),rows=held.bytes.toString('utf8').trim().split(/\r?\n/).map(line=>JSON.parse(line));
@@ -59,16 +62,26 @@ const secretArgs=(worker,name)=>['versions','secret','put',name,'--config',worke
 const versionArgs=(worker,id)=>['versions','deploy',id+'@100%','--yes','--config',worker.config];
 async function run(args,credential,outputFile,logFile,input){
   const manager=nativePackageManager('pnpm');
-  for(const file of [outputFile,logFile]){const fd=fs.openSync(file,fs.constants.O_WRONLY|fs.constants.O_CREAT|fs.constants.O_EXCL|(fs.constants.O_NOFOLLOW||0),0o600);fs.closeSync(fd);}
-  const log=fs.openSync(logFile,fs.constants.O_WRONLY|(fs.constants.O_NOFOLLOW||0));
+  for(const file of [outputFile,...(input===undefined?[logFile]:[])]){const fd=fs.openSync(file,fs.constants.O_WRONLY|fs.constants.O_CREAT|fs.constants.O_EXCL|(fs.constants.O_NOFOLLOW||0),0o600);fs.closeSync(fd);}
+  const log=input===undefined?fs.openSync(logFile,fs.constants.O_WRONLY|(fs.constants.O_NOFOLLOW||0)):undefined;
+  const stdout=[];let size=0,overflow=false;
   try{
     await new Promise((resolve,reject)=>{
-      const child=spawn(manager.executable,[...manager.args,'exec','wrangler',...args],{cwd:proof.packageRoot,shell:false,windowsHide:true,stdio:[input===undefined?'ignore':'pipe',log,log],
+      const child=spawn(manager.executable,[...manager.args,'exec','wrangler',...args],{cwd:proof.packageRoot,shell:false,windowsHide:true,stdio:input===undefined?['ignore',log,log]:['pipe','pipe','pipe'],
         env:{...process.env,CLOUDFLARE_API_TOKEN:credential,WRANGLER_OUTPUT_FILE_PATH:outputFile,WRANGLER_OUTPUT_FILE_DIRECTORY:undefined,WRANGLER_LOG:'log',WRANGLER_LOG_SANITIZE:'true',FORCE_COLOR:'0'}});
       let failure;child.once('error',error=>{failure=error;});child.once('close',(code,signal)=>!failure&&code===0&&signal===null?resolve():reject(Error('Original Wrangler command did not complete; preserve its intent')));
-      if(input!==undefined){child.stdin.on('error',()=>{});child.stdin.end(input);}
+      if(input!==undefined){
+        // Never persist raw secret-command output, even a provider error. Only
+        // the exact returned UUID/name line survives successful native closure.
+        child.stdout.on('data',chunk=>{size+=chunk.length;if(size<=65536)stdout.push(chunk);else overflow=true;});
+        child.stderr.on('data',()=>{});child.stdin.on('error',()=>{});child.stdin.end(input);
+      }
     });
-  }finally{try{fs.fsyncSync(log);}finally{fs.closeSync(log);}files.syncDirectory(path.dirname(outputFile));}
+    if(input!==undefined){
+      if(overflow)proof.fail();const id=returnedSecretVersion(Buffer.concat(stdout).toString('utf8'),args[3]);
+      files.exclusive(logFile,Buffer.from('✨ Success! Created version '+id+' with secret '+args[3]+'.\n'));
+    }
+  }finally{if(log!==undefined){try{fs.fsyncSync(log);}finally{fs.closeSync(log);}}files.syncDirectory(path.dirname(outputFile));}
 }
 function withoutSecret(resources,name){
   if(!resources||!Array.isArray(resources.bindings)||resources.bindings.filter(binding=>binding.name===name).length>1)proof.fail();
