@@ -34,12 +34,13 @@ const readBounded = async (response: Response, limit: number): Promise<string> =
 
 /** Host installers have their own repository; each OS has an independent receipt. */
 export const fetchGitHubCustomerRelease = async (env: CustomerGitHubEnv, platform: Platform, version?: string) => {
-  if (!usesGitHubCustomerReleases(env) || !env.PUBLIC_API_DESKTOP_RELEASE_GITHUB_TOKEN?.trim()) return null;
+  if (!usesGitHubCustomerReleases(env)) return null;
   if (version !== undefined && !/^v[0-9]+\.[0-9]+\.[0-9]+$/.test(version)) return null;
   const repo = 'Aglit-AI/host-app-release';
   const base = `https://api.github.com/repos/${repo}`;
+  const token = env.PUBLIC_API_DESKTOP_RELEASE_GITHUB_TOKEN?.trim();
   const headers = {
-    Authorization: `Bearer ${env.PUBLIC_API_DESKTOP_RELEASE_GITHUB_TOKEN.trim()}`,
+    ...(token ? {Authorization: `Bearer ${token}`} : {}),
     Accept: 'application/vnd.github+json',
     'X-GitHub-Api-Version': '2022-11-28',
     'User-Agent': 'aglit-customer-release-worker',

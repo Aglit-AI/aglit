@@ -61,6 +61,9 @@ The shared pure contract generates the customer manifest and version-pinned upda
 YAML from the inspected names/hashes. Public download metadata still exposes only
 installer/manifest names, types and sizes. Binary streams verify SHA-256 and size;
 GitHub credentials go only to the fixed GitHub API, never to CDN redirects or users.
+Public host releases can also be read without a server token; a configured token
+is optional and raises the GitHub API request allowance. No credential enters the
+installer, public manifest, download URL or CDN request.
 Malformed/missing receipts or releases return unavailable. The same GitHub release
 holds both platforms; the API proxies the verified assets.
 
