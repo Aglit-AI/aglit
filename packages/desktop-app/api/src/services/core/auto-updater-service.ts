@@ -7,11 +7,13 @@ import path from 'node:path';
 import { app, dialog, shell, BrowserWindow, session } from 'electron';
 import { EventEmitter } from 'events';
 import { execFileSync } from 'node:child_process';
-import { Readable } from 'node:stream';
+import { Readable, Transform } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 import log from 'electron-log/main';
 import { createPublicApiClient, type PublicApiRouteOutput } from '@aglit-ai/public-api-client';
 import { NodeHttpExecutor } from './node-http-executor';
+import { DESKTOP_RELEASE_REPO, desktopReleaseAssetUrl, publicDesktopRelease } from './public-desktop-release';
+import type { ReleaseReceipt } from '../../../../../../scripts/deploy/github-package-contract.cjs';
 import { FileStorageManager } from './file-storage-manager';
 import { OAuthStorageHelper, type UnifiedOAuthStorage } from './oauth-storage-schema';
 import { getUpdaterCacheDir, hasCachedUpdateZip } from './updater-cache-utils';
@@ -66,6 +68,9 @@ export class AutoUpdaterService extends EventEmitter {
   private autoUpdaterEventsRegistered = false;
   private autoInstallAfterDownload = false;
   private customFeedActive = false;
+  private publicGithubFeedActive = false;
+  private publicReleaseReceipt: ReleaseReceipt | null = null;
+  private updateCheckTimer: NodeJS.Timeout | null = null;
   private availableVersion: string | null = null;
   private availableUpdateInfo: UpdateInfo | null = null;
   private availableUpdateSizeBytes: number | null = null;
@@ -115,13 +120,17 @@ export class AutoUpdaterService extends EventEmitter {
     );
   }
 
+  private isWindowsGenerationRuntimeUpdate(): boolean {
+    return process.platform === 'win32' && (this.isManagedDeviceRuntime() || process.env.AGLIT_LOCAL_GUEST === '1');
+  }
+
   private shouldDisableAutoUpdaterForCurrentBuild(): boolean {
     const version = app.getVersion();
     if (version.includes('-local.')) {
       console.log(`🔧 Auto-updater disabled for local build ${version}`);
       return true;
     }
-    if (this.isManagedDeviceRuntime() && !this.isManagedSupervisedRuntimeUpdate()) {
+    if (this.isManagedDeviceRuntime() && process.platform !== 'win32' && !this.isManagedSupervisedRuntimeUpdate()) {
       console.log('🔧 Auto-updater disabled for unmanaged generation runtime');
       return true;
     }
@@ -140,7 +149,9 @@ export class AutoUpdaterService extends EventEmitter {
 
     // Configure auto-updater
     autoUpdater.autoDownload = false; // Don't auto-download by default, let user control via settings
-    autoUpdater.autoInstallOnAppQuit = true;
+    // NSIS owns ordinary installations. A copied/supervised Windows generation
+    // needs its native owner to activate the verified download in its exact path.
+    autoUpdater.autoInstallOnAppQuit = !this.isWindowsGenerationRuntimeUpdate();
     this.defaultHttpExecutor = (autoUpdater as { httpExecutor?: unknown }).httpExecutor ?? null;
 
     const runningInDev = process.env.NODE_ENV === 'development' || !app.isPackaged;
@@ -174,20 +185,14 @@ export class AutoUpdaterService extends EventEmitter {
       return;
     }
 
-    const secureFeedUrl = this.resolveSecurePublicApiFeedUrl();
-    if (
-      secureFeedUrl &&
-      this.configureCustomFeed(secureFeedUrl, runningInDev, { requiresAuth: true })
-    ) {
-      this.customFeedActive = true;
+    if (process.platform === 'darwin' && process.arch === 'arm64' || process.platform === 'win32' && process.arch === 'x64') {
+      this.publicGithubFeedActive = true;
+      this.autoUpdaterEnabled = true;
       this.registerAutoUpdaterEvents();
       return;
     }
-
     autoUpdater.updateConfigPath = null;
-    console.warn(
-      '⚠️ Auto-updater disabled: secure public API update feed could not be configured. Sign in and restore public API auth before checking for desktop updates; GitHub release fallback is disabled for app updates.'
-    );
+    console.warn('Auto-updater disabled: no published desktop package for this platform.');
   }
 
   private configureCustomFeed(
@@ -227,7 +232,7 @@ export class AutoUpdaterService extends EventEmitter {
         autoUpdater.updateConfigPath = null;
       }
 
-      const headers = this.resolveCustomFeedRequestHeaders();
+      const headers = this.resolveCustomFeedRequestHeaders(normalizedUrl);
       (autoUpdater as { requestHeaders?: Record<string, string> | null }).requestHeaders =
         headers ?? null;
       autoUpdater.setFeedURL({
@@ -1174,17 +1179,6 @@ export class AutoUpdaterService extends EventEmitter {
     return createPublicApiClient({ baseUrl });
   }
 
-  private resolveSecurePublicApiFeedUrl(): string | null {
-    const client = this.createSecurePublicApiClient();
-    if (!client) {
-      return null;
-    }
-
-    return client.resolveUrl('/users/me/desktop/releases/:platform', {
-      platform: this.resolveDesktopUpdatePlatform(),
-    });
-  }
-
   private resolveSecurePublicApiUrl(rawUrl: string | null | undefined): string | null {
     const trimmed = rawUrl?.trim() || '';
     if (!trimmed) {
@@ -1210,6 +1204,13 @@ export class AutoUpdaterService extends EventEmitter {
     }
   }
 
+  private resolveReleaseAssetUrl(rawUrl: string | null | undefined): string | null {
+    if (!this.publicGithubFeedActive) return this.resolveSecurePublicApiUrl(rawUrl);
+    const receipt = this.publicReleaseReceipt;
+    const asset = receipt?.assets.find(row => desktopReleaseAssetUrl(receipt.version, row.name) === rawUrl);
+    return asset && receipt ? desktopReleaseAssetUrl(receipt.version, asset.name) : null;
+  }
+
   private isGithubUrl(rawUrl: string): boolean {
     try {
       const url = new URL(rawUrl);
@@ -1220,6 +1221,13 @@ export class AutoUpdaterService extends EventEmitter {
   }
 
   private async fetchSecureReleaseMetadata(): Promise<DesktopReleaseMetadata | null> {
+    if (this.publicGithubFeedActive) {
+      const platform = process.platform === 'darwin' ? 'mac' : 'win';
+      const release = await publicDesktopRelease(platform);
+      this.publicReleaseReceipt = release.receipt;
+      if (!this.configureCustomFeed(release.feedUrl, false, { requiresAuth: false })) throw new Error('Public desktop update feed is unavailable.');
+      return release.metadata as DesktopReleaseMetadata;
+    }
     const client = this.createSecurePublicApiClient();
     if (!client) {
       throw new Error('Secure desktop update metadata is unavailable.');
@@ -1243,6 +1251,10 @@ export class AutoUpdaterService extends EventEmitter {
 
   private async openSecureReleaseMetadataPage(): Promise<boolean> {
     try {
+      if (this.publicGithubFeedActive) {
+        await shell.openExternal(`${DESKTOP_RELEASE_REPO}/releases`);
+        return true;
+      }
       const client = this.createSecurePublicApiClient();
       if (!client) {
         throw new Error('Secure desktop update metadata is unavailable.');
@@ -1274,7 +1286,7 @@ export class AutoUpdaterService extends EventEmitter {
   private async openSecureManualDownload(): Promise<boolean> {
     try {
       const metadata = await this.fetchSecureReleaseMetadata();
-      const downloadUrl = this.resolveSecurePublicApiUrl(metadata?.downloadUrl);
+      const downloadUrl = this.resolveReleaseAssetUrl(metadata?.downloadUrl);
       if (!downloadUrl) {
         throw new Error('Secure desktop update download metadata is unavailable.');
       }
@@ -1319,14 +1331,14 @@ export class AutoUpdaterService extends EventEmitter {
     return asset;
   }
 
-  private async performManagedUpdateCheck(): Promise<void> {
+  private async performManagedUpdateCheck(publicMetadata?: DesktopReleaseMetadata | null): Promise<void> {
     if (!(await this.ensureCustomFeedAuthHeaders())) {
       return;
     }
 
     try {
       this.emitCheckingForUpdate();
-      const metadata = await this.fetchSecureReleaseMetadata();
+      const metadata = publicMetadata ?? await this.fetchSecureReleaseMetadata();
       if (!metadata) {
         throw new Error('Secure desktop update metadata is unavailable.');
       }
@@ -1389,11 +1401,15 @@ export class AutoUpdaterService extends EventEmitter {
       'desktop-app',
       'build-info.json'
     );
+    if (this.publicGithubFeedActive && !fs.existsSync(buildInfoPath)) throw new Error('Managed staged update is missing build identity.');
     if (fs.existsSync(buildInfoPath)) {
       const buildInfo = JSON.parse(fs.readFileSync(buildInfoPath, 'utf8')) as {
         buildId?: string;
         fingerprint?: string;
+        gitCommit?: string;
+        dirty?: boolean;
       };
+      if (this.publicGithubFeedActive && (buildInfo.gitCommit !== this.publicReleaseReceipt?.sourceCommit || buildInfo.dirty !== false || !/^[a-f0-9]{64}$/.test(buildInfo.fingerprint || ''))) throw new Error('Managed staged build does not match the inspected public source.');
       console.log('[AutoUpdater] Managed update staged build:', {
         buildId: buildInfo.buildId ?? null,
         fingerprint: buildInfo.fingerprint ?? null,
@@ -1412,7 +1428,7 @@ export class AutoUpdaterService extends EventEmitter {
       throw new Error('Managed macOS safe update requires a .zip release asset.');
     }
 
-    const downloadUrl = this.resolveSecurePublicApiUrl(asset.url);
+    const downloadUrl = this.resolveReleaseAssetUrl(asset.url);
     if (!downloadUrl) {
       throw new Error('Managed macOS safe update download URL is unavailable.');
     }
@@ -1425,7 +1441,7 @@ export class AutoUpdaterService extends EventEmitter {
     }
 
     const headers = this.resolveCustomFeedRequestHeaders(downloadUrl, 'GET');
-    if (!headers || Object.keys(headers).length === 0) {
+    if (!this.publicGithubFeedActive && (!headers || Object.keys(headers).length === 0)) {
       throw new Error('Sign in is required to download secure desktop updates.');
     }
 
@@ -1446,11 +1462,27 @@ export class AutoUpdaterService extends EventEmitter {
       assetName: asset.name,
       size: this.formatBytes(asset.size),
     });
-    const response = await fetch(downloadUrl, { headers });
+    const inspectedAsset = this.publicReleaseReceipt?.assets.find(row => row.name === asset.name);
+    if (this.publicGithubFeedActive && (!inspectedAsset || inspectedAsset.size !== asset.size)) throw new Error('Managed update is missing its exact inspected ZIP.');
+    const response = await fetch(downloadUrl, { headers: headers ?? undefined });
     if (!response.ok || !response.body) {
       throw new Error(`Managed update download failed: HTTP ${response.status}`);
     }
-    await pipeline(Readable.fromWeb(response.body as any), fs.createWriteStream(zipPath));
+    let downloadedBytes = 0;
+    const sha256 = crypto.createHash('sha256'), sha512 = crypto.createHash('sha512');
+    const verify = new Transform({
+      transform: (chunk: Buffer, _encoding, callback) => {
+        downloadedBytes += chunk.length;
+        if (downloadedBytes > this.maxUpdateDownloadBytes || inspectedAsset && downloadedBytes > inspectedAsset.size) {
+          callback(new Error('Managed update exceeds its admitted size.'));
+          return;
+        }
+        sha256.update(chunk); sha512.update(chunk);
+        callback(null, chunk);
+      },
+    });
+    await pipeline(Readable.fromWeb(response.body as any), verify, fs.createWriteStream(zipPath));
+    if (inspectedAsset && (downloadedBytes !== inspectedAsset.size || sha256.digest('hex') !== inspectedAsset.sha256 || sha512.digest('base64') !== inspectedAsset.sha512)) throw new Error('Managed update ZIP does not match its public inspection receipt.');
 
     execFileSync('ditto', ['-x', '-k', zipPath, extractDir], { stdio: 'pipe' });
     const stagedApp = this.findAppBundle(extractDir);
@@ -1714,7 +1746,9 @@ export class AutoUpdaterService extends EventEmitter {
     rawUrl?: string | null,
     method = 'GET'
   ): Record<string, string> | null {
-    const signedUpdateHeaders = this.createSignedUpdateRequestHeaders(rawUrl, method);
+    const targetUrl = rawUrl || this.customFeedBaseUrl;
+    if (!this.isSecurePublicApiUpdateUrl(targetUrl)) return null;
+    const signedUpdateHeaders = this.createSignedUpdateRequestHeaders(targetUrl, method);
     if (!this.storageManager) {
       return signedUpdateHeaders;
     }
@@ -1771,7 +1805,7 @@ export class AutoUpdaterService extends EventEmitter {
       return;
     }
 
-    this.customFeedRequestHeaders = this.resolveCustomFeedRequestHeaders();
+    this.customFeedRequestHeaders = this.resolveCustomFeedRequestHeaders(this.customFeedBaseUrl);
     (autoUpdater as { requestHeaders?: Record<string, string> | null }).requestHeaders =
       this.customFeedRequestHeaders ?? null;
     autoUpdater.setFeedURL({
@@ -1952,7 +1986,7 @@ export class AutoUpdaterService extends EventEmitter {
       return true;
     }
 
-    await this.refreshPublicApiAuthIfNeeded();
+    if (this.customFeedRequiresAuth) await this.refreshPublicApiAuthIfNeeded();
     this.refreshCustomFeedRequestHeaders();
     this.customFeedPreflightAuthFailed = false;
     const channel = this.customFeedChannel || 'latest';
@@ -2118,8 +2152,22 @@ export class AutoUpdaterService extends EventEmitter {
       return;
     }
 
+    let publicMetadata: DesktopReleaseMetadata | null | undefined;
+    if (this.publicGithubFeedActive) {
+      try {
+        publicMetadata = await this.fetchSecureReleaseMetadata();
+        // Continue polling while an update waits to install. Keep that staged
+        // version intact unless the public receipt offers a newer version.
+        if (this.updateDownloaded && this.availableVersion && publicMetadata &&
+            this.compareVersions(this.resolveManagedUpdateVersion(publicMetadata), this.availableVersion) <= 0) return;
+      } catch (error) {
+        this.emitUpdateError(this.toError(error));
+        return;
+      }
+    }
+
     if (this.isManagedSupervisedRuntimeUpdate()) {
-      await this.performManagedUpdateCheck();
+      await this.performManagedUpdateCheck(publicMetadata);
       return;
     }
 
@@ -2140,7 +2188,7 @@ export class AutoUpdaterService extends EventEmitter {
     }
 
     this.emitUpdateError(
-      new Error('Secure desktop update feed is unavailable. Sign in before checking for updates.')
+      new Error('Desktop update feed is unavailable.')
     );
   }
 
@@ -2230,6 +2278,11 @@ export class AutoUpdaterService extends EventEmitter {
       this.emitUpdateError(
         new Error('No downloaded update is ready to install. Please download the update first.')
       );
+      return false;
+    }
+
+    if (this.isWindowsGenerationRuntimeUpdate()) {
+      this.emitUpdateError(new Error('Verified update is downloaded. This Windows guest generation requires activation by its native installation owner.'));
       return false;
     }
 
@@ -2541,9 +2594,9 @@ export class AutoUpdaterService extends EventEmitter {
     }
 
     // Fresh-open policy: auto-apply available update on launch.
-    this.autoInstallAfterDownload = true;
+    this.autoInstallAfterDownload = !this.isWindowsGenerationRuntimeUpdate();
     console.log(
-      `🚀 [AutoUpdater] Fresh-open auto-update enabled; downloading v${this.availableUpdateInfo.version} for automatic install.`
+      `🚀 [AutoUpdater] Fresh-open auto-update enabled; downloading v${this.availableUpdateInfo.version} (auto-install: ${this.autoInstallAfterDownload}).`
     );
     await this.downloadUpdate();
   }
@@ -2557,13 +2610,18 @@ export class AutoUpdaterService extends EventEmitter {
     // Check for updates on startup
     this.checkForUpdatesOnStartup();
 
-    // Check for updates every 4 hours
-    setInterval(
-      () => {
-        void this.checkForUpdates();
-      },
-      4 * 60 * 60 * 1000
-    );
+    if (!this.updateCheckTimer) {
+      this.updateCheckTimer = setInterval(() => {
+        if (this.isDownloadingUpdate) return;
+        void this.checkForUpdates().then(async () => {
+          if (this.publicGithubFeedActive && this.availableUpdateInfo && !this.updateDownloaded && !this.isDownloadingUpdate && this.shouldAllowAutoDownload()) {
+            this.autoInstallAfterDownload = this.shouldAutoInstallAfterDownload(false, true);
+            await this.downloadUpdate();
+          }
+        }).catch(error => this.emitUpdateError(this.toError(error)));
+      }, 5 * 60 * 1000);
+      this.updateCheckTimer.unref?.();
+    }
   }
 
   private writeDevUpdateConfig(url: string, channel: string): string | null {
@@ -2593,8 +2651,9 @@ export class AutoUpdaterService extends EventEmitter {
     return text.includes('<!-- REQUIRED_UPDATE -->');
   }
 
-  private shouldAutoInstallAfterDownload(_runningInDev: boolean): boolean {
-    if (this.isManagedSupervisedRuntimeUpdate()) {
+  private shouldAutoInstallAfterDownload(_runningInDev: boolean, periodic = false): boolean {
+    if (this.isWindowsGenerationRuntimeUpdate()) return false;
+    if (this.isManagedSupervisedRuntimeUpdate() && !periodic) {
       return true;
     }
 

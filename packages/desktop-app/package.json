@@ -115,10 +115,7 @@
     "release:github": "node ../../scripts/deploy/github-package-release.cjs desktop-app",
     "prebuild:app": "node ../../scripts/dev/low-resource-run.js -- node scripts/run-prebuild.js",
     "build:app": "pnpm run build:ui && pnpm run build:api && pnpm run build:electron && pnpm run prepare:runtime && node scripts/write-build-info.js",
-    "repair:dev-native": "node scripts/postdeploy.js",
-    "deploy:milly": "node scripts/package-commands.cjs milly",
-    "deploy:agle": "node scripts/package-commands.cjs agle",
-    "deploy:team": "node scripts/package-commands.cjs team"
+    "repair:dev-native": "node scripts/postdeploy.js"
   },
   "dependencies": {
     "@aglit-ai/crypto": "workspace:*",
