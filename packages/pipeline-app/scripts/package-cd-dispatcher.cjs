@@ -276,6 +276,33 @@ function createDispatchJournal(stateDirectory) {
     assertOrdinaryClosedPredecessor(owner,id,failedSource,targetId,failedAt) {
       return this.assertClosedTargetPredecessor(owner,id,failedSource,targetId,failedAt,true);
     },
+    /** A NEW desired Public API publication reads its own provider baselines.
+     * Intervening closed custody need not claim that those workflows did no work;
+     * none of their publication outcomes are settled or replayed here. */
+    assertClosedPublicationPredecessor(owner,id,failedSource,targetId,failedAt) {
+      if(owner!=='public-api'||targetId!=='public-api'||!commitPattern.test(failedSource||'')||typeof failedAt!=='string'||!Number.isFinite(Date.parse(failedAt)))throw Error('Exact failed Public API publication required');
+      const current=currentWorker(owner,id);
+      if(current.status!=='running'||current.source_commit!==null||!commitPattern.test(current.requested_source||'')||current.requested_source===failedSource)throw Error('Unadmitted new Public API source required');
+      const kind='target-source-admitted:'+targetId;
+      const sourceFor=attemptId=>database.prepare('SELECT source_commit,at FROM events WHERE owner=? AND attempt_id=? AND kind=? LIMIT 1').get(owner,attemptId,kind);
+      if(sourceFor(id))throw Error('Current Public API target already admitted source work');
+      const predecessors=database.prepare('SELECT * FROM attempts WHERE owner=? AND rowid<(SELECT rowid FROM attempts WHERE id=?) ORDER BY rowid DESC LIMIT 17').all(owner,id);
+      const closed=[];
+      let before=Date.parse(current.created_at);
+      if(!Number.isFinite(before))throw Error('Original package dispatch timestamp required');
+      for(const prior of predecessors){
+        const created=Date.parse(prior.created_at),finished=Date.parse(prior.finished_at),failed=Date.parse(failedAt);
+        if(prior.status!=='closed'||prior.exit_signal!==null||!Number.isFinite(created)||!Number.isFinite(finished)||created>finished||finished>before)throw Error('Previous package workflow requires native reconciliation');
+        const source=sourceFor(prior.id);
+        const legacy=!source&&prior.source_commit===failedSource&&!database.prepare('SELECT 1 FROM events WHERE owner=? AND attempt_id=? AND kind=? LIMIT 1').get(owner,prior.id,'target-metadata-only:'+targetId);
+        const matched=source?source.source_commit===failedSource&&Number.isFinite(Date.parse(source.at))&&created<=Date.parse(source.at)&&Date.parse(source.at)<=failed:legacy;
+        if(matched&&created<=failed&&failed<=finished)return {...prior,target_id:targetId,target_source_commit:failedSource,target_source_observed_at:source?.at,
+          target_source_evidence:source?'target-event':'legacy-source-and-failure-time',successor_source:current.requested_source,closed_predecessors:closed};
+        if(closed.length>=16)throw Error('Closed publication predecessor budget reached');
+        closed.push({...prior});before=created;
+      }
+      throw Error('Closed failed Public API publication predecessor unavailable');
+    },
     /** A completed stage can continue the same source under an explicitly
      * extended plan. The exact native lane and closed occurrence remain required. */
     assertClosedTargetPredecessor(owner,id,failedSource,targetId,failedAt,distinctSource=false) {
