@@ -16,7 +16,7 @@ const { retryAdmission } = require('./package-cd-retry-admission.cjs');
 const { reconcilePublicApi } = require('./package-cd-public-api-reconcile.cjs');
 const dispatch = require('./package-cd-dispatcher.cjs');
 const {dispatchReservation,supportsDispatchReservation} = require('./package-cd-dispatch-reservation.cjs');
-const {runCapacityStatus}=require('./package-cd-capacity-status.cjs');
+const {runCapacityStatus,readCapacityOwnership}=require('./package-cd-capacity-status.cjs');
 const exec = promisify(execFile);
 let workerMode = false;
 
@@ -548,6 +548,9 @@ async function reserveOrReportCapacity({config,configPath,args,reservationId,tar
       const status=await runCapacityStatus({config,watch,shouldStop,publish:async()=>{
         buildJournal=freshBuild.createBuildJournal(config.stateDirectory,true);
         try {
+          const nativeTargets=config.targets.filter(target=>!target.platform||target.platform===process.platform);
+          const ownership=readCapacityOwnership(config.stateDirectory,[...new Set(nativeTargets.map(dispatch.canonicalPackageOwner))]);
+          dispatchJournal={snapshot:owner=>({active:ownership.get(owner)})};
           // Capacity deferral must not stale the dashboard. This owner refreshes
           // only gates/recovery metadata and reports existing committed state.
           // It never observes Git, reconciles journals or admits package work.
@@ -556,7 +559,7 @@ async function reserveOrReportCapacity({config,configPath,args,reservationId,tar
             gateReports.set(target.id,gates);
           }));
           await publishReport(config);
-        }finally{buildJournal?.close();buildJournal=undefined;}
+        }finally{buildJournal?.close();buildJournal=undefined;dispatchJournal=undefined;}
       }});
       if(!status.capacityReady)return {reserved:false,exitCode:0};
     }
