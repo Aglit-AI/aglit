@@ -517,16 +517,9 @@ async function release(config, target, retry, stopped, recovery = {}) {
     delete state.error; delete state.stage; await save();
     return result();
   } catch (error) {
-    const verificationCommand = {
-      'packages/public-api': 'node infra/scripts/verify-production.cjs',
-      'packages/web-app': 'node scripts/verify-production.mjs',
-      'packages/model-proxy-service': 'node scripts/deploy-package.mjs --verify-production',
-    }[target.package];
-    const waitingForVerification = state.phase === 'deploying' && state.stage === 'verify-production' &&
-      verificationCommand !== undefined && pkg.scripts['deploy:verify-production'] === verificationCommand &&
-      !Object.hasOwn(pkg.scripts, 'predeploy:verify-production') && !Object.hasOwn(pkg.scripts, 'postdeploy:verify-production') &&
-      error.packageCommandClosed === true && error.nativeClosureUnconfirmed !== true;
-    state.phase = waitingForVerification ? 'waiting' : error.nativeClosureUnconfirmed || state.phase === 'deploying' && error.packageCommandStarted !== false ? 'attention' : error.capacityReason ? 'waiting' : 'build-failed';
+    state.phase = error.nativeClosureUnconfirmed ? 'attention'
+      : error.packageCommandStarted === true ? state.stage === 'build' ? 'build-failed' : 'attention'
+      : error.capacityReason ? 'waiting' : state.phase === 'deploying' ? 'attention' : 'build-failed';
     state.error = error.message; state.failedAt = new Date().toISOString();
     state.failureCommandClosed = error.nativeClosureUnconfirmed !== true && error.packageCommandClosed === true;
     await save();
@@ -609,7 +602,7 @@ async function runPass(config,targets,options,stopped,onSource,packageSourceComm
           const recoveryClaim=requestedRecovery&&(recoveryJournal.get(requestedRecovery.requestId)||recoveryJournal.claimed(requestedRecovery));
           const retryPending=!recoveryClaim||['deferred','running'].includes(recoveryClaim.status)||recoveryClaim.reason==='interrupted';
           const matchingRetry=options['--retry']===target.id || retryPending && requestedRecovery && requestedRecovery.sourceCommit===failedBuild.sha && requestedRecovery.stage===failedBuild.stage && requestedRecovery.failedAt===failedBuild.failedAt;
-          if (currentContext.record?.status==='active' && failedBuild.phase==='build-failed' && !matchingRetry && workerAdmission && packageSourceCommit!==currentContext.executionSource) {
+          if (currentContext.record?.status==='active' && ['build-failed','attention'].includes(failedBuild.phase) && !matchingRetry && workerAdmission && packageSourceCommit!==currentContext.executionSource) {
             if ((await readGate(config,target,'build')).enabled !== true || stopped()) continue;
             storage.assertCapacity(storage.configuration(target.directory,config.stateDirectory));
             let successor;
