@@ -269,7 +269,7 @@ function writeRevisionReceipt(value) {
   fs.writeFileSync(value.destination, JSON.stringify(receipt, null, 2) + '\n', { flag: 'wx', mode: 0o600 });
   return sha256(readRegular(value.destination, 4096));
 }
-module.exports = { extensionRevisionCount, managedExtensionVersion, stageManagedExtension, inspectPackagedExtension,
+module.exports = { extensionRevisionCount, managedExtensionVersion, parsePackagedExtensionReceipt: packagedContract, stageManagedExtension, inspectPackagedExtension,
   prepareSharedChromeResources, verifySharedChromeResources, writeRevisionReceipt };
 if (require.main === module) {
   const [repoRoot, destination, ...rest] = process.argv.slice(2);
