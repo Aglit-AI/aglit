@@ -50,6 +50,32 @@
         "command": "pnpm run build:app:raw",
         "forwardAllArgs": false
       }
+    },
+    "build-dependencies": {
+      "executor": "nx:run-commands",
+      "cache": true,
+      "inputs": [
+        "^production",
+        "sharedGlobals",
+        "{workspaceRoot}/scripts/sync/**/*",
+        "{workspaceRoot}/scripts/music/**/*"
+      ],
+      "outputs": [
+        "{workspaceRoot}/packages/types/dist",
+        "{workspaceRoot}/packages/types/src/generated",
+        "{workspaceRoot}/packages/crypto/dist",
+        "{workspaceRoot}/packages/public-api-client/dist"
+      ],
+      "options": {
+        "cwd": "packages/web-app",
+        "commands": [
+          "pnpm --dir ../types run build",
+          "pnpm --dir ../crypto run build",
+          "pnpm --dir ../public-api-client run build"
+        ],
+        "parallel": false,
+        "forwardAllArgs": false
+      }
     }
   }
 }
