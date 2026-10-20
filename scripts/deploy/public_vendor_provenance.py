@@ -11,6 +11,11 @@ import time
 import urllib.request
 from urllib.parse import urlsplit
 import zipfile
+import importlib.util
+
+_node_spec = importlib.util.spec_from_file_location('release_public_node', Path(__file__).with_name('public_node_provenance.py'))
+public_node = importlib.util.module_from_spec(_node_spec)
+_node_spec.loader.exec_module(public_node)
 
 
 class VendorChanged(Exception):
@@ -123,6 +128,11 @@ def original_signature(row):
     if key in _signatures:
         return _signatures[key]
     try:
+        if row.get('sourceVendor') == 'nodejs':
+            require(row == public_node.records().get(row['paths'][0]))
+            result = public_node.signature()
+            _signatures[key] = result
+            return result
         source = manifest('mac')['source']
         url = urlsplit(source['url'])
         require(url.scheme == 'https' and url.hostname == 'github.com' and
@@ -252,6 +262,10 @@ def records(platform):
             result[name] = row
     if platform == 'win':
         for name, row in anthropic_windows_records().items():
+            require(name not in result)
+            result[name] = row
+    else:
+        for name, row in public_node.records().items():
             require(name not in result)
             result[name] = row
     return result
