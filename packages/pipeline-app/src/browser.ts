@@ -32,6 +32,7 @@ export function pipelineBrowser(pageRoutes: PipelinePageRoute[], management: typ
   let savedHistory: History | null = null, historyError = '';
   const requested = new Map<string, { gate: Gate; requestedAt: number }>();
   const retrySubmissions = new Map<string, RetrySubmission>();
+  const reviewDrafts = new Map<string, string>();
   const visible = () => active && document.visibilityState === 'visible';
   const page = () => pageRoutes.find(route => cleanPaths ? route.path === location.pathname : route.name === location.hash.slice(1));
   const short = (sha?: string) => sha?.slice(0, 12) || 'Not reported';
@@ -106,7 +107,7 @@ export function pipelineBrowser(pageRoutes: PipelinePageRoute[], management: typ
     return target.phase === 'building' ? 'Waiting for build' : 'Waiting';
   }
   function stageLabel(stage: string) {
-    return stage === 'build' ? 'Build' : page()?.nativeRelease?.stages.find(value => value.id === stage)?.label || page()?.releaseResources?.find(resource => resource.deployStage === stage)?.name || (stage === 'default' ? 'Deployment' : stage === 'verify-canary' ? 'Staging workflows' : stage === 'verify-production' ? 'Production workflows' : stage);
+    return stage === 'build' ? 'Build' : stage === 'default' && !page()?.nativeRelease ? 'Production' : page()?.nativeRelease?.stages.find(value => value.id === stage)?.label || page()?.releaseResources?.find(resource => resource.deployStage === stage)?.name || (stage === 'default' ? 'Deployment' : stage === 'verify-canary' ? 'Staging workflows' : stage === 'verify-production' ? 'Production workflows' : stage);
   }
   function stageStatus(target: Target, stage: string) {
     const status = deploymentStatus(target, stage);
@@ -124,6 +125,7 @@ export function pipelineBrowser(pageRoutes: PipelinePageRoute[], management: typ
     const history = channel && savedHistory?.packageName === selected.name ? savedHistory : null;
     const policy = history?.policies.find(value => value.channel === channel && value.flowId === (selected.name === 'mobile-app' ? 'mobile' : 'desktop'));
     for (const definition of selected.workflowDefinitions || []) {
+      if (['app-store-review', 'google-play-review'].includes(definition.id)) continue;
       const matching = history?.jobs.filter(job => (job.channel === channel || job.action === (channel === 'canary' ? 'canary' : 'promote')) && (job.action === definition.id || job.outcomes.some(outcome => outcome.workflow === definition.id))) || [];
       const row = element('div', undefined, 'workflow-row'), panel = element('details', undefined, 'workflow-panel'), summary = element('summary', definition.name);
       const failed = matching[0]?.state === 'failed' || matching[0]?.outcomes.some(value => value.workflow === definition.id && value.state === 'failed');
@@ -140,6 +142,43 @@ export function pipelineBrowser(pageRoutes: PipelinePageRoute[], management: typ
       append(row, panel); append(box, row);
     }
     if (!history && (selected.nativeRelease || selected.name === 'mobile-app')) append(box, element('small', historyError || 'Saved state not available yet.', 'muted'));
+    return box;
+  }
+  function renderMobileReview(storeId: 'app-store' | 'google-play') {
+    const store = savedHistory?.packageName === 'mobile-app' ? savedHistory.mobileStores?.find(value => value.store === storeId) : undefined;
+    const age = store ? Date.now() - store.checkedAt : Infinity;
+    const current = !historyError && age >= 0 && age <= 180000;
+    const name = storeId === 'app-store' ? 'App Store' : 'Google Play';
+    const box = element('section', undefined, 'workflows lane-workflows'); box.setAttribute('aria-label', name + ' review workflow');
+    const heading = element('div', undefined, 'workflow-heading');
+    append(heading, element('h3', 'Check ' + name + ' approval'), statusBadge(current && store ? store.state.replace(/-/g, ' ') : 'Unknown'));
+    append(box, heading);
+    if (!store) { append(box, element('p', historyError || 'Waiting for the store status check.')); return box; }
+    append(box, element('p', 'Last checked ' + date(new Date(store.checkedAt).toISOString()) + (current ? '' : ' · Current review status unavailable')));
+    append(box, element('p', 'Version ' + (store.version || 'Unknown') + ' · Build ' + (store.build || 'Unknown')));
+    if (store.rawState) append(box, element('p', 'Store status: ' + store.rawState));
+    if (store.state === 'rejected') {
+      append(box, element('p', store.reason || 'The store API does not provide the rejection message. Open the store review to read it.', 'review-reason'));
+      if (store.reason) append(box, element('small', store.reasonSource === 'operator' ? 'Reviewer message recorded by an operator for this version and build.' : 'Reviewer message from the store API.'));
+      if (current && (store.version || store.build)) {
+        const key = storeId + ':' + store.version + ':' + store.build;
+        const form = element('details', undefined, 'review-note'), input = element('textarea');
+        append(form, element('summary', store.reason ? 'Update reviewer message' : 'Record reviewer message'));
+        input.maxLength = 4000; input.rows = 4; input.value = reviewDrafts.get(key) || '';
+        input.setAttribute('aria-label', name + ' rejection message');
+        input.oninput = () => { reviewDrafts.set(key, input.value); };
+        const save = actionButton('Save reviewer message', async () => {
+          if (!input.value.trim()) throw Error('Enter the reviewer message from ' + name + '.');
+          const latest = savedHistory?.mobileStores?.find(value => value.store === storeId);
+          const age = latest ? Date.now() - latest.checkedAt : Infinity;
+          if (historyError || !latest || latest.state !== 'rejected' || latest.version !== store.version || latest.build !== store.build || age < 0 || age > 180000) throw Error('The store review changed. Refresh before recording its message.');
+          await api('storeReviewNote', {store: storeId, version: store.version, build: store.build, reason: input.value.trim(), expectedCheckedAt: latest.checkedAt});
+          reviewDrafts.delete(key); input.value = ''; save.blur(); await refresh();
+        }, {before: () => { message.textContent = ''; }, onError: error => { message.textContent = error instanceof Error ? error.message : 'Unable to save reviewer message.'; }});
+        save.disabled = needsSignIn; append(form, input, save); append(box, form);
+      }
+    }
+    const link = element('a', 'Open ' + name + ' review ↗'); link.href = store.consoleUrl; append(box, link);
     return box;
   }
   function renderPlatformFlow(selected: PipelinePageRoute, targets: Target[]) {
@@ -175,6 +214,7 @@ export function pipelineBrowser(pageRoutes: PipelinePageRoute[], management: typ
           workflows.classList.add('lane-workflows'); append(lane, workflows);
         }
       }
+      if (!native) append(lane, renderMobileReview(name === 'iOS' ? 'app-store' : 'google-play'));
       append(branches, lane);
     }
     append(flow, branches); append(detail, flow);
@@ -189,7 +229,7 @@ export function pipelineBrowser(pageRoutes: PipelinePageRoute[], management: typ
       append(source, renderSourceBuild(owner));
     }
     append(stages, source);
-    for (const channel of ['canary', 'production'] as const) {
+    for (const channel of (['canary', 'production'] as const).filter(channel => selected.releaseResources?.some(resource => resource.stage === channel))) {
       const publish = channel === 'canary' ? 'canary' : 'default';
       if (!mobile) { append(stages, renderArrow(target, publish)); if (target) shown.add(shownKey(target, publish)); }
       const stage = element('section', undefined, 'stage ' + channel), heading = element('div', undefined, 'stage-heading'), cards = element('div', undefined, 'resources');
@@ -344,7 +384,10 @@ export function pipelineBrowser(pageRoutes: PipelinePageRoute[], management: typ
     badge.title = state.reason; return badge;
   }
   function render() {
-    const selected = page(); list.hidden = Boolean(selected); detail.hidden = !selected;
+    const selected = page();
+    // Polling still updates observations, but must not replace an active editor.
+    if (selected?.name === 'mobile-app' && detail.contains(document.activeElement) && document.activeElement?.closest('.review-note')) return;
+    list.hidden = Boolean(selected); detail.hidden = !selected;
     title.textContent = selected?.name || 'Pipelines'; back.hidden = !selected; refreshButton.hidden = false; badge.hidden = !selected;
     list.replaceChildren(); detail.replaceChildren();
     if (!selected) {

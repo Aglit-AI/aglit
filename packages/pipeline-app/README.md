@@ -59,7 +59,14 @@ history loads separately.
 Desktop/Host share one Source box branching into Mac and Windows lanes; Mobile
 branches into Android and iOS. Each lane shows Build → Canary → Production with
 compact status badges. Native verification stays in a dedicated Workflows box
-after each release. The downward arrows themselves enable or disable their own
+after each release. Hosted services (Public API, Pipeline, Team, Web and Model
+Proxy) show Build → Production and use the package's `default` deploy stage.
+Local development servers and a model service's isolated preflight instance are
+preparation details, not separate Canary release targets. Public API, Pipeline
+and Team share one production Worker publication; Web's single deployment
+publishes both production Pages sites. Model Proxy keeps its isolated candidate,
+signed inference check and original-host promotion inside that one production
+release command. The downward arrows themselves enable or disable their own
 platform/stage, with existing operator, CSRF and revision checks. Missing gates
 remain unavailable; a command already running finishes normally.
 No retired controller dispatch or device-service control request runs.

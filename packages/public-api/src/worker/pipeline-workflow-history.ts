@@ -14,7 +14,11 @@ function savedMobileStores(value: unknown): NonNullable<History['mobileStores']>
       !['unknown','draft','waiting-for-review','in-review','rejected','approved','published'].includes(item.state) ||
       [item.version,item.build].some((part,index) => part !== null && (typeof part !== 'string' || !part.length || part.length > (index ? 32 : 64) || /[\u0000-\u001f]/.test(part)))) continue;
     seen.add(item.store);
-    stores.push({store:item.store,checkedAt:item.checkedAt,state:item.state,version:item.version,build:item.build,consoleUrl:urls[item.store as keyof typeof urls]});
+    const rawState=typeof item.rawState==='string'&&item.rawState.length>0&&item.rawState.length<=96&&!/[\u0000-\u001f]/.test(item.rawState)?item.rawState:null;
+    const hasReason=item.state==='rejected'&&typeof item.reason==='string'&&item.reason.trim().length>0&&item.reason.length<=4000&&
+      !/[\u0000-\u0008\u000b\u000c\u000e-\u001f]/.test(item.reason)&&['store-api','operator'].includes(item.reasonSource);
+    stores.push({store:item.store,checkedAt:item.checkedAt,state:item.state,version:item.version,build:item.build,rawState,
+      reason:hasReason?item.reason:null,reasonSource:hasReason?item.reasonSource:'unavailable',consoleUrl:urls[item.store as keyof typeof urls]});
   }
   return stores;
 }

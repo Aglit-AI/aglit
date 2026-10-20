@@ -12,7 +12,6 @@ const packageName = (name: string) => name.slice(name.lastIndexOf('/') + 1);
 /** Resource ownership is distinct from device cohorts; pending adapters never grant deploy authority. */
 export const pipelineFlows: components['schemas']['PipelineFlow'][] = [
   {id:'model-proxy',name:packageName(modelProxyPackage),packages:[{packageName:modelProxyPackage}],resources:[
-    {id:'model-proxy-candidate',name:'Native service candidate',stage:'canary',provider:'Mike · original physical host',integration:'local',note:'The production release builds a separate service instance, verifies signed inference, and preserves existing service processes.'},
     {id:'model-proxy',name:'Model proxy · Mike',stage:'production',provider:'Mike · models.aglit.ai',integration:'resource-runner',url:'https://models.aglit.ai/health',note:'Build the selected revision on the native release runner, start an isolated Mike candidate, verify signed inference, then promote the existing tunnel origin. Existing accounts and processes are preserved.'},
   ]},
   { id:'mobile', name:packageName(mobilePackage), packages:[{packageName:mobilePackage}], resources:[
@@ -22,13 +21,11 @@ export const pipelineFlows: components['schemas']['PipelineFlow'][] = [
     {id:'google-play',name:'Google Play',stage:'production',provider:'Google Play',integration:'resource-runner',note:'One signed bundle → internal and production tracks in one Play edit; both release gates apply.'},
   ]},
   {id:'public-api',name:packageName(publicApiPackage),packages:[{packageName:publicApiPackage},{packageName:pipelinePackage},{packageName:teamPackage}],resources:[
-    {id:'local-api',name:'Local public API',stage:'canary',provider:'Wrangler local',integration:'local',note:'Local development; no staging Worker assumed.'},
-    {id:'public-worker',name:'aglit-public-api',stage:'production',provider:'Cloudflare Workers',integration:'resource-runner',note:'Committed revision → fresh hosted Pipeline and public API → verified deployed asset hashes. Automatic updates follow this transition’s release policy.',url:'https://console.aglit.ai'},
+    {id:'public-worker',name:'aglit-public-api',stage:'production',provider:'Cloudflare Workers',integration:'resource-runner',note:'Committed revision → production Pipeline and public API → verified deployed asset hashes. The default package deployment publishes directly to production.',url:'https://console.aglit.ai'},
   ]},
   {id:'web',name:packageName(webPackage),packages:[{packageName:webPackage}],resources:[
-    {id:'local-console',name:'console.aglit.app',stage:'canary',provider:'Local development',integration:'local',note:'Local console stays local.',url:'https://console.aglit.app'},
-    {id:'website',name:'aglit.ai',stage:'production',provider:'Cloudflare Pages · aglit-home',integration:'resource-runner',note:'Website build and Pages deployment.',url:'https://aglit.ai'},
-    {id:'web-app',name:'app.aglit.ai',stage:'production',provider:'Cloudflare Pages · aglit-app',integration:'resource-runner',note:'Web app build and Pages deployment.',url:'https://app.aglit.ai'},
+    {id:'website',name:'aglit.ai',stage:'production',provider:'Cloudflare Pages · aglit-home',integration:'resource-runner',note:'Website build → direct production Pages deployment.',url:'https://aglit.ai'},
+    {id:'web-app',name:'app.aglit.ai',stage:'production',provider:'Cloudflare Pages · aglit-app',integration:'resource-runner',note:'Web app build → direct production Pages deployment.',url:'https://app.aglit.ai'},
   ]},
   {id:'desktop',name:packageName(desktopPackage),packages:[{packageName:desktopPackage,deploymentTarget:'guest-desktop'},{packageName:hostPackage,deploymentTarget:'host-controller'}],resources:[
     {id:'squad',name:'Aglit Squad',stage:'canary',provider:'Managed devices',integration:'desktop-runner',note:'Sealed candidate → registered Squad devices.'},
@@ -64,9 +61,11 @@ function nativeReleasePlan(name: string): PipelinePageRoute['nativeRelease'] {
 export function pipelineWorkflowDefinitions(name: string) {
   const definitions = [{id:'feature',name:'Feature acceptance'},{id:'host',name:'Host to VM control'},
     {id:'sanity',name:'Runtime sanity check'},{id:'maintenance',name:'Device cleanup'},{id:'gates',name:'Release gates'}];
-  return definitions.filter(value => name === 'desktop-app' || name === 'host-app' && value.id !== 'feature' || name !== 'desktop-app' && name !== 'host-app' && ['sanity','gates'].includes(value.id));
+  const selected = definitions.filter(value => name === 'desktop-app' || name === 'host-app' && value.id !== 'feature' || name !== 'desktop-app' && name !== 'host-app' && ['sanity','gates'].includes(value.id));
+  if (name === 'mobile-app') selected.push({id:'app-store-review',name:'Check App Store approval'},{id:'google-play-review',name:'Check Google Play approval'});
+  return selected;
 }
-export const pipelinePageRoutes: PipelinePageRoute[]=pipelineFlows.flatMap(flow=>(flow.packages??[]).map((pkg,index)=>{const name=pkg.pageName??packageName(pkg.packageName),releasePackageName=pkg.deploymentTarget?pkg.packageName:flow.packages?.[0]?.packageName;return {name,description:packageSummaries[name]??'',releasePackageName,nativeRelease:nativeReleasePlan(releasePackageName??''),workflowDefinitions:pipelineWorkflowDefinitions(name),...(![desktopPackage,hostPackage].includes(pkg.packageName)?{releaseResources:flow.resources.map(({id,name,stage,provider,integration,url})=>({id,name,stage,provider,integration,...(id==='testflight'?{deployStage:'testflight'}:id==='android-internal'?{deployStage:'internal'}:{}),...(url?{url}:{})}))}:{}),path:'/'+name,aliases:[...(index===0&&flow.id!==name?['/'+flow.id]:[]),...(name===packageName(hostPackage)?['/downloads']:[])]};}));
+export const pipelinePageRoutes: PipelinePageRoute[]=pipelineFlows.flatMap(flow=>(flow.packages??[]).map((pkg,index)=>{const name=pkg.pageName??packageName(pkg.packageName),releasePackageName=pkg.deploymentTarget?pkg.packageName:flow.packages?.[0]?.packageName;return {name,description:packageSummaries[name]??'',releasePackageName,nativeRelease:nativeReleasePlan(releasePackageName??''),workflowDefinitions:pipelineWorkflowDefinitions(name),...(![desktopPackage,hostPackage].includes(pkg.packageName)?{releaseResources:flow.resources.map(({id,name,stage,provider,integration,url})=>({id,name,stage,provider,integration,...(id==='testflight'?{deployStage:'testflight'}:id==='android-internal'?{deployStage:'internal'}:flow.id!=='mobile'&&stage==='production'?{deployStage:'default'}:{}),...(url?{url}:{})}))}:{}),path:'/'+name,aliases:[...(index===0&&flow.id!==name?['/'+flow.id]:[]),...(name===packageName(hostPackage)?['/downloads']:[])]};}));
 export function canonicalPipelinePagePath(path:string):string|null {
   if(path==='/'||path==='/pipeline')return '/';
   const normalized=path.endsWith('/')?path.slice(0,-1):path;
