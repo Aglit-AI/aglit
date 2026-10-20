@@ -312,8 +312,8 @@ async function prepareClaimedBuild({config,target,request,journal,bytes,files,ob
     if(error.nativeClosureUnconfirmed)throw error;
   }
 }
-/** A newer integrated source is a NEW occurrence, never Retry of a closed failed
- * build. The main worker checks its fresh build gate/stopping state first. Its
+/** A newer integrated source is a NEW occurrence, never Retry or settlement
+ * of a closed failed stage. The main worker checks its fresh build gate/stopping state first. Its
  * bound dispatcher callback proves the held package lane and immediate closed
  * predecessor; source/state/configuration checks remain local to this journal. */
 async function admitLatestSuccessor({config,target,journal,signature,recoveryJournal,packageSourceCommit,publish,assertClosedPredecessor}) {
@@ -321,10 +321,11 @@ async function admitLatestSuccessor({config,target,journal,signature,recoveryJou
   const current=context(config,target,journal);
   if (current.record?.status!=='active' || !/^[a-f0-9]{40}$/.test(current.record.execution_source||'') || current.executionSource===packageSourceCommit) return false;
   const bytes=privateStateBytes(current.stateFile),state=JSON.parse(bytes);
-  if (state.phase!=='build-failed' || state.stage!=='build' || state.failureCommandClosed!==true || state.sha!==current.executionSource ||
-      state.id!==target.id || state.package!==target.package || !Array.isArray(state.completedStages) || state.completedStages.length ||
-      state.recovery!==undefined || state.legacyPublicationSettlement!==undefined || state.legacyStageMigrationRequired===true ||
-      state.deployedSha!==undefined || state.completedAt!==undefined || state.capacityBeforeFetch===true ||
+  const failedStage=state.stage==='build'?0:target.stages.indexOf(state.stage);
+  if (!['build-failed','attention'].includes(state.phase) || failedStage<0 || state.failureCommandClosed!==true || state.sha!==current.executionSource ||
+      state.id!==target.id || state.package!==target.package || !Array.isArray(state.completedStages) ||
+      JSON.stringify(state.completedStages)!==JSON.stringify(target.stages.slice(0,failedStage)) ||
+      state.legacyPublicationSettlement!==undefined || state.legacyStageMigrationRequired===true || state.capacityBeforeFetch===true ||
       typeof state.startedAt!=='string' || typeof state.failedAt!=='string' ||
       !Number.isFinite(Date.parse(state.startedAt)) || !Number.isFinite(Date.parse(state.failedAt)) || Date.parse(state.startedAt)>Date.parse(state.failedAt)) return false;
   if (typeof assertClosedPredecessor!=='function' || typeof publish!=='function' || !recoveryJournal) throw Error('Bound successor admission required');
