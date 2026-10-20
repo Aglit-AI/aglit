@@ -896,3 +896,15 @@ launchd, including both clean and abnormal exits, and unload every owned fixture
 Do not repeatedly signal legacy always-restart jobs or call their restarted PIDs
 a completed drain. Preserve them for separate current/rollback, direct-reference,
 repeated no-connection/no-child and exact occurrence checks before idle retirement.
+
+
+Old terminal pnpm11 committed exports can name their original stage-local
+.pnpm-install-store/v11 even after that disposable store was removed. Mike kept
+an October 5 failed export with a 4.36 GB dependency graph because maintenance
+admitted only the newer shared package-store layout. Admit the exact stage-local
+path only with completed dependency provenance, native pnpm11 JSON metadata,
+hoisted/.pnpm shape and the original source-lock hash. Missing private stores
+need no recreation; present stores and parents must retain canonical owned
+directory custody. Preserve symlinks, unrelated stores, preparing stages, native
+owners and release pins. Retire only node_modules through the existing locked
+dependency-only maintenance entrypoint; preserve source and producer records.

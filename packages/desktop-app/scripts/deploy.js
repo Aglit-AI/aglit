@@ -10652,11 +10652,27 @@ function canRetireCommittedSourceDependencies(stageRoot, manifest) {
     };
     const metadata = JSON.parse(readOwned(path.join(modules, '.modules.yaml'), 4 * 1024 ** 2).toString('utf8'));
     if (!/^pnpm@(?:11|12)\.\d+\.\d+$/.test(metadata.packageManager || '') ||
-        !path.isAbsolute(metadata.storeDir || '') || path.basename(metadata.storeDir) !== 'v11' ||
-        path.basename(path.dirname(metadata.storeDir)) !== 'package-store' ||
-        fs.realpathSync(metadata.storeDir) !== metadata.storeDir) return false;
-    const store = fs.statSync(metadata.storeDir);
-    if (!store.isDirectory() || store.uid !== uid || store.mode & 0o022) return false;
+        !path.isAbsolute(metadata.storeDir || '') || path.basename(metadata.storeDir) !== 'v11') return false;
+    const privateStore = metadata.storeDir === path.join(stageRoot, '.pnpm-install-store', 'v11');
+    if (privateStore) {
+      // Original pnpm11 exports used a stage-local disposable install store.
+      // Its later removal does not turn the terminal dependency graph into source.
+      if (!/^pnpm@11\.\d+\.\d+$/.test(metadata.packageManager) ||
+          metadata.nodeLinker !== 'hoisted' || metadata.virtualStoreDir !== '.pnpm' ||
+          manifest.dependenciesStatus !== 'completed') return false;
+      for (const location of [path.dirname(metadata.storeDir), metadata.storeDir]) {
+        try {
+          const store = fs.lstatSync(location);
+          if (!store.isDirectory() || store.uid !== uid || store.mode & 0o022 ||
+              fs.realpathSync(location) !== location) return false;
+        } catch (error) { if (error.code !== 'ENOENT') return false; }
+      }
+    } else {
+      if (path.basename(path.dirname(metadata.storeDir)) !== 'package-store' ||
+          fs.realpathSync(metadata.storeDir) !== metadata.storeDir) return false;
+      const store = fs.statSync(metadata.storeDir);
+      if (!store.isDirectory() || store.uid !== uid || store.mode & 0o022) return false;
+    }
     if (!/^[a-f0-9]{64}$/.test(manifest.sourceLockfileSha256 || '') ||
         crypto.createHash('sha256').update(readOwned(path.join(sourceRoot, 'pnpm-lock.yaml'), 32 * 1024 ** 2)).digest('hex') !== manifest.sourceLockfileSha256) return false;
     return true;
