@@ -29,10 +29,27 @@ function Assert-CurrentCustomerPreservation($proof) {
  }
  if(-not ('AglitCurrentCustomerFile' -as [type])){
   Add-Type -TypeDefinition @'
-using System; using System.ComponentModel; using System.Runtime.InteropServices; using Microsoft.Win32.SafeHandles;
+using System; using System.IO; using System.ComponentModel; using System.Runtime.InteropServices; using Microsoft.Win32.SafeHandles;
 public static class AglitCurrentCustomerFile {
  [StructLayout(LayoutKind.Sequential)] struct Info { public uint Attributes; public System.Runtime.InteropServices.ComTypes.FILETIME Created,Accessed,Written; public uint Volume,SizeHigh,SizeLow,Links,IdHigh,IdLow; }
  [DllImport("kernel32.dll",SetLastError=true)] static extern bool GetFileInformationByHandle(SafeFileHandle handle,out Info info);
+ [StructLayout(LayoutKind.Sequential)] struct Attributes {public uint Length;public IntPtr Descriptor;[MarshalAs(UnmanagedType.Bool)]public bool Inherit;}
+ [DefaultDllImportSearchPaths(DllImportSearchPath.System32)] [DllImport("kernel32.dll",EntryPoint="CreateFileW",CharSet=CharSet.Unicode,SetLastError=true)] static extern SafeFileHandle CreatePrivateFile(string file,uint access,uint share,ref Attributes security,uint create,uint flags,IntPtr template);
+ [DefaultDllImportSearchPaths(DllImportSearchPath.System32)] [DllImport("advapi32.dll",CharSet=CharSet.Unicode,SetLastError=true)] static extern bool ConvertStringSecurityDescriptorToSecurityDescriptor(string text,uint version,out IntPtr descriptor,out uint size);
+ [DefaultDllImportSearchPaths(DllImportSearchPath.System32)] [DllImport("kernel32.dll")] static extern IntPtr LocalFree(IntPtr pointer);
+ // Same explicit owner/protected SID+SYSTEM DACL and CREATE_NEW primitive as
+ // build custody. Default token ownership can otherwise be Administrators.
+ public static FileStream CreatePrivate(string file,string sid) {
+  if(System.Security.Principal.WindowsIdentity.GetCurrent().User.Value!=sid)throw new InvalidOperationException();
+  IntPtr descriptor;uint size;if(!ConvertStringSecurityDescriptorToSecurityDescriptor("O:"+sid+"D:P(A;OICI;FA;;;"+sid+")(A;OICI;FA;;;SY)",1,out descriptor,out size))throw new Win32Exception(Marshal.GetLastWin32Error());
+  SafeFileHandle handle=null;try {
+   var security=new Attributes{Length=(uint)Marshal.SizeOf(typeof(Attributes)),Descriptor=descriptor,Inherit=false};
+   handle=CreatePrivateFile(file,0xc0020000,0,ref security,1,0x2200000,IntPtr.Zero);
+   Info info;if(handle.IsInvalid||!GetFileInformationByHandle(handle,out info))throw new Win32Exception(Marshal.GetLastWin32Error());
+   if(info.Links!=1||(info.Attributes&0x410)!=0||info.SizeHigh!=0||info.SizeLow!=0)throw new InvalidOperationException();
+   var stream=new FileStream(handle,FileAccess.Write,4096,false);handle=null;return stream;
+  } finally {if(handle!=null)handle.Dispose();LocalFree(descriptor);}
+ }
  public static string Id(SafeFileHandle handle) { Info info;if(!GetFileInformationByHandle(handle,out info))throw new Win32Exception(Marshal.GetLastWin32Error());if(info.Links!=1)throw new Exception("Single native file required");return (((ulong)info.IdHigh<<32)|info.IdLow).ToString(System.Globalization.CultureInfo.InvariantCulture); }
 }
 '@
@@ -86,7 +103,7 @@ function Write-CurrentCustomerPackageProvenance($installation,[string]$executabl
  $bytes=[Text.UTF8Encoding]::new($false).GetBytes(($record|ConvertTo-Json -Depth 6 -Compress)+[Environment]::NewLine)
  $temporary=Join-Path $profile ('package-installation-receipt-'+[Guid]::NewGuid().ToString()+'.tmp')
  try{
-  $stream=[IO.File]::Open($temporary,[IO.FileMode]::CreateNew,[IO.FileAccess]::Write,[IO.FileShare]::None)
+  $stream=[AglitCurrentCustomerFile]::CreatePrivate($temporary,$sid)
   try{$null=[AglitCurrentCustomerFile]::Id($stream.SafeFileHandle);$stream.Write($bytes,0,$bytes.Length);$stream.Flush($true)}finally{$stream.Dispose()}
   PrivateProvenance $temporary
   Assert-CurrentCustomerPreservation $currentProof

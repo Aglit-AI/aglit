@@ -145,3 +145,5 @@ digests, and completedAt. It inherits the existing native profile custody; no AC
 grant or profile is created. Failure preserves the previous receipt. A collector
 must join those digests to actual installed bytes, current native ownership and
 the original VM/installation; the record alone is not running acceptance.
+
+The temporary current-customer provenance file is created with the actual runtime SID as owner and a protected SID+SYSTEM full-control DACL at CREATE_NEW. It uses the existing native build-custody creation primitive; no inherited default-token owner or later ACL repair is accepted. Existing destination validation and atomic replacement still preserve the prior receipt on failure.
