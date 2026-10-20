@@ -24,6 +24,11 @@ const packageResources: Record<string, readonly CdResourceId[]> = {
   'crypto': cdResourceIds,
 };
 
+/** Documentation cannot change a shipped input. Keep executable/configuration files conservative. */
+export function isReleaseDocumentation(path:string):boolean {
+  return /^(?:docs|skills|\.agents)\//.test(path)||/^(?:AGENTS\.md|(?:packages\/[^/]+\/)?(?:README|CHANGELOG|CONTRIBUTING)(?:\.(?:md|mdx|rst))?|(?:packages\/[^/]+\/)?(?:LICENSE|NOTICE)(?:\.[^/]*)?)$/i.test(path);
+}
+
 export function changedCdResources(paths: readonly string[], previousUnsupported: readonly string[] = []): { resources: CdResourceId[]; unsupportedPackages: string[] } {
   const resources = new Set<CdResourceId>();
   const unsupportedPackages = new Set<string>();
@@ -36,6 +41,7 @@ export function changedCdResources(paths: readonly string[], previousUnsupported
   // need delivery at the observed source; mapping alone is not release proof.
   for (const name of previousUnsupported) includePackage(name);
   for (const path of paths) {
+    if(isReleaseDocumentation(path))continue;
     // The native host loads this existing shared UI from the public Worker.
     // Publishing renderer changes does not qualify a native app or guest rollout.
     if (/^packages\/(?:desktop-app\/(?:src|shared)\/|host-setup-shared\/src\/ui\/)/.test(path)) {
@@ -61,18 +67,22 @@ export function changedCdResources(paths: readonly string[], previousUnsupported
   return { resources: [...resources], unsupportedPackages: [...unsupportedPackages].sort() };
 }
 
-/** Mobile caches and customer candidates retain their exact native revision across unrelated heads. */
-export const carryPendingCdTargetsSql = "UPDATE cd_targets SET desired_sha=?,reported_at=? WHERE resource_id NOT IN ('testflight','google-play','customer-download-mac','customer-download-win') AND desired_sha!=? AND NOT EXISTS (SELECT 1 FROM jobs WHERE request_id='cd-'||cd_targets.resource_id||'-'||cd_targets.desired_sha AND state='succeeded')";
-
 export function isMobileCdResource(resourceId: string): boolean {
   return resourceId === 'testflight' || resourceId === 'google-play';
 }
 
-/** Retain at most two mobile and two customer source pins across witnessed forward master history. */
+/** A superseded queue row never acquired a process or publication owner. */
+export function queuedCdSupersessionRetryAllowed(job:PipelineJob):boolean {
+  return job.action==='resource-release'&&job.actor==='pipeline-cd'&&job.state==='cancelled'&&
+    job.error==='A newer relevant resource source superseded this attempt'&&job.lease===undefined&&
+    job.leaseExpiresAt===undefined&&!job.resourceReceipt&&!job.build&&!job.reconciliation;
+}
+
+/** Retain bounded per-delivery source pins across witnessed forward master history. */
 export function retainPinnedMobileSources<T extends {sha:string}>(commits:T[],prior:readonly T[],pins:readonly string[],priorHead?:string):T[]{
   if(!priorHead||!commits.some(c=>c.sha===priorHead))return commits;
   const missing=[...new Set(pins)].filter(sha=>!commits.some(c=>c.sha===sha)).map(sha=>prior.find(c=>c.sha===sha)).filter((c):c is T=>Boolean(c));
-  if(missing.length>4)throw Error('Versioned release source pin bound exceeded');
+  if(missing.length>14)throw Error('Versioned release source pin bound exceeded');
   return [...commits.slice(0,20-missing.length),...missing];
 }
 

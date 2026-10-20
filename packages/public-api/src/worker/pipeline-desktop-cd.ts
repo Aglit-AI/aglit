@@ -3,6 +3,7 @@ import type {components} from '@aglit-ai/types/generated/public-api-types';
 import type {PipelineCommand,PipelineJob} from './pipeline-contract';
 import {pipelineTargets} from './pipeline-targets';
 import {sourceChangesSupportRuntimeRelease} from '../../../desktop-app/scripts/utils/runtime-source-compatibility.cjs';
+import {isReleaseDocumentation} from './pipeline-cd';
 
 type Platform='mac'|'win';
 type Policy=components['schemas']['PipelinePolicy'];
@@ -17,16 +18,18 @@ type Hooks={
  builder:(platform:Platform)=>boolean;
  acceptance:(deployment:PipelineJob,release:PipelineJob,deviceId:string)=>string|null;
  installed:(release:PipelineJob,deviceIds:string[])=>boolean;
+ closed:(job:PipelineJob)=>boolean;
 };
 export class DesktopCdConflict extends Error {}
 export function changesDesktopDelivery(paths:readonly string[]):boolean{
- return paths.some(p=>!p.includes('/')||/^(packages|scripts|patches)\//.test(p)||p.startsWith('assets/icons/'));
+ return paths.some(p=>!isReleaseDocumentation(p)&&(!p.includes('/')||/^(packages|scripts|patches)\//.test(p)||p.startsWith('assets/icons/')));
 }
 /** Uses canonical native candidate and device commands; it never creates runtime-only baselines. */
 export class PipelineDesktopCd{
  constructor(private ctx:DurableObjectState,private hooks:Hooks){
   ctx.storage.transactionSync(()=>{
   ctx.storage.sql.exec(`CREATE TABLE IF NOT EXISTS desktop_cd_desired(id INTEGER PRIMARY KEY CHECK(id=1),source TEXT NOT NULL);
+   CREATE TABLE IF NOT EXISTS desktop_cd_platform_desired(platform TEXT PRIMARY KEY,source TEXT NOT NULL);
    CREATE TABLE IF NOT EXISTS desktop_cd_rollouts(platform TEXT PRIMARY KEY,data TEXT NOT NULL);
    CREATE TABLE IF NOT EXISTS desktop_cd_history(id TEXT PRIMARY KEY,data TEXT NOT NULL);
    CREATE INDEX IF NOT EXISTS desktop_cd_verified_history ON desktop_cd_history(json_extract(data,'$.platform'),json_extract(data,'$.state'),json_extract(data,'$.updatedAt') DESC);
@@ -57,7 +60,7 @@ export class PipelineDesktopCd{
   }
   });
  }
- desired():string|null{return [...this.ctx.storage.sql.exec<{source:string}>('SELECT source FROM desktop_cd_desired WHERE id=1')][0]?.source??null;}
+ desired(platform?:Platform):string|null{if(platform){const row=[...this.ctx.storage.sql.exec<{source:string}>('SELECT source FROM desktop_cd_platform_desired WHERE platform=?',platform)][0];if(row)return row.source;}return [...this.ctx.storage.sql.exec<{source:string}>('SELECT source FROM desktop_cd_desired WHERE id=1')][0]?.source??null;}
  private rollout(platform:Platform):Rollout|undefined{const row=[...this.ctx.storage.sql.exec<{data:string}>('SELECT data FROM desktop_cd_rollouts WHERE platform=?',platform)][0];return row?JSON.parse(row.data):undefined;}
  private bindings(platform:Platform,channel:'canary'|'production'):Binding[]{
   return pipelineTargets().filter(t=>t.channel==='canary'||channel==='production').flatMap(t=>t.devices.filter(d=>d.platform===platform).map(d=>{
@@ -65,7 +68,13 @@ export class PipelineDesktopCd{
   })).sort((a,b)=>a.deviceId.localeCompare(b.deviceId));
  }
  private store(r:Rollout){r.updatedAt=Date.now();this.ctx.storage.sql.exec('INSERT INTO desktop_cd_rollouts VALUES (?,?) ON CONFLICT(platform) DO UPDATE SET data=excluded.data',r.platform,JSON.stringify(r));}
- report(source:string,changed:boolean,comparison?:components['schemas']['PipelineCdChangeReport']){
+ baseline(platform:Platform):string|null{
+  const current=this.rollout(platform),row=current?.state==='verified'?undefined:[...this.ctx.storage.sql.exec<{data:string}>("SELECT data FROM desktop_cd_history WHERE json_extract(data,'$.platform')=? AND json_extract(data,'$.state')='verified' ORDER BY json_extract(data,'$.updatedAt') DESC LIMIT 1",platform)][0];
+  const verified=current?.state==='verified'?current:row?JSON.parse(row.data) as Rollout:undefined;
+  const release=verified?this.hooks.read(verified.buildJobId):undefined;
+  return verified&&release?.state==='succeeded'&&release.build?.receiptDigest&&JSON.stringify(this.bindings(platform,verified.channel))===JSON.stringify(verified.bindings)&&this.hooks.installed(release,verified.bindings.map(b=>b.deviceId))?verified.source:null;
+ }
+ report(source:string,changed:boolean,comparison?:components['schemas']['PipelineCdChangeReport'],unchanged:Partial<Record<Platform,string>>={}){
   if(comparison?.baseSha&&comparison.baseSha!==source&&comparison.headSha===source&&!comparison.truncated){
    const prior=[...this.ctx.storage.sql.exec<{source:string;native_revision:number}>('SELECT source,native_revision FROM desktop_cd_source_state WHERE id=1')][0];
    let revision=prior?.native_revision??1;
@@ -76,13 +85,13 @@ export class PipelineDesktopCd{
    this.ctx.storage.sql.exec('INSERT INTO desktop_cd_source_state VALUES (1,?,?) ON CONFLICT(id) DO UPDATE SET source=excluded.source,native_revision=excluded.native_revision',source,revision);
    this.ctx.storage.sql.exec('DELETE FROM desktop_cd_source_points WHERE pinned=0 AND source NOT IN (SELECT source FROM desktop_cd_source_points ORDER BY checked_at DESC,source LIMIT 256)');
   }
-  const desired=this.desired(),pending=desired!==null&&(['mac','win'] as const).some(p=>{const r=this.rollout(p);return !r||r.source!==desired||r.state!=='verified';});
-  if(changed||pending)this.ctx.storage.sql.exec('INSERT INTO desktop_cd_desired VALUES (1,?) ON CONFLICT(id) DO UPDATE SET source=excluded.source',source);
+  if(changed)this.ctx.storage.sql.exec('INSERT INTO desktop_cd_desired VALUES (1,?) ON CONFLICT(id) DO UPDATE SET source=excluded.source',source);
+  for(const platform of ['mac','win'] as const){const desired=unchanged[platform]??(changed?source:this.desired(platform));if(desired)this.ctx.storage.sql.exec('INSERT INTO desktop_cd_platform_desired VALUES (?,?) ON CONFLICT(platform) DO UPDATE SET source=excluded.source',platform,desired);}
  }
  private runtimeCompatible(base:string,head:string):boolean{
-  const current=[...this.ctx.storage.sql.exec<{source:string;native_revision:number}>('SELECT source,native_revision FROM desktop_cd_source_state WHERE id=1')][0];
+  const current=[...this.ctx.storage.sql.exec<{native_revision:number}>('SELECT native_revision FROM desktop_cd_source_points WHERE source=?',head)][0];
   const baseline=[...this.ctx.storage.sql.exec<{native_revision:number}>('SELECT native_revision FROM desktop_cd_source_points WHERE source=?',base)][0];
-  return current?.source===head&&baseline!==undefined&&baseline.native_revision===current.native_revision;
+  return current!==undefined&&baseline!==undefined&&baseline.native_revision===current.native_revision;
  }
  private runtimeBaseline(prior:Rollout|undefined,bindings:Binding[],desired:string):PipelineJob|undefined{
   const row=prior&&prior.state!=='verified'?[...this.ctx.storage.sql.exec<{data:string}>("SELECT data FROM desktop_cd_history WHERE json_extract(data,'$.platform')=? AND json_extract(data,'$.state')='verified' ORDER BY json_extract(data,'$.updatedAt') DESC LIMIT 1",prior.platform)][0]:undefined;
@@ -98,7 +107,7 @@ export class PipelineDesktopCd{
  private policyEnabled(channel:'canary'|'production'){const p=this.hooks.policy(channel);return p.deployEnabled&&p.autoDeployEnabled===true;}
  private canRetry(r:Rollout,source:string,channel:'canary'|'production'){
   const canary=this.hooks.policy('canary'),production=this.hooks.policy('production');
-  return r.source!==source||r.channel!==channel||r.state==='failed'&&(canary.revision>r.canaryPolicyRevision||production.revision>r.productionPolicyRevision);
+  return r.source!==source||r.channel!==channel||r.state==='failed'&&(r.reason==='Superseded by a newer relevant source; preserve original owners and receipts'||canary.revision>r.canaryPolicyRevision||production.revision>r.productionPolicyRevision);
  }
  blocking(job:PipelineJob):string|null{
   if(!job.desktopCdRolloutId)return null;
@@ -107,6 +116,7 @@ export class PipelineDesktopCd{
   if(!this.policyEnabled('canary')||r.channel==='production'&&!this.policyEnabled('production'))return 'Guest desktop continuous deployment is disabled for its original scope';
   if(!this.hooks.builder(r.platform))return 'The original native desktop builder is not qualified';
   if(JSON.stringify(this.bindings(r.platform,r.channel))!==JSON.stringify(r.bindings))return 'Original desktop device or physical host bindings changed';
+  if(job.state==='queued'&&this.desired(r.platform)!==r.source)return 'A newer relevant desktop source superseded this queued attempt';
   return null;
  }
  status():components['schemas']['PipelineDesktopCdStatus']{
@@ -135,11 +145,12 @@ export class PipelineDesktopCd{
    if(!this.policyEnabled('canary'))continue;
    const prior=this.rollout(platform);
    if(prior&&!['verified','failed'].includes(prior.state)){this.advance(platform);continue;}
-   const desired=this.desired(),channel=this.policyEnabled('production')?'production':'canary';
-   if(!this.hooks.builder(platform)||!desired||!source||source.headSha!==desired||source.checkedAt>Date.now()||Date.now()-source.checkedAt>180000||!source.commits.some(c=>c.sha===desired)||prior&&!this.canRetry(prior,desired,channel))continue;
+   const desired=this.desired(platform),channel=this.policyEnabled('production')?'production':'canary';
+   if(desired&&this.baseline(platform)===desired)continue;
+   if(!this.hooks.builder(platform)||!desired||!source||source.checkedAt>Date.now()||Date.now()-source.checkedAt>180000||!source.commits.some(c=>c.sha===desired)||prior&&!this.canRetry(prior,desired,channel))continue;
    try{const admitted=this.ctx.storage.transactionSync(()=>{
     const current=this.rollout(platform),bindings=this.bindings(platform,channel),canary=bindings.filter(b=>b.channel==='canary');
-    if(this.desired()!==desired||!this.policyEnabled('canary')||current&&!['verified','failed'].includes(current.state)||current&&!this.canRetry(current,desired,channel)||!canary.length)return;
+    if(this.desired(platform)!==desired||!this.policyEnabled('canary')||current&&!['verified','failed'].includes(current.state)||current&&!this.canRetry(current,desired,channel)||!canary.length)return;
     const generation=[...this.ctx.storage.sql.exec<{value:number}>('INSERT INTO desktop_cd_sequence VALUES (?,1) ON CONFLICT(platform) DO UPDATE SET value=value+1 RETURNING value',platform)][0].value;
     const r:Rollout={id:'dcd-'+platform+'-'+generation+'-'+desired,platform,channel,source:desired,canaryPolicyRevision:this.hooks.policy('canary').revision,productionPolicyRevision:this.hooks.policy('production').revision,bindings,buildJobId:'',canaryJobIds:[],productionJobIds:[],state:'building',createdAt:Date.now(),updatedAt:Date.now()};
     const baseline=this.runtimeBaseline(current,bindings,desired);
@@ -152,6 +163,7 @@ export class PipelineDesktopCd{
  }
  private advance(platform:Platform){this.ctx.storage.transactionSync(()=>{
   const r=this.rollout(platform);if(!r||['verified','failed'].includes(r.state))return;
+  if(this.desired(platform)!==r.source){const jobs=[r.buildJobId,...r.canaryJobIds,...r.productionJobIds].map(id=>this.hooks.read(id));r.state=jobs.every(j=>j&&this.hooks.closed(j))?'failed':'blocked';r.reason='Superseded by a newer relevant source; preserve original owners and receipts';this.store(r);return;}
   const release=this.hooks.read(r.buildJobId),blocked=release?this.blocking(release):'Original native desktop build is unavailable';
   const stop=(reason:string,state:Rollout['state']='blocked')=>{r.state=state;r.reason=reason.slice(0,400);this.store(r);};
   if(blocked){stop(blocked);return;}

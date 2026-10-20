@@ -3,6 +3,7 @@ import type {components} from '@aglit-ai/types/generated/public-api-types';
 import {strictObject,idPattern,type PipelineCommand,type PipelineJob} from './pipeline-contract';
 import {pipelineTargets} from './pipeline-targets';
 import {verifyHostProducerAdmission,type HostProducerAdmission} from './pipeline-host-producer-admission';
+import {isReleaseDocumentation} from './pipeline-cd';
 
 type Platform='mac'|'win';
 type Policy=components['schemas']['PipelineHostCdPolicy'];
@@ -17,12 +18,14 @@ type Hooks={
  enqueue:(command:PipelineCommand,actor:string)=>PipelineJob;
  save:(job:PipelineJob)=>void;
  closed:(job:PipelineJob)=>boolean;
+ installed:(release:PipelineJob,deviceIds:string[])=>boolean;
  promotionBlocker:(release:PipelineJob,deviceIds:string[])=>string|null;
  acceptanceBlocker:(deployment:PipelineJob,release:PipelineJob,deviceId:string)=>string|null;
 };
 export class HostCdConflict extends Error {}
 function preserveAttempt(r:Rollout|undefined,p:Policy,source:string,admissionSha256:string):boolean{
  if(!r)return false;
+ if(r.state==='failed'&&r.reason==='Superseded by a newer relevant source; preserve original owners and receipts')return false;
  // Only a later, explicit operator policy revision can retry a closed failed
  // build. Observations cannot replay an attempt or replace an active rollout.
  return r.source===source&&r.channel===p.channel&&r.recipeId===p.recipeId&&r.admissionSha256===admissionSha256&&
@@ -46,6 +49,7 @@ export function changesHostDelivery(paths:readonly string[]):boolean{
  // Hosted UI/API and guest-only changes therefore keep the installed host and
  // its original acceptance receipts. Unknown packages remain conservative.
  return paths.some(p=>{
+  if(isReleaseDocumentation(p))return false;
   if(/^packages\/(?:pipeline|pipeline-app)\/data\/(?:managed-device-registry|generated-enterprise-workspaces)\.json$/.test(p))return true;
   if(/^packages\/public-api\/src\/worker\/(?:pipeline-targets|team-access-catalog|managed-device-registry-types)\.ts$/.test(p))return true;
   if(/^packages\/(?:public-api|public-api-client|pipeline|pipeline-app|mobile-app|web-app|shared-ui|model-proxy-service)\//.test(p))return false;
@@ -63,6 +67,7 @@ export class PipelineHostCd{
    CREATE TABLE IF NOT EXISTS host_cd_platform_desired(platform TEXT PRIMARY KEY CHECK(platform IN ('mac','win')),source TEXT NOT NULL);
    CREATE TABLE IF NOT EXISTS host_cd_rollouts(platform TEXT PRIMARY KEY,data TEXT NOT NULL);
    CREATE TABLE IF NOT EXISTS host_cd_history(id TEXT PRIMARY KEY,data TEXT NOT NULL);
+   CREATE INDEX IF NOT EXISTS host_cd_verified_history ON host_cd_history(json_extract(data,'$.platform'),json_extract(data,'$.state'),json_extract(data,'$.updatedAt') DESC);
    CREATE TABLE IF NOT EXISTS host_cd_waiting(platform TEXT PRIMARY KEY,reason TEXT NOT NULL);
    CREATE TABLE IF NOT EXISTS host_cd_sequence(platform TEXT PRIMARY KEY,value INTEGER NOT NULL CHECK(value>0));`);
  }
@@ -75,17 +80,21 @@ export class PipelineHostCd{
   if(platform){const row=[...this.ctx.storage.sql.exec<{source:string}>('SELECT source FROM host_cd_platform_desired WHERE platform=?',platform)][0];if(row)return row.source;}
   return [...this.ctx.storage.sql.exec<{source:string}>('SELECT source FROM host_cd_desired WHERE id=1')][0]?.source??null;
  }
- report(source:string,changed:boolean,configuredPlatform?:Platform){
+ private verified(platform:Platform):Rollout|undefined{
+  const current=this.rollout(platform),row=current?.state==='verified'?undefined:[...this.ctx.storage.sql.exec<{data:string}>("SELECT data FROM host_cd_history WHERE json_extract(data,'$.platform')=? AND json_extract(data,'$.state')='verified' ORDER BY json_extract(data,'$.updatedAt') DESC LIMIT 1",platform)][0];
+  const verified=current?.state==='verified'?current:row?JSON.parse(row.data) as Rollout:undefined;
+  const release=verified?this.hooks.read(verified.buildJobId):undefined;
+  return verified&&release?.state==='succeeded'&&release.build?.receiptDigest&&JSON.stringify(this.bindings(platform,verified.channel))===JSON.stringify(verified.bindings)&&this.hooks.installed(release,verified.bindings.map(b=>b.deviceId))?verified:undefined;
+ }
+ baseline(platform:Platform):string|null{return this.verified(platform)?.source??null;}
+ report(source:string,changed:boolean,configuredPlatform?:Platform,unchangedBaseline?:string){
   this.ctx.storage.transactionSync(()=>{
-   // Freeze each admitted platform independently. A not-yet-admitted platform
-   // still needs a fresh current-head producer observation; it may follow an
-   // unrelated head without replacing another platform's admitted request.
+   // Keep the last relevant source independently for each native platform.
    for(const platform of ['mac','win'] as const){
-    const previous=this.desired(platform),rollout=this.rollout(platform);
+    if(configuredPlatform&&configuredPlatform!==platform)continue;
+    const previous=this.desired(platform);
     const newRequest=changed&&(!configuredPlatform||configuredPlatform===platform);
-    const unadmitted=!changed&&this.policy(platform).enabled&&previous!==null&&
-     (!rollout||rollout.source!==previous||!rollout.buildJobId);
-    const desired=newRequest||unadmitted?source:previous;
+    const desired=unchangedBaseline??(newRequest?source:previous);
     if(desired)this.ctx.storage.sql.exec('INSERT INTO host_cd_platform_desired VALUES (?,?) ON CONFLICT(platform) DO UPDATE SET source=excluded.source WHERE host_cd_platform_desired.source!=excluded.source',platform,desired);
    }
    // Retain the public latest actual host/cohort request separately from these
@@ -139,6 +148,7 @@ export class PipelineHostCd{
   const p=this.policy(r.platform);
   if(!p.enabled||p.recipeId!==r.recipeId||p.channel!==r.channel)return 'Host continuous deployment is disabled or its recipe changed';
   if(JSON.stringify(this.bindings(r.platform,r.channel))!==JSON.stringify(r.bindings))return 'Original host CD device or physical host bindings changed';
+  if(job.state==='queued'&&this.desired(r.platform)!==r.source)return 'A newer relevant host source superseded this queued attempt';
   return null;
  }
  status():components['schemas']['PipelineHostCdStatus']{
@@ -158,7 +168,8 @@ export class PipelineHostCd{
    const p=this.policy(platform);if(!p.enabled)continue;
    const old=this.rollout(platform),desired=this.desired(platform);
    if(old&&!['verified','failed'].includes(old.state)){this.advance(platform);continue;}
-   if(!desired||!source||source.headSha!==desired||source.checkedAt>Date.now()||Date.now()-source.checkedAt>180000)continue;
+   if(desired&&this.baseline(platform)===desired)continue;
+   if(!desired||!source||!source.commits.some(c=>c.sha===desired)||source.checkedAt>Date.now()||Date.now()-source.checkedAt>180000)continue;
    const bindings=this.bindings(platform,p.channel),canary=bindings.filter(b=>b.channel==='canary'),production=bindings.filter(b=>b.channel==='production');
    if(!canary.length||p.channel==='production'&&!production.length)continue;
    const matches=source.hostProducers?.filter(s=>s.platform===platform&&s.observedAt===source.checkedAt).flatMap(s=>s.producers).filter(v=>v.sourceCommit===desired&&v.admission?.recipeId===p.recipeId&&bindings.every(b=>v.deviceIds.includes(b.deviceId)))??[];
@@ -179,11 +190,24 @@ export class PipelineHostCd{
  }
  private advance(platform:Platform){this.ctx.storage.transactionSync(()=>{
   const r=this.rollout(platform);if(!r||['verified','failed'].includes(r.state))return;
+  if(this.desired(platform)!==r.source){
+   const jobs=[r.buildJobId,...r.canaryJobIds,...r.productionJobIds].map(id=>this.hooks.read(id));
+   r.state=jobs.every(j=>j&&this.hooks.closed(j))?'failed':'blocked';r.reason='Superseded by a newer relevant source; preserve original owners and receipts';this.store(r);return;
+  }
   const release=this.hooks.read(r.buildJobId),blocked=release?this.blocking(release):'Original host build is unavailable';
   if(blocked){this.invalid(r,blocked);return;}
   const failure=this.closedFailure(release);if(failure){if(release&&['failed','cancelled'].includes(release.state)){r.state='failed';r.reason=failure;this.store(r);}else this.invalid(r,failure);return;}
   if(release!.state!=='succeeded'){r.state='building';delete r.reason;this.store(r);return;}
   if(release!.deploymentTarget!=='host-controller'||release!.sha!==r.source||!release!.build?.receiptDigest||release!.hostProducerAdmission?.admissionSha256!==r.admissionSha256){this.invalid(r,'Original sealed host build does not match its admitted rollout');return;}
+  const verified=this.verified(platform),installed=verified?this.hooks.read(verified.buildJobId)?.build?.hostControllerInstallers?.[platform]:undefined,candidate=release!.build.hostControllerInstallers?.[platform];
+  if(verified&&verified.id!==r.id&&!r.canaryJobIds.length&&!r.productionJobIds.length&&JSON.stringify(verified.bindings)===JSON.stringify(r.bindings)&&installed&&candidate&&candidate.installerSha256===installed.installerSha256&&candidate.sourceCommit===installed.sourceCommit&&candidate.installedVersion===installed.installedVersion){
+   // The signed cache may admit a later requested source to the exact bytes
+   // already accepted on this original cohort. Preserve that actual acceptance.
+   if(!this.hooks.closed(release!)){r.state='blocked';r.reason='Unchanged signed installer; waiting for the original build owner to close';this.store(r);return;}
+   this.ctx.storage.sql.exec('INSERT INTO host_cd_platform_desired VALUES (?,?) ON CONFLICT(platform) DO UPDATE SET source=excluded.source',platform,verified.source);
+   r.state='failed';r.reason='No deployment required: admitted signed installer bytes match the current accepted original-device installation';r.updatedAt=Date.now();this.ctx.storage.sql.exec('INSERT INTO host_cd_history VALUES (?,?)',r.id,JSON.stringify(r));
+   this.ctx.storage.sql.exec('UPDATE host_cd_rollouts SET data=? WHERE platform=?',JSON.stringify(verified),platform);return;
+  }
   // A newer requested source may follow a completely closed failed rollout or
   // closed canaries that never gained acceptance. Preserve the original jobs;
   // an outstanding native owner or admitted production job still prevents this.

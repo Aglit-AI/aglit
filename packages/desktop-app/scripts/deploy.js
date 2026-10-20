@@ -539,6 +539,15 @@ const DEFAULT_MANAGED_UI_BUILD_TIMEOUT_MS = Math.max(
 const DEFAULT_DEPLOY_PREFLIGHT_TIMEOUT_MS = 60 * 1000;
 const DEFAULT_RELEASE_UPLOAD_TIMEOUT_MS = 60 * 60 * 1000;
 const DEFAULT_DEPLOY_WORKSPACE_DIR = path.join(os.homedir(), '.aglit-ai', 'deploy', 'aglit-ai');
+// Independent task checkouts must not share build state or release outputs.
+// Keep one stable workspace per checkout so warm builds reuse their own cache.
+const ISOLATED_BUILD_WORKSPACE = !normalizeOptionalString(process.env.AGLIT_DEPLOY_WORK_DIR) &&
+  !normalizeOptionalString(process.env.AGLIT_RELEASE_DIR) &&
+  (process.argv.includes('--build-only') || process.argv.includes('--local-only'));
+const CHECKOUT_BUILD_WORKSPACE_DIR = path.join(DEFAULT_DEPLOY_WORKSPACE_DIR, 'build-workspaces',
+  crypto.createHash('sha256').update(fs.realpathSync(REPO_ROOT)).digest('hex'));
+const DEFAULT_COMMAND_WORKSPACE_DIR = ISOLATED_BUILD_WORKSPACE
+  ? CHECKOUT_BUILD_WORKSPACE_DIR : DEFAULT_DEPLOY_WORKSPACE_DIR;
 const REPO_GENERATED_ARTIFACT_DIRS = [
   path.join(REPO_ROOT, '.deploy-state'),
   path.join(REPO_ROOT, '.deploy-locks'),
@@ -576,19 +585,19 @@ function resolveDeployWorkspaceDir() {
     return resolvedOverride;
   }
 
-  if (canWriteWithinDir(DEFAULT_DEPLOY_WORKSPACE_DIR)) {
-    return DEFAULT_DEPLOY_WORKSPACE_DIR;
+  if (canWriteWithinDir(DEFAULT_COMMAND_WORKSPACE_DIR)) {
+    return DEFAULT_COMMAND_WORKSPACE_DIR;
   }
 
   if (canWriteWithinDir(REPO_ROOT)) {
     console.warn(
-      `Unable to use external deploy work dir ${DEFAULT_DEPLOY_WORKSPACE_DIR}; falling back to repo root.`
+      `Unable to use external deploy work dir ${DEFAULT_COMMAND_WORKSPACE_DIR}; falling back to repo root.`
     );
     return REPO_ROOT;
   }
 
   console.warn(
-    `Unable to use external deploy work dir ${DEFAULT_DEPLOY_WORKSPACE_DIR} or repo root; falling back to desktop package dir.`
+    `Unable to use external deploy work dir ${DEFAULT_COMMAND_WORKSPACE_DIR} or repo root; falling back to desktop package dir.`
   );
   return DESKTOP_APP_DIR;
 }
@@ -650,6 +659,10 @@ const DEPLOY_LOCK_PATH = path.join(
   DEPLOY_LOCK_DIR,
   `${DEPLOY_LOCK_FAMILY}-deploy-${process.platform}.lock`
 );
+const SHARED_DEPLOY_LOCK_PATH = path.join(DEFAULT_DEPLOY_WORKSPACE_DIR, '.deploy-locks',
+  `${DEPLOY_LOCK_FAMILY}-deploy-${process.platform}.lock`);
+const CHECKOUT_BUILD_LOCK_PATH = path.join(CHECKOUT_BUILD_WORKSPACE_DIR, '.deploy-locks',
+  `${DEPLOY_LOCK_FAMILY}-deploy-${process.platform}.lock`);
 const DEPLOY_STATE_DIR = path.join(DEPLOY_WORKSPACE_DIR, '.deploy-state');
 const SKIP_POSTDEPLOY_MARKER_PATH = path.join(DEPLOY_STATE_DIR, 'skip-postdeploy.json');
 const NX_DESKTOP_PROJECT = '@aglit-ai/desktop-app';
@@ -1024,12 +1037,12 @@ function processExists(pid) {
   }
 }
 
-function readDeployLock() {
-  if (!fs.existsSync(DEPLOY_LOCK_PATH)) {
+function readDeployLock(lockPath = DEPLOY_LOCK_PATH) {
+  if (!fs.existsSync(lockPath)) {
     return null;
   }
   try {
-    return JSON.parse(fs.readFileSync(DEPLOY_LOCK_PATH, 'utf8'));
+    return JSON.parse(fs.readFileSync(lockPath, 'utf8'));
   } catch {
     return null;
   }
@@ -1128,10 +1141,14 @@ function registerDeployLockSignalHandlers() {
 // owner remains required. An interrupted/unknown guard fails closed; age alone
 // never authorizes removing it.
 function tryAcquireDeployLock() {
-  const guardPath = `${DEPLOY_LOCK_PATH}.acquire`;
+  // Build and rollout check each other's same-checkout ownership under one
+  // synchronous guard. Independent builds hold only their own workspace lock.
+  const defaultWorkspace = !normalizeOptionalString(process.env.AGLIT_DEPLOY_WORK_DIR);
+  const guardPath = `${defaultWorkspace ? SHARED_DEPLOY_LOCK_PATH : DEPLOY_LOCK_PATH}.acquire`;
   const guardOwnerPath = path.join(guardPath, `${process.pid}-${crypto.randomUUID()}.owner`);
   let wroteGuardOwner = false;
   fs.mkdirSync(DEPLOY_LOCK_DIR, { recursive: true });
+  fs.mkdirSync(path.dirname(guardPath), { recursive: true });
   try {
     fs.mkdirSync(guardPath);
   } catch (guardError) {
@@ -1141,6 +1158,36 @@ function tryAcquireDeployLock() {
   try {
     fs.writeFileSync(guardOwnerPath, '', { flag: 'wx' });
     wroteGuardOwner = true;
+    if (defaultWorkspace) {
+      const otherPath = ISOLATED_BUILD_WORKSPACE ? SHARED_DEPLOY_LOCK_PATH : CHECKOUT_BUILD_LOCK_PATH;
+      if (otherPath !== DEPLOY_LOCK_PATH) {
+        const other = readDeployLock(otherPath);
+        if (!other && fs.existsSync(otherPath)) return { waiting: 'unverified checkout build ownership' };
+        if (other && (!isPositiveInteger(Number(other.pid)) || !normalizeOptionalString(other.token) ||
+            !Number.isFinite(Date.parse(other.startedAt || '')))) {
+          return { waiting: 'unverified checkout build ownership' };
+        }
+        if (other && processExists(Number(other.pid))) {
+          const joinedParent = other.pid === process.ppid && other.token &&
+            other.token === normalizeOptionalString(process.env.AGLIT_DEPLOY_LOCK_TOKEN);
+          if (!joinedParent) {
+            if (other.hostname !== os.hostname() || typeof other.cwd !== 'string' || !path.isAbsolute(other.cwd)) {
+              return { waiting: 'unverified checkout build ownership' };
+            }
+            // Older records lack sourceRoot and their cwd may be outside the
+            // checkout. Preserve that live owner until it settles.
+            if (other.sourceRoot !== undefined &&
+                (typeof other.sourceRoot !== 'string' || !path.isAbsolute(other.sourceRoot))) {
+              return { waiting: 'unverified checkout build ownership' };
+            }
+            if (!ISOLATED_BUILD_WORKSPACE || other.sourceRoot === undefined ||
+                fs.realpathSync(other.sourceRoot) === fs.realpathSync(REPO_ROOT)) {
+              return { waiting: `live build in this checkout pid=${other.pid}` };
+            }
+          }
+        }
+      }
+    }
     const existingLock = readDeployLock();
     if (!existingLock && fs.existsSync(DEPLOY_LOCK_PATH)) {
       return { waiting: 'initializing or unreadable deploy lock' };
@@ -1179,6 +1226,7 @@ function tryAcquireDeployLock() {
         platform: process.platform,
         hostname: os.hostname(),
         cwd: process.cwd(),
+        sourceRoot: fs.realpathSync(REPO_ROOT),
         command: process.argv.join(' '),
         startedAt: new Date().toISOString(),
         heartbeatAt: new Date().toISOString(),
@@ -1209,8 +1257,8 @@ async function acquireDeployLock() {
   if (!Number.isSafeInteger(configuredWaitMs) || configuredWaitMs < 0 || configuredWaitMs > 7200000) {
     throw new Error('AGLIT_DEPLOY_LOCK_WAIT_MS must be an integer from 0 to 7200000.');
   }
-  // Match the heavy-build queue's two-hour default. Zero fails immediately when
-  // occupied. Signal handlers are installed before callers enter this wait.
+  // This protects shared outputs or a live rollout, never independent builds.
+  // Zero fails immediately when occupied. Signal handlers precede the wait.
   const deadline = Date.now() + configuredWaitMs;
   let reportedOwner = '';
   for (;;) {
@@ -11279,6 +11327,7 @@ async function runManagedRolloutFromCommittedSource({ args, managedBundleMetadat
       : sourceArgs;
     const childEnv = {
       ...process.env,
+      AGLIT_DEPLOY_WORK_DIR: DEPLOY_WORKSPACE_DIR,
       NX_CACHE_DIRECTORY: process.env.NX_CACHE_DIRECTORY || path.join(committedSourceRoot, 'nx-cache', process.platform + '-' + process.arch),
       AGLIT_DEPLOY_COMMITTED_SOURCE: '1',
       AGLIT_DEPLOY_CONFIG_ROOT: process.env.AGLIT_DEPLOY_CONFIG_ROOT || REPO_ROOT,

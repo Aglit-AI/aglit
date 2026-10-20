@@ -4531,6 +4531,21 @@ components:
           uniqueItems: true
           items: { type: string, minLength: 1, maxLength: 300 }
         truncated: { type: boolean }
+        comparisons:
+          description: Complete net Git paths from an exact last verified delivery source to headSha. The server binds each baseline to its original receipt before using an empty relevant diff as a no-op.
+          type: array
+          maxItems: 12
+          items:
+            type: object
+            additionalProperties: false
+            required: [baseSha, paths]
+            properties:
+              baseSha: { type: string, pattern: '^[a-f0-9]{40}$' }
+              paths:
+                type: array
+                maxItems: 2000
+                uniqueItems: true
+                items: { type: string, minLength: 1, maxLength: 300 }
     PipelineDesktopCdRollout:
       description: Frozen guest desktop rollout using an enrolled signed native shell or compatible signed runtime delta; enrollment never establishes completion.
       type: object
