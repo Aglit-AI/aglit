@@ -669,13 +669,13 @@ export function createUserToolsRouter(deps: UserToolsRouterDependencies, config:
       path: '/oauth/:providerId/authorize',
       method: 'GET',
       handler: authorizeOauthHandler,
-      vmProxy: false,
+      executionScope: 'local-control',
     },
     {
       path: '/oauth/:providerId/callback',
       method: 'GET',
       handler: oauthCallbackHandler,
-      vmProxy: false,
+      executionScope: 'local-control',
     },
     {
       path: '/oauth/connections',

@@ -3815,8 +3815,6 @@ components:
           type: boolean
         enableAnywhereAccess:
           type: boolean
-        runInVirtualMachine:
-          type: boolean
 
     OAuthUserResponse:
       type: object

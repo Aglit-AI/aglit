@@ -755,7 +755,7 @@ export function createSessionLiveStreamRouter(
     mode: config?.mode ?? 'both',
     baseURL: config?.baseURL,
     enableCSRF: config?.enableCSRF ?? false,
-    vmProxyDefault: config?.vmProxyDefault,
+    executionScopeDefault: config?.executionScopeDefault,
     mergeParams: config?.mergeParams,
   });
 

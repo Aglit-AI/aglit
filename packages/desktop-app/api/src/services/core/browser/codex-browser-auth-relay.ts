@@ -21,6 +21,13 @@ const SUPPORTED_SERVICES: Record<string, { identity: string; site: string; manag
     site: 'async fetchBlocked(e,r){let n=await eR(e,r.endpoint,{method:"GET"});',
     managedHeaders: 'this.clientInfo.requestHeadersVersion===1&&(o.request_headers=rC(s??[]),',
   },
+  // Installed macOS unified plugin 26.1013.40934. Its native managed-header
+  // policy replaces the older account-backed request-header feature lookup.
+  '44594ea0a8238c09dfb46e28acdd610e5053a05011047e1c78fb98f210195a4e': {
+    identity: 't.fetch("https://chatgpt.com/backend-api/aura/identity",{signal:AbortSignal.timeout(1e4)})',
+    site: 'async fetchBlocked(e,r){let n=await sR(e,r.endpoint,{method:"GET"});',
+    managedHeaders: 'this.clientInfo.requestHeadersVersion===1&&(o.request_headers=uC(s??[]),',
+  },
 };
 
 type LocalOptions = { source: string; home: string; affinityId: string };
