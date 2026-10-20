@@ -218,9 +218,14 @@ def prepare_request(candidate, length, sibling_asar, asar_length, source_commit)
                 'moduleSources': {key: base64.b64encode(body).decode('ascii') for key, body in modules.items()}}
     encoded = json.dumps(metadata, separators=(',', ':'), ensure_ascii=True).encode('utf-8')
     _need(0 < len(encoded) <= 1024**2)
-    context = {'sourceCommit': source_commit, 'candidateBytes': length, 'asarHeaderBytes': len(raw),
+    closure = [[row['id'], row['bytes'], row['sha256']] for row in packet()['modules']]
+    closure_sha = hashlib.sha256(json.dumps(closure, separators=(',', ':'), ensure_ascii=True).encode('ascii')).hexdigest()
+    context = {'version': 1, 'kind': 'aglit-public-windows-electron-byte-proof-v1',
+               'sourceCommit': source_commit, 'candidateBytes': length, 'asarHeaderBytes': len(raw),
                'asarHeaderSha256': hashlib.sha256(raw).hexdigest(), 'sourceLockSha256': hashlib.sha256(lock).hexdigest(),
-               'builderPatchSha256': hashlib.sha256(patch).hexdigest(), 'sourcePacketSha256': PACKET_SHA256}
+               'builderPatchSha256': hashlib.sha256(patch).hexdigest(), 'sourcePacketSha256': PACKET_SHA256,
+               'officialMemberSha256': packet()['electron']['memberSha256'],
+               'officialArchiveSha256': packet()['electron']['archiveSha256'], 'moduleClosureSha256': closure_sha}
 
     def frames():
         old = candidate.tell()
