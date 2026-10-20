@@ -3,6 +3,13 @@ const path = require('node:path');
 const fs = require('node:fs');
 
 async function verifyReleaseSource(repoRoot, env = process.env) {
+  const packageCdSource = env.AGLIT_PACKAGE_CD_SOURCE_COMMIT;
+  if (packageCdSource !== undefined && (!/^[a-f0-9]{40}$/.test(packageCdSource) || [
+    'AGLIT_DEPLOY_COMMITTED_SOURCE', 'AGLIT_DEPLOY_SOURCE_GIT_ROOT', 'AGLIT_DEPLOY_SOURCE_MANIFEST',
+    'AGLIT_PIPELINE_RESOURCE_JOB_ID', 'AGLIT_PIPELINE_RELEASE_AUTHORIZATION', 'AGLIT_PIPELINE_NATIVE_RECOVERY_AUTHORIZATION',
+  ].some(key => env[key] !== undefined))) {
+    throw new Error('Public API release blocked: invalid or mixed package CD source binding.');
+  }
   let gitRoot = repoRoot;
   let releaseRevision = 'HEAD';
   let manifest;
@@ -62,16 +69,22 @@ async function verifyReleaseSource(repoRoot, env = process.env) {
   }
   git(['fetch', '--quiet', 'origin', 'master']);
   const integrated = git(['rev-parse', 'origin/master']);
+  if (packageCdSource !== undefined) {
+    if (git(['rev-parse', 'HEAD']) !== packageCdSource || git(['status', '--porcelain', '--untracked-files=normal'])) {
+      throw new Error('Public API release blocked: package CD requires its exact clean frozen checkout.');
+    }
+    releaseRevision = packageCdSource;
+  }
   try {
-    // A reviewed Pipeline revision stays frozen while new changes land on master.
+    // Reviewed queue and Pipeline revisions stay frozen while new changes land.
     // It must still belong to integrated history; ordinary releases include latest.
-    git(['merge-base', '--is-ancestor', ...(frozenPipeline ? [releaseRevision, integrated] : [integrated, releaseRevision])]);
+    git(['merge-base', '--is-ancestor', ...(frozenPipeline || packageCdSource !== undefined ? [releaseRevision, integrated] : [integrated, releaseRevision])]);
   } catch {
     throw new Error(
       'Public API release blocked: this checkout is missing merged master changes. Integrate origin/master in an isolated task branch before building or deploying.'
     );
   }
-  return frozenPipeline ? manifest.sourceCommit : integrated;
+  return frozenPipeline || packageCdSource !== undefined ? releaseRevision : integrated;
 }
 
 if (require.main === module) {

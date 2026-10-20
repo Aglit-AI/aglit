@@ -33,10 +33,10 @@ function write(file, value) {
   fs.writeFileSync(temporary, `${JSON.stringify(value, null, 2)}\n`, { mode: 0o600 });
   fs.renameSync(temporary, file);
 }
-function run(directory, args) {
+function run(directory, args, sourceCommit) {
   const command = nativePackageManager('pnpm');
   return new Promise((resolve, reject) => {
-    const child = spawn(command.executable, [...command.args, ...args], { cwd: directory, stdio: 'inherit', shell: false });
+    const child = spawn(command.executable, [...command.args, ...args], { cwd: directory, stdio: 'inherit', shell: false, env: { ...process.env, AGLIT_PACKAGE_CD_SOURCE_COMMIT: sourceCommit } });
     const finish = error => error ? reject(error) : resolve();
     child.once('error', finish);
     child.once('exit', (code, signal) => finish(code === 0 ? null : Error(`pnpm ${args.join(' ')} exited ${signal || code}`)));
@@ -94,10 +94,10 @@ async function release(config, target, retry, stopped) {
   try {
     if (!resuming) {
       // pnpm's persistent store handles dependency caching without a second cache protocol.
-      await run(directory, ['install', '--frozen-lockfile']);
+      await run(directory, ['install', '--frozen-lockfile'], sha);
       if (stopped()) return;
       console.log(`${target.id}: build ${sha}`);
-      await run(directory, ['--dir', target.package, 'run', 'build']);
+      await run(directory, ['--dir', target.package, 'run', 'build'], sha);
       state.phase = 'ready'; write(statusFile, state);
     }
     if (git(directory, ['rev-parse', 'HEAD']) !== sha) throw Error('Source commit changed during build');
@@ -106,7 +106,7 @@ async function release(config, target, retry, stopped) {
       if (stopped()) return;
       state.phase = 'deploying'; state.stage = stage; write(statusFile, state);
       console.log(`${target.id}: deploy ${stage} ${sha}`);
-      await run(directory, ['--dir', target.package, 'run', stage === 'default' ? 'deploy' : `deploy:${stage}`]);
+      await run(directory, ['--dir', target.package, 'run', stage === 'default' ? 'deploy' : `deploy:${stage}`], sha);
       state.completedStages.push(stage); state.phase = 'ready'; write(statusFile, state);
     }
     state = { ...state, phase: 'idle', deployedSha: sha, observedSha: sha, completedAt: new Date().toISOString() };
