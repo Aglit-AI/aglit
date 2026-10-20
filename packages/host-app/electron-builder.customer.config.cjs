@@ -77,7 +77,7 @@ module.exports={appId:'ai.aglit.desktop',productName:'Aglit AI',copyright:defaul
   sign:async options=>{if(!options||options.platform!=='darwin'||typeof options.app!=='string'||!path.isAbsolute(options.app))throw Error('Complete controller signing options required');
    const root=path.join(fs.realpathSync(options.app),'Contents/Resources');verifyInputs();verifyCopied(root);const inherited=managed?options.ignore:factory.signingIgnore(root,options.ignore),fixed=path.join(root,'customer-restore-image');
    const builder=createRequire(controllerRequire.resolve('electron-builder/package.json'));
-   await measure('app-sign',()=>builder('app-builder-lib/out/codeSign/macCodeSign').sign({...options,...(managed?{}:{ignore:file=>path.resolve(file)===fixed||inherited(file)})}));verifyCopied(root);}},
+   await measure('app-sign',()=>builder('app-builder-lib/out/codeSign/macCodeSign').sign({...options,...(managed?{}:{preEmbedProvisioningProfile:false,ignore:file=>path.resolve(file)===fixed||inherited(file)})}));verifyCopied(root);}},
  beforePack:async context=>{if(context.packager.appInfo.version!==entry.version)throw Error('Packaged Host version differs');verifyInputs();},afterPack:async context=>{verifyInputs();verifyCopied(resources(context));},
  afterSign:async context=>{const root=resources(context);verifyCopied(root);const profile=process.env.APPLE_NOTARY_PROFILE;
   if(typeof profile!=='string'||! /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/.test(profile))throw Error('Existing public Keychain notary profile required');

@@ -351,7 +351,8 @@ async function main(argv, worker = false) {
           // osx-sign1.3.3 needs a single ignore function; preserve every original
           // ignore while skipping only the five already admitted signed bytes.
           qualificationStage = 'qualification-native-sign';
-          await sign({ ...options, ignore: file => pinned.has(file) || originalIgnore(options.ignore, file) });
+          await sign({ ...options, preEmbedProvisioningProfile: false,
+            ignore: file => pinned.has(file) || originalIgnore(options.ignore, file) });
           copiedResources(resources, admitted, 'after-signing'); packagedMain(options.app, asar.module, mainBytes, manifest, 'after-signing');
           packageGate('qualification-after-signing-custody', () => custody.stable());
           packageGate('qualification-after-signing-staging', () => staging.stable());
