@@ -45,6 +45,14 @@ Normalize ASAR paths for policy matching, but use native separators for its
 metadata and extraction APIs. Verify archive admission on Windows as well as
 macOS; a public source directory named `cookies` must not bypass or break the
 browser credential-file guard.
+For Windows ZIP plus NSIS releases, prepare the pinned builder's elevation
+helper in `afterPack` before either artifact snapshots the shared app directory.
+Use the actual NSIS target's shared cached copy/sign helper so later packaging
+does not recopy or resign it after ZIP creation. The measured failure had
+`resources/elevate.exe` only in the installer payload (107,520 bytes); equality
+correctly rejected it. Preserve failed assets and rebuild normally after the
+source fix. Never exclude the helper from inventory comparison, disable its
+behavior to hide the difference, or patch a sealed ZIP/installer.
 
 For native Mac bootstrap helpers, compare every request key with the frozen
 schema, including digits in names such as `bindingSha256`. Compare fixed SSH

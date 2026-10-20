@@ -202,6 +202,20 @@ module.exports = async function afterPack(context) {
   const resourcesPath = macAppPath
     ? path.join(macAppPath, 'Contents', 'Resources')
     : path.join(context.appOutDir, 'resources');
+  if (context.electronPlatformName === 'win32') {
+    // The pinned builder otherwise copies this helper only when NSIS packages
+    // appOutDir, after ZIP can already have snapshotted it. Reuse that target's
+    // cached copy/sign promise so neither target later changes the shared tree.
+    if (!Array.isArray(context.targets)) throw new Error('Windows packaging targets are required');
+    for (const target of context.targets.filter(target => ['nsis', 'nsis-web', 'portable'].includes(target.name))) {
+      const helper = target.packageHelper?.elevateHelper;
+      if (target.packager !== context.packager || !helper || typeof helper.copy !== 'function') {
+        throw new Error('Pinned NSIS elevation helper is required');
+      }
+      await helper.copy(context.appOutDir, target);
+    }
+    log('Verified Windows elevation helper preparation before artifact targets.');
+  }
   assertDesktopPackageContents({ resourcesPath, platform: context.electronPlatformName, arch: context.arch });
   log('Verified removed provider, duplicate and foreign native payloads are absent.');
   const { verifySharedChromeResources } = require('../../../scripts/deploy/managed-chrome-extension-version.cjs');
