@@ -215,7 +215,10 @@ export class CustomerMacFactoryConsumer {
       if (this.ownedChildren.size) throw new Error('Original native setup children changed during shutdown');
     } finally { clearTimeout(bound); }
   }
-  private async command(executable: string, args: string[], tartHome: string, live: () => Promise<void>, timeout = 30000, input?: Buffer, deadline?: number): Promise<string> {
+  private async command(executable: string, args: string[], tartHome: string, live: () => Promise<void>, timeout = 30000, input?: Buffer, deadline?: number,
+    stdoutPolicy = { maxBytes: 65536, trim: true }): Promise<string> {
+    if (!Number.isSafeInteger(stdoutPolicy.maxBytes) || stdoutPolicy.maxBytes < 1 || stdoutPolicy.maxBytes > 65536)
+      throw new Error('Bounded native factory output required');
     await live();
     const budget = Math.floor(Math.min(timeout, deadline === undefined ? timeout : deadline - performance.now()));
     if (budget < 1 || this.signal.aborted) throw new Error('Native factory command deadline expired');
@@ -250,7 +253,7 @@ export class CustomerMacFactoryConsumer {
     if (this.signal.aborted) abort();
     child.stdout.on('data', (chunk: Buffer) => {
       bytes += chunk.length;
-      if (bytes > 65536 || failure) { chunk.fill(0); abort(); }
+      if (bytes > stdoutPolicy.maxBytes || failure) { chunk.fill(0); abort(); }
       else output.push(chunk);
     });
     child.stdout.once('error', abort); child.stdin.once('error', abort);
@@ -267,7 +270,7 @@ export class CustomerMacFactoryConsumer {
       await Promise.race([live(), interrupted]);
       if (this.signal.aborted || (deadline !== undefined && performance.now() >= deadline)) throw new Error('Native factory command deadline expired');
       const result = Buffer.concat(output);
-      try { return result.toString('utf8').trim(); } finally { result.fill(0); }
+      try { const text = result.toString('utf8'); return stdoutPolicy.trim ? text.trim() : text; } finally { result.fill(0); }
     } finally {
       clearTimeout(timer); this.signal.removeEventListener('abort', abort);
       let cleanupBound: ReturnType<typeof setTimeout> | undefined;
@@ -569,18 +572,63 @@ export class CustomerMacFactoryConsumer {
     if (!identifier.length || identifier.length > 8192 || identifier.toString('base64') !== v.ecid) throw new Error('Canonical native VZ machine identity required');
     return { sha256: file.sha256, mac: v.macAddress.toLowerCase(), vz: createHash('sha256').update(identifier).digest('hex') };
   }
+  private async importantUsageCapacity(destination: string, live: () => Promise<void>): Promise<number> {
+    await live(); await this.directory(this.root); await this.directory(destination);
+    const helper = path.join(this.materialBundle, 'Contents/Resources/customer-restore-image');
+    const admitted = await this.file(helper, 1048576, false);
+    const stable = async () => {
+      await live();
+      if ((await this.file(helper, 1048576, false)).sha256 !== admitted.sha256)
+        throw new Error('Native storage capacity helper changed');
+    };
+    await this.command('/usr/bin/codesign', ['--verify', '--strict', '--all-architectures', '-R',
+      '=anchor apple generic and certificate leaf[subject.OU] = "8DVJD3J343" and certificate leaf[subject.CN] = "Developer ID Application: Aglit AI, Inc. (8DVJD3J343)"', helper],
+      this.root, stable, 15000);
+    const dataPath = '/System/Volumes/Data';
+    const destinations = [this.root, destination, dataPath];
+    const initial = await Promise.all(destinations.map(directory => fs.promises.stat(directory)));
+    if (!initial.every(item => item.isDirectory() && Number.isSafeInteger(item.dev) && Number.isSafeInteger(item.ino)) ||
+        initial.some(item => item.dev !== initial[2].dev)) throw new Error('Mini computer setup requires storage on this Mac’s startup Data volume');
+    const volume = async (mount: '/' | '/System/Volumes/Data') => {
+      const plist = await this.command('/usr/sbin/diskutil', ['info', '-plist', mount], this.root, stable, 15000);
+      const json = await this.command('/usr/bin/plutil', ['-convert', 'json', '-o', '-', '-'], this.root, stable, 15000, Buffer.from(plist));
+      let value: { [key: string]: unknown };
+      try { value = JSON.parse(json); } catch { throw new Error('Native startup volume metadata unavailable'); }
+      if (!value || typeof value !== 'object' || Array.isArray(value) || value.MountPoint !== mount ||
+          value.FilesystemType !== 'apfs' || value.Internal !== true || value.Bootable !== true ||
+          (mount === dataPath && value.Writable !== true) ||
+          typeof value.APFSVolumeGroupID !== 'string' || !/^[0-9A-Fa-f]{8}(?:-[0-9A-Fa-f]{4}){3}-[0-9A-Fa-f]{12}$/.test(value.APFSVolumeGroupID) ||
+          typeof value.APFSContainerReference !== 'string' || !/^disk[0-9]+$/.test(value.APFSContainerReference))
+        throw new Error('Native startup volume metadata unavailable');
+      return { group: value.APFSVolumeGroupID, container: value.APFSContainerReference };
+    };
+    const boot = await volume('/'); const data = await volume(dataPath);
+    if (boot.group !== data.group || boot.container !== data.container)
+      throw new Error('Mini computer storage does not match this Mac’s startup volume');
+    // Query the admitted destination itself so a Data-volume quota cannot be
+    // confused with capacity available to another APFS volume in the group.
+    const raw = await this.command(helper, ['--important-capacity', destination], this.root, stable, 15000, undefined, undefined,
+      { maxBytes: 32, trim: false });
+    if (!/^(?:0|[1-9][0-9]{0,15})\n$/.test(raw)) throw new Error('Native storage capacity response unavailable');
+    const available = Number(raw.slice(0, -1));
+    if (!Number.isSafeInteger(available) || available < 0) throw new Error('Native storage capacity response unavailable');
+    const current = await Promise.all(destinations.map(directory => fs.promises.stat(directory)));
+    if (current.some((item, index) => item.dev !== initial[index].dev || item.ino !== initial[index].ino))
+      throw new Error('Native mini computer storage volume changed');
+    await stable();
+    return available;
+  }
   protected async download(catalog: CustomerMacFactoryMaterial, file: string, live: () => Promise<void>, vmId: string) {
     const archive = catalog.archive as CustomerMacFactoryMaterial['archive'] & { url?: string };
     if (typeof archive.url !== 'string') throw new Error('Normal customer setup requires a qualified publisher archive');
+    const available = await this.importantUsageCapacity(path.dirname(file), live);
+    if (available < catalog.archive.bytes + catalog.image.diskBytes + 16 * 1024 ** 3)
+      throw new Error('Free more space before setting up your mini computer');
     await live(); const signal = AbortSignal.any([this.signal, AbortSignal.timeout(3600000)]);
     const response = await fetch(archive.url, { redirect: 'error', credentials: 'omit', signal });
     if (!response.ok || !response.body || (response.headers.get('content-encoding') ?? 'identity') !== 'identity' ||
         (response.headers.has('content-length') && response.headers.get('content-length') !== String(catalog.archive.bytes))) {
       await response.body?.cancel(); throw new Error('Verified mini computer download unavailable');
-    }
-    const space = await fs.promises.statfs(this.root); const available = space.bavail * space.bsize;
-    if (!Number.isSafeInteger(available) || available < catalog.archive.bytes + catalog.image.diskBytes + 16 * 1024 ** 3) {
-      await response.body.cancel(); throw new Error('Free more space before setting up your mini computer');
     }
     let bytes = 0; let reported = 0; const hash = createHash('sha256');
     await pipeline(Readable.fromWeb(response.body as never), new Transform({ transform: (chunk, _encoding, callback) => {

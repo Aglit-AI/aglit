@@ -18,6 +18,12 @@ environment remain compatible. TypeScript and the assembled guest programs
 passed bounded syntax checks. These observations do not establish a completed
 customer installation, account login, native permission setup or browser action.
 
+The ordinary Mac setup source uses the signed native helper's important-usage
+estimate after startup-volume admission, retaining the complete archive/disk plus
+16 GiB requirement. See [customer Mac storage capacity](customer-mac-storage-capacity.md)
+for the measured distinction from immediate free space and the separate unchanged
+factory qualification reserve.
+
 ### Latest artifact state — October 14, 2026
 
 This supersedes artifact-availability statements in the historical checkpoints
