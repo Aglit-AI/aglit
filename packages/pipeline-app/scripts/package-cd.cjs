@@ -77,13 +77,19 @@ function manifest(directory, packagePath, buildScript) {
 function releaseDocumentation(file) {
   // Package Markdown may be a shipped prompt or skill. Only established
   // guidance roots and conventional package-root documents are nonshipping.
-  return /^(?:docs|skills|\.agents)\//.test(file) || /(?:^|\/)AGENTS\.md$/i.test(file) ||
-    /^(?:packages\/[^/]+\/)?(?:README|CHANGELOG|CONTRIBUTING|LICENSE)(?:\.(?:md|mdx|rst|txt))?$/i.test(file) ||
-    !file.startsWith('packages/') && /\.(?:md|mdx|rst)$/i.test(file);
+  return /^(?:docs|skills|\.agents)\//.test(file) || file === 'AGENTS.md' ||
+    /^(?:packages\/[^/]+\/)?(?:README|CHANGELOG|CONTRIBUTING|LICENSE)(?:\.(?:md|mdx|rst|txt))?$/i.test(file);
 }
 function affected(directory, packagePath, previous, current, extraInputs = [], rootScriptScope = 'all') {
   if (!previous) return true;
-  const changed = git(directory, ['diff', '--name-only', previous, current]).split('\n').filter(file => file && !releaseDocumentation(file));
+  const bytes = execFileSync('git', ['diff', '--no-renames', '--no-ext-diff', '--no-textconv', '--name-only', '-z', previous, current, '--'],
+    { cwd: directory, timeout: 60000, maxBuffer: 8 * 1024 * 1024, stdio: ['ignore', 'pipe', 'pipe'] });
+  if (!bytes.length) return false;
+  if (bytes[bytes.length - 1] !== 0) throw Error('Invalid bounded release path list');
+  let names;
+  try { names = new TextDecoder('utf-8', { fatal: true }).decode(bytes.subarray(0, -1)).split('\0'); }
+  catch { return true; } // Unknown path bytes cannot prove that release inputs are unchanged.
+  const changed = names.filter(file => file && !releaseDocumentation(file));
   if (!changed.length) return false;
   // Read the compared tree rather than the executing checkout's index/HEAD.
   const roots = git(directory, ['ls-tree', '--name-only', `${current}:packages`]).split('\n').filter(name => /^[a-z0-9][a-z0-9-]*$/.test(name));
