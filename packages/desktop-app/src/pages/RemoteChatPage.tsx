@@ -26,6 +26,7 @@ import { Loader2, Monitor, ShieldCheck } from 'lucide-react';
 
 import analyticsService from '../analytics';
 import type { SendMessageAttachmentInput } from '../api/runtime-api';
+import { isCustomerHostGuestView } from '../api/customer-host-transport';
 import { getRuntimeAPI } from '../api/runtime-api';
 import { runtimeAPI } from '../api/runtime-api';
 import {
@@ -299,6 +300,16 @@ const shouldBypassWorkspaceSessionValidation = (): boolean => {
     hostname === 'aglit.app' ||
     hostname.endsWith('.aglit.app');
   const localRoute = useRemoteRouteStore.getState();
+  if (
+    isCustomerHostGuestView() &&
+    localRoute.deviceId === null &&
+    localRoute.view === 'chat' &&
+    Boolean(localRoute.sessionId?.trim())
+  ) {
+    // The connected native guest authenticates this local chat through its SDK.
+    // Its hosted renderer does not use the separate remote-browser session gate.
+    return true;
+  }
   if (
     isElectronDesktopContext() &&
     isLoopbackHost &&
