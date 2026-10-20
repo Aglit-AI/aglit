@@ -29,10 +29,29 @@ function Initialize-ManagedEmployeeRestoreCustody {
 }
 function Assert-ManagedEmployeeNeed($value){if(!$value){throw 'Original managed Windows employee custody unavailable'}}
 function Assert-ManagedEmployeeClosed($value,[string]$keys){Assert-ManagedEmployeeNeed ($null -ne $value -and (@($value.PSObject.Properties.Name|Sort-Object)-join ',') -ceq $keys)}
-function Read-ManagedEmployeeJson([string]$file,[string]$sid,[int]$kind,[string]$expectedSha=''){
- $bytes=[AglitEmployeeRestoreCustody]::Bytes($file,$sid,$kind,4194304)
- if($expectedSha){Assert-ManagedEmployeeNeed ([AglitEmployeeRestoreCustody]::Hash($bytes) -ceq $expectedSha)}
- $text=[Text.UTF8Encoding]::new($false,$true).GetString($bytes);[AglitEmployeeRestoreCustody]::UniqueObjectKeys($text);return ($text|ConvertFrom-Json)
+function Convert-ManagedEmployeeJsonBytes([byte[]]$bytes,[bool]$retained){
+ $text=[Text.UTF8Encoding]::new($false,$true).GetString($bytes)
+ if($text.StartsWith([string][char]0xFEFF,[StringComparison]::Ordinal)){Assert-ManagedEmployeeNeed $retained;$text=$text.Substring(1)}
+ Assert-ManagedEmployeeNeed (!$text.StartsWith([string][char]0xFEFF,[StringComparison]::Ordinal));[AglitEmployeeRestoreCustody]::UniqueObjectKeys($text);return ($text|ConvertFrom-Json)
+}
+function Read-ManagedEmployeeJson([string]$file,[string]$sid,[int]$kind,[string]$expectedSha='',[switch]$RetainedRecoveryMetadata){
+ if(!$RetainedRecoveryMetadata){
+  $bytes=[AglitEmployeeRestoreCustody]::Bytes($file,$sid,$kind,4194304)
+  if($expectedSha){Assert-ManagedEmployeeNeed ([AglitEmployeeRestoreCustody]::Hash($bytes) -ceq $expectedSha)}
+  return Convert-ManagedEmployeeJsonBytes $bytes $false
+ }
+ # Only fixed legacy backup JSON proof slots opt in. Native/request/assets and
+ # generated contracts remain BOM strict. Aux proofs keep their existing native
+ # byte-custody semantics; an observed raw digest is never new signed authority.
+ $root=Join-Path ([Environment]::GetFolderPath('UserProfile')) '.aglit-ai\retired-guests';$parent=Split-Path -Parent $file;$leaf=Split-Path -Leaf $parent
+ Assert-ManagedEmployeeNeed ($kind -eq 0 -and $leaf -cmatch '^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$' -and $parent -ieq (Join-Path $root $leaf) -and (Split-Path -Leaf $file) -cin @('custody-plan.json','retirement-complete.json','verification-complete.json','copy-complete.json','whole-image-copy-complete.json','critical-state-proof.json','external-work-verification-complete.json','common-external-work-verification-complete.json','durable-critical-proof.json'))
+ $lease=[AglitEmployeeRestoreCustody+SourceFile]::new($file,$sid,4194304)
+ try{
+  Assert-ManagedEmployeeNeed ($lease.proof.bytes -ge 1 -and $lease.proof.bytes -le 4194304)
+  $bytes=New-Object byte[] ([int]$lease.proof.bytes);$at=0;while($at -lt $bytes.Length){$count=$lease.stream.Read($bytes,$at,$bytes.Length-$at);Assert-ManagedEmployeeNeed ($count -gt 0);$at+=$count};Assert-ManagedEmployeeNeed ($lease.stream.ReadByte() -eq -1)
+  $rawSha=[AglitEmployeeRestoreCustody]::Hash($bytes);Assert-ManagedEmployeeNeed ($rawSha -ceq $lease.proof.sha256);if($expectedSha){Assert-ManagedEmployeeNeed ($rawSha -ceq $expectedSha)}
+  $lease.Current();$value=Convert-ManagedEmployeeJsonBytes $bytes $true;$lease.Current();return $value
+ }finally{$lease.Dispose()}
 }
 function Set-ManagedEmployeeAdminFile([string]$file,[string]$sid){
  $acl=[Security.AccessControl.FileSecurity]::new();$acl.SetOwner([Security.Principal.SecurityIdentifier]::new('S-1-5-32-544'));$acl.SetAccessRuleProtection($true,$false)
@@ -121,10 +140,10 @@ function Stage-ManagedWindowsEmployeeRestore([string]$operationId,$hostAssets){
   $sourcePins=if($s.adapter -cne 'verified-readonly-image-v1'){@($s.verificationSha256)}else{@($s.imageCopyProofSha256,$s.criticalProofSha256,$s.imageSha256);Assert-ManagedEmployeeNeed (($s.imageBytes -is [int] -or $s.imageBytes -is [long]) -and $s.imageBytes -gt 0 -and $s.imageBytes -le 1TB)}
   if($reset){$sourcePins=@($sourcePins)+@($s.copyProofSha256)}
   foreach($pin in (@($s.retirementSha256,$s.custodyPlanSha256)+$sourcePins)){Assert-ManagedEmployeeNeed ($pin -is [string] -and $pin -cmatch '^[a-f0-9]{64}$')}
-  $home=[Environment]::ExpandEnvironmentVariables((Get-ItemProperty -LiteralPath ('HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\ProfileList\'+$sid)).ProfileImagePath)
-  $backup=Join-Path (Join-Path $home '.aglit-ai\retired-guests') $s.backupDirectoryLeaf;$null=[AglitEmployeeRestoreCustody]::Read($backup,$true,$sid,0,1)
-  $retirement=Read-ManagedEmployeeJson (Join-Path $backup 'retirement-complete.json') $sid 0 $s.retirementSha256
-  $custody=Read-ManagedEmployeeJson (Join-Path $backup 'custody-plan.json') $sid 0 $s.custodyPlanSha256
+  $runtimeProfile=[Environment]::ExpandEnvironmentVariables((Get-ItemProperty -LiteralPath ('HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\ProfileList\'+$sid)).ProfileImagePath)
+  $backup=Join-Path (Join-Path $runtimeProfile '.aglit-ai\retired-guests') $s.backupDirectoryLeaf;$null=[AglitEmployeeRestoreCustody]::Read($backup,$true,$sid,0,1)
+  $retirement=Read-ManagedEmployeeJson (Join-Path $backup 'retirement-complete.json') $sid 0 $s.retirementSha256 -RetainedRecoveryMetadata
+  $custody=Read-ManagedEmployeeJson (Join-Path $backup 'custody-plan.json') $sid 0 $s.custodyPlanSha256 -RetainedRecoveryMetadata
   Assert-ManagedEmployeeNeed ($custody.deviceId -ceq $native.deviceId -and $custody.runtimeSid -ceq $sid -and $custody.vmId -ceq $native.originalVmId -and $custody.physicalUuid.ToLowerInvariant() -ceq $hardware -and $custody.publicKeyFingerprint -ceq $native.publicKeyFingerprint -and $custody.appDirectory -ceq 'AppData\Roaming\Aglit AI')
   Assert-ManagedEmployeeNeed ((Split-Path -Leaf $custody.sourceUserRoot) -ceq $s.originalUserHomeLeaf -and (Split-Path -Leaf (Split-Path -Parent $custody.sourceUserRoot)) -ceq 'Users')
   foreach($name in @('payload.zip','payload.partial.zip','plan.json','staging.pending.json')){Assert-ManagedEmployeeNeed (!(Test-Path -LiteralPath (Join-Path $op $name)))}
@@ -150,9 +169,9 @@ function Stage-ManagedWindowsEmployeeRestore([string]$operationId,$hostAssets){
    foreach($pin in $critical){$evidence=@($imageProjection.criticalProof.files|Where-Object {$_.name -ceq $pin.name});Assert-ManagedEmployeeNeed ($evidence.Count -eq 1 -and $evidence[0].sha256 -ceq $pin.sha256 -and $evidence[0].bytes -eq $pin.bytes)}
    $imageProjection.native.Current();$imageProjection.backing.Current()
   }else{
-  $verification=Read-ManagedEmployeeJson (Join-Path $backup 'verification-complete.json') $sid 0 $s.verificationSha256
+  $verification=Read-ManagedEmployeeJson (Join-Path $backup 'verification-complete.json') $sid 0 $s.verificationSha256 -RetainedRecoveryMetadata
   if($reset){
-   $copy=Read-ManagedEmployeeJson (Join-Path $backup 'copy-complete.json') $sid 0 $s.copyProofSha256
+   $copy=Read-ManagedEmployeeJson (Join-Path $backup 'copy-complete.json') $sid 0 $s.copyProofSha256 -RetainedRecoveryMetadata
    Assert-ManagedEmployeeNeed ($custody.kind -ceq 'aglit-standard-offline-custody-plan-v1' -and $custody.sourceReadOnly -eq $true -and $copy.kind -ceq 'aglit-original-windows-standard-offline-custody-copy-complete-v1' -and $copy.phase -ceq 'complete' -and $copy.sourceReadOnly -eq $true -and $copy.hostRebooted -eq $false -and $copy.backupPath -ieq $backup)
    Assert-ManagedEmployeeNeed ($retirement.kind -ceq 'aglit-original-windows-verified-backup-retirement-complete-v1' -and $retirement.deviceId -ceq $native.deviceId -and $retirement.vmId -ceq $native.originalVmId -and $retirement.physicalUuid -ieq $hardware -and $retirement.runtimeSid -ceq $sid -and $retirement.backupPath -ieq $backup -and $retirement.shutdownForced -eq $false -and $retirement.hostRebooted -eq $false)
    foreach($field in @('durableDatabaseAndWalPreserved','registeredIdentityPreserved','originalVmRemoved','originalSoleDiskRemoved','sourceDismounted','privateBackupAclProtected','enrollmentRecordRetainedForNormalFreshProvisioning')){Assert-ManagedEmployeeNeed ($retirement.$field -eq $true)}
@@ -165,7 +184,7 @@ function Stage-ManagedWindowsEmployeeRestore([string]$operationId,$hostAssets){
    $manifestLease=[AglitEmployeeRestoreCustody+SourceFile]::new((Join-Path $backup $manifest.name),$sid,268435456)
    try{
    Assert-ManagedEmployeeNeed ($manifestLease.proof.sha256 -ceq $manifest.sha256)
-   if($manifest.name -ceq 'verified-file-hashes.jsonl'){Assert-ManagedEmployeeNeed ($verification.manifestSha256 -ceq $manifest.sha256 -and $verification.files -eq $manifest.files -and $verification.bytes -eq $manifest.bytes)}else{$evidenceName=if($manifest.name -ceq 'external-work-file-hashes.jsonl'){'external-work-verification-complete.json'}else{'common-external-work-verification-complete.json'};$evidence=Read-ManagedEmployeeJson (Join-Path $backup $evidenceName) $sid 0;Assert-ManagedEmployeeNeed ($evidence.allIncludedRegularFilesExactSha256 -eq $true -and $evidence.sourceReadOnly -eq $true -and $evidence.manifestSha256 -ceq $manifest.sha256 -and $evidence.files -eq $manifest.files -and $evidence.bytes -eq $manifest.bytes)}
+   if($manifest.name -ceq 'verified-file-hashes.jsonl'){Assert-ManagedEmployeeNeed ($verification.manifestSha256 -ceq $manifest.sha256 -and $verification.files -eq $manifest.files -and $verification.bytes -eq $manifest.bytes)}else{$evidenceName=if($manifest.name -ceq 'external-work-file-hashes.jsonl'){'external-work-verification-complete.json'}else{'common-external-work-verification-complete.json'};$evidence=Read-ManagedEmployeeJson (Join-Path $backup $evidenceName) $sid 0 -RetainedRecoveryMetadata;Assert-ManagedEmployeeNeed ($evidence.allIncludedRegularFilesExactSha256 -eq $true -and $evidence.sourceReadOnly -eq $true -and $evidence.manifestSha256 -ceq $manifest.sha256 -and $evidence.files -eq $manifest.files -and $evidence.bytes -eq $manifest.bytes)}
    $count=0L;$bytes=0L;$reader=[IO.StreamReader]::new($manifestLease.stream,[Text.UTF8Encoding]::new($false,$true),$false,65536,$true)
    try{while($null -ne ($line=$reader.ReadLine())){Assert-ManagedEmployeeNeed ($line.Length -le 32768 -and $line.Length -gt 0);[AglitEmployeeRestoreCustody]::UniqueObjectKeys($line);$row=$line|ConvertFrom-Json
     $keys=if(!$reset -and $manifest.name -ceq 'verified-file-hashes.jsonl'){'bytes,path,sha256,sourceHashMethod'}else{'bytes,path,sha256'};Assert-ManagedEmployeeClosed $row $keys
@@ -184,7 +203,7 @@ function Stage-ManagedWindowsEmployeeRestore([string]$operationId,$hostAssets){
   }
   Assert-ManagedEmployeeNeed ($critical.Count -eq 4 -and @($critical.name|Sort-Object -Unique).Count -eq 4)
   foreach($pin in $critical){$evidence=@($verification.criticalFiles|Where-Object {$_.path -ceq ('user/AppData/Roaming/Aglit AI/'+$pin.name)});Assert-ManagedEmployeeNeed ($evidence.Count -eq 1 -and $evidence[0].sha256 -ceq $pin.sha256 -and $evidence[0].bytes -eq $pin.bytes)}
-  if(!$reset){$criticalProof=Read-ManagedEmployeeJson (Join-Path $backup 'durable-critical-proof.json') $sid 0;Assert-ManagedEmployeeNeed ($criticalProof.normalGuestShutdownPrecededCopy -eq $true -and $criticalProof.sqliteDatabaseAndWalAndShmCopiedTogether -eq $true -and $criticalProof.sourceAndDestinationCriticalContentMatch -eq $true)}
+  if(!$reset){$criticalProof=Read-ManagedEmployeeJson (Join-Path $backup 'durable-critical-proof.json') $sid 0 -RetainedRecoveryMetadata;Assert-ManagedEmployeeNeed ($criticalProof.normalGuestShutdownPrecededCopy -eq $true -and $criticalProof.sqliteDatabaseAndWalAndShmCopiedTogether -eq $true -and $criticalProof.sourceAndDestinationCriticalContentMatch -eq $true)}
   }
   # All requests, native/registry/custody inputs and destination classes were admitted before staging effects.
   foreach($name in @('payload.zip','payload.partial.zip','plan.json','staging.pending.json')){Assert-ManagedEmployeeNeed (!(Test-Path -LiteralPath (Join-Path $op $name)))}
