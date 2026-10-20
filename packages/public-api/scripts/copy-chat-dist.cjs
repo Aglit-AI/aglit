@@ -362,9 +362,11 @@ function retainRecentVersionedAssets(previousOutputDir, nextOutputDir) {
 const publicBundleIsFresh =
   !args.has('--dev') && Boolean(getPublicDistIndex()) &&
   validateRemoteAccessAssetRefs(targetDir, true) && !isBundleStale(getPublicDistIndex());
+// Production uses Nx source hashes (including shared UI inputs), never mtime freshness.
+// The persistent Nx cache restores unchanged output without recompiling.
 const shouldBuildDesktopBundle =
   !shouldSkipBuild &&
-  (shouldForceBuild ||
+  (!args.has('--dev') || shouldForceBuild ||
     shouldForceProductionBuild ||
     (!publicBundleIsFresh && (!hasUsableDesktopBundle() || isDesktopBundleStale())));
 
@@ -428,7 +430,7 @@ if (shouldBuildDesktopBundle) {
   }
   if (isolatedDesktopBuildDir) {
     cpSync(path.join(repoRoot, 'packages/desktop-app/dist-remote-access'), isolatedDesktopBuildDir,
-      { recursive: true });
+      { recursive: true, mode: constants.COPYFILE_FICLONE });
   }
 } else if (shouldSkipBuild) {
   console.log('[copy-chat-dist] Skipping desktop chat build (AGLIT_SKIP_DESKTOP_CHAT_BUILD=1)');
