@@ -10,6 +10,26 @@ const macHostInputPaths = new Set([
   'AGLIT_CUSTOMER_MAC_FACTORY_BUNDLE_MANIFEST', 'AGLIT_CUSTOMER_RESTORE_HELPER_MANIFEST',
   'AGLIT_CUSTOMER_GUEST_RELEASE_TRUST',
 ]);
+function validateMacHostSetting(key, value) {
+  if (typeof value !== 'string' || value.length > 32768 || /[\0\r\n]/.test(value)) throw Error('Invalid public Mac Host setting');
+  if (macHostInputPaths.has(key)) {
+    if (value.length > 4096 || !path.isAbsolute(value) || path.resolve(value) !== value) throw Error('Invalid public Mac Host input path');
+  } else if (key === 'APPLE_NOTARY_PROFILE') {
+    if (!/^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/.test(value)) throw Error('Invalid public Mac Host notary profile name');
+  } else if (key === 'CSC_NAME') {
+    if (!['Aglit AI, Inc. (8DVJD3J343)', 'Developer ID Application: Aglit AI, Inc. (8DVJD3J343)'].includes(value)) throw Error('Invalid public Mac Host signer name');
+  } else throw Error('Unsupported public Mac Host setting');
+}
+function addCallerMacHostSettings(environment) {
+  for (const key of [...macHostInputPaths, 'APPLE_NOTARY_PROFILE', 'CSC_NAME']) {
+    const value = process.env[key];
+    if (value === undefined) continue;
+    validateMacHostSetting(key, value);
+    if (Object.hasOwn(environment, key) && environment[key] !== value) throw Error('Caller Mac Host setting conflicts with the retained definition; preserve it for inspection');
+    environment[key] = value;
+  }
+  return environment;
+}
 const stamp = stat => [stat.dev, stat.ino, stat.uid, stat.mode, stat.nlink, stat.size, stat.mtimeMs, stat.ctimeMs].join(':');
 function stoppedMacAgent(domain, label) {
   try { execFileSync('/bin/launchctl', ['print', `${domain}/${label}`], { stdio: 'ignore', timeout: 10000 }); }
@@ -34,7 +54,7 @@ function previousMacEnvironment(plist, label, file, config) {
   try { named = fs.lstatSync(plist); }
   catch (error) {
     if (error.code !== 'ENOENT') throw Error('Existing Package CD definition unavailable');
-    return { environment, verify() {
+    return { environment: addCallerMacHostSettings(environment), verify() {
       verifyParent();
       try { fs.lstatSync(plist); }
       catch (error) { if (error.code === 'ENOENT') return; throw Error('Package CD definition state unavailable'); }
@@ -72,18 +92,12 @@ function previousMacEnvironment(plist, label, file, config) {
     for (const [key, value] of Object.entries(previous.EnvironmentVariables)) {
       if (typeof value !== 'string' || value.length > 32768 || /[\0\r\n]/.test(value)) throw Error('environment');
       if (key === 'PATH') continue; // The current caller PATH remains authoritative.
-      if (macHostInputPaths.has(key)) {
-        if (value.length > 4096 || !path.isAbsolute(value) || path.resolve(value) !== value) throw Error('environment');
-      } else if (key === 'AGLIT_PACKAGE_CD_BYPASS_MEMORY_LIMITS') {
+      if (key === 'AGLIT_PACKAGE_CD_BYPASS_MEMORY_LIMITS') {
         if (!['0', '1'].includes(value)) throw Error('environment');
-      } else if (key === 'APPLE_NOTARY_PROFILE') {
-        if (!/^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/.test(value)) throw Error('environment');
-      } else if (key === 'CSC_NAME') {
-        if (!['Aglit AI, Inc. (8DVJD3J343)', 'Developer ID Application: Aglit AI, Inc. (8DVJD3J343)'].includes(value)) throw Error('environment');
-      } else throw Error('environment');
+      } else validateMacHostSetting(key, value);
       environment[key] = value;
     }
-    return { environment, verify, close() { fs.closeSync(descriptor); } };
+    return { environment: addCallerMacHostSettings(environment), verify, close() { fs.closeSync(descriptor); } };
   } catch {
     if (descriptor !== undefined) fs.closeSync(descriptor);
     throw Error('Existing Package CD definition, config binding or public environment is unsupported; preserve it for inspection');
