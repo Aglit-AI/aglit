@@ -183,7 +183,7 @@ async function startController() {
     owner:'sid' in originalPrincipal?{sid:originalPrincipal.sid,hostBinding:originalPrincipal.hostBinding}:{uid:originalPrincipal.uid,hostBinding:originalPrincipal.hostBinding,installationId:originalPrincipal.installationId},
     assertCleanup:async()=>{if(setup&&'assertDownloadCleanup' in setup)await setup.assertDownloadCleanup();},
     read:async(since,producerSourceCommit,viewer)=>{if(!setup)throw Error('Actual fresh customer setup required');return setup.readDownloadObservation(since,producerSourceCommit,viewer);}});
-  const nativeSdk=mountCustomerHostSdk({window:()=>window,assertOwner:assertHostOwner,audit:bridgeAudit,observeResponse:downloadObserver.response,identity:adopted?chatIdentity:undefined,
+  const nativeSdk=mountCustomerHostSdk({profile:app.getPath('userData'),window:()=>window,assertOwner:assertHostOwner,audit:bridgeAudit,observeResponse:downloadObserver.response,identity:adopted?chatIdentity:undefined,
     recover:async()=>{managedRecovery?.retry();},
     connect:managed?async()=>{
       if(!managedRecovery||managedRecovery.wanted()||updating||closing||quitting||window.isDestroyed())throw new Error('Original disconnected managed viewer required');
