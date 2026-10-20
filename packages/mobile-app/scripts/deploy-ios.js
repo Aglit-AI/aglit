@@ -1134,7 +1134,7 @@ function buildArchiveCommand(archivePath, signingConfig, mode, derived) {
     process.env.ENTRY_FILE || path.join(__dirname, '..', 'index.js')
   );
   const commonArgs = xcodebuildCommand(`archive \
-      ${process.env.AGLIT_IOS_PROJECT_ARCHIVE === '1' ? '-project AglitAI.xcodeproj -target AglitAI' : `-workspace ${WORKSPACE} -scheme ${SCHEME}`} \
+      ${process.env.AGLIT_IOS_PROJECT_ARCHIVE === '1' ? `-project AglitAI.xcodeproj -scheme ${SCHEME} -destination 'generic/platform=iOS'` : `-workspace ${WORKSPACE} -scheme ${SCHEME}`} \
       -configuration Release \
       -archivePath ${quotedArchivePath} \
       ${process.env.AGLIT_IOS_PROJECT_ARCHIVE === '1' ? projectArchiveBuildPaths(derived) : `-derivedDataPath ${quoteShellArg(derived)}`} \

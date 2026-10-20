@@ -42,6 +42,10 @@ resource hash. A missing cache keeps ordinary compilation behavior; an invalid
 or mismatching cache fails before compilation instead of silently using old
 resources.
 
+The device-project archive selects the shared app scheme and the generic iOS device
+destination explicitly. Xcode requires a scheme with an archive path; the dependency
+prebuild still uses its direct Pods target.
+
 The compiler lock covers preparation, the device-project archive and restoration.
 Only the three resource-generated native project/plist files are temporarily
 changed. After the archive, its actual image and launch resources must match the
