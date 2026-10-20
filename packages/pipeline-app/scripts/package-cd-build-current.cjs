@@ -11,12 +11,13 @@ const storage = require('./package-cd-storage.cjs');
 const git = (directory, args) => execFileSync('git', args, {cwd:directory,encoding:'utf8',timeout:60000,maxBuffer:8*1024*1024,stdio:['ignore','pipe','pipe'],env:{...process.env,GIT_TERMINAL_PROMPT:'0'}}).trim();
 const digest = bytes => createHash('sha256').update(bytes).digest('hex');
 const originalFile = (config, target) => path.join(config.stateDirectory, target.id + '.json');
+const productionPlan = stages => JSON.stringify(stages) === JSON.stringify(['default']) || JSON.stringify(stages) === JSON.stringify(['default','verify-production']);
 function supported(config, target) {
   return process.platform === 'darwin' && config.branch === 'master' && config.report?.key === 'package-cd:agle' &&
     (!target.platform || target.platform === 'darwin') &&
     (target.package === 'packages/desktop-app' && (target.buildScript ?? 'build') === 'build' && JSON.stringify(target.stages) === JSON.stringify(['canary','verify-canary','default','verify-production']) ||
-      target.package === 'packages/public-api' && ['build','build:raw'].includes(target.buildScript ?? 'build') && JSON.stringify(target.stages) === JSON.stringify(['default']) ||
-      target.id === 'web-app' && target.package === 'packages/web-app' && (target.buildScript ?? 'build') === 'build' && JSON.stringify(target.stages) === JSON.stringify(['default']));
+      target.package === 'packages/public-api' && ['build','build:raw'].includes(target.buildScript ?? 'build') && productionPlan(target.stages) ||
+      target.id === 'web-app' && target.package === 'packages/web-app' && (target.buildScript ?? 'build') === 'build' && productionPlan(target.stages));
 }
 function privateDirectory(directory) {
   const stat = fs.lstatSync(directory);
@@ -157,6 +158,17 @@ function createBuildJournal(stateDirectory, readOnly = false) {
         database.prepare("UPDATE attempts SET request_id=?,request_bytes=?,status='preparing',reason=NULL WHERE target_id=?").run(request.requestId,JSON.stringify(request),request.targetId);
         database.prepare('INSERT INTO execution_generations VALUES (?, ?, NULL)').run(request.requestId,request.targetId);
         return record(request.targetId);
+      });
+    },
+    completedStagePlan(targetId) {
+      const saved=database.prepare("SELECT record_bytes FROM attempt_events WHERE target_id=? AND kind='completed-stage-plan-adopted' ORDER BY sequence DESC LIMIT 1").get(targetId);
+      return saved && JSON.parse(saved.record_bytes);
+    },
+    adoptStagePlan(previous,event,assertUnchanged) {
+      return transaction(()=>{
+        if(JSON.stringify(record(previous.target_id))!==JSON.stringify(previous) || previous.status!=='completed' || this.completedStagePlan(previous.target_id))throw Error('Original completed build plan changed');
+        assertUnchanged();
+        database.prepare('INSERT INTO attempt_events (target_id,occurred_at,kind,record_bytes) VALUES (?,?,?,?)').run(previous.target_id,new Date().toISOString(),'completed-stage-plan-adopted',JSON.stringify(event));
       });
     },
     selectSource(targetId, sourceCommit,requestId) {
@@ -341,13 +353,100 @@ async function admitLatestSuccessor({config,target,journal,signature,recoveryJou
 function reconcileBuild(target,journal) {
   if (journal.get(target.id)?.status === 'preparing') journal.finish(target.id,'blocked','interrupted');
 }
+const completedPlanKeys=['version','targetId','requestId','recordSha256','requestSha256','fromSignature','toSignature','sourceCommit','completedAt','stateFile','archiveFile','stateSha256','nativeClosure'];
+const instant=value=>typeof value==='string'&&Number.isFinite(Date.parse(value));
+function planSignature(config,target) {
+  const buildScript=target.buildScript??'build',scope=target.rootScriptScope??'all';
+  return JSON.stringify([target.package,path.resolve(target.directory),config.branch,target.stages,target.inputs||[],...(buildScript==='build'?[]:[buildScript]),...(scope==='all'?[]:[{rootScriptScope:scope}])]);
+}
+function completedPlanTarget(config,target) {
+  return supported(config,target) && ['packages/public-api','packages/web-app'].includes(target.package) && JSON.stringify(target.stages)===JSON.stringify(['default','verify-production']);
+}
+function closedCompletion(proof,target,source,completedAt) {
+  return proof?.owner===path.posix.basename(target.package) && proof.target_id===target.id && proof.status==='closed' && proof.exit_signal===null &&
+    (proof.target_source_commit??proof.source_commit)===source && instant(proof.created_at) && instant(proof.finished_at) &&
+    Date.parse(proof.created_at)<=Date.parse(completedAt) && Date.parse(completedAt)<=Date.parse(proof.finished_at) &&
+    Number.isSafeInteger(proof.worker_pid) && proof.worker_pid>1 && typeof proof.worker_birth==='string' && proof.worker_birth.length>0;
+}
+function completedPlanState(state,current,config,target) {
+  return state && state.id===target.id && state.package===target.package && state.phase==='idle' && /^[a-f0-9]{40}$/.test(state.sha||'') && state.sha===state.deployedSha &&
+    JSON.stringify(state.completedStages)===JSON.stringify(['default']) && state.signature===planSignature(config,{...current.target,stages:['default']}) &&
+    instant(state.startedAt) && instant(state.completedAt) && Date.parse(state.startedAt)<=Date.parse(state.completedAt) &&
+    state.legacyPublicationSettlement===undefined && state.legacyStageMigrationRequired===undefined && state.capacityBeforeFetch!==true &&
+    (state.recovery===undefined || state.recovery?.status==='completed' && instant(state.recovery.completedAt) && Date.parse(state.recovery.completedAt)>=Date.parse(state.completedAt));
+}
+function validCompletedStagePlan(config,target,current,signature,event) {
+  if(!event || !completedPlanTarget(config,target) || current.record?.status!=='completed')return false;
+  if(!event || typeof event!=='object' || Array.isArray(event) || Object.keys(event).sort().join(',')!==[...completedPlanKeys].sort().join(','))throw Error('Closed completed-plan evidence required');
+  const attempt=paths(config,target,current.request),archiveFile=path.join(attempt.root,'completed-stage-plans',event.stateSha256+'.json');
+  if(event.version!==1 || event.targetId!==target.id || event.requestId!==current.request.requestId || event.recordSha256!==digest(Buffer.from(JSON.stringify(current.record))) ||
+      event.requestSha256!==digest(Buffer.from(current.record.request_bytes)) || event.fromSignature!==current.record.signature || event.toSignature!==signature ||
+      event.fromSignature!==planSignature(config,{...target,stages:['default']}) || event.toSignature!==planSignature(config,target) ||
+      !/^[a-f0-9]{64}$/.test(event.stateSha256||'') || event.stateFile!==current.stateFile || event.archiveFile!==archiveFile ||
+      !closedCompletion(event.nativeClosure,target,event.sourceCommit,event.completedAt))throw Error('Original completed-plan binding changed');
+  privateDirectory(path.dirname(archiveFile));
+  const bytes=privateStateBytes(archiveFile),state=JSON.parse(bytes);
+  if(digest(bytes)!==event.stateSha256 || !completedPlanState(state,current,config,target) || state.sha!==event.sourceCommit || state.completedAt!==event.completedAt)throw Error('Archived completed-plan state changed');
+  return true;
+}
+/** An append-only authorization for one known plan extension. The original
+ * intent, retained failure, completed state and journal row are never rewritten;
+ * normal release admission must still build the newest source under the new plan. */
+async function adoptCompletedStagePlan({config,target,journal,signatureFor,recoveryJournal,assertClosedTargetSource}) {
+  if(!completedPlanTarget(config,target))return false;
+  const current=context(config,target,journal),record=current.record;
+  if(!record)return false;
+  if(typeof signatureFor!=='function')throw Error('Canonical completed-plan signature required');
+  const signature=signatureFor(target);
+  if(signature!==planSignature(config,target))throw Error('Completed-plan signature definition changed');
+  if(record.signature===signature)return false;
+  if(validCompletedStagePlan(config,target,current,signature,journal.completedStagePlan(target.id)))return false;
+  if(record.status!=='completed' || record.signature!==signatureFor({...target,stages:['default']}) || !recoveryJournal || typeof assertClosedTargetSource!=='function')throw Error('Only a naturally completed original production plan may be extended');
+  assertActive(config,target,journal,record.signature);
+  const bytes=privateStateBytes(current.stateFile),state=JSON.parse(bytes),stateSha256=digest(bytes);
+  if(!completedPlanState(state,current,config,target))throw Error('Original idle default-stage completion required; preserve pending work');
+  const localGit=args=>execFileSync('git',['--no-optional-locks','-c','core.fsmonitor=false','-c','core.commitGraph=false',...args],{cwd:current.target.directory,encoding:'utf8',timeout:5000,maxBuffer:2*1024*1024,stdio:['ignore','pipe','pipe'],env:{...process.env,GIT_OPTIONAL_LOCKS:'0',GIT_NO_LAZY_FETCH:'1',GIT_NO_REPLACE_OBJECTS:'1',GIT_TERMINAL_PROMPT:'0'}}).trim();
+  const source=()=>{
+    ownedRepository(current.target.directory);
+    if(localGit(['rev-parse','--show-toplevel'])!==current.target.directory || localGit(['rev-parse','HEAD'])!==state.sha || localGit(['status','--porcelain','--untracked-files=normal']))throw Error('Completed production source changed');
+    if(!/^[a-f0-9]{40}$/.test(current.executionSource||''))throw Error('Original completed build execution source required');
+    localGit(['merge-base','--is-ancestor',current.executionSource,state.sha]);
+  };
+  const assertFiles=()=>{
+    if(digest(privateStateBytes(current.stateFile))!==stateSha256 || digest(originalBytes(config,target))!==record.original_digest || retainedFiles(target)!==record.retained_files ||
+        recoveryJournal.unresolved(target.id) || recoveryJournal.deferred(target.id))throw Error('Completed production occurrence or recovery changed');
+  };
+  const nativeProof=async()=>{
+    const proof=await assertClosedTargetSource(state.sha,target.id,state.completedAt);
+    if(!closedCompletion(proof,target,state.sha,state.completedAt))throw Error('Exact naturally closed production target/source/completion required');
+    return proof;
+  };
+  source();assertFiles();const proof=await nativeProof();
+  storage.assertCapacity(storage.configuration(target.directory,config.stateDirectory));
+  const archiveDirectory=path.join(paths(config,target,current.request).root,'completed-stage-plans');
+  privateDirectory(path.dirname(archiveDirectory));
+  try{fs.mkdirSync(archiveDirectory,{mode:0o700});}catch(error){if(error.code!=='EEXIST')throw error;}privateDirectory(archiveDirectory);
+  const archiveFile=path.join(archiveDirectory,stateSha256+'.json');
+  try{
+    const fd=fs.openSync(archiveFile,fs.constants.O_WRONLY|fs.constants.O_CREAT|fs.constants.O_EXCL|(fs.constants.O_NOFOLLOW||0),0o600);
+    try{fs.writeFileSync(fd,bytes);fs.fsyncSync(fd);}finally{fs.closeSync(fd);}
+  }catch(error){if(error.code!=='EEXIST')throw error;}
+  for(const directory of [archiveDirectory,path.dirname(archiveDirectory)]){const fd=fs.openSync(directory,fs.constants.O_RDONLY);try{fs.fsyncSync(fd);}finally{fs.closeSync(fd);}}
+  if(!privateStateBytes(archiveFile).equals(bytes))throw Error('Original completed-plan archive differs');
+  source();assertFiles();if(JSON.stringify(await nativeProof())!==JSON.stringify(proof))throw Error('Completed-plan native closure changed');
+  const event={version:1,targetId:target.id,requestId:current.request.requestId,recordSha256:digest(Buffer.from(JSON.stringify(record))),requestSha256:digest(Buffer.from(record.request_bytes)),
+    fromSignature:record.signature,toSignature:signature,sourceCommit:state.sha,completedAt:state.completedAt,stateFile:current.stateFile,archiveFile,stateSha256,nativeClosure:proof};
+  journal.adoptStagePlan(record,event,()=>{assertFiles();if(!privateStateBytes(archiveFile).equals(bytes))throw Error('Completed-plan archive changed');});
+  if(!validCompletedStagePlan(config,target,context(config,target,journal),signature,journal.completedStagePlan(target.id)))throw Error('Completed-plan admission readback changed');
+  return true;
+}
 function assertActive(config,target,journal,signature) {
   const current = context(config,target,journal), record=current.record;
   if (!record || !['active','completed'].includes(record.status)) return current;
   ownedRepository(target.directory);
-  if (record.retained_files !== retainedFiles(target) || record.signature !== signature || digest(originalBytes(config,target)) !== record.original_digest) throw Error('Retained occurrence or build configuration changed');
+  if (record.retained_files !== retainedFiles(target) || record.signature !== signature && !validCompletedStagePlan(config,target,current,signature,journal.completedStagePlan(target.id)) || digest(originalBytes(config,target)) !== record.original_digest) throw Error('Retained occurrence or build configuration changed');
   if (git(target.directory,['rev-parse','HEAD']) !== current.request.sourceCommit) throw Error('Retained source checkout changed');
   if (record.status === 'active' && git(current.target.directory,['rev-parse','HEAD']) !== current.executionSource) throw Error('Admitted build source changed');
   return current;
 }
-module.exports={supported,observeMaster,createBuildJournal,context,admitBuild,admitLatestSuccessor,reconcileBuild,assertActive};
+module.exports={supported,observeMaster,createBuildJournal,context,admitBuild,admitLatestSuccessor,reconcileBuild,assertActive,adoptCompletedStagePlan};
