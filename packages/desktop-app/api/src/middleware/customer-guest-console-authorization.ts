@@ -1,3 +1,4 @@
+import { isOwnedToolResult } from './canonical-tool-result-read-scope';
 import { bindCustomerGuestConsoleReceipt } from '../services/sdk/customer-guest-console-principal';
 import { readCustomerGuestAideEvidence, type CustomerGuestAideEvidence } from './customer-guest-aide-evidence';
 export { customerGuestConsoleReceipt } from '../services/sdk/customer-guest-console-principal';
@@ -100,6 +101,8 @@ export async function admitCustomerGuestConsole(req:Request,res:Response,operati
     }catch{return false;}
   };
   const sessions=new Set<string>();
+  const transportSessions=new Set<string>();
+  const toolResultReads=new Set<string>();
   const sources:Record<string,unknown>[]=[params,req.query];
   if(req.body!==undefined){
     if(!req.body||typeof req.body!=='object'||Array.isArray(req.body))throw Error('Closed guest operation body required');
@@ -155,6 +158,8 @@ export async function admitCustomerGuestConsole(req:Request,res:Response,operati
         (managed ? !Object.prototype.hasOwnProperty.call(TOOL_SCHEMAS,payload.params.name) : !['p1_task','p1_chat','p1_approvals'].includes(payload.params.name))||
         !payload.params.arguments||typeof payload.params.arguments!=='object'||Array.isArray(payload.params.arguments))throw Error('Closed native product tool input required');
     const toolAction=payload.params.arguments.action;
+    const scopedResultRead=!!managed&&payload.params.name==='p1_system'&&toolAction==='view_tool_result';
+    if(scopedResultRead&&!validateGeneratedToolInput(payload.params.name,payload.params.arguments).ok)throw Error('Canonical tool result input required');
     aideEvidenceRead=!!managed&&payload.params.name==='p1_task'&&['get','get_run'].includes(toolAction);
     if(managed&&['p1_task','p1_chat','p1_approvals'].includes(payload.params.name)){
       if(['workspaceId','workspace_id','defaultWorkspaceId','default_workspace_id','_defaultWorkspaceId','strict_workspace_scope'].some(key=>Object.prototype.hasOwnProperty.call(payload.params.arguments,key))||
@@ -200,8 +205,13 @@ export async function admitCustomerGuestConsole(req:Request,res:Response,operati
         if(['sessionId','session_id','conversationSessionId'].includes(key)&&item!==undefined){
           if(transportContext&&item==='hidden')continue;
           if(typeof item!=='string'||!/^[A-Za-z0-9][A-Za-z0-9_-]{0,255}$/.test(item))throw Error('Stored tool chat required');if(!managedDeviceMetrics&&(!delegatedTeamSnapshot||transportContext))sessions.add(item);
+          if(transportContext&&!managedDeviceMetrics)transportSessions.add(item);
         }
-        if(['toolExecutionId','tool_execution_id'].includes(key)&&item!==undefined){if(typeof item!=='string'||!item)throw Error('Stored pending approval required');if(!delegatedTeamSnapshot||transportContext)approvals.add(item);}
+        if(['toolExecutionId','tool_execution_id'].includes(key)&&item!==undefined){
+          if(typeof item!=='string'||!item)throw Error('Stored execution identity required');
+          if(scopedResultRead&&value===payload.params.arguments&&key==='toolExecutionId')toolResultReads.add(item);
+          else if(!delegatedTeamSnapshot||transportContext)approvals.add(item);
+        }
         if(['taskId','task_id','project_id','parent_task_id','clone_from'].includes(key)&&item!==undefined){
           if(typeof item!=='string'||!item)throw Error('Stored task required');
           // Recipient task IDs are authorized by the existing signed employee-task boundary,
@@ -231,6 +241,14 @@ export async function admitCustomerGuestConsole(req:Request,res:Response,operati
       if(sessionId===desktopSessionId&&(nativeConnect||nativeRtc))continue;
       assertCanonicalChatScope({userDataPath:storage.userDataPath,sessionId,
         authorizedAgentId:receipt.agentId,requirePersistedScope:true,authorizedDeviceId:getLocalSessionDeviceId()});
+    }
+    for(const id of toolResultReads){
+      // The transport's one persisted chat remains the authority; a result selector
+      // cannot choose a different chat or grant access by an execution ID alone.
+      const sessionId=[...transportSessions][0];
+      if(!managed||transportSessions.size!==1||sessions.size!==1||!sessions.has(sessionId))throw Error('Original tool result chat required');
+      if(!isOwnedToolResult({userDataPath:storageRoot,agentId:receipt.agentId,
+        sessionId,deviceId,workspaceId:managed.workspaceId,toolExecutionId:id}))approvals.add(id);
     }
     if(['startRemoteCamera','uploadRemoteCameraFrame','stopRemoteCamera'].includes(operationId)){
       if(typeof req.body?.streamId!=='string'||!params.sessionId)throw Error('Original camera stream required');
