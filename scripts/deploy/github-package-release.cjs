@@ -117,6 +117,12 @@ function sourceInspectionInput(source) {
     'packages/types/src/i18n/translations/en.ts',
     'packages/types/src/social-links.ts',
     'packages/public-api/src/worker/team-access-catalog-shared.ts',
+    'packages/desktop-app/src/components/CompanyEmailLoginDialog.tsx',
+    'packages/desktop-app/src/components/chat/multi-chat/MiniChatSettingsPopover.tsx',
+    'packages/desktop-app/src/components/settings/SettingsDialog.tsx',
+    'packages/shared-ui/src/components/UnmanagedEmployeeSetup.tsx',
+    'packages/desktop-app/src/components/aglit/RemoteEmployeeSelector.model.ts',
+    'packages/desktop-app/src/components/settings/TeamAccessSettings.tsx',
   ];
   const owned=Object.fromEntries(paths.map(name=>[name,sourceBlob(source,name,2*1024**2).toString('base64')]));
   const input=JSON.stringify({kind:'aglit-release-inspection-sources-v1',sourceCommit:source,lock:sourceLock(source).toString('base64'),owned});

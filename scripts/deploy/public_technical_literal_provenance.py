@@ -60,6 +60,15 @@ def _packet():
     return packet['rules']
 
 
+def _renderer_member(source_path, member, platform):
+    if (source_path not in ('packages/types/schema/api.openapi.yaml',
+                            'packages/types/src/i18n/translations/en.ts')
+            or platform not in ('mac', 'win') or type(member) is not str):
+        return False
+    root = 'Contents/Resources/app.asar.unpacked/' if platform == 'mac' else 'resources/app.asar.unpacked/'
+    return re.fullmatch(r'dist/assets/[A-Za-z0-9_-]{1,128}\.js', member.removeprefix(root)) is not None
+
+
 def _types_member(source_path, member, platform):
     if platform not in ('mac', 'win') or type(member) is not str:
         return False
@@ -83,7 +92,8 @@ def _contexts(rule, member, platform):
     # property forms. No whitespace wildcard or email/domain-only proof is used.
     match = rule['_context'][rule['matchOffset']:rule['matchOffset'] + rule['matchBytes']]
     yield rule['_context'], rule['matchOffset'], match, 'reviewed-compiled-context'
-    if not _types_member(rule['sourcePath'], member, platform):
+    if not (_types_member(rule['sourcePath'], member, platform)
+            or _renderer_member(rule['sourcePath'], member, platform)):
         return
     variants = [(rule['_snippet'], 'authored-expression')]
     text = rule['sourceSnippet']
@@ -92,6 +102,9 @@ def _contexts(rule, member, platform):
         key, value = property_value.groups()
         variants += [((key + ": '" + value + "'").encode(), 'typescript-single-quoted-property'),
                      ((key + ': ' + json.dumps(value, ensure_ascii=False)).encode(), 'typescript-double-quoted-property')]
+        variants += [((key + ':' + json.dumps(value, ensure_ascii=False)).encode(), 'renderer-double-quoted-property')]
+        if '`' not in value and '${' not in value:
+            variants.append(((key + ':`' + value + '`').encode(), 'renderer-template-property'))
     if rule['role'] in ('schema-sender-email-pattern-example', 'schema-recipient-email-pattern-example'):
         prefix = 'description: '
         if text.startswith(prefix):
@@ -99,6 +112,8 @@ def _contexts(rule, member, platform):
             encoded = json.dumps(value, ensure_ascii=False)
             variants += [((key + ': ' + encoded).encode(), 'typescript-schema-description')
                          for key in ('description', '"description"')]
+            if '`' not in value and '${' not in value:
+                variants.append((('description:`' + value + '`').encode(), 'renderer-schema-description'))
             if "'" not in value:
                 variants.append((('description: ' + "'" + value + "'").encode(), 'typescript-schema-description-single'))
     for context, kind in variants:
@@ -118,7 +133,7 @@ def _member_matches(source_path, member, platform):
     root = 'Contents/Resources/app.asar.unpacked/' if platform == 'mac' else 'resources/app.asar.unpacked/'
     if member == root + 'dist-electron/desktop-app/electron/main.js':
         return True
-    if _types_member(source_path, member, platform):
+    if _types_member(source_path, member, platform) or _renderer_member(source_path, member, platform):
         return True
     if source_path == 'packages/public-api/src/worker/team-access-catalog-shared.ts':
         logical = 'dist-electron/public-api/src/worker/team-access-catalog.js'
@@ -158,9 +173,10 @@ class Provenance:
                     or rule['category'] != category):
                 continue
             for context, offset, match, kind in _contexts(rule, member, platform):
-                if body[start:end] != match:
+                begin = body.find(match, start, end)
+                if begin < 0:
                     continue
-                at = start - offset
+                at = begin - offset
                 if at < 0 or body[at:at + len(context)] != context:
                     continue
                 return {'role': rule['role'], 'sourceCommit': self._source,
@@ -168,6 +184,7 @@ class Provenance:
                         'sourceBlobSha256': self._hashes[rule['sourcePath']],
                         'sourceExpressionSha256': rule['sourceSnippetSha256'],
                         'contextSha256': _sha(context), 'contextFormat': kind,
-                        'matchSha256': digest, 'start': start, 'end': end}
+                        'matchSha256': digest, 'start': start, 'end': end,
+                        'maskStart': begin, 'maskEnd': begin + len(match)}
 
         return None

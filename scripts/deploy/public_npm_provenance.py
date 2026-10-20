@@ -81,6 +81,7 @@ class Provenance:
     MAX_MEMBER = 2 * 1024**3
     MAX_ENTRIES = 150000
     MAX_MANIFEST = 64 * 1024
+    MAX_ENCODED_SOURCE = 2 * 1024**2
 
     def __init__(self, lock_bytes):
         require(type(lock_bytes) is bytes and 0 < len(lock_bytes) <= 4 * 1024**2)
@@ -128,7 +129,7 @@ class Provenance:
             require('sha512-' + base64.b64encode(digest.digest()).decode() == self.sources[key])
             saved.seek(0)
             files, directories, names, aliases = {}, set(), set(), []
-            manifest, archive_root = None, None
+            manifest, archive_root, encoded_wasm = None, None, []
             with tarfile.open(fileobj=saved, mode='r:gz') as archive:
                 for entry in archive:
                     self.entries += 1
@@ -160,7 +161,11 @@ class Provenance:
                     body = archive.extractfile(entry)
                     require(body is not None)
                     member_sha256, seen = hashlib.sha256(), 0
-                    captured = bytearray() if not redundant and relative == 'package.json' and entry.size <= self.MAX_MANIFEST else None
+                    manifest_capture = not redundant and relative == 'package.json' and entry.size <= self.MAX_MANIFEST
+                    wasm_capture = (not redundant and package == '@excalidraw/excalidraw'
+                                    and re.fullmatch(r'dist/(?:dev|prod)/[A-Za-z0-9_-]{1,128}\.js', relative)
+                                    and entry.size <= self.MAX_ENCODED_SOURCE)
+                    captured = bytearray() if manifest_capture or wasm_capture else None
                     with body:
                         while chunk := body.read(1024 * 1024):
                             seen += len(chunk)
@@ -173,8 +178,25 @@ class Provenance:
                         aliases.append((relative, (seen, member_sha256.hexdigest())))
                         require(len(aliases) <= 1024)
                         continue
-                    if captured is not None:
+                    if manifest_capture:
                         manifest = bytes(captured)
+                    if wasm_capture:
+                        for value in re.finditer(rb'(["\'`])([A-Za-z0-9+/]{4096,}={0,2})\1', bytes(captured)):
+                            encoded = value[2]
+                            try:
+                                decoded = base64.b64decode(encoded, validate=True)
+                            except ValueError:
+                                continue
+                            if (not decoded.startswith(b'\0asm\1\0\0\0')
+                                    or base64.b64encode(decoded) != encoded):
+                                continue
+                            encoded_wasm.append({'sourcePath': relative, 'sourceBytes': seen,
+                                                 'sourceSha256': member_sha256.hexdigest(),
+                                                 'encodedBytes': len(encoded),
+                                                 'encodedSha256': hashlib.sha256(encoded).hexdigest(),
+                                                 'decodedBytes': len(decoded),
+                                                 'decodedSha256': hashlib.sha256(decoded).hexdigest()})
+                            require(len(encoded_wasm) <= 32)
                     files[relative] = (seen, member_sha256.hexdigest())
                     for at in range(1, len(parts) - 1):
                         directories.add('/'.join(parts[1:at + 1]))
@@ -184,7 +206,7 @@ class Provenance:
                   'integrity': self.sources[key], 'archiveBytes': size,
                   'archiveSha256': archive_sha256.hexdigest(),
                   'files': files, 'directories': directories, 'packageJson': manifest,
-                  'archiveRoot': archive_root}
+                  'archiveRoot': archive_root, 'encodedWasm': encoded_wasm}
         self.cache[key] = result
         return result
 
@@ -270,8 +292,87 @@ class Provenance:
                     return proof
         return None
 
+    def prove_renderer_public_wasm(self, member, body, start, end, category, platform):
+        root = {'mac': 'Contents/Resources/app.asar.unpacked/',
+                'win': 'resources/app.asar.unpacked/'}.get(platform)
+        if (root is None or type(member) is not str
+                or not re.fullmatch(r'dist/assets/[A-Za-z0-9_-]{1,128}\.js', member.removeprefix(root))
+                or category != 'access-token' or type(body) is not bytes
+                or not 0 < len(body) <= 64 * 1024**2
+                or type(start) is not int or type(end) is not int
+                or not 0 <= start < end <= len(body)):
+            return None
+        for quote in (b'`', b'"', b"'"):
+            begin = body.rfind(quote, max(0, start - self.MAX_ENCODED_SOURCE), start)
+            finish = body.find(quote, end, min(len(body), end + self.MAX_ENCODED_SOURCE))
+            if begin < 0 or finish < end:
+                continue
+            literal = body[begin + 1:finish]
+            if not 4096 <= len(literal) <= self.MAX_ENCODED_SOURCE:
+                continue
+            digest = hashlib.sha256(literal).hexdigest()
+            for key in sorted(self.sources):
+                if key[0] != '@excalidraw/excalidraw':
+                    continue
+                try:
+                    source = self._inventory(*key)
+                except Exception:
+                    raise ProofUnavailable('public-npm-proof-unavailable') from None
+                for public in source['encodedWasm']:
+                    if (public['encodedBytes'], public['encodedSha256']) != (len(literal), digest):
+                        continue
+                    return {name: source[name] for name in ('package', 'version', 'url', 'integrity',
+                                                           'archiveBytes', 'archiveSha256')} | public | {
+                        'role': 'complete-public-excalidraw-wasm-literal',
+                        'sourcePath': source['archiveRoot'] + '/' + public['sourcePath'],
+                        'sourceLockSha256': self.lock_sha256, 'start': start, 'end': end}
+        return None
+
+    def prove_renderer_keyword_table(self, member, body, start, end, category, platform):
+        root = {'mac': 'Contents/Resources/app.asar.unpacked/',
+                'win': 'resources/app.asar.unpacked/'}.get(platform)
+        if (root is None or type(member) is not str
+                or not re.fullmatch(r'dist/assets/[A-Za-z0-9_-]{1,128}\.js', member.removeprefix(root))
+                or category != 'email-address' or type(body) is not bytes
+                or not 0 < len(body) <= 64 * 1024**2
+                or type(start) is not int or type(end) is not int
+                or not 0 <= start < end <= len(body)
+                or ('highlight.js', '11.11.1') not in self.sources):
+            return None
+        for quote in (b'`', b'"', b"'"):
+            begin = body.rfind(quote, max(0, start - 4096), start)
+            finish = body.find(quote, end, min(len(body), end + 4096))
+            if begin < 9 or finish < end or body[begin - 9:begin] not in (b'{keyword:', b',keyword:'):
+                continue
+            literal = body[begin + 1:finish]
+            if (len(literal) != 1159 or hashlib.sha256(literal).hexdigest() !=
+                    '6f3de990cfd588bca4c406d9bf88483864e9cd5c5bbbfcfc2cbe2d75080de0f9'
+                    or not any(body.startswith(b'.split(' + q + b'.' + q + b')', finish + 1)
+                               for q in (b'`', b'"', b"'"))):
+                continue
+            try:
+                source = self._inventory('highlight.js', '11.11.1')
+            except Exception:
+                raise ProofUnavailable('public-npm-proof-unavailable') from None
+            expected = (4924, '3a410538d1040627da9f664fc109cd5efa8fef655dffc99612d83e2b5af3548b')
+            if source['files'].get('lib/languages/objectivec.js') != expected:
+                return None
+            return {key: source[key] for key in ('package', 'version', 'url', 'integrity',
+                                                'archiveBytes', 'archiveSha256')} | {
+                'role': 'public-objectivec-keyword-array',
+                'sourcePath': source['archiveRoot'] + '/lib/languages/objectivec.js',
+                'sourceBytes': expected[0], 'sourceSha256': expected[1],
+                'compiledLiteralSha256': hashlib.sha256(literal).hexdigest(),
+                'sourceLockSha256': self.lock_sha256, 'start': start, 'end': end}
+        return None
+
     def prove_copied_literal(self, member, body, start, end, category, platform):
         """Prove one exact public snippet occurrence, never its containing bundle."""
+        renderer = self.prove_renderer_public_wasm(member, body, start, end, category, platform)
+        if renderer is None:
+            renderer = self.prove_renderer_keyword_table(member, body, start, end, category, platform)
+        if renderer is not None:
+            return renderer
         root = {'mac': 'Contents/Resources/app.asar.unpacked/',
                 'win': 'resources/app.asar.unpacked/'}.get(platform)
         if (root is None or member != root + 'dist-electron/desktop-app/electron/main.js'
