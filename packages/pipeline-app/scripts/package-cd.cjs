@@ -46,7 +46,8 @@ function configAt(file) {
 }
 const git = (directory, args) => execFileSync('git', args, { cwd: directory, encoding: 'utf8', timeout: 60000, maxBuffer: 8 * 1024 * 1024 }).trim();
 function protectWorkspace(directory) {
-  if (git(directory, ['rev-parse', '--show-toplevel']) !== fs.realpathSync(directory)) throw Error('Target directory must be a dedicated Git checkout root');
+  const root = fs.realpathSync(path.resolve(git(directory, ['rev-parse', '--show-toplevel'])));
+  if (root !== fs.realpathSync(directory)) throw Error('Target directory must be a dedicated Git checkout root');
   const gitDirectory = git(directory, ['rev-parse', '--path-format=absolute', '--git-dir']);
   const commonDirectory = git(directory, ['rev-parse', '--path-format=absolute', '--git-common-dir']);
   if (gitDirectory !== commonDirectory && !fs.existsSync(path.join(gitDirectory, 'locked'))) {
