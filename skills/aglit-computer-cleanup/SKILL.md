@@ -27,6 +27,15 @@ canonical chat and `followUpQueued:true` while its local journal still said
 receipt, including the durable run and execution binding. A queued follow-up or
 healthy model signer is not proof that cleanup tools ran or disk space returned.
 
+Tooling-use settlement must distinguish preserved audit-only parents from
+materialized source checkouts, just like tooling retirement. Agle retained 153
+catalog records but only 109 sources; applying the 128-source cap to all records
+blocked every settlement before owner inspection. Keep the separate 4096-record
+and 128-materialized-source bounds, preserve audit bytes and unknown entries,
+and retain all canonical failed-owner, native, current/rollback and pin checks.
+Recheck the actual installed helper and an authorized next settlement; a merged
+count correction alone does not prove a pin was settled or space recovered.
+
 For repeated native-provider failures, inspect the exact cleanup chat's bounded
 `provider-routing-debug.jsonl` and `codex-cli.log` before retrying. Iris's cleanup
 failed on a persisted Windows file ID outside JavaScript's safe integer range.
