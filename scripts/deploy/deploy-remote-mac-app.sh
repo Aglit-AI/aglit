@@ -45,10 +45,16 @@ EOF
 
 # This is an app-local startup policy, distinct from public release selection.
 # Existing deployments remain disabled unless the operator explicitly opts in.
+# A capable signed native owner may request fetch+apply with DISABLE=0 and AUTO_INSTALL=1.
 export AGLIT_DISABLE_AUTO_UPDATER="${AGLIT_DISABLE_AUTO_UPDATER-1}"
 case "$AGLIT_DISABLE_AUTO_UPDATER" in
   0|1) ;;
   *) echo "AGLIT_DISABLE_AUTO_UPDATER must be 0 or 1." >&2; exit 1 ;;
+esac
+export AGLIT_AUTO_INSTALL_UPDATES="${AGLIT_AUTO_INSTALL_UPDATES-0}"
+case "$AGLIT_AUTO_INSTALL_UPDATES" in
+  0|1) ;;
+  *) echo "AGLIT_AUTO_INSTALL_UPDATES must be 0 or 1." >&2; exit 1 ;;
 esac
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
@@ -92,6 +98,7 @@ keys = (
     'AGLIT_CLOUDFLARE_TURN_KEY_ID',
     'AGLIT_CLOUDFLARE_TURN_KEY_API_TOKEN',
     'AGLIT_DISABLE_AUTO_UPDATER',
+    'AGLIT_AUTO_INSTALL_UPDATES',
     'HOST_RUNTIME_TARGETS_B64',
     'HOST_FANOUT_GUEST_TARGETS_B64',
 )
@@ -2487,6 +2494,7 @@ def managed_secret_preamble_bytes(extra_values=None):
         'AGLIT_CLOUDFLARE_TURN_KEY_ID',
         'AGLIT_CLOUDFLARE_TURN_KEY_API_TOKEN',
         'AGLIT_DISABLE_AUTO_UPDATER',
+        'AGLIT_AUTO_INSTALL_UPDATES',
     )
     payload = {key: os.environ.get(key, '') for key in keys}
     payload.update(extra_values or {})
@@ -2992,7 +3000,7 @@ payload = {
         'AGLIT_IS_PACKAGED': '1',
         'AGLIT_DISABLE_AUTO_UPDATER': os.environ.get('AGLIT_DISABLE_AUTO_UPDATER', '1'),
         'AGLIT_AUTO_UPDATE_ON_FRESH_OPEN': '0',
-        'AGLIT_AUTO_INSTALL_UPDATES': '0',
+        'AGLIT_AUTO_INSTALL_UPDATES': os.environ.get('AGLIT_AUTO_INSTALL_UPDATES', '0'),
         'AGLIT_MANAGED_DEVICE': '1',
         'AGLIT_MANAGED_REQUIRE_TWO_FACTOR': os.environ.get('AGLIT_MANAGED_REQUIRE_TWO_FACTOR', '0'),
         'AGLIT_DISABLE_BACKGROUND_THROTTLING': '0',
@@ -4723,7 +4731,7 @@ print(json.dumps({'matches': actual == expected}))
     if json.loads(result.stdout.decode('utf-8').strip()).get('matches') is not True:
         raise RuntimeError('Supervisor workspace assignment is still stale after handoff')
 
-def repair_guest_managed_launch_agent_plist_if_needed(vm_name, app_path, device_id, device_name, require_two_factor, email_task_triggers_enabled, managed_workspace_ids, updater_policy=None):
+def repair_guest_managed_launch_agent_plist_if_needed(vm_name, app_path, device_id, device_name, require_two_factor, email_task_triggers_enabled, managed_workspace_ids, updater_policy=None, auto_install_policy=None):
     managed_workspace_ids_csv = ','.join(
         str(workspace_id).strip()
         for workspace_id in (managed_workspace_ids or [])
@@ -4735,7 +4743,7 @@ import plistlib
 import sys
 from datetime import datetime, timezone
 
-app_path, device_id, device_name, require_two_factor, email_task_triggers_enabled, managed_workspace_ids, updater_policy = sys.argv[1:8]
+app_path, device_id, device_name, require_two_factor, email_task_triggers_enabled, managed_workspace_ids, updater_policy, auto_install_policy = sys.argv[1:9]
 label = 'ai.aglit.desktop.managed'
 home = os.path.expanduser('~')
 plist_path = os.path.join(home, 'Library', 'LaunchAgents', f'{label}.plist')
@@ -4767,8 +4775,10 @@ env = dict(payload.get('EnvironmentVariables') or {})
 # Early preflight retains the existing policy until signed candidate admission.
 if updater_policy == '-':
     updater_policy = env.get('AGLIT_DISABLE_AUTO_UPDATER', '1')
-if updater_policy not in ('0', '1'):
-    raise RuntimeError('Managed updater startup policy must be 0 or 1')
+if auto_install_policy == '-':
+    auto_install_policy = env.get('AGLIT_AUTO_INSTALL_UPDATES', '0')
+if updater_policy not in ('0', '1') or auto_install_policy not in ('0', '1'):
+    raise RuntimeError('Managed updater policies must be 0 or 1')
 program_args = payload.get('ProgramArguments') or []
 current_executable = str(program_args[0]) if program_args else ''
 current_workdir = str(payload.get('WorkingDirectory') or '')
@@ -4777,6 +4787,7 @@ expected_worker_public_key = os.environ.get('AGLIT_REMOTE_WORKER_IDENTITY_PUBLIC
 needs_rewrite = (
     current_executable != expected_executable
     or env.get('AGLIT_DISABLE_AUTO_UPDATER') != updater_policy
+    or env.get('AGLIT_AUTO_INSTALL_UPDATES') != auto_install_policy
     or current_workdir != expected_workdir
     or current_resources != expected_resources
     or env.get('AGLIT_MANAGED_WORKSPACE_IDS') != managed_workspace_ids
@@ -4796,7 +4807,7 @@ env.update({
     'AGLIT_IS_PACKAGED': '1',
     'AGLIT_DISABLE_AUTO_UPDATER': updater_policy,
     'AGLIT_AUTO_UPDATE_ON_FRESH_OPEN': '0',
-    'AGLIT_AUTO_INSTALL_UPDATES': '0',
+    'AGLIT_AUTO_INSTALL_UPDATES': auto_install_policy,
     'AGLIT_MANAGED_DEVICE': '1',
     'AGLIT_MANAGED_REQUIRE_TWO_FACTOR': require_two_factor,
     'AGLIT_DISABLE_BACKGROUND_THROTTLING': '0',
@@ -4854,6 +4865,7 @@ print(message)
             '1' if email_task_triggers_enabled else '0',
             managed_workspace_ids_csv,
             updater_policy if updater_policy is not None else '-',
+            auto_install_policy if auto_install_policy is not None else '-',
         ],
         script,
         timeout=30,
@@ -5471,17 +5483,20 @@ def prepare_guest_controller_app(vm_name, app_path):
         raise RuntimeError('Verified controller helper returned an invalid runtime path')
     return controller_app
 
-def set_managed_supervisor_app_path(vm_name, app_path, updater_policy=None):
-    app_path = prepare_guest_controller_app(vm_name, app_path)
+def set_managed_supervisor_app_path(vm_name, app_path, updater_policy=None, auto_install_policy=None):
     updater_policy = os.environ['AGLIT_DISABLE_AUTO_UPDATER'] if updater_policy is None else updater_policy
-    if updater_policy not in ('0', '1'):
-        raise RuntimeError('Managed updater startup policy must be 0 or 1')
+    auto_install_policy = os.environ['AGLIT_AUTO_INSTALL_UPDATES'] if auto_install_policy is None else auto_install_policy
+    if updater_policy not in ('0', '1') or auto_install_policy not in ('0', '1'):
+        raise RuntimeError('Managed updater policies must be 0 or 1')
+    app_path = prepare_guest_controller_app(vm_name, app_path)
     script = r'''
 import os
 import plistlib
 import sys
 
 app_path = os.path.normpath(sys.argv[1])
+if sys.argv[2] not in ('0', '1') or sys.argv[3] not in ('0', '1'):
+    raise RuntimeError('Managed updater policies must be 0 or 1')
 label = 'ai.aglit.desktop.managed'
 plist_path = os.path.expanduser(f'~/Library/LaunchAgents/{label}.plist')
 if not os.path.exists(plist_path):
@@ -5500,6 +5515,7 @@ payload['WorkingDirectory'] = os.path.expanduser('~')
 environment = dict(payload.get('EnvironmentVariables') or {})
 environment['AGLIT_PUBLIC_API_BASE_URL'] = 'https://console.aglit.ai'
 environment['AGLIT_DISABLE_AUTO_UPDATER'] = sys.argv[2]
+environment['AGLIT_AUTO_INSTALL_UPDATES'] = sys.argv[3]
 # Bootstrap precedes controller logging. Use one owned controller trace destination,
 # preserving an operator's explicit diagnostic destination across controller updates.
 environment.setdefault('AGLIT_BOOTSTRAP_LOG_PATH', os.path.join(
@@ -5516,7 +5532,7 @@ with open(temporary_path, 'wb') as handle:
 os.replace(temporary_path, plist_path)
 print(executable)
 '''.encode('utf-8')
-    supervisor_python(vm_name, [app_path, updater_policy], script, timeout=15)
+    supervisor_python(vm_name, [app_path, updater_policy, auto_install_policy], script, timeout=15)
 
 def preflight_managed_supervisor_handoff(vm_name, candidate_app_path, remote_port, expected_active_id):
     script = r'''
@@ -5591,6 +5607,10 @@ owner_environment = subprocess.check_output(['ps', 'eww', '-p', str(owner_pid)],
 import re
 policy_match = re.search(r'(?:^|\s)AGLIT_DISABLE_AUTO_UPDATER=([^\s]*)', owner_environment)
 current_updater_policy = '1' if policy_match and policy_match.group(1) == '1' else '0'
+install_policy_match = re.search(r'(?:^|\s)AGLIT_AUTO_INSTALL_UPDATES=([^\s]*)', owner_environment)
+current_auto_install_policy = install_policy_match.group(1) if install_policy_match else '0'
+if current_auto_install_policy not in ('0', '1'):
+    raise RuntimeError('Observed auto-install policy must be 0 or 1')
 actual_active_id = current_supervisor.get('activeGenerationId')
 active = (current_supervisor.get('generations') or {}).get(actual_active_id) or {}
 if not actual_active_id and expected_active_id:
@@ -5648,6 +5668,7 @@ if current_build['supervisorFingerprint'] == candidate_build['supervisorFingerpr
     print(json.dumps({
         'updateRequired': False,
         'currentUpdaterPolicy': current_updater_policy,
+        'currentAutoInstallPolicy': current_auto_install_policy,
         'currentProcessId': owner_pid,
         'installedBundleMatches': installed_bundle_matches,
         'currentAppPath': current_app,
@@ -5666,6 +5687,7 @@ if current_build['supervisorFingerprint'] == candidate_build['supervisorFingerpr
 print(json.dumps({
     'updateRequired': True,
     'currentUpdaterPolicy': current_updater_policy,
+    'currentAutoInstallPolicy': current_auto_install_policy,
     'currentProcessId': owner_pid,
     'installedBundleMatches': installed_bundle_matches,
     'currentAppPath': current_app,
@@ -6675,7 +6697,7 @@ launchctl bootstrap "gui/$uid" "$watchdog_plist" || launchctl load -w "$watchdog
 # RunAtLoad starts the watchdog during bootstrap. Do not synchronously kickstart it
 # here: the watchdog may kickstart the managed supervisor, which can deadlock the
 # deploy handoff while this bootstrap shell is still waiting for it to return.
-AGLIT_DISABLE_AUTO_UPDATER={q(os.environ['AGLIT_DISABLE_AUTO_UPDATER'])} AGLIT_MANAGED_APP_PATH={q(app_path)} AGLIT_MANAGED_DEVICE_ID={q(device_id)} AGLIT_MANAGED_DEVICE_NAME={q(device_name)} AGLIT_MANAGED_REQUIRE_TWO_FACTOR={q('1' if require_two_factor else '0')} AGLIT_EMAIL_TASK_TRIGGERS_ENABLED={q('1' if email_task_triggers_enabled else '0')} AGLIT_MANAGED_WORKSPACE_IDS={q(managed_workspace_ids_csv)} AGLIT_REMOTE_WORKER_IDENTITY_PUBLIC_KEY="$AGLIT_REMOTE_WORKER_IDENTITY_PUBLIC_KEY" AGLIT_CLOUDFLARE_TURN_KEY_ID="$AGLIT_CLOUDFLARE_TURN_KEY_ID" AGLIT_CLOUDFLARE_TURN_KEY_API_TOKEN="$AGLIT_CLOUDFLARE_TURN_KEY_API_TOKEN" AGLIT_CLOUDFLARE_TURN_TTL_SECONDS={q(os.environ.get('AGLIT_CLOUDFLARE_TURN_TTL_SECONDS', ''))} AGLIT_WEBRTC_MEDIA_FANOUT={q(os.environ.get('AGLIT_WEBRTC_MEDIA_FANOUT', ''))} AGLIT_CLOUDFLARE_STREAM_WEBRTC_PUBLISH_URL={q(os.environ.get('AGLIT_CLOUDFLARE_STREAM_WEBRTC_PUBLISH_URL', ''))} AGLIT_CLOUDFLARE_STREAM_WEBRTC_PLAYBACK_URL={q(os.environ.get('AGLIT_CLOUDFLARE_STREAM_WEBRTC_PLAYBACK_URL', ''))} AGLIT_PROXY_DUMMY_TOKEN={q(guest_model_proxy_env(vm_name)['AGLIT_PROXY_DUMMY_TOKEN'])} AGLIT_LOCAL_MODEL_PROXY_BASE_URL={q(guest_model_proxy_env(vm_name)['AGLIT_LOCAL_MODEL_PROXY_BASE_URL'])} AGLIT_MANAGED_PLIST_PATH="$plist_path" python3 - <<'AGLIT_MANAGED_PLIST_PY'
+AGLIT_DISABLE_AUTO_UPDATER={q(os.environ['AGLIT_DISABLE_AUTO_UPDATER'])} AGLIT_AUTO_INSTALL_UPDATES={q(os.environ['AGLIT_AUTO_INSTALL_UPDATES'])} AGLIT_MANAGED_APP_PATH={q(app_path)} AGLIT_MANAGED_DEVICE_ID={q(device_id)} AGLIT_MANAGED_DEVICE_NAME={q(device_name)} AGLIT_MANAGED_REQUIRE_TWO_FACTOR={q('1' if require_two_factor else '0')} AGLIT_EMAIL_TASK_TRIGGERS_ENABLED={q('1' if email_task_triggers_enabled else '0')} AGLIT_MANAGED_WORKSPACE_IDS={q(managed_workspace_ids_csv)} AGLIT_REMOTE_WORKER_IDENTITY_PUBLIC_KEY="$AGLIT_REMOTE_WORKER_IDENTITY_PUBLIC_KEY" AGLIT_CLOUDFLARE_TURN_KEY_ID="$AGLIT_CLOUDFLARE_TURN_KEY_ID" AGLIT_CLOUDFLARE_TURN_KEY_API_TOKEN="$AGLIT_CLOUDFLARE_TURN_KEY_API_TOKEN" AGLIT_CLOUDFLARE_TURN_TTL_SECONDS={q(os.environ.get('AGLIT_CLOUDFLARE_TURN_TTL_SECONDS', ''))} AGLIT_WEBRTC_MEDIA_FANOUT={q(os.environ.get('AGLIT_WEBRTC_MEDIA_FANOUT', ''))} AGLIT_CLOUDFLARE_STREAM_WEBRTC_PUBLISH_URL={q(os.environ.get('AGLIT_CLOUDFLARE_STREAM_WEBRTC_PUBLISH_URL', ''))} AGLIT_CLOUDFLARE_STREAM_WEBRTC_PLAYBACK_URL={q(os.environ.get('AGLIT_CLOUDFLARE_STREAM_WEBRTC_PLAYBACK_URL', ''))} AGLIT_PROXY_DUMMY_TOKEN={q(guest_model_proxy_env(vm_name)['AGLIT_PROXY_DUMMY_TOKEN'])} AGLIT_LOCAL_MODEL_PROXY_BASE_URL={q(guest_model_proxy_env(vm_name)['AGLIT_LOCAL_MODEL_PROXY_BASE_URL'])} AGLIT_MANAGED_PLIST_PATH="$plist_path" python3 - <<'AGLIT_MANAGED_PLIST_PY'
 import os
 import plistlib
 
@@ -7458,8 +7480,10 @@ done''',
                 )
                 supervisor_fingerprint_changed = bool(pre_promotion_handoff.get('updateRequired'))
                 previous_updater_policy = pre_promotion_handoff['currentUpdaterPolicy']
+                previous_auto_install_policy = pre_promotion_handoff['currentAutoInstallPolicy']
                 previous_supervisor_pid = pre_promotion_handoff['currentProcessId']
-                updater_policy_changed = previous_updater_policy != os.environ['AGLIT_DISABLE_AUTO_UPDATER']
+                updater_policy_changed = (previous_updater_policy != os.environ['AGLIT_DISABLE_AUTO_UPDATER']
+                    or previous_auto_install_policy != os.environ['AGLIT_AUTO_INSTALL_UPDATES'])
                 canonical_preserved = (
                     bool(active_before_handoff)
                     and not supervised_canonical_replaced
@@ -7516,8 +7540,9 @@ done''',
                             active_before_handoff = (handoff_status.get('supervisor') or {}).get('activeGenerationId')
                         observed_policy = preflight_managed_supervisor_handoff(
                             vm_name, target_app, supervisor_port, active_before_handoff or ''
-                        )['currentUpdaterPolicy']
-                        if observed_policy != os.environ['AGLIT_DISABLE_AUTO_UPDATER']:
+                        )
+                        if (observed_policy['currentUpdaterPolicy'] != os.environ['AGLIT_DISABLE_AUTO_UPDATER']
+                                or observed_policy['currentAutoInstallPolicy'] != os.environ['AGLIT_AUTO_INSTALL_UPDATES']):
                             raise RuntimeError('Replacement supervisor did not adopt the requested updater startup policy')
 
                     except Exception as handoff_error:
@@ -7538,7 +7563,7 @@ done''',
                             ) from handoff_error
                         print(f'controller adoption failed before switching service: {handoff_error}', file=sys.stderr)
                         restore_supervised_canonical_app(vm_name, target_app, backup_app)
-                        set_managed_supervisor_app_path(vm_name, previous_supervisor_app, previous_updater_policy)
+                        set_managed_supervisor_app_path(vm_name, previous_supervisor_app, previous_updater_policy, previous_auto_install_policy)
                         if allow_active_webrtc_promotion:
                             reload_managed_supervisor_launch_agent(vm_name)
                         # Failed normal preflight leaves the original listener alive.
@@ -7737,6 +7762,7 @@ def managed_secret_preamble_bytes(extra_values=None):
         'AGLIT_CLOUDFLARE_TURN_KEY_ID',
         'AGLIT_CLOUDFLARE_TURN_KEY_API_TOKEN',
         'AGLIT_DISABLE_AUTO_UPDATER',
+        'AGLIT_AUTO_INSTALL_UPDATES',
     )
     payload = {key: os.environ.get(key, '') for key in keys}
     payload.update(extra_values or {})
@@ -8254,7 +8280,7 @@ payload = {
         'AGLIT_IS_PACKAGED': '1',
         'AGLIT_DISABLE_AUTO_UPDATER': os.environ.get('AGLIT_DISABLE_AUTO_UPDATER', '1'),
         'AGLIT_AUTO_UPDATE_ON_FRESH_OPEN': '0',
-        'AGLIT_AUTO_INSTALL_UPDATES': '0',
+        'AGLIT_AUTO_INSTALL_UPDATES': os.environ.get('AGLIT_AUTO_INSTALL_UPDATES', '0'),
         'AGLIT_MANAGED_DEVICE': '1',
         'AGLIT_MANAGED_REQUIRE_TWO_FACTOR': os.environ.get('AGLIT_MANAGED_REQUIRE_TWO_FACTOR', '0'),
         'AGLIT_DISABLE_BACKGROUND_THROTTLING': '0',
@@ -9968,7 +9994,7 @@ print(json.dumps({'matches': actual == expected}))
     if json.loads(result.stdout.decode('utf-8').strip()).get('matches') is not True:
         raise RuntimeError('Supervisor workspace assignment is still stale after handoff')
 
-def repair_guest_managed_launch_agent_plist_if_needed(vm_name, app_path, device_id, device_name, require_two_factor, email_task_triggers_enabled, managed_workspace_ids, updater_policy=None):
+def repair_guest_managed_launch_agent_plist_if_needed(vm_name, app_path, device_id, device_name, require_two_factor, email_task_triggers_enabled, managed_workspace_ids, updater_policy=None, auto_install_policy=None):
     managed_workspace_ids_csv = ','.join(
         str(workspace_id).strip()
         for workspace_id in (managed_workspace_ids or [])
@@ -9980,7 +10006,7 @@ import plistlib
 import sys
 from datetime import datetime, timezone
 
-app_path, device_id, device_name, require_two_factor, email_task_triggers_enabled, managed_workspace_ids, updater_policy = sys.argv[1:8]
+app_path, device_id, device_name, require_two_factor, email_task_triggers_enabled, managed_workspace_ids, updater_policy, auto_install_policy = sys.argv[1:9]
 label = 'ai.aglit.desktop.managed'
 home = os.path.expanduser('~')
 plist_path = os.path.join(home, 'Library', 'LaunchAgents', f'{label}.plist')
@@ -10012,8 +10038,10 @@ env = dict(payload.get('EnvironmentVariables') or {})
 # Early preflight retains the existing policy until signed candidate admission.
 if updater_policy == '-':
     updater_policy = env.get('AGLIT_DISABLE_AUTO_UPDATER', '1')
-if updater_policy not in ('0', '1'):
-    raise RuntimeError('Managed updater startup policy must be 0 or 1')
+if auto_install_policy == '-':
+    auto_install_policy = env.get('AGLIT_AUTO_INSTALL_UPDATES', '0')
+if updater_policy not in ('0', '1') or auto_install_policy not in ('0', '1'):
+    raise RuntimeError('Managed updater policies must be 0 or 1')
 program_args = payload.get('ProgramArguments') or []
 current_executable = str(program_args[0]) if program_args else ''
 current_workdir = str(payload.get('WorkingDirectory') or '')
@@ -10022,6 +10050,7 @@ expected_worker_public_key = os.environ.get('AGLIT_REMOTE_WORKER_IDENTITY_PUBLIC
 needs_rewrite = (
     current_executable != expected_executable
     or env.get('AGLIT_DISABLE_AUTO_UPDATER') != updater_policy
+    or env.get('AGLIT_AUTO_INSTALL_UPDATES') != auto_install_policy
     or current_workdir != expected_workdir
     or current_resources != expected_resources
     or env.get('AGLIT_MANAGED_WORKSPACE_IDS') != managed_workspace_ids
@@ -10041,7 +10070,7 @@ env.update({
     'AGLIT_IS_PACKAGED': '1',
     'AGLIT_DISABLE_AUTO_UPDATER': updater_policy,
     'AGLIT_AUTO_UPDATE_ON_FRESH_OPEN': '0',
-    'AGLIT_AUTO_INSTALL_UPDATES': '0',
+    'AGLIT_AUTO_INSTALL_UPDATES': auto_install_policy,
     'AGLIT_MANAGED_DEVICE': '1',
     'AGLIT_MANAGED_REQUIRE_TWO_FACTOR': require_two_factor,
     'AGLIT_DISABLE_BACKGROUND_THROTTLING': '0',
@@ -10099,6 +10128,7 @@ print(message)
             '1' if email_task_triggers_enabled else '0',
             managed_workspace_ids_csv,
             updater_policy if updater_policy is not None else '-',
+            auto_install_policy if auto_install_policy is not None else '-',
         ],
         script,
         timeout=30,
@@ -10716,17 +10746,20 @@ def prepare_guest_controller_app(vm_name, app_path):
         raise RuntimeError('Verified controller helper returned an invalid runtime path')
     return controller_app
 
-def set_managed_supervisor_app_path(vm_name, app_path, updater_policy=None):
-    app_path = prepare_guest_controller_app(vm_name, app_path)
+def set_managed_supervisor_app_path(vm_name, app_path, updater_policy=None, auto_install_policy=None):
     updater_policy = os.environ['AGLIT_DISABLE_AUTO_UPDATER'] if updater_policy is None else updater_policy
-    if updater_policy not in ('0', '1'):
-        raise RuntimeError('Managed updater startup policy must be 0 or 1')
+    auto_install_policy = os.environ['AGLIT_AUTO_INSTALL_UPDATES'] if auto_install_policy is None else auto_install_policy
+    if updater_policy not in ('0', '1') or auto_install_policy not in ('0', '1'):
+        raise RuntimeError('Managed updater policies must be 0 or 1')
+    app_path = prepare_guest_controller_app(vm_name, app_path)
     script = r'''
 import os
 import plistlib
 import sys
 
 app_path = os.path.normpath(sys.argv[1])
+if sys.argv[2] not in ('0', '1') or sys.argv[3] not in ('0', '1'):
+    raise RuntimeError('Managed updater policies must be 0 or 1')
 label = 'ai.aglit.desktop.managed'
 plist_path = os.path.expanduser(f'~/Library/LaunchAgents/{label}.plist')
 if not os.path.exists(plist_path):
@@ -10745,6 +10778,7 @@ payload['WorkingDirectory'] = os.path.expanduser('~')
 environment = dict(payload.get('EnvironmentVariables') or {})
 environment['AGLIT_PUBLIC_API_BASE_URL'] = 'https://console.aglit.ai'
 environment['AGLIT_DISABLE_AUTO_UPDATER'] = sys.argv[2]
+environment['AGLIT_AUTO_INSTALL_UPDATES'] = sys.argv[3]
 # Bootstrap precedes controller logging. Use one owned controller trace destination,
 # preserving an operator's explicit diagnostic destination across controller updates.
 environment.setdefault('AGLIT_BOOTSTRAP_LOG_PATH', os.path.join(
@@ -10761,7 +10795,7 @@ with open(temporary_path, 'wb') as handle:
 os.replace(temporary_path, plist_path)
 print(executable)
 '''.encode('utf-8')
-    supervisor_python(vm_name, [app_path, updater_policy], script, timeout=15)
+    supervisor_python(vm_name, [app_path, updater_policy, auto_install_policy], script, timeout=15)
 
 def preflight_managed_supervisor_handoff(vm_name, candidate_app_path, remote_port, expected_active_id):
     script = r'''
@@ -10836,6 +10870,10 @@ owner_environment = subprocess.check_output(['ps', 'eww', '-p', str(owner_pid)],
 import re
 policy_match = re.search(r'(?:^|\s)AGLIT_DISABLE_AUTO_UPDATER=([^\s]*)', owner_environment)
 current_updater_policy = '1' if policy_match and policy_match.group(1) == '1' else '0'
+install_policy_match = re.search(r'(?:^|\s)AGLIT_AUTO_INSTALL_UPDATES=([^\s]*)', owner_environment)
+current_auto_install_policy = install_policy_match.group(1) if install_policy_match else '0'
+if current_auto_install_policy not in ('0', '1'):
+    raise RuntimeError('Observed auto-install policy must be 0 or 1')
 actual_active_id = current_supervisor.get('activeGenerationId')
 active = (current_supervisor.get('generations') or {}).get(actual_active_id) or {}
 if not actual_active_id and expected_active_id:
@@ -10893,6 +10931,7 @@ if current_build['supervisorFingerprint'] == candidate_build['supervisorFingerpr
     print(json.dumps({
         'updateRequired': False,
         'currentUpdaterPolicy': current_updater_policy,
+        'currentAutoInstallPolicy': current_auto_install_policy,
         'currentProcessId': owner_pid,
         'installedBundleMatches': installed_bundle_matches,
         'currentAppPath': current_app,
@@ -10911,6 +10950,7 @@ if current_build['supervisorFingerprint'] == candidate_build['supervisorFingerpr
 print(json.dumps({
     'updateRequired': True,
     'currentUpdaterPolicy': current_updater_policy,
+    'currentAutoInstallPolicy': current_auto_install_policy,
     'currentProcessId': owner_pid,
     'installedBundleMatches': installed_bundle_matches,
     'currentAppPath': current_app,
@@ -11912,7 +11952,7 @@ launchctl bootstrap "gui/$uid" "$watchdog_plist" || launchctl load -w "$watchdog
 # RunAtLoad starts the watchdog during bootstrap. Do not synchronously kickstart it
 # here: the watchdog may kickstart the managed supervisor, which can deadlock the
 # deploy handoff while this bootstrap shell is still waiting for it to return.
-AGLIT_DISABLE_AUTO_UPDATER={q(os.environ['AGLIT_DISABLE_AUTO_UPDATER'])} AGLIT_MANAGED_APP_PATH={q(app_path)} AGLIT_MANAGED_DEVICE_ID={q(device_id)} AGLIT_MANAGED_DEVICE_NAME={q(device_name)} AGLIT_MANAGED_REQUIRE_TWO_FACTOR={q('1' if require_two_factor else '0')} AGLIT_EMAIL_TASK_TRIGGERS_ENABLED={q('1' if email_task_triggers_enabled else '0')} AGLIT_MANAGED_WORKSPACE_IDS={q(managed_workspace_ids_csv)} AGLIT_REMOTE_WORKER_IDENTITY_PUBLIC_KEY="$AGLIT_REMOTE_WORKER_IDENTITY_PUBLIC_KEY" AGLIT_CLOUDFLARE_TURN_KEY_ID="$AGLIT_CLOUDFLARE_TURN_KEY_ID" AGLIT_CLOUDFLARE_TURN_KEY_API_TOKEN="$AGLIT_CLOUDFLARE_TURN_KEY_API_TOKEN" AGLIT_CLOUDFLARE_TURN_TTL_SECONDS={q(os.environ.get('AGLIT_CLOUDFLARE_TURN_TTL_SECONDS', ''))} AGLIT_WEBRTC_MEDIA_FANOUT={q(os.environ.get('AGLIT_WEBRTC_MEDIA_FANOUT', ''))} AGLIT_CLOUDFLARE_STREAM_WEBRTC_PUBLISH_URL={q(os.environ.get('AGLIT_CLOUDFLARE_STREAM_WEBRTC_PUBLISH_URL', ''))} AGLIT_CLOUDFLARE_STREAM_WEBRTC_PLAYBACK_URL={q(os.environ.get('AGLIT_CLOUDFLARE_STREAM_WEBRTC_PLAYBACK_URL', ''))} AGLIT_PROXY_DUMMY_TOKEN={q(guest_model_proxy_env(vm_name)['AGLIT_PROXY_DUMMY_TOKEN'])} AGLIT_LOCAL_MODEL_PROXY_BASE_URL={q(guest_model_proxy_env(vm_name)['AGLIT_LOCAL_MODEL_PROXY_BASE_URL'])} AGLIT_MANAGED_PLIST_PATH="$plist_path" python3 - <<'AGLIT_MANAGED_PLIST_PY'
+AGLIT_DISABLE_AUTO_UPDATER={q(os.environ['AGLIT_DISABLE_AUTO_UPDATER'])} AGLIT_AUTO_INSTALL_UPDATES={q(os.environ['AGLIT_AUTO_INSTALL_UPDATES'])} AGLIT_MANAGED_APP_PATH={q(app_path)} AGLIT_MANAGED_DEVICE_ID={q(device_id)} AGLIT_MANAGED_DEVICE_NAME={q(device_name)} AGLIT_MANAGED_REQUIRE_TWO_FACTOR={q('1' if require_two_factor else '0')} AGLIT_EMAIL_TASK_TRIGGERS_ENABLED={q('1' if email_task_triggers_enabled else '0')} AGLIT_MANAGED_WORKSPACE_IDS={q(managed_workspace_ids_csv)} AGLIT_REMOTE_WORKER_IDENTITY_PUBLIC_KEY="$AGLIT_REMOTE_WORKER_IDENTITY_PUBLIC_KEY" AGLIT_CLOUDFLARE_TURN_KEY_ID="$AGLIT_CLOUDFLARE_TURN_KEY_ID" AGLIT_CLOUDFLARE_TURN_KEY_API_TOKEN="$AGLIT_CLOUDFLARE_TURN_KEY_API_TOKEN" AGLIT_CLOUDFLARE_TURN_TTL_SECONDS={q(os.environ.get('AGLIT_CLOUDFLARE_TURN_TTL_SECONDS', ''))} AGLIT_WEBRTC_MEDIA_FANOUT={q(os.environ.get('AGLIT_WEBRTC_MEDIA_FANOUT', ''))} AGLIT_CLOUDFLARE_STREAM_WEBRTC_PUBLISH_URL={q(os.environ.get('AGLIT_CLOUDFLARE_STREAM_WEBRTC_PUBLISH_URL', ''))} AGLIT_CLOUDFLARE_STREAM_WEBRTC_PLAYBACK_URL={q(os.environ.get('AGLIT_CLOUDFLARE_STREAM_WEBRTC_PLAYBACK_URL', ''))} AGLIT_PROXY_DUMMY_TOKEN={q(guest_model_proxy_env(vm_name)['AGLIT_PROXY_DUMMY_TOKEN'])} AGLIT_LOCAL_MODEL_PROXY_BASE_URL={q(guest_model_proxy_env(vm_name)['AGLIT_LOCAL_MODEL_PROXY_BASE_URL'])} AGLIT_MANAGED_PLIST_PATH="$plist_path" python3 - <<'AGLIT_MANAGED_PLIST_PY'
 import os
 import plistlib
 
@@ -12689,8 +12729,10 @@ done''',
                 )
                 supervisor_fingerprint_changed = bool(pre_promotion_handoff.get('updateRequired'))
                 previous_updater_policy = pre_promotion_handoff['currentUpdaterPolicy']
+                previous_auto_install_policy = pre_promotion_handoff['currentAutoInstallPolicy']
                 previous_supervisor_pid = pre_promotion_handoff['currentProcessId']
-                updater_policy_changed = previous_updater_policy != os.environ['AGLIT_DISABLE_AUTO_UPDATER']
+                updater_policy_changed = (previous_updater_policy != os.environ['AGLIT_DISABLE_AUTO_UPDATER']
+                    or previous_auto_install_policy != os.environ['AGLIT_AUTO_INSTALL_UPDATES'])
                 canonical_preserved = (
                     bool(active_before_handoff)
                     and not supervised_canonical_replaced
@@ -12747,8 +12789,9 @@ done''',
                             active_before_handoff = (handoff_status.get('supervisor') or {}).get('activeGenerationId')
                         observed_policy = preflight_managed_supervisor_handoff(
                             vm_name, target_app, supervisor_port, active_before_handoff or ''
-                        )['currentUpdaterPolicy']
-                        if observed_policy != os.environ['AGLIT_DISABLE_AUTO_UPDATER']:
+                        )
+                        if (observed_policy['currentUpdaterPolicy'] != os.environ['AGLIT_DISABLE_AUTO_UPDATER']
+                                or observed_policy['currentAutoInstallPolicy'] != os.environ['AGLIT_AUTO_INSTALL_UPDATES']):
                             raise RuntimeError('Replacement supervisor did not adopt the requested updater startup policy')
 
                     except Exception as handoff_error:
@@ -12769,7 +12812,7 @@ done''',
                             ) from handoff_error
                         print(f'controller adoption failed before switching service: {handoff_error}', file=sys.stderr)
                         restore_supervised_canonical_app(vm_name, target_app, backup_app)
-                        set_managed_supervisor_app_path(vm_name, previous_supervisor_app, previous_updater_policy)
+                        set_managed_supervisor_app_path(vm_name, previous_supervisor_app, previous_updater_policy, previous_auto_install_policy)
                         if allow_active_webrtc_promotion:
                             reload_managed_supervisor_launch_agent(vm_name)
                         # Failed normal preflight leaves the original listener alive.
