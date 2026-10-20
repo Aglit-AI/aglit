@@ -10,6 +10,9 @@
     },
     {
       "$ref": "#/$defs/acknowledgement"
+    },
+    {
+      "$ref": "#/$defs/factoryRequest"
     }
   ],
   "$defs": {
@@ -117,7 +120,10 @@
           }
         },
         "mode": {
-          "const": "current-customer"
+          "enum": [
+            "current-customer",
+            "factory-customer"
+          ]
         }
       },
       "allOf": [
@@ -148,13 +154,39 @@
           "if": {
             "required": [
               "mode"
-            ]
+            ],
+            "properties": {
+              "mode": {
+                "const": "current-customer"
+              }
+            }
           },
           "then": {
             "properties": {
               "owner": {
                 "required": [
                   "sid"
+                ]
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "required": [
+              "mode"
+            ],
+            "properties": {
+              "mode": {
+                "const": "factory-customer"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "owner": {
+                "required": [
+                  "uid"
                 ]
               }
             }
@@ -223,10 +255,20 @@
           "minimum": 1
         },
         "mode": {
-          "const": "current-customer"
+          "enum": [
+            "current-customer",
+            "factory-customer"
+          ]
         },
         "preservation": {
-          "$ref": "#/$defs/currentCustomerPreservation"
+          "oneOf": [
+            {
+              "$ref": "#/$defs/currentCustomerPreservation"
+            },
+            {
+              "$ref": "#/$defs/factoryPreservation"
+            }
+          ]
         }
       },
       "dependentRequired": {
@@ -236,7 +278,47 @@
         "preservation": [
           "mode"
         ]
-      }
+      },
+      "allOf": [
+        {
+          "if": {
+            "required": [
+              "mode"
+            ],
+            "properties": {
+              "mode": {
+                "const": "current-customer"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "preservation": {
+                "$ref": "#/$defs/currentCustomerPreservation"
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "required": [
+              "mode"
+            ],
+            "properties": {
+              "mode": {
+                "const": "factory-customer"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "preservation": {
+                "$ref": "#/$defs/factoryPreservation"
+              }
+            }
+          }
+        }
+      ]
     },
     "currentCustomerPreservation": {
       "type": "object",
@@ -328,6 +410,101 @@
         "guestSha256": {
           "type": "string",
           "pattern": "^[a-f0-9]{64}$"
+        }
+      }
+    },
+    "factoryRequest": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "action",
+        "capability",
+        "installedSource",
+        "instanceId",
+        "requestId",
+        "nextSourceCommit",
+        "nextVersion"
+      ],
+      "properties": {
+        "action": {
+          "const": "prepare-update"
+        },
+        "capability": {
+          "type": "string",
+          "pattern": "^[a-f0-9]{64}$"
+        },
+        "installedSource": {
+          "$ref": "#/$defs/sha"
+        },
+        "instanceId": {
+          "$ref": "#/$defs/uuid"
+        },
+        "requestId": {
+          "$ref": "#/$defs/uuid"
+        },
+        "nextSourceCommit": {
+          "$ref": "#/$defs/sha"
+        },
+        "nextVersion": {
+          "type": "string",
+          "pattern": "^[0-9]+\\.[0-9]+\\.[0-9]+$"
+        }
+      }
+    },
+    "factoryPreservation": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "kind",
+        "guardianPid",
+        "tartPid",
+        "nextSourceCommit",
+        "nextVersion",
+        "sessionId",
+        "endpoint",
+        "configurationSha256",
+        "vmId",
+        "cloneDirectory"
+      ],
+      "properties": {
+        "kind": {
+          "const": "aglit-customer-tart-update-preservation-v1"
+        },
+        "guardianPid": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "tartPid": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "nextSourceCommit": {
+          "$ref": "#/$defs/sha"
+        },
+        "nextVersion": {
+          "type": "string",
+          "pattern": "^[0-9]+\\.[0-9]+\\.[0-9]+$"
+        },
+        "sessionId": {
+          "$ref": "#/$defs/uuid"
+        },
+        "endpoint": {
+          "type": "string",
+          "pattern": "^/private/tmp/aglit-tart-update-[A-Za-z0-9_-]+/owner\\.sock$",
+          "maxLength": 103
+        },
+        "configurationSha256": {
+          "type": "string",
+          "pattern": "^[a-f0-9]{64}$"
+        },
+        "vmId": {
+          "type": "string",
+          "pattern": "^aglit-[a-f0-9-]{36}$"
+        },
+        "cloneDirectory": {
+          "type": "string",
+          "maxLength": 4096,
+          "pattern": "^/[^\\u0000-\\u001f]+/tart/vms/aglit-[a-f0-9-]{36}$"
         }
       }
     }

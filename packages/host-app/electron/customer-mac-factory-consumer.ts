@@ -20,7 +20,7 @@ import { createPrivateTartVncCapture, CustomerMacFirstDesktop,
   type PrivateTartVncCapture, type PrivateTartVncEndpoint, type CustomerMacDesktopQuery, type CustomerMacDesktopObservation, type CustomerMacFirstDesktopCheckpoint } from './customer-mac-first-desktop';
 import { CustomerMacFactoryDesktopSsh } from './customer-mac-factory-desktop-ssh';
 import { validateCustomerMacFactoryRuntimeProvenance, type NativeCustomerMacFactoryRuntime } from './customer-mac-factory-runtime-handoff';
-import { CustomerTartLifetime, customerTartLifetimeSchemaSha256 } from './customer-tart-lifetime';
+import { CustomerTartLifetime, customerTartLifetimeSchemaSha256, type CustomerTartUpdateTarget, type CustomerTartUpdatePreservation } from './customer-tart-lifetime';
 
 const namespace = 'customer-mac-factory-clones-v1';
 const unavailable = () => new Error('Mini computer setup is unavailable in this app release. Install the latest Aglit app and retry.');
@@ -54,6 +54,12 @@ export class CustomerMacFactoryConsumer {
   private firstDesktop?: CustomerMacFirstDesktop;
   private desktopDeadline?: number;
   private desktopBusy = false;
+  private continuationLifetime?:CustomerTartLifetime;
+  private updateHeld=false;
+  private updateAttempted=false;
+  private updateDetached=false;
+  private currentBootSession?:string;
+  private get materialBundle(){return this.continuationLifetime?.context.originalBundle??this.deps.appBundle;}
   private verifiedRuntime?: NativeCustomerMacFactoryRuntime;
   private verifyRuntimeDesktop?: () => Promise<void>;
   private runtimeChecking = false;
@@ -130,12 +136,12 @@ export class CustomerMacFactoryConsumer {
     parse: (raw: string) => CustomerMacFactoryMaterial): Promise<{ catalog: CustomerMacFactoryMaterial; sha256: string }> {
     if (!['customer-mac-factory.json', 'customer-mac-factory-qualification.json'].includes(leaf)) throw unavailable();
     await this.deps.verifyPublisher();
-    const file = path.join(this.deps.appBundle, 'Contents/Resources', leaf);
+    const file = path.join(this.materialBundle, 'Contents/Resources', leaf);
     let data: Awaited<ReturnType<CustomerMacFactoryConsumer['file']>>;
     try { data = await this.file(file, 65536, false); }
     catch (e) { if ((e as NodeJS.ErrnoException).code === 'ENOENT') throw unavailable(); throw e; }
     const catalog = parse(data.bytes!.toString('utf8'));
-    const helper = path.join(this.deps.appBundle, 'Contents/Resources/customer-tart-channel');
+    const helper = path.join(this.materialBundle, 'Contents/Resources/customer-tart-channel');
     try { if ((await this.file(helper, undefined, false)).sha256 !== catalog.transportHelperSha256) throw new Error('Signed native bootstrap transport differs from this release'); }
     catch (e) { if ((e as NodeJS.ErrnoException).code === 'ENOENT') throw unavailable(); throw e; }
     if (this.transportPublisherSha256 !== catalog.transportHelperSha256) {
@@ -157,7 +163,7 @@ export class CustomerMacFactoryConsumer {
       ['customer-mac-vnc-client', payload.vncHelperSha256, undefined],
       ['customer-guest-desktop-observer', payload.observerSha256, payload.observerBytes],
     ] as const) {
-      const resource = path.join(this.deps.appBundle, 'Contents/Resources', leaf);
+      const resource = path.join(this.materialBundle, 'Contents/Resources', leaf);
       let actual: Awaited<ReturnType<CustomerMacFactoryConsumer['file']>>;
       try { actual = await this.file(resource, undefined, false); }
       catch (error) { if ((error as NodeJS.ErrnoException).code === 'ENOENT') throw unavailable(); throw error; }
@@ -174,7 +180,7 @@ export class CustomerMacFactoryConsumer {
   private async verifyLifetimePayload(catalog: CustomerMacFactoryMaterial): Promise<string> {
     const binding = catalog.lifetimeHelper;
     if (!binding || binding.schemaSha256 !== customerTartLifetimeSchemaSha256) throw unavailable();
-    const helper = path.join(this.deps.appBundle, 'Contents/Resources/customer-tart-lifetime');
+    const helper = path.join(this.materialBundle, 'Contents/Resources/customer-tart-lifetime');
     const actual = await this.file(helper, 1048576, false);
     if (actual.sha256 !== binding.sha256 || actual.size !== binding.bytes) throw unavailable();
     await this.command('/usr/bin/codesign', ['--verify', '--strict', '-R',
@@ -333,7 +339,7 @@ export class CustomerMacFactoryConsumer {
     await runtime.assertLive();
     return { values, limits, stopped: false, editable: false, revision: 0, changeUnavailableReason: 'native-restart-recovery-unavailable' };
   }
-  private async recoverOriginal(record: Record, signal?: AbortSignal): Promise<void> {
+  private async recoverOriginal(record: Record, signal?: AbortSignal,continuing=false): Promise<void> {
     if (this.busy || this.pending || this.child || this.verifiedRuntime || this.revoked || this.signal.aborted || signal?.aborted)
       throw new Error('Finish the current mini computer operation first');
     this.busy = true;
@@ -344,6 +350,16 @@ export class CustomerMacFactoryConsumer {
     try {
       const owner = parseCustomerLocalOsPrincipal(await this.deps.localPrincipal()); this.operationOwner = owner;
       if (!sameLocalOsIdentity(owner, record.owner)) throw new Error('Open this mini computer on its original Mac and account');
+      let continued:CustomerTartLifetime|undefined,newLifetimeHelper:string|undefined,newLifetimeHash:string|undefined;
+      if(continuing){
+        const cloneDir=path.join(this.root,record.restoreId,'tart/vms',record.vmId),clone=await this.config(cloneDir);
+        const current=await this.catalog();newLifetimeHelper=await this.verifyLifetimePayload(current.catalog);newLifetimeHash=current.catalog.lifetimeHelper!.sha256;
+        continued=await CustomerTartLifetime.continueUpdate({helper:newLifetimeHelper,tartExecutable:'',cloneDirectory:cloneDir,configurationSha256:clone.sha256,
+          vmId:record.vmId,catalogSha256:record.catalogSha256,signal:this.signal,onOwnedChild:child=>{this.trackOwnedChild(child);},
+          assertLive:async()=>{await this.scope(owner);if(canonicalDesktopJson(await this.deps.storage.get(namespace,'current'))!==canonicalDesktopJson(record)||(await this.config(cloneDir)).sha256!==clone.sha256)throw unavailable();}});
+        this.continuationLifetime=continued;this.child=continued.child;this.lifetimes.set(continued.child,continued);
+        await this.command('/usr/bin/codesign',['--verify','--deep','--strict','-R','=anchor apple generic and certificate leaf[subject.OU] = "8DVJD3J343"',this.materialBundle],this.root,()=>this.scope(owner));
+      }
       const admitted = await this.catalog(); const catalog = admitted.catalog;
       if (!isSharedAdmin(catalog) || record.catalogSha256 !== admitted.sha256 || record.archiveSha256 !== catalog.archive.sha256)
         throw new Error('This mini computer needs its matching Aglit release');
@@ -370,7 +386,7 @@ export class CustomerMacFactoryConsumer {
         workerSourceCommit: binding.workerSourceCommit, expectedMac: clone.mac, expectedSerial: binding.actualSerial,
         cloneVZIdentifierSha256: clone.vz, cloneConfigurationSha256: clone.sha256 };
       const historical = parseCustomerMacFactoryProof(enrollmentFile.bytes!.toString('utf8'), 'enroll', catalog, request, binding.sshClientPublicKey);
-      const lifetimeHelper = await this.verifyLifetimePayload(catalog);
+      const lifetimeHelper = newLifetimeHelper??await this.verifyLifetimePayload(catalog);
       let tart: string | undefined, tartSha: string | undefined;
       const original = async () => {
         await this.scope(owner); if (signal?.aborted) throw new Error('Opening the mini computer was cancelled');
@@ -379,7 +395,7 @@ export class CustomerMacFactoryConsumer {
             (await this.file(clientIdentity)).sha256 !== identitySha || (await this.file(knownHosts)).sha256 !== knownHostsSha ||
             (await this.file(path.join(directory, 'enrollment.json'), 65536)).sha256 !== enrollmentFile.sha256 ||
             (await this.file(path.join(directory, 'first-desktop.json'), 65536)).sha256 !== checkpointFile.sha256 ||
-            (await this.file(lifetimeHelper, 1048576, false)).sha256 !== catalog.lifetimeHelper!.sha256 ||
+            (await this.file(lifetimeHelper, 1048576, false)).sha256 !== (newLifetimeHash??catalog.lifetimeHelper!.sha256) ||
             (tart && (await this.file(tart, undefined, false)).sha256 !== tartSha)) throw new Error('The original mini computer changed while opening');
       };
       const enrolled = await this.desktopCredentials.load(context, original);
@@ -387,12 +403,12 @@ export class CustomerMacFactoryConsumer {
           historical.sshHostPublicKey !== enrolled.sshHostPublicKey || historical.sshHostFingerprint !== enrolled.sshHostFingerprint ||
           (await this.file(knownHosts, 65536)).bytes!.toString('utf8') !== `aglit-guest-${record.vmId} ${enrolled.sshHostPublicKey}\n`)
         throw new Error('The original mini computer login could not be verified');
-      tart = await this.deps.tartExecutable(record.vmId, original, this.signal); tartSha = (await this.file(tart, undefined, false)).sha256;
+      tart = continued?continued.context.tartExecutable:await this.deps.tartExecutable(record.vmId, original, this.signal); tartSha = (await this.file(tart, undefined, false)).sha256;
       if (await this.command('/usr/bin/ssh-keygen', ['-y', '-f', clientIdentity], tartHome, original) !== binding.sshClientPublicKey)
         throw new Error('The original mini computer key changed');
       const metadata = parseFactoryJson(await this.command(tart, ['get', record.vmId, '--format', 'json'], tartHome, original)) as { Running?: unknown };
       const leaves = await fs.promises.readdir(cloneDir);
-      if (metadata.Running !== false || leaves.some(leaf => !['config.json', 'disk.img', 'nvram.bin', 'control.sock'].includes(leaf)))
+      if (metadata.Running !== continuing || leaves.some(leaf => !['config.json', 'disk.img', 'nvram.bin', 'control.sock'].includes(leaf)))
         throw new Error('Stop the original mini computer before reopening it');
       for (const leaf of ['disk.img', 'nvram.bin']) {
         const st = await fs.promises.lstat(path.join(cloneDir, leaf));
@@ -404,10 +420,10 @@ export class CustomerMacFactoryConsumer {
         configurationSha256: clone.sha256, startedAtUTC: new Date().toISOString(), state: 'opening',
         bootSessionUuid: null as string | null, guardianPid: null as number | null, tartPid: null as number | null, desktopFrameSha256: null as string | null };
       recordAttempt = async state => { attempt.state = state; validateCustomerMacFactorySourceValue(attempt, recoverySchema); await this.deps.storage.put(namespace, attemptKey, { ...attempt }); };
-      await original(); await recordAttempt('opening');
+      await original(); if(!continuing)await recordAttempt('opening');
       const deadline = performance.now() + 360000;
-      const lifetime = await CustomerTartLifetime.start({ helper: lifetimeHelper, tartExecutable: tart, cloneDirectory: cloneDir,
-        configurationSha256: clone.sha256, vmId: record.vmId, signal: this.signal, assertLive: original,
+      const lifetime = continued??await CustomerTartLifetime.start({ helper: lifetimeHelper, tartExecutable: tart, cloneDirectory: cloneDir,
+        configurationSha256: clone.sha256, vmId: record.vmId,catalogSha256:admitted.sha256, signal: this.signal, assertLive: original,
         onOwnedChild: child => { this.trackOwnedChild(child); } });
       const child = lifetime.child; this.child = child; this.lifetimes.set(child, lifetime);
       const channel = async () => {
@@ -417,9 +433,9 @@ export class CustomerMacFactoryConsumer {
         const socket = await fs.promises.lstat(path.join(cloneDir, 'control.sock'));
         if (!socket.isSocket() || socket.uid !== owner.uid || socket.isSymbolicLink()) throw new Error('The mini computer connection is unavailable');
       };
-      const capture = createPrivateTartVncCapture(child, channel, this.signal, () => ({ tartPid: lifetime.tartPid, guardianPid: lifetime.guardianPid }));
-      this.display = { child, capture }; child.stdout!.on('data', (bytes: Buffer) => capture.accept(bytes));
-      child.stdout!.once('error', () => { capture.dispose(); void this.revokePending(); });
+      const capture = createPrivateTartVncCapture(child, channel, this.signal, () => ({ tartPid: lifetime.tartPid, guardianPid: lifetime.guardianPid,...(continued?{transportPid:child.pid,guardianEndpoint:continued.context.endpoint}:{}) }));
+      this.display = { child, capture }; lifetime.privateVnc.on('data', (bytes: Buffer) => capture.accept(bytes));
+      lifetime.privateVnc.once('error', () => { capture.dispose(); void this.revokePending(); });
       child.once('close', () => { if (this.child === child && !this.revoking) { recoveryFailed = true; void this.revokePending(); } });
       const bootDeadline = Math.min(deadline, performance.now() + 180000);
       for (;;) {
@@ -427,7 +443,7 @@ export class CustomerMacFactoryConsumer {
         catch (error) { if (this.signal.aborted || signal?.aborted || performance.now() >= bootDeadline || child.exitCode !== null || child.signalCode !== null) throw error;
           await new Promise(resolve => setTimeout(resolve, Math.min(250, Math.max(1, bootDeadline - performance.now())))); }
       }
-      const pending = { record, assertLive: channel, recoveryClosed: async (settled: boolean) => { await recordAttempt!(settled && !recoveryFailed ? 'closed' : 'failed'); } };
+      const pending = { record, assertLive: channel, recoveryClosed: async (settled: boolean) => { if(!continuing)await recordAttempt!(settled && !recoveryFailed ? 'closed' : 'failed'); } };
       this.pending = pending; this.desktop = { context, enrolled };
       const assertContext = async (candidate: CustomerMacDesktopContext) => { if (this.pending !== pending || candidate !== context || this.desktop?.context !== context) throw new Error('The mini computer connection changed'); await channel(); };
       const assertOriginal = async (candidate: CustomerMacDesktopContext, actual: CustomerMacDesktopEnrollment) => {
@@ -435,48 +451,73 @@ export class CustomerMacFactoryConsumer {
       };
       const ssh = new CustomerMacFactoryDesktopSsh({ credentialPolicy: catalog.credentialPolicy, vmId: record.vmId, restoreId: record.restoreId,
         tart, tartHome, identity: clientIdentity, knownHosts, observerSha256: catalog.desktopPayload.observerSha256, observerBytes: catalog.desktopPayload.observerBytes,
-        assertOriginal: channel, observerBytesVerified: async () => { await channel(); await this.verifyDesktopPayload(catalog); return (await this.file(path.join(this.deps.appBundle, 'Contents/Resources/customer-guest-desktop-observer'), 1048576, false)).bytes!; },
+        assertOriginal: channel, observerBytesVerified: async () => { await channel(); await this.verifyDesktopPayload(catalog); return (await this.file(path.join(this.materialBundle, 'Contents/Resources/customer-guest-desktop-observer'), 1048576, false)).bytes!; },
         command: (executable, args, timeout, input, end) => this.command(executable, args, tartHome, channel, timeout, input, end) });
       const status = async (_context: CustomerMacDesktopContext, requestNonce: string, end: number) => {
         await channel(); const input = Buffer.from(JSON.stringify({ kind: 'aglit-customer-mac-pristine-enrollment-v3', credentialPolicy: 'shared-admin-v1', setupMode: 'pristine-first-boot', action: 'status', ...request, requestNonce }) + '\n');
-        try { return await runCustomerTartBootstrap({ helper: path.join(this.deps.appBundle, 'Contents/Resources/customer-tart-channel'), cloneDirectory: cloneDir,
+        try { return await runCustomerTartBootstrap({ helper: path.join(this.materialBundle, 'Contents/Resources/customer-tart-channel'), cloneDirectory: cloneDir,
           vmChild: child, tartPid: lifetime.tartPid, input, signal: this.signal, deadline: end, onOwnedChild: value => { this.trackOwnedChild(value); }, assertLive: channel }); }
         finally { input.fill(0); }
       };
       this.firstDesktop = new CustomerMacFirstDesktop({ credentialStore: this.desktopCredentials, signal: this.signal, assertContext, assertOriginal, status,
         verifyDesktopPayload: async () => { await channel(); await this.verifyDesktopPayload(catalog); },
-        nativeVncHelper: async () => { await channel(); return path.join(this.deps.appBundle, 'Contents/Resources/customer-mac-vnc-client'); },
+        nativeVncHelper: async () => { await channel(); return path.join(this.materialBundle, 'Contents/Resources/customer-mac-vnc-client'); },
         takeDisplayEndpoint: async end => { await channel(); return capture.take(Math.max(1, Math.min(180000, Math.floor(end - performance.now())))); },
         observeGuest: async (candidate, actual, query, password, end) => { await assertOriginal(candidate, actual); return ssh.observe(query, password, end); },
         progress: phase => this.deps.progress({ vmId: record.vmId, phase }) });
-      const observed = await this.firstDesktop.recover(context, checkpoint.coldBoot.bootSessionUuid, deadline);
+      if(continued)await this.desktopCredentials.withCredential(context,enrolled,channel,password=>ssh.admitExistingObserver(password,deadline));
+      const observed = continued?await this.firstDesktop.continueDesktop(context,continued.context.bootSessionUuid,deadline):await this.firstDesktop.recover(context, checkpoint.coldBoot.bootSessionUuid, deadline);
+      this.currentBootSession=observed.observation.bootSessionUuid;
       const provenance = validateCustomerMacFactoryRuntimeProvenance({ kind: 'aglit-customer-mac-factory-runtime-provenance-v1', vmId: record.vmId,
         cloneId: record.restoreId, factoryId: catalog.manifest.factoryId, workerSourceCommit: catalog.factorySourceCommit,
         catalogSha256: admitted.sha256, archiveSha256: catalog.archive.sha256, enrollmentSha256: enrollmentFile.sha256, checkpointSha256: checkpointFile.sha256,
         cloneConfigurationSha256: clone.sha256, cloneVZIdentifierSha256: clone.vz, knownHostsSha256: knownHostsSha, guestGeneratedUid: enrolled.guestGeneratedUid });
-      const runtime: NativeCustomerMacFactoryRuntime = Object.freeze({ vmId: record.vmId, restoreId: record.restoreId, owner, provenance, recovered: true as const, signal: this.signal,
+      const runtime: NativeCustomerMacFactoryRuntime = Object.freeze({ vmId: record.vmId, restoreId: record.restoreId, owner, provenance,...(continued?{continuedForUpdate:true as const,continuation:continued.context}:{recovered:true as const}), signal: this.signal,
         options: Object.freeze({ vmId: record.vmId, sshUser: customerMacGuestUser(binding), sshIdentityFile: clientIdentity, sshKnownHostsFile: knownHosts, guestApiPort: 49117 }),
         assertLive: async () => { if (this.verifiedRuntime !== runtime || this.pending !== pending) throw new Error('The mini computer connection closed'); await channel(); },
-        privateAddress: async end => { await runtime.assertLive(); if (end?.aborted) throw new Error('Opening the mini computer was cancelled'); const ip = await ssh.privateAddress(performance.now() + 15000); await runtime.assertLive(); return ip; },
+        privateAddress: async (end?:AbortSignal) => { await runtime.assertLive(); if (end?.aborted) throw new Error('Opening the mini computer was cancelled'); const ip = await ssh.privateAddress(performance.now() + 15000); await runtime.assertLive(); return ip; },
         stopOriginal: async () => { if (!await this.revokePending()) throw new Error('The mini computer could not stop cleanly'); } });
       this.verifiedRuntime = runtime;
       this.verifyRuntimeDesktop = async () => {
         await runtime.assertLive();
         if (!this.firstDesktop) throw new Error('The mini computer desktop is unavailable');
-        await this.firstDesktop.verifyCurrentDesktop(context, observed.observation.bootSessionUuid);
+        if(continued)await this.firstDesktop.verifyContinuedDesktop(context,observed.observation.bootSessionUuid);else await this.firstDesktop.verifyCurrentDesktop(context, observed.observation.bootSessionUuid);
         await runtime.assertLive();
       };
       await this.verifyRuntimeDesktop();
       attempt.bootSessionUuid = observed.observation.bootSessionUuid; attempt.guardianPid = lifetime.guardianPid; attempt.tartPid = lifetime.tartPid; attempt.desktopFrameSha256 = observed.frame;
-      await recordAttempt('verified'); await runtime.assertLive();
+      if(!continuing)await recordAttempt('verified'); await runtime.assertLive();
       this.resourceReader = () => this.readRuntimeResources(runtime, cloneDir, clone.sha256);
     } catch (error) {
       recoveryFailed = true;
       const settled = await this.revokePending();
-      if (recordAttempt) await recordAttempt('failed');
+      if (recordAttempt&&!continuing) await recordAttempt('failed');
       if (!settled) throw new Error('The mini computer could not finish closing; keep this app open');
       throw error;
     } finally { signal?.removeEventListener('abort', abort); this.busy = false; this.operationOwner = undefined; }
+  }
+  async continueHostUpdate():Promise<boolean>{
+    const record=await this.deps.storage.get<Record>(namespace,'current');if(!record)return false;
+    const file=path.join(this.root,record.restoreId,'update-continuation.json');
+    try{await this.file(file,8192);}catch(error){if((error as NodeJS.ErrnoException).code==='ENOENT')return false;throw error;}
+    if(record.state!=='desktop-verified'||!record.firstGuiLoginVerified)throw unavailable();
+    await this.recoverOriginal(record,undefined,true);return true;
+  }
+  async completeHostUpdate(){
+    if(!this.continuationLifetime||!this.verifiedRuntime?.continuedForUpdate)throw unavailable();
+    await this.runtimeHandoff();await this.continuationLifetime.completeContinuation();
+  }
+  async prepareHostUpdate(target:CustomerTartUpdateTarget,preservation:CustomerTartUpdatePreservation,assertAdmission:()=>Promise<void>){
+    const runtime=await this.runtimeHandoff(),child=this.child,lifetime=child&&this.lifetimes.get(child);
+    if(!runtime||!child||!lifetime||this.busy||this.desktopBusy||this.transition||this.updateHeld||this.updateAttempted||this.currentBootSession!==preservation.bootSessionUuid)throw unavailable();
+    const held=await lifetime.prepareUpdate(target,preservation,async()=>{await assertAdmission();this.updateAttempted=true;});this.updateHeld=true;clearInterval(this.pendingPoll);return held;
+  }
+  async detachHostUpdate(){
+    if(this.updateDetached)return;
+    const child=this.child,lifetime=child&&this.lifetimes.get(child);if((!this.updateHeld&&!this.updateAttempted)||!child||!lifetime)throw unavailable();
+    await this.firstDesktop?.closeOwnedDisplays();this.display?.capture.dispose();this.display=undefined;
+    if(this.updateHeld)lifetime.detachForUpdate();else await lifetime.stop();this.updateDetached=true;this.ownedChildren.delete(child);this.lifetimes.delete(child);this.child=undefined;
+    await this.settleOwnedChildren();this.pending=undefined;this.verifiedRuntime=undefined;this.verifyRuntimeDesktop=undefined;this.resourceReader=undefined;
   }
   /** Native-only capability: metadata or persisted IDs cannot recreate it after app loss. */
   async runtimeHandoff(): Promise<NativeCustomerMacFactoryRuntime | undefined> {
@@ -618,7 +659,7 @@ export class CustomerMacFactoryConsumer {
         if (this.signal.aborted || this.revoked) throw new Error('Original mini computer launch cancelled');
         if (this.child) throw new Error('The previous owned mini computer process must close before a cold start');
         const lifetime = await CustomerTartLifetime.start({ helper: lifetimeHelper, tartExecutable: tart,
-          cloneDirectory: cloneDir, configurationSha256: clone.sha256, vmId, signal: this.signal, assertLive: live,
+          cloneDirectory: cloneDir, configurationSha256: clone.sha256, vmId,catalogSha256:admitted.sha256, signal: this.signal, assertLive: live,
           onOwnedChild: child => { this.trackOwnedChild(child); } });
         const ownedChild = lifetime.child;
         this.lifetimes.set(ownedChild, lifetime);
@@ -631,8 +672,8 @@ export class CustomerMacFactoryConsumer {
         }, this.signal, () => ({ tartPid: lifetime.tartPid, guardianPid: lifetime.guardianPid }));
         this.display = { child: ownedChild, capture };
         // This is the sole stdout receiver. Never attach a logger/renderer/progress sink.
-        ownedChild.stdout!.on('data', (bytes: Buffer) => capture.accept(bytes));
-        ownedChild.stdout!.once('error', () => { capture.dispose(); void this.revokePending(); });
+        lifetime.privateVnc.on('data', (bytes: Buffer) => capture.accept(bytes));
+        lifetime.privateVnc.once('error', () => { capture.dispose(); void this.revokePending(); });
         ownedChild.once('close', (code, signal) => {
           const transition = this.transition;
           if (transition?.phase === 'waiting' && transition.oldChild === ownedChild && this.child === ownedChild && code === 0 && signal === null) transition.closed = true;
@@ -676,7 +717,7 @@ export class CustomerMacFactoryConsumer {
           await channel(actualDeadline);
           if (!this.child) throw new Error('Original owned mini computer process unavailable');
           const lifetime = this.lifetimes.get(this.child); if (!lifetime) throw new Error('Original native Tart child required');
-          return await runCustomerTartBootstrap({ helper: path.join(this.deps.appBundle, 'Contents/Resources/customer-tart-channel'),
+          return await runCustomerTartBootstrap({ helper: path.join(this.materialBundle, 'Contents/Resources/customer-tart-channel'),
             cloneDirectory: cloneDir, vmChild: this.child, tartPid: lifetime.tartPid, input, signal: this.signal, deadline: actualDeadline,
             onOwnedChild: child => { this.trackOwnedChild(child); },
             assertLive: () => channel(actualDeadline) });
@@ -765,7 +806,7 @@ export class CustomerMacFactoryConsumer {
         assertOriginal: () => pending.assertLive(),
         observerBytesVerified: async () => {
           await pending.assertLive(); await this.verifyDesktopPayload(catalog);
-          const resource = await this.file(path.join(this.deps.appBundle, 'Contents/Resources/customer-guest-desktop-observer'), 1048576, false);
+          const resource = await this.file(path.join(this.materialBundle, 'Contents/Resources/customer-guest-desktop-observer'), 1048576, false);
           if (resource.sha256 !== catalog.desktopPayload.observerSha256 || resource.size !== catalog.desktopPayload.observerBytes) throw new Error('Signed observer changed');
           return resource.bytes!;
         },
@@ -789,7 +830,7 @@ export class CustomerMacFactoryConsumer {
           await this.desktopCredentials.withCredential(desktopContext, enrolled, () => pending.assertLive(),
             password => ssh.installObserver(password, this.desktopDeadline!));
         },
-        nativeVncHelper: async () => { await pending.assertLive(); await this.verifyDesktopPayload(catalog); return path.join(this.deps.appBundle, 'Contents/Resources/customer-mac-vnc-client'); },
+        nativeVncHelper: async () => { await pending.assertLive(); await this.verifyDesktopPayload(catalog); return path.join(this.materialBundle, 'Contents/Resources/customer-mac-vnc-client'); },
         takeDisplayEndpoint: async deadline => {
           await pending.assertLive(); const display = this.display;
           if (!display || display.child !== this.child) throw new Error('Original private display required');
@@ -873,11 +914,11 @@ export class CustomerMacFactoryConsumer {
           for (const [leaf, digest] of [['enrollment.json', provenance.enrollmentSha256], ['first-desktop.json', provenance.checkpointSha256]] as const)
             if ((await this.file(path.join(directory, leaf), 65536)).sha256 !== digest) throw new Error('Original factory runtime provenance changed');
         },
-        privateAddress: async signal => { if (signal?.aborted) throw new Error('Original factory address cancelled'); await runtime.assertLive();
+        privateAddress: async (signal?:AbortSignal) => { if (signal?.aborted) throw new Error('Original factory address cancelled'); await runtime.assertLive();
           const ip = await ssh.privateAddress(performance.now() + 15000); await runtime.assertLive(); if (signal?.aborted) throw new Error('Original factory address cancelled'); return ip; },
         stopOriginal: async () => { if (!await this.revokePending()) throw new Error('Original factory VM shutdown did not settle'); },
       });
-      this.verifiedRuntime = runtime;
+      this.verifiedRuntime = runtime;this.currentBootSession=coldBootUuid;
       this.verifyRuntimeDesktop = async () => {
         await runtime.assertLive(); const deadline = performance.now() + 30000; const requestNonce = randomBytes(32).toString('hex');
         const status = parseCustomerMacFactoryProof(await rpc('status', { ...enrollment, requestNonce }, {}, deadline), 'status', catalog, { ...enrollment, requestNonce });
@@ -936,7 +977,7 @@ export class CustomerMacFactoryConsumer {
     if (!sameLocalOsSession(owner, originalOwner)) throw new Error('Original native setup owner required for cancellation');
     this.cancellation.abort();
     const shutdownSettled = await this.revokePending();
-    if (record) await this.markOriginalInterrupted(record);
+    if (record&&!this.updateHeld&&!this.updateAttempted) await this.markOriginalInterrupted(record);
     if (!shutdownSettled) throw new Error('Original mini computer shutdown needs native cleanup; its setup is preserved');
     return true;
   }
@@ -957,6 +998,7 @@ export class CustomerMacFactoryConsumer {
   }
   private revokePending(): Promise<boolean> {
     if (this.revoking) return this.revoking;
+    if(this.updateHeld||this.updateAttempted){return this.revoking=this.detachHostUpdate().then(()=>true,()=>false);}
     this.revoked = true; clearInterval(this.pendingPoll);
     const pending = this.pending; this.pending = undefined;
     const firstDesktop = this.firstDesktop;

@@ -62,6 +62,15 @@ export class CustomerMacFactoryDesktopSsh {
       `/usr/bin/codesign --verify --strict -R ${quote(requirement)} ${quote(target)}`,
     ].join('\n');
   }
+  /** Continuation reads only the already admitted original observer. */
+  async admitExistingObserver(credential:Readonly<Buffer>,deadline:number):Promise<void>{
+    assertCustomerMacCredential(this.deps,credential);await this.deps.assertOriginal();
+    const input=Buffer.concat([credential,Buffer.from('\n'+streamMarker+'\n')]);
+    const command='set -eu; umask 077\n'+privateHeader()+'\n'+this.verifyTarget()+"\nprintf 'observer-admitted\\n'";
+    try{if(await this.run(`/usr/bin/sudo -k -S -p '' -- /bin/sh -c ${quote(command)}`,input,deadline)!=='observer-admitted')throw failed();
+      await this.deps.assertOriginal();this.installed=true;
+    }finally{input.fill(0);}
+  }
   async installObserver(credential: Readonly<Buffer>, deadline: number): Promise<void> {
     if (this.installed) return;
     assertCustomerMacCredential(this.deps, credential);

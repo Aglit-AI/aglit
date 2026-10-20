@@ -1,3 +1,4 @@
+import {isNativeCustomerFactoryActivation} from './customer-mac-guest-authority';
 import { spawn } from 'node:child_process';
 import type { IncomingHttpHeaders } from 'node:http';
 import { managedViewerSdkSecured } from '../src/managed-viewer-route-policy';
@@ -22,11 +23,14 @@ export async function openCustomerViewerAuthorization(activation: CustomerGuestA
   sshArgs: readonly string[], destination: string, signal: AbortSignal): Promise<void> {
   // macOS stat(1) on /dev/fd/N describes its devfs entry (including mode 0400),
   // not the opened credential inode. Use the system Perl's actual fstat instead.
+  const factory=isNativeCustomerFactoryActivation(activation);
+  if(activation.ownedVm&&!factory)throw Error('Original native factory capability required');
+  await activation.assertLive();
   const command = String.raw`/usr/bin/perl -e '
 use strict; use warnings;
 use Fcntl qw(O_RDONLY O_NOFOLLOW S_ISREG);
 use Time::HiRes qw(stat lstat);
-my $file = "$ENV{HOME}/Library/Application Support/Aglit AI/ipc/sdk-ipc.json";
+my $file = "$ENV{HOME}/Library/Application Support/${factory?'Aglit Customer Guest/profile':'Aglit AI'}/ipc/sdk-ipc.json";
 sub stamp { return join(":", @_[0,1,2,3,4,5,7], sprintf("%.9f:%.9f", $_[9], $_[10])); }
 sub admitted {
   return @_ == 13 && S_ISREG($_[2]) && ($_[2] & 07777) == 0600 &&

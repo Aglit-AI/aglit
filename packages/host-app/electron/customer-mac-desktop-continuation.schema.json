@@ -388,7 +388,11 @@
           "minimum": 2,
           "maximum": 2147483647
         },
-        "tartGuardianPid": {"type": "integer", "minimum": 1, "maximum": 2147483647},
+        "tartGuardianPid": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 2147483647
+        },
         "port": {
           "type": "integer",
           "minimum": 1024,
@@ -403,6 +407,10 @@
           "type": "integer",
           "minimum": 1,
           "maximum": 180000
+        },
+        "guardianEndpoint": {
+          "type": "string",
+          "pattern": "^/private/tmp/aglit-tart-update-[A-Za-z0-9_-]+/owner\\.sock$"
         }
       }
     },

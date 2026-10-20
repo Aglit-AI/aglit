@@ -18,6 +18,9 @@ export interface CustomerGuestActivation {
   install(sshArgs: readonly string[], destination: string, signal: AbortSignal): Promise<void>;
   /** Stops only this activation's owned guest service, including a partial install. */
   close(): Promise<void>;
+  /** Requires the actual already-armed native factory lifetime. */
+  detachForHostUpdate?():Promise<void>;
+  completeHostUpdate?():Promise<void>;
   /** Synchronous cancellation notification; returns an owned unsubscribe callback. */
   onRevoked(revoke: () => void): () => void;
   /** Main-only original factory lifecycle; never caller VM home/process input. */

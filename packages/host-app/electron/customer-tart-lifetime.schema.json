@@ -3,39 +3,88 @@
   "description": "Private original-App pipes to its signed atomic Tart child owner. No IPC, credentials, arbitrary command, account or fallback input.",
   "$defs": {
     "launch": {
-      "type": "object", "additionalProperties": false,
-      "required": ["kind", "nonce", "tartExecutable", "cloneDirectory", "configurationSha256", "vmId"],
-      "properties": {
-        "kind": {"const": "aglit-customer-tart-lifetime-launch-v1"},
-        "nonce": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
-        "tartExecutable": {"type": "string", "maxLength": 4096, "pattern": "^/[^\\u0000-\\u001f]+/tart\\.app/Contents/MacOS/tart$"},
-        "cloneDirectory": {"type": "string", "maxLength": 4096, "pattern": "^/[^\\u0000-\\u001f]+/tart/vms/aglit-[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"},
-        "configurationSha256": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
-        "vmId": {"type": "string", "pattern": "^aglit-[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"}
-      }
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind", "nonce", "tartExecutable", "cloneDirectory", "configurationSha256", "vmId", "catalogSha256"],
+      "properties": {"kind": {"const": "aglit-customer-tart-lifetime-launch-v1"}, "nonce": {"type": "string", "pattern": "^[0-9a-f]{64}$"}, "tartExecutable": {"type": "string", "maxLength": 4096, "pattern": "^/[^\\u0000-\\u001f]+/tart\\.app/Contents/MacOS/tart$"}, "cloneDirectory": {"type": "string", "maxLength": 4096, "pattern": "^/[^\\u0000-\\u001f]+/tart/vms/aglit-[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"}, "configurationSha256": {"type": "string", "pattern": "^[0-9a-f]{64}$"}, "vmId": {"type": "string", "pattern": "^aglit-[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"}, "catalogSha256": {"type": "string", "pattern": "^[0-9a-f]{64}$"}}
     },
     "admission": {
-      "type": "object", "additionalProperties": false,
+      "type": "object",
+      "additionalProperties": false,
       "required": ["kind", "nonce", "guardianPid", "parentPid", "tartPid", "uid", "tartStartSeconds", "tartStartMicros", "configurationSha256"],
-      "properties": {
-        "kind": {"const": "aglit-customer-tart-lifetime-admitted-v1"},
-        "nonce": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
-        "guardianPid": {"type": "integer", "minimum": 1, "maximum": 2147483647},
-        "parentPid": {"type": "integer", "minimum": 1, "maximum": 2147483647},
-        "tartPid": {"type": "integer", "minimum": 1, "maximum": 2147483647},
-        "uid": {"type": "integer", "minimum": 1, "maximum": 2147483647},
-        "tartStartSeconds": {"type": "integer", "minimum": 1, "maximum": 9999999999},
-        "tartStartMicros": {"type": "integer", "minimum": 0, "maximum": 999999},
-        "configurationSha256": {"type": "string", "pattern": "^[0-9a-f]{64}$"}
-      }
+      "properties": {"kind": {"const": "aglit-customer-tart-lifetime-admitted-v1"}, "nonce": {"type": "string", "pattern": "^[0-9a-f]{64}$"}, "guardianPid": {"type": "integer", "minimum": 1, "maximum": 2147483647}, "parentPid": {"type": "integer", "minimum": 1, "maximum": 2147483647}, "tartPid": {"type": "integer", "minimum": 1, "maximum": 2147483647}, "uid": {"type": "integer", "minimum": 1, "maximum": 2147483647}, "tartStartSeconds": {"type": "integer", "minimum": 1, "maximum": 9999999999}, "tartStartMicros": {"type": "integer", "minimum": 0, "maximum": 999999}, "configurationSha256": {"type": "string", "pattern": "^[0-9a-f]{64}$"}}
     },
     "lease": {
-      "type": "object", "additionalProperties": false,
+      "type": "object",
+      "additionalProperties": false,
       "required": ["kind", "nonce"],
-      "properties": {
-        "kind": {"const": "aglit-customer-tart-lifetime-lease-v1"},
-        "nonce": {"type": "string", "pattern": "^[0-9a-f]{64}$"}
-      }
+      "properties": {"kind": {"const": "aglit-customer-tart-lifetime-lease-v1"}, "nonce": {"type": "string", "pattern": "^[0-9a-f]{64}$"}}
+    },
+    "continuation": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind", "nonce", "cloneDirectory", "configurationSha256", "vmId"],
+      "properties": {"kind": {"const": "aglit-customer-tart-lifetime-continue-v1"}, "nonce": {"type": "string", "pattern": "^[0-9a-f]{64}$"}, "cloneDirectory": {"type": "string", "maxLength": 4096, "pattern": "^/[^\\u0000-\\u001f]+/tart/vms/aglit-[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"}, "configurationSha256": {"type": "string", "pattern": "^[0-9a-f]{64}$"}, "vmId": {"type": "string", "pattern": "^aglit-[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"}}
+    },
+    "updateArm": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind", "nonce", "nextSourceCommit", "nextVersion", "bootSessionUuid", "enrollmentSha256", "guestStateSha256", "rootAgentId"],
+      "properties": {"kind": {"const": "aglit-customer-tart-lifetime-update-v1"}, "nonce": {"type": "string", "pattern": "^[0-9a-f]{64}$"}, "nextSourceCommit": {"type": "string", "pattern": "^[0-9a-f]{40}$"}, "nextVersion": {"type": "string", "pattern": "^[0-9]+\\.[0-9]+\\.[0-9]+$"}, "bootSessionUuid": {"type": "string", "pattern": "^[a-fA-F0-9-]{36}$"}, "enrollmentSha256": {"type": "string", "pattern": "^[a-f0-9]{64}$"}, "guestStateSha256": {"type": "string", "pattern": "^[a-f0-9]{64}$"}, "rootAgentId": {"type": "string", "pattern": "^[a-f0-9-]{36}$"}}
+    },
+    "updateHold": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind", "sessionId", "guardianPid", "tartPid", "uid", "vmId", "configurationSha256", "sourceCommit", "version", "endpoint", "phase"],
+      "properties": {"kind": {"const": "aglit-customer-tart-lifetime-update-hold-v1"}, "sessionId": {"type": "string", "pattern": "^[a-f0-9-]{36}$"}, "guardianPid": {"type": "integer", "minimum": 1, "maximum": 2147483647}, "tartPid": {"type": "integer", "minimum": 1, "maximum": 2147483647}, "uid": {"type": "integer", "minimum": 1, "maximum": 2147483647}, "vmId": {"type": "string", "pattern": "^aglit-[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"}, "configurationSha256": {"type": "string", "pattern": "^[0-9a-f]{64}$"}, "sourceCommit": {"type": "string", "pattern": "^[0-9a-f]{40}$"}, "version": {"type": "string", "pattern": "^[0-9]+\\.[0-9]+\\.[0-9]+$"}, "endpoint": {"type": "string", "pattern": "^/private/tmp/aglit-tart-update-[A-Za-z0-9_-]+/owner\\.sock$", "maxLength": 103}, "phase": {"enum": ["held", "active"]}}
+    },
+    "claim": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind", "nonce", "sessionId", "vmId", "configurationSha256"],
+      "properties": {"kind": {"const": "aglit-customer-tart-lifetime-update-claim-v1"}, "nonce": {"type": "string", "pattern": "^[0-9a-f]{64}$"}, "sessionId": {"type": "string", "pattern": "^[a-f0-9-]{36}$"}, "vmId": {"type": "string", "pattern": "^aglit-[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"}, "configurationSha256": {"type": "string", "pattern": "^[0-9a-f]{64}$"}}
+    },
+    "continuedAdmission": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind", "nonce", "guardianPid", "parentPid", "tartPid", "uid", "tartStartSeconds", "tartStartMicros", "configurationSha256", "transportPid", "sessionId"],
+      "properties": {"kind": {"const": "aglit-customer-tart-lifetime-continued-v1"}, "nonce": {"type": "string", "pattern": "^[0-9a-f]{64}$"}, "guardianPid": {"type": "integer", "minimum": 1, "maximum": 2147483647}, "parentPid": {"type": "integer", "minimum": 1, "maximum": 2147483647}, "tartPid": {"type": "integer", "minimum": 1, "maximum": 2147483647}, "uid": {"type": "integer", "minimum": 1, "maximum": 2147483647}, "tartStartSeconds": {"type": "integer", "minimum": 1, "maximum": 9999999999}, "tartStartMicros": {"type": "integer", "minimum": 0, "maximum": 999999}, "configurationSha256": {"type": "string", "pattern": "^[0-9a-f]{64}$"}, "transportPid": {"type": "integer", "minimum": 1, "maximum": 2147483647}, "sessionId": {"type": "string", "pattern": "^[a-f0-9-]{36}$"}}
+    },
+    "updateAck": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind", "nonce", "nextSourceCommit", "nextVersion", "guardianPid", "tartPid", "sessionId", "endpoint", "configurationSha256", "vmId", "cloneDirectory"],
+      "properties": {"kind": {"const": "aglit-customer-tart-lifetime-update-armed-v1"}, "nonce": {"type": "string", "pattern": "^[0-9a-f]{64}$"}, "nextSourceCommit": {"type": "string", "pattern": "^[0-9a-f]{40}$"}, "nextVersion": {"type": "string", "pattern": "^[0-9]+\\.[0-9]+\\.[0-9]+$"}, "guardianPid": {"type": "integer", "minimum": 1, "maximum": 2147483647}, "tartPid": {"type": "integer", "minimum": 1, "maximum": 2147483647}, "sessionId": {"type": "string", "pattern": "^[a-f0-9-]{36}$"}, "endpoint": {"type": "string", "pattern": "^/private/tmp/aglit-tart-update-[A-Za-z0-9_-]+/owner\\.sock$", "maxLength": 103}, "configurationSha256": {"type": "string", "pattern": "^[0-9a-f]{64}$"}, "vmId": {"type": "string", "pattern": "^aglit-[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"}, "cloneDirectory": {"type": "string", "maxLength": 4096, "pattern": "^/[^\\u0000-\\u001f]+/tart/vms/aglit-[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"}}
+    },
+    "active": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind", "nonce", "sessionId"],
+      "properties": {"kind": {"const": "aglit-customer-tart-lifetime-active-v1"}, "nonce": {"type": "string", "pattern": "^[a-f0-9]{64}$"}, "sessionId": {"type": "string", "pattern": "^[a-f0-9-]{36}$"}}
+    },
+    "context": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind", "catalogPath", "catalogSha256", "originalBundle", "tartExecutable", "endpoint", "sessionId", "bootSessionUuid", "enrollmentSha256", "guestStateSha256", "rootAgentId"],
+      "properties": {"kind": {"const": "aglit-customer-tart-lifetime-context-v1"}, "catalogPath": {"type": "string", "pattern": "^/[^\\u0000-\\u001f]+$"}, "catalogSha256": {"type": "string", "pattern": "^[a-f0-9]{64}$"}, "originalBundle": {"type": "string", "pattern": "^/[^\\u0000-\\u001f]+$"}, "tartExecutable": {"type": "string", "pattern": "^/[^\\u0000-\\u001f]+$"}, "endpoint": {"type": "string", "pattern": "^/private/tmp/aglit-tart-update-[A-Za-z0-9_-]+/owner\\.sock$", "maxLength": 103}, "sessionId": {"type": "string", "pattern": "^[a-f0-9-]{36}$"}, "bootSessionUuid": {"type": "string", "pattern": "^[a-fA-F0-9-]{36}$"}, "enrollmentSha256": {"type": "string", "pattern": "^[a-f0-9]{64}$"}, "guestStateSha256": {"type": "string", "pattern": "^[a-f0-9]{64}$"}, "rootAgentId": {"type": "string", "pattern": "^[a-f0-9-]{36}$"}}
+    },
+    "viewer": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind", "nonce"],
+      "properties": {"kind": {"const": "aglit-customer-tart-lifetime-viewer-v1"}, "nonce": {"type": "string", "pattern": "^[a-f0-9]{64}$"}}
+    },
+    "viewerProof": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind", "nonce", "ownerPid", "ownerSeconds", "ownerMicros", "uid", "guardianPid", "tartPid", "tartSeconds", "tartMicros", "configurationSha256"],
+      "properties": {"kind": {"const": "aglit-customer-tart-lifetime-viewer-proof-v1"}, "nonce": {"type": "string", "pattern": "^[a-f0-9]{64}$"}, "ownerPid": {"type": "integer", "minimum": 1, "maximum": 2147483647}, "ownerSeconds": {"type": "integer", "minimum": 1}, "ownerMicros": {"type": "integer", "minimum": 0, "maximum": 999999}, "uid": {"type": "integer", "minimum": 1, "maximum": 2147483647}, "guardianPid": {"type": "integer", "minimum": 1, "maximum": 2147483647}, "tartPid": {"type": "integer", "minimum": 1, "maximum": 2147483647}, "tartSeconds": {"type": "integer", "minimum": 1}, "tartMicros": {"type": "integer", "minimum": 0, "maximum": 999999}, "configurationSha256": {"type": "string", "pattern": "^[a-f0-9]{64}$"}}
+    },
+    "inspection": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind", "nonce", "sessionId", "guardianPid", "guardianSeconds", "guardianMicros", "tartPid", "tartSeconds", "tartMicros", "uid", "vmId", "configurationSha256", "catalogSha256", "sourceCommit", "version", "phase"],
+      "properties": {"kind": {"const": "aglit-customer-tart-lifetime-preserved-v1"}, "nonce": {"type": "string", "pattern": "^[0-9a-f]{64}$"}, "sessionId": {"type": "string", "pattern": "^[a-f0-9-]{36}$"}, "guardianPid": {"type": "integer", "minimum": 1}, "guardianSeconds": {"type": "integer", "minimum": 1}, "guardianMicros": {"type": "integer", "minimum": 0, "maximum": 999999}, "tartPid": {"type": "integer", "minimum": 1}, "tartSeconds": {"type": "integer", "minimum": 1}, "tartMicros": {"type": "integer", "minimum": 0, "maximum": 999999}, "uid": {"type": "integer", "minimum": 1}, "vmId": {"type": "string", "pattern": "^aglit-[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"}, "configurationSha256": {"type": "string", "pattern": "^[0-9a-f]{64}$"}, "catalogSha256": {"type": "string", "pattern": "^[0-9a-f]{64}$"}, "sourceCommit": {"type": "string", "pattern": "^[0-9a-f]{40}$"}, "version": {"type": "string", "pattern": "^[0-9]+\\.[0-9]+\\.[0-9]+$"}, "phase": {"const": "held"}}
     }
   }
 }

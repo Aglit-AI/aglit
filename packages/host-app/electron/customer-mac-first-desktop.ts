@@ -34,18 +34,18 @@ export class PrivateTartVncEndpoint {
   #password?: Buffer;
   private used = false;
   constructor(private readonly child: ChildProcess, private readonly port: number, password: Buffer,
-    private readonly assertOwned: () => Promise<void>, private readonly nativeProcess: () => { tartPid: number; guardianPid: number }) { this.#password = password; }
+    private readonly assertOwned: () => Promise<void>, private readonly nativeProcess: () => { tartPid: number; guardianPid: number; transportPid?:number; guardianEndpoint?:string }) { this.#password = password; }
   [inspect.custom]() { return '[Private Tart display endpoint]'; }
   toJSON(): never { throw unavailable(); }
-  async consume<T>(operation: (pid: number, port: number, password: Readonly<Buffer>, guardianPid: number) => Promise<T>): Promise<T> {
+  async consume<T>(operation: (pid: number, port: number, password: Readonly<Buffer>, guardianPid: number, guardianEndpoint?:string) => Promise<T>): Promise<T> {
     if (this.used || !this.#password) throw unavailable(); this.used = true;
     const password = this.#password; this.#password = undefined;
     try {
       await this.assertOwned();
       if (!this.child.pid || this.child.exitCode !== null || this.child.signalCode !== null) throw unavailable();
       const actual = this.nativeProcess();
-      if (actual.guardianPid !== this.child.pid || !Number.isSafeInteger(actual.tartPid) || actual.tartPid < 1) throw unavailable();
-      const result = await operation(actual.tartPid, this.port, password, actual.guardianPid); await this.assertOwned(); return result;
+      if ((actual.transportPid??actual.guardianPid) !== this.child.pid || !Number.isSafeInteger(actual.tartPid) || actual.tartPid < 1) throw unavailable();
+      const result = await operation(actual.tartPid, this.port, password, actual.guardianPid,actual.guardianEndpoint); await this.assertOwned(); return result;
     } finally { password.fill(0); }
   }
   dispose() { this.#password?.fill(0); this.#password = undefined; this.used = true; }
@@ -55,7 +55,7 @@ export interface PrivateTartVncCapture {
 }
 /** Parent exclusively owns Tart stdout. This receiver never returns a URL/string or logs raw bytes. */
 export function createPrivateTartVncCapture(child: ChildProcess, assertOwned: () => Promise<void>, signal: AbortSignal,
-  nativeProcess: () => { tartPid: number; guardianPid: number }): PrivateTartVncCapture {
+  nativeProcess: () => { tartPid: number; guardianPid: number; transportPid?:number; guardianEndpoint?:string }): PrivateTartVncCapture {
   let pending = Buffer.alloc(0); let endpoint: PrivateTartVncEndpoint | undefined; let closed = false; let taken = false;
   let resolve!: (v: PrivateTartVncEndpoint) => void; let reject!: (e: Error) => void;
   const ready = new Promise<PrivateTartVncEndpoint>((yes, no) => { resolve = yes; reject = no; });
@@ -141,8 +141,8 @@ class PrivateVncSession {
       void this.assertOwned().catch(this.abort).finally(() => { this.checking = false; });
     }, 500);
     await new Promise<void>((resolve, reject) => { this.child!.once('spawn', resolve); this.child!.once('error', () => reject(unavailable())); });
-    const result = await endpoint.consume((pid, port, password, guardianPid) => this.ask({ kind: this.kind, action: 'connect',
-      requestNonce: nonce(), tartPid: pid, tartGuardianPid: guardianPid, port, vncPasswordBytes: password.length, budgetMs: Math.min(180000, this.budget()) }, 'vncConnect', password));
+    const result = await endpoint.consume((pid, port, password, guardianPid,guardianEndpoint) => this.ask({ kind: this.kind, action: 'connect',
+      requestNonce: nonce(), tartPid: pid, tartGuardianPid: guardianPid,...(guardianEndpoint?{guardianEndpoint}:{}), port, vncPasswordBytes: password.length, budgetMs: Math.min(180000, this.budget()) }, 'vncConnect', password));
     if (result.state !== 'connected' || result.frameSha256 !== emptyHash) throw unavailable();
   }
   private async ask(header: Record<string, unknown>, contract: 'vncConnect' | 'vncInput' | 'vncObserve', secret?: Readonly<Buffer>): Promise<VncResult> {
@@ -237,8 +237,8 @@ export class CustomerMacFirstDesktop {
         proof.sshClientPublicKey !== b.sshClientPublicKey) throw unavailable();
     await this.deps.assertOriginal(context, enrolled);
   }
-  private async observe(context: CustomerMacDesktopContext, enrolled: CustomerMacDesktopEnrollment, deadline: number) {
-    await this.status(context, enrolled, deadline); await this.deps.verifyDesktopPayload();
+  private async observe(context: CustomerMacDesktopContext, enrolled: CustomerMacDesktopEnrollment, deadline: number,continued=false) {
+    if(continued)await this.deps.assertOriginal(context,enrolled);else await this.status(context, enrolled, deadline); await this.deps.verifyDesktopPayload();
     const b = context.binding;
     const shared = isSharedAdmin(b);
     const query: CustomerMacDesktopQuery = { kind: shared ? 'aglit-customer-mac-desktop-query-v3' : 'aglit-customer-mac-desktop-query-v1',
@@ -260,7 +260,7 @@ export class CustomerMacFirstDesktop {
     return observed.consoleUser === customerMacGuestUser(context.binding) && observed.consoleUid === 501 && observed.aquaSession && observed.dockRunning && observed.finderRunning;
   }
   private async reach(context: CustomerMacDesktopContext, enrolled: CustomerMacDesktopEnrollment,
-    endpoint: PrivateTartVncEndpoint, deadline: number, previousBoot?: string): Promise<{ observation: CustomerMacDesktopObservation; frame: string }> {
+    endpoint: PrivateTartVncEndpoint, deadline: number, previousBoot?: string,sameBoot?:string): Promise<{ observation: CustomerMacDesktopObservation; frame: string }> {
     await this.deps.verifyDesktopPayload(); const helper = await this.deps.nativeVncHelper();
     this.deadlineCheck(deadline);
     const vnc = new PrivateVncSession(helper, this.deps.signal, () => this.deps.assertOriginal(context, enrolled), deadline, context.binding);
@@ -269,14 +269,15 @@ export class CustomerMacFirstDesktop {
     try {
       await vnc.connect(endpoint);
       for (;;) {
-        this.deadlineCheck(deadline); const observed = await this.observe(context, enrolled, deadline);
+        this.deadlineCheck(deadline); const observed = await this.observe(context, enrolled, deadline,Boolean(sameBoot));
+        if(sameBoot&&observed.bootSessionUuid!==sameBoot)throw unavailable();
         if (previousBoot && observed.bootSessionUuid === previousBoot) throw unavailable();
         if (boot && observed.bootSessionUuid !== boot) throw unavailable(); boot = observed.bootSessionUuid;
         if (this.desktop(observed, context)) {
           const frame = await vnc.observe('observe-desktop');
           if (frame.state === 'desktop-layout-observed' && observed.secureToken === 'enabled' && observed.volumeOwner === 'yes')
             return { observation: observed, frame: frame.frameSha256 };
-        } else if (!attemptedInput && observed.consoleUser === 'loginwindow' && observed.consoleUid === 0 && !observed.aquaSession && !observed.dockRunning && !observed.finderRunning) {
+        } else if (sameBoot) {throw unavailable();} else if (!attemptedInput && observed.consoleUser === 'loginwindow' && observed.consoleUid === 0 && !observed.aquaSession && !observed.dockRunning && !observed.finderRunning) {
           const frame = await vnc.observe('observe-login');
           if (frame.state !== 'login-layout-recognized') throw unavailable();
           const fresh = await this.observe(context, enrolled, deadline);
@@ -331,6 +332,22 @@ export class CustomerMacFirstDesktop {
       this.deadlineCheck(deadline); await this.deps.assertOriginal(context, enrolled);
       return result;
     } finally { this.busy = false; }
+  }
+  /** Native continuation only: observe the unchanged boot and genuine VNC
+   * connection without entering a password, rebooting or reenrolling. */
+  async continueDesktop(context:CustomerMacDesktopContext,expectedBoot:string,deadline:number){
+    if(this.busy||this.stopped||this.deps.signal.aborted)throw unavailable();this.busy=true;
+    try{const enrolled=await this.deps.credentialStore.load(context,()=>this.deps.assertContext(context));
+      if(!exact(enrolled.binding,context.binding))throw unavailable();
+      return await this.reach(context,enrolled,await this.deps.takeDisplayEndpoint(deadline),deadline,undefined,expectedBoot);
+    }finally{this.busy=false;}
+  }
+  async verifyContinuedDesktop(context:CustomerMacDesktopContext,expectedBoot:string){
+    const deadline=performance.now()+30000;this.deadlineCheck(deadline);
+    const enrolled=await this.deps.credentialStore.load(context,()=>this.deps.assertContext(context));
+    const observed=await this.observe(context,enrolled,deadline,true);
+    if(observed.bootSessionUuid!==expectedBoot||!this.desktop(observed,context)||observed.secureToken!=='enabled'||observed.volumeOwner!=='yes')throw unavailable();
+    await this.deps.assertOriginal(context,enrolled);
   }
   async verifyCurrentDesktop(context: CustomerMacDesktopContext, expectedBoot: string): Promise<void> {
     const deadline = performance.now() + 30000; this.deadlineCheck(deadline);

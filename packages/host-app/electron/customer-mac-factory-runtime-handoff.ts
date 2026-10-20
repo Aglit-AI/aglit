@@ -1,3 +1,4 @@
+import type { CustomerTartLifetimeContext } from './customer-tart-lifetime';
 import type { CustomerLocalOsPrincipal } from './customer-local-os-owner';
 import type { LocalMacGuestOptions } from './local-mac-guest';
 import { validateCustomerMacFactorySourceValue } from './customer-mac-factory-contract';
@@ -20,6 +21,8 @@ export interface NativeCustomerMacFactoryRuntime {
   readonly signal: AbortSignal;
   /** Set only after a stopped original VM received a fresh native lifetime and desktop proof. */
   readonly recovered?: true;
+  readonly continuedForUpdate?:true;
+  readonly continuation?:Readonly<CustomerTartLifetimeContext>;
   assertLive(): Promise<void>;
   privateAddress(signal?: AbortSignal): Promise<string>;
   /** Cleanup remains exact-owned even after normal activation revocation. */
