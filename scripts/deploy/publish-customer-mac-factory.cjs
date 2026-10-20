@@ -101,7 +101,7 @@ async function publish(options) {
     c.validate(catalog,catalogSchema,0,catalogSchema);
     const catalogRaw=Buffer.from(JSON.stringify(catalog,null,2)+'\n'),catalogSha256=c.sha(catalogRaw);
     const parts=[];const whole=createHash('sha256');
-    const storage=options.mode==='plan'?null:await require('./customer-factory-r2.cjs').customerFactoryStorage();
+    const storage=options.mode==='plan'?null:await require('./customer-factory-github.cjs').customerFactoryStorage(material.archive.sha256);
     for(let at=0;at<archive.size;at+=PART_BYTES){
       const bytes=Buffer.alloc(Math.min(PART_BYTES,archive.size-at));let read=0;
       while(read<bytes.length){const count=fs.readSync(archive.fd,bytes,read,bytes.length-read,at+read);need(count>0);read+=count;}
@@ -130,6 +130,7 @@ async function publish(options) {
     if(options.mode==='publish'){
       nativeAdmission();const key=publicationPrefix(material.archive.sha256)+'/manifest.json';await storage.create(key,manifestRaw,'application/json');
       const observed=await storage.get(key);need(observed && observed.equals(manifestRaw));custody.stable();
+      await storage.commit();nativeAdmission();
       // Actual product route and bytes must agree before publication is reported verified.
       const response=await fetch(catalog.archive.url,{redirect:'error',signal:AbortSignal.timeout(3600000)});need(response.ok && response.body);
       let count=0;const digest=createHash('sha256');const reader=response.body.getReader();
@@ -148,5 +149,5 @@ if(require.main===module)Promise.resolve().then(async()=>{
     need(!child.error&&child.status===0);return;
   }
   const result=await publish(options);process.stdout.write(JSON.stringify(result)+'\n');
-}).catch(()=>{process.stderr.write('Native qualified factory publication stopped; preserve original inputs, private parts and any publication record.\n');process.exitCode=1;});
+}).catch(()=>{process.stderr.write('Native qualified factory publication stopped; preserve original inputs, draft GitHub assets and any publication record.\n');process.exitCode=1;});
 module.exports={publish};

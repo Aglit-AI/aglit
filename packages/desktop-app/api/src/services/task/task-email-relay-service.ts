@@ -47,7 +47,6 @@ const GMAIL_POLL_RATE_LIMIT_MAX_BACKOFF_MS = 8 * 60 * 60_000;
 const GMAIL_POLL_RATE_LIMIT_RETRY_CUSHION_MS = 60_000;
 const EMAIL_RELAY_TARGET_FILENAME = 'email-relay-target.json';
 const EMAIL_AUDIT_SECRET_FILENAME = 'email-audit-secret.bin';
-const DEFAULT_DEMO_GMAIL_EMAIL = 'allen@aglit.ai';
 const GMAIL_MONITORED_MAILBOX_REQUIRED_SCOPES = [
   'https://www.googleapis.com/auth/gmail.readonly',
   'https://www.googleapis.com/auth/gmail.send',
@@ -386,9 +385,6 @@ function getEmailRelayLoopRecipient(
     return deliveryEmail;
   }
   if (connectedMailboxEmail && deliveryEmail === connectedMailboxEmail) {
-    return deliveryEmail;
-  }
-  if (deliveryEmail === DEFAULT_DEMO_GMAIL_EMAIL) {
     return deliveryEmail;
   }
   return null;
