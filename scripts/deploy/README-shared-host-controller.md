@@ -24,13 +24,38 @@ and tunnel before exiting, preserving its original VM. The adapter checks the
 actual process owner/executable/source and waits for real process exit. Legacy,
 unadopted or unknown running apps still block instead of invoking unsafe quit
 handlers. No force-kill fallback exists.
-The old application stays in the retained `.aglit-host-install.*` directory for
-rollback review. Host profiles and existing VM files are never installed over.
+After successful installed publisher/source admission and native handoff, the
+Mac adapter retires only inactive app bytes in its own fresh private stage. No
+inactive app copy is retained for rollback: a rollback is a new deployment. It
+checks complete native arguments, cwd, open and mapped references, freezes exact
+file/link bytes and native flags, creation time, xattrs and ACLs, and uses bounded
+held directory/file descriptors with durable per-entry unlink intent. It never
+follows an app symlink, crosses a nested native filesystem or adopts an older
+stage. The mounted-app size census is read-only and accepts its native ownership;
+destructive retirement requires the original owned app on its fresh stage device. An active old VM/helper, unknown
+entry, changed bytes/metadata or unavailable native primitive defers cleanup and
+preserves custody; the already successful installation remains successful. A
+small completed receipt records successful retirement. Interrupted or deferred
+custody requires exact operator reconciliation; the next install does not replay
+or broadly remove it. Host profiles and existing VM files are never installed over.
+
+Before staging and immediately before copying the mounted admitted app, Mac
+requires 10 GB currently free plus the actual input/app payload allowance and
+512 MiB for control and mount overhead. This is an admission observation, not a
+reservation or prediction of later free space. One atomic owner-only lease per
+Applications parent serializes allocating admission, staging, handoff and cleanup.
+Its exact receipt binds the original native owner and directory identity; unknown,
+partial or stale leases require reconciliation and are never automatically removed.
+Verification skips this allocation lease. Two existing candidate/previous
+app payloads block another install with a reconciliation diagnostic; small control
+records and completed receipts do not count as retained app payloads. These guards
+bound repeated unresolved stages without treating unknown data as disposable.
 
 Windows uses `install-shared-host-controller.ps1 -Installer <EXE> -Manifest <JSON>
 -Source <SHA> -Sha256 <DIGEST> -AllowUnsignedWindows`, only under the existing
-explicit unsigned policy. It invokes that same per-user NSIS installer, retains
-old application bytes, and checks the installed controller entry. It does not
+explicit unsigned policy. It invokes that same per-user NSIS installer and checks the installed controller
+entry. Inactive old app payloads are eligible for retirement after successful
+admission under the same zero rollback-copy policy. It does not
 change group membership, obtain a guest password, or enable a hypervisor.
 
 For existing managed hosts, optional expected-device/public-key arguments require
