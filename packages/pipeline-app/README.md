@@ -50,7 +50,11 @@ progression settings. Both show Blocked for a current failed build/release workf
 or disabled progression, Continuous deployment when every required stage and gate
 is configured, current and enabled, and Unknown for incomplete or stale coverage.
 Saved historical failures do not determine this badge. Mobile internal releases
-alone do not claim production CD coverage.
+alone do not claim production CD coverage. Native pages read the authored owners
+`package-cd:agle` (Mac) and `package-cd:eglit` (Windows); Services and Mobile use
+the Mac report. Target IDs, pending writes and progression settings remain scoped
+to their report owner. Reports are never merged or rewritten in KV. Saved workflow
+history loads separately.
 
 Desktop/Host share one Source box branching into Mac and Windows lanes; Mobile
 branches into Android and iOS. Each lane shows Build → Canary → Production with
