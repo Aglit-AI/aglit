@@ -60,6 +60,12 @@ BOOTSTRAP_RECEIPTS = {
     "provider-after.json": "65e25101438c7ff1dc6d610cf689595b232843c147e4c0a941579a3061f43047",
     "intent.json": "a66f2f048e5477dd46404978c623bddabf62a6eb6e5e7cab80a59a03f790abd1",
 }
+BOOTSTRAP_PNPM_HEADERS = {
+    "1ed1dc94ffab7effa196f364ccf8870702be83f95265eaac41a87a8bcb3493d5.01a15a1a3b1c-46536-1": "9a702760fab3c6bf927c26ec2da726e13d19d58a86172f8b43fac62a866de66d",
+    "1ed1dc94ffab7effa196f364ccf8870702be83f95265eaac41a87a8bcb3493d5.01a15a1e5369-50185-1": "614f1c3e507d4bc73d5decad9c3ac4429f04c16cda8fdf6d18f564ef02a6ae1f",
+    "a616d16b4836a3f2c48e1bf7d5f788e4a383ec6854869209741736f4d4973248.01a15a1ad05f-47274-1": "b2edfcca83a653f6681ce3d56c32dc83ecd539ac3c394b7eff12288afe4ace8e",
+    "b785c69eb1612b76c71dcba67b940023911d7e861e50e264e7eb1b6712847cd6.01a15a1ed8c9-51290-1": "4a8bd34f7551c0203538d86b3017619281cd13e4cfd27b81ca0cb5a87ed9bffb",
+}
 
 
 def require(condition, reason):
@@ -438,31 +444,54 @@ def manual_pnpm_locations(modules):
     return locations
 
 
+def bootstrap_historical_pnpm_files(source):
+    if source != BOOTSTRAP_SOURCE:
+        return {}
+    # These original interrupted headers are preserved as such, never finished.
+    return {name + suffix: digest for name, header in BOOTSTRAP_PNPM_HEADERS.items()
+            for suffix, digest in ((".jsonl", header), (".published", hashlib.sha256(b"").hexdigest()))}
+
+
 def manual_pnpm_task_state(source, manager):
     relative = ".pnpm-task-run-state-v1"
     root = source / "node_modules" / relative
     if not os.path.lexists(root):
+        require(source != BOOTSTRAP_SOURCE, "manual-original-bootstrap-task-state-required")
         return {}
     require(re.fullmatch(r"pnpm@12\.[0-9]+\.[0-9]+", manager), "manual-unknown-pnpm-task-producer")
     directory(root)
     original = root.lstat()
     names = sorted(p.name for p in root.iterdir())
     require(2 <= len(names) <= 66 and "latest.json" in names, "manual-unknown-pnpm-task-state")
+    historical = bootstrap_historical_pnpm_files(source)
+    require(set(historical) <= set(names), "manual-original-bootstrap-task-history-required")
+    latest_stamp = (root / "latest.json").lstat()
     metadata, latest = {}, None
     for name in names:
-        require(name == "latest.json" or re.fullmatch(r"[a-f0-9]{64}\.[A-Za-z0-9_-]{1,128}\.finished", name),
+        require(name == "latest.json" or name in historical
+                or re.fullmatch(r"[a-f0-9]{64}\.[A-Za-z0-9_-]{1,128}\.finished", name),
                 "manual-unknown-pnpm-task-entry")
         path = root / name
         st = path.lstat()
         require(stat.S_ISREG(st.st_mode) and not path.is_symlink() and st.st_nlink == 1
                 and st.st_uid == os.getuid() and not st.st_mode & 0o077
-                and (0 < st.st_size <= 1024 if name == "latest.json" else st.st_size == 0),
+                and (0 < st.st_size <= 1024 if name == "latest.json"
+                     else st.st_size == 123 if name in historical and name.endswith(".jsonl")
+                     else st.st_size == 0),
                 "manual-pnpm-task-record-protected")
         raw = path.read_bytes()
         after = path.lstat()
         require((st.st_dev, st.st_ino, st.st_size, st.st_mtime_ns, st.st_ctime_ns)
                 == (after.st_dev, after.st_ino, after.st_size, after.st_mtime_ns, after.st_ctime_ns),
                 "manual-pnpm-task-record-changed")
+        if name in historical:
+            require(hashlib.sha256(raw).hexdigest() == historical[name]
+                    and st.st_mtime_ns < latest_stamp.st_mtime_ns,
+                    "manual-original-bootstrap-task-history-changed")
+            if name.endswith(".jsonl"):
+                invocation, run = name[:-6].split(".", 1)
+                require(json.loads(raw) == {"version": 1, "invocation": invocation, "run": run},
+                        "manual-original-bootstrap-task-header-changed")
         metadata[relative + "/" + name] = {"sha256": hashlib.sha256(raw).hexdigest(), "dev": st.st_dev,
                                             "ino": st.st_ino, "mtimeNs": st.st_mtime_ns,
                                             "ctimeNs": st.st_ctime_ns}
@@ -764,11 +793,19 @@ def manual_resume_selection(repo, state, source, sha, plan_path, intent):
     require(isinstance(metadata, dict) and base_metadata <= set(metadata),
             "manual-original-pnpm-evidence-required")
     task_keys = set(metadata) - base_metadata
+    require(source != BOOTSTRAP_SOURCE or task_keys, "manual-original-bootstrap-task-state-required")
     if task_keys:
         prefix = ".pnpm-task-run-state-v1"
+        historical = {prefix + "/" + name: digest
+                      for name, digest in bootstrap_historical_pnpm_files(source).items()}
+        require(set(historical) <= task_keys
+                and all(metadata[key]["sha256"] == digest
+                        and metadata[key]["mtimeNs"] < metadata[prefix + "/latest.json"]["mtimeNs"]
+                        for key, digest in historical.items()),
+                "manual-original-bootstrap-task-history-changed")
         names = sorted(key[len(prefix) + 1:] for key in task_keys if key != prefix)
         require(3 <= len(task_keys) <= 67 and {prefix, prefix + "/latest.json"} <= task_keys
-                and all(key == prefix or key == prefix + "/latest.json"
+                and all(key == prefix or key == prefix + "/latest.json" or key in historical
                         or re.fullmatch(re.escape(prefix) + r"/[a-f0-9]{64}\.[A-Za-z0-9_-]{1,128}\.finished", key)
                         and metadata[key]["sha256"] == hashlib.sha256(b"").hexdigest() for key in task_keys)
                 and metadata[prefix]["sha256"] == hashlib.sha256(json.dumps(names).encode()).hexdigest(),
