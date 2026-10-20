@@ -723,6 +723,22 @@ and existing app clone helper preserve candidate hashes and deep signing while
 sharing payload allocation. Include helpers in bootstrap packaging, preserve
 non-Mac behavior, and verify the selected build source before claiming adoption.
 
+Shared release admission and validation are separate ZIP writers. Both use
+`pipeline-release-archive-copy.cjs`: on macOS, an owned same-volume ZIP uses
+the existing native forced archive clone, with no private-copy fallback on
+clone failure. Other supported inputs use an explicitly budgeted copy, preserving
+reviewed SHA-256 and source identity checks. Keep the canonical 25 GB reserve
+before/after staging and include the ZIP's expanded byte count before extraction;
+the old 2 GiB reserve let artifact-only callers consume pipeline headroom.
+Native source-bound qualification must measure private allocation and exercise
+admission/validation failure disposal, not merely successful clone return codes.
+The completed Mike full-CLI scratch held 3.15 GB while live, then its normal
+disposal returned scratch private allocation to zero. Preserve active operations
+and verify their terminal cleanup before treating temporary payloads as leaks.
+A merged helper is not actual writer adoption; require the next original producer's
+source/hash and allocation evidence without starting a duplicate release.
+
+
 
 Failed host-output receipts must not bind persistent custody to macOS's boot-local
 device number. Agle kept exact old inodes and complete tree digests across a
