@@ -282,7 +282,10 @@ function createDispatchJournal(stateDirectory) {
     assertClosedCommandPredecessor(owner,id,failedSource,targetId,failedAt) {
       if(!commitPattern.test(failedSource||'')||!/^[a-z0-9][a-z0-9-]{0,63}$/.test(targetId||'')||typeof failedAt!=='string'||!Number.isFinite(Date.parse(failedAt)))throw Error('Exact failed package command required');
       const current=currentWorker(owner,id);
-      if(current.status!=='running'||current.source_commit!==null||!commitPattern.test(current.requested_source||'')||current.requested_source===failedSource)throw Error('Unadmitted new package source required');
+      // A sibling target may already have finished its frozen source in this
+      // worker. Target events, rather than the first sibling's package SHA,
+      // identify whether this target has admitted the newly requested source.
+      if(current.status!=='running'||!commitPattern.test(current.requested_source||'')||current.requested_source===failedSource)throw Error('Unadmitted new package source required');
       const kind='target-source-admitted:'+targetId;
       const sourceFor=attemptId=>database.prepare('SELECT source_commit,at FROM events WHERE owner=? AND attempt_id=? AND kind=? LIMIT 1').get(owner,attemptId,kind);
       if(sourceFor(id))throw Error('Current package target already admitted source work');
