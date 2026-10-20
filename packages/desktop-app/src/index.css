@@ -4396,6 +4396,15 @@ html.aglit-mobile-webview-embed
   background: #f3f4f7 !important;
 }
 
+/* The native bridge lays the preview and composer out as a column. A fitted
+   preview can leave spare height above the keyboard; keep that space above
+   the composer, including after the visual viewport shrinks. */
+html.aglit-mobile-webview-embed:not([data-aglit-mobile-stream-fullscreen='true'])
+  .aglit-new-chat-desktop-frame.has-stream-surface:not(.is-remote-launched-desktop)
+  .aglit-new-chat-composer-dock {
+  margin-top: auto;
+}
+
 /* The native WebView fills the screen behind the system navigation area.
    Reserve only the native safe inset; it drops to zero as Android opens its
    keyboard, keeping the flex composer directly above the keys. */

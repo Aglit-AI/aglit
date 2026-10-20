@@ -1,3 +1,5 @@
+import { detectMobileEmbed } from '../utils/mobileEmbed';
+
 export const MOBILE_LAYOUT_MAX_VIEWPORT_WIDTH = 720;
 export const MOBILE_LAYOUT_MAX_VIEWPORT_HEIGHT = 560;
 
@@ -9,6 +11,8 @@ export const MIN_FLOATING_CHAT_VIEWPORT_HEIGHT = 320;
 
 type ViewportDimensions = Pick<Window, 'innerWidth' | 'innerHeight'>;
 
+// Native phones and tablets keep a single full-page composer in either orientation.
 export const isFloatingChatViewport = (viewport: ViewportDimensions): boolean =>
+  !detectMobileEmbed() &&
   viewport.innerWidth >= MIN_FLOATING_CHAT_VIEWPORT_WIDTH &&
   viewport.innerHeight >= MIN_FLOATING_CHAT_VIEWPORT_HEIGHT;
