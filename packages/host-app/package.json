@@ -34,6 +34,8 @@
     "build:controller": "node scripts/build.cjs",
     "deploy": "node scripts/package-commands.cjs deploy",
     "deploy:canary": "node scripts/package-commands.cjs deploy --channel canary",
+    "deploy:verify-canary": "node scripts/package-commands.cjs verify-canary",
+    "deploy:verify-production": "node scripts/package-commands.cjs verify-production",
     "build:managed": "node scripts/managed-package.cjs build",
     "deploy:managed": "node scripts/managed-package.cjs deploy",
     "deploy:managed-local": "node scripts/managed-package.cjs deploy-local"

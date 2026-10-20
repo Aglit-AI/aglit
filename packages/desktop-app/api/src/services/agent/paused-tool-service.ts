@@ -108,6 +108,7 @@ type ApprovalPollerKind = 'execution_owner' | 'dependency_waiter';
  */
 export class PausedToolService {
   private pendingApprovals = new Map<string, PendingApprovalEntry>();
+  private pendingApprovalAdmissions = new Map<string, Promise<PendingApprovalEntry[]>>();
   // Tool-use and storage persistence finish asynchronously after approval. Keep a short-lived
   // tombstone so a duplicate request cannot resurrect the just-consumed pending record.
   private resolvedApprovalTombstones = new Map<string, number>();
@@ -288,27 +289,46 @@ export class PausedToolService {
     this.syncSessionPendingApproval(sessionId ?? memorySnapshot?.sessionId);
   }
 
-  private pruneResolvedDuplicateSessionApprovals(sessionId: string): boolean {
+  /** Duplicate reconciliation belongs to awaited admission, not synchronous reads. */
+  async preparePendingApprovalsForSession(
+    sessionId: string | undefined
+  ): Promise<PendingApprovalEntry[]> {
+    if (!sessionId) return [];
+    const current = this.pendingApprovalAdmissions.get(sessionId);
+    if (current) return current;
+    const preparation = this.reconcilePendingApprovalsForAdmission(sessionId);
+    this.pendingApprovalAdmissions.set(sessionId, preparation);
+    try {
+      return await preparation;
+    } finally {
+      if (this.pendingApprovalAdmissions.get(sessionId) === preparation) {
+        this.pendingApprovalAdmissions.delete(sessionId);
+      }
+    }
+  }
+
+  private async reconcilePendingApprovalsForAdmission(
+    sessionId: string
+  ): Promise<PendingApprovalEntry[]> {
+    await this.ensureStorageLoaded();
     const pendingEntries = Array.from(this.pendingApprovals.values()).filter(
       entry => entry.sessionId === sessionId && entry.status === 'pending'
     );
-    let pruned = false;
     for (const entry of pendingEntries) {
-      const resolution = this.findExactIdToolUseResolution(entry.id, sessionId);
-      if (!resolution?.terminal) {
-        continue;
-      }
-      void this.reconcileExactIdToolUseDuplicates(entry.id, sessionId, resolution);
+      const resolution = this.findExactIdToolUseResolution(entry.id, sessionId, entry.agentId);
+      if (!resolution?.terminal) continue;
+      // Each mutation uses the shared session fence and rechecks the complete
+      // exact-ID record set, durable entry and in-memory identity before deletion.
+      await this.reconcileExactIdToolUseDuplicates(entry.id, sessionId, resolution);
     }
-    if (pruned) {
-      const remaining = Array.from(this.pendingApprovals.values()).some(
-        entry => entry.sessionId === sessionId && entry.status === 'pending'
-      );
-      if (!remaining) {
-        setSessionPendingApproval(sessionId, false, { pausedAction: null });
-      }
-    }
-    return pruned;
+    return this.pendingApprovalsForSession(sessionId);
+  }
+
+  private pendingApprovalsForSession(sessionId: string): PendingApprovalEntry[] {
+    return Array.from(this.pendingApprovals.values()).filter(entry =>
+      entry.sessionId === sessionId && entry.status === 'pending' &&
+      (!wasSessionFinalized(sessionId) || entry.pausedType === 'manual')
+    );
   }
 
   private pruneLegacyRespondToUserWaits(sessionId: string): boolean {
@@ -861,10 +881,17 @@ export class PausedToolService {
   }
 
   private isResolvedApprovalRecord(record: Record<string, unknown>): boolean {
+    const request = record.request as Record<string, any> | undefined;
+    const metadata = record.metadata as Record<string, unknown> | undefined;
+    // Completing the tool that asks a question does not answer that question.
+    // Only an explicit approval decision can settle the associated manual hold.
+    if (request?.toolName === 'p1_system' && request.arguments?.action === 'request_clarification') {
+      const decision = this.normalizeNonEmptyString(metadata?.approvalStatus)?.toLowerCase();
+      if (decision !== 'approved' && decision !== 'rejected') return false;
+    }
     const evidence = inspectApprovalRecordStatus(record);
     if (evidence === 'unknown' || evidence === 'pending' || evidence === 'running') return false;
     if (evidence === 'settled') return true;
-    const metadata = record.metadata as Record<string, unknown> | undefined;
     const response = record.response as Record<string, unknown> | undefined;
     return (typeof metadata?.completedAt === 'string' && metadata.completedAt.trim().length > 0) ||
       !!(response && (Array.isArray(response.content) || typeof response.isError === 'boolean'));
@@ -1268,7 +1295,6 @@ export class PausedToolService {
   getPendingApproval(toolExecutionId: string): PendingApprovalEntry | undefined {
     const entry = this.pendingApprovals.get(toolExecutionId);
     if (entry?.sessionId) {
-      this.pruneResolvedDuplicateSessionApprovals(entry.sessionId);
       this.pruneFinalizedSessionApprovals(entry.sessionId);
     }
     return this.pendingApprovals.get(toolExecutionId);
@@ -1646,13 +1672,9 @@ export class PausedToolService {
       return [];
     }
     this.pruneLegacyRespondToUserWaits(sessionId);
-    this.pruneResolvedDuplicateSessionApprovals(sessionId);
     this.pruneFinalizedSessionApprovals(sessionId);
     const all = Array.from(this.pendingApprovals.values());
-    let filtered = all.filter(entry => entry.sessionId === sessionId && entry.status === 'pending');
-    if (wasSessionFinalized(sessionId)) {
-      filtered = filtered.filter(entry => entry.pausedType === 'manual');
-    }
+    const filtered = this.pendingApprovalsForSession(sessionId);
     if (process.env.AGLIT_DEBUG_APPROVALS === '1') {
       const sampleSessionIds = all.slice(0, 20).map(entry => entry.sessionId);
       console.log(`🔍 [PausedToolService] listPendingApprovalsForSession(${sessionId}):`, {
@@ -1677,7 +1699,6 @@ export class PausedToolService {
       return null;
     }
     this.pruneLegacyRespondToUserWaits(sessionId);
-    this.pruneResolvedDuplicateSessionApprovals(sessionId);
     this.pruneFinalizedSessionApprovals(sessionId);
     const latestPendingEntry =
       Array.from(this.pendingApprovals.values())

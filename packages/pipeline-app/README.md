@@ -50,6 +50,10 @@ catalog. A selected pipeline reads the current package queue report and its
 progression settings. Native pages also read saved workflows separately. Source,
 Build and configured deployment boxes show the current
 report's actual stages; fresh active stages animate, with reduced-motion support.
+Each deployment box shows a green Continuous Deployment badge when its fresh
+progression setting is enabled, a paused badge when disabled, and unknown when
+the setting or current report is unavailable. Build/deployment activity remains
+independent of whether automatic progression is enabled.
 No historical snapshot, source list, device-service status or control request runs.
 
 The selected visible page refreshes its small KV report every 15 seconds, on return

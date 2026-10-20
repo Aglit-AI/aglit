@@ -22,7 +22,7 @@ async function assets(directory,version){
 async function main(){
  const args=process.argv.slice(2).filter(arg=>arg!=='--');
  if(args.length===1&&args[0]==='--help'){
-  console.log('build: native customer release using existing baseline/factory/restore/signing inputs; deploy: publish that exact build to the public GitHub release repository. CD uses the shared monotonic release version. Optional --channel canary|stable (default stable), deploy:canary then deploy use the same saved build. Optional --windows-signing-policy signed|unsigned-user-accepted.');
+  console.log('build: native customer release using existing baseline/factory/restore/signing inputs; deploy: publish that exact build to the public GitHub release repository. CD uses the shared monotonic release version. Optional --channel canary|stable (default stable), Required stages deploy:canary, deploy:verify-canary, deploy, deploy:verify-production use the same saved build; verify stages require actual cohort/runtime/tool proof. Optional --windows-signing-policy signed|unsigned-user-accepted.');
   return;
  }
  const options={};
@@ -31,9 +31,10 @@ async function main(){
   if(!['--channel','--windows-signing-policy'].includes(key)||Object.hasOwn(options,key)||!value)throw Error('Use optional --channel canary|stable and --windows-signing-policy.');
   options[key]=value;
  }
- if(!platform||!['build','deploy'].includes(args[0]))throw Error('Use build or deploy on native Mac ARM64 or Windows x64.');
- const channel=options['--channel']??'stable';
- if(!['canary','stable'].includes(channel))throw Error('Use channel canary or stable.');
+ if(!platform||!['build','deploy','verify-canary','verify-production'].includes(args[0]))throw Error('Use build, deploy, verify-canary or verify-production on native Mac ARM64 or Windows x64.');
+ const verificationChannel=args[0]==='verify-canary'?'canary':args[0]==='verify-production'?'stable':null;
+ const channel=options['--channel']??verificationChannel??'stable';
+ if(!['canary','stable'].includes(channel)||verificationChannel&&channel!==verificationChannel)throw Error('Use the required canary or stable verification channel.');
  const policy=options['--windows-signing-policy']??process.env.AGLIT_GITHUB_WINDOWS_SIGNING_POLICY??'signed';
  if(!['signed','unsigned-user-accepted'].includes(policy)||platform!=='win'&&policy!=='signed')throw Error('Explicit Windows signing policy required');
  const source=git('rev-parse','HEAD');
@@ -53,6 +54,11 @@ async function main(){
   typeof built.continuous!=='boolean'||built.source!==source||built.version!==packageVersion(root,'host-app',source,built.continuous)||
   built.platform!==platform||built.windowsSigningPolicy!==policy||typeof built.directory!=='string'||!path.isAbsolute(built.directory)||
   JSON.stringify(built.assets)!==JSON.stringify(await assets(built.directory,built.version)))throw Error('Built source/version/platform/policy or artifact bytes changed; run pnpm run build again.');
+ if(verificationChannel){
+  const verification=spawnSync(process.execPath,[path.join(root,'scripts/deploy/verify-package-release-cohort.cjs'),'--package','host-app','--channel',verificationChannel,'--build-receipt',state],{cwd:root,stdio:'inherit',env:process.env});
+  if(verification.error||verification.status!==0)throw Error('Required Host '+verificationChannel+' cohort verification failed; saved build is retained.');
+  return;
+ }
  const result=spawnSync(process.execPath,[path.join(root,'scripts/deploy/github-package-release.cjs'),'host-app','--mode','deploy','--channel',channel,'--platform',platform,'--release-dir',built.directory,'--source',source,'--version',built.version,'--windows-signing-policy',policy],{cwd:root,stdio:'inherit',env:process.env});
  if(result.error||result.status!==0)throw Error('Host publication failed ('+(result.status??'start failure')+')');
 }

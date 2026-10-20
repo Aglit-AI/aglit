@@ -330,8 +330,8 @@ paths:
         '503': { description: Team access storage unavailable }
     post:
       operationId: update_team_management_access
-      summary: Invite or revoke team members, or retry failed invitations
-      description: Requires current accepted team_admin membership, a same-origin request and session CSRF validation. Platform directory monitoring alone never permits writes.
+      summary: Add and email team invitations, resend invitations, or revoke team members
+      description: Requires current accepted team_admin membership, a same-origin request and session CSRF validation. Adding a person sends their invitation. Explicit resend preserves the pending invitation and acceptance link; an active delivery cannot be restarted. Platform directory monitoring alone never permits writes.
       requestBody:
         required: true
         content:
@@ -342,7 +342,7 @@ paths:
                   additionalProperties: false
                   required: [action, teamId, expectedRevision, email]
                   properties:
-                    action: { type: string, enum: [invite, retry_invitation] }
+                    action: { type: string, enum: [invite, resend_invitation, retry_invitation] }
                     teamId: { type: string, minLength: 1, maxLength: 128 }
                     expectedRevision: { type: integer, minimum: 0 }
                     email: { type: string, format: email, maxLength: 254 }

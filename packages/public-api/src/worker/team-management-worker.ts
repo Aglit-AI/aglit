@@ -58,7 +58,7 @@ teamManagementApp.post('/api/team/access', async c => {
   if (text.length > 4096) return c.json({ error: 'Access update too large' }, 400);
   let body: Record<string, unknown>;
   try { body = JSON.parse(text); } catch { return c.json({ error: 'Invalid access update' }, 400); }
-  const allowed = ['invite', 'retry_invitation', 'revoke'].includes(String(body?.action))
+  const allowed = ['invite', 'resend_invitation', 'retry_invitation', 'revoke'].includes(String(body?.action))
     ? ['action', 'teamId', 'expectedRevision', 'email'] : [];
   if (!body || Array.isArray(body) || typeof body !== 'object' || !allowed.length ||
       Object.keys(body).some(key => !allowed.includes(key)) || allowed.some(key => !Object.hasOwn(body, key)) ||
@@ -71,17 +71,17 @@ teamManagementApp.post('/api/team/access', async c => {
   const team = matches[0];
   const actor = getTeamManagementActor(c)!.email;
   // Read permission never authorizes writes; the durable policy rechecks admin membership.
-  await requestTeamPolicy(c.env, team, { action: body.action as 'invite' | 'retry_invitation' | 'revoke',
+  await requestTeamPolicy(c.env, team, { action: body.action as 'invite' | 'resend_invitation' | 'retry_invitation' | 'revoke',
     email: actor, expectedRevision: body.expectedRevision as number,
     value: (body.email as string).trim().toLowerCase(),
   });
   let invitationWarning: string | undefined;
-  if (body.action === 'invite' || body.action === 'retry_invitation') {
+  if (body.action === 'invite' || body.action === 'resend_invitation' || body.action === 'retry_invitation') {
     try {
       const { deliverTeamInvitation } = await import('./team-access-worker');
       const delivery = await deliverTeamInvitation(c.env, team, actor, (body.email as string).trim().toLowerCase());
-      if (delivery === 'failed') invitationWarning = 'Invitation saved, but the email was not sent. Check the sender configuration, then enter this email again to retry.';
-      if (delivery === 'uncertain') invitationWarning = 'Email delivery is uncertain. Check Sent before trying again.';
+      if (delivery === 'failed') invitationWarning = 'The invitation email was not sent. Check the sender configuration, then use Resend.';
+      if (delivery === 'uncertain') invitationWarning = 'Email delivery is uncertain. Refresh before using Resend to avoid duplicate emails.';
     } catch {
       invitationWarning = 'Invitation saved, but email delivery could not finish. Refresh to check its status before trying again.';
     }

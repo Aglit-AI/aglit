@@ -80,11 +80,12 @@ def current_service_reference(port):
   # Retained rollback/recovery plists can name a port now reused by a new
   # instance. Only its actual loaded native listener can supply live policy.
   if pid is None: continue
+  listener=subprocess.run(['/usr/sbin/lsof','-nP','-a','-p',str(pid),'-iTCP:'+port,'-sTCP:LISTEN'],capture_output=True,text=True,timeout=5)
+  if listener.returncode==1 and not listener.stdout.strip() and not listener.stderr: continue
   args=candidate.get('ProgramArguments',[])
   if len(args)!=2 or os.path.basename(path)!=label+'.plist': raise RuntimeError('Unknown loaded model reference')
   birth=subprocess.check_output(['/bin/ps','-p',str(pid),'-o','lstart='],text=True,timeout=5).strip()
   executable=subprocess.check_output(['/bin/ps','-p',str(pid),'-o','comm='],text=True,timeout=5).strip()
-  listener=subprocess.run(['/usr/sbin/lsof','-nP','-a','-p',str(pid),'-iTCP:'+port,'-sTCP:LISTEN'],capture_output=True,text=True,timeout=5)
   if not birth or executable!=args[0] or listener.returncode or listener.stderr or not listener.stdout.strip(): raise RuntimeError('Loaded model reference is not the native tunnel listener')
   if loaded().get(label)!=pid or subprocess.check_output(['/bin/ps','-p',str(pid),'-o','lstart='],text=True,timeout=5).strip()!=birth: raise RuntimeError('Native model reference occurrence changed')
   matches.append((candidate,pid,birth))
@@ -166,6 +167,30 @@ def owned(file):
  s=os.lstat(file)
  if s.st_uid!=os.getuid() or s.st_mode&0o022 or stat.S_ISLNK(s.st_mode): raise RuntimeError('unknown custody')
  return s
+def admit_auxiliary_tree(directory,manifest):
+ # The normal installer creates these directories even with a shared Node
+ # runtime. Admit only their exact generated shape; live response state stays.
+ if set(os.listdir(directory))-{'current','releases','uploads','logs','scripts','runtimes','runtime'}: raise RuntimeError('unknown retained content')
+ scripts=os.path.join(directory,'scripts')
+ if os.path.lexists(scripts):
+  owned(scripts)
+  if set(os.listdir(scripts))!={'cleanup-install-cache.mjs'}: raise RuntimeError('unknown retained scripts')
+  helper=os.path.join(scripts,'cleanup-install-cache.mjs');info=owned(helper)
+  if not stat.S_ISREG(info.st_mode) or info.st_nlink!=1 or not 0<info.st_size<=1024*1024: raise RuntimeError('unknown cleanup helper custody')
+  expected=manifest.get('cleanupInstallHelperSha256','acf8613de710a84a8eea032d47f844359db01787f6cf9977a91ab8da00c6ea5a')
+  if not isinstance(expected,str) or not re.fullmatch(r'[a-f0-9]{64}',expected) or hashlib.sha256(open(helper,'rb').read()).hexdigest()!=expected: raise RuntimeError('cleanup helper changed')
+ runtimes=os.path.join(directory,'runtimes')
+ if os.path.lexists(runtimes):
+  owned(runtimes)
+  if os.listdir(runtimes): raise RuntimeError('retained private runtime is not empty')
+ runtime=os.path.join(directory,'runtime')
+ if os.path.lexists(runtime):
+  owned(runtime)
+  if set(os.listdir(runtime))-{'responses-transport-cache'}: raise RuntimeError('unknown retained runtime content')
+  cache=os.path.join(runtime,'responses-transport-cache')
+  if os.path.lexists(cache):
+   owned(cache)
+   if os.listdir(cache): raise RuntimeError('retained response state is not empty')
 def retire(file):
  original=owned(file)
  with open(file,'rb') as f:p=plistlib.load(f)
@@ -185,7 +210,7 @@ def retire(file):
  if hashlib.sha256(open(server,'rb').read()).hexdigest()!=m.get('serverSha256'):raise RuntimeError('runtime changed')
  args=p.get('ProgramArguments',[])
  if len(args)!=2 or os.path.realpath(args[1])!=server:raise RuntimeError('unknown executable')
- if set(os.listdir(directory))-{'current','releases','uploads','logs'}:raise RuntimeError('unknown retained content')
+ admit_auxiliary_tree(directory,m)
  domain='gui/'+str(os.getuid())+'/'+label
  live=run(['/bin/launchctl','print',domain]);pid=re.search(r'^\\s*pid = (\\d+)\\s*$',live.stdout,re.M)
  if live.returncode!=0:raise RuntimeError('unknown service state')
@@ -208,6 +233,7 @@ def retire(file):
  if refs.returncode!=1 or refs.stdout.strip() or refs.stderr.strip():raise RuntimeError('native references unavailable or held')
  # Original service homes, credentials, current and previous never enter here.
  if owned(directory).st_ino!=root.st_ino:raise RuntimeError('directory changed')
+ admit_auxiliary_tree(directory,m)
  shutil.rmtree(directory)
  if owned(file).st_ino!=original.st_ino:raise RuntimeError('plist changed')
  os.unlink(file)

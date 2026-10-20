@@ -194,7 +194,13 @@ export function pipelineBrowser(pageRoutes: PipelinePageRoute[], management: typ
     append(workflow, stageCard('Build', !current ? 'Unknown' : building ? 'Building' : target.phase === 'build-failed' ? 'Failed' : built ? 'Built' : 'Waiting', target.startedAt ? 'Started ' + date(target.startedAt) : '', building));
     for (const stage of target.stages || []) {
       const status = stageStatus(target, stage);
-      append(workflow, element('span', '→', 'stage-arrow'), stageCard(stageLabel(stage), status, target.completedStages.includes(stage) && target.completedAt ? 'Completed ' + date(target.completedAt) : '', status === 'Deploying' || status === 'Checking'));
+      const card = stageCard(stageLabel(stage), status, target.completedStages.includes(stage) && target.completedAt ? 'Completed ' + date(target.completedAt) : '', status === 'Deploying' || status === 'Checking');
+      const gate = gates.find(value => value.targetId === target.id && value.stage === stage);
+      const enabled = current && gate?.available ? gate.value?.enabled : undefined;
+      const cd = element('span', enabled === true ? 'Continuous Deployment' : enabled === false ? 'Continuous Deployment paused' : 'Continuous Deployment unknown', 'cd-badge stage-cd ' + (enabled === true ? 'good' : enabled === false ? 'blocked' : ''));
+      cd.title = enabled === true ? 'Automatic deployment progression is enabled for this stage.' : enabled === false ? 'Automatic deployment progression is paused for this stage.' : 'Refresh to read the current deployment progression setting.';
+      append(card, cd);
+      append(workflow, element('span', '→', 'stage-arrow'), card);
     }
     append(article, workflow);
     for (const stage of target.stages || []) append(article, renderGate(target, stage));

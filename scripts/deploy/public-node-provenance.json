@@ -1,0 +1,25 @@
+{
+  "kind": "aglit-public-node-provenance-v1",
+  "platform": "mac",
+  "source": {
+    "vendor": "nodejs",
+    "version": "22.18.0",
+    "url": "https://nodejs.org/dist/v22.18.0/node-v22.18.0-darwin-arm64.tar.gz",
+    "bytes": 47696084,
+    "sha256": "2c12913cba67af77ded8a399df3fd91c2e7f8628c7079da40bb9ff33bf00dfc0"
+  },
+  "file": {
+    "format": "macho",
+    "sourcePath": "node-v22.18.0-darwin-arm64/bin/node",
+    "paths": [
+      "Aglit AI.app/Contents/Resources/app.asar.unpacked/dist-electron/runtime/node"
+    ],
+    "cpu": 16777228,
+    "subtype": 0,
+    "machoKind": 2,
+    "originalBytes": 110635104,
+    "originalSha256": "9187ad22c98cea5b635a79db52fa32ab3f6aa9d41e3abf5da71437cfef1ca9de",
+    "codePrefixSha256": "0c145721a9d3c8e9c877b8299effe78af253862128176e8253c3367dc9c79f58",
+    "codePrefixBytes": 109758064
+  }
+}
