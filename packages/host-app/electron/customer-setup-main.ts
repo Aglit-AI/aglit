@@ -29,7 +29,7 @@ import { customerLocalProviders, customerLocalProviderConnectionSchema, type Cus
 // Internal first-party IPC contract. The read-only task inspection preload does
 // not expose this channel. No principals, file paths or launch commands are inputs.
 export const customerSetupRequestSchema = {
-  actions: ['read-resources', 'save-resources', 'stop-for-resources', 'state', 'save', 'detect-accounts', 'connect-provider', 'create-vm', 'open-vm-setup', 'vm-instructions', 'enroll-vm', 'activate-vm', 'stop-vm', 'open-devices', 'check-native-setup'] as const,
+  actions: ['read-resources', 'save-resources', 'stop-for-resources', 'state', 'save', 'detect-accounts', 'connect-provider', 'choose-downloaded-factory', 'create-vm', 'open-vm-setup', 'vm-instructions', 'enroll-vm', 'activate-vm', 'stop-vm', 'open-devices', 'check-native-setup'] as const,
   fields: ['action', 'input'] as const,
   providers: customerLocalProviders,
   providerConnection: customerLocalProviderConnectionSchema,
@@ -85,8 +85,8 @@ export function mountCustomerSetup(deps: {
       if (!window || window.isDestroyed()) throw new Error('Open local setup to finish installation');
       if (setup?.providers.length) {
         const decision = await dialog.showMessageBox(window, { type: 'question',
-          title: 'Use your AI accounts?', message: 'Copy your selected AI accounts to this mini computer?',
-          detail: `Copy ${setup.providers.join(', ')} to ${enrollment.options.vmId}. Aglit reads only the standard local login files or exact supported Keychain items, stores an encrypted local copy, and sends it over this mini computer’s verified private connection. Original logins stay unchanged. Credentials never appear here. Separate refresh may require signing in to the provider again.`,
+          title: 'Use Codex?', message: 'Use your selected Codex login in this mini computer?',
+          detail: `For first setup, copy ${setup.providers.join(', ')} to ${enrollment.options.vmId}. If a login was already copied into this mini computer, its original account and normal refresh stay in place; a new host sign-in does not replace it. Aglit reads only the standard local login files or exact supported Keychain items, stores an encrypted local copy, and sends it over this mini computer’s verified private connection. Original logins stay unchanged. Credentials never appear here.`,
           buttons: ['Cancel', 'Copy accounts'], defaultId: 0, cancelId: 0, noLink: true });
         await assertLive(); if (signal.aborted || decision.response !== 1) throw new Error('Account copy cancelled');
         const selected = [];
@@ -260,6 +260,13 @@ export function mountCustomerSetup(deps: {
         throw new Error('Mini computer setup changed during validation');
       validation.status = result;
       return { success: true };
+    }
+    if (fields.action === 'choose-downloaded-factory') {
+      if (process.platform !== 'darwin' || configurationSaving || vmOperationPending || active.size || deps.status().state !== 'stopped')
+        throw new Error('Finish the current setup step before choosing a download');
+      vmOperationPending = true;
+      try { const result = await custody.chooseDownloadedFactory(window); await assertOwner(); return result; }
+      finally { vmOperationPending = false; }
     }
     if (fields.action === 'create-vm') {
       if (configurationSaving || vmOperationPending || deps.status().state !== 'stopped')

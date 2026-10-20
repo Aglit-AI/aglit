@@ -23,6 +23,7 @@ export function CustomerLocalSetupPage({ embedded = false }: { embedded?: boolea
   const [selectedStep, setSelectedStep] = useState<number | null>(embedded ? 1 : null);
   const [initializing, setInitializing] = useState(true);
   const [loadAttempt, setLoadAttempt] = useState(0);
+  const [downloadedFactorySelected, setDownloadedFactorySelected] = useState(false);
   const live = useRef(true);
   const actionBusy = useRef(false);
   const stopBusy = useRef(false);
@@ -187,6 +188,13 @@ export function CustomerLocalSetupPage({ embedded = false }: { embedded?: boolea
         </div>}
         {(!state || state.vm.state === 'new') && <button className={primaryButton}
           disabled={!bridge || busy || !state?.platform.supported || (state.platform.os === 'windows' && (state.platform.preparation !== 'ready' || state.engine !== 'ready'))} onClick={() => bridge && void run('Preparing your mini computer…', () => bridge.createVm())}>{state?.platform.os === 'windows' ? 'Choose downloaded Windows' : 'Set up mini computer'}</button>}
+        {state?.platform.supported && state.platform.os === 'mac' && state.vm.state === 'new' && bridge?.chooseDownloadedFactory && <div className="space-y-2 text-sm text-neutral-600">
+          <button className={button} disabled={busy} onClick={() => void run('Checking your download…', async () => {
+            const result = await bridge.chooseDownloadedFactory!();
+            if (live.current && result.selected) setDownloadedFactorySelected(true);
+          })}>Use downloaded mini computer</button>
+          {downloadedFactorySelected && <p role="status">Your download is verified. Choose Set up mini computer to continue.</p>}
+        </div>}
         {state?.vm.state === 'creating' && <p role="status">Preparing your mini computer…
           {typeof state.vm.downloadedBytes === 'number' ? ` · ${Math.max(0, Math.floor(state.vm.downloadedBytes / 1024 / 1024))} MB downloaded` : ''}</p>}
         {state?.vm.state === 'setup' && factorySetup && <div className="space-y-3">
