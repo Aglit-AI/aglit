@@ -280,6 +280,7 @@ function createDispatchJournal(stateDirectory) {
      * Intervening commands must also be closed. Their exit status never implies
      * that a provider operation succeeded, and no old command is replayed here. */
     assertClosedCommandPredecessor(owner,id,failedSource,targetId,failedAt) {
+      validatePackageOwner(owner);
       if(!commitPattern.test(failedSource||'')||!/^[a-z0-9][a-z0-9-]{0,63}$/.test(targetId||'')||typeof failedAt!=='string'||!Number.isFinite(Date.parse(failedAt)))throw Error('Exact failed package command required');
       const current=currentWorker(owner,id);
       // A sibling target may already have finished its frozen source in this
@@ -289,20 +290,34 @@ function createDispatchJournal(stateDirectory) {
       const kind='target-source-admitted:'+targetId;
       const sourceFor=attemptId=>database.prepare('SELECT source_commit,at FROM events WHERE owner=? AND attempt_id=? AND kind=? LIMIT 1').get(owner,attemptId,kind);
       if(sourceFor(id))throw Error('Current package target already admitted source work');
-      const predecessors=database.prepare('SELECT * FROM attempts WHERE owner=? AND rowid<(SELECT rowid FROM attempts WHERE id=?) ORDER BY rowid DESC LIMIT 17').all(owner,id);
-      const closed=[];
+      const page=database.prepare('SELECT rowid AS history_sequence,* FROM attempts WHERE owner=? AND rowid<? ORDER BY rowid DESC LIMIT 64');
+      let cursor=database.prepare('SELECT rowid AS history_sequence FROM attempts WHERE id=?').get(id)?.history_sequence;
+      if(!Number.isSafeInteger(cursor)||cursor<1)throw Error('Original package history cursor required');
+      const closedHash=require('node:crypto').createHash('sha256');
+      let closedCount=0;
+      const deadline=Date.now()+5000;
+      const retain=prior=>{closedHash.update(JSON.stringify(prior)+'\n');closedCount+=1;if(!Number.isSafeInteger(closedCount))throw Error('Package history count unavailable');};
       let before=Date.parse(current.created_at);
       if(!Number.isFinite(before))throw Error('Original package dispatch timestamp required');
-      for(const prior of predecessors){
+      for(;;){
+        if(Date.now()>deadline)throw Error('Package history observation exceeded its time budget; preserve the failed command');
+        const predecessors=page.all(owner,cursor);
+        if(!predecessors.length)break;
+        for(const {history_sequence,...prior} of predecessors){
+        if(!Number.isSafeInteger(history_sequence)||history_sequence<1||history_sequence>=cursor)throw Error('Original package history order required');
+        cursor=history_sequence;
         const created=Date.parse(prior.created_at),finished=Date.parse(prior.finished_at),failed=Date.parse(failedAt);
+        if(unadmittedBusy(prior)&&Number.isFinite(created)&&Number.isFinite(finished)&&created<=finished&&finished<=before){if(created<failed)throw Error('Closed failed package command predecessor unavailable');retain(prior);before=created;continue;}
         if(prior.status!=='closed'||prior.exit_signal!==null||!Number.isFinite(created)||!Number.isFinite(finished)||created>finished||finished>before)throw Error('Previous package workflow requires native reconciliation');
         const source=sourceFor(prior.id);
         const legacy=!source&&prior.source_commit===failedSource&&!database.prepare('SELECT 1 FROM events WHERE owner=? AND attempt_id=? AND kind=? LIMIT 1').get(owner,prior.id,'target-metadata-only:'+targetId);
         const matched=source?source.source_commit===failedSource&&Number.isFinite(Date.parse(source.at))&&created<=Date.parse(source.at)&&Date.parse(source.at)<=failed:legacy;
         if(matched&&created<=failed&&failed<=finished)return {...prior,target_id:targetId,target_source_commit:failedSource,target_source_observed_at:source?.at,
-          target_source_evidence:source?'target-event':'legacy-source-and-failure-time',successor_source:current.requested_source,closed_predecessors:closed};
-        if(closed.length>=16)throw Error('Closed command predecessor budget reached');
-        closed.push({...prior});before=created;
+          target_source_evidence:source?'target-event':'legacy-source-and-failure-time',successor_source:current.requested_source,closed_predecessors:{count:closedCount,sha256:closedHash.digest('hex')}};
+        // Older naturally ordered attempts cannot contain this failure.
+        if(created<failed)throw Error('Closed failed package command predecessor unavailable');
+        retain(prior);before=created;
+        }
       }
       throw Error('Closed failed package command predecessor unavailable');
     },
