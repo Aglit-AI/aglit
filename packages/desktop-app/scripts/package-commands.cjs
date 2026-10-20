@@ -29,10 +29,12 @@ async function assets(directory, version) {
 async function main() {
   const [action, ...args] = process.argv.slice(2).filter(arg => arg !== '--');
   if (args.includes('--help') || action === '--help') {
-    console.log('build: signed native installers once; deploy: publish that exact saved build to public Aglit-AI/desktop-app-release and wait for independent inspection/publication verification. No device rollout. CD uses the shared source-derived numeric version; manual builds retain the committed version. Set AGLIT_GITHUB_WINDOWS_SIGNING_POLICY=unsigned-user-accepted only for approved unsigned Windows builds. Native Mac ARM64 or Windows x64, same persistent clean checkout for build and deploy.');
+    console.log('build: signed native installers once; deploy: publish that exact saved build to public Aglit-AI/desktop-app-release and wait for independent inspection/publication verification. Use deploy --channel canary|stable (default stable), or deploy:canary before deploy, without rebuilding. No device rollout. CD uses the shared source-derived numeric version; manual builds retain the committed version. Set AGLIT_GITHUB_WINDOWS_SIGNING_POLICY=unsigned-user-accepted only for approved unsigned Windows builds. Native Mac ARM64 or Windows x64, same persistent clean checkout for build and deploy.');
     return;
   }
-  if (!platform || !['build', 'deploy'].includes(action) || args.length) throw Error('Use build or deploy without extra arguments.');
+  if (!platform || !['build', 'deploy'].includes(action) || !(args.length===0 || args.length===2 && args[0]==='--channel')) throw Error('Use build or deploy with optional --channel canary|stable.');
+  const channel=args[1]??'stable';
+  if (!['canary','stable'].includes(channel)) throw Error('Use channel canary or stable.');
   const source = git('rev-parse', 'HEAD');
   if (action === 'build') {
     const continuous = process.env.AGLIT_PACKAGE_CD_SOURCE_COMMIT === source;
@@ -52,7 +54,7 @@ async function main() {
   if (built.source !== source || typeof built.continuous !== 'boolean' || built.version !== packageVersion(root, 'desktop-app', source, built.continuous) || built.platform !== platform || typeof built.directory !== 'string' || !path.isAbsolute(built.directory)) throw Error('The selected source/version/platform changed; run pnpm run build again.');
   const windowsSigningPolicy = policy(built.windowsSigningPolicy);
   if (JSON.stringify(built.assets) !== JSON.stringify(await assets(built.directory, built.version))) throw Error('Built artifact bytes changed; run pnpm run build again.');
-  const result = spawnSync(process.execPath, [path.join(root, 'scripts/deploy/github-package-release.cjs'), 'desktop-app', '--mode', 'deploy', '--platform', platform, '--release-dir', built.directory, '--source', built.source, '--version', built.version, '--windows-signing-policy', windowsSigningPolicy], { cwd: root, stdio: 'inherit', env: process.env });
+  const result = spawnSync(process.execPath, [path.join(root, 'scripts/deploy/github-package-release.cjs'), 'desktop-app', '--mode', 'deploy', '--channel', channel, '--platform', platform, '--release-dir', built.directory, '--source', built.source, '--version', built.version, '--windows-signing-policy', windowsSigningPolicy], { cwd: root, stdio: 'inherit', env: process.env });
   if (result.error || result.status !== 0) throw Error(`Desktop publication failed (${result.status ?? 'start failure'}); retained build is available for inspection.`);
 }
 main().catch(error => { console.error(error.message); process.exitCode = 1; });
