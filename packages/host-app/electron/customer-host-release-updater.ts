@@ -115,7 +115,7 @@ export function startHostReleasePolling(deps:{
 }) {
   if(!/^\d+\.\d+\.\d+$/.test(deps.version))throw Error('Installed Host version required');
   const stopped=new AbortController();
-  let active=false, verified:{key:string;file:string;stamp:string}|undefined;
+  let active=false, verified:{key:string;file:string;stamp:string;receipt:ReleaseReceipt}|undefined;
   const stamp=(stat:fs.Stats)=>[stat.dev,stat.ino,stat.size,stat.mtimeMs,stat.ctimeMs].join(':');
   const report=(value:HostReleaseStatus)=>{if(!stopped.signal.aborted)deps.status(value);};
   async function directory(file:string) {
@@ -171,19 +171,21 @@ export function startHostReleasePolling(deps:{
     deps.assertOwner();if(stopped.signal.aborted)throw Error('Host update fetch stopped');
     try { await fs.promises.writeFile(record,bytes,{flag:'wx',mode:0o600}); }
     catch(error){if((error as NodeJS.ErrnoException).code!=='EEXIST'||await fs.promises.readFile(record,'utf8')!==bytes)throw error;}
-    verified={key,file,stamp:stamp(await fs.promises.lstat(file))};
+    verified={key,file,stamp:stamp(await fs.promises.lstat(file)),receipt};
   }
   const check=async()=>{
     if(active||stopped.signal.aborted)return;
     active=true;
     try {
       deps.assertOwner();report({phase:'checking'});
-      const candidate=await publicHostRelease(deps.platform),version=candidate.receipt.version;
+      const candidate=await publicHostRelease(deps.platform);
+      const compare=(a:string,b:string)=>{const left=a.split('.').map(Number),right=b.split('.').map(Number);for(let i=0;i<3;i++)if(left[i]!==right[i])return left[i]-right[i];return 0;};
+      // Latest can move backwards when the other platform publishes. Keep the
+      // highest verified pending installer and recheck its cached bytes as usual.
+      const receipt=verified&&compare(candidate.receipt.version,verified.receipt.version)<0?verified.receipt:candidate.receipt,version=receipt.version;
       deps.assertOwner();if(stopped.signal.aborted)return;
-      const next=version.split('.').map(Number),current=deps.version.split('.').map(Number);
-      const newer=next.some((part,index)=>part!==current[index]&&next.slice(0,index).every((earlier,i)=>earlier===current[i])&&part>current[index]);
-      if(!newer){report({phase:'current'});return;}
-      report({phase:'downloading',version});await cache(candidate.receipt);report({phase:'ready',version});
+      if(compare(version,deps.version)<=0){report({phase:'current'});return;}
+      report({phase:'downloading',version});await cache(receipt);report({phase:'ready',version});
     } catch { report({phase:'unavailable'}); }
     finally {active=false;}
   };
