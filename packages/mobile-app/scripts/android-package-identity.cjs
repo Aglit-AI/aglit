@@ -25,7 +25,7 @@ function attributeValue(rows){
  if(compiled){
   need(compiled.wire===2);const item=fields(compiled.value),values=item.filter(row=>row.number>=1&&row.number<=7);need(values.length===1&&values[0].wire===2);
   if([2,3].includes(values[0].number))interpreted=text(one(fields(values[0].value),1));
-  else if(values[0].number===7){const value=one(fields(values[0].value),6);need(value.wire===0);interpreted=String(value.value);}
+  else if(values[0].number===7){const primitive=fields(values[0].value);need(primitive.length===1);const value=one(primitive,6);need(value.wire===0);interpreted=String(value.value);}
   else throw Error('AAB manifest identity must be a literal');
  }
  const literal=raw?text(raw):undefined;

@@ -7,6 +7,10 @@ component exhaustion, an admitted-source mismatch or a lower version than the
 retained package holds the build. Native iOS build numbers and Android version
 codes still use their existing provider-backed reservations. Manual invocations
 without the package-CD source binding retain the authored marketing version.
+The existing 65535 component ceiling belongs to the repository policy; it is not
+an Apple build-number limit applied to the marketing version. Apple's marketing
+format is three numeric components. Android's display version is a string; its
+independent version code remains positive and at most 2100000000.
 
 The existing six-field private build receipt stores the actual marketing version.
 Upload, production continuation and candidate readers recompute the exact source
@@ -27,6 +31,11 @@ phase. Already-observed completed targets do not create polling workers. Android
 remains eligible independently through the existing configured target selector.
 The normal coordinator interval rechecks Apple and then admits only the latest
 observed source, without requiring another merge or creating review-poll attempts.
+An explicitly deferred observation remains durable but does not keep a finite
+coordinator pass or its shared heavy reservation alive. Actual active, held and
+interrupted workers still prevent drain. A naturally closed single-platform
+worker records positive no-work evidence for the excluded opposite mobile
+platform, preserving ordinary closed-build successor proof across sibling work.
 
 The App Store allows a new version after the current version is ready for
 distribution. The reader follows at most ten 200-item version pages, with bounded
@@ -46,6 +55,8 @@ artifact, receipt and upload checkpoint hashes/custody still match. This reporti
 exception does not relax the publisher's exact current-source checks.
 
 Apple references: [new version eligibility](https://developer.apple.com/help/app-store-connect/update-your-app/create-a-new-version),
+[marketing version format](https://developer.apple.com/help/glossary/version-number/),
 [version collection and fields](https://developer.apple.com/documentation/appstoreconnectapi/get-v1-apps-_id_-appstoreversions),
 and [selected build](https://developer.apple.com/help/app-store-connect/manage-builds/choose-a-build-to-submit/).
+Android's separate [versionName and versionCode contracts](https://developer.android.com/studio/publish/versioning) remain unchanged.
 The AAB identity reader follows the [AAPT2 protobuf manifest fields](https://android.googlesource.com/platform/frameworks/base/+/refs/heads/main/tools/aapt2/Resources.proto).

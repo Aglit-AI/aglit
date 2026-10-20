@@ -409,7 +409,7 @@ function createPackageDispatcher({ configPath, scriptPath, stateDirectory, targe
   if (selectorIds.size > 1 || selectorIds.size && packageOwners.some(owner => !targets.some(target => selectorIds.has(target.id) && canonicalPackageOwner(target) === owner))) throw Error('Package worker selectors must share one configured owner');
   workerArgs = [...workerArgs];
   const journal = createDispatchJournal(stateDirectory), coordinator = nativeProcessIdentity();
-  const inFlight = new Map(), lastStart = new Map();
+  const inFlight = new Map(), lastStart = new Map(), admissionDeferred = new Map();
   let stopping = false, timer, pendingTick, closed = false;
   const reportError = kind => { try { onError(kind); } catch { /* Never turn an observation into release replay. */ } };
   async function startWorker(owner,selectedArgs) {
@@ -461,8 +461,17 @@ function createPackageDispatcher({ configPath, scriptPath, stateDirectory, targe
       if (!current.pending && Date.now()-(lastStart.get(owner) || 0) < intervalMs) return;
       const configured=targets.filter(target=>canonicalPackageOwner(target)===owner);
       let selected;
-      try{selected=await admit(owner,configured,current);}catch{reportError('package-admission-unavailable');return;}
-      if(selected===false || Array.isArray(selected)&&selected.length===0)return;
+      try{selected=await admit(owner,configured,current);}catch{
+        admissionDeferred.set(owner,{pending:current.pending?.id??null,observed:current.observed?.id??null});
+        reportError('package-admission-unavailable');return;
+      }
+      if(selected===false || Array.isArray(selected)&&selected.length===0){
+        // A finite coordinator pass can release its shared heavy reservation
+        // while the durable latest observation remains for the next poll. This
+        // says only that no worker was admitted, never that native work closed.
+        admissionDeferred.set(owner,{pending:current.pending?.id??null,observed:current.observed?.id??null});return;
+      }
+      admissionDeferred.delete(owner);
       if(!Array.isArray(selected)||new Set(selected).size!==selected.length||selected.some(id=>!configured.some(target=>target.id===id))||selected.length!==configured.length&&selected.length!==1){reportError('package-admission-unavailable');return;}
       let selectedArgs=workerArgs;
       if(selected.length!==configured.length){
@@ -487,6 +496,8 @@ function createPackageDispatcher({ configPath, scriptPath, stateDirectory, targe
     return packageOwners.some(owner => {
       const current = journal.snapshot(owner);
       if (current.active) return ['starting','running','held','interrupted'].includes(current.active.status);
+      const deferred=admissionDeferred.get(owner);
+      if(deferred&&deferred.pending===(current.pending?.id??null)&&deferred.observed===(current.observed?.id??null))return false;
       return current.pending !== null || current.latest?.status === 'busy';
     });
   }

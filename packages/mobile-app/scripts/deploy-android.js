@@ -107,6 +107,7 @@ function run(command, options = {}) {
       const sanitizedCommand = options.sanitize ? sanitizeCommand(command) : command;
       error(`Command failed: ${sanitizedCommand}`);
       error(options.sanitize ? sanitizeCommand(err.message) : err.message);
+      if(process.env.AGLIT_PACKAGE_CD_SOURCE_COMMIT!==undefined)throw new Error('Android native command failed; preserve its original release output');
       process.exit(1);
     }
     return null;
@@ -745,6 +746,7 @@ function buildAAB() {
 
   if (!fs.existsSync(aabPath)) {
     error(`AAB not found at expected location: ${aabPath}`);
+    if(process.env.AGLIT_PACKAGE_CD_SOURCE_COMMIT!==undefined)throw new Error('Android native bundle output is unavailable');
     process.exit(1);
   }
 
