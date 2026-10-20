@@ -9,11 +9,9 @@ const required=schema.properties.inputs.required,allowed=Object.keys(schema.prop
 const digest=bytes=>crypto.createHash('sha256').update(bytes).digest('hex');
 const fail=()=>{throw Error('Mac Host qualified build inputs are unavailable or changed');};
 const stamp=s=>[s.dev,s.ino,s.uid,s.gid,s.mode,s.nlink,s.size,s.mtimeNs,s.ctimeNs].join(':');
-// Opt in only the existing native-local descriptor target. A Host configured
-// through the separate immutable profile journal must keep its own admission.
-function applicable(target){return target?.nativeBuildInput!==undefined&&target.package==='packages/host-app'&&target.platform==='darwin';}
+function applicable(target){return target.package==='packages/host-app'&&(target.platform==='darwin'||target.platform===undefined&&process.platform==='darwin');}
 function setting(target){
- if(target.nativeBuildInput===undefined)return;
+ if(target.nativeBuildInput===undefined){if(applicable(target))throw Error('Mac Host requires its private nativeBuildInput selector');return;}
  if(!applicable(target)||target.platform!=='darwin'||(target.buildScript??'build')!=='build'||typeof target.nativeBuildInput!=='string'||
   !path.isAbsolute(target.nativeBuildInput)||path.resolve(target.nativeBuildInput)!==target.nativeBuildInput||/[\x00-\x1f\x7f]/.test(target.nativeBuildInput))throw Error('nativeBuildInput is only supported for the full Mac Host build');
 }
