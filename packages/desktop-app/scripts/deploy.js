@@ -8113,6 +8113,8 @@ async function packageInstallers({ noSign = false, version = '', standardArchive
     }
     targets.push('zip');
   }
+  // Public assets are uploaded only by the admitted publisher after inspection.
+  if (signingOnlyGithub) targets.push('--publish', 'never');
   const platformName = platform === 'darwin' ? 'Mac' : platform === 'win32' ? 'Windows' : 'Linux';
 
   log(
@@ -8179,10 +8181,10 @@ async function packageInstallers({ noSign = false, version = '', standardArchive
   // Ensure Windows differential update artifacts exist (blockmaps).
   if (platform === 'win32' && !standardArchiveOnly) {
     ensureWindowsBlockmaps(releaseDir);
-    validateWindowsReleaseArtifacts(releaseDir);
+    validateWindowsReleaseArtifacts(releaseDir, { requireUpdaterManifest: !signingOnlyGithub });
   }
   if (platform === 'darwin') {
-    if (!standardArchiveOnly) validateMacReleaseArtifacts(releaseDir, version);
+    if (!standardArchiveOnly) validateMacReleaseArtifacts(releaseDir, version, { requireUpdaterManifest: !signingOnlyGithub });
     if (!noSign) {
       verifyMacCodeSigning(releaseDir);
       if(!managedVmShell&&!signingOnlyGithub)verifyMacNotarization(releaseDir);
@@ -9444,13 +9446,13 @@ function ensureWindowsBlockmaps(releaseDir) {
   }
 }
 
-function validateWindowsReleaseArtifacts(releaseDir) {
+function validateWindowsReleaseArtifacts(releaseDir, { requireUpdaterManifest = true } = {}) {
   if (process.platform !== 'win32') {
     return;
   }
 
   const latestPath = path.join(releaseDir, 'latest.yml');
-  if (!fs.existsSync(latestPath)) {
+  if (requireUpdaterManifest && !fs.existsSync(latestPath)) {
     error(`Missing latest.yml in release directory: ${releaseDir}`);
     process.exit(1);
   }
@@ -9465,14 +9467,16 @@ function validateWindowsReleaseArtifacts(releaseDir) {
   }
 }
 
-function validateMacReleaseArtifacts(releaseDir, version) {
+function validateMacReleaseArtifacts(releaseDir, version, { requireUpdaterManifest = true } = {}) {
   if (process.platform !== 'darwin') {
     return;
   }
 
   const arch = process.arch === 'arm64' ? 'arm64' : 'x64';
   const zipName = `Aglit.AI-${version}-mac-${arch}.zip`;
-  const requiredFiles = [zipName, `${zipName}.blockmap`, 'latest-mac.yml'];
+  const requiredFiles = [zipName, `${zipName}.blockmap`];
+  // The admitted GitHub publisher derives YAML from the actual inspected hashes.
+  if (requireUpdaterManifest) requiredFiles.push('latest-mac.yml');
 
   for (const fileName of requiredFiles) {
     const filePath = path.join(releaseDir, fileName);
