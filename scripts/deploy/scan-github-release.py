@@ -402,6 +402,24 @@ def matches_private_data(view):
             return reason
     return None
 
+def private_data_views(window):
+    def unescape(view):
+        return re.sub(rb'\\(?:u00|x)([a-f0-9]{2})', lambda match: bytes([int(match[1], 16)]), view, flags=re.I).replace(b'\\\\', b'\\')
+
+    views = [window, unescape(window)]
+    if b'\x00' in window:
+        # Decode both byte orders and alignments, preserving NUL separators and
+        # malformed code units. Removing every NUL instead concatenates unrelated
+        # native C strings into false secrets. Unicode profile names remain intact.
+        for offset in (0, 1):
+            units = window[offset:]
+            units = units[:len(units) // 2 * 2]
+            for encoding in ('utf-16-le', 'utf-16-be'):
+                decoded = units.decode(encoding, errors='replace').encode('utf-8')
+                views.extend((decoded, unescape(decoded)))
+    return tuple(views)
+
+
 def scan_stream(stream, length, public_prefix=0, public_ranges=()):
     global count, total
     count += 1
@@ -450,8 +468,7 @@ def scan_stream(stream, length, public_prefix=0, public_ranges=()):
         # Inspect ASCII/UTF-8 and UTF-16 representations. Preserve a bounded tail
         # so a token crossing read boundaries is still inspected.
         window = carry + chunk
-        unescaped = re.sub(rb'\\(?:u00|x)([a-f0-9]{2})', lambda match: bytes([int(match[1], 16)]), window, flags=re.I).replace(b'\\\\', b'\\')
-        views = (window, window.replace(b'\x00', b''), unescaped)
+        views = private_data_views(window)
         for index, view in enumerate(views):
             # Plain source text often has three byte-identical views. Scan each
             # distinct representation once; retain every encoding and rule.
