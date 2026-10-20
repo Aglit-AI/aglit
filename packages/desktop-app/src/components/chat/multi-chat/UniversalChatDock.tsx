@@ -1,5 +1,7 @@
 import { useCallback, useMemo } from 'react';
 
+import { isCustomerHostGuestView } from '../../../api/customer-host-transport';
+
 import { useOpenedChatLayout } from '../../../hooks/useOpenedChatLayout';
 import { useRecentChatFilters } from '../../../hooks/useRecentChatFilters';
 import { useRestoredDockChatState } from '../../../hooks/useRestoredDockChats';
@@ -29,13 +31,19 @@ export function UniversalChatDock({
   const remoteRouteSessionId = useRemoteRouteStore(state => state.sessionId);
   const routeView = useRemoteRouteStore(state => state.view);
   const routeDeviceId = useRemoteRouteStore(state => state.deviceId);
+  const routeAgentId = useRemoteRouteStore(state => state.agentId);
   const account = useRemoteBootstrapStore(state => state.remoteAccountLabel);
   const { filters } = useRecentChatFilters(account);
   const expandedChat = dockChats.filter(
     chat =>
       routeView === 'chat' &&
       chat.sessionId === remoteRouteSessionId &&
-      chat.deviceId === routeDeviceId
+      (chat.deviceId === routeDeviceId ||
+        (isCustomerHostGuestView() &&
+          routeDeviceId === null &&
+          routeAgentId !== null &&
+          chat.agentId === routeAgentId &&
+          chat.deviceId === `agent:${routeAgentId}`))
   );
   const excludedIdentity = expandedChat.length === 1 ? expandedChat[0] : null;
   const { authorizedChatKeys, restoring } = useRestoredDockChatState(

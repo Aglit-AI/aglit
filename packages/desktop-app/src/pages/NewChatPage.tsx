@@ -4021,7 +4021,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
           sessionId: trimmedSessionId,
           mode,
           agentId: targetAgentId,
-          deviceId: effectiveRemoteDeviceId,
+          deviceId: nativeAgent ? null : effectiveRemoteDeviceId,
         });
         setCurrentView('new-chat');
         return;
@@ -4032,6 +4032,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
       agentId,
       canUseWindowedOverlay,
       desktopLiveStream,
+      nativeAgent,
       effectiveRemoteDeviceId,
       effectiveRemoteWorkspaceTaskScopeId,
       isCompactStreamViewport,
