@@ -62,6 +62,12 @@ busy. Keep a bounded item ledger; recheck its exact owner immediately before mut
 
 - Worktrees: require a completed canonical owner, merged commit, clean Git state and
   no staged/untracked/protected ignored content or live process/deploy references.
+  An installed scheduled service retains its source between runs. Before retiring
+  a candidate, inspect its owning LaunchAgent or Scheduled Task's actual executable,
+  working directory and canonical configuration references, even when no process is
+  running. Preserve Package CD's installed entry, configured package checkouts and
+  selected controller generations; respect their Git worktree locks. A merged, clean
+  checkout is not disposable while a registered service still depends on it.
   If the authenticated user explicitly authorizes disposal of committed old checkouts,
   an unmerged commit may be preserved through verified durable local and remote recovery
   refs matching the exact HEAD. Require the same completed/inactive owner and clean,
@@ -70,9 +76,16 @@ busy. Keep a bounded item ledger; recheck its exact owner immediately before mut
   Never merge unrelated source changes merely to make the checkout disposable.
   Remove one exact checkout with non-force Git. Prune only unused merged local branches
   with verified recovery refs; preserve remote branches and every active/paused owner.
-- Generations: use the existing supported retention collector. Preserve current,
-  required rollback, session/provider/peer pins and deployment/build leases. An unknown
-  pin is protection. Do not independently delete generation, cache or session directories.
+- Generations: retain zero inactive application copies for rollback. The October 20
+  user policy recovers by a fresh deploy. Use the supported collector to retire old
+  app payloads and reconcile their rollback selections after verified handoff.
+  Preserve the current or deliberately paused selected app, actual native helpers,
+  session/provider/peer use and deployment/build leases. Preserve referenced builds
+  used as incremental or delta bases independently of application rollback policy;
+  an inactive process or an older artifact alone does not make a build base obsolete.
+  An unknown active-use pin
+  requires reconciliation; an old rollback label alone does not require retention.
+  Preserve source, Git history, user data, credentials and small provenance receipts.
 - Tabs and PTYs: use native browser/terminal close with the exact owning task target.
   A quiet shell or old tab is not ownership proof. Preserve user and unknown tabs,
   profiles, credentials, unsaved work, active commands and pending input. Stop exact
@@ -202,6 +215,14 @@ Any changed source, selector, process or configuration defers the migration.
 
 ## Build accumulation prevention
 
+Keep the current reusable source/build trees, compiler/CAS/Nx caches and every
+referenced delta base. Trace actual build, archive and controller input selectors
+before classifying old output as disposable; runtime inactivity alone is not
+sufficient. Permit a replacement candidate alongside its selected base, and retire
+only a superseded owned output after verified replacement and native closure.
+Do not force a base purge to satisfy an output quota or claim nominal cloned sizes
+as recovered space. Preserve paths and input identity needed by pending builds.
+
 Mobile package builds must preserve their previous selected receipt until the new IPA/AAB is verified and atomically published. Keep exact previous/built receipts and build/upload outcomes in the bounded private `.package-operations` journal beside release-artifacts. A failed replacement, interrupted upload or changed source/selector must retain original custody; do not infer successful upload from a reserved output marker or return code without its binding. These records do not retire output or prove native child closure. Qualify actual package-command failure/success transitions, then implement separate guarded retention and migrate legacy outputs from original authority.
 
 New mobile v2 output retention runs under the original whole-build heavy lease,
@@ -233,8 +254,9 @@ manager, and settle the exact original generated pool after its owning workflow
 is terminal. Do not point an unmanaged install at another owner's mutable store.
 
 The common heavy wrapper checks allocating work at the final spawn boundary,
-including inherited leases: canonical 25 GB reserve plus a default 2 GB start
-margin, with larger reviewed allowances and external output/store/cache roots
+including inherited leases: the canonical operator-selected reserve in
+pipeline-disk-budget.cjs plus a default 2 GB start margin, with larger reviewed
+allowances and external output/store/cache roots
 declared explicitly. This margin is not an operation-size bound or reservation.
 Only actual nonallocating collectors declare --disk-mode maintenance; never
 infer that mode from labels, commands or inherited environment. Preserve unknown

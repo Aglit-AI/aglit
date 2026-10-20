@@ -42,6 +42,7 @@ export interface NativeCustomerGuestCustody {
   stop(enrollment: Readonly<NativeCustomerGuestEnrollment>, ssh: readonly string[], destination: string): Promise<void>;
   isPreservedHostUpdate?(enrollment:Readonly<NativeCustomerGuestEnrollment>):boolean;
   completeHostUpdate?(enrollment:Readonly<NativeCustomerGuestEnrollment>):Promise<void>;
+  isWarmHostUpdate?(enrollment:Readonly<NativeCustomerGuestEnrollment>):boolean;
   detachForHostUpdate?(enrollment:Readonly<NativeCustomerGuestEnrollment>):Promise<void>;
   ownedVm?(enrollment: Readonly<NativeCustomerGuestEnrollment>): Promise<CustomerGuestOwnedVm | undefined>;
 }
@@ -149,6 +150,7 @@ export class NativeCustomerMacGuestAuthority implements CustomerGuestAuthority {
       }) } : {}),
       assertLive,
       ...(ownedVm&&this.custody.completeHostUpdate?{completeHostUpdate:()=>this.custody.completeHostUpdate!(enrollment)}:{}),
+      ...(ownedVm&&this.custody.isWarmHostUpdate?.(enrollment)?{warmForHostUpdate:true as const}:{}),
       onRevoked: callback => {
         listeners.add(callback);
         if (revoked || closed) callback();

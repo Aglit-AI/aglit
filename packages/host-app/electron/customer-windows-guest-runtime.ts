@@ -22,8 +22,9 @@ import {pinManagedWindowsVBoxFiles,combineManagedWindowsVBoxPins,type ManagedWin
 import {openManagedWindowsVBoxProductUi} from './customer-windows-managed-guest-ui';
 import {managedWindowsVBoxViewerGrantProgram} from './customer-windows-managed-vbox-ui';
 import {openCustomerManagedWindowsAssets} from './customer-windows-managed-assets';
-import {prepareManagedWindowsVBoxPayload,assertManagedWindowsVBoxRestored,bootstrapManagedWindowsVBoxApplication} from './customer-windows-managed-vbox-programs';
+import {prepareManagedWindowsVBoxPayload,sealManagedWindowsVBoxPayload,assertManagedWindowsVBoxRestored,bootstrapManagedWindowsVBoxApplication} from './customer-windows-managed-vbox-programs';
 import {parseCustomerManagedWindowsVBoxEnrollment} from '../../host-setup-shared/src/contracts/customer-managed-windows-vbox';
+import {parseCustomerManagedWindowsPayloadSealRequest} from '../../host-setup-shared/src/contracts/customer-managed-windows-payload-seal';
 import {parseManagedWindowsEmployeeRestorePlan,parseManagedWindowsEmployeeRestoreTools,parseManagedWindowsEmployeeRestoreResult,
  managedWindowsEmployeeGuestRestoreProgram,managedWindowsEmployeeNodePath,managedWindowsEmployeeWorkerFiles} from '../../host-setup-shared/src/contracts/customer-managed-windows-employee-restore.cjs';
 import {parseCustomerWindowsActivation,parseCustomerWindowsApplicationBootstrap,
@@ -349,8 +350,15 @@ export class CustomerWindowsGuestRuntime {
      const operationSignal=AbortSignal.any([signal,pins.signal]);operationSignal.throwIfAborted();
      const staged=JSON.parse(await this.run(prepareManagedWindowsVBoxPayload,{binding:binding.enrollment,archive:plan.archive,signer:assets.descriptor.signer},operationSignal,120000));
      if(!staged||Object.keys(staged).sort().join(',')!=='directory,payload,signer'||typeof staged.directory!=='string'||!path.win32.isAbsolute(staged.directory)||!staged.directory.endsWith('\\Aglit Managed Restore\\'+plan.operationId)||!['present','missing'].includes(staged.payload)||!['present','missing'].includes(staged.signer))throw Error('Fixed private guest restore stage required');
-     for(const row of [{state:staged.payload,source:payload,name:'payload.zip'},{state:staged.signer,source:assets.signerPath,name:'aglit-codex-signed-proxy.js'}]){
-      if(row.state==='missing')await this.password(v,file=>this.deps.custody.guestControl(['copyto','--username',v.user,'--passwordfile',file,'--no-replace',row.source,path.win32.join(staged.directory,row.name)],undefined,60*60*1000,operationSignal));
+     for(const row of [{state:staged.payload,source:payload,name:'payload.zip',slot:'payload',pin:plan.archive},{state:staged.signer,source:assets.signerPath,name:'aglit-codex-signed-proxy.js',slot:'signer',pin:assets.descriptor.signer}]){
+      if(row.state==='missing'){
+       const seal=parseCustomerManagedWindowsPayloadSealRequest({binding:binding.enrollment,slot:row.slot,bytes:row.pin.bytes,sha256:row.pin.sha256});
+       await this.password(v,file=>this.deps.custody.guestControl(['copyto','--username',v.user,'--passwordfile',file,'--no-replace',row.source,path.win32.join(staged.directory,row.name)],undefined,60*60*1000,operationSignal));
+       pins.assertLive();assets.assertCurrent();
+       // Only this successful copy of an initially missing fixed slot may be
+       // sealed. Preparation still refuses preexisting unprotected partials.
+       if(await this.runRecord(v,sealManagedWindowsVBoxPayload,seal,operationSignal,60*60*1000)!=='sealed')throw Error('Actual copied managed slot sealing required');
+      }
       pins.assertLive();assets.assertCurrent();
      }
      const baseline=installedCustomerWindowsGuestBaseline(),names=[managedWindowsEmployeeNodePath,...managedWindowsEmployeeWorkerFiles];

@@ -35,6 +35,15 @@ _npm_spec.loader.exec_module(public_npm)
 _renderer_spec = importlib.util.spec_from_file_location('release_renderer_literals', pathlib.Path(__file__).with_name('public_renderer_literal_provenance.py'))
 public_renderer = importlib.util.module_from_spec(_renderer_spec)
 _renderer_spec.loader.exec_module(public_renderer)
+_sdk_spec = importlib.util.spec_from_file_location('release_sdk_sources', pathlib.Path(__file__).with_name('public_sdk_source_provenance.py'))
+public_sdk = importlib.util.module_from_spec(_sdk_spec)
+_sdk_spec.loader.exec_module(public_sdk)
+_dotnet_spec = importlib.util.spec_from_file_location('release_dotnet_components', pathlib.Path(__file__).with_name('public_dotnet_component_provenance.py'))
+public_dotnet = importlib.util.module_from_spec(_dotnet_spec)
+_dotnet_spec.loader.exec_module(public_dotnet)
+_nsis_spec = importlib.util.spec_from_file_location('release_nsis_outer', pathlib.Path(__file__).with_name('public_nsis_windows_provenance.py'))
+public_nsis = importlib.util.module_from_spec(_nsis_spec)
+_nsis_spec.loader.exec_module(public_nsis)
 _native_spec = importlib.util.spec_from_file_location('native_elicitation_contract', pathlib.Path(__file__).with_name('native_elicitation_contract.py'))
 native_elicitation = importlib.util.module_from_spec(_native_spec)
 _native_spec.loader.exec_module(native_elicitation)
@@ -80,6 +89,8 @@ OWNED_SOURCE_PROVENANCE = None
 API_ROUTE_PROVENANCE = None
 TECHNICAL_LITERAL_PROVENANCE = None
 RENDERER_LITERAL_PROVENANCE = None
+SDK_SOURCE_BLOBS = None
+DOTNET_SOURCE_BLOBS = None
 PUBLIC_BYTE_RANGES = {}
 PORTABLE_GIT_PROVENANCE = None
 OWNED_SOURCE_PATHS = (
@@ -98,13 +109,11 @@ OWNED_SOURCE_PATHS = (
     'packages/types/src/i18n/translations/en.ts',
     'packages/types/src/social-links.ts',
     'packages/public-api/src/worker/team-access-catalog-shared.ts',
-) + public_renderer.SOURCE_PATHS
+) + public_renderer.SOURCE_PATHS + public_sdk.SOURCE_PATHS + public_dotnet.SOURCE_PATHS
 SDK_SOURCE_PATHS = ('packages/sdk/LICENSE', 'packages/sdk/package.json')
 
-
 def owned_source_paths():
-    return OWNED_SOURCE_PATHS + (SDK_SOURCE_PATHS if TARGET_PLATFORM == 'mac' else ())
-
+    return tuple(dict.fromkeys(OWNED_SOURCE_PATHS + (SDK_SOURCE_PATHS if TARGET_PLATFORM == 'mac' else ())))
 
 PUBLIC_BYTE_PREFIXES = {}
 NATIVE_ELICITATION_CONTRACT = None
@@ -160,7 +169,7 @@ def read_source_input(raw, source):
 
 def configure_source(source, lock_bytes=None, owned_blobs=None, builder_patch=None):
     """Bind npm proof to the actual release source, never the verifier's lock."""
-    global SOURCE_PATCH_BYTES, SOURCE_COMMIT, NPM_PROVENANCE, CODEX_WINDOWS_PROVENANCE, CODEX_MACOS_PROVENANCE, SDK_PROVENANCE, SOURCE_LOCK_BYTES, OWNED_SOURCE_PROVENANCE, API_ROUTE_PROVENANCE, TECHNICAL_LITERAL_PROVENANCE, RENDERER_LITERAL_PROVENANCE
+    global SOURCE_PATCH_BYTES, SOURCE_COMMIT, NPM_PROVENANCE, CODEX_WINDOWS_PROVENANCE, CODEX_MACOS_PROVENANCE, SDK_PROVENANCE, SOURCE_LOCK_BYTES, OWNED_SOURCE_PROVENANCE, API_ROUTE_PROVENANCE, TECHNICAL_LITERAL_PROVENANCE, RENDERER_LITERAL_PROVENANCE, SDK_SOURCE_BLOBS, DOTNET_SOURCE_BLOBS
     NPM_PROVENANCE = None
     CODEX_WINDOWS_PROVENANCE = None
     CODEX_MACOS_PROVENANCE = None
@@ -170,6 +179,8 @@ def configure_source(source, lock_bytes=None, owned_blobs=None, builder_patch=No
     API_ROUTE_PROVENANCE = None
     TECHNICAL_LITERAL_PROVENANCE = None
     RENDERER_LITERAL_PROVENANCE = None
+    SDK_SOURCE_BLOBS = None
+    DOTNET_SOURCE_BLOBS = None
     PUBLIC_BYTE_PREFIXES.clear()
     PUBLIC_BYTE_RANGES.clear()
     need(isinstance(source, str) and re.fullmatch('[a-f0-9]{40}', source), 'source-lock-proof')
@@ -234,6 +245,12 @@ def configure_source(source, lock_bytes=None, owned_blobs=None, builder_patch=No
             SDK_PROVENANCE = module.Provenance(source, {name: owned_blobs[name] for name in SDK_SOURCE_PATHS})
         except Exception:
             raise Rejected('public-sdk-proof-unavailable') from None
+    if owned_blobs is not None:
+        need(all(name in owned_blobs and type(owned_blobs[name]) is bytes
+                 and 0 < len(owned_blobs[name]) <= 2 * 1024**2
+                 for name in public_sdk.SOURCE_PATHS + public_dotnet.SOURCE_PATHS), 'source-blob-proof')
+        SDK_SOURCE_BLOBS = {name: owned_blobs[name] for name in public_sdk.SOURCE_PATHS}
+        DOTNET_SOURCE_BLOBS = {name: owned_blobs[name] for name in public_dotnet.SOURCE_PATHS}
     TECHNICAL_LITERAL_PROVENANCE = technical_provenance
     API_ROUTE_PROVENANCE = route_provenance
     NPM_PROVENANCE = npm_provenance
@@ -330,12 +347,13 @@ def inspect_portable_git_entry(name, stream, length):
 def inspect_owned_entry(name, stream, length):
     # A Mac ZIP has the one fixed application root; native directory inspection
     # starts at Contents. Both resolve to the verifier's closed logical member.
-    logical = name.removeprefix('Aglit AI.app/')
+    logical = name.removeprefix('Aglit AI.app/') if TARGET_PLATFORM == 'mac' else name
     fixed_member = (OWNED_SOURCE_PROVENANCE is not None and OWNED_SOURCE_PROVENANCE.applies(logical, TARGET_PLATFORM)
                     or TECHNICAL_LITERAL_PROVENANCE is not None and TECHNICAL_LITERAL_PROVENANCE.applies(logical, TARGET_PLATFORM)
                     or RENDERER_LITERAL_PROVENANCE is not None and RENDERER_LITERAL_PROVENANCE.applies(logical, TARGET_PLATFORM)
                     or NPM_PROVENANCE is not None and public_npm.copied_literal_member(logical, TARGET_PLATFORM)
-                    or SDK_PROVENANCE is not None and SDK_PROVENANCE.applies(logical, TARGET_PLATFORM))
+                    or SDK_PROVENANCE is not None and SDK_PROVENANCE.applies(logical, TARGET_PLATFORM)
+                    or public_sdk.applies(logical, TARGET_PLATFORM))
     api_member = API_ROUTE_PROVENANCE is not None and API_ROUTE_PROVENANCE.applies(logical, TARGET_PLATFORM)
     if not fixed_member and not api_member:
         return None
@@ -375,6 +393,15 @@ def inspect_owned_entry(name, stream, length):
             if proof is None and SDK_PROVENANCE is not None:
                 proof = SDK_PROVENANCE.prove(logical, body, found.start(), found.end(),
                                               category, TARGET_PLATFORM)
+            if proof is None and public_sdk.applies(logical, TARGET_PLATFORM):
+                try:
+                    sdk_role = public_sdk.prove(logical, category, body, found.start(), found.end(),
+                                                SOURCE_COMMIT, SDK_SOURCE_BLOBS, TARGET_PLATFORM)
+                except public_sdk.ProofUnavailable:
+                    raise Rejected('public-sdk-source-proof-unavailable') from None
+                if sdk_role is not None:
+                    need(type(sdk_role) is str and sdk_role, 'public-source-ranges')
+                    proof = {'role': sdk_role}
             if proof is None and NPM_PROVENANCE is not None:
                 try:
                     proof = NPM_PROVENANCE.prove_copied_literal(logical, body, found.start(), found.end(),
@@ -390,6 +417,35 @@ def inspect_owned_entry(name, stream, length):
     if ranges:
         PUBLIC_BYTE_RANGES[(name, length, digest)] = ranges
     return digest
+
+
+def inspect_dotnet_entry(name, stream, length):
+    if not public_dotnet.applies(name, TARGET_PLATFORM):
+        return None
+    need(count < MAX_ENTRIES and 0 < length <= MAX_FILE and total + length <= MAX_TOTAL,
+         'inspection-budget')
+    # Retain one actual occurrence. Component proof covers only structural public
+    # CodeView spans; every authored byte and every other representation is scanned.
+    with tempfile.TemporaryFile() as saved:
+        copied, held_digest = 0, hashlib.sha256()
+        while chunk := stream.read(1024 * 1024):
+            copied += len(chunk)
+            need(copied <= length, 'entry-size')
+            saved.write(chunk)
+            held_digest.update(chunk)
+        need(copied == length, 'entry-size')
+        saved.seek(0)
+        try:
+            ranges = public_dotnet.proved_ranges(name, saved, length, SOURCE_COMMIT,
+                                                  DOTNET_SOURCE_BLOBS, TARGET_PLATFORM)
+        except public_dotnet.ProofUnavailable:
+            raise Rejected('public-dotnet-component-proof-unavailable') from None
+        need(type(ranges) in (tuple, list) and len(ranges) == 6, 'public-source-ranges')
+        saved.seek(0)
+        digest = scan_stream(saved, length, public_ranges=ranges)
+        need(digest == held_digest.hexdigest(), 'entry-size')
+        PUBLIC_BYTE_RANGES[(name, length, digest)] = ranges
+        return digest
 
 
 def inspect_npm_entry(name, stream, length, force_public=False):
@@ -658,6 +714,9 @@ def inspect_entry(name, stream, length, depth, asar_context=None):
     if portable_git_digest is not None:
         return portable_git_digest
 
+    component_digest = inspect_dotnet_entry(name, stream, length)
+    if component_digest is not None:
+        return component_digest
     owned_digest = inspect_owned_entry(name, stream, length)
     if owned_digest is not None:
         return owned_digest
@@ -998,6 +1057,24 @@ def extract_7z(program, archive, target):
             need(not any(key in fields for key in ('Symbolic Link', 'Hard Link')), 'native-archive-link')
     run([program, 'x', '-y', '-o' + str(target), str(archive)], 600)
 
+def inspect_nsis_outer_entry(name, stream, length):
+    """This role is reachable only from the native NSIS outer extraction below."""
+    public_path(name)
+    if not public_nsis.applies(name, TARGET_PLATFORM):
+        return inspect_entry(name, stream, length, 0)
+    need(count < MAX_ENTRIES and length == public_nsis.FILE_BYTES
+         and total + length <= MAX_TOTAL, 'public-windows-nsis-proof-unavailable')
+    # Retain the complete small occurrence once; hash and scan these same bytes.
+    body = stream.read(length + 1)
+    need(len(body) == length, 'entry-size')
+    digest = hashlib.sha256(body).hexdigest()
+    try:
+        prefix = public_nsis.admitted_bytes(name, length, digest, TARGET_PLATFORM, SOURCE_LOCK_BYTES)
+    except public_nsis.ProofUnavailable:
+        raise Rejected('public-windows-nsis-proof-unavailable') from None
+    return scan_stream(io.BytesIO(body), length, public_prefix=prefix)
+
+
 def inspect_windows(installer, zipped, allow_unsigned=False):
     need(sys.platform == 'win32', 'native-windows-inspection-required')
     # No installer execution or installation. Native Authenticode is read-only.
@@ -1019,7 +1096,7 @@ def inspect_windows(installer, zipped, allow_unsigned=False):
             need(not file.is_symlink(), 'nsis-link')
             if file.is_file() and file != archive:
                 with file.open('rb') as data:
-                    inspect_entry(file.relative_to(root / 'installer').as_posix(), data, file.stat().st_size, 0)
+                    inspect_nsis_outer_entry(file.relative_to(root / 'installer').as_posix(), data, file.stat().st_size)
         extract_7z(program, archive, root / 'app')
         need(directory_inventory(root / 'app') == zipped, 'installer-zip-payload-mismatch')
     return publisher
@@ -1072,7 +1149,7 @@ def main():
                  entry.get('sourceCommit') == source and entry.get('version') == version,
                  'fresh-host-source-binding')
         else:
-            need(entry.get('sourceCommit') == source and entry.get('version') == version and entry.get('kind') == 'aglit-customer-controller-entry-v1' and 'buildFlavor' not in entry, 'fresh-host-source-binding')
+            need(entry.get('sourceCommit') == source and entry.get('version') == version and entry.get('kind') == 'aglit-customer-controller-entry-v1' and entry.get('hostUpdateProtocol') == 'warm-generation-v1' and 'buildFlavor' not in entry, 'fresh-host-source-binding')
     else:
         need(not any(name.endswith('/customer-host-entry.json') for name in inventory), 'desktop-package-binding')
         marker = ('Aglit AI.app/Contents/Resources/' if platform == 'mac' else 'resources/') + 'app.asar.unpacked/dist-electron/desktop-app/build-info.json'
@@ -1114,6 +1191,10 @@ def main():
             need(all(isinstance(value, str) and re.fullmatch(r'[A-Za-z0-9+/]{24}', value) for value in row['checksums']) and all(type(value) is int and value > 0 for value in row['sizes']), 'blockmap-format')
         assets.append({'name': name, 'size': before.st_size, 'sha256': sha256.hexdigest(), 'sha512': base64.b64encode(sha512.digest()).decode()})
     receipt = {'kind': 'aglit-github-release-v1', 'package': package, 'platform': platform, 'version': version, 'sourceCommit': source, 'assets': assets}
+    if package == 'host-app':
+        # Legacy closed receipt parsers reject this field before download/apply.
+        # The exact signed package marker above must advertise the same protocol.
+        receipt['hostUpdateProtocol'] = 'warm-generation-v1'
     if platform == 'win':
         if allow_unsigned:
             receipt['windowsSigningPolicy'] = 'unsigned-user-accepted'

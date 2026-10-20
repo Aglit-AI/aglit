@@ -13,7 +13,6 @@ const getAsar = () => require('@electron/asar');
 const fs = require('fs');
 const path = require('path');
 const os = require('os');
-const { resolveDesktopReleaseStorage, stageR2DesktopRelease } = require('../../../scripts/deploy/desktop-release-storage.cjs');
 const { hasReleaseArtifacts } = require('../../../scripts/deploy/release-artifact-retention.cjs');
 const { runDeployStartupCleanup } = require('../../../scripts/deploy/deploy-startup-cleanup.cjs');
 const actionToolsArtifactCache = require('../../../scripts/deploy/action-tools-artifact-cache.cjs');
@@ -10093,7 +10092,7 @@ This command will:
 2. Either:
    - legacy mode: bump version, package installers, publish GitHub releases, push git tags
    - managed mode: do the same release publish flow, then deploy that packaged mac app to managed guest VMs
-Set AGLIT_DESKTOP_RELEASE_STORAGE=github (default) or r2 for full app installer uploads.
+Full app installers publish through the qualified GitHub release path.
 3. Validate packaged artifacts for leaked credentials and personal identifiers
 
 	Requirements:
@@ -11795,11 +11794,6 @@ async function main() {
   }
   prepareDeployWorkspaceDirs();
 
-  if (!managedPublicApiOnly) {
-    const desktopReleaseStorage = resolveDesktopReleaseStorage();
-    log(`Full desktop release storage: ${desktopReleaseStorage}`);
-  }
-
   const requiresGitHubCliAuth =
     !isDryRun &&
     !managedRollout &&
@@ -12489,14 +12483,7 @@ async function main() {
     // Final publish is gated on both succeeding.
     log('Running packaged smoke tests and release asset uploads in parallel...');
     const smokePromise = skipChecks ? Promise.resolve() : runPackagedSmokeTests({ version: newVersion });
-    const releaseUploadPromise = desktopReleaseStorage === 'github'
-      ? createGitHubRelease(newVersion, notesPath, { publish: false })
-      : (async () => {
-          const release = await stageR2DesktopRelease({ releaseDir: getReleaseDir(), version: newVersion });
-          const runtime = await uploadRuntimeAssetsRelease({ version: newVersion, publish: false });
-          release.deferredPublishes = [runtime];
-          return release;
-        })();
+    const releaseUploadPromise = createGitHubRelease(newVersion, notesPath, { publish: false });
 
     const [smokeResult, releaseUploadResult] = await Promise.allSettled([
       smokePromise,
@@ -12520,12 +12507,7 @@ async function main() {
       throw new Error(parallelErrors.join(' | '));
     }
 
-    if (desktopReleaseStorage === 'r2') {
-      assertMacReleasePublishReady(RELEASE_REPO);
-      await releaseUploadResult.value.publish();
-    } else {
-      publishGitHubRelease(releaseUploadResult.value.tagName, releaseUploadResult.value.repo);
-    }
+    publishGitHubRelease(releaseUploadResult.value.tagName, releaseUploadResult.value.repo);
     for (const deferred of releaseUploadResult.value.deferredPublishes || []) {
       if (!deferred || !deferred.tagName || !deferred.repo) {
         continue;

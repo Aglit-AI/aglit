@@ -24,7 +24,8 @@
       }
     },
     "publisher": {"$ref": "customer-installer-windows-manifest.schema.json#/properties/publisher"},
-    "windowsSigningPolicy": {"const": "unsigned-user-accepted"}
+    "windowsSigningPolicy": {"const": "unsigned-user-accepted"},
+    "hostUpdateProtocol": {"const": "warm-generation-v1"}
   },
   "allOf": [{
     "if": {"properties": {"package": {"const": "host-app"}, "platform": {"const": "win"}}},
@@ -36,5 +37,9 @@
       "if": {"properties": {"platform": {"const": "mac"}}},
       "then": {"properties": {"windowsSigningPolicy": false}}
     }]}
+  }, {
+    "if": {"properties": {"package": {"const": "host-app"}}},
+    "then": {"required": ["hostUpdateProtocol"]},
+    "else": {"properties": {"hostUpdateProtocol": false}}
   }]
 }

@@ -15,7 +15,8 @@
     "modelExecution",
     "setupAuthentication",
     "hostTaskRuntime",
-    "buildFlavor"
+    "buildFlavor",
+    "hostUpdateProtocol"
   ],
   "properties": {
     "kind": {
@@ -52,6 +53,9 @@
     },
     "buildFlavor": {
       "const": "managed-existing-vm"
+    },
+    "hostUpdateProtocol": {
+      "const": "warm-generation-v1"
     }
   }
 }

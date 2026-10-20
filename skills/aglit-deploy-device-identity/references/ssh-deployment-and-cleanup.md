@@ -38,6 +38,14 @@ timeout; do not run a long installer synchronously through that handler. Its san
 environment omits `APPDATA`: resolve `USERPROFILE\AppData\Roaming` explicitly.
 Never copy another employee's private key or broaden SSH authorization to bypass rejection.
 
+Private read-only bridge scripts can require a fixed stdout result prefix. The existing
+October Mac observer consumes `AGLIT_OBSERVE:` from its guest program; the original
+physical JSON helper consumes `AGLIT_TASK_JSON:`, and its enrolled second hop consumes
+`GUEST_JSON:`. Preserve the exact helper's framing and strip its prefix once before
+JSON decoding. A missing prefix or a local probe assertion is not evidence that the
+device is offline or SSH credentials failed. First prove a tiny framed, read-only
+result through the same original enrollment, then add the bounded product projection.
+
 Try only the assigned credential and explicitly confirmed configured credential through
 the supported probe. Do not enumerate passwords, reset accounts, or repeatedly ask for
 the same credential. Continue authorized independent deployment/cleanup while one
@@ -106,6 +114,18 @@ without changing its session approval policy; never force `all` to recover it.
 Require verified installer success, then independently read the active generation's
 immutable app `build-info.json`, controller selection, main/remote health and capture
 readiness. A healthy old alias or host PowerShell exit zero is not release success.
+
+Current public updaters journal actual receipt lookups in the original application
+profile's `public-update-poll.jsonl` (bounded to about 64 KiB). Read only that fixed
+file through the original device's supported bridge. Match start/completion by
+cycle ID, running PID, installed source/version and selected repository. Two
+completed automatic interval cycles with due times 300,000 ms apart and actual
+lookup timestamps establish observed polling; a timer's age, `not-serving`/`busy`
+deferral or `unavailable` outcome does not prove a successful GitHub receipt lookup.
+The journal's receipt version/source/digest is diagnostic evidence, never release
+admission. Prove download/apply separately with the genuine public receipt, native
+handoff and actual new serving build. Old installed versions without this journal
+remain unverified until equivalent native event evidence or normal Pipeline adoption.
 Record target, expected/observed revision, generation, and unresolved gates separately.
 Verify a real response/tool and original in-flight history when claiming employee
 recovery; service readiness alone does not prove feature completion or low stream latency.

@@ -32,6 +32,13 @@ The package owns both production Cloudflare Pages projects: `aglit-home` serves
 `aglit.ai` from `dist/`, and `aglit-app` serves `app.aglit.ai` from `dist-app/`.
 The package CD queue runs the same build and default deployment commands.
 
+The `build` and `build-app` Nx targets run without output caching because each
+site's `release.json` embeds its exact source revision. Restoring an earlier
+revision's compiled output would fail the deployment identity check even when
+the application source is unchanged. Shared `build-dependencies` output remains
+cached. Build both sites from the selected revision; never relabel cached output
+or create a separate full output cache for each commit.
+
 ### Deploy Commands
 
 ```bash

@@ -1,0 +1,70 @@
+# Publication staging custody
+
+Host and Desktop `github-package-release.cjs` preserve their selected build output.
+Before allocating another publication staging directory, an existing platform
+release is independently inspected against that selected output and the normal
+public asset digest contract. A matching release returns without staging.
+
+Fresh staging reserves a private original operation under
+`~/.aglit-ai/release-artifacts/.package-publication-staging/<UUID>` before creating
+`release/github-stage-<UUID>/artifacts`. This is a new producer boundary; legacy
+`github-build-*` output is never adopted. The original build, current/rollback
+selectors, installed applications and public release outcomes are not retired.
+
+Numeric release timings use `release/github-build-<UUID>/timings.jsonl` when the
+selected build belongs to this checkout, or the new owned
+`release/github-stage-<UUID>/timings.jsonl` when publishing another producer's
+artifacts. Both exact namespaces retain the canonical private-directory,
+regular-file, single-link and size checks. This telemetry admission does not
+replace privacy, native custody or publication verification.
+
+Both native platforms use a single exclusive admission lock, at most eight
+pending operations, a 16 GiB aggregate reservation budget, at most 4096 durable
+capsules, and actual filesystem free space of 10,000,000,000 bytes plus the exact
+input assets and a 64 KiB metadata allowance. A reservation counts full logical
+bytes even when native filesystem blocks are shared. These limits retain the
+existing three-asset contract and 2 GiB per-asset ceiling. Unknown records, an
+abandoned admission lock or exhausted capacity stop allocation for original-owner
+inspection; no record is pruned and no stale lock is guessed away.
+
+On macOS each asset uses Darwin `copyfile(COPYFILE_CLONE_FORCE)` with no full-copy
+fallback. Original and destination identities, owner, metadata and full hashes
+must agree; the clone has a separate inode. Different volumes or an unsupported
+filesystem stop before upload. Every native command receiving staging paths runs
+in its own native process group, with exit status and observed group absence
+recorded. An incomplete terminal record protects its payload without changing a
+successful public release outcome.
+
+Only the original waiting publisher can retire its new staging payload after the
+existing public publication verifier succeeds. Private custody binds source,
+tooling bytes, hardware, volume UUID, original output directory and every asset.
+Fresh complete native process-group, argv, cwd, open-file and mapped-file inventories
+must show no other staging references. The original owner remains present, while
+every recorded child and isolated group is absent. Full held-file hashes and native
+identities are checked, then native reference guards are repeated after hashing
+immediately before each exact unlink and final empty-directory removal. A durable
+private intent precedes deletion and a per-file fsynced journal and completion
+receipt follow it. Completion records actual filesystem free bytes before/after
+and the observed delta; logical unlinked bytes do not claim unique APFS recovery.
+Small timings and custody records remain.
+
+`ownedNativeCommandGroupsClosed` describes only the instrumented command groups.
+`nativeDescendantClosureVerified` remains false: this does not prove historical
+genealogy or authorize cleanup of escaped or legacy producers. Unknown native
+state, changed bytes, an external holder, a source transition, an uncertain upload
+or a partial cleanup preserves the remaining payload and consumes pending capacity.
+There is no automatic replay or legacy cleanup command.
+
+Windows retains the same exact copy transport and explicitly preserves the payload
+with `publication-windows-retirement-unqualified` after successful publication.
+Its pending count and byte cap still apply. The nonwaiting `--mode stage` also
+retains pending custody after dispatch on both platforms; a later workflow result
+does not authorize a separate process to retire it. Repeated nonwaiting staging or
+Windows publication therefore stops at the pending limit until original custody
+can be reconciled through a separately qualified native policy.
+
+Normal frozen package-CD source preparation includes the complete `scripts` tree
+from the admitted commit (`packages/pipeline-app/scripts/package-cd-build-current.cjs`).
+The publisher and its sibling helpers must be adopted together through a new
+normal source selection after merge. Never overlay helpers into an admitted or
+running source. Source integration alone does not prove a live worker used them.

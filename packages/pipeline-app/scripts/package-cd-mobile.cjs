@@ -10,7 +10,7 @@ const commonSource = Object.freeze({
 const iosSource = Object.freeze({
   ...commonSource,
   'packages/mobile-app/scripts/ios-package-upload.cjs': '485513dc073a9798ad6cf73d1d454068a998a15c437220b214eef5e434b3f2df',
-  'packages/mobile-app/scripts/deploy-ios.js': '32770aaa65cfa28a07972f5e8133cb7821c0162887f87284bf0b48b55bc14e4a',
+  'packages/mobile-app/scripts/deploy-ios.js': '930951a63d680754f9fb9fa43d4cacad21fc504c09ed83119f46e08fe7b5a337',
   'scripts/deploy/ios-app-store-publication.cjs': '2e661031148ae63f7f8a36f6079414fd712b8af6966f0a3941dedff3a9bfb783',
 });
 const androidSource = Object.freeze({

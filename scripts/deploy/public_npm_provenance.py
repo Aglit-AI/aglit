@@ -108,6 +108,9 @@ def copied_literal_member(member, platform, role=None):
         roles = ('systeminformation-package-author', 'undici-websocket-license-attribution',
                  'google-cloud-logging-bucket-add-group', 'google-cloud-logging-dataset-group',
                  'google-cloud-logging-topic-members', 'google-gax-client-certificate-key-regex')
+    elif (platform == 'win' and member == root +
+          'dist-electron/desktop-app/standalone/mcp-stdio-server.bundle.js'):
+        roles = ('undici-websocket-license-attribution',)
     return bool(roles) if role is None else role in roles
 
 

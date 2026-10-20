@@ -16,15 +16,34 @@ Before a normal public Windows Desktop build (including native package CD) or
 either baseline invocation, start a fresh operator process outside active queue
 wrappers and prepare its process-local environment:
 
+First confirm that the original owned command has closed and its real leases
+have settled. Do not clear hints inside an active queue wrapper, replace a live
+owner, or change lease files to make a retry pass.
+
 ```powershell
-@(
+$queueHints = @(
   'AGLIT_LOW_RESOURCE_ALLOW_CONCURRENT', 'AGLIT_LOW_RESOURCE_ACTIVE',
   'AGLIT_LOW_RESOURCE_LEASE_HELD', 'AGLIT_HEAVY_DEPLOY_LEASE_OWNER_PID',
   'AGLIT_HEAVY_DEPLOY_RELEASE_SIGNAL_PATH', 'AGLIT_HEAVY_DEPLOY_LOCK_ROOT',
   'AGLIT_DEPLOY_WORK_DIR', 'AGLIT_LOW_RESOURCE_LOCK_ROOT'
-) | ForEach-Object { [Environment]::SetEnvironmentVariable($_, $null, 'Process') }
+)
+foreach ($queueHint in $queueHints) {
+  $queueHintPath = 'Env:' + $queueHint
+  if (Test-Path -LiteralPath $queueHintPath) {
+    Remove-Item -LiteralPath $queueHintPath -ErrorAction Stop
+  }
+}
+node -e 'if (process.argv.slice(1).some(name => process.env[name] !== undefined)) process.exit(1)' @queueHints
+if ($LASTEXITCODE -ne 0) { throw 'Queue environment cleanup failed' }
 $env:AGLIT_LOW_RESOURCE_SERIALIZE = '1'
 ```
+
+In the measured PowerShell runtime, `SetEnvironmentVariable(name, $null,
+'Process')` left the key present with length zero. Node observed a defined empty
+`AGLIT_DEPLOY_WORK_DIR`, which failed native custody's exact canonical-path check.
+Removing that key through `Env:` made the child observe `undefined`. Use the
+provider removal above and verify every listed hint in the actual child runtime;
+an empty string is not an absent key.
 
 The package/archive command names do not automatically select the finite-work
 queue. `ALLOW_CONCURRENT` overrides serialization, and stale inherited ownership
@@ -152,10 +171,18 @@ owner's real immutable GitHub release-asset HTTPS URL. No token/query parameter
 or caller-written native/signature/qualification receipt is an input.
 
 Invoke the archive-only producer inside the canonical wrappers, retaining the
-same public/unsigned environment and process-local queue preparation above:
+same public/unsigned environment and process-local queue preparation above.
+Run from the reviewed tooling repository root and resolve these exact source
+scripts there. Native queue admission requires rooted wrapper script arguments;
+relative paths are not counted as actual heavy/finite ancestors.
 
-```text
-node scripts/deploy/with-heavy-deploy-lease.js --label customer-windows-native-guest-archive --wait-ms 60000 -- node scripts/dev/low-resource-run.js -- node scripts/deploy/package-customer-windows-native-guest-archive.cjs <absolute-protected-input.json>
+```powershell
+$node = (Get-Command node.exe -CommandType Application -ErrorAction Stop).Source
+$heavyWrapper = (Resolve-Path -LiteralPath 'scripts/deploy/with-heavy-deploy-lease.js' -ErrorAction Stop).Path
+$finiteWrapper = (Resolve-Path -LiteralPath 'scripts/dev/low-resource-run.js' -ErrorAction Stop).Path
+$archiveProducer = (Resolve-Path -LiteralPath 'scripts/deploy/package-customer-windows-native-guest-archive.cjs' -ErrorAction Stop).Path
+$archiveInput = 'C:\path\to\absolute-protected-input.json'
+& $node $heavyWrapper --label customer-windows-native-guest-archive --wait-ms 60000 -- $node $finiteWrapper -- $node $archiveProducer $archiveInput
 ```
 
 For a continuous-delivery App, retain `AGLIT_PACKAGE_CD_SOURCE_COMMIT` equal to

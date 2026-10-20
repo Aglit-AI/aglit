@@ -1,0 +1,1525 @@
+{
+  "files": [
+    {
+      "bytes": 85202416,
+      "member": "resources/app.asar.unpacked/dist-electron/runtime/node.exe",
+      "sha256": "c22d1c59a1f767a1ed0178445a027f2257d318c55430fc819d48f269586822b7",
+      "source": "node-windows-22.18.0",
+      "sourceMember": "node-v22.18.0-win-x64/node.exe"
+    },
+    {
+      "bytes": 55329336,
+      "member": "resources/app.asar.unpacked/node_modules/cloudflared/bin/cloudflared.exe",
+      "sha256": "12c7c887f8aaab779aef1dfa9b60673530a5adb88ecc55dd6df8f56e0b70f199",
+      "source": "cloudflared-windows-2026.10.2",
+      "sourceMember": "cloudflared-windows-amd64.exe"
+    },
+    {
+      "bytes": 59392,
+      "member": "resources/python-standalone/python/DLLs/_asyncio.pyd",
+      "sha256": "13e35ac434d475ebe86b64cbc4abb30dcb21cb668d6d020027babba7ac5d02fe",
+      "source": "python-windows-3.12.8-20241205",
+      "sourceMember": "python/DLLs/_asyncio.pyd"
+    },
+    {
+      "bytes": 72704,
+      "member": "resources/python-standalone/python/DLLs/_bz2.pyd",
+      "sha256": "02b5badde7e6b4b783f1b1b2ff78c0fa1bf308e5ff425cc45e0bf70dbc2fdae6",
+      "source": "python-windows-3.12.8-20241205",
+      "sourceMember": "python/DLLs/_bz2.pyd"
+    },
+    {
+      "bytes": 116224,
+      "member": "resources/python-standalone/python/DLLs/_ctypes.pyd",
+      "sha256": "ce9c74c3b4b2e2bd83808ae673a662f02c7b2100febd24ac4838a83a9ad61706",
+      "source": "python-windows-3.12.8-20241205",
+      "sourceMember": "python/DLLs/_ctypes.pyd"
+    },
+    {
+      "bytes": 25088,
+      "member": "resources/python-standalone/python/DLLs/_ctypes_test.pyd",
+      "sha256": "cb9e231c3ce4777ad01faf88ac712442a0a2a2439b461df140f07ff5fe3c705d",
+      "source": "python-windows-3.12.8-20241205",
+      "sourceMember": "python/DLLs/_ctypes_test.pyd"
+    },
+    {
+      "bytes": 245248,
+      "member": "resources/python-standalone/python/DLLs/_decimal.pyd",
+      "sha256": "dbc1351ea698194d8c970fa0e509f63ffe3b41254c6350ad5cc51c9329e731e9",
+      "source": "python-windows-3.12.8-20241205",
+      "sourceMember": "python/DLLs/_decimal.pyd"
+    },
+    {
+      "bytes": 121344,
+      "member": "resources/python-standalone/python/DLLs/_elementtree.pyd",
+      "sha256": "5c86f4ad33dc4b3cbd0260d073dab7afe939f0f198b6f9856e9b6d43ba6730c5",
+      "source": "python-windows-3.12.8-20241205",
+      "sourceMember": "python/DLLs/_elementtree.pyd"
+    },
+    {
+      "bytes": 54272,
+      "member": "resources/python-standalone/python/DLLs/_hashlib.pyd",
+      "sha256": "8bda069b16e4fe7be0bfe9ec3660b315b60b3d328fcc3aecc346a26d44bb0617",
+      "source": "python-windows-3.12.8-20241205",
+      "sourceMember": "python/DLLs/_hashlib.pyd"
+    },
+    {
+      "bytes": 147456,
+      "member": "resources/python-standalone/python/DLLs/_lzma.pyd",
+      "sha256": "6195692f97c67138a1ab523252d4e6f64ec53e875cee343946be1cff9b59ad56",
+      "source": "python-windows-3.12.8-20241205",
+      "sourceMember": "python/DLLs/_lzma.pyd"
+    },
+    {
+      "bytes": 33280,
+      "member": "resources/python-standalone/python/DLLs/_msi.pyd",
+      "sha256": "9fb8388c3024a2b09d27e46dff9168ea2db916560e632ace9b283ad796a8da3e",
+      "source": "python-windows-3.12.8-20241205",
+      "sourceMember": "python/DLLs/_msi.pyd"
+    },
+    {
+      "bytes": 23552,
+      "member": "resources/python-standalone/python/DLLs/_multiprocessing.pyd",
+      "sha256": "5485a7e07ea4503b85f1d4687b331774f252ed9e94c052bc1aaee8e81f94fa3c",
+      "source": "python-windows-3.12.8-20241205",
+      "sourceMember": "python/DLLs/_multiprocessing.pyd"
+    },
+    {
+      "bytes": 44032,
+      "member": "resources/python-standalone/python/DLLs/_overlapped.pyd",
+      "sha256": "7a9667713057bbeb4d9c058a2ec8a1699e6a2443bb5c10a27ba3cdd9a95920ba",
+      "source": "python-windows-3.12.8-20241205",
+      "sourceMember": "python/DLLs/_overlapped.pyd"
+    },
+    {
+      "bytes": 20992,
+      "member": "resources/python-standalone/python/DLLs/_queue.pyd",
+      "sha256": "6566ad36421346deaaca1cc0a19a8941b709d46c29abba5f61210be1e943183e",
+      "source": "python-windows-3.12.8-20241205",
+      "sourceMember": "python/DLLs/_queue.pyd"
+    },
+    {
+      "bytes": 71680,
+      "member": "resources/python-standalone/python/DLLs/_socket.pyd",
+      "sha256": "592f74339cbe65b5929fd2f070107796b808a0a8bfae2b9222b465766e28276d",
+      "source": "python-windows-3.12.8-20241205",
+      "sourceMember": "python/DLLs/_socket.pyd"
+    },
+    {
+      "bytes": 113152,
+      "member": "resources/python-standalone/python/DLLs/_sqlite3.pyd",
+      "sha256": "9e12ffb6b071bd870279bc37afe382060f6729b1fe7573662885080d3d8c0014",
+      "source": "python-windows-3.12.8-20241205",
+      "sourceMember": "python/DLLs/_sqlite3.pyd"
+    },
+    {
+      "bytes": 165888,
+      "member": "resources/python-standalone/python/DLLs/_ssl.pyd",
+      "sha256": "96f1468661148b62523950464191aac7f5a2b676aaa89560b9b4777e968b6bea",
+      "source": "python-windows-3.12.8-20241205",
+      "sourceMember": "python/DLLs/_ssl.pyd"
+    },
+    {
+      "bytes": 44544,
+      "member": "resources/python-standalone/python/DLLs/_testbuffer.pyd",
+      "sha256": "75ab9f7a8f25eca6b4cfeb430d3af691c4dde8388827a1c0fbe31b5f619c79fa",
+      "source": "python-windows-3.12.8-20241205",
+      "sourceMember": "python/DLLs/_testbuffer.pyd"
+    },
+    {
+      "bytes": 286208,
+      "member": "resources/python-standalone/python/DLLs/_testcapi.pyd",
+      "sha256": "f55fa545d5bf4362e8f5c8497a7963c9622fd90bf4ac64a16469e28915058374",
+      "source": "python-windows-3.12.8-20241205",
+      "sourceMember": "python/DLLs/_testcapi.pyd"
+    },
+    {
+      "bytes": 55808,
+      "member": "resources/python-standalone/python/DLLs/_testclinic.pyd",
+      "sha256": "b848b973b286c11b3fc9ee111650b7f05060b7919033aafe9210e9cc60a4ac1a",
+      "source": "python-windows-3.12.8-20241205",
+      "sourceMember": "python/DLLs/_testclinic.pyd"
+    },
+    {
+      "bytes": 15872,
+      "member": "resources/python-standalone/python/DLLs/_testconsole.pyd",
+      "sha256": "8aa8d146c4dbc8a1d4f91c37e5ce504199e5553099e98144887bef703f40c9b2",
+      "source": "python-windows-3.12.8-20241205",
+      "sourceMember": "python/DLLs/_testconsole.pyd"
+    },
+    {
+      "bytes": 13312,
+      "member": "resources/python-standalone/python/DLLs/_testimportmultiple.pyd",
+      "sha256": "5a23c52b679f485f8b8ab9e9fc340e7280832d1756fe74b5f80262cc1d16551c",
+      "source": "python-windows-3.12.8-20241205",
+      "sourceMember": "python/DLLs/_testimportmultiple.pyd"
+    },
+    {
+      "bytes": 39424,
+      "member": "resources/python-standalone/python/DLLs/_testinternalcapi.pyd",
+      "sha256": "7e631da0370b23bd6794a4348c4b800450428493551855d3596f5b7cc39a0aef",
+      "source": "python-windows-3.12.8-20241205",
+      "sourceMember": "python/DLLs/_testinternalcapi.pyd"
+    },
+    {
+      "bytes": 27648,
+      "member": "resources/python-standalone/python/DLLs/_testmultiphase.pyd",
+      "sha256": "9cd01fe8dd8cddfb245e3d6a8ab58dfa7571eddd39bb7d1190d95300b45812c0",
+      "source": "python-windows-3.12.8-20241205",
+      "sourceMember": "python/DLLs/_testmultiphase.pyd"
+    },
+    {
+      "bytes": 18432,
+      "member": "resources/python-standalone/python/DLLs/_testsinglephase.pyd",
+      "sha256": "d3d34c978e93491ba94c58310e8c1a238f51b3699ab3a6f3bb4dd276b5344820",
+      "source": "python-windows-3.12.8-20241205",
+      "sourceMember": "python/DLLs/_testsinglephase.pyd"
+    },
+    {
+      "bytes": 54272,
+      "member": "resources/python-standalone/python/DLLs/_tkinter.pyd",
+      "sha256": "dd2d6b48aaa62fcd0a86fd7553bae7bab7515e030c0b14f3c0333b4b9b67ad64",
+      "source": "python-windows-3.12.8-20241205",
+      "sourceMember": "python/DLLs/_tkinter.pyd"
+    },
+    {
+      "bytes": 13824,
+      "member": "resources/python-standalone/python/DLLs/_uuid.pyd",
+      "sha256": "473256079ec25bbecd5fe15f6f3e92e52fd7e9454b484ea15ebcdca8cc661857",
+      "source": "python-windows-3.12.8-20241205",
+      "sourceMember": "python/DLLs/_uuid.pyd"
+    },
+    {
+      "bytes": 26112,
+      "member": "resources/python-standalone/python/DLLs/_wmi.pyd",
+      "sha256": "0922b797712a2b351eb571e7d9bffaec0921822395974108b85fbed4cebe6bb0",
+      "source": "python-windows-3.12.8-20241205",
+      "sourceMember": "python/DLLs/_wmi.pyd"
+    },
+    {
+      "bytes": 36352,
+      "member": "resources/python-standalone/python/DLLs/_zoneinfo.pyd",
+      "sha256": "a131726c61992ca5bce353993ebad43b9a0708f222b35ae5d868796aed6b8cb1",
+      "source": "python-windows-3.12.8-20241205",
+      "sourceMember": "python/DLLs/_zoneinfo.pyd"
+    },
+    {
+      "bytes": 5930496,
+      "member": "resources/python-standalone/python/DLLs/libcrypto-3-x64.dll",
+      "sha256": "6e07fbbc2e6f0b3f9c0f25906b454caa5c694eb2e4b30aa1ea9ad1b7b30c2883",
+      "source": "python-windows-3.12.8-20241205",
+      "sourceMember": "python/DLLs/libcrypto-3-x64.dll"
+    },
+    {
+      "bytes": 27648,
+      "member": "resources/python-standalone/python/DLLs/libffi-8.dll",
+      "sha256": "4d4b598160057cd28b196e6f1c88eb90b7057ae83911cd26e869118091214ef7",
+      "source": "python-windows-3.12.8-20241205",
+      "sourceMember": "python/DLLs/libffi-8.dll"
+    },
+    {
+      "bytes": 936448,
+      "member": "resources/python-standalone/python/DLLs/libssl-3-x64.dll",
+      "sha256": "09758c0bc592bc8c84a0cc7230299898b73039fc3612e7fbce872cb517b76cfb",
+      "source": "python-windows-3.12.8-20241205",
+      "sourceMember": "python/DLLs/libssl-3-x64.dll"
+    },
+    {
+      "bytes": 189952,
+      "member": "resources/python-standalone/python/DLLs/pyexpat.pyd",
+      "sha256": "91408698e3762935fd3fdfc19f5c0743609c2dc97b6e9a7190f317d554e4ac6e",
+      "source": "python-windows-3.12.8-20241205",
+      "sourceMember": "python/DLLs/pyexpat.pyd"
+    },
+    {
+      "bytes": 18944,
+      "member": "resources/python-standalone/python/DLLs/select.pyd",
+      "sha256": "1dda15e2d3046d81abe53f13ffdc81b8c0f89d50823a5dc5f895fdff6f8155c2",
+      "source": "python-windows-3.12.8-20241205",
+      "sourceMember": "python/DLLs/select.pyd"
+    },
+    {
+      "bytes": 1555968,
+      "member": "resources/python-standalone/python/DLLs/sqlite3.dll",
+      "sha256": "e5b0717715af8d72cff09825ce917f7bbe01f51478cafa5ec08330584b19eee7",
+      "source": "python-windows-3.12.8-20241205",
+      "sourceMember": "python/DLLs/sqlite3.dll"
+    },
+    {
+      "bytes": 1126400,
+      "member": "resources/python-standalone/python/DLLs/unicodedata.pyd",
+      "sha256": "8480a0330f6d58b65f76449761ab21e26222b88de85fe85c37723488bed5466a",
+      "source": "python-windows-3.12.8-20241205",
+      "sourceMember": "python/DLLs/unicodedata.pyd"
+    },
+    {
+      "bytes": 18432,
+      "member": "resources/python-standalone/python/DLLs/winsound.pyd",
+      "sha256": "546d269cbf2b2de5e90c308d5ae0640a3c6cfa5f9817fa3750b2fe6cf39fcc1d",
+      "source": "python-windows-3.12.8-20241205",
+      "sourceMember": "python/DLLs/winsound.pyd"
+    },
+    {
+      "bytes": 25066,
+      "member": "resources/python-standalone/python/LICENSE.txt",
+      "sha256": "886a0ead2d89030ee62dbff52b04e47ab91998341295bb9c56fb952b4e081c7a",
+      "source": "python-windows-3.12.8-20241205",
+      "sourceMember": "python/LICENSE.txt"
+    },
+    {
+      "bytes": 101155,
+      "member": "resources/python-standalone/python/Lib/argparse.py",
+      "sha256": "7cc582dcb3b76e2c957f78a3f74e9809d6c311d6aab7bcaa2c9954d0cbff5f30",
+      "source": "python-windows-3.12.8-20241205",
+      "sourceMember": "python/Lib/argparse.py"
+    },
+    {
+      "bytes": 11847,
+      "member": "resources/python-standalone/python/Lib/bz2.py",
+      "sha256": "76ab3252924e71e859d7d90e8d3db13b6554975cfcac0fdadced4de7f8779330",
+      "source": "python-windows-3.12.8-20241205",
+      "sourceMember": "python/Lib/bz2.py"
+    },
+    {
+      "bytes": 36870,
+      "member": "resources/python-standalone/python/Lib/codecs.py",
+      "sha256": "7b7839e53a77961153240aecfe11edc8054d05b1dedd83894450dae21ec05785",
+      "source": "python-windows-3.12.8-20241205",
+      "sourceMember": "python/Lib/codecs.py"
+    },
+    {
+      "bytes": 1583,
+      "member": "resources/python-standalone/python/Lib/concurrent/futures/__init__.py",
+      "sha256": "9b597f6de7da771109ca7bf96a1af5ea4d5fda69b27b39312d34966d987f73cd",
+      "source": "python-windows-3.12.8-20241205",
+      "sourceMember": "python/Lib/concurrent/futures/__init__.py"
+    },
+    {
+      "bytes": 22833,
+      "member": "resources/python-standalone/python/Lib/concurrent/futures/_base.py",
+      "sha256": "8c6d5f09f7c535d40fa1c30ebfcb35e0601c2abf32286a82cf151af7ddf72473",
+      "source": "python-windows-3.12.8-20241205",
+      "sourceMember": "python/Lib/concurrent/futures/_base.py"
+    },
+    {
+      "bytes": 35854,
+      "member": "resources/python-standalone/python/Lib/concurrent/futures/process.py",
+      "sha256": "66b4fe880563a604ac4a094b72c6535b56b3bb8b14f4b6025705d53d28816fba",
+      "source": "python-windows-3.12.8-20241205",
+      "sourceMember": "python/Lib/concurrent/futures/process.py"
+    },
+    {
+      "bytes": 8946,
+      "member": "resources/python-standalone/python/Lib/concurrent/futures/thread.py",
+      "sha256": "fe940a20adc4d3e66a8ea42a4c7e6c16957b011e8ada50c4e7a7bddbcbbffa0d",
+      "source": "python-windows-3.12.8-20241205",
+      "sourceMember": "python/Lib/concurrent/futures/thread.py"
+    },
+    {
+      "bytes": 12505,
+      "member": "resources/python-standalone/python/Lib/ctypes/_aix.py",
+      "sha256": "540e2821fa36981bde5c6ffb8f972474b06db4a37c1854c0e0e379b75d2b0fa3",
+      "source": "python-windows-3.12.8-20241205",
+      "sourceMember": "python/Lib/ctypes/_aix.py"
+    },
+    {
+      "bytes": 106749,
+      "member": "resources/python-standalone/python/Lib/doctest.py",
+      "sha256": "8fb954ef7e775270461f1baf1331749cab6765a4006d0183cb8a0dfede1bbdc8",
+      "source": "python-windows-3.12.8-20241205",
+      "sourceMember": "python/Lib/doctest.py"
+    },
+    {
+      "bytes": 1764,
+      "member": "resources/python-standalone/python/Lib/email/__init__.py",
+      "sha256": "e4f46e3414c4602c9abb8b404a45e84412fc49dbe38a3d163f9575132dc7c93e",
+      "source": "python-windows-3.12.8-20241205",
+      "sourceMember": "python/Lib/email/__init__.py"
+    },
+    {
+      "bytes": 17821,
+      "member": "resources/python-standalone/python/Lib/email/_parseaddr.py",
+      "sha256": "4308932872acbf4a674312a45a49b870e48026e3dfedc878ee2f512ddf2f30ba",
+      "source": "python-windows-3.12.8-20241205",
+      "sourceMember": "python/Lib/email/_parseaddr.py"
+    },
+    {
+      "bytes": 3551,
+      "member": "resources/python-standalone/python/Lib/email/base64mime.py",
+      "sha256": "e2b4b87a5f42a8c5780e343f675513bbcc6abdd23fa14f8f1a7d4f7d72304770",
+      "source": "python-windows-3.12.8-20241205",
+      "sourceMember": "python/Lib/email/base64mime.py"
+    },
+    {
+      "bytes": 17063,
+      "member": "resources/python-standalone/python/Lib/email/charset.py",
+      "sha256": "a90653f13a4dc5eb3205079dda1d62561a8bf9a7b45585f5dbf90aa31a966680",
+      "source": "python-windows-3.12.8-20241205",
+      "sourceMember": "python/Lib/email/charset.py"
+    },
+    {
+      "bytes": 1778,
+      "member": "resources/python-standalone/python/Lib/email/encoders.py",
+      "sha256": "690b275529788cc48e8f541a2aef321dc31e92f75764ac7924896db72d8a9555",
+      "source": "python-windows-3.12.8-20241205",
+      "sourceMember": "python/Lib/email/encoders.py"
+    },
+    {
+      "bytes": 3814,
+      "member": "resources/python-standalone/python/Lib/email/errors.py",
+      "sha256": "dbfb4bbfc85e9d556d3385dc6356518846d8a122bc643b171ea61b6e8dc42c8b",
+      "source": "python-windows-3.12.8-20241205",
+      "sourceMember": "python/Lib/email/errors.py"
+    },
+    {
+      "bytes": 22796,
+      "member": "resources/python-standalone/python/Lib/email/feedparser.py",
+      "sha256": "6046239fcdd6977d1c25841581cabedaeec8046cc5fedcb8ff2d6450a36442bd",
+      "source": "python-windows-3.12.8-20241205",
+      "sourceMember": "python/Lib/email/feedparser.py"
+    },
+    {
+      "bytes": 20815,
+      "member": "resources/python-standalone/python/Lib/email/generator.py",
+      "sha256": "e5b7a15b4ae8208991d3ed8358c0a4482f727d393285dafeb2a0d77df9ee627e",
+      "source": "python-windows-3.12.8-20241205",
+      "sourceMember": "python/Lib/email/generator.py"
+    },
+    {
+      "bytes": 24092,
+      "member": "resources/python-standalone/python/Lib/email/header.py",
+      "sha256": "4d9baa908ad5288dd8fad8cf20b3802ffac77ba1642727804a633b201c56e5ca",
+      "source": "python-windows-3.12.8-20241205",
+      "sourceMember": "python/Lib/email/header.py"
+    },
+    {
+      "bytes": 2129,
+      "member": "resources/python-standalone/python/Lib/email/iterators.py",
+      "sha256": "1080a2d03779176d6d45f6ecd976dbe69f5579f7e4e83b75224c3f92fd258102",
+      "source": "python-windows-3.12.8-20241205",
+      "sourceMember": "python/Lib/email/iterators.py"
+    },
+    {
+      "bytes": 48109,
+      "member": "resources/python-standalone/python/Lib/email/message.py",
+      "sha256": "70db4f3ef586530f1ea7de6b5e1308279af82fa2cb173be75bdac80ede6296b1",
+      "source": "python-windows-3.12.8-20241205",
+      "sourceMember": "python/Lib/email/message.py"
+    },
+    {
+      "bytes": 1321,
+      "member": "resources/python-standalone/python/Lib/email/mime/application.py",
+      "sha256": "b82a944ccba03e7e7eec46232e50ffe4ce2c32f4b0e26662e6bde30d533584ae",
+      "source": "python-windows-3.12.8-20241205",
+      "sourceMember": "python/Lib/email/mime/application.py"
+    },
+    {
+      "bytes": 3094,
+      "member": "resources/python-standalone/python/Lib/email/mime/audio.py",
+      "sha256": "856263b25a3384a7450a1a0b9869fb897b84f893b2e7147c7e045ae50d132cd3",
+      "source": "python-windows-3.12.8-20241205",
+      "sourceMember": "python/Lib/email/mime/audio.py"
+    },
+    {
+      "bytes": 914,
+      "member": "resources/python-standalone/python/Lib/email/mime/base.py",
+      "sha256": "9a7b36653b5657525a0aeeaa72d4a0b09f598e6edc29c139c2dc2612b7d29fb8",
+      "source": "python-windows-3.12.8-20241205",
+      "sourceMember": "python/Lib/email/mime/base.py"
+    },
+    {
+      "bytes": 3726,
+      "member": "resources/python-standalone/python/Lib/email/mime/image.py",
+      "sha256": "460be5b50cfcaab8e72a73f24f14ab062cedf1a40a775b8b0d80c13aed44bb5e",
+      "source": "python-windows-3.12.8-20241205",
+      "sourceMember": "python/Lib/email/mime/image.py"
+    },
+    {
+      "bytes": 1315,
+      "member": "resources/python-standalone/python/Lib/email/mime/message.py",
+      "sha256": "30fccea73b874b5ddaccbd3c64936833749ff039f08d40524c1b0b25b8e8e2b8",
+      "source": "python-windows-3.12.8-20241205",
+      "sourceMember": "python/Lib/email/mime/message.py"
+    },
+    {
+      "bytes": 1619,
+      "member": "resources/python-standalone/python/Lib/email/mime/multipart.py",
+      "sha256": "8bf2beca6de95d66f12968380a428d3bb0a28a8a6ea2078da521511e1ed80a38",
+      "source": "python-windows-3.12.8-20241205",
+      "sourceMember": "python/Lib/email/mime/multipart.py"
+    },
+    {
+      "bytes": 689,
+      "member": "resources/python-standalone/python/Lib/email/mime/nonmultipart.py",
+      "sha256": "4eb9ad32603d66fc9d55aebcc4d3cf759edd9e95a591d38690659afb2e57b050",
+      "source": "python-windows-3.12.8-20241205",
+      "sourceMember": "python/Lib/email/mime/nonmultipart.py"
+    },
+    {
+      "bytes": 1394,
+      "member": "resources/python-standalone/python/Lib/email/mime/text.py",
+      "sha256": "71c56a41675a36801259c9946f7b7bf838e6c29c453ba8c34d89401f2b972d6c",
+      "source": "python-windows-3.12.8-20241205",
+      "sourceMember": "python/Lib/email/mime/text.py"
+    },
+    {
+      "bytes": 4975,
+      "member": "resources/python-standalone/python/Lib/email/parser.py",
+      "sha256": "88890ea9994c55ff7d6c1fd570fece2785f51ed407ee95df4aff946e250bcd66",
+      "source": "python-windows-3.12.8-20241205",
+      "sourceMember": "python/Lib/email/parser.py"
+    },
+    {
+      "bytes": 9864,
+      "member": "resources/python-standalone/python/Lib/email/quoprimime.py",
+      "sha256": "77b454bd3ba3b5e3776be28ae3a0fd8de5d1e50d5b8ee10dd539c37c2bd68082",
+      "source": "python-windows-3.12.8-20241205",
+      "sourceMember": "python/Lib/email/quoprimime.py"
+    },
+    {
+      "bytes": 16071,
+      "member": "resources/python-standalone/python/Lib/email/utils.py",
+      "sha256": "65d259aded3b7d29609d320decdb59cb0a0f7f0e5c453e1d3c380e8a4a5d61c9",
+      "source": "python-windows-3.12.8-20241205",
+      "sourceMember": "python/Lib/email/utils.py"
+    },
+    {
+      "bytes": 5884,
+      "member": "resources/python-standalone/python/Lib/encodings/__init__.py",
+      "sha256": "78c4744d407690f321565488710b5aaf6486b5afa8d185637aa1e7633ab59cd8",
+      "source": "python-windows-3.12.8-20241205",
+      "sourceMember": "python/Lib/encodings/__init__.py"
+    },
+    {
+      "bytes": 1248,
+      "member": "resources/python-standalone/python/Lib/encodings/ascii.py",
+      "sha256": "578aa1173f7cc60dad2895071287fe6182bd14787b3fbf47a6c7983dfe3675e3",
+      "source": "python-windows-3.12.8-20241205",
+      "sourceMember": "python/Lib/encodings/ascii.py"
+    },
+    {
+      "bytes": 1533,
+      "member": "resources/python-standalone/python/Lib/encodings/base64_codec.py",
+      "sha256": "cf9ac7a464f541492486241d1b4bf33e37b45c6499275cc4d69c5a8e564e5976",
+      "source": "python-windows-3.12.8-20241205",
+      "sourceMember": "python/Lib/encodings/base64_codec.py"
+    },
+    {
+      "bytes": 1019,
+      "member": "resources/python-standalone/python/Lib/encodings/big5.py",
+      "sha256": "98fac6f86a20dd05da197e2058176ebfd47edee7074c3248f5f48fe0fb672d7c",
+      "source": "python-windows-3.12.8-20241205",
+      "sourceMember": "python/Lib/encodings/big5.py"
+    },
+    {
+      "bytes": 1039,
+      "member": "resources/python-standalone/python/Lib/encodings/big5hkscs.py",
+      "sha256": "21d051a00fb5c6a86ba187e0c50e811d659ce00991fd5f5b408f71ebb2ef0f16",
+      "source": "python-windows-3.12.8-20241205",
+      "sourceMember": "python/Lib/encodings/big5hkscs.py"
+    },
+    {
+      "bytes": 2249,
+      "member": "resources/python-standalone/python/Lib/encodings/bz2_codec.py",
+      "sha256": "1181a2a89102a2b1d2b2f1f4473236d5d1ececdd0be8fdaa498a3dbe21a185ab",
+      "source": "python-windows-3.12.8-20241205",
+      "sourceMember": "python/Lib/encodings/bz2_codec.py"
+    },
+    {
+      "bytes": 2084,
+      "member": "resources/python-standalone/python/Lib/encodings/charmap.py",
+      "sha256": "1b8b5fdb36ce3becc62a6115ed904a17083949ec8aaef5a80f7078cec232f43b",
+      "source": "python-windows-3.12.8-20241205",
+      "sourceMember": "python/Lib/encodings/charmap.py"
+    },
+    {
+      "bytes": 1023,
+      "member": "resources/python-standalone/python/Lib/encodings/cp932.py",
+      "sha256": "99748e28113d2d49f5d666b49b78accd2c6e10a7852f7dd6dece9b5b71aa83c4",
+      "source": "python-windows-3.12.8-20241205",
+      "sourceMember": "python/Lib/encodings/cp932.py"
+    },
+    {
+      "bytes": 1023,
+      "member": "resources/python-standalone/python/Lib/encodings/cp949.py",
+      "sha256": "950a7d29467ce0590b4a1137830d43d88d8f20e4035dcaaa8b2a5c3c3f1de962",
+      "source": "python-windows-3.12.8-20241205",
+      "sourceMember": "python/Lib/encodings/cp949.py"
+    },
+    {
+      "bytes": 1023,
+      "member": "resources/python-standalone/python/Lib/encodings/cp950.py",
+      "sha256": "27811178b450731fc955b1247656a605d04e5ee98e0d585e4596b94b703a27f6",
+      "source": "python-windows-3.12.8-20241205",
+      "sourceMember": "python/Lib/encodings/cp950.py"
+    },
+    {
+      "bytes": 1051,
+      "member": "resources/python-standalone/python/Lib/encodings/euc_jis_2004.py",
+      "sha256": "9fa426cd9f17629f6320700ed18baa94839304cf1bcabbee7edb501747dc055d",
+      "source": "python-windows-3.12.8-20241205",
+      "sourceMember": "python/Lib/encodings/euc_jis_2004.py"
+    },
+    {
+      "bytes": 1051,
+      "member": "resources/python-standalone/python/Lib/encodings/euc_jisx0213.py",
+      "sha256": "e28315910da20218dae8b7d5becd81de1e283dfd8b0415a4980d67065de73a0b",
+      "source": "python-windows-3.12.8-20241205",
+      "sourceMember": "python/Lib/encodings/euc_jisx0213.py"
+    },
+    {
+      "bytes": 1027,
+      "member": "resources/python-standalone/python/Lib/encodings/euc_jp.py",
+      "sha256": "b453a439787b0efa031e43416a7d852a6be705c985e1200693eb96d87ea79cdc",
+      "source": "python-windows-3.12.8-20241205",
+      "sourceMember": "python/Lib/encodings/euc_jp.py"
+    },
+    {
+      "bytes": 1027,
+      "member": "resources/python-standalone/python/Lib/encodings/euc_kr.py",
+      "sha256": "633a1a5504bfad04b1ec9c96d44d4ebb3bb99066a218318e7d67d866e20887a6",
+      "source": "python-windows-3.12.8-20241205",
+      "sourceMember": "python/Lib/encodings/euc_kr.py"
+    },
+    {
+      "bytes": 1031,
+      "member": "resources/python-standalone/python/Lib/encodings/gb18030.py",
+      "sha256": "6c10b4dc49bc63724e539137ede6936304fcca1c97c28d16d89f381e10849521",
+      "source": "python-windows-3.12.8-20241205",
+      "sourceMember": "python/Lib/encodings/gb18030.py"
+    },
+    {
+      "bytes": 1027,
+      "member": "resources/python-standalone/python/Lib/encodings/gb2312.py",
+      "sha256": "3d2d567d8d079b78f3f3b566ed52ad2f38af61bf832b7dc28858b0039a032d6b",
+      "source": "python-windows-3.12.8-20241205",
+      "sourceMember": "python/Lib/encodings/gb2312.py"
+    },
+    {
+      "bytes": 1015,
+      "member": "resources/python-standalone/python/Lib/encodings/gbk.py",
+      "sha256": "eff9b8cbc9ad2ef2e10e96afa83d3db1f775ea044aed275b7a35574ae0d8645b",
+      "source": "python-windows-3.12.8-20241205",
+      "sourceMember": "python/Lib/encodings/gbk.py"
+    },
+    {
+      "bytes": 1508,
+      "member": "resources/python-standalone/python/Lib/encodings/hex_codec.py",
+      "sha256": "fc5f0a31b59efe990b86efb98936769f33dd91d912ce55b49a5a4cfc516cd047",
+      "source": "python-windows-3.12.8-20241205",
+      "sourceMember": "python/Lib/encodings/hex_codec.py"
+    },
+    {
+      "bytes": 1011,
+      "member": "resources/python-standalone/python/Lib/encodings/hz.py",
+      "sha256": "025a9531e3046e52d3e039c0be04f9a5a74651d7683a13c7c7ebd4c7dfb5996a",
+      "source": "python-windows-3.12.8-20241205",
+      "sourceMember": "python/Lib/encodings/hz.py"
+    },
+    {
+      "bytes": 1053,
+      "member": "resources/python-standalone/python/Lib/encodings/iso2022_jp.py",
+      "sha256": "461a0e7f72eccb8b29f351c4e7926cfbda58e0edd6d0770bd82e0b36c5febe77",
+      "source": "python-windows-3.12.8-20241205",
+      "sourceMember": "python/Lib/encodings/iso2022_jp.py"
+    },
+    {
+      "bytes": 1061,
+      "member": "resources/python-standalone/python/Lib/encodings/iso2022_jp_1.py",
+      "sha256": "63bacad13a979a5519fcaa4f1e1e07b2c7415005167fac3a689408c7d886fabd",
+      "source": "python-windows-3.12.8-20241205",
+      "sourceMember": "python/Lib/encodings/iso2022_jp_1.py"
+    },
+    {
+      "bytes": 1061,
+      "member": "resources/python-standalone/python/Lib/encodings/iso2022_jp_2.py",
+      "sha256": "5d4248181548b0fc89a9f5ee9cf52ebecb235708ba87d47896ad14130884ef9f",
+      "source": "python-windows-3.12.8-20241205",
+      "sourceMember": "python/Lib/encodings/iso2022_jp_2.py"
+    },
+    {
+      "bytes": 1073,
+      "member": "resources/python-standalone/python/Lib/encodings/iso2022_jp_2004.py",
+      "sha256": "b4d1468bcd608b46f38cb0c6ef115510dcf9aa0f71e590792f407efc6e165164",
+      "source": "python-windows-3.12.8-20241205",
+      "sourceMember": "python/Lib/encodings/iso2022_jp_2004.py"
+    },
+    {
+      "bytes": 1061,
+      "member": "resources/python-standalone/python/Lib/encodings/iso2022_jp_3.py",
+      "sha256": "3aceaa5661909de14e2861d864443b8472460ce39b99cce5c6965346d47aa5ac",
+      "source": "python-windows-3.12.8-20241205",
+      "sourceMember": "python/Lib/encodings/iso2022_jp_3.py"
+    },
+    {
+      "bytes": 1069,
+      "member": "resources/python-standalone/python/Lib/encodings/iso2022_jp_ext.py",
+      "sha256": "f4c9ed8f3031995faa224bcb10153d2b6144944477d1f27d1a6cc4a879fac34c",
+      "source": "python-windows-3.12.8-20241205",
+      "sourceMember": "python/Lib/encodings/iso2022_jp_ext.py"
+    },
+    {
+      "bytes": 1053,
+      "member": "resources/python-standalone/python/Lib/encodings/iso2022_kr.py",
+      "sha256": "1c86362e17944f0bcf68db02f4995bdeea605867795fff7ab4079073f96705e4",
+      "source": "python-windows-3.12.8-20241205",
+      "sourceMember": "python/Lib/encodings/iso2022_kr.py"
+    },
+    {
+      "bytes": 1023,
+      "member": "resources/python-standalone/python/Lib/encodings/johab.py",
+      "sha256": "9586615917afd3d848c1c4328656603b2834af6115f2aec932fccc935e1a60fb",
+      "source": "python-windows-3.12.8-20241205",
+      "sourceMember": "python/Lib/encodings/johab.py"
+    },
+    {
+      "bytes": 1264,
+      "member": "resources/python-standalone/python/Lib/encodings/latin_1.py",
+      "sha256": "b75503e532a27c636477396c855209ff5f3036536d2a4bede0a576c89382b60c",
+      "source": "python-windows-3.12.8-20241205",
+      "sourceMember": "python/Lib/encodings/latin_1.py"
+    },
+    {
+      "bytes": 14118,
+      "member": "resources/python-standalone/python/Lib/encodings/mac_latin2.py",
+      "sha256": "31670da18ce8b5394cd53fe6bf216268e7e8eae4c0247532e420e2e103727d50",
+      "source": "python-windows-3.12.8-20241205",
+      "sourceMember": "python/Lib/encodings/mac_latin2.py"
+    },
+    {
+      "bytes": 1211,
+      "member": "resources/python-standalone/python/Lib/encodings/mbcs.py",
+      "sha256": "f6ed445ed537c9f856d8defe8b56505727737d0dc9348d0a877abedab4bdd864",
+      "source": "python-windows-3.12.8-20241205",
+      "sourceMember": "python/Lib/encodings/mbcs.py"
+    },
+    {
+      "bytes": 13519,
+      "member": "resources/python-standalone/python/Lib/encodings/palmos.py",
+      "sha256": "eccf7418adefcc2a59e9a07fc4e34363bd62f7e878d48c8a02730a8ed1c584c8",
+      "source": "python-windows-3.12.8-20241205",
+      "sourceMember": "python/Lib/encodings/palmos.py"
+    },
+    {
+      "bytes": 14015,
+      "member": "resources/python-standalone/python/Lib/encodings/ptcp154.py",
+      "sha256": "0eabcb2c287d335e86b71b0abe5718bd6ddc9aaee234f0f0f2363845d2926d8d",
+      "source": "python-windows-3.12.8-20241205",
+      "sourceMember": "python/Lib/encodings/ptcp154.py"
+    },
+    {
+      "bytes": 1332,
+      "member": "resources/python-standalone/python/Lib/encodings/raw_unicode_escape.py",
+      "sha256": "fa6328486b8f5a5cbd10e377e80adb8cf94acbbe19c38b4e1bf708d831a80a3a",
+      "source": "python-windows-3.12.8-20241205",
+      "sourceMember": "python/Lib/encodings/raw_unicode_escape.py"
+    },
+    {
+      "bytes": 2448,
+      "member": "resources/python-standalone/python/Lib/encodings/rot_13.py",
+      "sha256": "14767f475acdc0bf48e6272280dd15b80efaecafb93c06be21136f83dd1ee7e4",
+      "source": "python-windows-3.12.8-20241205",
+      "sourceMember": "python/Lib/encodings/rot_13.py"
+    },
+    {
+      "bytes": 1039,
+      "member": "resources/python-standalone/python/Lib/encodings/shift_jis.py",
+      "sha256": "ad4ac50ebf58294304e412cc0f1b12980988dd6edc414e4110029c0a1abbe966",
+      "source": "python-windows-3.12.8-20241205",
+      "sourceMember": "python/Lib/encodings/shift_jis.py"
+    },
+    {
+      "bytes": 1059,
+      "member": "resources/python-standalone/python/Lib/encodings/shift_jis_2004.py",
+      "sha256": "d21c5930f21063ea78fea3b0f76dfb8fd92858d2a4a200064a52126a43dd1a99",
+      "source": "python-windows-3.12.8-20241205",
+      "sourceMember": "python/Lib/encodings/shift_jis_2004.py"
+    },
+    {
+      "bytes": 1059,
+      "member": "resources/python-standalone/python/Lib/encodings/shift_jisx0213.py",
+      "sha256": "2c8d0b93bb36edf31c1236b1b4d1c0008553868bd2fc9137570115b96b834f2e",
+      "source": "python-windows-3.12.8-20241205",
+      "sourceMember": "python/Lib/encodings/shift_jisx0213.py"
+    },
+    {
+      "bytes": 1299,
+      "member": "resources/python-standalone/python/Lib/encodings/undefined.py",
+      "sha256": "85bba5c5e1007cd8c1ade5c0214bcc825396d2bbd02054e62a9f162104748b64",
+      "source": "python-windows-3.12.8-20241205",
+      "sourceMember": "python/Lib/encodings/undefined.py"
+    },
+    {
+      "bytes": 1304,
+      "member": "resources/python-standalone/python/Lib/encodings/unicode_escape.py",
+      "sha256": "507e7ca8f18df639fd823d7cc23ce4028a3550ceefdfa40b3c76f81d1a94531d",
+      "source": "python-windows-3.12.8-20241205",
+      "sourceMember": "python/Lib/encodings/unicode_escape.py"
+    },
+    {
+      "bytes": 5236,
+      "member": "resources/python-standalone/python/Lib/encodings/utf_16.py",
+      "sha256": "6c36257f7b8d214473560d195e71bccef0c69a53e1e52d2800b7a7890aad7e58",
+      "source": "python-windows-3.12.8-20241205",
+      "sourceMember": "python/Lib/encodings/utf_16.py"
+    },
+    {
+      "bytes": 1037,
+      "member": "resources/python-standalone/python/Lib/encodings/utf_16_be.py",
+      "sha256": "3357196f3fa52433326a6626880e34964e00c5570aee50e9a0a0a7c6d86f6e4f",
+      "source": "python-windows-3.12.8-20241205",
+      "sourceMember": "python/Lib/encodings/utf_16_be.py"
+    },
+    {
+      "bytes": 1037,
+      "member": "resources/python-standalone/python/Lib/encodings/utf_16_le.py",
+      "sha256": "3aedaf3eb49769282daef1eaedfd4fa1c31fe5eebeff67fe2307c89dc2e2fd80",
+      "source": "python-windows-3.12.8-20241205",
+      "sourceMember": "python/Lib/encodings/utf_16_le.py"
+    },
+    {
+      "bytes": 946,
+      "member": "resources/python-standalone/python/Lib/encodings/utf_7.py",
+      "sha256": "9ff32314f4f1fa074f206bbf7fdb851504e5313128636d73b4bf75b886e4a87d",
+      "source": "python-windows-3.12.8-20241205",
+      "sourceMember": "python/Lib/encodings/utf_7.py"
+    },
+    {
+      "bytes": 1005,
+      "member": "resources/python-standalone/python/Lib/encodings/utf_8.py",
+      "sha256": "ba0cac060269583523ca9506473a755203037c57d466a11aa89a30a5f6756f3d",
+      "source": "python-windows-3.12.8-20241205",
+      "sourceMember": "python/Lib/encodings/utf_8.py"
+    },
+    {
+      "bytes": 2851,
+      "member": "resources/python-standalone/python/Lib/encodings/uu_codec.py",
+      "sha256": "45ba92000718abf85f158563c755205e100356ce1b4ab9444b4d0a3d21f061a3",
+      "source": "python-windows-3.12.8-20241205",
+      "sourceMember": "python/Lib/encodings/uu_codec.py"
+    },
+    {
+      "bytes": 2204,
+      "member": "resources/python-standalone/python/Lib/encodings/zlib_codec.py",
+      "sha256": "6ef01e8d3a5fe1cc52f7b5ae008df12f1dbce7304111bf8d4758f1bfc0115759",
+      "source": "python-windows-3.12.8-20241205",
+      "sourceMember": "python/Lib/encodings/zlib_codec.py"
+    },
+    {
+      "bytes": 7488,
+      "member": "resources/python-standalone/python/Lib/getopt.py",
+      "sha256": "0ce875700c8798193b8e2748f7a27fc542cc4d525a1e6fc403767450ec92be99",
+      "source": "python-windows-3.12.8-20241205",
+      "sourceMember": "python/Lib/getopt.py"
+    },
+    {
+      "bytes": 9349,
+      "member": "resources/python-standalone/python/Lib/hashlib.py",
+      "sha256": "6dbdebf270868b391080e21dc9687eddfaf321c965ad979f68d3f5c423c613ab",
+      "source": "python-windows-3.12.8-20241205",
+      "sourceMember": "python/Lib/hashlib.py"
+    },
+    {
+      "bytes": 19840,
+      "member": "resources/python-standalone/python/Lib/http/cookies.py",
+      "sha256": "c99f0a5bcb2592dc63387aad4631ec08bcab03c8385c091c658d2cdb5a0441a3",
+      "source": "python-windows-3.12.8-20241205",
+      "sourceMember": "python/Lib/http/cookies.py"
+    },
+    {
+      "bytes": 2152,
+      "member": "resources/python-standalone/python/Lib/idlelib/CREDITS.txt",
+      "sha256": "33e6a36056667d40e26f195c14371567470f53324c3fec43aec29e09d7d2a60b",
+      "source": "python-windows-3.12.8-20241205",
+      "sourceMember": "python/Lib/idlelib/CREDITS.txt"
+    },
+    {
+      "bytes": 56360,
+      "member": "resources/python-standalone/python/Lib/idlelib/ChangeLog",
+      "sha256": "b7f42699e5e5a7c82ebdf2a2962946b7228c933ece0ea7c0d7789f21a7dd7e64",
+      "source": "python-windows-3.12.8-20241205",
+      "sourceMember": "python/Lib/idlelib/ChangeLog"
+    },
+    {
+      "bytes": 10313,
+      "member": "resources/python-standalone/python/Lib/idlelib/HISTORY.txt",
+      "sha256": "12a6e0d745e08d55616e65a91f26e3bf9585ca64b8cec04a1daf865e855b655d",
+      "source": "python-windows-3.12.8-20241205",
+      "sourceMember": "python/Lib/idlelib/HISTORY.txt"
+    },
+    {
+      "bytes": 1935,
+      "member": "resources/python-standalone/python/Lib/idlelib/Icons/README.txt",
+      "sha256": "3feadfa48fb8e9025fccc91bff9ac494519137ed4a7d9b8f4e6847165b43de4e",
+      "source": "python-windows-3.12.8-20241205",
+      "sourceMember": "python/Lib/idlelib/Icons/README.txt"
+    },
+    {
+      "bytes": 55988,
+      "member": "resources/python-standalone/python/Lib/idlelib/News3.txt",
+      "sha256": "31da81cdcade84182f49e186b8a9437e214470d4ace04139718eaaa78cf1f9b4",
+      "source": "python-windows-3.12.8-20241205",
+      "sourceMember": "python/Lib/idlelib/News3.txt"
+    },
+    {
+      "bytes": 69561,
+      "member": "resources/python-standalone/python/Lib/idlelib/editor.py",
+      "sha256": "c564a1d52a311436e1242b959d1553599b3744d6ff7da1bf5dec28613bdae260",
+      "source": "python-windows-3.12.8-20241205",
+      "sourceMember": "python/Lib/idlelib/editor.py"
+    },
+    {
+      "bytes": 53688,
+      "member": "resources/python-standalone/python/Lib/imaplib.py",
+      "sha256": "81a8a1705087119d7ba1eba17bac27fdb49ed9127a28c6f7678f6013257ce0dd",
+      "source": "python-windows-3.12.8-20241205",
+      "sourceMember": "python/Lib/imaplib.py"
+    },
+    {
+      "bytes": 126915,
+      "member": "resources/python-standalone/python/Lib/inspect.py",
+      "sha256": "815b8852e025d41e51392988294d7d35797b2ddf9f8dd84655c842db58c1d1a4",
+      "source": "python-windows-3.12.8-20241205",
+      "sourceMember": "python/Lib/inspect.py"
+    },
+    {
+      "bytes": 3582,
+      "member": "resources/python-standalone/python/Lib/io.py",
+      "sha256": "7cec3cb8ac004058dd0a5af246e6d950fb59c7ddd0058fda48bcb3fcb98d8822",
+      "source": "python-windows-3.12.8-20241205",
+      "sourceMember": "python/Lib/io.py"
+    },
+    {
+      "bytes": 14020,
+      "member": "resources/python-standalone/python/Lib/json/__init__.py",
+      "sha256": "d5d41e2c29049515d295d81a6d40b4890fbec8d8482cfb401630f8ef2f77e4d5",
+      "source": "python-windows-3.12.8-20241205",
+      "sourceMember": "python/Lib/json/__init__.py"
+    },
+    {
+      "bytes": 6623,
+      "member": "resources/python-standalone/python/Lib/lib2to3/btm_matcher.py",
+      "sha256": "a1aa5d35558acf4b6016054963285cb145f97a764926bea07cbd674563f3248d",
+      "source": "python-windows-3.12.8-20241205",
+      "sourceMember": "python/Lib/lib2to3/btm_matcher.py"
+    },
+    {
+      "bytes": 7054,
+      "member": "resources/python-standalone/python/Lib/lib2to3/patcomp.py",
+      "sha256": "a033a3eb91a39f96747d4300aa3394965e529c71896cd6503dd27e6b685eede5",
+      "source": "python-windows-3.12.8-20241205",
+      "sourceMember": "python/Lib/lib2to3/patcomp.py"
+    },
+    {
+      "bytes": 5969,
+      "member": "resources/python-standalone/python/Lib/lib2to3/pgen2/driver.py",
+      "sha256": "57af5e220cd6c6b75e8dead2cea395ead2297dd98e398ad705ca2bce0e9e6594",
+      "source": "python-windows-3.12.8-20241205",
+      "sourceMember": "python/Lib/lib2to3/pgen2/driver.py"
+    },
+    {
+      "bytes": 21119,
+      "member": "resources/python-standalone/python/Lib/lib2to3/pgen2/tokenize.py",
+      "sha256": "aaa0b98f6a65e08e9f8e34358198e329d29554a0d4b5f5059924a252eeb0f5c4",
+      "source": "python-windows-3.12.8-20241205",
+      "sourceMember": "python/Lib/lib2to3/pgen2/tokenize.py"
+    },
+    {
+      "bytes": 27974,
+      "member": "resources/python-standalone/python/Lib/lib2to3/pytree.py",
+      "sha256": "e53689352fb4fc83d85a09369650389ee01db802ad872a8abfc0bf6603ec38b9",
+      "source": "python-windows-3.12.8-20241205",
+      "sourceMember": "python/Lib/lib2to3/pytree.py"
+    },
+    {
+      "bytes": 27507,
+      "member": "resources/python-standalone/python/Lib/lib2to3/refactor.py",
+      "sha256": "6e9a4262fb65cd4d277f009df73ffa5748f5fe3b963d3c5395c160d5f88b089b",
+      "source": "python-windows-3.12.8-20241205",
+      "sourceMember": "python/Lib/lib2to3/refactor.py"
+    },
+    {
+      "bytes": 78599,
+      "member": "resources/python-standalone/python/Lib/locale.py",
+      "sha256": "3988c5419552d5b9f0bef3695102376f79357f0f440e9cd1f32c501f966e6ef3",
+      "source": "python-windows-3.12.8-20241205",
+      "sourceMember": "python/Lib/locale.py"
+    },
+    {
+      "bytes": 83437,
+      "member": "resources/python-standalone/python/Lib/logging/__init__.py",
+      "sha256": "43f86bbc08fdd5c7b6e697abffe1381f534a92bb32e1f1aee8360d6a142592a1",
+      "source": "python-windows-3.12.8-20241205",
+      "sourceMember": "python/Lib/logging/__init__.py"
+    },
+    {
+      "bytes": 60369,
+      "member": "resources/python-standalone/python/Lib/optparse.py",
+      "sha256": "07d224301cba312fa0697bff9cd5a4bb4f778a90629632091b3f4ae874d89af5",
+      "source": "python-windows-3.12.8-20241205",
+      "sourceMember": "python/Lib/optparse.py"
+    },
+    {
+      "bytes": 43352,
+      "member": "resources/python-standalone/python/Lib/platform.py",
+      "sha256": "319598df55049db8e83954141ea4e87bb878e45a7fa2ae25d5788cfae625f2d2",
+      "source": "python-windows-3.12.8-20241205",
+      "sourceMember": "python/Lib/platform.py"
+    },
+    {
+      "bytes": 14163,
+      "member": "resources/python-standalone/python/Lib/poplib.py",
+      "sha256": "08609dc8298e62bf9232de174f5ae4307f27ebef490bf7996625f88d837f08ad",
+      "source": "python-windows-3.12.8-20241205",
+      "sourceMember": "python/Lib/poplib.py"
+    },
+    {
+      "bytes": 24158,
+      "member": "resources/python-standalone/python/Lib/pprint.py",
+      "sha256": "1585c8d74d7f485590db2af46680ae0a73737ca9fb66022b2bcbbc4c4925e203",
+      "source": "python-windows-3.12.8-20241205",
+      "sourceMember": "python/Lib/pprint.py"
+    },
+    {
+      "bytes": 112903,
+      "member": "resources/python-standalone/python/Lib/pydoc.py",
+      "sha256": "eaff7a02820dcde3d1ed4232bd4f0bd9727439a820dc5ea57a0d3cabbfe91dfe",
+      "source": "python-windows-3.12.8-20241205",
+      "sourceMember": "python/Lib/pydoc.py"
+    },
+    {
+      "bytes": 16315,
+      "member": "resources/python-standalone/python/Lib/re/__init__.py",
+      "sha256": "8ff3c37c63b917fcf8dc8d50993a502292a3dc159e41de4f4018c72a53d1c07b",
+      "source": "python-windows-3.12.8-20241205",
+      "sourceMember": "python/Lib/re/__init__.py"
+    },
+    {
+      "bytes": 3677,
+      "member": "resources/python-standalone/python/Lib/site-packages/pip-24.3.1.dist-info/METADATA",
+      "sha256": "57c88234ad4661b0bcd8f5ac2ccb0048387d00ee2f7a871194ce0f9fdab62852",
+      "source": "python-windows-3.12.8-20241205",
+      "sourceMember": "python/Lib/site-packages/pip-24.3.1.dist-info/METADATA"
+    },
+    {
+      "bytes": 23530,
+      "member": "resources/python-standalone/python/Lib/site-packages/pip/_internal/utils/misc.py",
+      "sha256": "351574ff67c5873cb58e1bc89d206fe1da82993c1cb7c3d5ecaa749be04f4463",
+      "source": "python-windows-3.12.8-20241205",
+      "sourceMember": "python/Lib/site-packages/pip/_internal/utils/misc.py"
+    },
+    {
+      "bytes": 18177,
+      "member": "resources/python-standalone/python/Lib/site-packages/pip/_internal/vcs/git.py",
+      "sha256": "deda5cf4b400fc9e08556e6be4dbd669a49e0f372624ead215937427cbc829f5",
+      "source": "python-windows-3.12.8-20241205",
+      "sourceMember": "python/Lib/site-packages/pip/_internal/vcs/git.py"
+    },
+    {
+      "bytes": 676,
+      "member": "resources/python-standalone/python/Lib/site-packages/pip/_vendor/cachecontrol/__init__.py",
+      "sha256": "1a26286a0c0f12227fc51fe56f05866a80a23ed17faf3e22b237e37430201d4e",
+      "source": "python-windows-3.12.8-20241205",
+      "sourceMember": "python/Lib/site-packages/pip/_vendor/cachecontrol/__init__.py"
+    },
+    {
+      "bytes": 97792,
+      "member": "resources/python-standalone/python/Lib/site-packages/pip/_vendor/distlib/t32.exe",
+      "sha256": "5fd873e09786a1eaabaa44261e9e30609d88745da040ebb702c1a5069ab345ca",
+      "source": "python-windows-3.12.8-20241205",
+      "sourceMember": "python/Lib/site-packages/pip/_vendor/distlib/t32.exe"
+    },
+    {
+      "bytes": 182784,
+      "member": "resources/python-standalone/python/Lib/site-packages/pip/_vendor/distlib/t64-arm.exe",
+      "sha256": "81f7936c6d05cadd4a185bb9a8a64abe9a72c937ad979ea5afe672de59123fcc",
+      "source": "python-windows-3.12.8-20241205",
+      "sourceMember": "python/Lib/site-packages/pip/_vendor/distlib/t64-arm.exe"
+    },
+    {
+      "bytes": 108032,
+      "member": "resources/python-standalone/python/Lib/site-packages/pip/_vendor/distlib/t64.exe",
+      "sha256": "acd47a82dc01132e3b8414f683c2e117c18aedbf650a370249fe9fdbc445cda1",
+      "source": "python-windows-3.12.8-20241205",
+      "sourceMember": "python/Lib/site-packages/pip/_vendor/distlib/t64.exe"
+    },
+    {
+      "bytes": 91648,
+      "member": "resources/python-standalone/python/Lib/site-packages/pip/_vendor/distlib/w32.exe",
+      "sha256": "f27b3724964ff524e837374847d2856f7d10a884516fc34200d0a2332a739789",
+      "source": "python-windows-3.12.8-20241205",
+      "sourceMember": "python/Lib/site-packages/pip/_vendor/distlib/w32.exe"
+    },
+    {
+      "bytes": 168448,
+      "member": "resources/python-standalone/python/Lib/site-packages/pip/_vendor/distlib/w64-arm.exe",
+      "sha256": "f6704d3a1022f69ad6b7e604a927d00ce2f9dae515bfad5a7df9a2e3e4bd2448",
+      "source": "python-windows-3.12.8-20241205",
+      "sourceMember": "python/Lib/site-packages/pip/_vendor/distlib/w64-arm.exe"
+    },
+    {
+      "bytes": 101888,
+      "member": "resources/python-standalone/python/Lib/site-packages/pip/_vendor/distlib/w64.exe",
+      "sha256": "55b21889fd3d28799b834fba3d29482e7aa1b0519864b790e3914af7cdda666b",
+      "source": "python-windows-3.12.8-20241205",
+      "sourceMember": "python/Lib/site-packages/pip/_vendor/distlib/w64.exe"
+    },
+    {
+      "bytes": 496,
+      "member": "resources/python-standalone/python/Lib/site-packages/pip/_vendor/packaging/__init__.py",
+      "sha256": "76dc366cd996090f569cca0addb93f7a52f5b2f4a58a45ed2e9661085201f521",
+      "source": "python-windows-3.12.8-20241205",
+      "sourceMember": "python/Lib/site-packages/pip/_vendor/packaging/__init__.py"
+    },
+    {
+      "bytes": 435,
+      "member": "resources/python-standalone/python/Lib/site-packages/pip/_vendor/requests/__version__.py",
+      "sha256": "1557e09606663509e660f5e93a8843539f05e4451bffe5674936807ac4b5f3b8",
+      "source": "python-windows-3.12.8-20241205",
+      "sourceMember": "python/Lib/site-packages/pip/_vendor/requests/__version__.py"
+    },
+    {
+      "bytes": 19919,
+      "member": "resources/python-standalone/python/Lib/site-packages/pip/_vendor/rich/_spinners.py",
+      "sha256": "536af5fe0ff5cd28ec8e251d00449cda200c7378b8ae2fd2f0f60fea4439cf52",
+      "source": "python-windows-3.12.8-20241205",
+      "sourceMember": "python/Lib/site-packages/pip/_vendor/rich/_spinners.py"
+    },
+    {
+      "bytes": 134499,
+      "member": "resources/python-standalone/python/Lib/site-packages/pip/_vendor/typing_extensions.py",
+      "sha256": "efc8459741e90d8fb29475150a759d5399d31f150fdbe4bedf011993a09098b9",
+      "source": "python-windows-3.12.8-20241205",
+      "sourceMember": "python/Lib/site-packages/pip/_vendor/typing_extensions.py"
+    },
+    {
+      "bytes": 3333,
+      "member": "resources/python-standalone/python/Lib/site-packages/pip/_vendor/urllib3/__init__.py",
+      "sha256": "8972dc6222724a7d0635b58e3990c30298012f52603f8e0467c8b5efad12f0c7",
+      "source": "python-windows-3.12.8-20241205",
+      "sourceMember": "python/Lib/site-packages/pip/_vendor/urllib3/__init__.py"
+    },
+    {
+      "bytes": 17632,
+      "member": "resources/python-standalone/python/Lib/site-packages/pip/_vendor/urllib3/contrib/_securetransport/bindings.py",
+      "sha256": "e1793ae2a2243c1b74f40e6af9120552e0e135cf665e29556a99bb5a7627cd1c",
+      "source": "python-windows-3.12.8-20241205",
+      "sourceMember": "python/Lib/site-packages/pip/_vendor/urllib3/contrib/_securetransport/bindings.py"
+    },
+    {
+      "bytes": 34446,
+      "member": "resources/python-standalone/python/Lib/site-packages/pip/_vendor/urllib3/contrib/securetransport.py",
+      "sha256": "15e7f5208514147aa97afcd78833db20690329c858d8554a79578b191d50ab78",
+      "source": "python-windows-3.12.8-20241205",
+      "sourceMember": "python/Lib/site-packages/pip/_vendor/urllib3/contrib/securetransport.py"
+    },
+    {
+      "bytes": 34665,
+      "member": "resources/python-standalone/python/Lib/site-packages/pip/_vendor/urllib3/packages/six.py",
+      "sha256": "6fd2ccd30057bfb13b4ab6c28c09b8c3037e86b1fe88dc6fd7c2e058d30c28fa",
+      "source": "python-windows-3.12.8-20241205",
+      "sourceMember": "python/Lib/site-packages/pip/_vendor/urllib3/packages/six.py"
+    },
+    {
+      "bytes": 14296,
+      "member": "resources/python-standalone/python/Lib/site-packages/pip/_vendor/urllib3/util/url.py",
+      "sha256": "942004ecce66c80f040dd5b4b09bb2c9985507d2bf8f7f258d684702715a5a81",
+      "source": "python-windows-3.12.8-20241205",
+      "sourceMember": "python/Lib/site-packages/pip/_vendor/urllib3/util/url.py"
+    },
+    {
+      "bytes": 43532,
+      "member": "resources/python-standalone/python/Lib/smtplib.py",
+      "sha256": "f19369e751e199f5dfc05882e2f77b6a692719cebd8a18c84552544a0b93e963",
+      "source": "python-windows-3.12.8-20241205",
+      "sourceMember": "python/Lib/smtplib.py"
+    },
+    {
+      "bytes": 27851,
+      "member": "resources/python-standalone/python/Lib/socketserver.py",
+      "sha256": "177f7e4c71a255eecb94ef404df1682843a416b7c5083ae2b07a38016d7e16d7",
+      "source": "python-windows-3.12.8-20241205",
+      "sourceMember": "python/Lib/socketserver.py"
+    },
+    {
+      "bytes": 2501,
+      "member": "resources/python-standalone/python/Lib/sqlite3/__init__.py",
+      "sha256": "f7cc982617b68e147540ef352d38310fe4d25c2c9c2542b67d0590c871df09a8",
+      "source": "python-windows-3.12.8-20241205",
+      "sourceMember": "python/Lib/sqlite3/__init__.py"
+    },
+    {
+      "bytes": 3631,
+      "member": "resources/python-standalone/python/Lib/sqlite3/dbapi2.py",
+      "sha256": "7c5c8d98df1f2c50c4062a3be2c0f0499190c179fa4fc281507a1ef763a98f28",
+      "source": "python-windows-3.12.8-20241205",
+      "sourceMember": "python/Lib/sqlite3/dbapi2.py"
+    },
+    {
+      "bytes": 3538,
+      "member": "resources/python-standalone/python/Lib/sqlite3/dump.py",
+      "sha256": "bbd9b9d14affcb013f8bd996e30e2cfd1b214d40a37916b9a67fce5b11820eff",
+      "source": "python-windows-3.12.8-20241205",
+      "sourceMember": "python/Lib/sqlite3/dump.py"
+    },
+    {
+      "bytes": 88725,
+      "member": "resources/python-standalone/python/Lib/subprocess.py",
+      "sha256": "baa9f9138d8d20df6284f67e7d2e790f847f65e2c5370de322d54cccd737f2d9",
+      "source": "python-windows-3.12.8-20241205",
+      "sourceMember": "python/Lib/subprocess.py"
+    },
+    {
+      "bytes": 108488,
+      "member": "resources/python-standalone/python/Lib/tarfile.py",
+      "sha256": "b133c7b6da239f816541ca9487ada8afdd13068aac0db94c984a5affac41dc58",
+      "source": "python-windows-3.12.8-20241205",
+      "sourceMember": "python/Lib/tarfile.py"
+    },
+    {
+      "bytes": 19718,
+      "member": "resources/python-standalone/python/Lib/textwrap.py",
+      "sha256": "62867e40cdea6669b361f72af4d7daf0359f207c92cbeddfc7c7506397c1f31c",
+      "source": "python-windows-3.12.8-20241205",
+      "sourceMember": "python/Lib/textwrap.py"
+    },
+    {
+      "bytes": 173043,
+      "member": "resources/python-standalone/python/Lib/tkinter/__init__.py",
+      "sha256": "46702a796a747466c8d9fc9517a1637695a0e15ce704f4e91683b263cf51859c",
+      "source": "python-windows-3.12.8-20241205",
+      "sourceMember": "python/Lib/tkinter/__init__.py"
+    },
+    {
+      "bytes": 11753,
+      "member": "resources/python-standalone/python/Lib/tkinter/simpledialog.py",
+      "sha256": "984eb0bb02ebdf76da3cadde9f54587204f819723346a576176410b86141d15b",
+      "source": "python-windows-3.12.8-20241205",
+      "sourceMember": "python/Lib/tkinter/simpledialog.py"
+    },
+    {
+      "bytes": 77032,
+      "member": "resources/python-standalone/python/Lib/tkinter/tix.py",
+      "sha256": "5d7a11093a1f6510de786b0e9d67902ab33a57f637cd8f5e2603cf6c5c609a18",
+      "source": "python-windows-3.12.8-20241205",
+      "sourceMember": "python/Lib/tkinter/tix.py"
+    },
+    {
+      "bytes": 56318,
+      "member": "resources/python-standalone/python/Lib/tkinter/ttk.py",
+      "sha256": "6c13af04d672c71abc82181961a7f7bce7b9ea79becdae37f55c78001053ce87",
+      "source": "python-windows-3.12.8-20241205",
+      "sourceMember": "python/Lib/tkinter/ttk.py"
+    },
+    {
+      "bytes": 21239,
+      "member": "resources/python-standalone/python/Lib/tokenize.py",
+      "sha256": "19c8825458019f722c506e7c97d20f22bde87c8dd11ccd9e3a31e617cb8b5761",
+      "source": "python-windows-3.12.8-20241205",
+      "sourceMember": "python/Lib/tokenize.py"
+    },
+    {
+      "bytes": 29352,
+      "member": "resources/python-standalone/python/Lib/trace.py",
+      "sha256": "cbed87376cb326ad5c02e6152597d16f4229e96ddb2d8299bfb403ba4d804ba5",
+      "source": "python-windows-3.12.8-20241205",
+      "sourceMember": "python/Lib/trace.py"
+    },
+    {
+      "bytes": 146363,
+      "member": "resources/python-standalone/python/Lib/turtle.py",
+      "sha256": "5e0e21a736c0d20fc49df5f08a69f544e54efa5d9516e1b73d3bfb50da1c6323",
+      "source": "python-windows-3.12.8-20241205",
+      "sourceMember": "python/Lib/turtle.py"
+    },
+    {
+      "bytes": 118744,
+      "member": "resources/python-standalone/python/Lib/typing.py",
+      "sha256": "be40a34a6fdb72a801c14bafaa2ac006c30b32f94e2ef4f6daafa0b658d93571",
+      "source": "python-windows-3.12.8-20241205",
+      "sourceMember": "python/Lib/typing.py"
+    },
+    {
+      "bytes": 29656,
+      "member": "resources/python-standalone/python/Lib/uuid.py",
+      "sha256": "fe357bff7241e9fd6f86ee81567fd20aeec2e17460428ea9b7924bebf57301fc",
+      "source": "python-windows-3.12.8-20241205",
+      "sourceMember": "python/Lib/uuid.py"
+    },
+    {
+      "bytes": 9033,
+      "member": "resources/python-standalone/python/Lib/venv/scripts/common/Activate.ps1",
+      "sha256": "3795a060dea7d621320d6d841deb37591fadf7f5592c5cb2286f9867af0e91df",
+      "source": "python-windows-3.12.8-20241205",
+      "sourceMember": "python/Lib/venv/scripts/common/Activate.ps1"
+    },
+    {
+      "bytes": 257536,
+      "member": "resources/python-standalone/python/Lib/venv/scripts/nt/python.exe",
+      "sha256": "0bf096077e95f368bb9a7d7c8aa95c7efdd4a248f604d9d3dd3b22ef02e4deb0",
+      "source": "python-windows-3.12.8-20241205",
+      "sourceMember": "python/Lib/venv/scripts/nt/python.exe"
+    },
+    {
+      "bytes": 245248,
+      "member": "resources/python-standalone/python/Lib/venv/scripts/nt/pythonw.exe",
+      "sha256": "9781b34e0e05df5252f0693b1550379577d9645b1a42ae172d853af26e42464c",
+      "source": "python-windows-3.12.8-20241205",
+      "sourceMember": "python/Lib/venv/scripts/nt/pythonw.exe"
+    },
+    {
+      "bytes": 934,
+      "member": "resources/python-standalone/python/Lib/venv/scripts/posix/activate.csh",
+      "sha256": "2b48fcd78f4a7f4437caa76284030d69969be6e56c25cc8acc8c9610bc8ecfcc",
+      "source": "python-windows-3.12.8-20241205",
+      "sourceMember": "python/Lib/venv/scripts/posix/activate.csh"
+    },
+    {
+      "bytes": 3451,
+      "member": "resources/python-standalone/python/Lib/xml/dom/domreg.py",
+      "sha256": "826b02a803930834b96b1086cbee7db1d21c684f65dd3073706dc7bb5ba1a3e8",
+      "source": "python-windows-3.12.8-20241205",
+      "sourceMember": "python/Lib/xml/dom/domreg.py"
+    },
+    {
+      "bytes": 6952,
+      "member": "resources/python-standalone/python/Lib/xml/etree/ElementInclude.py",
+      "sha256": "8e10c99668216701224831c82f13b36d29cd408554c19e34d290c351595df4ce",
+      "source": "python-windows-3.12.8-20241205",
+      "sourceMember": "python/Lib/xml/etree/ElementInclude.py"
+    },
+    {
+      "bytes": 13997,
+      "member": "resources/python-standalone/python/Lib/xml/etree/ElementPath.py",
+      "sha256": "ae8a80a8b51567b4f0965481682705e70c73dd6bfa145283f630d6833f1b4975",
+      "source": "python-windows-3.12.8-20241205",
+      "sourceMember": "python/Lib/xml/etree/ElementPath.py"
+    },
+    {
+      "bytes": 74017,
+      "member": "resources/python-standalone/python/Lib/xml/etree/ElementTree.py",
+      "sha256": "897618a09d05dadfa9d1707b39533526be69bf01d133747395d27fdc23db3f9f",
+      "source": "python-windows-3.12.8-20241205",
+      "sourceMember": "python/Lib/xml/etree/ElementTree.py"
+    },
+    {
+      "bytes": 49331,
+      "member": "resources/python-standalone/python/Lib/xmlrpc/client.py",
+      "sha256": "c77e7072ab9aaab6c6f16f89f2e7d528183b816df5d9f80e490f773ab45fe238",
+      "source": "python-windows-3.12.8-20241205",
+      "sourceMember": "python/Lib/xmlrpc/client.py"
+    },
+    {
+      "bytes": 36822,
+      "member": "resources/python-standalone/python/Lib/xmlrpc/server.py",
+      "sha256": "6781c25a6224b8bafe13050d26456c8a8b480c96e7974bcf60d4deb0c4ad454c",
+      "source": "python-windows-3.12.8-20241205",
+      "sourceMember": "python/Lib/xmlrpc/server.py"
+    },
+    {
+      "bytes": 7071,
+      "member": "resources/python-standalone/python/include/codecs.h",
+      "sha256": "0ca3c6e55e7ff62872b47aeeb7379d784b03ebfc61bbd029b67485fe783baac5",
+      "source": "python-windows-3.12.8-20241205",
+      "sourceMember": "python/include/codecs.h"
+    },
+    {
+      "bytes": 22043,
+      "member": "resources/python-standalone/python/include/pyconfig.h",
+      "sha256": "0d0cfe802715933db0b8a889a99788906b82d75201e462a941705d2ea81395cd",
+      "source": "python-windows-3.12.8-20241205",
+      "sourceMember": "python/include/pyconfig.h"
+    },
+    {
+      "bytes": 35164,
+      "member": "resources/python-standalone/python/include/unicodeobject.h",
+      "sha256": "5cc1350da2b00f5187065004a1f5d66764e86a0f20f8faba7d0eadf913297d93",
+      "source": "python-windows-3.12.8-20241205",
+      "sourceMember": "python/include/unicodeobject.h"
+    },
+    {
+      "bytes": 91648,
+      "member": "resources/python-standalone/python/python.exe",
+      "sha256": "6fd336424cf71b3f8780c4e955e42d13201ac4723e76fa21672091d9de00e542",
+      "source": "python-windows-3.12.8-20241205",
+      "sourceMember": "python/python.exe"
+    },
+    {
+      "bytes": 56320,
+      "member": "resources/python-standalone/python/python3.dll",
+      "sha256": "fcd5777426258927a7cb6d8c575b5ddc5cf3b1cef731cefa853ab106b4fb54e3",
+      "source": "python-windows-3.12.8-20241205",
+      "sourceMember": "python/python3.dll"
+    },
+    {
+      "bytes": 6925824,
+      "member": "resources/python-standalone/python/python312.dll",
+      "sha256": "208d098abd17e0c9279a3d4739238b11bf20c9780a2fbf0680c02f3b3508aab9",
+      "source": "python-windows-3.12.8-20241205",
+      "sourceMember": "python/python312.dll"
+    },
+    {
+      "bytes": 90112,
+      "member": "resources/python-standalone/python/pythonw.exe",
+      "sha256": "f21c4891237cf7d2a14c1df73a6ad8694427c9b8a9af52961a1fa23c1fef6b78",
+      "source": "python-windows-3.12.8-20241205",
+      "sourceMember": "python/pythonw.exe"
+    },
+    {
+      "bytes": 115215,
+      "member": "resources/python-standalone/python/tcl/tcl8/8.6/http-2.9.5.tm",
+      "sha256": "226347b0fae4a3ed9237ce64c998c2a88b4fdd3d7f85a081b7cab3e863feb13d",
+      "source": "python-windows-3.12.8-20241205",
+      "sourceMember": "python/tcl/tcl8/8.6/http-2.9.5.tm"
+    },
+    {
+      "bytes": 2360,
+      "member": "resources/python-standalone/python/tcl/tix8.4.3/demos/bitmaps/about.xpm",
+      "sha256": "24805c306d3a88dc8274fa0c4225093a7404720fc0d8b294fc803d444965f0d4",
+      "source": "python-windows-3.12.8-20241205",
+      "sourceMember": "python/tcl/tix8.4.3/demos/bitmaps/about.xpm"
+    },
+    {
+      "bytes": 1431,
+      "member": "resources/python-standalone/python/tcl/tix8.4.3/demos/bitmaps/netw.xpm",
+      "sha256": "068e6f025c1e4bb5b019ff51416fcedd4e5d211d5fca99412b19ded1295b2556",
+      "source": "python-windows-3.12.8-20241205",
+      "sourceMember": "python/tcl/tix8.4.3/demos/bitmaps/netw.xpm"
+    },
+    {
+      "bytes": 1431,
+      "member": "resources/python-standalone/python/tcl/tix8.4.3/demos/bitmaps/network.xpm",
+      "sha256": "068e6f025c1e4bb5b019ff51416fcedd4e5d211d5fca99412b19ded1295b2556",
+      "source": "python-windows-3.12.8-20241205",
+      "sourceMember": "python/tcl/tix8.4.3/demos/bitmaps/network.xpm"
+    },
+    {
+      "bytes": 6163,
+      "member": "resources/python-standalone/python/tcl/tix8.4.3/demos/samples/CmpImg1.tcl",
+      "sha256": "aa89dae58d3b9b9a10a162f5b71ad72f3f25f89f464ae516539344603fb75bc3",
+      "source": "python-windows-3.12.8-20241205",
+      "sourceMember": "python/tcl/tix8.4.3/demos/samples/CmpImg1.tcl"
+    },
+    {
+      "bytes": 4335,
+      "member": "resources/python-standalone/python/tcl/tix8.4.3/demos/samples/PanedWin.tcl",
+      "sha256": "009a882ecabc3ada6e381d4d6ef0118bfdb6d1f7fc7bc6d3dbc5baa7fab47651",
+      "source": "python-windows-3.12.8-20241205",
+      "sourceMember": "python/tcl/tix8.4.3/demos/samples/PanedWin.tcl"
+    },
+    {
+      "bytes": 2617,
+      "member": "resources/python-standalone/python/tcl/tix8.4.3/demos/samples/SText.tcl",
+      "sha256": "215b50d920b10740acc10ddf4f6ebfe5123ef8806d5099c1906d424cdaca0525",
+      "source": "python-windows-3.12.8-20241205",
+      "sourceMember": "python/tcl/tix8.4.3/demos/samples/SText.tcl"
+    },
+    {
+      "bytes": 34898,
+      "member": "resources/python-standalone/python/tcl/tix8.4.3/pref/WmDefault.tcl",
+      "sha256": "186de6b0a494b36ae97ba9237f9ffa03f38f670e855ba0e72bf0ef192e52ebe4",
+      "source": "python-windows-3.12.8-20241205",
+      "sourceMember": "python/tcl/tix8.4.3/pref/WmDefault.tcl"
+    },
+    {
+      "bytes": 8806,
+      "member": "resources/python-standalone/python/tcl/tk8.6/bgerror.tcl",
+      "sha256": "8822365ee279bebf7a36cfdedba1114762f894781f4635170cc5d85ff5b17923",
+      "source": "python-windows-3.12.8-20241205",
+      "sourceMember": "python/tcl/tk8.6/bgerror.tcl"
+    },
+    {
+      "bytes": 33942,
+      "member": "resources/python-standalone/python/tcl/tk8.6/console.tcl",
+      "sha256": "9d023dbf3b0fcd25e13502b34f8be63f64da592fa612ebd31c08af4ac27338d6",
+      "source": "python-windows-3.12.8-20241205",
+      "sourceMember": "python/tcl/tk8.6/console.tcl"
+    },
+    {
+      "bytes": 8400,
+      "member": "resources/python-standalone/python/tcl/tk8.6/demos/ixset",
+      "sha256": "7ddeea934b567e8e5bee08e2a3767ddf40f015ab251bddd79a841cfec548e694",
+      "source": "python-windows-3.12.8-20241205",
+      "sourceMember": "python/tcl/tk8.6/demos/ixset"
+    },
+    {
+      "bytes": 9391,
+      "member": "resources/python-standalone/python/tcl/tk8.6/demos/knightstour.tcl",
+      "sha256": "8b4d0e72f828ad3a5420bf71f05a212ec32bd500c4645ca12a48dec4e0486a05",
+      "source": "python-windows-3.12.8-20241205",
+      "sourceMember": "python/tcl/tk8.6/demos/knightstour.tcl"
+    },
+    {
+      "bytes": 16467,
+      "member": "resources/python-standalone/python/tcl/tk8.6/fontchooser.tcl",
+      "sha256": "48c6d9eabb028a57291c009e1b02756d1ea6a18f9aca7066c59bc3c5d881d3a6",
+      "source": "python-windows-3.12.8-20241205",
+      "sourceMember": "python/tcl/tk8.6/fontchooser.tcl"
+    },
+    {
+      "bytes": 11037,
+      "member": "resources/python-standalone/python/tcl/tk8.6/icons.tcl",
+      "sha256": "1264940e62b9a37967925418e9d0dc0befd369e8c181b9bab3d1607e3cc14b85",
+      "source": "python-windows-3.12.8-20241205",
+      "sourceMember": "python/tcl/tk8.6/icons.tcl"
+    },
+    {
+      "bytes": 39499,
+      "member": "resources/python-standalone/python/tcl/tk8.6/menu.tcl",
+      "sha256": "d1283f67e435aab0bdbe9fdaa540a162043f8d652c02fe79f3843a451f123d89",
+      "source": "python-windows-3.12.8-20241205",
+      "sourceMember": "python/tcl/tk8.6/menu.tcl"
+    },
+    {
+      "bytes": 30840,
+      "member": "resources/python-standalone/python/tcl/tk8.6/mkpsenc.tcl",
+      "sha256": "c5bdca3aba671f03dc4624ab5fd260490f5002491d6c619142ccf5a1a744528a",
+      "source": "python-windows-3.12.8-20241205",
+      "sourceMember": "python/tcl/tk8.6/mkpsenc.tcl"
+    },
+    {
+      "bytes": 8784,
+      "member": "resources/python-standalone/python/tcl/tk8.6/msgs/el.msg",
+      "sha256": "3f6f155864fe59a341bfd869735e54dd21cee21bbd038433d9b271ad77ba3f7e",
+      "source": "python-windows-3.12.8-20241205",
+      "sourceMember": "python/tcl/tk8.6/msgs/el.msg"
+    },
+    {
+      "bytes": 2787,
+      "member": "resources/python-standalone/python/tcl/tk8.6/ttk/scale.tcl",
+      "sha256": "b909add0b87fa8ee08fd731041907212a8a0939d37d2ff9b2f600cd67dabd4bb",
+      "source": "python-windows-3.12.8-20241205",
+      "sourceMember": "python/tcl/tk8.6/ttk/scale.tcl"
+    }
+  ],
+  "kind": "aglit-public-windows-runtime-v1",
+  "sources": [
+    {
+      "bytes": 35400406,
+      "checksumUrl": "https://nodejs.org/dist/v22.18.0/SHASUMS256.txt",
+      "id": "node-windows-22.18.0",
+      "sha256": "c95d8a7e1c99e669cc08c9f1176e068c1f50847c37908fcb8c35b62482366511",
+      "url": "https://nodejs.org/dist/v22.18.0/node-v22.18.0-win-x64.zip",
+      "vendor": "Node.js",
+      "version": "22.18.0"
+    },
+    {
+      "bytes": 55329336,
+      "checksumUrl": "https://api.github.com/repos/cloudflare/cloudflared/releases/tags/2026.10.2",
+      "id": "cloudflared-windows-2026.10.2",
+      "sha256": "12c7c887f8aaab779aef1dfa9b60673530a5adb88ecc55dd6df8f56e0b70f199",
+      "url": "https://github.com/cloudflare/cloudflared/releases/download/2026.10.2/cloudflared-windows-amd64.exe",
+      "vendor": "Cloudflare",
+      "version": "2026.10.2"
+    },
+    {
+      "bytes": 21157986,
+      "checksumUrl": "https://github.com/astral-sh/python-build-standalone/releases/download/20241205/cpython-3.12.8%2B20241205-x86_64-pc-windows-msvc-install_only_stripped.tar.gz.sha256",
+      "id": "python-windows-3.12.8-20241205",
+      "sha256": "d09c2c3a978c2c42fad3b4ff8563f1305e7f3a626f410f671b6732ac7ec5b817",
+      "url": "https://github.com/astral-sh/python-build-standalone/releases/download/20241205/cpython-3.12.8%2B20241205-x86_64-pc-windows-msvc-install_only_stripped.tar.gz",
+      "vendor": "Astral python-build-standalone",
+      "version": "3.12.8+20241205"
+    }
+  ]
+}

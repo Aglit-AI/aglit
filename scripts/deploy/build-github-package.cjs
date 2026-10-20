@@ -16,7 +16,8 @@ function buildInside(packageName,platform,policy='signed',reservation){
  policy=signingPolicy(packageName,platform,policy);const unsigned=policy==='unsigned-user-accepted';
  need(['desktop-app','host-app'].includes(packageName)&&platform===(process.platform==='darwin'&&process.arch==='arm64'?'mac':process.platform==='win32'&&process.arch==='x64'?'win':null));
  const git=args=>execFileSync('git',args,{cwd:root,encoding:'utf8',stdio:['ignore','pipe','pipe']}).trim();
- need(!git(['status','--porcelain','--untracked-files=no']));
+ // Match build-info's full dirty check before creating the release workspace.
+ need(!git(['status','--porcelain']));
  for(const directory of [root,path.join(root,'packages',packageName)])need(!fs.readdirSync(directory).some(name=>name==='.env'||name.startsWith('.env.')));
  const source=git(['rev-parse','HEAD']);
  const version=require('./package-release-version.cjs').packageVersion(root,packageName,source,process.env.AGLIT_PACKAGE_CD_SOURCE_COMMIT===source);

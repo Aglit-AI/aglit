@@ -11,6 +11,8 @@ import type { FileStorageManager } from '../../host-setup-shared/src/contracts/c
 import { parseCustomerLocalOsPrincipal, sameLocalOsIdentity, sameLocalOsSession, type CustomerLocalOsPrincipal } from './customer-local-os-owner';
 import { parseCustomerMacFactoryCatalog, parseCustomerMacFactoryProof, parseFactoryJson,
   validateCustomerMacFactorySourceValue, type CustomerMacFactoryMaterial, type FactoryRequestBinding } from './customer-mac-factory-contract';
+import lifetimeSchema from './customer-tart-lifetime.schema.json';
+import {currentGeneration,generationDirectoryFor,generationPrivateRead,generationCanonical,generationReceipt} from './customer-host-generation-native';
 import recoverySchema from './customer-mac-factory-recovery.schema.json';
 import { runCustomerTartBootstrap } from './customer-tart-bootstrap-client';
 import { CustomerMacDesktopCredentialStore, desktopStableOwner, canonicalDesktopJson, desktopPublicDigest, checkCustomerMacDesktopContract,
@@ -57,11 +59,13 @@ export class CustomerMacFactoryConsumer {
   private desktopDeadline?: number;
   private desktopBusy = false;
   private continuationLifetime?:CustomerTartLifetime;
+  private activateWarmView?:()=>Promise<void>;
   private updateHeld=false;
   private updateAttempted=false;
   private updateDetached=false;
   private currentBootSession?:string;
-  private get materialBundle(){return this.continuationLifetime?.context.originalBundle??this.deps.appBundle;}
+  private retainedMaterial?:string;
+  private get materialBundle(){return this.continuationLifetime?.context.originalBundle??this.retainedMaterial??this.deps.appBundle;}
   private verifiedRuntime?: NativeCustomerMacFactoryRuntime;
   private verifyRuntimeDesktop?: () => Promise<void>;
   private runtimeChecking = false;
@@ -181,10 +185,10 @@ export class CustomerMacFactoryConsumer {
     }
     this.desktopPublisherSha256 = signature;
   }
-  private async verifyLifetimePayload(catalog: CustomerMacFactoryMaterial): Promise<string> {
+  private async verifyLifetimePayload(catalog: CustomerMacFactoryMaterial,bundle=this.materialBundle): Promise<string> {
     const binding = catalog.lifetimeHelper;
     if (!binding || binding.schemaSha256 !== customerTartLifetimeSchemaSha256) throw unavailable();
-    const helper = path.join(this.materialBundle, 'Contents/Resources/customer-tart-lifetime');
+    const helper = path.join(bundle, 'Contents/Resources/customer-tart-lifetime');
     const actual = await this.file(helper, 1048576, false);
     if (actual.sha256 !== binding.sha256 || actual.size !== binding.bytes) throw unavailable();
     await this.command('/usr/bin/codesign', ['--verify', '--strict', '-R',
@@ -346,7 +350,7 @@ export class CustomerMacFactoryConsumer {
     await runtime.assertLive();
     return { values, limits, stopped: false, editable: false, revision: 0, changeUnavailableReason: 'native-restart-recovery-unavailable' };
   }
-  private async recoverOriginal(record: Record, signal?: AbortSignal,continuing=false): Promise<void> {
+  private async recoverOriginal(record: Record, signal?: AbortSignal,continuing=false,warmRequestId?:string): Promise<void> {
     if (this.busy || this.pending || this.child || this.verifiedRuntime || this.revoked || this.signal.aborted || signal?.aborted)
       throw new Error('Finish the current mini computer operation first');
     this.busy = true;
@@ -361,11 +365,33 @@ export class CustomerMacFactoryConsumer {
       if(continuing){
         const cloneDir=path.join(this.root,record.restoreId,'tart/vms',record.vmId),clone=await this.config(cloneDir);
         const current=await this.catalog();newLifetimeHelper=await this.verifyLifetimePayload(current.catalog);newLifetimeHash=current.catalog.lifetimeHelper!.sha256;
-        continued=await CustomerTartLifetime.continueUpdate({helper:newLifetimeHelper,tartExecutable:'',cloneDirectory:cloneDir,configurationSha256:clone.sha256,
-          vmId:record.vmId,catalogSha256:record.catalogSha256,signal:this.signal,onOwnedChild:child=>{this.trackOwnedChild(child);},
-          assertLive:async()=>{await this.scope(owner);if(canonicalDesktopJson(await this.deps.storage.get(namespace,'current'))!==canonicalDesktopJson(record)||(await this.config(cloneDir)).sha256!==clone.sha256)throw unavailable();}});
+        const lifetimeOptions={helper:newLifetimeHelper,tartExecutable:'',cloneDirectory:cloneDir,configurationSha256:clone.sha256,
+          vmId:record.vmId,catalogSha256:record.catalogSha256,signal:this.signal,onOwnedChild:(child:ChildProcess)=>{this.trackOwnedChild(child);},
+          assertLive:async()=>{await this.scope(owner);if(canonicalDesktopJson(await this.deps.storage.get(namespace,'current'))!==canonicalDesktopJson(record)||(await this.config(cloneDir)).sha256!==clone.sha256)throw unavailable();}};
+        continued=warmRequestId?await CustomerTartLifetime.standbyUpdate(lifetimeOptions,warmRequestId):await CustomerTartLifetime.continueUpdate(lifetimeOptions);
+        // Native warm admission already holds the original Tart. From here on,
+        // failed standby cleanup is detach-only and cannot mark the clone interrupted.
+        if(warmRequestId)this.updateHeld=true;
         this.continuationLifetime=continued;this.child=continued.child;this.lifetimes.set(continued.child,continued);
         await this.command('/usr/bin/codesign',['--verify','--deep','--strict','-R','=anchor apple generic and certificate leaf[subject.OU] = "8DVJD3J343"',this.materialBundle],this.root,()=>this.scope(owner));
+      }
+      if(!continuing){
+        const installed=await this.catalog();
+        if(installed.sha256!==record.catalogSha256){
+          const active=currentGeneration(this.deps.profile);if(!active)throw unavailable();
+          const generation=generationDirectoryFor(this.deps.profile,active.value.sourceCommit);
+          if(generationCanonical(this.deps.appBundle)!==generationCanonical(path.join(generation,'Aglit AI.app')))throw unavailable();
+          const ledger=parseFactoryJson(generationPrivateRead(path.join(generation,'guardian-warm-active.json')).toString('utf8')) as {originalBundle:string;catalogPath:string;catalogSha256:string;sourceCommit:string;version:string;receiptSha256:string};
+          validateCustomerMacFactorySourceValue(ledger,lifetimeSchema.$defs.warmActiveLedger);
+          const receipt=generationReceipt(this.deps.profile,active.value.sourceCommit);
+          const originals=[path.join(os.homedir(),'Applications','Aglit AI.app'),'/Applications/Aglit AI.app'];
+          const relative=path.relative(path.join(this.deps.profile,'host-generations'),ledger.originalBundle);
+          if(!originals.includes(ledger.originalBundle)&&!(/^[a-f0-9]{40}\/Aglit AI\.app$/.test(relative)))throw unavailable();
+          if(fs.realpathSync(ledger.originalBundle)!==ledger.originalBundle||ledger.sourceCommit!==active.value.sourceCommit||ledger.version!==active.value.version||ledger.receiptSha256!==active.value.receiptSha256||receipt.sourceCommit!==ledger.sourceCommit||ledger.catalogSha256!==record.catalogSha256||ledger.catalogPath!==path.join(ledger.originalBundle,'Contents/Resources/customer-mac-factory.json'))throw unavailable();
+          await this.command('/usr/bin/codesign',['--verify','--deep','--strict','-R','=anchor apple generic and certificate leaf[subject.OU] = "8DVJD3J343"',ledger.originalBundle],this.root,()=>this.scope(owner));
+          newLifetimeHelper=await this.verifyLifetimePayload(installed.catalog,this.deps.appBundle);newLifetimeHash=installed.catalog.lifetimeHelper!.sha256;
+          this.retainedMaterial=ledger.originalBundle;
+        }
       }
       const admitted = await this.catalog(); const catalog = admitted.catalog;
       if (!isSharedAdmin(catalog) || record.catalogSha256 !== admitted.sha256 || record.archiveSha256 !== catalog.archive.sha256)
@@ -429,7 +455,7 @@ export class CustomerMacFactoryConsumer {
       recordAttempt = async state => { attempt.state = state; validateCustomerMacFactorySourceValue(attempt, recoverySchema); await this.deps.storage.put(namespace, attemptKey, { ...attempt }); };
       await original(); if(!continuing)await recordAttempt('opening');
       const deadline = performance.now() + 360000;
-      const lifetime = continued??await CustomerTartLifetime.start({ helper: lifetimeHelper, tartExecutable: tart, cloneDirectory: cloneDir,
+      const lifetime = continued??await (this.retainedMaterial?CustomerTartLifetime.startRetained:CustomerTartLifetime.start).call(CustomerTartLifetime,{ helper: lifetimeHelper, tartExecutable: tart, cloneDirectory: cloneDir,
         configurationSha256: clone.sha256, vmId: record.vmId,catalogSha256:admitted.sha256, signal: this.signal, assertLive: original,
         onOwnedChild: child => { this.trackOwnedChild(child); } });
       const child = lifetime.child; this.child = child; this.lifetimes.set(child, lifetime);
@@ -473,13 +499,20 @@ export class CustomerMacFactoryConsumer {
         observeGuest: async (candidate, actual, query, password, end) => { await assertOriginal(candidate, actual); return ssh.observe(query, password, end); },
         progress: phase => this.deps.progress({ vmId: record.vmId, phase }) });
       if(continued)await this.desktopCredentials.withCredential(context,enrolled,channel,password=>ssh.admitExistingObserver(password,deadline));
-      const observed = continued?await this.firstDesktop.continueDesktop(context,continued.context.bootSessionUuid,deadline):await this.firstDesktop.recover(context, checkpoint.coldBoot.bootSessionUuid, deadline);
-      this.currentBootSession=observed.observation.bootSessionUuid;
+      let observedBoot:string,observedFrame:string|null=null;
+      if(warmRequestId){
+        // This authenticated observer checks the original Aqua/secure-token/
+        // volume-owner/boot tuple without obtaining VNC input authority.
+        await this.firstDesktop.verifyContinuedDesktop(context,continued!.context.bootSessionUuid);
+        observedBoot=continued!.context.bootSessionUuid;
+        this.activateWarmView=async()=>{await continued!.waitWarmActive();const actual=await this.firstDesktop!.continueDesktop(context,observedBoot,performance.now()+180000);if(actual.observation.bootSessionUuid!==observedBoot)throw unavailable();};
+      }else{const observed=continued?await this.firstDesktop.continueDesktop(context,continued.context.bootSessionUuid,deadline):await this.firstDesktop.recover(context, checkpoint.coldBoot.bootSessionUuid, deadline);observedBoot=observed.observation.bootSessionUuid;observedFrame=observed.frame;}
+      this.currentBootSession=observedBoot;
       const provenance = validateCustomerMacFactoryRuntimeProvenance({ kind: 'aglit-customer-mac-factory-runtime-provenance-v1', vmId: record.vmId,
         cloneId: record.restoreId, factoryId: catalog.manifest.factoryId, workerSourceCommit: catalog.factorySourceCommit,
         catalogSha256: admitted.sha256, archiveSha256: catalog.archive.sha256, enrollmentSha256: enrollmentFile.sha256, checkpointSha256: checkpointFile.sha256,
         cloneConfigurationSha256: clone.sha256, cloneVZIdentifierSha256: clone.vz, knownHostsSha256: knownHostsSha, guestGeneratedUid: enrolled.guestGeneratedUid });
-      const runtime: NativeCustomerMacFactoryRuntime = Object.freeze({ vmId: record.vmId, restoreId: record.restoreId, owner, provenance,...(continued?{continuedForUpdate:true as const,continuation:continued.context}:{recovered:true as const}), signal: this.signal,
+      const runtime: NativeCustomerMacFactoryRuntime = Object.freeze({ vmId: record.vmId, restoreId: record.restoreId, owner, provenance,...(continued?{continuedForUpdate:true as const,continuation:continued.context,...(warmRequestId?{warmForUpdate:true as const}:{})}:{recovered:true as const}), signal: this.signal,
         options: Object.freeze({ vmId: record.vmId, sshUser: customerMacGuestUser(binding), sshIdentityFile: clientIdentity, sshKnownHostsFile: knownHosts, guestApiPort: 49117 }),
         assertLive: async () => { if (this.verifiedRuntime !== runtime || this.pending !== pending) throw new Error('The mini computer connection closed'); await channel(); },
         privateAddress: async (end?:AbortSignal) => { await runtime.assertLive(); if (end?.aborted) throw new Error('Opening the mini computer was cancelled'); const ip = await ssh.privateAddress(performance.now() + 15000); await runtime.assertLive(); return ip; },
@@ -488,11 +521,11 @@ export class CustomerMacFactoryConsumer {
       this.verifyRuntimeDesktop = async () => {
         await runtime.assertLive();
         if (!this.firstDesktop) throw new Error('The mini computer desktop is unavailable');
-        if(continued)await this.firstDesktop.verifyContinuedDesktop(context,observed.observation.bootSessionUuid);else await this.firstDesktop.verifyCurrentDesktop(context, observed.observation.bootSessionUuid);
+        if(continued)await this.firstDesktop.verifyContinuedDesktop(context,observedBoot);else await this.firstDesktop.verifyCurrentDesktop(context,observedBoot);
         await runtime.assertLive();
       };
       await this.verifyRuntimeDesktop();
-      attempt.bootSessionUuid = observed.observation.bootSessionUuid; attempt.guardianPid = lifetime.guardianPid; attempt.tartPid = lifetime.tartPid; attempt.desktopFrameSha256 = observed.frame;
+      attempt.bootSessionUuid = observedBoot; attempt.guardianPid = lifetime.guardianPid; attempt.tartPid = lifetime.tartPid; attempt.desktopFrameSha256 = observedFrame;
       if(!continuing)await recordAttempt('verified'); await runtime.assertLive();
       this.resourceReader = () => this.readRuntimeResources(runtime, cloneDir, clone.sha256);
     } catch (error) {
@@ -510,10 +543,23 @@ export class CustomerMacFactoryConsumer {
     if(record.state!=='desktop-verified'||!record.firstGuiLoginVerified)throw unavailable();
     await this.recoverOriginal(record,undefined,true);return true;
   }
+  async standbyHostUpdate(requestId:string):Promise<boolean>{
+    const record=await this.deps.storage.get<Record>(namespace,'current');if(!record||record.state!=='desktop-verified'||!record.firstGuiLoginVerified)throw unavailable();
+    await this.recoverOriginal(record,undefined,true,requestId);return true;
+  }
   async completeHostUpdate(){
     if(!this.continuationLifetime||!this.verifiedRuntime?.continuedForUpdate)throw unavailable();
-    await this.runtimeHandoff();await this.continuationLifetime.completeContinuation();
+    await this.runtimeHandoff();if(this.verifiedRuntime.warmForUpdate){if(!this.activateWarmView)throw unavailable();await this.activateWarmView();await this.continuationLifetime.completeWarmContinuation();this.updateHeld=false;this.activateWarmView=undefined;}else await this.continuationLifetime.completeContinuation();
   }
+  async assertWarmHostUpdateSupported(){const lifetime=this.child&&this.lifetimes.get(this.child);if(!lifetime?.supportsWarmHostUpdate())throw unavailable();await lifetime.assertLive();}
+  async prepareWarmHostUpdate(target:import('./customer-tart-lifetime').CustomerTartWarmTarget,preservation:CustomerTartUpdatePreservation,assertAdmission:()=>Promise<void>){
+    const runtime=await this.runtimeHandoff(),child=this.child,lifetime=child&&this.lifetimes.get(child);
+    if(!runtime||!child||!lifetime||this.busy||this.desktopBusy||this.transition||this.updateHeld||this.updateAttempted||this.currentBootSession!==preservation.bootSessionUuid)throw unavailable();
+    await this.assertWarmHostUpdateSupported();
+    const held=await lifetime.prepareWarmUpdate(target,preservation,async()=>{await assertAdmission();this.updateAttempted=true;});this.updateHeld=true;return held;
+  }
+  async warmHostStatus(){const lifetime=this.child&&this.lifetimes.get(this.child);if(!lifetime)throw unavailable();return lifetime.warmStatus();}
+  async commitWarmHostUpdate(candidatePid:number,readyProofSha256:string){const lifetime=this.child&&this.lifetimes.get(this.child);if(!lifetime)throw unavailable();await lifetime.commitWarmUpdate(candidatePid,readyProofSha256);}
   async prepareHostUpdate(target:CustomerTartUpdateTarget,preservation:CustomerTartUpdatePreservation,assertAdmission:()=>Promise<void>){
     const runtime=await this.runtimeHandoff(),child=this.child,lifetime=child&&this.lifetimes.get(child);
     if(!runtime||!child||!lifetime||this.busy||this.desktopBusy||this.transition||this.updateHeld||this.updateAttempted||this.currentBootSession!==preservation.bootSessionUuid)throw unavailable();

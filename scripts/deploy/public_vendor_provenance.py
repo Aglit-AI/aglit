@@ -17,6 +17,9 @@ import importlib.util
 _node_spec = importlib.util.spec_from_file_location('release_public_node', Path(__file__).with_name('public_node_provenance.py'))
 public_node = importlib.util.module_from_spec(_node_spec)
 _node_spec.loader.exec_module(public_node)
+_windows_runtime_spec = importlib.util.spec_from_file_location('release_public_windows_runtime', Path(__file__).with_name('public_windows_runtime_provenance.py'))
+public_windows_runtime = importlib.util.module_from_spec(_windows_runtime_spec)
+_windows_runtime_spec.loader.exec_module(public_windows_runtime)
 
 
 class VendorChanged(Exception):
@@ -334,6 +337,13 @@ def records(platform):
             require(isinstance(name, str) and name not in result)
             result[name] = row
     if platform == 'win':
+        try:
+            windows_runtime = public_windows_runtime.records()
+        except public_windows_runtime.ProofUnavailable:
+            raise VendorChanged('public-vendor-proof-unavailable') from None
+        for name, row in windows_runtime.items():
+            require(name not in result and row['format'] == 'exact')
+            result[name] = row
         for name, row in anthropic_windows_records().items():
             require(name not in result)
             result[name] = row

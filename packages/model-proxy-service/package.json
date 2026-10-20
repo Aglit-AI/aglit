@@ -13,6 +13,7 @@
     "smoke": "tsx scripts/smoke.ts",
     "summarize:usage": "node scripts/summarize-usage.mjs",
     "deploy": "node scripts/deploy-package.mjs",
+    "deploy:verify-production": "node scripts/deploy-package.mjs --verify-production",
     "deploy:mike": "pnpm run deploy"
   },
   "dependencies": {

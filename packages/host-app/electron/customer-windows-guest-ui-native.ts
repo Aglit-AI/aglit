@@ -54,12 +54,15 @@ export async function openCustomerWindowsGuestUiLease(deps:{
   ownedGuestUiRelays.add(child);
   child.stdin.on('error',()=>{});
   let settled=false,exitCode:number|null=null,spawnFailed=false;
+  const invalidationListeners=new Set<()=>void>();let closing=false;
+  const invalidate=()=>{for(const listener of invalidationListeners){try{listener();}catch{/* Native closure must notify every observer. */}}};
   const exited=new Promise<void>(resolve=>{
-    child.once('error',()=>{spawnFailed=true;settled=true;resolve();});
-    child.once('close',code=>{ownedGuestUiRelays.delete(child);exitCode=code;settled=true;resolve();});
+    child.once('error',()=>{spawnFailed=true;settled=true;invalidate();resolve();});
+    child.once('close',code=>{ownedGuestUiRelays.delete(child);exitCode=code;settled=true;invalidate();resolve();});
   });
   let closePromise:Promise<void>|undefined;
   const close=()=>closePromise??=(async()=>{
+    closing=true;invalidate();
     child.stdin.end();
     let deadline:ReturnType<typeof setTimeout>|undefined;
     try {
@@ -98,7 +101,7 @@ export async function openCustomerWindowsGuestUiLease(deps:{
       child.stdin.write(record,()=>record.fill(0));
     });
     await deps.assertLive();if(settled)throw new Error('Original guest UI transport unavailable');
-    return {input:child.stdin,output,sdkToken:token,assertLive:async()=>{
+    return {input:child.stdin,output,sdkToken:token,isLive:()=>!settled&&!closing,onInvalidated:listener=>{invalidationListeners.add(listener);return()=>{invalidationListeners.delete(listener);};},assertLive:async()=>{
       if(settled)throw new Error('Guest UI transport detached');await deps.assertLive();
     },close};
   }catch(error){

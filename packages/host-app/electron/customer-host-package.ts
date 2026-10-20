@@ -113,6 +113,7 @@ export function isCustomerHostPackage(runtime: {
       kind: vendor ? 'aglit-customer-controller-entry-v2' : 'aglit-customer-controller-entry-v1', runtimeMode: 'production', managedIdentity: false,
       anywhereAccessDefault: false, guestActivationDefault: false, modelExecution: 'guest',
       setupAuthentication: 'native-local-os-owner', hostTaskRuntime: false,
+      ...(vendor ? {} : { hostUpdateProtocol: 'warm-generation-v1' }),
     } : {
       kind: 'aglit-customer-host-entry', runtimeMode: 'production', managedIdentity: false,
       anywhereAccessDefault: false, guestActivationDefault: false, hostLeaseMounted: true,

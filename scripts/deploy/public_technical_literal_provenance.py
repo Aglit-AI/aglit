@@ -12,7 +12,7 @@ import json
 import pathlib
 import re
 
-_PACKET_SHA256 = 'cf0252f372d5e8ec8a1125d9ea2bd095d7811e4fa15ae94c16587995e64493ba'
+_PACKET_SHA256 = '7e1bae40e4b54079a0374e713f6164929e007c3a518670200ba6e735b2b814d7'
 SOURCE_PATHS = ('packages/desktop-app/api/src/middleware/remote-api-access-security-middleware.ts', 'packages/desktop-app/api/src/remote-access-server.ts', 'packages/desktop-app/api/src/routers/workspaces-router.ts', 'packages/desktop-app/api/src/services/chat/invitation-email-sender.ts', 'packages/desktop-app/api/src/services/core/auto-updater-service.ts', 'packages/desktop-app/api/src/services/core/telemetry-proxy-service.ts', 'packages/desktop-app/api/src/services/provider/model-proxy-token.ts', 'packages/desktop-app/api/src/services/task/task-email-relay-service.ts', 'packages/desktop-app/api/src/services/tool/shared/tool-git.ts', 'packages/desktop-app/electron/main.ts', 'packages/public-api/src/worker/team-access-catalog-shared.ts', 'packages/types/schema/api.openapi.yaml', 'packages/types/src/i18n/translations/en.ts', 'packages/types/src/social-links.ts')
 _ROLES = frozenset(('tool-git-author', 'reserved-websocket-fallback', 'telemetry-template-boundary', 'startup-log-template-boundary', 'schema-sender-email-pattern-example', 'schema-recipient-email-pattern-example', 'checkout-email-placeholder', 'public-support-question', 'public-support-billing', 'public-support-seat-upgrade', 'public-support-subscription-status', 'public-support-plan-change', 'public-tiktok-link', 'inline-message-content-id', 'synthetic-intro-message-id', 'public-github-ssh-host', 'default-local-user-sentinel', 'worker-api-key-identity-sentinel', 'gmail-send-as-endpoint', 'gmail-send-endpoint', 'local-provider-models-get-route', 'local-computer-metrics-get-route', 'legacy-release-api-path-check', 'runtime-manager-alias-template'))
 _WINDOWS_SCHEMA_SUPPORT_ROLES = frozenset((
@@ -24,6 +24,9 @@ _WINDOWS_SCHEMA_SUPPORT_ROLES = frozenset((
 _WINDOWS_MEMBER_ROLES = {
     'resources/app.asar.unpacked/dist-electron/desktop-app/electron/customer-mac-guest-worker.js': _WINDOWS_SCHEMA_SUPPORT_ROLES,
     'resources/app.asar.unpacked/dist-electron/desktop-app/electron/customer-mac-model-admission.js': _WINDOWS_SCHEMA_SUPPORT_ROLES,
+    'resources/app.asar.unpacked/dist-electron/desktop-app/electron/runtime-supervisor.js': _WINDOWS_SCHEMA_SUPPORT_ROLES,
+    'resources/app.asar.unpacked/dist-electron/desktop-app/electron/runtime-generation-supervisor.js':
+        _WINDOWS_SCHEMA_SUPPORT_ROLES | frozenset(('public-tiktok-link',)),
 }
 
 
@@ -84,8 +87,8 @@ def _types_member(source_path, member, platform):
         return False
     root = 'Contents/Resources/app.asar.unpacked/' if platform == 'mac' else 'resources/app.asar.unpacked/'
     logical = member.removeprefix(root)
-    if (platform == 'mac' and source_path == 'packages/types/schema/api.openapi.yaml'
-            and logical == 'node_modules/@aglit-ai/sdk/dist/schema/api.openapi.yaml'):
+    if (platform in ('mac', 'win') and source_path == 'packages/types/schema/api.openapi.yaml'
+            and member == root + 'node_modules/@aglit-ai/sdk/dist/schema/api.openapi.yaml'):
         return True
     members = {
         'packages/types/schema/api.openapi.yaml': (

@@ -41,7 +41,7 @@
       "role": "startup-log-template-boundary",
       "category": "developer-profile",
       "sourcePath": "packages/desktop-app/electron/main.ts",
-      "sourceSnippet": "            console.log(`🤖 Agent endpoints: http://${host}:${port}/agents/*`);\n            console.log(`👤 User endpoints: http://${host}:${port}/users/*`);\n            console.log(`💬 Chat endpoints: http://${host}:${port}/chats/*`);",
+      "sourceSnippet": "            console.log(`\ud83e\udd16 Agent endpoints: http://${host}:${port}/agents/*`);\n            console.log(`\ud83d\udc64 User endpoints: http://${host}:${port}/users/*`);\n            console.log(`\ud83d\udcac Chat endpoints: http://${host}:${port}/chats/*`);",
       "sourceSnippetSha256": "6c6b0c12acce703f4064f37ebf5eee17e9289a2145007ee82752fbcf80a6c429",
       "context": "}/users/*`),console.log(`\\u{1F4AC} Chat endpoints: http://${",
       "contextSha256": "558543e9676263dd392162d896b2f846d54c0bb7d91623c32b8f22daa3142aae",

@@ -213,8 +213,7 @@ const isKnownDevProcess = commandLine => {
     normalized.includes('vite') ||
     normalized.includes('wrangler') ||
     normalized.includes('public-api') ||
-    normalized.includes('dev-web') ||
-    normalized.includes('dev:update-server')
+    normalized.includes('dev-web')
   );
 };
 

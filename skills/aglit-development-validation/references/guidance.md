@@ -65,6 +65,8 @@ If opening Chrome returns a Problem Reporter or crash dialog instead of a browse
 
 - Include the repository's `.watchmanconfig` in sparse task checkouts. Watches with no commands for one hour become eligible for Watchman's idle reaping; subscriptions and triggers preserve their watches. Existing watched roots keep their loaded configuration until their watch is recreated, so a merged configuration change alone does not update a live watcher. If an unused Watchman server is consuming memory, inspect its subscriptions, triggers and client connections before supported shutdown; preserve active consumers and do not use blanket `watch-del-all` cleanup.
 
+- Phone diagnostic captures default to one screenshot or a small explicit screenshot-series count. Never redirect continuous `/stream.mjpeg` or native live video into a file: the legacy fallback sends full PNG frames until client disconnect. Use compressed recording only when the installed recorder enforces both a duration and byte ceiling, closes its exact owned client on every exit, and selects the latest usable owned output before retiring superseded captures. Default to ten seconds and 16 MiB, stopping at the first limit; if no such recorder is supported, use screenshots instead of inventing flags or raw stream dumps. Preserve the newest/active/pending capture, phone identity, session JSON/DB, small audit receipts, and incremental build/CAS/Nx/delta inputs. Continuous live viewing remains continuous. See the [QA capture procedure](../../aglit-remote-qa/SKILL.md#diagnostic-captures).
+
 - Continuous iPhone syslog collection is off by default. Start `idevicesyslog` only for a specific active debugging need, with a bounded duration and cleanup of the exact owned process on timeout, interruption, and completion. Do not detach collectors or leave them behind after QA.
 - Lean dev preflight stops current-user orphaned `idevicesyslog` processes; it preserves collectors whose parent is still alive. When physical-host cleanup is needed for the authorized task, run `node scripts/dev/stop-orphaned-iphone-logs.js` on the verified registered host (`--dry-run` previews the targets). VM cleanup cannot reclaim host processes, and the full VM preflight should not be run on the physical host just to stop collectors.
 
@@ -117,6 +119,21 @@ Do not dump credential-bearing SSH helpers, runbooks, device defaults, authentic
 Report failures through fixed categories such as `auth_denied`, `host_unreachable`, `unknown_host_key`, `missing_runtime`, `permission_required` or `internal_error`. Keep diagnostics bounded and use only reviewed nonsecret fields. Raw exception messages, tracebacks, command arguments, environment dumps and stdout/stderr can reproduce credentials; replacing a secret after printing it does not undo disclosure. For Windows customer startup, create new intended customer storage with native owner/SYSTEM protected ACLs before startup logging; POSIX mode `0700` does not establish Windows privacy. Refuse and preserve existing damaged profiles instead of repairing or adopting them, and do not expose credential-bearing startup output.
 
 ## Validation
+
+For Windows release dependencies compiled by node-gyp, set process-local
+`npm_package_config_node_gyp_devdir` to the owned task's header directory outside
+the user profile before the filtered dependency installation or rebuild. Verify
+the effective header path in the actual node-gyp/compiler log; the environment
+value alone is not proof. PNPM 12.6.0 lifecycle execution can strip or override it.
+If installation still uses profile-local headers, preserve the previous owned
+build metadata privately and directly invoke the task's installed node-gyp with
+`rebuild --directory <owned-addon> --devdir <owned-header-directory> --jobs 1`
+under the normal resource queue wrappers, then verify the effective header path.
+Release assertions can embed the header's absolute `__FILE__` path in runtime
+code; stripping PDBs does not remove it. Keep privacy scanning strict, exclude
+native compiler projects, logs and intermediates before ASAR creation, retain
+required runtime binaries, and check the fresh native bytes and actual packaged
+ASAR/unpacked output before release.
 
 Use the smallest relevant syntax or compilation check, and targeted authenticated product or physical-device checks for native input, capture, tunnel routing, signing/TCC or runtime continuity. Report exactly what was verified. SSH transfer, signature assessment, installer completion and startup/health checks prove only those phases. They do not satisfy a requested visible end-to-end journey or video. For Download → install → fresh VM setup → account reuse → AI browser control, validate the actual product journey on the assigned device and record the requested visible steps and original successful browser action. Label partial checks and blocker recordings accurately; keep E2E/video acceptance open until the journey and recording have actually been inspected. Do not add test files or test runners. For visual changes, inspect the affected rendered surface when available; record unavailable product access without launching unrelated journeys.
 

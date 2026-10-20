@@ -74,11 +74,22 @@ processes freeze channel selection on their first check.
 Inspect the guest's canonical LaunchAgent and actual supervisor policy as well.
 Legacy managed deployments persisted `AGLIT_DISABLE_AUTO_UPDATER=1` and
 `AGLIT_AUTO_INSTALL_UPDATES=0`; a channel file cannot override those values.
+New managed Mac deployment defaults are checks enabled and automatic install;
+explicit operator startup overrides remain supported. A changed policy belongs
+to a warm candidate first through the closed `updaterPolicy` contract, advertised
+by `supervisor.capabilities.warmUpdaterPolicyVersion: 1`. Verify actual policy at
+`supervisor.process.updaterPolicy` after serving proof; a native `ps` environment
+can still reflect the owner's original launch snapshot after service adoption.
 For an authorized public-update migration, explicitly request checks enabled
 (`0`) and automatic install (`1`), preserving deliberate operator holds.
 Adopt policy changes through the existing preserving controller
 handoff, retaining pinned work and the original VM/device. Source defaults,
 installed Host metadata and a healthy old generation do not prove adoption.
+Never reload launchd or stop an old runtime to make an unready replacement fit.
+Compatible service adoption keeps the listener and enforces loaded native
+wrapper/storage hashes and state-layout guards; incompatible artifacts defer.
+Two occupied runtime slots also defer until actual owned work drains. RTC-only
+retained owners do not authorize a pre-bootstrap signal or forced retirement.
 Use the required public-release cohort checks before stable publication; keep
 unresolved native or publication attempts intact for inspection.
 
