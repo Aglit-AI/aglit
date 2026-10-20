@@ -135,7 +135,7 @@ export function pipelineBrowser(pageRoutes: PipelinePageRoute[], management: typ
     for (const channel of ['canary', 'production'] as const) {
       const card = element('article', undefined, 'release-target'), label = channel === 'canary' ? 'Staging' : 'Production';
       const policy = savedHistory.policies.find(value => value.channel === channel && value.flowId === 'desktop');
-      append(card, element('h3', label), element('strong', policy?.revision ? 'Saved progression: ' + (policy.deployEnabled ? 'Enabled' : 'Disabled') : 'No saved progression setting'));
+      append(card, element('h3', label), element('strong', policy ? 'Saved progression: ' + (policy.deployEnabled ? 'Enabled' : 'Disabled') : 'No saved progression setting'));
       if (policy) append(card, element('p', 'Revision ' + policy.revision + ' · Automatic release ' + (policy.autoDeployEnabled ? 'enabled' : 'disabled') + ' · Rollbacks ' + (policy.rollbackEnabled ? 'enabled' : 'disabled') + ' · Automatic rollback ' + (policy.autoRollbackEnabled ? 'enabled' : 'disabled')));
       append(card, element('h4', 'Saved device context'));
       for (const resource of savedHistory.resources.filter(value => value.stage === channel)) {

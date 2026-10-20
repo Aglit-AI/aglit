@@ -14,15 +14,17 @@ const definitions = [
 /** Existing saved data only. Missing storage fails closed without creating or migrating anything. */
 export function readPipelineWorkflowHistory(storage: Pick<DurableObjectStorage, 'sql'>, packageName: History['packageName']): History {
   const target = packageName === 'host-app' ? 'host-controller' : 'guest-desktop';
-  const jobs = [...storage.sql.exec<{ data: string }>(`
-    SELECT data FROM jobs WHERE json_extract(data,'$.flowId') IS NULL AND (
-      (json_extract(data,'$.workflowForDeploy') IS NULL AND json_extract(data,'$.postDeployForJobId') IS NULL
-        AND COALESCE(json_extract(data,'$.deploymentTarget'),'guest-desktop')=?)
-      OR json_extract(data,'$.workflowForDeploy') IN (
-        SELECT id FROM jobs WHERE COALESCE(json_extract(data,'$.deploymentTarget'),'guest-desktop')=?)
-      OR json_extract(data,'$.postDeployForJobId') IN (
-        SELECT id FROM jobs WHERE COALESCE(json_extract(data,'$.deploymentTarget'),'guest-desktop')=?))
-    ORDER BY created_at DESC,id DESC LIMIT 100`, target, target, target)].map(row => JSON.parse(row.data) as Job);
+  const jobs = [...storage.sql.exec<{ data: string; parentChannel: 'canary' | 'production' | null }>(`
+    SELECT child.data, COALESCE(json_extract(parent.data,'$.channel'),
+      CASE json_extract(parent.data,'$.action') WHEN 'canary' THEN 'canary' WHEN 'promote' THEN 'production' END) AS parentChannel
+    FROM jobs child LEFT JOIN jobs parent
+      ON parent.id=COALESCE(json_extract(child.data,'$.workflowForDeploy'),json_extract(child.data,'$.postDeployForJobId'))
+        AND json_extract(parent.data,'$.flowId') IS NULL
+    WHERE json_extract(child.data,'$.flowId') IS NULL AND (
+      (json_extract(child.data,'$.workflowForDeploy') IS NULL AND json_extract(child.data,'$.postDeployForJobId') IS NULL
+        AND COALESCE(json_extract(child.data,'$.deploymentTarget'),'guest-desktop')=?)
+      OR (parent.id IS NOT NULL AND COALESCE(json_extract(parent.data,'$.deploymentTarget'),'guest-desktop')=?))
+    ORDER BY child.created_at DESC,child.id DESC LIMIT 100`, target, target)].map(row => ({ job: JSON.parse(row.data) as Job, parentChannel: row.parentChannel }));
   const policies = [...storage.sql.exec<{ data: string }>(
     "SELECT data FROM policies WHERE policy_key IN ('desktop:canary','desktop:production') ORDER BY policy_key")].map(row => JSON.parse(row.data) as History['policies'][number]);
   return {
@@ -35,7 +37,8 @@ export function readPipelineWorkflowHistory(storage: Pick<DurableObjectStorage, 
       return { name, channel, devices: devices.map(({ deviceId, name, platform }) => ({ deviceId, name, platform })) };
     }),
     policies, definitions: definitions.filter(item => packageName !== 'host-app' || item.id !== 'feature'),
-    jobs: jobs.map(job => {
+    jobs: jobs.map(({ job, parentChannel }) => {
+      const channel = job.channel ?? parentChannel;
       const outcomes: History['jobs'][number]['outcomes'] = [];
       for (const [workflow, checks] of [['feature', job.featureAcceptance], ['host', job.hostAcceptance]] as const)
         for (const [deviceId, check] of Object.entries(checks ?? {}))
@@ -46,7 +49,7 @@ export function readPipelineWorkflowHistory(storage: Pick<DurableObjectStorage, 
         outcomes.push({ deviceId, workflow: 'maintenance', name: 'Device cleanup', state: result.state });
       return { id: job.id, action: job.action, state: job.state, createdAt: job.createdAt, updatedAt: job.updatedAt,
         deviceIds: job.deviceIds.slice(0, 16), outcomes: outcomes.slice(0, 128),
-        ...(job.channel ? { channel: job.channel } : {}), ...(job.sha ? { sourceCommit: job.sha } : {}),
+        ...(channel ? { channel } : {}), ...(job.sha ? { sourceCommit: job.sha } : {}),
         ...(job.releaseId ? { releaseId: job.releaseId } : {}), ...(job.workflowForDeploy ? { workflowForDeploy: job.workflowForDeploy } : {}),
         ...(job.postDeployForJobId ? { postDeployForJobId: job.postDeployForJobId } : {}) };
     }),
