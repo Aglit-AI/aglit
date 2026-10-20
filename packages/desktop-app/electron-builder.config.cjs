@@ -90,6 +90,18 @@ for (const pattern of [
 ]) {
   if (!config.files.includes(pattern)) config.files.push(pattern);
 }
+if (process.env.AGLIT_GITHUB_RELEASE === '1' && process.env.AGLIT_GITHUB_RELEASE_PACKAGE === 'desktop-app') {
+  // Compiler caches and employee-bound control-plane schema inputs are not
+  // customer runtime resources. Keep the generated client and tool schemas.
+  for (const pattern of [
+    '!**/*.tsbuildinfo',
+    '!**/schema/public-api.openapi.yaml',
+    '!**/schema/pipeline-native-recovery-job.schema.json',
+    '!**/schema/pipeline-native-recovery.openapi.json',
+  ]) {
+    if (!config.files.includes(pattern)) config.files.push(pattern);
+  }
+}
 const qualificationExclusion = '!**/customer-factory-qualification/**';
 if (!config.files.includes(qualificationExclusion)) config.files.push(qualificationExclusion);
 if ((config.extraResources || []).some(resource => resource?.to === 'customer-mac-factory-qualification.json')) {
