@@ -159,7 +159,6 @@ function reportPackageName(target, state) {
 }
 // A queue credential stays in this process; never insert it into config, child env or reports.
 const runnerCredentials=new WeakMap();
-const recoveryAvailable = new Set();
 const currentBuildSources = new Map(), gateReports = new Map();
 let buildJournal, dispatchJournal;
 const targetContext = (config, target) => freshBuild.context(config, target, buildJournal);
@@ -260,7 +259,8 @@ async function writeReport(config) {
       }
       if (currentBuildSources.has(target.id) && !current.record) value.buildCurrentSource = currentBuildSources.get(target.id);
       if (current.buildCurrent) { value.buildCurrent = current.buildCurrent; value.retainedFailure = current.retainedFailure; }
-      if (recoveryAvailable.has(target.id)) { value.recoverySupported = true; value.recoveryVersion = 2; }
+      // Capability belongs to this runner version, not an in-flight intent read.
+      value.recoverySupported = true; value.recoveryVersion = 2;
       if (state.recovery !== undefined) value.recovery = state.recovery;
       if(mobileReaderReady) {
         const capability=reportingMobileReleaseCapability(current.target,state.sha,state);
@@ -322,7 +322,6 @@ async function boundedResponse(response, maximum) {
   return Buffer.concat(chunks).toString('utf8');
 }
 async function readRecovery(config, target) {
-  recoveryAvailable.delete(target.id);
   if (!config.report) return { available: false };
   try {
     let text;
@@ -342,7 +341,6 @@ async function readRecovery(config, target) {
     }
     const request = parsePackageCdRecoveryRequest(text);
     if (request && request.targetId !== target.id) throw Error('Invalid recovery scope');
-    recoveryAvailable.add(target.id);
     return { available: true, request };
   } catch { return { available: false }; }
 }
