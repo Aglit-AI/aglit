@@ -72,5 +72,5 @@ export function createCustomerHostVoiceSocket(deps:{connection:()=>Promise<Custo
     }finally{if(Buffer.isBuffer(data))data.fill(0);}
   };
   const revoke=()=>{generation++;for(const id of sockets.keys())close(id);};
-  return {open,send,close,revoke,dispose:()=>{disposed=true;revoke();}};
+  return {open,send,close,revoke,busy:()=>sockets.size>0||opening.size>0,dispose:()=>{disposed=true;revoke();}};
 }

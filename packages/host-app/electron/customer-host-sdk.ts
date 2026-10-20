@@ -31,7 +31,7 @@ function parse(input:unknown):CustomerHostRequest {
   return value as CustomerHostRequest;
 }
 export function mountCustomerHostSdk(deps:{window:()=>BrowserWindow;assertOwner:()=>Promise<void>;connection:()=>Promise<CustomerHostProductConnection|null>;state:()=>CustomerHostConnectionState['state'];currentConnection:()=>CustomerHostProductConnection|null;recover?:()=>Promise<void>;connect?:()=>Promise<void>;identity?:(connection:object)=>Promise<CustomerHostBridgeIdentity>;audit?:ReturnType<typeof createCustomerHostBridgeAudit>;observeResponse?:(method:string,route:string,status:number,bytes:Buffer)=>void}) {
-  let closed=false;
+  let closed=false,updateReserved=false;
   const ownsFrame=(event:{sender:Electron.WebContents;senderFrame:Electron.WebFrameMain|null})=>{
     const window=deps.window();
     if(closed||window.isDestroyed()||event.sender!==window.webContents||!event.senderFrame||event.senderFrame!==event.sender.mainFrame)return false;
@@ -66,10 +66,10 @@ export function mountCustomerHostSdk(deps:{window:()=>BrowserWindow;assertOwner:
   const streams=new Map<string,{request:http.ClientRequest;frame:Electron.WebFrameMain;timer:ReturnType<typeof setInterval>}>();
   const assertSender=async(event:IpcMainInvokeEvent)=>{
     const window=deps.window();
-    if(closed||window.isDestroyed()||event.sender!==window.webContents||event.senderFrame!==event.sender.mainFrame||!event.senderFrame)throw new Error('Native Console main frame required');
+    if(closed||updateReserved||window.isDestroyed()||event.sender!==window.webContents||event.senderFrame!==event.sender.mainFrame||!event.senderFrame)throw new Error('Native Console main frame required');
     try{if(new URL(event.senderFrame.url).origin!==CUSTOMER_HOST_CONSOLE_ORIGIN||new URL(event.sender.getURL()).origin!==CUSTOMER_HOST_CONSOLE_ORIGIN)throw new Error();}catch{throw new Error('Native Console origin required');}
     await deps.assertOwner();
-    if(closed||event.senderFrame!==event.sender.mainFrame||new URL(event.senderFrame.url).origin!==CUSTOMER_HOST_CONSOLE_ORIGIN||new URL(event.sender.getURL()).origin!==CUSTOMER_HOST_CONSOLE_ORIGIN)throw new Error('Native Console changed');
+    if(closed||updateReserved||event.senderFrame!==event.sender.mainFrame||new URL(event.senderFrame.url).origin!==CUSTOMER_HOST_CONSOLE_ORIGIN||new URL(event.sender.getURL()).origin!==CUSTOMER_HOST_CONSOLE_ORIGIN)throw new Error('Native Console changed');
   };
   let voiceOwner:IpcMainInvokeEvent|undefined;
   const voice=createCustomerHostVoiceSocket({connection:deps.connection,assertCurrent:async()=>{if(!voiceOwner)throw new Error('Original voice frame required');await assertSender(voiceOwner);},
@@ -175,5 +175,7 @@ export function mountCustomerHostSdk(deps:{window:()=>BrowserWindow;assertOwner:
   });
   const revoke=()=>{chatOwner.invalidate();chatConnection=null;voice.revoke();voiceOwner=undefined;for(const id of streams.keys())stop(id);for(const request of pending)request.destroy();pending.clear();for(const value of ownedTransports)value.agent.destroy();};
   deps.window().webContents.on('did-start-navigation',(_event,_url,_inPlace,isMainFrame)=>{if(isMainFrame)revoke();});
-  return {revoke,invalidateChat:chatOwner.invalidate,dispose:()=>{closed=true;ipcMain.removeListener('customer-host-chat-read:scope',readChatScope);ipcMain.removeListener('customer-host-chat-read:supported',supportsChatRead);revoke();voice.dispose();ipcMain.removeHandler(channel);}};
+  const updateBusy=()=>closed||updateReserved||pending.size>0||streams.size>0||admissions.size>0||diagnosticInFlight>0||transportMaintenance||voice.busy();
+  const reserveUpdate=()=>{if(updateBusy())throw Error('Original native work remains busy');updateReserved=true;return()=>{updateReserved=false;};};
+  return {revoke,updateBusy,reserveUpdate,invalidateChat:chatOwner.invalidate,dispose:()=>{closed=true;ipcMain.removeListener('customer-host-chat-read:scope',readChatScope);ipcMain.removeListener('customer-host-chat-read:supported',supportsChatRead);revoke();voice.dispose();ipcMain.removeHandler(channel);}};
 }

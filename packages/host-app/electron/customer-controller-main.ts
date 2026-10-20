@@ -1,4 +1,5 @@
 import {startHostReleasePolling} from './customer-host-release-updater';
+import {applyPublicHostRelease} from './customer-host-public-apply';
 import {CUSTOMER_HOST_WINDOW_CSS} from './customer-host-window';
 import { isManagedExistingVmPackage } from './customer-host-package';
 import {createCustomerHostBridgeAudit} from './customer-host-bridge-audit';
@@ -14,7 +15,7 @@ import { isCustomerConsoleSignInNavigation } from './customer-console-navigation
 import fs from 'node:fs';
 import path from 'node:path';
 import http from 'node:http';
-import { app, BrowserWindow, dialog, Menu } from 'electron';
+import { app, BrowserWindow, dialog, Menu, powerMonitor } from 'electron';
 import { configureCustomerHostProfile, isCustomerControllerPackage } from './customer-host-package';
 import { isCustomerHostRuntime } from './customer-host-runtime';
 import { createCustomerControllerStorage } from './customer-controller-storage';
@@ -104,7 +105,7 @@ async function startController() {
   const adopted = Boolean(managed || managedWindows);
   if(isManagedExistingVmPackage(process.resourcesPath)&&!adopted)throw new Error('This signed host artifact requires existing administrator-enrolled original VM');
   let authority: CustomerGuestAuthority | undefined = managed;
-  let updating = false;
+  let updating = false, publicUpdatePending = false;
   let closing: Promise<void> | undefined, quitting = false;
   let managedRecovery:ReturnType<typeof createManagedViewerRecovery<Awaited<ReturnType<LocalMacGuestController['start']>>>>|undefined;
   let releaseUpdates:ReturnType<typeof startHostReleasePolling>|undefined;
@@ -298,8 +299,10 @@ async function startController() {
       adopted, assertRuntime,
       prepare: async () => {
         assertRuntime();
-        if (updating || managedWindowsOpening || (!managedRecovery&&controller.getStatus().state === 'starting'))
+        if (updating || closing || quitting || managedWindowsOpening || controller.getStatus().state === 'starting')
           throw new Error('Original managed viewer remains busy');
+        if(publicUpdatePending&&powerMonitor.getSystemIdleTime()<60)throw Error('Original native user remains active');
+        const releaseIdle=nativeSdk.reserveUpdate();
         updating = true;nativeSdk.invalidateChat();
         managedRecovery?.cancel();
         try {
@@ -308,7 +311,7 @@ async function startController() {
         if (managed) { await managedRecovery?.stop();await controller.detachManagedForUpdate(); }
         if (managedWindows) await detachCustomerManagedWindowsHyperVViewers();
         await cleanup();
-        } catch (error) { updating=false; throw error; }
+        } catch (error) { updating=false;releaseIdle();throw error; }
       },
       exitAfterAcknowledgement: async () => { quitting = true; app.quit(); },
     });
@@ -321,6 +324,8 @@ async function startController() {
           adopted:false,currentCustomer:{inspect:() => currentSetup.inspectCurrentCustomerUpdate()},assertRuntime,
           prepare:async () => {
             if (updating || closing || quitting) throw new Error('Original native customer operation remains busy');
+            if(publicUpdatePending&&powerMonitor.getSystemIdleTime()<60)throw Error('Original native user remains active');
+            const releaseIdle=nativeSdk.reserveUpdate();
             updating = true;
             try {
               const source = JSON.parse(await fs.promises.readFile(path.join(process.resourcesPath,'customer-host-entry.json'),'utf8')).sourceCommit;
@@ -331,7 +336,7 @@ async function startController() {
               nativeSdk.dispose();server.closeAllConnections();
               await new Promise<void>(resolve => { if (!server.listening) resolve(); else server.close(() => resolve()); });
               currentSetup.dispose();accounts?.dispose();return preservation;
-            } catch (error) { updating = false; throw error; }
+            } catch (error) { updating = false;releaseIdle();throw error; }
           },
           exitAfterAcknowledgement:async () => { quitting=true;app.quit(); },
         });
@@ -339,7 +344,20 @@ async function startController() {
     }
     if(process.platform==='darwin'||process.platform==='win32')releaseUpdates=startHostReleasePolling({
       profile:app.getPath('userData'),version:app.getVersion(),platform:process.platform==='darwin'?'mac':'win',assertOwner:assertHostOwner,
-      status:value=>{const item=Menu.getApplicationMenu()?.getMenuItemById('host-public-update-status');if(item)item.label=value.phase==='ready'?'Update downloaded: '+value.version+' (install manually)':value.phase==='current'?'Updates: Up to date':value.phase==='downloading'?'Updates: Downloading '+value.version:value.phase==='checking'?'Updates: Checking':'Updates: Unavailable';},
+      apply:async update=>{
+        if(!updateCustody)return 'unsupported';
+        await assertHostOwner();
+        if(updating||closing||quitting||managedWindowsOpening||controller.getStatus().state==='starting'||nativeSdk.updateBusy()||powerMonitor.getSystemIdleTime()<60)return 'busy';
+        if(!adopted){
+          if(process.platform!=='win32'||!setup||!('inspectCurrentCustomerUpdate' in setup))return 'unsupported';
+          try{await setup.inspectCurrentCustomerUpdate();}catch{return 'busy';}
+        }
+        publicUpdatePending=true;
+        try{return await applyPublicHostRelease({profile:app.getPath('userData'),resourcesPath:process.resourcesPath,installedVersion:app.getVersion(),mode:adopted?'adopted':'current-customer',
+          assertOwner:async()=>{await assertHostOwner();if(updating||closing||quitting||nativeSdk.updateBusy()||powerMonitor.getSystemIdleTime()<60)throw Error('Original native user remains active');}},update);
+        }catch(error){publicUpdatePending=false;throw error;}
+      },
+      status:value=>{const item=Menu.getApplicationMenu()?.getMenuItemById('host-public-update-status');if(item)item.label=value.phase==='applying'?'Updates: Installing '+value.version:value.phase==='pending'?'Update pending: '+value.version+' (waiting until idle)':value.phase==='unsupported'||value.phase==='ready'?'Update downloaded: '+value.version+' (native apply unavailable)':value.phase==='current'?'Updates: Up to date':value.phase==='downloading'?'Updates: Downloading '+value.version:value.phase==='checking'?'Updates: Checking':'Updates: Unavailable';},
     });
   }
   catch (error) { recordStartupFailure(error); await cleanup(); throw new Error('Local setup could not open'); }

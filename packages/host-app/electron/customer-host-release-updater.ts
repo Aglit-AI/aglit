@@ -109,12 +109,13 @@ export async function publicHostRelease(platform: 'mac' | 'win', selectedReposit
 }
 
 export const HOST_UPDATE_INTERVAL_MS = 5 * 60 * 1000;
-export type HostReleaseStatus = { phase:'checking'|'current'|'downloading'|'ready'|'unavailable'; version?:string };
+export type HostReleaseStatus = { phase:'checking'|'current'|'downloading'|'ready'|'pending'|'applying'|'unsupported'|'unavailable'; version?:string };
 
-// Downloads only. Native installation stays on the existing explicit installer path.
+// Verified downloads remain pending until the main-owned native installer admits an idle update.
 export function startHostReleasePolling(deps:{
   profile:string; version:string; platform:'mac'|'win'; assertOwner():void;
   status(value:HostReleaseStatus):void;
+  apply?(update:{receipt:ReleaseReceipt;file:string;repository:string}):Promise<'busy'|'unsupported'|'applying'>;
 }) {
   if(!/^\d+\.\d+\.\d+$/.test(deps.version))throw Error('Installed Host version required');
   const selectedRepository=createPublicReleaseSelection('host-app',configuredReleaseRepo,()=>deps.profile);
@@ -189,7 +190,11 @@ export function startHostReleasePolling(deps:{
       const receipt=verified&&compare(candidate.receipt.version,verified.receipt.version)<0?verified.receipt:candidate.receipt,version=receipt.version;
       deps.assertOwner();if(stopped.signal.aborted)return;
       if(compare(version,deps.version)<=0){report({phase:'current'});return;}
-      report({phase:'downloading',version});await cache(receipt);report({phase:'ready',version});
+      report({phase:'downloading',version});await cache(receipt);
+      deps.assertOwner();if(stopped.signal.aborted)return;
+      if(!deps.apply){report({phase:'ready',version});return;}
+      const result=await deps.apply({receipt,file:verified!.file,repository:selectedRepository()});
+      report({phase:result==='busy'?'pending':result,version});
     } catch { report({phase:'unavailable'}); }
     finally {active=false;}
   };
