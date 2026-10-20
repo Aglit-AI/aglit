@@ -7039,6 +7039,14 @@ if renameatx_np(AT_FDCWD, left, AT_FDCWD, right, RENAME_SWAP) != 0:
       }
       let publicBuild:PublicDesktopBuild|undefined;
       if(body.publicUpdate){
+        const admissionBusy = () => this.liveRuntimeGenerationCount() >= 2 ||
+          this.isClosing || this.isStandby || this.stateWritesFrozen || this.ordinaryQuitReserved() ||
+          Boolean(this.promotionInFlightGenerationId || this.activeRecoveryPromise || this.reapPromise) ||
+          this.retiringGenerationIds.size > 0 || generationSpawnsInFlight.has(this) || controllerAdoptions.has(this) ||
+          (controlMutationCounts.get(this) || 0) > 1;
+        // This retryable refusal is only valid before this request owns staged
+        // bytes or a candidate. Never reap or interrupt a serving slot to admit it.
+        if(admissionBusy()){jsonResponse(res,409,{success:false,error:'automatic_update_busy'});return;}
         const active=this.getActiveGeneration();
         if(body.idleOnly){
           try{if(!active || await countLiveProviderSessionsOwnedByGeneration(active,[])>0){jsonResponse(res,409,{success:false,error:'automatic_update_busy'});return;}}
@@ -7047,7 +7055,7 @@ if renameatx_np(AT_FDCWD, left, AT_FDCWD, right, RENAME_SWAP) != 0:
         try{
           // Admission counts conversation owners only. Existing promotion and
           // retirement continue protecting persistent native I/O independently.
-          if(this.promotionInFlightGenerationId){jsonResponse(res,409,{success:false,error:'automatic_update_busy'});return;}
+          if(admissionBusy()){jsonResponse(res,409,{success:false,error:'automatic_update_busy'});return;}
           const stagingOwner=String(body.generationId);this.promotionInFlightGenerationId=stagingOwner;
           try{publicBuild=await preparePublicDesktopActivation(body.publicUpdate as any,PathManager.getUserDataPath());}
           finally{if(this.promotionInFlightGenerationId===stagingOwner)this.promotionInFlightGenerationId=null;}
