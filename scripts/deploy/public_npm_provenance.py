@@ -128,16 +128,20 @@ class Provenance:
             require('sha512-' + base64.b64encode(digest.digest()).decode() == self.sources[key])
             saved.seek(0)
             files, directories, names, aliases = {}, set(), set(), []
-            manifest = None
+            manifest, archive_root = None, None
             with tarfile.open(fileobj=saved, mode='r:gz') as archive:
                 for entry in archive:
                     self.entries += 1
                     require(self.entries <= self.MAX_ENTRIES and time.monotonic() < self.deadline)
                     path = entry.name.rstrip('/')
                     parts = path.split('/')
-                    require(parts[0] == 'package' and all(part not in ('', '..') for part in parts) and
+                    require(re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9._-]{0,254}', parts[0]) and
+                            all(part not in ('', '..') for part in parts) and
                             not re.search(r'[\x00-\x1f\x7f:\\]', path) and path not in names)
                     names.add(path)
+                    if archive_root is None:
+                        archive_root = parts[0]
+                    require(parts[0] == archive_root and (len(parts) > 1 or entry.isdir()))
                     redundant = '.' in parts
                     # Public tar aliases grant no new member: a regular-file copy
                     # must equal a separately present canonical member in full.
@@ -179,7 +183,8 @@ class Provenance:
         result = {'package': package, 'version': version, 'url': url,
                   'integrity': self.sources[key], 'archiveBytes': size,
                   'archiveSha256': archive_sha256.hexdigest(),
-                  'files': files, 'directories': directories, 'packageJson': manifest}
+                  'files': files, 'directories': directories, 'packageJson': manifest,
+                  'archiveRoot': archive_root}
         self.cache[key] = result
         return result
 
@@ -225,7 +230,7 @@ class Provenance:
                     return None
                 return {key: source[key] for key in ('package', 'version', 'url', 'integrity',
                                                     'archiveBytes', 'archiveSha256')} | {
-                    'sourcePath': 'package/package.json', 'sourceBytes': len(raw),
+                    'sourcePath': source['archiveRoot'] + '/package.json', 'sourceBytes': len(raw),
                     'sourceSha256': hashlib.sha256(raw).hexdigest(), 'bytes': length,
                     'sha256': sha256, 'sourceLockSha256': self.lock_sha256,
                     'transformation': 'electron-builder-26.15.3-dependency-metadata',
@@ -254,7 +259,7 @@ class Provenance:
             if source['files'].get(relative) == (length, sha256):
                 return {key: source[key] for key in ('package', 'version', 'url', 'integrity',
                                                     'archiveBytes', 'archiveSha256')} | {
-                    'sourcePath': 'package/' + relative, 'bytes': length,
+                    'sourcePath': source['archiveRoot'] + '/' + relative, 'bytes': length,
                     'sha256': sha256, 'sourceLockSha256': self.lock_sha256}
             if relative == 'package.json':
                 try:
@@ -290,7 +295,7 @@ class Provenance:
                 return None
             return {key: source[key] for key in ('package', 'version', 'url', 'integrity',
                                                 'archiveBytes', 'archiveSha256')} | {
-                'role': role, 'sourcePath': 'package/' + relative,
+                'role': role, 'sourcePath': source['archiveRoot'] + '/' + relative,
                 'sourceBytes': size, 'sourceSha256': digest,
                 'sourceLockSha256': self.lock_sha256,
                 'contextSha256': hashlib.sha256(context).hexdigest(),
