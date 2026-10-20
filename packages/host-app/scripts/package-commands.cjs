@@ -18,6 +18,7 @@ async function prepareNativeBuild(source){
  }
  const stateDirectory=process.env.AGLIT_PACKAGE_CD_STATE_DIRECTORY;
  if(process.platform!=='darwin'||process.arch!=='arm64'||typeof stateDirectory!=='string'||!path.isAbsolute(stateDirectory)||path.resolve(stateDirectory)!==stateDirectory)throw Error('Canonical native Host CD input and state paths are required');
+ require('./cd-native-source.cjs').materializeNativeSource(root,source);
  const native=require('./cd-native-inputs.cjs');
  const admission=await native.admit({package:'packages/host-app',platform:'darwin',buildScript:'build',nativeBuildInput:selector});
  const preparedTools=await native.dependencies({source:root,revision:source,stateDirectory,environment:native.buildEnvironment(process.env,admission),run:async(command,args,options)=>{
