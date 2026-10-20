@@ -95,7 +95,7 @@ export function pipelineBrowser(cleanupCompleted: PipelineCleanupCompleted, inde
       const phaseLabel=activePhase==='building'?'Building':activePhase==='deploying'?'Releasing':target.phase;
       append(row,element('strong',target.packageName),statusBadge(cd.label,'status '+cd.className),element('p',(fresh?'':'Last reported · ')+phaseLabel+(target.stage?' · '+target.stage:'')),element('p','Source · '+(target.sourceCommit?.slice(0,12)||'Unknown')+' · Last deployed · '+(target.deployedCommit?.slice(0,12)||'Unknown'),'mono'));
       if(target.stages?.length){
-        const progress=element('div',undefined,'cd-stage-progress');progress.setAttribute('aria-label','Release stages');
+        const progress=element('div',undefined,'cd-stage-progress');progress.setAttribute('role','group');progress.setAttribute('aria-label','Release stages');
         for(const stage of target.stages){
           const active=activePhase&&target.stage===stage,complete=target.completedStages.includes(stage);
           const current=target.stage===stage;
