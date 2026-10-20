@@ -162,6 +162,18 @@ API schemas. Only the original developer-profile finding interval is projected;
 all other bytes, emails, private paths, file URIs and encoded views still scan.
 The four fixed main-owned roles and technical-literal proof remain unchanged.
 
+The fixed `dist-electron/desktop-app/standalone/mcp-stdio-server.bundle.js`
+member uses that same complete API-route proof, packed or under the exact platform
+ASAR-unpacked prefix. Read-only inspection of the retained Mac `5.0.13064` bundle
+from `f970e1215c454f41cafd719990be09040a2fdac2` observed 252 direct
+developer-profile matches; each belonged to a complete route literal declared by
+that release's exact two API schemas. The member's SHA-256 was
+`121c521deb8434da0ea54a0341e83ae9fa8e6166898b154e50b1457a22f903f9`.
+This observation covers that member and category, not full artifact qualification.
+Other standalone members receive no new admission. Exact schema provenance,
+complete literal matching, finding-span masks and every other privacy check remain
+unchanged.
+
 The fixed owned-source and technical roles may also prove their own source-derived
 API module: each reviewed `packages/desktop-app/api/src/<path>.ts` rule maps only
 to `dist-electron/desktop-app/api/src/<path>.js`, packed or under the exact
