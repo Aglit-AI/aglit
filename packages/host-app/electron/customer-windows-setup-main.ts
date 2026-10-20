@@ -61,7 +61,8 @@ export function mountCustomerWindowsFirstPartySetup(deps: {
     prepareGuest: async (connection, signal) => {
       const draft = await choices.read();
       assertWindow();
-      if (!draft?.primaryProvider || !draft.model) return;
+      parseCustomerLocalDraft(draft);
+      if (!draft?.primaryProvider || !draft.model) throw new Error('Connect Codex and choose a model before finishing setup');
       const vmId = connection.enrollment.guestHardwareId;
       await setup.assertEnrolledVm(vmId);
       const references = await accounts.importSelected(draft.providers, vmId, signal);
@@ -77,7 +78,8 @@ export function mountCustomerWindowsFirstPartySetup(deps: {
     configureGuest: async (connection, signal) => {
       const draft = await choices.read();
       assertWindow();
-      if (!draft?.primaryProvider || !draft.model) return {};
+      parseCustomerLocalDraft(draft);
+      if (!draft?.primaryProvider || !draft.model) throw new Error('Connect Codex and choose a model before finishing setup');
       const vmId = connection.enrollment.guestHardwareId;
       await setup.assertEnrolledVm(vmId);
       if (signal.aborted) throw new Error('Setup cancelled');
@@ -186,6 +188,7 @@ export function mountCustomerWindowsFirstPartySetup(deps: {
     if (fields.action === 'open-vm-setup') return setup.openVm();
     if (fields.action === 'enroll-windows-vm') { validationEpoch++; nativeValidation = undefined; validationVmId = undefined; return setup.enrollVm(); }
     if (fields.action === 'activate-vm') {
+      parseCustomerLocalDraft(await choices.read());
       validationEpoch++; nativeValidation = undefined; validationVmId = undefined;
       const result=await setup.activateVm();const state=await setup.getState();assertWindow();
       if(deps.onGuestReady&&['installed','ready'].includes(state.vm.configuration?.state??''))await deps.onGuestReady(await(await setup.getConnection()).openProductUi());

@@ -2,11 +2,12 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { app, safeStorage } from 'electron';
 import { PROVIDER_MODELS } from '@aglit-ai/types';
-import { LocalAccountVault } from '../../host-setup-shared/src/native/local-account-vault';
+import { LocalAccountVault, type LocalAccountProvider } from '../../host-setup-shared/src/native/local-account-vault';
 import { LocalAccountKeyStore } from './local-account-key-store';
-import { importExistingCustomerCodex, importExistingCustomerClaude, importExistingCustomerGrok, importExistingCustomerGemini } from './customer-codex-login';
+import { importExistingCustomerCodex, loginCustomerCodex } from './customer-codex-login';
+import { resolveCustomerCodexLoginCommand } from './customer-codex-command';
 import type { CustomerLocalOsPrincipal } from './customer-local-os-owner';
-import type { CustomerLocalProvider } from './customer-account-discovery';
+import { customerLocalProviders, type CustomerLocalProvider } from '../../host-setup-shared/src/contracts/customer-local-setup-contract';
 
 /** Local OS-owned import only. No OAuth router, account claim or host model process. */
 export function mountCustomerControllerAccounts(assertRuntime: () => void) {
@@ -30,7 +31,9 @@ export function mountCustomerControllerAccounts(assertRuntime: () => void) {
   };
   return {
     list: (ownerId: string) => ensure().list(ownerId),
-    credential: (ownerId: string, accountId: string, provider: CustomerLocalProvider = 'codex') => ensure().credential(ownerId, accountId, provider),
+    listExisting: (ownerId: string) => fs.existsSync(path.join(app.getPath('userData'), 'protected-local-accounts'))
+      ? ensure().list(ownerId) : [],
+    credential: (ownerId: string, accountId: string, provider: LocalAccountProvider = 'codex') => ensure().credential(ownerId, accountId, provider),
     async enrollLocalProvider(principal: CustomerLocalOsPrincipal, provider: CustomerLocalProvider, signal: AbortSignal,
       assertScope: (owner: CustomerLocalOsPrincipal) => Promise<unknown>) {
       const owner = Object.freeze({ ...principal });
@@ -40,15 +43,36 @@ export function mountCustomerControllerAccounts(assertRuntime: () => void) {
         await assertScope(owner);
       };
       await live();
-      if (!['codex', 'claude', 'grok', 'gemini'].includes(provider) || pending) throw new Error('Account import unavailable');
+      if (!customerLocalProviders.includes(provider) || pending) throw new Error('Account import unavailable');
       const accounts = ensure(), previous = accounts.list(owner.installationId).find(v => v.provider === provider);
       if (previous) { await live(); return previous; }
       pending = true; let credential: Buffer | undefined;
       try {
         const input = { home: app.getPath('home'), assertOwner: live, signal };
-        credential = provider === 'codex' ? await importExistingCustomerCodex(input) : provider === 'claude' ? await importExistingCustomerClaude(input)
-          : provider === 'grok' ? await importExistingCustomerGrok(input) : await importExistingCustomerGemini(input);
+        credential = await importExistingCustomerCodex(input);
         await live(); return accounts.enroll(owner.installationId, provider, credential);
+      } finally { pending = false; credential?.fill(0); }
+    },
+    /** Called only after the native setup dialog explicitly approves sign-in. */
+    async signInCodex(principal: CustomerLocalOsPrincipal, signal: AbortSignal,
+      assertScope: (owner: CustomerLocalOsPrincipal) => Promise<unknown>) {
+      const owner = Object.freeze({ ...principal });
+      const live = async () => {
+        assertRuntime();
+        if (closed || signal.aborted || owner.kind !== 'customer-local-os-v1' || owner.uid !== process.getuid?.()) throw new Error('Codex sign-in cancelled');
+        await assertScope(owner);
+      };
+      await live();
+      if (pending) throw new Error('Account import unavailable');
+      pending = true; let credential: Buffer | undefined;
+      try {
+        const accounts = ensure();
+        const previous = accounts.list(owner.installationId).find(account => account.provider === 'codex');
+        if (previous) { await live(); return previous; }
+        const command = await resolveCustomerCodexLoginCommand(app.getPath('home'), live, signal);
+        credential = await loginCustomerCodex({ root: app.getPath('userData'), command, assertOwner: live, signal });
+        await live();
+        return accounts.enroll(owner.installationId, 'codex', credential);
       } finally { pending = false; credential?.fill(0); }
     },
     dispose() { closed = true; key?.fill(0); key = undefined; vault = undefined; },

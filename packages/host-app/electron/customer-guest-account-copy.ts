@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import { isIP } from 'node:net';
 import { spawn } from 'node:child_process';
 import type { CustomerLocalOsPrincipal } from './customer-local-os-owner';
-import type { CustomerLocalProvider } from './customer-account-discovery';
+import { customerLocalProviders, type CustomerLocalProvider } from '../../host-setup-shared/src/contracts/customer-local-setup-contract';
 import type { LocalMacGuestOptions } from './local-mac-guest';
 import { customerGuestSshOptions } from './customer-mac-guest-provisioning';
 import { guestProgram } from './customer-guest-configuration';
@@ -75,8 +75,8 @@ export async function copyCustomerGuestAccounts(deps: {
   if (deps.principal.kind !== 'customer-local-os-v1' || deps.principal.uid !== process.getuid?.() ||
       !/^aglit-[0-9a-f-]{36}$/.test(deps.options.vmId) || !/^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/.test(deps.options.sshUser) ||
       isIP(deps.guestIp) !== 4 || !(deps.guestIp.startsWith('10.') || deps.guestIp.startsWith('192.168.')) ||
-      !deps.accounts.length || deps.accounts.length > 4 || new Set(deps.accounts.map(a => a.provider)).size !== deps.accounts.length ||
-      deps.accounts.some(a => !['codex', 'claude', 'grok', 'gemini'].includes(a.provider) ||
+      deps.accounts.length !== customerLocalProviders.length || new Set(deps.accounts.map(a => a.provider)).size !== deps.accounts.length ||
+      deps.accounts.some(a => !customerLocalProviders.includes(a.provider) ||
         !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(a.accountId)))
     throw new Error('Owned VM account copy unavailable');
   for (const file of [deps.options.sshIdentityFile, deps.options.sshKnownHostsFile]) {

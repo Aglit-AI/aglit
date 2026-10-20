@@ -23,20 +23,20 @@ import { requestCustomerGuestNativeValidation } from './customer-guest-native-va
 import {readCustomerMacDownloadObservation} from './customer-download-guest-observation';
 import {installedCustomerGuestBaseline} from './customer-guest-baseline';
 const acceptanceContract=require('../../host-setup-shared/src/contracts/customer-download-native-acceptance.cjs');
-import type { CustomerLocalNativeValidation } from '../../host-setup-shared/src/contracts/customer-local-setup-contract';
+import { customerLocalProviders, customerLocalProviderConnectionSchema, type CustomerLocalNativeValidation } from '../../host-setup-shared/src/contracts/customer-local-setup-contract';
 
 // Internal first-party IPC contract. The read-only task inspection preload does
 // not expose this channel. No principals, file paths or launch commands are inputs.
 export const customerSetupRequestSchema = {
-  actions: ['read-resources', 'save-resources', 'stop-for-resources', 'state', 'save', 'detect-accounts', 'create-vm', 'open-vm-setup', 'vm-instructions', 'enroll-vm', 'activate-vm', 'stop-vm', 'open-devices', 'check-native-setup'] as const,
+  actions: ['read-resources', 'save-resources', 'stop-for-resources', 'state', 'save', 'detect-accounts', 'connect-provider', 'create-vm', 'open-vm-setup', 'vm-instructions', 'enroll-vm', 'activate-vm', 'stop-vm', 'open-devices', 'check-native-setup'] as const,
   fields: ['action', 'input'] as const,
-  providers: ['codex', 'grok', 'gemini', 'claude'] as const,
-  connectionSources: ['new-login', 'existing-login'] as const,
+  providers: customerLocalProviders,
+  providerConnection: customerLocalProviderConnectionSchema,
 };
 
 export function mountCustomerSetup(deps: {
   storage: Pick<FileStorageManager, 'get' | 'put'>;
-  accounts: Pick<ReturnType<typeof mountCustomerControllerAccounts>, 'list' | 'credential' | 'enrollLocalProvider'>;
+  accounts: Pick<ReturnType<typeof mountCustomerControllerAccounts>, 'list' | 'listExisting' | 'credential' | 'enrollLocalProvider' | 'signInCodex'>;
   guestModels: (input: { enrollment: NativeCustomerGuestEnrollment; sshArgs: readonly string[]; destination: string; signal: AbortSignal;
     assertLive(): Promise<void>; assertOwner(): Promise<unknown>; provider: 'codex' | 'grok' | 'gemini' | 'claude';
     selectedAccountId: string; browserAccountId?: string; employeeName: string; systemPrompt: string; model: string }) => Promise<{ close(): Promise<void>; configuration: Promise<{ agentId: string }> }>;
@@ -78,7 +78,7 @@ export function mountCustomerSetup(deps: {
       await assertScope(enrollment.owner);
       const assertLive = async () => { await assertScope(owner); await custody.assertLive(enrollment); };
       await installCustomerGuestLocalOwner({ enrollment, sshArgs, destination, signal, assertLive });
-      const setup = await configuration.read();
+      const setup = parseCustomerLocalDraft(await configuration.read());
       const window = deps.window();
       if (!window || window.isDestroyed()) throw new Error('Open local setup to finish installation');
       if (setup?.providers.length) {
@@ -110,9 +110,7 @@ export function mountCustomerSetup(deps: {
       if (native.guidedSteps.length > 10 || native.guidedSteps.some(step => typeof step !== 'string' || !step.trim() || step.length > 1000))
         throw new Error('Native setup guidance unavailable');
       nativeGuidance.set(enrollment.options.vmId, Object.freeze([...native.guidedSteps]));
-      if (!setup?.primaryProvider || !setup.model) return {
-        close: async () => {}, configuration: Promise.resolve({ readiness: 'installed' as const }),
-      };
+      if (!setup.primaryProvider || !setup.model) throw new Error('Connect Codex and choose a model before finishing setup');
       const selected = deps.accounts.list(owner.installationId).find(account => account.provider === setup.primaryProvider);
       if (!selected) throw new Error('Selected AI account unavailable');
       const browserAccount = setup.providers.includes('codex')
@@ -149,9 +147,14 @@ export function mountCustomerSetup(deps: {
     const fields = request as Record<string, unknown>;
     if (Object.keys(fields).some(key => !customerSetupRequestSchema.fields.includes(key as 'action' | 'input')) ||
         !customerSetupRequestSchema.actions.some(action => action === fields.action) ||
-        (!['save', 'save-resources', 'enroll-vm'].includes(fields.action as string) && fields.input !== undefined))
+        (!['save', 'save-resources', 'enroll-vm', 'connect-provider'].includes(fields.action as string) && fields.input !== undefined))
       throw new Error('Invalid customer setup request');
     if (fields.action === 'save') parseCustomerLocalDraft(fields.input);
+    if (fields.action === 'connect-provider' && (!fields.input || typeof fields.input !== 'object' || Array.isArray(fields.input) ||
+        Object.keys(fields.input).sort().join(',') !== customerLocalProviderConnectionSchema.required.join(',') ||
+        !customerLocalProviders.some(provider => provider === (fields.input as Record<string, unknown>).provider) ||
+        (fields.input as Record<string, unknown>).source !== customerLocalProviderConnectionSchema.properties.source.const))
+      throw new Error('Invalid Codex sign-in request');
     if (fields.action === 'save-resources') parseCustomerVmResources(fields.input, customerVmResourceLimits(os.cpus().length, os.totalmem()));
     if (fields.action === 'enroll-vm' && (!fields.input || typeof fields.input !== 'object' || Array.isArray(fields.input) ||
         Object.keys(fields.input).join(',') !== 'sshUser' ||
@@ -195,8 +198,29 @@ export function mountCustomerSetup(deps: {
       const abort = () => controller.abort(); window.webContents.once('destroyed', abort);
       try {
         detectedAccounts = await detectCustomerAccounts({ principal: scope, assertLive: assertScope, signal: controller.signal });
+        if (deps.accounts.listExisting(scope.installationId).some(account => account.provider === 'codex'))
+          detectedAccounts = [{ provider: 'codex', status: 'available', source: 'protected-local-login' }];
         await assertOwner(); return { success: true };
       } finally { window.webContents.removeListener('destroyed', abort); active.delete(controller); }
+    }
+    if (fields.action === 'connect-provider') {
+      if (configurationSaving || vmOperationPending || active.size || deps.status().state !== 'stopped')
+        throw new Error('Stop setup before signing in to Codex');
+      vmOperationPending = true;
+      const controller = new AbortController(); active.add(controller);
+      const abort = () => controller.abort(); window.webContents.once('destroyed', abort);
+      try {
+        const decision = await dialog.showMessageBox(window, { type: 'question', title: 'Sign in to Codex',
+          message: 'Sign in with ChatGPT for your mini computer?',
+          detail: 'Aglit uses the installed, verified official Codex app to open OpenAI’s browser sign-in. The new login is stored encrypted for this computer’s user and copied only to your mini computer after you approve setup. Your existing Codex login stays unchanged.',
+          buttons: ['Cancel', 'Sign in with ChatGPT'], defaultId: 0, cancelId: 0, noLink: true });
+        await assertOwner();
+        if (controller.signal.aborted || decision.response !== 1) throw new Error('Codex sign-in cancelled');
+        await deps.accounts.signInCodex(scope, controller.signal, async owner => { await assertScope(owner); await assertOwner(); });
+        await assertOwner();
+        detectedAccounts = [{ provider: 'codex', status: 'available', source: 'protected-local-login' }];
+        return { success: true };
+      } finally { window.webContents.removeListener('destroyed', abort); active.delete(controller); vmOperationPending = false; }
     }
     if (fields.action === 'open-devices') {
       return openCustomerDeviceConsole(assertOwner);
@@ -260,11 +284,14 @@ export function mountCustomerSetup(deps: {
     }
     if (fields.action === 'activate-vm') {
       if (configurationSaving || vmOperationPending) throw new Error('Wait for the current VM operation to finish');
+      // Reject an incomplete legacy draft before starting the VM or installing apps.
+      parseCustomerLocalDraft(await configuration.read());
       vmOperationPending = true;
       try { return await deps.startGuest(await custody.options()); }
       finally { vmOperationPending = false; }
     }
     if (fields.action === 'stop-vm') {
+      for (const controller of active) controller.abort();
       let factoryStopped = false; let factoryFailed = false; let failure: unknown; let stopped: unknown;
       try { factoryStopped = await custody.cancelFactorySetup(); } catch (error) { factoryFailed = true; failure = error; }
       // The factory owns the exact VM child; the native controller owns its

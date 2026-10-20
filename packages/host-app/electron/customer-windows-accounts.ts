@@ -5,6 +5,7 @@ import {readCustomerWindowsNativeFacts} from './customer-windows-native';
 import {ensureCustomerWindowsPrivateDirectory,runCustomerWindowsVerification} from './customer-windows-guest-custody';
 import {isPrivateCustomerProfile} from './customer-host-package';
 import {normalizeCustomerGeminiCredential} from './customer-codex-login';
+import {customerLocalProviders} from '../../host-setup-shared/src/contracts/customer-local-setup-contract';
 
 type Provider='codex'|'claude'|'grok'|'gemini';
 const providers:readonly Provider[]=['codex','claude','grok','gemini'];
@@ -105,11 +106,11 @@ export function createCustomerWindowsAccounts(deps:CustomerWindowsAccountDepende
   const api={
     async detect(){
       await live();
-      return Promise.all(providers.map(async provider=>{try{await file(provider);return{provider,status:'available' as const,source:'default-file' as const};}
+      return Promise.all(customerLocalProviders.map(async provider=>{try{await file(provider);return{provider,status:'available' as const,source:'default-file' as const};}
         catch(error){return{provider,status:(error as NodeJS.ErrnoException).code==='ENOENT'?'missing' as const:'unavailable' as const};}}));
     },
     async importSelected(selected:readonly Provider[],vmId:string,signal?:AbortSignal):Promise<CustomerWindowsAccountReference[]>{
-      if(!uuid.test(vmId)||!Array.isArray(selected)||selected.length>4||new Set(selected).size!==selected.length||selected.some(v=>!providers.includes(v)))throw new Error('Explicit provider selection required');
+      if(!uuid.test(vmId)||!Array.isArray(selected)||selected.length!==customerLocalProviders.length||new Set(selected).size!==selected.length||selected.some(v=>!customerLocalProviders.some(provider=>provider===v)))throw new Error('Explicit Codex selection required');
       if(importing)throw new Error('Provider import already pending');
       importing=true;
       try{

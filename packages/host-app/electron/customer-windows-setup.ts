@@ -6,7 +6,7 @@ import { readCustomerWindowsNativeFacts, openCustomerWindowsFeatures } from './c
 import {CustomerWindowsGuestRuntime,type CustomerWindowsProtectedStorage} from './customer-windows-guest-runtime';
 import {createCustomerWindowsAccounts} from './customer-windows-accounts';
 import { acquireCustomerWindowsEngine, CUSTOMER_WINDOWS_DOWNLOAD_URL, CUSTOMER_WINDOWS_ISO_SHA256, CUSTOMER_VBOX_WINDOWS } from './customer-windows-acquisition';
-import type {CustomerLocalDraft} from '../../host-setup-shared/src/contracts/customer-local-setup-contract';
+import {customerLocalProviders, type CustomerLocalDraft} from '../../host-setup-shared/src/contracts/customer-local-setup-contract';
 import {parseCustomerLocalDraft} from './customer-local-setup-storage';
 import {isCustomerWindowsConfiguredAgentId,customerWindowsPreservedRootAgentId} from '../../host-setup-shared/src/contracts/customer-windows-configured-agent';
 
@@ -95,7 +95,7 @@ export function createCustomerWindowsSetup(deps:CustomerWindowsSetupDependencies
       return {platform,engine,vm,configurationAvailable:typeof deps.configureGuest==='function',providerChoicesEditable:!operation&&(!configuration||(configuration.state==='installed'&&!configuration.agentId))};
     },
     saveChoices:(next:CustomerLocalDraft,current:CustomerLocalDraft|null,save:()=>Promise<CustomerLocalDraft>) => exclusive(async () => {
-      next=parseCustomerLocalDraft(next);current=current?parseCustomerLocalDraft(current):null;
+      next=parseCustomerLocalDraft(next);current=current?parseCustomerLocalDraft(current,{allowIncomplete:true}):null;
       const canonical=(draft:CustomerLocalDraft)=>JSON.stringify([draft.employeeName,[...draft.providers].sort(),draft.primaryProvider,draft.model,draft.systemPrompt]);
       if(current&&canonical(next)===canonical(current))return current;
       const saved=await custody.savedState();
@@ -113,7 +113,7 @@ export function createCustomerWindowsSetup(deps:CustomerWindowsSetupDependencies
     }),
     detectAccounts:async () => {
       await live();
-      if (!deps.accounts) return (['codex','claude','grok','gemini'] as const).map(provider=>({provider,status:'unavailable' as const}));
+      if (!deps.accounts) return customerLocalProviders.map(provider=>({provider,status:'unavailable' as const}));
       return deps.accounts.detect();
     },
     importSelectedProviders:(selected:readonly ('codex'|'claude'|'grok'|'gemini')[]) => exclusive(async signal => {

@@ -7,17 +7,17 @@ const namespace = 'customer-local-os-setup-v1';
 const fields = 'employeeName,model,primaryProvider,providers,systemPrompt';
 
 /** Strict native input; there are no account claims, host paths or remote settings. */
-export function parseCustomerLocalDraft(input: unknown): CustomerLocalDraft {
+export function parseCustomerLocalDraft(input: unknown, options: { allowIncomplete?: boolean } = {}): CustomerLocalDraft {
   if (!input || typeof input !== 'object' || Array.isArray(input) || Object.keys(input).sort().join(',') !== fields)
     throw new Error('Invalid local VM configuration');
   const value = input as CustomerLocalDraft;
   if (typeof value.employeeName !== 'string' || !value.employeeName.trim() || value.employeeName.length > 100 ||
       typeof value.systemPrompt !== 'string' || value.systemPrompt.length > 16000 ||
-      !Array.isArray(value.providers) || value.providers.length > 4 || new Set(value.providers).size !== value.providers.length ||
+      !Array.isArray(value.providers) || value.providers.length > customerLocalProviders.length || new Set(value.providers).size !== value.providers.length ||
       value.providers.some(provider => !customerLocalProviders.includes(provider)))
     throw new Error('Invalid local VM configuration');
   if (value.primaryProvider === null) {
-    if (value.model !== null || value.providers.length) throw new Error('Choose a primary model account');
+    if (!options.allowIncomplete || value.model !== null || value.providers.length) throw new Error('Connect Codex and choose a model before continuing');
   } else if (!customerLocalProviders.includes(value.primaryProvider) || !value.providers.includes(value.primaryProvider) ||
       typeof value.model !== 'string' || value.model.length > 100 ||
       !PROVIDER_MODELS[value.primaryProvider].some(model => model.id === value.model)) {
@@ -38,7 +38,9 @@ export function customerLocalSetupStorage(storage: Pick<FileStorageManager, 'get
     if (Object.keys(record).sort().join(',') !== 'draft,kind,owner' || record.kind !== namespace ||
         !sameLocalOsIdentity(parseCustomerLocalOsPrincipal(record.owner), owner))
       throw new Error('Local configuration ownership changed');
-    const draft = parseCustomerLocalDraft(record.draft);
+    // Older setup allowed saving without an account. Keep it readable so the
+    // owner can connect Codex; new saves and activation require a complete draft.
+    const draft = parseCustomerLocalDraft(record.draft, { allowIncomplete: true });
     if (!sameLocalOsIdentity(owner, await localPrincipal())) throw new Error('Local configuration ownership changed');
     return draft;
   };

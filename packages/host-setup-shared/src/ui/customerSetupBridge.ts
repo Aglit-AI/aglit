@@ -40,7 +40,7 @@ export function getCustomerSetupBridge(): CustomerSetupBridge | null {
 }
 
 
-import type { CustomerLocalDraft, CustomerLocalSetupState } from '../contracts/customer-local-setup-contract';
+import type { CustomerLocalDraft, CustomerLocalSetupState, CustomerLocalProviderConnection } from '../contracts/customer-local-setup-contract';
 export type { CustomerLocalDraft, CustomerLocalSetupState, CustomerLocalDetection, CustomerLocalProvider } from '../contracts/customer-local-setup-contract';
 
 export type CustomerLocalSetupBridge = {
@@ -49,6 +49,7 @@ export type CustomerLocalSetupBridge = {
   stopVmForResources?(): Promise<unknown>;
   getState(): Promise<CustomerLocalSetupState>;
   detectAccounts(): Promise<unknown>;
+  connectProvider?(input: CustomerLocalProviderConnection): Promise<unknown>;
   saveConfiguration(input: CustomerLocalDraft): Promise<unknown>;
   prepareWindows(): Promise<unknown>;
   installVmEngine(): Promise<unknown>;

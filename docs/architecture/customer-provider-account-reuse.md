@@ -1,14 +1,30 @@
 # Customer VM account reuse
 
 The host setup opens without an Aglit account. Its steps are Set up mini computer,
-Choose AI providers and Finish setup. Aglit sign-in and Anywhere Access remain
-optional after guest setup. Users can leave accounts for later, or remove an
-account that becomes unavailable between discovery and installation.
+Connect Codex and Finish setup. New customer setup supports ChatGPT / Codex only.
+The shared native setup contract owns the supported provider list; the chooser,
+metadata discovery, native import and draft admission consume that list.
+A valid Codex account selection and model are required before saving or activating
+setup. Older empty drafts remain readable so their owner can connect Codex.
+Aglit sign-in and Anywhere Access remain optional after guest setup.
 
 Discovery reads metadata from fixed supported CLI locations and exact default
 Keychain items. It does not enumerate Keychain entries or copy browser profiles.
 A separate native confirmation authorizes reading and copying only the selected
 provider logins. Provider secrets stay out of renderer state and progress records.
+
+On Mac, **Sign in with ChatGPT** requests native confirmation before opening the
+official browser login. The host verifies the installed official Codex app and
+its fixed native CLI with OpenAI's signing identity. It runs only `login` and
+`login status` with a private temporary home, ChatGPT authentication and file
+credential storage, then seals the normalized OAuth record in the existing
+OS-owned vault and removes the temporary files. Existing Codex credentials and
+configuration stay in place. Closing setup, cancelling sign-in, owner changes or
+the bounded deadline cancels the exact login child. The host ships no Codex CLI
+and starts no inference process. If the official app is absent, setup requests
+its installation in Applications. Windows continues to reuse its default local
+Codex login. [Official Codex authentication](https://learn.chatgpt.com/docs/auth)
+defines the browser login and `cli_auth_credentials_store` behavior.
 
 ```mermaid
 sequenceDiagram
@@ -16,7 +32,7 @@ sequenceDiagram
   participant Host as Native host controller
   participant Vault as Protected account vault
   participant Guest as Original enrolled VM
-  User->>Host: Choose providers, finish setup
+  User->>Host: Select Codex, finish setup
   Host->>User: Confirm selected account copy
   User->>Host: Approve
   Host->>Vault: Import normalized selected OAuth records
@@ -36,8 +52,8 @@ the account file and its hash receipt when refreshing OAuth, so a subsequent set
 retry must compare with that current receipt rather than overwrite it with the
 host's original credential. A mismatching file or owner fails closed.
 
-Codex, Grok and Gemini inference uses the common Codex harness. Claude remains
-on the Claude Code CLI harness. Native browser access still needs its selected
+The native vault retains historical provider records; managed runtimes and their
+existing provider harnesses are unchanged. Native browser access still needs its selected
 ChatGPT/Codex account and guest-local vendor onboarding. Installing an app or
 copying an OAuth record is not evidence that model inference or browser control
 works; those require end-to-end acceptance on the actual VM.

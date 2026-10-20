@@ -54,7 +54,7 @@ export function createCustomerWindowsSetupStorage(deps: {
       if (!value || typeof value !== 'object' || Array.isArray(value) ||
           Object.keys(value).sort().join(',') !== 'draft,hostBinding,kind,sid' || value.kind !== 'customer-windows-setup-v1' ||
           value.sid !== scope.sid || value.hostBinding !== scope.hostBinding) throw new Error('Native Windows setup owner changed');
-      const draft = parseCustomerLocalDraft(value.draft);
+      const draft = parseCustomerLocalDraft(value.draft, { allowIncomplete: true });
       await live();
       return draft;
     } finally { encrypted?.fill(0); await handle.close(); }

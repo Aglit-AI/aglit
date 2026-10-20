@@ -1,16 +1,23 @@
 import {customerWindowsConfiguredAgentIdPattern} from './customer-windows-configured-agent';
 /** Native setup contract. These fields never authenticate a backend account. */
-export const customerLocalProviders = ['codex', 'claude', 'grok', 'gemini'] as const;
+export const customerLocalProviders = ['codex'] as const;
 export type CustomerLocalProvider = typeof customerLocalProviders[number];
+
+/** Login only. Native code chooses and verifies the official command. */
+export const customerLocalProviderConnectionSchema = {
+  type: 'object', additionalProperties: false, required: ['provider', 'source'],
+  properties: { provider: { enum: customerLocalProviders }, source: { const: 'new-login' } },
+} as const;
+export type CustomerLocalProviderConnection = { provider: CustomerLocalProvider; source: 'new-login' };
 
 export const customerLocalDraftSchema = {
   type: 'object', additionalProperties: false,
   required: ['employeeName', 'providers', 'primaryProvider', 'model', 'systemPrompt'],
   properties: {
     employeeName: { type: 'string', minLength: 1, maxLength: 100 },
-    providers: { type: 'array', maxItems: 4, uniqueItems: true, items: { enum: customerLocalProviders } },
-    primaryProvider: { enum: [...customerLocalProviders, null] },
-    model: { type: ['string', 'null'], maxLength: 100 },
+    providers: { type: 'array', minItems: 1, maxItems: 1, uniqueItems: true, items: { enum: customerLocalProviders } },
+    primaryProvider: { enum: customerLocalProviders },
+    model: { type: 'string', minLength: 1, maxLength: 100 },
     systemPrompt: { type: 'string', maxLength: 16000 },
   },
 } as const;
@@ -25,7 +32,7 @@ export interface CustomerLocalDraft {
 export interface CustomerLocalDetection {
   provider: CustomerLocalProvider;
   status: 'available' | 'missing' | 'unavailable';
-  source?: 'default-file' | 'default-keychain';
+  source?: 'default-file' | 'default-keychain' | 'protected-local-login';
 }
 /** Historical setup evidence. This never authorizes a computer action. */
 export interface CustomerLocalNativeValidation {
