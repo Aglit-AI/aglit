@@ -15,3 +15,5 @@ export function customerInstaller(receipt:ReleaseReceipt):Readonly<{
   fileName:string;sha256:string;size:number;signed:boolean;notarized:boolean;
   publisher?:Readonly<{subject:string;certificateThumbprint:string}>;
 }>;
+
+export function publicReleaseUrl(packageName: 'host-app' | 'desktop-app', value?: string): string;
