@@ -15,6 +15,12 @@ import re
 _PACKET_SHA256 = 'cf0252f372d5e8ec8a1125d9ea2bd095d7811e4fa15ae94c16587995e64493ba'
 SOURCE_PATHS = ('packages/desktop-app/api/src/middleware/remote-api-access-security-middleware.ts', 'packages/desktop-app/api/src/remote-access-server.ts', 'packages/desktop-app/api/src/routers/workspaces-router.ts', 'packages/desktop-app/api/src/services/chat/invitation-email-sender.ts', 'packages/desktop-app/api/src/services/core/auto-updater-service.ts', 'packages/desktop-app/api/src/services/core/telemetry-proxy-service.ts', 'packages/desktop-app/api/src/services/provider/model-proxy-token.ts', 'packages/desktop-app/api/src/services/task/task-email-relay-service.ts', 'packages/desktop-app/api/src/services/tool/shared/tool-git.ts', 'packages/desktop-app/electron/main.ts', 'packages/public-api/src/worker/team-access-catalog-shared.ts', 'packages/types/schema/api.openapi.yaml', 'packages/types/src/i18n/translations/en.ts', 'packages/types/src/social-links.ts')
 _ROLES = frozenset(('tool-git-author', 'reserved-websocket-fallback', 'telemetry-template-boundary', 'startup-log-template-boundary', 'schema-sender-email-pattern-example', 'schema-recipient-email-pattern-example', 'checkout-email-placeholder', 'public-support-question', 'public-support-billing', 'public-support-seat-upgrade', 'public-support-subscription-status', 'public-support-plan-change', 'public-tiktok-link', 'inline-message-content-id', 'synthetic-intro-message-id', 'public-github-ssh-host', 'default-local-user-sentinel', 'worker-api-key-identity-sentinel', 'gmail-send-as-endpoint', 'gmail-send-endpoint', 'local-provider-models-get-route', 'local-computer-metrics-get-route', 'legacy-release-api-path-check', 'runtime-manager-alias-template'))
+_WINDOWS_MAC_GUEST_ROLES = frozenset((
+    'schema-sender-email-pattern-example', 'schema-recipient-email-pattern-example',
+    'checkout-email-placeholder', 'public-support-question', 'public-support-billing',
+    'public-support-seat-upgrade', 'public-support-subscription-status',
+    'public-support-plan-change',
+))
 
 
 def _sha(value):
@@ -133,10 +139,15 @@ def _contexts(rule, member, platform):
             yield context, offset - 1, b"'" + match, kind
 
 
-def _member_matches(source_path, member, platform):
+def _member_matches(source_path, member, platform, role=None):
     if platform not in ('mac', 'win') or type(member) is not str:
         return False
     root = 'Contents/Resources/app.asar.unpacked/' if platform == 'mac' else 'resources/app.asar.unpacked/'
+    # These exact authored contexts were also observed in this Windows payload's
+    # Mac guest worker. Its name does not confer Mac-platform or other-role scope.
+    if (platform == 'win' and member == root +
+            'dist-electron/desktop-app/electron/customer-mac-guest-worker.js'):
+        return role in _WINDOWS_MAC_GUEST_ROLES
     if member in (root + 'dist-electron/desktop-app/electron/main.js',
                   root + 'dist-electron/desktop-app/standalone/mcp-stdio-server.bundle.js'):
         return True
@@ -165,7 +176,8 @@ class Provenance:
                             if rule['_snippet'] in blobs[rule['sourcePath']])
 
     def applies(self, member, platform):
-        return any(_member_matches(rule['sourcePath'], member, platform) for rule in self._rules)
+        return any(_member_matches(rule['sourcePath'], member, platform, rule['role'])
+                   for rule in self._rules)
 
     def prove(self, member, body, start, end, category, platform):
         if (not self.applies(member, platform)
@@ -176,7 +188,7 @@ class Provenance:
             return None
         digest = _sha(body[start:end])
         for rule in self._rules:
-            if (not _member_matches(rule['sourcePath'], member, platform)
+            if (not _member_matches(rule['sourcePath'], member, platform, rule['role'])
                     or rule['category'] != category):
                 continue
             for context, offset, match, kind in _contexts(rule, member, platform):
