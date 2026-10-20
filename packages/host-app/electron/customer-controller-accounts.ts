@@ -68,10 +68,14 @@ export function mountCustomerControllerAccounts(assertRuntime: () => void) {
       try {
         const accounts = ensure();
         const previous = accounts.list(owner.installationId).find(account => account.provider === 'codex');
-        if (previous) { await live(); return previous; }
         const command = await resolveCustomerCodexLoginCommand(app.getPath('home'), live, signal);
         credential = await loginCustomerCodex({ root: app.getPath('userData'), command, assertOwner: live, signal });
         await live();
+        if (previous) {
+          accounts.rotate(owner.installationId, previous.id, 'codex', credential);
+          await live();
+          return previous;
+        }
         return accounts.enroll(owner.installationId, 'codex', credential);
       } finally { pending = false; credential?.fill(0); }
     },

@@ -78,7 +78,7 @@ export function mountCustomerSetup(deps: {
       await assertScope(enrollment.owner);
       const assertLive = async () => { await assertScope(owner); await custody.assertLive(enrollment); };
       await installCustomerGuestLocalOwner({ enrollment, sshArgs, destination, signal, assertLive });
-      const setup = parseCustomerLocalDraft(await configuration.read());
+      const setup = await configuration.readReady();
       const window = deps.window();
       if (!window || window.isDestroyed()) throw new Error('Open local setup to finish installation');
       if (setup?.providers.length) {
@@ -174,7 +174,8 @@ export function mountCustomerSetup(deps: {
       throw new Error('Mac VM resource changes require native restart recovery');
     }
     if (fields.action === 'state') {
-      const draft = await configuration.read();
+      const saved = await configuration.readStatus();
+      const draft = saved?.draft ?? null;
       let current = await custody.current();
       let validation = current.vmId ? nativeValidation.get(current.vmId) : undefined;
       let result: CustomerLocalNativeValidation | undefined;
@@ -191,7 +192,8 @@ export function mountCustomerSetup(deps: {
       const vm = { ...current, runtime: deps.status(),
         ...(current.vmId && nativeGuidance.has(current.vmId) ? { guidedSteps: nativeGuidance.get(current.vmId) } : {}),
         ...(validation?.status ? { nativeValidation: validation.status } : {}) };
-      return { localSetupAvailable: true, configurationAvailable: true, detectedAccounts, draft, vm, platform };
+      return { localSetupAvailable: true, configurationAvailable: true, requiresConfigurationSave: saved?.requiresSave ?? false,
+        detectedAccounts, draft, vm, platform };
     }
     if (fields.action === 'detect-accounts') {
       const controller = new AbortController(); active.add(controller);
@@ -285,7 +287,7 @@ export function mountCustomerSetup(deps: {
     if (fields.action === 'activate-vm') {
       if (configurationSaving || vmOperationPending) throw new Error('Wait for the current VM operation to finish');
       // Reject an incomplete legacy draft before starting the VM or installing apps.
-      parseCustomerLocalDraft(await configuration.read());
+      await configuration.readReady();
       vmOperationPending = true;
       try { return await deps.startGuest(await custody.options()); }
       finally { vmOperationPending = false; }

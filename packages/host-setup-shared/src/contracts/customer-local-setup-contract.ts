@@ -120,6 +120,8 @@ export function parseCustomerWindowsApplicationBootstrap(value: unknown, sourceC
 export interface CustomerLocalSetupState {
   localSetupAvailable: true;
   configurationAvailable: boolean;
+  /** A historical draft is displayed as Codex recovery choices until explicitly saved. */
+  requiresConfigurationSave?: boolean;
   providerChoicesEditable?: boolean;
   platform: { supported: true; os: 'mac'; vmEngine: 'tart' } |
     { supported: true; os: 'windows'; vmEngine: 'virtualbox-whp'; preparation: 'ready' | 'enable-virtualization' | 'enable-windows-feature' | 'restart-windows' } |

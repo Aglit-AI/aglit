@@ -1,6 +1,6 @@
 import { CustomerVmResourceSettings } from './CustomerVmResourceSettings';
 import { useEffect, useRef, useState } from 'react';
-import { PROVIDER_MODELS } from '@aglit-ai/types';
+import { PROVIDER_MODELS, getDefaultModel } from '@aglit-ai/types';
 import { customerLocalProviders } from '../contracts/customer-local-setup-contract';
 import { getCustomerLocalSetupBridge, type CustomerLocalDraft, type CustomerLocalSetupState } from './customerSetupBridge';
 
@@ -60,7 +60,7 @@ export function CustomerLocalSetupPage({ embedded = false }: { embedded?: boolea
       setDraft(current => {
         const primaryProvider = current.primaryProvider && available.includes(current.primaryProvider) ? current.primaryProvider : available[0] ?? null;
         return { ...current, providers: available, primaryProvider,
-          model: primaryProvider ? current.model ?? PROVIDER_MODELS[primaryProvider][0]?.id ?? null : null };
+          model: primaryProvider ? current.model ?? getDefaultModel(primaryProvider)?.id ?? null : null };
       });
     })().catch(() => {
       if (!cancelled) setError('We couldn’t check your AI accounts. You can still set up your mini computer and check again later.');
@@ -134,7 +134,8 @@ export function CustomerLocalSetupPage({ embedded = false }: { embedded?: boolea
     PROVIDER_MODELS[draft.primaryProvider].some(model => model.id === draft.model);
   const codexDetection = state?.detectedAccounts.find(account => account.provider === 'codex');
   const models = draft.primaryProvider ? PROVIDER_MODELS[draft.primaryProvider].map(model => model.id) : [];
-  const currentStep = state?.vm.state === 'enrolled' ? state.vm.configuration ? 2 : 1 : 0;
+  const requiresConfigurationSave = state?.requiresConfigurationSave === true;
+  const currentStep = state?.vm.state === 'enrolled' ? requiresConfigurationSave ? 1 : state.vm.configuration ? 2 : 1 : 0;
   const lastAvailableStep = state?.vm.state === 'enrolled'
     ? state.draft || state.vm.configuration ? 2 : 1 : currentStep;
   const step = selectedStep !== null && selectedStep <= lastAvailableStep
@@ -227,8 +228,8 @@ export function CustomerLocalSetupPage({ embedded = false }: { embedded?: boolea
             </ol>
             {state.vm.runtime?.state === 'stopped' && <button className={button} disabled={busy} onClick={() => bridge && void run('Opening your mini computer…', () => bridge.openVmSetup())}>Open mini computer</button>}
           </div> : <p>Aglit will install the apps your AI needs inside your mini computer.</p>}
-          {!draftComplete && <p role="alert">Connect Codex and choose a model in the previous step before finishing setup.</p>}
-          <button className={primaryButton} disabled={busy || !draftComplete || state.vm.runtime?.state === 'ready'}
+          {(!draftComplete || requiresConfigurationSave) && <p role="alert">Review and save your Codex choices in the previous step before finishing setup.</p>}
+          <button className={primaryButton} disabled={busy || !draftComplete || requiresConfigurationSave || state.vm.runtime?.state === 'ready'}
             onClick={() => bridge && void run('Setting up apps…', () => bridge.activateVm())}>{waitingForWindowsCodex ? 'Retry setup' : 'Finish setup'}</button>
           {state.vm.runtime?.state !== 'stopped' && <button className={`${button} ml-3`} disabled={stopping}
             onClick={() => void stop()}>{stopping ? 'Stopping…' : 'Stop setup'}</button>}
@@ -256,17 +257,20 @@ export function CustomerLocalSetupPage({ embedded = false }: { embedded?: boolea
       <section hidden={step !== 1} className="space-y-4 rounded-xl border border-neutral-200 bg-white p-5" aria-label="Connect Codex">
         <h2 className="text-lg font-semibold">Connect Codex</h2>
         <p className="text-sm text-neutral-600">Use your ChatGPT / Codex account for your AI and browser control inside your mini computer.</p>
+        {requiresConfigurationSave && <p role="status" className="text-sm text-neutral-600">Review your Codex account and model, then choose Continue to update your saved setup.</p>}
         {codexDetection?.status !== 'available' && <div className="space-y-2 text-sm text-neutral-600" role="status">
           <p>{codexDetection?.status === 'unavailable' ? 'Aglit couldn’t use the default Codex login on this computer.' : 'No Codex login was detected on this computer.'}</p>
-          {state?.platform.os === 'mac' && bridge?.connectProvider ? <>
-            <p>Choose Sign in with ChatGPT and finish the OpenAI sign-in in your browser. The official Codex app must be installed in Applications on this computer.</p>
-            <button className={primaryButton} disabled={busy || !editable} onClick={() => void run('Signing in to Codex…', async () => {
-              await bridge.connectProvider!({ provider: 'codex', source: 'new-login' });
-              if (live.current) setDraft(current => ({ ...current, providers: [...customerLocalProviders], primaryProvider: 'codex',
-                model: current.primaryProvider === 'codex' ? current.model ?? PROVIDER_MODELS.codex[0]?.id ?? null : PROVIDER_MODELS.codex[0]?.id ?? null }));
-            })}>Sign in with ChatGPT</button>
-          </> : <p>Open Codex on this computer and sign in with ChatGPT, then return here and choose Detect Codex again.</p>}
+          {state?.platform.os !== 'mac' && <p>Open Codex on this computer and sign in with ChatGPT, then return here and choose Detect Codex again.</p>}
           <p>If you already signed in on this computer, Aglit can reuse the default Codex login. Custom login locations and API keys aren’t supported.</p>
+        </div>}
+        {state?.platform.os === 'mac' && bridge?.connectProvider && <div className="space-y-2 text-sm text-neutral-600">
+          <p>Sign in with ChatGPT to connect a new account or replace an expired login. Finish the OpenAI sign-in in your browser. The official Codex app must be installed in Applications on this computer.</p>
+          <button className={primaryButton} disabled={busy || !editable} onClick={() => void run('Signing in to Codex…', async () => {
+            await bridge.connectProvider!({ provider: 'codex', source: 'new-login' });
+            if (live.current) setDraft(current => ({ ...current, providers: [...customerLocalProviders], primaryProvider: 'codex',
+              model: current.primaryProvider === 'codex' && PROVIDER_MODELS.codex.some(model => model.id === current.model)
+                ? current.model : getDefaultModel('codex')?.id ?? null }));
+          })}>Sign in with ChatGPT</button>
         </div>}
         <button className={button} disabled={!bridge || busy} onClick={() => bridge && void run('Detecting Codex…', () => bridge.detectAccounts())}>Detect Codex again</button>
         <p className="text-sm text-neutral-600">Aglit asks before copying your selected login over the mini computer’s secure connection. You’ll approve browser access inside the mini computer.</p>
@@ -279,7 +283,7 @@ export function CustomerLocalSetupPage({ embedded = false }: { embedded?: boolea
                   const selected = event.target.checked ? [...current.providers, provider.id] : current.providers.filter(id => id !== provider.id);
                   const primaryProvider = current.primaryProvider && selected.includes(current.primaryProvider) ? current.primaryProvider : selected[0] ?? null;
                   return { ...current, providers: selected, primaryProvider,
-                    model: primaryProvider === current.primaryProvider ? current.model : primaryProvider ? PROVIDER_MODELS[primaryProvider][0]?.id ?? null : null };
+                    model: primaryProvider === current.primaryProvider ? current.model : primaryProvider ? getDefaultModel(primaryProvider)?.id ?? null : null };
                 })} />
               {provider.label} · {detected?.status === 'available' ? 'Detected' : detected?.status === 'unavailable' ? 'Detection unavailable' : 'Not detected'}
             </label>;

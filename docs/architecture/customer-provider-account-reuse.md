@@ -5,7 +5,11 @@ Connect Codex and Finish setup. New customer setup supports ChatGPT / Codex only
 The shared native setup contract owns the supported provider list; the chooser,
 metadata discovery, native import and draft admission consume that list.
 A valid Codex account selection and model are required before saving or activating
-setup. Older empty drafts remain readable so their owner can connect Codex.
+setup. A separate closed v1 storage reader accepts historical multi-provider,
+non-Codex and empty drafts, then displays Codex recovery choices. A selected Codex
+account keeps a currently valid Codex model, or receives the canonical default;
+non-Codex-only choices return to Connect Codex. The original stored record stays
+unchanged until an explicit save, and activation rejects unsaved recovery choices.
 Aglit sign-in and Anywhere Access remain optional after guest setup.
 
 Discovery reads metadata from fixed supported CLI locations and exact default
@@ -15,16 +19,24 @@ provider logins. Provider secrets stay out of renderer state and progress record
 
 On Mac, **Sign in with ChatGPT** requests native confirmation before opening the
 official browser login. The host verifies the installed official Codex app and
-its fixed native CLI with OpenAI's signing identity. It runs only `login` and
+its fixed native CLI with OpenAI's signing identity. The action stays available
+while stopped even when default-file metadata or a prior vault record exists.
+It runs only `login` and
 `login status` with a private temporary home, ChatGPT authentication and file
 credential storage, then seals the normalized OAuth record in the existing
-OS-owned vault and removes the temporary files. Existing Codex credentials and
+OS-owned vault and removes the temporary files. A successful explicit re-login
+rotates an existing vault record while retaining its account ID; the prior record
+is retained until browser sign-in succeeds. Existing default Codex credentials and
 configuration stay in place. Closing setup, cancelling sign-in, owner changes or
 the bounded deadline cancels the exact login child. The host ships no Codex CLI
 and starts no inference process. If the official app is absent, setup requests
 its installation in Applications. Windows continues to reuse its default local
 Codex login. [Official Codex authentication](https://learn.chatgpt.com/docs/auth)
 defines the browser login and `cli_auth_credentials_store` behavior.
+
+Replacing credentials already seeded into a guest still requires the native
+guest-copy refresh/rotation protocol and actual guest acceptance. Host-vault
+rotation alone does not prove that an existing guest adopted the new login.
 
 ```mermaid
 sequenceDiagram

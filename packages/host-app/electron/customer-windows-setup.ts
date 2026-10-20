@@ -94,10 +94,10 @@ export function createCustomerWindowsSetup(deps:CustomerWindowsSetupDependencies
         ...('runtime' in saved&&(saved.runtime==='running'||saved.runtime==='stopped')?{guestPower:saved.runtime,runtime:{state:saved.runtime==='stopped'?'stopped' as const:configuration?.state==='installed'||configuration?.state==='ready'?'ready' as const:'starting' as const}}:{}),...(configuration?{configuration}: {})};
       return {platform,engine,vm,configurationAvailable:typeof deps.configureGuest==='function',providerChoicesEditable:!operation&&(!configuration||(configuration.state==='installed'&&!configuration.agentId))};
     },
-    saveChoices:(next:CustomerLocalDraft,current:CustomerLocalDraft|null,save:()=>Promise<CustomerLocalDraft>) => exclusive(async () => {
+    saveChoices:(next:CustomerLocalDraft,current:CustomerLocalDraft|null,save:()=>Promise<unknown>,recoveryRequired=false) => exclusive(async () => {
       next=parseCustomerLocalDraft(next);current=current?parseCustomerLocalDraft(current,{allowIncomplete:true}):null;
       const canonical=(draft:CustomerLocalDraft)=>JSON.stringify([draft.employeeName,[...draft.providers].sort(),draft.primaryProvider,draft.model,draft.systemPrompt]);
-      if(current&&canonical(next)===canonical(current))return current;
+      if(!recoveryRequired&&current&&canonical(next)===canonical(current))return current;
       const saved=await custody.savedState();
       if(saved.state==='setup'){
         const checkpoint=await runtime.activationCheckpoint();

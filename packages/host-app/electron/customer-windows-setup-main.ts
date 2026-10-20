@@ -59,7 +59,7 @@ export function mountCustomerWindowsFirstPartySetup(deps: {
   setup = createCustomerWindowsSetup({
     profile: app.getPath('userData'), assertRuntime, protectedStorage: safeStorage, accounts,
     prepareGuest: async (connection, signal) => {
-      const draft = await choices.read();
+      const draft = await choices.readReady();
       assertWindow();
       parseCustomerLocalDraft(draft);
       if (!draft?.primaryProvider || !draft.model) throw new Error('Connect Codex and choose a model before finishing setup');
@@ -76,7 +76,7 @@ export function mountCustomerWindowsFirstPartySetup(deps: {
       }
     },
     configureGuest: async (connection, signal) => {
-      const draft = await choices.read();
+      const draft = await choices.readReady();
       assertWindow();
       parseCustomerLocalDraft(draft);
       if (!draft?.primaryProvider || !draft.model) throw new Error('Connect Codex and choose a model before finishing setup');
@@ -153,7 +153,8 @@ export function mountCustomerWindowsFirstPartySetup(deps: {
     if (fields.action === 'stop-for-resources') { const state = await setup.stopForResources(deps.onGuestDisconnected); assertWindow(); return state; }
     if (fields.action === 'state') {
       let state = await setup.getState();
-      const draft = await choices.read();
+      const saved = await choices.readStatus();
+      const draft = saved?.draft ?? null;
       const epoch = validationEpoch;
       if (validationVmId && state.vm.vmId !== validationVmId) { nativeValidation = undefined; validationVmId = undefined; }
       if (state.vm.state === 'enrolled' && state.vm.vmId && (state.vm.configuration?.agentId || validationVmId === state.vm.vmId)) {
@@ -164,13 +165,13 @@ export function mountCustomerWindowsFirstPartySetup(deps: {
       state = await setup.getState();
       assertWindow();
       const visibleValidation = epoch === validationEpoch && validationVmId === state.vm.vmId ? nativeValidation : undefined;
-      return { ...state, localSetupAvailable: true, detectedAccounts, draft,
+      return { ...state, localSetupAvailable: true, requiresConfigurationSave: saved?.requiresSave ?? false, detectedAccounts, draft,
         vm: { ...state.vm, ...(visibleValidation ? { nativeValidation: visibleValidation } : {}) } };
     }
     if (fields.action === 'save') {
       const next = parseCustomerLocalDraft(fields.input);
-      const current = await choices.read();
-      return setup.saveChoices(next, current, async () => { assertWindow(); return choices.save(next); });
+      const current = await choices.readStatus();
+      return setup.saveChoices(next, current?.draft ?? null, async () => { assertWindow(); return choices.save(next); }, current?.requiresSave ?? false);
     }
     if (fields.action === 'check-native-setup') {
       const current = await setup.getState();
@@ -188,7 +189,7 @@ export function mountCustomerWindowsFirstPartySetup(deps: {
     if (fields.action === 'open-vm-setup') return setup.openVm();
     if (fields.action === 'enroll-windows-vm') { validationEpoch++; nativeValidation = undefined; validationVmId = undefined; return setup.enrollVm(); }
     if (fields.action === 'activate-vm') {
-      parseCustomerLocalDraft(await choices.read());
+      await choices.readReady();
       validationEpoch++; nativeValidation = undefined; validationVmId = undefined;
       const result=await setup.activateVm();const state=await setup.getState();assertWindow();
       if(deps.onGuestReady&&['installed','ready'].includes(state.vm.configuration?.state??''))await deps.onGuestReady(await(await setup.getConnection()).openProductUi());
