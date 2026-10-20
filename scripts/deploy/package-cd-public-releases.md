@@ -50,9 +50,10 @@ The workflow independently inspects the downloaded bytes before any public write
 Each package has a separate public canary repository:
 `Aglit-AI/desktop-app-release-canary` and `Aglit-AI/host-app-release-canary`.
 The existing stable repositories remain unchanged. Run one `pnpm run build`,
-then `pnpm run deploy:canary`, then `pnpm run deploy` from the same checkout.
-A serial queue uses stages `["canary", "default"]`; both stages verify the same
-saved source/version/platform and payload hashes without rebuilding. Direct
+then `pnpm run deploy:canary`, `pnpm run deploy:verify-canary`, `pnpm run deploy`,
+and `pnpm run deploy:verify-production` from the same checkout. A serial queue uses
+stages `["canary", "verify-canary", "default", "verify-production"]`; all four stages use the same saved build,
+verifying its source/version/platform and payload hashes without rebuilding. Direct
 `release:github` calls accept `--channel canary|stable`, defaulting to stable.
 
 Canary candidates have a closed `canary-candidate-<package>-<platform>-<uuid>`
@@ -69,5 +70,32 @@ Agle squad client processes select their package's exact canary repository with
 Only that exact URL or the package's stable URL is accepted, and an absent value
 selects stable. Invalid values fail the update check rather than fall back to
 another channel. Clients keep their existing five-minute checks and update
-application safeguards. This source change does not configure clients or publish
-any release; the operator owns enabling the canary URL and advancing the stage.
+application safeguards. This source change does not configure clients, activate the native queue or publish
+any release. Once channels and required stages are configured, the queue advances
+automatically after their checks pass, unless progression is explicitly disabled.
+
+## Required native cohort verification
+
+The verification aliases validate the same saved source/version/platform/policy
+and payload hashes before invoking the real package cohort collector with that
+absolute build receipt. They do not build or publish. Canary verification must
+succeed before stable publication; production verification confirms the same
+release reached demo devices and their actual tools run successfully. A failed
+required command stops the remaining stages. After inspection, a retry resumes
+that failed stage on the same artifact without rebuilding or replaying completed
+publications.
+
+Every device matching the built OS is required: canary Mac is Agle, Mike and Miki;
+canary Windows is Eglit; production Mac is Milly and Brian; production Windows is
+Iris. Unknown/offline members, missing native provenance, incomplete update
+identity or missing genuine tool execution proof fail the stage. Public receipt
+metadata, healthy HTTP or a successful source check alone cannot satisfy it.
+The collector's private per-channel result lives outside the immutable build
+receipt in `.deploy-state/<package>-<channel>-verification.json`.
+
+This first command contract covers native Desktop/Host packages. Unsupported
+current-native Windows transport or Host runtime provenance explicitly fails,
+rather than claiming green verification. Service rollout identity must remain
+separate from native client identity when service packages gain their own
+verification commands; a backend source is not a client's source. No service
+framework, old deployment dispatch or always-successful placeholder is introduced.
