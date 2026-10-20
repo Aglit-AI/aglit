@@ -15,7 +15,7 @@ const need = c.need;
 function cli(argv) {
   const result = { mode: 'plan' }; const seen = new Set();
   for (let at = 0; at < argv.length; at++) {
-    const key = argv[at]; need(['--input','--plan','--stage','--publish'].includes(key) && !seen.has(key)); seen.add(key);
+    const key = argv[at]; need(['--input','--plan','--local-stage','--stage','--publish'].includes(key) && !seen.has(key)); seen.add(key);
     if (key === '--input') { result.input = argv[++at]; need(typeof result.input === 'string' && path.isAbsolute(result.input) && !/[\0\r\n]/.test(result.input)); }
     else { need(!seen.has('mode')); seen.add('mode'); result.mode = key.slice(2); }
   }
@@ -28,7 +28,7 @@ function rawFile(custody,item) {
 }
 async function publish(options) {
   need(options && typeof options==='object' && !Array.isArray(options) && Object.keys(options).sort().join(',')==='input,mode' &&
-    ['plan','stage','publish'].includes(options.mode) && typeof options.input==='string' && path.isAbsolute(options.input) && !/[\0\r\n]/.test(options.input));
+    ['plan','local-stage','stage','publish'].includes(options.mode) && typeof options.input==='string' && path.isAbsolute(options.input) && !/[\0\r\n]/.test(options.input));
   need(process.platform==='darwin' && process.arch==='arm64' && process.getuid()>0);
   const custody=new c.Custody(); let output;
   try {
@@ -101,7 +101,7 @@ async function publish(options) {
     c.validate(catalog,catalogSchema,0,catalogSchema);
     const catalogRaw=Buffer.from(JSON.stringify(catalog,null,2)+'\n'),catalogSha256=c.sha(catalogRaw);
     const parts=[];const whole=createHash('sha256');
-    const storage=options.mode==='plan'?null:await require('./customer-factory-github.cjs').customerFactoryStorage(material.archive.sha256);
+    const storage=['plan','local-stage'].includes(options.mode)?null:await require('./customer-factory-github.cjs').customerFactoryStorage(material.archive.sha256);
     for(let at=0;at<archive.size;at+=PART_BYTES){
       const bytes=Buffer.alloc(Math.min(PART_BYTES,archive.size-at));let read=0;
       while(read<bytes.length){const count=fs.readSync(archive.fd,bytes,read,bytes.length-read,at+read);need(count>0);read+=count;}
@@ -114,7 +114,7 @@ async function publish(options) {
     const manifest=parsePublication({kind:'aglit-customer-mac-factory-publication-v1',archiveSha256:material.archive.sha256,archiveBytes:archive.size,catalogSha256,checkpointSha256,partBytes:PART_BYTES,parts},material.archive.sha256);
     if(options.mode==='plan')return{kind:'aglit-customer-mac-factory-publication-plan-v1',state:'native-qualified-inputs-admitted',archiveSha256:material.archive.sha256,archiveBytes:archive.size,catalogSha256,checkpointSha256,parts:parts.length,published:false};
     const manifestRaw=Buffer.from(JSON.stringify(manifest)+'\n');
-    output=path.join(base,'customer-factory-publication-'+randomUUID());fs.mkdirSync(output,{mode:0o700});custody.directory(output,true);
+    output=path.join(base,(options.mode==='local-stage'?'customer-factory-local-stage-':'customer-factory-publication-')+randomUUID());fs.mkdirSync(output,{mode:0o700});custody.directory(output,true);
     const write=(leaf,bytes,mode=0o600)=>{
       const file=path.join(output,leaf),content=Buffer.isBuffer(bytes)?bytes:Buffer.from(bytes);
       const fd=fs.openSync(file,fs.constants.O_WRONLY|fs.constants.O_CREAT|fs.constants.O_EXCL|fs.constants.O_NOFOLLOW,mode);
@@ -127,6 +127,18 @@ async function publish(options) {
       const helper=helpers[index],bytes=rawFile(custody,helper.item);write(helper.name,bytes,0o700);bundle[prefix+'Sha256']=helper.sha256;bundle[prefix+'Bytes']=bytes.length;
     }
     c.validate(bundle,bundleSchema,0,bundleSchema);write('customer-mac-factory-bundle.json',JSON.stringify(bundle,null,2)+'\n');write('manifest.json',manifestRaw);
+    if(options.mode==='local-stage'){
+      // A new APFS clone preserves the actual qualified archive without a large
+      // second allocation or a fallback copy. Original inputs remain untouched.
+      const localArchive=path.join(output,'factory.tvm');nativeAdmission();custody.stable();
+      fs.copyFileSync(archive.file,localArchive,fs.constants.COPYFILE_EXCL|fs.constants.COPYFILE_FICLONE_FORCE);
+      fs.chmodSync(localArchive,0o600);
+      const copied=custody.file(localArchive,68719476736,true);
+      need(copied.size===archive.size&&custody.hash(copied)===material.archive.sha256);
+      const sync=fs.openSync(localArchive,fs.constants.O_RDWR|fs.constants.O_NOFOLLOW);
+      try{const a=fs.fstatSync(sync),b=fs.fstatSync(copied.fd);need(a.dev===b.dev&&a.ino===b.ino);fs.fsyncSync(sync);}finally{fs.closeSync(sync);}
+      custody.stable();nativeAdmission();
+    }
     if(options.mode==='publish'){
       nativeAdmission();const key=publicationPrefix(material.archive.sha256)+'/manifest.json';await storage.create(key,manifestRaw,'application/json');
       const observed=await storage.get(key);need(observed && observed.equals(manifestRaw));custody.stable();
@@ -138,7 +150,7 @@ async function publish(options) {
       finally{await reader.cancel().catch(()=>undefined);reader.releaseLock();}
       need(count===archive.size && digest.digest('hex')===material.archive.sha256);nativeAdmission();
     }
-    const receipt={kind:'aglit-customer-mac-factory-publication-receipt-v1',state:options.mode==='publish'?'published-https-bytes-verified':'private-parts-verified',sourceCommit:source,archiveSha256:material.archive.sha256,archiveBytes:archive.size,catalogSha256,checkpointSha256,parts:parts.length,published:options.mode==='publish',publicArchiveUrl:options.mode==='publish'?catalog.archive.url:null,outputDirectory:output};
+    const receipt={kind:'aglit-customer-mac-factory-publication-receipt-v1',state:options.mode==='publish'?'published-https-bytes-verified':options.mode==='local-stage'?'local-qualified-bundle-prepared':'private-parts-verified',sourceCommit:source,archiveSha256:material.archive.sha256,archiveBytes:archive.size,catalogSha256,checkpointSha256,parts:parts.length,published:options.mode==='publish',publicArchiveUrl:options.mode==='publish'?catalog.archive.url:null,outputDirectory:output};
     write('publication-receipt.json',JSON.stringify(receipt,null,2)+'\n');custody.sync(output);return receipt;
   } finally { custody.close(); }
 }

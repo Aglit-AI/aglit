@@ -10,7 +10,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { isIP } from 'node:net';
 import { promisify } from 'node:util';
-import { dialog, shell, safeStorage } from 'electron';
+import { dialog, shell, safeStorage, type BrowserWindow } from 'electron';
 import type { FileStorageManager } from '../../host-setup-shared/src/contracts/customer-host-record-storage';
 import { parseCustomerLocalOsPrincipal, sameLocalOsIdentity, sameLocalOsSession, type CustomerLocalOsPrincipal } from './customer-local-os-owner';
 import { readNativePhysicalHostBinding } from '../../host-setup-shared/src/native/local-host-hardware';
@@ -322,6 +322,22 @@ export class CustomerMacGuestCustody implements NativeCustomerGuestCustody {
       const created = await this.factory.create();
       if (!await this.ensureFactoryEnrollment()) throw new Error('Original factory desktop requires native runtime handoff');
       return created;
+    } finally { this.busy = false; this.activeScope = undefined; }
+  }
+  async chooseDownloadedFactory(parent: BrowserWindow): Promise<{ selected: boolean }> {
+    const owner = await this.owner();
+    if (this.closed || this.busy || this.pendingVm || this.setupOpening ||
+        await this.deps.storage.get<unknown>('customer-native-guest-enrollments', 'current') ||
+        await this.deps.storage.get<unknown>(namespace, 'current'))
+      throw new Error('Choose the setup image before starting mini computer setup');
+    this.busy = true;
+    try {
+      const host = await readNativePhysicalHostBinding(this.deps.profile);
+      this.activeScope = () => this.scope(owner, host);
+      await this.verifyPublisher(true);
+      const selected = await this.factory.chooseDownloadedArchive(parent);
+      await this.scope(owner, host);
+      return selected;
     } finally { this.busy = false; this.activeScope = undefined; }
   }
   private async restore(vmId: string) {
