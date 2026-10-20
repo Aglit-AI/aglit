@@ -42,6 +42,11 @@ the original running supervisor; it does not use the Host installer or restart
 the VM. A whole native baseline update and a compatible code delta are separate
 delivery operations.
 
+Supervised Mac Desktop ZIP downloads reuse verified cached bytes through the
+existing differential downloader. See [ZIP delta behavior and acceptance](README-public-desktop-deltas.md)
+for cache, full-download fallback and platform limits. Native promotion still
+requires the complete reconstructed archive and its original signature gates.
+
 Continuous builds use `major.minor.(basePatch + ancestorCommitCount)` from their
 frozen Git source. Both platforms derive the same version without editing tracked
 marketing versions or allocating a clock-based build number. Native builds require full Git history. The publisher verifies the same count
