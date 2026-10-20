@@ -3,7 +3,106 @@
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
+const { randomUUID } = require('node:crypto');
 const { execFileSync } = require('node:child_process');
+const macHostInputPaths = new Set([
+  'AGLIT_CUSTOMER_GUEST_BASELINE_MANIFEST', 'AGLIT_CUSTOMER_FLEET_PUBLIC_KEYS',
+  'AGLIT_CUSTOMER_MAC_FACTORY_BUNDLE_MANIFEST', 'AGLIT_CUSTOMER_RESTORE_HELPER_MANIFEST',
+  'AGLIT_CUSTOMER_GUEST_RELEASE_TRUST',
+]);
+function validateMacHostSetting(key, value) {
+  if (typeof value !== 'string' || value.length > 32768 || /[\0\r\n]/.test(value)) throw Error('Invalid public Mac Host setting');
+  if (macHostInputPaths.has(key)) {
+    if (value.length > 4096 || !path.isAbsolute(value) || path.resolve(value) !== value) throw Error('Invalid public Mac Host input path');
+  } else if (key === 'APPLE_NOTARY_PROFILE') {
+    if (!/^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/.test(value)) throw Error('Invalid public Mac Host notary profile name');
+  } else if (key === 'CSC_NAME') {
+    if (!['Aglit AI, Inc. (8DVJD3J343)', 'Developer ID Application: Aglit AI, Inc. (8DVJD3J343)'].includes(value)) throw Error('Invalid public Mac Host signer name');
+  } else throw Error('Unsupported public Mac Host setting');
+}
+function addCallerMacHostSettings(environment) {
+  for (const key of [...macHostInputPaths, 'APPLE_NOTARY_PROFILE', 'CSC_NAME']) {
+    const value = process.env[key];
+    if (value === undefined) continue;
+    validateMacHostSetting(key, value);
+    if (Object.hasOwn(environment, key) && environment[key] !== value) throw Error('Caller Mac Host setting conflicts with the retained definition; preserve it for inspection');
+    environment[key] = value;
+  }
+  return environment;
+}
+const stamp = stat => [stat.dev, stat.ino, stat.uid, stat.mode, stat.nlink, stat.size, stat.mtimeMs, stat.ctimeMs].join(':');
+function stoppedMacAgent(domain, label) {
+  try { execFileSync('/bin/launchctl', ['print', `${domain}/${label}`], { stdio: 'ignore', timeout: 10000 }); }
+  catch (error) {
+    if (!error.error && error.status === 113 && !error.signal) return;
+    throw Error('Package CD registration state unavailable; preserve its existing definition');
+  }
+  throw Error('Package CD is already installed; stop its registration and drain its current work before replacing its definition');
+}
+/** Read only the fixed stopped installer definition. Never execute its argv,
+ * source shell configuration, or read the files named by public input paths. */
+function previousMacEnvironment(plist, label, file, config) {
+  const environment = { PATH: process.env.PATH || '' };
+  const parent = fs.lstatSync(path.dirname(plist));
+  const verifyParent = () => {
+    const current = fs.lstatSync(path.dirname(plist));
+    if (!current.isDirectory() || current.isSymbolicLink() || current.uid !== process.getuid() || (current.mode & 0o022) ||
+        current.dev !== parent.dev || current.ino !== parent.ino || fs.realpathSync(path.dirname(plist)) !== path.dirname(plist)) throw Error('Owned canonical LaunchAgents directory required');
+  };
+  verifyParent();
+  let named;
+  try { named = fs.lstatSync(plist); }
+  catch (error) {
+    if (error.code !== 'ENOENT') throw Error('Existing Package CD definition unavailable');
+    return { environment: addCallerMacHostSettings(environment), verify() {
+      verifyParent();
+      try { fs.lstatSync(plist); }
+      catch (error) { if (error.code === 'ENOENT') return; throw Error('Package CD definition state unavailable'); }
+      throw Error('Package CD definition appeared during installation');
+    }, close() {} };
+  }
+  let descriptor;
+  try {
+    if (!named.isFile() || named.isSymbolicLink() || named.nlink !== 1 || named.uid !== process.getuid() ||
+        (named.mode & 0o022) || named.size < 1 || named.size > 65536 || fs.realpathSync(plist) !== plist || fs.realpathSync(file) !== file) throw Error('custody');
+    descriptor = fs.openSync(plist, fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW);
+    const verify = () => {
+      try {
+        verifyParent();
+        if (stamp(fs.fstatSync(descriptor)) === stamp(named) && stamp(fs.lstatSync(plist)) === stamp(named) && fs.realpathSync(plist) === plist) return;
+      } catch {}
+      throw Error('Existing Package CD definition changed');
+    };
+    verify();
+    const buffer = Buffer.alloc(65537), count = fs.readSync(descriptor, buffer, 0, buffer.length, 0);
+    if (count !== named.size) throw Error('size');
+    const bytes = buffer.subarray(0, count);
+    const previous = JSON.parse(execFileSync('/usr/bin/plutil', ['-convert', 'json', '-o', '-', '-'], { input: bytes, encoding: 'utf8', stdio: ['pipe', 'pipe', 'pipe'], timeout: 10000, maxBuffer: 131072 }));
+    verify();
+    const keys = ['Label', 'ProgramArguments', 'StartInterval', 'RunAtLoad', 'WorkingDirectory', 'EnvironmentVariables', 'StandardOutPath', 'StandardErrorPath'];
+    const args = previous?.ProgramArguments, cwd = previous?.WorkingDirectory, log = path.join(config.stateDirectory, 'runner.log');
+    if (!previous || Array.isArray(previous) || Object.keys(previous).length !== keys.length || Object.keys(previous).some(key => !keys.includes(key)) ||
+        previous.Label !== label || !Number.isInteger(previous.StartInterval) || previous.StartInterval < 15 || previous.StartInterval > 3600 || previous.RunAtLoad !== true ||
+        typeof cwd !== 'string' || !path.isAbsolute(cwd) || path.resolve(cwd) !== cwd ||
+        !Array.isArray(args) || args.length !== 4 || args.some(value => typeof value !== 'string' || /[\0\r\n]/.test(value)) ||
+        !path.isAbsolute(args[0]) || args[1] !== path.join(cwd, 'packages/pipeline-app/scripts/package-cd.cjs') ||
+        args[2] !== '--config' || args[3] !== file || fs.realpathSync(args[3]) !== file ||
+        previous.StandardOutPath !== log || previous.StandardErrorPath !== log ||
+        !previous.EnvironmentVariables || Array.isArray(previous.EnvironmentVariables) || typeof previous.EnvironmentVariables !== 'object') throw Error('binding');
+    for (const [key, value] of Object.entries(previous.EnvironmentVariables)) {
+      if (typeof value !== 'string' || value.length > 32768 || /[\0\r\n]/.test(value)) throw Error('environment');
+      if (key === 'PATH') continue; // The current caller PATH remains authoritative.
+      if (key === 'AGLIT_PACKAGE_CD_BYPASS_MEMORY_LIMITS') {
+        if (!['0', '1'].includes(value)) throw Error('environment');
+      } else validateMacHostSetting(key, value);
+      environment[key] = value;
+    }
+    return { environment: addCallerMacHostSettings(environment), verify, close() { fs.closeSync(descriptor); } };
+  } catch {
+    if (descriptor !== undefined) fs.closeSync(descriptor);
+    throw Error('Existing Package CD definition, config binding or public environment is unsupported; preserve it for inspection');
+  }
+}
 // Only static PowerShell reaches EncodedCommand; paths and environment arrive as data.
 const windowsInstaller = String.raw`
 $ErrorActionPreference = 'Stop'
@@ -81,23 +180,30 @@ const xml = value => String(value).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<'
 if (process.platform === 'darwin') {
   execFileSync('pnpm', ['--version'], { stdio: 'ignore', timeout: 20000 });
   const label = 'ai.aglit.package-cd', domain = `gui/${process.getuid()}`;
-  try { execFileSync('launchctl', ['print', `${domain}/${label}`], { stdio: 'ignore' }); throw Error('Package CD is already installed; keep its source path or stop it before replacing its definition'); }
-  catch (error) { if (error.status === undefined) throw error; }
-  fs.mkdirSync(config.stateDirectory, { recursive: true, mode: 0o700 });
+  stoppedMacAgent(domain, label);
   const directory = path.join(os.homedir(), 'Library/LaunchAgents');
   fs.mkdirSync(directory, { recursive: true });
   const plist = path.join(directory, `${label}.plist`);
   const log = path.join(config.stateDirectory, 'runner.log');
+  const previous = previousMacEnvironment(plist, label, file, config);
+  const temporary = `${plist}.${process.pid}.${randomUUID()}.tmp`;
+  try {
+  fs.mkdirSync(config.stateDirectory, { recursive: true, mode: 0o700 });
   const body = `<?xml version="1.0" encoding="UTF-8"?>\n<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">\n<plist version="1.0"><dict>
 <key>Label</key><string>${label}</string>
 <key>ProgramArguments</key><array>${[process.execPath, runner, '--config', file].map(arg => `<string>${xml(arg)}</string>`).join('')}</array>
 <key>StartInterval</key><integer>${config.intervalSeconds}</integer><key>RunAtLoad</key><true/>
 <key>WorkingDirectory</key><string>${xml(path.resolve(__dirname, '../../..'))}</string>
-<key>EnvironmentVariables</key><dict><key>PATH</key><string>${xml(process.env.PATH || '')}</string></dict>
+<key>EnvironmentVariables</key><dict>${Object.entries(previous.environment).map(([key, value]) => `<key>${xml(key)}</key><string>${xml(value)}</string>`).join('')}</dict>
 <key>StandardOutPath</key><string>${xml(log)}</string><key>StandardErrorPath</key><string>${xml(log)}</string>
 </dict></plist>\n`;
-  fs.writeFileSync(plist, body, { mode: 0o600 });
-  execFileSync('plutil', ['-lint', plist], { stdio: 'inherit' });
+  fs.writeFileSync(temporary, body, { flag: 'wx', mode: 0o600 });
+  try { execFileSync('/usr/bin/plutil', ['-lint', temporary], { stdio: 'ignore', timeout: 10000 }); }
+  catch { throw Error('Package CD replacement definition failed validation; existing definition preserved'); }
+  stoppedMacAgent(domain, label);
+  previous.verify();
+  fs.renameSync(temporary, plist);
+  } finally { previous.close(); fs.rmSync(temporary, { force: true }); }
   execFileSync('launchctl', ['bootstrap', domain, plist], { stdio: 'inherit' });
   console.log(`Installed ${label}: poll every ${config.intervalSeconds}s. Status: ${config.stateDirectory}`);
 } else if (process.platform === 'win32') {

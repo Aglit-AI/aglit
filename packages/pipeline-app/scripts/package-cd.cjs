@@ -49,7 +49,8 @@ function configAt(file) {
 }
 const git = (directory, args) => execFileSync('git', args, { cwd: directory, encoding: 'utf8', timeout: 60000, maxBuffer: 8 * 1024 * 1024 }).trim();
 function protectWorkspace(directory) {
-  if (git(directory, ['rev-parse', '--show-toplevel']) !== fs.realpathSync(directory)) throw Error('Target directory must be a dedicated Git checkout root');
+  const root = fs.realpathSync(path.resolve(git(directory, ['rev-parse', '--show-toplevel'])));
+  if (root !== fs.realpathSync(directory)) throw Error('Target directory must be a dedicated Git checkout root');
   const gitDirectory = git(directory, ['rev-parse', '--path-format=absolute', '--git-dir']);
   const commonDirectory = git(directory, ['rev-parse', '--path-format=absolute', '--git-common-dir']);
   if (gitDirectory !== commonDirectory && !fs.existsSync(path.join(gitDirectory, 'locked'))) {
@@ -110,7 +111,9 @@ function runnerAuthorization(report) {
     if(held.dev!==before.dev||held.ino!==before.ino||held.size!==before.size||held.mtimeMs!==before.mtimeMs)throw Error('Queue credential changed');
     // Windows POSIX mode bits do not establish privacy. Ask the original native ACL reader.
     const script="$ErrorActionPreference='Stop';$sid=[Security.Principal.WindowsIdentity]::GetCurrent().User.Value;$a=Get-Acl -LiteralPath '"+file.replace(/'/g,"''")+"';if($sid -ne 'S-1-5-21-1778931381-4266543411-850914771-1001' -or $a.GetOwner([Security.Principal.SecurityIdentifier]).Value -ne $sid -or -not $a.AreAccessRulesProtected){exit 1};foreach($r in $a.GetAccessRules($true,$true,[Security.Principal.SecurityIdentifier])){if($r.AccessControlType -eq 'Allow' -and $r.IdentityReference.Value -ne $sid){exit 1}}";
-    execFileSync('powershell.exe',['-NoProfile','-NonInteractive','-EncodedCommand',Buffer.from(script,'utf16le').toString('base64')],{stdio:'pipe',timeout:3000});
+    const powershell=path.join(process.env.SystemRoot||'C:\\Windows','System32/WindowsPowerShell/v1.0/powershell.exe');
+    // Windows PowerShell cannot load the parent PowerShell 7 module directory.
+    execFileSync(powershell,['-NoProfile','-NonInteractive','-EncodedCommand',Buffer.from(script,'utf16le').toString('base64')],{stdio:'pipe',timeout:3000,env:{...process.env,PSModulePath:path.join(path.dirname(powershell),'Modules')}});
     const token=fs.readFileSync(fd,'utf8').trim(),after=fs.lstatSync(file),last=fs.fstatSync(fd);
     if(!packageCdRunnerToken.test(token)||after.dev!==held.dev||after.ino!==held.ino||after.size!==held.size||after.mtimeMs!==held.mtimeMs||last.ctimeMs!==held.ctimeMs||fs.realpathSync(file)!==file)throw Error('Queue credential changed');
     const authorization='Bearer '+token;runnerCredentials.set(report,authorization);return authorization;

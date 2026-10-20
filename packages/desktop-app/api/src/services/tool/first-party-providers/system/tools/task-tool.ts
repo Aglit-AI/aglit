@@ -760,6 +760,8 @@ export class TaskTool extends BaseTool {
     args: Record<string, unknown>,
     context?: ToolExecutionContext
   ): Promise<CallToolResult> {
+    if (Object.prototype.hasOwnProperty.call(args, '_nativeConsoleAuthority'))
+      return this.createErrorResult('Private task authority is not a tool input.');
     args = omitRetiredWorkspaceSelectors(args);
     const inputArgs = args as TaskToolArgs;
     const { action } = inputArgs;
@@ -775,9 +777,6 @@ export class TaskTool extends BaseTool {
       if(native){
         await native.assertCurrent();
         if(context?.agentId!==native.agentId)throw Error('Original native task agent required');
-        // This private function-bearing receipt is overwritten by the HTTP execution boundary.
-        // It is never accepted from tool arguments or serialized caller metadata.
-        inputArgs._nativeConsoleAuthority=native;
         if(inputArgs.sequence && getTaskDefinitionAgentId({sequence:inputArgs.sequence} as Task)!==native.agentId)throw Error('Original native task execution agent required');
       }
       if (action === 'record_project_progress') {
@@ -862,6 +861,9 @@ export class TaskTool extends BaseTool {
       const requestedTaskId = taskActionIdentifier(action, args);
       if (TASK_APPROVAL_ACTIONS.has(action) && !validateGeneratedToolInput('p1_task', args).ok)
         return this.createErrorResult('Invalid scoped approval input.');
+      // Validate public inputs before attaching the private, function-bearing
+      // receipt supplied by the authenticated HTTP execution boundary.
+      if (native) inputArgs._nativeConsoleAuthority = native;
       let requestedTask: Task | null = null;
       let managedEmployeeHasManager = false;
       let authenticatedWorkspaceId: string | undefined;
