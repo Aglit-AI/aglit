@@ -18,12 +18,16 @@ const invocationEnv = 'AGLIT_PACKAGE_CD_CONTROLLER_INVOCATION';
 const sha = /^[a-f0-9]{40}$/, uuid = /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/;
 const digest = bytes => createHash('sha256').update(bytes).digest('hex');
 const manifests = ['public-api', 'web-app', 'model-proxy-service', 'mobile-app', 'desktop-app', 'host-app'].map(name => 'packages/' + name + '/package.json');
+// Host preflight admits the sealed vendor helper against these exact authored
+// bytes before fetching target source or installing any build dependencies.
+const vendorBootstrapSources = ['scripts/vm/mac/customer-vendor-bootstrap-native.swift',
+  'scripts/vm/mac/customer-vendor-bootstrap.swift', 'scripts/vm/mac/customer-vendor-bootstrap.schema.json'];
 // UI/browser changes do not restart a controller. Its executable source,
 // parser, manifests and native/source-preparation policy do.
 const closure = ['packages/pipeline-app/scripts', 'packages/pipeline-app/src/package-cd-report.cjs', 'packages/pipeline-app/src/package-cd-report.d.cts',
-  'packages/pipeline-app/package.json', 'scripts/deploy', 'scripts/dev', 'scripts/install', 'package.json', 'pnpm-lock.yaml', 'pnpm-workspace.yaml', '.npmrc', '.nvmrc', ...manifests];
+  'packages/pipeline-app/package.json', 'scripts/deploy', 'scripts/dev', 'scripts/install', 'package.json', 'pnpm-lock.yaml', 'pnpm-workspace.yaml', '.npmrc', '.nvmrc', ...manifests, ...vendorBootstrapSources];
 const materialize = ['packages/pipeline-app/scripts', 'packages/pipeline-app/src/package-cd-report.cjs', 'packages/pipeline-app/src/package-cd-report.d.cts',
-  'packages/pipeline-app/package.json', 'scripts/deploy', 'scripts/dev', 'scripts/install', ...manifests];
+  'packages/pipeline-app/package.json', 'scripts/deploy', 'scripts/dev', 'scripts/install', ...manifests, ...vendorBootstrapSources];
 const preparationSteps = new Set(['request-binding','native-lease','git-fetch','integrated-source','source-worktree','source-lock','source-readback']);
 const capacityReasons = new Set(['low-space','guest-reserve','inventory','configuration','stale-frame','future-frame','malformed-frame','disk-identity','trust-pin','ssh-error','ssh-exit','ssh-stderr','route-unavailable']);
 const diagnosticOperations = new Set(['revision','source-paths','source-kind','branch-name','configuration','source-materialize','worktree-create','sparse-init','sparse-patterns','other','preflight']);
