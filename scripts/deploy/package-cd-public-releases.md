@@ -28,6 +28,15 @@ The pipeline publishes releases; installed applications own fetching and applyin
 updates through their existing native updater. No pipeline device cohorts or native
 acceptance dispatch are required to publish a package.
 
+Mac Host installers remain signed and notarized. The Desktop application runs
+inside the VM and requires its Aglit Developer ID signature, without a notary
+ticket. The public Desktop producer, independent publisher and native activation
+gate use that same policy. Receipt hashes and the exact serving build identity
+remain required. A supervised Desktop update promotes a ready generation through
+the original running supervisor; it does not use the Host installer or restart
+the VM. A whole native baseline update and a compatible code delta are separate
+delivery operations.
+
 Continuous builds use `major.minor.(basePatch + ancestorCommitCount)` from their
 frozen Git source. Both platforms derive the same version without editing tracked
 marketing versions or allocating a clock-based build number. Native builds require full Git history. The publisher verifies the same count
