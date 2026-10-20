@@ -89,7 +89,7 @@ function prepareSharedReleasePayload(options) {
   }
   // Windows ZIP bytes can be transported from macOS; the existing Windows full-bundle
   // verifier checks its native PE files and compiled manifest before any host is touched.
-  const temporary = fs.mkdtempSync(path.join(os.tmpdir(), 'aglit-shared-release-'));
+  const temporary = fs.mkdtempSync(path.join(fs.realpathSync(os.tmpdir()), 'aglit-shared-release-'));
   const dispose = () => fs.rmSync(temporary, { recursive: true, force: true });
   try {
     const freeBytes = () => { const disk = fs.statfsSync(temporary); return disk.bavail * disk.bsize; };
