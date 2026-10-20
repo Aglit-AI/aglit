@@ -49,6 +49,10 @@ The root page is a simple package list from the authenticated server's closed pa
 catalog. A selected pipeline reads only the current package queue report and its
 progression settings. Source, Build and configured deployment boxes show that
 report's actual stages; fresh active stages animate, with reduced-motion support.
+Each deployment box shows a green Continuous Deployment badge when its fresh
+progression setting is enabled, a paused badge when disabled, and unknown when
+the setting or current report is unavailable. Build/deployment activity remains
+independent of whether automatic progression is enabled.
 No historical snapshot, source list, device-service status or control request runs.
 
 The selected visible page refreshes its small KV report every 15 seconds, on return
