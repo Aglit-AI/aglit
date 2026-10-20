@@ -8185,8 +8185,16 @@ async function packageInstallers({ noSign = false, version = '', standardArchive
 
   // Ensure Windows differential update artifacts exist (blockmaps).
   if (platform === 'win32' && !standardArchiveOnly) {
-    ensureWindowsBlockmaps(releaseDir);
-    validateWindowsReleaseArtifacts(releaseDir, { requireUpdaterManifest: !signingOnlyGithub });
+    // Public releases select only their closed installer asset, never builder scratch executables.
+    const installerNames = signingOnlyGithub
+      ? require('../../../scripts/deploy/github-package-contract.cjs')
+        .assetNames(version, 'win', 'desktop-app').filter(name => name.endsWith('.exe'))
+      : undefined;
+    ensureWindowsBlockmaps(releaseDir, { installerNames });
+    validateWindowsReleaseArtifacts(releaseDir, {
+      requireUpdaterManifest: !signingOnlyGithub,
+      installerNames,
+    });
   }
   if (platform === 'darwin') {
     if (!standardArchiveOnly) validateMacReleaseArtifacts(releaseDir, version, { requireUpdaterManifest: !signingOnlyGithub });
@@ -9415,7 +9423,7 @@ function resolveAppBuilderPath() {
   return fs.existsSync(appBuilderPath) ? appBuilderPath : null;
 }
 
-function ensureWindowsBlockmaps(releaseDir) {
+function ensureWindowsBlockmaps(releaseDir, { installerNames } = {}) {
   if (process.platform !== 'win32') {
     return;
   }
@@ -9425,13 +9433,8 @@ function ensureWindowsBlockmaps(releaseDir) {
     process.exit(1);
   }
 
-  const appBuilderPath = resolveAppBuilderPath();
-  if (!appBuilderPath) {
-    error('Missing app-builder binary. Run pnpm install to restore app-builder-bin.');
-    process.exit(1);
-  }
-
-  const exeFiles = fs.readdirSync(releaseDir).filter(file => file.toLowerCase().endsWith('.exe'));
+  const exeFiles = installerNames ?? fs.readdirSync(releaseDir)
+    .filter(file => file.toLowerCase().endsWith('.exe'));
 
   if (exeFiles.length === 0) {
     error(`No Windows installer .exe found in ${releaseDir}`);
@@ -9441,8 +9444,19 @@ function ensureWindowsBlockmaps(releaseDir) {
   for (const exeFile of exeFiles) {
     const exePath = path.join(releaseDir, exeFile);
     const blockmapPath = `${exePath}.blockmap`;
+    if (installerNames && !isRegularNonemptyReleaseFile(exePath)) {
+      error(`Missing or invalid Windows installer ${exeFile}`);
+      process.exit(1);
+    }
     if (fs.existsSync(blockmapPath)) {
       continue;
+    }
+    // Current electron-builder writes its own blockmap without app-builder-bin.
+    // The legacy generator is needed only when that artifact is actually absent.
+    const appBuilderPath = resolveAppBuilderPath();
+    if (!appBuilderPath) {
+      error('Missing app-builder binary for the missing installer blockmap.');
+      process.exit(1);
     }
     log(`Generating blockmap for ${exeFile}...`);
     run(`"${appBuilderPath}" blockmap --input "${exePath}" --output "${blockmapPath}"`, {
@@ -9451,7 +9465,16 @@ function ensureWindowsBlockmaps(releaseDir) {
   }
 }
 
-function validateWindowsReleaseArtifacts(releaseDir, { requireUpdaterManifest = true } = {}) {
+function isRegularNonemptyReleaseFile(file) {
+  try {
+    const info = fs.lstatSync(file);
+    return info.isFile() && !info.isSymbolicLink() && info.size > 0;
+  } catch {
+    return false;
+  }
+}
+
+function validateWindowsReleaseArtifacts(releaseDir, { requireUpdaterManifest = true, installerNames } = {}) {
   if (process.platform !== 'win32') {
     return;
   }
@@ -9462,10 +9485,16 @@ function validateWindowsReleaseArtifacts(releaseDir, { requireUpdaterManifest = 
     process.exit(1);
   }
 
-  const exeFiles = fs.readdirSync(releaseDir).filter(file => file.toLowerCase().endsWith('.exe'));
+  const exeFiles = installerNames ?? fs.readdirSync(releaseDir)
+    .filter(file => file.toLowerCase().endsWith('.exe'));
   for (const exeFile of exeFiles) {
-    const blockmapPath = path.join(releaseDir, `${exeFile}.blockmap`);
-    if (!fs.existsSync(blockmapPath)) {
+    const installerPath = path.join(releaseDir, exeFile);
+    const blockmapPath = `${installerPath}.blockmap`;
+    if (installerNames && !isRegularNonemptyReleaseFile(installerPath)) {
+      error(`Missing or invalid Windows installer ${exeFile}`);
+      process.exit(1);
+    }
+    if (!fs.existsSync(blockmapPath) || installerNames && !isRegularNonemptyReleaseFile(blockmapPath)) {
       error(`Missing blockmap for ${exeFile}. Expected ${blockmapPath}`);
       process.exit(1);
     }
