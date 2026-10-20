@@ -1,7 +1,7 @@
 const fs = require('fs');
 const path = require('path');
 const { spawnSync } = require('child_process');
-const { needsRebuild, forceRebuild } = require('./swift-build-cache');
+const { needsRebuild, forceRebuild, swiftBuildArguments } = require('./swift-build-cache');
 
 const packageDir = path.resolve(__dirname, '..');
 const helperSourceDir = path.join(packageDir, 'native', 'home-assistant-helper');
@@ -45,7 +45,7 @@ const main = () => {
 
   // Only run swift build if binary doesn't exist or source changed
   if (!fs.existsSync(binaryPath) || forceRebuild() || needsRebuild(binaryPath, helperSourceDir, 'home-assistant-helper')) {
-    const buildArgs = ['build', '-c', buildConfig];
+    const buildArgs = swiftBuildArguments(buildConfig);
     log(`Building helper via "swift ${buildArgs.join(' ')}" (${buildConfig} mode)...`);
     const result = spawnSync('swift', buildArgs, {
       cwd: helperSourceDir,

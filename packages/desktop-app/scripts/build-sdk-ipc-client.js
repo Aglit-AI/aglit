@@ -3,7 +3,7 @@
 const { spawnSync } = require('child_process');
 const fs = require('fs');
 const path = require('path');
-const { needsRebuild, forceRebuild } = require('./swift-build-cache');
+const { needsRebuild, forceRebuild, swiftBuildArguments } = require('./swift-build-cache');
 
 const packageDir = path.resolve(__dirname, '..');
 const helperSourceDir = path.join(packageDir, 'native', 'sdk-xpc-client');
@@ -35,10 +35,7 @@ function ensureSwiftBinary() {
     return true; // Binary exists and is up-to-date
   }
 
-  const buildArgs = ['build'];
-  if (!isDevBuild) {
-    buildArgs.push('-c', 'release');
-  }
+  const buildArgs = swiftBuildArguments(isDevBuild ? undefined : 'release');
   log(`Building helper via "swift ${buildArgs.join(' ')}" (${buildConfig} mode)...`);
   const buildResult = spawnSync('swift', buildArgs, {
     cwd: helperSourceDir,
