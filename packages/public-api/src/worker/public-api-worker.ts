@@ -488,7 +488,7 @@ const buildDevRemoteSurfaceProxyUrl = (url: URL, env: Env): URL | null => {
 const ALLOWED_ORIGINS = [
   // Production
   'https://console.aglit.ai',
-  'https://team.aglit.ai',
+  'https://teams.aglit.ai',
   'https://app.aglit.ai',
   'https://aglit.ai',
   // Development
@@ -592,7 +592,7 @@ app.use('*', async (c, next) => {
   if (isTeamManagementRequest(url, c.req.path)) {
     c.header('Cache-Control', 'private, no-store');
     if (c.req.path === '/team/login' && c.req.method === 'GET') return next();
-    if (url.hostname === 'team.aglit.ai' && c.req.path === '/remote-access/api/session/sync' && c.req.method === 'POST') return next();
+    if (url.hostname === 'teams.aglit.ai' && c.req.path === '/remote-access/api/session/sync' && c.req.method === 'POST') return next();
     ensureUserManagementAuthServices(c as never);
     const result = await requireAuth(c as never, async () => {
       const denial = authorizeTeamManagementActor(c as Context);
@@ -601,7 +601,7 @@ app.use('*', async (c, next) => {
       if (!known) { c.res = c.json({ error: 'Not found' }, 404); return; }
       await next();
     });
-    if (result instanceof Response && result.status === 401 && isTeamManagementPage(url, c.req.path) && c.req.method === 'GET') return renderStandaloneSignIn(c,'Team',url.pathname==='/access'?'/access':'/');
+    if (result instanceof Response && result.status === 401 && isTeamManagementPage(url, c.req.path) && c.req.method === 'GET') return renderStandaloneSignIn(c,'Teams',url.pathname==='/access'?'/access':'/');
     return result;
   }
   if (isPipelineRequest(url,c.req.path)) {
@@ -609,7 +609,7 @@ app.use('*', async (c, next) => {
     if (url.pathname === '/pipeline/login' && c.req.method === 'GET') return next();
     // Reuse the existing homepage session handoff; it validates source origin,
     // persisted session and CSRF before setting host-only cookies. Data stays operator-only.
-    if (url.hostname === 'pipeline.aglit.ai' && c.req.path === '/remote-access/api/session/sync' && c.req.method === 'POST') return next();
+    if (url.hostname === 'pipelines.aglit.ai' && c.req.path === '/remote-access/api/session/sync' && c.req.method === 'POST') return next();
     if (['/api/pipeline/runner','/api/pipeline/runner/connection'].includes(url.pathname)) {
       if (!await isPipelineRunner(c.req.raw,c.env)) { c.header('Cache-Control','private, no-store');return c.json({error:'Runner authentication required'},401); }
       return next();
@@ -620,7 +620,7 @@ app.use('*', async (c, next) => {
       if (denial) { c.res=denial; return; }
       await next();
     });
-    if (result instanceof Response && result.status === 401 && isPipelinePageRequest(url) && c.req.method === 'GET') return renderStandaloneSignIn(c,'Pipeline',canonicalPipelinePagePath(url.pathname)??'/');
+    if (result instanceof Response && result.status === 401 && isPipelinePageRequest(url) && c.req.method === 'GET') return renderStandaloneSignIn(c,'Pipelines',canonicalPipelinePagePath(url.pathname)??'/');
     return result;
   }
 
@@ -703,7 +703,7 @@ app.all('/remote-access/api/notification-assets/*', async c => {
 app.route('/', teamManagementApp);
 app.route('/', pipelineApp);
 app.use('*', async (c,next) => {
-  if (['pipeline.aglit.ai', 'team.aglit.ai'].includes(new URL(c.req.url).hostname) && !isStandaloneEmailLoginRequest(new URL(c.req.url),c.req.method) && !(c.req.path === '/remote-access/api/session/sync' && c.req.method === 'POST')) return c.json({error:'Not found'},404);
+  if (['pipelines.aglit.ai', 'teams.aglit.ai'].includes(new URL(c.req.url).hostname) && !isStandaloneEmailLoginRequest(new URL(c.req.url),c.req.method) && !(c.req.path === '/remote-access/api/session/sync' && c.req.method === 'POST')) return c.json({error:'Not found'},404);
   return next();
 });
 

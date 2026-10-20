@@ -1400,7 +1400,7 @@ export class PipelineState {
         if (!job || job.updatedAt !== body.expectedUpdatedAt || !this.retentionEligible(job,hostIntermediates)) throw new Conflict('Retention owner is protected or changed');
         return Response.json({jobId:job.id,action:'build',status:'failed',sha:job.sha,observedAt:Date.now()/1000,
           ...(hostIntermediates?{scope:'host-intermediates'}:{}),
-          evidence:'https://pipeline.aglit.ai/api/pipeline/runner#'+job.id,authority:'authenticated-pipeline-runner'});
+          evidence:'https://pipelines.aglit.ai/api/pipeline/runner#'+job.id,authority:'authenticated-pipeline-runner'});
       }
       if(['listener-prepare','listener-attempt','listener-status','listener-ready'].includes(String((body as {action?:string})?.action))){
         const input=body as Record<string,unknown>,action=input.action,kind=input.listenerKind;

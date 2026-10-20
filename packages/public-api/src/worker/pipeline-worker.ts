@@ -11,8 +11,8 @@ import { parsePipelineCommand, strictObject } from './pipeline-contract';
 import { github, type PipelineEnv } from './pipeline-state';
 import { pipelineShell } from './pipeline-shell';
 import { renderStandaloneSignIn } from './standalone-site-login';
-export function isPipelineRequest(url: URL, routedPath: string) { return url.hostname === 'pipeline.aglit.ai' || routedPath === '/pipeline' || routedPath.startsWith('/pipeline/') || routedPath.startsWith('/api/pipeline'); }
-export function isPipelinePageRequest(url:URL){return url.pathname==='/pipeline'||url.hostname==='pipeline.aglit.ai'&&canonicalPipelinePagePath(url.pathname)!==null;}
+export function isPipelineRequest(url: URL, routedPath: string) { return url.hostname === 'pipelines.aglit.ai' || routedPath === '/pipeline' || routedPath.startsWith('/pipeline/') || routedPath.startsWith('/api/pipeline'); }
+export function isPipelinePageRequest(url:URL){return url.pathname==='/pipeline'||url.hostname==='pipelines.aglit.ai'&&canonicalPipelinePagePath(url.pathname)!==null;}
 /** Private Agle bridge only. Forwarded IPs and claimed Tailscale identities never grant access. */
 export async function isPipelineIngress(request: Request, env: PipelineEnv): Promise<boolean> {
   if (!env.PIPELINE_INGRESS_TOKEN) return false;
@@ -45,8 +45,8 @@ function renderPipelinePage(c:Context){
 }
 // The parent has already enforced the same human/operator authentication.
 // These closed page aliases introduce no API or public authorization exception.
-pipelineApp.use('*',async(c,next)=>{const url=new URL(c.req.url);if(c.req.method==='GET'&&url.hostname==='pipeline.aglit.ai'&&url.pathname!=='/pipeline'&&isPipelinePageRequest(url))return renderPipelinePage(c);return next();});
-pipelineApp.get('/pipeline/login', c => renderStandaloneSignIn(c,'Pipeline','/'));
+pipelineApp.use('*',async(c,next)=>{const url=new URL(c.req.url);if(c.req.method==='GET'&&url.hostname==='pipelines.aglit.ai'&&url.pathname!=='/pipeline'&&isPipelinePageRequest(url))return renderPipelinePage(c);return next();});
+pipelineApp.get('/pipeline/login', c => renderStandaloneSignIn(c,'Pipelines','/'));
 pipelineApp.get('/pipeline',renderPipelinePage);
 pipelineApp.get('/api/pipeline/package-cd', async c => {
   const query = new URL(c.req.url).searchParams, key = query.get('key') ?? 'package-cd:agle';

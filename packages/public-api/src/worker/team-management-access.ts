@@ -2,10 +2,10 @@ import type { Context } from 'hono';
 import { hasTeamDirectoryMonitoringPermission } from './team-directory-permissions';
 
 export function isTeamManagementRequest(url: URL, path: string): boolean {
-  return url.hostname === 'team.aglit.ai' || path === '/team' || path === '/team/login' || path === '/api/team/access';
+  return url.hostname === 'teams.aglit.ai' || path === '/team' || path === '/team/login' || path === '/api/team/access';
 }
 export function isTeamManagementPage(url: URL, path: string): boolean {
-  return path === '/team' || url.hostname === 'team.aglit.ai' && ['/', '/access'].includes(path);
+  return path === '/team' || url.hostname === 'teams.aglit.ai' && ['/', '/access'].includes(path);
 }
 type TeamManagementActor = { email: string; canMonitorAllTeams: boolean };
 /** Reads only server-verified human auth context; request emails, roles and headers are not identities. */

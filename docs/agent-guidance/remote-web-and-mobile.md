@@ -283,7 +283,7 @@ flowchart LR
 The Agent Settings dialog has separate Permissions and Access tabs. Permissions
 shows the agent's tools and website, folder, and app capabilities. Access opens
 the existing authenticated team access policy: allowed emails, invitations,
-approval requests and delivery status. The team.aglit.ai administration page only returns
+approval requests and delivery status. The teams.aglit.ai administration page only returns
 teams where the signed-in user has a current accepted team_admin membership. It manages
 whole-team invitations and shows the agents included in each team. New users must
 accept the canonical welcome invitation before whole-team access is granted.

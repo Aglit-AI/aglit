@@ -318,6 +318,15 @@ function logEvent(c: any, eventType: string, data: any) {
 // Create Hono app with type safety
 const app = new Hono<{ Bindings: Env; Variables: Variables }>();
 
+// Retired management hosts cannot fall through to wildcard device routing.
+app.use('*', async (c, next) => {
+  const { hostname } = resolveRequestHost(c.req.raw, c.env);
+  if (['pipeline.aglit.ai', 'team.aglit.ai'].includes(hostname)) {
+    return c.json({ error: 'Not Found' }, 404, { 'Cache-Control': 'no-store' });
+  }
+  return next();
+});
+
 // Remove global CORS middleware for exact pass-through - let proxied services handle CORS
 
 // Initialize storage middleware

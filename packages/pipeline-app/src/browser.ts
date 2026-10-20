@@ -3,7 +3,7 @@ import type { managementComponents } from '@aglit-ai/shared-ui/management';
 import type { PipelineCleanupCompleted, PipelineIndependentNativeBuild, PipelinePageRoute } from './contracts';
 
 export function pipelineBrowser(cleanupCompleted: PipelineCleanupCompleted, independentNativeBuild: PipelineIndependentNativeBuild, pageRoutes: PipelinePageRoute[], management: typeof managementComponents) {
-  const cleanPaths=location.hostname==='pipeline.aglit.ai';
+  const cleanPaths=location.hostname==='pipelines.aglit.ai';
   const canonicalize=()=>{if(!cleanPaths)return;let legacy='';try{legacy=decodeURIComponent(location.hash.slice(1));}catch{}const pathname=location.pathname.replace(/\/$/,'');const page=(pathname==='/pipeline'||pathname==='')?pageRoutes.find(page=>page.name===legacy||page.aliases.includes('/'+legacy)):pageRoutes.find(page=>page.path===pathname||page.aliases.includes(pathname));const path=page?.path||'/';if(location.pathname!==path||location.hash)history.replaceState(null,'',path+location.search);};
   canonicalize();
   const routes = (window as unknown as {pipelineRoutes:Record<string,string>}).pipelineRoutes;
@@ -285,7 +285,7 @@ export function pipelineBrowser(cleanupCompleted: PipelineCleanupCompleted, inde
       sourceRoot.setAttribute('hidden','');
       (document.querySelector('#history') as HTMLElement).hidden=true;
       const list=element('nav',undefined,'pipeline-list');list.setAttribute('aria-label','Pipelines');
-      for(const flow of packages){const link=element('a',undefined,'list-row');link.href=cleanPaths?(pageRoutes.find(page=>page.name===flow.name)?.path||'/'):'https://pipeline.aglit.ai'+(pageRoutes.find(page=>page.name===flow.name)?.path||'/');const arrow=element('span','→','list-arrow');arrow.setAttribute('aria-hidden','true');const copy=element('span',undefined,'pipeline-copy');append(copy,element('strong',flow.name));const description=pageRoutes.find(page=>page.name===flow.name)?.description;if(description){const summary=element('small',description,'pipeline-description');summary.title=description;append(copy,summary);}append(link,copy,arrow);append(list,link);}
+      for(const flow of packages){const link=element('a',undefined,'list-row');link.href=cleanPaths?(pageRoutes.find(page=>page.name===flow.name)?.path||'/'):'https://pipelines.aglit.ai'+(pageRoutes.find(page=>page.name===flow.name)?.path||'/');const arrow=element('span','→','list-arrow');arrow.setAttribute('aria-hidden','true');const copy=element('span',undefined,'pipeline-copy');append(copy,element('strong',flow.name));const description=pageRoutes.find(page=>page.name===flow.name)?.description;if(description){const summary=element('small',description,'pipeline-description');summary.title=description;append(copy,summary);}append(link,copy,arrow);append(list,link);}
       append(root,list);
       finishRender();return;
     }

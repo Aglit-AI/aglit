@@ -8,7 +8,7 @@ export function teamManagementShell(nonce: string): string {
   const spec = GENERATED_PUBLIC_API_ROUTE_SPECS['/team/access'];
   const routes = { access: (spec.target === 'api' ? '/api' : '') + spec.pathTemplate };
   return managementDocument(nonce, {
-    title: 'Aglit Teams', eyebrow: 'Aglit / Administration', headingHtml: '<span id="team-title">Teams</span>',
+    title: 'Aglit Teams', favicon: 'teams', eyebrow: 'Aglit / Administration', headingHtml: '<span id="team-title">Teams</span>',
     descriptionHtml: '<a id="team-console" class="header-back" href="https://console.aglit.ai">← Open Console</a><a id="team-back" class="header-back" href="/" hidden>← All teams</a><span>Review team access and manage invitations where authorized.</span>',
     refreshHtml: '<button id="refresh" type="button">Refresh</button>',
     bodyClass: 'access-page', bodyHtml: '<div id="teams"></div>', style: appStyle + navigationStyle,

@@ -95,13 +95,13 @@ teamManagementApp.post('/api/team/access', async c => {
 
 function renderTeamManagement(c: import('hono').Context) {
   const nonce = crypto.randomUUID();
-  c.header('Content-Security-Policy', `default-src 'none'; script-src 'nonce-${nonce}'; style-src 'nonce-${nonce}'; connect-src 'self'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'`);
+  c.header('Content-Security-Policy', `default-src 'none'; script-src 'nonce-${nonce}'; style-src 'nonce-${nonce}'; img-src 'self' data:; connect-src 'self'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'`);
   c.header('Cache-Control', 'private, no-store');
   return c.html(teamManagementShell(nonce));
 }
 teamManagementApp.get('/team', renderTeamManagement);
-teamManagementApp.get('/team/login', c => renderStandaloneSignIn(c,'Team','/'));
+teamManagementApp.get('/team/login', c => renderStandaloneSignIn(c,'Teams','/'));
 teamManagementApp.use('*', async (c, next) => {
-  if (new URL(c.req.url).hostname === 'team.aglit.ai' && c.req.method === 'GET' && ['/', '/access'].includes(c.req.path)) return renderTeamManagement(c);
+  if (new URL(c.req.url).hostname === 'teams.aglit.ai' && c.req.method === 'GET' && ['/', '/access'].includes(c.req.path)) return renderTeamManagement(c);
   return next();
 });
