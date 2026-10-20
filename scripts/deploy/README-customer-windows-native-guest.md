@@ -68,6 +68,15 @@ same public/unsigned environment:
 node scripts/deploy/with-heavy-deploy-lease.js --label customer-windows-native-guest-archive --wait-ms 60000 -- node scripts/dev/low-resource-run.js -- node scripts/deploy/package-customer-windows-native-guest-archive.cjs <absolute-protected-input.json>
 ```
 
+For a continuous-delivery App, retain `AGLIT_PACKAGE_CD_SOURCE_COMMIT` equal to
+that App's `sourceCommit`, as selected during compilation. Archive validation
+derives the expected version with the same `package-release-version.cjs` helper
+as the native build: the source manifest version plus the complete source-history
+count for CD, or the source manifest version otherwise. It never accepts a
+caller-supplied `AGLIT_PACKAGE_RELEASE_VERSION` as proof. Build-info and the actual
+ASAR package must both equal that exact derived version; source, fingerprint and
+file-closure checks remain unchanged.
+
 The producer never compiles or launches the App. It verifies the original native
 builder, actual queue ancestors, clean source, source-contained App, complete
 case-distinct file inventory, native SID/DACL/open-handle hashes, real x64 PEs,
