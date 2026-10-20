@@ -1986,7 +1986,7 @@ export class AutoUpdaterService extends EventEmitter {
       return true;
     }
 
-    await this.refreshPublicApiAuthIfNeeded();
+    if (this.customFeedRequiresAuth) await this.refreshPublicApiAuthIfNeeded();
     this.refreshCustomFeedRequestHeaders();
     this.customFeedPreflightAuthFailed = false;
     const channel = this.customFeedChannel || 'latest';
