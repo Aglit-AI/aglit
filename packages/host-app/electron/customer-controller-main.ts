@@ -1,3 +1,4 @@
+import {vendorWarmCanonical} from './customer-vendor-host-warm';
 import {customerPublicReleaseCheckArgument} from '../../host-setup-shared/src/contracts/customer-public-release-check';
 import {prepareWindowsReleaseCheckClient,mountWindowsReleaseCheck} from './customer-windows-release-check';
 import {startHostReleasePolling} from './customer-host-release-updater';
@@ -153,7 +154,7 @@ async function startController() {
   const managedVBox=managedWindows&&'binding' in managedWindows?managedWindows:null;
   const managedVBoxRuntime=managedVBox?new CustomerWindowsGuestRuntime({custody:customerManagedWindowsVBoxCustody(managedVBox.binding),storage:safeStorage,assertRuntime}):undefined;
   const adopted = Boolean(managed || managedWindows);
-  if(standby&&(adopted?standby.ticket.mode!=='adopted':process.platform==='darwin'?standby.ticket.mode!=='factory-customer':process.platform!=='win32'||standby.ticket.mode!=='current-customer'))throw Error('Original enrolled guest warm handoff required');
+  if(standby&&(adopted?standby.ticket.mode!=='adopted':process.platform==='darwin'?standby.ticket.mode!==(isCustomerVendorPackage(process.resourcesPath)?'vendor-customer':'factory-customer'):process.platform!=='win32'||standby.ticket.mode!=='current-customer'))throw Error('Original enrolled guest warm handoff required');
   if(isManagedExistingVmPackage(process.resourcesPath)&&!adopted)throw new Error('This signed host artifact requires existing administrator-enrolled original VM');
   let authority: CustomerGuestAuthority | undefined = managed;
   let updating = false;
@@ -231,7 +232,7 @@ async function startController() {
     };
   const generationIdentity=async()=>{
     await assertHostOwner();if(!product?.isLive?.())throw Error('Original live guest connection required');
-    if(!adopted&&process.platform==='darwin'&&setup&&'readWarmHostIdentity' in setup)return generationHash(JSON.stringify(await setup.readWarmHostIdentity()));
+    if(!adopted&&process.platform==='darwin'&&setup&&'readWarmHostIdentity' in setup)return generationHash(isCustomerVendorPackage(process.resourcesPath)?vendorWarmCanonical(await setup.readWarmHostIdentity()):JSON.stringify(await setup.readWarmHostIdentity()));
     if(!adopted&&process.platform==='win32'&&setup&&'readHostUpdateIdentity' in setup)return generationHash(JSON.stringify(await setup.readHostUpdateIdentity()));
     const identity=await chatIdentity(product);
     return generationHash(JSON.stringify({...identity,principal:'sid' in originalPrincipal?{sid:originalPrincipal.sid,hostBinding:originalPrincipal.hostBinding}:{uid:originalPrincipal.uid,hostBinding:originalPrincipal.hostBinding,installationId:originalPrincipal.installationId}}));
@@ -332,6 +333,7 @@ async function startController() {
       focusGuestWindow: async () => { if (!setup || !('custody' in setup) || !product || window.isDestroyed()) return false;
         const current = await setup.custody.current(), active = controller.getStatus();
         if (current.state !== 'enrolled' || current.vmId !== active.vmId || active.state === 'stopped') return false;
+        if(isCustomerVendorPackage(process.resourcesPath)){await setup.custody.openSetup();return true;}
         window.show(); window.focus(); return true; } });
     if (!('authority' in setup)) throw new Error('Native Mac customer authority unavailable'); authority = setup.authority;
   } else if (adopted) { /* Native administrative adoption never mounts fresh setup. */
@@ -400,7 +402,7 @@ async function startController() {
         available:()=>Boolean(product&&!updating&&!closing&&!quitting&&!window.isDestroyed()),verify:input=>originalSetup.verifyPublicRelease(input)});}catch{console.warn('Native public release verification unavailable');}
     }
     if(standby){
-      await standby.activate({identity:generationIdentity,...(standby.ticket.mode==='factory-customer'?{commitNative:()=>controller.completeWarmHostUpdate()}:{}),ready:async()=>{
+      await standby.activate({identity:generationIdentity,...(['factory-customer','vendor-customer'].includes(standby.ticket.mode)?{commitNative:()=>controller.completeWarmHostUpdate()}:{}),ready:async()=>{
         await nativeSdk.inspectReady(generationIdentity);
         if(JSON.stringify(await hostConsoleAccount(window))!==JSON.stringify({accountState:standby.ticket.accountState,accountSha256:standby.ticket.accountSha256}))throw Error('Original authenticated Console account required');
         if(window.isDestroyed()||new URL(window.webContents.getURL()).origin!==CUSTOMER_HOST_CONSOLE_ORIGIN)throw Error('Actual candidate Console UI required');
@@ -467,9 +469,9 @@ async function startController() {
         }
         const factorySetup=!adopted&&process.platform==='darwin'&&setup&&'prepareWarmHostUpdate' in setup?setup:undefined;
         let transferredRequest:string|undefined,transferredPid:number|undefined;
-        try{return await applyPublicHostRelease({app,profile:app.getPath('userData'),resourcesPath:process.resourcesPath,installedVersion:app.getVersion(),mode:adopted?'adopted':process.platform==='darwin'?'factory-customer':'current-customer',identity:generationIdentity,...(factorySetup?{
+        try{return await applyPublicHostRelease({app,profile:app.getPath('userData'),resourcesPath:process.resourcesPath,installedVersion:app.getVersion(),mode:adopted?'adopted':process.platform==='darwin'?(isCustomerVendorPackage(process.resourcesPath)?'vendor-customer':'factory-customer'):'current-customer',identity:generationIdentity,...(factorySetup?{
           prepareNative:async(ticket:import('./customer-host-generation-contract').HostGenerationTicket)=>{await factorySetup.prepareWarmHostUpdate({sourceCommit:ticket.sourceCommit,version:ticket.version,requestId:ticket.requestId,receiptSha256:ticket.receiptSha256},assertHostOwner);},
-          commitNative:async(ticket:import('./customer-host-generation-contract').HostGenerationTicket,ready:import('./customer-host-generation-contract').HostGenerationReady)=>{transferredRequest=ticket.requestId;transferredPid=ready.pid;await factorySetup.commitWarmHostUpdate(ready.pid,generationHash(JSON.stringify(ready)));},
+          commitNative:async(ticket:import('./customer-host-generation-contract').HostGenerationTicket,ready:import('./customer-host-generation-contract').HostGenerationReady)=>{transferredRequest=ticket.requestId;transferredPid=ready.pid;await factorySetup.commitWarmHostUpdate(ready.pid,generationHash(ticket.mode==='vendor-customer'?vendorWarmCanonical(ready):JSON.stringify(ready)));},
           assertTransferred:async()=>{if(!transferredRequest||!transferredPid)throw Error('Original native transfer required');await factorySetup.assertWarmTransferred(transferredRequest,transferredPid);},
         }:{}),account:()=>hostConsoleAccount(window),session:(requestId,capability,account)=>hostConsoleSession(window,requestId,capability,account),beforeCommit:()=>downloadObserver.preflightCleanup(),
           reserve:()=>{if(updating||closing||quitting||managedWindowsOpening||powerMonitor.getSystemIdleTime()<60)throw Error('Original native user remains active');const release=nativeSdk.reserveUpdate();updating=true;return()=>{updating=false;release();};},

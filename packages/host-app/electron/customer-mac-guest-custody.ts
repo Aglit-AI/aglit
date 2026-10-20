@@ -1,4 +1,7 @@
-import {readFactoryHostGuestState,factoryEnrollmentDigest,type FactoryHostGuestState} from './customer-mac-host-update-guest';
+import {readFactoryHostGuestState,readVendorHostGuestState,factoryEnrollmentDigest,type FactoryHostGuestState} from './customer-mac-host-update-guest';
+import {generationHash,generationProcess,generationRead,currentGeneration} from './customer-host-generation-native';
+import type {HostGenerationTicket,HostGenerationReady,VendorWarmRecord,VendorWarmIdentity} from './customer-host-generation-contract';
+import {vendorWarmTicket,readVendorWarm,writeVendorWarm,vendorWarmCanonical,sameVendorWarm,vendorWarmActiveAcknowledged} from './customer-vendor-host-warm';
 import type {CustomerTartUpdateTarget,CustomerTartWarmTarget} from './customer-tart-lifetime';
 import { execFile, spawn, type ChildProcess } from 'node:child_process';
 import { CustomerMacFactoryConsumer } from './customer-mac-factory-consumer';
@@ -95,6 +98,7 @@ export class CustomerMacGuestCustody implements NativeCustomerGuestCustody {
   private readonly vendor?: CustomerMacVendorConsumer;
   private vendorIssued?: {record: VendorRecord; saved: StoredVendorEnrollment};
   private vendorIssuing?: Promise<StoredVendorEnrollment>;
+  private vendorWarm?: {ticket:HostGenerationTicket;prepared:VendorWarmRecord;previous:StoredVendorEnrollment;incumbent:boolean;phase:'prepared'|'committed'|'active';activeProof?:HostGenerationReady};
   private hostUpdateHeld=false;
   private hostUpdateAttempted=false;
   private continuedPrevious?:StoredFactoryEnrollment;
@@ -477,6 +481,65 @@ export class CustomerMacGuestCustody implements NativeCustomerGuestCustody {
       return { vmId, enrolled: true };
     } finally { this.busy = false; }
   }
+  private async vendorWarmIdentity(saved:StoredVendorEnrollment,agentId:string):Promise<VendorWarmIdentity>{
+    await this.assertVendorLive(saved);const issued=this.vendorIssued!,vendor=this.vendor!;
+    const ip=await vendor.privateAddress(issued.record,this.cancellation.signal);
+    const observed=await readVendorHostGuestState({enrollment:saved,ssh:customerGuestSshOptions(saved.options),destination:saved.options.sshUser+'@'+ip,agentId,signal:this.cancellation.signal,assertLive:()=>this.assertVendorLive(saved)});
+    const vm=await vendor.warmIdentity(issued.record,saved.owner),o=saved.owner;
+    const enrollmentIdentitySha256=generationHash(vendorWarmCanonical({owner:{uid:o.uid,hostBinding:o.hostBinding,installationId:o.installationId},hostEnrollmentId:saved.hostEnrollmentId,restoreId:saved.restoreId,revision:saved.revision,options:saved.options,artifact:saved.artifact,publisherTeamId:saved.publisherTeamId,vendorProvenance:saved.vendorProvenance}));
+    await this.assertVendorLive(saved);
+    return{vmId:saved.options.vmId,restoreId:saved.restoreId,enrollmentIdentitySha256,bootSessionUuid:observed.bootSessionUuid,guestStateSha256:observed.guestStateSha256,rootAgentId:observed.agentId,generation:observed.generation,vm};
+  }
+  private vendorTicketMatches(ticket:HostGenerationTicket){
+    const actual=vendorWarmTicket(this.deps.profile);
+    if(vendorWarmCanonical(actual)!==vendorWarmCanonical(ticket))throw Error('Original vendor Host ticket changed');
+  }
+  private async standbyVendorHost(requestId:string):Promise<StoredVendorEnrollment>{
+    if(!this.vendor||this.vendorIssued||this.vendorWarm||this.busy)throw Error('Original vendor standby required');
+    const ticket=vendorWarmTicket(this.deps.profile),prepared=readVendorWarm(this.deps.profile,ticket,'prepared');
+    const entry=JSON.parse(generationRead(path.join(this.deps.appBundle,'Contents/Resources/customer-host-entry.json'),16384).toString('utf8'));
+    if(ticket.requestId!==requestId||ticket.previousPid!==process.ppid||ticket.sourceCommit!==entry.sourceCommit||ticket.version!==entry.version||entry.hostUpdateProtocol!=='warm-generation-v2')throw Error('Original vendor candidate source required');
+    const previous=await this.deps.storage.get<StoredVendorEnrollment>(vendorRuntimeNamespace,prepared.identity.vmId),owner=await this.owner();await this.verifyPublisher(true);
+    const record=await this.vendor.current();
+    if(!record||!previous||previous.kind!=='customer-local-vendor-runtime-v1'||Date.now()>=previous.expiresAt||!sameIdentity(parseCustomerLocalOsPrincipal(previous.owner),owner)||
+        generationHash(vendorWarmCanonical(previous))!==prepared.previousEnrollmentSha256||previous.restoreId!==record.restoreId||previous.publisherTeamId!==team||
+        vendorWarmCanonical(previous.vendorProvenance)!==vendorWarmCanonical(this.vendor.provenance(record))||vendorWarmCanonical(previous.options)!==vendorWarmCanonical(this.vendor.options(record)))throw Error('Original vendor enrollment required');
+    const saved:StoredVendorEnrollment={...previous,owner,expiresAt:Date.now()+24*60*60*1000,installedAsarSha256:this.installedDigest!};
+    this.vendorWarm={ticket,prepared,previous,incumbent:false,phase:'prepared'};this.vendorIssued={record,saved};
+    this.configurationStates.set(saved.revision,{state:'ready',agentId:prepared.identity.rootAgentId});
+    this.vendorTicketMatches(ticket);await this.assertVendorLive(saved);
+    if(vendorWarmCanonical(await this.vendorWarmIdentity(saved,prepared.identity.rootAgentId))!==vendorWarmCanonical(prepared.identity))throw Error('Original vendor guest changed before standby');
+    return saved;
+  }
+  private async prepareVendorWarm(target:CustomerTartWarmTarget,assertAdmission:()=>Promise<void>){
+    const saved=await this.inspectHostUpdate() as StoredVendorEnrollment,ticket=vendorWarmTicket(this.deps.profile);
+    if(ticket.previousPid!==process.pid||ticket.previousBirth!==await generationProcess(process.pid,fs.realpathSync(process.execPath))||ticket.sourceCommit!==target.sourceCommit||ticket.version!==target.version||ticket.requestId!==target.requestId||ticket.receiptSha256!==target.receiptSha256)throw Error('Original vendor update target required');
+    const identity=await this.readWarmHostIdentity() as VendorWarmIdentity;
+    const prepared:VendorWarmRecord={kind:'aglit-vendor-host-warm-v2',requestId:ticket.requestId,sourceCommit:ticket.sourceCommit,version:ticket.version,receiptSha256:ticket.receiptSha256,previousPid:process.pid,previousBirth:ticket.previousBirth,previousEnrollmentSha256:generationHash(vendorWarmCanonical(saved)),identity,phase:'prepared',candidatePid:null,proofSha256:null,activeEnrollmentSha256:null};
+    if(generationHash(vendorWarmCanonical(identity))!==ticket.identitySha256)throw Error('Original vendor identity changed');
+    await assertAdmission();this.vendorWarm={ticket,prepared,previous:saved,incumbent:true,phase:'prepared'};this.hostUpdateHeld=true;
+    writeVendorWarm(this.deps.profile,ticket,prepared);clearInterval(this.poll);return identity;
+  }
+  private async commitVendorWarm(candidatePid:number,proofSha256:string){
+    const held=this.vendorWarm;if(!held?.incumbent||held.phase!=='prepared'||!Number.isSafeInteger(candidatePid)||candidatePid<2||!/^[a-f0-9]{64}$/.test(proofSha256))throw Error('Original vendor transfer required');
+    this.vendorTicketMatches(held.ticket);
+    await generationProcess(candidatePid,path.join(this.deps.profile,'host-generations',held.ticket.sourceCommit,'Aglit AI.app/Contents/MacOS/Aglit AI'));
+    if(!sameVendorWarm(held.prepared,readVendorWarm(this.deps.profile,held.ticket,'prepared'))||vendorWarmCanonical(await this.readWarmHostIdentity())!==vendorWarmCanonical(held.prepared.identity))throw Error('Original vendor guest changed before commit');
+    writeVendorWarm(this.deps.profile,held.ticket,{...held.prepared,phase:'committed',candidatePid,proofSha256});held.phase='committed';
+  }
+  private async completeVendorWarm(enrollment:NativeCustomerGuestEnrollment){
+    const held=this.vendorWarm,issued=this.vendorIssued;
+    if(!held||held.incumbent||held.phase==='active'||!issued||vendorWarmCanonical(enrollment)!==vendorWarmCanonical(issued.saved))return;
+    this.vendorTicketMatches(held.ticket);const committed=readVendorWarm(this.deps.profile,held.ticket,'committed'),catalog=currentGeneration(this.deps.profile)?.value;
+    if(!sameVendorWarm(held.prepared,committed)||committed.candidatePid!==process.pid||catalog?.kind!=='aglit-host-generation-current-v2'||catalog.requestId!==held.ticket.requestId||catalog.sourceCommit!==held.ticket.sourceCommit||catalog.pid!==process.pid||catalog.identitySha256!==held.ticket.identitySha256)throw Error('Original vendor commit required');
+    const t=held.ticket,proof:HostGenerationReady={kind:'aglit-host-generation-ready-v2',requestId:t.requestId,capability:t.capability,sourceCommit:t.sourceCommit,receiptSha256:t.receiptSha256,resourcesSha256:t.resourcesSha256,identitySha256:t.identitySha256,accountSha256:t.accountSha256,accountState:t.accountState,pid:process.pid,birth:await generationProcess(process.pid,fs.realpathSync(process.execPath)),phase:'standby'};
+    if(generationHash(vendorWarmCanonical(proof))!==committed.proofSha256||vendorWarmCanonical(await this.readWarmHostIdentity())!==vendorWarmCanonical(held.prepared.identity)||generationHash(vendorWarmCanonical(await this.deps.storage.get(vendorRuntimeNamespace,enrollment.options.vmId)))!==held.prepared.previousEnrollmentSha256)throw Error('Original vendor standby proof changed');
+    held.activeProof={...proof,phase:'active'};
+    this.continuationPublishing=true;
+    await this.deps.storage.put(vendorRuntimeNamespace,enrollment.options.vmId,issued.saved);
+    writeVendorWarm(this.deps.profile,t,{...committed,phase:'active',activeEnrollmentSha256:generationHash(vendorWarmCanonical(issued.saved))});
+    held.phase='active';this.continuationPublishing=false;this.hostUpdateHeld=false;await this.assertVendorLive(issued.saved);
+  }
   private ensureVendorEnrollment(): Promise<StoredVendorEnrollment> {
     if(this.vendorIssuing)return this.vendorIssuing;
     this.vendorIssuing=(async()=>{
@@ -508,7 +571,12 @@ export class CustomerMacGuestCustody implements NativeCustomerGuestCustody {
     const issued=this.vendorIssued;
     if(!issued||issued.saved!==saved||!this.vendor||Date.now()>=saved.expiresAt)throw new Error('Original vendor activation expired; reconnect your mini computer');
     await this.scope(saved.owner,saved.hostEnrollmentId);await this.vendor.assertLive(issued.record,saved.owner);
-    if(canonicalDesktopJson(await this.deps.storage.get(vendorRuntimeNamespace,saved.options.vmId))!==canonicalDesktopJson(saved))throw new Error('Original vendor enrollment changed');
+    const stored=await this.deps.storage.get(vendorRuntimeNamespace,saved.options.vmId),warm=this.vendorWarm;
+    if(warm&&!warm.incumbent&&warm.phase!=='active'){
+      this.vendorTicketMatches(warm.ticket);
+      if(!sameVendorWarm(warm.prepared,readVendorWarm(this.deps.profile,warm.ticket,'prepared'))||
+          vendorWarmCanonical(stored)!==vendorWarmCanonical(this.continuationPublishing?saved:warm.previous))throw Error('Original vendor standby enrollment changed');
+    }else if(canonicalDesktopJson(stored)!==canonicalDesktopJson(saved))throw new Error('Original vendor enrollment changed');
     await this.verifyPublisher();
     if(saved.installedAsarSha256!==this.installedDigest||path.resolve(saved.artifact.file)!==saved.artifact.file||!saved.artifact.file.startsWith(this.root+path.sep)||
         await this.digest(saved.artifact.file,true)!==saved.artifact.sha256)throw new Error('Original vendor publisher artifact changed');
@@ -589,11 +657,13 @@ export class CustomerMacGuestCustody implements NativeCustomerGuestCustody {
     const enrollment=await this.ensureFactoryEnrollment();if(!enrollment||!this.factoryIssued?.runtime.continuedForUpdate)throw new Error('Original native update capability required');return enrollment;
   }
   async standbyHostUpdate(requestId:string):Promise<Readonly<NativeCustomerGuestEnrollment>>{
+    if(this.vendor)return this.standbyVendorHost(requestId);
     if(!await this.factory.standbyHostUpdate(requestId))throw new Error('Original warm native update required');
     const enrollment=await this.ensureFactoryEnrollment();if(!enrollment||!this.factoryIssued?.runtime.warmForUpdate)throw new Error('Original warm native update required');return enrollment;
   }
-  isWarmHostUpdate(enrollment:NativeCustomerGuestEnrollment):boolean{return Boolean(this.factoryIssued?.runtime.warmForUpdate&&canonicalDesktopJson(enrollment)===canonicalDesktopJson(this.factoryIssued.saved));}
+  isWarmHostUpdate(enrollment:NativeCustomerGuestEnrollment):boolean{return Boolean(this.vendorWarm&&!this.vendorWarm.incumbent&&this.vendorIssued&&canonicalDesktopJson(enrollment)===canonicalDesktopJson(this.vendorIssued.saved)||this.factoryIssued?.runtime.warmForUpdate&&canonicalDesktopJson(enrollment)===canonicalDesktopJson(this.factoryIssued.saved));}
   async readWarmHostIdentity(){
+    if(this.vendor){const issued=this.vendorIssued;if(!issued)throw Error('Original vendor enrollment required');const agentId=this.vendorWarm?.prepared.identity.rootAgentId??this.configurationStates.get(issued.saved.revision)?.agentId;if(!agentId)throw Error('Original configured vendor guest required');return this.vendorWarmIdentity(issued.saved,agentId);}
     const issued=this.factoryIssued;if(!issued)throw new Error('Original live factory enrollment required');
     await this.assertFactoryLive(issued.saved);
     const state=this.configurationStates.get(issued.saved.revision),agentId=issued.runtime.continuation?.rootAgentId??state?.agentId;
@@ -606,18 +676,28 @@ export class CustomerMacGuestCustody implements NativeCustomerGuestCustody {
     return {vmId:issued.runtime.vmId,restoreId:issued.runtime.restoreId,enrollmentIdentitySha256,bootSessionUuid:observed.bootSessionUuid,guestStateSha256:observed.guestStateSha256,rootAgentId:observed.agentId};
   }
   async prepareWarmHostUpdate(target:CustomerTartWarmTarget,assertAdmission:()=>Promise<void>){
+    if(this.vendor)return this.prepareVendorWarm(target,assertAdmission);
     const enrollment=await this.inspectHostUpdate();await this.factory.assertWarmHostUpdateSupported();
     const identity=await this.readWarmHostIdentity();
     const held=await this.factory.prepareWarmHostUpdate(target,{bootSessionUuid:identity.bootSessionUuid,enrollmentSha256:factoryEnrollmentDigest(enrollment),guestStateSha256:identity.guestStateSha256,rootAgentId:identity.rootAgentId},async()=>{await assertAdmission();this.hostUpdateAttempted=true;});
     this.hostUpdateHeld=true;clearInterval(this.poll);return held;
   }
-  async assertWarmHostUpdateSupported(){await this.factory.assertWarmHostUpdateSupported();}
-  async warmHostStatus(){return this.factory.warmHostStatus();}
-  async commitWarmHostUpdate(candidatePid:number,proofSha256:string){await this.factory.commitWarmHostUpdate(candidatePid,proofSha256);}
+  async assertWarmHostUpdateSupported(){if(this.vendor){const entry=JSON.parse(generationRead(path.join(this.deps.appBundle,'Contents/Resources/customer-host-entry.json'),16384).toString('utf8'));if(entry.hostUpdateProtocol!=='warm-generation-v2')throw Error('Vendor warm Host protocol required');await this.inspectHostUpdate();await this.readWarmHostIdentity();return;}await this.factory.assertWarmHostUpdateSupported();}
+  async warmHostStatus(){
+    if(this.vendor){const held=this.vendorWarm;if(!held)throw Error('Original vendor warm transfer required');
+      const committed=readVendorWarm(this.deps.profile,held.ticket,'committed');let active:VendorWarmRecord;
+      try{active=readVendorWarm(this.deps.profile,held.ticket,'active');}catch(error){if((error as NodeJS.ErrnoException).code==='ENOENT')return{phase:committed.phase,requestId:committed.requestId,candidatePid:committed.candidatePid};throw error;}
+      if(!sameVendorWarm(committed,active)||active.candidatePid!==committed.candidatePid||active.proofSha256!==committed.proofSha256||generationHash(vendorWarmCanonical(await this.deps.storage.get(vendorRuntimeNamespace,active.identity.vmId)))!==active.activeEnrollmentSha256)throw Error('Original vendor active transfer changed');
+      return{phase:active.phase,requestId:active.requestId,candidatePid:active.candidatePid};
+    }return this.factory.warmHostStatus();
+  }
+  async commitWarmHostUpdate(candidatePid:number,proofSha256:string){if(this.vendor)return this.commitVendorWarm(candidatePid,proofSha256);await this.factory.commitWarmHostUpdate(candidatePid,proofSha256);}
   isPreservedHostUpdate(enrollment:NativeCustomerGuestEnrollment):boolean{
+    if(enrollment.vendorProvenance!==undefined)return Boolean(this.vendorWarm&&this.vendorIssued&&canonicalDesktopJson(enrollment)===canonicalDesktopJson(this.vendorIssued.saved)&&(this.vendorWarm.incumbent||this.vendorWarm.phase!=='active'||!vendorWarmActiveAcknowledged(this.deps.profile,this.vendorWarm.ticket,this.vendorWarm.activeProof)));
     return Boolean(this.factoryIssued&&canonicalDesktopJson(enrollment)===canonicalDesktopJson(this.factoryIssued.saved)&&(this.hostUpdateHeld||this.hostUpdateAttempted||this.factoryIssued.runtime.continuedForUpdate&&!this.continuedComplete));
   }
   async completeHostUpdate(enrollment:NativeCustomerGuestEnrollment){
+    if(enrollment.vendorProvenance!==undefined)return this.completeVendorWarm(enrollment);
     const issued=this.factoryIssued;
     if(!issued?.runtime.continuedForUpdate||!this.continuedPrevious||this.continuedComplete||canonicalDesktopJson(enrollment)!==canonicalDesktopJson(issued.saved))return;
     await this.assertLive(enrollment);
@@ -631,6 +711,7 @@ export class CustomerMacGuestCustody implements NativeCustomerGuestCustody {
     catch(error){if(!issued.runtime.warmForUpdate&&canonicalDesktopJson(await this.deps.storage.get(factoryRuntimeNamespace,enrollment.options.vmId))===canonicalDesktopJson(issued.saved))await this.deps.storage.put(factoryRuntimeNamespace,enrollment.options.vmId,previous);throw error;}
   }
   async inspectHostUpdate(){
+    if(this.vendor){const issued=this.vendorIssued;if(!issued||this.busy||this.setupOpening||this.hostUpdateHeld||this.hostUpdateAttempted)throw Error('Original vendor guest is not idle');await this.assertVendorLive(issued.saved);const state=this.configurationStates.get(issued.saved.revision);if(!state?.agentId||state.state!=='ready')throw Error('Original configured vendor guest required');return issued.saved;}
     const issued=this.factoryIssued;if(!issued||this.busy||this.setupOpening||this.hostUpdateHeld||this.hostUpdateAttempted)throw new Error('Original factory guest is not idle');
     await this.assertFactoryLive(issued.saved);await this.factory.runtimeHandoff();
     const state=this.configurationStates.get(issued.saved.revision);if(!state?.agentId||!['ready','installed'].includes(state.state))throw new Error('Original configured guest required');
@@ -654,7 +735,7 @@ export class CustomerMacGuestCustody implements NativeCustomerGuestCustody {
     if(enrollment.vendorProvenance!==undefined){
       await this.assertLive(enrollment);const issued=this.vendorIssued!,vendor=this.vendor!;
       return Object.freeze({privateAddress:async(signal:AbortSignal)=>{await this.assertLive(enrollment);return vendor.privateAddress(issued.record,signal);},
-        stopOriginal:()=>vendor.stopOriginal(issued.record)});
+        stopOriginal:async()=>{if(!this.isPreservedHostUpdate(enrollment))await vendor.stopOriginal(issued.record);}});
     }
     if (enrollment.factoryProvenance === undefined) return undefined;
     await this.assertLive(enrollment); const issued = this.factoryIssued;
@@ -819,6 +900,7 @@ export class CustomerMacGuestCustody implements NativeCustomerGuestCustody {
   }
   async confirmActivation(enrollment: NativeCustomerGuestEnrollment) {
     await this.assertLive(enrollment);
+    if(enrollment.vendorProvenance&&this.vendorWarm&&!this.vendorWarm.incumbent)return true;
     if(this.factoryIssued?.runtime.continuedForUpdate&&canonicalDesktopJson(enrollment)===canonicalDesktopJson(this.factoryIssued.saved))return true;
     await this.assertLive(enrollment);
     if (enrollment.factoryProvenance && await this.factory.runtimeHandoff() !== this.factoryIssued?.runtime)
@@ -838,6 +920,10 @@ export class CustomerMacGuestCustody implements NativeCustomerGuestCustody {
   }
   async install(enrollment: NativeCustomerGuestEnrollment, ssh: readonly string[], destination: string, signal: AbortSignal) {
     await this.verifyPublisher(true);
+    if(enrollment.vendorProvenance&&this.vendorWarm&&!this.vendorWarm.incumbent){
+      if(signal.aborted||!this.vendorIssued||canonicalDesktopJson(enrollment)!==canonicalDesktopJson(this.vendorIssued.saved)||vendorWarmCanonical(await this.readWarmHostIdentity())!==vendorWarmCanonical(this.vendorWarm.prepared.identity))throw Error('Original vendor standby guest changed');
+      this.configurationStates.set(enrollment.revision,{state:'ready',agentId:this.vendorWarm.prepared.identity.rootAgentId});return;
+    }
     const issued=this.factoryIssued;
     if(issued?.runtime.continuedForUpdate){
       if(canonicalDesktopJson(enrollment)!==canonicalDesktopJson(issued.saved)||!issued.runtime.continuation||signal.aborted)throw new Error('Original native continuation required');
