@@ -197,7 +197,7 @@ def sibling_header(stream, length):
         stream.seek(old)
 
 
-def prepare_request(candidate, length, sibling_asar, asar_length, source_commit):
+def _prepare_request(candidate, length, sibling_asar, asar_length, source_commit):
     """Return (bounded binary frame iterator, context) for an ADMITTED Node runtime.
 
     Caller must supply the actual same-archive sibling ASAR and independently
@@ -243,7 +243,20 @@ def prepare_request(candidate, length, sibling_asar, asar_length, source_commit)
             yield raw
             yield lock
             yield patch
+        except Exception:
+            raise ElectronProofUnavailable('windows-electron-provenance-unavailable') from None
         finally:
-            candidate.seek(old)
+            try:
+                candidate.seek(old)
+            except Exception:
+                raise ElectronProofUnavailable('windows-electron-provenance-unavailable') from None
 
     return frames(), context
+
+
+def prepare_request(candidate, length, sibling_asar, asar_length, source_commit):
+    """Prepare fixed proof inputs; all public failure details remain metadata-free."""
+    try:
+        return _prepare_request(candidate, length, sibling_asar, asar_length, source_commit)
+    except Exception:
+        raise ElectronProofUnavailable('windows-electron-provenance-unavailable') from None

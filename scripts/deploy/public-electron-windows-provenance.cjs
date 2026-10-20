@@ -62,7 +62,7 @@ function canonicalHeader(header) {
     JSON.stringify(value) === text); // rejects duplicate keys/noncanonical writer metadata
   return sha(header);
 }
-async function proveWindowsElectron(input) {
+async function proveWindowsElectronInternal(input) {
   closed(input, ['candidate', 'asarHeader', 'officialExe', 'sourceLock', 'builderPatch', 'moduleSources', 'sourceCommit']);
   need(typeof input.sourceCommit === 'string' && /^[a-f0-9]{40}$/.test(input.sourceCommit));
   need(Buffer.isBuffer(input.candidate) && input.candidate.length === packet.electron.memberBytes &&
@@ -137,6 +137,10 @@ async function proveWindowsElectron(input) {
     sourceLockSha256: sha(input.sourceLock), builderPatchSha256: sha(input.builderPatch),
     moduleClosureSha256: sha(Buffer.from(JSON.stringify(packet.modules.map(row => [row.id, row.bytes, row.sha256])))),
   });
+}
+async function proveWindowsElectron(input) {
+  try { return await proveWindowsElectronInternal(input); }
+  catch { throw Error('windows-electron-provenance'); }
 }
 async function commandLine() {
   need(process.argv.length === 2);
