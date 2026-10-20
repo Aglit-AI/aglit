@@ -225,9 +225,23 @@ function createDispatchJournal(stateDirectory) {
         const current=currentWorker(owner,id);
         if(current.status!=='running')throw Error('Active package worker required');
         const kind='target-source-admitted:'+targetId;
+        if(database.prepare('SELECT 1 FROM events WHERE owner=? AND attempt_id=? AND kind=? LIMIT 1').get(owner,id,'target-metadata-only:'+targetId))throw Error('Metadata-only target cannot admit source work');
         const previous=database.prepare('SELECT source_commit FROM events WHERE owner=? AND attempt_id=? AND kind=? LIMIT 1').get(owner,id,kind);
         if(previous && previous.source_commit!==sourceCommit)throw Error('Admitted target source cannot be replaced');
         if(!previous)event(owner,id,kind,sourceCommit,new Date().toISOString());
+      });
+    },
+    /** The caller tracks every preparation/recovery/release path for THIS
+     * target. This positive no-work receipt is usable only after the entire
+     * worker closes naturally; absence of target source evidence proves none. */
+    noteTargetMetadataOnly(owner,id,targetId) {
+      if(!/^[a-z0-9][a-z0-9-]{0,63}$/.test(targetId||''))throw Error('Exact metadata-only target required');
+      return transaction(()=>{
+        const current=currentWorker(owner,id);
+        if(current.status!=='running')throw Error('Active package worker required');
+        if(database.prepare('SELECT 1 FROM events WHERE owner=? AND attempt_id=? AND kind=? LIMIT 1').get(owner,id,'target-source-admitted:'+targetId))throw Error('Admitted target source cannot be metadata-only');
+        const kind='target-metadata-only:'+targetId;
+        if(!database.prepare('SELECT 1 FROM events WHERE owner=? AND attempt_id=? AND kind=? LIMIT 1').get(owner,id,kind))event(owner,id,kind,null,new Date().toISOString());
       });
     },
     /** A successor may cross only naturally closed metadata-only deferrals. A
@@ -273,7 +287,9 @@ function createDispatchJournal(stateDirectory) {
         if(matched && created<=failed && failed<=finished)return {...prior,target_id:targetId,target_source_commit:failedSource,target_source_observed_at:source?.at,
           target_source_evidence:source?'target-event':'legacy-source-and-failure-time',successor_source:current.requested_source,metadata_predecessors:deferred};
         const metadataOnly=database.prepare("SELECT at FROM events WHERE owner=? AND attempt_id=? AND kind='workflow-metadata-only' LIMIT 1").get(owner,prior.id);
-        if(source || prior.source_commit!==null || metadataOnly?.at!==prior.finished_at || deferred.length>=16)throw Error('Exact closed failed target predecessor required');
+        const targetMetadataOnly=database.prepare('SELECT at FROM events WHERE owner=? AND attempt_id=? AND kind=? LIMIT 1').get(owner,prior.id,'target-metadata-only:'+targetId);
+        const targetIdle=targetMetadataOnly && Number.isFinite(Date.parse(targetMetadataOnly.at)) && created<=Date.parse(targetMetadataOnly.at) && Date.parse(targetMetadataOnly.at)<=finished;
+        if(source || !(targetIdle || prior.source_commit===null && metadataOnly?.at===prior.finished_at) || deferred.length>=16)throw Error('Exact closed failed target predecessor required');
         deferred.push(prior.id);before=created;
       }
       throw Error('Closed failed target predecessor unavailable');

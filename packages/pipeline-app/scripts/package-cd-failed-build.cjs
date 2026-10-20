@@ -21,7 +21,8 @@ function releaseSignature(config,target) {
 function recoveryClosed(state) {
   if (state.recovery===undefined) return true;
   const recovery=parsePackageCdRecoveryStatus(state.recovery);
-  return recovery.status==='blocked' && recovery.reason==='retry-failed' && Date.parse(recovery.completedAt)>=Date.parse(state.failedAt);
+  const terminal=recovery.status==='completed' || recovery.status==='blocked' && ['retry-failed','stale-state','configuration-changed','source-changed'].includes(recovery.reason);
+  return terminal && Date.parse(recovery.completedAt)>=Date.parse(state.failedAt);
 }
 // A partial or foreign file is preserved. Only a byte-identical, privately held
 // archive is idempotent; no rewrite, rename, unlink or repair is authorized here.
