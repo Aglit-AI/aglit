@@ -1,0 +1,16 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Fixed native public release check selector",
+  "type": "object", "additionalProperties": false,
+  "required": ["kind", "package", "channel", "sourceCommit", "version", "receiptSha256", "deviceId", "deviceFingerprint"],
+  "properties": {
+    "kind": {"const": "aglit-public-release-check-v1"},
+    "package": {"enum": ["desktop-app", "host-app"]},
+    "channel": {"enum": ["canary", "stable"]},
+    "sourceCommit": {"type": "string", "pattern": "^[a-f0-9]{40}$"},
+    "version": {"type": "string", "pattern": "^\\d+\\.\\d+\\.\\d+$", "maxLength": 64},
+    "receiptSha256": {"type": "string", "pattern": "^[a-f0-9]{64}$"},
+    "deviceId": {"type": "string", "pattern": "^[a-f0-9]{16}$"},
+    "deviceFingerprint": {"type": "string", "pattern": "^[a-f0-9]{64}$"}
+  }
+}

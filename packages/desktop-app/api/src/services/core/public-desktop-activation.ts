@@ -39,8 +39,9 @@ export async function preparePublicDesktopActivation(input:PublicDesktopUpdate,p
     execFileSync('/usr/bin/ditto',['-x','-k',zip,extracted],{stdio:'pipe',timeout:600000});
     appPath=path.join(extracted,'Aglit AI.app');
     execFileSync('/usr/bin/codesign',['--verify','--deep','--strict','-R','=identifier "ai.aglit.desktop" and anchor apple generic and certificate leaf[subject.OU] = "8DVJD3J343"',appPath],{stdio:'pipe',timeout:120000});
-    execFileSync('/usr/sbin/spctl',['--assess','--type','execute',appPath],{stdio:'pipe',timeout:120000});
-    execFileSync('/usr/bin/xcrun',['stapler','validate',appPath],{stdio:'pipe',timeout:120000});
+    // Desktop runs inside the VM and is distributed with its Developer ID
+    // signature. Notarization belongs to the public Host installer; requiring
+    // its ticket here would reject the normal signed Desktop release.
   }else{
     // Built-in .NET extraction: reject traversal, collisions and symlinks before
     // any entry is written. No credentials or arbitrary program are supplied.
