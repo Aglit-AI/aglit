@@ -8,6 +8,12 @@ export function pipelineBrowser(pageRoutes: PipelinePageRoute[], management: typ
   type Report = components['schemas']['PipelinePackageCdReport'];
   type Target = components['schemas']['PipelinePackageCdTarget'] & { owner: Queue };
   type Gate = components['schemas']['PipelinePackageCdGateState'];
+  type BuildEntry = components['schemas']['PipelinePackageCdBuildEntry'];
+  type BuildSelection = Omit<components['schemas']['PipelinePackageCdBuildRequest'], 'requestedAt'>;
+  type BuildSubmission = {request: BuildSelection; state: 'pending' | 'uncertain'};
+  type RecoveryEntry = components['schemas']['PipelinePackageCdRecoveryEntry'];
+  type RetrySelection = Omit<components['schemas']['PipelinePackageCdRecoveryRequest'], 'requestedAt'>;
+  type RetrySubmission = { request: RetrySelection; state: 'pending' | 'uncertain' };
   type History = components['schemas']['PipelineWorkflowHistory'];
   const { element, append, actionButton } = management();
   const routes = (window as unknown as { pipelineRoutes: Record<string, string> }).pipelineRoutes;
@@ -20,14 +26,16 @@ export function pipelineBrowser(pageRoutes: PipelinePageRoute[], management: typ
   const sync = document.querySelector<HTMLElement>('#sync-state')!;
   const refreshButton = document.querySelector<HTMLButtonElement>('#refresh')!;
   const cleanPaths = location.hostname === 'pipelines.aglit.ai';
-  type Queue = PackageCdReportSource & { report: Report | null; gates: Gate[]; available: boolean };
-  const queues: Queue[] = sources.map(source => ({ ...source, report: null, gates: [], available: false }));
+  type Queue = PackageCdReportSource & { report: Report | null; gates: Gate[]; recoveries: RecoveryEntry[]; builds: BuildEntry[]; available: boolean };
+  const queues: Queue[] = sources.map(source => ({ ...source, report: null, gates: [], recoveries: [], builds: [], available: false }));
   const platformLabel = (queue: Queue) => queue.platform === 'darwin' ? 'Mac' : 'Windows';
   let active = true, pending = false, needsSignIn = false;
   let timer: ReturnType<typeof setTimeout> | undefined;
   const reads = new Set<AbortController>();
   let savedHistory: History | null = null, historyError = '';
   const requested = new Map<string, { gate: Gate; requestedAt: number }>();
+  const buildSubmissions = new Map<string, BuildSubmission>();
+  const retrySubmissions = new Map<string, RetrySubmission>();
   const reviewDrafts = new Map<string, string>();
   const visible = () => active && document.visibilityState === 'visible';
   const page = () => pageRoutes.find(route => cleanPaths ? route.path === location.pathname : route.name === location.hash.slice(1));
@@ -81,7 +89,7 @@ export function pipelineBrowser(pageRoutes: PipelinePageRoute[], management: typ
     } finally { clearTimeout(timeout); reads.delete(controller); }
   }
   function statusBadge(status: string, running = false) {
-    const state = ['Ready', 'Built', 'Deployed', 'Passed', 'published', 'approved'].includes(status) ? 'good' : ['Failed', 'Needs attention', 'Blocked by build', 'rejected'].includes(status) ? 'failed' : status === 'Paused' ? 'blocked' : running ? 'running' : '';
+    const state = ['Ready', 'Built', 'Deployed', 'Passed', 'published', 'approved', 'Retry completed'].includes(status) ? 'good' : ['Failed', 'Needs attention', 'Blocked by build', 'rejected', 'Retry rejected', 'Retry uncertain'].includes(status) ? 'failed' : status === 'Paused' ? 'blocked' : running ? 'running' : '';
     return element('span', status, 'status ' + state + (running ? ' stage-activity' : ''));
   }
   function stageCard(name: string, status: string, text: string, running = false) {
@@ -186,6 +194,10 @@ export function pipelineBrowser(pageRoutes: PipelinePageRoute[], management: typ
     const branches = element('div', undefined, 'platform-branches');
     for (const { name, queue, target } of lanes) {
       const lane = element('section', undefined, 'platform-lane'); lane.setAttribute('aria-label', name + ' pipeline');
+      if (native && !target && fresh(queue)) {
+        append(lane, element('h2', name, 'platform-name'), element('p', 'Original builder configuration required.', 'muted'));
+        append(branches, lane); continue;
+      }
       append(lane, element('h2', name, 'platform-name'), renderArrow(target, 'build'), stageCard('Build', buildStatus(target, queue), '', Boolean(target && fresh(queue) && target.phase === 'building')));
       for (const channel of ['canary', 'production'] as const) {
         const resource = selected.releaseResources?.find(resource => resource.stage === channel && (name === 'iOS' ? ['testflight', 'app-store'] : ['android-internal', 'google-play']).includes(resource.id));
@@ -289,6 +301,110 @@ export function pipelineBrowser(pageRoutes: PipelinePageRoute[], management: typ
     toggle.title = known ? action + '. A command already running will finish.' : 'No current progression setting is available.';
     return toggle;
   }
+  function retryKey(target: Target) {
+    return ['pipeline-package-retry', target.owner.key, target.id, target.sourceCommit, target.stage, target.failedAt].join(':');
+  }
+  function retainedRetry(target: Target) {
+    const key = retryKey(target), saved = retrySubmissions.get(key);
+    if (saved) return saved;
+    try {
+      const value = JSON.parse(sessionStorage.getItem(key) || 'null') as RetrySubmission | null;
+      const request = value?.request;
+      if (request?.action === 'retry' && request.targetId === target.id && request.sourceCommit === target.sourceCommit && request.stage === target.stage && request.failedAt === target.failedAt && /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/.test(request.requestId) && (value?.state === 'pending' || value?.state === 'uncertain')) {
+        retrySubmissions.set(key, value); return value;
+      }
+    } catch {}
+    return undefined;
+  }
+  function retainRetry(target: Target, value: RetrySubmission) {
+    const key = retryKey(target); retrySubmissions.set(key, value);
+    try { sessionStorage.setItem(key, JSON.stringify(value)); } catch {}
+  }
+  function renderRecovery(target: Target) {
+    if (target.buildCurrent && ['preparing','blocked'].includes(target.buildCurrent.status)) return undefined;
+    const queue = target.owner, entry = queue.recoveries.find(value => value.targetId === target.id);
+    const retained = retainedRetry(target), request = entry?.request;
+    const selectionMatches = request?.sourceCommit === target.sourceCommit && request?.stage === target.stage && request?.failedAt === target.failedAt;
+    const selectedRequest = selectionMatches ? request : retained?.request;
+    const failed = ['attention', 'build-failed'].includes(target.phase) && Boolean(target.sourceCommit && target.stage && target.failedAt);
+    const observedRequest = selectedRequest || (!failed && request?.sourceCommit === target.sourceCommit ? request : undefined);
+    const native = observedRequest && target.recovery?.requestId === observedRequest.requestId ? target.recovery : undefined;
+    if (!failed && !native && !selectedRequest) return undefined;
+    const uncertain = native?.status === 'blocked' && ['interrupted', 'publication-unconfirmed', 'reconciliation-unavailable'].includes(native.reason || '');
+    const status = !fresh(queue) ? 'Retry status unknown' : native ? native.status === 'running' ? 'Retry running' : native.status === 'deferred' ? 'Retry waiting' : native.status === 'completed' ? 'Retry completed' : uncertain ? 'Retry uncertain' : 'Retry rejected' : retained?.state === 'uncertain' ? 'Retry uncertain' : selectedRequest ? 'Retry pending' : 'Failed stage';
+    const reasons = { 'publication-unconfirmed': 'The previous publication is not confirmed. The runner will preserve it for reconciliation.', 'native-work-active': 'Work from the previous attempt is still active. Retry will preserve that work.', 'reconciliation-unavailable': 'The original publication could not be checked. Refresh after reconciliation is available.', interrupted: 'The original runner stopped before a retry outcome was recorded. Inspect the retained outcome before another request.', 'stale-state': 'The failed stage changed before this request was admitted.', 'source-changed': 'The original source checkout changed before this request was admitted.', 'configuration-changed': 'The original builder configuration changed before this request was admitted.', 'retry-failed': 'The retry failed. The original build and remaining stages are retained.' };
+    const text = !fresh(queue) ? 'Refresh for current retry status.' : native?.status === 'blocked' ? native.reason ? reasons[native.reason] : 'The original runner rejected the retry.' : native?.status === 'completed' ? 'The retry finished. The release stages show the actual outcome.' : native?.status === 'deferred' ? 'The retry is waiting for the existing progression and capacity checks.' : native?.status === 'running' ? 'The original runner is retrying the selected failed stage.' : retained?.state === 'uncertain' ? 'The request outcome is uncertain. Refresh to inspect the saved request; no request will be replayed automatically.' : selectedRequest ? 'Waiting for the original runner. Existing progression settings still apply.' : (target.recoverySupported !== true || target.recoveryVersion !== 2) ? 'Retry unavailable until the original runner updates.' : 'Retry the original failed stage with its retained source and build.';
+    const kind = target.stage === 'build' ? 'build' : target.stage?.startsWith('verify-') ? 'workflow' : 'deployment';
+    const card = stageCard(platformLabel(queue) + ' · ' + (target.stage ? stageLabel(target.stage) : 'Recovery'), status, text, fresh(queue) && native?.status === 'running');
+    card.setAttribute('role', 'status');
+    const requestedAt = native?.requestedAt || (selectionMatches ? request?.requestedAt : undefined);
+    if (requestedAt) append(card, element('small', 'Requested ' + date(requestedAt), 'muted'));
+    if (failed) {
+      append(card, element('small', stageLabel(target.stage!) + ' · ' + short(target.sourceCommit) + ' · Failed ' + date(target.failedAt!), 'muted'));
+    }
+    if (failed && target.recoverySupported === true && target.recoveryVersion === 2) {
+      const retry = actionButton('Retry ' + kind, async () => {
+        if (retainedRetry(target) || !fresh(queue) || (target.recoverySupported !== true || target.recoveryVersion !== 2) || !entry?.available || selectionMatches || native?.status === 'running') return;
+        const request: RetrySelection = { action: 'retry', requestId: crypto.randomUUID(), targetId: target.id, sourceCommit: target.sourceCommit!, stage: target.stage!, failedAt: target.failedAt! };
+        retainRetry(target, { request, state: 'pending' }); message.textContent = ''; render();
+        try {
+          const saved = await api('packageCdRecovery', { key: queue.key, ...request }) as RecoveryEntry;
+          if (!saved?.available || saved.targetId !== target.id || saved.request?.requestId !== request.requestId) throw Error('The retry request could not be confirmed.');
+          queue.recoveries = [...queue.recoveries.filter(value => value.targetId !== target.id), saved];
+        } catch {
+          retainRetry(target, { request, state: 'uncertain' });
+        } finally { render(); await refresh(); }
+      });
+      retry.disabled = !fresh(queue) || needsSignIn || (target.recoverySupported !== true || target.recoveryVersion !== 2) || !entry?.available || Boolean(selectedRequest) || native?.status === 'running';
+      append(card, retry);
+      if (target.recoverySupported === true && !entry?.available) append(card, element('small', 'Retry request status is unavailable. Refresh before requesting recovery.', 'muted'));
+    }
+    return card;
+  }
+  function buildKey(target: Target) {
+    return ['pipeline-package-new-build',target.owner.key,target.id,target.retainedFailure?.sourceCommit || target.sourceCommit].join(':');
+  }
+  function retainedBuild(target: Target): BuildSubmission | undefined {
+    const key=buildKey(target), saved=buildSubmissions.get(key); if(saved)return saved;
+    try {
+      const value=JSON.parse(sessionStorage.getItem(key)||'null') as BuildSubmission | null, request=value?.request;
+      if(request?.action==='build-current'&&request.targetId===target.id&&request.sourceCommit===(target.retainedFailure?.sourceCommit||target.sourceCommit)&&/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/.test(request.requestId)&&(value?.state==='pending'||value?.state==='uncertain')){buildSubmissions.set(key,value);return value;}
+    } catch {}
+    return undefined;
+  }
+  function retainBuild(target: Target,value: BuildSubmission) {
+    const key=buildKey(target);buildSubmissions.set(key,value);try{sessionStorage.setItem(key,JSON.stringify(value));}catch{}
+  }
+  function renderNewBuild(target: Target) {
+    const queue=target.owner, entry=queue.builds.find(value=>value.targetId===target.id), native=target.buildCurrent;
+    const retained=retainedBuild(target), request=entry?.request || retained?.request, source=target.buildCurrentSource;
+    if(!source&&!native&&!request)return undefined;
+    const sourceAge=source?Date.now()-Date.parse(source.checkedAt):Infinity;
+    const canBuild=fresh(queue)&&sourceAge>=0&&sourceAge<=120000&&entry?.available&&['attention','build-failed'].includes(target.phase)&&Boolean(target.sourceCommit&&target.stage&&target.failedAt);
+    const reasons={'interrupted':'Source preparation stopped before its outcome was recorded. Inspect the retained attempt; it will not be recreated automatically.','stale-state':'The held occurrence changed before admission.','source-changed':'Master or the held source changed before admission.','configuration-changed':'The original target configuration changed.','preparation-failed':'Source preparation could not be admitted. The owned attempt and held occurrence are preserved.','native-work-active':'Work from the previous occurrence is still active.','reconciliation-unavailable':'Native activity could not be inspected safely.'};
+    const text=!fresh(queue)?'Refresh for current new-build status.':native?.status==='blocked'?reasons[native.reason!]:native?.status==='completed'?'The new source completed its configured stages. Normal continuous deployment now uses its separate checkout.':native?.status==='active'?'The new source is admitted. The workflow above shows its actual build and release progress.':native?.status==='preparing'?'The original runner is preparing a separate source checkout.':retained?.state==='uncertain'?'The request outcome is uncertain. Refresh to inspect the saved intent; it will not be replayed automatically.':request?'Waiting for the original runner to admit this distinct source.':'Start a distinct build at the displayed master commit. The held occurrence and its saved artifact remain unchanged; existing progression settings apply.';
+    const card=stageCard(platformLabel(queue)+' · New build',!fresh(queue)?'Unknown':native?.status==='completed'?'First cycle completed':native?.status==='active'?'Active':native?.status==='preparing'?'Preparing':native?.status==='blocked'?'Held':request?'Pending':canBuild?'Available':'Unavailable',text,fresh(queue)&&native?.status==='preparing');
+    card.setAttribute('role','status');
+    append(card,element('small','Source '+short(native?.sourceCommit||request?.buildSourceCommit||source?.sourceCommit),'muted'));
+    if(!native){
+      const button=actionButton('New build',async()=>{
+        if(!canBuild||request||retainedBuild(target)||needsSignIn)return;
+        const selected: BuildSelection={requestId:crypto.randomUUID(),action:'build-current',targetId:target.id,sourceCommit:target.sourceCommit!,stage:target.stage!,failedAt:target.failedAt!,buildSourceCommit:source!.sourceCommit};
+        retainBuild(target,{request:selected,state:'pending'});render();
+        try{
+          const saved=await api('packageCdBuild',{key:queue.key,...selected}) as BuildEntry;
+          if(!saved?.available||saved.targetId!==target.id||saved.request?.requestId!==selected.requestId)throw Error('New build request unconfirmed');
+          queue.builds=[...queue.builds.filter(value=>value.targetId!==target.id),saved];
+        }catch{retainBuild(target,{request:selected,state:'uncertain'});}finally{render();await refresh();}
+      });
+      button.disabled=!canBuild||needsSignIn||Boolean(request);append(card,button);
+    }
+    if(target.retainedFailure){
+      const held=target.retainedFailure, history=element('details'), summary=element('summary','Retained failed occurrence · '+short(held.sourceCommit));
+      append(history,summary,element('p',stageLabel(held.stage)+' · '+date(held.failedAt)+' · '+held.phase+'. Its outcome remains held; this new build does not retry or complete it.','muted'),element('small','Completed stages: '+(held.completedStages.map(stageLabel).join(', ')||'None'),'muted'));append(card,history);
+    }
+    return card;
+  }
   function buildStatus(target?: Target, queue = target?.owner || queues[0]) {
     const beforeBuild = target?.stage === 'build' && ['paused', 'waiting'].includes(target.phase);
     const built = target && !beforeBuild && (['ready', 'deploying', 'paused', 'waiting', 'attention'].includes(target.phase) || target.phase === 'idle' && Boolean(target.deployedCommit));
@@ -337,6 +453,8 @@ export function pipelineBrowser(pageRoutes: PipelinePageRoute[], management: typ
     badge.textContent = label; badge.title = reason; badge.className = 'status cd-badge ' + style;
     for (const queue of visibleQueues) append(detail, element('p', (selected.nativeRelease ? platformLabel(queue) + ' · ' : '') + (queue.report ? (fresh(queue) ? 'Reported ' : 'Last reported · current progress unknown · ') + date(queue.report.reportedAt) : 'Current release status is not available yet.'), 'muted'));
     renderReleaseFlow(selected, targets);
+    for (const target of targets) { const recovery = renderRecovery(target); if (recovery) append(detail, recovery); }
+    for (const target of targets) { const build=renderNewBuild(target); if(build)append(detail,build); }
     renderSavedHistory(selected);
   }
   function schedule() {
@@ -357,9 +475,9 @@ export function pipelineBrowser(pageRoutes: PipelinePageRoute[], management: typ
       for (const [index, queue] of queues.entries()) {
         const result = results[index];
         if (result.status === 'rejected') { queue.available = false; continue; }
-        const value = result.value as { key: string; report: Report | null; gates: Gate[] };
+        const value = result.value as { key: string; report: Report | null; gates: Gate[]; recoveries?: RecoveryEntry[]; builds?: BuildEntry[] };
         if (!value || value.key !== queue.key || !Array.isArray(value.gates) || value.report !== null && !Array.isArray(value.report?.targets)) { queue.available = false; continue; }
-        queue.report = value.report; queue.gates = value.gates.map(gate => observedGate(queue.key, gate)); queue.available = true;
+        queue.report = value.report; queue.gates = value.gates.map(gate => observedGate(queue.key, gate)); queue.recoveries = Array.isArray(value.recoveries) ? value.recoveries : []; queue.builds = Array.isArray(value.builds) ? value.builds : []; queue.available = true;
       }
       message.textContent = ''; sync.textContent = queues.every(queue => queue.available) ? 'Updated ' + new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : 'Some reports unavailable'; render();
     } finally { pending = false; refreshButton.disabled = false; schedule(); }

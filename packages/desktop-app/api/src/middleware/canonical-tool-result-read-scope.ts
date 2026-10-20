@@ -12,6 +12,7 @@ export function isOwnedToolResult(input: {
   deviceId: string;
   workspaceId: string;
   toolExecutionId: string;
+  requireUniqueMatch?: boolean;
 }): boolean {
   const safeId = (value: string) => /^[A-Za-z0-9][A-Za-z0-9_-]{0,255}$/.test(value);
   if (![input.agentId, input.sessionId, input.toolExecutionId].every(safeId))
@@ -49,6 +50,10 @@ export function isOwnedToolResult(input: {
       return { file, name, stamp };
     }).sort((a, b) => b.stamp.mtimeMs - a.stamp.mtimeMs);
     if (!matches.length) continue;
+    // WaitTool selects by filename while result reads select by mtime. An
+    // ambiguous wait must never observe or orphan-mark an unverified receipt.
+    if (input.requireUniqueMatch && matches.length !== 1)
+      throw Error('Unambiguous original wait receipt required');
     const selected = matches[0];
     if (selected.stamp.size > 4 * 1024 * 1024) throw Error('Bounded tool result required');
     const fd = fs.openSync(selected.file, fs.constants.O_RDONLY | (fs.constants.O_NOFOLLOW ?? 0));

@@ -12,6 +12,17 @@ If verification fails or the extension runs out of time, it supplies a nonempty
 safe error body with no action data. iOS ignores an extension result with no
 alert text and otherwise displays the original APNs body.
 
+Notification account restoration waits for native authentication bootstrap to
+settle. An unresolved cold start must not clear an existing verified account's
+sender anchors. Reactivate only a matching authenticated account's persisted
+native trust; a resolved sign-out or different account denies and clears it.
+A retained chat shell that still requires public login is not authentication.
+Account activation, clear and independently pinned sender enrollment share one
+serial queue. Explicit sign-out holds revocation until the old account leaves,
+so a concurrent refresh cannot restore its trust. Re-enrolling the same enabled
+account and sender key preserves the native generation and in-flight alerts;
+changed anchors still revoke the prior presentation generation.
+
 When iOS delivers the unmodified alert while the app is foregrounded, the Expo
 handler suppresses that outer alert. Native verification uses the same replay
 gate before the app schedules a local notification with decrypted text. Its

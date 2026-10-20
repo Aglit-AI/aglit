@@ -6,9 +6,10 @@ const fs=require('node:fs'),path=require('node:path'),os=require('node:os'),cryp
 const {execFileSync}=require('node:child_process'),{createRequire}=require('node:module');
 const custody=require('./customer-controller-windows-custody.cjs');
 const schema=require('./customer-windows-native-guest-archive-input.schema.json');
+const packageSchema=require('./customer-windows-package-guest-archive-input.schema.json');
 const {computeBuildIdentity}=require('../../packages/desktop-app/scripts/utils/build-info-fingerprint.js');
 const {packageVersion}=require('./package-release-version.cjs');
-const {assertManagedWindowsNativeClosure}=require('./managed-windows-full-bundle.cjs');
+const {assertManagedWindowsNativeClosure,managedWindowsNativeClosurePaths}=require('./managed-windows-full-bundle.cjs');
 const repo=path.resolve(__dirname,'../..'),own=createRequire(path.join(repo,'packages/desktop-app/package.json'));
 const MAX_FILE=2147483647,unpacked='resources/app.asar.unpacked/',desktop=unpacked+'dist-electron/desktop-app/';
 const need=(value,message='Actual native Windows archive-only guest required')=>{if(!value)throw Error(message);};
@@ -18,7 +19,8 @@ const same=(a,b)=>a.toLowerCase()===b.toLowerCase();
 function environment(){const env={SystemRoot:'C:\\Windows',WINDIR:'C:\\Windows',PATH:process.env.PATH};for(const key of ['TEMP','TMP'])if(process.env[key])env[key]=canonical(process.env[key]);return env;}
 function canonical(file){need(typeof file==='string'&&file.length<=4096&&/^[A-Za-z]:\\/.test(file)&&!/[\x00-\x1f\x7f]/.test(file)&&same(path.resolve(file),file));return file;}
 function command(program,args,options={}){return execFileSync(program,args,{cwd:repo,env:environment(),stdio:['ignore','pipe','pipe'],windowsHide:true,timeout:30000,maxBuffer:1048576,...options});}
-function git(args){return command('git',['--no-replace-objects','-C',repo,...args],{env:{...environment(),GIT_CONFIG_GLOBAL:'NUL',GIT_CONFIG_SYSTEM:'NUL',GIT_CONFIG_NOSYSTEM:'1',GIT_NO_REPLACE_OBJECTS:'1',GIT_GRAFT_FILE:'NUL',GIT_NO_LAZY_FETCH:'1',GIT_TERMINAL_PROMPT:'0'},timeout:15000,maxBuffer:33554432});}
+function gitAt(directory,args){return command('git',['--no-replace-objects','-C',directory,...args],{env:{...environment(),GIT_CONFIG_GLOBAL:'NUL',GIT_CONFIG_SYSTEM:'NUL',GIT_CONFIG_NOSYSTEM:'1',GIT_NO_REPLACE_OBJECTS:'1',GIT_GRAFT_FILE:'NUL',GIT_NO_LAZY_FETCH:'1',GIT_TERMINAL_PROMPT:'0'},timeout:15000,maxBuffer:33554432});}
+function git(args){return gitAt(repo,args);}
 function frozen(source){const common=git(['rev-parse','--path-format=absolute','--git-common-dir']).toString().trim();need(path.isAbsolute(common)&&!fs.existsSync(path.join(common,'info','grafts')),'Raw Git history without graft overlays required');need(git(['rev-parse','HEAD']).toString().trim()===source&&!git(['status','--porcelain','--untracked-files=no']).toString().trim(),'Clean frozen native Windows source required');}
 // This one measured guest has already completed native compilation and ABI proof.
 // Re-admit its unchanged bytes using a reviewed build-only custody correction.
@@ -78,10 +80,18 @@ function admitToolingContinuity(value){
  need(correction.length>0&&correction.length<=privateOutputToolingPaths.size&&correction.every(file=>privateOutputToolingPaths.has(file)),'Executable, renderer, native, consumer, fleet or extension input changed; normal rebuild required');
 }
 function parse(value){
+ if(value?.kind===packageSchema.properties.kind.const)return parsePackage(value);
  need(value&&typeof value==='object'&&!Array.isArray(value)&&Object.keys(value).sort().join(',')===schema.required.slice().sort().join(','));
  for(const [key,rule]of Object.entries(schema.properties)){const text=value[key];need(typeof text==='string'&&(!rule.const||text===rule.const)&&(!rule.pattern||new RegExp(rule.pattern).test(text))&&(!rule.minLength||text.length>=rule.minLength)&&(!rule.maxLength||text.length<=rule.maxLength));}
  canonical(value.appPath);
  need(/^release\/customer-native-guest-[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}\/win-unpacked$/.test(path.relative(repo,value.appPath).split(path.sep).join('/')));
+ return Object.freeze({...value});
+}
+function parsePackage(value){
+ need(value&&typeof value==='object'&&!Array.isArray(value)&&Object.keys(value).sort().join(',')===packageSchema.required.slice().sort().join(','));
+ for(const [key,rule]of Object.entries(packageSchema.properties)){const text=value[key];need(typeof text==='string'&&!/[\x00-\x1f\x7f]/.test(text)&&(!rule.const||text===rule.const)&&(!rule.enum||rule.enum.includes(text))&&(!rule.pattern||new RegExp(rule.pattern).test(text))&&(!rule.minLength||text.length>=rule.minLength)&&(!rule.maxLength||text.length<=rule.maxLength));}
+ canonical(value.buildReceipt);
+ need(path.basename(value.buildReceipt)==='desktop-app-package.json'&&path.basename(path.dirname(value.buildReceipt))==='.deploy-state');
  return Object.freeze({...value});
 }
 function publicMode(){
@@ -178,7 +188,77 @@ ${custody.windowsPrivateOutputTypeSource()}
 }catch{[Console]::Error.Write('Native Windows archive creation denied');exit 1}
 `;
 function createArchive(app,archive,files){need(command('C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe',['-NoLogo','-NoProfile','-NonInteractive','-Command',zipScript],{input:JSON.stringify({app,archive,files,pid:process.pid}),stdio:['pipe','pipe','pipe'],timeout:1800000,maxBuffer:4096}).toString()==='archive-created');}
+async function packageReleaseArchive(input){
+ const value=parsePackage(input);frozen(value.toolingSourceCommit);require('./customer-windows-portable-git.cjs').admitOriginalWindowsBuilder();
+ const saved=custody.heldBytes(value.buildReceipt,32768),built=JSON.parse(saved),producer=path.dirname(path.dirname(value.buildReceipt));
+ need(built&&Object.keys(built).sort().join(',')==='assets,continuous,directory,platform,source,version,windowsSigningPolicy'&&built.platform==='win'&&built.windowsSigningPolicy==='unsigned-user-accepted'&&typeof built.continuous==='boolean'&&/^[a-f0-9]{40}$/.test(built.source??''));
+ const assertProducer=()=>{
+  const common=gitAt(producer,['rev-parse','--path-format=absolute','--git-common-dir']).toString().trim();
+  need(path.isAbsolute(common)&&!fs.existsSync(path.join(common,'info/grafts'))&&same(fs.realpathSync(gitAt(producer,['rev-parse','--show-toplevel']).toString().trim()),producer)&&gitAt(producer,['rev-parse','HEAD']).toString().trim()===built.source&&!gitAt(producer,['status','--porcelain','--untracked-files=no']).toString().trim());
+ };
+ assertProducer();need(git(['merge-base','--is-ancestor',built.source,value.toolingSourceCommit]).length===0);
+ need(built.version===packageVersion(producer,'desktop-app',built.source,built.continuous));canonical(built.directory);
+ need(/^release\/github-build-[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}\/artifacts$/.test(path.relative(producer,built.directory).split(path.sep).join('/')));
+ custody.admitWindowsDirectoryBatch([producer,path.dirname(value.buildReceipt),built.directory],false);
+ const release=require('./github-package-release.cjs'),names=release.assetNames(built.version,'win','desktop-app');
+ need(Array.isArray(built.assets)&&built.assets.length===names.length&&built.assets.every((row,index)=>row&&Object.keys(row).sort().join(',')==='name,sha256,size'&&row.name===names[index]&&Number.isSafeInteger(row.size)&&row.size>0&&/^[a-f0-9]{64}$/.test(row.sha256??'')));
+ const paths=names.map(name=>path.join(built.directory,name)),proofs=custody.admitWindowsArtifactFiles(paths),archive=paths[names.findIndex(name=>name.endsWith('.zip'))];
+ const assertArtifacts=()=>need(JSON.stringify(custody.admitWindowsArtifactFiles(paths))===JSON.stringify(proofs));
+ for(const [index,proof]of proofs.entries())need(proof.bytes===built.assets[index].size&&proof.sha256===built.assets[index].sha256);
+ const gh=route=>JSON.parse(execFileSync('gh',['api',route],{encoding:'utf8',stdio:['ignore','pipe','pipe'],timeout:120000,maxBuffer:4*1024**2}));
+ need(['ahead','identical'].includes(gh('repos/Aglit-AI/monorepo/compare/'+value.toolingSourceCommit+'...master').status));
+ const repository=release.repository('desktop-app','win',value.channel);need(gh('repos/'+repository).private===false);
+ // Reuse the ordinary native privacy, Authenticode and NSIS/ZIP equality gate.
+ const inspected=release.inspect(built.directory,'desktop-app','win',built.version,built.source,built.windowsSigningPolicy);
+ need(JSON.stringify(built.assets)===JSON.stringify(inspected.assets.map(({name,size,sha256})=>({name,size,sha256}))));
+ const tag=release.releaseTag('desktop-app',built.version),published=gh('repos/'+repository+'/releases/tags/'+tag);need(published.tag_name===tag);
+ const publication=release.publication(published,inspected);need(publication.published===true);assertArtifacts();
+ const helper='scripts/deploy/inspect-customer-windows-package-guest.py',asarHelper='scripts/deploy/asar-closed-inventory.py';
+ for(const relative of [helper,asarHelper])need(custody.heldBytes(path.join(repo,relative),65536).equals(git(['show',value.toolingSourceCommit+':'+relative])));
+ const actual=JSON.parse(command('python',['-I','-B',path.join(repo,helper),archive],{timeout:1800000,maxBuffer:8*1024**2}));
+ need(actual&&Object.keys(actual).sort().join(',')==='chrome,files,fleetSha256,git,info,package,peX64,ui'&&Array.isArray(actual.files)&&Array.isArray(actual.peX64)&&Array.isArray(actual.ui));
+ const info=actual.info,identity=computeBuildIdentity(info);
+ need(info.gitCommit===built.source&&info.version===built.version&&info.dirty===false&&!Object.hasOwn(info,'runtimeReleaseFeedUrl')&&info.fingerprint===identity.fingerprint&&info.buildId===identity.buildId);
+ need(actual.package.name==='@aglit-ai/desktop-app'&&actual.package.version===built.version&&actual.package.main==='electron-bootstrap.js');
+ const rows=new Map(actual.files.map(row=>[row.path,row])),seen=new Set();
+ for(const row of info.files){need(row&&Object.keys(row).sort().join(',')==='bytes,path,sha256'&&typeof row.path==='string'&&!seen.has(row.path)&&Number.isSafeInteger(row.bytes)&&row.bytes>0&&/^[a-f0-9]{64}$/.test(row.sha256));seen.add(row.path);const actualFile=rows.get(desktop+row.path);need(actualFile?.bytes===row.bytes&&actualFile?.sha256===row.sha256);}
+ for(const required of ['electron/main.js','electron/runtime-supervisor.js','electron/runtime-generation-supervisor.js','electron/customer-windows-guest-worker.js','electron/customer-gemini-worker.js','native/WindowsInputHelper.exe'])need(seen.has(required));
+ const ui=actual.ui.sort((a,b)=>a.path.localeCompare(b.path));
+ need(ui.some(row=>row.path==='ui/index.html')&&info.uiBuild&&Object.keys(info.uiBuild).sort().join(',')==='bytes,fileCount,fingerprint'&&info.uiBuild.fingerprint===sha(JSON.stringify(ui.map(row=>[row.path,row.sha256,row.bytes])))&&info.uiBuild.fileCount===ui.length&&info.uiBuild.bytes===ui.reduce((sum,row)=>sum+row.bytes,0));
+ const codex=actual.files.filter(row=>/^resources\/app\.asar\.unpacked\/node_modules\/@openai\/codex(?:-win32-x64)?\/(?:[A-Za-z0-9._-]+\/)*codex\.exe$/.test(row.path));need(codex.length===1);
+ const pe=new Set(actual.peX64);for(const file of [...managedWindowsNativeClosurePaths(new Set(rows.keys())),codex[0].path])need(pe.has(file));
+ const chrome=require('./managed-chrome-extension-version.cjs'),extension=chrome.parsePackagedExtensionReceipt(actual.chrome?.receipt);
+ need(extension.sourceCommit===built.source&&extension.extensionTreeOid===gitAt(producer,['rev-parse',built.source+':packages/chrome-extension']).toString().trim()&&gitAt(producer,['rev-parse','--is-shallow-repository']).toString().trim()==='false'&&String(extension.revisionCount)===gitAt(producer,['rev-list','--count',built.source,'--','packages/chrome-extension']).toString().trim()&&actual.chrome.manifest.manifest_version===3&&actual.chrome.manifest.version===extension.version);
+ const chromePrefix='resources/chrome-extension/',chromeNames=actual.files.filter(row=>row.path.startsWith(chromePrefix)).map(row=>row.path.slice(chromePrefix.length)).sort();
+ need(JSON.stringify(chromeNames)===JSON.stringify([...extension.files.map(row=>row.path),'packaging-receipt.json'].sort()));
+ for(const row of extension.files){const file=rows.get(chromePrefix+row.path);need(file?.bytes===row.bytes&&file.sha256===row.sha256);}
+ if(actual.git!==null){
+  need(actual.git&&Object.keys(actual.git).sort().join(',')==='certificates,manifest,manifestSha256'&&/^[a-f0-9]{64}$/.test(info.runtimeGitManifestSha256??'')&&actual.git.manifestSha256===info.runtimeGitManifestSha256);
+  const portable=require('../../packages/desktop-app/api/src/services/deploy/portable-runtime-git.cjs'),manifest=portable.parseManifest(actual.git.manifest),prefix=unpacked+'dist-electron/runtime/git/';
+  need(manifest.platform==='win32'&&manifest.arch==='x64');
+  const names=actual.files.filter(row=>row.path.startsWith(prefix)).map(row=>row.path.slice(prefix.length)).sort();
+  need(JSON.stringify(names)===JSON.stringify([...manifest.files.map(row=>row.path),'portable-git.json'].sort()));
+  for(const row of manifest.files){const file=rows.get(prefix+row.path);need(file?.bytes===row.bytes&&file.sha256===row.sha256);}
+  const certificates=[...new Set(['ucrt64/etc/ssl/cert.pem',manifest.caPath])].filter(name=>rows.has(prefix+name)).sort();
+  need(actual.git.certificates&&Object.keys(actual.git.certificates).sort().join(',')===certificates.join(','));
+  for(const name of certificates){const encoded=actual.git.certificates[name];need(typeof encoded==='string'&&encoded.length<=2796204&&/^[A-Za-z0-9+/]*={0,2}$/.test(encoded));const data=Buffer.from(encoded,'base64'),file=rows.get(prefix+name);need(data.toString('base64')===encoded&&data.length===file.bytes&&sha(data)===file.sha256);portable.assertPublicCertificateBundle(data);}
+  for(const name of [manifest.gitPath,manifest.execPath+'/git-remote-http.exe',manifest.execPath+'/git-remote-https.exe'])need(pe.has(prefix+name));
+ }
+ const registry=path.join(require('./pipeline-package-root.cjs').pipelinePackageRoot(producer),'data/managed-device-registry.json'),relative=path.relative(producer,registry).split(path.sep).join('/');
+ const registryBytes=custody.heldBytes(registry,1048576);need(registryBytes.equals(gitAt(producer,['show',built.source+':'+relative]))&&sha(require('./customer-guest-public-fleet.cjs').derivePublicFleetExclusions(registryBytes))===actual.fleetSha256);
+ const asset=inspected.assets.find(row=>row.name.endsWith('.zip'));
+ const descriptor={kind:'aglit-customer-windows-native-archive-v2',platform:'win32',arch:'x64',sourceCommit:built.source,version:built.version,url:'https://github.com/'+repository+'/releases/download/'+tag+'/'+asset.name,bytes:asset.size,sha256:asset.sha256,baselineFingerprint:info.fingerprint,launcher:'Aglit AI.exe',supervisor:desktop+'electron/runtime-supervisor.js',codexBinary:codex[0].path,codexSha256:codex[0].sha256,signingPolicy:built.windowsSigningPolicy,fastGitUpdates:false,files:actual.files};
+ need(Buffer.byteLength(JSON.stringify(descriptor,null,2)+'\n')<=3*1024**2);consumer(value.toolingSourceCommit).parseCustomerWindowsGuestBaseline(descriptor);
+ require('../../packages/host-app/scripts/bundled-windows-guest.cjs').admitBundledWindowsGuestArchive(archive,descriptor,directory=>custody.admitWindowsDirectory(directory,false));
+ const recheck=()=>{assertArtifacts();need(custody.heldBytes(value.buildReceipt,32768).equals(saved));assertProducer();frozen(value.toolingSourceCommit);require('./customer-windows-portable-git.cjs').admitOriginalWindowsBuilder();};
+ recheck();
+ const home=canonical(os.userInfo().homedir),central=artifactParent(artifactParent(home,'.aglit-ai'),'purgeable-artifacts'),output=path.join(central,'customer-package-windows-guest-archive-'+value.outputId);need(!fs.existsSync(output));custody.createPrivateWindowsChild(central,output);
+ writeJson(output,'inspection-receipt.json',inspected);writeJson(output,'customer-windows-guest-baseline.json',descriptor);
+ writeJson(output,'artifact-receipt.json',{kind:'aglit-customer-windows-package-guest-archive-receipt-v1',sourceCommit:built.source,toolingSourceCommit:value.toolingSourceCommit,buildReceipt:value.buildReceipt,buildReceiptSha256:sha(saved),archive,sha256:asset.sha256,bytes:asset.size,baselineFingerprint:info.fingerprint,publicationUrl:publication.url,rebuilt:false,publishedByThisOperation:false,installationVerified:false});
+ recheck();custody.admitWindowsDirectory(output,true);return{output,sha256:asset.sha256,bytes:asset.size,baselineFingerprint:info.fingerprint,rebuilt:false,publishedByThisOperation:false};
+}
 async function packageArchive(input){
+ if(input?.kind===packageSchema.properties.kind.const)return packageReleaseArchive(input);
  let stage='public-mode';try{
  publicMode();stage='input';const value=parse(input);stage='source';frozen(value.toolingSourceCommit);admitToolingContinuity(value);stage='native-builder';require('./customer-windows-portable-git.cjs').admitOriginalWindowsBuilder();
  stage='consumer-contract';const contract=consumer(value.sourceCommit);stage='native-tree';const before=inventory(value.appPath,contract);stage='runtime-ui';const admitted=buildInfo(value.appPath,value.sourceCommit,before);
@@ -204,5 +284,5 @@ async function packageArchive(input){
 }
 module.exports={parse,packageArchive};
 if(require.main===module){
- void(async()=>{publicMode();need(process.argv.length===3);const input=canonical(process.argv[2]);const bytes=custody.heldPrivateWindowsBytes(input,16384),value=parse(JSON.parse(bytes));const result=await packageArchive(value);need(custody.heldPrivateWindowsBytes(input,16384).equals(bytes));console.log(JSON.stringify(result));})().catch(error=>{const stage=typeof error.archiveStage==='string'&&/^[a-z-]{1,32}$/.test(error.archiveStage)?error.archiveStage:'input';console.error('Native Windows archive-only guest stopped at '+stage+'; native build and private partials preserved. No publication or installation.');process.exitCode=1;});
+ void(async()=>{need(process.argv.length===3);const input=canonical(process.argv[2]);const bytes=custody.heldPrivateWindowsBytes(input,16384),value=parse(JSON.parse(bytes));if(value.kind!==packageSchema.properties.kind.const)publicMode();const result=await packageArchive(value);need(custody.heldPrivateWindowsBytes(input,16384).equals(bytes));console.log(JSON.stringify(result));})().catch(error=>{const stage=typeof error.archiveStage==='string'&&/^[a-z-]{1,32}$/.test(error.archiveStage)?error.archiveStage:'input';console.error('Native Windows archive-only guest stopped at '+stage+'; native build and private partials preserved. No publication or installation.');process.exitCode=1;});
 }
