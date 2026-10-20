@@ -556,7 +556,30 @@ class PrefixedReader:
         return prefix + self.stream.read(size - len(prefix)) if len(prefix) < size else prefix
 
 
-def archive_kind(name, prefix):
+def tar_header(prefix):
+    if len(prefix) != 512:
+        return False
+    try:
+        # Includes checksum/numeric validation for V7 headers without ustar.
+        # This parses one bounded header and never opens/extracts its member.
+        tarfile.TarInfo.frombuf(prefix, 'utf-8', 'surrogateescape')
+        return True
+    except (tarfile.HeaderError, ValueError, OverflowError):
+        return False
+
+
+def asar_header(prefix, length):
+    if len(prefix) < 16:
+        return False
+    size_length, header_size, payload_size, json_size = struct.unpack('<IIII', prefix[:16])
+    aligned = (json_size + 3) // 4 * 4
+    # Same Pickle framing as read_inventory; no JSON or claimed paths are trusted.
+    return (size_length == 4 and 8 <= header_size <= 32 * 1024**2 and
+            payload_size == 4 + aligned and header_size == 4 + payload_size and
+            0 < json_size <= header_size - 8 and 8 + header_size <= length <= MAX_FILE)
+
+
+def archive_kind(name, prefix, length):
     lower = name.lower()
     if lower.endswith('.asar'):
         kind = 'asar'
@@ -570,8 +593,12 @@ def archive_kind(name, prefix):
         # disk images do not all have a reliable bounded leading signature.
         need(not lower.endswith(('.7z', '.rar', '.dmg', '.iso', '.vhdx', '.img', '.qcow2',
                                  '.tvm', '.gz', '.gzip', '.bz', '.bz2', '.bzip2', '.xz',
-                                 '.zst', '.zstd', '.br', '.lzma', '.lz4', '.z')),
+                                 '.zst', '.zstd', '.br', '.lzma', '.lz4', '.z',
+                                 '.zlib', '.deflate')),
              'unsupported-embedded-archive')
+    # RFC1950: DEFLATE method, supported window size and complete FCHECK header.
+    zlib_header = (len(prefix) >= 2 and (prefix[0] & 0x0f) == 8 and prefix[0] >> 4 <= 7 and
+                   int.from_bytes(prefix[:2], 'big') % 31 == 0)
     detected = None
     if prefix.startswith((b'PK\x03\x04', b'PK\x05\x06', b'PK\x07\x08')):
         detected = 'zip'
@@ -581,12 +608,15 @@ def archive_kind(name, prefix):
         detected = 'bzip2'
     elif prefix.startswith(b'\xfd7zXZ\x00'):
         detected = 'xz'
-    elif prefix[257:263] in (b'ustar\x00', b'ustar '):
+    elif asar_header(prefix, length):
+        detected = 'asar'
+    elif tar_header(prefix):
         detected = 'tar'
     elif (prefix.startswith((b'7z\xbc\xaf\x27\x1c', b'Rar!\x1a\x07', b'\x28\xb5\x2f\xfd',
                              b'\x04\x22\x4d\x18', b'\x02\x21\x4c\x18', b'\x1f\x9d',
                              b'vhdxfile', b'QFI\xfb')) or
-          len(prefix) >= 4 and 0x50 <= prefix[0] <= 0x5f and prefix[1:4] == b'\x2a\x4d\x18'):
+          len(prefix) >= 4 and 0x50 <= prefix[0] <= 0x5f and prefix[1:4] == b'\x2a\x4d\x18' or
+          zlib_header):
         raise Rejected('unsupported-embedded-archive')
     # Never scan a recognized compressed container as opaque raw bytes, even
     # when it has been renamed. Only existing recursive formats may proceed.
@@ -596,9 +626,9 @@ def archive_kind(name, prefix):
     if compression is not None:
         need(detected == compression, 'archive-format')
     elif detected is not None:
-        need(detected == kind and kind in ('zip', 'tar'), 'archive-format')
-    if kind == 'zip':
-        need(detected == 'zip', 'archive-format')
+        need(detected == kind and kind in ('zip', 'tar', 'asar'), 'archive-format')
+    if kind in ('zip', 'asar'):
+        need(detected == kind, 'archive-format')
     return kind
 
 def inspect_entry(name, stream, length, depth, asar_context=None):
@@ -662,7 +692,7 @@ def inspect_entry(name, stream, length, depth, asar_context=None):
         prefix += chunk
     stream = PrefixedReader(prefix, stream)
     try:
-        kind = archive_kind(name, prefix)
+        kind = archive_kind(name, prefix, length)
     except Rejected as error:
         # Existing public npm authority proves the complete immutable member;
         # neither a package name nor a clean scan of compressed bytes suffices.

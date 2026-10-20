@@ -25,6 +25,10 @@ also reject by their suffix. Only the existing complete immutable public-vendor
 or npm-member proof can admit opaque public bytes. No new filename, source,
 credential or whole-bundle exemption is introduced. Native inspection of actual
 new Pipeline artifacts remains required; source checks are not a privacy receipt.
+Recognition includes checksum-valid legacy tar headers without `ustar`, the
+existing bounded ASAR Pickle framing and RFC1950 zlib headers. Named raw-deflate
+streams also reject. Formats without reliable magic, transformed encodings and
+arbitrary embedded data are not covered by a claim of universal detection.
 
 macOS re-signing can zero the first unused byte of the original Electron
 signature allocation. Every remaining padding byte must match the hash-verified
