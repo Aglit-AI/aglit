@@ -311,80 +311,6 @@
         }
       }
     },
-    "capacityAdmission": {
-      "type": "object",
-      "additionalProperties": false,
-      "required": [
-        "basis",
-        "requiredImportantBytes",
-        "rawFloorBytes",
-        "observedImportantBytes",
-        "observedRawBytes",
-        "restoreHelper"
-      ],
-      "properties": {
-        "basis": {
-          "const": "volume-available-capacity-for-important-usage"
-        },
-        "requiredImportantBytes": {
-          "type": "integer",
-          "minimum": 34359738368,
-          "maximum": 9007199254740991
-        },
-        "rawFloorBytes": {
-          "const": 34359738368
-        },
-        "observedImportantBytes": {
-          "type": "integer",
-          "minimum": 34359738368,
-          "maximum": 9007199254740991
-        },
-        "observedRawBytes": {
-          "type": "integer",
-          "minimum": 34359738368,
-          "maximum": 9007199254740991
-        },
-        "restoreHelper": {
-          "type": "object",
-          "additionalProperties": false,
-          "required": [
-            "kind",
-            "sourceCommit",
-            "sourceSha256",
-            "compilationReceiptSha256",
-            "codePrefixSha256",
-            "bytes",
-            "sha256"
-          ],
-          "properties": {
-            "kind": {
-              "const": "aglit-customer-signed-restore-v1"
-            },
-            "sourceCommit": {
-              "const": "1814e6a878777e00f21d9d538049e17e3aac3678"
-            },
-            "sourceSha256": {
-              "const": "4a0960068905c3d17955629c16ccd2852151c67a299e17edc0396f4342f53e21"
-            },
-            "compilationReceiptSha256": {
-              "const": "e232c03bb88758796508d75b38ef6b2967c3a20b933bd6f8aa8c168c675755c8"
-            },
-            "codePrefixSha256": {
-              "const": "4a54ffc05eb8f09e50a3bb0cf5cf53c556529b68e5bc3d43d0726243537cce8a"
-            },
-            "bytes": {
-              "type": "integer",
-              "minimum": 65536,
-              "maximum": 1048576
-            },
-            "sha256": {
-              "type": "string",
-              "pattern": "^[a-f0-9]{64}$"
-            }
-          }
-        }
-      }
-    },
     "importantPlan": {
       "type": "object",
       "additionalProperties": false,
@@ -395,7 +321,7 @@
         "materialSha256",
         "qualificationExecuted",
         "distributionEligible",
-        "capacity"
+        "capacityPolicy"
       ],
       "properties": {
         "kind": {
@@ -418,8 +344,8 @@
         "distributionEligible": {
           "const": false
         },
-        "capacity": {
-          "$ref": "#/$defs/capacityAdmission"
+        "capacityPolicy": {
+          "$ref": "#/$defs/capacityPolicy"
         }
       }
     },
@@ -444,7 +370,7 @@
         "asarSha256",
         "asarVersion",
         "protobufVersion",
-        "capacity"
+        "capacityPolicy"
       ],
       "properties": {
         "kind": {
@@ -614,8 +540,70 @@
           "type": "string",
           "pattern": "^[0-9]+\\.[0-9]+\\.[0-9]+$"
         },
-        "capacity": {
-          "$ref": "#/$defs/capacityAdmission"
+        "capacityPolicy": {
+          "$ref": "#/$defs/capacityPolicy"
+        }
+      }
+    },
+    "capacityPolicy": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "basis",
+        "requiredImportantBytes",
+        "rawFloorBytes",
+        "restoreHelper"
+      ],
+      "properties": {
+        "basis": {
+          "const": "volume-available-capacity-for-important-usage"
+        },
+        "requiredImportantBytes": {
+          "type": "integer",
+          "minimum": 34359738368,
+          "maximum": 9007199254740991
+        },
+        "rawFloorBytes": {
+          "const": 34359738368
+        },
+        "restoreHelper": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "sourceCommit",
+            "sourceSha256",
+            "compilationReceiptSha256",
+            "codePrefixSha256",
+            "bytes",
+            "sha256"
+          ],
+          "properties": {
+            "kind": {
+              "const": "aglit-customer-signed-restore-v1"
+            },
+            "sourceCommit": {
+              "const": "1814e6a878777e00f21d9d538049e17e3aac3678"
+            },
+            "sourceSha256": {
+              "const": "4a0960068905c3d17955629c16ccd2852151c67a299e17edc0396f4342f53e21"
+            },
+            "compilationReceiptSha256": {
+              "const": "e232c03bb88758796508d75b38ef6b2967c3a20b933bd6f8aa8c168c675755c8"
+            },
+            "codePrefixSha256": {
+              "const": "4a54ffc05eb8f09e50a3bb0cf5cf53c556529b68e5bc3d43d0726243537cce8a"
+            },
+            "bytes": {
+              "type": "integer",
+              "minimum": 65536,
+              "maximum": 1048576
+            },
+            "sha256": {
+              "type": "string",
+              "pattern": "^[a-f0-9]{64}$"
+            }
+          }
         }
       }
     }

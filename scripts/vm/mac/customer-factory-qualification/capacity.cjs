@@ -1,5 +1,5 @@
 'use strict';
-// Build-only native admission. Advisory capacity never reserves bytes or admits a VM.
+// Physical factory preparation only. Advisory capacity never reserves bytes or admits a VM.
 const fs = require('node:fs');
 const { execFileSync } = require('node:child_process');
 const c = require('./build-contract.cjs');

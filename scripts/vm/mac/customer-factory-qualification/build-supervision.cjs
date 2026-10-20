@@ -300,9 +300,8 @@ async function guardianMain(args) {
   guardianStage = 'guardian-settlement'; await settleGroup(group,requested || process.ppid !== owner || performance.now() >= deadline);
   if (process.connected) process.disconnect();
 }
-async function runOwnedWorker(value, assertRawCapacity) {
+async function runOwnedWorker(value) {
   const program = context(value); admitCanonicalQueues(root); const budget = value.deadlineMs;
-  need(assertRawCapacity === undefined || (program.entry === entry && typeof assertRawCapacity === 'function'));
   need(Number.isSafeInteger(budget) && budget >= 1000 && budget <= 2700000);
   const env = workerEnvironment(program); let child, guardian, completed, guardianDone, group, result, rejected = false, waiting = false, ready = false;
   let outputBytes = 0; const started = performance.now(); let escalation, parentStage = 'parent-spawn';
@@ -321,17 +320,13 @@ async function runOwnedWorker(value, assertRawCapacity) {
     escalation ??= setTimeout(() => { try { if (group && groupExists(group)) signalGroup(group,'SIGKILL'); } catch { rejected = true; } },3000);
   };
   const timer = setTimeout(abort,budget); const signals = ['SIGINT','SIGTERM','SIGHUP']; signals.forEach(signal => process.on(signal,abort));
-  let capacityWatch;
-  const capacity = () => { try { assertRawCapacity?.(); return true; } catch { abort(); return false; } };
   try {
-    need(capacity());
     child = spawn(process.execPath,[program.entry,'--input',value.input,program.action || '--build',program.flag,'--worker'],
       { cwd: root, env, detached: true, stdio: ['ignore','pipe','pipe','ipc'] });
     completed = childCompletion(child); child.on('error',abort);
     need(Number.isSafeInteger(child.pid) && child.pid > 1); group = { id: child.pid, retired: false };
     parentStage = 'parent-original-child'; group.birth = processRecord(group.id); need(group.birth.parent === process.pid && group.birth.group === group.id);
-    if (assertRawCapacity) capacityWatch = setInterval(capacity,2000);
-    const gate = () => { if (waiting && ready && !rejected && capacity() && child.connected) child.send({kind:'aglit-qualification-worker-start-v1'}, error => { if (error) abort(); }); };
+    const gate = () => { if (waiting && ready && !rejected && child.connected) child.send({kind:'aglit-qualification-worker-start-v1'}, error => { if (error) abort(); }); };
     child.on('message',message => {
       if (closedFrame(message,'aglit-qualification-worker-waiting-v1') && Object.keys(message).length === 1 && !waiting) { waiting = true; gate(); }
       else if (closedFrame(message,'aglit-qualification-worker-result-v1') && Object.keys(message).sort().join(',') === 'kind,receipt' && !result &&
@@ -353,13 +348,13 @@ async function runOwnedWorker(value, assertRawCapacity) {
     if (guardian.connected) guardian.send({kind:'aglit-qualification-guardian-stop-v1'}, error => { if (error) rejected = true; });
     parentStage = 'parent-guardian-settlement'; const guardianStatus = await Promise.race([guardianDone,delay(10000).then(() => ({code:null,failed:true}))]);
     if (guardianStatus.failed && guardian.exitCode === null) guardian.kill('SIGTERM');
-    need(capacity() && !rejected && ready && waiting && status.code === 0 && !status.failed && result && guardianStatus.code === 0 && !guardianStatus.failed &&
+    need(!rejected && ready && waiting && status.code === 0 && !status.failed && result && guardianStatus.code === 0 && !guardianStatus.failed &&
       !groupExists(group) && performance.now() - started <= budget + 10000);
     return result;
   } catch (error) {
     await reportBuildFailure(error,parentStage,'parent'); throw error;
   } finally {
-    clearTimeout(timer); clearTimeout(escalation); clearInterval(capacityWatch); signals.forEach(signal => process.removeListener(signal,abort));
+    clearTimeout(timer); clearTimeout(escalation); signals.forEach(signal => process.removeListener(signal,abort));
     const errors = [];
     try { if (group && groupExists(group)) await settleGroup(group,true); }
     catch (error) { errors.push(error); }

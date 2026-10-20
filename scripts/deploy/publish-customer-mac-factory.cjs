@@ -60,8 +60,8 @@ async function publish(options) {
       need(buildInput.kind==='aglit-customer-mac-factory-qualification-build-input-v2' && completion.kind==='aglit-customer-mac-factory-qualification-completion-v2');
       const required=material.archive.bytes+material.image.diskBytes+32*1024**3,capacity=completion.capacity;
       need(capacity.requiredImportantBytes===required && capacity.observedImportantBytes>=required &&
-        buildReceipt.capacity.requiredImportantBytes===required && buildReceipt.capacity.observedImportantBytes>=required &&
-        Object.entries(buildInput.restoreHelper).every(([key,value])=>capacity.restoreHelper[key]===value && buildReceipt.capacity.restoreHelper[key]===value));
+        buildReceipt.capacityPolicy.requiredImportantBytes===required &&
+        Object.entries(buildInput.restoreHelper).every(([key,value])=>capacity.restoreHelper[key]===value && buildReceipt.capacityPolicy.restoreHelper[key]===value));
       capacityHelper=custody.file(path.join(resources,'customer-restore-image'),1048576);
       need(capacityHelper.size===buildInput.restoreHelper.bytes && custody.hash(capacityHelper)===buildInput.restoreHelper.sha256 &&
         buildReceipt.helpers['customer-restore-image'].bytes===capacityHelper.size && buildReceipt.helpers['customer-restore-image'].sha256===buildInput.restoreHelper.sha256);

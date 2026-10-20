@@ -255,9 +255,11 @@ async function main(argv, worker = false) {
     custody.stable();
     const archive = custody.file(path.join(candidate, 'factory.tvm'), material.archive.bytes, true);
     c.need(archive.size === material.archive.bytes && custody.hash(archive) === material.archive.sha256);
-    const capacityGuard = require('./capacity.cjs').admitCapacity(custody, path.join(sourceDirectory, 'customer-restore-image'),
-      input.restoreHelper, candidate, material.archive.bytes + material.image.diskBytes + 32 * 1024 ** 3);
-    const initialCapacity = capacityGuard.observe();
+    // Building signs code and binds the later physical VM's policy. It does
+    // not create/import that VM or claim capacity on the signing Mac.
+    const capacityPolicy = { basis: 'volume-available-capacity-for-important-usage',
+      requiredImportantBytes: material.archive.bytes + material.image.diskBytes + 32 * 1024 ** 3,
+      rawFloorBytes: 32 * 1024 ** 3, restoreHelper: input.restoreHelper };
     const tartBundle = path.join(candidate, 'tart.app'); custody.directory(tartBundle);
     c.native('/usr/bin/codesign', ['--verify', '--deep', '--strict', '--all-architectures', '-R',
       '=identifier "com.github.cirruslabs.tart" and anchor apple generic and certificate leaf[subject.OU] = "9M2P8L4D89"', tartBundle]);
@@ -268,12 +270,12 @@ async function main(argv, worker = false) {
     frozen(input.toolingSourceCommit); custody.stable();
     if (!cli.build) return c.result({ kind: 'aglit-customer-mac-factory-qualification-build-plan-v2', state: 'admitted-plan',
       sourceCommit: input.toolingSourceCommit, materialSha256: input.materialSha256,
-      capacity: initialCapacity, qualificationExecuted: false, distributionEligible: false }, 'plan');
+      capacityPolicy, qualificationExecuted: false, distributionEligible: false }, 'plan');
 
     // Only the independent supervisor starts the actual native build worker.
     // Its environment is sanitized before any dependency tooling is imported.
     const supervision = require('./build-supervision.cjs'); const queues = supervision.admitCanonicalQueues(repo);
-    if (!worker) return await supervision.runOwnedWorker({ repo, entry: __filename, input: cli.input, deadlineMs: 2700000 }, capacityGuard.raw);
+    if (!worker) return await supervision.runOwnedWorker({ repo, entry: __filename, input: cli.input, deadlineMs: 2700000 });
     c.need(!['SKIP_CODE_SIGNING', 'APPLE_SKIP_NOTARIZE'].some(key => (process.env[key] || '').trim()) &&
       (process.env.CSC_IDENTITY_AUTO_DISCOVERY || '').trim().toLowerCase() !== 'false');
     const keychainProfile = process.env.APPLE_NOTARY_PROFILE;
@@ -399,7 +401,7 @@ async function main(argv, worker = false) {
     const receipt = c.result({ kind: 'aglit-customer-mac-factory-qualification-build-receipt-v2', sourceCommit: input.toolingSourceCommit,
       materialSha256: input.materialSha256, mainSha256: packed.mainSha256, asarSha256: packed.asarSha256, archiveSha256: material.archive.sha256,
       helpers: Object.fromEntries(admitted.filter(row => row.name !== names[0]).map(row => [row.name, { sha256: row.sha256, bytes: row.size }])),
-      capacity: capacityGuard.observe(),
+      capacityPolicy,
       esbuildVersion: esbuild.version, builderVersion: builder.version, electronVersion: electron.version,
       notarizerVersion: notarizer.version, asarVersion: asar.version, protobufVersion: protobuf.version,
       signedApp: finalApp, notarized: true, qualificationExecuted: false, distributionEligible: false }, 'receipt');
