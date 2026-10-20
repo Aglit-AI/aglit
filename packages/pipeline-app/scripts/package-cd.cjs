@@ -577,10 +577,13 @@ async function reserveOrReportCapacity({config,configPath,args,reservationId,tar
           const ownership=readCapacityOwnership(config.stateDirectory,[...new Set(nativeTargets.map(dispatch.canonicalPackageOwner))]);
           dispatchJournal={snapshot:owner=>({active:ownership.get(owner)})};
           // Capacity deferral must not stale the dashboard. This owner refreshes
-          // only gates/recovery metadata and reports existing committed state.
-          // It never observes Git, reconciles journals or admits package work.
+          // only read-only queue/source metadata and existing committed state.
+          // ls-remote can keep New build available without fetching objects,
+          // moving source/refs, reconciling journals or admitting package work.
           await Promise.all(targets.map(async target=>{
-            const [gates]=await Promise.all([Promise.all(['build',...target.stages].map(stage=>readGate(config,target,stage))),readRecovery(config,target)]);
+            const current=targetContext(config,target);
+            const [gates]=await Promise.all([Promise.all(['build',...target.stages].map(stage=>readGate(config,target,stage))),readRecovery(config,target),
+              freshBuild.supported(config,target)&&(!current.record||canRequeueBuild(current))?readBuildCurrent(config,target):undefined]);
             gateReports.set(target.id,gates);
           }));
           await publishReport(config);
