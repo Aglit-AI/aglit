@@ -7,6 +7,20 @@ The main process must hold its exclusive Electron single-instance lock before
 calling `prepareManagedWindowsEmployee`. It creates no Host window or HTTP server.
 An already running primary must ignore this selector and remain running.
 
+After canonical original-host enrollment retirement, use
+`scripts/deploy/stage-managed-windows-employee-prepare.ps1` as the same runtime
+user elevated to native x64 PowerShell. Its closed arguments are `-PlanPath`,
+`-PlanSha256`, `-RegistryPath` and `-WindowsIsoPath`. The existing closed factory
+plan supplies the registry and image pins; the operator script holds and checks
+the actual source bytes and original native identity, then takes the existing
+exclusive maintenance lock. It creates the fixed protected operation directory
+without overwriting, copies and reads back the ISO and registry, and publishes
+the exact plan last. Output remains administrator/SYSTEM owned with read access
+for the original runtime SID. A failed partial operation remains protected and
+blocks replay; staging creates no VM, native owner, readiness or license record.
+The separate human Windows-license acknowledgment described below is still
+required before the installed compatible full Host may prepare the guest.
+
 The main-owned native reader admits only the fixed protected operation directory
 `ProgramData/Aglit AI Host Controller/managed/employee-prepares/<operationId>`.
 It holds `plan.json`, `registry.json`, `windows11.iso`, the protected original
