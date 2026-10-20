@@ -205,3 +205,12 @@ Its full length/SHA256 must equal a separately present canonical file in the sam
 archive. Missing or changed canonical copies, aliases of directories/links,
 traversal and duplicate raw names reject. Every copy still counts toward archive
 entry and expanded-byte limits. Release artifact path rules remain unchanged.
+
+
+The public npm tarball's one bounded, portable top-level directory is recorded
+in the proof. It can be an upstream source directory, such as busboy 1.6.0's
+`mscdex-busboy-9aadb7a`, instead of `package`. All entries must share that root;
+mixed roots, a root-level file, unsafe names and traversal reject. This changes
+only public-source lookup inside the same release-lock/SRI-verified archive.
+Complete member bytes and the pinned metadata transformation still have to match;
+release artifact paths and source-lock authority remain unchanged.
