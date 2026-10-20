@@ -72,7 +72,12 @@ function macPhysicalHostCommand(device,connection,publicHost){
  need(typeof device.vmName==='string'&&/^[A-Za-z0-9._-]{1,128}$/.test(device.vmName)&&!['.','..'].includes(device.vmName),'Original registered Mac VM required');
  const source=fs.readFileSync(path.join(__dirname,'read-original-mac-host-release.py'),'utf8');
  const data=Buffer.from(JSON.stringify({deviceId:device.deviceId,fingerprint:device.deviceIdentity.publicKeyFingerprint,vmName:device.vmName,publicHost})).toString('base64');
- return ['-o','BatchMode=yes','-o','StrictHostKeyChecking=yes','-o','IdentitiesOnly=yes','-o','ForwardAgent=no','-o','ConnectTimeout=10','-o','ServerAliveInterval=15','-o','ServerAliveCountMax=4',connection.physicalHostSshUser+'@'+connection.physicalHost,'/usr/bin/python3 -I -B -c '+quote(source)+' '+quote(data)];
+ // Managed physical hosts already carry user-space Python. Calling Apple's
+ // stub first opens a developer-tools installer on hosts without Command Line Tools.
+ const python='if [ -x "$HOME/.local/bin/python3" ]; then aglit_python="$HOME/.local/bin/python3"; '+
+  'elif [ -x /usr/bin/python3 ] && /usr/bin/xcode-select -p >/dev/null 2>&1; then aglit_python=/usr/bin/python3; '+
+  'else printf "%s\\n" "Existing native Python unavailable" >&2; exit 1; fi; exec "$aglit_python" -I -B -c ';
+ return ['-o','BatchMode=yes','-o','StrictHostKeyChecking=yes','-o','IdentitiesOnly=yes','-o','ForwardAgent=no','-o','ConnectTimeout=10','-o','ServerAliveInterval=15','-o','ServerAliveCountMax=4',connection.physicalHostSshUser+'@'+connection.physicalHost,python+quote(source)+' '+quote(data)];
 }
 function readMacPhysicalHost(device,connection,publicHost){
  let result;try{result=JSON.parse(execFileSync('ssh',macPhysicalHostCommand(device,connection,publicHost),{encoding:'utf8',timeout:180000,maxBuffer:1048576,stdio:['ignore','pipe','pipe']}));}catch{throw Error('Required '+device.deviceName+' original physical Mac Host proof failed/unavailable; preserve its native owner');}const identity=result.identity;
