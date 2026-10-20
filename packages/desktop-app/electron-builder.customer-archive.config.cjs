@@ -50,13 +50,21 @@ const fseventsThin=native.held(thinned,262144);
 try{if(!fseventsThin.bytes.equals(armBytes))throw Error('Native ARM64 projection changed public bytes');fseventsThin.assertCurrent();}finally{fseventsThin.close();}
 fseventsOriginal.assertCurrent();fs.renameSync(thinned,fseventsBinary);
 const fseventsInput=native.held(fseventsBinary,262144);
-const files=[...config.files,
- '!**/node_modules/fsevents{,/**}',
- '!**/node_modules/onnxruntime-node/bin/napi-v3/darwin/x64{,/**}',
- '!**/node_modules/@qwen-code/qwen-code/vendor/ripgrep/x64-darwin{,/**}',
- {from:fseventsStage,to:'node_modules/fsevents',filter:['**/*']}];
+const unusedTargetRoots=[
+ 'node_modules/onnxruntime-node/bin/napi-v3/darwin/x64',
+ 'node_modules/@qwen-code/qwen-code/vendor/ripgrep/x64-darwin'];
+// Keep exclusions in the first string set: later mappings normalize ahead of it.
+const files=[...config.files],firstMapping=files.findIndex(entry=>typeof entry!=='string');
+files.splice(firstMapping<0?files.length:firstMapping,0,
+ '!**/node_modules/fsevents{,/**}',...unusedTargetRoots.map(root=>'!**/'+root+'{,/**}'));
+files.push({from:fseventsStage,to:'node_modules/fsevents',filter:['**/*']});
 const verifyCopiedFsevents=appPath=>{
- const file=native.held(path.join(native.resources(appPath),'app.asar.unpacked/node_modules/fsevents/fsevents.node'),262144);
+ const resources=native.resources(appPath);
+ const entries=builderRequire('@electron/asar').listPackage(path.join(resources,'app.asar'));
+ for(const root of unusedTargetRoots){
+  if(fs.existsSync(path.join(resources,'app.asar.unpacked',root))||entries.some(entry=>{const name=entry.replace(/^\/+/, '');return name===root||name.startsWith(root+'/');}))throw Error('Non-target native dependency was packaged');
+ }
+ const file=native.held(path.join(resources,'app.asar.unpacked/node_modules/fsevents/fsevents.node'),262144);
  try{if(!file.bytes.equals(armBytes))throw Error('Actual packaged ARM64 dependency required');file.assertCurrent();}finally{file.close();}
 };
 module.exports={...config,files,extraMetadata:{...(config.extraMetadata||{}),author:'Aglit AI'},forceCodeSigning:true,extraResources:[...(config.extraResources||[]),{from:fleetPath,to:'customer-fleet-public-keys.json'}],mac:{...config.mac,target:[{target:'zip',arch:['arm64']}],sign:async options=>{
