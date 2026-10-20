@@ -6,7 +6,7 @@ import type { FileStorageManager } from '../../host-setup-shared/src/contracts/c
 export type CustomerControllerStorage = Pick<FileStorageManager, 'get' | 'put'>;
 const namespaces = new Set(['customer-local-os-setup-v1', 'customer-native-guest-enrollments',
   'customer-local-native-guest-enrollments-v2', 'customer-local-factory-runtime-v1', 'customer-mac-factory-clones-v1', 'customer-local-native-restores-v2',
-  'customer-local-codex-copy-v1']);
+  'customer-local-codex-copy-v1', 'customer-mac-vendor-guests-v1', 'customer-local-vendor-runtime-v1']);
 const maximum = 1024 * 1024;
 const stamp = (st: fs.Stats) => [st.dev, st.ino, st.size, st.mtimeMs, st.ctimeMs, st.mode, st.uid, st.nlink].join(':');
 
