@@ -194,6 +194,49 @@ function publication(release,receipt,draft=false,prerelease=false) {
   for(const [name,asset] of Object.entries(expected))need(assets.get(name)?.size===asset.size && assets.get(name)?.digest==='sha256:'+asset.sha256,'publication-unverified');
   return {published:!draft,url:release.html_url,package:receipt.package,platform:receipt.platform,version:receipt.version,sourceCommit:receipt.sourceCommit};
 }
+function platformPointer(repo,packageName,platform,draft=false) {
+  repository(packageName,platform);
+  const tag=`updates-${platform}`,name=`github-release-${platform}.json`;
+  const release=releaseAt(repo,tag);
+  if(release===null)return null;
+  need(release.tag_name===tag && release.draft===draft && release.prerelease===false && Array.isArray(release.assets) && release.assets.length===1,'platform-pointer-inventory');
+  const asset=release.assets[0];
+  need(asset.name===name && asset.state==='uploaded' && Number.isSafeInteger(asset.id) && asset.id>0 && Number.isSafeInteger(asset.size) && asset.size>0 && asset.size<=65536,'platform-pointer-inventory');
+  // Read only the selected, bounded public JSON asset. No remote URL is authority.
+  const bytes=gh(['api',`repos/${repo}/releases/assets/${asset.id}`,'-H','Accept: application/octet-stream'],{maxBuffer:65536,timeout:30000});
+  need(Buffer.byteLength(bytes)===asset.size && asset.digest==='sha256:'+crypto.createHash('sha256').update(bytes).digest('hex'),'platform-pointer-integrity');
+  const receipt=parseReceipt(JSON.parse(bytes));
+  need(receipt.package===packageName && receipt.platform===platform && bytes===JSON.stringify(receipt)+'\n','platform-pointer-receipt');
+  // A pointer never replaces the original immutable receipt, YAML or payloads.
+  const original=publishedAt(repo,receipt.version);need(original,'platform-pointer-original-unavailable');publication(original,receipt);
+  return {release,receipt};
+}
+function publishPlatformPointer(repo,receipt,directory) {
+  const {package:packageName,platform}=parseReceipt(receipt),tag=`updates-${platform}`,name=`github-release-${platform}.json`;
+  const bytes=JSON.stringify(receipt)+'\n',file=path.join(directory,name);
+  need(immutableFile(file).size<=65536 && fs.readFileSync(file,'utf8')===bytes,'platform-pointer-receipt');
+  // This runs only in the package-serialized promotion workflow, after public
+  // version readback. The only mutable upload is this OS's closed receipt.
+  const original=publishedAt(repo,receipt.version);need(original,'platform-pointer-original-unavailable');publication(original,receipt);
+  const previous=platformPointer(repo,packageName,platform);
+  if(previous){
+    const before=previous.receipt.version.split('.').map(BigInt),after=receipt.version.split('.').map(BigInt);
+    let comparison=0;
+    for(let i=0;i<3;i++)if(before[i]!==after[i]){comparison=before[i]>after[i]?1:-1;break;}
+    if(comparison>0)return; // An older platform build cannot downgrade its pointer.
+    if(comparison===0){need(JSON.stringify(previous.receipt)===JSON.stringify(receipt),'platform-pointer-version-conflict');return;}
+    need(candidateSnapshot(releaseAt(repo,tag))===candidateSnapshot(previous.release),'platform-pointer-changed');
+    gh(['release','upload',tag,file,'--repo',repo,'--clobber'],{timeout:120000});
+  }else{
+    gh(['release','create',tag,'--repo',repo,'--draft','--latest=false','--title',`${packageName} ${platform} update pointer`,'--notes','Verified platform receipt. Installer assets remain in their original versioned release.']);
+    gh(['release','upload',tag,file,'--repo',repo],{timeout:120000});
+  }
+  const uploaded=platformPointer(repo,packageName,platform,!previous);
+  need(uploaded && JSON.stringify(uploaded.receipt)===JSON.stringify(receipt),'platform-pointer-integrity');
+  gh(['release','edit',tag,'--repo',repo,'--draft=false','--latest=false']);
+  const published=platformPointer(repo,packageName,platform);
+  need(published && JSON.stringify(published.receipt)===JSON.stringify(receipt),'platform-pointer-integrity');
+}
 async function waitForPublication(candidate,receipt,{read=api,delay=ms=>new Promise(resolve=>setTimeout(resolve,ms)),now=Date.now}={}) {
   const deadline=now()+75*60*1000;
   const title=`${receipt.package} ${receipt.platform} ${candidate}`;
@@ -325,7 +368,7 @@ async function promote(packageName, platform, options) {
       if(final.assets?.some(asset=>asset.name===`github-release-${platform}.json`)){
         const result=publication(final,receipt);
         if(options['--mode']==='verify'){console.log('Verified exact previously published platform.');return;}
-        need(options['--mode']==='publish','mode');console.log(JSON.stringify({...result,reused:true}));return;
+        need(options['--mode']==='publish','mode');publishPlatformPointer(repo,receipt,temporary);console.log(JSON.stringify({...result,reused:true}));return;
       }
       previous = JSON.parse(gh(['release','view',releaseTag(packageName,version),'--repo',repo,'--json','databaseId,isDraft,isPrerelease,assets']));
       const otherNames = releaseAssetNames(version,platform==='mac'?'win':'mac',packageName);
@@ -355,7 +398,9 @@ async function promote(packageName, platform, options) {
       publication(draft,receipt,true);
       gh(['release','edit',tag,'--repo',repo,'--draft=false','--latest=true']);
     }
-    console.log(JSON.stringify(publication(api(`repos/${repo}/releases/tags/${releaseTag(packageName,version)}`),receipt)));
+    const published=publication(api(`repos/${repo}/releases/tags/${releaseTag(packageName,version)}`),receipt);
+    publishPlatformPointer(repo,receipt,temporary);
+    console.log(JSON.stringify(published));
   } finally { fs.rmSync(temporary,{recursive:true,force:true}); }
 }
 async function main(argv) {
