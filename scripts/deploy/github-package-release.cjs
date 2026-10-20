@@ -8,7 +8,6 @@ const crypto = require('node:crypto');
 const { execFileSync, spawnSync } = require('node:child_process');
 const {assetNames,releaseAssetNames,updater,parseReceipt}=require('./github-package-contract.cjs');
 const {continuousVersion}=require('./package-release-version.cjs');
-const {releaseInputs,affectsRelease}=require('./package-release-inputs.cjs');
 const root = path.resolve(__dirname, '../..');
 const SOURCE_REPO = 'Aglit-AI/monorepo';
 let publicationStage = null;
@@ -109,32 +108,6 @@ function sourceBlob(source,relative,maximum) {
   return bytes;
 }
 function sourceLock(source) {return sourceBlob(source,'pnpm-lock.yaml',4*1024**2);}
-function latestSourceAdmission(packageName,platform,source){
-  const head=()=>{
-    const value=api(`repos/${SOURCE_REPO}/git/ref/heads/master`,true);
-    need(value?.ref==='refs/heads/master'&&value.object?.type==='commit'&&/^[a-f0-9]{40}$/.test(value.object.sha),'release-head-unavailable');return value.object.sha;
-  };
-  let inputs;
-  for(let attempt=0;attempt<3;attempt++){
-    const current=head();if(current===source)return;
-    const comparison=api(`repos/${SOURCE_REPO}/compare/${source}...${current}`,true);
-    // GitHub's first compare page contains at most 300 net changed paths. A
-    // capped/unknown inventory cannot prove a queued candidate is still current.
-    need(comparison?.status==='ahead'&&comparison.base_commit?.sha===source&&comparison.merge_base_commit?.sha===source&&Array.isArray(comparison.files)&&comparison.files.length<300,'release-diff-unavailable');
-    inputs??=releaseInputs(packageName,platform,relative=>JSON.parse(sourceBlob(source,relative,2*1024**2)));
-    const names=new Set();
-    for(const file of comparison.files){
-      need(file&&['added','removed','modified','renamed','copied','changed'].includes(file.status)&&/^[a-f0-9]{40}$/.test(file.sha),'release-diff-unavailable');
-      need(!names.has(file.filename),'release-diff-unavailable');names.add(file.filename);
-      if(file.status==='renamed'){need(typeof file.previous_filename==='string','release-diff-unavailable');names.add(file.previous_filename);}
-    }
-    // This compares the source and current trees, so a reverted change with no
-    // net input difference does not discard an otherwise genuine candidate.
-    need(![...names].some(file=>affectsRelease(inputs,file)),'release-source-superseded');
-    if(head()===current)return;
-  }
-  throw Error('release-head-changed');
-}
 function sourceInspectionInput(source,platform) {
   const paths=[
     'packages/desktop-app/api/src/services/tool/shared/tool-git.ts',
@@ -426,10 +399,7 @@ async function promote(packageName, platform, options) {
     }
     if (options['--mode'] === 'verify') { console.log('Verified installer, ZIP, privacy, source and updater.');return; }
     need(options['--mode'] === 'publish','mode');
-    // A queued workflow may have spent minutes inspecting bytes. Admit freshness
-    // immediately before its first public write, then finish this one serialized
-    // platform activation without revoking an in-flight append/promotion.
-    latestSourceAdmission(packageName,platform,source);
+    // Publish this admitted source after inspection; newer source runs afterwards.
     const unsignedLabel = policy === 'unsigned-user-accepted' ? ' (unsigned Windows)' : '';
     if (previous) {
       // Package-wide workflow concurrency serializes the two OS publishers.

@@ -345,8 +345,7 @@ async function release(config, target, retry, stopped, recovery = {}) {
   const save = async () => { write(statusFile, state); await publishReport(config); };
   let state = fs.existsSync(statusFile) ? JSON.parse(fs.readFileSync(statusFile, 'utf8')) : {};
   let recoveredStage = false;
-  let superseded = false;
-  const result = () => ({ completed: recoveredStage, ...(superseded ? { superseded: true } : {}) });
+  const result = () => ({ completed: recoveredStage });
   const onCommand = recovery.onCommand || recovery.assertAdmission ? () => {
     if (recovery.assertAdmission) recovery.assertAdmission();
     if (recovery.onCommand) state.recovery = recovery.onCommand();
@@ -447,39 +446,8 @@ async function release(config, target, retry, stopped, recovery = {}) {
     for (const stage of target.stages) {
       if (state.completedStages.includes(stage)) continue;
       if (stopped()) return result();
-      // A completed build/stage is a safe boundary. Never interrupt its active
-      // native child, move its checkout or publish stale affected inputs.
-      let newest;
-      try {
-        storage.assertCapacity(storage.configuration(directory, config.stateDirectory));
-        newest = await latestRemoteHead(directory, config.branch, config.stateDirectory);
-      } catch (error) {
-        if(error.nativeClosureUnconfirmed){state.stage=stage;throw error;}
-        state.phase = 'waiting'; state.stage = stage;
-        state.error = error.capacityReason ? 'Release source check is waiting for storage capacity'
-          : 'Latest release source could not be verified; publication remains pending';
-        await save(); return result();
-      }
-      if (git(directory, ['rev-parse', 'HEAD']) !== sha) throw Error('Frozen deployment source changed during freshness verification');
-      if (newest !== sha && affected(directory, target.package, sha, newest, target.inputs, rootScriptScope)) {
-        const supersededAt = new Date().toISOString();
-        const history = path.join(config.stateDirectory, 'superseded');
-        fs.mkdirSync(history, { recursive: true, mode: 0o700 });
-        const archiveName=`${target.id}-${sha}-${randomUUID()}.json`;
-        write(path.join(history, archiveName), {
-          ...state, phase: 'superseded', pendingStage: stage, supersededBy: newest,
-          supersededAt, commandClosed: true,
-        });
-        state.phase = 'idle'; state.checkedAt = supersededAt;
-        delete state.observedSha; delete state.stage; delete state.error;
-        state.supersededRelease=archiveName;
-        superseded = true;
-        write(statusFile,state);
-        recovery.onSuperseded?.();
-        await publishReport(config);
-        console.log(`${target.id}: completed source ${sha} superseded by affected changes at ${newest}; selecting latest on the next check`);
-        return result();
-      }
+      // Finish the admitted frozen stage plan before selecting newer source.
+      if (git(directory, ['rev-parse', 'HEAD']) !== sha) throw Error('Frozen deployment source changed');
       // Read again at the command boundary; observation does not cancel an in-flight command.
       const gate = await readGate(config, target, stage);
       state.gateObservations = [...(state.gateObservations || []).filter(value => value.stage !== stage), gate];
@@ -499,9 +467,6 @@ async function release(config, target, retry, stopped, recovery = {}) {
     delete state.error; delete state.stage; await save();
     return result();
   } catch (error) {
-    // Its command is already closed. Keep the exact archived idle state so a
-    // journal/storage interruption can reconcile supersession on the next tick.
-    if (superseded) throw error;
     state.phase = error.nativeClosureUnconfirmed ? 'attention'
       : error.packageCommandStarted === true ? state.stage === 'build' ? 'build-failed' : 'attention'
       : error.capacityReason ? 'waiting' : state.phase === 'deploying' ? 'attention' : 'build-failed';
