@@ -12,8 +12,59 @@ const {releaseInputs,affectsRelease}=require('./package-release-inputs.cjs');
 const root = path.resolve(__dirname, '../..');
 const SOURCE_REPO = 'Aglit-AI/monorepo';
 let publicationStage = null;
+let failurePhase = 'arguments';
+const failureContexts = new WeakMap();
+const failurePhases = new Set(['arguments','source-admission','repository-admission','source-freshness','staging','candidate-read','candidate-download','candidate-metadata','inspection-source','inspection','publication','platform-pointer']);
+const failureOperations = new Set(['unknown','git-status','git-revision','git-source','git-other','github-compare','github-contents','github-blob','github-ref','github-graphql','github-release-lookup','github-api','github-download','github-release-view','github-release-create','github-release-edit','github-release-upload','github-workflow','github-other','inspector','json-api','json-manifest','json-history','json-release','json-inputs','json-receipt','json-pointer']);
+const failureCodes = new Set(['ENOENT','EACCES','EPERM','ETIMEDOUT','ENOBUFS','ENOMEM','ECONNRESET','ECONNREFUSED','EAI_AGAIN','ENOTFOUND','EPIPE','ERR_CHILD_PROCESS_STDIO_MAXBUFFER','ABORT_ERR']);
+const failureSignals = new Set(['SIGTERM','SIGKILL','SIGABRT','SIGINT','SIGHUP','SIGPIPE']);
+function commandOperation(program,args) {
+  try {
+  if(program==='git')return new Map([['status','git-status'],['rev-parse','git-revision'],['show','git-source']]).get(args[0])??'git-other';
+  if(program!=='gh')return 'inspector';
+  if(args[0]==='api'){
+    if(args[1]==='graphql')return 'github-graphql';
+    const route=args.find(value=>typeof value==='string'&&value.startsWith('repos/'))??'';
+    for(const [part,operation] of [['/compare/','github-compare'],['/contents/','github-contents'],['/git/blobs/','github-blob'],['/git/ref/','github-ref'],['/releases/','github-release-lookup']])if(route.includes(part))return operation;
+    return 'github-api';
+  }
+  if(args[0]==='release')return new Map([['download','github-download'],['view','github-release-view'],['create','github-release-create'],['edit','github-release-edit'],['upload','github-release-upload']]).get(args[1])??'github-other';
+  return args[0]==='workflow'?'github-workflow':'github-other';
+  } catch { return 'unknown'; }
+}
+function failureDetails(error,operation,details=error) {
+  // Inspect only bounded native output privately; never serialize output or messages.
+  const text=['stderr','stdout'].map(key=>{const value=details?.[key];return typeof value==='string'?value.slice(0,8192):Buffer.isBuffer(value)?value.subarray(0,8192).toString('utf8'):'';}).join('\n');
+  const statuses=[...text.matchAll(/(?:HTTP\/[0-9.]+\s+|\(HTTP\s+)([1-5][0-9]{2})(?=\s|\))/g)].map(match=>Number(match[1]));
+  const httpStatus=new Set(statuses).size===1?statuses[0]:null;
+  const directCode=details?.code, childCode=details?.error?.code, status=details?.status, signal=details?.signal, name=error?.name;
+  const code=failureCodes.has(directCode)?directCode:failureCodes.has(childCode)?childCode:null;
+  const names={Error:'error',TypeError:'type-error',SyntaxError:'syntax-error',RangeError:'range-error',SystemError:'system-error'};
+  const errorClass=typeof name==='string'&&Object.hasOwn(names,name)?names[name]:'unknown';
+  operation=failureOperations.has(operation)?operation:'unknown';
+  let reason='unclassified';
+  if(operation.startsWith('json-'))reason='json-parse';
+  else if(/rate limit exceeded|secondary rate limit|abuse detection/i.test(text))reason='rate-limit';
+  else if(httpStatus===401||/bad credentials/i.test(text))reason='authentication';
+  else if(httpStatus===403||/resource not accessible by integration/i.test(text))reason='forbidden';
+  else if(httpStatus===404)reason='not-found';
+  else if(httpStatus!==null)reason='http-error';
+  else if(['ETIMEDOUT','ECONNRESET','ECONNREFUSED','EAI_AGAIN','ENOTFOUND','EPIPE'].includes(code)||/failed to connect|error connecting|TLS handshake|dial tcp|connection (?:reset|refused)|no such host/i.test(text))reason='transport';
+  return Object.freeze({kind:'aglit-package-release-failure-v1',phase:failurePhases.has(failurePhase)?failurePhase:'arguments',operation,errorClass,code,exitStatus:Number.isSafeInteger(status)&&status>=-1&&status<=255?status:null,signal:failureSignals.has(signal)?signal:null,httpStatus,reason});
+}
+function rememberFailure(error,operation,details=error) {
+  try { if(error!==null&&(typeof error==='object'||typeof error==='function')&&!failureContexts.has(error))failureContexts.set(error,failureDetails(error,operation,details)); } catch {}
+  return error;
+}
+function failureSummary(error) {
+  try { return failureContexts.get(error)??failureDetails(error,'unknown'); } catch { return {kind:'aglit-package-release-failure-v1',phase:'arguments',operation:'unknown',errorClass:'unknown',code:null,exitStatus:null,signal:null,httpStatus:null,reason:'unclassified'}; }
+}
+function parseJson(value,operation) {
+  try { return JSON.parse(value); } catch(error) { throw rememberFailure(error,operation); }
+}
 function need(value, reason) { if (!value) throw Error(reason); }
 function command(program, args, options = {}) {
+  try {
   const nativeOptions = { cwd: root, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], timeout: 120000, maxBuffer: 4 * 1024**2, ...options };
   if (!publicationStage?.observes(args, nativeOptions)) return execFileSync(program, args, nativeOptions);
   const result = publicationStage.run(program, args, nativeOptions);
@@ -22,10 +73,11 @@ function command(program, args, options = {}) {
     Object.assign(error, { stderr: result.stderr, stdout: result.stdout, status: result.status, signal: result.signal }); throw error;
   }
   return result.stdout;
+  } catch(error) { throw rememberFailure(error,commandOperation(program,args)); }
 }
 function gh(args, options = {}) { return command('gh', args, options); }
 function sourceReadOptions() { return process.env.GITHUB_TOKEN ? {env:{...process.env,GH_TOKEN:process.env.GITHUB_TOKEN}} : {}; }
-function api(route, source = false) { return JSON.parse(gh(['api', route], source ? sourceReadOptions() : {})); }
+function api(route, source = false) { return parseJson(gh(['api', route], source ? sourceReadOptions() : {}),'json-api'); }
 function releaseChannel(value='stable') {
   need(['canary','stable'].includes(value),'release-channel');return value;
 }
@@ -48,6 +100,7 @@ function windowsSigningPolicy(packageName,platform,value='signed') {
   return value;
 }
 function sourceAdmission(packageName, version, source) {
+  failurePhase='source-admission';
   need(/^\d+\.\d+\.\d+$/.test(version) && /^[a-f0-9]{40}$/.test(source), 'source-version');
   need(!command('git',['status','--porcelain','--untracked-files=normal']).trim(), 'clean-release-tooling-required');
   const comparison = api(`repos/${SOURCE_REPO}/compare/${source}...master`,true);
@@ -58,15 +111,16 @@ function sourceAdmission(packageName, version, source) {
     need(['ahead','identical'].includes(policy.status), 'reviewed-master-tooling-required');
   }
   const file = api(`repos/${SOURCE_REPO}/contents/packages/${packageName}/package.json?ref=${source}`,true);
-  const manifest = JSON.parse(Buffer.from(file.content, 'base64').toString());
+  const manifest = parseJson(Buffer.from(file.content, 'base64').toString(),'json-manifest');
   need(manifest.name === '@aglit-ai/' + packageName && (manifest.version === version || continuousVersion(manifest.version,sourceCommitCount(source)) === version), 'source-package-version');
 }
 function sourceCommitCount(source) {
   const query='query($source:GitObjectID!){repository(owner:"Aglit-AI",name:"monorepo"){object(oid:$source){...on Commit{history(first:1){totalCount}}}}}';
-  const result=JSON.parse(gh(['api','graphql','-f','query='+query,'-f','source='+source],process.env.GITHUB_TOKEN?{env:{...process.env,GH_TOKEN:process.env.GITHUB_TOKEN}}:{}));
+  const result=parseJson(gh(['api','graphql','-f','query='+query,'-f','source='+source],process.env.GITHUB_TOKEN?{env:{...process.env,GH_TOKEN:process.env.GITHUB_TOKEN}}:{}),'json-history');
   return result.data?.repository?.object?.history?.totalCount;
 }
 function publicRepository(repo) {
+  failurePhase='repository-admission';
   need(api(`repos/${repo}`).private === false, 'public-release-repository-required');
 }
 function releaseAt(repo,tag,source=false) {
@@ -76,14 +130,15 @@ function releaseAt(repo,tag,source=false) {
     // GraphQL, then read the exact release ID (the same boundary gh uses).
     const [owner,name]=repo.split('/');
     const query='query($owner:String!,$name:String!,$tag:String!){repository(owner:$owner,name:$name){release(tagName:$tag){databaseId isDraft}}}';
-    const found=JSON.parse(gh(['api','graphql','-f','query='+query,'-f','owner='+owner,'-f','name='+name,'-f','tag='+tag],source?sourceReadOptions():{}));
+    const found=parseJson(gh(['api','graphql','-f','query='+query,'-f','owner='+owner,'-f','name='+name,'-f','tag='+tag],source?sourceReadOptions():{}),'json-release');
     need(!found.errors && found.data?.repository && Object.hasOwn(found.data.repository,'release'),'existing-version-unverifiable');
     const draft=found.data.repository.release;
     if(draft===null)return null;
     need(draft.isDraft===true && Number.isSafeInteger(draft.databaseId),'existing-version-unverifiable');
     return api(`repos/${repo}/releases/${draft.databaseId}`,source);
   }
-  need(!result.error && result.status===0,'existing-version-unverifiable');
+  try { need(!result.error && result.status===0,'existing-version-unverifiable'); }
+  catch(error) { throw rememberFailure(error,'github-release-lookup',result); }
   return api(`repos/${repo}/releases/tags/${tag}`,source);
 }
 function publishedAt(repo,version) { return releaseAt(repo,`v${version}`); }
@@ -110,6 +165,7 @@ function sourceBlob(source,relative,maximum) {
 }
 function sourceLock(source) {return sourceBlob(source,'pnpm-lock.yaml',4*1024**2);}
 function latestSourceAdmission(packageName,platform,source){
+  failurePhase='source-freshness';
   const head=()=>{
     const value=api(`repos/${SOURCE_REPO}/git/ref/heads/master`,true);
     need(value?.ref==='refs/heads/master'&&value.object?.type==='commit'&&/^[a-f0-9]{40}$/.test(value.object.sha),'release-head-unavailable');return value.object.sha;
@@ -121,7 +177,7 @@ function latestSourceAdmission(packageName,platform,source){
     // GitHub's first compare page contains at most 300 net changed paths. A
     // capped/unknown inventory cannot prove a queued candidate is still current.
     need(comparison?.status==='ahead'&&comparison.base_commit?.sha===source&&comparison.merge_base_commit?.sha===source&&Array.isArray(comparison.files)&&comparison.files.length<300,'release-diff-unavailable');
-    inputs??=releaseInputs(packageName,platform,relative=>JSON.parse(sourceBlob(source,relative,2*1024**2)));
+    inputs??=releaseInputs(packageName,platform,relative=>parseJson(sourceBlob(source,relative,2*1024**2),'json-inputs'));
     const names=new Set();
     for(const file of comparison.files){
       need(file&&['added','removed','modified','renamed','copied','changed'].includes(file.status)&&/^[a-f0-9]{40}$/.test(file.sha),'release-diff-unavailable');
@@ -136,6 +192,7 @@ function latestSourceAdmission(packageName,platform,source){
   throw Error('release-head-changed');
 }
 function sourceInspectionInput(source,platform) {
+  failurePhase='inspection-source';
   const paths=[
     'packages/desktop-app/api/src/services/tool/shared/tool-git.ts',
     'packages/desktop-app/api/src/remote-access-server.ts',
@@ -179,6 +236,7 @@ function inspect(directory, packageName, platform, version, source, policy='sign
   let output;
   try {
     const args=[directory,packageName,platform,version,source,...(unsigned?['--allow-unsigned-windows']:[])], input=sourceInspectionInput(source,platform);
+    failurePhase='inspection';
     output = platform==='win' ? require('./windows-release-inspector.cjs').inspectSync('scan-github-release.py',args,{env,input}) :
       command(python,[path.join(__dirname,'scan-github-release.py'),...args],{env,input,stdio:['pipe','pipe','pipe'],timeout:1800000});
   } catch (error) {
@@ -186,9 +244,11 @@ function inspect(directory, packageName, platform, version, source, policy='sign
     // parsed from GitHub, native tool, or other remote subprocess diagnostics.
     const failure = require('./windows-release-inspector.cjs').parseInspectionFailure(error?.stderr);
     if (failure?.diagnostic) process.stderr.write(failure.diagnostic);
-    throw Error(failure?.category ?? 'inspection-incomplete');
+    const closed=Error(failure?.category ?? 'inspection-incomplete');
+    try { failureContexts.set(closed,failureContexts.get(error)??failureDetails(error,'inspector')); } catch {}
+    throw closed;
   }
-  const receipt = parseReceipt(JSON.parse(output));
+  const receipt = parseReceipt(parseJson(output,'json-receipt'));
   need((receipt.windowsSigningPolicy === 'unsigned-user-accepted') === unsigned, 'windows-signing-policy');
   need(receipt.kind === 'aglit-github-release-v1' && receipt.package === packageName && receipt.platform === platform && receipt.sourceCommit === source && receipt.version === version && JSON.stringify(receipt.assets.map(a => a.name)) === JSON.stringify(assetNames(version, platform, packageName)), 'closed-inspection-receipt');
   return receipt;
@@ -229,7 +289,7 @@ function pointerVersionCompare(left,right) {
 }
 function pointerReceipt(repo,packageName,platform,bytes) {
   need(typeof bytes==='string' && Buffer.byteLength(bytes)>0 && Buffer.byteLength(bytes)<=65536,'platform-pointer-receipt');
-  const receipt=parseReceipt(JSON.parse(bytes));
+  const receipt=parseReceipt(parseJson(bytes,'json-pointer'));
   need(receipt.package===packageName && receipt.platform===platform && bytes===JSON.stringify(receipt)+'\n','platform-pointer-receipt');
   const original=publishedAt(repo,receipt.version);need(original,'platform-pointer-original-unavailable');publication(original,receipt);
   return receipt;
@@ -255,6 +315,7 @@ function platformPointer(repo,packageName,platform) {
   return {release,receipt,assetReceipt};
 }
 function publishPlatformPointer(repo,receipt,directory) {
+  failurePhase='platform-pointer';
   const {package:packageName,platform}=parseReceipt(receipt),tag=`updates-${platform}`,name=`github-release-${platform}.json`;
   const candidate=path.join(directory,name);
   need(immutableFile(candidate).size<=65536 && fs.readFileSync(candidate,'utf8')===JSON.stringify(receipt)+'\n','platform-pointer-receipt');
@@ -320,12 +381,13 @@ async function stage(packageName, platform, options, wait=false) {
   const policy = windowsSigningPolicy(packageName,platform,options['--windows-signing-policy']);
   const source = options['--source'] ?? command('git',['rev-parse','HEAD']).trim();
   need(!command('git',['status','--porcelain','--untracked-files=no']).trim(), 'clean-source-required');
-  const manifest = JSON.parse(command('git',['show',`${source}:packages/${packageName}/package.json`]));
+  const manifest = parseJson(command('git',['show',`${source}:packages/${packageName}/package.json`]),'json-manifest');
   const version = options['--version'] ?? manifest.version;
   sourceAdmission(packageName,version,source);
   const channel = releaseChannel(options['--channel']);
   const repo = repository(packageName,platform,channel);publicRepository(repo);
   const directory = options['--release-dir'] ?? require('./build-github-package.cjs').build(packageName,platform,policy);
+  failurePhase='staging';
   need(typeof directory === 'string' && path.isAbsolute(directory) && fs.realpathSync(directory) === directory, 'absolute-release-directory-required');
   // A matching published version needs inspection, never another staging copy.
   const alreadyPublished = publishedAt(repo,version);
@@ -387,6 +449,13 @@ async function promote(packageName, platform, options) {
   need(options['--channel']===undefined || releaseChannel(options['--channel'])===channel,'candidate-channel');
   sourceAdmission(packageName,version,source);
   const repo = repository(packageName,platform,channel);publicRepository(repo);
+  // Only a new public platform needs early freshness. Verification and recovery
+  // of an existing platform retain their full inspection and canonical checks.
+  if(options['--mode']==='publish'){
+    const existing=publishedAt(repo,version);
+    if(!Array.isArray(existing?.assets)||!existing.assets.some(asset=>asset?.name===`github-release-${platform}.json`))latestSourceAdmission(packageName,platform,source);
+  }
+  failurePhase='candidate-read';
   let candidateRepo = SOURCE_REPO;
   let privateCandidate = true;
   let release = releaseAt(candidateRepo,candidate,true);
@@ -403,7 +472,9 @@ async function promote(packageName, platform, options) {
   const snapshot = candidateSnapshot(release);
   const temporary = fs.mkdtempSync(path.join(os.tmpdir(),'aglit-github-release-'));
   try {
+    failurePhase='candidate-download';
     for (const name of names) gh(['release','download',candidate,'--repo',candidateRepo,'--pattern',name,'--dir',temporary],{...(privateCandidate?sourceReadOptions():{}),timeout:1800000});
+    failurePhase='candidate-metadata';
     need(immutableFile(path.join(temporary,`github-release-${platform}.json`)).size <= 65536 && immutableFile(path.join(temporary,updateName)).size <= 16384, 'bounded-release-metadata');
     const receipt = inspect(temporary,packageName,platform,version,source,policy);
     need(fs.readFileSync(path.join(temporary,`github-release-${platform}.json`),'utf8') === JSON.stringify(receipt)+'\n', 'candidate-receipt');
@@ -420,7 +491,7 @@ async function promote(packageName, platform, options) {
         if(options['--mode']==='verify'){console.log('Verified exact previously published platform.');return;}
         need(options['--mode']==='publish','mode');publishPlatformPointer(repo,receipt,temporary);console.log(JSON.stringify({...result,reused:true}));return;
       }
-      previous = JSON.parse(gh(['release','view',releaseTag(packageName,version),'--repo',repo,'--json','databaseId,isDraft,isPrerelease,assets']));
+      previous = parseJson(gh(['release','view',releaseTag(packageName,version),'--repo',repo,'--json','databaseId,isDraft,isPrerelease,assets']),'json-release');
       const otherNames = releaseAssetNames(version,platform==='mac'?'win':'mac',packageName);
       need(!previous.isDraft && !previous.isPrerelease && JSON.stringify(previous.assets.map(a=>a.name).sort()) === JSON.stringify(otherNames.sort()), 'version-platform-already-exists-or-incomplete');
     }
@@ -430,11 +501,12 @@ async function promote(packageName, platform, options) {
     // immediately before its first public write, then finish this one serialized
     // platform activation without revoking an in-flight append/promotion.
     latestSourceAdmission(packageName,platform,source);
+    failurePhase='publication';
     const unsignedLabel = policy === 'unsigned-user-accepted' ? ' (unsigned Windows)' : '';
     if (previous) {
       // Package-wide workflow concurrency serializes the two OS publishers.
       // Upload the receipt last; readers cannot select an incomplete platform.
-      const unchanged = JSON.parse(gh(['release','view',releaseTag(packageName,version),'--repo',repo,'--json','databaseId,isDraft,isPrerelease,assets']));
+      const unchanged = parseJson(gh(['release','view',releaseTag(packageName,version),'--repo',repo,'--json','databaseId,isDraft,isPrerelease,assets']),'json-release');
       need(JSON.stringify(unchanged) === JSON.stringify(previous), 'existing-version-changed');
       for (const name of names) {
         await assertAssets(temporary,receipt);
@@ -464,5 +536,11 @@ async function main(argv) {
   else if (['verify','publish'].includes(mode)) await promote(packageName,platform,options);
   else throw Error('mode');
 }
-if(require.main===module) main(process.argv.slice(2)).catch(error=>{const category=/^[a-z-]{1,64}$/.test(error?.message??'')?error.message:null;if(category)console.error('Release check: '+category);console.error('GitHub package release stopped. No unchecked assets may be uploaded or promoted; preserve the candidate and inspect the private build result.');process.exitCode=1;});
+function reportFailure(error) {
+  process.exitCode=1;
+  try { console.error('Package release failure: '+JSON.stringify(failureSummary(error))); } catch {}
+  try { const category=/^[a-z-]{1,64}$/.test(error?.message??'')?error.message:null;if(category)console.error('Release check: '+category); } catch {}
+  try { console.error('GitHub package release stopped. No unchecked assets may be uploaded or promoted; preserve the candidate and inspect the private build result.'); } catch {}
+}
+if(require.main===module) main(process.argv.slice(2)).catch(reportFailure);
 module.exports={releaseChannel,candidateChannel,repository,releaseTag,assetNames,updater,parse,inspect,publication,waitForPublication};
