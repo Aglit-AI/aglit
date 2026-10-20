@@ -228,8 +228,9 @@ def _prepare_request(candidate, length, sibling_asar, asar_length, source_commit
                'officialArchiveSha256': packet()['electron']['archiveSha256'], 'moduleClosureSha256': closure_sha}
 
     def frames():
-        old = candidate.tell()
+        old = None
         try:
+            old = candidate.tell()
             candidate.seek(0)
             yield struct.pack('<I', len(encoded))
             yield encoded
@@ -247,7 +248,8 @@ def _prepare_request(candidate, length, sibling_asar, asar_length, source_commit
             raise ElectronProofUnavailable('windows-electron-provenance-unavailable') from None
         finally:
             try:
-                candidate.seek(old)
+                if old is not None:
+                    candidate.seek(old)
             except Exception:
                 raise ElectronProofUnavailable('windows-electron-provenance-unavailable') from None
 
