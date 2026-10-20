@@ -181,40 +181,23 @@ export function pipelineBrowser(cleanupCompleted: PipelineCleanupCompleted, inde
     const selected=cleanPaths?pageRoutes.find(page=>page.path===location.pathname)?.name||'':location.hash.slice(1),flows=data.flows||[];
     const packages=flows.flatMap(flow=>(flow.packages??[{packageName:flow.name,deploymentTarget:undefined}]).map(pkg=>({...flow,package:pkg,name:pkg.pageName??pkg.packageName.slice(pkg.packageName.lastIndexOf('/')+1)})));
     const selectedFlow=packages.find(flow=>flow.name===selected)||packages.find(flow=>flow.id===selected);
-    const automaticFlow=(flow:typeof packages[number])=>(flow.id==='desktop'?['canary','production']:[...new Set(flow.resources.filter(resource=>['resource-runner','shared-release'].includes(resource.integration)).map(resource=>resource.stage))]).every(channel=>{
-      const policy=data.policies?.find(policy=>policy.flowId===flow.id&&policy.channel===channel);
-      return policy?.deployEnabled===true&&policy.autoDeployEnabled===true&&policy.steps.length===0;
-    });
+    const workflowSteps=(deployment:Job|undefined)=>{const latest=new Map<string,Job>();for(const job of deployment?observedJobs.filter(j=>j.workflowForDeploy===deployment.id):[]){const key=job.action+':'+job.deviceIds.join(',');if(!latest.has(key))latest.set(key,job);}return [...latest.values()];};
+    const failedWorkflowSteps=(deployment:Job|undefined)=>deployment?.state==='queued'
+      ? workflowSteps(deployment).filter(step=>!deployment.workflowBypasses?.some(bypass=>bypass.workflowId===step.id)&&workflowFailed(step)) : [];
     const flowCd=(flow:typeof packages[number])=>{
-      const reasons:string[]=[];
-      if(flow.package.deploymentTarget==='host-controller'){
-        const cd=data.hostCd;
-        if(!cd||!['mac','win'].every(platform=>['canary','production'].every(channel=>cd.policies.some(policy=>policy.platform===platform&&policy.channel===channel&&policy.enabled))))reasons.push('Automatic host deployment is disabled or unavailable.');
-        for(const blocker of cd?.blockers??[])reasons.push(blocker.reason);
-        for(const rollout of cd?.rollouts??[])if(['blocked','failed'].includes(rollout.state))reasons.push(rollout.reason||'Host deployment is blocked.');
-      }else{
-        if(!automaticFlow(flow))reasons.push('Automatic deployment is disabled or has manual gates.');
-        for(const resource of flow.resources){
-          if(resource.integration==='pending')reasons.push(resource.name+' is not connected to automatic deployment.');
-          if(resource.integration!=='resource-runner')continue;
-          const target=data.cd?.targets.find(target=>target.resourceId===resource.id);
-          if(!target||['blocked','unconfigured'].includes(target.state))reasons.push(target?.reason||resource.name+' automatic deployment is blocked or unavailable.');
-        }
-        if(flow.package.deploymentTarget==='guest-desktop'){
-          const cd=data.desktopCd;
-          if(!cd?.platforms.length)reasons.push('Automatic desktop deployment is unavailable.');
-          for(const platform of cd?.platforms??[])if(!platform.canaryEnabled||!platform.productionEnabled||platform.builder==='unqualified')reasons.push(platform.reason||platform.platform+' automatic desktop deployment is blocked.');
-          for(const rollout of cd?.rollouts??[])if(['blocked','failed'].includes(rollout.state))reasons.push(rollout.reason||'Desktop deployment is blocked.');
-        }
-      }
-      return {blocked:reasons.length>0,title:reasons.join('\n')||'Automatic deployment is enabled.'};
+      const deployments=flow.id==='desktop'
+        ? (flow.package.deploymentTarget==='host-controller'?hostJobs:observedJobs).filter(job=>!job.flowId&&
+            (job.deploymentTarget??'guest-desktop')===(flow.package.deploymentTarget??'guest-desktop')&&['canary','promote'].includes(job.action))
+        : observedJobs.filter(job=>job.action==='resource-release'&&job.flowId===flow.id&&!job.compileOnly&&!job.listenerUpdateOnly);
+      const failures=deployments.flatMap(failedWorkflowSteps);
+      const reasons=failures.map(step=>'Workflow failed: '+step.action+' · '+step.deviceIds.map(id=>migrationDevices.find(device=>device.deviceId===id)?.name||id).join(', '));
+      return {blocked:failures.length>0,title:[...new Set(reasons)].join('\n')||'No failed workflow is blocking deployment.'};
     };
     const hostPage=selectedFlow?.package.deploymentTarget==='host-controller';
     const deploymentTarget=selectedFlow?.package.deploymentTarget??'guest-desktop';
     const desktopJobs=(hostPage?hostJobs:observedJobs).filter(j=>!j.flowId&&(j.deploymentTarget??'guest-desktop')===deploymentTarget&&!['resource-release','reconcile','cancel'].includes(j.action)&&!j.workflowForDeploy);
     const releases=desktopJobs.filter(j=>j.action==='build'&&j.state==='succeeded');
     const deploymentFor=(channel:string)=>desktopJobs.find(j=>j.action===(channel==='canary'?'canary':'promote'));
-    const workflowSteps=(deployment:Job|undefined)=>{const latest=new Map<string,Job>();for(const job of deployment?observedJobs.filter(j=>j.workflowForDeploy===deployment.id):[]){const key=job.action+':'+job.deviceIds.join(',');if(!latest.has(key))latest.set(key,job);}return [...latest.values()];};
     const releaseLabel=(release:Job)=>(release.deploymentTarget==='host-controller'?'Host app · ':'VM app · ')+(release.sha?.slice(0,12)||release.id)+(release.buildMode==='managed-runtime'?' · VM runtime':release.buildMode==='managed-shell'?' · VM shell':' · Native installer')+' · '+Object.keys(release.build?.modes||{}).map(p=>p==='mac'?'macOS':p==='win'?'Windows':p).join(' + ');
     const canaryVerified=(releaseId:string)=>{const release=releases.find(r=>r.id===releaseId);const platforms=Object.keys(release?.build?.modes||{});const devices=devicesInChannel('canary').filter(d=>platforms.includes(d.platform));return !!release&&devices.length>0&&devices.every(d=>{
       const job=desktopJobs.find(j=>j.action==='canary'&&j.deviceIds.includes(d.deviceId)&&(j.deploymentTarget??'guest-desktop')===(release.deploymentTarget??'guest-desktop')),result=job?.results?.[d.deviceId];
@@ -245,7 +228,7 @@ export function pipelineBrowser(cleanupCompleted: PipelineCleanupCompleted, inde
         const policy=data.policies?.find(p=>p.flowId===flow.id&&p.channel===channel)||{flowId:flow.id,channel,revision:0,deployEnabled:false,rollbackEnabled:false,autoRollbackEnabled:false,autoDeployEnabled:false,steps:[],approvals:[]};
         const arrow=button('→',async()=>editTransition(policy,flow.id==='desktop'?releases:observedJobs.filter(j=>j.action==='resource-release'&&j.flowId===flow.id&&(j.channel===channel||flow.id==='mobile'&&(j.pairedMobileRelease||j.submitForReview))&&j.state==='queued'),devicesInChannel(channel),data,deploymentTarget));arrow.className='arrow '+(policy.deployEnabled?'enabled':'');arrow.setAttribute('aria-label',(channel==='canary'?'Source to Staging':'Staging to Production')+' transition — '+(policy.deployEnabled?'enabled':'disabled'));arrow.title='Enable / disable deploys and rollbacks';const connector=element('div',undefined,'connector');append(connector,arrow,element('small',policy.deployEnabled?'Enabled':'Disabled'));append(stages,connector);
         const stage=element('div',undefined,'stage '+(channel==='production'?'production':''));const stageHeading=element('div',undefined,'stage-heading');append(stageHeading,element('h3',channel==='canary'?'Staging':'Production'),element('small',policy.deployEnabled?'Deploys enabled':'Deploys disabled'));const deployment=flow.id==='desktop'?deploymentFor(channel):observedJobs.find(j=>j.action==='resource-release'&&!j.compileOnly&&j.flowId===flow.id&&j.channel===channel);
-        const failedWorkflow=deployment&&deployment.state!=='cancelled'&&workflowSteps(deployment).some(j=>!deployment.workflowBypasses?.some(b=>b.workflowId===j.id)&&workflowFailed(j));
+        const failedWorkflow=failedWorkflowSteps(deployment).length>0;
         if(failedWorkflow)append(stageHeading,statusBadge('Workflow failed','status failed'));
         append(stage,stageHeading);const cards=element('div',undefined,'resources');append(stage,cards);const stageColumn=element('div',undefined,'stage-column '+(channel==='production'?'production':''));append(stageColumn,stage);append(stages,stageColumn);
         for(const resource of flow.resources.filter(r=>r.stage===channel&&(!hostPage||r.id!=='desktop-download'))){
