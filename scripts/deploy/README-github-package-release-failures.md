@@ -1,0 +1,31 @@
+# Closed package publisher failure diagnostics
+
+`github-package-release.cjs` emits one `Package release failure:` JSON record on
+its existing failing CLI path. The record has a fixed kind, internal phase and
+operation enums, a closed error class, whitelisted system code and signal,
+bounded numeric exit/HTTP status, and a fixed reason enum. Native command output
+is inspected only within a bounded private buffer to derive HTTP, rate-limit or
+transport hints. Raw messages, output, arguments, URLs, paths, response bodies,
+credentials and candidate contents are never included. Unknown or malformed
+metadata produces only generic closed fields. JSON parsing failures identify
+their fixed internal boundary without including the input or parser message.
+
+The diagnostic is best-effort and never replaces the original exception, return,
+exit failure or closed `Release check:` category. It does not authorize a retry,
+alternate credentials, uploads, promotion or any bypass of source, asset,
+privacy, signing, inventory or platform-pointer checks. GitHub-hosted
+access and transport can differ from an operator's read-only candidate audit;
+an intact candidate alone does not prove the independent workflow can read it.
+
+This change preserves the reviewed admitted-frozen-plan policy from
+`58373478d3f`: an admitted source finishes its existing release plan after
+inspection, and newer source runs afterwards. It adds no freshness gate or
+workflow mode. Verification and already-public platform recovery keep their
+original inspection, canonical publication and pointer validation. The final
+public release is still read again after inspection.
+
+When a task requires current runtime changes, freeze the reviewed integration
+result/current source for the actual release build. A merged feature branch
+head can omit runtime changes integrated after that head. Preserve earlier
+candidates and rebuild normally for those required changes; never relabel an
+existing artifact or change its source/dirty metadata.
