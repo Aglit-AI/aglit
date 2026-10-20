@@ -609,7 +609,7 @@ async function runPass(config,targets,options,stopped,onSource,packageSourceComm
           const recoveryClaim=requestedRecovery&&(recoveryJournal.get(requestedRecovery.requestId)||recoveryJournal.claimed(requestedRecovery));
           const retryPending=!recoveryClaim||['deferred','running'].includes(recoveryClaim.status)||recoveryClaim.reason==='interrupted';
           const matchingRetry=options['--retry']===target.id || retryPending && requestedRecovery && requestedRecovery.sourceCommit===failedBuild.sha && requestedRecovery.stage===failedBuild.stage && requestedRecovery.failedAt===failedBuild.failedAt;
-          if (currentContext.record?.status==='active' && failedBuild.phase==='build-failed' && !matchingRetry && workerAdmission && packageSourceCommit!==currentContext.executionSource) {
+          if (currentContext.record?.status==='active' && ['build-failed','attention'].includes(failedBuild.phase) && !matchingRetry && workerAdmission && packageSourceCommit!==currentContext.executionSource) {
             if ((await readGate(config,target,'build')).enabled !== true || stopped()) continue;
             storage.assertCapacity(storage.configuration(target.directory,config.stateDirectory));
             let successor;
