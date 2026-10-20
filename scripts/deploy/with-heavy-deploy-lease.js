@@ -35,6 +35,43 @@ const pollMs = Math.max(100, Number(process.env.AGLIT_HEAVY_DEPLOY_POLL_MS || 50
 const heartbeatMs = Math.max(500, Number(process.env.AGLIT_HEAVY_DEPLOY_HEARTBEAT_MS || 15000));
 const command = argv[separator + 1];
 const commandArgs = argv.slice(separator + 2);
+// Only the Package CD coordinator can request a cooperative stop. Its admitted
+// workers retain their native command guards and drain before this lease ends.
+const dispatchStopFile = option('--dispatch-stop-file', '');
+let dispatchDraining = false;
+if (dispatchStopFile) {
+  const id = path.basename(path.dirname(dispatchStopFile));
+  const reserved = commandArgs.indexOf('--dispatch-reserved');
+  const parent = fs.lstatSync(path.dirname(dispatchStopFile));
+  if (label !== 'package-cd-dispatch' || !path.isAbsolute(dispatchStopFile) ||
+      path.resolve(dispatchStopFile) !== dispatchStopFile || path.basename(dispatchStopFile) !== 'stop' ||
+      path.basename(path.dirname(path.dirname(dispatchStopFile))) !== 'dispatch-reservations' ||
+      !/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/.test(id) ||
+      command !== process.execPath || commandArgs[0] !== path.resolve(__dirname, '../../packages/pipeline-app/scripts/package-cd.cjs') ||
+      reserved < 0 || commandArgs[reserved + 1] !== id || !parent.isDirectory() || parent.isSymbolicLink() ||
+      fs.realpathSync(path.dirname(dispatchStopFile)) !== path.dirname(dispatchStopFile) ||
+      typeof process.getuid !== 'function' || parent.uid !== process.getuid() || parent.mode & 0o077) {
+    throw new Error('Original private Package CD dispatch stop binding required');
+  }
+}
+function dispatchStopRequested() {
+  if (!dispatchStopFile) return false;
+  try {
+    const file = fs.lstatSync(dispatchStopFile);
+    if (!file.isFile() || file.isSymbolicLink() || file.nlink !== 1 || file.uid !== process.getuid() || file.mode & 0o077 || file.size > 32) throw new Error('Invalid dispatch stop marker');
+    return true;
+  } catch (error) { if (error.code === 'ENOENT') return false; throw error; }
+}
+function requestDispatchDrain() {
+  dispatchDraining = true;
+  try { fs.writeFileSync(dispatchStopFile, 'stop\n', { flag: 'wx', mode: 0o600 }); }
+  catch (error) {
+    let known = false;
+    try { known = error.code === 'EEXIST' && dispatchStopRequested(); } catch {}
+    if (!known) console.error('[HeavyDeployLease] Dispatch stop marker unavailable; preserving admitted work until it closes.');
+  }
+  console.log('[HeavyDeployLease] Package CD drain requested; retaining the global lease until admitted work closes.');
+}
 function leaseFamily() {
   // All release build types share one machine budget, including nested wrappers.
   // The child can release this lease once local heavy work ends and external polling begins.
@@ -166,6 +203,7 @@ async function acquire() {
   const deadline = Date.now() + Math.max(0, waitMs);
   let reportedOwner = '';
   for (;;) {
+    if (dispatchStopRequested()) { dispatchDraining = true; return; }
     try {
       fs.mkdirSync(leaseDir);
       const now = new Date().toISOString();
@@ -278,8 +316,8 @@ function terminate(signal, exitCode = 128 + (os.constants.signals[signal] || 15)
   finish();
 }
 
-process.on('SIGINT', () => terminate('SIGINT'));
-process.on('SIGTERM', () => terminate('SIGTERM'));
+process.on('SIGINT', () => dispatchStopFile ? requestDispatchDrain() : terminate('SIGINT'));
+process.on('SIGTERM', () => dispatchStopFile ? requestDispatchDrain() : terminate('SIGTERM'));
 process.on('exit', () => {
   if (!childGroupAlive(child?.pid)) release();
 });
@@ -331,7 +369,7 @@ function verifyBoundReleaseSource() {
 async function main() {
   verifyBoundReleaseSource();
   await acquire();
-  if (stopping) return;
+  if (stopping || dispatchDraining || dispatchStopRequested()) { release(); return; }
   if (finiteWorktreeMaintenance) {
     maintenanceDeadlineMs = Date.now() + maintenanceRuntimeMs;
     maintenanceTimer = setTimeout(() => {
@@ -375,7 +413,7 @@ async function main() {
   // Cap Go (esbuild), Rayon (SWC), and Node's background thread pool only
   // for the build process tree. The serving runtime keeps its own CPU budget.
   const capacity = await getCpuWorkCapacity();
-  if (stopping) return;
+  if (stopping || dispatchDraining || dispatchStopRequested()) { release(); return; }
 
   const buildMaxProcs = String(
     Math.max(
