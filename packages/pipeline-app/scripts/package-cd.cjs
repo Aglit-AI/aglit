@@ -11,6 +11,8 @@ const { packageCdRunner, packageCdRunnerToken, parsePackageCdRunnerReport, parse
 const { resolveCloudflareDeployToken } = require('../../../scripts/deploy/cloudflare-deploy-auth.cjs');
 const { nativePackageManager } = require('../../../scripts/deploy/native-package-manager.cjs');
 const storage = require('./package-cd-storage.cjs');
+const {executionRecorder}=require('./package-cd-executions.cjs');
+const {pipelineRunKey,pipelineRunIndexKey,pipelineCurrentKey,pipelineLogKey,parsePipelineRunIndex,parsePipelineCurrent}=require('../src/package-cd-report.cjs');
 const { createRecoveryJournal, reconcileRecovery, consumeRecovery, storedRequest } = require('./package-cd-recovery.cjs');
 const freshBuild = require('./package-cd-build-current.cjs');
 const { retryAdmission } = require('./package-cd-retry-admission.cjs');
@@ -75,12 +77,13 @@ function write(file, value) {
   fs.writeFileSync(temporary, `${JSON.stringify(value, null, 2)}\n`, { mode: 0o600 });
   fs.renameSync(temporary, file);
 }
-async function run(directory, args, sourceCommit, stateDirectory, onCommand, nativeBuildInput) {
+async function run(directory, args, sourceCommit, stateDirectory, onCommand, nativeBuildInput, recorder, stepId) {
   const command = nativePackageManager('pnpm');
   const env = { ...process.env, NX_DAEMON:'false', AGLIT_PACKAGE_CD_SOURCE_COMMIT: sourceCommit, AGLIT_PACKAGE_CD_STATE_DIRECTORY:stateDirectory };
   delete env.AGLIT_PACKAGE_CD_NATIVE_BUILD_INPUT;
   if(nativeBuildInput!==undefined)env.AGLIT_PACKAGE_CD_NATIVE_BUILD_INPUT=nativeBuildInput;
-  await storage.run(command.executable,[...command.args,...args],{cwd:directory,stdio:'inherit',shell:false,env},storage.configuration(directory,stateDirectory),onCommand);
+  const execute=(begin,onOutput)=>storage.run(command.executable,[...command.args,...args],{cwd:directory,stdio:'inherit',shell:false,env},storage.configuration(directory,stateDirectory),()=>{onCommand?.();begin?.();},onOutput);
+  return recorder?recorder.run(stepId,env,execute):execute();
 }
 
 function stageScript(stage) {
@@ -179,6 +182,32 @@ function runnerAuthorization(report) {
 }
 function runnerRequest(report, suffix, options={}) {
   return fetch(packageCdRunner.origin+'/api/pipeline/package-cd/runners/'+packageCdRunner.id+'/'+suffix,{...options,headers:{Authorization:runnerAuthorization(report),'Content-Type':'application/json'},redirect:'error',signal:AbortSignal.timeout(3000)});
+}
+const executionTokens=new WeakMap();
+async function publishExecutionValue(config,key,value,metadata) {
+  if(!config.report)return;
+  let token=executionTokens.get(config.report);
+  if(!token){token=resolveCloudflareDeployToken({execute:(command,args,options)=>execFileSync(command,args,{...options,timeout:2000})});executionTokens.set(config.report,token);}
+  const {accountId,namespaceId}=config.report;
+  let body=JSON.stringify(value),headers={Authorization:'Bearer '+token,'Content-Type':'application/json'};
+  if(metadata){const form=new FormData();form.set('value',body);form.set('metadata',JSON.stringify(metadata));body=form;headers={Authorization:'Bearer '+token};}
+  const response=await fetch('https://api.cloudflare.com/client/v4/accounts/'+accountId+'/storage/kv/namespaces/'+namespaceId+'/values/'+encodeURIComponent(key),{method:'PUT',headers,body,signal:AbortSignal.timeout(3000)});
+  await response.body?.cancel();if(!response.ok)throw Error('Pipeline execution publication unavailable');
+}
+function executionPublisher(config) {
+  const post=async(suffix,value)=>{if(!config.report)return;const response=await runnerRequest(config.report,suffix,{method:'POST',body:JSON.stringify(value)});await response.body?.cancel();if(!response.ok)throw Error('Pipeline execution publication unavailable');};
+  return {
+    async publishRun(packet){
+      if(!config.report)return;
+      if(config.report.runner)return post('execution',packet);
+      const run=packet.execution.run,index=parsePipelineRunIndex({version:1,pipelineId:run.pipelineId,runId:run.id,sourceCommit:run.sourceCommit,createdAt:run.createdAt,startedAt:run.startedAt,updatedAt:packet.updatedAt});
+      const current=parsePipelineCurrent({version:1,runnerId:packet.runnerId,targetId:packet.targetId,runId:run.id,createdAt:run.createdAt,updatedAt:packet.updatedAt});
+      await publishExecutionValue(config,pipelineRunKey(run.id),packet);
+      await publishExecutionValue(config,pipelineRunIndexKey(run),index,index);
+      await publishExecutionValue(config,pipelineCurrentKey(run.pipelineId),current);
+    },
+    async publishLog(packet){if(config.report?.runner)return post('logs',packet);await publishExecutionValue(config,pipelineLogKey(packet.runId,packet.stepAttemptId),packet);},
+  };
 }
 let reportPending;
 function publishReport(config) {
@@ -342,7 +371,8 @@ function releaseSignature(config, target) {
 async function release(config, target, retry, stopped, recovery = {}) {
   const directory = target.directory;
   const statusFile = recovery.stateFile || path.join(config.stateDirectory, `${target.id}.json`);
-  const save = async () => { write(statusFile, state); await publishReport(config); };
+  let recorder;
+  const save = async () => { recorder?.syncStatus();write(statusFile, state); await publishReport(config); };
   let state = fs.existsSync(statusFile) ? JSON.parse(fs.readFileSync(statusFile, 'utf8')) : {};
   let recoveredStage = false;
   const result = () => ({ completed: recoveredStage });
@@ -416,6 +446,7 @@ async function release(config, target, retry, stopped, recovery = {}) {
     await save(); return result();
   }
   if (!resuming) state = { id: target.id, package: target.package, packageName: pkg.name, sha, signature, deployedSha: state.deployedSha, completedAt: state.completedAt, gateObservations: state.gateObservations, dependencyInstall: state.dependencyInstall, completedStages: [], phase: 'building', startedAt: new Date().toISOString() };
+  try{recorder=executionRecorder({state,target,runnerId:config.report?.runner||'agle',persist:()=>write(statusFile,state),...executionPublisher(config)});}catch{console.error('Package command execution reporting unavailable; command progress is unchanged.');}
   await save();
   try {
     if (!resuming || pendingBuild) {
@@ -438,7 +469,7 @@ async function release(config, target, retry, stopped, recovery = {}) {
       if (stopped()) { state.phase = 'waiting'; await save(); return result(); }
       if (!await admitBuild()) return result();
       console.log(`${target.id}: ${buildScript} ${sha}`);
-      await run(directory, ['--dir', target.package, 'run', buildScript], sha, config.stateDirectory, onCommand,target.nativeBuildInput);
+      await run(directory, ['--dir', target.package, 'run', buildScript], sha, config.stateDirectory, onCommand,target.nativeBuildInput,recorder,'build');
       if (recovery.stage === 'build') recoveredStage = true;
       state.phase = 'ready'; delete state.stage; await save();
     }
@@ -458,12 +489,12 @@ async function release(config, target, retry, stopped, recovery = {}) {
       state.phase = 'deploying'; state.stage = stage; write(statusFile, state);
       console.log(`${target.id}: deploy ${stage} ${sha}`);
       // Start directly after the fresh gate read; status publication cannot delay admission.
-      const [command] = await Promise.allSettled([run(directory, ['--dir', target.package, 'run', stageScript(stage)], sha, config.stateDirectory, onCommand,target.nativeBuildInput), publishReport(config)]);
+      const [command] = await Promise.allSettled([run(directory, ['--dir', target.package, 'run', stageScript(stage)], sha, config.stateDirectory, onCommand,target.nativeBuildInput,recorder,stage), publishReport(config)]);
       if (command.status === 'rejected') throw command.reason;
       state.completedStages.push(stage); state.phase = 'ready'; await save();
       if (recovery.stage === stage) recoveredStage = true;
     }
-    state = { ...state, phase: 'idle', deployedSha: sha, observedSha: sha, completedAt: new Date().toISOString() };
+    Object.assign(state,{phase:'idle',deployedSha:sha,observedSha:sha,completedAt:new Date().toISOString()});
     delete state.error; delete state.stage; await save();
     return result();
   } catch (error) {
@@ -475,7 +506,7 @@ async function release(config, target, retry, stopped, recovery = {}) {
     await save();
     if (recoveredStage) error.recoveryCompleted = true;
     throw error;
-  }
+  } finally {await recorder?.close();}
 }
 function canRequeueBuild(current) {
   return current.record?.status === 'blocked' && current.record.reason === 'native-work-active';
