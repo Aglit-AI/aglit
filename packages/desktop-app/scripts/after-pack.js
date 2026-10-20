@@ -279,10 +279,7 @@ module.exports = async function afterPack(context) {
     log('✅ app.asar main bundle passed syntax validation');
 
     // Enforce reasonable bundle size before shipping
-    reportBundleSize({
-      appOutDir: context.appOutDir,
-      productFilename,
-    });
+    reportBundleSize({ resourcesPath });
     endTimer('validate app.asar main bundle');
   } catch (error) {
     err(`❌ app.asar validation failed: ${error.message}`);
