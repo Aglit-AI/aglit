@@ -293,16 +293,40 @@ vm.runInContext(`
 `,context,{timeout:1000});
 vm.runInContext(fs.readFileSync(0,'utf8'),context,{timeout:1000});
 if(!vm.runInContext('typeof module.exports.isProviderCliCommand==="function"',context,{timeout:1000}))throw Error('Native lineage utility unavailable');
-const text=cp.execFileSync('/bin/ps',['-axo','pid=,ppid=,command='],{encoding:'utf8',timeout:5000,maxBuffer:2*1024*1024});
-const rows=text.split('\n').filter(Boolean).map(line=>{const m=/^\s*(\d+)\s+(\d+)\s+(.+)$/.exec(line);if(!m)throw Error('Native lineage unavailable');return{pid:Number(m[1]),parent:Number(m[2]),command:m[3]};});
-const owners=new Set(JSON.parse(process.argv[1]));
-for(let i=0;i<rows.length;i++){let changed=false;for(const row of rows)if(owners.has(row.parent)&&!owners.has(row.pid)){owners.add(row.pid);changed=true;}if(!changed)break;}
+const snapshot=field=>{
+  const text=cp.execFileSync('/bin/ps',['-axo',`pid=,ppid=,lstart=,${field}=`],{encoding:'utf8',timeout:5000,maxBuffer:2*1024*1024});
+  return text.split('\n').filter(Boolean).map(line=>{
+    const m=/^\s*(\d+)\s+(\d+)\s+(\S+\s+\S+\s+\d+\s+\d{2}:\d{2}:\d{2}\s+\d{4})\s+(.+)$/.exec(line);
+    if(!m)throw Error('Native lineage unavailable');
+    return{pid:Number(m[1]),parent:Number(m[2]),birth:m[3].replace(/\s+/g,' '),value:m[4]};
+  });
+};
+const rows=snapshot('command'),executables=snapshot('comm');
+const byPid=new Map(executables.map(row=>[row.pid,row]));
+const roots=JSON.parse(process.argv[1]);
+if(!Array.isArray(roots)||!roots.length||roots.length>512||roots.some(pid=>!Number.isSafeInteger(pid)||pid<=0))throw Error('Native lineage roots unavailable');
+const owners=new Set(roots),allRows=[...rows,...executables];
+for(const pid of roots)if(!rows.some(row=>row.pid===pid)||!byPid.has(pid))throw Error('Native lineage owner unavailable');
+for(let i=0;i<allRows.length;i++){let changed=false;for(const row of allRows)if(owners.has(row.parent)&&!owners.has(row.pid)){owners.add(row.pid);changed=true;}if(!changed)break;}
+// Both snapshots must describe the same native occurrences throughout the
+// lineage. A process that appears, exits or changes parent defers the import.
+const commands=new Map(rows.map(row=>[row.pid,row]));
+for(const pid of owners){
+  const row=commands.get(pid),executable=byPid.get(pid);
+  if(!row||!executable||row.parent!==executable.parent||row.birth!==executable.birth)throw Error('Native lineage occurrence changed');
+}
 let busy=false;
 for(const row of rows)if(owners.has(row.pid)){
-  context.command=row.command;
-  const classified=vm.runInContext('module.exports.isProviderCliCommand(command)',context,{timeout:100});
-  if(typeof classified!=='boolean')throw Error('Native lineage result unavailable');
-  if(classified)busy=true;
+  const executable=byPid.get(row.pid).value;
+  // macOS ps command text does not quote executable paths containing spaces.
+  // Supply comm separately to the SAME signed classifier, using its quoted
+  // first-token contract; retain command classification for node CLI scripts.
+  if(executable.includes('"'))throw Error('Native executable metadata unavailable');
+  context.executableCommand='"'+executable+'"';context.command=row.value;
+  const executableClassified=vm.runInContext('module.exports.isProviderCliCommand(executableCommand)',context,{timeout:100});
+  const commandClassified=vm.runInContext('module.exports.isProviderCliCommand(command)',context,{timeout:100});
+  if(typeof executableClassified!=='boolean'||typeof commandClassified!=='boolean')throw Error('Native lineage result unavailable');
+  if(executableClassified||commandClassified)busy=true;
 }
 console.log(JSON.stringify({busy}));
 '''
