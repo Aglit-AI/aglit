@@ -105,9 +105,12 @@ export function isCustomerHostPackage(runtime: {
     // This packaged marker selects a private profile only (Windows may be unsigned). It grants no
     // owner, device, guest, inference or publishing authority.
     if(Object.hasOwn(entry??{},'buildFlavor')&&entry.buildFlavor!=='managed-existing-vm')return false;
-    const expected: Record<string, unknown> = entry?.kind === 'aglit-customer-controller-entry-v1' ? {
+    const vendor = entry?.kind === 'aglit-customer-controller-entry-v2';
+    if (vendor && (entry.setupSource !== 'official-vendor-image' || Object.hasOwn(entry, 'buildFlavor'))) return false;
+    const expected: Record<string, unknown> = entry?.kind === 'aglit-customer-controller-entry-v1' || vendor ? {
       ...(entry.buildFlavor==='managed-existing-vm'?{buildFlavor:'managed-existing-vm'}:{}),
-      kind: 'aglit-customer-controller-entry-v1', runtimeMode: 'production', managedIdentity: false,
+      ...(vendor ? { setupSource: 'official-vendor-image' } : {}),
+      kind: vendor ? 'aglit-customer-controller-entry-v2' : 'aglit-customer-controller-entry-v1', runtimeMode: 'production', managedIdentity: false,
       anywhereAccessDefault: false, guestActivationDefault: false, modelExecution: 'guest',
       setupAuthentication: 'native-local-os-owner', hostTaskRuntime: false,
     } : {
@@ -127,7 +130,7 @@ export function isCustomerHostPackage(runtime: {
 /** Package selection only, after the ordinary packaged/native profile checks. */
 export function isCustomerControllerPackage(resourcesPath: string): boolean {
   if (!isCustomerHostPackage({ packaged: true, platform: process.platform, resourcesPath })) return false;
-  try { return JSON.parse(fs.readFileSync(path.join(resourcesPath, 'customer-host-entry.json'), 'utf8')).kind === 'aglit-customer-controller-entry-v1'; }
+  try { return ['aglit-customer-controller-entry-v1', 'aglit-customer-controller-entry-v2'].includes(JSON.parse(fs.readFileSync(path.join(resourcesPath, 'customer-host-entry.json'), 'utf8')).kind); }
   catch { return false; }
 }
 export function hasManagedCustomerEnvironment(): boolean {

@@ -70,6 +70,7 @@ export function CustomerLocalSetupPage({ embedded = false }: { embedded?: boolea
   }, [bridge, loadAttempt]);
 
   const factorySetup = state?.platform.os === 'mac' && state.vm.setupMethod === 'factory';
+  const vendorSetup = state?.platform.os === 'mac' && state.vm.setupMethod === 'vendor';
   const factoryPending = factorySetup && state?.vm.state === 'setup' &&
     ['preparing', 'account-enrolled'].includes(state.vm.factoryCheckpoint ?? '');
   const progressing = Boolean(pending || stopping || state?.vm.state === 'creating' || factoryPending ||
@@ -188,14 +189,15 @@ export function CustomerLocalSetupPage({ embedded = false }: { embedded?: boolea
         </div>}
         {(!state || state.vm.state === 'new') && <button className={primaryButton}
           disabled={!bridge || busy || !state?.platform.supported || (state.platform.os === 'windows' && (state.platform.preparation !== 'ready' || state.engine !== 'ready'))} onClick={() => bridge && void run('Preparing your mini computer…', () => bridge.createVm())}>{state?.platform.os === 'windows' ? 'Choose downloaded Windows' : 'Set up mini computer'}</button>}
-        {state?.platform.supported && state.platform.os === 'mac' && state.vm.state === 'new' && bridge?.chooseDownloadedFactory && <div className="space-y-2 text-sm text-neutral-600">
+        {state?.platform.supported && state.platform.os === 'mac' && !vendorSetup && state.vm.state === 'new' && bridge?.chooseDownloadedFactory && <div className="space-y-2 text-sm text-neutral-600">
           <button className={button} disabled={busy} onClick={() => void run('Checking your download…', async () => {
             const result = await bridge.chooseDownloadedFactory!();
             if (live.current && result.selected) setDownloadedFactorySelected(true);
           })}>Use downloaded mini computer</button>
           {downloadedFactorySelected && <p role="status">Your download is verified. Choose Set up mini computer to continue.</p>}
         </div>}
-        {state?.vm.state === 'creating' && <p role="status">Preparing your mini computer…
+        {vendorSetup && state?.vm.state === 'new' && <p className="text-sm text-neutral-600">Download a fresh macOS image from the official vendor and set it up locally. Setup runs headlessly.</p>}
+        {state?.vm.state === 'creating' && <p role="status">{state.vm.phase || 'Preparing your mini computer…'}
           {typeof state.vm.downloadedBytes === 'number' ? ` · ${Math.max(0, Math.floor(state.vm.downloadedBytes / 1024 / 1024))} MB downloaded` : ''}</p>}
         {state?.vm.state === 'setup' && factorySetup && <div className="space-y-3">
           {state.vm.factoryCheckpoint === 'interrupted' ? <p role="alert">Setup stopped before it could finish. Your mini computer has been preserved.</p>
@@ -206,7 +208,8 @@ export function CustomerLocalSetupPage({ embedded = false }: { embedded?: boolea
           {state.vm.factoryCheckpoint === 'account-enrolled' && <button className={button} disabled={busy}
             onClick={() => bridge && void run('Opening your mini computer…', () => bridge.openVmSetup())}>Open mini computer</button>}
         </div>}
-        {state?.vm.state === 'setup' && !factorySetup && <>
+        {state?.vm.state === 'setup' && vendorSetup && <p role="alert">{state.vm.phase || 'Setup was interrupted. Your mini computer is preserved.'}</p>}
+        {state?.vm.state === 'setup' && !factorySetup && !vendorSetup && <>
           <p>Follow the welcome screens inside your mini computer, then connect it to Aglit.</p>
           {state.platform.os === 'windows' && state.vm.phase === 'installing-windows' && <p role="status">Windows is installing inside your mini computer. Connect it once the desktop is ready.</p>}
           <button className={button} disabled={busy} onClick={() => bridge && void run('Opening your mini computer…', () => bridge.openVmSetup())}>Open mini computer</button>
@@ -223,7 +226,7 @@ export function CustomerLocalSetupPage({ embedded = false }: { embedded?: boolea
           </div>}
         </>}
         {state?.vm.state === 'enrolled' && <p>Your mini computer is connected. Connect your Codex account next.</p>}
-        {factorySetup && (state?.vm.state === 'creating' || factoryPending) && <button className={button}
+        {(factorySetup || vendorSetup) && (state?.vm.state === 'creating' || factoryPending) && <button className={button}
           disabled={stopping} onClick={() => void stop()}>{stopping ? 'Stopping…' : 'Stop setup'}</button>}
       </section>
       {state?.vm.state === 'enrolled' && <section hidden={step !== 2} className="space-y-4 rounded-xl border border-neutral-200 bg-white p-5" aria-label="Finish setup">

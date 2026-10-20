@@ -20,6 +20,7 @@ function sourceAllowed(relative){
  if(relative.includes('node_modules/'))return !/(@openai|@anthropic|gemini|qwen|copilot|onnx|transformers|mediapipe|better-sqlite|robotjs|sharp|cloudflared)/i.test(relative)&&!/(?:^|\/)(?:react|react-dom|postcss|tailwindcss)(?:@|\/|$)/i.test(relative);
  // The existing native credential-policy module imports this authoritative contract.
  if(relative==='packages/host-app/schema/customer-windows-guest-credential-policy.schema.json')return true;
+ if(relative==='scripts/vm/mac/customer-vendor-bootstrap.schema.json')return true;
  if(relative.startsWith('packages/host-app/src/'))return true;
  if(relative.startsWith('packages/types/'))return true;
  if(relative.startsWith('packages/host-setup-shared/src/'))return /^(contracts|native)\//.test(relative.slice('packages/host-setup-shared/src/'.length));

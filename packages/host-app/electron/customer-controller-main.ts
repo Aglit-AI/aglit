@@ -3,6 +3,7 @@ import {prepareWindowsReleaseCheckClient,mountWindowsReleaseCheck} from './custo
 import {startHostReleasePolling} from './customer-host-release-updater';
 import {CUSTOMER_HOST_WINDOW_CSS} from './customer-host-window';
 import { isManagedExistingVmPackage } from './customer-host-package';
+import { isCustomerVendorPackage } from './customer-mac-vendor-contract';
 import {createCustomerHostBridgeAudit} from './customer-host-bridge-audit';
 import {createCustomerDownloadObserver} from './customer-download-observer';
 import {createHash} from 'node:crypto';
@@ -402,7 +403,7 @@ async function startController() {
       },
       exitAfterAcknowledgement: async () => { quitting = true; app.quit(); },
     });
-    else if(process.platform==='darwin'&&setup&&'prepareFactoryHostUpdate' in setup){
+    else if(process.platform==='darwin'&&!isCustomerVendorPackage(process.resourcesPath)&&setup&&'prepareFactoryHostUpdate' in setup){
       const currentSetup=setup;
       updateCustody=await mountCustomerHostUpdateCustody({profile:app.getPath('userData'),appData:app.getPath('appData'),resourcesPath:process.resourcesPath,adopted:false,
         factoryCustomer:{inspect:()=>currentSetup.inspectFactoryHostUpdate()},assertRuntime,
