@@ -47,7 +47,28 @@ const servingPort = Number(new URL(routes[0].service).port);
 const remote = `${env.MODEL_PROXY_MIKE_USER || 'aglit'}@${env.MODEL_PROXY_MIKE_HOST || 'mike.tailnet.ts.net'}`;
 const inspect = execFileSync('ssh', ['-o', 'BatchMode=yes', remote, 'python3 - ' + servingPort], {
   encoding: 'utf8', timeout: 30000,
-  input: `import glob,hashlib,json,os,plistlib,socket,sys
+  input: `import glob,hashlib,json,os,plistlib,re,socket,stat,sys
+def admit_package_release(home):
+ # This SSH process runs on the original physical Mike host, where the new
+ # release is installed. Guest free space cannot protect its backing volume.
+ usage=os.statvfs(home)
+ available=usage.f_bavail*usage.f_frsize
+ required=27_000_000_000  # 25 GB reserve plus 2 GB for upload/install expansion.
+ if available<required:
+  raise RuntimeError('Model package admission requires %d free physical-host bytes; available %d. Reclaim retained deployments before allocating another release.'%(required,available))
+ retained=[]
+ with os.scandir(home) as entries:
+  for entry in entries:
+   if not re.fullmatch(r'aglit-model-proxy-package-[a-f0-9]{12}-[0-9]{13}',entry.name): continue
+   value=entry.stat(follow_symlinks=False)
+   if not stat.S_ISDIR(value.st_mode) or value.st_uid!=os.getuid() or value.st_mode&0o022:
+    raise RuntimeError('Unknown package deployment custody; preserve it and defer admission.')
+   retained.append(entry.name)
+ # Promotion deliberately preserves direct clients and the prior process. Do
+ # not allocate an unbounded replacement pool while those instances are pinned.
+ if len(retained)>=2:
+  raise RuntimeError('Two package deployment slots are retained. Complete native guarded retirement of obsolete instances before allocating another; current, rollback and direct clients remain protected.')
+ return available
 matches=[]
 for path in glob.glob(os.path.expanduser('~/Library/LaunchAgents/ai.aglit.model-proxy*.plist')):
  if os.path.islink(path) or os.stat(path).st_uid!=os.getuid(): continue
@@ -71,6 +92,7 @@ def result(port,http2):
  return {'label':p['Label'],'directory':os.path.dirname(directory),'matchesBuild':same,'nodeRuntime':os.path.dirname(os.path.dirname(p['ProgramArguments'][0])),'port':port,'http2':http2,'environment':{k:v for k,v in p['EnvironmentVariables'].items() if k in allowed}}
 if same:
  print(json.dumps(result(int(sys.argv[1]),int(p['EnvironmentVariables']['MODEL_PROXY_HTTP2_PORT'])))); sys.exit(0)
+admit_package_release(os.path.expanduser('~'))
 for port in range(49780,50780,4):
  held=[]
  try:
