@@ -28,8 +28,8 @@ function executionRecorder({state,target,runnerId,persist,publishRun,publishLog}
     pending=Promise.resolve().then(async()=>{
       // KV permits one write per second to a key, including cached fast steps.
       const delay=Math.max(0,1100-(Date.now()-lastPublication));if(delay)await new Promise(resolve=>setTimeout(resolve,delay));
-      lastPublication=Date.now();await publishRun(runPacket);if(logPacket)await publishLog(logPacket);
-    }).catch(()=>{dirty=true;warn();}).finally(()=>{pending=undefined;});
+      await publishRun(runPacket);if(logPacket)await publishLog(logPacket);
+    }).catch(()=>{dirty=true;warn();}).finally(()=>{lastPublication=Date.now();pending=undefined;});
     return pending;
   }
   function changed(immediate=false){dirty=true;if(immediate)void flush();else if(!timer){timer=setTimeout(()=>{timer=undefined;void flush();},5000);timer.unref();}}
