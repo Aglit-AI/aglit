@@ -187,7 +187,7 @@ def inspect_entry(name, stream, length, depth):
             need(copied == length, 'entry-size')
             saved.seek(0)
             return scan_stream(saved, length)
-    if public_vendor.applies(name):
+    if public_vendor.applies(name, TARGET_PLATFORM):
         need(count < MAX_ENTRIES and 0 < length <= MAX_FILE and total + length <= MAX_TOTAL, 'inspection-budget')
         with tempfile.TemporaryFile() as saved:
             copied, digest = 0, hashlib.sha256()
@@ -201,7 +201,7 @@ def inspect_entry(name, stream, length, depth):
                 digest.update(chunk)
             need(copied == length, 'entry-size')
             try:
-                prefix = public_vendor.admitted_prefix(name, saved, length, digest.hexdigest())
+                prefix = public_vendor.admitted_prefix(name, saved, length, digest.hexdigest(), TARGET_PLATFORM)
             except public_vendor.VendorChanged as error:
                 reason = str(error)
                 raise Rejected(reason if reason in ('public-vendor-content-changed', 'public-vendor-proof-unavailable') else 'public-vendor-content-changed')
