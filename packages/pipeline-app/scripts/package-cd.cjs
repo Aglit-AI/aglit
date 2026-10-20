@@ -5,7 +5,7 @@ const path = require('node:path');
 const { execFileSync } = require('node:child_process');
 const { DatabaseSync } = require('node:sqlite');
 const { installSnapshot, sameInstall } = require('./package-cd-install.cjs');
-const { parsePackageCdReport, parsePackageCdGate, packageCdGateKey } = require('../src/package-cd-report.cjs');
+const { packageCdRunner, packageCdRunnerToken, parsePackageCdRunnerReport, parsePackageCdRunnerGate, parsePackageCdReport, parsePackageCdGate, packageCdGateKey } = require('../src/package-cd-report.cjs');
 const { resolveCloudflareDeployToken } = require('../../../scripts/deploy/cloudflare-deploy-auth.cjs');
 const { nativePackageManager } = require('../../../scripts/deploy/native-package-manager.cjs');
 const storage = require('./package-cd-storage.cjs');
@@ -19,8 +19,13 @@ function configAt(file) {
   if (!/^[A-Za-z0-9][A-Za-z0-9._/-]*$/.test(config.branch || '') || !path.isAbsolute(config.stateDirectory || '') || !Array.isArray(config.targets) || !config.targets.length) throw Error('Set branch, absolute stateDirectory and targets');
   if (!Number.isInteger(config.intervalSeconds) || config.intervalSeconds < 15 || config.intervalSeconds > 3600) throw Error('intervalSeconds must be 15–3600');
   if (config.report !== undefined) {
-    object(config.report, ['accountId', 'namespaceId', 'key'], 'CD report config');
-    if (Object.values(config.report).some(value => typeof value !== 'string') || !/^[a-f0-9]{32}$/.test(config.report.accountId || '') || !/^[a-f0-9]{32}$/.test(config.report.namespaceId || '') || !/^package-cd:[a-z0-9][a-z0-9-]{0,63}$/.test(config.report.key || '')) throw Error('Invalid package CD report destination');
+    if(config.report?.runner!==undefined) {
+      object(config.report,['runner','credentialPath'],'CD runner report config');
+      if(config.report.runner!==packageCdRunner.id||!/^[A-Za-z]:\\/.test(config.report.credentialPath||'')||process.platform!==packageCdRunner.platform)throw Error('Invalid package CD runner configuration');
+    } else {
+      object(config.report, ['accountId', 'namespaceId', 'key'], 'CD report config');
+      if (Object.values(config.report).some(value => typeof value !== 'string') || !/^[a-f0-9]{32}$/.test(config.report.accountId || '') || !/^[a-f0-9]{32}$/.test(config.report.namespaceId || '') || !/^package-cd:[a-z0-9][a-z0-9-]{0,63}$/.test(config.report.key || '')) throw Error('Invalid package CD report destination');
+    }
   }
   if (config.targets.length > 32) throw Error('At most 32 package targets');
   const ids = new Set(), directories = new Set();
@@ -34,6 +39,7 @@ function configAt(file) {
     if (target.platform && !['darwin', 'win32', 'linux'].includes(target.platform)) throw Error('Invalid target platform');
     if (target.inputs !== undefined && (!Array.isArray(target.inputs) || target.inputs.some(input => typeof input !== 'string' || !/^[A-Za-z0-9._/-]+$/.test(input) || input.startsWith('/') || input.split('/').includes('..')))) throw Error('inputs must be repository-relative paths');
     if (!Array.isArray(target.stages) || !target.stages.length || target.stages.length > 16 || new Set(target.stages).size !== target.stages.length || target.stages.some(stage => stage === 'build' || !/^[a-z0-9][a-z0-9-]{0,63}$/.test(stage))) throw Error('Set unique deploy stages; use default for deploy; build is reserved');
+    if(config.report?.runner&&(target.platform!==packageCdRunner.platform||!Object.hasOwn(packageCdRunner.targets,target.id)||target.package!=='packages/'+packageCdRunner.targets[target.id].split('/')[1]||target.stages.some(stage=>!packageCdRunner.stages.includes(stage))))throw Error('Target is outside the fixed queue credential scope');
     ids.add(target.id); directories.add(path.resolve(target.directory));
   }
   return config;
@@ -88,6 +94,27 @@ function reportPackageName(target, state) {
   if (typeof name !== 'string' || name.length > 128 || !/^(?:@[a-z0-9][a-z0-9._-]*\/)?[a-z0-9][a-z0-9._-]*$/.test(name)) throw Error('Invalid report package name');
   return name;
 }
+// A queue credential stays in this process; never insert it into config, child env or reports.
+const runnerCredentials=new WeakMap();
+function runnerAuthorization(report) {
+  if(runnerCredentials.has(report))return runnerCredentials.get(report);
+  const file=path.resolve(report.credentialPath),before=fs.lstatSync(file);
+  if(!before.isFile()||before.nlink!==1||before.isSymbolicLink()||before.size<1||before.size>256||fs.realpathSync(file)!==file)throw Error('Queue credential unavailable');
+  const fd=fs.openSync(file,fs.constants.O_RDONLY|(fs.constants.O_NOFOLLOW||0));
+  try {
+    const held=fs.fstatSync(fd);
+    if(held.dev!==before.dev||held.ino!==before.ino||held.size!==before.size||held.mtimeMs!==before.mtimeMs)throw Error('Queue credential changed');
+    // Windows POSIX mode bits do not establish privacy. Ask the original native ACL reader.
+    const script="$ErrorActionPreference='Stop';$sid=[Security.Principal.WindowsIdentity]::GetCurrent().User.Value;$a=Get-Acl -LiteralPath '"+file.replace(/'/g,"''")+"';if($sid -ne 'S-1-5-21-1778931381-4266543411-850914771-1001' -or $a.GetOwner([Security.Principal.SecurityIdentifier]).Value -ne $sid -or -not $a.AreAccessRulesProtected){exit 1};foreach($r in $a.GetAccessRules($true,$true,[Security.Principal.SecurityIdentifier])){if($r.AccessControlType -eq 'Allow' -and $r.IdentityReference.Value -ne $sid){exit 1}}";
+    execFileSync('powershell.exe',['-NoProfile','-NonInteractive','-EncodedCommand',Buffer.from(script,'utf16le').toString('base64')],{stdio:'pipe',timeout:3000});
+    const token=fs.readFileSync(fd,'utf8').trim(),after=fs.lstatSync(file),last=fs.fstatSync(fd);
+    if(!packageCdRunnerToken.test(token)||after.dev!==held.dev||after.ino!==held.ino||after.size!==held.size||after.mtimeMs!==held.mtimeMs||last.ctimeMs!==held.ctimeMs||fs.realpathSync(file)!==file)throw Error('Queue credential changed');
+    const authorization='Bearer '+token;runnerCredentials.set(report,authorization);return authorization;
+  } finally {fs.closeSync(fd);}
+}
+function runnerRequest(report, suffix, options={}) {
+  return fetch(packageCdRunner.origin+'/api/pipeline/package-cd/runners/'+packageCdRunner.id+'/'+suffix,{...options,headers:{Authorization:runnerAuthorization(report),'Content-Type':'application/json'},redirect:'error',signal:AbortSignal.timeout(3000)});
+}
 let reportPending;
 function publishReport(config) {
   if (!config.report) return Promise.resolve();
@@ -108,6 +135,13 @@ async function writeReport(config) {
       return value;
     });
     const body = JSON.stringify(parsePackageCdReport(JSON.stringify({ reportedAt: new Date().toISOString(), intervalSeconds: config.intervalSeconds, targets })));
+    if(config.report.runner){
+      parsePackageCdRunnerReport(body);
+      const response=await runnerRequest(config.report,'report',{method:'POST',body});
+      await response.body?.cancel();
+      if(!response.ok)throw Error('Report rejected');
+      return;
+    }
     const token = resolveCloudflareDeployToken({ execute: (command, args, options) => execFileSync(command, args, { ...options, timeout: 2000 }) });
     const { accountId, namespaceId, key } = config.report;
     const response = await fetch('https://api.cloudflare.com/client/v4/accounts/' + accountId + '/storage/kv/namespaces/' + namespaceId + '/values/' + encodeURIComponent(key), {method:'PUT',headers:{Authorization:'Bearer ' + token,'Content-Type':'application/json'},body,signal:AbortSignal.timeout(3000)});
@@ -119,6 +153,14 @@ async function readGate(config, target, stage) {
   const observation = { stage, observedAt: new Date().toISOString() };
   if (!config.report) return { ...observation, revision: 0, enabled: true };
   try {
+    if(config.report.runner){
+      if(!Object.hasOwn(packageCdRunner.targets,target.id)||!packageCdRunner.stages.includes(stage))throw Error('Invalid gate scope');
+      const response=await runnerRequest(config.report,'gates?'+new URLSearchParams({targetId:target.id,stage}));
+      if(!response.ok){await response.body?.cancel();throw Error('Gate unavailable');}
+      const text=await response.text();
+      const gate=parsePackageCdRunnerGate(text);
+      return {...observation,revision:gate.revision,enabled:gate.enabled};
+    }
     const { accountId, namespaceId, key } = config.report, gateKey = packageCdGateKey(key, target.id, stage);
     const token = resolveCloudflareDeployToken({ execute: (command, args, options) => execFileSync(command, args, { ...options, timeout: 2000 }) });
     const response = await fetch('https://api.cloudflare.com/client/v4/accounts/' + accountId + '/storage/kv/namespaces/' + namespaceId + '/bulk/get', {method:'POST',headers:{Authorization:'Bearer ' + token,'Content-Type':'application/json'},body:JSON.stringify({keys:[gateKey],type:'text'}),signal:AbortSignal.timeout(3000)});

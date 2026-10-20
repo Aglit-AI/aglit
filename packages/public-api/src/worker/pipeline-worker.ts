@@ -1,5 +1,6 @@
 import type { KVNamespace } from '@cloudflare/workers-types';
-import { packageCdReportSources, parsePackageCdReport, parsePackageCdGate, parsePackageCdGateChange, packageCdGateKey, packageCdGateStages } from '../../../pipeline-app/src/package-cd-report.cjs';
+import { packageCdRunner, packageCdReportSources, parsePackageCdReport, parsePackageCdGate, parsePackageCdGateChange, packageCdGateKey, packageCdGateStages } from '../../../pipeline-app/src/package-cd-report.cjs';
+import { readPackageCdRunnerReport } from './pipeline-package-cd-auth';
 import {parseStoreReviewNote} from './pipeline-mobile-stores';
 import { canonicalPipelinePagePath } from './pipeline-catalog';
 import { pipelineRunnerScope } from './pipeline-runner-auth';
@@ -52,6 +53,27 @@ pipelineApp.get('/api/pipeline/workflow-history',c=>{
   const query=new URL(c.req.url).searchParams,name=query.get('package');
   if([...query.keys()].some(key=>key!=='package')||query.getAll('package').length!==1||(name!=='desktop-app'&&name!=='host-app'&&name!=='mobile-app'))return c.json({error:'Invalid package scope'},400);
   return state(c,'workflow-history',{packageName:name});
+});
+// Only the parent consolidated credential boundary can install this fixed owner.
+pipelineApp.post('/api/pipeline/package-cd/runners/eglit/report', async c => {
+  if(c.get('packageCdRunner' as never)!==packageCdRunner)return c.json({error:'Queue credential required'},401);
+  if(new URL(c.req.url).search)return c.json({error:'Invalid report query'},400);
+  let report:Awaited<ReturnType<typeof readPackageCdRunnerReport>>;
+  try {report=await readPackageCdRunnerReport(c.req.raw);}
+  catch(error){return c.json({error:'Invalid queue report'},error instanceof RangeError?413:400);}
+  const kv=(c.env as PipelineEnv & {SCOPED_REMOTE_DEVICES?:KVNamespace}).SCOPED_REMOTE_DEVICES;
+  if(!kv)return c.json({error:'Package status storage unavailable'},503);
+  try{await kv.put(packageCdRunner.key,JSON.stringify(report));return c.body(null,204);}
+  catch{return c.json({error:'Package status storage unavailable'},503);}
+});
+pipelineApp.get('/api/pipeline/package-cd/runners/eglit/gates', async c => {
+  if(c.get('packageCdRunner' as never)!==packageCdRunner)return c.json({error:'Queue credential required'},401);
+  const query=new URL(c.req.url).searchParams,target=query.get('targetId'),stage=query.get('stage');
+  if([...query.keys()].some(key=>!['targetId','stage'].includes(key))||query.getAll('targetId').length!==1||query.getAll('stage').length!==1||!target||!Object.hasOwn(packageCdRunner.targets,target)||!stage||!packageCdRunner.stages.includes(stage))return c.json({error:'Invalid gate scope'},400);
+  const kv=(c.env as PipelineEnv & {SCOPED_REMOTE_DEVICES?:KVNamespace}).SCOPED_REMOTE_DEVICES;
+  if(!kv)return c.json({error:'Package gate storage unavailable'},503);
+  try{return c.json(parsePackageCdGate(await kv.get(packageCdGateKey(packageCdRunner.key,target,stage))));}
+  catch{return c.json({error:'Package gate storage unavailable'},503);}
 });
 pipelineApp.get('/api/pipeline/package-cd', async c => {
   const query = new URL(c.req.url).searchParams, key = query.get('key') ?? 'package-cd:agle';

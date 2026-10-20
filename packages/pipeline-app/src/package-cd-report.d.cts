@@ -7,3 +7,12 @@ export function packageCdGateStages(target: components['schemas']['PipelinePacka
 
 export type PackageCdReportSource = { key: 'package-cd:agle' | 'package-cd:eglit'; platform: 'darwin' | 'win32' };
 export const packageCdReportSources: readonly Readonly<PackageCdReportSource>[];
+
+export const packageCdRunner: Readonly<{
+  id: 'eglit'; key: 'package-cd:eglit'; platform: 'win32';
+  origin: 'https://pipelines.aglit.ai'; credentialKey: 'package-cd-credential:eglit';
+  targets: Readonly<Record<string, string>>; stages: readonly string[];
+}>;
+export const packageCdRunnerToken: RegExp;
+export function parsePackageCdRunnerReport(text: string): components['schemas']['PipelinePackageCdReport'];
+export function parsePackageCdRunnerGate(text: string): components['schemas']['PipelinePackageCdGateValue'];

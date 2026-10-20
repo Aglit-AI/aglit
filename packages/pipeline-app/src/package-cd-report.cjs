@@ -1,5 +1,39 @@
 'use strict';
 const packageCdReportSources = Object.freeze([{key:'package-cd:agle',platform:'darwin'},{key:'package-cd:eglit',platform:'win32'}].map(Object.freeze));
+const packageCdRunner = Object.freeze({
+  id: 'eglit', key: 'package-cd:eglit', platform: 'win32',
+  origin: 'https://pipelines.aglit.ai', credentialKey: 'package-cd-credential:eglit',
+  targets: Object.freeze({'desktop-app-win':'@aglit-ai/desktop-app','host-app-win':'@aglit-ai/host-app'}),
+  stages: Object.freeze(['build','canary','verify-canary','default','verify-production']),
+});
+const packageCdRunnerToken = /^pcd_[A-Za-z0-9_-]{42}[AEIMQUYcgkosw048]$/;
+function parsePackageCdRunnerGate(text) {
+  if(typeof text!=='string'||text.length>1024)throw Error('Invalid runner gate');
+  const value=JSON.parse(text);
+  if(closed(value,['revision','enabled'])&&Object.keys(value).length===2&&value.revision===0&&value.enabled===true)return parsePackageCdGate(null);
+  return parsePackageCdGate(text);
+}
+function parsePackageCdRunnerReport(text) {
+  const report = parsePackageCdReport(text);
+  // JSON.parse otherwise silently accepts a duplicate property (including escaped names).
+  const stack = [], tokens = text.match(/"(?:[^"\\]|\\.)*"|[{}\[\]:,]/g) || [];
+  for (let i=0;i<tokens.length;i++) {
+    const token=tokens[i];
+    if(token==='{') stack.push(new Set());
+    else if(token==='[') stack.push(null);
+    else if(token==='}'||token===']') stack.pop();
+    else if(token.startsWith('"')&&tokens[i+1]===':') {
+      const key=JSON.parse(token), keys=stack[stack.length-1];
+      if(!keys||keys.has(key)) throw Error('Duplicate report property');
+      keys.add(key);
+    }
+  }
+  if(report.targets.length>2) throw Error('Invalid runner targets');
+  for(const target of report.targets) {
+    if(!Object.hasOwn(packageCdRunner.targets,target.id)||packageCdRunner.targets[target.id]!==target.packageName||!target.stages||target.stages.some(stage=>stage==='build'||!packageCdRunner.stages.includes(stage))||target.completedStages.some(stage=>!target.stages.includes(stage))||target.stage!==undefined&&target.stage!=='build'&&!target.stages.includes(target.stage)) throw Error('Invalid runner scope');
+  }
+  return report;
+}
 // Shared closed public shape. Never admit runner paths, logs, signatures or errors.
 const phases = ['not-run', 'idle', 'building', 'ready', 'deploying', 'paused', 'waiting', 'build-failed', 'attention'];
 const name = /^[a-z0-9][a-z0-9-]{0,63}$/;
@@ -46,4 +80,4 @@ function parsePackageCdReport(text) {
   }
   return report;
 }
-module.exports = { packageCdReportSources, parsePackageCdReport, packageCdGateKey, parsePackageCdGate, parsePackageCdGateChange, packageCdGateStages };
+module.exports = { packageCdRunner, packageCdRunnerToken, parsePackageCdRunnerReport, parsePackageCdRunnerGate, packageCdReportSources, parsePackageCdReport, packageCdGateKey, parsePackageCdGate, parsePackageCdGateChange, packageCdGateStages };
