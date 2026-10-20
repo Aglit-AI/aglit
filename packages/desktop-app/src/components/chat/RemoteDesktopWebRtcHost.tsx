@@ -1,4 +1,5 @@
 import { DesktopCaptureRegistry, withOwnedDesktopCaptureTimeout, type SharedDesktopCapture } from './remoteDesktopCaptureOwnership';
+import { acquireDesktopDisplayMedia } from './desktopDisplayMediaAcquisition';
 import { requireDirectWebRtcMedia } from '../../../shared/remote-media-transport-policy';
 import { useCallback, useEffect, useRef } from 'react';
 
@@ -1846,11 +1847,23 @@ export function RemoteDesktopWebRtcHostProvider({
                 )) as (payload: typeof sourceLookupPayload) => Promise<DesktopCaptureTargetResult>)
             : null);
         if (setDisplayMediaTarget && typeof navigator.mediaDevices.getDisplayMedia === 'function') {
-          const targetResult = await setDisplayMediaTarget(sourceLookupPayload);
-          if (targetResult?.success) {
-            const resolutionHint = getCaptureResolutionHintFromSource(targetResult);
-            displayStream = await navigator.mediaDevices.getDisplayMedia(
-              buildDisplayMediaCaptureConstraints(false, 'desktop', resolutionHint)
+          let targetResult: DesktopCaptureTargetResult | null = null;
+          let resolutionHint: Required<DesktopCaptureResolutionHint> | null = null;
+          try {
+            displayStream = await acquireDesktopDisplayMedia(
+              async assertActive => {
+                targetResult = await setDisplayMediaTarget(sourceLookupPayload);
+                if (!targetResult?.success) {
+                  throw new Error(targetResult?.error || 'Failed to register warm display media target');
+                }
+                assertActive();
+                resolutionHint = getCaptureResolutionHintFromSource(targetResult);
+                return navigator.mediaDevices.getDisplayMedia(
+                  buildDisplayMediaCaptureConstraints(false, 'desktop', resolutionHint)
+                );
+              },
+              DESKTOP_WEBRTC_DISPLAY_MEDIA_TIMEOUT_MS,
+              `Timed out waiting for warm display media capture after ${DESKTOP_WEBRTC_DISPLAY_MEDIA_TIMEOUT_MS}ms`
             );
             const [warmTrack] = displayStream.getVideoTracks();
             logWebRtcHostInfo('Warm display media capture ready', {
@@ -1859,10 +1872,10 @@ export function RemoteDesktopWebRtcHostProvider({
               targetResult,
               track: summarizeVideoTrackQuality(warmTrack),
             });
-          } else {
-            console.warn('[RemoteDesktopWebRtcHost] Warm display media target failed', {
+          } catch (error) {
+            console.warn('[RemoteDesktopWebRtcHost] Warm display media failed; falling back to source-id capture', {
               captureKey,
-              error: targetResult?.error ?? 'unknown',
+              error: error instanceof Error ? error.message : String(error),
             });
           }
         }
@@ -2602,22 +2615,26 @@ export function RemoteDesktopWebRtcHostProvider({
             let targetResult: DesktopCaptureTargetResult | null = null;
             let resolutionHint: Required<DesktopCaptureResolutionHint> | null = null;
             try {
-              targetResult = await setDisplayMediaTarget(sourceLookupPayload);
-              if (!targetResult?.success) {
-                throw new Error(
-                  targetResult?.error || 'Failed to register desktop display media target'
-                );
-              }
-              const getDisplayMediaStartedAt = Date.now();
-              resolutionHint = getCaptureResolutionHintFromSource(targetResult);
-              displayStream = await withOwnedDesktopCaptureTimeout(
-                navigator.mediaDevices.getDisplayMedia(
-                  buildDisplayMediaCaptureConstraints(
-                    request.captureSpeakerAudio === true,
-                    request.streamType,
-                    resolutionHint
-                  )
-                ),
+              let getDisplayMediaStartedAt = 0;
+              displayStream = await acquireDesktopDisplayMedia(
+                async assertActive => {
+                  targetResult = await setDisplayMediaTarget(sourceLookupPayload);
+                  if (!targetResult?.success) {
+                    throw new Error(
+                      targetResult?.error || 'Failed to register desktop display media target'
+                    );
+                  }
+                  assertActive();
+                  getDisplayMediaStartedAt = Date.now();
+                  resolutionHint = getCaptureResolutionHintFromSource(targetResult);
+                  return navigator.mediaDevices.getDisplayMedia(
+                    buildDisplayMediaCaptureConstraints(
+                      request.captureSpeakerAudio === true,
+                      request.streamType,
+                      resolutionHint
+                    )
+                  );
+                },
                 DESKTOP_WEBRTC_DISPLAY_MEDIA_TIMEOUT_MS,
                 `Timed out waiting for display media capture after ${DESKTOP_WEBRTC_DISPLAY_MEDIA_TIMEOUT_MS}ms`
               );
