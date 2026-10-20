@@ -3,6 +3,7 @@
 const fs=require('node:fs'),path=require('node:path'),crypto=require('node:crypto');
 const {spawn,spawnSync}=require('node:child_process');
 const {isIP}=require('node:net');
+const {performance}=require('node:perf_hooks');
 const DEVICE='6274c588cc041450',HOST='allens-macbook-pro.tailnet.ts.net';
 const cache=new Map();
 const quote=s=>"'"+s.replace(/'/g,"'\\''")+"'";
@@ -54,12 +55,22 @@ function watch(config,onPressure,minimum){
  if(typeof onPressure!=='function'||!Number.isSafeInteger(minimum)||minimum<require('./pipeline-disk-budget.cjs').RUNNING_RESERVE_BYTES)throw Error('Bounded original-host reserve and pressure handler required');
  const p=profile(config);if(!p)return Object.assign(()=>Promise.resolve(),{ready:Promise.resolve()});
  let last=inspect(config),buffer='',closed=false,failed=false,streamReady=false,receivedStreamFrame=false,resolveReady,rejectReady,resolveClosed,rejectClosed,killTimer,closeDeadline,pendingCheck;
+ const started=performance.now(),boundedMs=value=>Math.max(-86400000,Math.min(86400000,Math.round(value)));
+ let frameCount=0,lastReceive,lastFrameGapMs=null,lastReceiveGapMs=null,lastCheck=started,maxCheckDelayMs=0;
+ const diagnostics=observed=>Object.freeze({watchElapsedMs:boundedMs(performance.now()-started),frameCount,
+  frameAgeMs:observed?boundedMs(Date.now()-observed.observedAt):null,receiveAgeMs:lastReceive===undefined?null:boundedMs(performance.now()-lastReceive),
+  lastFrameGapMs,lastReceiveGapMs,maxCheckDelayMs:boundedMs(Math.max(maxCheckDelayMs,performance.now()-lastCheck-1000)),lastFreeBytes:observed?.freeBytes??null,minimumBytes:minimum});
  const ready=new Promise((resolve,reject)=>{resolveReady=resolve;rejectReady=reject;});ready.catch(()=>{});
  const settled=new Promise((resolve,reject)=>{resolveClosed=resolve;rejectClosed=reject;});settled.catch(()=>{});
  const nonce=crypto.randomUUID(),child=spawn('/usr/bin/ssh',command(p,nonce,true),{stdio:['ignore','pipe','pipe']});
  const close=()=>{if(closed)return settled;closed=true;clearInterval(timer);if(pendingCheck)clearImmediate(pendingCheck);if(!streamReady)rejectReady(capacityError('ssh-exit'));child.kill('SIGTERM');killTimer=setTimeout(()=>child.kill('SIGKILL'),5000);closeDeadline=setTimeout(()=>rejectClosed(Error('Original host capacity SSH close unconfirmed')),8000);return settled;};
- const fail=reason=>{if(closed||failed)return;failed=true;const error=capacityError(reason);rejectReady(error);close();onPressure(error);};
+ const fail=(reason,observed=last)=>{if(closed||failed)return;failed=true;const error=capacityError(reason);error.capacityDiagnostics=diagnostics(observed);rejectReady(error);close();
+  // Signal the original owned work before best-effort telemetry can encounter
+  // log backpressure. No provider/configuration/identity material is recorded.
+  try{onPressure(error);}finally{try{process.stderr.write(JSON.stringify({kind:'aglit-original-host-capacity-failure-v1',reason:error.capacityReason,...error.capacityDiagnostics})+'\n');}catch{}}
+ };
  const check=()=>{if(closed||failed)return;try{
+  const checkedAt=performance.now();maxCheckDelayMs=Math.max(maxCheckDelayMs,checkedAt-lastCheck-1000);lastCheck=checkedAt;
   if(!last||Date.now()-last.observedAt>5000)return fail('stale-frame');
   if(last.observedAt-Date.now()>2000)return fail('future-frame');
   if(last.freeBytes<minimum)return fail('low-space');
@@ -73,7 +84,9 @@ function watch(config,onPressure,minimum){
  const timer=setInterval(queueCheck,1000);timer.unref?.();
  child.stdout.on('data',bytes=>{try{
   buffer+=bytes.toString('utf8');if(buffer.length>8192)throw capacityError('malformed-frame');
-  let end;while((end=buffer.indexOf('\n'))>=0){const line=buffer.slice(0,end);buffer=buffer.slice(end+1);const next=decode(line,nonce,false);if(JSON.stringify(next.diskIdentity)!==JSON.stringify(last.diskIdentity))throw capacityError('disk-identity');if(next.observedAt<last.observedAt)throw capacityError('malformed-frame');if(next.freeBytes<minimum){fail('low-space');return;}last=next;receivedStreamFrame=true;cache.set(p.key,next);}
+  let end;while((end=buffer.indexOf('\n'))>=0){const line=buffer.slice(0,end);buffer=buffer.slice(end+1);const next=decode(line,nonce,false);if(JSON.stringify(next.diskIdentity)!==JSON.stringify(last.diskIdentity))throw capacityError('disk-identity');if(next.observedAt<last.observedAt)throw capacityError('malformed-frame');
+   const receivedAt=performance.now();lastFrameGapMs=boundedMs(next.observedAt-last.observedAt);lastReceiveGapMs=lastReceive===undefined?null:boundedMs(receivedAt-lastReceive);lastReceive=receivedAt;frameCount=Math.min(Number.MAX_SAFE_INTEGER,frameCount+1);
+   if(next.freeBytes<minimum){fail('low-space',next);return;}last=next;receivedStreamFrame=true;cache.set(p.key,next);}
   queueCheck();
  }catch(error){fail(error?.capacityReason);}});
  child.stderr.on('data',()=>fail('ssh-stderr'));child.on('error',()=>fail('ssh-error'));child.on('exit',()=>{if(!closed)fail('ssh-exit');});
