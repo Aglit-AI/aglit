@@ -61,7 +61,7 @@ const sourcePins = Object.freeze({
   'scripts/deploy/with-heavy-deploy-lease.js': 'd6442340bdb66b39717d9d219492367ed19b96a8ea43175adb5acba69ca8b086',
   'scripts/dev/low-resource-run.js': '9d031c99ef118c5cb28319c0110a669af5c74a9e7b1a3254ebf4c65b3ec38a41',
   'scripts/dev/cpu-work-capacity.js': 'b1cba33cdba39493faeeaf153e2ea673c042f56443ad6da79b7854c587dfb537',
-  'scripts/dev/process-owner-watchdog.js': '04e65dd870757dac408e5c2e67e2afac95ae93e63c51208291c6c1f292b3f7fb',
+  'scripts/dev/process-owner-watchdog.js': 'ecb97f451b61dbdaa694d2c14b8b881ab3b5e8a6b19147d6fc67c933b5295b5c',
 });
 const uid = () => { need(process.platform === 'darwin' && process.arch === 'arm64' && process.getuid() > 0 && process.getuid() === process.geteuid()); return process.getuid(); };
 const stamp = s => [s.dev,s.ino,s.uid,s.gid,s.mode,s.nlink,s.size,s.mtimeMs,s.ctimeMs].join(':');
