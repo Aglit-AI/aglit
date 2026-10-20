@@ -50,7 +50,7 @@
     "workspaces:enterprise:validate:configs": "node --experimental-strip-types workspaces/enterprise/scripts/validate-configs.ts",
     "workspaces:enterprise:reimport:local-dev": "node --experimental-strip-types workspaces/enterprise/scripts/reimport-local-dev.ts",
     "deploy": "node scripts/deploy.cjs",
-    "build:ui": "tsc -p tsconfig.app.json && node ../../scripts/build/fix-esm-imports.js",
+    "build:ui": "tsc -p tsconfig.app.json && node -e \"for (const file of ['package-cd-report.cjs', 'package-cd-report.d.cts']) require('node:fs').copyFileSync('src/' + file, 'dist/' + file)\" && node ../../scripts/build/fix-esm-imports.js",
     "dev:ui": "tsc -p tsconfig.app.json",
     "watch:ui": "tsc -p tsconfig.app.json --watch --preserveWatchOutput",
     "build:assets": "pnpm run build:managed-workspaces && pnpm run build:ui",

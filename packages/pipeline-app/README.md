@@ -46,8 +46,11 @@ releases from the other targets. This metadata does not alter release admission,
 gates, retries or deployed-commit receipts.
 
 The root page is a simple package list from the authenticated server's closed page
-catalog. A selected pipeline reads the current package queue report and its
-progression settings. Native pages also read saved workflows separately. Source,
+catalog. A selected pipeline independently reads the exact authored report owners:
+`package-cd:agle` (Mac) and `package-cd:eglit` (Windows), with each owner's
+progression settings. Services and Mobile use the Mac report. Target IDs, request
+retention and gate writes stay scoped to their report owner; reports are never
+merged or rewritten in KV. Native pages also read saved workflows separately. Source,
 Build and configured deployment rows show the current
 report's actual stages with compact state badges in the original bounded workflow
 layout. Fresh active stages animate, with reduced-motion support. Build/deployment
@@ -71,9 +74,12 @@ Publish canary →
 Agle tool checks → Publish production → Demo update checks. These are planned
 requirements, not synthetic jobs or deploy controls. A fresh queue report without
 native targets says **Not configured · awaiting native activation**; unavailable
-or stale reporting stays unknown. Actual reported runs remain separate. The
-current report does not identify target OS, so even a completed native run cannot
-prove both-platform coverage or mark the whole package Deployed. Verification
+or stale reporting stays unknown independently for each platform. Mac freshness
+cannot make missing Windows status current. Both owners must report the same
+completed source and all four required stages before the whole native package
+shows Deployed. The five vertical boxes remain Source/Build, Canary target,
+Workflows, Production target, Workflows; platform rows and arrows retain their
+actual owner within those boxes. Verification
 stages show Checking, Passed or Failed according to their actual reported phase.
 
 Native pages restore the previous Feature acceptance, Host to VM control, Runtime

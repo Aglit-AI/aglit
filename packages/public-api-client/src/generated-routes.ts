@@ -195,10 +195,10 @@ export interface GeneratedPublicApiRoutes {
   };
   '/pipeline/package-cd': {
     input: {
-  "key"?: string;
+  "key"?: "package-cd:agle" | "package-cd:eglit";
 };
     output: {
-  "key": string;
+  "key": "package-cd:agle" | "package-cd:eglit";
   "gates": components['schemas']['PipelinePackageCdGateState'][];
   "report": components['schemas']['PipelinePackageCdReport'] | null;
 };
