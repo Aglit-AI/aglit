@@ -100,6 +100,9 @@ def copied_literal_member(member, platform, role=None):
     roles = ()
     if root is not None and member == root + 'dist-electron/desktop-app/electron/main.js':
         roles = ('dotenv-uri-format-example', 'undici-websocket-license-attribution')
+    elif (platform == 'mac' and member == root +
+          'dist-electron/desktop-app/standalone/mcp-stdio-server.bundle.js'):
+        roles = ('undici-websocket-license-attribution',)
     elif (platform == 'win' and member == root +
           'dist-electron/desktop-app/electron/customer-gemini-worker.js'):
         roles = ('systeminformation-package-author', 'undici-websocket-license-attribution',
@@ -410,12 +413,14 @@ class Provenance:
             return renderer
         if (not copied_literal_member(member, platform)
                 or category not in ('email-address', 'private-key') or type(body) is not bytes
+
                 or not 0 < len(body) <= 64 * 1024**2
                 or type(start) is not int or type(end) is not int
                 or not 0 <= start < end <= len(body)):
             return None
         for role, expected_category, package, version, relative, size, digest, context, match in _COPIED_LITERALS:
             if category != expected_category or not copied_literal_member(member, platform, role):
+
                 continue
             offset = context.index(match)
             at = start - offset

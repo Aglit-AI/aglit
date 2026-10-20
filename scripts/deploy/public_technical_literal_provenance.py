@@ -143,6 +143,15 @@ def _contexts(rule, member, platform):
             yield context, offset - 1, b"'" + match, kind
 
 
+_MAC_MCP_ROLES = frozenset((
+    'schema-sender-email-pattern-example', 'schema-recipient-email-pattern-example',
+    'checkout-email-placeholder', 'public-support-question', 'public-support-billing',
+    'public-support-seat-upgrade', 'public-support-subscription-status',
+    'public-support-plan-change', 'public-tiktok-link',
+))
+
+
+
 def _member_matches(source_path, member, platform, role=None):
     if platform not in ('mac', 'win') or type(member) is not str:
         return False
@@ -151,8 +160,12 @@ def _member_matches(source_path, member, platform, role=None):
     # module does not confer Mac-platform or arbitrary customer-module scope.
     if platform == 'win' and member in _WINDOWS_MEMBER_ROLES:
         return role in _WINDOWS_MEMBER_ROLES[member]
+    if (platform == 'mac' and member == root +
+            'dist-electron/desktop-app/standalone/mcp-stdio-server.bundle.js'):
+        return role in _MAC_MCP_ROLES
     if member in (root + 'dist-electron/desktop-app/electron/main.js',
                   root + 'dist-electron/desktop-app/standalone/mcp-stdio-server.bundle.js'):
+
         return True
     if _types_member(source_path, member, platform) or _renderer_member(source_path, member, platform):
         return True
@@ -181,6 +194,7 @@ class Provenance:
     def applies(self, member, platform):
         return any(_member_matches(rule['sourcePath'], member, platform, rule['role'])
                    for rule in self._rules)
+
 
     def prove(self, member, body, start, end, category, platform):
         if (not self.applies(member, platform)
