@@ -58,8 +58,8 @@ async function reportBuildFailure(error,stage,component) {
 const failure = () => new Error('Native qualification build supervision rejected; original inputs are preserved');
 const need = value => { if (!value) throw failure(); };
 const sourcePins = Object.freeze({
-  'scripts/deploy/with-heavy-deploy-lease.js': '6cb71cb8a7edbe5251f2a20ac3473de666547429b914c4e2733f91fc277ee2ec',
-  'scripts/deploy/heavy-deploy-lease-disk-admission.cjs': 'b1fbeb07bcec513282ae828cd031f01231e93e2ccdb7dbf40b5980e830d53297',
+  'scripts/deploy/with-heavy-deploy-lease.js': 'f8a3c07610e276804fbf62a935217d81628cedf50d1fbfa1c37d274d351e6365',
+  'scripts/deploy/heavy-deploy-lease-disk-admission.cjs': 'b1c7c0f3779ea091fdbd084b1c9729c845d8a0dd8b45d3f26f61a1cf40a6c3c3',
   'scripts/dev/low-resource-run.js': '9d031c99ef118c5cb28319c0110a669af5c74a9e7b1a3254ebf4c65b3ec38a41',
   'scripts/dev/cpu-work-capacity.js': 'b1cba33cdba39493faeeaf153e2ea673c042f56443ad6da79b7854c587dfb537',
   'scripts/dev/process-owner-watchdog.js': 'ecb97f451b61dbdaa694d2c14b8b881ab3b5e8a6b19147d6fc67c933b5295b5c',
