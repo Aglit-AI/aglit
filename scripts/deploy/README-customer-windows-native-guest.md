@@ -12,6 +12,34 @@ builder observation and the genuine heavy-build and priority-19 finite queue
 owners are required. Do not substitute another employee machine, reuse an
 uncertain build, or copy an installed employee App into the release directory.
 
+Before a normal public Windows Desktop build (including native package CD) or
+either baseline invocation, start a fresh operator process outside active queue
+wrappers and prepare its process-local environment:
+
+```powershell
+@(
+  'AGLIT_LOW_RESOURCE_ALLOW_CONCURRENT', 'AGLIT_LOW_RESOURCE_ACTIVE',
+  'AGLIT_LOW_RESOURCE_LEASE_HELD', 'AGLIT_HEAVY_DEPLOY_LEASE_OWNER_PID',
+  'AGLIT_HEAVY_DEPLOY_RELEASE_SIGNAL_PATH', 'AGLIT_HEAVY_DEPLOY_LOCK_ROOT',
+  'AGLIT_DEPLOY_WORK_DIR', 'AGLIT_LOW_RESOURCE_LOCK_ROOT'
+) | ForEach-Object { [Environment]::SetEnvironmentVariable($_, $null, 'Process') }
+$env:AGLIT_LOW_RESOURCE_SERIALIZE = '1'
+```
+
+The package/archive command names do not automatically select the finite-work
+queue. `ALLOW_CONCURRENT` overrides serialization, and stale inherited ownership
+flags can skip acquiring a real lease. The existing heavy and low-resource
+wrappers must acquire the canonical shared leases and retain priority 19; do not
+set ownership flags manually, alter queue files or disturb active jobs. These
+settings apply only to the new invocation, never user/machine environment state.
+
+For standalone native PowerShell checks launched from PowerShell 7, invoke
+`%SystemRoot%\System32\WindowsPowerShell\v1.0\powershell.exe` with its child-only
+`PSModulePath` set to `%SystemRoot%\System32\WindowsPowerShell\v1.0\Modules`.
+An inherited PowerShell 7 module path can make native `Get-Acl` unavailable.
+Preserve the parent environment and existing ACLs; the normal Windows build and
+custody helpers already scope this native module path to their own children.
+
 Before **all** required workspace/API/UI/Electron compilation, select the public
 desktop build (`NODE_ENV=production`, `AGLIT_GITHUB_RELEASE=1`,
 `AGLIT_GITHUB_RELEASE_PACKAGE=desktop-app`) so the public-safe catalog projections
@@ -81,7 +109,8 @@ Create one protected input matching
 ```
 
 Run the same archive-only command and canonical heavy/priority-19 wrappers below
-with this input. There is no caller URL, source/version override, file list or
+with this input after the process-local queue preparation above. There is no
+caller URL, source/version override, file list or
 success receipt. The producer re-admits the original native builder, clean
 producer checkout, source-derived continuous version, local ZIP/NSIS/blockmap
 bytes, exact unsigned policy and all immutable published asset digests in the
@@ -118,7 +147,7 @@ owner's real immutable GitHub release-asset HTTPS URL. No token/query parameter
 or caller-written native/signature/qualification receipt is an input.
 
 Invoke the archive-only producer inside the canonical wrappers, retaining the
-same public/unsigned environment:
+same public/unsigned environment and process-local queue preparation above:
 
 ```text
 node scripts/deploy/with-heavy-deploy-lease.js --label customer-windows-native-guest-archive --wait-ms 60000 -- node scripts/dev/low-resource-run.js -- node scripts/deploy/package-customer-windows-native-guest-archive.cjs <absolute-protected-input.json>
