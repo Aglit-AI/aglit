@@ -71,10 +71,43 @@ struct DisplayRect {
         abs(rect.width - other.rect.width) <= 0.01 && abs(rect.height - other.rect.height) <= 0.01
     }
 }
+// Only the already-armed original guardian can attest a replacement Host.
+// The endpoint is routing; native peer identity and actual parent/birth are authority.
+func continuedDisplayOwner(_ endpoint: String, _ parent: DisplayProcess, _ guardian: DisplayProcess, _ tart: DisplayProcess) throws {
+    try displayRequire(endpoint.utf8.count <= 103 && displayMatch(endpoint,"^/private/tmp/aglit-tart-update-[A-Za-z0-9_-]+/owner\\.sock$"))
+    let directory = URL(fileURLWithPath:endpoint).deletingLastPathComponent().path
+    for (path,kind,mode) in [(directory,mode_t(S_IFDIR),mode_t(0o700)),(endpoint,mode_t(S_IFSOCK),mode_t(0o600))] {
+        var st=stat();try displayRequire(lstat(path,&st)==0 && st.st_mode & S_IFMT == kind && st.st_uid == getuid() && st.st_mode & 0o777 == mode)
+    }
+    let fd=Darwin.socket(AF_UNIX,SOCK_STREAM,0);try displayRequire(fd>=0);defer{close(fd)}
+    var address=sockaddr_un();address.sun_family=sa_family_t(AF_UNIX);address.sun_len=UInt8(MemoryLayout<sockaddr_un>.size)
+    let bytes=Array(endpoint.utf8)+[0];withUnsafeMutableBytes(of:&address.sun_path){$0.copyBytes(from:bytes)}
+    let result=withUnsafePointer(to:&address){$0.withMemoryRebound(to:sockaddr.self,capacity:1){Darwin.connect(fd,$0,socklen_t(MemoryLayout<sockaddr_un>.size))}}
+    var peer:pid_t=0;var length=socklen_t(MemoryLayout<pid_t>.size);var uid:uid_t=0;var gid:gid_t=0
+    try displayRequire(result==0 && getsockopt(fd,SOL_LOCAL,LOCAL_PEERPID,&peer,&length)==0 && peer==guardian.pid && getpeereid(fd,&uid,&gid)==0 && uid==getuid())
+    try displayRequire(fcntl(fd,F_SETFL,O_NONBLOCK)==0)
+    var challenge=[UInt8](repeating:0,count:32);try displayRequire(SecRandomCopyBytes(kSecRandomDefault,challenge.count,&challenge)==errSecSuccess)
+    let nonce=challenge.map{String(format:"%02x",$0)}.joined()
+    let request=Array(("{\"kind\":\"aglit-customer-tart-lifetime-viewer-v1\",\"nonce\":\""+nonce+"\"}\n").utf8)
+    try displayRequire(request.withUnsafeBytes{write(fd,$0.baseAddress!,$0.count)}==request.count)
+    let deadline=ProcessInfo.processInfo.systemUptime+2;var data=Data()
+    while ProcessInfo.processInfo.systemUptime<deadline {
+        var wait=pollfd(fd:fd,events:Int16(POLLIN),revents:0);let ready=poll(&wait,1,50)
+        if ready<0 && errno==EINTR{continue};try displayRequire(ready>=0);if ready==0{continue}
+        var byte:UInt8=0;try displayRequire(read(fd,&byte,1)==1)
+        if byte==10{break};data.append(byte);try displayRequire(data.count<=2048)
+    }
+    guard let value=try JSONSerialization.jsonObject(with:data) as? [String:Any] else{throw DisplayRejected.unavailable}
+    try displayRequire(Set(value.keys)==["kind","nonce","ownerPid","ownerSeconds","ownerMicros","uid","guardianPid","tartPid","tartSeconds","tartMicros","configurationSha256"] && value["kind"] as? String=="aglit-customer-tart-lifetime-viewer-proof-v1" && value["nonce"] as? String==nonce && value["ownerPid"] as? Int32==parent.pid && value["ownerSeconds"] as? UInt64==parent.seconds && value["ownerMicros"] as? UInt64==parent.micros && value["uid"] as? UInt32==getuid() && value["guardianPid"] as? Int32==guardian.pid && value["tartPid"] as? Int32==tart.pid && value["tartSeconds"] as? UInt64==tart.seconds && value["tartMicros"] as? UInt64==tart.micros)
+    try displayRequire(DisplayProcess(parent.pid)==parent && DisplayProcess(guardian.pid)==guardian && DisplayProcess(tart.pid)==tart)
+}
+
 final class PrivateDisplay {
     let parent: DisplayProcess
     let guardian: DisplayProcess
     let tart: DisplayProcess
+    let continuation: String?
+    var continuationCheckedAt:Double = 0
     let deadline: Double
     var socket: Int32 = -1
     var serverFD: Int32 = -1
@@ -87,16 +120,18 @@ final class PrivateDisplay {
     var loginFrame: String?; var loginRect: DisplayRect?; var loginObservedAt: Double = 0
     var typed = false; var suppressedUntil: Double = 0
     var requestCount = 0
-    init(pid: Int32, guardianPid: Int32, budgetMs: Int) throws {
+    init(pid: Int32, guardianPid: Int32, budgetMs: Int, continuation: String?) throws {
+        self.continuation=continuation
         try displayRequire(getuid() > 0 && geteuid() == getuid() && getpgrp() == getpid() && FileManager.default.currentDirectoryPath == "/")
         parent = try DisplayProcess(getppid()); guardian = try DisplayProcess(guardianPid); tart = try DisplayProcess(pid)
-        try displayRequire(parent.uid == getuid() && guardian.uid == getuid() && tart.uid == getuid() && guardian.parent == UInt32(parent.pid) && tart.parent == UInt32(guardian.pid) && getpgid(guardian.pid) == guardian.pid && getpgid(tart.pid) == guardian.pid)
+        try displayRequire(parent.uid == getuid() && guardian.uid == getuid() && tart.uid == getuid() && tart.parent == UInt32(guardian.pid) && getpgid(guardian.pid) == guardian.pid && getpgid(tart.pid) == guardian.pid)
         let parentPath = try displayProcessPath(parent.pid)
         try displayRequire(parentPath.hasSuffix("/Aglit AI.app/Contents/MacOS/Aglit AI"))
         try displaySignature(parentPath, noEntitlements: false)
         let bundle = URL(fileURLWithPath: parentPath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent().path
         let guardianPath = try displayProcessPath(guardian.pid)
-        try displayRequire(guardianPath == bundle + "/Contents/Resources/customer-tart-lifetime")
+        if let continuation {try continuedDisplayOwner(continuation,parent,guardian,tart)}
+        else {try displayRequire(guardian.parent == UInt32(parent.pid) && guardianPath == bundle + "/Contents/Resources/customer-tart-lifetime")}
         try displaySignature(guardianPath, noEntitlements: true); try displayRunningPublisher(guardian.pid)
         try displaySignature(try displayProcessPath(getpid()), noEntitlements: true)
         try displayRunningPublisher(parent.pid); try displayRunningPublisher(getpid())
@@ -107,6 +142,9 @@ final class PrivateDisplay {
     func live() throws {
         try displayRequire(ProcessInfo.processInfo.systemUptime < deadline && getppid() == parent.pid &&
             DisplayProcess(parent.pid) == parent && DisplayProcess(guardian.pid) == guardian && DisplayProcess(tart.pid) == tart && getpgid(guardian.pid) == guardian.pid && getpgid(tart.pid) == guardian.pid)
+        if let continuation, ProcessInfo.processInfo.systemUptime-continuationCheckedAt>0.5 {
+            try continuedDisplayOwner(continuation,parent,guardian,tart);continuationCheckedAt=ProcessInfo.processInfo.systemUptime
+        }
         if serverFD >= 0 {
             try acceptedOwner(stillHeld: true)
             if ProcessInfo.processInfo.systemUptime - listenerCheckedAt > 0.5 { try loopbackListener() }
@@ -373,14 +411,14 @@ final class PrivateDisplay {
             }
             let header = try displayHeader(first)
             let keys: Set<String> = ["kind","action","requestNonce","tartPid","tartGuardianPid","port","vncPasswordBytes","budgetMs"]
-            try displayRequire(Set(header.keys) == keys && header["kind"] as? String == "aglit-customer-mac-private-vnc-v1" && header["action"] as? String == "connect")
+            try displayRequire(Set(header.keys) == (header["guardianEndpoint"] == nil ? keys : keys.union(["guardianEndpoint"])) && header["kind"] as? String == "aglit-customer-mac-private-vnc-v1" && header["action"] as? String == "connect")
             func number(_ key: String, _ low: Int, _ high: Int) throws -> Int {
                 guard let n = header[key] as? NSNumber else { throw DisplayRejected.unavailable }
                 try displayRequire(CFGetTypeID(n) != CFBooleanGetTypeID() && n.doubleValue == Double(n.intValue) && n.intValue >= low && n.intValue <= high); return n.intValue
             }
             guard let challenge = header["requestNonce"] as? String else { throw DisplayRejected.unavailable }
             try displayRequire(displayMatch(challenge, "^[0-9a-f]{64}$"))
-            let client = try PrivateDisplay(pid: Int32(number("tartPid", 2, Int(Int32.max))), guardianPid: Int32(number("tartGuardianPid", 1, Int(Int32.max))), budgetMs: number("budgetMs", 1, 180000))
+            let client = try PrivateDisplay(pid: Int32(number("tartPid", 2, Int(Int32.max))), guardianPid: Int32(number("tartGuardianPid", 1, Int(Int32.max))), budgetMs: number("budgetMs", 1, 180000), continuation: header["guardianEndpoint"] as? String)
             let count = try number("vncPasswordBytes", 1, 256); var password = try client.read(count, fd: STDIN_FILENO)
             defer { displayWipe(&password) }
             try client.connect(number("port", 1024, 65535)); try client.authenticate(&password); try client.emit(challenge, "connected")
