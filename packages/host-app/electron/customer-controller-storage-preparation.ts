@@ -23,11 +23,13 @@ const stamp = (s: fs.BigIntStats) => Object.fromEntries(
 );
 const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
 const legacyJson = (profile: string) => customerControllerNamespaces.map(name => path.join(profile, name + '.json'));
+const hasLegacyControllerData = (profile: string) =>
+  [databaseName, ...sidecars].some(name => exists(path.join(profile, name))) || legacyJson(profile).some(exists);
 export const hasLegacyControllerProfile = (profile: string) =>
-  [databaseName, ...sidecars, 'customer-local-native-guests-v2'].some(name => exists(path.join(profile, name))) || legacyJson(profile).some(exists);
+  hasLegacyControllerData(profile) || exists(path.join(profile, 'customer-local-native-guests-v2'));
 
 /** Only the fixed namespace PKs are read. No legacy payload, schema or account is imported. */
-function holdEmptyLegacy(profile: string) {
+function holdEmptyLegacy(profile: string, allowControllerGuestRoot = false) {
   if (process.platform !== 'darwin' || !process.getuid?.() || path.resolve(profile) !== profile || fs.realpathSync(profile) !== profile) throw denied();
   const uid = BigInt(process.getuid()), file = path.join(profile, databaseName);
   const parent = fs.openSync(profile, fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW | fs.constants.O_DIRECTORY);
@@ -44,7 +46,8 @@ function holdEmptyLegacy(profile: string) {
           currentParent.uid !== uid || currentParent.mode !== directory.mode || heldParent.dev !== directory.dev || heldParent.ino !== directory.ino ||
           fs.realpathSync(profile) !== profile || fs.realpathSync(file) !== file || !same(stamp(original), stamp(fs.lstatSync(file, { bigint: true }))) ||
           !same(stamp(original), stamp(fs.fstatSync(fd!, { bigint: true }))) ||
-          [...sidecars, 'customer-local-native-guests-v2'].some(name => exists(path.join(profile, name))) || legacyJson(profile).some(exists)) throw denied();
+          sidecars.some(name => exists(path.join(profile, name))) ||
+          !allowControllerGuestRoot && exists(path.join(profile, 'customer-local-native-guests-v2')) || legacyJson(profile).some(exists)) throw denied();
     };
     const command = (program: string, args: string[]) => {
       const result = spawnSync(program, args, { encoding: 'utf8', timeout: 5000, killSignal: 'SIGKILL', maxBuffer: 65536,
@@ -82,8 +85,10 @@ function holdEmptyLegacy(profile: string) {
 
 /** An incomplete preparation never authorizes the constructor's first write. */
 export function assertControllerLegacyAdmission(profile: string, root: string): void {
-  if (!hasLegacyControllerProfile(profile)) return;
-  const held = holdEmptyLegacy(profile);
+  // After this store was admitted, native custody may create its own Guest
+  // directory. It does not turn a fresh controller profile into legacy data.
+  if (!hasLegacyControllerData(profile)) return;
+  const held = holdEmptyLegacy(profile, true);
   try {
     const target = path.join(root, auditName), fd = fs.openSync(target, fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW);
     let value: any;
