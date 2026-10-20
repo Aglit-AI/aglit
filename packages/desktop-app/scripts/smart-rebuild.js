@@ -9,13 +9,16 @@ const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
 const { execSync } = require('child_process');
+const { publicMacCompilerPolicy } = require('./rebuild-native');
 
 const CACHE_FILE = path.join(__dirname, '..', 'node_modules', '.rebuild-cache.json');
 const NATIVE_MODULES = ['better-sqlite3', 'sharp', '@hurdlegroup/robotjs'];
 
-function getModuleVersion(moduleName) {
+function getModuleVersion(moduleName, resolveFromProject = false) {
   try {
-    const pkgPath = path.join(__dirname, '..', 'node_modules', moduleName, 'package.json');
+    const pkgPath = resolveFromProject
+      ? require.resolve(moduleName + '/package.json', { paths: [path.join(__dirname, '..')] })
+      : path.join(__dirname, '..', 'node_modules', moduleName, 'package.json');
     if (fs.existsSync(pkgPath)) {
       const pkg = JSON.parse(fs.readFileSync(pkgPath, 'utf8'));
       return pkg.version;
@@ -44,6 +47,12 @@ function getCurrentHash() {
     electron: getElectronVersion(),
     modules: {},
   };
+
+  const compilerPolicy = publicMacCompilerPolicy();
+  if (compilerPolicy) {
+    versions.publicMacCompiler = compilerPolicy.cacheKey;
+    versions.modules.gl = getModuleVersion('gl', true);
+  }
 
   for (const mod of NATIVE_MODULES) {
     versions.modules[mod] = getModuleVersion(mod);
