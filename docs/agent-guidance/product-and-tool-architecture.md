@@ -1,5 +1,39 @@
 # Aglit guidance
 
+## Managed execution observations
+
+Managed local SDK calls to `p1_system view_tool_result` and `p1_system wait`
+share the existing original-chat execution-receipt admission. Their generated
+inputs retain `toolExecutionId` and `tool_execution_id`, respectively; schema
+validation precedes normalization. The authenticated managed principal, its one
+persisted transport chat, and the original receipt's device, agent and file
+custody establish access. An execution selector alone never grants it.
+Pending native approvals retain their existing approval authorization path.
+Wait admission refuses duplicate matching receipts because its filename selection
+must not observe a different file from the verified result receipt.
+
+```mermaid
+flowchart LR
+  Input[Canonical result or wait input] --> Scope[Authenticated original chat]
+  Scope --> Receipt[Verify owned execution receipt]
+  Receipt --> Observe[Read result or bounded wait]
+```
+
+## Managed task and custom-tool admission
+
+The managed local SDK boundary resolves selected code-owned task resources for
+the authenticated workspace and agent. That authoritative selection admits the
+original managed task even when its definition has no legacy `source` tag;
+caller-provided task or `managedSource` metadata cannot add a resource.
+
+Direct custom-tool calls require the current resolved managed agent's exact tool
+ID and the runtime registry's exact local provider entry. Pinned session tool
+lists cannot restore removed managed tools. The registered input object schema
+validates arguments with a closed execution envelope before tool execution;
+original chat, pending approvals and current roster/schema checks still apply.
+Private task authority is attached only after public input validation and is
+never accepted as a tool argument.
+
 ## Native deploy capacity
 
 Deploy maintenance first measures original-guest filesystem free bytes through its
