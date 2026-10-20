@@ -45,29 +45,28 @@ display name: quarantining or retiring one failed target must not hide completed
 releases from the other targets. This metadata does not alter release admission,
 gates, retries or deployed-commit receipts.
 
-The root page is a simple package list from the authenticated server's closed page
-catalog. A selected pipeline independently reads the exact authored report owners:
-`package-cd:agle` (Mac) and `package-cd:eglit` (Windows), with each owner's
-progression settings. Services and Mobile use the Mac report. Target IDs, request
-retention and gate writes stay scoped to their report owner; reports are never
-merged or rewritten in KV. Native pages also read saved workflows separately. Source,
-Build and configured deployment rows show the current
-report's actual stages with compact state badges in the original bounded workflow
-layout. Fresh active stages animate, with reduced-motion support. Build/deployment
-activity remains independent of whether automatic progression is enabled.
-The downward arrow entering each stage is its compact enable/disable control.
-Source → Build is editable only when the runner exposes a build gate; unconfigured
-native workflow arrows remain unavailable. Changes apply before the next command
-and do not cancel a command already running.
+The root package list and selected pipeline read the same current queue reports and
+progression settings. Both show Blocked for a current failed build/release workflow
+or disabled progression, Continuous deployment when every required stage and gate
+is configured, current and enabled, and Unknown for incomplete or stale coverage.
+Saved historical failures do not determine this badge. Mobile internal releases
+alone do not claim production CD coverage.
+
+Desktop/Host share one Source box branching into Mac and Windows lanes; Mobile
+branches into Android and iOS. Each lane shows Build → Canary → Production with
+compact status badges. Native verification stays in a dedicated Workflows box
+after each release. The downward arrows themselves enable or disable their own
+platform/stage, with existing operator, CSRF and revision checks. Missing gates
+remain unavailable; a command already running finishes normally.
 No retired controller dispatch or device-service control request runs.
 
-The selected visible page refreshes its small KV report every 15 seconds, on return
+The visible overview or selected page refreshes its small KV report every 15 seconds, on return
 to a visible tab and after an action or Refresh. Hiding or leaving stops the timer
 and cancels reads. An authentication denial stops automatic reads until reload.
 Progression writes keep the existing operator, CSRF, revision and runner gates.
 Opening or closing the dashboard never starts or cancels a build or deployment.
 
-Desktop and Host always show Canary GitHub release and Production GitHub release
+Desktop and Host show Canary and Production GitHub releases
 as their two publication targets, with their exact public repository links. Mac
 and Windows are required build platforms within those targets. The workflow is
 Publish canary →
