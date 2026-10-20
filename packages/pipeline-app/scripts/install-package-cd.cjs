@@ -231,10 +231,10 @@ if (process.platform === 'darwin') {
   fs.writeFileSync(temporary, body, { flag: 'wx', mode: 0o600 });
   try { execFileSync('/usr/bin/plutil', ['-lint', temporary], { stdio: 'ignore', timeout: 10000 }); }
   catch { throw Error('Package CD replacement definition failed validation; existing definition preserved'); }
-  stoppedMacAgent(domain, label);
-  previous.verify();
   // The LaunchAgent must retain its source even between finite invocations.
   retainMacEntry();
+  stoppedMacAgent(domain, label);
+  previous.verify();
   fs.renameSync(temporary, plist);
   } finally { previous.close(); fs.rmSync(temporary, { force: true }); }
   execFileSync('launchctl', ['bootstrap', domain, plist], { stdio: 'inherit' });
