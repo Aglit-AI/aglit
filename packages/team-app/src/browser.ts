@@ -29,8 +29,9 @@ export async function teamManagementBrowser(management: typeof managementCompone
     let selectedId: string | null = null;
     if (location.hash.startsWith('#team=')) { try { selectedId = decodeURIComponent(location.hash.slice(6)); } catch { selectedId = ''; } }
     const selectedTeam = snapshot.teams.find(team => team.teamId === selectedId);
-    document.querySelector('#team-title')!.textContent = selectedId ? selectedTeam?.teamName ?? 'Team unavailable' : 'Teams';
+    document.querySelector('#team-title')!.textContent = selectedId ? selectedTeam?.teamName ?? 'Team unavailable' : 'All Teams';
     (document.querySelector('#team-back') as HTMLAnchorElement).hidden = selectedId === null;
+    (document.querySelector('#team-breadcrumb-separator') as HTMLElement).hidden = selectedId === null;
     (document.querySelector('#team-console') as HTMLAnchorElement).hidden = selectedId !== null;
     root.replaceChildren();
     const intro = el('p', snapshot.canMonitorAllTeams

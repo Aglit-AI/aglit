@@ -21,6 +21,8 @@ export function pipelineBrowser(pageRoutes: PipelinePageRoute[], management: typ
   const detail = document.querySelector<HTMLElement>('#pipeline-detail')!;
   const title = document.querySelector<HTMLElement>('#pipeline-title')!;
   const back = document.querySelector<HTMLAnchorElement>('#pipeline-back')!;
+  const separator = document.querySelector<HTMLElement>('#pipeline-breadcrumb-separator')!;
+  const description = document.querySelector<HTMLElement>('#pipeline-description')!;
   const badge = document.querySelector<HTMLElement>('#cd-badge')!;
   const message = document.querySelector<HTMLElement>('#message')!;
   const sync = document.querySelector<HTMLElement>('#sync-state')!;
@@ -438,7 +440,9 @@ export function pipelineBrowser(pageRoutes: PipelinePageRoute[], management: typ
     // Polling still updates observations, but must not replace an active editor.
     if (selected?.name === 'mobile-app' && detail.contains(document.activeElement) && document.activeElement?.closest('.review-note')) return;
     list.hidden = Boolean(selected); detail.hidden = !selected;
-    title.textContent = selected?.name || 'Pipelines'; back.hidden = !selected; refreshButton.hidden = false; badge.hidden = !selected;
+    title.textContent = selected?.name || 'All Pipelines'; back.hidden = !selected; separator.hidden = !selected;
+    description.textContent = selected?.description || ''; description.hidden = !selected?.description;
+    refreshButton.hidden = false; badge.hidden = !selected;
     list.replaceChildren(); detail.replaceChildren();
     if (!selected) {
       const nav = element('nav', undefined, 'pipeline-list'); nav.setAttribute('aria-label', 'Pipelines');

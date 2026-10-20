@@ -27,7 +27,7 @@ import { parseReconciliation, reconciliationOutcome } from './pipeline-recovery'
 import { isPipelineOperator } from './pipeline-access';
 import { PipelinePolicies, parseControl, PipelinePolicyConflict } from './pipeline-policy';
 import { pipelineFlows } from './pipeline-catalog';
-import { changedCdResources, cdResourceIds, carryPendingCdTargetsSql, isMobileCdResource, retainMobileCapabilities, retainPinnedMobileSources, mobileCdRetryAllowed, type CdResourceId } from './pipeline-cd';
+import { changedCdResources, cdResourceIds, isMobileCdResource, retainMobileCapabilities, retainPinnedMobileSources, mobileCdRetryAllowed, queuedCdSupersessionRetryAllowed, type CdResourceId } from './pipeline-cd';
 import type { DurableObjectState } from '@cloudflare/workers-types';
 import { pipelineTargets } from './pipeline-targets';
 import registry from '../../../pipeline-app/data/managed-device-registry.json';
@@ -156,6 +156,7 @@ export class PipelineState {
     this.featureHostProof=new PipelineFeatureHostProof(ctx,id=>this.read(id));
     this.hostCd=new PipelineHostCd(ctx,{
       read:id=>this.read(id),save:job=>this.save(job),
+      installed:(release,devices)=>devices.every(id=>{const current=this.featureHostProof.currentHostDeploymentId(id),job=current?this.read(current):undefined,receipt=job?.hostControllerReceipts?.[id],check=job?.hostAcceptance?.[id];return !this.hasActiveJob(other=>!['build','resource-release','inventory','sanity'].includes(other.action),undefined,[id])&&job?.state==='succeeded'&&job.releaseId===release.id&&job.sha===release.sha&&receipt!==undefined&&receipt.installerSha256===release.build?.hostControllerInstallers?.[receipt.platform]?.installerSha256&&check?.releaseId===release.id&&check.releaseReceiptDigest===release.build?.receiptDigest&&!check.ownershipHeld&&Object.values(check.gates).every(gate=>gate.state==='verified');}),
       closed:job=>{
         const now=Date.now();
         if(!['succeeded','failed','cancelled'].includes(job.state)||(job.leaseExpiresAt??0)>=now)return false;
@@ -169,13 +170,14 @@ export class PipelineState {
       acceptanceBlocker:(deployment,release,device)=>this.hostDeploymentBlocking(deployment,release,device),
     });
     this.desktopCd=new PipelineDesktopCd(ctx,{
+      closed:job=>this.cdJobClosed(job),
       read:id=>this.read(id),save:job=>this.save(job),policy:channel=>this.policies.read('desktop',channel),
       builder:platform=>platform==='mac'?this.nativeMacDesktopQualified:this.nativeWindowsDesktopQualified,
       enqueue:command=>{try{return this.command(command,'pipeline-cd',true).job;}catch(error){if(error instanceof Conflict)throw new DesktopCdConflict(error.message);throw error;}},
       acceptance:(deployment,release,device)=>this.desktopDeploymentBlocking(deployment,release,device),
       installed:(release,devices)=>devices.every(id=>{
         const deployment=this.currentGuestDeployment(id),check=deployment?.featureAcceptance?.[id];
-        return deployment?.releaseId===release.id&&deployment.sha===release.sha&&check?.releaseId===release.id&&check.releaseReceiptDigest===release.build?.receiptDigest&&check.sourceCommit===release.sha&&featureNames.every(name=>check.gates[name]?.state==='verified');
+        return !this.hasActiveJob(other=>!['build','resource-release','inventory','sanity'].includes(other.action),undefined,[id])&&deployment?.releaseId===release.id&&deployment.sha===release.sha&&check?.releaseId===release.id&&check.releaseReceiptDigest===release.build?.receiptDigest&&check.sourceCommit===release.sha&&!check.ownershipHeld&&featureNames.every(name=>check.gates[name]?.state==='verified');
       }),
     });
     // Maintain the pending-cleanup projection with every writer, including
@@ -337,7 +339,30 @@ export class PipelineState {
       return 'Post-install sanity bound to the original host deployment required: '+deviceId;
     return null;
   }
-  private cdBlocking(job:PipelineJob):string|null{return this.hostCd.blocking(job)??this.desktopCd.blocking(job);}
+  private cdJobClosed(job:PipelineJob):boolean{
+    const now=Date.now();
+    if(!['succeeded','failed','cancelled'].includes(job.state)||(job.leaseExpiresAt??0)>=now)return false;
+    for(const reference of ['workflowForDeploy','postDeployForJobId'])if([...this.ctx.storage.sql.exec("SELECT 1 FROM jobs WHERE json_extract(data,'$."+reference+"')=? AND (state NOT IN ('succeeded','failed','cancelled') OR COALESCE(json_extract(data,'$.leaseExpiresAt'),0)>=?) LIMIT 1",job.id,now)].length)return false;
+    return ![...this.ctx.storage.sql.exec('SELECT 1 FROM feature_holds WHERE job_id=? UNION ALL SELECT 1 FROM feature_leases WHERE job_id=? AND expires_at>=? LIMIT 1',job.id,job.id,now)].length;
+  }
+  private cdBlocking(job:PipelineJob):string|null{
+    const resource=job.actor==='pipeline-cd'&&job.action==='resource-release'&&!job.listenerUpdateOnly;
+    if(resource){const desired=this.cdTargets().find(t=>t.resource_id===job.resourceId)?.desired_sha;if(desired&&desired!==job.sha)return 'A newer relevant resource source superseded this attempt';}
+    if(resource||job.state==='queued'&&(job.hostCdRolloutId||job.desktopCdRolloutId)){const master=[...this.ctx.storage.sql.exec<{head_sha:string;checked_at:number}>('SELECT head_sha,checked_at FROM host_producer_master WHERE id=1')][0];if(!master||master.head_sha!==this.cdCursor()?.head_sha||master.checked_at>Date.now()||Date.now()-master.checked_at>180000)return 'A complete fresh current GitHub change report is required before deployment';}
+    return this.hostCd.blocking(job)??this.desktopCd.blocking(job);
+  }
+  private coalesceQueuedCd(){
+    // A queued job has no native process. Running/dispatching/uncertain owners,
+    // feature work and active maintenance descendants retain their original audit.
+    const queued=[...this.queued()];
+    for(const job of queued.reverse()){
+      const parent=job.workflowForDeploy?this.read(job.workflowForDeploy):undefined;
+      const reason=this.cdBlocking(parent?.state==='queued'?parent:job);
+      if(!reason?.includes('newer relevant')||(job.leaseExpiresAt??0)>=Date.now())continue;
+      const owned=[...this.ctx.storage.sql.exec("SELECT 1 FROM jobs WHERE (json_extract(data,'$.workflowForDeploy')=? OR json_extract(data,'$.postDeployForJobId')=?) AND (state IN ('running','dispatching','uncertain') OR COALESCE(json_extract(data,'$.leaseExpiresAt'),0)>=?) LIMIT 1",job.id,job.id,Date.now())].length||[...this.ctx.storage.sql.exec('SELECT 1 FROM feature_holds WHERE job_id=? UNION ALL SELECT 1 FROM feature_leases WHERE job_id=? AND expires_at>=? LIMIT 1',job.id,job.id,Date.now())].length;
+      if(!owned)this.save({...job,state:'cancelled',error:reason});
+    }
+  }
   private requestGuestAcceptance(job:PipelineJob,release:PipelineJob,deviceId:string,refreshExisting=false){
     const existing=job.featureAcceptance?.[deviceId],current=existing?extendAcceptancePlan(existing):undefined;
     if(current&&current===existing&&!refreshExisting)return;
@@ -376,7 +401,7 @@ export class PipelineState {
             !parent.desktopCdRolloutId||!parent.desktopCdInstalledAt||job.createdAt<parent.desktopCdInstalledAt)))
         return 'Original completed deployment is unavailable for post-install sanity';
     }
-    if(job.workflowForDeploy){const parent=this.read(job.workflowForDeploy);if(parent){const blocked=this.cdBlocking(parent);if(blocked)return blocked;}if(!parent||parent.state!=='queued')return 'Deployment is no longer waiting for this workflow';const channel=parent.action==='canary'?'canary':'production';if(!this.policies.read('desktop',channel).deployEnabled)return 'Deploys disabled for this transition';return null;}
+    if(job.workflowForDeploy){const parent=this.read(job.workflowForDeploy);if(parent){const blocked=this.cdBlocking(job.state==='running'?{...parent,state:'running'}:parent);if(blocked)return blocked;}if(!parent||parent.state!=='queued')return 'Deployment is no longer waiting for this workflow';const channel=parent.action==='canary'?'canary':'production';if(!this.policies.read('desktop',channel).deployEnabled)return 'Deploys disabled for this transition';return null;}
     // Check before workflow bypasses, and only before the original runner lease
     // admits dispatch. Time alone must not interrupt a serial native installation.
     if(job.action==='promote'&&job.deploymentTarget==='host-controller'&&job.state==='queued'){
@@ -564,7 +589,7 @@ export class PipelineState {
     if(!target)throw new Conflict('Original native host target required');
     const row=[...this.ctx.storage.sql.exec<{observed_at:number;head_sha:string;data:string}>('SELECT observed_at,head_sha,data FROM host_producer_observations WHERE platform=?',target.platform)][0];
     const master=[...this.ctx.storage.sql.exec<{head_sha:string;checked_at:number}>('SELECT head_sha,checked_at FROM host_producer_master WHERE id=1')][0];
-    if(!master||master.head_sha!==command.sha||Date.now()<master.checked_at||Date.now()-master.checked_at>120000||!row||row.head_sha!==master.head_sha||Date.now()<row.observed_at||Date.now()-row.observed_at>120000)throw new Conflict('Fresh exact master host admission required');
+    if(!master||master.head_sha!==command.sha&&this.hostCd.desired(target.platform)!==command.sha||Date.now()<master.checked_at||Date.now()-master.checked_at>120000||!row||row.head_sha!==master.head_sha||Date.now()<row.observed_at||Date.now()-row.observed_at>120000)throw new Conflict('Fresh exact master host admission required');
     const summary=JSON.parse(row.data) as components['schemas']['PipelineHostProducerSummary'];
     const matches=summary.producers.filter(p=>p.admission?.recipeId===command.hostProducerRecipeId&&p.sourceCommit===command.sha&&p.platform===target.platform&&deviceIds.every(id=>p.deviceIds.includes(id)));
     if(matches.length!==1)throw new Conflict('One explicit original-target native host admission required');
@@ -878,6 +903,17 @@ export class PipelineState {
   }
   private cdCursor(){return [...this.ctx.storage.sql.exec<{head_sha:string;unsupported:string}>('SELECT head_sha,unsupported FROM cd_cursor WHERE id=1')][0];}
   private cdTargets(){return [...this.ctx.storage.sql.exec<{resource_id:CdResourceId;desired_sha:string;reported_at:number}>('SELECT resource_id,desired_sha,reported_at FROM cd_targets')];}
+  private deliveryBaselines():{scope:string;sourceCommit:string}[]{
+    const baselines:{scope:string;sourceCommit:string}[]=[];
+    for(const resourceId of cdResourceIds){
+      const row=[...this.ctx.storage.sql.exec<{data:string}>("SELECT data FROM jobs WHERE json_extract(data,'$.resourceId')=? AND json_extract(data,'$.action')='resource-release' AND state='succeeded' AND json_extract(data,'$.resourceReceipt') IS NOT NULL ORDER BY created_at DESC,id DESC LIMIT 1",resourceId)][0];
+      const job=row?JSON.parse(row.data) as PipelineJob:undefined;
+      if(job?.sha&&!job.compileOnly&&!job.listenerUpdateOnly&&job.resourceReceipt?.sha===job.sha&&job.resourceReceipt.jobId===job.id&&job.resourceReceipt.resourceId===resourceId)baselines.push({scope:resourceId,sourceCommit:job.sha});
+    }
+    for(const platform of ['mac','win'] as const)for(const [kind,source] of [['host',this.hostCd.baseline(platform)],['desktop',this.desktopCd.baseline(platform)]] as const)if(source)baselines.push({scope:kind+'-'+platform,sourceCommit:source});
+    return baselines;
+  }
+  private deliveryPins():string[]{return [...new Set([...this.cdTargets().map(t=>t.desired_sha),...(['mac','win'] as const).flatMap(p=>[this.hostCd.desired(p),this.desktopCd.desired(p)]).filter((sha):sha is string=>Boolean(sha))])];}
   private cdPolicy(resourceId:CdResourceId){
     const target:Record<CdResourceId,['mobile'|'public-api'|'web'|'model-proxy'|'downloads','canary'|'production']>={
       'public-worker':['public-api','production'],testflight:['mobile','canary'],'google-play':['mobile','production'],website:['web','production'],'web-app':['web','production'],'model-proxy':['model-proxy','production'],'customer-download-mac':['downloads','production'],'customer-download-win':['downloads','production']};
@@ -887,19 +923,22 @@ export class PipelineState {
     this.nativeMacDesktopQualified=await this.runnerSockets.nativeMacQualified();
     this.nativeWindowsDesktopQualified=await this.runnerSockets.nativeWindowsQualified();
     const source=await this.ctx.storage.get<components['schemas']['PipelineSource']>('github-source');
+    this.coalesceQueuedCd();
     if(this.env.PIPELINE_BUILD_TOKEN&&this.env.PIPELINE_RUNNER_TOKEN){await this.hostCd.schedule(source);for(const job of this.desktopCd.schedule(source))if(job.state==='dispatching')this.ctx.waitUntil(this.dispatchBuild(job));}
     if(!source||Date.now()-source.checkedAt>180000||!this.env.PIPELINE_BUILD_TOKEN)return;
+    const deployed=this.deliveryBaselines();
     for(const target of this.cdTargets()){
       const resourceId=target.resource_id,sha=target.desired_sha;
       const {flowId,channel,policy}=this.cdPolicy(resourceId);
       // A policy switch grants no authority to bypass release windows or QA.
-      if(!policy.deployEnabled||!policy.autoDeployEnabled||policy.steps.length||!(isDownloadResource(resourceId)?this.downloadProducer(resourceId,sha):source.resourceAdapters?.includes(resourceId))||(!isMobileCdResource(resourceId)&&!isDownloadResource(resourceId)&&source.headSha!==sha)||!source.commits?.some(c=>c.sha===sha))continue;
+      if(!policy.deployEnabled||!policy.autoDeployEnabled||policy.steps.length||!(isDownloadResource(resourceId)?this.downloadProducer(resourceId,sha):source.resourceAdapters?.includes(resourceId))||!source.commits?.some(c=>c.sha===sha))continue;
+      if(deployed.some(b=>b.scope===resourceId&&b.sourceCommit===sha))continue;
       if(isDownloadResource(resourceId)&&(!this.downloadProducer(resourceId,sha)||(downloadPlatform(resourceId)==='mac'?!this.nativeMacDesktopQualified:!this.nativeWindowsDesktopQualified)))continue;
       if(resourceId==='google-play'&&(!this.policies.read('mobile','canary').deployEnabled||!source.commits.some(c=>c.sha===sha&&(c as {pairedMobileRelease?:boolean}).pairedMobileRelease===true)))continue;
       const rootRequestId='cd-'+resourceId+'-'+sha;
       const previousRow=latestCdJob(this.ctx.storage.sql,rootRequestId);
       const previous=previousRow?JSON.parse(previousRow.data) as PipelineJob:undefined;
-      if(previous&&!mobileCdRetryAllowed(previous))continue;
+      if(previous&&!mobileCdRetryAllowed(previous)&&!queuedCdSupersessionRetryAllowed(previous))continue;
       const requestId=previous?rootRequestId+'-retry-'+previous.id:rootRequestId;
       // Refresh only an unchanged web attempt already inspected as idle/unknown.
       // The ordinary read-only runner must produce fresh proof; no old outcome
@@ -1278,16 +1317,18 @@ export class PipelineState {
       // An unrecognized operation must never inherit a runner action's scope.
       if(operation!=='runner'&&operation!=='build-runner')throw Error('Unknown Pipeline operation');
       if(operation==='build-runner'&&(body as {action?:string}).action==='cd-cursor'){
-        strictObject(body,['action']);return Response.json({version:1,platformHostSourceObservationSupported:true,customerDownloadProducerSupported:true,headSha:this.cdCursor()?.head_sha??null,mobileSourceShas:[...new Set(this.cdTargets().filter(t=>isMobileCdResource(t.resource_id)).map(t=>t.desired_sha))],downloadSourceShas:[...new Set(this.cdTargets().filter(t=>isDownloadResource(t.resource_id)).map(t=>t.desired_sha))],downloadSources:this.cdTargets().filter(t=>isDownloadResource(t.resource_id)).map(t=>({platform:downloadPlatform(t.resource_id),sourceCommit:t.desired_sha}))});
+        strictObject(body,['action']);return Response.json({version:1,platformHostSourceObservationSupported:true,customerDownloadProducerSupported:true,deliverySourcePinsSupported:true,deliverySourceShas:this.deliveryPins(),deliveryBaselines:this.deliveryBaselines(),hostSources:(['mac','win'] as const).flatMap(platform=>{const sourceCommit=this.hostCd.desired(platform);return sourceCommit?[{platform,sourceCommit}]:[];}),headSha:this.cdCursor()?.head_sha??null,mobileSourceShas:[...new Set(this.cdTargets().filter(t=>isMobileCdResource(t.resource_id)).map(t=>t.desired_sha))],downloadSourceShas:[...new Set(this.cdTargets().filter(t=>isDownloadResource(t.resource_id)).map(t=>t.desired_sha))],downloadSources:this.cdTargets().filter(t=>isDownloadResource(t.resource_id)).map(t=>({platform:downloadPlatform(t.resource_id),sourceCommit:t.desired_sha}))});
       }
       if(operation==='build-runner'&&(body as {action?:string}).action==='cd-report'){
-        strictObject(body,['action','baseSha','headSha','checkedAt','paths','truncated']);
-        const report=body as {baseSha:string|null;headSha:string;checkedAt:number;paths:string[];truncated:boolean};
+        strictObject(body,['action','baseSha','headSha','checkedAt','paths','truncated','comparisons']);
+        const report=body as {baseSha:string|null;headSha:string;checkedAt:number;paths:string[];truncated:boolean;comparisons?:{baseSha:string;paths:string[]}[]};
+        const validPaths=(paths:unknown):paths is string[]=>Array.isArray(paths)&&paths.length<=2000&&new Set(paths).size===paths.length&&paths.every(path=>typeof path==='string'&&path.length>=1&&path.length<=300&&!path.startsWith('/')&&!path.includes('..')&&!path.includes('\\'));
         if(report.baseSha!==null&&!/^[a-f0-9]{40}$/.test(report.baseSha)||!/^[a-f0-9]{40}$/.test(report.headSha)||
           !Number.isSafeInteger(report.checkedAt)||Math.abs(Date.now()-report.checkedAt)>60000||typeof report.truncated!=='boolean'||
           !Array.isArray(report.paths)||report.paths.length>2000||new Set(report.paths).size!==report.paths.length||
           report.paths.some(path=>typeof path!=='string'||path.length<1||path.length>300||path.startsWith('/')||path.includes('..')||path.includes('\\'))||
           report.baseSha===null&&report.paths.length!==0||report.truncated)throw Error('Invalid or incomplete GitHub change report');
+        if(report.comparisons!==undefined){if(!Array.isArray(report.comparisons)||report.comparisons.length>12||new Set(report.comparisons.map(c=>c?.baseSha)).size!==report.comparisons.length)throw Error('Invalid delivery comparisons');for(const comparison of report.comparisons){strictObject(comparison,['baseSha','paths']);if(!/^[a-f0-9]{40}$/.test(comparison.baseSha)||!validPaths(comparison.paths))throw Error('Incomplete delivery comparison');}}
         const source=await this.ctx.storage.get<{headSha:string;checkedAt:number}>('github-source');
         if(!source||source.headSha!==report.headSha||Date.now()-source.checkedAt>180000)throw new Conflict('Exact fresh observed master head required');
         const result=this.ctx.storage.transactionSync(()=>{
@@ -1298,13 +1339,19 @@ export class PipelineState {
           // paths cannot claim a new source change or restart native rollouts.
           const changes=changedCdResources(advanced?report.paths:[],previousUnsupported);
           if(!advanced&&JSON.stringify(previousUnsupported)===JSON.stringify(changes.unsupportedPackages))return {observed:true,resources:[]};
-          if(report.baseSha!==null&&advanced){this.hostCd.report(report.headSha,changesHostDelivery(report.paths));this.desktopCd.report(report.headSha,changesDesktopDelivery(report.paths),{...report,action:'cd-report'});}
+          const baselines=this.deliveryBaselines(),comparisonFor=(scope:string)=>{const base=baselines.find(b=>b.scope===scope);const comparison=base&&report.comparisons?.find(c=>c.baseSha===base.sourceCommit);return comparison?{source:base!.sourceCommit,paths:comparison.paths}:undefined;};
+          if(report.comparisons?.some(c=>!baselines.some(b=>b.sourceCommit===c.baseSha)))throw new Conflict('Verified delivery baseline moved; compare again');
+          if(report.baseSha!==null&&advanced){
+            const unchangedDesktop:Partial<Record<'mac'|'win',string>>={};
+            for(const platform of ['mac','win'] as const){const host=comparisonFor('host-'+platform),desktop=comparisonFor('desktop-'+platform);this.hostCd.report(report.headSha,changesHostDelivery(report.paths),platform,host&&!changesHostDelivery(host.paths)?host.source:undefined);if(desktop&&!changesDesktopDelivery(desktop.paths))unchangedDesktop[platform]=desktop.source;}
+            this.desktopCd.report(report.headSha,changesDesktopDelivery(report.paths),{...report,action:'cd-report'},unchangedDesktop);
+          }
           const unsupported=changes.unsupportedPackages;
           this.ctx.storage.sql.exec('INSERT INTO cd_cursor VALUES (1,?,?) ON CONFLICT(id) DO UPDATE SET head_sha=excluded.head_sha,unsupported=excluded.unsupported',report.headSha,JSON.stringify(unsupported));
           if(report.baseSha!==null){
-            // Keep mobile's exact native source/cache across unrelated master changes.
-            this.ctx.storage.sql.exec(carryPendingCdTargetsSql,report.headSha,report.checkedAt,report.headSha);
-            for(const resourceId of changes.resources)this.ctx.storage.sql.exec('INSERT INTO cd_targets VALUES (?,?,?) ON CONFLICT(resource_id) DO UPDATE SET desired_sha=excluded.desired_sha,reported_at=excluded.reported_at',resourceId,report.headSha,report.checkedAt);
+            // Net equality is tied to the original verified receipt. An unrelated
+            // head retains its relevant pin; a revert can return to the deployed pin.
+            for(const resourceId of cdResourceIds){const comparison=comparisonFor(resourceId),unchanged=comparison&&!changedCdResources(comparison.paths).resources.includes(resourceId);if(changes.resources.includes(resourceId)||unchanged)this.ctx.storage.sql.exec('INSERT INTO cd_targets VALUES (?,?,?) ON CONFLICT(resource_id) DO UPDATE SET desired_sha=excluded.desired_sha,reported_at=excluded.reported_at',resourceId,unchanged?comparison!.source:report.headSha,report.checkedAt);}
           }
           return {observed:true,resources:changes.resources,unsupportedPackages:unsupported};
         });
@@ -1332,7 +1379,7 @@ export class PipelineState {
             for(const producer of summary.producers){
               strictObject(producer,['platform','sourceCommit','deviceIds','buildFlavor','admission']);
               if(Object.keys(producer).length!==(producer.admission?5:4)||producer.platform!==summary.platform||!['customer-full','managed-existing-vm'].includes(producer.buildFlavor)||typeof producer.sourceCommit!=='string'||!/^[a-f0-9]{40}$/.test(producer.sourceCommit)||!Array.isArray(producer.deviceIds)||producer.deviceIds.length<1||producer.deviceIds.length>32||new Set(producer.deviceIds).size!==producer.deviceIds.length||producer.deviceIds.some(id=>typeof id!=='string'||!/^[a-f0-9]{16}$/.test(id)||!targets.some(target=>target.deviceId===id&&target.platform===producer.platform)))throw Error('Closed original host producer targets required');
-              if(producer.admission){const ref=await verifyHostProducerAdmission(producer.admission);if(ref.sourceCommit!==source.headSha||ref.sourceCommit!==producer.sourceCommit||ref.platform!==producer.platform||ref.buildFlavor!==producer.buildFlavor||JSON.stringify(ref.deviceIds)!==JSON.stringify(producer.deviceIds))throw Error('Host producer summary differs from immutable admission');}
+              if(producer.admission){const ref=await verifyHostProducerAdmission(producer.admission);if((ref.sourceCommit!==source.headSha&&ref.sourceCommit!==this.hostCd.desired(producer.platform))||!source.commits.some(c=>c.sha===ref.sourceCommit)||ref.sourceCommit!==producer.sourceCommit||ref.platform!==producer.platform||ref.buildFlavor!==producer.buildFlavor||JSON.stringify(ref.deviceIds)!==JSON.stringify(producer.deviceIds))throw Error('Host producer summary differs from immutable admission');}
             }
           }
         }
@@ -1348,7 +1395,7 @@ export class PipelineState {
         if(platformHostOnly&&source.downloadProducers?.some(p=>p.platform!=='win'))throw Error('Windows summary cannot advertise another native download platform');
         await this.ctx.storage.transaction(async tx=>{
           const prior=await tx.get<components['schemas']['PipelineSource']>('github-source'),updates:Record<string,unknown>={};
-          if(!platformHostOnly&&(!prior||prior.checkedAt<=source.checkedAt))updates['github-source']={...source,...(!source.modelProxy&&prior?.modelProxy?{modelProxy:prior.modelProxy}:{}),...(!source.mobileStores&&prior?.mobileStores?{mobileStores:prior.mobileStores}:{}),commits:retainMobileCapabilities(retainPinnedMobileSources(source.commits,prior?.commits??[],this.cdTargets().filter(t=>isMobileCdResource(t.resource_id)||isDownloadResource(t.resource_id)).map(t=>t.desired_sha),prior?.headSha),prior?.commits??[])};
+          if(!platformHostOnly&&(!prior||prior.checkedAt<=source.checkedAt))updates['github-source']={...source,...(!source.modelProxy&&prior?.modelProxy?{modelProxy:prior.modelProxy}:{}),...(!source.mobileStores&&prior?.mobileStores?{mobileStores:prior.mobileStores}:{}),commits:retainMobileCapabilities(retainPinnedMobileSources(source.commits,prior?.commits??[],this.deliveryPins(),prior?.headSha),prior?.commits??[])};
           for(const summary of source.hostProducers??[]){const key='host-producers-'+summary.platform,previous=await tx.get<{observedAt:number}>(key);if(!previous||previous.observedAt<=summary.observedAt)updates[key]=summary;}
           if(Object.keys(updates).length)await tx.put(updates);
         });
@@ -1516,7 +1563,7 @@ export class PipelineState {
             // a GitHub credential only changes dispatch for desktop candidates.
             job=this.firstQueued(j=>j.action==='reconcile'&&!j.listenerInspectionOnly&&j.reconciliationTargetAction==='build'&&j.deploymentTarget==='host-controller'&&j.state==='queued'&&matchesPlatform(j)&&(nativePlatform==='win'?this.nativeWindowsDesktopQualified:this.nativeMacDesktopQualified)&&!buildFenced(j));
             if(!job)job=this.firstQueued(j=>j.action==='reconcile'&&j.reconciliationTargetAction==='resource-release'&&isDownloadResource(j.resourceId)&&j.state==='queued'&&matchesPlatform(j)&&!buildFenced(j));
-            if(!job)job=this.firstQueued(j=>j.action==='resource-release'&&!j.listenerUpdateOnly&&j.state==='queued'&&matchesPlatform(j)&&!this.policies.blocking(j)&&(!j.listenerUpdateOnly||!this.listenerBusy(j))&&!buildFenced(j));
+            if(!job)job=this.firstQueued(j=>j.action==='resource-release'&&!j.listenerUpdateOnly&&j.state==='queued'&&matchesPlatform(j)&&!this.cdBlocking(j)&&!this.policies.blocking(j)&&(!j.listenerUpdateOnly||!this.listenerBusy(j))&&!buildFenced(j));
             if(!job){
               job=this.firstQueued(j=>j.action==='build'&&j.state==='queued'&&matchesPlatform(j)&&!this.cdBlocking(j)&&!buildFenced(j)&&(!this.env.PIPELINE_GITHUB_TOKEN||this.independentMacArtifact(j,nativeBuild)||this.qualifiedWindowsGuestShell(j,nativeBuild)||j.actor==='pipeline-cd'&&j.deploymentTarget==='guest-desktop'&&['managed-shell','managed-runtime'].includes(j.buildMode??'')||j.deploymentTarget==='host-controller'&&j.hostProducerAdmission!==undefined&&j.hostProducerRecipeId!==undefined));
               // GitHub-owned desktop builds still require an exact ID. Return
@@ -1532,7 +1579,7 @@ export class PipelineState {
         this.assertContinuationParent(job);
         if(job.listenerInspectionOnly)this.listenerInspectionStage(this.read(job.targetJobId!),job.expectedUpdatedAt!);
         if(job.listenerUpdateOnly&&this.listenerBusy(job))return Response.json({job:null});
-        if(job.action==='resource-release'){if(isDownloadResource(job.resourceId)&&!this.qualifiedDownloadCaller(job.resourceId,nativeBuild))throw new Conflict('Original qualified native download build socket required');const blocked=this.policies.blocking(job);if(blocked)throw new Conflict(blocked);}
+        if(job.action==='resource-release'){if(isDownloadResource(job.resourceId)&&!this.qualifiedDownloadCaller(job.resourceId,nativeBuild))throw new Conflict('Original qualified native download build socket required');const blocked=this.policies.blocking(job)??this.cdBlocking(job);if(blocked)throw new Conflict(blocked);}
         job.state = 'running'; job.lease = crypto.randomUUID(); job.leaseExpiresAt = Date.now() + 90_000; this.save(job);
         return Response.json({ job });
       }

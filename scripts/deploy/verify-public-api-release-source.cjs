@@ -17,6 +17,23 @@ async function verifyReleaseSource(repoRoot, env = process.env) {
   if (fs.realpathSync(git(['rev-parse', '--show-toplevel'])) !== fs.realpathSync(repoRoot)) {
     throw new Error('Public API release blocked: release Git root does not match this checkout.');
   }
+  let pipelineSource;
+  if (env.AGLIT_PIPELINE_RELEASE_AUTHORIZATION !== undefined) {
+    if (env.AGLIT_PIPELINE_RELEASE_AUTHORIZATION !== process.env.AGLIT_PIPELINE_RELEASE_AUTHORIZATION) {
+      throw new Error('Public API release blocked: Pipeline authorization environment differs.');
+    }
+    const authorization = await require('./pipeline-release-authorize.cjs').authorizePipelineRelease();
+    if (authorization?.authorized !== true || authorization.flowId !== 'public-api' ||
+        authorization.resourceId !== 'public-worker' || authorization.listenerUpdateOnly === true ||
+        !/^[a-f0-9]{40}$/.test(authorization.sourceSha || '') ||
+        authorization.sourceSha !== env.AGLIT_DEPLOY_SOURCE_REVISION ||
+        !env.AGLIT_PIPELINE_RESOURCE_JOB_ID || authorization.jobId !== env.AGLIT_PIPELINE_RESOURCE_JOB_ID ||
+        packageCdSource !== undefined && packageCdSource !== authorization.sourceSha) {
+      throw new Error('Public API release blocked: exact authenticated Pipeline Worker source required.');
+    }
+    pipelineSource = authorization.sourceSha;
+  }
+  const frozenSource = pipelineSource ?? packageCdSource;
   const remoteMaster = () => {
     const match = /^([a-f0-9]{40})\trefs\/heads\/master$/.exec(
       git(['ls-remote', '--exit-code', 'origin', 'refs/heads/master'])
@@ -28,17 +45,17 @@ async function verifyReleaseSource(repoRoot, env = process.env) {
   // authoritative object, without updating those refs or writing FETCH_HEAD.
   const integrated = remoteMaster();
   git(['fetch', '--quiet', '--no-write-fetch-head', '--no-tags', '--refmap=', 'origin', integrated]);
-  if (packageCdSource === undefined && remoteMaster() !== integrated) {
+  if (frozenSource === undefined && remoteMaster() !== integrated) {
     throw new Error('Public API release blocked: remote master changed during source verification.');
   }
   const revision = git(['rev-parse', 'HEAD']);
   if (git(['status', '--porcelain', '--untracked-files=normal'])) {
     throw new Error('Public API release blocked: release requires a clean source checkout.');
   }
-  if (packageCdSource !== undefined && revision !== packageCdSource) {
-    throw new Error('Public API release blocked: package CD source commit differs from checkout HEAD.');
+  if (frozenSource !== undefined && revision !== frozenSource) {
+    throw new Error('Public API release blocked: admitted source commit differs from checkout HEAD.');
   }
-  if (packageCdSource === undefined) {
+  if (frozenSource === undefined) {
     if (revision !== integrated) {
       throw new Error('Public API release blocked: manual releases require exact current origin/master.');
     }
@@ -47,7 +64,7 @@ async function verifyReleaseSource(repoRoot, env = process.env) {
       // A queue revision stays frozen while newer integrated commits land.
       git(['merge-base', '--is-ancestor', revision, integrated]);
     } catch {
-      throw new Error('Public API release blocked: package CD source is not integrated in origin/master.');
+      throw new Error('Public API release blocked: admitted queue source is not integrated in origin/master.');
     }
   }
   return revision;

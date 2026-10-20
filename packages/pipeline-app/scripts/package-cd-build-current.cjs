@@ -47,12 +47,17 @@ function paths(config, target, request) {
   const root = path.join(config.stateDirectory, 'build-attempts', target.id, request.requestId);
   return {root, directory:path.join(root,'source'), stateFile:path.join(root,'state.json')};
 }
+// A superseded intent is terminal; only the separate automatic queue continues
+// in its isolated checkout, with the retained failure still untouched.
+const continuesQueue = record => Boolean(record && ['active','completed','superseded'].includes(record.status));
 function status(record) {
   const request = parsePackageCdBuildRequest(record.request_bytes);
-  return parsePackageCdBuildStatus({requestId:request.requestId,status:record.status,sourceCommit:request.buildSourceCommit,requestedAt:request.requestedAt,...(record.reason ? {reason:record.reason} : {})});
+  if(record.status === 'superseded' && record.reason !== 'source-changed')throw Error('Invalid superseded build outcome');
+  return parsePackageCdBuildStatus({requestId:request.requestId,status:record.status === 'superseded' ? 'blocked' : record.status,sourceCommit:request.buildSourceCommit,requestedAt:request.requestedAt,...(record.reason ? {reason:record.reason} : {})});
 }
-function originalBytes(config,target) {
-  const file=originalFile(config,target), before=fs.lstatSync(file);
+const originalBytes = (config,target) => privateStateBytes(originalFile(config,target));
+function privateStateBytes(file) {
+  const before=fs.lstatSync(file);
   if(!before.isFile()||before.isSymbolicLink()||before.nlink!==1||before.uid!==process.getuid()||before.mode&0o077||before.size>1048576||fs.realpathSync(file)!==file)throw Error('Retained state custody unavailable');
   const fd=fs.openSync(file,fs.constants.O_RDONLY|(fs.constants.O_NOFOLLOW||0));
   try {
@@ -97,6 +102,10 @@ function createBuildJournal(stateDirectory, readOnly = false) {
       return get.get(request.targetId);
     },
     finish(targetId, phase, reason) { database.prepare('UPDATE attempts SET status = ?, reason = ? WHERE target_id = ?').run(phase,reason ?? null,targetId); },
+    supersede(targetId, requestId) {
+      const changed=database.prepare("UPDATE attempts SET status = 'superseded', reason = 'source-changed' WHERE target_id = ? AND request_id = ? AND status = 'active'").run(targetId,requestId);
+      if(changed.changes !== 1)throw Error('Original active build intent changed before supersession');
+    },
     close() { database.close(); },
   };
 }
@@ -106,8 +115,8 @@ function context(config, target, journal) {
   const request = parsePackageCdBuildRequest(record.request_bytes);
   if (!request || request.targetId !== target.id) throw Error('Original new-build binding unavailable');
   const attempt = paths(config,target,request);
-  return {target:['active','completed'].includes(record.status) ? {...target,directory:attempt.directory,...(target.package === 'packages/public-api' ? {buildScript:'build'} : {})} : target,
-    stateFile:['active','completed'].includes(record.status) ? attempt.stateFile : originalFile(config,target), record, request,
+  return {target:continuesQueue(record) ? {...target,directory:attempt.directory,...(target.package === 'packages/public-api' ? {buildScript:'build'} : {})} : target,
+    stateFile:continuesQueue(record) ? attempt.stateFile : originalFile(config,target), record, request,
     buildCurrent:status(record), retainedFailure:parseRetainedFailure(JSON.parse(record.retained_failure))};
 }
 function writeExclusive(file, value) {
@@ -173,18 +182,43 @@ async function admitBuild({config,target,request,journal,signature,recoveryJourn
   } catch (error) { journal.finish(target.id,'blocked',error.nativeClosureUnconfirmed ? 'interrupted' : error.buildReason === 'source-changed' ? 'source-changed' : 'preparation-failed'); }
 }
 /** A preparing outcome after process loss is never rerun or replaced. */
-function reconcileBuild(target,journal) {
-  if (journal.get(target.id)?.status === 'preparing') journal.finish(target.id,'blocked','interrupted');
+function reconcileBuild(config,target,journal,signature) {
+  const current=context(config,target,journal);
+  if (current.record?.status === 'preparing') journal.finish(target.id,'blocked','interrupted');
+  else if(current.record?.status === 'active' && fs.existsSync(current.stateFile) && JSON.parse(privateStateBytes(current.stateFile)).supersededRelease !== undefined)
+    supersedeBuild(config,target,journal,signature);
 }
 function assertActive(config,target,journal,signature) {
   const current = context(config,target,journal), record=current.record;
-  if (!record || !['active','completed'].includes(record.status)) return current;
+  if (!continuesQueue(record)) return current;
   ownedRepository(target.directory);
   if (record.retained_files !== retainedFiles(target) || record.signature !== signature || digest(originalBytes(config,target)) !== record.original_digest) throw Error('Retained occurrence or build configuration changed');
   if (git(target.directory,['rev-parse','HEAD']) !== current.request.sourceCommit) throw Error('Retained source checkout changed');
   if (record.status === 'active' && git(current.target.directory,['rev-parse','HEAD']) !== current.request.buildSourceCommit) throw Error('Admitted build source changed');
+  if(record.status === 'superseded') {
+    const state=JSON.parse(privateStateBytes(current.stateFile));
+    if(state.sha === current.request.buildSourceCommit && (state.phase !== 'idle' || typeof state.supersededRelease !== 'string'))throw Error('Closed superseded build state unavailable');
+  }
   const reason=nativeActivityObservation(target.directory);
   if (reason) throw Error('Retained occurrence native activity is not confirmed quiescent');
   return current;
 }
-module.exports={supported,observeMaster,createBuildJournal,context,admitBuild,reconcileBuild,assertActive};
+function supersedeBuild(config,target,journal,signature) {
+  const current=assertActive(config,target,journal,signature);
+  if(current.record?.status !== 'active')return;
+  const state=JSON.parse(privateStateBytes(current.stateFile)), archiveName=state.supersededRelease;
+  if(typeof archiveName !== 'string' || !new RegExp('^'+target.id+'-'+current.request.buildSourceCommit+'-[a-f0-9-]{36}\\.json$').test(archiveName))throw Error('Closed fresh-build supersession unavailable');
+  const archive=JSON.parse(privateStateBytes(path.join(config.stateDirectory,'superseded',archiveName)));
+  if(archive.sha !== current.request.buildSourceCommit || archive.phase !== 'superseded' || archive.commandClosed !== true ||
+    !/^[a-f0-9]{40}$/.test(archive.supersededBy || '') || archive.supersededBy === archive.sha || !target.stages.includes(archive.pendingStage))throw Error('Original fresh-build supersession differs');
+  const expected={...archive,phase:'idle',checkedAt:archive.supersededAt,supersededRelease:archiveName};
+  for(const key of ['pendingStage','supersededBy','supersededAt','commandClosed','observedSha','stage','error'])delete expected[key];
+  // Recovery reporting may settle independently after a journal interruption;
+  // it does not alter the closed release or grant another command admission.
+  const actual={...state};delete actual.recovery;delete expected.recovery;
+  if(JSON.stringify(actual) !== JSON.stringify(expected))throw Error('Closed fresh-build state changed before supersession');
+  // The matching private archive proves this exact occurrence's child closed.
+  // A crash before this transaction is reconciled from those same fixed bytes.
+  journal.supersede(target.id,current.request.requestId);
+}
+module.exports={supported,observeMaster,createBuildJournal,context,admitBuild,reconcileBuild,assertActive,continuesQueue,supersedeBuild};

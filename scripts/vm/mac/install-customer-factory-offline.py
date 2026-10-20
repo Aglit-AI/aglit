@@ -249,7 +249,7 @@ def queues(custody, owner):
         heavy_pid = int(os.environ.get("AGLIT_HEAVY_DEPLOY_LEASE_OWNER_PID", "0"))
         require(heavy_pid in ancestors, "queue")
         wrapper(custody, heavy_pid, "scripts/deploy/with-heavy-deploy-lease.js")
-        root = os.path.realpath(Path(os.environ.get("AGLIT_DEPLOY_WORK_DIR") or
+        root = os.path.realpath(os.environ.get("AGLIT_HEAVY_DEPLOY_LOCK_ROOT") or Path(os.environ.get("AGLIT_DEPLOY_WORK_DIR") or
                                str(Path(pwd.getpwuid(owner).pw_dir) / ".aglit-ai/deploy/aglit-ai")) / ".deploy-locks")
         heavy = object_json(read(custody.hold(Path(root) / "build.lease/owner.json", maximum=65536), 65536))
         require(heavy.get("pid") == heavy_pid and heavy.get("family") == "build", "queue")

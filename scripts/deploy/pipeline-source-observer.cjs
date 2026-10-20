@@ -37,7 +37,13 @@ function createSourceObserver({config,buildPlatform,api,mobileSourceSha,sourceMe
       truncated=paths.length>2000;
       if(truncated)paths=[];
      }
-     const report={action:'cd-report',baseSha:cursor.headSha,headSha:source.headSha,checkedAt:Date.now(),paths,truncated};
+     const comparisons=[];
+     if(cursor.deliverySourcePinsSupported===true){
+      const baselines=cursor.deliveryBaselines;
+      if(!Array.isArray(baselines)||baselines.length>12||baselines.some(b=>!b||typeof b.scope!=='string'||!/^[a-f0-9]{40}$/.test(b.sourceCommit)))throw Error('Invalid verified delivery baselines');
+      for(const baseSha of new Set(baselines.map(b=>b.sourceCommit))){const net=baseSha===source.headSha?[]:await completeGitPaths(config,baseSha,source.headSha,head.commit.tree.sha);if(net.length>2000)throw Error('Incomplete net delivery comparison');comparisons.push({baseSha,paths:net});}
+     }
+     const report={action:'cd-report',baseSha:cursor.headSha,headSha:source.headSha,checkedAt:Date.now(),paths,truncated,...(cursor.deliverySourcePinsSupported===true?{comparisons}:{})};
      if(Buffer.byteLength(JSON.stringify(report),'utf8')>127000)throw Error('Complete Git comparison exceeds runner payload bound');
      await api(report);
     }
@@ -54,7 +60,8 @@ function createSourceObserver({config,buildPlatform,api,mobileSourceSha,sourceMe
    const pins=buildPlatform==='mac'?(cursor?.mobileSourceShas??[]):[];
    if(!Array.isArray(pins)||pins.length>2||pins.some(sha=>typeof sha!=='string'||!/^[a-f0-9]{40}$/.test(sha)))throw Error('Invalid mobile CD source pins');
    const downloadPins=cursor?.customerDownloadProducerSupported===true?(cursor.downloadSourceShas??[]):[];
-   const verifiedCommits=require('./pipeline-mobile-source-history.cjs').verifiedMobileHistory(latest,[...pins,...(mobileSourceSha?[mobileSourceSha]:[])],github,downloadPins);
+   const deliveryPins=cursor?.deliverySourcePinsSupported===true?cursor.deliverySourceShas:[];
+   const verifiedCommits=require('./pipeline-mobile-source-history.cjs').verifiedMobileHistory(latest,[...pins,...(mobileSourceSha?[mobileSourceSha]:[])],github,downloadPins,deliveryPins);
    const commits=verifiedCommits.map(c=>({sha:c.sha,message:c.commit.message.split('\n')[0].slice(0,500),committedAt:c.commit.committer.date,url:c.html_url}));
    const mobileSource=mobileSourceSha?commits.find(c=>c.sha===mobileSourceSha):commits[0];
    if(!mobileSource)throw Error('Selected mobile source is outside the verified master history');
@@ -102,8 +109,11 @@ function createSourceObserver({config,buildPlatform,api,mobileSourceSha,sourceMe
     }).filter(p=>p.platform===buildPlatform);
     if(!['mac','win'].includes(buildPlatform))throw Error('Native host producer observation required');
     if(admissionSupported&&config.hostControllerProducerRecipes!==undefined){
-      const head=verifiedCommits[0];
-      if(head?.sha!==source.headSha||typeof head?.commit?.tree?.sha!=='string'||!/^[a-f0-9]{40}$/.test(head.commit.tree.sha))throw Error('Verified canonical master tree unavailable');
+      const hostSources=cursor?.deliverySourcePinsSupported===true?cursor.hostSources:[];
+      if(!Array.isArray(hostSources)||hostSources.length>2||hostSources.some(p=>!p||!['mac','win'].includes(p.platform)||!/^[a-f0-9]{40}$/.test(p.sourceCommit))||new Set(hostSources.map(p=>p.platform)).size!==hostSources.length)throw Error('Bounded host delivery sources required');
+      const sourceSha=hostSources.find(p=>p.platform===buildPlatform)?.sourceCommit??source.headSha;
+      const head=verifiedCommits.find(c=>c.sha===sourceSha);
+      if(head?.sha!==sourceSha||typeof head?.commit?.tree?.sha!=='string'||!/^[a-f0-9]{40}$/.test(head.commit.tree.sha))throw Error('Verified canonical master tree unavailable');
       producers.push(...await require('./pipeline-host-producer-admission.cjs').observeAdmissions({config,platform:buildPlatform,sourceCommit:head.sha,sourceTree:head.commit.tree.sha}));
     }
     if(producers.length>100)throw Error('Host producer observation bound reached');
