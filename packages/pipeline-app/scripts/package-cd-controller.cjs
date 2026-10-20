@@ -46,6 +46,8 @@ function read(file) { return JSON.parse(bytes(file)); }
 function exclusive(file, value) {
   const fd = fs.openSync(file, 'wx', 0o600);
   try { fs.writeFileSync(fd, JSON.stringify(value) + '\n'); fs.fsyncSync(fd); } finally { fs.closeSync(fd); }
+  const parent = fs.openSync(path.dirname(file), fs.constants.O_RDONLY);
+  try { fs.fsyncSync(parent); } finally { fs.closeSync(parent); }
 }
 function replace(file, value) {
   const temporary = file + '.' + randomUUID() + '.tmp';
@@ -175,6 +177,8 @@ async function prepare({ config, configPath, pool, repo, sourceCommit, configSha
   return selected;
 }
 async function prepareCommand(requestFile) {
+  let step = 'request-binding';
+  try {
   const record = read(requestFile), config = JSON.parse(bytes(record.configPath, 1024 * 1024, false));
   const pool = path.join(config.stateDirectory, 'controllers'), home = path.join(pool, 'generations', record.id), repo = repository(config);
   canonical({ config, configPath: record.configPath, args: ['--config', record.configPath], entryScript: script }, false);
@@ -182,6 +186,7 @@ async function prepareCommand(requestFile) {
   if (requestFile !== path.join(home, 'prepare.json') || record.version !== 1 || !uuid.test(record.id || '') || record.hostname !== os.hostname() || record.uid !== process.getuid() ||
       !sha.test(record.sourceCommit || '') || record.configSha256 !== digest(bytes(record.configPath, 1024 * 1024, false)) ||
       record.repository !== repo.directory || record.common !== repo.common || record.launcherBirth !== birth(record.launcherPid) || !Number.isSafeInteger(record.createdAt) || record.createdAt > Date.now()) throw Error('Original controller preparation binding required');
+  step = 'native-lease';
   const owner = JSON.parse(bytes(path.join(globalRoot, 'build.lease/owner.json'), 16384, false)), ownerPid = Number(process.env.AGLIT_HEAVY_DEPLOY_LEASE_OWNER_PID);
   if (process.env.AGLIT_HEAVY_DEPLOY_LOCK_ROOT !== globalRoot || ownerPid !== process.ppid || owner.pid !== ownerPid || owner.label !== 'package-cd-controller-update' ||
       owner.family !== 'build' || owner.hostname !== os.hostname() || owner.cwd !== root || !Number.isFinite(Date.parse(owner.startedAt)) || Date.parse(owner.startedAt) < record.createdAt) throw Error('Actual original controller preparation lease required');
@@ -192,16 +197,21 @@ async function prepareCommand(requestFile) {
   const capacity = storage.configuration(config.targets[0].directory, config.stateDirectory);
   // Fetch only this observed integrated commit, under the real global lease and
   // the same native capacity/watch protocol as every package command.
+  step = 'git-fetch';
   await storage.run('git', ['-c', 'core.commitGraph=false', 'fetch', '--no-tags', '--no-auto-maintenance', '--no-recurse-submodules', 'origin', record.sourceCommit], { cwd: repo.directory, stdio: 'ignore', shell: false, env: gitEnv() }, capacity);
+  step = 'integrated-source';
   if (git(repo.directory, ['rev-parse', 'FETCH_HEAD']) !== record.sourceCommit || await master(repo) !== record.sourceCommit) throw Error('Observed integrated controller source changed');
   if (record.previous) ancestor(repo, record.previous, record.sourceCommit);
   const source = path.join(home, 'source'), included = materialize.filter(name => git(repo.directory, ['ls-tree', record.sourceCommit, '--', name]));
   const argv = [path.join(root, 'scripts/dev/create-task-worktree.py'), source, '--repo', repo.directory, '--branch', 'codex/package-cd-controller-' + record.id, '--base', record.sourceCommit];
   for (const name of included) argv.push('--include', name);
+  step = 'source-worktree';
   await storage.run('/usr/bin/python3', argv, { cwd: repo.directory, stdio: 'ignore', shell: false, env: gitEnv() }, capacity);
+  step = 'source-readback';
   const ready = { ...record, directory: source, closureSha256: closureHash(repo, record.sourceCommit) };
   generation(ready, pool, repo);
   exclusive(path.join(home, 'ready.json'), ready);
+  } catch { throw Error('Package CD controller source preparation held at ' + step + '.'); }
 }
 async function status(config, publishStatus) {
   if (typeof publishStatus !== 'function') return;
@@ -218,26 +228,37 @@ async function runController(options) {
   const { config, configPath, args, entryScript, publishStatus, shouldStop = () => false } = options;
   const binding = canonical({ config, configPath, args, entryScript }, false);
   assertNoInheritedLease();
-  let launcher, requestDrain, stopping = false;
+  let launcher, requestDrain, stopping = false, step = 'native-capacity';
   const stop = () => { stopping = true; requestDrain?.(); };
   process.on('SIGTERM', stop); process.on('SIGINT', stop);
   try {
     storage.assertCapacity(storage.configuration(config.targets[0].directory, config.stateDirectory));
     fs.mkdirSync(config.stateDirectory, { recursive: true, mode: 0o700 }); directory(config.stateDirectory);
+    step = 'launcher-custody';
     const pool = path.join(config.stateDirectory, 'controllers'); fs.mkdirSync(pool, { mode: 0o700, recursive: true }); directory(pool);
     launcher = lock(path.join(pool, 'launcher.sqlite'));
     if (!launcher) return { exitCode: 0 };
     const activeFile = path.join(pool, 'active.json'), selectedFile = path.join(pool, 'selected.json');
     if (!absent(activeFile)) throw Error('Prior controller custody remains unresolved');
+    step = 'repository-binding';
     const repo = repository(config), launcherBirth = birth(process.pid);
     let selected = absent(selectedFile) ? undefined : generation(read(selectedFile), pool, repo);
     const stopped = () => stopping || shouldStop();
     do {
       if (stopped()) return { exitCode: 0 };
+      step = 'source-observation';
       let observed;
       try { observed = await master(repo); }
       catch { if (!selected) throw Error('Integrated controller source unavailable'); }
-      if (!selected || observed && observed !== selected.sourceCommit) {
+      let needsPreparation = !selected;
+      if (selected && observed && observed !== selected.sourceCommit) {
+        try {
+          ancestor(repo, selected.sourceCommit, observed);
+          needsPreparation = closureHash(repo, observed) !== selected.closureSha256;
+        } catch { needsPreparation = true; }
+      }
+      if (needsPreparation) {
+        step = 'source-preparation';
         const singleton = lock(path.join(config.stateDirectory, 'runner-lock.sqlite'));
         if (!singleton) return { exitCode: 0 };
         try {
@@ -249,6 +270,7 @@ async function runController(options) {
       if (stopped()) return { exitCode: 0 };
       if (digest(bytes(configPath, 1024 * 1024, false)) !== binding.configSha256) throw Error('Original controller configuration changed');
       generation(selected, pool, repo);
+      step = 'controller-start';
       const secret = randomBytes(32).toString('hex'), record = { ...selected, configPath, configSha256: binding.configSha256,
         launcherPid: process.pid, launcherBirth, node: process.execPath, secretSha256: digest(secret) };
       exclusive(activeFile, record);
@@ -280,6 +302,7 @@ async function runController(options) {
         }
         await closed;
         requestDrain = undefined;
+        step = 'controller-closure';
         const singleton = lock(path.join(config.stateDirectory, 'runner-lock.sqlite'));
         if (!singleton) throw Error('Controller singleton closure remains unresolved');
         try {
@@ -291,8 +314,9 @@ async function runController(options) {
       // Only a positively closed old controller can admit another generation.
     } while (true);
   } catch (error) {
-    console.error(error.capacityReason ? 'Package CD controller waiting for native capacity.' : 'Package CD controller update held; preserving its selected generation.');
-    await status(config, publishStatus);
+    console.error(error.capacityReason ? 'Package CD controller waiting for native capacity.' : 'Package CD controller update held at ' + step + '; preserving its selected generation.');
+    try { await status(config, publishStatus); }
+    catch { console.error('Package CD controller status unavailable; no new work admitted.'); }
     return { exitCode: error.capacityReason ? 0 : 1 };
   } finally {
     requestDrain = undefined;
@@ -303,6 +327,9 @@ async function runController(options) {
 if (require.main === module) {
   const args = process.argv.slice(2);
   if (args.length !== 2 || args[0] !== '--prepare' || !path.isAbsolute(args[1])) { console.error('Invalid internal controller preparation invocation'); process.exitCode = 1; }
-  else prepareCommand(args[1]).catch(() => { console.error('Package CD controller source preparation held.'); process.exitCode = 1; });
+  else prepareCommand(args[1]).catch(error => {
+    const message = /^Package CD controller source preparation held at (?:request-binding|native-lease|git-fetch|integrated-source|source-worktree|source-readback)\.$/.test(error.message || '') ? error.message : 'Package CD controller source preparation held.';
+    console.error(message); process.exitCode = 1;
+  });
 }
 module.exports = { runController, validateInvocation };

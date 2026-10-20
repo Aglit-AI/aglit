@@ -11,8 +11,11 @@ durable Public API repository. It creates a source-only sparse worktree with
 and native guest/original-host capacity guards. It copies no dependencies,
 credentials, retained target state, artifact receipts or operator configuration.
 The selected source is persisted before the controller starts, and a later
-generation must descend from it. A fetch or preparation failure retains the
-selection and refreshes read-only status under the existing runner singleton.
+generation must descend from it. Available local objects let an identical
+controller closure reuse the selection across unrelated merges. A fetch or
+preparation failure retains the selection and refreshes read-only status under
+the existing runner singleton; logs identify a fixed preparation step without
+printing configuration, credentials or native paths.
 
 One private launcher SQLite lease admits one direct controller child. Its
 `--controller-generation` argument and private environment secret bind that
