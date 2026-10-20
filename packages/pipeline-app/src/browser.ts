@@ -91,7 +91,23 @@ export function pipelineBrowser(cleanupCompleted: PipelineCleanupCompleted, inde
     if(!targets.length&&currentReport)append(root,element('p','No package queue target is reported for this page.','muted'));
     for(const target of targets){
       const row=element('article',undefined,'resource'),cd=currentCd(target.packageName,target.id);
-      append(row,element('strong',target.packageName),statusBadge(cd.label,'status '+cd.className),element('p',(fresh?'':'Last reported · ')+target.phase+(target.stage?' · '+target.stage:'')),element('p','Source · '+(target.sourceCommit?.slice(0,12)||'Unknown')+' · Last deployed · '+(target.deployedCommit?.slice(0,12)||'Unknown'),'mono'));
+      const activePhase=fresh&&(target.phase==='building'||target.phase==='deploying')?target.phase:null;
+      const phaseLabel=activePhase==='building'?'Building':activePhase==='deploying'?'Releasing':target.phase;
+      append(row,element('strong',target.packageName),statusBadge(cd.label,'status '+cd.className),element('p',(fresh?'':'Last reported · ')+phaseLabel+(target.stage?' · '+target.stage:'')),element('p','Source · '+(target.sourceCommit?.slice(0,12)||'Unknown')+' · Last deployed · '+(target.deployedCommit?.slice(0,12)||'Unknown'),'mono'));
+      if(target.stages?.length){
+        const progress=element('div',undefined,'cd-stage-progress');progress.setAttribute('role','group');progress.setAttribute('aria-label','Release stages');
+        for(const stage of target.stages){
+          const active=activePhase&&target.stage===stage,complete=target.completedStages.includes(stage);
+          const current=target.stage===stage;
+          const stageState=active?phaseLabel:current&&target.phase==='ready'?'Ready':current&&target.phase==='paused'?'Paused':current&&target.phase==='waiting'?'Waiting for runner':current&&target.phase==='build-failed'?'Build failed':current&&target.phase==='attention'?'Needs attention':complete?'Complete':'Waiting';
+          const stageRow=element('div',undefined,'cd-stage'+(active?' is-active '+activePhase:complete?' is-complete':''));
+          const marker=element('span',undefined,'cd-stage-marker');marker.setAttribute('aria-hidden','true');
+          const label=stage==='default'?'Deployment':stage;
+          append(stageRow,marker,element('span',label,'cd-stage-name'),element('span',stageState,'cd-stage-state'));
+          append(progress,stageRow);
+        }
+        append(row,progress);
+      }
       if(target.completedAt)append(row,element('small','Last deployment completed '+new Date(target.completedAt).toLocaleString()));
       for(const stage of target.stages||[]){
         const setting=currentGates.find(gate=>gate.targetId===target.id&&gate.stage===stage),value=setting?.value,observed=target.gateObservations?.find(gate=>gate.stage===stage);
