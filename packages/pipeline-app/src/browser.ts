@@ -118,7 +118,7 @@ export function pipelineBrowser(pageRoutes: PipelinePageRoute[], management: typ
       append(article, links, element('small', 'Build platforms: ' + plan.platforms.join(' + ') + ' · Both platforms required.'));
       const workflow = element('div', undefined, 'release-workflow');
       for (const [position, stage] of plan.stages.slice(index * 2, index * 2 + 2).entries()) {
-        if (position) append(workflow, element('span', '→', 'stage-arrow'));
+        if (position) append(workflow, element('span', '↓', 'stage-arrow'));
         append(workflow, stageCard(stage.label, 'Required', ''));
       }
       append(article, workflow); append(detail, article);
@@ -190,7 +190,7 @@ export function pipelineBrowser(pageRoutes: PipelinePageRoute[], management: typ
     const workflow = element('div', undefined, 'release-workflow');
     const current = fresh(), building = current && target.phase === 'building';
     const built = ['ready', 'deploying', 'paused', 'waiting', 'attention'].includes(target.phase) || target.phase === 'idle' && Boolean(target.deployedCommit);
-    append(workflow, stageCard('Source', current ? target.sourceCommit ? 'Ready' : 'Not reported' : 'Unknown', short(target.sourceCommit)), element('span', '→', 'stage-arrow'));
+    append(workflow, stageCard('Source', current ? target.sourceCommit ? 'Ready' : 'Not reported' : 'Unknown', short(target.sourceCommit)), element('span', '↓', 'stage-arrow'));
     append(workflow, stageCard('Build', !current ? 'Unknown' : building ? 'Building' : target.phase === 'build-failed' ? 'Failed' : built ? 'Built' : 'Waiting', target.startedAt ? 'Started ' + date(target.startedAt) : '', building));
     for (const stage of target.stages || []) {
       const status = stageStatus(target, stage);
@@ -200,7 +200,7 @@ export function pipelineBrowser(pageRoutes: PipelinePageRoute[], management: typ
       const cd = element('span', enabled === true ? 'Continuous Deployment' : enabled === false ? 'Continuous Deployment paused' : 'Continuous Deployment unknown', 'cd-badge stage-cd ' + (enabled === true ? 'good' : enabled === false ? 'blocked' : ''));
       cd.title = enabled === true ? 'Automatic deployment progression is enabled for this stage.' : enabled === false ? 'Automatic deployment progression is paused for this stage.' : 'Refresh to read the current deployment progression setting.';
       append(card, cd);
-      append(workflow, element('span', '→', 'stage-arrow'), card);
+      append(workflow, element('span', '↓', 'stage-arrow'), card);
     }
     append(article, workflow);
     for (const stage of target.stages || []) append(article, renderGate(target, stage));
