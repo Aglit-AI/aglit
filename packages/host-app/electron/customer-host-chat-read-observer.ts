@@ -2,22 +2,24 @@ import fs from 'node:fs';
 import path from 'node:path';
 import {performance} from 'node:perf_hooks';
 
-const stages = ['prepare','prepared','ticket-begin','ticket-ready','qualify','qualified','http-headers','http-end','sender-check','sender-ready','complete','continuity','body-scope','scope-check','ipc-result','failed'] as const;
+const stages = ['observer-start','capability-query','scope-query','ingress','admission-check','admitted','prepare','prepared','ticket-begin','ticket-ready','qualify','qualified','http-headers','http-end','sender-check','sender-ready','complete','continuity','body-scope','scope-check','ipc-result','failed'] as const;
 const reasons = ['none','admission-failed','unqualified-connection','identity-unavailable','connection-changed','invalid-identity','continuity-changed','invalid-json','invalid-body-scope','sender-rejected','response-limit','request-error','response-error','request-timeout','post-response-failed','scope-changed'] as const;
 type Stage = typeof stages[number];
 type Reason = typeof reasons[number];
-type Facts = {status?:number;bodyBytes?:number;sameConnection?:boolean;sameHeldConnection?:boolean;sameEpoch?:boolean;sameNamespace?:boolean;sameIdentity?:boolean};
+type Facts = {status?:number;bodyBytes?:number;sameConnection?:boolean;sameHeldConnection?:boolean;sameEpoch?:boolean;sameNamespace?:boolean;sameIdentity?:boolean;protectedIntent?:boolean;streaming?:boolean;pendingCount?:number;streamCount?:number;admissionCount?:number;supportReply?:boolean;scopePresent?:boolean};
 type Step = Facts & {stage:Stage;reason:Reason;elapsedMs:number};
 type Record = {kind:'aglit-protected-chat-read-observation-v1';steps:Step[]};
 export type CustomerHostChatReadObservation = {mark(stage:Stage,reason?:Reason,facts?:Facts):void;finish():void};
 const limit = 64 * 1024, maximumSteps = 32, maximumQueued = 16;
-const allowed = new Set(['stage','reason','elapsedMs','status','bodyBytes','sameConnection','sameHeldConnection','sameEpoch','sameNamespace','sameIdentity']);
+const allowed = new Set(['stage','reason','elapsedMs','status','bodyBytes','sameConnection','sameHeldConnection','sameEpoch','sameNamespace','sameIdentity','protectedIntent','streaming','pendingCount','streamCount','admissionCount','supportReply','scopePresent']);
 const validStep = (v:any):v is Step => v && typeof v==='object' && !Array.isArray(v) &&
   Object.keys(v).every(k=>allowed.has(k)) && stages.includes(v.stage) && reasons.includes(v.reason) &&
   Number.isSafeInteger(v.elapsedMs) && v.elapsedMs>=0 && v.elapsedMs<=3600000 &&
   (v.status===undefined || Number.isInteger(v.status)&&v.status>=100&&v.status<=599) &&
   (v.bodyBytes===undefined || Number.isSafeInteger(v.bodyBytes)&&v.bodyBytes>=0&&v.bodyBytes<=67108864) &&
-  ['sameConnection','sameHeldConnection','sameEpoch','sameNamespace','sameIdentity'].every(k=>v[k]===undefined||typeof v[k]==='boolean');
+  ['sameConnection','sameHeldConnection','sameEpoch','sameNamespace','sameIdentity','protectedIntent','streaming','supportReply','scopePresent'].every(k=>v[k]===undefined||typeof v[k]==='boolean') &&
+  ['pendingCount','admissionCount'].every(k=>v[k]===undefined||Number.isInteger(v[k])&&v[k]>=0&&v[k]<=16) &&
+  (v.streamCount===undefined||Number.isInteger(v.streamCount)&&v.streamCount>=0&&v.streamCount<=8);
 const validRecord = (v:any):v is Record => v && Object.keys(v).sort().join(',')==='kind,steps' &&
   v.kind==='aglit-protected-chat-read-observation-v1' && Array.isArray(v.steps) &&
   v.steps.length>0 && v.steps.length<=maximumSteps && v.steps.every(validStep);
