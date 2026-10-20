@@ -229,6 +229,12 @@ def inspect_owned_entry(name, stream, length):
             if proof is None and TECHNICAL_LITERAL_PROVENANCE is not None:
                 proof = TECHNICAL_LITERAL_PROVENANCE.prove(logical, body, found.start(), found.end(),
                                                            category, TARGET_PLATFORM)
+            if proof is None and NPM_PROVENANCE is not None:
+                try:
+                    proof = NPM_PROVENANCE.prove_copied_literal(logical, body, found.start(), found.end(),
+                                                               category, TARGET_PLATFORM)
+                except public_npm.ProofUnavailable:
+                    raise Rejected('public-npm-proof-unavailable') from None
             if proof:
                 ranges.append((found.start(), found.end()))
     digest = scan_stream(io.BytesIO(body), length, public_ranges=ranges)
