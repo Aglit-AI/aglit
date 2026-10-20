@@ -1358,7 +1358,7 @@ export class ChatTool extends ChatInvocationTool {
     const author = await this.resolveAcceptedChatAuthor(agentId, sessionId, context);
     const localOperator = context?.metadata?.localSdkOperator === true && author?.kind === 'agent' && author.id === 'local-sdk-operator';
     if (author?.kind !== 'user' && !localOperator) {
-      if ((!author || author.kind === 'unknown') && await container.resolve(ChatAideAdmissionService).willControl(message, attachments.length > 0, agentId, sessionId))
+      if ((!author || author.kind === 'unknown') && await container.resolve(ChatAideAdmissionService).willControl(agentId, sessionId))
         throw new Error('Substantial chat work requires its authenticated sender; a delivery flag is not identity');
       return null;
     }

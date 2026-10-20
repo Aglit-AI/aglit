@@ -1,7 +1,7 @@
 import { isAuthenticatedLocalSdkRequest } from '../sdk/local-sdk-authorization';
 import { createAuthenticatedUserAuthor } from '../chat/message-sender-context';
 import type { AcceptedChatRequest } from '../task/chat-aide-admission-service';
-import { ChatAideAdmissionService, isOrdinaryChatTurn, isChatControlTurn } from '../task/chat-aide-admission-service';
+import { ChatAideAdmissionService, isChatControlTurn } from '../task/chat-aide-admission-service';
 /**
  * Voice WebSocket Service
  *
@@ -2941,7 +2941,7 @@ class VoiceWebSocketService {
         reason !== 'complete' &&
         completeness !== 'complete' &&
         (!session.awaitingWakeWord || inGracePeriod);
-      if (shouldQueuePotentialContinuation && isOrdinaryChatTurn(normalizedTranscription, false)) {
+      if (shouldQueuePotentialContinuation && !isChatControlTurn(normalizedTranscription)) {
         try {
           const pendingService = container.resolve(PendingUserMessageService);
           pendingService.queue(chatSessionId, normalizedTranscription);
@@ -4272,7 +4272,7 @@ class VoiceWebSocketService {
     const sender = input?.author ?? createAuthenticatedUserAuthor(session.authenticatedSenderEmail) ??
       (session.authenticatedLocalSdkOperator ? { kind: 'agent' as const, id: 'local-sdk-operator', role: 'operator', displayName: 'Local SDK operator' } : { kind: 'unknown' as const });
     const spokenRequest = voiceWakeWordService.stripWakeWordPrefix(text, session.wakeWords) || text;
-    if (isReplayRequest(spokenRequest) || !await container.resolve(ChatAideAdmissionService).willControl(spokenRequest, false, agentId, chatSessionId)) return false;
+    if (isReplayRequest(spokenRequest) || !await container.resolve(ChatAideAdmissionService).willControl(agentId, chatSessionId)) return false;
     const messageId = `voice:${session.id}:${randomUUID()}`;
     const clip = session.lastUserAudioAttachment;
     const scopedClip = clip && clip.agentId === agentId && clip.sessionId === chatSessionId &&
@@ -4280,7 +4280,7 @@ class VoiceWebSocketService {
     // A clip is consumed by its own accepted utterance, never by a later route.
     session.lastUserAudioAttachment = undefined;
     const admission = await container.resolve(ChatAideAdmissionService).accept({
-      agentId, sessionId: chatSessionId, messageId, message: isChatControlTurn(spokenRequest) || isOrdinaryChatTurn(spokenRequest, false) ? spokenRequest : text,
+      agentId, sessionId: chatSessionId, messageId, message: spokenRequest,
       attachments: isChatControlTurn(spokenRequest) ? [] : input ? [{ type: 'audio', path: input.path }]
         : scopedClip ? [{ type: 'audio', path: clip.path }] : [],
       sender, ...(sender.kind === 'user' && sender.id ? { requestedByEmail: sender.id } : {}),
