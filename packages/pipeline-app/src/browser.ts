@@ -161,7 +161,8 @@ export function pipelineBrowser(pageRoutes: PipelinePageRoute[], management: typ
     const name = storeId === 'app-store' ? 'App Store' : 'Google Play';
     const box = element('section', undefined, 'workflows lane-workflows'); box.setAttribute('aria-label', name + ' review workflow');
     const heading = element('div', undefined, 'workflow-heading');
-    append(heading, element('h3', 'Current candidate review'), statusBadge(matched && store ? store.state.replace(/-/g, ' ') : 'Unverified'));
+    const candidateStatus = statusBadge(matched && store ? store.state.replace(/-/g, ' ') : 'Unverified'); candidateStatus.classList.add('candidate-review-status');
+    append(heading, element('h3', 'Current candidate review'), candidateStatus);
     append(box, heading);
     if (bound && candidate) append(box, element('p', 'Candidate version ' + candidate.version + ' · Build ' + candidate.build + ' · Source ' + short(candidate.sourceCommit)));
     if (!matched) append(box, element('p', !target || !fresh(target.owner) ? 'Current package status is unavailable.' : !bound ? 'Awaiting exact candidate identity.' : !candidateCurrent ? 'Waiting for the current build outcome.' : !current ? 'A fresh store status check is required.' : 'The latest store build does not match this candidate.'));
@@ -464,7 +465,12 @@ export function pipelineBrowser(pageRoutes: PipelinePageRoute[], management: typ
   function render() {
     const selected = page();
     // Polling still updates observations, but must not replace an active editor.
-    if (selected?.name === 'mobile-app' && detail.contains(document.activeElement) && document.activeElement?.closest('.review-note')) return;
+    if (selected?.name === 'mobile-app' && detail.contains(document.activeElement) && document.activeElement?.closest('.review-note')) {
+      // Preserve the editor without retaining an approval badge across a fresh
+      // report or an expired observation while rendering is deferred.
+      for (const status of detail.querySelectorAll<HTMLElement>('.candidate-review-status')) { status.textContent = 'Unverified'; status.className = 'status candidate-review-status'; }
+      return;
+    }
     list.hidden = Boolean(selected); detail.hidden = !selected;
     title.textContent = selected?.name || 'All Pipelines'; back.hidden = !selected; separator.hidden = !selected;
     description.textContent = selected?.description || ''; description.hidden = !selected?.description;
