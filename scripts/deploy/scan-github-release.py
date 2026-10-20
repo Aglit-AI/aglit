@@ -74,6 +74,7 @@ API_ROUTE_PROVENANCE = None
 TECHNICAL_LITERAL_PROVENANCE = None
 RENDERER_LITERAL_PROVENANCE = None
 PUBLIC_BYTE_RANGES = {}
+PORTABLE_GIT_PROVENANCE = None
 OWNED_SOURCE_PATHS = (
     'packages/desktop-app/api/src/services/tool/shared/tool-git.ts',
     'packages/desktop-app/api/src/remote-access-server.ts',
@@ -210,6 +211,50 @@ def configure_source(source, lock_bytes=None, owned_blobs=None):
     SOURCE_LOCK_BYTES = lock_bytes
     OWNED_SOURCE_PROVENANCE = owned_provenance
 
+
+
+def inspect_portable_git_entry(name, stream, length):
+    # Native qualification remains separate. Only exact source-proven email
+    # intervals in the three reviewed unchanged executables are classified here.
+    global PORTABLE_GIT_PROVENANCE
+    logical = name.removeprefix('Aglit AI.app/')
+    root = 'Contents/Resources/app.asar.unpacked/dist-electron/runtime/git/'
+    names = {root + leaf for leaf in ('bin/git', 'libexec/git-core/git-remote-http',
+                                     'libexec/git-core/git-remote-https')}
+    if TARGET_PLATFORM != 'mac' or logical not in names:
+        return None
+    need(0 < length <= 8 * 1024**2 and count < MAX_ENTRIES
+         and total + length <= MAX_TOTAL, 'inspection-budget')
+    body = stream.read(length + 1)
+    need(type(body) is bytes and len(body) == length, 'entry-size')
+    try:
+        if PORTABLE_GIT_PROVENANCE is None:
+            spec = importlib.util.spec_from_file_location('release_public_portable_git',
+                    pathlib.Path(__file__).with_name('public_portable_git_source_ranges.py'))
+            module = importlib.util.module_from_spec(spec)
+            spec.loader.exec_module(module)
+            PORTABLE_GIT_PROVENANCE = module.Provenance()
+        ranges = PORTABLE_GIT_PROVENANCE.ranges(logical, body, TARGET_PLATFORM)
+    except Exception:
+        raise Rejected('public-portable-git-source-proof') from None
+    # Every non-email rule sees the ORIGINAL bytes and all original encodings,
+    # including findings that cross an email interval. Only then classify the
+    # proven email spans; generic scanner and Windows behavior stay unchanged.
+    carry = b''
+    for start in range(0, length, 1024 * 1024):
+        window = carry + body[start:start + 1024 * 1024]
+        views = private_data_views(window)
+        for index, view in enumerate(views):
+            if any(view == previous for previous in views[:index]):
+                continue
+            for category, pattern in RULES:
+                if category != 'email-address':
+                    need(pattern.search(view) is None, category)
+        carry = window[-4096:]
+    digest = scan_stream(io.BytesIO(body), length, public_ranges=ranges)
+    if ranges:
+        PUBLIC_BYTE_RANGES[(name, length, digest)] = ranges
+    return digest
 
 def inspect_owned_entry(name, stream, length):
     # A Mac ZIP has the one fixed application root; native directory inspection
@@ -494,6 +539,9 @@ def archive_kind(name):
 
 def inspect_entry(name, stream, length, depth, asar_context=None):
     public_path(name)
+    portable_git_digest = inspect_portable_git_entry(name, stream, length)
+    if portable_git_digest is not None:
+        return portable_git_digest
     owned_digest = inspect_owned_entry(name, stream, length)
     if owned_digest is not None:
         return owned_digest
