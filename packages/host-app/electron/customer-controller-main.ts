@@ -1,3 +1,4 @@
+import {startHostReleasePolling} from './customer-host-release-updater';
 import {CUSTOMER_HOST_WINDOW_CSS} from './customer-host-window';
 import { isManagedExistingVmPackage } from './customer-host-package';
 import {createCustomerHostBridgeAudit} from './customer-host-bridge-audit';
@@ -106,6 +107,7 @@ async function startController() {
   let updating = false;
   let closing: Promise<void> | undefined, quitting = false;
   let managedRecovery:ReturnType<typeof createManagedViewerRecovery<Awaited<ReturnType<LocalMacGuestController['start']>>>>|undefined;
+  let releaseUpdates:ReturnType<typeof startHostReleasePolling>|undefined;
   let updateCustody: Awaited<ReturnType<typeof mountCustomerHostUpdateCustody>> | undefined;
   const chatInvalidations=new Set<()=>void>();
   const invalidateChat=()=>{for(const listener of chatInvalidations){try{listener();}catch{/* Presentation cannot interrupt native lifecycle. */}}};
@@ -252,6 +254,7 @@ async function startController() {
     if (failure) throw failure;
   };
   const cleanup = () => closing ??= (async () => {
+    releaseUpdates?.dispose();
     managedRecovery?.cancel();
     await downloadObserver.preflightCleanup();
     await stopOriginal();
@@ -274,6 +277,7 @@ async function startController() {
   Menu.setApplicationMenu(Menu.buildFromTemplate([
     { label: 'Aglit AI', submenu: [{ role: 'about' }, { role: 'separator' }, { role: 'quit' }] },
     { label: 'Mini computer', submenu: [
+      { id:'host-public-update-status',label:'Updates: Not checked',enabled:false },
       { label: 'Show mini computer', click: () => { if (managedWindows) { void openManagedWindows().catch(() => dialog.showErrorBox('Managed desktop unavailable', 'The original mini computer could not be opened.')); return; } if (!window.isDestroyed()) { window.show(); window.focus(); } } },
       { label: 'Open Console', visible: adopted, click: () => { if (!window.isDestroyed()) void showPrimary(false,true); } },
       { label: 'Reconnect mini computer', visible: Boolean(managed), click: () => { if (managed) void stopGuest().then(() => openGuest(managed.options)).catch(() => dialog.showErrorBox('Managed desktop unavailable', 'The original managed mini computer could not be verified.')); } },
@@ -333,6 +337,10 @@ async function startController() {
         });
       } catch { /* Optional update transport must not block fresh customer setup. */ }
     }
+    if(process.platform==='darwin'||process.platform==='win32')releaseUpdates=startHostReleasePolling({
+      profile:app.getPath('userData'),version:app.getVersion(),platform:process.platform==='darwin'?'mac':'win',assertOwner:assertHostOwner,
+      status:value=>{const item=Menu.getApplicationMenu()?.getMenuItemById('host-public-update-status');if(item)item.label=value.phase==='ready'?'Update downloaded: '+value.version+' (install manually)':value.phase==='current'?'Updates: Up to date':value.phase==='downloading'?'Updates: Downloading '+value.version:value.phase==='checking'?'Updates: Checking':'Updates: Unavailable';},
+    });
   }
   catch (error) { recordStartupFailure(error); await cleanup(); throw new Error('Local setup could not open'); }
 }

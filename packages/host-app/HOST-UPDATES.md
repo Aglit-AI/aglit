@@ -149,3 +149,30 @@ the original VM/installation; the record alone is not running acceptance.
 The temporary current-customer provenance file is created with the actual runtime SID as owner and a protected SID+SYSTEM full-control DACL at CREATE_NEW. It uses the existing native build-custody creation primitive; no inherited default-token owner or later ACL repair is accepted. Existing destination validation and atomic replacement still preserve the prior receipt on failure.
 
 Current-customer VBox inspection uses only the fixed signed Oracle showvminfo command. Its owned child collects at most 64 KiB stdout and 4 KiB stderr as raw bytes; exit and both EOFs share a ten-second deadline. Success requires the same PID/birth, exit zero, empty stderr and strict UTF-8 stdout. Timeout cleanup targets only that retained query child and requires actual closure; it never signals a VM or server.
+
+## Public GitHub releases and update downloads
+
+The standard package build uses the existing native customer producer once.
+Deploy sends the exact retained native artifacts to the shared public GitHub
+publisher in deploy mode; success means the specific publication completed and
+the public bytes passed its size/hash checks. CI/CD uses the shared monotonic
+version derived from source history. Manual builds retain the package version.
+Windows unsigned-user-accepted policy must be explicitly selected at both build
+and deploy; it is retained with source/version/platform and all three native
+asset hashes in the private package build receipt.
+
+The native Host polls public GitHub download/CDN metadata every five minutes,
+starting at launch. Only a missing per-platform latest receipt falls back to a
+bounded public release inventory. Closed receipts and exact updater metadata
+bind every download to its immutable version tag, source and SHA-256/SHA-512/size.
+No Console/private authorization headers or tokens are sent to GitHub or its CDN.
+
+Newer native installers are downloaded under the existing private Host profile
+in public-host-updates/vVERSION, with their public inspection receipt. The Mini
+computer menu reports checking, availability and downloaded version. Downloads
+do not quit the app or invoke an installer. Installation remains the existing
+explicit native installer operation, including native publisher/signature,
+installed source and original VM custody checks. Fresh Mac/VBox customers do
+not gain a VM-preserving automatic apply path from this change. Existing
+managed custody/manual updates retain their behavior. No periodic forced exit,
+direct-device Pipeline rollout or per-device acceptance is added.
