@@ -38,6 +38,15 @@ if (process.argv.length > 3 || !['darwin', 'win32'].includes(process.platform)) 
         (directory.mode & 0o022)))) throw new Error('Owned canonical host build directory required');
   const output = process.argv[2] || path.join(repo, 'packages/host-app/.build/customer-controller-' + randomUUID());
   const inheritedPipeline = inheritsPipelineBuild();
+  const inheritedWindowsQueues = process.platform === 'win32' && !inheritedPipeline &&
+    (process.env.AGLIT_HEAVY_DEPLOY_LEASE_OWNER_PID !== undefined ||
+      ['AGLIT_LOW_RESOURCE_LEASE_HELD', 'AGLIT_LOW_RESOURCE_ACTIVE'].some(name =>
+        process.env[name] !== undefined && process.env[name] !== '0'));
+  if (inheritedWindowsQueues) {
+    // A nested wrapper would be the nearest ancestor without owning these leases.
+    // Prove the original canonical owners before compiling directly under them.
+    require('../../../scripts/deploy/customer-controller-windows-custody.cjs').admitCanonicalWindowsQueues(repo);
+  }
   const env = { ...process.env, NODE_ENV: 'production', AGLIT_LOW_RESOURCE_SERIALIZE: '1',
     AGLIT_LOW_RESOURCE_ALLOW_CONCURRENT: inheritedPipeline ? '1' : '0', AGLIT_LOW_RESOURCE_NICE: '19' };
   if (process.platform === 'win32' && inheritedPipeline) {
@@ -51,7 +60,9 @@ if (process.argv.length > 3 || !['darwin', 'win32'].includes(process.platform)) 
     delete env.AGLIT_HEAVY_DEPLOY_LOCK_ROOT;
     delete env.AGLIT_HEAVY_DEPLOY_RELEASE_SIGNAL_PATH;
   }
-  const result = spawnSync(process.execPath, [
+  const result = spawnSync(process.execPath, inheritedWindowsQueues ? [
+    path.join(repo, 'packages/host-app/scripts/compile.cjs'), output,
+  ] : [
     path.join(repo, 'scripts/deploy/with-heavy-deploy-lease.js'),
     '--label', 'host-app-build', '--wait-ms', '1800000', '--',
     process.execPath, path.join(repo, 'scripts/dev/low-resource-run.js'), '--',
