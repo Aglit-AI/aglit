@@ -247,6 +247,17 @@ const resolveConfiguredHttpBaseUrls = (configPath?: string): string[] => {
 };
 
 const resolveHttpFallbackBaseUrls = (configPath?: string): string[] => {
+  // An explicit profile selects one runtime, including when that runtime denies a request.
+  // Its credentials must never be sent to an inherited production or other Dev origin.
+  if (configPath !== undefined) {
+    if (typeof configPath !== 'string' || !configPath.trim()) {
+      throw new Error('Explicit local SDK selection requires a nonempty configuration path');
+    }
+    const published = readPublishedHttpBaseUrl(configPath);
+    const url = typeof published === 'string' ? normalizeHttpBaseUrl(published) : null;
+    if (!url) throw new Error('Selected localhost SDK configuration requires a valid HTTP endpoint');
+    return [url];
+  }
   // Deployment probes use a private config so an unhealthy candidate cannot pass by
   // reaching the previous active runtime through an environment or implicit fallback.
   let pinned: { httpFallbackDisabled?: unknown; httpBaseUrl?: unknown } | undefined;
@@ -315,9 +326,9 @@ export async function callLocalSdkHttp(
   const fetchImpl = options.fetch ?? fetch;
   const dispatcher = options.dispatcher ?? LONG_LIVED_LOCAL_HTTP_DISPATCHER;
   const timeoutMs = options.timeoutMs ?? DEFAULT_TIMEOUT_MS;
+  const baseUrls = resolveHttpFallbackBaseUrls(options.configPath);
   const authTokens = resolveHttpAuthTokens(options.configPath);
   const authCandidates: Array<string | null> = authTokens.length > 0 ? authTokens : [null];
-  const baseUrls = resolveHttpFallbackBaseUrls(options.configPath);
   if (baseUrls.length === 0) {
     throw new Error('Local SDK HTTP transport has no candidate base URLs.');
   }

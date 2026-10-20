@@ -231,9 +231,12 @@ function ensureDevRuntimeLayout(appName) {
   fs.writeFileSync(
     path.join(appDir, 'dev-entry.cjs'),
     [
+      "const fs = require('fs');",
       "const path = require('path');",
-      "const entry = process.argv.find(arg => path.isAbsolute(arg) && ['main.js', 'runtime-supervisor.js'].includes(path.basename(arg)));",
-      "require(entry || path.join(__dirname, '../app.asar.unpacked/dist-electron/desktop-app/electron/main.js'));",
+      'const entry = process.argv[1];',
+      "if (typeof entry !== 'string' || !path.isAbsolute(entry) || !['main.js', 'runtime-supervisor.js'].includes(path.basename(entry)) || path.basename(path.dirname(entry)) !== 'electron' || path.basename(path.dirname(path.dirname(entry))) !== 'desktop-app') throw new Error('A current explicit development entry is required');",
+      "if (fs.realpathSync(entry) !== entry || !fs.lstatSync(entry).isFile()) throw new Error('The development entry must be a canonical regular file');",
+      'require(entry);',
       '',
     ].join('\n'),
     'utf8'

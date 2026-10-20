@@ -110,6 +110,7 @@ export class ListToolNamesTool extends BaseAgentBuilderTool {
       if (provider && provider in PROVIDER_DEFINITIONS) {
         const providerDef = PROVIDER_DEFINITIONS[provider as ProviderKey];
         filteredTools = filteredTools.filter(tool => {
+          if (provider === 'local') return tool.providerType === 'local';
           const id = tool.id || '';
           const prefix = providerDef.prefix;
           if (prefix.endsWith('_')) {

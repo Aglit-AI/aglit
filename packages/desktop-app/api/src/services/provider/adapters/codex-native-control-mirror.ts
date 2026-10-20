@@ -77,6 +77,10 @@ export function getCodexNativeControlService(): CodexNativeControlService {
       // require a future explicit native binding, even if one happens to be frontmost.
       return resolveUniqueNativeAppWindow(appId, windows, capturedWindowName);
     },
+    async resolveAppIcon(appId) {
+      const { getAppIconBase64 } = await import('../../core/window');
+      return getAppIconBase64(appId);
+    },
     onError(error) { console.warn('[CodexNativeControl] Evidence projection failed:',
       error instanceof Error ? error.message : 'Unknown projection failure'); },
   });

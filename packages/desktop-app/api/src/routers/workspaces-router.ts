@@ -6477,7 +6477,7 @@ export function createWorkspaceRouter(
   const baseRouter = new BaseRouter({
     ...config,
     prefix: config?.prefix ?? 'workspaces',
-    vmProxyDefault: false,
+    executionScopeDefault: 'local-control',
   });
 
   const workspaceRailFeedHandler = async (req: Request, res: Response) => {

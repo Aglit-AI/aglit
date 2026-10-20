@@ -29,7 +29,7 @@ foreach($p in @($parent,$profile,$file)){
 `;
 
 /** Private SDK composition only. Kernel SID/VM proof never grants backend membership. */
-export function readCustomerWindowsGuestLocalOwner():Readonly<CustomerWindowsGuestLocalOwner>|null {
+export function readCustomerWindowsGuestLocalOwner(expectedProfile?:string):Readonly<CustomerWindowsGuestLocalOwner>|null {
   if(process.platform!=='win32'||process.env.AGLIT_LOCAL_GUEST!=='1')return null;
   const systemRoot=process.env.SystemRoot;
   if(!systemRoot||!/^[A-Za-z]:\\[^\r\n]+$/.test(systemRoot))throw new Error('Native Windows guest required');
@@ -42,6 +42,8 @@ export function readCustomerWindowsGuestLocalOwner():Readonly<CustomerWindowsGue
   if(!facts||Object.keys(facts).sort().join(',')!=='file,hardware,profile,sid'||!/^S-1-5-21-(\d+-){3}\d+$/.test(facts.sid)||
       !uuid.test(facts.hardware)||!path.win32.isAbsolute(facts.profile)||facts.file!==path.win32.join(facts.profile,'native-local-owner.json'))
     throw new Error('Invalid native Windows guest facts');
+  if(expectedProfile!==undefined&&fs.realpathSync(expectedProfile).toLowerCase()!==facts.profile.toLowerCase())
+    throw new Error('Canonical native guest profile required');
   for(const directory of [path.win32.dirname(facts.profile),facts.profile]) {
     const stat=fs.lstatSync(directory);
     if(!stat.isDirectory()||stat.isSymbolicLink()||fs.realpathSync(directory).toLowerCase()!==directory.toLowerCase())throw new Error('Canonical native Windows guest profile required');

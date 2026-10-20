@@ -28,6 +28,7 @@ import { SessionManager } from './services/core/session-manager';
 import { BrowserProfileService } from './services/profile/browser-profile-service';
 import { DesktopAppProfileService } from './services/profile/desktop-app-profile-service';
 import { SystemSettingsService } from './services/system-settings-service';
+import { NativeExecutionAdmission } from './services/native-execution-admission';
 import { DesktopService } from './services/core/desktop-automation-service';
 import { WindowRecordingService } from './services/core/window';
 import { TerminalService } from './services/core/terminal/terminal-automation-service';
@@ -265,6 +266,7 @@ export async function bootstrapServices(options: BootstrapOptions = {}): Promise
   container.registerInstance('TerminalService', terminalService);
   container.registerInstance('SystemSettingsService', systemSettingsService);
   container.registerInstance(SystemSettingsService, systemSettingsService);
+  systemSettingsService.registerExecutionAdmission(new NativeExecutionAdmission(storageManager, systemSettingsService));
 
   // Stamp install date on first ever launch
   await systemSettingsService.ensureInstalledAt();

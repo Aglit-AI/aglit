@@ -5,10 +5,11 @@ import sharp from 'sharp';
 import { observeCustomerGuestNativeReadiness } from '../user/customer-guest-native-readiness-authority';
 import type { LiveStream } from '@aglit-ai/types';
 import {
-  CodexBrowserExtensionService, nativeRecord, nativeString,
+  CodexBrowserExtensionService, nativeIcon, nativeRecord, nativeString,
   type CodexNativeTarget, type NativeRecord,
 } from '../core/browser/codex-browser-extension-service';
 import { CodexCuaService } from '../core/desktop/codex-cua-service';
+import { resolveCanonicalToolAppIcon } from '../tool/tool-presentation-icon';
 
 export interface NativeControlContext {
   agentId: string;
@@ -37,6 +38,7 @@ export interface NativeControlPorts {
   focusAppWindow?(windowId: number, appId: string): Promise<void>;
   /** Resolve only a unique OS window for the native app selector; never choose frontmost. */
   resolveAppCaptureWindow?(appId: string, capturedWindowName?: string): Promise<{ windowId: string; windowName: string } | null>;
+  resolveAppIcon?(appId: string): Promise<string | null>;
   onError(error: unknown): void;
 }
 type SessionState = {
@@ -221,6 +223,8 @@ export class CodexNativeControlService {
     return {
       agentId: context.agentId, sessionId: context.sessionId,
       streamId: target.streamId, appId: target.appId, appName: target.appName,
+      appIcon: nativeIcon(target.streamType === 'browser' ? target.faviconUrl : undefined) ??
+        nativeIcon(target.appIcon),
       ...(context.nativeCaptureTransport ? { captureTransport: 'native-screenshot-frames' as const } : {}),
       windowId: target.windowId, windowName: target.windowName,
       type: target.streamType, tabId: target.tabId, tabName: target.tabId ? target.windowName : undefined,
@@ -245,6 +249,8 @@ export class CodexNativeControlService {
     const accepted = new Set<string>();
     if (!isError) {
       for (const target of observation.targets) {
+        const canonical = resolveCanonicalToolAppIcon(target.appId, null);
+        target.appIcon = canonical ?? await this.ports.resolveAppIcon?.(target.appId).catch(() => null) ?? undefined;
         if (!target.tabId && this.ports.resolveAppCaptureWindow) {
           try {
             const binding = await this.ports.resolveAppCaptureWindow(target.appId, context.capturedWindowName);
@@ -287,7 +293,9 @@ export class CodexNativeControlService {
       const directory = path.join(context.sessionPath, 'native-control');
       fs.mkdirSync(directory, { recursive: true, mode: 0o700 });
       const bindingsPath = path.join(directory, 'targets.json');
-      const bindings = JSON.stringify([...state.targets.values()].slice(-128));
+      // Icons live in the audited presentation/stream snapshots, not the bounded
+      // routing receipt; embedded app/site images must not inflate that file.
+      const bindings = JSON.stringify([...state.targets.values()].slice(-128).map(({ appIcon, faviconUrl, ...target }) => target));
       if (!fs.existsSync(bindingsPath) || fs.readFileSync(bindingsPath, 'utf8') !== bindings) {
         fs.writeFileSync(`${bindingsPath}.tmp`, bindings, { mode: 0o600 });
         fs.renameSync(`${bindingsPath}.tmp`, bindingsPath);
@@ -301,6 +309,7 @@ export class CodexNativeControlService {
       provider: 'codex', source: 'codex_native_control', previewKind: 'live_stream',
       displayName: browser ? 'Browser' : 'Desktop', actionLabel: title, toolReason: title,
       streamId: target?.streamId, appId: target?.appId, windowId: target?.windowId,
+      appIcon: nativeIcon(target?.appIcon),
       tabId: target?.tabId, url: target?.url, imageAssetUri: proof, screenshotPath: proof,
       nativeDurationMs: meta['codex/nodeReplExecutionDurationMs'],
       projectionDurationMs: Math.round(performance.now() - started),

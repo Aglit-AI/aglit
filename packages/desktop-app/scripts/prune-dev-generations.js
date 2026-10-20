@@ -47,7 +47,7 @@ function runtimeReferences() {
 
 function assertNoCompilerLease(processes) {
   if (
-    /(?:^|[\/\\\s])(?:build-electron-main|build-mcp-stdio-server|sync-runtime-scripts)\.js(?:\s|$|")/m.test(
+    /(?:^|[\/\\\s])(?:build-electron-main|build-mcp-stdio-server|build-sdk-ipc-client|sync-runtime-scripts)\.js(?:\s|$|")/m.test(
       processes
     )
   )
@@ -315,6 +315,113 @@ function readControllerReference(ownerPath) {
   return owner.controllerPath;
 }
 
+function devResourceReferences(
+  root,
+  { packageDir = path.resolve(__dirname, '..'), env = process.env, platform = process.platform } = {}
+) {
+  // These links retain resource dependencies, never an alternative JS entry.
+  // Windows keeps its existing native inspection/custody contract unchanged.
+  if (platform !== 'darwin') return '';
+  const uid = process.getuid();
+  const snapshots = new Map();
+  const same = (a, b) =>
+    ['dev', 'ino', 'uid', 'mode', 'nlink', 'size', 'mtimeMs', 'ctimeMs'].every(key => a[key] === b[key]);
+  const inspect = (file, type) => {
+    let stat;
+    try {
+      stat = fs.lstatSync(file);
+    } catch (error) {
+      if (error.code === 'ENOENT') return null;
+      throw error;
+    }
+    if (
+      stat.uid !== uid ||
+      (type !== 'link' && (stat.mode & 0o022) !== 0) ||
+      (type === 'directory' && (!stat.isDirectory() || fs.realpathSync(file) !== file)) ||
+      (type === 'link' && (!stat.isSymbolicLink() || stat.nlink !== 1)) ||
+      (type === 'file' && (!stat.isFile() || stat.nlink !== 1))
+    )
+      throw new Error('Development resource custody is unknown; cleanup deferred');
+    const previous = snapshots.get(file);
+    if (previous && !same(previous, stat))
+      throw new Error('Development resource changed during inspection; cleanup deferred');
+    snapshots.set(file, stat);
+    return stat;
+  };
+  const parents = (base, relative) => {
+    let current = base;
+    if (!inspect(current, 'directory')) return false;
+    for (const segment of relative.split(path.sep).filter(Boolean)) {
+      current = path.join(current, segment);
+      if (!inspect(current, 'directory')) return false;
+    }
+    return true;
+  };
+  const anchor = (base, relative) => {
+    if (!parents(base, path.dirname(relative))) return '';
+    const link = path.join(base, relative);
+    let stat;
+    try {
+      stat = fs.lstatSync(link);
+    } catch (error) {
+      if (error.code === 'ENOENT') return '';
+      throw error;
+    }
+    // Emulation may contain an independent copied dist; it pins no generation.
+    if (stat.isDirectory()) {
+      inspect(link, 'directory');
+      return '';
+    }
+    inspect(link, 'link');
+    const target = path.resolve(path.dirname(link), fs.readlinkSync(link));
+    const relativeTarget = path.relative(root, target);
+    // Do not follow any outside or nested target, even to inspect its metadata.
+    if (path.dirname(relativeTarget) !== '.' || !UUID.test(relativeTarget)) return '';
+    return inspect(target, 'directory') ? target : '';
+  };
+  if (!parents(root, '')) throw new Error('Generation root custody is unknown; cleanup deferred');
+  const appName = env.AGLIT_DEV_ELECTRON_NAME || 'Aglit AI (Dev)';
+  if (typeof appName !== 'string' || !appName.trim() || /[/\\\0]/.test(appName) || appName === '.' || appName === '..')
+    throw new Error('Development app resource location is unknown; cleanup deferred');
+  const references = [
+    anchor(packageDir, path.join('.cache', 'dev-electron-dist', `${appName}.app`, 'Contents', 'Resources', 'app.asar.unpacked', 'dist-electron')),
+  ];
+  const base = path.resolve(
+    env.AGLIT_DEV_RUNTIME_ROOT_BASE || env.AGLIT_RUNTIME_ROOT_BASE || path.join(packageDir, '.cache', 'runtime-emulation')
+  );
+  if (parents(base, '')) {
+    const pointer = path.join(base, 'current-runtime.txt');
+    const stat = inspect(pointer, 'file');
+    if (stat) {
+      if (stat.size > 4096) throw new Error('Development runtime pointer exceeds inspection budget');
+      const fd = fs.openSync(pointer, fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW);
+      let selected;
+      try {
+        if (!same(stat, fs.fstatSync(fd))) throw new Error('Development runtime pointer changed');
+        const bytes = Buffer.alloc(4097);
+        const length = fs.readSync(fd, bytes, 0, bytes.length, 0);
+        if (length !== stat.size || !same(stat, fs.fstatSync(fd))) throw new Error('Development runtime pointer changed');
+        selected = bytes.subarray(0, length).toString('utf8').trim();
+      } finally {
+        fs.closeSync(fd);
+      }
+      const relative = path.relative(base, selected);
+      const parts = relative.split(path.sep);
+      if (
+        !path.isAbsolute(selected) || parts.length !== 2 || parts[1] !== 'app.asar.unpacked' ||
+        !new RegExp(`^runtime-v[0-9A-Za-z.+-]+-${platform}-${process.arch}-layout[0-9]+(?:-recovery-[0-9]+)?$`).test(parts[0])
+      )
+        throw new Error('Development runtime pointer is unknown; cleanup deferred');
+      references.push(anchor(base, path.join(relative, 'dist-electron')));
+    }
+  }
+  for (const [file, stat] of snapshots) {
+    if (!same(stat, fs.lstatSync(file)))
+      throw new Error('Development resource changed during inspection; cleanup deferred');
+  }
+  return references.filter(Boolean).join('\n');
+}
+
 function pruneDevGenerations(
   root,
   {
@@ -323,6 +430,7 @@ function pruneDevGenerations(
     minAgeMs = 3600000,
     getReferences = runtimeReferences,
     getControllerReference = launcherControllerReference,
+    getResourceReferences = () => devResourceReferences(root),
     stateRoots = [],
     getDurableReferences = () => durableReferences(stateRoots),
     validateCandidate = process.platform === 'win32'
@@ -362,7 +470,7 @@ function pruneDevGenerations(
     .sort((a, b) => fs.statSync(b.dir).mtimeMs - fs.statSync(a.dir).mtimeMs);
   const freshReferences = () => {
     const references = getReferences();
-    return references + '\n' + getControllerReference() + '\n' + getDurableReferences();
+    return references + '\n' + getControllerReference() + '\n' + getDurableReferences() + '\n' + getResourceReferences();
   };
   const references = freshReferences();
   const results = [];
@@ -425,6 +533,7 @@ module.exports = {
   assertNoCompilerLease,
   readDurableState,
   legacyWindowsController,
+  devResourceReferences,
 };
 if (require.main === module) {
   const stateRoots = [];
