@@ -44,7 +44,7 @@ export async function mountWindowsReleaseCheck(deps:{profile:string;resources:st
   }
   const startedAt=Date.now(),guest=parseCustomerWindowsPublicReleaseToolsProof(await deps.verify({selector,requestId:id,...('buildFingerprint' in artifact?{buildFingerprint:artifact.buildFingerprint}:{}),...(observe?{observe:true as const}:{})}));
   await custody();if(disposed||!deps.available()||guest.requestId!==id||guest.deviceId!==selector.deviceId||guest.deviceFingerprint!==selector.deviceFingerprint||!guest.runtime||!Number.isSafeInteger(guest.completedAt))throw Error('Original release proof differs');
-  if(observe){const previous=await store.read(result);if(JSON.stringify(previous.guest)!==JSON.stringify(guest)||JSON.stringify(previous.artifact)!==JSON.stringify(artifact))throw Error('Retained actual release proof differs');
+  if(observe){const previous=await store.read(result);if(JSON.stringify(previous.guest)!==JSON.stringify(guest)||canonical(previous.artifact)!==canonical(artifact))throw Error('Retained actual release proof differs');
    await store.write('observed-'+id+'-'+nonce+'.json',{requestId:id,nonce,proofSha256:releaseHash(JSON.stringify(previous)),ownerBirthDigest:owner.birthDigest,observedAt:Date.now()});return;}
   const proof={kind:'aglit-windows-public-release-proof-v1',selector,requestId:id,host:owner,artifact,guest,startedAt,completedAt:Date.now()};
   await store.write(result,proof);
