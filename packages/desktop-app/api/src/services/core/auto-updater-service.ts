@@ -977,7 +977,7 @@ export class AutoUpdaterService extends EventEmitter {
       this.availableUpdateSizeBytes = this.extractUpdateSizeBytes(info);
       this.emitUpdateAvailable(info);
 
-      if (process.env.AGLIT_AUTOUPDATE_DEBUG_AUTO_DOWNLOAD === '1') {
+      if (process.env.AGLIT_AUTOUPDATE_DEBUG_AUTO_DOWNLOAD === '1' && (!this.publicGithubFeedActive || !this.isDownloadingUpdate)) {
         console.log('🧪 [AutoUpdater] Auto-downloading update for debug verification');
         void this.downloadUpdate();
       }
@@ -2245,7 +2245,10 @@ export class AutoUpdaterService extends EventEmitter {
   }
 
   public async downloadUpdate(options?: { isRetry?: boolean }): Promise<void> {
-    if (this.publicGithubFeedActive && this.publicDownloadReceipt && this.isDownloadingUpdate && !options?.isRetry) return;
+    if (this.publicGithubFeedActive && !options?.isRetry) {
+      if (this.publicDownloadReceipt && this.isDownloadingUpdate) return;
+      this.publicDownloadReceipt = null;
+    }
     if (!this.autoUpdaterEnabled) {
       console.log('🔧 Auto-updater not enabled; skipping download.');
       return;
