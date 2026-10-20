@@ -106,6 +106,79 @@
                 }
               }
             }
+          },
+          {
+            "if": {
+              "required": [
+                "bytes"
+              ],
+              "properties": {
+                "bytes": {
+                  "const": 0
+                }
+              }
+            },
+            "then": {
+              "properties": {
+                "path": {
+                  "enum": [
+                    "resources/app.asar.unpacked/node_modules/@hurdlegroup/robotjs/node_modules/node-addon-api/nothing.c",
+                    "resources/python-standalone/python/Lib/email/mime/__init__.py",
+                    "resources/python-standalone/python/Lib/pydoc_data/__init__.py",
+                    "resources/python-standalone/python/Lib/site-packages/pip/_internal/operations/build/__init__.py",
+                    "resources/python-standalone/python/Lib/site-packages/pip/_internal/operations/__init__.py",
+                    "resources/python-standalone/python/Lib/site-packages/pip/_internal/resolution/legacy/__init__.py",
+                    "resources/python-standalone/python/Lib/site-packages/pip/_internal/resolution/resolvelib/__init__.py",
+                    "resources/python-standalone/python/Lib/site-packages/pip/_internal/resolution/__init__.py",
+                    "resources/python-standalone/python/Lib/site-packages/pip/_internal/utils/__init__.py",
+                    "resources/python-standalone/python/Lib/site-packages/pip/_vendor/cachecontrol/py.typed",
+                    "resources/python-standalone/python/Lib/site-packages/pip/_vendor/certifi/py.typed",
+                    "resources/python-standalone/python/Lib/site-packages/pip/_vendor/distro/py.typed",
+                    "resources/python-standalone/python/Lib/site-packages/pip/_vendor/idna/py.typed",
+                    "resources/python-standalone/python/Lib/site-packages/pip/_vendor/packaging/py.typed",
+                    "resources/python-standalone/python/Lib/site-packages/pip/_vendor/platformdirs/py.typed",
+                    "resources/python-standalone/python/Lib/site-packages/pip/_vendor/resolvelib/compat/__init__.py",
+                    "resources/python-standalone/python/Lib/site-packages/pip/_vendor/resolvelib/py.typed",
+                    "resources/python-standalone/python/Lib/site-packages/pip/_vendor/rich/py.typed",
+                    "resources/python-standalone/python/Lib/site-packages/pip/_vendor/truststore/py.typed",
+                    "resources/python-standalone/python/Lib/site-packages/pip/_vendor/urllib3/contrib/_securetransport/__init__.py",
+                    "resources/python-standalone/python/Lib/site-packages/pip/_vendor/urllib3/contrib/__init__.py",
+                    "resources/python-standalone/python/Lib/site-packages/pip/_vendor/urllib3/packages/backports/__init__.py",
+                    "resources/python-standalone/python/Lib/site-packages/pip/_vendor/urllib3/packages/__init__.py",
+                    "resources/python-standalone/python/Lib/site-packages/pip-24.3.1.dist-info/REQUESTED",
+                    "resources/python-standalone/python/Lib/urllib/__init__.py",
+                    "resources/python-standalone/python/Lib/__phello__/ham/eggs.py",
+                    "resources/python-standalone/python/Lib/__phello__/ham/__init__.py",
+                    "resources/python-standalone/python/Scripts/.empty"
+                  ]
+                },
+                "sha256": {
+                  "const": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+                }
+              }
+            }
+          },
+          {
+            "if": {
+              "required": [
+                "path"
+              ],
+              "properties": {
+                "path": {
+                  "const": "resources/python-standalone/python/Lib/site-packages/pip/_vendor/certifi/cacert.pem"
+                }
+              }
+            },
+            "then": {
+              "properties": {
+                "bytes": {
+                  "const": 299427
+                },
+                "sha256": {
+                  "const": "94edeb66e91774fcae93a05650914e29096259a5c7e871a1f65d461ab5201b47"
+                }
+              }
+            }
           }
         ],
         "required": [
@@ -121,7 +194,7 @@
           },
           "bytes": {
             "type": "integer",
-            "minimum": 1,
+            "minimum": 0,
             "maximum": 8589934592
           },
           "sha256": {

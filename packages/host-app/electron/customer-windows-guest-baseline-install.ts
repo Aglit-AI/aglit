@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import {selectedCustomerGuestRelease,openSelectedCustomerGuestArchive} from './customer-guest-release';
 import { isCustomerHostRuntime } from './customer-host-runtime';
-import { parseCustomerWindowsGuestBaseline, type CustomerWindowsGuestBaseline } from '../../host-setup-shared/src/contracts/customer-windows-guest-baseline-contract';
+import { parseCustomerWindowsGuestBaseline, windowsBaselineEmptyFilePaths, type CustomerWindowsGuestBaseline } from '../../host-setup-shared/src/contracts/customer-windows-guest-baseline-contract';
 
 export function installedCustomerWindowsGuestBaseline():CustomerWindowsGuestBaseline {
   if(process.platform!=='win32'||!isCustomerHostRuntime())throw Error('Installed Windows VM controller required');
@@ -38,9 +38,10 @@ function Relative($name){if($name -isnot [string] -or $name.Length -gt 512 -or !
 $expected=New-Object 'Collections.Generic.Dictionary[string,object]' ([StringComparer]::OrdinalIgnoreCase)
 $directories=New-Object 'Collections.Generic.HashSet[string]' ([StringComparer]::OrdinalIgnoreCase)
 $total=0L
+$emptyPaths=@(${windowsBaselineEmptyFilePaths.map(file=>"'"+file+"'").join(',')})
 foreach($row in @($b.files)){
  if((@($row.PSObject.Properties.Name|Sort-Object)-join ',') -cne 'bytes,path,sha256'){throw 'Closed archive file pin required'};Relative $row.path
- if($expected.ContainsKey($row.path) -or $row.sha256 -cnotmatch '^[a-f0-9]{64}$' -or $row.bytes -lt 1 -or $row.bytes -gt 8GB){throw 'Actual native file pins required'}
+ if($expected.ContainsKey($row.path) -or $row.sha256 -cnotmatch '^[a-f0-9]{64}$' -or $row.bytes -lt 0 -or $row.bytes -gt 8GB -or $row.bytes -eq 0 -and ($row.path -cnotin $emptyPaths -or $row.sha256 -cne 'e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855')){throw 'Actual native file pins required'}
  $expected.Add($row.path,$row);$total+=[long]$row.bytes;if($total -gt 16GB){throw 'Expansion budget exceeded'}
  $parent=[IO.Path]::GetDirectoryName($row.path.Replace('/','\'));while($parent){[void]$directories.Add($parent.Replace('\','/'));$parent=[IO.Path]::GetDirectoryName($parent)}
 }

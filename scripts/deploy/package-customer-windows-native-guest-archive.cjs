@@ -58,7 +58,7 @@ function consumer(source){
  need(!result.diagnostics?.some(row=>row.category===ts.DiagnosticCategory.Error));const exports={};
  const requireCrypto=name=>{need(name==='node:crypto');return crypto;};
  vm.runInNewContext('(function(exports,require){'+result.outputText+'\n})',{}, {timeout:5000})(exports,requireCrypto);
- need(typeof exports.parseCustomerWindowsGuestBaseline==='function'&&typeof exports.windowsBaselineRelativePath==='function');return exports;
+ need(typeof exports.parseCustomerWindowsGuestBaseline==='function'&&typeof exports.windowsBaselineRelativePath==='function'&&typeof exports.windowsBaselineFileBytes==='function');return exports;
 }
 function inventory(app,contract){
  const directories=[],files=[],seen=new Set();let total=0;
@@ -68,13 +68,13 @@ function inventory(app,contract){
    const relative=prefix+entry.name,full=path.join(directory,entry.name);need(contract.windowsBaselineRelativePath(relative)&&!seen.has(relative.toLowerCase()),'Public native file path or case collision rejected');seen.add(relative.toLowerCase());
    const st=fs.lstatSync(full);need(!entry.isSymbolicLink()&&!st.isSymbolicLink()&&same(fs.realpathSync(full),full));
    if(entry.isDirectory()&&st.isDirectory())visit(full,relative+'/');
-   else{need(entry.isFile()&&st.isFile()&&st.nlink===1&&st.size>0&&st.size<=MAX_FILE);total+=st.size;need(total<=17179869184&&files.length<20000);files.push({path:relative,full,bytes:st.size});}
+   else{need(entry.isFile()&&st.isFile()&&st.nlink===1&&contract.windowsBaselineFileBytes(relative,st.size)&&st.size<=MAX_FILE);total+=st.size;need(total<=17179869184&&files.length<20000);files.push({path:relative,full,bytes:st.size});}
   }
   need(stamp(fs.lstatSync(directory))===stamp(before),'Native directory changed during inventory');
  };visit(app);
  for(let at=0;at<directories.length;at+=256)custody.admitWindowsDirectoryBatch(directories.slice(at,at+256),false);
  const output=[];let sid;
- for(let at=0;at<files.length;at+=32){const rows=files.slice(at,at+32),proofs=custody.admitWindowsArtifactFiles(rows.map(row=>row.full));for(const [i,row]of rows.entries()){const proof=proofs[i];sid??=proof.sid;need(proof.sid===sid&&proof.bytes===row.bytes);output.push({path:row.path,bytes:proof.bytes,sha256:proof.sha256});}}
+ for(const group of [files.filter(row=>row.bytes===0),files.filter(row=>row.bytes>0)])for(let at=0;at<group.length;at+=32){const rows=group.slice(at,at+32),paths=rows.map(row=>row.full),proofs=rows[0].bytes===0?custody.admitWindowsEmptyFiles(app,paths):custody.admitWindowsArtifactFiles(paths);for(const [i,row]of rows.entries()){const proof=proofs[i];sid??=proof.sid;need(proof.sid===sid&&proof.bytes===row.bytes);output.push({path:row.path,bytes:proof.bytes,sha256:proof.sha256});}}
  return output.sort((a,b)=>a.path.localeCompare(b.path));
 }
 function pe64(file){

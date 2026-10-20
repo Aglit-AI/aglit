@@ -131,3 +131,27 @@ empty stderr and the same PID/birth before accepting the existing exact DNS
 check. Timeout cleanup targets only that retained read-only child (up to five
 seconds to observe closure); it never signals a daemon, VM or product task.
 The qualification worker keeps its separate scrubbed Git environment.
+
+The Windows baseline preserves exact authored compiled profile service/schema
+leaves; those names describe product code, never a user profile directory. Every
+other `profile`/`profiles` tree remains rejected. The selected Qwen 0.22.0 and
+onnxruntime-node 1.14.0 source leaves remain intact under a finite public vendor
+path list, consistent with normal Electron packaging. This does not claim those
+sources are unused. The ffmpeg package's explicit `types/index.test-d.ts` fixture
+is excluded before ASAR creation; its native runtime, JavaScript main and declared
+type entry remain unchanged.
+
+The 28 exact CPython 3.12.8 / pip 24.3.1 package/typing markers and node-addon-api
+empty translation unit are retained with zero bytes and the SHA-256 of empty
+content. Unknown empty files remain rejected. A separate read-only custody
+operation holds their actual files and preserves the existing native SID, ACL,
+no-link, identity and hash checks. Normal byte readers, artifact files and private
+JSON receipts remain nonempty. The shared descriptor contract, both closed JSON
+schemas and native guest extraction use the same finite marker list. The pip
+24.3.1 public certifi CA bundle is separately pinned to its exact nonzero size and
+SHA-256, verified against the public upstream file; all other PEM/private-key
+paths stay rejected. Recursive byte privacy scanning remains mandatory.
+
+These are ordinary source changes, including the shared host consumer. Rebuild
+the guest normally from the final reviewed source; do not widen the measured
+historical archive-tooling compatibility to relabel an older executable.

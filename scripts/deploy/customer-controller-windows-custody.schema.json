@@ -103,7 +103,8 @@
             "private-child-files",
             "files",
             "artifact-files",
-            "write-private-file"
+            "write-private-file",
+            "empty-files"
           ]
         },
         "file": {
