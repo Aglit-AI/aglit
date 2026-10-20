@@ -28,7 +28,18 @@ function noReferences(parent){
 }
 function inspect(config,owner){
  const root=path.join(pipelineRoot(config),'release-tooling');directory(root);
- const names=fs.readdirSync(root);requireCondition(names.length<=128,'Bounded tooling inventory exceeded');
+ // Audit parents outlive the source checkout. Bound those records separately
+ // so preserved evidence cannot exhaust the materialized-source admission.
+ const entries=fs.readdirSync(root,{withFileTypes:true});
+ requireCondition(entries.length<=4096,'Bounded tooling audit catalog exceeded');
+ const names=[];
+ for(const entry of entries){
+  requireCondition(entry.isDirectory()&&!entry.isSymbolicLink(),'Unknown tooling catalog entry; original contents preserved');
+  try{fs.lstatSync(path.join(root,entry.name,'source'));}
+  catch(error){if(error.code==='ENOENT')continue;throw error;}
+  names.push(entry.name);
+ }
+ requireCondition(names.length<=128,'Bounded materialized tooling inventory exceeded');
  const candidates=[];
  for(const name of names.filter(n=>/^runner-[a-f0-9]{40}$/.test(n))){
   const parent=path.join(root,name),source=path.join(parent,'source'),file=path.join(parent,'lifecycle.json'),uses=path.join(parent,'runtime-uses');
