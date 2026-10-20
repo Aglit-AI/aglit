@@ -367,25 +367,29 @@ async function admitLatestSuccessor({config,target,journal,signature,recoveryJou
 // adapter/config shape needs its own review before it can replace a failed one.
 const normalPublisherRevision='daf7f052928c9896128d17b15b1eefc65adbe63e';
 const normalPublisherFiles=[
-  ['infra/scripts/deploy-hybrid.js','df690f4310b1a85b7b07eb8b06f827b71e2ca1adc8f59fa1186d07bd46bda5aa'],
-  ['infra/scripts/production-evidence.cjs','58f4f470df361298ae9925ada0edc18354cf67ec272648cb4299a73b76c0aeed'],
-  ['infra/scripts/production-receipt.cjs','0b97220310eda97c0d59622ffe379e80c5eb33b8b233fe073fb1cee658382a61'],
-  ['infra/scripts/verify-production.cjs','6b9e99c36e056ac4b7b7e88bd169fd8b501615768c3618b3c544314e977e744e'],
-  ['infra/scripts/verify-remote-ui.cjs','a99f38fd8f904d378a3005e6bdc7f2af17f8ff86b3fc1b5d1564351d8705fded'],
-  ['wrangler.toml','14e7082b76810771706fa59ff929ea49138c01b52f174b0b55d9262dcd7144f7'],
-  ['wrangler-notification.toml','0a07153c7835f0b0d61b5d22ea4e40045d7ed16d342447298759cb15e24caf64'],
-  ['wrangler-subdomain-proxy.toml','c50ad0daa32681bce979d57e6bd303fb2ad0d599e18b99173a4966f701a7866a'],
-  ['wrangler-third-party-api.toml','5d6b0634416f20b68aa6a078fbaa69bb3e72af707d75b5ab224d7c6e1b9fb54d'],
+  ['packages/public-api/infra/scripts/deploy-hybrid.js','df690f4310b1a85b7b07eb8b06f827b71e2ca1adc8f59fa1186d07bd46bda5aa'],
+  ['packages/public-api/infra/scripts/production-evidence.cjs','58f4f470df361298ae9925ada0edc18354cf67ec272648cb4299a73b76c0aeed'],
+  ['packages/public-api/infra/scripts/production-receipt.cjs','0b97220310eda97c0d59622ffe379e80c5eb33b8b233fe073fb1cee658382a61'],
+  ['packages/public-api/infra/scripts/verify-production.cjs','6b9e99c36e056ac4b7b7e88bd169fd8b501615768c3618b3c544314e977e744e'],
+  ['packages/public-api/infra/scripts/verify-remote-ui.cjs','a99f38fd8f904d378a3005e6bdc7f2af17f8ff86b3fc1b5d1564351d8705fded'],
+  ['packages/public-api/wrangler.toml','14e7082b76810771706fa59ff929ea49138c01b52f174b0b55d9262dcd7144f7'],
+  ['packages/public-api/wrangler-notification.toml','0a07153c7835f0b0d61b5d22ea4e40045d7ed16d342447298759cb15e24caf64'],
+  ['packages/public-api/wrangler-subdomain-proxy.toml','c50ad0daa32681bce979d57e6bd303fb2ad0d599e18b99173a4966f701a7866a'],
+  ['packages/public-api/wrangler-third-party-api.toml','5d6b0634416f20b68aa6a078fbaa69bb3e72af707d75b5ab224d7c6e1b9fb54d'],  ['scripts/deploy/security-scan-web.js','7b58ad1b8fd173d7bd642da1764db757352cf8d85228a0548a236f5df73616d4'],
+  ['scripts/deploy/native-package-manager.cjs','fef96749e6894da4b04d064f1b46e782dac917e3980f146efe3428c9fd199314'],
+  ['scripts/deploy/cloudflare-deploy-auth.cjs','379103b7310bcf0dcbf591d98900c20ea11dde7259c13f76f1d060b679f2c4b4'],
+  ['scripts/deploy/verify-public-api-release-source.cjs','0f55ef9d081f275ca3b95ddaf3813168013210fd51e805c50172e4227184a303'],
+  ['scripts/deploy/package-receipt-files.cjs','9b6094eb795a8cf5a4d799f9808d1ec467e12680c81d37b4949a2c960bce5580'],
 ];
 function assertNormalPublisher(directory,source){
   git(directory,['merge-base','--is-ancestor',normalPublisherRevision,source]);
   // Raw Git bytes, not UTF-8 reconstruction, bind every publisher/config input.
   for(const [relative,expected]of normalPublisherFiles){
-    const bytes=execFileSync('git',['show',source+':packages/public-api/'+relative],{cwd:directory,encoding:'buffer',timeout:10000,maxBuffer:4*1024*1024,stdio:['ignore','pipe','pipe'],env:{...process.env,GIT_NO_LAZY_FETCH:'1',GIT_TERMINAL_PROMPT:'0'}});
+    const bytes=execFileSync('git',['show',source+':'+relative],{cwd:directory,encoding:'buffer',timeout:10000,maxBuffer:4*1024*1024,stdio:['ignore','pipe','pipe'],env:{...process.env,GIT_NO_LAZY_FETCH:'1',GIT_TERMINAL_PROMPT:'0'}});
     if(digest(bytes)!==expected)throw Error('Reviewed code-only publication adapter changed');
   }
   const pkg=JSON.parse(git(directory,['show',source+':packages/public-api/package.json']));
-  if(pkg.name!=='@aglit-ai/public-api'||pkg.scripts?.deploy!=='pnpm run security-scan && node infra/scripts/deploy-hybrid.js'||pkg.scripts?.['deploy:verify-production']!=='node infra/scripts/verify-production.cjs'||pkg.scripts.predeploy!==undefined||pkg.scripts.postdeploy!==undefined)throw Error('Reviewed production command shape changed');
+  if(pkg.name!=='@aglit-ai/public-api'||pkg.scripts?.deploy!=='pnpm run security-scan && node infra/scripts/deploy-hybrid.js'||pkg.scripts?.['deploy:verify-production']!=='node infra/scripts/verify-production.cjs'||pkg.scripts.predeploy!==undefined||pkg.scripts.postdeploy!==undefined||pkg.scripts['security-scan']!=='node ../../scripts/deploy/security-scan-web.js --dirs dist/bundle/public-api,dist/bundle/subdomain,dist/bundle/third-party-api,dist/bundle/notification --skip-key-names'||pkg.scripts['presecurity-scan']!==undefined||pkg.scripts['postsecurity-scan']!==undefined||pkg.devDependencies?.wrangler!=='4.113.0')throw Error('Reviewed production command shape changed');
 }
 function noNormalPublicationStore(directory){
   const parent=path.join(directory,'.deploy-state');
