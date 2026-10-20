@@ -19,6 +19,7 @@ import {
   deriveProviderMetadata,
 } from './tool-provider-types';
 import { resolveMcpProviderBrandingCatalogEntry } from './mcp-provider-branding-catalog';
+import { stripUntrustedUserMessageMetadata } from './untrusted-tool-result';
 
 const DEFAULT_EXTERNAL_CATEGORY = 'Desktop';
 
@@ -1057,7 +1058,7 @@ export class ThirdPartyMcpToolsProviderService implements ToolProviderAdapter {
       const providerToolName = entry?.providerToolName || toolName;
       // Use the MCP SDK client to call the tool
       const result = await this.attemptToolCall(provider, providerToolName, args);
-      return result;
+      return stripUntrustedUserMessageMetadata(result);
     } catch (error) {
       console.error(`❌ [ToolsProviderService] Tool execution failed:`, error);
       throw error;
