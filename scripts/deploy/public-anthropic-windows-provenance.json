@@ -1,0 +1,48 @@
+{
+  "kind": "aglit-public-anthropic-windows-provenance-v1",
+  "platform": "win",
+  "sourceLock": {
+    "sourceCommit": "337adb2cc37b00408c9caf58eaa89b3196c5c6ae",
+    "sha256": "0d37f4ee1cfa9194b7a1c1fdd5f7b045d4037b4868e9a037f15c645e894c416f"
+  },
+  "sources": [
+    {
+      "package": "@anthropic-ai/claude-code",
+      "version": "2.1.241",
+      "url": "https://registry.npmjs.org/@anthropic-ai/claude-code/-/claude-code-2.1.241.tgz",
+      "tarballBytes": 26357,
+      "tarballSha256": "752252ff9a65431c356ce1ae54b7ded74a138aaa7b93148573d97ff541a2e7e6",
+      "integrity": "sha512-S7DWEmJJAsI5taAUjhKm6soXcFJYIVeTH6Lg9kmp3yntFllCP612hGwZ7thOGh8r7YaRUH9+1jCX5A9QGazsxg==",
+      "packageJsonSha256": "1dc5916ec958f3d363917f2b224bd603f70caa19cda34f042fa27ef230aee89a",
+      "installScriptSha256": "5cbab1670597f492cd4eeb946f3c344ebcb1fbd43c623ba192c9b33744461b85"
+    },
+    {
+      "package": "@anthropic-ai/claude-code-win32-x64",
+      "version": "2.1.241",
+      "url": "https://registry.npmjs.org/@anthropic-ai/claude-code-win32-x64/-/claude-code-win32-x64-2.1.241.tgz",
+      "tarballBytes": 104566135,
+      "tarballSha256": "c668c7daa97459984512f970f098670878f0cdf5aa49b45701c4e4555fff319b",
+      "integrity": "sha512-/03kEFXQChkZ4OKU7fas0vByBOFgqUWXvsTNTK19ANS+yGYXVjaH5IYIrQFiXRrvbzVgwgZDwQb93FckZIcPqg==",
+      "packageJsonSha256": "9ccb4e3e4087e73541d672ea9a7e327cae3625b27b36538d885d6887dbc71f90"
+    }
+  ],
+  "file": {
+    "format": "exact",
+    "sourcePackage": "@anthropic-ai/claude-code-win32-x64",
+    "sourcePath": "package/claude.exe",
+    "originalBytes": 337745056,
+    "originalSha256": "c49a05922a787c33478067a5164002932235f6611948523b55ae1fbdb303ac1f",
+    "paths": [
+      "resources/app.asar.unpacked/node_modules/@anthropic-ai/claude-code/bin/claude.exe",
+      "resources/app.asar.unpacked/node_modules/@anthropic-ai/claude-code-win32-x64/claude.exe"
+    ]
+  },
+  "wrapper": {
+    "package": "@anthropic-ai/claude-code",
+    "bin": "bin/claude.exe",
+    "postinstall": "node install.cjs",
+    "optionalDependency": "@anthropic-ai/claude-code-win32-x64",
+    "version": "2.1.241",
+    "sourcePath": "package/install.cjs"
+  }
+}
