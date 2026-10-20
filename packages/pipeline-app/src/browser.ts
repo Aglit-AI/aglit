@@ -83,8 +83,9 @@ export function pipelineBrowser(cleanupCompleted: PipelineCleanupCompleted, inde
   };
   function renderCurrentReport(){
     const root=document.querySelector('#package-cd');if(!root||!pageVisible())return;
-    root.replaceChildren();append(root,element('h2','Current package releases'));
-    const page=selectedPage(),targets=currentReport?.targets.filter(target=>!page||target.packageName===page.releasePackageName)??[];
+    const page=selectedPage();root.hidden=!page;root.replaceChildren();if(!page)return;
+    append(root,element('h2','Current package releases'));
+    const targets=currentReport?.targets.filter(target=>target.packageName===page.releasePackageName)??[];
     const age=currentReport?Date.now()-Date.parse(currentReport.reportedAt):Infinity;
     const fresh=currentReportAvailable&&age>=0&&age<=Math.max(120000,(currentReport?.intervalSeconds??30)*3000);
     append(root,element('p',currentReport?(fresh?'Reported ':'Last reported · current progress unknown · ')+new Date(currentReport.reportedAt).toLocaleString():'Status unknown · no package queue report is available.','muted'));
@@ -93,21 +94,9 @@ export function pipelineBrowser(cleanupCompleted: PipelineCleanupCompleted, inde
       const row=element('article',undefined,'resource'),cd=currentCd(target.packageName,target.id);
       const activePhase=fresh&&(target.phase==='building'||target.phase==='deploying')?target.phase:null;
       const phaseLabel=activePhase==='building'?'Building':activePhase==='deploying'?'Releasing':target.phase;
-      append(row,element('strong',target.packageName),statusBadge(cd.label,'status '+cd.className),element('p',(fresh?'':'Last reported · ')+phaseLabel+(target.stage?' · '+target.stage:'')),element('p','Source · '+(target.sourceCommit?.slice(0,12)||'Unknown')+' · Last deployed · '+(target.deployedCommit?.slice(0,12)||'Unknown'),'mono'));
-      if(target.stages?.length){
-        const progress=element('div',undefined,'cd-stage-progress');progress.setAttribute('role','group');progress.setAttribute('aria-label','Release stages');
-        for(const stage of target.stages){
-          const active=activePhase&&target.stage===stage,complete=target.completedStages.includes(stage);
-          const current=target.stage===stage;
-          const stageState=active?phaseLabel:current&&target.phase==='ready'?'Ready':current&&target.phase==='paused'?'Paused':current&&target.phase==='waiting'?'Waiting for runner':current&&target.phase==='build-failed'?'Build failed':current&&target.phase==='attention'?'Needs attention':complete?'Complete':'Waiting';
-          const stageRow=element('div',undefined,'cd-stage'+(active?' is-active '+activePhase:complete?' is-complete':''));
-          const marker=element('span',undefined,'cd-stage-marker');marker.setAttribute('aria-hidden','true');
-          const label=stage==='default'?'Deployment':stage;
-          append(stageRow,marker,element('span',label,'cd-stage-name'),element('span',stageState,'cd-stage-state'));
-          append(progress,stageRow);
-        }
-        append(row,progress);
-      }
+      append(row,element('strong',target.packageName),statusBadge(cd.label,'status '+cd.className));
+      if(activePhase)append(row,element('span',phaseLabel+(target.stage?' · '+(target.stage==='default'?'Deployment':target.stage):''),'stage-activity'));
+      append(row,element('p',(fresh?'':'Last reported · ')+phaseLabel+(target.stage?' · '+target.stage:'')),element('p','Source · '+(target.sourceCommit?.slice(0,12)||'Unknown')+' · Last deployed · '+(target.deployedCommit?.slice(0,12)||'Unknown'),'mono'));
       if(target.completedAt)append(row,element('small','Last deployment completed '+new Date(target.completedAt).toLocaleString()));
       for(const stage of target.stages||[]){
         const setting=currentGates.find(gate=>gate.targetId===target.id&&gate.stage===stage),value=setting?.value,observed=target.gateObservations?.find(gate=>gate.stage===stage);
@@ -125,7 +114,6 @@ export function pipelineBrowser(cleanupCompleted: PipelineCleanupCompleted, inde
     }
     if(targets.some(target=>target.stages?.length))append(root,element('p','Settings take effect after the runner observes them before its next deploy command. Already-running commands finish normally; the setting does not cancel them. Concurrent saves use eventual KV state, not atomic revision locking.','muted'));
     const badge=document.querySelector<HTMLElement>('#cd-badge');if(badge){badge.hidden=!page;if(page){const cd=currentCd(page.releasePackageName);badge.className='status cd-badge '+cd.className;badge.textContent=cd.label;badge.title=cd.title;}}
-    for(const row of document.querySelectorAll<HTMLElement>('[data-release-package]')){const badge=row.querySelector<HTMLElement>('.cd-badge');if(badge){const cd=currentCd(row.dataset.releasePackage);badge.className='status cd-badge '+cd.className;badge.textContent=cd.label;badge.title=cd.title;}}
   }
   type ServiceStatus=components['schemas']['PipelineDeviceServiceStatus'];
   function renderService(service?:ServiceStatus){
@@ -216,7 +204,7 @@ export function pipelineBrowser(cleanupCompleted: PipelineCleanupCompleted, inde
     };
     if(refreshError&&message.textContent===refreshError)message.textContent='';refreshError=null;
     syncState.textContent='Updated '+new Date().toLocaleTimeString([],{hour:'2-digit',minute:'2-digit'});syncState.dataset.state='ready';
-    const freshness=[...(source?.mobileStores||[]).map(s=>s.checkedAt<=Date.now()&&Date.now()-s.checkedAt<=180000),...data.inventory.map(i=>[fresh(i.observedAt),'computerMetrics' in i&&fresh(i.computerMetrics?.sampledAt),'health' in i&&fresh(i.health?.checkedAt),'health' in i&&fresh(i.health?.publicAliasCheckedAt)]),...(data.observations||[]).map(o=>[fresh(o.checkedAt),fresh(o.computerMetrics?.sampledAt),fresh(o.health?.checkedAt),fresh(o.health?.publicAliasCheckedAt)]),(data.policies||[]).flatMap(p=>p.steps.filter(s=>s.type==='not-before').map(s=>Date.now()>=s.notBefore))];
+    const freshness=[...(source?.mobileStores||[]).map(s=>s.checkedAt<=Date.now()&&Date.now()-s.checkedAt<=180000),...data.inventory.map(i=>[fresh(i.observedAt),'computerMetrics' in i&&fresh(i.computerMetrics?.sampledAt),'health' in i&&fresh(i.health?.checkedAt),'health' in i&&fresh(i.health?.publicAliasCheckedAt)]),...(data.observations||[]).map(o=>[fresh(o.checkedAt),fresh(o.computerMetrics?.sampledAt),fresh(o.health?.checkedAt),fresh(o.health?.publicAliasCheckedAt)]),...[...data.jobs,...(data.desktopRolloutJobs??[]),...(data.hostRolloutJobs??[])].map(job=>fresh(job.updatedAt)),(data.policies||[]).flatMap(p=>p.steps.filter(s=>s.type==='not-before').map(s=>Date.now()>=s.notBefore))];
     const renderKey=JSON.stringify([location.pathname,location.hash,data,source,freshness]);
     if(renderKey===lastRenderKey)return;
     const activeLabel=document.activeElement?.getAttribute('aria-label');
@@ -275,6 +263,7 @@ export function pipelineBrowser(cleanupCompleted: PipelineCleanupCompleted, inde
     const hostPage=selectedFlow?.package.deploymentTarget==='host-controller';
     const deploymentTarget=selectedFlow?.package.deploymentTarget??'guest-desktop';
     const desktopJobs=(hostPage?hostJobs:observedJobs).filter(j=>!j.flowId&&(j.deploymentTarget??'guest-desktop')===deploymentTarget&&!['resource-release','reconcile','cancel'].includes(j.action)&&!j.workflowForDeploy);
+    if(selectedFlow?.id==='desktop'&&desktopJobs.some(job=>job.action==='build'&&job.state==='running'&&fresh(job.updatedAt)))append(sourceRoot,element('small','Building…','stage-activity'));
     const releases=desktopJobs.filter(j=>j.action==='build'&&j.state==='succeeded');
     const deploymentFor=(channel:string)=>desktopJobs.find(j=>j.action===(channel==='canary'?'canary':'promote'));
     const releaseLabel=(release:Job)=>(release.deploymentTarget==='host-controller'?'Host app · ':'VM app · ')+(release.sha?.slice(0,12)||release.id)+(release.buildMode==='managed-runtime'?' · VM runtime':release.buildMode==='managed-shell'?' · VM shell':' · Native installer')+' · '+Object.keys(release.build?.modes||{}).map(p=>p==='mac'?'macOS':p==='win'?'Windows':p).join(' + ');
@@ -288,6 +277,7 @@ export function pipelineBrowser(cleanupCompleted: PipelineCleanupCompleted, inde
     });};
     (document.querySelector('#history') as HTMLElement).hidden=!selectedFlow;
     document.querySelector('#pipeline-title')!.textContent=selectedFlow?.name||'Pipelines';
+    (document.querySelector('#pipeline-back') as HTMLAnchorElement).hidden=!selectedFlow;
     const cdBadge=document.querySelector<HTMLElement>('#cd-badge')!;
     cdBadge.hidden=!selectedFlow;
     if(selectedFlow){const cd=currentCd(selectedPage()?.releasePackageName);cdBadge.className='status cd-badge '+cd.className;cdBadge.textContent=cd.label;cdBadge.title=cd.title;}
@@ -295,11 +285,11 @@ export function pipelineBrowser(cleanupCompleted: PipelineCleanupCompleted, inde
       sourceRoot.setAttribute('hidden','');
       (document.querySelector('#history') as HTMLElement).hidden=true;
       const list=element('nav',undefined,'pipeline-list');list.setAttribute('aria-label','Pipelines');
-      for(const flow of packages){const link=element('a',undefined,'list-row');link.href=cleanPaths?(pageRoutes.find(page=>page.name===flow.name)?.path||'/'):'https://pipeline.aglit.ai'+(pageRoutes.find(page=>page.name===flow.name)?.path||'/');const arrow=element('span','→','list-arrow');arrow.setAttribute('aria-hidden','true');const releasePackageName=pageRoutes.find(page=>page.name===flow.name)?.releasePackageName;link.dataset.releasePackage=releasePackageName||'';const cd=currentCd(releasePackageName),badge=statusBadge(cd.label,'status cd-badge '+cd.className);badge.title=cd.title;const copy=element('span',undefined,'pipeline-copy');append(copy,element('strong',flow.name));const description=pageRoutes.find(page=>page.name===flow.name)?.description;if(description){const summary=element('small',description,'pipeline-description');summary.title=description;append(copy,summary);}append(link,copy,badge,arrow);append(list,link);}
+      for(const flow of packages){const link=element('a',undefined,'list-row');link.href=cleanPaths?(pageRoutes.find(page=>page.name===flow.name)?.path||'/'):'https://pipeline.aglit.ai'+(pageRoutes.find(page=>page.name===flow.name)?.path||'/');const arrow=element('span','→','list-arrow');arrow.setAttribute('aria-hidden','true');const copy=element('span',undefined,'pipeline-copy');append(copy,element('strong',flow.name));const description=pageRoutes.find(page=>page.name===flow.name)?.description;if(description){const summary=element('small',description,'pipeline-description');summary.title=description;append(copy,summary);}append(link,copy,arrow);append(list,link);}
       append(root,list);
       finishRender();return;
     }
-    sourceRoot.removeAttribute('hidden');append(root,element('h2','Historical Pipeline controls and executions'),element('p','These retained policies and execution records belong to the previous Pipeline. They do not govern or prove the current package queue release.','muted'));const back=element('a','← All pipelines','back') as HTMLAnchorElement;back.href=cleanPaths?'/':'https://pipeline.aglit.ai/';append(root,back);
+    sourceRoot.removeAttribute('hidden');append(root,element('h2','Historical Pipeline controls and executions'),element('p','These retained policies and execution records belong to the previous Pipeline. They do not govern or prove the current package queue release.','muted'));
     for(const flow of selectedFlow?[selectedFlow]:[]){
       const row=element('section',undefined,'flow');const heading=element('div',undefined,'flow-title');append(heading,element('h2',flow.name),element('span',flow.id==='desktop'?'Device canary → managed teams + customer installers':'Independent release flow'));append(row,heading);
       const historical=flowCd(flow);append(heading,statusBadge(historical.blocked?'Historical · Blocked':'Historical policies','status '+(historical.blocked?'blocked':'')));heading.lastElementChild!.setAttribute('title',historical.title);const stages=element('div',undefined,'stages');append(stages,sourceRoot);append(row,stages);append(root,row);
@@ -307,7 +297,9 @@ export function pipelineBrowser(cleanupCompleted: PipelineCleanupCompleted, inde
         const policy=data.policies?.find(p=>p.flowId===flow.id&&p.channel===channel)||{flowId:flow.id,channel,revision:0,deployEnabled:false,rollbackEnabled:false,autoRollbackEnabled:false,autoDeployEnabled:false,steps:[],approvals:[]};
         const disabled=stageDisabled(flow,channel);
         const arrow=button('→',async()=>editTransition(policy,flow.id==='desktop'?releases:observedJobs.filter(j=>j.action==='resource-release'&&j.flowId===flow.id&&(j.channel===channel||flow.id==='mobile'&&(j.pairedMobileRelease||j.submitForReview))&&j.state==='queued'),devicesInChannel(channel),data,deploymentTarget));arrow.className='arrow '+(policy.deployEnabled?'enabled':'');arrow.setAttribute('aria-label',(channel==='canary'?'Source to Staging':'Staging to Production')+' transition — '+(policy.deployEnabled?'enabled':'disabled'));arrow.title='Enable / disable deploys and rollbacks';const connector=element('div',undefined,'connector');append(connector,arrow,element('small',disabled?'Blocked':policy.deployEnabled?'Enabled':'Not configured',disabled?'status blocked':''));append(stages,connector);
-        const stage=element('div',undefined,'stage '+(channel==='production'?'production':''));const stageHeading=element('div',undefined,'stage-heading');append(stageHeading,element('h3',channel==='canary'?'Staging':'Production'),element('small',disabled?'Blocked':policy.deployEnabled?'Deploys enabled':'Not configured',disabled?'status blocked':''));const deployment=flow.id==='desktop'?deploymentFor(channel):observedJobs.find(j=>j.action==='resource-release'&&!j.compileOnly&&j.flowId===flow.id&&j.channel===channel);
+        const deployment=flow.id==='desktop'?deploymentFor(channel):observedJobs.find(j=>j.action==='resource-release'&&!j.compileOnly&&j.flowId===flow.id&&j.channel===channel);
+        const deploying=deployment?.state==='running'&&fresh(deployment.updatedAt);
+        const stage=element('div',undefined,'stage '+(channel==='production'?'production':'')+(deploying?' is-deploying':''));const stageHeading=element('div',undefined,'stage-heading');append(stageHeading,element('h3',channel==='canary'?'Staging':'Production'),element('small',deploying?flow.id==='desktop'?'Deploying…':'Releasing…':disabled?'Blocked':policy.deployEnabled?'Deploys enabled':'Not configured',deploying?'stage-activity':disabled?'status blocked':''));
         const failedWorkflow=failedWorkflowSteps(deployment).length>0;
         if(failedWorkflow)append(stageHeading,statusBadge('Workflow failed','status failed'));
         append(stage,stageHeading);const cards=element('div',undefined,'resources');append(stage,cards);const stageColumn=element('div',undefined,'stage-column '+(channel==='production'?'production':''));append(stageColumn,stage);append(stages,stageColumn);
@@ -350,7 +342,8 @@ export function pipelineBrowser(cleanupCompleted: PipelineCleanupCompleted, inde
           }
           if(resource.integration==='resource-runner'){
             const latest=observedJobs.find(j=>j.action==='resource-release'&&!j.compileOnly&&!j.listenerUpdateOnly&&j.resourceId===resource.id);
-            const badge=top.querySelector('.status')!;if(resource.id!=='google-play'){badge.textContent=latest?latest.state:'Ready';badge.className='status '+(latest?.state==='succeeded'?'good':latest?.state==='failed'||latest?.state==='uncertain'?'failed':'');}else if(latest)append(card,element('small','Release job: '+latest.state));
+            const active=latest?.state==='running'&&fresh(latest.updatedAt);
+            const badge=top.querySelector('.status')!;if(resource.id!=='google-play'){badge.textContent=active?'Releasing…':latest?latest.state:'Ready';badge.className='status '+(active?'stage-activity':latest?.state==='succeeded'?'good':latest?.state==='failed'||latest?.state==='uncertain'?'failed':'');}else if(latest)append(card,element('small','Release job: '+latest.state));
             if(latest)append(card,element('p',(latest.sha||'').slice(0,12)+' · '+new Date(latest.updatedAt).toLocaleString(),'mono'),element('p',latest.resourceReceipt?.evidence||latest.blockingReason||latest.error||'Queued for the managed Mac runner','muted'));
             const mobile=resource.id==='testflight'||resource.id==='google-play';
             const release=button(mobile?(resource.id==='testflight'?'Build → TestFlight → App Store review':'Release to internal + production'):'Build and deploy',async()=>command({action:'resource-release',flowId:flow.id as 'public-api'|'mobile'|'web'|'model-proxy',resourceId:resource.id as 'public-worker'|'testflight'|'google-play'|'website'|'web-app'|'model-proxy',channel,sha:select.value,...(resource.id==='testflight'?{submitForReview:true}:resource.id==='google-play'?{pairedMobileRelease:true}:{})}));
@@ -373,7 +366,7 @@ export function pipelineBrowser(cleanupCompleted: PipelineCleanupCompleted, inde
             const team={name:data.teams.filter(t=>t.channel===channel).map(t=>t.name).join(' + '),devices:devicesInChannel(channel)};
             top.querySelector('.status')!.textContent=team.devices.length+(team.devices.length===1?' device':' devices');
             const stageJob=deploymentFor(channel);
-            if(stageJob){const badge=top.querySelector('.status')!;badge.textContent='Last deploy · '+stageJob.state;badge.className='status '+(stageJob.state==='succeeded'?'good':stageJob.state==='failed'?'failed':'running');append(card,element('p',(stageJob.sha||'').slice(0,12)+' · '+new Date(stageJob.updatedAt).toLocaleString(),'mono'));}
+            if(stageJob){const active=stageJob.state==='running'&&fresh(stageJob.updatedAt),badge=top.querySelector('.status')!;badge.textContent=active?'Deploying…':'Last deploy · '+stageJob.state;badge.className='status '+(active?'stage-activity':stageJob.state==='succeeded'?'good':stageJob.state==='failed'?'failed':'');append(card,element('p',(stageJob.sha||'').slice(0,12)+' · '+new Date(stageJob.updatedAt).toLocaleString(),'mono'));}
             if(channel==='canary'){
               const buildTarget=document.createElement('select');buildTarget.setAttribute('aria-label','Build target');
               const placeholder=element('option','Select a build target') as HTMLOptionElement;placeholder.value='';append(buildTarget,placeholder);

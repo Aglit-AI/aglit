@@ -26,20 +26,44 @@ export async function teamManagementBrowser(management: typeof managementCompone
     const snapshot = await request() as components['schemas']['TeamManagementSnapshot'];
     if (!current()) return;
     const query = document.querySelector<HTMLInputElement>('[aria-label="Find access"]')?.value ?? '';
+    let selectedId: string | null = null;
+    if (location.hash.startsWith('#team=')) { try { selectedId = decodeURIComponent(location.hash.slice(6)); } catch { selectedId = ''; } }
+    const selectedTeam = snapshot.teams.find(team => team.teamId === selectedId);
+    document.querySelector('#team-title')!.textContent = selectedId ? selectedTeam?.teamName ?? 'Team unavailable' : 'Teams';
+    (document.querySelector('#team-back') as HTMLAnchorElement).hidden = selectedId === null;
+    (document.querySelector('#team-console') as HTMLAnchorElement).hidden = selectedId !== null;
     root.replaceChildren();
-    const back = el('a', 'Open Console'); back.href = 'https://console.aglit.ai'; back.className = 'back';
     const intro = el('p', snapshot.canMonitorAllTeams
       ? 'Monitoring all managed teams. Member emails and access status are visible. You can change access only for teams you administer.'
       : 'Only teams you administer are shown. An invitation email is sent when you add a person. They get access to every team agent after accepting.');
     const search = el('input'); search.type = 'search'; search.placeholder = 'Find a person, team or agent'; search.setAttribute('aria-label', 'Find access'); search.value = query;
     const coverage = el('p', 'Centrally registered managed teams. Customer installations are not synchronized yet.'); coverage.className = 'muted';
-    append(root, back, intro, coverage, search);
+    if (selectedId === null) {
+      append(root, intro, coverage, search);
+      if (snapshot.partial) { const warning = el('p', 'Some team policies could not be read. Refresh before making changes; missing teams do not mean nobody has access.'); warning.setAttribute('role', 'alert'); append(root, warning); }
+      if (!snapshot.teams.length) append(root, el('p', snapshot.canMonitorAllTeams ? 'No managed teams available.' : 'No administered teams available.'));
+      const list = el('nav'); list.className = 'team-list'; list.setAttribute('aria-label', 'Teams');
+      const rows: { node: HTMLElement; text: string }[] = [];
+      for (const team of snapshot.teams) {
+        const link = el('a'); link.className = 'team-list-row'; link.href = '#team=' + encodeURIComponent(team.teamId);
+        const copy = el('span'); copy.className = 'team-list-copy';
+        append(copy, el('strong', team.teamName), el('small', team.workspaceName + ' · ' + team.members.filter(member => member.status === 'accepted').length + ' accepted · ' + team.members.filter(member => member.status === 'pending').length + ' pending'));
+        const arrow = el('span', '→'); arrow.className = 'team-list-arrow'; arrow.setAttribute('aria-hidden', 'true');
+        append(link, copy, arrow); append(list, link);
+        rows.push({ node: link, text: (team.teamName + ' ' + team.workspaceName + ' ' + team.agents.map(agent => agent.name).join(' ') + ' ' + team.members.map(member => member.email).join(' ')).toLowerCase() });
+      }
+      append(root, list);
+      search.oninput = () => { const term = search.value.trim().toLowerCase(); for (const row of rows) row.node.hidden = !row.text.includes(term); }; search.oninput();
+      return;
+    }
+    if (!selectedTeam) { append(root, el('p', 'This team is unavailable or you no longer have access to it.')); return; }
+    append(root, intro, coverage, search);
     if (snapshot.partial) {
       const warning = el('p', 'Some team policies could not be read. Refresh before making changes; missing teams do not mean nobody has access.'); warning.setAttribute('role', 'alert'); append(root, warning);
     }
     if (!snapshot.teams.length) append(root, el('p', snapshot.canMonitorAllTeams ? 'No managed teams available.' : 'No administered teams available.'));
     const cards: { node: HTMLElement; team: Team; rows: { node: HTMLElement; text: string }[] }[] = [];
-    for (const team of snapshot.teams) {
+    for (const team of [selectedTeam]) {
       const card = el('section'); card.className = 'access-team'; card.setAttribute('aria-label', team.teamName + ' access');
       const heading = el('div'); heading.className = 'resource-top';
       const counts = el('small', team.members.filter(member => member.status === 'accepted').length + ' accepted · ' +
