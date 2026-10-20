@@ -108,7 +108,7 @@
     "maintenance:local:reuse": "node scripts/deploy-local-reuse.js",
     "enterprise:vanity:check": "node scripts/validate-enterprise-vanity-workspaces.mjs",
     "enterprise:share-links": "node scripts/generate-enterprise-share-links.mjs",
-    "build:deps:raw": "pnpm --filter @aglit-ai/host-setup-shared run build:native && pnpm --filter @aglit-ai/types run build && pnpm --filter @aglit-ai/crypto run build && pnpm --filter @aglit-ai/public-api-client run build && pnpm --filter @aglit-ai/sdk run build",
+    "build:deps:raw": "pnpm --filter @aglit-ai/types run build && pnpm --filter @aglit-ai/crypto run build && pnpm --filter @aglit-ai/public-api-client run build && pnpm --filter @aglit-ai/sdk run build",
     "build:control-plane": "node scripts/build-electron-main.js --control-plane-only",
     "build:pipeline": "node scripts/build-pipeline.cjs",
     "package:pipeline": "node scripts/load-env.js \"NODE_ENV=production pnpm run build:pipeline && node scripts/run-electron-builder-with-retry.js --config electron-builder.config.cjs\"",
@@ -122,7 +122,6 @@
   },
   "dependencies": {
     "@aglit-ai/crypto": "workspace:*",
-    "@aglit-ai/host-setup-shared": "workspace:*",
     "@aglit-ai/public-api-client": "workspace:*",
     "@aglit-ai/sdk": "workspace:*",
     "@aglit-ai/shared-ui": "workspace:*",

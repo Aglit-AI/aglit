@@ -55,10 +55,7 @@
       "{projectRoot}/shared/**/*",
       "{workspaceRoot}/packages/public-api/src/worker/**/*",
       "{workspaceRoot}/packages/sdk/src/**/*",
-      "{projectRoot}/scripts/utils/**/*",
-      "{workspaceRoot}/packages/host-setup-shared/src/**/*",
-      "{workspaceRoot}/packages/host-setup-shared/package.json",
-      "{workspaceRoot}/packages/host-setup-shared/tsconfig.native.json"
+      "{projectRoot}/scripts/utils/**/*"
     ],
     "electronInputs": [
       "{projectRoot}/electron/**/*",
@@ -74,9 +71,6 @@
       "!{workspaceRoot}/packages/**/dist-*/**",
       "!{workspaceRoot}/packages/**/node_modules/**",
       "!{workspaceRoot}/packages/**/.cache/**",
-      "{workspaceRoot}/packages/host-setup-shared/src/**/*",
-      "{workspaceRoot}/packages/host-setup-shared/package.json",
-      "{workspaceRoot}/packages/host-setup-shared/tsconfig.native.json",
       "{workspaceRoot}/packages/model-proxy-service/src/**/*"
     ],
     "runtimeInputs": [
@@ -243,8 +237,7 @@
         "{projectRoot}/dist-electron/desktop-app/api/src/services/core/sqlite-storage-revisions.cjs",
         "{projectRoot}/dist-electron/desktop-app/api/src/services/core/sqlite-task-list-index.cjs",
         "{projectRoot}/dist-electron/desktop-app/api/src/services/core/sqlite-task-discovery-index.cjs",
-        "{projectRoot}/dist-electron/desktop-app/api/src/services/core/sqlite-email-routing-index.cjs",
-        "{workspaceRoot}/packages/host-setup-shared/dist/native"
+        "{projectRoot}/dist-electron/desktop-app/api/src/services/core/sqlite-email-routing-index.cjs"
       ],
       "cache": true
     },
