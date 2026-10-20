@@ -89,6 +89,14 @@ If opening Chrome returns a Problem Reporter or crash dialog instead of a browse
 
 ## Modular Type Checks
 
+Across compiled package boundaries, import frontend types from the package's
+exported declaration entry rather than a relative `src` path. A combined no-emit
+UI check can pass while the Public API's narrower `rootDir` rejects the same
+import with TS6059. When changing a shared renderer contract, emit its real
+declarations and check the consuming catalog/shell with the consumer's source
+root. The Pipeline catalog release failure reproduced this boundary; exporting
+`PipelinePageRoute` through `@aglit-ai/pipeline-app/ui` passed the focused check.
+
 Run the smallest check covering your changes:
 
 - Desktop API:

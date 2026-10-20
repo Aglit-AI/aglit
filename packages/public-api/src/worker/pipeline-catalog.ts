@@ -1,5 +1,5 @@
 import type { components } from '@aglit-ai/types/generated/public-api-types';
-import type { PipelinePageRoute } from '../../../pipeline-app/src/contracts';
+import type { PipelinePageRoute } from '@aglit-ai/pipeline-app/ui';
 import { name as mobilePackage } from '../../../mobile-app/package.json';
 import { name as publicApiPackage } from '../../package.json';
 import { name as webPackage } from '../../../web-app/package.json';

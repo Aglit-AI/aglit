@@ -3,6 +3,7 @@ import { managementComponents, managementDocument } from '@aglit-ai/shared-ui/ma
 import { pipelineBrowser } from './browser';
 import type { PipelinePageRoute } from './contracts';
 import { appStyle, stageActivityStyle } from './styles';
+export type { PipelinePageRoute } from './contracts';
 
 /** The authenticated API supplies the closed package page catalog. */
 export function pipelineShell(nonce: string, pageRoutes: PipelinePageRoute[]): string {
