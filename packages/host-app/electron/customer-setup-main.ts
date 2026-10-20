@@ -52,6 +52,7 @@ export function mountCustomerSetup(deps: {
   let closed = false;
   let configurationSaving = false;
   let vmOperationPending = false;
+  let hostUpdatePreparing = false;
   let detectedAccounts: CustomerAccountDetection[] = [];
   const active = new Set<AbortController>();
   const nativeGuidance = new Map<string, readonly string[]>();
@@ -157,6 +158,7 @@ export function mountCustomerSetup(deps: {
         typeof (fields.input as Record<string, unknown>).sshUser !== 'string' ||
         !/^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/.test((fields.input as { sshUser: string }).sshUser)))
       throw new Error('Enter the username created inside your mini computer');
+    if(hostUpdatePreparing&&!['state','read-resources'].includes(fields.action as string))throw Error('Original Host update is pending');
     const scope = await principal();
     const assertOwner = async () => {
       if (window.isDestroyed() || window.webContents.isDestroyed() || !isCustomerHostSetupRequestEntry(window.webContents.getURL(), entry, fields.action))
@@ -284,6 +286,9 @@ export function mountCustomerSetup(deps: {
     }
     throw new Error('Unsupported customer setup action');
   });
+  const assertFactoryUpdateIdle=(ownPrepare=false)=>{
+    assertRuntime();if(configurationSaving||vmOperationPending||active.size||hostUpdatePreparing&&!ownPrepare)throw Error('Finish the current setup step before updating Host');
+  };
   const dispose = () => {
     closed = true;
     for (const controller of active) controller.abort();
@@ -295,6 +300,13 @@ export function mountCustomerSetup(deps: {
   };
   app.once('will-quit', dispose);
   return { principal, custody, authority, dispose,
+    async continueHostUpdate(){const enrollment=await custody.continueHostUpdate();if(!enrollment)return false;await deps.startGuest(enrollment.options);return true;},
+    async inspectFactoryHostUpdate(){assertFactoryUpdateIdle();const value=await custody.inspectHostUpdate();assertFactoryUpdateIdle();return value;},
+    async prepareFactoryHostUpdate(target:{sourceCommit:string;version:string},assertAdmission:()=>Promise<void>){
+      assertFactoryUpdateIdle();hostUpdatePreparing=true;let attempted=false;
+      try{return await custody.prepareHostUpdate(target,async()=>{assertFactoryUpdateIdle(true);await assertAdmission();assertFactoryUpdateIdle(true);attempted=true;});}
+      catch(error){if(!attempted)hostUpdatePreparing=false;throw error;}
+    },
     async readDownloadObservation(since:number,producerSourceCommit:string,viewer?:object){
       assertRuntime();const draft=await configuration.read(),current=await custody.current();
       const held=current.vmId?nativeValidation.get(current.vmId):undefined;

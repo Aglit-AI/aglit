@@ -14,16 +14,17 @@ const unavailable = (diagnostic?:LifetimeDiagnostic) => {
 };
 const admitted = new WeakSet<CustomerTartLifetime>();
 // Exact authored schema bytes in this source closure; refresh only with reviewed schema changes.
-export const customerTartLifetimeSchemaSha256 = 'd89d473782b86c0f899376ef43ce448d230cf9b454d7bc4cf6111b587f6f1804';
+export const customerTartLifetimeSchemaSha256 = '85cb66b0a6bdb9c638354536fe4bc032221226c115ec21f30d96203b991a404a';
 interface Admission {
   kind: 'aglit-customer-tart-lifetime-admitted-v1'; nonce: string; guardianPid: number; parentPid: number;
   tartPid: number; uid: number; tartStartSeconds: number; tartStartMicros: number; configurationSha256: string; transportPid?:number;sessionId?:string;
 }
 export interface CustomerTartLifetimeContext {
   kind:'aglit-customer-tart-lifetime-context-v1'; catalogPath:string; catalogSha256:string;
-  originalBundle:string; tartExecutable:string; endpoint:string; sessionId:string;
+  originalBundle:string; tartExecutable:string; endpoint:string; sessionId:string; bootSessionUuid:string; enrollmentSha256:string; guestStateSha256:string; rootAgentId:string;
 }
 export interface CustomerTartUpdateTarget {sourceCommit:string;version:string}
+export interface CustomerTartUpdatePreservation {bootSessionUuid:string;enrollmentSha256:string;guestStateSha256:string;rootAgentId:string}
 export type CustomerTartLifetimeObservation = Readonly<Pick<Admission,'guardianPid'|'tartPid'|'tartStartSeconds'|'tartStartMicros'>>;
 export interface CustomerTartLifetimeOptions {
   helper:string; tartExecutable:string; cloneDirectory:string; configurationSha256:string; vmId:string; catalogSha256:string;
@@ -38,6 +39,7 @@ export class CustomerTartLifetime {
   private contextValue?:Readonly<CustomerTartLifetimeContext>;
   private closed=false;
   private held=false;
+  private arming=false;
   private detached=false;
   private stopping?:Promise<void>;
   private lease?:ReturnType<typeof setInterval>;
@@ -111,10 +113,9 @@ export class CustomerTartLifetime {
             }
           }catch{lifetime.awaiting?.reject(unavailable());lifetime.abort();reject(unavailable());}finally{bytes.fill(0);}
         });
-        timer=setTimeout(()=>{lifetime.abort();reject(unavailable());},20000);
       });
       const context=continuing?new Promise<void>((resolve,reject)=>{
-        const stream=child.stdio[5] as Readable;
+        const stream=(child.stdio as ReadonlyArray<Readable|NodeJS.WritableStream|null|undefined>)[5] as Readable;
         stream.once('error',()=>reject(unavailable()));child.once('close',()=>reject(unavailable()));
         stream.on('data',(bytes:Buffer)=>{try{
           if(lifetime.contextValue||contextBuffer.length+bytes.length>8192)throw unavailable();contextBuffer=Buffer.concat([contextBuffer,bytes]);
@@ -125,8 +126,9 @@ export class CustomerTartLifetime {
           lifetime.contextValue=Object.freeze(actual);resolve();
         }catch{lifetime.abort();reject(unavailable());}finally{bytes.fill(0);}});
       }):Promise.resolve();
+      void context.catch(()=>undefined);
       if(lifetime.stopping||options.signal.aborted||child.exitCode!==null||child.signalCode!==null)throw unavailable();
-      child.stdin!.write(JSON.stringify(input)+'\n');const actual=await received;await context;await lifetime.assertLive();
+      child.stdin!.write(JSON.stringify(input)+'\n');const [actual]=await Promise.race([Promise.all([received,context]),new Promise<never>((_resolve,reject)=>{timer=setTimeout(()=>reject(unavailable()),20000);})]);await lifetime.assertLive();
       options.onAdmission?.(Object.freeze({guardianPid:actual.guardianPid,tartPid:actual.tartPid,tartStartSeconds:actual.tartStartSeconds,tartStartMicros:actual.tartStartMicros}));
       if(!continuing)lifetime.startLease();return lifetime;
     }catch{try{await lifetime.stop();}catch{throw unavailable(diagnostic);}throw unavailable(diagnostic);}
@@ -155,13 +157,18 @@ export class CustomerTartLifetime {
   async completeContinuation(){
     if(!this.continuing||!this.held||!this.contextValue)throw unavailable();await this.assertLive();
     const actual=await this.exchange('active',()=>this.send({kind:'aglit-customer-tart-lifetime-lease-v1',nonce:this.nonce},'lease'));
-    if(actual.sessionId!==this.contextValue.sessionId)throw unavailable();this.held=false;this.startLease();await this.assertLive();
+    if(actual.sessionId!==this.contextValue.sessionId)throw unavailable();this.send({kind:'aglit-customer-tart-lifetime-lease-v1',nonce:this.nonce},'lease');this.held=false;this.startLease();await this.assertLive();
   }
-  async prepareUpdate(target:CustomerTartUpdateTarget){
-    if(this.held)throw unavailable();await this.assertLive();
-    const actual=await this.exchange('updateAck',()=>this.send({kind:'aglit-customer-tart-lifetime-update-v1',nonce:this.nonce,nextSourceCommit:target.sourceCommit,nextVersion:target.version},'updateArm'));
+  async prepareUpdate(target:CustomerTartUpdateTarget,preservation:CustomerTartUpdatePreservation,assertAdmission:()=>Promise<void>){
+    if(this.held||this.arming)throw unavailable();await this.assertLive();
+    const frame={kind:'aglit-customer-tart-lifetime-update-v1',nonce:this.nonce,nextSourceCommit:target.sourceCommit,nextVersion:target.version,...preservation};
+    validateCustomerMacFactorySourceValue(frame,schema.$defs.updateArm);await assertAdmission();
+    // An uncertain native acknowledgement is not permission to arm again. Keep
+    // ordinary leases alive until a positive hold; the native guardian decides.
+    if(this.held||this.arming)throw unavailable();this.arming=true;
+    const actual=await this.exchange('updateAck',()=>this.send(frame,'updateArm'));
     if(actual.nextSourceCommit!==target.sourceCommit||actual.nextVersion!==target.version||actual.guardianPid!==this.guardianPid||actual.tartPid!==this.tartPid)throw unavailable();
-    this.held=true;clearInterval(this.lease);return Object.freeze({guardianPid:this.guardianPid,tartPid:this.tartPid,sourceCommit:target.sourceCommit,version:target.version});
+    this.held=true;clearInterval(this.lease);return Object.freeze({kind:'aglit-customer-tart-update-preservation-v1',guardianPid:this.guardianPid,tartPid:this.tartPid,nextSourceCommit:target.sourceCommit,nextVersion:target.version,sessionId:actual.sessionId,endpoint:actual.endpoint,configurationSha256:actual.configurationSha256,vmId:actual.vmId,cloneDirectory:actual.cloneDirectory});
   }
   get context(){if(!admitted.has(this)||!this.contextValue)throw unavailable();return this.contextValue;}
   get privateVnc():Readable{return this.child.stdio[4] as Readable;}
@@ -175,14 +182,17 @@ export class CustomerTartLifetime {
   /** Explicit native hold only. Do not waitpid/kill the original guardian: it
    * remains the real native parent of Tart while this app exits. */
   detachForUpdate(){
-    if(!this.held||this.detached)throw unavailable();this.detached=true;clearInterval(this.lease);
+    if(!this.held||this.detached)throw unavailable();this.detachTransport();
+  }
+  private detachTransport(){
+    this.detached=true;clearInterval(this.lease);
     this.options.signal.removeEventListener('abort',this.abort);this.child.removeListener('error',this.abort);
     this.child.stdin?.removeListener('error',this.abort);
     for(const stream of this.child.stdio)stream?.destroy();this.child.unref();
   }
   stop():Promise<void>{
     if(this.stopping)return this.stopping;
-    if(this.held){if(!this.detached)this.detachForUpdate();return Promise.resolve();}
+    if(this.held||this.arming){if(!this.detached)this.detachTransport();return Promise.resolve();}
     clearInterval(this.lease);this.options.signal.removeEventListener('abort',this.abort);
     this.stopping=(async()=>{
       let term:ReturnType<typeof setTimeout>|undefined,ceiling:ReturnType<typeof setTimeout>|undefined;

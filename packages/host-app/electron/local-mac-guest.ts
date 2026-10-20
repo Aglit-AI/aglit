@@ -1,3 +1,4 @@
+import {isNativeCustomerFactoryActivation} from './customer-mac-guest-authority';
 import { spawn, spawnSync, type ChildProcess } from 'child_process';
 import { randomBytes, timingSafeEqual } from 'crypto';
 import * as fs from 'fs';
@@ -579,12 +580,22 @@ export class LocalMacGuestController {
       }).finally(() => { this.checkingAuthorization = false; });
     }, 1000);
     this.authorizationTimer.unref();
+    await this.activation!.completeHostUpdate?.();
+    await this.assertActivation(generation);
     this.setStatus({ mode: 'remote', state: 'ready', vmId: options.vmId });
     return { status: this.getStatus(), url: `http://127.0.0.1:${port}/`, token };
   }
 
   /** Managed viewer detach and exact SSH closure, shared by update and recovery;
    * never adopts fresh factory VM lifetime semantics. */
+  async detachFactoryForUpdate():Promise<void>{
+    const activation=this.activation;
+    if(!isNativeCustomerFactoryActivation(activation)||!activation.detachForHostUpdate||this.status.state!=='ready'||this.pending||this.stopping)throw new Error('Original factory viewer remains busy');
+    await activation.detachForHostUpdate();
+    await this.stop();
+    if(this.tunnelSettlement){let timer:ReturnType<typeof setTimeout>|undefined;
+      try{await Promise.race([this.tunnelSettlement,new Promise<never>((_resolve,reject)=>{timer=setTimeout(()=>reject(new Error('Original factory connection remains unsettled')),8000);})]);}finally{clearTimeout(timer);}}
+  }
   async detachManagedForUpdate(): Promise<void> {
     if (this.activation && !isManagedMacGuestActivation(this.activation))
       throw new Error('Fresh mini computer cannot detach for a host update');

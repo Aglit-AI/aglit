@@ -72,10 +72,11 @@ try{
 export async function mountCustomerHostUpdateCustody(deps: {
   profile: string; appData: string; resourcesPath: string; adopted: boolean;
   currentCustomer?: { inspect(): Promise<unknown> };
-  assertRuntime(): void; prepare(): Promise<unknown>; exitAfterAcknowledgement(): Promise<void>;
+  factoryCustomer?:{inspect():Promise<unknown>};
+  assertRuntime(): void; prepare(target?:{sourceCommit:string;version:string}): Promise<unknown>; exitAfterAcknowledgement(): Promise<void>;
 }): Promise<{ dispose(): Promise<void> }> {
   deps.assertRuntime();
-  if ((!deps.adopted && !deps.currentCustomer) || (deps.currentCustomer && (deps.adopted || process.platform !== 'win32')) || !['darwin','win32'].includes(process.platform) ||
+  if ((!deps.adopted && !deps.currentCustomer&&!deps.factoryCustomer) || (deps.currentCustomer && (deps.adopted || process.platform !== 'win32')) || (deps.factoryCustomer&&(deps.adopted||deps.currentCustomer||process.platform!=='darwin')) || !['darwin','win32'].includes(process.platform) ||
       path.resolve(deps.profile) !== path.join(deps.appData,CUSTOMER_HOST_PROFILE_NAME) || !isPrivateCustomerProfile(deps.profile)) throw rejected();
   const entryFile = path.join(deps.resourcesPath,'customer-host-entry.json');
   const bytes = fs.readFileSync(entryFile); if (bytes.length > 16384) throw rejected();
@@ -101,20 +102,21 @@ export async function mountCustomerHostUpdateCustody(deps: {
     if (preparing || Buffer.byteLength(raw) > 4096) throw rejected();
     const data = JSON.parse(raw);
     if (!data || typeof data !== 'object' || Array.isArray(data) ||
-        Object.keys(data).sort().join(',') !== 'action,capability,installedSource,instanceId,requestId' ||
-        (raw.match(/"(?:[^"\\]|\\.)*"\s*:/g) ?? []).length !== 5 ||
+        Object.keys(data).sort().join(',') !== (deps.factoryCustomer?'action,capability,installedSource,instanceId,nextSourceCommit,nextVersion,requestId':'action,capability,installedSource,instanceId,requestId') ||
+        (raw.match(/"(?:[^"\\]|\\.)*"\s*:/g) ?? []).length !== (deps.factoryCustomer?7:5) ||
         data.action !== 'prepare-update' || data.installedSource !== installedSource || data.instanceId !== instanceId ||
         typeof data.requestId !== 'string' || !uuid.test(data.requestId) || typeof data.capability !== 'string' || !/^[a-f0-9]{64}$/.test(data.capability)) throw rejected();
     const supplied = Buffer.from(data.capability,'hex'); const authentic = timingSafeEqual(supplied,capability); supplied.fill(0);
     if (!authentic) throw rejected();
+    if(deps.factoryCustomer&&(typeof data.nextSourceCommit!=='string'||!/^[a-f0-9]{40}$/.test(data.nextSourceCommit)||typeof data.nextVersion!=='string'||!/^\d+\.\d+\.\d+$/.test(data.nextVersion)))throw rejected();
     preparing = true;
     let preservation: unknown;
-    try { if (deps.currentCustomer) await deps.currentCustomer.inspect(); preservation = await deps.prepare(); assertBinding(); } catch (error) { preparing=false; throw error; }
+    try { if (deps.currentCustomer) await deps.currentCustomer.inspect();if(deps.factoryCustomer)await deps.factoryCustomer.inspect(); preservation = await deps.prepare(deps.factoryCustomer?{sourceCommit:data.nextSourceCommit,version:data.nextVersion}:undefined); assertBinding(); } catch (error) { preparing=false; throw error; }
     return JSON.stringify({kind:'aglit-host-update-ack-v1',status:'quiescent',installedSource,instanceId,requestId:data.requestId,pid:process.pid,
-      ...(deps.currentCustomer ? {mode:'current-customer',preservation} : {})});
+      ...(deps.currentCustomer ? {mode:'current-customer',preservation} : deps.factoryCustomer?{mode:'factory-customer',preservation}:{})});
   };
   const publish = (endpoint: string, owner: {uid:number}|{sid:string}, broker?: {pid:number;executable:string;creationTicks:string}) => {
-    assertBinding(); recordBytes = Buffer.from(JSON.stringify({kind:'aglit-host-update-owner-v1',endpoint,capability:capabilityText,pid:process.pid,owner,installedSource,executable,instanceId,...(broker?{broker}:{}),...(deps.currentCustomer?{mode:'current-customer'}:{})})+'\n');
+    assertBinding(); recordBytes = Buffer.from(JSON.stringify({kind:'aglit-host-update-owner-v1',endpoint,capability:capabilityText,pid:process.pid,owner,installedSource,executable,instanceId,...(broker?{broker}:{}),...(deps.currentCustomer?{mode:'current-customer'}:deps.factoryCustomer?{mode:'factory-customer'}:{})})+'\n');
     const fd = fs.openSync(recordFile,fs.constants.O_WRONLY|fs.constants.O_CREAT|fs.constants.O_EXCL|fs.constants.O_NOFOLLOW,0o600);
     try { fs.writeFileSync(fd,recordBytes); fs.fsyncSync(fd); } finally { fs.closeSync(fd); }
     assertBinding();
@@ -140,7 +142,7 @@ export async function mountCustomerHostUpdateCustody(deps: {
         sockets.add(socket);socket.once('close',()=>sockets.delete(socket));socket.setTimeout(5000,()=>socket.destroy());
         let raw='',handled=false;
         socket.on('data',chunk=>{ if(handled)return;raw+=chunk.toString('utf8');if(Buffer.byteLength(raw)>4096){socket.destroy();return;}
-          const at=raw.indexOf('\n');if(at<0)return;handled=true;socket.setTimeout(20000,()=>socket.destroy());
+          const at=raw.indexOf('\n');if(at<0)return;handled=true;socket.setTimeout(deps.factoryCustomer?90000:20000,()=>socket.destroy());
           if(raw.slice(at+1).trim()){socket.destroy();return;}
           void request(raw.slice(0,at)).then(ack=>{if(socket.destroyed)return;socket.end(ack+'\n',()=>{if(transportFailed)return;void dispose().then(()=>deps.exitAfterAcknowledgement()).catch(()=>undefined);});}).catch(()=>socket.destroy());
         });

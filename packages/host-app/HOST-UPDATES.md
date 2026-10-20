@@ -1,9 +1,9 @@
 # Managed host controller update handoff
 
 An administratively adopted existing VM can detach its host controller for an
-installer update. Fresh customer VMs do not expose this operation: their lifetime
-is still owned by the running controller, so an installer must report busy rather
-than terminate the app or stop the VM.
+installer update. A qualified factory Mac uses a separate authenticated continuation of its original
+native Tart guardian. Older factory Hosts without that protocol remain an explicit
+automatic-apply hold; their running VM must not be stopped to install an update.
 
 The native main publishes `managed-update-owner.json` exclusively in its existing
 protected `Aglit Customer Host` profile (`~/Library/Application Support` on macOS,
@@ -179,7 +179,7 @@ The signed/sealed Host resources carry the exact existing neutral native
 installer scripts. A same-user worker copies only those public scripts into the
 private cache, derives the existing installer manifest from the verified public
 receipt, and invokes that installer against the original installation root.
-The Mac path requires the original adopted enrollment; the Windows path selects
+The Mac path selects the original adopted enrollment or explicit factory continuation; the Windows path selects
 the original adopted Hyper-V mode or explicit current-customer VBox mode.
 Windows unsigned-user-accepted policy remains explicit in the public receipt;
 signed Windows releases retain their exact publisher pins. No private native
@@ -202,10 +202,42 @@ original native outcome before recovery. An intent is archived only when the
 actual running entry matches its target source/version and its installer
 finished successfully.
 
-Fresh factory Mac VMs remain an explicit automatic-apply hold: their controller
-currently owns VM lifetime and rejects managed-only detach. They keep fetching
-updates without stopping their VM. An older Host without the native custody
-endpoint likewise cannot apply until its supported first installation.
+Qualified factory Mac Hosts use `--current-factory` with the same signed customer
+installer. The actual live Host reserves idle transports, observes the original
+guest's boot/owner/config/root agent/current serving generation through its existing
+SSH and native SDK, then arms its original native guardian for the exact next
+signed Host source/version and original installation path. The guardian keeps the
+same unreaped Tart child, config PIDLock and original media identities. Active
+guest disk content/size may change normally. It owns/drains Tart stdout from birth;
+VNC credentials remain only in memory/private pipes, never discovery files.
+
+The installer admits the candidate before requesting the private handoff. It
+requires actual Host/connection closure and the live signed guardian's fixed
+native preservation proof before and after replacing the application. Held FDs
+follow original resources only into its private `previous.app` directory. That
+original retained bundle is still native custody and must not be deleted while
+its guardian owns the VM, including across later Host updates.
+
+The replacement Host spawns a real fixed continuation helper. Its actual signed
+image/parent PID/birth/UID/source/version/path must be admitted by the live
+original guardian. It uses the original retained catalog and VNC helper for their
+bootstrap/VM provenance, verifies the same boot and actual native VNC endpoint,
+and reads the existing guest's owner/config/root agent/current native generation.
+It does not install a baseline, copy an account, configure/re-enroll, reboot or
+reset a guest. The guest Desktop can advance independently through its native
+public updater; its serving source need not equal the factory catalog source.
+
+Only after real viewer/guest admission does a private accepted lease complete
+the handoff. Normal native owner/lease monitoring resumes and may arm the next
+release: there is one unresolved handoff at a time, not one update for the VM's
+lifetime. Invalid/disconnected staged claims retain a visible native hold; they
+cannot fall through ordinary VM-stop cleanup. A held guardian has no update
+expiry that stops Tart. No receipt or saved PID can recreate that authority.
+
+Old installed guardians need a qualified first installation with this protocol;
+replacing a binary does not upgrade the guardian already running in memory.
+Source type/behavior checks do not prove native replacement or viewer acceptance.
+Those remain first-artifact/device checks by the admitted producer owners.
 Native installers require existing installation permissions; this path creates
 no grants, profiles, device enrollment, migration or direct-device Pipeline flow.
 

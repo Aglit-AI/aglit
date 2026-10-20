@@ -3,9 +3,10 @@
 set +x
 set +a
 set -eu
-installer= manifest= source= expected= target= expectedDevice= expectedKey= verifyOnly=0
+installer= manifest= source= expected= target= expectedDevice= expectedKey= verifyOnly=0; currentFactory=0
 while [ "$#" -gt 0 ]; do
  case "$1" in
+  --current-factory) currentFactory=1; shift; continue;;
   --verify-installed) verifyOnly=1; shift; continue;;
   --installer|--manifest|--source|--sha256|--target|--expected-device-id|--expected-public-key) option=$1; [ "$#" -ge 2 ] || exit 2; value=$2; shift 2;;
   *) echo 'Unknown shared host installer option' >&2; exit 2;;
@@ -42,6 +43,7 @@ parent=$(/usr/bin/dirname "$target")
 [ ! -L "$parent" ] && [ ! -L "$target" ] || fail 'Application links are not installation targets'
 [ -d "$parent" ] || /bin/mkdir -m 755 "$parent"
 [ -w "$parent" ] || fail 'Existing installation permission required'
+if [ "$currentFactory" = 1 ]; then [ -d "$target" ] && [ ! -L "$target" ] || fail 'Existing original factory installation required'; fi
 # An update must not invoke the old app quit handler: that could stop a guest.
 enrollment='/Library/Application Support/Aglit AI/managed/host-vm-enrollment.json'
 enrollmentHash= vmConfig= vmHash= enrolledDevice=null enrolledKey=null
@@ -50,6 +52,7 @@ if [ -n "$expectedDevice$expectedKey" ]; then
  printf '%s' "$expectedKey" | /usr/bin/grep -Eq '^[a-f0-9]{64}$' || fail 'Exact enrolled public identity required'
  [ -e "$enrollment" ] || fail 'Original enrolled host required before managed update'
 fi
+if [ "$currentFactory" = 1 ]; then [ "$flavor" = customer-full ] && [ ! -e "$enrollment" ] || fail 'Separate original factory customer required'; fi
 if [ -e "$enrollment" ]; then
  [ -f "$enrollment" ] && [ ! -L "$enrollment" ] || fail 'Original enrollment required'
  [ "$(/usr/bin/stat -f %u "$enrollment")" = 0 ] || fail 'Administrator-owned enrollment required'
@@ -91,6 +94,7 @@ stage=$(/usr/bin/mktemp -d "$parent/.aglit-host-install.XXXXXXXX")
 /bin/chmod 700 "$stage"
 mount="$stage/image"; /bin/mkdir -m 700 "$mount"
 mounted=0; moved=0; installed=0
+factoryProof= factoryHelper= factoryHelperHash= factoryEndpoint= factoryGuardian= factoryVm= factoryConfig= factoryNonce=
 finish(){ status=$?; trap - EXIT HUP INT TERM; if [ "$mounted" = 1 ]; then /usr/bin/hdiutil detach "$mount" >/dev/null 2>&1 || :; fi; if [ "$status" -ne 0 ] && [ "$moved" = 1 ] && [ ! -e "$target" ]; then /bin/mv "$stage/previous.app" "$target" || :; fi; exit "$status"; }
 trap finish EXIT HUP INT TERM
 requirement='=anchor apple generic and identifier "ai.aglit.desktop" and certificate leaf[subject.OU] = "8DVJD3J343"'
@@ -105,11 +109,20 @@ admit(){
  if [ "$flavor" = managed-existing-vm ]; then [ "$(/usr/bin/plutil -extract buildFlavor raw -o - "$entry")" = managed-existing-vm ] || fail 'Managed artifact entry flavor mismatch'; else ! /usr/bin/plutil -extract buildFlavor raw -o - "$entry" >/dev/null 2>&1 || fail 'Customer artifact entry flavor mismatch'; fi
  [ "$(/usr/bin/plutil -extract CFBundleShortVersionString raw -o - "$app/Contents/Info.plist")" = "$version" ] || fail 'Installed bundle version mismatch'
 }
-preserve(){ if [ -n "$enrollmentHash" ]; then [ "$(hash "$enrollment")" = "$enrollmentHash" ] && [ "$(CDPATH= cd -P "$aliasDirectory" && /bin/pwd -P)" = "$vmDirectory" ] && [ "$(hash "$vmConfig")" = "$vmHash" ] || fail 'Original enrollment/VM changed; review retained installation'; fi; }
+factoryInspect(){
+ [ -n "$factoryProof" ] || return
+ [ -f "$factoryHelper" ] && [ ! -L "$factoryHelper" ] && [ "$(hash "$factoryHelper")" = "$factoryHelperHash" ] || fail 'Original fixed native inspector changed'
+ /usr/bin/codesign --verify --strict -R '=anchor apple generic and certificate leaf[subject.OU] = "8DVJD3J343"' "$factoryHelper" >/dev/null 2>&1 || fail 'Original native inspector publisher unavailable'
+ printf '{"kind":"aglit-customer-tart-lifetime-inspect-v1","nonce":"%s","endpoint":"%s","guardianPid":"%s","vmId":"%s","configurationSha256":"%s"}\n' "$factoryNonce" "$factoryEndpoint" "$factoryGuardian" "$factoryVm" "$factoryConfig" | "$factoryHelper" --inspect-update-private > "$stage/factory-observed.json" || fail 'Original native VM remains unresolved; installation held'
+ observed(){ /usr/bin/plutil -extract "$1" raw -o - "$stage/factory-observed.json"; }
+ [ "$(observed kind)" = aglit-customer-tart-lifetime-preserved-v1 ] && [ "$(observed phase)" = held ] && [ "$(observed nonce)" = "$factoryNonce" ] && [ "$(observed guardianPid)" = "$factoryGuardian" ] && [ "$(observed tartPid)" = "$(ack preservation.tartPid)" ] && [ "$(observed uid)" = "$(/usr/bin/id -u)" ] && [ "$(observed sessionId)" = "$(ack preservation.sessionId)" ] && [ "$(observed vmId)" = "$factoryVm" ] && [ "$(observed configurationSha256)" = "$factoryConfig" ] && [ "$(observed sourceCommit)" = "$source" ] && [ "$(observed version)" = "$version" ] || fail 'Original native hold differs from the actual signed candidate'
+ if [ "$factoryProof" = first ]; then factoryProof=$(hash "$stage/factory-observed.json"); else [ "$(hash "$stage/factory-observed.json")" = "$factoryProof" ] || fail 'Original native VM occurrence changed during installation'; fi
+}
+preserve(){ if [ -n "$enrollmentHash" ]; then [ "$(hash "$enrollment")" = "$enrollmentHash" ] && [ "$(CDPATH= cd -P "$aliasDirectory" && /bin/pwd -P)" = "$vmDirectory" ] && [ "$(hash "$vmConfig")" = "$vmHash" ] || fail 'Original enrollment/VM changed; review retained installation'; fi; factoryInspect; }
 quiesce(){
  expectedExecutable="$target/Contents/MacOS/$(/usr/bin/plutil -extract CFBundleExecutable raw -o - "$target/Contents/Info.plist")"
- if ! /bin/ps -axo comm= | /usr/bin/grep -F "$target/Contents/MacOS/" >/dev/null; then return; fi
- [ -n "$enrollmentHash" ] || fail 'Running unadopted host must be closed before updating'
+ if ! /bin/ps -axo comm= | /usr/bin/grep -F "$target/Contents/MacOS/" >/dev/null; then [ "$currentFactory" = 0 ] || fail 'Running original factory owner required'; return; fi
+ [ -n "$enrollmentHash" ] || [ "$currentFactory" = 1 ] || fail 'Running unadopted host must be closed before updating'
  /usr/bin/codesign --verify --deep --strict --all-architectures -R "$requirement" "$target" >/dev/null 2>&1 || fail 'Existing host publisher admission failed'
  oldSource=$(/usr/bin/plutil -extract sourceCommit raw -o - "$target/Contents/Resources/customer-host-entry.json")
  printf '%s' "$oldSource" | /usr/bin/grep -Eq '^[a-f0-9]{40}$' || fail 'Existing installed source required'
@@ -119,9 +132,11 @@ quiesce(){
  [ -f "$descriptor" ] && [ ! -L "$descriptor" ] && [ "$(/usr/bin/stat -f %u "$descriptor")" = "$(/usr/bin/id -u)" ] && [ "$(/usr/bin/stat -f %Lp "$descriptor")" = 600 ] && [ "$(/usr/bin/stat -f %l "$descriptor")" = 1 ] && [ "$(/usr/bin/stat -f %z "$descriptor")" -le 4096 ] || fail 'Private update owner required'
  descriptorHash=$(hash "$descriptor")
  ownerKeys=$(/usr/bin/plutil -convert xml1 -o - "$descriptor" 2>/dev/null | /usr/bin/awk '/<key>/{gsub(/.*<key>|<\/key>.*/,"");print}' | /usr/bin/sort | /usr/bin/tr '\n' ',')
- [ "$ownerKeys" = 'capability,endpoint,executable,installedSource,instanceId,kind,owner,pid,uid,' ] || fail 'Closed native update owner required'
+ if [ "$currentFactory" = 1 ]; then expectedOwnerKeys='capability,endpoint,executable,installedSource,instanceId,kind,mode,owner,pid,uid,'; else expectedOwnerKeys='capability,endpoint,executable,installedSource,instanceId,kind,owner,pid,uid,'; fi
+ [ "$ownerKeys" = "$expectedOwnerKeys" ] || fail 'Closed native update owner required'
  ownerKey(){ /usr/bin/plutil -extract "$1" raw -o - "$descriptor" 2>/dev/null; }
  [ "$(ownerKey kind)" = aglit-host-update-owner-v1 ] && [ "$(ownerKey installedSource)" = "$oldSource" ] && [ "$(ownerKey executable)" = "$expectedExecutable" ] && [ "$(ownerKey owner.uid)" = "$(/usr/bin/id -u)" ] || fail 'Original installed update owner required'
+ if [ "$currentFactory" = 1 ]; then [ "$(ownerKey mode)" = factory-customer ] || fail 'Actual factory update owner required'; fi
  pid=$(ownerKey pid); unset aglit_update_capability; aglit_update_capability=$(ownerKey capability); instance=$(ownerKey instanceId); endpoint=$(ownerKey endpoint)
  printf '%s' "$pid" | /usr/bin/grep -Eq '^[1-9][0-9]{0,8}$' || fail 'Live native host process required'
  printf '%s' "$aglit_update_capability" | /usr/bin/grep -Eq '^[a-f0-9]{64}$' || fail 'Private update capability required'
@@ -135,13 +150,31 @@ quiesce(){
  [ "$processUid" = "$(/usr/bin/id -u)" ] && [ "$processExecutable" = "$expectedExecutable" ] && [ -n "$processBirth" ] && [ "$(hash "$descriptor")" = "$descriptorHash" ] || fail 'Actual installed process binding changed'
  request=$(/usr/bin/uuidgen | /usr/bin/tr '[:upper:]' '[:lower:]')
  # printf is a shell builtin: the capability travels only through private stdin.
- printf '{"action":"prepare-update","capability":"%s","installedSource":"%s","instanceId":"%s","requestId":"%s"}\n' "$aglit_update_capability" "$oldSource" "$instance" "$request" | /usr/bin/nc -w 20 -U "$endpoint" | /bin/dd bs=1 count=4097 2>/dev/null > "$stage/update-ack.json" || fail 'Native host did not prepare update'
+ if [ "$currentFactory" = 1 ]; then
+  printf '{"action":"prepare-update","capability":"%s","installedSource":"%s","instanceId":"%s","requestId":"%s","nextSourceCommit":"%s","nextVersion":"%s"}\n' "$aglit_update_capability" "$oldSource" "$instance" "$request" "$source" "$version"
+ else
+  printf '{"action":"prepare-update","capability":"%s","installedSource":"%s","instanceId":"%s","requestId":"%s"}\n' "$aglit_update_capability" "$oldSource" "$instance" "$request"
+ fi | /usr/bin/nc -w "$([ "$currentFactory" = 1 ] && printf 90 || printf 20)" -U "$endpoint" | /bin/dd bs=1 count=4097 2>/dev/null > "$stage/update-ack.json" || fail 'Native host did not prepare update'
  unset aglit_update_capability
  [ "$(/usr/bin/stat -f %z "$stage/update-ack.json")" -le 4096 ] || fail 'Bounded native acknowledgement required'
  ackKeys=$(/usr/bin/plutil -convert xml1 -o - "$stage/update-ack.json" 2>/dev/null | /usr/bin/awk '/<key>/{gsub(/.*<key>|<\/key>.*/,"");print}' | /usr/bin/sort | /usr/bin/tr '\n' ',')
- [ "$ackKeys" = 'installedSource,instanceId,kind,pid,requestId,status,' ] || fail 'Closed native update acknowledgement required'
+ if [ "$currentFactory" = 1 ]; then expectedAckKeys='cloneDirectory,configurationSha256,endpoint,guardianPid,installedSource,instanceId,kind,kind,mode,nextSourceCommit,nextVersion,pid,preservation,requestId,sessionId,status,tartPid,vmId,'; else expectedAckKeys='installedSource,instanceId,kind,pid,requestId,status,'; fi
+ [ "$ackKeys" = "$expectedAckKeys" ] || fail 'Closed native update acknowledgement required'
  ack(){ /usr/bin/plutil -extract "$1" raw -o - "$stage/update-ack.json" 2>/dev/null; }
  [ "$(ack kind)" = aglit-host-update-ack-v1 ] && [ "$(ack status)" = quiescent ] && [ "$(ack installedSource)" = "$oldSource" ] && [ "$(ack instanceId)" = "$instance" ] && [ "$(ack requestId)" = "$request" ] && [ "$(ack pid)" = "$pid" ] || fail 'Native quiescence was not acknowledged'
+ if [ "$currentFactory" = 1 ]; then
+  [ "$(ack mode)" = factory-customer ] && [ "$(ack preservation.kind)" = aglit-customer-tart-update-preservation-v1 ] && [ "$(ack preservation.nextSourceCommit)" = "$source" ] && [ "$(ack preservation.nextVersion)" = "$version" ] || fail 'Actual native update arm required'
+  factoryGuardian=$(ack preservation.guardianPid); factoryVm=$(ack preservation.vmId); factoryConfig=$(ack preservation.configurationSha256); factoryEndpoint=$(ack preservation.endpoint)
+  printf '%s' "$factoryGuardian" | /usr/bin/grep -Eq '^[1-9][0-9]{0,9}$' || fail 'Native guardian required'
+  printf '%s' "$factoryVm" | /usr/bin/grep -Eq '^aglit-[a-f0-9-]{36}$' || fail 'Original factory VM required'
+  printf '%s' "$factoryConfig" | /usr/bin/grep -Eq '^[a-f0-9]{64}$' || fail 'Original factory configuration required'
+  printf '%s' "$factoryEndpoint" | /usr/bin/grep -Eq '^/private/tmp/aglit-tart-update-[A-Za-z0-9_-]+/owner\.sock$' || fail 'Fixed native preservation endpoint required'
+  factoryHelper="$target/Contents/Resources/customer-tart-lifetime"
+  factoryHelperHash=$(/usr/bin/plutil -extract lifetimeHelper.sha256 raw -o - "$target/Contents/Resources/customer-mac-factory.json")
+  printf '%s' "$factoryHelperHash" | /usr/bin/grep -Eq '^[a-f0-9]{64}$' || fail 'Sealed original native helper required'
+  factoryNonce=$(/usr/bin/openssl rand -hex 32);factoryProof=first
+  factoryInspect
+ fi
  remaining=20
  while [ "$remaining" -gt 0 ]; do
   now=$(/bin/ps -p "$pid" -o lstart= || :)
@@ -160,7 +193,7 @@ quiesce(){
 emit(){
  printf '{"kind":"aglit-shared-host-controller-install-v1","platform":"mac","checkedAt":%s,"sourceCommit":"%s","installerSha256":"%s","installedVersion":"%s","nativeSignatureAdmitted":"notarized-developer-id","hostEntryAdmitted":true,"enrollmentPreserved":true,"vmPreserved":true,"guestRuntimeModified":false,"desktopVerified":false,"modelAccountsVerified":false,"enrolledDeviceId":%s,"enrolledPublicKeyFingerprint":%s}\n' "$(($(/bin/date +%s)*1000))" "$source" "$expected" "$version" "$enrolledDevice" "$enrolledKey"
 }
-if [ "$verifyOnly" = 1 ]; then admit "$target"; preserve; emit; exit 0; fi
+if [ "$verifyOnly" = 1 ]; then [ "$currentFactory" = 0 ] || fail 'Factory native preservation requires its live private handoff'; admit "$target"; preserve; emit; exit 0; fi
 /usr/bin/hdiutil attach -readonly -nobrowse -noautoopen -mountpoint "$mount" "$installer" >/dev/null
 mounted=1
 candidate="$mount/Aglit AI.app"
@@ -173,6 +206,7 @@ if [ -e "$target" ]; then quiesce; fi
 if [ -e "$target" ]; then
  [ -d "$target" ] && [ "$(/usr/bin/plutil -extract kind raw -o - "$target/Contents/Resources/customer-host-entry.json")" = aglit-customer-controller-entry-v1 ] || fail 'Existing non-controller app preserved'
  /bin/mv "$target" "$stage/previous.app"; moved=1
+ if [ "$currentFactory" = 1 ]; then factoryHelper="$stage/previous.app/Contents/Resources/customer-tart-lifetime"; fi
 fi
 /bin/mv "$stage/candidate.app" "$target"; installed=1
 admit "$target"

@@ -29,12 +29,12 @@ function read(file: string, maximum = 65536): Buffer {
  * This launcher never kills an app/VM or supplies a private native capability. */
 export async function applyPublicHostRelease(deps: {
   profile:string; resourcesPath:string; installedVersion:string;
-  mode:'adopted'|'current-customer'; assertOwner():Promise<void>;
+  mode:'adopted'|'current-customer'|'factory-customer'; assertOwner():Promise<void>;
 }, update: { receipt:ReleaseReceipt; file:string; repository:string }):Promise<'applying'> {
   await deps.assertOwner();
   const receipt=parseReceipt(update.receipt), repository=publicReleaseUrl('host-app',update.repository);
   if(receipt.package!=='host-app'||receipt.platform!==(process.platform==='darwin'?'mac':process.platform==='win32'?'win':'')||
-     !['adopted','current-customer'].includes(deps.mode)||deps.mode==='current-customer'&&process.platform!=='win32'||
+     !['adopted','current-customer','factory-customer'].includes(deps.mode)||deps.mode==='current-customer'&&process.platform!=='win32'||deps.mode==='factory-customer'&&process.platform!=='darwin'||
      !/^\d+\.\d+\.\d+$/.test(deps.installedVersion)||receipt.version.split('.').some(value=>Number(value)>65535))throw fail();
   const next=receipt.version.split('.').map(Number),current=deps.installedVersion.split('.').map(Number);
   const difference=next.map((value,index)=>value-current[index]).find(value=>value!==0)??0;
@@ -83,7 +83,7 @@ export async function applyPublicHostRelease(deps: {
   let worker:string,program:string,args:string[];
   if(process.platform==='darwin'){
     worker=path.join(work,'apply.sh');program='/bin/sh';args=[worker];
-    const command=['/bin/sh',path.join(work,scripts[0]),'--installer',update.file,'--manifest',manifest,'--source',receipt.sourceCommit,'--sha256',asset.sha256,'--target',target].map(shell).join(' ');
+    const command=['/bin/sh',path.join(work,scripts[0]),'--installer',update.file,'--manifest',manifest,'--source',receipt.sourceCommit,'--sha256',asset.sha256,'--target',target,...(deps.mode==='factory-customer'?['--current-factory']:[])].map(shell).join(' ');
     fs.writeFileSync(worker,'#!/bin/sh\nset +x\numask 077\n'+command+' >'+shell(log)+' 2>&1\nstatus=$?\nprintf \'{"installerExitCode":%s}\\n\' "$status" >'+shell(result)+'\n[ "$status" = 0 ] || exit "$status"\nexec /usr/bin/open --env '+shell('AGLIT_PUBLIC_RELEASE_URL='+repository)+' '+shell(target)+'\n',{flag:'wx',mode:0o600});
   }else{
     const system=process.env.SystemRoot;if(!system||!path.win32.isAbsolute(system))throw fail();

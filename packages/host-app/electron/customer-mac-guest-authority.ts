@@ -38,8 +38,14 @@ export interface NativeCustomerGuestCustody {
   install(enrollment: Readonly<NativeCustomerGuestEnrollment>, ssh: readonly string[], destination: string, signal: AbortSignal): Promise<void>;
   /** Cleanup-only capability retained for the original enrolled transport, even after revocation. */
   stop(enrollment: Readonly<NativeCustomerGuestEnrollment>, ssh: readonly string[], destination: string): Promise<void>;
+  isPreservedHostUpdate?(enrollment:Readonly<NativeCustomerGuestEnrollment>):boolean;
+  completeHostUpdate?(enrollment:Readonly<NativeCustomerGuestEnrollment>):Promise<void>;
+  detachForHostUpdate?(enrollment:Readonly<NativeCustomerGuestEnrollment>):Promise<void>;
   ownedVm?(enrollment: Readonly<NativeCustomerGuestEnrollment>): Promise<CustomerGuestOwnedVm | undefined>;
 }
+
+const nativeFactoryActivations=new WeakSet<CustomerGuestActivation>();
+export const isNativeCustomerFactoryActivation=(value:unknown):value is CustomerGuestActivation=>typeof value==='object'&&value!==null&&nativeFactoryActivations.has(value as CustomerGuestActivation);
 
 /** Converts native custody into the controller's live, revocable activation capability. */
 export class NativeCustomerMacGuestAuthority implements CustomerGuestAuthority {
@@ -73,7 +79,7 @@ export class NativeCustomerMacGuestAuthority implements CustomerGuestAuthority {
     }
     const listeners = new Set<() => void>();
     let revoked = false;
-    let closed = false;
+    let closed = false;let preservedForHostUpdate=false;
     let closing: Promise<void> | undefined;
     let transport: { ssh: readonly string[]; destination: string } | undefined;
     let installation: Promise<void> | undefined;
@@ -127,7 +133,7 @@ export class NativeCustomerMacGuestAuthority implements CustomerGuestAuthority {
       expiryTimer.unref();
     };
     armExpiry();
-    return {
+    const activation:CustomerGuestActivation = {
       options: enrollment.options,
       ...(ownedVm ? { ownedVm: Object.freeze({
         privateAddress: async (signal: AbortSignal) => { await assertLive(); if (signal.aborted) throw new Error('Original factory activation cancelled');
@@ -135,6 +141,7 @@ export class NativeCustomerMacGuestAuthority implements CustomerGuestAuthority {
         stopOriginal: () => ownedVm!.stopOriginal(),
       }) } : {}),
       assertLive,
+      ...(ownedVm&&this.custody.completeHostUpdate?{completeHostUpdate:()=>this.custody.completeHostUpdate!(enrollment)}:{}),
       onRevoked: callback => {
         listeners.add(callback);
         if (revoked || closed) callback();
@@ -165,6 +172,10 @@ export class NativeCustomerMacGuestAuthority implements CustomerGuestAuthority {
         })();
         return installation;
       },
+      ...(ownedVm&&this.custody.detachForHostUpdate?{detachForHostUpdate:async()=>{
+        if(closed||preservedForHostUpdate)throw new Error('Original native update already detached');
+        await assertLive();await this.custody.detachForHostUpdate!(enrollment);preservedForHostUpdate=true;
+      }}:{}),
       close: () => {
         if (closing) return closing;
         closed = true;
@@ -176,11 +187,13 @@ export class NativeCustomerMacGuestAuthority implements CustomerGuestAuthority {
           // the service after logout/Stop has already returned. Preserve the install error
           // for its caller, while still cleaning up the original transport on close.
           try { await installation; } catch { /* cleanup also covers failed partial installs */ }
-          try { if (transport) await this.custody.stop(enrollment, transport.ssh, transport.destination); }
-          finally { await ownedVm?.stopOriginal(); }
+          const preserving=preservedForHostUpdate||this.custody.isPreservedHostUpdate?.(enrollment)===true;
+          try { if (transport&&!preserving) await this.custody.stop(enrollment, transport.ssh, transport.destination); }
+          finally { if(!preserving)await ownedVm?.stopOriginal(); }
         })();
         return closing;
       },
     };
+    if(ownedVm)nativeFactoryActivations.add(activation);return activation;
   }
 }

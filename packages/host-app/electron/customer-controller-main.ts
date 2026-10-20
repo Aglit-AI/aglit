@@ -307,6 +307,7 @@ async function startController() {
   try {
     if (managed) await openGuest(managed.options);
     else if (managedWindows) { if (!await openManagedWindows()) { await cleanup(); quitting = true; app.quit(); return; } }
+    else if(process.platform==='darwin'&&setup&&'continueHostUpdate' in setup&&await setup.continueHostUpdate()){/* Same running factory VM, genuine native owner rebind. */}
     else { await showPrimary(true); if(setup&&'openReadyProductUi' in setup){const resumed=await setup.openReadyProductUi();if(resumed){product=resumed;await showPrimary();}} }
     if(process.platform==='win32'&&setup&&'verifyPublicRelease' in setup){
       const originalSetup=setup;
@@ -335,6 +336,24 @@ async function startController() {
       },
       exitAfterAcknowledgement: async () => { quitting = true; app.quit(); },
     });
+    else if(process.platform==='darwin'&&setup&&'prepareFactoryHostUpdate' in setup){
+      const currentSetup=setup;
+      updateCustody=await mountCustomerHostUpdateCustody({profile:app.getPath('userData'),appData:app.getPath('appData'),resourcesPath:process.resourcesPath,adopted:false,
+        factoryCustomer:{inspect:()=>currentSetup.inspectFactoryHostUpdate()},assertRuntime,
+        prepare:async target=>{
+          if(!target||updating||closing||quitting||controller.getStatus().state!=='ready')throw Error('Original factory viewer remains busy');
+          if(publicUpdatePending&&powerMonitor.getSystemIdleTime()<60)throw Error('Original native user remains active');
+          const releaseIdle=nativeSdk.reserveUpdate();updating=true;let armed=false;
+          try{
+            const preservation=await currentSetup.prepareFactoryHostUpdate(target,async()=>{await assertHostOwner();if(closing||quitting||publicUpdatePending&&powerMonitor.getSystemIdleTime()<60)throw Error('Original native user remains active');armed=true;});
+            invalidateChat();nativeSdk.invalidateChat();const previous=product;product=undefined;await previous?.detach?.();
+            await controller.detachFactoryForUpdate();await downloadObserver.preflightCleanup();
+            nativeSdk.dispose();server.closeAllConnections();
+            await new Promise<void>(resolve=>{if(!server.listening)resolve();else server.close(()=>resolve());});
+            await downloadObserver.cleanup();currentSetup.dispose();accounts?.dispose();return preservation;
+          }catch(error){if(!armed){updating=false;releaseIdle();}throw error;}
+        },exitAfterAcknowledgement:async()=>{quitting=true;app.quit();}});
+    }
     else if (process.platform === 'win32' && setup && 'prepareCurrentCustomerUpdate' in setup) {
       const currentSetup = setup;
       // Publish private native ownership now; strict settled-custody admission runs on each authenticated request.
@@ -369,11 +388,12 @@ async function startController() {
         await assertHostOwner();
         if(updating||closing||quitting||managedWindowsOpening||controller.getStatus().state==='starting'||nativeSdk.updateBusy()||powerMonitor.getSystemIdleTime()<60)return 'busy';
         if(!adopted){
-          if(process.platform!=='win32'||!setup||!('inspectCurrentCustomerUpdate' in setup))return 'unsupported';
-          try{await setup.inspectCurrentCustomerUpdate();}catch{return 'busy';}
+          if(process.platform==='darwin'&&setup&&'inspectFactoryHostUpdate' in setup){try{await setup.inspectFactoryHostUpdate();}catch{return 'busy';}}
+          else if(process.platform==='win32'&&setup&&'inspectCurrentCustomerUpdate' in setup){try{await setup.inspectCurrentCustomerUpdate();}catch{return 'busy';}}
+          else return 'unsupported';
         }
         publicUpdatePending=true;
-        try{return await applyPublicHostRelease({profile:app.getPath('userData'),resourcesPath:process.resourcesPath,installedVersion:app.getVersion(),mode:adopted?'adopted':'current-customer',
+        try{return await applyPublicHostRelease({profile:app.getPath('userData'),resourcesPath:process.resourcesPath,installedVersion:app.getVersion(),mode:adopted?'adopted':process.platform==='darwin'?'factory-customer':'current-customer',
           assertOwner:async()=>{await assertHostOwner();if(updating||closing||quitting||nativeSdk.updateBusy()||powerMonitor.getSystemIdleTime()<60)throw Error('Original native user remains active');}},update);
         }catch(error){publicUpdatePending=false;throw error;}
       },
