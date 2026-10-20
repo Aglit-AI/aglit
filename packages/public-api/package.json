@@ -4,6 +4,7 @@
   "description": "Public API endpoints for subdomain verification and tunnel management",
   "main": "dist/index.js",
   "types": "dist/index.d.ts",
+  "aglitPipeline": { "retryScripts": ["deploy:verify-production"] },
   "scripts": {
     "preinstall": "node ../../scripts/install/ensure-pnpm.js",
     "generate:enterprise-workspaces": "node scripts/generate-enterprise-workspace-bootstraps.mjs",
