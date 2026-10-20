@@ -185,12 +185,31 @@ export class AutoUpdaterService extends EventEmitter {
           this.emit('download-progress', progress); this.sendToRenderer('update-download-progress', progress);
           callback(null, chunk);
         } });
-        await pipeline(Readable.fromWeb(response.body as any), verify, fs.createWriteStream(zipPath, { flags: 'wx', mode: 0o600 }));
-        if (size !== inspected.size || sha256.digest('hex') !== inspected.sha256 || sha512.digest('base64') !== inspected.sha512) {
-          throw new Error('Public desktop ZIP differs from its inspection receipt.');
+        const destination = fs.createWriteStream(zipPath, { flags: 'wx', mode: 0o600 });
+        let owned: fs.Stats | undefined, verified = false;
+        destination.once('open', descriptor => {
+          try { owned = fs.fstatSync(descriptor); }
+          catch (error) { destination.destroy(this.toError(error)); }
+        });
+        try {
+          await pipeline(Readable.fromWeb(response.body as any), verify, destination);
+          if (size !== inspected.size || sha256.digest('hex') !== inspected.sha256 || sha512.digest('base64') !== inspected.sha512) {
+            throw new Error('Public desktop ZIP differs from its inspection receipt.');
+          }
+          const output = await fs.promises.open(zipPath, fs.constants.O_WRONLY | (fs.constants.O_NOFOLLOW || 0));
+          try { await output.sync(); } finally { await output.close(); }
+          verified = true;
+        } finally {
+          // Failed network/hash/capacity attempts never become a cache baseline.
+          // Remove only our exclusively created, now-closed partial ZIP.
+          if (!verified && owned) {
+            try {
+              const current = fs.lstatSync(zipPath);
+              if (current.isFile() && !current.isSymbolicLink() && current.nlink === 1 &&
+                  current.dev === owned.dev && current.ino === owned.ino) fs.unlinkSync(zipPath);
+            } catch { /* Unknown custody stays retained for inspection. */ }
+          }
         }
-        const output = await fs.promises.open(zipPath, fs.constants.O_WRONLY | (fs.constants.O_NOFOLLOW || 0));
-        try { await output.sync(); } finally { await output.close(); }
       }
       if (this.storageManager) await this.storageManager.put('deploy', 'public-desktop-zip-baseline', { archivePath: zipPath, receipt })
         .catch(() => console.warn('[AutoUpdater] Verified ZIP retained without a persistent delta pointer.'));
