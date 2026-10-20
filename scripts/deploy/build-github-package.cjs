@@ -41,6 +41,11 @@ function buildInside(packageName,platform,policy='signed'){
    // Electron's broad semantic check also traverses worker-only type contracts.
    // Keep the actual esbuild runtime/private-closure checks in the normal build.
    env.AGLIT_SKIP_ELECTRON_TYPE_CHECK='1';
+   // Public native and subsequent runtime updates use the same minified code
+   // preset. Operator launch flags must never enable distributable source maps.
+   env.AGLIT_BUILD_RUNTIME_RELEASE='1';
+   env.AGLIT_ELECTRON_SOURCEMAP='0';
+   env.AGLIT_VITE_MINIFY='1';
    if(unsigned){
     const signerNames=['CSC_LINK','WIN_CSC_LINK','CSC_KEY_PASSWORD','WIN_CSC_KEY_PASSWORD','GCP_KMS_KEY_URI','GCP_SIGNING_CERT_PATH','WIN_CERT_SUBJECT','WIN_CERT_SHA1','WIN_CERTIFICATE_SUBJECT','WIN_CERTIFICATE_SHA1','AGLIT_WIN_CERT_SUBJECT','AGLIT_WIN_CERT_SHA1','AGLIT_CUSTOMER_WINDOWS_PUBLISHER_SUBJECT','AGLIT_CUSTOMER_WINDOWS_CERTIFICATE_THUMBPRINT'];
     need(!signerNames.some(name=>Boolean(env[name])));
