@@ -263,7 +263,7 @@ export interface GeneratedPublicApiRoutes {
   };
   '/team/access': {
     input: {} | {
-  "action": "invite" | "retry_invitation";
+  "action": "invite" | "resend_invitation" | "retry_invitation";
   "teamId": string;
   "expectedRevision": number;
   "email": string;
