@@ -19,10 +19,15 @@ the committed native build, and the durable reservation in
 allocation. Failed and build-only attempts consume their reserved numbers;
 upload-only retries use the original IPA and its actual metadata.
 
-Only native `CFBundleVersion` and `CURRENT_PROJECT_VERSION` values change during
-archive/export. Their original tracked files are restored byte-for-byte on success
-or a normal build exception. If the source commit or those files change outside
-this build, restoration stops and preserves the files for inspection. Marketing
+Before archiving, the package runs the existing pinned CocoaPods 1.16.2
+`pod install --deployment` command. CocoaPods reuses its installed Pods and caches;
+the package does not clean them or require a separate manual installation step.
+Generated app-project integration remains in place through archive/export. The
+reviewed `Podfile.lock` must remain identical. The app project, native Info.plist
+and lockfile are restored byte-for-byte after export or a normal build exception,
+composing with the temporary `CFBundleVersion`/`CURRENT_PROJECT_VERSION` update.
+If the source commit or those files change outside this build, restoration stops
+and preserves the files for inspection. Marketing
 versions in `package.json` and `app.json` are never rewritten by this path. Missing
 ASC authentication or unconfirmed build history blocks allocation. There is no
 clock-derived fallback.
@@ -35,8 +40,9 @@ pnpm run deploy:testflight
 pnpm run deploy:production -- --ios
 ```
 
-Native dependencies and signing must already be prepared by the mobile release
-owner. Never start a competing mobile build or use a simulator.
+The native Xcode/CocoaPods toolchain and signing must already be available.
+The package owns native dependency preparation after pnpm installation. Never
+start a competing mobile build or use a simulator.
 
 ## Prerequisites
 

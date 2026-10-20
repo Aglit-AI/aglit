@@ -1009,31 +1009,60 @@ async function reserveFreshBuildNumber(version) {
   return build;
 }
 
-function temporaryNativeBuildNumber(build) {
+// CocoaPods owns its dependency cache and refreshes generated integration on
+// every archive. --deployment preserves the reviewed dependency resolution.
+function prepareIosPods() {
+  const env = { ...process.env, LANG: 'en_US.UTF-8', LC_ALL: 'en_US.UTF-8', EXPO_NO_DOTENV: '1' };
+  if (execFileSync('pod', ['--version'], { env, encoding: 'utf8', timeout: 10000 }).trim() !== '1.16.2') throw new Error('Pinned CocoaPods version unavailable');
+  const finish = startStage('mobile-ios', 'pods-install');
+  try {
+    execFileSync('pod', ['install', '--deployment'], { cwd: IOS_PROJECT_PATH, env, stdio: 'inherit', timeout: 3600000 });
+    finish('succeeded');
+  } catch (error) { finish('failed'); throw error; }
+}
+
+function preserveNativeBuildInputs(requireCommitted) {
   const source = execFileSync('git', ['rev-parse', 'HEAD'], { cwd: repoRoot, encoding: 'utf8' }).trim();
-  const inputs = [INFO_PLIST_PATH, PBXPROJ_PATH].map(file => {
+  const inputs = [INFO_PLIST_PATH, PBXPROJ_PATH, path.join(IOS_PROJECT_PATH, 'Podfile.lock')].map(file => {
     const stat = fs.lstatSync(file), original = fs.readFileSync(file);
-    const committed = execFileSync('git', ['show', `HEAD:${path.relative(repoRoot, file).split(path.sep).join('/')}`], { cwd: repoRoot });
-    if (!stat.isFile() || stat.isSymbolicLink() || stat.uid !== process.getuid() || !original.equals(committed)) throw new Error('Committed native build metadata required');
-    const text = original.toString('utf8');
-    const applied = Buffer.from(file === INFO_PLIST_PATH
-      ? text.replace(/(<key>CFBundleVersion<\/key>\s*<string>)\d+(<\/string>)/, `$1${build}$2`)
-      : text.replace(/CURRENT_PROJECT_VERSION = \d+;/g, `CURRENT_PROJECT_VERSION = ${build};`));
-    if (applied.equals(original)) throw new Error('Native build number could not be updated');
-    return { file, original, applied, stat };
+    if (!stat.isFile() || stat.isSymbolicLink() || stat.uid !== process.getuid()) throw new Error('Original native build metadata required');
+    if (requireCommitted) {
+      const committed = execFileSync('git', ['show', `HEAD:${path.relative(repoRoot, file).split(path.sep).join('/')}`], { cwd: repoRoot });
+      if (!original.equals(committed)) throw new Error('Committed native build metadata required');
+    }
+    return { file, original, expected: original, stat, mode: stat.mode & 0o777 };
   });
+  const capture = () => {
+    // The completed Pod command may replace project files atomically. Record
+    // only its exact owned outputs; later archive/export edits still fail closed.
+    for (const input of inputs) {
+      const stat = fs.lstatSync(input.file);
+      if (!stat.isFile() || stat.isSymbolicLink() || stat.uid !== process.getuid()) throw new Error('Native dependency preparation changed source custody');
+      input.stat = stat; input.expected = fs.readFileSync(input.file);
+    }
+    if (!inputs[2].expected.equals(inputs[2].original)) throw new Error('CocoaPods changed the reviewed Podfile.lock');
+  };
+  const applyBuildNumber = build => {
+    for (const input of inputs.slice(0, 2)) {
+      const text = input.expected.toString('utf8');
+      const pattern = input.file === INFO_PLIST_PATH
+        ? /(<key>CFBundleVersion<\/key>\s*<string>)\d+(<\/string>)/
+        : /CURRENT_PROJECT_VERSION = \d+;/g;
+      if (!text.match(pattern)) throw new Error('Native build number could not be updated');
+      input.expected = Buffer.from(text.replace(pattern, input.file === INFO_PLIST_PATH ? `$1${build}$2` : `CURRENT_PROJECT_VERSION = ${build};`));
+      fs.writeFileSync(input.file, input.expected);
+    }
+  };
   const restore = () => {
     if (execFileSync('git', ['rev-parse', 'HEAD'], { cwd: repoRoot, encoding: 'utf8' }).trim() !== source) throw new Error('Source changed; native metadata preserved for inspection');
     for (const input of inputs) {
       const stat = fs.lstatSync(input.file), bytes = fs.readFileSync(input.file);
       if (!stat.isFile() || stat.isSymbolicLink() || stat.ino !== input.stat.ino || stat.dev !== input.stat.dev || stat.mode !== input.stat.mode || stat.uid !== input.stat.uid ||
-          !bytes.equals(input.original) && !bytes.equals(input.applied)) throw new Error('Native metadata changed outside this build; preserved for inspection');
+          !bytes.equals(input.original) && !bytes.equals(input.expected)) throw new Error('Native metadata changed outside this build; preserved for inspection');
     }
-    for (const input of inputs) fs.writeFileSync(input.file, input.original);
+    for (const input of inputs) { fs.writeFileSync(input.file, input.original); fs.chmodSync(input.file, input.mode); }
   };
-  try { for (const input of inputs) fs.writeFileSync(input.file, input.applied); }
-  catch (error) { restore(); throw error; }
-  return restore;
+  return { capture, applyBuildNumber, restore };
 }
 
 function incrementBuildNumber() {
@@ -3590,12 +3619,13 @@ async function main() {
     // 2. Build (unless upload-only)
     let ipaPath;
     if (!uploadOnly && !submitOnly) {
-      let restoreNativeBuild;
-      if (freshBuildNumber) {
-        newBuild = await reserveFreshBuildNumber(newVersion);
-        restoreNativeBuild = temporaryNativeBuildNumber(newBuild);
-      }
+      if (freshBuildNumber) newBuild = await reserveFreshBuildNumber(newVersion);
+      const nativeInputs = importedArchive ? null : preserveNativeBuildInputs(freshBuildNumber);
       try {
+        if (!importedArchive) {
+          try { prepareIosPods(); } finally { nativeInputs.capture(); }
+        }
+        if (freshBuildNumber) nativeInputs.applyBuildNumber(newBuild);
         const exportPath = resolveReleaseOutput({ args: rawArgs, repoRoot, version: newVersion, build: newBuild ?? getCurrentBuildNumber() });
         reserveReleaseOutput(exportPath, { version: newVersion, build: newBuild ?? getCurrentBuildNumber() });
         log(`Durable release output: ${exportPath}`);
@@ -3609,7 +3639,7 @@ async function main() {
         if (importedArchive) signImportedArchive(archivePath, exportPath, signingConfig);
         ipaPath = exportArchive(archivePath, exportPath, signingConfig);
       } finally {
-        restoreNativeBuild?.();
+        nativeInputs?.restore();
       }
     } else if (uploadOnly) {
       // Use only the explicitly selected IPA
