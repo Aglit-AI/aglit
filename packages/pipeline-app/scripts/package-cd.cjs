@@ -337,9 +337,9 @@ async function release(config, target, retry, stopped, recovery = {}) {
     }
   }
   const sha = git(directory, ['rev-parse', 'HEAD']);
-  if(!resuming)recovery.onSource?.(sha);
   if (!resuming && !recovery.sourceCommit && sha !== (recovery.packageSourceCommit||git(directory, ['rev-parse', 'FETCH_HEAD']))) throw Error('Dedicated checkout differs from the admitted integrated source');
   if (resuming && state.sha !== sha) throw Error('Pending deployment source changed; inspect it before retrying');
+  if(!resuming)recovery.onSource?.(sha);
   if (!retry && state.observedSha === sha && state.signature === signature && state.phase === 'idle') return result();
   const pkg = manifest(directory, target.package, buildScript);
   state.packageName = pkg.name;
