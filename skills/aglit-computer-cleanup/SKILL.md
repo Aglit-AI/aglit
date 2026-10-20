@@ -845,3 +845,13 @@ read-only. Retire only exact superseded instances after current/rollback route,
 original plist/source/PID, repeated no-connection/no-child and saved direct-client
 reference checks; preserve unknown older clients, sidecar references and recovery
 configuration. Source admission qualification is separate from live CD adoption.
+
+
+Committed-source disk-pressure pruning must exclude stage-lock directories and
+re-read each stage manifest after claiming its original installer lock. Only
+terminal completed/failed stages admit payload removal; completed dependencies
+inside a preparing or unknown build do not prove that build's owner has settled.
+Keep unknown/interrupted sources, live stage owners and original release-output
+pins even with keep-completed=0, and report skipped unsettled stages separately.
+Qualification must exercise the actual native collector on those states; source
+merge does not establish adoption by retained deploy-tooling copies.

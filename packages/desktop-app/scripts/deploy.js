@@ -10620,12 +10620,12 @@ function pruneCommittedSourcePayloads(committedSourceRoot, activeStageId) {
 
 function pruneCommittedSourceCacheForDiskPressure(committedSourceRoot, completedEntriesToKeep = 1) {
   if (!fs.existsSync(committedSourceRoot)) {
-    return { removed: 0, retained: 0, skippedLocked: 0, retainedArtifacts: 0 };
+    return { removed: 0, retained: 0, skippedLocked: 0, retainedArtifacts: 0, skippedUnsettled: 0 };
   }
   const keepCount = Math.max(0, Number.parseInt(String(completedEntriesToKeep), 10) || 0);
   const stages = fs
     .readdirSync(committedSourceRoot, { withFileTypes: true })
-    .filter(entry => entry.isDirectory() && entry.name.startsWith('cache-'))
+    .filter(entry => entry.isDirectory() && entry.name.startsWith('cache-') && !entry.name.endsWith('.lock'))
     .map(entry => {
       const stageRoot = path.join(committedSourceRoot, entry.name);
       return {
@@ -10645,7 +10645,8 @@ function pruneCommittedSourceCacheForDiskPressure(committedSourceRoot, completed
   let removed = 0;
   let skippedLocked = 0;
   let retainedArtifacts = 0;
-  for (const { stageRoot, manifest } of stages) {
+  let skippedUnsettled = 0;
+  for (const { stageRoot } of stages) {
     if (isCommittedSourceCacheInUse(stageRoot)) {
       skippedLocked += 1;
       continue;
@@ -10663,6 +10664,16 @@ function pruneCommittedSourceCacheForDiskPressure(committedSourceRoot, completed
       continue;
     }
     try {
+      // Dependencies can finish before a build or publication settles. Refresh
+      // the manifest under the installer lock; an old pre-lock sample cannot
+      // authorize removing an interrupted or unrecognized owner's source.
+      const currentManifest = readCommittedSourceManifest(
+        path.join(stageRoot, 'committed-source-manifest.json')
+      );
+      if (!['completed', 'failed'].includes(currentManifest?.status)) {
+        skippedUnsettled += 1;
+        continue;
+      }
       if (hasReleaseArtifacts(stageRoot)) { retainedArtifacts += 1; continue; }
       for (const unused of [
         '.pnpm-install-store',
@@ -10674,7 +10685,7 @@ function pruneCommittedSourceCacheForDiskPressure(committedSourceRoot, completed
       }
       const sourceRoot = path.join(stageRoot, 'source');
       const retainCompleted =
-        (manifest?.status === 'completed' || manifest?.dependenciesStatus === 'completed') &&
+        (currentManifest?.status === 'completed' || currentManifest?.dependenciesStatus === 'completed') &&
         fs.existsSync(path.join(sourceRoot, 'node_modules')) &&
         retained < keepCount;
       if (retainCompleted) {
@@ -10690,7 +10701,7 @@ function pruneCommittedSourceCacheForDiskPressure(committedSourceRoot, completed
       fs.rmSync(lockPath, { recursive: true, force: true });
     }
   }
-  return { removed, retained, skippedLocked, retainedArtifacts };
+  return { removed, retained, skippedLocked, retainedArtifacts, skippedUnsettled };
 }
 
 // Mac capture and retention helpers must match the overlaid shell driver tooling revision.
