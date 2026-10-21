@@ -149,12 +149,48 @@ function inspectPolicyCatalog(config){
  return {legacyRecords:index.legacyCount,storedRecipePolicies:index.policies.length,configuredRecipes:selected.length,configuredPolicyCompatible:true,indexPresent:fs.existsSync(path.join(root,'recipe-policy-v2.json')),historicalAdmissionsPreserved:true};
 }
 
-async function observeAdmissions({config,platform,sourceCommit,sourceTree}){
+function bindObservationConfig(file,config){
+ if(typeof file!=='string'||!path.isAbsolute(file)||path.resolve(file)!==file||fs.realpathSync(file)!==file)throw Error('Original Host observation config path required');
+ const native=s=>['dev','ino','mode','uid','gid','nlink','size','birthtimeNs','mtimeNs','ctimeNs'].map(key=>String(s[key]));
+ const before=fs.lstatSync(file,{bigint:true});
+ if(!before.isFile()||before.nlink!==1n||before.size<1n||before.size>65536n||process.getuid&&before.uid!==BigInt(process.getuid())||process.platform!=='win32'&&Boolean(before.mode&0o077n))throw Error('Protected original Host observation config required');
+ const fd=fs.openSync(file,fs.constants.O_RDONLY|(fs.constants.O_NOFOLLOW||0)),identity=native(before),expected=canonical(config);let original;
+ const assert=()=>{
+  if(canonical(native(fs.fstatSync(fd,{bigint:true})))!==canonical(identity)||canonical(native(fs.lstatSync(file,{bigint:true})))!==canonical(identity)||fs.realpathSync(file)!==file)throw Error('Original Host observation config identity changed');
+  let bytes;
+  if(process.platform==='win32')bytes=require('./customer-controller-windows-custody.cjs').heldProtectedWindowsFileBytes(file,65536);
+  else{const buffer=Buffer.alloc(65537);let at=0;while(at<buffer.length){const n=fs.readSync(fd,buffer,at,buffer.length-at,at);if(!n)break;at+=n;}bytes=buffer.subarray(0,at);}
+  if(BigInt(bytes.length)!==before.size||canonical(JSON.parse(bytes))!==expected||canonical(config)!==expected||original&&!bytes.equals(original)||canonical(native(fs.fstatSync(fd,{bigint:true})))!==canonical(identity)||canonical(native(fs.lstatSync(file,{bigint:true})))!==canonical(identity))throw Error('Original Host observation config or revocations changed');
+  if(!original)original=Buffer.from(bytes);
+ };
+ try{assert();return {assert,close(){fs.closeSync(fd);}};}catch(error){fs.closeSync(fd);throw error;}
+}
+async function observeAdmissions({config,configPath,platform,sourceCommit,sourceTree}){
  const native=process.platform==='darwin'&&process.arch==='arm64'?'mac':process.platform==='win32'&&process.arch==='x64'?'win':null;if(!native||platform!==native)throw Error('Actual native host platform required');
  const selected=recipes(config).filter(r=>r.platform===platform);if(!selected.length)return [];
  for(const recipe of selected)revoked(config,reference(recipe,sourceCommit,sourceTree));
- const root=admissionRoot(config,true),lock=path.join(root,'.admission-lock');fs.mkdirSync(lock,{mode:0o700});
+ const configuration=bindObservationConfig(configPath,config);
  try{
+ const root=admissionRoot(config,true),priorRecords=new Map(),inputScopes=[];
+ const heldRecord=file=>{
+  const identity=s=>['dev','ino','mode','uid','gid','nlink','size','birthtimeNs','mtimeNs','ctimeNs'].map(key=>String(s[key]));
+  const before=fs.lstatSync(file,{bigint:true}),bytes=protectedBytes(file),native=identity(before);
+  if(canonical(native)!==canonical(identity(fs.lstatSync(file,{bigint:true}))))throw Error('Original Host admission control changed');
+  return {file,native,sha256:crypto.createHash('sha256').update(bytes).digest('hex'),value:record(file,bytes)};
+ };
+ try{for(const recipe of selected){
+  const admission=reference(recipe,sourceCommit,sourceTree),file=existingRecord(root,admission.admissionSha256);
+  // An unchanged immutable record already protects these exact inputs. A
+  // no-change source observation must not append reader audit rows forever.
+  if(file){const original=heldRecord(file);if(canonical(original.value.admission)!==canonical(admission)||canonical(original.value.recipe)!==canonical(recipe))throw Error('Immutable host admission conflict');priorRecords.set(admission.admissionSha256,original);}
+  else inputScopes.push(await require('./package-output-use.cjs').beginOwnedPaths(Object.values(recipe.inputs).flatMap(input=>[input.path,path.dirname(input.path)]),'pipeline-host-admission-publication-input'));
+ }}
+ catch(error){for(const scope of inputScopes.reverse())try{await scope.close();}catch{/* No payload read; incomplete evidence remains protected. */}throw error;}
+ let published=false,publicationStarted=false,held=false,lock;
+ try{
+  lock=path.join(root,'.admission-lock');fs.mkdirSync(lock,{mode:0o700});held=true;
+  publicationStarted=true;
+  configuration.assert();
   const index=policyIndex(root,lock);let changed=false;
   for(const recipe of selected)if(rememberPolicy(index.policies,recipe))changed=true;
   // Reserve a higher policy before publishing a source admission, so an
@@ -163,8 +199,11 @@ async function observeAdmissions({config,platform,sourceCommit,sourceTree}){
   const result=[];
   for(const recipe of selected){
    const admission=reference(recipe,sourceCommit,sourceTree);revoked(config,admission);
+   configuration.assert();
    // This freezes configured policy only; the existing native build admits actual input bytes.
    const existingFile=existingRecord(root,admission.admissionSha256);
+   const prior=priorRecords.get(admission.admissionSha256);
+   if(prior){if(existingFile!==prior.file)throw Error('Original Host admission control disappeared');const current=heldRecord(existingFile);if(current.sha256!==prior.sha256||canonical(current.native)!==canonical(prior.native))throw Error('Original Host admission control changed before publication');}
    if(existingFile){const existing=read(existingFile);if(canonical(existing.admission)!==canonical(admission)||canonical(existing.recipe)!==canonical(recipe))throw Error('Immutable host admission conflict');}
    else{
     const file=shardedFile(root,admission.admissionSha256,true),temporary=path.join(lock,'admission-'+crypto.randomUUID()+'.tmp'),bytes=JSON.stringify({kind:schema.properties.kind.const,createdAt:Date.now(),admission,recipe})+'\n';
@@ -172,11 +211,17 @@ async function observeAdmissions({config,platform,sourceCommit,sourceTree}){
     const fd=fs.openSync(temporary,'wx',0o600);try{fs.writeFileSync(fd,bytes);fs.fsyncSync(fd);}finally{fs.closeSync(fd);}
     // Exclusive publication: never replace an existing admission or unknown bytes.
     fs.linkSync(temporary,file);fs.unlinkSync(temporary);read(file);
+    if(process.platform!=='win32'){const fd=fs.openSync(path.dirname(file),'r');try{fs.fsyncSync(fd);}finally{fs.closeSync(fd);}}
    }
    result.push({platform,sourceCommit,deviceIds:[...recipe.deviceIds],buildFlavor:recipe.buildFlavor??'customer-full',admission});
   }
-  return result;
- }finally{fs.rmdirSync(lock);}
+  configuration.assert();published=true;return result;
+ }finally{
+  if(held){fs.rmdirSync(lock);if(process.platform!=='win32'){const fd=fs.openSync(root,'r');try{fs.fsyncSync(fd);}finally{fs.closeSync(fd);}}}
+  if(published)configuration.assert();
+  if(published||!publicationStarted){const closed=await Promise.allSettled(inputScopes.reverse().map(scope=>scope.close()));if(closed.some(row=>row.status==='rejected'))throw Error('Host admission input reader close unconfirmed; original inputs preserved');}
+ }
+ }finally{configuration.close();}
 }
 function materialize({config,job,registered,platform}){
  if(job.action!=='build'||job.deploymentTarget!=='host-controller'||typeof job.hostProducerRecipeId!=='string')throw Error('Explicit host recipe job required');

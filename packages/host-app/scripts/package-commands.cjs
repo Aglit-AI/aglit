@@ -28,6 +28,7 @@ async function prepareNativeBuild(source){
  require('./cd-native-source.cjs').materializeNativeSource(root,source);
  const native=require('./cd-native-inputs.cjs');
  const admission=await native.admit({package:'packages/host-app',platform:'darwin',buildScript:'build',nativeBuildInput:selector});
+ try{
  const preparedTools=await native.dependencies({source:root,revision:source,stateDirectory,environment:native.buildEnvironment(process.env,admission),run:async(command,args,options)=>{
   await admission.verify();
   await new Promise((resolve,reject)=>{
@@ -40,7 +41,8 @@ async function prepareNativeBuild(source){
  // only the configured descriptor path, never individual input overrides.
  for(const key of Object.keys(process.env))if(!(key in preparedTools.environment))delete process.env[key];
  Object.assign(process.env,preparedTools.environment);
- return{identity:admission.identity,async verify(){await admission.verify();preparedTools.verify();}};
+ return{identity:admission.identity,async verify(){await admission.verify();preparedTools.verify();},close(){return admission.close();}};
+ }catch(error){await admission.close();throw error;}
 }
 function nativeReceiptFile(built){
  const payload=path.dirname(built.directory);
@@ -59,9 +61,24 @@ async function verifyNativeReceipt(built){
  }
  if(platform!=='mac'||process.env.AGLIT_PACKAGE_CD_SOURCE_COMMIT===undefined&&process.env.AGLIT_PACKAGE_CD_NATIVE_BUILD_INPUT===undefined)return;
  const admission=await require('./cd-native-inputs.cjs').admit({package:'packages/host-app',platform:'darwin',buildScript:'build',nativeBuildInput:process.env.AGLIT_PACKAGE_CD_NATIVE_BUILD_INPUT});
+ try{
  const original=receiptFiles.read(nativeReceiptFile(built));
  if(!original||!original.bytes.equals(nativeReceipt(built,admission.identity)))throw Error('Original Host native input receipt is unavailable or changed; preserve the saved build');
  await admission.verify();
+ }finally{await admission.close();}
+}
+
+async function closeNativeBuildInputs(admission,operation){
+ if(platform!=='mac'||!admission)return;
+ if(operation){
+  const lifecycle=require('../../../scripts/deploy/package-output-lifecycle.cjs'),context=lifecycle.frozenContext(path.dirname(operation.evidence),root);
+  const execution=context&&receiptFiles.read(path.join(context.execution,'root.json'));
+  const state=execution&&JSON.parse(execution.bytes);
+  if(!state||state.state!=='closed'||state.nativeRecordedProcessGroupsClosedVerified!==true||state.nativeDescendantClosureVerified!==false||!lifecycle.inspectGroups(context).closed){
+   console.warn('[PackageOutput] Host native input scope retained; original native groups are not confirmed closed.');return;
+  }
+ }
+ await admission.close();
 }
 
 async function main(){
@@ -85,10 +102,12 @@ async function main(){
  const source=git('rev-parse','HEAD');
  if(args[0]==='build'){
   const nativeAdmission=await prepareNativeBuild(source);
+  let operation;
+  try{
   if(nativeAdmission?.policy){if(options['--windows-signing-policy']!==undefined&&options['--windows-signing-policy']!==nativeAdmission.policy)throw Error('Frozen Windows build policy differs');policy=nativeAdmission.policy;}
   if(policy==='unsigned-build-only'&&!nativeAdmission)throw Error('Closed Windows local build inputs required');
   const continuous=process.env.AGLIT_PACKAGE_CD_SOURCE_COMMIT===source,version=packageVersion(root,'host-app',source,continuous);
-  const operation=await receiptCustody.begin({packageName:'host-app',platform,sourceRoot:root,source,version,stateFile:state});
+  operation=await receiptCustody.begin({packageName:'host-app',platform,sourceRoot:root,source,version,stateFile:state});
   try{
    if(nativeAdmission)await nativeAdmission.verify();
    const directory=await require('../../../scripts/deploy/build-github-package.cjs').build('host-app',platform,policy,operation.reservation);
@@ -98,6 +117,7 @@ async function main(){
    await operation.finish(true);
    console.log('Built host-app '+version+': '+directory);
   }catch(error){try{await operation.finish(false);}catch{/* Preserve original capsule and failure. */}throw error;}
+  }finally{await closeNativeBuildInputs(nativeAdmission,operation);}
   return;
  }
  if(!fs.existsSync(state))throw Error('Run pnpm run build first in this checkout.');

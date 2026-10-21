@@ -16,6 +16,9 @@ const CONSUMERS=Object.freeze({
  'pipeline-controller-archive-input':'pipeline-release-archive-copy.cjs',
  'pipeline-controller-app-input':'pipeline-artifacts.cjs',
  'pipeline-customer-download-input':'pipeline-customer-download-release.cjs',
+ 'pipeline-host-native-input':'pipeline-host-producer.cjs',
+ 'pipeline-host-admission-publication-input':'pipeline-host-producer-admission.cjs',
+ 'host-cd-native-input':'packages/host-app/scripts/cd-native-inputs.cjs',
 });
 // CLOSED v1 scopes from these exact reviewed implementations retain their
 // input-scope semantics after source checkout advancement/removal. This list
@@ -29,7 +32,7 @@ const CLOSED_V1=Object.freeze({
  'pipeline-controller-app-input':['ad4e06e08d68a5ecb32f4772602710186c9600d28d9c8e932641a28ef9e7ea50'],
 });
 // Future reviewed helper versions may add exact compatible v2 helper digests.
-const CLOSED_V2_HELPERS=Object.freeze(['43b89c08461f2c7823ee88d333bd997bc2fc42232b9fdde8be9fd6e725a30c0b']);
+const CLOSED_V2_HELPERS=Object.freeze(['43b89c08461f2c7823ee88d333bd997bc2fc42232b9fdde8be9fd6e725a30c0b','5b302f9715249d67c68303f8772f9e0ab7fa8f0bf12634f055192cf0add08e49']);
 const gitCache=new Map();let gitCacheBytes=0;
 const equal=(a,b)=>JSON.stringify(a)===JSON.stringify(b);
 function nativeOwner(v){return v&&Object.keys(v).sort().join(',')==='pgid,pid,ppid,startMicroseconds,startSeconds,uid'&&['pid','ppid','pgid','uid'].every(k=>Number.isSafeInteger(v[k]))&&v.pid>1&&v.ppid>=0&&v.pgid>0&&v.uid===process.getuid()&&/^[1-9]\d{0,19}$/.test(v.startSeconds)&&/^\d{1,6}$/.test(v.startMicroseconds)&&Number(v.startMicroseconds)<1000000;}
@@ -82,8 +85,12 @@ async function waitLock(capsule,waitMs=10000){
  const deadline=Date.now()+waitMs;
  for(;;){try{return lock(capsule);}catch(error){if(error.code!=='EEXIST'||Date.now()>=deadline)throw error;await new Promise(resolve=>setTimeout(resolve,25));}}
 }
+function sourceRelative(name){
+ need(['package-output-use.cjs',...Object.values(CONSUMERS)].includes(name),'Closed package reader source path required');
+ return name.includes('/')?name:'scripts/deploy/'+name;
+}
 function ownedSource(basename){
- const file=path.join(__dirname,basename);files.canonical(file);const before=fs.lstatSync(file,{bigint:true});
+ const file=path.join(__dirname,'../..',sourceRelative(basename));files.canonical(file);const before=fs.lstatSync(file,{bigint:true});
  need(before.isFile()&&before.nlink===1n&&before.uid===BigInt(process.getuid())&&!(before.mode&0o022n)&&before.size>0n&&before.size<=2n*1024n*1024n,'Original package reader source required');
  const fd=fs.openSync(file,fs.constants.O_RDONLY|fs.constants.O_NOFOLLOW);
  try{const stamp=s=>['dev','ino','mode','uid','gid','nlink','size','mtimeNs','ctimeNs'].map(k=>String(s[k]));const bytes=fs.readFileSync(fd);need(equal(stamp(before),stamp(fs.fstatSync(fd,{bigint:true})))&&equal(stamp(before),stamp(fs.lstatSync(file,{bigint:true})))&&BigInt(bytes.length)===before.size,'Package reader source changed');return {bytes,sha256:hash(bytes),ctimeNs:before.ctimeNs,birthtimeNs:before.birthtimeNs};}finally{fs.closeSync(fd);}
@@ -94,7 +101,7 @@ function gitSource(args){
  return execFileSync('git',['-c','core.fsmonitor=false','-c','diff.autoRefreshIndex=false','-c','credential.interactive=false',...args],{cwd:path.resolve(__dirname,'../..'),env,timeout:5000,maxBuffer:2*1024**2,stdio:['ignore','pipe','pipe']});
 }
 function gitBlob(source,basename){
- need(/^[a-f0-9]{40}$/.test(source)&&['package-output-use.cjs',...Object.values(CONSUMERS)].includes(basename),'Exact reader source blob required');const key=source+':scripts/deploy/'+basename;if(gitCache.has(key))return gitCache.get(key);
+ need(/^[a-f0-9]{40}$/.test(source),'Exact reader source blob required');const key=source+':'+sourceRelative(basename);if(gitCache.has(key))return gitCache.get(key);
  const bytes=gitSource(['show',key]);need(bytes.length>0&&bytes.length<=2*1024**2,'Bounded original reader blob required');
  if(gitCache.size<64&&gitCacheBytes+bytes.length<=8*1024**2){gitCache.set(key,bytes);gitCacheBytes+=bytes.length;}return bytes;
 }
@@ -145,6 +152,29 @@ function waitLockSync(capsule,waitMs=10000){
  const deadline=Date.now()+waitMs;for(;;){try{return lock(capsule);}catch(error){if(error.code!=='EEXIST'||Date.now()>=deadline)throw error;Atomics.wait(new Int32Array(new SharedArrayBuffer(4)),0,0,25);}}
 }
 async function begin(input,consumer){const located=locate(input);return located?beginHeld(located,input,consumer,await waitLock(located.allocation.capsule)):null;}
+async function beginOwnedPaths(inputs,consumer){
+ need(Object.hasOwn(CONSUMERS,consumer),'Closed original package reader contract required');
+ const uses=[],seen=new Set();let closed=false,busy=false;
+ const scope={
+  async add(paths){
+   need(!closed&&!busy&&Array.isArray(paths)&&paths.length<=32,'Bounded open package input scope required');busy=true;
+   try{
+    const pending=[...new Set(paths)].sort();need(pending.every(input=>typeof input==='string'),'Canonical package input paths required');
+    for(const input of pending)files.canonical(input);
+    need(seen.size+pending.filter(input=>!seen.has(input)).length<=32,'Package input scope path bound reached');
+    // Each registration is durable under its original output lock before the
+    // caller may read that path. No two admission locks are held together.
+    for(const input of pending)if(!seen.has(input)){const use=await begin(input,consumer);if(use)uses.push(use);seen.add(input);}
+   }finally{busy=false;}
+  },
+  async close(){
+   need(!closed&&!busy,'Original package input scope is not closable');closed=true;
+   const errors=[];for(const use of uses.slice().reverse())try{await use.close();}catch(error){errors.push(error);}
+   if(errors.length)throw Error('Original package reader terminal evidence incomplete; inputs remain protected');
+  },
+ };
+ try{await scope.add(inputs);return scope;}catch(error){try{await scope.close();}catch{/* Preserve incomplete registrations. */}throw error;}
+}
 async function beginPrepared(input,consumer,reference){need(reference&&Object.keys(reference).sort().join(',')==='evidence,id,sha256'&&UUID.test(reference.id)&&/^[a-f0-9]{64}$/.test(reference.sha256),'Original prepared package reservation required');const located=locate(input);need(located,'Original prepared package input required');return beginHeld(located,input,consumer,await waitLock(located.allocation.capsule),reference);}
 function beginSync(input,consumer){const located=locate(input);return located?beginHeld(located,input,consumer,waitLockSync(located.allocation.capsule)):null;}
 function withReadSync(input,consumer,callback){
@@ -170,7 +200,11 @@ function inspectUses(capsule){
  }
  need(equal(names,fs.readdirSync(directory).sort()),'Package reader registrations changed');return {complete:unknownReaders.length===0,uses,active,unknownReaders,controls,sha256:hash(JSON.stringify({controls,unknownReaders}))};
 }
-function adoptedConsumers(){
- return Object.entries(CONSUMERS).map(([consumer,basename])=>{try{const file=path.join(__dirname,basename),bytes=fs.readFileSync(file),adopted=bytes.includes(Buffer.from("'"+consumer+"'"))&&bytes.includes(Buffer.from('package-output-use.cjs'));return {consumer,file,sourceSha256:sourceHash(consumer),adopted};}catch{return {consumer,file:path.join(__dirname,basename),adopted:false};}});
+function adoptedConsumers({includeNativeInputReaders=false}={}){
+ need(typeof includeNativeInputReaders==='boolean','Explicit native input adoption inventory required');
+ // Preserve the existing seven-consumer projection ABI. Native input planning
+ // remains separately fail-closed until its reference authority is adopted.
+ const nativeInputs=new Set(['pipeline-host-native-input','pipeline-host-admission-publication-input','host-cd-native-input']);
+ return Object.entries(CONSUMERS).filter(([consumer])=>includeNativeInputReaders||!nativeInputs.has(consumer)).map(([consumer,basename])=>{const file=path.join(__dirname,'../..',sourceRelative(basename));try{const bytes=fs.readFileSync(file),adopted=bytes.includes(Buffer.from("'"+consumer+"'"))&&bytes.includes(Buffer.from('package-output-use.cjs'));return {consumer,file,sourceSha256:sourceHash(consumer),adopted};}catch{return {consumer,file,adopted:false};}});
 }
-module.exports={locate,lock,waitLock,waitLockSync,begin,beginPrepared,beginSync,withRead,withReadSync,inspectUses,adoptedConsumers,CONSUMERS};
+module.exports={locate,lock,waitLock,waitLockSync,begin,beginOwnedPaths,beginPrepared,beginSync,withRead,withReadSync,inspectUses,adoptedConsumers,CONSUMERS};

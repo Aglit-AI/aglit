@@ -21,7 +21,7 @@ async function completeGitPaths(config,baseSha,headSha,headTree){
  if(!Buffer.from(decoded,'utf8').equals(bytes)||decoded&&!decoded.endsWith('\0'))throw Error('Incomplete Git comparison paths');
  return decoded?decoded.slice(0,-1).split('\0'):[];
 }
-function createSourceObserver({config,buildPlatform,api,mobileSourceSha,sourceMetadataOnly=false}){
+function createSourceObserver({config,configPath,buildPlatform,api,mobileSourceSha,sourceMetadataOnly=false}){
  if(typeof sourceMetadataOnly!=='boolean'||sourceMetadataOnly&&buildPlatform!=='mac')throw Error('Mac-only source metadata recovery required');
  if(mobileSourceSha!==undefined&&!/^[a-f0-9]{40}$/.test(mobileSourceSha))throw Error('Exact mobile source revision required');
  let capabilities=new Map();
@@ -115,7 +115,7 @@ function createSourceObserver({config,buildPlatform,api,mobileSourceSha,sourceMe
       const sourceSha=hostSources.find(p=>p.platform===buildPlatform)?.sourceCommit??source.headSha;
       const head=verifiedCommits.find(c=>c.sha===sourceSha);
       if(head?.sha!==sourceSha||typeof head?.commit?.tree?.sha!=='string'||!/^[a-f0-9]{40}$/.test(head.commit.tree.sha))throw Error('Verified canonical master tree unavailable');
-      producers.push(...await require('./pipeline-host-producer-admission.cjs').observeAdmissions({config,platform:buildPlatform,sourceCommit:head.sha,sourceTree:head.commit.tree.sha}));
+      producers.push(...await require('./pipeline-host-producer-admission.cjs').observeAdmissions({config,configPath,platform:buildPlatform,sourceCommit:head.sha,sourceTree:head.commit.tree.sha}));
     }
     if(producers.length>100)throw Error('Host producer observation bound reached');
     return producers;
@@ -195,7 +195,7 @@ if(require.main===module){
    const response=await fetch(require('./pipeline-runner-endpoint.cjs').pipelineRunnerEndpoint(config),{method:'POST',headers:{Authorization:'Bearer '+token,'x-aglit-pipeline-ingress':ingress,'Content-Type':'application/json'},body:JSON.stringify(body),signal:AbortSignal.timeout(20000)});
    if(!response.ok)throw Error('Source observation denied');return response.json();
   };
-  const observed=await createSourceObserver({config,buildPlatform:platform,api,mobileSourceSha:args[0]==='--verify-mobile-source'?args[1]:undefined,sourceMetadataOnly:args[0]==='--source-metadata-only'})();
+  const observed=await createSourceObserver({config,configPath:configFile,buildPlatform:platform,api,mobileSourceSha:args[0]==='--verify-mobile-source'?args[1]:undefined,sourceMetadataOnly:args[0]==='--source-metadata-only'})();
   console.log(JSON.stringify({...observed,buildLeaseChanged:false}));
  })().catch(()=>{console.error('Source observation unavailable; release gates unchanged');process.exitCode=1;});
 }
