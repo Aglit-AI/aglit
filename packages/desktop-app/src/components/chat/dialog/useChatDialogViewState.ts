@@ -135,9 +135,6 @@ export const useChatDialogViewState = ({
   const biometricToolApprovalEnabled = useProviderSettingsStore(
     state => state.biometricToolApprovalEnabled
   );
-  const proactiveAgentModeEnabled = useProviderSettingsStore(
-    state => state.proactiveAgentModeEnabled
-  );
   const normalizeSessionId = useCallback((value?: string | null): string | null => {
     if (typeof value !== 'string') {
       return null;
@@ -621,7 +618,6 @@ export const useChatDialogViewState = ({
     loading,
     setLoading,
     biometricToolApprovalEnabled,
-    proactiveAgentModeEnabled,
     normalizeSessionId,
     sessionId,
     setSessionId,

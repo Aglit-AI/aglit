@@ -1722,7 +1722,7 @@ export function createSystemRouter(
             isDemoComputer: systemSettings.isDemoComputer === true,
             demoModeEnabled: systemSettings.demoModeEnabled === true,
             toolApprovalMode: effectiveToolApprovalMode,
-            proactiveAgentModeEnabled: systemSettings.proactiveAgentModeEnabled ?? true,
+            proactiveAgentModeEnabled: false,
             proactiveUILearningEnabled: systemSettings.proactiveUILearningEnabled ?? false,
             wakeWordSummonEnabled: systemSettings.wakeWordSummonEnabled ?? false,
             wakeWordSummonMode: systemSettings.wakeWordSummonMode ?? 'voice',
@@ -2499,7 +2499,7 @@ export function createSystemRouter(
         success: true,
         settings: {
           toolApprovalMode: effectiveToolApprovalMode,
-          proactiveAgentModeEnabled: settings.proactiveAgentModeEnabled ?? true,
+          proactiveAgentModeEnabled: false,
           proactiveUILearningEnabled: settings.proactiveUILearningEnabled ?? false,
           wakeWordSummonEnabled: settings.wakeWordSummonEnabled ?? false,
           wakeWordSummonMode: settings.wakeWordSummonMode ?? 'voice',

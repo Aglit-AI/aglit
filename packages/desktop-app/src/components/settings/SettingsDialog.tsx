@@ -608,8 +608,6 @@ export const SettingsDialog = memo(function SettingsDialog({
     setIsDemoComputer,
     demoModeEnabled,
     setDemoModeEnabled,
-    proactiveAgentModeEnabled,
-    setProactiveAgentModeEnabled,
     wakeWordSummonEnabled,
     setWakeWordSummonEnabled,
     wakeWordSummonMode,
@@ -2866,42 +2864,6 @@ export const SettingsDialog = memo(function SettingsDialog({
                 </div>
               </div>
             ) : null}
-          </div>
-        );
-      case 'preferences-proactive':
-        return (
-          <div className={settingsCardClassName}>
-            <div className="flex items-start gap-3">
-              <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-violet-500/10">
-                <Eye size={18} className="text-violet-400" />
-              </div>
-              <div className="min-w-0 flex-1">
-                <p className="text-sm font-medium text-slate-100">
-                  {t('settings.proactiveAgentMode')}
-                </p>
-                <p className="mt-1 text-[11px] leading-5 text-slate-400">
-                  {t('settings.proactiveAgentModeDescription')}
-                </p>
-              </div>
-            </div>
-            <div className="mt-5 flex items-center justify-between">
-              <span className="text-xs text-slate-400">
-                {t('settingsDialog.shareFrontmostAppContext')}
-              </span>
-              <button
-                type="button"
-                onClick={() => setProactiveAgentModeEnabled(!proactiveAgentModeEnabled)}
-                className={`relative inline-flex h-5 w-9 shrink-0 cursor-pointer items-center rounded-full transition ${
-                  proactiveAgentModeEnabled ? 'bg-violet-500' : 'bg-slate-600/50'
-                }`}
-              >
-                <span
-                  className={`inline-block h-4 w-4 transform rounded-full bg-white shadow transition ${
-                    proactiveAgentModeEnabled ? 'translate-x-4' : 'translate-x-0.5'
-                  }`}
-                />
-              </button>
-            </div>
           </div>
         );
       case 'preferences-learning':

@@ -23,7 +23,6 @@ type ProviderSettings = ProviderModelSettings & {
   isDemoComputer?: boolean;
   demoModeEnabled?: boolean;
   toolApprovalMode?: 'all' | 'read_only' | 'intelligent' | 'none';
-  proactiveAgentModeEnabled?: boolean;
   wakeWordSummonEnabled?: boolean;
   interactiveLearningEnabled?: boolean;
   interactiveLearningDiarizationEnabled?: boolean;
@@ -116,7 +115,6 @@ const buildDefaultProviderSettings = (): ProviderSettings => ({
   isDemoComputer: isBootstrappedDemoComputer(),
   demoModeEnabled: false,
   toolApprovalMode: 'intelligent',
-  proactiveAgentModeEnabled: false,
   wakeWordSummonEnabled: false,
   interactiveLearningEnabled: false,
   interactiveLearningDiarizationEnabled: false,
@@ -225,7 +223,6 @@ export async function fetchProviderSettings(): Promise<ProviderSettings> {
       const isDemoComputer =
         (response.settings as any).isDemoComputer === true || isBootstrappedDemoComputer();
       const demoModeEnabled = (response.settings as any).demoModeEnabled === true;
-      const proactiveAgentModeEnabled = response.settings.proactiveAgentModeEnabled === true;
       const wakeWordSummonEnabled = response.settings.wakeWordSummonEnabled === true;
       const interactiveLearningEnabled = response.settings.interactiveLearningEnabled === true;
       const interactiveLearningDiarizationEnabled =
@@ -260,7 +257,6 @@ export async function fetchProviderSettings(): Promise<ProviderSettings> {
         isDemoComputer,
         demoModeEnabled,
         toolApprovalMode,
-        proactiveAgentModeEnabled,
         wakeWordSummonEnabled,
         interactiveLearningEnabled,
         interactiveLearningDiarizationEnabled,
