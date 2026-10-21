@@ -144,6 +144,33 @@ func privateSsh(_ hostPublicKey: String) throws -> (String, String) {
     return (publicPart, "SHA256:" + Data(SHA256.hash(data: bytes)).base64EncodedString().replacingOccurrences(of: "=", with: ""))
 }
 
+func serviceDisabled(_ report: String, _ label: String) -> Bool {
+    matches(report, "(?m)^\\s*\"" + label.replacingOccurrences(of: ".", with: "\\.") + "\"\\s*=>\\s*(?:true|disabled)\\s*$")
+}
+// A failed security step may resume only the same native pending request.
+// The original password, login keychain and auto-login credential are checked
+// again under the lock before any security or credential mutation.
+func verifyPending(_ expected: [String: String]) throws {
+    var st = stat(); try require(lstat(stateRoot, &st) == 0 && st.st_mode & S_IFMT == S_IFDIR &&
+        st.st_uid == 0 && st.st_gid == 0 && st.st_mode & 0o777 == 0o700)
+    let held = try directory(stateRoot); defer { close(held) }
+    try require(Set(try FileManager.default.contentsOfDirectory(atPath: stateRoot)) == ["pending.json"])
+    let bytes = try readFile(stateRoot + "/pending.json", maximum: 8192)
+    guard let pending = try JSONSerialization.jsonObject(with: bytes) as? [String: String] else { throw EnrollmentRejected.guardFailed }
+    try require(pending == expected && JSONSerialization.data(withJSONObject: pending, options: [.sortedKeys]) == bytes)
+}
+func lockPending() throws -> Int32 {
+    let file = stateRoot + "/pending.json", before = try metadata(file, owner: 0, maximum: 8192)
+    try require(before.mode & 0o777 == 0o600 && before.gid == 0)
+    let parent = try directory(stateRoot); defer { close(parent) }
+    let fd = openat(parent, "pending.json", O_RDONLY | O_NOFOLLOW | O_CLOEXEC); try require(fd >= 0)
+    do {
+        var st = stat(); try require(fstat(fd, &st) == 0 && Stamp(st) == before && flock(fd, LOCK_EX | LOCK_NB) == 0)
+        try require(metadata(file, owner: 0, maximum: 8192) == before)
+        return fd
+    } catch { close(fd); throw error }
+}
+
 @main struct VendorBootstrap {
     static func main() {
         umask(0o077)
@@ -153,13 +180,20 @@ func privateSsh(_ hostPublicKey: String) throws -> (String, String) {
             phase = "input"; var input = try request(data); defer { input["password"] = nil }
             phase = "input-identity"; try require(identity.mac == input["expectedMac"] && identity.serial == input["expectedSerial"])
             phase = "existing-admin"; let (record, guid) = try admin(); try record.verifyPassword("admin"); try volumeOwner(guid)
-            phase = "keychain-preflight"; let changePassword = try KeychainPasswordCapability(); let login = try loginKeychain()
-            phase = "autologin-preflight"; let autoLoginBefore = try nativeAutoLogin()
+            phase = "keychain-preflight"; let changePassword = try KeychainPasswordCapability(); var login = try loginKeychain()
+            phase = "autologin-preflight"; var autoLoginBefore = try nativeAutoLogin()
             try absent(accountHome + "/Library/Application Support/Aglit Customer Guest")
-            try absent("/private/var/db/aglit-customer-factory"); try absent(stateRoot)
-            phase = "pending"; try createDirectory(stateRoot)
-            let pending = input.filter { $0.key != "password" }
-            try writeFile(stateRoot + "/pending.json", bytes: JSONSerialization.data(withJSONObject: pending, options: [.sortedKeys]))
+            try absent("/private/var/db/aglit-customer-factory")
+            phase = "pending"; let pending = input.filter { $0.key != "password" }
+            var existing = stat()
+            if lstat(stateRoot, &existing) != 0 {
+                try require(errno == ENOENT); try createDirectory(stateRoot)
+                try writeFile(stateRoot + "/pending.json", bytes: JSONSerialization.data(withJSONObject: pending, options: [.sortedKeys]))
+            }
+            let pendingLock = try lockPending(); defer { close(pendingLock) }
+            try verifyPending(pending)
+            phase = "resume-preflight"
+            try record.verifyPassword("admin"); login = try loginKeychain(); autoLoginBefore = try nativeAutoLogin()
             // These commands affect only this freshly downloaded private guest.
             // Native vendor defaults are measured and restored before app install.
             phase = "guest-security"
@@ -171,7 +205,7 @@ func privateSsh(_ hostPublicKey: String) throws -> (String, String) {
                 try require(try command("/bin/launchctl", ["print", "system/" + label], allowFailure: true).0 != 0)
             }
             let disabled = try command("/bin/launchctl", ["print-disabled", "system"]).1
-            for label in ["com.apple.screensharing", "com.openssh.sshd"] { try require(matches(disabled, "(?m)^\\s*\"" + label.replacingOccurrences(of: ".", with: "\\.") + "\"\\s*=>\\s*true\\s*$")) }
+            for label in ["com.apple.screensharing", "com.openssh.sshd"] { try require(serviceDisabled(disabled, label)) }
             phase = "credential-rotation"
             let password = input["password"]!
             var old = Data("admin".utf8), fresh = Data(password.utf8)
