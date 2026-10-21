@@ -14,6 +14,8 @@ members of its registered team after Aglit login.
    Reuse the owning task and source. For an existing game or app, inspect its
    actual launch requirements before deciding whether to serve web content or
    stream a native app. Do not move an employee or its account to another host.
+   Discover the installed full tool catalog when a provider filter returns no
+   schema; older filters can miss unified `p1_file` and `p1_terminal` IDs.
 2. Build a normal website with an ordinary local server bound to loopback. Keep
    application files and durable data in the owning project's directory. Use
    supported runtime operations to start and stop only the site's own process;
@@ -21,7 +23,8 @@ members of its registered team after Aglit login.
    destination fixed rather than accepting a visitor-supplied port or URL.
 3. Site registration in v1 is code-owned: prepare a reviewed entry in
    `packages/types/src/private-sites.ts`'s readonly `DEVICE_HOSTED_SITES` catalog
-   with `name`, original `deviceId`, and fixed loopback `port`. Both the gateway
+   with hostname slug `name`, human-readable `displayName`, a short `description`,
+   original `deviceId`, and fixed loopback `port`. Both the gateway
    and device runtime consume this catalog. There is no runtime registration
    API. Prepare the catalog change and focused evidence for the authorized code
    release; editing source does not make the site live. The backend derives the

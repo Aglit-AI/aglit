@@ -4,6 +4,11 @@
 `<name>.<deviceId>.sites.aglit.ai`. All pages, application data, assets and SDK
 requests require canonical Aglit authentication and current accepted membership
 in the original device's team. There is no public-site mode.
+The authenticated directory lists every registered site the user's teams can
+access with its display name and description. Each entry links to the site's
+`/_sites/auth/start` entry, which creates the browser-bound challenge before the
+central `/login?target=...` handoff. An unauthenticated direct visit uses that
+same login-and-return flow; destinations never accept arbitrary redirect URLs.
 
 ```mermaid
 sequenceDiagram
@@ -32,8 +37,8 @@ sequenceDiagram
 ## Registration and device ownership
 
 The initial registry is `packages/types/src/private-sites.ts`:
-`DEVICE_HOSTED_SITES` contains reviewed `{name, deviceId, port}` entries. Both the
-gateway and original-device runtime use it. Unknown or ambiguous registrations
+`DEVICE_HOSTED_SITES` contains reviewed `{name, displayName, description, deviceId,
+port}` entries. The gateway and original-device runtime use it. Unknown or ambiguous registrations
 are unavailable. Team/workspace scope derives from the authoritative device/team
 catalog, never a visitor field. There is no dynamic registration API in v1.
 
@@ -124,6 +129,16 @@ Release requires the SitesState namespace/migration, a reviewed original-device
 site registration and server, compatible gateway/runtime versions, and TLS for
 every nested site hostname. `*.sites.aglit.ai` does not cover
 `name.deviceId.sites.aglit.ai`. Deployment is distinct from local implementation.
+Deploy and verify the proxy branch before adding Sites Custom Domains, so new
+DNS never reaches the old generic device path during a four-Worker rollout.
+Then the Public API Pipeline's normal Wrangler deployment can provision DNS and
+exact hostname certificates through Workers Custom Domains for `sites.aglit.ai`
+and the initial Deliverance host. The existing subdomain proxy forwards exact
+Sites hosts through its required Public API Service Binding before generic
+device lookup, logging or response rewriting; it preserves the original request
+and response. A missing binding fails closed without DNS fallback. Each additional registered site
+needs its exact Custom Domain entry; unknown hosts grant no access. Existing
+CNAME conflicts must be reconciled without blindly deleting records.
 Validate login, team member access, nonmember denial, assets, existing SDK
 authorization and actual decoded media/input on the requested product surface
 before claiming a native game is browser-playable.

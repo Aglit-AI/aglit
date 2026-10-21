@@ -6,8 +6,6 @@ account_id = "8ccd8a0c0c37fbe50594937c55680004"
 
 # Routes for main API worker
 routes = [
-  { pattern = "sites.aglit.ai/*", zone_name = "aglit.ai" },
-  { pattern = "*.sites.aglit.ai/*", zone_name = "aglit.ai" },
   { pattern = "teams.aglit.ai/*", zone_name = "aglit.ai" },
   { pattern = "pipelines.aglit.ai/*", zone_name = "aglit.ai" },
   # Installed managed publishers still call this legacy origin. Keep its API

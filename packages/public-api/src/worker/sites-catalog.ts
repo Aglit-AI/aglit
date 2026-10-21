@@ -24,6 +24,8 @@ export function resolvePrivateSite(hostname: string, sites = PRIVATE_SITES): Pri
   const matches = sites.filter(site =>
     /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/.test(site.name) &&
     /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/.test(site.deviceId) &&
+    typeof site.displayName === 'string' && site.displayName.trim().length > 0 && site.displayName.length <= 120 &&
+    typeof site.description === 'string' && site.description.trim().length > 0 && site.description.length <= 500 &&
     Number.isInteger(site.port) && site.port >= 1024 && site.port <= 65535 &&
     privateSiteHostname(site) === hostname
   );

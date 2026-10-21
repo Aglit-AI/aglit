@@ -6,6 +6,8 @@ export interface GeneratedPublicApiRoutes {
     output: {
   "site": {
   "name": string;
+  "displayName": string;
+  "description": string;
   "deviceId": string;
   "agentId": string;
 };

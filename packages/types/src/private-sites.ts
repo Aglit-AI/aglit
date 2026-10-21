@@ -2,6 +2,8 @@ import type { PrivateSiteHttpRequest, PrivateSiteHttpResponse } from './generate
 /** Code-owned private site registrations. Hostnames and ports never come from visitors. */
 export type DeviceHostedSite = Readonly<{
   name: string;
+  displayName: string;
+  description: string;
   deviceId: string;
   port: number;
 }>;

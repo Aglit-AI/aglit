@@ -159,7 +159,7 @@ export function createSitesGateway(deps: SitesGatewayDependencies, sites: readon
         for (const entry of sites) {
           const candidate = authorizedSite(privateSiteHostname(entry), sites);
           if (candidate && await member(c, candidate, principal))
-            links.push(`<li><a href="https://${html(candidate.hostname)}/">${html(candidate.name)}</a></li>`);
+            links.push(`<li><a href="https://${html(candidate.hostname)}/_sites/auth/start">${html(candidate.displayName)}</a><p>${html(candidate.description)}</p></li>`);
         }
         const headers = new Headers({ 'Content-Type': 'text/html; charset=utf-8',
           'Content-Security-Policy': "default-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'" });
@@ -222,7 +222,8 @@ export function createSitesGateway(deps: SitesGatewayDependencies, sites: readon
       if (c.req.header('Origin') && !permittedOrigin(c.req.raw, url.origin)) return error(403);
       if (url.pathname === '/_sites/context') {
         if (c.req.method !== 'GET' || !exactQuery(url, [])) return error(400);
-        return secureResponse(Response.json({ site: { name: site.name, deviceId: site.deviceId, agentId: site.agentId },
+        return secureResponse(Response.json({ site: { name: site.name, displayName: site.displayName, description: site.description,
+          deviceId: site.deviceId, agentId: site.agentId },
           user: { email: session.principal.email }, teamId: site.team.teamId }));
       }
       if ((!SAFE_METHODS.has(c.req.method) || c.req.header('Upgrade')?.toLowerCase() === 'websocket') &&
