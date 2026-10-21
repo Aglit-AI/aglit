@@ -1,7 +1,12 @@
 import { Router, type Request } from 'express';
+import { container } from 'tsyringe';
 import { findDeviceHostedSite, type PrivateSiteRequest } from '@aglit-ai/types';
 import { getLocalSessionDeviceId } from '../services/chat/session-config-utils';
-import { verifyRemoteWorkerIdentity } from '../utils/remote-worker-identity';
+import { getAuthenticatedRemoteChannel } from '../middleware/remote-channel-principal';
+import { requireAuthenticatedRemoteChannel } from '../middleware/remote-channel-admission';
+import type { RemoteAccessRequest } from '../middleware/remote-api-access-security-middleware';
+import { resolveKeyBoundEmployeeScope } from '../services/devices/employee-device-scope';
+import { FileStorageManager } from '../services/core/file-storage-manager';
 
 const REQUEST_LIMIT = 10 * 1024 * 1024;
 const RESPONSE_LIMIT = 16 * 1024 * 1024;
@@ -50,21 +55,44 @@ async function readBounded(response: globalThis.Response): Promise<Buffer> {
   return Buffer.concat(chunks, bytes);
 }
 
-/** A separate, narrow capability: never admits access to ordinary runtime/SDK routes. */
+/** Mounted only within the existing authenticated encrypted runtime surface.
+ * No separate worker signature or plaintext site channel is admitted. */
 export function createPrivateSitesRouter(): Router {
   const router = Router();
+  router.use(requireAuthenticatedRemoteChannel);
   router.use((_req, res, next) => { res.setHeader('Cache-Control', 'private, no-store'); next(); });
   router.post('/:site_name/request', async (req: Request, res) => {
+    const remote = req as RemoteAccessRequest & { decryptedBody?: unknown };
+    const channel = getAuthenticatedRemoteChannel(req);
+    const email = remote.remoteUser?.email?.trim().toLowerCase();
+    // The admitted endpoint channel owns the decrypted request and encrypts res.json.
+    // A relay signature or a caller-selected email cannot substitute for it.
+    if (channel?.kind !== 'viewer' || !remote.encryptionKey || !remote.remoteSession ||
+        !email || remote.remoteSession.userEmail.trim().toLowerCase() !== email) {
+      return res.status(401).json({ error: 'Authenticated encrypted viewer channel required' });
+    }
     const name = req.params.site_name;
     const deviceId = getLocalSessionDeviceId();
     const site = typeof name === 'string' ? findDeviceHostedSite(name, deviceId) : undefined;
-    const email = typeof req.headers['x-aglit-user-email'] === 'string' ? req.headers['x-aglit-user-email'] : '';
-    if (!site || !email || email !== email.trim().toLowerCase() ||
-        !verifyRemoteWorkerIdentity(req, { email, userId: `${deviceId}:${site.name}`, authMode: 'private-site' }).ok) {
-      return res.status(403).json({ error: 'Private site capability required' });
+    const admittedDeviceId = remote.authorizedSessionEventScope?.deviceId;
+    if (!site || admittedDeviceId !== deviceId) {
+      return res.status(403).json({ error: 'Authorized original device scope required' });
+    }
+    try {
+      const assignment = await resolveKeyBoundEmployeeScope(container.resolve(FileStorageManager), deviceId);
+      const selectedAgent = remote.agentId;
+      const workspaceClaims = [req.query.workspaceId, req.query.workspace_id]
+        .filter(value => value !== undefined);
+      if (!assignment || assignment.deviceId !== deviceId || getLocalSessionDeviceId() !== deviceId ||
+          (selectedAgent && selectedAgent !== assignment.agentId) ||
+          workspaceClaims.some(value => typeof value !== 'string' || value !== assignment.workspaceId)) {
+        return res.status(403).json({ error: 'Assigned site workspace scope required' });
+      }
+    } catch {
+      return res.status(503).json({ error: 'Original device workspace unavailable' });
     }
     let input: PrivateSiteRequest;
-    try { input = validatePrivateSiteRequest(req.body); }
+    try { input = validatePrivateSiteRequest(remote.decryptedBody ?? req.body); }
     catch { return res.status(400).json({ error: 'Invalid or unknown site inputs' }); }
     if (!Number.isInteger(site.port) || site.port < 1024 || site.port > 65535) return res.status(503).json({ error: 'Site unavailable' });
     const target = new URL(input.path, `http://127.0.0.1:${site.port}`);
@@ -81,7 +109,8 @@ export function createPrivateSitesRouter(): Router {
       const bytes = await readBounded(upstream);
       const headers: Record<string, string> = {};
       upstream.headers.forEach((value, key) => { if (RESPONSE_HEADERS.has(key)) headers[key] = value; });
-      // This v1 transport deliberately never forwards server-set cookies or credentials.
+      // The existing remote-channel responder seals these bytes and metadata together.
+      // Server-set cookies and credentials never leave the original local server.
       return res.json({ status: upstream.status, headers, bodyBase64: bytes.toString('base64') });
     } catch { return res.status(503).json({ error: 'Original device site unavailable' }); }
     finally { clearTimeout(timer); res.off('close', disconnected); }
