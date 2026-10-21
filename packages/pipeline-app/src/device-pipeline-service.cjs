@@ -247,7 +247,7 @@ function createDevicePipelineService(options = {}) {
   }
   function publicRun(run){return projectRun(run,repo(run.repositoryId).repositoryUrl);}
   function safePublicPipeline(value) {
-    const {dependencyPaths,sourcePaths,publisherInputs,nodes,runIds,legacyAdoption,...result}=value;
+    const {dependencyPaths,sourcePaths,publisherInputs,nodes,runIds,legacyAdoption,legacyCompanionAdoption,...result}=value;
     const repository=repo(value.repositoryId);
     const resultValue={...result,repositoryUrl:repository.repositoryUrl,branch:repository.branch,targetMetadata:pipelineTargetMetadata({config:value.config,repositoryUrl:repository.repositoryUrl,packagePath:value.packagePath,sourceCommit:value.sourceCommit})};
     const latest=value.activeRunId||value.lastRunId||value.runIds?.[0];
