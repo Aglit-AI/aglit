@@ -467,9 +467,14 @@ export class CustomerMacVendorConsumer {
     const matches=[...text.matchAll(/^\s*pid = ([1-9][0-9]*)\s*$/gm)];
     if(matches.length>1||original&&(matches.length!==1||Number(matches[0][1])!==original.pid))throw Error('Original VM launcher occurrence changed');
     const pid=matches.length?Number(matches[0][1]):undefined;
-    if(pid){const p=await run('/bin/ps',['-p',String(pid),'-o','comm=','-o','lstart=']);
-      const occurrence=p.stdout.toString('utf8').trim();
-      if(!occurrence.startsWith(record.tart+' ')||original&&!occurrence.endsWith(original.birth))throw Error('Original VM process occurrence changed');}
+    if(pid){
+      // macOS truncates comm to 15 characters when lstart shares its output row.
+      // Separate queries retain the full executable and the exact admitted birth.
+      const executable=await run('/bin/ps',['-p',String(pid),'-o','comm=']);
+      const birth=await run('/bin/ps',['-p',String(pid),'-o','lstart=']);
+      if(executable.status!==0||birth.status!==0||executable.stdout.toString('utf8').trim()!==record.tart||
+          original&&birth.stdout.toString('ascii').trim()!==original.birth)throw Error('Original VM process occurrence changed');
+    }
     await this.configuration(record);
     const result=await run('/bin/launchctl',['bootout',this.domain(record)]);if(result.status!==0)throw Error('Original VM cleanup could not finish');
     for(let attempt=0;attempt<30;attempt++){

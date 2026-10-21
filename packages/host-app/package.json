@@ -6,6 +6,7 @@
   "type": "commonjs",
   "main": "src/main.ts",
   "scripts": {
+    "dev": "node scripts/dev.cjs",
     "build": "node scripts/package-commands.cjs build",
     "package:mac": "electron-builder --publish never --config electron-builder.customer.config.cjs --mac --arm64",
     "vm:list": "node scripts/vm-images.mjs list",
@@ -49,6 +50,7 @@
     "electron": "^43.4.1",
     "electron-builder": "^26.15.3",
     "esbuild": "^0.23.0",
+    "postcss": "8.5.18",
     "protobufjs": "7.6.1",
     "react": "^19.2.8",
     "react-dom": "^19.2.8",

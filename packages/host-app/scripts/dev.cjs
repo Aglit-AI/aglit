@@ -1,0 +1,27 @@
+#!/usr/bin/env node
+'use strict';
+const fs=require('node:fs'),path=require('node:path'),{spawn}=require('node:child_process');
+const root=path.resolve(__dirname,'..'),output=path.join(root,'.dev');
+if(process.platform!=='darwin')throw Error('This development entry currently exercises the native Mac VM controller');
+let resources=path.join(output,'resources'),fresh=true;
+const args=process.argv.slice(2);
+for(let i=0;i<args.length;i++){if(args[i]==='--fresh'){fresh=true;continue;}if(args[i]==='--managed'){fresh=false;continue;}if(args[i]==='--resources'&&path.isAbsolute(args[i+1]??'')){resources=args[++i];continue;}throw Error('Usage: dev [--managed] [--resources absolute-helper-directory]');}
+fs.mkdirSync(output,{recursive:true,mode:0o700});
+const tooling=path.join(output,'tooling/node_modules');
+const resolve=name=>require.resolve(name,{paths:[root,tooling]});
+(async()=>{
+ const esbuild=require(resolve('esbuild'));
+ const alias={'@aglit-ai/types':path.resolve(root,'../types/src/provider-types.ts')};
+ await esbuild.build({entryPoints:[path.join(root,'dev/main.ts')],outfile:path.join(output,'main.cjs'),bundle:true,platform:'node',format:'cjs',target:'node22',external:['electron'],alias,sourcemap:true,nodePaths:[tooling]});
+ const browser=await esbuild.build({entryPoints:[path.join(root,'src/setup-renderer.tsx')],outfile:path.join(output,'setup.js'),bundle:true,platform:'browser',format:'iife',target:'es2022',jsx:'automatic',alias,nodePaths:[tooling],metafile:true,sourcemap:true});
+ const tailwind=require(resolve('tailwindcss')),postcss=require(resolve('postcss'));
+ const content=Object.keys(browser.metafile.inputs).filter(file=>!file.includes('node_modules/')).map(file=>({raw:fs.readFileSync(file,'utf8'),extension:'tsx'}));
+ const css=await postcss([tailwind({content,theme:{extend:{}},plugins:[]})]).process(fs.readFileSync(path.join(root,'src/setup.css'),'utf8'),{from:path.join(root,'src/setup.css')});
+ fs.writeFileSync(path.join(output,'setup.css'),css.css);
+ await esbuild.build({entryPoints:[path.join(root,'electron/customer-controller-preload.ts')],outfile:path.join(output,'preload.cjs'),bundle:true,platform:'node',format:'cjs',external:['electron']});
+ const electron=require(resolve('electron'));
+ const env={...process.env,NODE_ENV:'development'};delete env.ELECTRON_RUN_AS_NODE;
+ const child=spawn(electron,[path.join(output,'main.cjs'),'--resources',resources,...(fresh?[]:['--managed'])],{stdio:'inherit',env});
+ for(const signal of ['SIGINT','SIGTERM'])process.once(signal,()=>child.kill(signal));
+ child.once('exit',code=>{process.exitCode=code??1;});
+})().catch(error=>{console.error(error.message);process.exitCode=1;});

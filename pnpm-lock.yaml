@@ -1052,6 +1052,9 @@ importers:
       esbuild:
         specifier: ^0.23.0
         version: 0.23.1
+      postcss:
+        specifier: 8.5.18
+        version: 8.5.18
       protobufjs:
         specifier: 7.6.1
         version: 7.6.1
