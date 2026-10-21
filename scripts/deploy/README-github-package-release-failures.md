@@ -10,6 +10,21 @@ credentials and candidate contents are never included. Unknown or malformed
 metadata produces only generic closed fields. JSON parsing failures identify
 their fixed internal boundary without including the input or parser message.
 
+The native publication owner reports coordinator failures as the fixed category
+`package-publication-coordinator-http-<status>`. The outer publisher retains that
+bounded HTTP status in its existing diagnostic without emitting the response
+body. A conflict is still a hold, not permission to take over.
+
+For an existing original owner, `package-publication-owner.cjs --inspect
+<absolute-publication-authority.json>` sends `package-publication-inspect` through
+the installed native runner credentials. The closed request requires the exact
+original binding and nonce; mismatched roles or owners disclose no other owner's
+binding. Inspection returns the recorded state, expiry and write-authorization
+flag without claiming, renewing, expiring or settling the owner, or adding an
+event. An absent owner returns 404 and remains absent. The private authority file
+and credentials are never printed. This check neither establishes native process
+closure nor authorizes resubmission, settlement, cleanup or lock removal.
+
 The diagnostic is best-effort and never replaces the original exception, return,
 exit failure or closed `Release check:` category. It does not authorize a retry,
 alternate credentials, uploads, promotion or any bypass of source, asset,

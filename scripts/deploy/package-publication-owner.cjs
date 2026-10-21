@@ -97,7 +97,8 @@ function client(owner){
   try{remote=await fetch(endpoint,{method:'POST',redirect:'error',headers:{Authorization:'Bearer '+token,'x-aglit-pipeline-ingress':gate,'Content-Type':'application/json'},body:JSON.stringify(body),signal:AbortSignal.timeout(15000)});}
   catch{throw Error('package-publication-coordinator-unavailable');}
   unchanged(owner.configPath,configFile);unchanged(config.commandCredentialPath,role);unchanged(config.ingressCredentialPath,ingress);
-  need(remote.ok&&/^application\/json(?:\s*;|$)/i.test(remote.headers.get('content-type')||''),'package-publication-coordinator-denied');
+  need(remote.ok,'package-publication-coordinator-http-'+remote.status);
+  need(/^application\/json(?:\s*;|$)/i.test(remote.headers.get('content-type')||''),'package-publication-coordinator-content-type');
   need(remote.body);const reader=remote.body.getReader(),chunks=[];let total=0;
   try{for(;;){const part=await reader.read();if(part.done)break;total+=part.value.length;need(total<=32768);chunks.push(Buffer.from(part.value));}}
   finally{await reader.cancel().catch(()=>{});reader.releaseLock();}
@@ -191,6 +192,10 @@ async function own(inputFile){
  finally{clearTimeout(timer);await activeHeartbeat?.catch(()=>{});clearTimeout(timer);process.removeListener('SIGINT',interrupted);process.removeListener('SIGTERM',interrupted);process.removeListener('SIGHUP',interrupted);input.close();}
 }
 async function main(){const a=process.argv.slice(2);
+ if(a.length===2&&a[0]==='--inspect'){
+  need(['darwin','win32'].includes(process.platform));const original=held(a[1]),owner=parseOwner(JSON.parse(original.bytes));
+  const result=await client(owner)('package-publication-inspect');unchanged(a[1],original);return result;
+ }
  if(a.length===2&&a[0]==='--input')return own(a[1]);
  if(a.length===4&&a[0]==='--authorize'&&a[2]==='--input')return authorize(a[1],a[3]);
  if(a.length===3&&a[0]==='--writer-gate'||a.length===2&&a[0]==='--verify-gate'){

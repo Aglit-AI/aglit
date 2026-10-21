@@ -39,7 +39,8 @@ function commandOperation(program,args) {
 function failureDetails(error,operation,details=error) {
   // Inspect only bounded native output privately; never serialize output or messages.
   const text=['stderr','stdout'].map(key=>{const value=details?.[key];return typeof value==='string'?value.slice(0,8192):Buffer.isBuffer(value)?value.subarray(0,8192).toString('utf8'):'';}).join('\n');
-  const statuses=[...text.matchAll(/(?:HTTP\/[0-9.]+\s+|\(HTTP\s+)([1-5][0-9]{2})(?=\s|\))/g)].map(match=>Number(match[1]));
+  const statuses=[...text.matchAll(/(?:HTTP\/[0-9.]+\s+|\(HTTP\s+)([1-5][0-9]{2})(?=\s|\))/g),
+    ...text.matchAll(/^package-publication-coordinator-http-([1-5][0-9]{2})\r?$/gm)].map(match=>Number(match[1]));
   const httpStatus=new Set(statuses).size===1?statuses[0]:null;
   const directCode=details?.code, childCode=details?.error?.code, status=details?.status, signal=details?.signal, name=error?.name;
   const code=failureCodes.has(directCode)?directCode:failureCodes.has(childCode)?childCode:null;
