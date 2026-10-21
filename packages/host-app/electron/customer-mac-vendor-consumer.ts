@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
 import { spawn, type ChildProcess } from 'node:child_process';
-import { randomBytes, randomUUID } from 'node:crypto';
+import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import { isIP } from 'node:net';
 import type { FileStorageManager } from '../../host-setup-shared/src/contracts/customer-host-record-storage';
 import { customerVmResourceLimits, parseCustomerVmResources, type CustomerVmResourceState } from '../../host-setup-shared/src/contracts/customer-vm-resources';
@@ -177,19 +177,32 @@ export class CustomerMacVendorConsumer {
     await this.command('/usr/bin/codesign', ['--verify','--strict','-R',customerVendorPublisher,helper]);
     return {helper, bytes};
   }
-  private async capacity(directory: string) {
+  private async capacity(directory: string, preparedBytes = 0) {
     const helper = path.join(this.deps.resources, 'customer-restore-image');
     await this.command('/usr/bin/codesign', ['--verify','--strict','-R',customerVendorPublisher,helper]);
     const {stdout} = await this.command(helper, ['--important-capacity',directory]);
     if (!/^(?:0|[1-9][0-9]{0,15})\n$/.test(stdout.toString('ascii'))) throw Error('Mac storage capacity unavailable');
     const raw = await fs.promises.statfs(directory, {bigint: true});
     if (raw.bavail * raw.bsize < 10000000000n || Number(stdout.toString('ascii')) <
-        customerMacVendorImage.compressedBytes + customerMacVendorImage.diskBytes + 10000000000)
+        Math.max(0, customerMacVendorImage.compressedBytes - preparedBytes) + customerMacVendorImage.diskBytes + 10000000000)
       throw Error('More Mac storage is needed to download and prepare this mini computer');
   }
   private async rawCapacity(directory: string) {
     const v = await fs.promises.statfs(directory,{bigint:true});
     if(v.bavail*v.bsize<10000000000n)throw Error('More Mac storage is needed to continue setup');
+  }
+  private async preparedDownloadBytes(record: VendorRecord): Promise<number> {
+    // Tart 2.32.1 resumes this exact reference in its deterministic private temp directory.
+    // Allocated bytes reduce only the download allowance; the VM and reserve budgets stay intact.
+    const key=createHash('md5').update(customerMacVendorReference).digest('hex');
+    for(const directory of [path.join(this.home(record),'cache','OCIs','ghcr.io','cirruslabs','macos-tahoe-base','sha256:'+customerMacVendorImage.digest),path.join(this.home(record),'tmp',key)]){
+      const file=path.join(directory,'disk.img');let stat:fs.Stats;
+      try{stat=await fs.promises.lstat(file);}catch(error){if((error as NodeJS.ErrnoException).code==='ENOENT')continue;throw error;}
+      if(!stat.isFile()||stat.isSymbolicLink()||stat.nlink!==1||stat.uid!==uid()||(stat.mode&0o022)||stat.size!==customerMacVendorImage.diskBytes||await fs.promises.realpath(file)!==file)
+        throw Error('Original partial vendor download required');
+      return Math.min(customerMacVendorImage.compressedBytes,stat.blocks*512);
+    }
+    return 0;
   }
   private async download(record: VendorRecord) {
     let capacityFailure: unknown; let checking=false;
@@ -197,7 +210,8 @@ export class CustomerMacVendorConsumer {
       if(checking)return;checking=true;
       void this.rawCapacity(this.directory(record)).catch(error=>{capacityFailure=error;for(const child of this.children)if(child.spawnfile===record.tart&&child.spawnargs[1]==='pull')child.kill('SIGTERM');}).finally(()=>{checking=false;});
     },2000);
-    try{await this.command(record.tart,['pull',customerMacVendorReference],record,{timeout:1800000,maximum:4*1024**2});if(capacityFailure)throw capacityFailure;}
+    try{await this.command(record.tart,['pull',customerMacVendorReference],record,{timeout:7200000,maximum:4*1024**2});if(capacityFailure)throw capacityFailure;}
+    catch(error){if(capacityFailure)throw capacityFailure;if(this.signal.aborted)throw error;throw Error('The macOS download was interrupted. Retry setup to resume.');}
     finally{clearInterval(watch);}
   }
   private async configuration(record: VendorRecord) {
@@ -259,22 +273,31 @@ export class CustomerMacVendorConsumer {
     await this.scope(record); return result.stdout;
   }
   async create(): Promise<{vmId:string;restoreId:string}> {
-    if (this.busy || await this.current()) throw Error('Continue your existing mini computer setup');
-    this.busy=true; let record: VendorRecord | undefined;
+    if (this.busy) throw Error('Continue your existing mini computer setup');
+    let record=await this.current();
+    if(record){
+      if(record.state!=='interrupted'||record.configurationSha256||record.bootstrapReceipt||record.identitySha256||record.knownHostsSha256||record.plistSha256)
+        throw Error('Your existing mini computer is preserved; continue its original setup');
+      try{await fs.promises.lstat(this.vmDirectory(record));throw Error('Your existing mini computer is preserved; continue its original setup');}
+      catch(error){if((error as NodeJS.ErrnoException).code!=='ENOENT')throw error;}
+      await this.scope(record);
+    }
+    this.busy=true;
     try {
       const owner = parseCustomerLocalOsPrincipal(await this.deps.owner()); const material = await this.resources();
-      await this.privateDirectory(this.root); await this.capacity(this.root);
-      const restoreId=randomUUID(), vmId='aglit-'+restoreId;
+      await this.privateDirectory(this.root); await this.capacity(this.root,record?await this.preparedDownloadBytes(record):0);
+      const restoreId=record?.restoreId??randomUUID(), vmId='aglit-'+restoreId;
       const live=async()=>{const now=await this.deps.owner();if(!sameLocalOsSession(now,owner)||this.signal.aborted)throw Error('Original setup owner required');await this.deps.assertPublisher();};
       const tart=await this.deps.tart(vmId,live,this.signal);
-      record={kind:'customer-mac-vendor-guest-v1',owner,restoreId,vmId,imageDigest:customerMacVendorImage.digest,state:'downloading',tart,
+      record=record??{kind:'customer-mac-vendor-guest-v1',owner,restoreId,vmId,imageDigest:customerMacVendorImage.digest,state:'downloading',tart,
         tartSha256:await this.digest(tart,128*1024**2)};
+      record.owner=owner;record.state='downloading';
       await this.privateDirectory(this.directory(record)); await this.privateDirectory(this.home(record));
       await this.save(record); this.deps.progress({vmId,phase:'Downloading a fresh macOS image from the official vendor…'});
       await this.download(record);
       const cache=path.join(this.home(record),'cache','OCIs','ghcr.io','cirruslabs','macos-tahoe-base','sha256:'+customerMacVendorImage.digest);
       admitCustomerVendorManifest(await this.bytes(path.join(cache,'manifest.json'),65536,false));
-      await this.scope(record); await this.capacity(this.root);
+      await this.scope(record); await this.capacity(this.root,customerMacVendorImage.compressedBytes);
       await this.command(tart,['clone',customerMacVendorReference,vmId],record,{timeout:300000,maximum:1048576});
       for(const leaf of ['config.json','disk.img','nvram.bin'])await fs.promises.chmod(path.join(this.vmDirectory(record),leaf),0o600);
       const initial=await this.configuration(record), minimumCpu=Number(initial.value.cpuCountMin), minimumMemory=Number(initial.value.memorySizeMin);
