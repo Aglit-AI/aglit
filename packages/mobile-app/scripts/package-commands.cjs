@@ -9,7 +9,7 @@ const { execFileSync, spawnSync, spawn } = require('node:child_process');
 const custody = require('./package-receipt-custody.cjs');
 const retention = require('./package-output-retention.cjs');
 const { nativePackageManager } = require('../../../scripts/deploy/native-package-manager.cjs');
-const {admittedMobileVersion}=require('../../../scripts/deploy/mobile-release-version.cjs');
+const {admittedMobileVersion,mobileVersion}=require('../../../scripts/deploy/mobile-release-version.cjs');
 const {allocateMobileVersion}=require('../../../scripts/deploy/mobile-version-allocation.cjs');
 const {ensurePackageDependencies}=require('../../../scripts/deploy/package-build-dependencies.cjs');
 const {savedPackagePlatform}=require('./package-platform.cjs');
@@ -27,11 +27,14 @@ async function run(platform, args, operation, source) {
     const isolated = process.platform === 'darwin';
     const watchdogPath = path.join(root, 'scripts/dev/process-owner-watchdog.js');
     if (isolated && !fs.existsSync(watchdogPath)) return reject(Error('Native package owner watchdog is unavailable'));
-    const child = spawn(process.execPath, command, { cwd: pkg, stdio: 'inherit', env: {...process.env,AGLIT_MOBILE_PACKAGE_SOURCE_COMMIT:source}, detached: isolated });
+    const environment={...process.env};
+    if(source===undefined)delete environment.AGLIT_MOBILE_PACKAGE_SOURCE_COMMIT;
+    else environment.AGLIT_MOBILE_PACKAGE_SOURCE_COMMIT=source;
+    const child = spawn(process.execPath, command, { cwd: pkg, stdio: 'inherit', env: environment, detached: isolated });
     let recorded = false, recordingError = null, watchdog = null;
     child.once('spawn', () => {
       try {
-        operation.nativeStarted(child.pid, isolated); recorded = true;
+        operation?.nativeStarted(child.pid, isolated); recorded = true;
         if (isolated) {
           watchdog = spawn(process.execPath, [watchdogPath, String(process.pid), String(child.pid)], { stdio: 'ignore', detached: true });
           watchdog.once('error', error => {
@@ -52,7 +55,7 @@ async function run(platform, args, operation, source) {
       try {
         if (recordingError) throw recordingError;
         if (!recorded) throw Error('Native mobile child custody unavailable; preserve output');
-        const groupClosed = operation.nativeExited(child.pid, Number.isInteger(code) ? code : null);
+        const groupClosed = operation ? operation.nativeExited(child.pid, Number.isInteger(code) ? code : null) : isolated && retention.groupAbsent(child.pid);
         if (groupClosed && watchdog?.pid && watchdog.exitCode === null && watchdog.signalCode === null) {
           watchdog.ref();
           await new Promise(resolve => { watchdog.once('close', resolve); watchdog.kill('SIGTERM'); });
@@ -71,7 +74,7 @@ async function main() {
   const args = process.argv.slice(2).filter(arg => arg !== '--');
   const action = args.shift();
   if (args.includes('--help') || action === '--help') {
-    console.log('build [--ios|--android|--all]: signed native artifacts reserving a saved marketing version above the iOS store baseline and fresh native build numbers; deploy [--ios|--android|--all]: upload those exact artifacts. Build and staging default to iOS on macOS and Android on other hosts. Production without a selector requires one exact-source saved mobile build; ambiguity requires --ios or --android. deploy:testflight and deploy:internal select iOS and Android explicitly. Explicit --all verifies both saved artifacts before uploading either. Build never uploads; deploy never compiles or deploys public-api.');
+    console.log('build [--ios|--android|--all]: local native build using authored marketing/native versions, without store allocation, Git version commits or selecting a release artifact. An admitted Package CD release build reserves a saved store-safe marketing version and fresh native number, then selects its exact artifact for deploy. Build and staging default to iOS on macOS and Android on other hosts. Production requires one exact-source saved release build; ambiguity requires --ios or --android. deploy:testflight and deploy:internal select iOS and Android explicitly. Explicit --all verifies both saved release artifacts before uploading either. Build never uploads; deploy never compiles or deploys public-api.');
     return;
   }
   if (!['build', 'deploy', 'testflight', 'internal', 'production'].includes(action)) throw Error('Unknown mobile package action.');
@@ -87,8 +90,11 @@ async function main() {
   }
   const source = git('rev-parse', 'HEAD');
   if(git('status','--porcelain','--untracked-files=no'))throw Error('A committed source checkout is required.');
+  const admitted=process.env.AGLIT_PACKAGE_CD_SOURCE_COMMIT;
+  if(admitted!==undefined&&admitted!==source)throw Error('Mobile package release source differs');
+  const releaseBuild=action==='build'&&admitted===source;
   const versions=new Map();
-  for(const platform of targets)versions.set(platform,action==='build'?await allocateMobileVersion(root,source,platform):admittedMobileVersion(root,source,platform));
+  for(const platform of targets)versions.set(platform,action==='build'?(releaseBuild?await allocateMobileVersion(root,source,platform):mobileVersion(root,source)):admittedMobileVersion(root,source,platform));
   const unchangedSource = () => {
     if (git('rev-parse', 'HEAD') !== source || git('status', '--porcelain', '--untracked-files=no')) throw Error('Mobile package source changed; preserve original artifacts and receipts.');
   };
@@ -106,10 +112,12 @@ async function main() {
           if(compare(version,built.version)<0)throw Error('Mobile marketing version is behind the retained package; preserve its original source policy');
         }
       }
-      // Normal builds run the same one-item collector before allocating output.
+      // Release builds run the same one-item collector before allocating output.
       // Failed/unknown retention never creates a substitute deletion path.
-      try { console.log(JSON.stringify(await retention.collect({ sourceRoot: root, platform, apply: true }))); }
-      catch (error) { console.error(`Mobile package retention deferred; original artifacts and custody preserved: ${error.message}`); }
+      if(releaseBuild){
+        try { console.log(JSON.stringify(await retention.collect({ sourceRoot: root, platform, apply: true }))); }
+        catch (error) { console.error(`Mobile package retention deferred; original artifacts and custody preserved: ${error.message}`); }
+      }
       console.log(JSON.stringify(retention.admission({ platform, requireLease: true })));
     }
     // Metro consumes shared source exports, including generated runtime contracts.
@@ -118,6 +126,15 @@ async function main() {
     const pnpm = nativePackageManager('pnpm');
     const prepared = spawnSync(pnpm.executable, [...pnpm.args, '--filter', '@aglit-ai/types', 'run', 'generate:interfaces'], { cwd: root, stdio: 'inherit', env: process.env });
     if (prepared.error || prepared.status !== 0) throw Error(`Mobile shared interface generation failed (${prepared.status ?? 'start failure'})`);
+    if(!releaseBuild){
+      for(const platform of targets){
+        unchangedSource();
+        await run(platform,platform==='ios'?['--build-only','--skip-version-bump','--skip-git']:['--android-only','--build-only','--no-bump','--skip-git','--skip-clean']);
+        unchangedSource();
+        console.log(`Built local mobile-app ${platform} with authored version ${versions.get(platform)}; selected release receipts are unchanged.`);
+      }
+      return;
+    }
   }
   if (action !== 'build') {
     if (git('status', '--porcelain', '--untracked-files=no')) throw Error('A committed source checkout is required.');
@@ -125,9 +142,9 @@ async function main() {
     for (const platform of targets) {
       const version=versions.get(platform);
       const state = path.join(stateDir, `mobile-app-${platform}-package.json`);
-      if (!fs.existsSync(state)) throw Error(`Run pnpm run build -- --${platform} first in this checkout.`);
+      if (!fs.existsSync(state)) throw Error(`An admitted Package CD release build is required before deploying ${platform}; ordinary local builds do not select release artifacts.`);
       const built = JSON.parse(fs.readFileSync(state, 'utf8'));
-      if (built.source !== source || built.version !== version || built.platform !== platform || !path.isAbsolute(built.artifact) || await digest(built.artifact) !== built.sha256) throw Error('Mobile source/version/artifact changed; run pnpm run build again.');
+      if (built.source !== source || built.version !== version || built.platform !== platform || !path.isAbsolute(built.artifact) || await digest(built.artifact) !== built.sha256) throw Error('Mobile source/version/artifact changed; preserve the original package and require a new admitted release build.');
       builds.set(platform, built);
     }
   }

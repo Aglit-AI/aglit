@@ -3463,7 +3463,7 @@ Version Types:
 
 Options:
   --dry-run, -n      - Show what would happen without making changes
-  --build-only       - Build without uploading to App Store
+  --build-only       - Build without upload, version bump or Git commit/push
   --upload-only      - Upload from an explicitly selected output directory
   --output-dir <path> - Durable archive/export directory (AGLIT_IOS_OUTPUT_DIR)
   --clean            - Explicitly clean the selected compiler cache before building
@@ -3472,7 +3472,7 @@ Options:
   --automatic-publication - Publish after Apple approval; requires review submission
   --clear-superseded-releases - Clear only superseded pending App Store releases
   --skip-version-bump - Rebuild/upload the current version/build without bumping metadata
-  --fresh-build-number - Build only: reserve an ASC-checked iOS build, preserving marketing/source metadata
+  --fresh-build-number - Admitted Package CD build only: reserve an ASC-checked iOS build, preserving marketing/source metadata
   --submit-for-review - Submit uploaded build for App Review (default)
   --no-submit-for-review - Upload to TestFlight without submitting for public App Review
   --testflight       - Add uploaded build to TestFlight groups (default unless --no-testflight)
@@ -3546,10 +3546,11 @@ async function main() {
   if (packageReceipt && (!uploadOnly && !submitOnly || buildOnly || importedArchive || !args.includes('--skip-git'))) throw new Error('Package receipt requires an upload/distribution-only --skip-git invocation');
   if (internalOnly && (resolveSubmitForReview(args) || args.includes('--submit-beta-review'))) throw new Error('Internal TestFlight distribution cannot submit App Store or external beta review');
   const clearSupersededReleasesOnly = args.includes('--clear-superseded-releases');
-  const skipGit = args.includes('--skip-git');
-  const skipVersionBump = args.includes('--skip-version-bump');
+  const skipGit = buildOnly || args.includes('--skip-git');
+  const skipVersionBump = buildOnly || args.includes('--skip-version-bump');
   const freshBuildNumber = args.includes('--fresh-build-number');
   if (freshBuildNumber && (!buildOnly || !skipVersionBump || !skipGit || importedArchive)) throw new Error('--fresh-build-number requires a local --build-only --skip-version-bump --skip-git run');
+  if(freshBuildNumber && (!/^[a-f0-9]{40}$/.test(process.env.AGLIT_PACKAGE_CD_SOURCE_COMMIT||'') || execFileSync('git',['rev-parse','HEAD'],{cwd:repoRoot,encoding:'utf8',timeout:5000,maxBuffer:65536}).trim()!==process.env.AGLIT_PACKAGE_CD_SOURCE_COMMIT))throw new Error('Fresh iOS build numbers require the exact admitted Package CD release source');
   if((process.env.AGLIT_PACKAGE_CD_SOURCE_COMMIT!==undefined||process.env.AGLIT_MOBILE_PACKAGE_SOURCE_COMMIT!==undefined)&&!packageReceipt&&!freshBuildNumber)throw new Error('Mobile CD requires an exact package receipt or fresh native build identity');
   const skipClean = !shouldCleanIosBuild(args);
   const submitForReviewRequested = resolveSubmitForReview(args);
@@ -3799,7 +3800,7 @@ async function main() {
           await authorizePipelineRelease();
         } else archivePath = buildArchive(exportPath, signingConfig, { clean: !skipClean, nativeInputs });
         if (importedArchive) signImportedArchive(archivePath, exportPath, signingConfig);
-        ipaPath = exportArchive(archivePath, exportPath, signingConfig,freshBuildNumber?{version:newVersion,build:newBuild}:undefined);
+        ipaPath = exportArchive(archivePath, exportPath, signingConfig,buildOnly?{version:newVersion,build:newBuild}:undefined);
       } finally {
         nativeInputs?.restore();
       }
