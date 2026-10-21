@@ -726,8 +726,11 @@ function createDevicePipelineService(options = {}) {
   function controllerActivation(input){
     validateControllerActivation(input);
     const binding=state.controllerActivation;
-    if(binding?.id===input.id&&JSON.stringify(binding)!==JSON.stringify(input))throw Error('Controller activation binding changed');
-    return binding?.id===input.id?clone(binding):null;
+    if(binding?.id!==input.id)return null;
+    if(JSON.stringify(binding)!==JSON.stringify(input))throw Error('Controller activation binding changed');
+    const durable=read(catalogPath,null);
+    if(!durable||JSON.stringify(durable.controllerActivation)!==JSON.stringify(binding))throw Error('Controller activation catalog save remains unconfirmed');
+    return clone(binding);
   }
   async function prepareControllerActivation(input){
     validateControllerActivation(input);
