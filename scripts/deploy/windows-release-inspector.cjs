@@ -6,14 +6,26 @@ const {spawn,spawnSync,execFileSync}=require('node:child_process');
 const ROOT=path.resolve(__dirname,'../..'),SELF='scripts/deploy/windows-release-inspector.cjs';
 const need=v=>{if(!v)throw Error('Owned Windows release inspection unavailable');};
 const closed=(v,keys)=>need(v&&typeof v==='object'&&!Array.isArray(v)&&Object.keys(v).sort().join(',')===[...keys].sort().join(','));
-// One closed public-source diagnostic, never arbitrary subprocess stderr.
+// One closed source/member diagnostic, never arbitrary subprocess stderr.
+function memberRejectionDiagnostic(line,category){
+ const start='Release member rejection: ';need(line.startsWith(start)&&Buffer.byteLength(line+'\n')<=1024);
+ const raw=line.slice(start.length),row=JSON.parse(raw);
+ closed(row,['kind','category','memberNameSha256','memberBytes','sourceFile','line','offset']);
+ need(JSON.stringify(row)===raw&&row.kind==='aglit-release-member-rejection-v1'&&row.category===category);
+ need(['email-address','private-key','access-token','credential-url','private-network','developer-profile'].includes(category));
+ need(typeof row.memberNameSha256==='string'&&/^[a-f0-9]{64}$/.test(row.memberNameSha256)&&Number.isSafeInteger(row.memberBytes)&&row.memberBytes>=0&&row.memberBytes<=2*1024**3);
+ need(row.sourceFile==='scan-github-release.py'&&Number.isSafeInteger(row.line)&&row.line>0&&row.line<=1000000&&row.offset===null);
+ return start+JSON.stringify({kind:row.kind,category:row.category,memberNameSha256:row.memberNameSha256,memberBytes:row.memberBytes,sourceFile:row.sourceFile,line:row.line,offset:null})+'\n';
+}
 function parseInspectionFailure(stderr,prefix='GitHub release rejected'){
  try{
   need(['GitHub release rejected','Native guest privacy rejected'].includes(prefix));
   const text=Buffer.isBuffer(stderr)?stderr.toString('utf8'):stderr;need(typeof text==='string'&&Buffer.byteLength(text)<=4096);
   const lines=text.trimEnd().split(/\r?\n/),last=lines.pop(),match=new RegExp('^'+prefix+': ([a-z-]{1,64})$').exec(last);need(match&&lines.length<=1);
   const category=match[1];let diagnostic=null;
-  if(lines.length){
+  if(lines.length&&lines[0].startsWith('Release member rejection: ')){
+   diagnostic=memberRejectionDiagnostic(lines[0],category);
+  }else if(lines.length){
    const start='Public npm source failure: ';need(category==='public-npm-proof-unavailable'&&lines[0].startsWith(start));
    const raw=lines[0].slice(start.length);need(Buffer.byteLength(lines[0]+'\n')<=1024);const row=JSON.parse(raw);
    closed(row,['kind','package','version','line','errorClass','causeClass','httpStatus','fetches','fetchedBytes','expandedBytes','entries','deadlineExpired']);
