@@ -733,6 +733,10 @@ async function runMain(setInvocation) {
   if(workerMode)dispatch.validatePackageOwner(options['--package-worker']);
   const targets=config.targets.filter(target=>(!target.platform||target.platform===process.platform)&&(!options['--target']||target.id===options['--target'])&&(!options['--retry']||target.id===options['--retry'])&&(!workerMode||dispatch.canonicalPackageOwner(target)===options['--package-worker']));
   if(!targets.length)throw Error('No matching targets on this platform');
+  // An explicit finite target retains the same reservation, journal and worker
+  // lane. Its coordinator need not wait for unrelated workflows to drain.
+  const finiteTargetCoordinator=process.platform==='darwin'&&supportsDispatchReservation()&&!workerMode&&!invocation&&
+    typeof options['--target']==='string'&&targets.length===1&&!options['--watch']&&!options['--retry']&&!options['--status']&&!options['--plan'];
   // Keep the canonical four-argument LaunchAgent stable. Its source-only
   // launcher adopts integrated controller changes after admitted work drains.
   if(process.platform==='darwin'&&config.report?.key==='package-cd:agle'&&!invocation&&args.length===2&&args[0]==='--config'&&args[1]===configPath) {
@@ -777,10 +781,20 @@ async function runMain(setInvocation) {
       workerBinding=dispatch.validatedWorkerBinding({stateDirectory:config.stateDirectory,owner:options['--package-worker'],journal:workerJournal});
       workerJournal.attachWorker(workerBinding.owner,workerBinding.attemptId,workerBinding);
     } else {
-      lock=new DatabaseSync(path.join(config.stateDirectory,'runner-lock.sqlite'));
+      const file=path.join(config.stateDirectory,finiteTargetCoordinator?'runner-'+dispatch.canonicalPackageOwner(targets[0])+'-coordinator.sqlite':'runner-lock.sqlite');
+      let original;
+      if(finiteTargetCoordinator){
+        try{fs.closeSync(fs.openSync(file,'wx',0o600));}catch(error){if(error.code!=='EEXIST')throw error;}
+        original=fs.lstatSync(file);
+        if(!original.isFile()||original.isSymbolicLink()||original.nlink!==1||original.uid!==process.getuid()||original.mode&0o077||fs.realpathSync(file)!==file)throw Error('Private package coordinator lease required');
+      }
+      lock=new DatabaseSync(file);
+      if(original){const held=fs.lstatSync(file);if(['dev','ino','uid','mode','nlink'].some(key=>held[key]!==original[key]))throw Error('Package coordinator lease changed');}
       try {lock.exec('BEGIN EXCLUSIVE');serialLockHeld=true;}catch{throw Error('Another package CD runner is active');}
     }
-    if(process.platform==='darwin'&&targets.some(target=>freshBuild.supported(config,target)))buildJournal=freshBuild.createBuildJournal(config.stateDirectory);
+    // The finite coordinator still reports every configured target from its
+    // existing journal; it never reconciles or executes a sibling's state.
+    if(process.platform==='darwin'&&(finiteTargetCoordinator?config.targets:targets).some(target=>freshBuild.supported(config,target)))buildJournal=freshBuild.createBuildJournal(config.stateDirectory);
     if(workerMode) {
       let noted=false;
       const packageSourceCommit=workerJournal.snapshot(workerBinding.owner).active.requested_source;
