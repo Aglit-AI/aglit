@@ -146,9 +146,30 @@ H=Path(sys.argv[1]);R=Path(sys.argv[2]);rows=[];configs=[];scripts=[];selectedSc
 occurrence=runpy.run_path(sys.argv[3])['occurrence']
 suffixes=['scripts/deploy/'+n for n in ['github-package-release.cjs','package-publication-stage.cjs','desktop-release-storage.cjs','verify-package-release-cohort.cjs','pipeline-release-archive-copy.cjs','pipeline-artifacts.cjs','build-github-package.cjs','pipeline-runner.cjs','pipeline-private-proxy.cjs','pipeline-resource-inspector.cjs','pipeline-device-service.cjs','pipeline-customer-download-release.cjs','pipeline-resource-release.cjs','pipeline-resource-recovery.cjs']]+['packages/pipeline-app/scripts/package-cd.cjs','packages/desktop-app/scripts/deploy.js','packages/host-app/scripts/deploy.js']
 def selected_script(p):return isinstance(p,str)and p.startswith('/')and any(p.endswith('/'+n)for n in suffixes)
+def package_cd_finite(script,args):
+ try:i=args.index(script)
+ except ValueError:return None
+ options={};tail=args[i+1:]
+ if len(tail)%2:return None
+ for n in range(0,len(tail),2):
+  key,value=tail[n:n+2]
+  if key not in ['--config','--target','--package-worker','--dispatch-reserved']or key in options:return None
+  if key=='--config':valid=value.startswith('/')and len(value)<=4096
+  elif key=='--dispatch-reserved':valid=bool(re.fullmatch(r'[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}',value))
+  else:valid=bool(re.fullmatch(r'[a-z0-9][a-z0-9-]{0,63}',value))
+  if not valid:return None
+  options[key]=value
+ if '--config'not in options or '--target'not in options:return None
+ if '--package-worker'in options and('--dispatch-reserved'in options or options['--package-worker']not in ['desktop-app','host-app']):return None
+ return {'kind':'package-cd-finite-delegation','configPath':options['--config'],'targetId':options['--target'],'packageWorker':options.get('--package-worker'),'reservationId':options.get('--dispatch-reserved')}
 def invocation_role(script,args):
  try:i=args.index(script)
  except ValueError:return None
+ if script.endswith('/packages/pipeline-app/scripts/package-cd.cjs'):
+  finite=package_cd_finite(script,args)
+  if finite and i==1:return finite
+  if finite and i==8 and len(args)>=9 and args[1].endswith('/scripts/deploy/with-heavy-deploy-lease.js')and args[2:5]==['--label','package-cd-dispatch','--dispatch-stop-file']and args[5].startswith('/')and args[6]=='--'and args[7].startswith('/'):
+   return {**finite,'kind':'package-cd-finite-relay','wrapperPath':args[1],'stopFile':args[5],'nodePath':args[7]}
  if i!=1:return None
  tail=args[i+1:]
  if script.endswith('/packages/pipeline-app/scripts/package-cd.cjs')and len(tail)==2 and tail[0]=='--config'and tail[1].startswith('/'):return {'kind':'package-cd-bootstrap','configPath':tail[1]}
@@ -213,7 +234,10 @@ def native_args(pid):
    for key in allowed:
     if field.startswith(key+b'='):
      assert key not in seen;seen.add(key);value=field[len(key)+1:].decode('utf-8','strict');assert len(value)<=4096 and not re.search(r'[\x00-\x1f\x7f]',value);selectors[key.decode()]=value
- return {'args':args,'selectors':selectors}
+ presence=None
+ if len(args)>8 and args[1].endswith('/scripts/deploy/with-heavy-deploy-lease.js')and any(x.endswith('/packages/pipeline-app/scripts/package-cd.cjs')for x in args):
+  presence={'AGLIT_PACKAGE_OUTPUT_OPERATION':any(field.startswith(b'AGLIT_PACKAGE_OUTPUT_OPERATION=')for field in raw[at:].split(b'\0'))}
+ return {'args':args,'selectors':selectors,'readerEnvironmentPresence':presence}
 ps=subprocess.run(['/bin/ps','-axo','pid=,ppid=,command=','-ww'],capture_output=True,text=True,timeout=5);assert ps.returncode==0 and not ps.stderr and len(ps.stdout)<8*1024**2
 for line in ps.stdout.splitlines():
  parts=line.strip().split(None,2)
@@ -260,7 +284,7 @@ for line in ps.stdout.splitlines():
    else:configs.append({'path':c[0]if c else str(H/'.aglit-ai/package-cd/config.json'),'kind':'package-cd-config','selectedBy':script,'pid':int(p)})
   role=invocation_role(script,argv)
   bound=[x.get('configPath')for x in selectedScripts if x['source']==script and x.get('configPath')];registrations=[x.get('selectedRegistration')for x in selectedScripts if x['source']==script and x.get('selectedRegistration')]
-  scripts.append({'pid':int(p),'ppid':int(pp),'source':script,'basename':name,'invocationRole':role,'nativeScriptTokenIndex':argv.index(script),'nativeCommandSha256':hashlib.sha256(a.encode()).hexdigest(),'nativeArgvSha256':hashlib.sha256(json.dumps(inspected['args'],separators=(',',':'),ensure_ascii=False).encode()).hexdigest(),'nativeOccurrence':after,**({'selectedRegistration':registrations[0]}if len(registrations)==1 else{}),**({'environmentSelectors':inspected['selectors']}if inspected['selectors']is not None else{}),**({'configPath':bound[0]}if len(set(bound))==1 else{})})
+  scripts.append({'pid':int(p),'ppid':int(pp),'source':script,'basename':name,'invocationRole':role,'nativeScriptTokenIndex':argv.index(script),'nativeCommandSha256':hashlib.sha256(a.encode()).hexdigest(),'nativeArgvSha256':hashlib.sha256(json.dumps(inspected['args'],separators=(',',':'),ensure_ascii=False).encode()).hexdigest(),'nativeOccurrence':after,**({'selectedRegistration':registrations[0]}if len(registrations)==1 else{}),**({'environmentSelectors':inspected['selectors']}if inspected['selectors']is not None else{}),**({'readerEnvironmentPresence':inspected['readerEnvironmentPresence']}if inspected['readerEnvironmentPresence']is not None else{}),**({'configPath':bound[0]}if len(set(bound))==1 else{})})
 rows.append({'path':str(H/'Library/LaunchAgents'),'selectedNativeInventory':{'completeAllUserPsEnumeration':True,'potentialScriptNames':sorted(set(Path(n).name for n in suffixes)),'relativeEntryResolution':'original-native-cwd','unknownNativeRows':sum(1 for r in unknown if r['family'].startswith('native-'))}})
 print(json.dumps({'controls':rows,'configs':configs,'nativeReaderScripts':scripts,'selectedSourceScripts':selectedScripts,'nativeFrozenScripts':frozenScripts,'unknownReaders':unknown}))`;
  const r=spawnSync('/usr/bin/python3',['-c',script,home,artifactRoot,path.join(__dirname,'package-output-native-occurrence.py')],{encoding:'utf8',timeout:10000,maxBuffer:1048576,stdio:['ignore','pipe','pipe']});
@@ -612,6 +636,25 @@ function inspectSourceReaders(root,adoption,controls,unknownReaders,owners=[],pl
  }
 }
 
+// The reviewed parent loads its literal module closure. Payload readers are
+// fresh children whose current first-byte contracts stay independently checked.
+function packageCdFiniteDelegation(row,home,allocation,component,controls,references,adoption,owners=[]){
+ if(!expandedAppComponent(allocation,component)||!['package-cd-finite-delegation','package-cd-finite-relay'].includes(row.invocationRole?.kind)||row.pid===undefined)return false;
+ try{
+  const root=sourceRoot(row.source),role=row.invocationRole,owner=owners.find(v=>v.pid===row.pid);strictKeys(role,['kind','configPath','targetId','packageWorker','reservationId'],role.kind==='package-cd-finite-relay'?['wrapperPath','stopFile','nodePath']:[]);need(owner&&owner.ppid===row.ppid,'Original finite PackageCD owner required');nativeInvocationUnchanged(row,owner);
+  need(row.basename==='package-cd.cjs'&&role.configPath===path.join(home,'.aglit-ai/package-cd/config.json')&&/^[a-z0-9][a-z0-9-]{0,63}$/.test(role.targetId),'Original finite PackageCD invocation required');
+  const entry=readControl(row.source,controls,{json:false,maximum:2*1024**2}),profile=readerPolicy.packageCdFinite?.find(p=>p.files['packages/pipeline-app/scripts/package-cd.cjs']===entry.control.sha256);need(profile&&equal(profile.dynamicImportEdges,[]),'Unreviewed PackageCD loaded module closure');
+  const relay=role.kind==='package-cd-finite-relay';need(row.nativeScriptTokenIndex===(relay?8:1),'Actual PackageCD invocation token differs');
+  if(relay){need(role.wrapperPath===path.join(root,'scripts/deploy/with-heavy-deploy-lease.js')&&object(row.readerEnvironmentPresence)&&equal(Object.keys(row.readerEnvironmentPresence),['AGLIT_PACKAGE_OUTPUT_OPERATION'])&&row.readerEnvironmentPresence.AGLIT_PACKAGE_OUTPUT_OPERATION===false,'Relay conditional package-output reader remains unknown');for(const [relative,digest]of Object.entries(profile.relayFiles)){const c=sourceDigest(path.join(root,relative),digest,controls);need(sourcePredatesOccurrence(c.control,owner),'Relay loaded source changed after native start');}for(const p of [role.stopFile,role.nodePath])exactPath(p);}
+  for(const [relative,digest]of Object.entries(profile.files)){const c=sourceDigest(path.join(root,relative),digest,controls);if(!relay)need(sourcePredatesOccurrence(c.control,owner),'PackageCD loaded module changed after native start');}
+  const config=readControl(role.configPath,controls),p=projectKnownAuthority('package-cd-config',config.value,{...config.control,cdCapturedProjected:true});need(p.complete,'Original finite PackageCD config required');need(relay||sourcePredatesOccurrence(config.control,owner),'PackageCD loaded configuration changed after native start');
+  const targets=config.value.targets.filter(t=>(!t.platform||t.platform==='darwin')&&t.id===role.targetId);need(targets.length===1&&['packages/desktop-app','packages/host-app'].includes(targets[0].package),'Exact finite Mac package target required');if(role.packageWorker!==null)need(role.packageWorker===path.posix.basename(targets[0].package)&&role.reservationId===null,'Finite PackageCD worker target differs');else need(role.reservationId===null||UUID.test(role.reservationId),'Original finite reservation differs');
+  const scopes=[root,role.configPath,exactPath(config.value.stateDirectory),...targets.map(t=>exactPath(t.directory))];if(relay)scopes.push(role.stopFile,role.nodePath);admitFiniteScopeRoutes(scopes,controls);const disjoint=fixedScope(scopes,component,{...config.control,authorityKind:'verified-finite-package-cd-parent'},references);
+  const future=[];inspectSourceReaders(root,adoption,controls,future,[],allocation.platform);need(!future.length,'Future PackageCD consumer source contract is unreviewed');nativeInvocationUnchanged(row,owner);
+  controls.push({path:row.source,verifiedFiniteReaderRole:role.kind,sourceClosureSha256:hash(JSON.stringify(profile)),actualOccurrence:owner,configurationSha256:config.control.sha256,targetId:role.targetId,packageWorker:role.packageWorker,reservationId:role.reservationId,loadedParentOnly:!relay,packageCdLoadedByRelay:false,futureConsumerLoadedByParent:false,expandedAppCandidateOnly:true,candidateInputScopeDisjoint:disjoint});return disjoint;
+ }catch(error){controls.push({path:row.source,finiteReaderRoleUnqualified:true,role:row.invocationRole.kind,reason:String(error.message).slice(0,180)});return false;}
+}
+
 function nativeInputReaderCoverage(root,consumer,inventory,controls,owners=[]){
  try{
   exactPath(root);const expected=inventory.find(row=>row.consumer===consumer);need(expected?.adopted===true&&SHA.test(expected.sourceSha256||''),'Current native-input consumer is not adopted');
@@ -738,7 +781,7 @@ function snapshot({allocation:a,component,operationRoot}){
    if(q.kind==='host-native-build-input'){if(!nativeInputReaderCoverage(q.readerSourceRoot,'host-cd-native-input',nativeInputInventory,controls,nativeOwners.get(q.readerSourceRoot)||[]))unknown(unknownReaders,'unregistered-host-native-base-reader','PackageCD native input admission lacks a verified first-byte registration source/native occurrence before descriptor/base reads and through reference publication',v.control);for(const relative of ['packages/host-app/scripts/cd-native-inputs.cjs','packages/host-app/scripts/cd-native-inputs.schema.json','packages/host-app/scripts/cd-native-inputs-v2.schema.json'])inputSourceContract(relative,controls,inputContracts,{readerSourceRoot:q.readerSourceRoot});apply(q.kind,v.value,v.control,q);}else if(q.kind==='package-cd-config'){const p=projectKnownAuthority(q.kind,v.value,{...v.control,...q,cdCapturedProjected:true});references.push(...p.references);unknownReaders.push(...p.unknownReaders);queue.push(...p.discover);cdContexts(v.value,v.control);}else if(q.kind==='pipeline-config-provenance')apply('pipeline-config',v.value,v.control,{...q,configuredJobsProjected:true});else if(q.kind==='pipeline-config'){apply(q.kind,v.value,v.control,{...q,configuredJobsProjected:true});if([...(v.value.hostControllerProducers||[]),...(v.value.hostControllerProducerRecipes||[])].some(p=>p.platform==='mac'&&Object.keys(p.inputs||{}).length))unknown(unknownReaders,'unregistered-host-native-base-reader','Configured Host producer inputs lack original output read admission before base reads and through reference publication',v.control);storedHostAdmissions(v.value,v.control,controls,references,unknownReaders,queue,inputContracts,admissionReaderRoots);pipelineJobs(v.value,v.control,controls,references,unknownReaders,readerRoots,{home:a.home,device:a.device,allocation:a,component});}else{apply(q.kind,v.value,v.control,q);if(q.kind==='package-cd-target-state')targetStateInputAuthority(v.value,v.control,q);}
    }catch(error){unknown(unknownReaders,'selected-authority-inspection',q.kind+': '+String(error.message).slice(0,250),{path:q.path,sha256:'0'.repeat(64)});}
   }
-  for(const root of [...readerRoots].sort()){const rows=[...(selected.selectedSourceScripts||[]),...selected.nativeReaderScripts].filter(r=>sourceRoot(r.source)===root);if(rows.length&&rows.every(row=>finiteReaderRole(row,a.home,component,a,controls,references,nativeOwners.get(root)||[])||finiteProxyRole(row,a.home,component,a,controls,references,nativeOwners.get(root)||[])))continue;inspectSourceReaders(root,[...adoption,...[...inputContracts.values()].filter(c=>c.readerSourceRoots.includes(root))],controls,unknownReaders,nativeOwners.get(root)||[],a.platform);}
+  for(const root of [...readerRoots].sort()){const rows=[...(selected.selectedSourceScripts||[]),...selected.nativeReaderScripts].filter(r=>sourceRoot(r.source)===root);if(rows.length&&rows.every(row=>finiteReaderRole(row,a.home,component,a,controls,references,nativeOwners.get(root)||[])||finiteProxyRole(row,a.home,component,a,controls,references,nativeOwners.get(root)||[])||packageCdFiniteDelegation(row,a.home,a,component,controls,references,adoption,nativeOwners.get(root)||[])))continue;inspectSourceReaders(root,[...adoption,...[...inputContracts.values()].filter(c=>c.readerSourceRoots.includes(root))],controls,unknownReaders,nativeOwners.get(root)||[],a.platform);}
   for(const profile of ['Aglit AI','Aglit AI (Dev)','Aglit AI (Dev Runtime)']){
    const root=path.join(a.home,'Library/Application Support',profile);files.canonical(root);if(!fs.existsSync(root)){controls.push({path:root,absentDirectory:true});continue;}
    const legacy=readControl(path.join(root,'deploy.json'),controls,{optional:true});let stored=null;try{stored=runtimeStoredKey(root,controls);}catch(error){unknown(unknownReaders,'runtime-namespace-migration',String(error.message).slice(0,300));}

@@ -3,6 +3,52 @@
 // actual invocation, current native occurrence, typed controls and input scopes.
 function freeze(v){if(v&&typeof v==='object'){for(const x of Object.values(v))freeze(x);Object.freeze(v);}return v;}
 module.exports=freeze({
+  "packageCdFinite": [
+    {
+      "files": {
+        "packages/pipeline-app/scripts/package-cd.cjs": "a664d2177bba2ac2cdc71f6ed3e975a4ee2003f1c39026d442e1095be1c6efee",
+        "packages/pipeline-app/src/package-cd-report.cjs": "5b6a3f80b231a9bde75063e6738ae7dbedac1828297c43b672b4d5a3b032783e",
+        "scripts/deploy/cloudflare-deploy-auth.cjs": "379103b7310bcf0dcbf591d98900c20ea11dde7259c13f76f1d060b679f2c4b4",
+        "scripts/deploy/native-package-manager.cjs": "fef96749e6894da4b04d064f1b46e782dac917e3980f146efe3428c9fd199314",
+        "packages/pipeline-app/scripts/package-cd-storage.cjs": "34a862d12ad40072c324f0443fe8af1a9a4882a3196d8fdafcc3eddcf835586c",
+        "packages/pipeline-app/scripts/package-cd-executions.cjs": "c350344ad11dd7f61cbcdfbe41bb409aefd6a0a8e4e98f32c9e795958a7fa81c",
+        "packages/pipeline-app/scripts/package-cd-recovery.cjs": "a87bcd6765c39e6b1886172d6427fbab8698a2355f7a9897bff746aa1571dedc",
+        "packages/pipeline-app/scripts/package-cd-build-current.cjs": "66507233e66fbdb96543dbcc8199db98ee6e5e89a44bbcd936be1e1b45499843",
+        "packages/pipeline-app/scripts/package-cd-retry-admission.cjs": "12a4880efc885ed6923832c11b9f9b04c819bc65f7a0501727bfeb257aeb9c7c",
+        "packages/pipeline-app/scripts/package-cd-automatic-retry.cjs": "798f13feddade4c684b15af221e3bb3866db959500bec7098527613e094fed4f",
+        "packages/pipeline-app/scripts/package-cd-dispatcher.cjs": "57fd67a25720a26e40bb35798700ebb76b344241c880176f45e5d8f482483849",
+        "packages/pipeline-app/scripts/package-cd-dispatch-reservation.cjs": "ce39b0deade1a12fc0604c70f00d7c368db176a7f3a7055a8fc755dc491a40ec",
+        "packages/pipeline-app/scripts/package-cd-capacity-status.cjs": "a0b1df4169806570a15b50f0784554d4953c5164214fa86f4d0af9df56772ea9",
+        "packages/pipeline-app/scripts/package-cd-controller.cjs": "ed6c354d8a00d0e1ed19fe397af53fe25d2f14076a274433412c917e5cae1bd8",
+        "packages/pipeline-app/scripts/package-cd-mobile.cjs": "5018af8adc046a678ceee33ef9ab929426d028ade69076ada6b2c699bfc092cc",
+        "packages/pipeline-app/scripts/package-cd-mobile-candidate.cjs": "7336306087a76f1c3c5845fb2dd36df30f364b8c4ce0674f084396049c83ceed",
+        "packages/pipeline-app/scripts/package-cd-store-observations.cjs": "d526fe23f628db2bf34df93ddb319be22030f368917bce95d17ed79b328091b8",
+        "scripts/deploy/package-release-inputs.cjs": "1c2e32e81b46ed0acebd84fea8e68ba064f047512c8ebf2301c1d502f0542280",
+        "scripts/deploy/pipeline-disk-budget.cjs": "a6af0caa54407e7dfd9faf9d2f413d6bb35fdd01955d3cd5603231c1a6d35a7e",
+        "scripts/deploy/heavy-deploy-lease-disk-admission.cjs": "b1c7c0f3779ea091fdbd084b1c9729c845d8a0dd8b45d3f26f61a1cf40a6c3c3",
+        "packages/pipeline-app/scripts/package-cd-command-log.cjs": "10a1b8f49fb3ca78d41985203a3d3b5568c5533882c75034d8cd4640794d538d",
+        "packages/pipeline-app/scripts/package-cd-failed-build.cjs": "1807b6c79130ea0510787bddc632f88e47728b4d241a9c95dda044b72b7a6be3",
+        "scripts/deploy/customer-controller-windows-custody.cjs": "7abe6be4302831447b4ad7881c738df2423102a918836621ba2969b250800c05",
+        "packages/pipeline-app/scripts/package-cd-automatic-retry.schema.json": "a954e1bbfe3d83af6ca03a081dbb861518a10d1ffdc09ea5dc9094e714dfd8e9",
+        "scripts/deploy/package-receipt-files.cjs": "9b6094eb795a8cf5a4d799f9808d1ec467e12680c81d37b4949a2c960bce5580",
+        "scripts/deploy/mobile-release-version.cjs": "25d43b43ce0ff19733136f99e5f13f4903f01d6f8267bb8fb3d839a5c8bed073",
+        "scripts/deploy/pipeline-mobile-stores.cjs": "ae0c5c3cc5eb1ef5136bbe9a0677fc8924d5c5c9e143cbaec9b69367a41e6d7a",
+        "scripts/deploy/pipeline-original-host-capacity.cjs": "db7be7e8e564e80a56d750b87242f4ba70b184027c509ce78061883e0ddf3e43",
+        "packages/pipeline-app/scripts/package-cd-host-prepackage-failure.cjs": "af74649f5e6ca882a5c8e3ca4309789e7ee59b8cf789c86bd96b5e40b11c0103",
+        "scripts/deploy/customer-controller-windows-custody.schema.json": "cbafbe05a22b157124d18d1cd2aef0fa95e29131a4d33f0a422e8e71f73ead32",
+        "scripts/deploy/customer-windows-guest-baseline.schema.json": "912ebcca3034a78c9c2cf150c11a2cb1c8c0e5a2e4f71d05ba4e2d3a22b7a5c8",
+        "scripts/deploy/pipeline-windows-private.cjs": "04dffce7f3cb10aa04c19c65da10b5018e7caf012e426e3896471144ceecf313",
+        "scripts/deploy/package-release-version.cjs": "4c0627cd67974ae21251d88a644b4c70261cf70ba7970bf63e7aa43ca1a0fb36",
+        "scripts/deploy/ios-release-window.cjs": "6b5d318ec966b39946f4a7c73c8dd670b2e4af7ad7209295f15d47642139b630"
+      },
+      "literalEdgesSha256": "ea6cafb30baf3b0fdc0dd05e84ecc06b4fa3bb12ccb645b7866731915ee723a1",
+      "dynamicImportEdges": [],
+      "relayFiles": {
+        "scripts/deploy/with-heavy-deploy-lease.js": "57f73f6fc64b441b6d494314fa5256a59b56393bb2c694b847d5cf14a93fefc2",
+        "scripts/deploy/heavy-deploy-lease-disk-admission.cjs": "b1c7c0f3779ea091fdbd084b1c9729c845d8a0dd8b45d3f26f61a1cf40a6c3c3"
+      }
+    }
+  ],
   "bootstrap": [
     {
       "absent": [
