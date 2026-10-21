@@ -397,6 +397,10 @@ export class CustomerWindowsGuestCustody {
       if (copiedHash.digest('hex') !== record.imageSha256) throw new Error('Windows installation media changed while copying');
       const name = 'aglit-' + record.vmId;
       const folder = path.win32.join(this.root,'machines',name);
+      // Own and protect the new destination before VirtualBox writes into it.
+      // VirtualBox-created folders inherit the parent ACL without protecting it,
+      // which correctly fails our subsequent private-directory admission.
+      await ensureCustomerWindowsPrivateDirectory(folder, true);
       await this.run(['createvm','--name',name,'--uuid',record.vmId,'--basefolder',path.win32.join(this.root,'machines'),'--ostype','Windows11_64','--register']);
       await this.directory(folder);
       await this.run(['modifyvm',record.vmId,'--memory',memoryMiB,'--cpus',cpuCount,'--hardware-uuid',record.vmId,'--system-uuid-le','on','--firmware','efi','--tpm-type','2.0',
