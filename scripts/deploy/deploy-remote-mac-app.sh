@@ -5804,7 +5804,7 @@ raise SystemExit(0)
 def reload_managed_supervisor_launch_agent(vm_name, remote_port=49118, expected_idle_owner=None):
     before = (supervisor_status(vm_name, remote_port) or {}).get('supervisor') or {}
     before_pid = (before.get('process') or {}).get('pid')
-    if expected_idle_owner is not None and (before_pid != expected_idle_owner or before.get('activeGenerationId') or before.get('sessionPins') or before.get('persistentPublisher') is not None):
+    if expected_idle_owner is not None and (before_pid != expected_idle_owner or 'activeGenerationId' not in before or before['activeGenerationId'] is not None or not isinstance(before.get('sessionPins'),dict) or before['sessionPins'] or 'persistentPublisher' not in before or before['persistentPublisher'] is not None):
         raise RuntimeError('Idle bootstrap controller changed before reload; runtime preserved')
     script = r'''
 import json
@@ -6178,9 +6178,9 @@ original, port, device_id = json.loads(sys.argv[1]), int(sys.argv[2]), sys.argv[
 base = pathlib.Path.home() / 'Library/Application Support/Aglit AI'
 owner = original.get('process') or {}
 owner_pid, owner_app = owner.get('pid'), owner.get('appPath')
-if not isinstance(owner_pid, int) or not isinstance(owner_app, str) or not re.fullmatch(r'/Applications/\.aglit-deploys/controllers/[a-f0-9]{64}/Aglit AI\.app', owner_app):
+if not isinstance(owner_pid, int) or isinstance(owner_pid, bool) or not isinstance(owner_app, str) or not re.fullmatch(r'/Applications/\.aglit-deploys/controllers/[a-f0-9]{64}/Aglit AI\.app', owner_app):
     raise RuntimeError('Immutable registered controller ownership required for bootstrap recovery')
-if original.get('persistentPublisher') is not None:
+if 'persistentPublisher' not in original or original['persistentPublisher'] is not None:
     raise RuntimeError('Persistent publisher ownership requires a warm handoff')
 def read_owned(file, maximum=65536, private=False):
     file = pathlib.Path(file); before = file.lstat()
@@ -6237,6 +6237,11 @@ def check_work(owner_ids):
         if (before.st_dev,before.st_ino)!=(after.st_dev,after.st_ino): raise RuntimeError('Task database ownership changed')
     finally: connection.close()
 def proof(inventory, state):
+    observed=inventory.get('generations')
+    if not isinstance(observed,list) or len(observed)>100 or any(not isinstance(row,dict) or not isinstance(row.get('live'),bool) for row in observed) or inventory.get('liveRuntimeCount')!=sum(row['live'] for row in observed):
+        raise RuntimeError('Complete bounded native inventory required')
+    if not isinstance(state.get('generations'),dict) or len(state['generations'])>100:
+        raise RuntimeError('Complete native ownership state required')
     if inventory.get('untrackedRuntimeCount')!=0: raise RuntimeError('Untracked native runtime retains custody')
     rows=processes(); roots={owner_pid:owner_app}; generations=[]
     for observed in inventory.get('generations',[]):
@@ -6283,15 +6288,18 @@ while time.monotonic()<deadline:
     inventory=request('/__aglit/deploy/inventory')
     if inventory.get('deviceId')!=device_id or inventory.get('supervisorPid')!=owner_pid:
         raise RuntimeError('Original native device/controller changed; runtime preserved')
-    state=request('/__aglit/deploy/reap',post=True).get('supervisor') or {}
-    if inventory.get('activeGenerationId') or state.get('activeGenerationId') or state.get('sessionPins'):
+    observed=request('/__aglit/deploy/reap',post=True)
+    state=observed.get('supervisor') or {}
+    if observed.get('success') is not True or 'activeGenerationId' not in inventory or 'activeGenerationId' not in state or not isinstance(state.get('sessionPins'),dict):
+        raise RuntimeError('Authenticated native ownership snapshot is incomplete')
+    if inventory['activeGenerationId'] is not None or state['activeGenerationId'] is not None or state['sessionPins']:
         raise RuntimeError('Serving or pinned work appeared; use the ordinary warm handoff')
     try:
         generations=proof(inventory,state)
         final=request('/__aglit/deploy/inventory')
         before=[(g['id'],g.get('pid')) for g in inventory.get('generations',[]) if g.get('live')]
         after=[(g['id'],g.get('pid')) for g in final.get('generations',[]) if g.get('live')]
-        if final.get('activeGenerationId') or final.get('supervisorPid')!=owner_pid or final.get('untrackedRuntimeCount')!=0 or before!=after:
+        if 'activeGenerationId' not in final or final['activeGenerationId'] is not None or final.get('supervisorPid')!=owner_pid or final.get('untrackedRuntimeCount')!=0 or final.get('liveRuntimeCount')!=len(after) or before!=after:
             raise RuntimeError('Native owner changed before maintenance')
         if time.monotonic()>=deadline: raise RuntimeError('Bootstrap proof deadline elapsed')
         print(json.dumps({'idleBootstrapVerified':True,'controllerPid':owner_pid,'unpromotedGenerations':generations}),flush=True)
@@ -11237,7 +11245,7 @@ raise SystemExit(0)
 def reload_managed_supervisor_launch_agent(vm_name, remote_port=49118, expected_idle_owner=None):
     before = (supervisor_status(vm_name, remote_port) or {}).get('supervisor') or {}
     before_pid = (before.get('process') or {}).get('pid')
-    if expected_idle_owner is not None and (before_pid != expected_idle_owner or before.get('activeGenerationId') or before.get('sessionPins') or before.get('persistentPublisher') is not None):
+    if expected_idle_owner is not None and (before_pid != expected_idle_owner or 'activeGenerationId' not in before or before['activeGenerationId'] is not None or not isinstance(before.get('sessionPins'),dict) or before['sessionPins'] or 'persistentPublisher' not in before or before['persistentPublisher'] is not None):
         raise RuntimeError('Idle bootstrap controller changed before reload; runtime preserved')
     script = r'''
 import json
@@ -11610,9 +11618,9 @@ original, port, device_id = json.loads(sys.argv[1]), int(sys.argv[2]), sys.argv[
 base = pathlib.Path.home() / 'Library/Application Support/Aglit AI'
 owner = original.get('process') or {}
 owner_pid, owner_app = owner.get('pid'), owner.get('appPath')
-if not isinstance(owner_pid, int) or not isinstance(owner_app, str) or not re.fullmatch(r'/Applications/\.aglit-deploys/controllers/[a-f0-9]{64}/Aglit AI\.app', owner_app):
+if not isinstance(owner_pid, int) or isinstance(owner_pid, bool) or not isinstance(owner_app, str) or not re.fullmatch(r'/Applications/\.aglit-deploys/controllers/[a-f0-9]{64}/Aglit AI\.app', owner_app):
     raise RuntimeError('Immutable registered controller ownership required for bootstrap recovery')
-if original.get('persistentPublisher') is not None:
+if 'persistentPublisher' not in original or original['persistentPublisher'] is not None:
     raise RuntimeError('Persistent publisher ownership requires a warm handoff')
 def read_owned(file, maximum=65536, private=False):
     file = pathlib.Path(file); before = file.lstat()
@@ -11669,6 +11677,11 @@ def check_work(owner_ids):
         if (before.st_dev,before.st_ino)!=(after.st_dev,after.st_ino): raise RuntimeError('Task database ownership changed')
     finally: connection.close()
 def proof(inventory, state):
+    observed=inventory.get('generations')
+    if not isinstance(observed,list) or len(observed)>100 or any(not isinstance(row,dict) or not isinstance(row.get('live'),bool) for row in observed) or inventory.get('liveRuntimeCount')!=sum(row['live'] for row in observed):
+        raise RuntimeError('Complete bounded native inventory required')
+    if not isinstance(state.get('generations'),dict) or len(state['generations'])>100:
+        raise RuntimeError('Complete native ownership state required')
     if inventory.get('untrackedRuntimeCount')!=0: raise RuntimeError('Untracked native runtime retains custody')
     rows=processes(); roots={owner_pid:owner_app}; generations=[]
     for observed in inventory.get('generations',[]):
@@ -11715,15 +11728,18 @@ while time.monotonic()<deadline:
     inventory=request('/__aglit/deploy/inventory')
     if inventory.get('deviceId')!=device_id or inventory.get('supervisorPid')!=owner_pid:
         raise RuntimeError('Original native device/controller changed; runtime preserved')
-    state=request('/__aglit/deploy/reap',post=True).get('supervisor') or {}
-    if inventory.get('activeGenerationId') or state.get('activeGenerationId') or state.get('sessionPins'):
+    observed=request('/__aglit/deploy/reap',post=True)
+    state=observed.get('supervisor') or {}
+    if observed.get('success') is not True or 'activeGenerationId' not in inventory or 'activeGenerationId' not in state or not isinstance(state.get('sessionPins'),dict):
+        raise RuntimeError('Authenticated native ownership snapshot is incomplete')
+    if inventory['activeGenerationId'] is not None or state['activeGenerationId'] is not None or state['sessionPins']:
         raise RuntimeError('Serving or pinned work appeared; use the ordinary warm handoff')
     try:
         generations=proof(inventory,state)
         final=request('/__aglit/deploy/inventory')
         before=[(g['id'],g.get('pid')) for g in inventory.get('generations',[]) if g.get('live')]
         after=[(g['id'],g.get('pid')) for g in final.get('generations',[]) if g.get('live')]
-        if final.get('activeGenerationId') or final.get('supervisorPid')!=owner_pid or final.get('untrackedRuntimeCount')!=0 or before!=after:
+        if 'activeGenerationId' not in final or final['activeGenerationId'] is not None or final.get('supervisorPid')!=owner_pid or final.get('untrackedRuntimeCount')!=0 or final.get('liveRuntimeCount')!=len(after) or before!=after:
             raise RuntimeError('Native owner changed before maintenance')
         if time.monotonic()>=deadline: raise RuntimeError('Bootstrap proof deadline elapsed')
         print(json.dumps({'idleBootstrapVerified':True,'controllerPid':owner_pid,'unpromotedGenerations':generations}),flush=True)
