@@ -20,9 +20,9 @@ export interface NativeExecutionAdmissionPort {
 }
 
 export class NativeExecutionAdmissionError extends Error {
-  readonly status = 410;
-  readonly code = 'legacy_vm_execution_retired';
-  constructor() { super('The retired VM execution selection cannot run here. Use the current native VM setup.'); }
+  readonly status = 403;
+  readonly code = 'native_execution_unavailable';
+  constructor() { super('Native execution requires a current, locally verified runtime.'); }
 }
 
 export interface SystemSettings {

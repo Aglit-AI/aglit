@@ -5,6 +5,7 @@ const fs = require('node:fs'), path = require('node:path'), os = require('node:o
 const { execFileSync } = require('node:child_process');
 const files = require('./package-receipt-files.cjs');
 const { assetNames } = require('./github-package-contract.cjs');
+const buildSchema = require('./package-native-build-receipt.schema.json');
 const { need, hash } = files;
 const UUID = /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/;
 function identity(packageName, platform) { need(['desktop-app', 'host-app'].includes(packageName) && ['mac', 'win'].includes(platform), 'Exact native package identity required'); }
@@ -24,7 +25,7 @@ function plannedOutputs(root, packageName, platform, suffix, allocation) {
 }
 function validateBuild(built, packageName, platform) {
   identity(packageName, platform);
-  need(built && typeof built === 'object' && !Array.isArray(built) && Object.keys(built).sort().join(',') === 'assets,continuous,directory,platform,source,version,windowsSigningPolicy' && built.platform === platform && /^[a-f0-9]{40}$/.test(built.source) && /^\d+\.\d+\.\d+$/.test(built.version) && typeof built.continuous === 'boolean' && ['signed', 'unsigned-user-accepted'].includes(built.windowsSigningPolicy) && (platform === 'win' || built.windowsSigningPolicy === 'signed') && typeof built.directory === 'string' && path.isAbsolute(built.directory) && path.normalize(built.directory) === built.directory && Array.isArray(built.assets), 'Exact native package build receipt required');
+  need(built && typeof built === 'object' && !Array.isArray(built) && Object.keys(built).sort().join(',') === 'assets,continuous,directory,platform,source,version,windowsSigningPolicy' && built.platform === platform && /^[a-f0-9]{40}$/.test(built.source) && /^\d+\.\d+\.\d+$/.test(built.version) && typeof built.continuous === 'boolean' && buildSchema.properties.windowsSigningPolicy.enum.includes(built.windowsSigningPolicy) && (platform === 'win' || built.windowsSigningPolicy === 'signed') && typeof built.directory === 'string' && path.isAbsolute(built.directory) && path.normalize(built.directory) === built.directory && Array.isArray(built.assets), 'Exact native package build receipt required');
   const names = assetNames(built.version, platform, packageName);
   need(built.assets.length === names.length && built.assets.every((row, i) => row && Object.keys(row).sort().join(',') === 'name,sha256,size' && row.name === names[i] && Number.isSafeInteger(row.size) && row.size > 0 && /^[a-f0-9]{64}$/.test(row.sha256)), 'Exact native package asset receipt required');
 }
@@ -107,4 +108,4 @@ async function begin(options) {
     },
   };
 }
-module.exports = { begin, assets, validateBuild, plannedOutputs, assertBuildReservation };
+module.exports = { begin, assets, validateBuild, plannedOutputs, assertBuildReservation, sourceHead };

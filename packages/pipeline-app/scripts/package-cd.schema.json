@@ -34,7 +34,7 @@
           "buildScript": { "type": "string", "pattern": "^[a-z0-9][a-z0-9:-]*$", "default": "build" },
           "platform": { "enum": ["darwin", "win32", "linux"] },
           "rootScriptScope": { "enum": ["all", "inputs"], "default": "all" },
-          "nativeBuildInput": { "type": "string", "pattern": "^/[^\\u0000-\\u001f\\u007f]+$", "description": "Private package-owned input descriptor passed as AGLIT_PACKAGE_CD_NATIVE_BUILD_INPUT; the package command validates its contents." },
+          "nativeBuildInput": { "type": "string", "pattern": "^(?:/|[A-Za-z]:\\\\)[^\\u0000-\\u001f\\u007f]+$", "description": "Private package-owned Mac or Windows input descriptor; the package command validates its exact platform, source and contents." },
           "inputs": { "type": "array", "items": { "type": "string", "pattern": "^[A-Za-z0-9._/-]+$" } },
           "stages": { "type": "array", "minItems": 1, "maxItems": 16, "uniqueItems": true, "items": { "type": "string", "pattern": "^[a-z0-9][a-z0-9-]{0,63}$", "not": { "const": "build" } } }
         }

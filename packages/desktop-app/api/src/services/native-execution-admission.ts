@@ -9,14 +9,7 @@ import { resolveKeyBoundEmployeeScope } from './devices/employee-device-scope';
 import { readCustomerGuestLocalOwner, matchesCustomerGuestLocalConfigurationReceipt } from './user/customer-guest-local-owner';
 import { isCustomerVmOnlyHost } from '../middleware/customer-vm-host-boundary';
 import { assertIsolatedDevUserDataPath } from '../../../shared/user-data-isolation';
-
-/** Retired transport fields are denial input only. workerMode is current policy. */
-function hasRetiredVmTarget(settings: Record<string, unknown>): boolean {
-  const config = settings.vmExecutionConfig;
-  return settings.selectedVmId != null || config != null &&
-    (typeof config !== 'object' || Array.isArray(config) ||
-      Object.keys(config).some(key => key !== 'workerMode'));
-}
+import { managedRuntimeRegistry } from './core/managed-runtime-data';
 
 /** Native owner evidence is measured locally; request fields never select composition. */
 export class NativeExecutionAdmission {
@@ -191,11 +184,16 @@ export class NativeExecutionAdmission {
   }
 
   private async inspect(): Promise<void> {
-    const settings = await this.settings.getSettings();
+    await this.settings.getSettings();
     const beforeSettingsEpoch = this.settings.getExecutionSettingsEpoch();
-    if (beforeSettingsEpoch === null || isCustomerVmOnlyHost() || hasRetiredVmTarget(settings))
+    if (beforeSettingsEpoch === null || isCustomerVmOnlyHost())
       throw new NativeExecutionAdmissionError();
-    const needsNativeProof = process.env.AGLIT_LOCAL_GUEST === '1' || settings.runInVirtualMachine === true;
+    // Current enrolled-device authority selects the native proof, never an old
+    // VM preference. A claimed managed identity only requires stricter proof.
+    const managedNative = this.hasManagedClaims() || managedRuntimeRegistry.some(
+      entry => entry.deviceId === getLocalSessionDeviceId()
+    );
+    const needsNativeProof = process.env.AGLIT_LOCAL_GUEST === '1' || managedNative;
     const profile = needsNativeProof ? this.profileStamp() : this.storage.userDataPath;
     let signature = profile;
     if (process.env.AGLIT_LOCAL_GUEST === '1') {
@@ -204,7 +202,7 @@ export class NativeExecutionAdmission {
       if (!owner || !matchesCustomerGuestLocalConfigurationReceipt(receipt, owner) ||
           JSON.stringify(this.customerIsolationStamp().owner) !== JSON.stringify(owner)) throw new NativeExecutionAdmissionError();
       signature += JSON.stringify([owner, receipt]);
-    } else if (settings.runInVirtualMachine === true) {
+    } else if (managedNative) {
       const stamp = this.managedGuestStamp();
       const generation = await this.packagedGenerationStamp();
       const deviceId = getLocalSessionDeviceId();
@@ -217,8 +215,6 @@ export class NativeExecutionAdmission {
       if (JSON.stringify(currentScope) !== JSON.stringify(scope) || this.managedGuestStamp() !== stamp ||
           getLocalSessionDeviceId() !== deviceId) throw new NativeExecutionAdmissionError();
       signature += JSON.stringify([stamp, generation, scope]);
-    } else if (settings.runInVirtualMachine !== undefined && settings.runInVirtualMachine !== false) {
-      throw new NativeExecutionAdmissionError();
     }
     if ((needsNativeProof ? this.profileStamp() : this.storage.userDataPath) !== profile ||
         this.settings.getExecutionSettingsEpoch() !== beforeSettingsEpoch)

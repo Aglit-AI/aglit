@@ -1,40 +1,32 @@
-# Explicit unsigned Windows customer releases
+# Windows local builds and explicit public acceptance
 
-The public release owner may choose an unsigned Windows customer installer with
-`--windows-signing-policy unsigned-user-accepted`. This applies only to
-`host-app` and `desktop-app` on `win`. Omitting it keeps the existing native
-signature requirement. Mac releases cannot opt into this exception.
+Normal native package builds default to signed. A private source-bound Windows
+PackageCD descriptor may select `unsigned-build-only` for a local build. Its
+immutable private build receipt uses that value; public receipts and the public
+publisher reject it. The existing managed `allowUnsignedWindows` setting grants
+no public acceptance. No signing key, certificate or trust change is made.
 
-Pass the option to `github-package-release.cjs host-app --platform win --mode stage`
-alongside the normal reviewed source, version and native release inputs. Without
-`--release-dir`, the canonical native builder receives the same policy and disables
-Windows signing and certificate discovery. Existing signer configuration must be
-absent; the Windows package configuration rejects mixed signed/unsigned settings.
-`build-github-package.cjs host-app win` also accepts this exact option for a local
-build without publication. No key or certificate is generated for this mode.
-The same explicit option on `desktop-app win` disables native signing and
-certificate discovery only for its dedicated GitHub build. It rejects any
-inherited signer configuration; ordinary desktop and managed builds retain
-their existing behavior.
+After reviewing the actual held artifacts, a human may approve their unsigned
+publication separately. The native owner records that decision in the fixed
+private `.deploy-state/windows-publication-acceptance-<canary|stable>.json`, using
+`package-windows-publication-acceptance.schema.json`. The record pins the actual
+original build receipt SHA-256 and its three exact asset rows. It grants no
+identity, GitHub permission, inspection result or gate change. There is no source
+command that creates an approval automatically.
 
-The stage forwards the policy as the `windows_signing_policy` input to the
-independent master-only workflow. Both inspections must observe native
-Authenticode `NotSigned` on the actual NSIS installer. A self-signed, invalid,
-untrusted or unexpectedly signed installer cannot pass as unsigned. The native
-NSIS extraction, identical ZIP payload, privacy scan, clean reviewed source,
-checksums, updater metadata and immutable candidate checks still apply.
+The normal package deploy/verify command reads this record only for an original
+`unsigned-build-only` build, holds the original receipt and actual asset files,
+and rechecks their custody. It then selects the existing explicit public policy
+`unsigned-user-accepted` for that operation. The original receipt and asset bytes
+stay unchanged; no rebuild or receipt relabel occurs. Canary and stable approval
+records are separate. Signed and already explicitly accepted legacy builds retain
+their existing policy semantics.
 
-Unsigned receipts carry `windowsSigningPolicy: "unsigned-user-accepted"` and no
-publisher. The customer download manifest reports `signed: false`; the release
-title and notes identify the unsigned Windows build. Signed receipts retain the
-existing publisher pins. Promotion must explicitly repeat the same policy, and
-the independent workflow defaults to signed when its input is omitted.
-
-Windows may display an unknown-publisher or SmartScreen prompt. This exception
-does not install a certificate, modify Windows trust, or change independently
-admitted guest baselines, device identity, fresh-VM qualification or fleet
-exclusion requirements. The existing managed unsigned policy is separate and
-cannot substitute for a public customer artifact.
-
-Use focused CJS/Python syntax checks, JSON/YAML parsing and the actual native
-Windows inspector/build result. Follow `AGENTS.md`: no automated tests or formatters.
+Public `github-package-release.cjs` supports only `signed` or the explicit
+`unsigned-user-accepted` policy. Pipeline performs native Authenticode, ZIP/NSIS
+identity, privacy/source, checksum, updater and candidate inspection before direct
+GitHub upload. GitHub stores the verified assets; no workflow performs the release.
+An unsigned installer must actually be `NotSigned`; invalid, self-signed or
+unexpectedly signed bytes cannot pass. Normal cohort/runtime QA, channel gates
+and source freshness still apply. Windows may show its normal unknown-publisher
+or SmartScreen prompt; this policy does not weaken Windows trust protections.
