@@ -1,0 +1,39 @@
+version: 1
+name: Public API
+cache:
+  directory: ~/.aglit-ai/pipelines/public-api
+inputs:
+  - ../../patches
+  - ../../scripts
+  - ../desktop-app
+  - ../host-app/package.json
+  - ../host-setup-shared
+  - ../mobile-app/package.json
+  - ../model-proxy-service/package.json
+  - ../web-app/package.json
+  - ../web-app/public
+stages:
+  - id: dependencies
+    name: Dependencies
+    command: pipeline:install
+    runner:
+      platform: darwin
+    retry: automatic
+  - id: build
+    name: Build
+    command: build:raw
+    runner:
+      platform: darwin
+  - id: default
+    name: Production
+    command: deploy
+    metadata:
+      - label: Public API
+        url: https://console.aglit.ai
+      - label: Pipelines
+        url: https://pipelines.aglit.ai
+    workflows:
+      - id: verify-production
+        name: Production verification
+        command: deploy:verify-production
+        retry: automatic
