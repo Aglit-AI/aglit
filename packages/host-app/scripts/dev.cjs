@@ -2,26 +2,45 @@
 'use strict';
 const fs=require('node:fs'),path=require('node:path'),{spawn}=require('node:child_process');
 const root=path.resolve(__dirname,'..'),output=path.join(root,'.dev');
-if(process.platform!=='darwin')throw Error('This development entry currently exercises the native Mac VM controller');
+if(!['darwin','win32'].includes(process.platform))throw Error('Native Mac or Windows development required');
 let resources=path.join(output,'resources'),fresh=true;
 const args=process.argv.slice(2);
-for(let i=0;i<args.length;i++){if(args[i]==='--fresh'){fresh=true;continue;}if(args[i]==='--managed'){fresh=false;continue;}if(args[i]==='--resources'&&path.isAbsolute(args[i+1]??'')){resources=args[++i];continue;}throw Error('Usage: dev [--managed] [--resources absolute-helper-directory]');}
+const compileAt=args.indexOf('--compile-only'),compileOnly=compileAt>=0;
+if(compileOnly)args.splice(compileAt,1);
+const backgroundAt=args.indexOf('--background'),background=backgroundAt>=0;
+if(background)args.splice(backgroundAt,1);
+const captureAt=args.indexOf('--capture-setup'),capture=captureAt>=0;
+if(capture)args.splice(captureAt,1);
+let duration=60000;
+const durationAt=args.indexOf('--duration-ms');
+if(durationAt>=0){const value=args[durationAt+1];if(!/^[0-9]+$/.test(value??''))throw Error('Bounded development duration required');duration=Number(value);args.splice(durationAt,2);}
+if(!Number.isSafeInteger(duration)||duration<20000||duration>3600000||(capture&&!background)||(durationAt>=0&&!background))throw Error('Use --background [--duration-ms 20000..3600000] [--capture-setup]');
+let miniComputer;
+for(let i=0;i<args.length;i++){if(args[i]==='--fresh'){fresh=true;continue;}if(args[i]==='--managed'){fresh=false;continue;}if(args[i]==='--resources'&&path.isAbsolute(args[i+1]??'')){resources=args[++i];continue;}if(args[i].startsWith('--aglit-mini-computer=')&&!miniComputer&&/^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/.test(args[i].slice(22))){miniComputer=args[i];continue;}throw Error('Usage: dev [--managed] [--resources absolute-helper-directory] [--aglit-mini-computer=owned-uuid]');}
+if(process.platform==='win32'&&!fresh)throw Error('Windows development never adopts a managed employee');
+if(background&&!fresh)throw Error('Background development never opens a managed employee');
 fs.mkdirSync(output,{recursive:true,mode:0o700});
 const tooling=path.join(output,'tooling/node_modules');
 const resolve=name=>require.resolve(name,{paths:[root,tooling]});
 (async()=>{
  const esbuild=require(resolve('esbuild'));
  const alias={'@aglit-ai/types':path.resolve(root,'../types/src/provider-types.ts')};
- await esbuild.build({entryPoints:[path.join(root,'dev/main.ts')],outfile:path.join(output,'main.cjs'),bundle:true,platform:'node',format:'cjs',target:'node22',external:['electron'],alias,sourcemap:true,nodePaths:[tooling]});
+ if(process.platform==='win32'){
+  fs.mkdirSync(resources,{recursive:true});
+  for(const name of ['customer-windows-unattended.xml','customer-windows-postinstall.cmd'])fs.copyFileSync(path.join(root,'electron',name),path.join(resources,name));
+ }
+ await esbuild.build({entryPoints:[path.join(root,process.platform==='win32'?'dev/windows-main.ts':'dev/main.ts')],outfile:path.join(output,'main.cjs'),bundle:true,platform:'node',format:'cjs',target:'node22',external:['electron'],alias,sourcemap:true,nodePaths:[tooling],...(process.platform==='win32'?{define:{'process.resourcesPath':JSON.stringify(resources)},plugins:[{name:'unpackaged-native-runtime',setup(build){build.onResolve({filter:/customer-host-runtime$/},()=>({path:path.join(root,'dev/windows-runtime.ts')}));}}]}:{})});
  const browser=await esbuild.build({entryPoints:[path.join(root,'src/setup-renderer.tsx')],outfile:path.join(output,'setup.js'),bundle:true,platform:'browser',format:'iife',target:'es2022',jsx:'automatic',alias,nodePaths:[tooling],metafile:true,sourcemap:true});
  const tailwind=require(resolve('tailwindcss')),postcss=require(resolve('postcss'));
  const content=Object.keys(browser.metafile.inputs).filter(file=>!file.includes('node_modules/')).map(file=>({raw:fs.readFileSync(file,'utf8'),extension:'tsx'}));
  const css=await postcss([tailwind({content,theme:{extend:{}},plugins:[]})]).process(fs.readFileSync(path.join(root,'src/setup.css'),'utf8'),{from:path.join(root,'src/setup.css')});
  fs.writeFileSync(path.join(output,'setup.css'),css.css);
  await esbuild.build({entryPoints:[path.join(root,'electron/customer-controller-preload.ts')],outfile:path.join(output,'preload.cjs'),bundle:true,platform:'node',format:'cjs',external:['electron']});
+ if(compileOnly){esbuild.stop();console.log('Host development compilation passed');return;}
  const electron=require(resolve('electron'));
  const env={...process.env,NODE_ENV:'development'};delete env.ELECTRON_RUN_AS_NODE;
- const child=spawn(electron,[path.join(output,'main.cjs'),'--resources',resources,...(fresh?[]:['--managed'])],{stdio:'inherit',env});
- for(const signal of ['SIGINT','SIGTERM'])process.once(signal,()=>child.kill(signal));
+ for(const key of Object.keys(env))if(key.startsWith('AGLIT_')||['NODE_OPTIONS','NODE_EXTRA_CA_CERTS','ELECTRON_OVERRIDE_DIST_PATH'].includes(key))delete env[key];
+ const child=spawn(electron,[path.join(output,'main.cjs'),'--resources',resources,...(fresh?[]:['--managed']),...(miniComputer?[miniComputer]:[]),...(background?['--background','--duration-ms',String(duration)]:[]),...(capture?['--capture-setup']:[])],{stdio:['inherit','inherit','inherit','ipc'],env,windowsHide:background});
+ for(const signal of ['SIGINT','SIGTERM'])process.once(signal,()=>{if(child.connected)child.send({kind:'aglit-host-development-quit-v1'},()=>{});});
  child.once('exit',code=>{process.exitCode=code??1;});
 })().catch(error=>{console.error(error.message);process.exitCode=1;});

@@ -1,6 +1,13 @@
 // Development-only entry. Runs the production vendor VM engine with its own
 // native owner and persistent private profile. Managed attachment is explicit.
-import {app,BrowserWindow,ipcMain,dialog} from 'electron';
+import {app,BrowserWindow,ipcMain,dialog,Menu,shell} from 'electron';
+import { hostDevelopmentRoot } from './profile';
+import { backgroundDevelopment, boundBackgroundDevelopment } from './background';
+import { parseComputerSetupInput, computerSetupTermUrl } from '../../host-setup-shared/src/contracts/customer-computer-setup';
+import { recordComputerSetupTerms } from '../electron/customer-computer-setup-terms';
+import { customerMiniComputerArgument } from '../../host-setup-shared/src/contracts/customer-mini-computers';
+import { customerMiniComputers } from '../electron/customer-mini-computers';
+import { customerMiniComputerMenu } from '../electron/customer-mini-computer-menu';
 import fs from 'node:fs';
 import path from 'node:path';
 import http from 'node:http';
@@ -21,8 +28,11 @@ import {CUSTOMER_HOST_CONSOLE_ORIGIN} from '../../host-setup-shared/src/contract
 
 if(app.isPackaged||process.env.NODE_ENV!=='development'||process.platform!=='darwin')throw Error('Unpackaged local development only');
 const fresh=!process.argv.includes('--managed');
-const profile=path.join(app.getPath('appData'),fresh?'Aglit Host Development':'Aglit Host Development Managed');
-fs.mkdirSync(profile,{recursive:true,mode:0o700});
+const miniComputer=customerMiniComputerArgument(process.argv);
+if(!fresh&&miniComputer)throw Error('Managed development preserves its original mini computer');
+const root=fresh?hostDevelopmentRoot():path.join(app.getPath('appData'),'Aglit Host Development Managed');
+fs.mkdirSync(root,{recursive:true,mode:0o700});
+const profile=miniComputer?customerMiniComputers(root,()=>{if(app.isPackaged)throw Error('Development only');}).read(miniComputer).profile:root;
 app.setPath('userData',profile);
 const assertDevelopment=()=>{
  const s=fs.lstatSync(profile);
@@ -78,8 +88,11 @@ ipcMain.handle('customer-first-party-setup',async(event,request)=>{
  if(!window||event.sender!==window.webContents||event.senderFrame!==window.webContents.mainFrame||event.senderFrame.url!==url||!request||typeof request!=='object'||Object.keys(request).some(key=>!['action','input'].includes(key)))throw Error('Owned development window required');
  const {action,input}=request;
  if(managed)throw Error('The original managed VM is already enrolled; its existing work is preserved');
- if(!['state','detect-accounts','save','connect-provider','create-vm','open-vm-setup','vm-instructions','enroll-vm','activate-vm','stop-vm','open-devices','check-native-setup','read-vm-control','start-vm','restart-vm','read-resources','save-resources'].includes(action))throw Error('Unknown development action');
+ if(!['open-setup-terms','state','detect-accounts','save','connect-provider','create-vm','open-vm-setup','vm-instructions','enroll-vm','activate-vm','stop-vm','open-devices','check-native-setup','read-vm-control','start-vm','restart-vm','read-resources','save-resources'].includes(action))throw Error('Unknown development action');
  assertDevelopment();
+ if(!['save','connect-provider','save-resources','create-vm','open-setup-terms'].includes(action)&&input!==undefined)throw Error('Unknown development input');
+ if(action==='create-vm')parseComputerSetupInput(input,'mac');
+ if(action==='open-setup-terms'){await shell.openExternal(computerSetupTermUrl(input,'mac'));return{opened:true};}
  if(action==='state'){const record=await consumer.current(),native=await guestRuntime!.state();return{localSetupAvailable:true,configurationAvailable:true,platform:await inspectCustomerHostPlatform(),detectedAccounts,draft:await configuration.read(),vm:{state:busy?'creating':!record?'new':record.state==='enrolled'?'enrolled':'setup',setupMethod:'vendor',...(record?{vmId:record.vmId}:{}),...(record?.state==='interrupted'?{phase:'Setup was interrupted. Your mini computer is preserved.'}:phase?{phase}:{}),...native,runtime:controller.getStatus()}};}
  if(action==='read-vm-control')return await control();
  if(action==='stop-vm'&&busy){await consumer.cancelOwnedSetup();return{stopped:true};}
@@ -92,7 +105,7 @@ ipcMain.handle('customer-first-party-setup',async(event,request)=>{
    const decision=await dialog.showMessageBox(window,{type:'question',message:'Sign in to Codex for this development VM?',detail:'The existing official Codex login flow stores a separate encrypted development copy. Existing guest logins stay unchanged.',buttons:['Cancel','Sign in'],cancelId:0,defaultId:0});
    if(decision.response!==1)throw Error('Sign-in cancelled');await accounts.signInCodex(await owner(),cancellation.signal,assertOwner);detectedAccounts=[{provider:'codex',status:'available',source:'protected-local-login'}];return{success:true};
   }
-  if(action==='create-vm')return await consumer.create();
+  if(action==='create-vm'){recordComputerSetupTerms(profile,input,'mac',assertDevelopment);return await consumer.create();}
   if(action==='check-native-setup'){await guestRuntime!.validate();return{success:true};}
   if(action==='open-devices'){if(!product?.isLive?.())throw Error('Finish connecting the development mini computer first');await window.loadURL(CUSTOMER_HOST_CONSOLE_ORIGIN+'/');return{opened:true};}
   const record=await consumer.current();
@@ -111,7 +124,8 @@ app.on('before-quit',event=>{
 });
 void app.whenReady().then(async()=>{
  assertDevelopment();await new Promise<void>(resolve=>server.listen(0,'127.0.0.1',resolve));const address=server.address();if(!address||typeof address==='string')throw Error('Development UI unavailable');url=`http://127.0.0.1:${address.port}/setup/local-employee`;
- window=new BrowserWindow({width:1000,height:800,title:fresh?'Aglit Host Development':'Aglit Host Development — existing mini computer',webPreferences:{preload:path.join(__dirname,'preload.cjs'),contextIsolation:true,nodeIntegration:false,sandbox:true}});
+ window=new BrowserWindow({width:1000,height:800,show:!backgroundDevelopment,title:fresh?'Aglit Host Development':'Aglit Host Development — existing mini computer',webPreferences:{preload:path.join(__dirname,'preload.cjs'),contextIsolation:true,nodeIntegration:false,sandbox:true}});
+ if(fresh)Menu.setApplicationMenu(Menu.buildFromTemplate([{label:'Mini computers',submenu:customerMiniComputerMenu({root,current:miniComputer,assertOwner:assertDevelopment,developmentArgs:[path.join(__dirname,'main.cjs'),'--resources',resources]})},{role:'editMenu'},{role:'windowMenu'}]));
  window.webContents.setWindowOpenHandler(()=>({action:'deny'}));window.webContents.on('will-navigate',(event,target)=>{if(target!==url&&new URL(target).origin!==CUSTOMER_HOST_CONSOLE_ORIGIN)event.preventDefault();});
  if(managed){
   managedRecovery=createManagedViewerRecovery({blocked:()=>quitting,assertOwner:async()=>assertDevelopment(),detach:async()=>{product=undefined;await controller.detachManagedForUpdate();},
@@ -127,5 +141,6 @@ void app.whenReady().then(async()=>{
    callback({requestHeaders:allowed?{...headers,'x-aglit-local-guest-token':product!.token}:headers});
   });
  if(managed){await window.loadURL(CUSTOMER_HOST_CONSOLE_ORIGIN+'/');void managedRecovery!.connect();}else await window.loadURL(url);
+ boundBackgroundDevelopment(window, profile, url);
 });
 app.on('window-all-closed',()=>app.quit());

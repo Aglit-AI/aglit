@@ -1,4 +1,7 @@
 import type {CustomerPublicReleaseCheck} from '../../host-setup-shared/src/contracts/customer-public-release-check';
+import { parseComputerSetupInput, computerSetupTermUrl } from '../../host-setup-shared/src/contracts/customer-computer-setup';
+import { inspectCustomerHostPlatform } from './customer-host-platform';
+import { recordComputerSetupTerms } from './customer-computer-setup-terms';
 import fs from 'node:fs';
 import path from 'node:path';
 import { customerVmResourceLimits, parseCustomerVmResources } from '../../host-setup-shared/src/contracts/customer-vm-resources';
@@ -17,7 +20,7 @@ import {installedCustomerWindowsGuestBaseline} from './customer-windows-guest-ba
 import {parseCustomerWindowsConfiguredAgent} from '../../host-setup-shared/src/contracts/customer-windows-configured-agent';
 const acceptanceContract=require('../../host-setup-shared/src/contracts/customer-download-native-acceptance.cjs');
 
-const actions = ['read-vm-control', 'start-vm', 'restart-vm', 'read-resources', 'save-resources', 'stop-for-resources', 'state', 'save', 'detect-accounts', 'prepare-windows', 'install-vm-engine',
+const actions = ['open-setup-terms', 'read-vm-control', 'start-vm', 'restart-vm', 'read-resources', 'save-resources', 'stop-for-resources', 'state', 'save', 'detect-accounts', 'prepare-windows', 'install-vm-engine',
   'open-windows-download', 'create-vm', 'open-vm-setup', 'enroll-windows-vm', 'activate-vm', 'stop-vm', 'open-devices', 'check-native-setup'] as const;
 
 /** OS-owned Windows setup, exposed only to the app's fixed first-party main frame. */
@@ -149,9 +152,11 @@ export function mountCustomerWindowsFirstPartySetup(deps: {
       throw new Error('Native setup requires its own main frame');
     const fields = request as Record<string, unknown>;
     if (Object.keys(fields).some(key => !['action', 'input'].includes(key)) ||
-        !actions.some(action => action === fields.action) || (!['save', 'save-resources'].includes(fields.action as string) && fields.input !== undefined))
+        !actions.some(action => action === fields.action) || (!['save', 'save-resources', 'create-vm', 'open-setup-terms'].includes(fields.action as string) && fields.input !== undefined))
       throw new Error('Invalid Windows setup request');
     if (fields.action === 'save') parseCustomerLocalDraft(fields.input);
+    if (fields.action === 'create-vm') parseComputerSetupInput(fields.input, 'windows');
+    if (fields.action === 'open-setup-terms') { const url = computerSetupTermUrl(fields.input, 'windows'); assertWindow(); await shell.openExternal(url); return { opened: true }; }
     if (fields.action === 'save-resources') parseCustomerVmResources(fields.input, customerVmResourceLimits(os.cpus().length, os.totalmem()));
     if (fields.action === 'read-resources') { const state = await setup.readResources(); assertWindow(); return state; }
     if (fields.action === 'read-vm-control') { const state = await setup.vmControls.state(); assertWindow(); return state; }
@@ -163,6 +168,12 @@ export function mountCustomerWindowsFirstPartySetup(deps: {
     if (fields.action === 'save-resources') { const state = await setup.saveResources(fields.input); assertWindow(); return state; }
     if (fields.action === 'stop-for-resources') { const state = await setup.stopForResources(deps.onGuestDisconnected); assertWindow(); return state; }
     if (fields.action === 'state') {
+      if (!safeStorage.isEncryptionAvailable()) {
+        const platform = await inspectCustomerHostPlatform(); assertWindow();
+        return { localSetupAvailable: true, configurationAvailable: false, providerChoicesEditable: false,
+          setupBlocker: 'native-encryption-unavailable', platform, detectedAccounts: [], draft: null,
+          vm: { state: 'unavailable', selectionLocked: true } };
+      }
       let state = await setup.getState();
       const saved = await choices.readStatus();
       const draft = saved?.draft ?? null;
@@ -196,7 +207,7 @@ export function mountCustomerWindowsFirstPartySetup(deps: {
     if (fields.action === 'prepare-windows') return setup.prepareWindows();
     if (fields.action === 'install-vm-engine') return setup.installEngine();
     if (fields.action === 'open-windows-download') return setup.openWindowsDownload();
-    if (fields.action === 'create-vm') { validationEpoch++; nativeValidation = undefined; validationVmId = undefined; return setup.createVm(); }
+    if (fields.action === 'create-vm') { if (!safeStorage.isEncryptionAvailable()) throw Error('Windows protected guest storage unavailable'); const accepted = recordComputerSetupTerms(app.getPath('userData'), fields.input, 'windows', assertRuntime); validationEpoch++; nativeValidation = undefined; validationVmId = undefined; return setup.createVm(accepted.media); }
     if (fields.action === 'open-vm-setup') return setup.openVm();
     if (fields.action === 'enroll-windows-vm') { validationEpoch++; nativeValidation = undefined; validationVmId = undefined; return setup.enrollVm(); }
     if (fields.action === 'activate-vm') {
@@ -208,10 +219,7 @@ export function mountCustomerWindowsFirstPartySetup(deps: {
     }
     if (fields.action === 'stop-vm') {
       validationEpoch++; nativeValidation = undefined; validationVmId = undefined;
-      const state = await setup.getState();
-      if (state.vm.state === 'enrolled' && ['installed', 'ready'].includes(state.vm.configuration?.state ?? ''))
-        return setup.vmControls.execute('stop');
-      await deps.onGuestDisconnected?.(); return setup.stopVm();
+      return setup.cancelAndStop();
     }
     throw new Error('Windows setup step unavailable');
   });
@@ -230,7 +238,7 @@ export function mountCustomerWindowsFirstPartySetup(deps: {
   };
   const dispose = () => { closed = true; setup.cancel(); ipcMain.removeHandler('customer-first-party-setup'); };
   app.once('will-quit', dispose);
-  return { platform: 'windows' as const, vmControls: setup.vmControls, dispose,
+  return { platform: 'windows' as const, vmControls: setup.vmControls, dispose, stopOriginalVm: () => setup.cancelAndStop(),
     verifyPublicRelease:async(data:{selector:CustomerPublicReleaseCheck;requestId:string;buildFingerprint?:string;observe?:true})=>{
       assertRuntime();assertNoQualificationOwner();const state=await setup.getState(),draft=await choices.read();
       if(state.vm.runtime?.state!=='ready'||!state.vm.configuration?.agentId||!draft)throw Error('Original configured Windows guest required');

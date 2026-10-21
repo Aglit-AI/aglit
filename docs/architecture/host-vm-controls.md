@@ -1,5 +1,66 @@
 # Host VM controls
 
+## Multiple mini computers and setup licenses
+
+The ordinary customer Host exposes a **Mini computers** native menu on Windows
+and macOS. **New mini computer…** allocates a new private profile and opens its
+setup in a separate native window. Existing profiles remain listed and reopen
+through their own Electron single-instance owner. The original profile stays
+mini computer 1; it is not migrated or reset. The collection is bounded to 32
+profiles; native hardware, storage and engine limits still apply independently.
+The administrative `managed-existing-vm` package retains its existing-only scope.
+
+Each additional profile has its own installation identity, setup draft, account
+consent/vault, enrolled VM, guest transport and update custody. A closed UUID
+selector routes only to an existing owner-checked collection record. It cannot
+create a profile, select an arbitrary VM/path, adopt an administrative employee,
+or substitute another physical host. Creation is serialized across processes.
+Interrupted allocations stay preserved for review rather than being overwritten.
+Generation handoffs retain the selected profile.
+
+The shared **Set up your mini computer** step links Microsoft Windows 11 and
+VirtualBox terms on Windows, or Apple's macOS Tahoe agreement and the pinned
+Tart license on Mac. The checkbox starts unchecked. The native sender/main-frame
+boundary rejects missing, outdated, cross-platform or unknown acceptance inputs
+before download or creation, and records a versioned local receipt in that mini
+computer's private profile. A second mini computer requires its own acceptance.
+The links open only fixed publisher documents through the native bridge; no
+arbitrary URL is accepted. Installer and native account consent remain separate.
+
+Windows normally resolves the official Microsoft installer download and verifies
+the product-pinned SHA-256 before passing media to VirtualBox. Completed media is
+cached in the same native owner's collection root for subsequent mini computers.
+Interrupted media resumes with bounded range requests; it never replaces an
+enrollment or an installed VM. Only allowlisted Microsoft HTTPS media hosts are
+followed. Microsoft may require a browser download; the step then exposes the
+official download page and **Use downloaded Windows**, using the same digest
+check. Downloading media does not provide a Windows license. Each new Windows
+mini computer needs an applicable license. The existing Mac vendor-image flow
+continues to download and verify its pinned image through Tart.
+
+```mermaid
+sequenceDiagram
+  participant User
+  participant Host as Original native Host owner
+  participant Profile as New private mini-computer profile
+  participant Vendor as Microsoft or Mac vendor image
+  participant VM as New local VM
+  User->>Host: New mini computer
+  Host->>Profile: Allocate independent owner-checked profile
+  User->>Profile: Review and accept platform license terms
+  Profile->>Profile: Validate closed input and save local receipt
+  Profile->>Vendor: Acquire official media (or verify local download)
+  Profile->>VM: Create independent native enrollment
+  User->>Profile: Consent to account copy and native app setup
+  Profile->>VM: Configure Desktop and connect existing product UI
+```
+
+Local development uses task-local `.dev/profiles` rather than the installed
+customer or administrative employee profiles. Windows development reuses the
+canonical Windows setup and guest custody through a development-only runtime
+adapter; production compilation excludes that adapter. A native profile,
+encryption, media or guest-app admission failure remains a blocker, not readiness.
+
 The installed Host app owns VM lifecycle operations. Its local setup window can
 create, start, stop and restart its enrolled mini computer, and configure resources
 where the native adapter supports them. The UI reads native state and advertised

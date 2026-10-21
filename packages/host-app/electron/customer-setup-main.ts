@@ -3,7 +3,9 @@ import type { CustomerNativeVmControls } from './customer-host-vm-control';
 import os from 'node:os';
 import { isCustomerHostSetupRequestEntry } from '../../host-setup-shared/src/contracts/customer-host-console';
 import path from 'node:path';
-import { app, ipcMain, BrowserWindow, dialog } from 'electron';
+import { app, ipcMain, BrowserWindow, dialog, shell } from 'electron';
+import { parseComputerSetupInput, computerSetupTermUrl } from '../../host-setup-shared/src/contracts/customer-computer-setup';
+import { recordComputerSetupTerms } from './customer-computer-setup-terms';
 import type { FileStorageManager } from '../../host-setup-shared/src/contracts/customer-host-record-storage';
 import type { mountCustomerControllerAccounts } from './customer-controller-accounts';
 import type { NativeCustomerGuestEnrollment } from './customer-mac-guest-authority';
@@ -30,7 +32,7 @@ import { customerLocalProviders, customerLocalProviderConnectionSchema, type Cus
 // Internal first-party IPC contract. The read-only task inspection preload does
 // not expose this channel. No principals, file paths or launch commands are inputs.
 export const customerSetupRequestSchema = {
-  actions: ['read-vm-control', 'start-vm', 'restart-vm', 'read-resources', 'save-resources', 'stop-for-resources', 'state', 'save', 'detect-accounts', 'connect-provider', 'choose-downloaded-factory', 'create-vm', 'open-vm-setup', 'vm-instructions', 'enroll-vm', 'activate-vm', 'stop-vm', 'open-devices', 'check-native-setup'] as const,
+  actions: ['open-setup-terms', 'read-vm-control', 'start-vm', 'restart-vm', 'read-resources', 'save-resources', 'stop-for-resources', 'state', 'save', 'detect-accounts', 'connect-provider', 'choose-downloaded-factory', 'create-vm', 'open-vm-setup', 'vm-instructions', 'enroll-vm', 'activate-vm', 'stop-vm', 'open-devices', 'check-native-setup'] as const,
   fields: ['action', 'input'] as const,
   providers: customerLocalProviders,
   providerConnection: customerLocalProviderConnectionSchema,
@@ -195,9 +197,11 @@ export function mountCustomerSetup(deps: {
     const fields = request as Record<string, unknown>;
     if (Object.keys(fields).some(key => !customerSetupRequestSchema.fields.includes(key as 'action' | 'input')) ||
         !customerSetupRequestSchema.actions.some(action => action === fields.action) ||
-        (!['save', 'save-resources', 'enroll-vm', 'connect-provider'].includes(fields.action as string) && fields.input !== undefined))
+        (!['save', 'save-resources', 'enroll-vm', 'connect-provider', 'create-vm', 'open-setup-terms'].includes(fields.action as string) && fields.input !== undefined))
       throw new Error('Invalid customer setup request');
     if (fields.action === 'save') parseCustomerLocalDraft(fields.input);
+    if (fields.action === 'create-vm') parseComputerSetupInput(fields.input, 'mac');
+    if (fields.action === 'open-setup-terms') { const url = computerSetupTermUrl(fields.input, 'mac'); assertRuntime(); await shell.openExternal(url); return { opened: true }; }
     if (fields.action === 'connect-provider' && (!fields.input || typeof fields.input !== 'object' || Array.isArray(fields.input) ||
         Object.keys(fields.input).sort().join(',') !== customerLocalProviderConnectionSchema.required.join(',') ||
         !customerLocalProviders.some(provider => provider === (fields.input as Record<string, unknown>).provider) ||
@@ -317,6 +321,8 @@ export function mountCustomerSetup(deps: {
         throw new Error('Finish the current setup step first');
       const platform = await inspectCustomerHostPlatform();
       if (!platform.supported || platform.os !== 'mac') throw new Error('Mini computer setup is unavailable on this system');
+      await assertOwner();
+      recordComputerSetupTerms(app.getPath('userData'), fields.input, 'mac', assertRuntime);
       vmOperationPending = true;
       try { const result = await custody.create(); await assertOwner(); return result; }
       finally { vmOperationPending = false; }

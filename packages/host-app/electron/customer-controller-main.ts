@@ -1,4 +1,7 @@
 import {mountCustomerHostPipelineLifecycle} from './customer-host-pipeline-lifecycle';
+import { customerMiniComputerArgument } from '../../host-setup-shared/src/contracts/customer-mini-computers';
+import { customerMiniComputerMenu } from './customer-mini-computer-menu';
+import { CUSTOMER_HOST_PROFILE_NAME } from './customer-host-package';
 import {vendorWarmCanonical} from './customer-vendor-host-warm';
 import {customerPublicReleaseCheckArgument} from '../../host-setup-shared/src/contracts/customer-public-release-check';
 import {prepareWindowsReleaseCheckClient,mountWindowsReleaseCheck} from './customer-windows-release-check';
@@ -95,9 +98,12 @@ async function startController() {
   if (!app.isPackaged || app.isReady() || process.env.NODE_ENV && process.env.NODE_ENV !== 'production' ||
       !isCustomerControllerPackage(process.resourcesPath)) throw new Error('Installed customer controller required');
   process.env.NODE_ENV = 'production';
+  const miniComputer = customerMiniComputerArgument(process.argv);
   const releaseSelector=customerPublicReleaseCheckArgument(process.argv);
   const restoreSelector=managedWindowsEmployeeRestoreArgument(process.argv);
   const prepareSelector=managedWindowsEmployeePrepareArgument(process.argv);
+  if (miniComputer && (releaseSelector || restoreSelector || prepareSelector || isManagedExistingVmPackage(process.resourcesPath)))
+    throw Error('Additional mini computers require the ordinary customer Host');
   if(process.argv.some(value=>value.startsWith('--aglit-host-generation-standby'))&&(prepareSelector||restoreSelector||releaseSelector))throw Error('Exclusive original Host generation required');
   if(prepareSelector&&(releaseSelector||restoreSelector||process.platform!=='win32'))throw Error('Exclusive original Windows preparation owner required');
   if(restoreSelector&&(releaseSelector||process.platform!=='win32'||!isPrivateCustomerProfile(path.join(app.getPath('appData'),'Aglit Customer Host'))))throw Error('Exclusive original Windows restore owner required');
@@ -170,9 +176,9 @@ async function startController() {
   window.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
   let setup: ReturnType<typeof mountCustomerSetup> | ReturnType<typeof mountCustomerWindowsFirstPartySetup> | undefined;
   startupPhase = 'managed-enrollment';
-  const managed = ManagedMacGuestAuthority.open(assertRuntime);
+  const managed = miniComputer ? undefined : ManagedMacGuestAuthority.open(assertRuntime);
   if (process.platform === 'win32') startupPhase = 'windows-original-vm-inspection';
-  const managedWindows = await readCustomerManagedWindowsEnrollment();
+  const managedWindows = miniComputer ? null : await readCustomerManagedWindowsEnrollment();
   const managedVBox=managedWindows&&'binding' in managedWindows?managedWindows:null;
   const managedVBoxRuntime=managedVBox?new CustomerWindowsGuestRuntime({custody:customerManagedWindowsVBoxCustody(managedVBox.binding),storage:safeStorage,assertRuntime}):undefined;
   const adopted = Boolean(managed || managedWindows);
@@ -409,7 +415,7 @@ async function startController() {
     app.quit();
   });
   const applicationMenu=Menu.buildFromTemplate([
-    { label: 'Aglit AI', submenu: [{ role: 'about' }, { role: 'separator' }, { role: 'quit' }] },
+    { label: 'Aglit AI', submenu: [{ role: 'about' }, { type: 'separator' }, { role: 'quit' }] },
     { label: 'Mini computer', submenu: [
       { id:'host-public-update-status',label:'Updates: Not checked',enabled:false },
       { label: 'Show mini computer', click: () => { if (managedWindows) { void openManagedWindows().catch(() => dialog.showErrorBox('Managed desktop unavailable', 'The original mini computer could not be opened.')); return; } if (!window.isDestroyed()) { window.show(); window.focus(); } } },
@@ -418,6 +424,9 @@ async function startController() {
       { label: 'Setup and settings', visible: !adopted, click: () => { if (!window.isDestroyed()) { void showPrimary(true); window.focus(); } } },
       { label: adopted ? 'Disconnect mini computer' : 'Stop mini computer', click: () => { if (managedWindows) { app.quit(); return; } void stopOriginal('user-stop').catch(() => dialog.showErrorBox('Mini computer could not stop', 'Open setup and retry Stop. The original mini computer has been preserved.')); } },
     ] }, { role: 'editMenu' }, { role: 'windowMenu' },
+    ...(!isManagedExistingVmPackage(process.resourcesPath) ? [{ label: 'Mini computers', submenu: customerMiniComputerMenu({
+      root: path.join(app.getPath('appData'), CUSTOMER_HOST_PROFILE_NAME), current: miniComputer, assertOwner: assertRuntime,
+    }) }] : []),
   ]);
   if(!standby)Menu.setApplicationMenu(applicationMenu);
   app.on('activate', () => { if(standby&&!standby.active())return;if (managedWindows) { void openManagedWindows().catch(() => dialog.showErrorBox('Managed desktop unavailable', 'The original mini computer could not be opened.')); return; } if (managed) { if (!window.isDestroyed()) { window.show(); window.focus(); } else void openGuest(managed.options).catch(() => dialog.showErrorBox('Managed desktop unavailable', 'The original managed mini computer could not be verified.')); return; } if (!window.isDestroyed()) { window.show(); window.focus(); } });
@@ -495,8 +504,10 @@ async function startController() {
         });
       } catch { /* Optional update transport must not block fresh customer setup. */ }
     }
+    const releaseSource = JSON.parse(fs.readFileSync(path.join(process.resourcesPath, 'customer-host-entry.json'), 'utf8')).sourceCommit;
+    if (typeof releaseSource !== 'string' || !/^[a-f0-9]{40}$/.test(releaseSource)) throw Error('Installed customer controller required');
     if(process.platform==='darwin'||process.platform==='win32')releaseUpdates=startHostReleasePolling({
-      profile:app.getPath('userData'),version:app.getVersion(),sourceCommit:entry.sourceCommit,platform:process.platform==='darwin'?'mac':'win',assertOwner:assertHostOwner,
+      profile:app.getPath('userData'),version:app.getVersion(),sourceCommit:releaseSource,platform:process.platform==='darwin'?'mac':'win',assertOwner:assertHostOwner,
       apply:async update=>{
         if(!adopted&&(!setup||(process.platform==='darwin'?!('inspectFactoryHostUpdate' in setup):process.platform==='win32'?!('inspectCurrentCustomerUpdate' in setup):true)))return 'unsupported';
         await assertHostOwner();

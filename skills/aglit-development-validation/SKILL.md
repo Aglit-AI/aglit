@@ -15,6 +15,14 @@ Builds and deploys require Allen’s explicit request in the current conversatio
 
 ## Shared installer resource admission
 
+For Windows installer acquisition, qualify the official Microsoft connector's
+response shape against its current first-party download renderer: x64 media uses
+`DownloadType` 1 or `IsoX64`. A Sentinel rejection is a browser-download fallback,
+not permission to bypass vendor controls. Native Electron secure storage must
+pass in the exact development session before VM enrollment; profile admission
+alone does not prove encryption or end-to-end guest readiness. Use hidden,
+bounded local renderer captures when the user requires background validation.
+
 Include `packages/chrome-extension` when creating a desktop packaging worktree.
 Electron-builder can silently omit an extra resource absent from a sparse checkout;
 require the packaged Chrome manifest and SQLite worker dependency closure before

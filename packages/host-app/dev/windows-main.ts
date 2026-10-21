@@ -1,0 +1,96 @@
+import { app, BrowserWindow, dialog, Menu, safeStorage } from 'electron';
+import { randomUUID } from 'node:crypto';
+import { backgroundDevelopment, boundBackgroundDevelopment } from './background';
+import fs from 'node:fs';
+import path from 'node:path';
+import http from 'node:http';
+import { configureWindowsDevelopment, isCustomerHostRuntime } from './windows-runtime';
+import { customerMiniComputerMenu } from '../electron/customer-mini-computer-menu';
+import { mountCustomerWindowsFirstPartySetup } from '../electron/customer-windows-setup-main';
+import { mountCustomerHostSdk, type CustomerHostProductConnection } from '../electron/customer-host-sdk';
+import { CUSTOMER_HOST_CONSOLE_ORIGIN } from '../../host-setup-shared/src/contracts/customer-host-console';
+import { isCustomerConsoleSignInNavigation } from '../electron/customer-console-navigation';
+
+// This entry is never admitted into a production controller bundle.
+process.env.NODE_ENV = 'development';
+
+async function start() {
+  console.log('Host development: admitting private profile');
+  const selected = await configureWindowsDevelopment();
+  console.log('Host development: profile admitted');
+  if (!app.requestSingleInstanceLock()) { app.exit(0); return; }
+  const assertOwner = () => { if (!isCustomerHostRuntime()) throw Error('Original Windows development owner required'); };
+  const at = process.argv.indexOf('--resources'), resources = process.argv[at + 1];
+  if (at < 0 || !resources || !path.isAbsolute(resources)) throw Error('Native development resources required');
+  const page = '<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Aglit Host Development</title><link rel="stylesheet" href="/setup.css"><script defer src="/setup.js"></script></head><body><div id="root"></div></body></html>';
+  const server = http.createServer((request, response) => {
+    const asset = request.method === 'GET' && new Map([['/setup.js', ['setup.js', 'application/javascript']], ['/setup.css', ['setup.css', 'text/css']]]).get(request.url ?? '');
+    response.setHeader('cache-control', 'no-store');
+    response.setHeader('content-security-policy', "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'");
+    if (request.method === 'GET' && request.url === '/setup/local-employee') { response.setHeader('content-type', 'text/html'); response.end(page); return; }
+    if (!asset) { response.writeHead(404); response.end(); return; }
+    response.setHeader('content-type', asset[1]);
+    fs.createReadStream(path.join(__dirname, asset[0])).on('error', () => response.destroy()).pipe(response);
+  });
+  server.headersTimeout = 10000; server.requestTimeout = 15000;
+  await app.whenReady(); assertOwner();
+  console.log('Host development: native app ready');
+  let encryptionProbe = false;
+  if (safeStorage.isEncryptionAvailable()) {
+    try { const bytes = safeStorage.encryptString(randomUUID()); bytes.fill(0); encryptionProbe = true; } catch { /* Closed status only. */ }
+  }
+  fs.writeFileSync(path.join(selected.profile, 'development-preflight-' + Date.now() + '.json'), JSON.stringify({
+    kind: 'aglit-host-development-preflight-v1', profileAdmitted: true, encryptionAvailable: safeStorage.isEncryptionAvailable(), encryptionProbe,
+  }), { flag: 'wx', mode: 0o600 });
+  await new Promise<void>((resolve, reject) => { server.once('error', reject); server.listen(0, '127.0.0.1', resolve); });
+  const address = server.address(); if (!address || typeof address === 'string') throw Error('Local development UI unavailable');
+  const origin = `http://127.0.0.1:${address.port}`, entry = origin + '/setup/local-employee';
+  const window = new BrowserWindow({ title: 'Aglit Host Development', width: 1000, height: 800, show: !backgroundDevelopment,
+    webPreferences: { preload: path.join(__dirname, 'preload.cjs'), contextIsolation: true, nodeIntegration: false, sandbox: true } });
+  window.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
+  window.webContents.session.setPermissionRequestHandler((_contents, _permission, callback) => callback(false));
+  window.webContents.session.setPermissionCheckHandler(() => false);
+  let product: CustomerHostProductConnection | undefined;
+  window.webContents.on('will-navigate', (event, target) => {
+    try { if (target !== entry && new URL(target).origin !== CUSTOMER_HOST_CONSOLE_ORIGIN &&
+        (!product || new URL(target).origin !== new URL(product.url).origin) &&
+        !isCustomerConsoleSignInNavigation(window.webContents.getURL(), target)) event.preventDefault(); }
+    catch { event.preventDefault(); }
+  });
+  const setup = mountCustomerWindowsFirstPartySetup({ window: () => window, origin,
+    onGuestReady: async connection => { assertOwner(); product = connection; await window.loadURL(CUSTOMER_HOST_CONSOLE_ORIGIN + '/'); },
+    onGuestDisconnected: async () => { product = undefined; },
+  });
+  console.log('Host development: native setup mounted');
+  const sdk = mountCustomerHostSdk({ profile: selected.profile, window: () => window, assertOwner: async () => assertOwner(),
+    currentConnection: () => product ?? null, connection: async () => product?.isLive?.() ? product : null,
+    state: () => product?.isLive?.() ? 'ready' : 'setup',
+  });
+  Menu.setApplicationMenu(Menu.buildFromTemplate([
+    { label: 'Mini computers', submenu: customerMiniComputerMenu({ ...selected, current: selected.id, assertOwner,
+      developmentArgs: [path.join(__dirname, 'main.cjs'), '--resources', resources] }) },
+    { label: 'Mini computer', submenu: [{ label: 'Setup and settings', click: () => { void window.loadURL(entry); } }, { role: 'quit' }] },
+    { role: 'editMenu' }, { role: 'windowMenu' },
+  ]));
+  app.on('second-instance', (_event, argv) => { if (argv.includes('--background')) return; window.show(); window.focus(); });
+  let quitting = false, closing = false;
+  app.on('before-quit', event => {
+    if (quitting) return;
+    event.preventDefault(); if (closing) return; closing = true;
+    void (async () => {
+      await setup.stopOriginalVm();
+      sdk.dispose(); setup.dispose(); server.close();
+      quitting = true; app.quit();
+    })().catch(() => { closing = false; if (backgroundDevelopment) console.error('Owned mini computer cleanup remains unconfirmed'); else dialog.showErrorBox('Mini computer cleanup could not finish', 'Keep development open and stop this mini computer through its native controls before quitting.'); });
+  });
+  window.on('close', event => { if (!quitting) { event.preventDefault(); app.quit(); } });
+  app.on('window-all-closed', () => app.quit());
+  await window.loadURL(entry);
+  if (!backgroundDevelopment) { window.show(); window.focus(); }
+  boundBackgroundDevelopment(window, selected.profile, entry);
+}
+void start().catch(error => {
+  const known = ['Native Windows verification failed', 'Native Windows verification unavailable', 'Native Windows runtime required', 'Canonical private Windows directory required', 'Private custody directory required', 'Original private Host profile required', 'Original Windows development owner required'];
+  console.error(JSON.stringify({ kind: 'host-development-startup-failure', category: known.includes(error?.message) ? error.message : 'native-startup-unavailable', nativeCode: ['ENOENT','EPERM','EACCES','EINVAL'].includes(error?.code) ? error.code : null }));
+  if (!backgroundDevelopment) dialog.showErrorBox('Local development unavailable', 'Windows Host development could not start. Existing mini computers are preserved.'); app.exit(1);
+});

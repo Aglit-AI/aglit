@@ -1,10 +1,13 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
+import { customerMiniComputerArgument } from '../../host-setup-shared/src/contracts/customer-mini-computers';
+import { customerMiniComputers } from './customer-mini-computers';
 
 export const CUSTOMER_HOST_PROFILE_NAME = 'Aglit Customer Host';
 let configuredProfile: string | undefined;
 let profileWasAbsent = false;
+export function customerHostConfiguredProfile(): string | undefined { return configuredProfile; }
 /** A native pre-creation observation, never a caller's fresh-install flag. */
 export function customerHostProfileCreationWitness() {
   if (!configuredProfile || !isPrivateCustomerProfile(configuredProfile)) throw Error('Original private customer profile required');
@@ -190,13 +193,21 @@ export function configureCustomerHostProfile(app: {
     return false;
   try {
     assertFreshCustomerProfileEnvironment();
+    const miniComputer = customerMiniComputerArgument(process.argv);
     app.setName(CUSTOMER_HOST_PROFILE_NAME);
     // Select the dedicated OS profile before shared storage imports initialize.
-    const profile = path.join(app.getPath('appData'), CUSTOMER_HOST_PROFILE_NAME);
+    const root = path.join(app.getPath('appData'), CUSTOMER_HOST_PROFILE_NAME);
+    // Additional profiles must have been created by this native owner's
+    // collection. A selector cannot manufacture, adopt or reset a profile.
+    const profile = miniComputer ? customerMiniComputers(root, () => {
+      if (!isPrivateCustomerProfile(root)) throw Error('Original native Host owner required');
+    }).read(miniComputer).profile : root;
     try { fs.lstatSync(profile); profileWasAbsent=false; }
     catch(error) { if((error as NodeJS.ErrnoException).code!=='ENOENT')throw error; profileWasAbsent=true; }
-    if(process.platform==='win32')prepareWindowsCustomerHostProfile(profile);
-    else fs.mkdirSync(profile, { recursive: true, mode: 0o700 });
+    if(process.platform==='win32') {
+      if(!miniComputer)prepareWindowsCustomerHostProfile(profile);
+      else if(!isPrivateCustomerProfile(profile))throw Error('Original private mini computer profile required');
+    } else fs.mkdirSync(profile, { recursive: true, mode: 0o700 });
     if (!isPrivateCustomerProfile(profile)) {
       const error = new Error('Customer profile must be a private canonical directory');
       Object.assign(error, { code: 'AGLIT_CUSTOMER_PROFILE_DENIED' });

@@ -1,5 +1,37 @@
 # Aglit host app
 
+The ordinary customer Host supports multiple local mini computers on Windows
+and Mac through **Mini computers → New mini computer…**. Each opens independent
+setup and keeps its own VM, accounts, configuration and native custody. The
+original computer is preserved. Existing managed-only packages retain their
+administrative existing-VM scope. See [Host VM controls](../../docs/architecture/host-vm-controls.md).
+
+The shared setup step includes platform license documents and an unchecked
+acceptance checkbox. Windows downloads and verifies Microsoft's installer when
+needed, reuses its verified cache for another mini computer, and offers a verified
+local-ISO fallback if Microsoft requires a browser download. Mac retains the
+verified Tart vendor-image flow. An installer download supplies no Windows license.
+
+For local development, run `pnpm --filter @aglit-ai/host-app dev`; add
+`--compile-only` for a bounded main/preload/setup-renderer compilation without
+launching Electron. Install the Host's development dependency closure in the
+owned worktree first. The launcher also supports its private `.dev/tooling`
+dependency installation, without sharing another checkout's writable dependencies.
+Development profiles and generated assets stay in this checkout's `.dev/`.
+For background diagnosis, append `--background --duration-ms 45000
+--capture-setup`. This keeps the local setup window hidden, captures only its
+local setup renderer without input/focus, and requests normal shutdown after
+the bounded duration. It does not open administrative employee VMs or connect
+to a guest. Captures and the closed native-encryption preflight stay inside
+the private development profile. A failed native shutdown remains a blocker.
+`--resources <absolute-directory>` supplies the native helper/release resources
+needed for the full platform setup; Windows copies only the reviewed unattended
+setup templates automatically. Guest release descriptors, trust resources and
+archives still require their normal admission. Compilation alone proves neither
+VM boot nor Desktop/browser readiness. `--managed` remains an explicit Mac-only
+attachment to its original administrative VM; fresh Windows development does
+not adopt an employee VM.
+
 [Release privacy](RELEASE-PRIVACY.md) defines the host-only payload, distribution
 checks and compatibility with the established installers.
 

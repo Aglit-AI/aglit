@@ -1,6 +1,5 @@
-import path from 'node:path';
 import { app } from 'electron';
-import { CUSTOMER_HOST_PROFILE_NAME, assertFreshCustomerProfileEnvironment, hasManagedCustomerEnvironment, isCustomerHostPackage, isPrivateCustomerProfile } from './customer-host-package';
+import { customerHostConfiguredProfile, assertFreshCustomerProfileEnvironment, hasManagedCustomerEnvironment, isCustomerHostPackage, isPrivateCustomerProfile } from './customer-host-package';
 
 export function isCustomerHostRuntime(): boolean {
   try {
@@ -17,7 +16,8 @@ export function isCustomerHostRuntime(): boolean {
     hasManagedCustomerEnvironment()
   )
     return false;
-  const profile = path.join(app.getPath('appData'), CUSTOMER_HOST_PROFILE_NAME);
+  const profile = customerHostConfiguredProfile();
+  if (!profile) return false;
   return (
     isPrivateCustomerProfile(profile) &&
     app.getPath('userData') === profile &&

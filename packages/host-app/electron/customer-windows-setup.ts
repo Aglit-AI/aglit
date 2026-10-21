@@ -1,4 +1,5 @@
 import path from 'node:path';
+import { acquireCustomerWindowsIso } from './customer-windows-iso';
 import { execFile } from 'node:child_process';
 import { inspectCustomerHostPlatform, type CustomerHostPlatform } from './customer-host-platform';
 import { CustomerWindowsGuestCustody, runCustomerWindowsVerification } from './customer-windows-guest-custody';
@@ -14,7 +15,7 @@ import type { CustomerNativeVmControls } from './customer-host-vm-control';
 export interface CustomerWindowsSetupState {
   platform: CustomerHostPlatform;
   engine: 'missing' | 'ready' | 'verification-unavailable';
-  vm: {state:'new'|'creating'|'setup'|'enrolled';vmId?:string;phase?:'installing-windows';guestPower?:'running'|'stopped';selectionLocked:boolean;runtime?:{state:'stopped'|'starting'|'ready'|'error';error?:string};configuration?:{state:'installed'|'bootstrapping'|'waiting-for-codex-installation'|'ready'|'error';agentId?:string}};
+  vm: {state:'new'|'creating'|'setup'|'enrolled';vmId?:string;phase?:string;downloadedBytes?:number;guestPower?:'running'|'stopped';selectionLocked:boolean;runtime?:{state:'stopped'|'starting'|'ready'|'error';error?:string};configuration?:{state:'installed'|'bootstrapping'|'waiting-for-codex-installation'|'ready'|'error';agentId?:string}};
   configurationAvailable:boolean;
   providerChoicesEditable:boolean;
 }
@@ -47,8 +48,11 @@ if ($sig.Status -ne 'Valid' -or !$sig.SignerCertificate -or $sig.SignerCertifica
 `;
 /** Root mounts this only behind first-party native IPC, not public account APIs. */
 export function createCustomerWindowsSetup(deps:CustomerWindowsSetupDependencies) {
+  let imageSource: 'automatic' | 'downloaded' = 'automatic';
   let owner: {sid:string;hostBinding:string}|undefined;
   let operation:AbortController|undefined;
+  let operationSettled: Promise<void> = Promise.resolve();
+  let downloadingWindows = false, downloadedBytes = 0;
   let nativeVmControl = false;
   const live = async () => {
     deps.assertRuntime();
@@ -64,7 +68,10 @@ export function createCustomerWindowsSetup(deps:CustomerWindowsSetupDependencies
     },
     selectWindowsImage: async () => {
       await live();
-      const file = await deps.selectWindowsIso();
+      const file = imageSource === 'downloaded' ? await deps.selectWindowsIso() : await acquireCustomerWindowsIso({
+        profile: deps.profile, assertRuntime: deps.assertRuntime, assertLive: async () => { await live(); },
+        signal: operation!.signal, progress: bytes => { downloadedBytes = bytes; deps.onDownloadProgress?.(bytes); },
+      });
       return file ? {path:file,sha256:CUSTOMER_WINDOWS_ISO_SHA256} : null;
     }});
   const runtime=new CustomerWindowsGuestRuntime({custody,storage:deps.protectedStorage,assertRuntime:() => {deps.assertRuntime();if(nativeVmControl)deps.assertControlActive?.();if(operation?.signal.aborted)throw new Error('Mini computer setup cancelled');}});
@@ -84,8 +91,10 @@ export function createCustomerWindowsSetup(deps:CustomerWindowsSetupDependencies
   const exclusive = async <T>(action:(signal:AbortSignal)=>Promise<T>):Promise<T> => {
     if (operation) throw new Error('Mini computer setup is already active');
     const current = new AbortController(); operation = current;
+    let settle!: () => void;
+    operationSettled = new Promise<void>(resolve => { settle = resolve; });
     try { await live(); return await action(current.signal); }
-    finally { if (operation === current) operation = undefined; }
+    finally { if (operation === current) operation = undefined; settle(); }
   };
   const configured = async () => {
     const checkpoint = await runtime.activationCheckpoint();
@@ -154,6 +163,7 @@ export function createCustomerWindowsSetup(deps:CustomerWindowsSetupDependencies
       if(guestState==='enrolled')configuration=await runtime.activationCheckpoint()??configuration;
       const selectionLocked=!!configuration&&!(configuration.state==='installed'&&!configuration.agentId);
       const vm:CustomerWindowsSetupState['vm']={state:guestState==='enrolled'?'enrolled':saved.state,vmId:saved.vmId,selectionLocked,
+        ...(downloadingWindows ? {state:'creating' as const,phase:'Downloading and verifying Windows…',downloadedBytes} : {}),
         ...(guestState==='installing-windows'?{phase:'installing-windows' as const}:{}),
         ...('runtime' in saved&&(saved.runtime==='running'||saved.runtime==='stopped')?{guestPower:saved.runtime,runtime:{state:saved.runtime==='stopped'?'stopped' as const:configuration?.state==='installed'||configuration?.state==='ready'?'ready' as const:'starting' as const}}:{}),...(configuration?{configuration}: {})};
       return {platform,engine,vm,configurationAvailable:typeof deps.configureGuest==='function',providerChoicesEditable:!operation&&(!configuration||(configuration.state==='installed'&&!configuration.agentId))};
@@ -197,9 +207,15 @@ export function createCustomerWindowsSetup(deps:CustomerWindowsSetupDependencies
       // The OS/vendor installer owns visible UAC/driver prompts. This is not an installation receipt.
     }),
     openWindowsDownload: async () => { await live(); await deps.openExternal(CUSTOMER_WINDOWS_DOWNLOAD_URL); },
-    createVm:() => exclusive(async signal => {
+    createVm:(media: 'automatic' | 'downloaded' = 'automatic') => exclusive(async signal => {
+      if (media !== 'automatic' && media !== 'downloaded') throw Error('Unknown Windows installer source');
+      imageSource = media;
       if(await engineState()!=='ready')throw new Error('Install the verified mini computer engine first');
-      const created=await custody.create();if(!created)return null;
+      downloadingWindows = media === 'automatic'; downloadedBytes = 0;
+      let created;
+      try { created=await custody.create(); }
+      finally { downloadingWindows = false; }
+      if(!created)return null;
       await deps.assertConsent('install-windows-in-mini-computer',created.vmId);
       await runtime.prepare(signal);await custody.open();return {vmId:created.vmId,state:'setup' as const};
     }),
@@ -253,6 +269,12 @@ export function createCustomerWindowsSetup(deps:CustomerWindowsSetupDependencies
     }),
     openVm:() => exclusive(async () => custody.open()),
     stopVm:() => exclusive(async () => custody.stop()),
+    async cancelAndStop() {
+      operation?.abort(); await operationSettled;
+      await live();
+      const saved = await custody.savedState();
+      if (saved.state !== 'new') await exclusive(signal => stopOriginal(signal, deps.disconnectGuest));
+    },
     cancel:() => { operation?.abort(); },
   };
 }

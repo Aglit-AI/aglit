@@ -1,4 +1,5 @@
 import fs from 'node:fs';
+import { customerMiniComputerArgument, customerMiniComputerSchema } from '../../host-setup-shared/src/contracts/customer-mini-computers';
 import path from 'node:path';
 import {randomBytes,randomUUID,timingSafeEqual} from 'node:crypto';
 import {spawn,type ChildProcessWithoutNullStreams} from 'node:child_process';
@@ -103,7 +104,8 @@ export async function handoffHostGeneration(deps:{app:App;profile:string;resourc
   const ticket=parseHostGenerationTicket({kind:deps.mode==='vendor-customer'?'aglit-host-generation-ticket-v2':'aglit-host-generation-ticket-v1',mode:deps.mode,requestId:randomUUID(),capability:randomBytes(32).toString('hex'),sourceCommit:deps.sourceCommit,version:deps.version,receiptSha256:deps.receiptSha256,resourcesSha256:deps.resourcesSha256,previousSource,previousPid:process.pid,previousBirth:await generationProcess(process.pid,previousExecutable),identitySha256:await deps.identity(),...await deps.account()});
   record(pending,ticket);
   await deps.prepareNative?.(ticket);
-  const child=spawn(generationExecutable(deps.profile,deps.sourceCommit),[selector+ticket.requestId],{env:environment(),stdio:['pipe','pipe','pipe'],windowsHide:true}) as ChildProcessWithoutNullStreams;
+  const miniComputer=customerMiniComputerArgument(process.argv);
+  const child=spawn(generationExecutable(deps.profile,deps.sourceCommit),[selector+ticket.requestId,...(miniComputer?[customerMiniComputerSchema.flag+miniComputer]:[])],{env:environment(),stdio:['pipe','pipe','pipe'],windowsHide:true}) as ChildProcessWithoutNullStreams;
   child.stdin.on('error',()=>{});child.stderr.on('data',(bytes:Buffer)=>bytes.fill(0));const next=lines(child.stdout);let committed=false,release:(()=>void)|undefined;
   child.once('error',()=>{});
   try{
@@ -152,6 +154,8 @@ export async function launchCurrentHostGeneration(app:App,profile:string,release
   }
   await admitGeneration(profile,current.value.sourceCommit,current.value.receiptSha256,current.value.resourcesSha256);
   const args=releaseSelector?[CUSTOMER_PUBLIC_RELEASE_CHECK_FLAG+Buffer.from(JSON.stringify(parseCustomerPublicReleaseCheck(releaseSelector))).toString('base64url')]:[];
+  const miniComputer=customerMiniComputerArgument(process.argv);
+  if(miniComputer)args.push(customerMiniComputerSchema.flag+miniComputer);
   const child=spawn(generationExecutable(profile,current.value.sourceCommit),args,{detached:!releaseSelector,stdio:releaseSelector?'inherit':'ignore',env:environment(),windowsHide:false});
   await new Promise<void>((resolve,reject)=>{child.once('error',()=>reject(hostGenerationDenied()));if(releaseSelector)child.once('close',code=>code===0?resolve():reject(hostGenerationDenied()));else child.once('spawn',()=>{child.unref();resolve();});});void app;return true;
 }
