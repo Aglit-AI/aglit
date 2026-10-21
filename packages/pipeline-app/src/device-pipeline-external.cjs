@@ -30,7 +30,13 @@ function createExternalNodeService(deps,options){
   }
   function retainResult(row,receipt){if(receipt?.closureConfirmed!==true||!['succeeded','failed'].includes(receipt.status)||!receipt.result)return;const admitted=row.attemptDirectory?deps.read(path.join(row.attemptDirectory,'launch.json'),null):null;row.result=redactPipelineResult(receipt.result,{...process.env,...admitted?.nativeEnvironment});}
   const hostQueue=createHostPipelineQueue({isDraining:deps.isDraining,retainResult,getCertificate:()=>{init();return index.physicalHostCertificate||null;},setCertificate:value=>{index.physicalHostCertificate=value;save();},authorization,saveRow,readRow,active:()=>{init();return [...index.active];},finish:id=>{index.active=index.active.filter(value=>value!==id);save();}},options);
+  async function releaseParentCustody(row){
+    const handle=held.get(row.id);if(!handle){if(row.custodyReleasePending)return false;return true;}
+    try{await handle.close();held.delete(row.id);delete row.custodyReleasePending;return true;}
+    catch{row.custodyReleasePending=true;row.reason='Actual native command closed but its original parent lease release remains unconfirmed';saveRow(row);return false;}
+  }
   async function observe(row){
+    if(row.custodyReleasePending){if(await releaseParentCustody(row)){if(row.closureConfirmed===true)index.active=index.active.filter(id=>id!==row.id);saveRow(row);save();}else return;}
     if(row.hostExecution)return;
     if(!['running','interrupted'].includes(row.status)||!row.attemptDirectory)return;
     if(row.kind==='agent'){
@@ -39,7 +45,7 @@ function createExternalNodeService(deps,options){
       if(receipt?.task)row.task=copy(receipt.task);
       if(receipt?.log){const file=path.join(row.attemptDirectory,'log.json'),snapshot=deps.read(file,{chunks:[],complete:false,truncated:false}),text=String(receipt.log).slice(0,1000);if(snapshot.chunks.at(-1)?.text!==text){snapshot.chunks.push({sequence:(snapshot.chunks.at(-1)?.sequence||0)+1,stream:'stdout',text});if(snapshot.chunks.length>256){snapshot.chunks.shift();snapshot.truncated=true;}}snapshot.complete=receipt.closureConfirmed===true&&['succeeded','failed','cancelled','interrupted'].includes(receipt.status);deps.atomic(file,snapshot);}
       retainResult(row,receipt);
-      if(['succeeded','failed','cancelled','interrupted'].includes(receipt?.status)){row.closureConfirmed=receipt.closureConfirmed===true;row.status=row.closureConfirmed?(receipt.status==='cancelled'?'failed':receipt.status):'interrupted';row.completedAt=receipt.completedAt;if(receipt.error)row.reason=receipt.error;if(row.closureConfirmed){held.get(row.id)?.close();held.delete(row.id);index.active=index.active.filter(id=>id!==row.id);save();}}saveRow(row);return;
+      if(['succeeded','failed','cancelled','interrupted'].includes(receipt?.status)){row.closureConfirmed=receipt.closureConfirmed===true;row.status=row.closureConfirmed?(receipt.status==='cancelled'?'failed':receipt.status):'interrupted';row.completedAt=receipt.completedAt;if(receipt.error)row.reason=receipt.error;if(row.closureConfirmed){if(await releaseParentCustody(row)){index.active=index.active.filter(id=>id!==row.id);save();}}}saveRow(row);return;
     }
     const receipt=deps.read(path.join(row.attemptDirectory,'receipt.json'),null);
     if(!receipt){row.status='interrupted';row.reason='Native command receipt is unavailable; original command closure remains unconfirmed';saveRow(row);return;}
@@ -51,7 +57,7 @@ function createExternalNodeService(deps,options){
       row.completedAt=receipt.completedAt;
       if(Number.isInteger(receipt.exitCode))row.exitCode=receipt.exitCode;
       if(receipt.error)row.reason=receipt.error;
-      if(row.closureConfirmed){held.get(row.id)?.close();held.delete(row.id);if(row.status==='waiting')row.notBefore=Date.now()+30000;else index.active=index.active.filter(id=>id!==row.id);save();}
+      if(row.closureConfirmed){if(!await releaseParentCustody(row)){saveRow(row);return;}if(row.status==='waiting')row.notBefore=Date.now()+30000;else index.active=index.active.filter(id=>id!==row.id);save();}
       saveRow(row);
     }
   }
@@ -111,9 +117,10 @@ function createExternalNodeService(deps,options){
       if(!handle?.allowed||typeof handle.close!=='function'){row.status='waiting';row.reason=handle?.reason||'Original target native custody has not been transferred';row.closureConfirmed=true;row.notBefore=Date.now()+30000;saveRow(row);return publicReceipt(row);}
       if(handle.physicalHostOwner){
         if(input.kind!=='command')throw Error('Physical host delegation accepts frozen package commands only');
-        try{hostQueue.enqueue(row,handle.physicalHostOwner);}finally{handle.close();}
+        try{hostQueue.enqueue(row,handle.physicalHostOwner);}finally{await handle.close();}
         return publicReceipt(row);
       }
+      if(handle.parentCustodyReference!==undefined){if(typeof handle.parentCustodyReference!=='string'||handle.parentCustodyReference.length>256)throw Error('Invalid retained parent custody reference');row.parentCustodyReference=handle.parentCustodyReference;saveRow(row);}
       held.set(row.id,handle);
       const cache=deps.cacheRoot({id:'external-'+sha(grant.id).slice(0,32),config:definition.config});
       const cacheDirectory=node.branch?path.join(cache,'branches',node.branch):cache;
@@ -136,10 +143,10 @@ function createExternalNodeService(deps,options){
       await new Promise((resolve,reject)=>{child.once('spawn',resolve);child.once('error',reject);});child.unref();
       return publicReceipt(row);
     }catch(error){
-      if(error.pipelineControllerDraining===true){row.status='waiting';row.executionStarted=false;row.closureConfirmed=true;row.reason='Pipeline controller is updating before native execution';row.notBefore=Date.now()+5000;saveRow(row);handle?.close();held.delete(row.id);return publicReceipt(row);}
+      if(error.pipelineControllerDraining===true){row.status='waiting';row.executionStarted=false;row.closureConfirmed=true;row.reason='Pipeline controller is updating before native execution';row.notBefore=Date.now()+5000;saveRow(row);await releaseParentCustody(row);return publicReceipt(row);}
       const closed=error.pipelineNativeExecutionNotStarted===true||!admissionStarted&&!error.nativeClosureUnconfirmed;
       row.status=closed?'failed':'interrupted';row.reason=String(error.message||error).slice(0,1000);row.closureConfirmed=closed;row.completedAt=instant();saveRow(row);
-      if(closed){handle?.close();held.delete(row.id);index.active=index.active.filter(id=>id!==row.id);save();}
+      if(closed){if(handle&&!held.has(row.id))held.set(row.id,handle);if(await releaseParentCustody(row)){index.active=index.active.filter(id=>id!==row.id);save();}}
       return publicReceipt(row);
     }
   }
@@ -156,7 +163,17 @@ function createExternalNodeService(deps,options){
   function close(){// Native commands and uncertain rows survive an API generation.
     for(const [id,handle] of held){const row=readRow(id);if(row.closureConfirmed===true){handle.close();held.delete(id);}}
   }
-  function inspectControllerOwners(){init();return index.active.map(readRow).filter(row=>row.closureConfirmed!==true&&(row.hostExecution||row.executionStarted||row.preparationStartedAt)).map(row=>({attemptId:row.id,kind:row.hostExecution?'physical-host':'external',reason:'Accepted native work requires positive original closure before controller handoff'}));}
-  return {...hostQueue,inspectControllerOwners,setNativeBinding,getNativeBinding,createNativeAuthorization,revokeNativeAuthorization,getNativeAuthorization:id=>copy(authorization(id,true)),admitExternalNode,getExternalNodeReceipt,getExternalNodeLog,tick,close};
+  function controllerOwnerReferences(){init();return index.active.map(readRow).filter(row=>row.custodyReleasePending||row.closureConfirmed!==true&&(row.hostExecution||row.executionStarted||row.preparationStartedAt)).map(row=>({attemptId:row.id,sourceCommit:row.sourceCommit,configRevision:row.configRevision,kind:row.hostExecution?'physical-host':'external',reference:{receiptId:row.id,parentCustodyReference:row.parentCustodyReference,request:copy(row.request),verified:copy(row.verified),authorization:Object.fromEntries(Object.entries(authorization(row.authorizationId,true)).filter(([key])=>key!=='revokedAt')),...(row.task?{task:copy(row.task)}:{}),...(row.hostExecution?{hostExecution:copy(row.hostExecution)}:{}),...(row.attemptDirectory?{attemptDirectory:row.attemptDirectory}:{}),token:row.token,heldUnknown:row.status==='interrupted'}}));}
+  function reattachControllerCustody(handles){
+    if(!Array.isArray(handles)||handles.length>64)throw Error('Bounded parent custody handles required');
+    const pending=[];for(const owner of controllerOwnerReferences()){
+      if(owner.kind!=='external'||!owner.reference.parentCustodyReference)continue;
+      const handle=handles.find(item=>item.attemptId===owner.attemptId&&item.parentCustodyReference===owner.reference.parentCustodyReference);
+      if(!handle||typeof handle.close!=='function')throw Error('Original parent native lease could not be reattached');pending.push([owner.attemptId,handle]);
+    }
+    for(const [id,handle] of pending)held.set(id,handle);
+  }
+  function detachForControllerHandoff(){held.clear();}
+  return {...hostQueue,controllerOwnerReferences,reattachControllerCustody,detachForControllerHandoff,setNativeBinding,getNativeBinding,createNativeAuthorization,revokeNativeAuthorization,getNativeAuthorization:id=>copy(authorization(id,true)),admitExternalNode,getExternalNodeReceipt,getExternalNodeLog,tick,close};
 }
 module.exports={createExternalNodeService};

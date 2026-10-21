@@ -24,12 +24,15 @@ export type PhysicalHostPipelineCommand={receiptId:string;admissionSha256:string
 export type PhysicalHostPipelineExchangeInput={version:1;owner:PhysicalHostPipelineOwner;leaseId:string} & ({action:'poll'}|{action:'claim';receiptId:string;admissionSha256:string}|{action:'observe';receiptId:string;admissionSha256:string;receipt:NativePipelineReceipt;log:PipelineLogSnapshot});
 export type PhysicalHostPipelineExchangeResult={version:1;leaseId:string} & ({action:'poll';command:PhysicalHostPipelineCommand|null}|{action:'claim'|'observe';receiptId:string;admissionSha256:string;accepted:boolean});
 export type PhysicalHostPipelineCertificate={version:1;owner:PhysicalHostPipelineOwner;certificateSha256:string;committedAt:string};
+export type ControllerOwnerReference={kind:'source'|'command'|'agent'|'remote'|'external'|'physical-host';pipelineId?:string;runId?:string;attemptId:string;sourceCommit:string;configRevision:string;reference:Record<string,unknown>};
+export type ControllerOwnershipProof={ownersSha256:string;proofSha256:string;custodyHandles?:{attemptId:string;parentCustodyReference:string;close():void;revalidate?:()=>Promise<boolean>|boolean}[]};
 export type DevicePipelineServiceOptions = {
   stateRoot?:string;
+  controllerOwnershipTransfer?:(input:{phase:'prepare'|'resume';owners:ControllerOwnerReference[];ownersSha256:string})=>Promise<ControllerOwnershipProof>;
   hostProtocol?:{parseInput(input:unknown):PhysicalHostPipelineExchangeInput;parseOwner(input:unknown):PhysicalHostPipelineOwner;parseObservation(input:unknown,command:PhysicalHostPipelineCommand):{receipt:NativePipelineReceipt;log:PipelineLogSnapshot}};
   physicalHostCertificateVerifier?:(input:unknown)=>Promise<{verified:true;owner:PhysicalHostPipelineOwner;certificateSha256:string}>;
 
-  externalAdmissionPolicy?:(context:NativePipelineAdmissionContext)=>Promise<{allowed:boolean;reason?:string;close?:()=>void;revalidate?:()=>Promise<boolean>|boolean;nativeEnvironment?:Record<string,string>;physicalHostOwner?:PhysicalHostPipelineOwner}>|{allowed:boolean;reason?:string;close?:()=>void;revalidate?:()=>Promise<boolean>|boolean;nativeEnvironment?:Record<string,string>;physicalHostOwner?:PhysicalHostPipelineOwner};
+  externalAdmissionPolicy?:(context:NativePipelineAdmissionContext)=>Promise<{allowed:boolean;reason?:string;close?:()=>void;revalidate?:()=>Promise<boolean>|boolean;nativeEnvironment?:Record<string,string>;physicalHostOwner?:PhysicalHostPipelineOwner;parentCustodyReference?:string}>|{allowed:boolean;reason?:string;close?:()=>void;revalidate?:()=>Promise<boolean>|boolean;nativeEnvironment?:Record<string,string>;physicalHostOwner?:PhysicalHostPipelineOwner;parentCustodyReference?:string};
   legacyLogReader?:(reference:{pipelineId:string;runId:string;attemptId:string;targetId:string})=>Promise<unknown|null>;
   onError?:(error:unknown)=>void;
   nodeEnvironment?:(input:{pipeline:DevicePipeline;run:DevicePipelineRun;node:PipelineNode})=>Promise<Partial<Record<'AGLIT_PACKAGE_CD_SOURCE_COMMIT'|'AGLIT_PACKAGE_CD_STATE_DIRECTORY'|'AGLIT_PACKAGE_CD_NATIVE_BUILD_INPUT'|'AGLIT_DEPLOY_CONFIG_ROOT'|'AGLIT_PIPELINE_RUNNER_CONFIG',string>>>|Partial<Record<'AGLIT_PACKAGE_CD_SOURCE_COMMIT'|'AGLIT_PACKAGE_CD_STATE_DIRECTORY'|'AGLIT_PACKAGE_CD_NATIVE_BUILD_INPUT'|'AGLIT_DEPLOY_CONFIG_ROOT'|'AGLIT_PIPELINE_RUNNER_CONFIG',string>>;
@@ -41,7 +44,8 @@ export type DevicePipelineServiceOptions = {
 export type PipelineControllerHandoff={version:1;drainId:string;stateSha256:string;closedAt:string};
 export interface DevicePipelineService {
   beginControllerDrain():Promise<{drainId:string;requestedAt:string;closedAt?:string}>;
-  inspectControllerDrain():Promise<{drainId:string|null;requestedAt:string|null;stateSha256:string;ready:boolean;operationInFlight:boolean;owners:{pipelineId?:string;runId?:string;attemptId?:string;kind:string;reason:string}[];pendingRuns:number}>;
+  cancelControllerDrain(drainId:string):Promise<{stateSha256:string}>;
+  inspectControllerDrain():Promise<{drainId:string|null;requestedAt:string|null;stateSha256:string;ownersSha256:string;transferProofSha256?:string;ready:boolean;operationInFlight:boolean;owners:ControllerOwnerReference[];ownerCount:number;transferError?:string;pendingRuns:number}>;
   getControllerStateRevision():Promise<{stateSha256:string}>;
   closeControllerForHandoff():Promise<PipelineControllerHandoff>;
   resumeControllerAfterHandoff(receipt:PipelineControllerHandoff):Promise<{stateSha256:string;previousStateSha256:string}>;
