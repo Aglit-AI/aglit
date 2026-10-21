@@ -503,4 +503,32 @@ if (process.platform === 'win32' && process.env.AGLIT_GITHUB_RELEASE === '1' && 
   config.afterPack = async context => { resources.verifyInputs(); await after(context); resources.verifyCopied(context); resources.verifyInputs(); };
 }
 
+
+// Public ARM64 builds use the same native target closure as the guest archive.
+// These Intel-only inputs are never loaded by the ARM64 runtime. Keep exclusions
+// in the first string set; later file mappings normalize ahead of that set.
+if (process.platform === 'darwin' && process.arch === 'arm64' && process.env.AGLIT_GITHUB_RELEASE === '1' && process.env.AGLIT_GITHUB_RELEASE_PACKAGE === 'desktop-app') {
+  const unusedTargetRoots = [
+    'node_modules/onnxruntime-node/bin/napi-v3/darwin/x64',
+    'node_modules/@qwen-code/qwen-code/vendor/ripgrep/x64-darwin',
+  ];
+  const firstMapping = config.files.findIndex(entry => typeof entry !== 'string');
+  config.files.splice(firstMapping < 0 ? config.files.length : firstMapping, 0,
+    ...unusedTargetRoots.map(root => '!**/' + root + '{,/**}'));
+  if (config.afterPack !== './scripts/after-pack.js') throw Error('Canonical Mac Desktop packaging hook required');
+  const after = require('./scripts/after-pack.js');
+  config.afterPack = async context => {
+    await after(context);
+    const fs = require('node:fs');
+    const resources = path.join(context.appOutDir, context.packager.appInfo.productFilename + '.app', 'Contents/Resources');
+    const entries = require('@electron/asar').listPackage(path.join(resources, 'app.asar'));
+    for (const root of unusedTargetRoots) {
+      if (fs.existsSync(path.join(resources, 'app.asar.unpacked', root)) || entries.some(entry => {
+        const name = entry.replace(/^\/+/, '');
+        return name === root || name.startsWith(root + '/');
+      })) throw Error('Non-target native dependency was packaged');
+    }
+  };
+}
+
 module.exports = config;
