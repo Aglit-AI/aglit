@@ -14,10 +14,44 @@ export const nativePreparationChildrenClosed=():boolean=>nativeChildren.size===0
 
 export type PublicDesktopUpdate = {archivePath:string;receipt:ReleaseReceipt};
 export type PublicDesktopBuild = {appPath:string;sourceCommit:string;version:string;fingerprint:string;archiveSha256:string};
+export type PublicDesktopStageCustody = {directory:string;directoryIdentity:string;parent:string;parentIdentity:string;payloadRoot:string;payloadIdentity:string;unpublishedRetirementAllowed:boolean};
+const stageIdentity=(s:fs.BigIntStats):string=>[s.dev,s.ino,s.uid,s.gid,s.mode,s.birthtimeNs].join(':');
+
+/** Only the fixed worker/main pair can hand back this fresh preparation. This
+ * is never a scanner or authority for historical update directories. */
+export function discardPublicDesktopPreparationNative(stage:PublicDesktopStageCustody,profileRoot:string,consumed:boolean):void {
+  if(isMainThread||!nativePreparationChildrenClosed()||typeof consumed!=='boolean'||!stage||
+      Object.keys(stage).sort().join(',')!=='directory,directoryIdentity,parent,parentIdentity,payloadIdentity,payloadRoot,unpublishedRetirementAllowed'||typeof stage.unpublishedRetirementAllowed!=='boolean')throw Error('Original unpublished preparation required');
+  const canonical=(value:string)=>process.platform==='win32'?value.toLowerCase():value;
+  const parent=path.resolve(profileRoot,'deploy','managed-updates'),directory=path.resolve(stage.directory),payload=path.resolve(stage.payloadRoot);
+  if(stage.parent!==parent||path.dirname(directory)!==parent||!/^native-activation-[A-Za-z0-9]{6}$/.test(path.basename(directory))||
+      (!canonical(payload).startsWith(canonical(path.join(directory,'app'))+path.sep)&&canonical(payload)!==canonical(path.join(directory,'app'))))throw Error('Original preparation path changed');
+  const inspectedParent=fs.lstatSync(parent,{bigint:true}),inspected=fs.lstatSync(directory,{bigint:true});
+  if(!inspectedParent.isDirectory()||inspectedParent.isSymbolicLink()||!inspected.isDirectory()||inspected.isSymbolicLink()||
+      stageIdentity(inspectedParent)!==stage.parentIdentity||stageIdentity(inspected)!==stage.directoryIdentity||
+      canonical(fs.realpathSync(parent))!==canonical(parent)||canonical(fs.realpathSync(directory))!==canonical(directory))throw Error('Original preparation custody changed');
+  const diskFs:typeof fs=process.versions.electron?require('original-fs'):fs;
+  if(!consumed){
+    if(!stage.unpublishedRetirementAllowed)throw Error('Unknown copied ZIP remains protected');
+    const payloadStat=fs.lstatSync(payload,{bigint:true});
+    if(!payloadStat.isDirectory()||payloadStat.isSymbolicLink()||stageIdentity(payloadStat)!==stage.payloadIdentity||canonical(fs.realpathSync(payload))!==canonical(payload))throw Error('Unpublished preparation payload changed');
+    // This source-owned preparation has never been launched. The supervisor
+    // runs only its distinct generation/canonical destination after handoff.
+    diskFs.rmSync(directory,{recursive:true,force:false});
+  }else{
+    // Successful consumption moved the original payload. Only empty wrappers
+    // can be retired here; a recreated or unknown source is never removed.
+    let wrapper=path.dirname(payload);
+    while(wrapper!==directory&&canonical(wrapper).startsWith(canonical(directory)+path.sep)){
+      diskFs.rmdirSync(wrapper);wrapper=path.dirname(wrapper);
+    }
+    diskFs.rmdirSync(directory);
+  }
+}
 
 /** Native supervisor only. Re-read the actual public receipt and extract its exact
  * ZIP in the original profile; caller-supplied app paths are never admission. */
-export async function preparePublicDesktopActivationNative(input:PublicDesktopUpdate,profileRoot:string,repositoryExpected:string,signal:AbortSignal,cancelled:Int32Array):Promise<PublicDesktopBuild> {
+export async function preparePublicDesktopActivationNative(input:PublicDesktopUpdate,profileRoot:string,repositoryExpected:string,signal:AbortSignal,cancelled:Int32Array):Promise<PublicDesktopBuild&{stageCustody:PublicDesktopStageCustody}> {
   if(isMainThread)throw Error('Native artifact preparation requires the fixed worker');
   const assertRunning=()=>{if(Atomics.load(cancelled,0)!==0)throw Error('Native preparation cancelled');signal.throwIfAborted();};
   assertRunning();
@@ -35,11 +69,13 @@ export async function preparePublicDesktopActivationNative(input:PublicDesktopUp
   if(!canonical(archive).startsWith(canonical(admitted)+path.sep)||canonical(fs.realpathSync(archive))!==canonical(archive))throw Error('Public ZIP must remain in the original profile');
   const asset=receipt.assets[platform==='mac'?1:2];
   const stat=fs.lstatSync(archive);if(!stat.isFile()||stat.isSymbolicLink()||stat.nlink!==1||stat.size!==asset.size)throw Error('Actual public ZIP required');
+  const originalStageParent=fs.lstatSync(admitted,{bigint:true});
   const directory=fs.mkdtempSync(path.join(admitted,'native-activation-')),zip=path.join(directory,'release.zip'),extracted=path.join(directory,'app');
+  const originalStageIdentity=stageIdentity(fs.lstatSync(directory,{bigint:true}));
   const identity=(s:fs.Stats)=>[s.dev,s.ino,s.uid,s.gid,s.mode,s.nlink,s.size,s.birthtimeMs,s.mtimeMs,s.ctimeMs].join(':');
   const parentIdentity=(s:fs.Stats)=>[s.dev,s.ino,s.uid,s.gid,s.mode,s.birthtimeMs].join(':');
   const ownedDirectory=fs.lstatSync(directory);
-  let fd:number|undefined,copiedZip:fs.Stats|undefined,returnedApp=false,cleanupDeferred=false;
+  let fd:number|undefined,copiedZip:fs.Stats|undefined,returnedApp=false,cleanupDeferred=false,returnedStage:PublicDesktopStageCustody|undefined;
   try {
     assertRunning();
     // Establish custody before copying, including partial writes on a full disk.
@@ -89,7 +125,10 @@ export async function preparePublicDesktopActivationNative(input:PublicDesktopUp
   }
   assertRunning();const info=JSON.parse(fs.readFileSync(path.join(appPath,...(platform==='mac'?['Contents','Resources']:['resources']),'app.asar.unpacked','dist-electron','desktop-app','build-info.json'),'utf8'));
   if(info.gitCommit!==receipt.sourceCommit||info.version!==receipt.version||info.dirty!==false||!/^[a-f0-9]{64}$/.test(info.fingerprint))throw Error('Exact public staged build identity required');
-  const result={appPath:platform==='win'?path.join(appPath,'Aglit AI.exe'):appPath,sourceCommit:info.gitCommit,version:info.version,fingerprint:info.fingerprint,archiveSha256:asset.sha256};
+  const payloadStat=fs.lstatSync(appPath,{bigint:true}),parentStat=fs.lstatSync(admitted,{bigint:true}),stageStat=fs.lstatSync(directory,{bigint:true});
+  if(!payloadStat.isDirectory()||payloadStat.isSymbolicLink()||!parentStat.isDirectory()||parentStat.isSymbolicLink()||!stageStat.isDirectory()||stageStat.isSymbolicLink()||stageIdentity(stageStat)!==originalStageIdentity||stageIdentity(parentStat)!==stageIdentity(originalStageParent)||canonical(fs.realpathSync(appPath))!==canonical(appPath))throw Error('Original prepared public payload required');
+  const stageCustody={directory,directoryIdentity:stageIdentity(stageStat),parent:admitted,parentIdentity:stageIdentity(parentStat),payloadRoot:appPath,payloadIdentity:stageIdentity(payloadStat),unpublishedRetirementAllowed:true};returnedStage=stageCustody;
+  const result={appPath:platform==='win'?path.join(appPath,'Aglit AI.exe'):appPath,sourceCommit:info.gitCommit,version:info.version,fingerprint:info.fingerprint,archiveSha256:asset.sha256,stageCustody};
   returnedApp=true;return result;
   } finally {
     // The original verified ZIP stays available as the delta baseline. Retire
@@ -105,6 +144,7 @@ export async function preparePublicDesktopActivationNative(input:PublicDesktopUp
         if(fs.fstatSync(fd).nlink!==0)throw Error('Copied public ZIP removal unconfirmed');
       } catch {
         cleanupDeferred=true;
+        if(returnedStage)returnedStage.unpublishedRetirementAllowed=false;
         // Unknown/replaced copies stay retained; cleanup never changes a known
         // successful native preparation into an uncertain activation retry.
         console.warn('[AutoUpdater] Temporary copied ZIP cleanup deferred.');

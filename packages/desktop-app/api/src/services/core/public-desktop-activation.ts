@@ -1,5 +1,5 @@
 import fs from 'node:fs/promises';
-import { constants, type Stats } from 'node:fs';
+import { constants, type Stats, type BigIntStats } from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import { Worker } from 'node:worker_threads';
@@ -14,6 +14,10 @@ const selectedRepository = createPublicReleaseSelection('desktop-app', process.e
 
 export type PublicDesktopUpdate = { archivePath: string; receipt: ReleaseReceipt };
 export type PublicDesktopBuild = { appPath: string; sourceCommit: string; version: string; fingerprint: string; archiveSha256: string };
+type PublicDesktopStageCustody = {directory:string;directoryIdentity:string;parent:string;parentIdentity:string;payloadRoot:string;payloadIdentity:string;unpublishedRetirementAllowed:boolean};
+type PreparedStage = {custody:PublicDesktopStageCustody;profileRoot:string;state:'available'|'consuming'|'consumed'};
+const preparedStages=new WeakMap<PublicDesktopBuild,PreparedStage>();
+const stageIdentity=(s:BigIntStats):string=>[s.dev,s.ino,s.uid,s.gid,s.mode,s.birthtimeNs].join(':');
 type Preparation = { worker: Worker; cancelled: Int32Array; promise: Promise<unknown> };
 let preparation: Preparation | undefined;
 let preparationRequests = 0;
@@ -72,17 +76,58 @@ export async function preparePublicDesktopActivation(input: PublicDesktopUpdate,
   if (!canonical(archive).startsWith(canonical(admitted) + path.sep) ||
       canonical(await fs.realpath(archive)) !== canonical(archive)) throw Error('Public ZIP must remain in the original profile');
 
-  return runPreparation({ mode: 'update', update: { archivePath: archive, receipt }, profileRoot, repository }, message => {
+  let pendingBuild:PublicDesktopBuild|undefined;
+  try{return await runPreparation({ mode: 'update', update: { archivePath: archive, receipt }, profileRoot, repository }, message => {
     if (!message || typeof message !== 'object' || Array.isArray(message)) throw Error('Invalid worker result');
     const value = message as Record<string, unknown>;
-    if (Object.keys(value).sort().join(',') !== 'appPath,archiveSha256,fingerprint,sourceCommit,version' ||
+    if (Object.keys(value).sort().join(',') !== 'appPath,archiveSha256,fingerprint,sourceCommit,stageCustody,version' ||
         typeof value.appPath !== 'string' || !path.isAbsolute(value.appPath) ||
         !canonical(value.appPath).startsWith(canonical(admitted) + path.sep + 'native-activation-') ||
         value.sourceCommit !== receipt.sourceCommit || value.version !== receipt.version ||
         value.archiveSha256 !== receipt.assets[platform === 'mac' ? 1 : 2].sha256 ||
         typeof value.fingerprint !== 'string' || !/^[a-f0-9]{64}$/.test(value.fingerprint)) throw Error('Invalid worker result');
-    return value as PublicDesktopBuild;
-  });
+    const stage=value.stageCustody as PublicDesktopStageCustody;
+    if(!stage||Object.keys(stage).sort().join(',')!=='directory,directoryIdentity,parent,parentIdentity,payloadIdentity,payloadRoot,unpublishedRetirementAllowed'||
+        Object.entries(stage).some(([key,field])=>typeof field!==(key==='unpublishedRetirementAllowed'?'boolean':'string'))||stage.parent!==admitted||path.dirname(stage.directory)!==admitted||
+        !/^native-activation-[A-Za-z0-9]{6}$/.test(path.basename(stage.directory))||
+        (!canonical(stage.payloadRoot).startsWith(canonical(path.join(stage.directory,'app'))+path.sep)&&canonical(stage.payloadRoot)!==canonical(path.join(stage.directory,'app')))||
+        canonical(platform==='mac'?stage.payloadRoot:path.join(stage.payloadRoot,'Aglit AI.exe'))!==canonical(value.appPath as string)||
+        [stage.directoryIdentity,stage.parentIdentity,stage.payloadIdentity].some(stamp=>!/^\d+(?::\d+){5}$/.test(stamp)))throw Error('Original native preparation custody required');
+    const build={appPath:value.appPath as string,sourceCommit:value.sourceCommit as string,version:value.version as string,fingerprint:value.fingerprint as string,archiveSha256:value.archiveSha256 as string};
+    preparedStages.set(build,{custody:stage,profileRoot,state:'available'});pendingBuild=build;
+    return build;
+  });}catch(error){if(pendingBuild)await discardPublicDesktopActivation(pendingBuild);throw error;}
+}
+
+/** Consume only the actual fresh fixed-worker result, before any generation is
+ * launched. HTTP fields and historical directories cannot create this owner. */
+export async function consumePublicDesktopActivation(build:PublicDesktopBuild,consume:(payloadRoot:string)=>Promise<void>):Promise<void>{
+  const prepared=preparedStages.get(build);
+  if(!prepared||prepared.state!=='available')throw Error('Original prepared public activation required');
+  prepared.state='consuming';
+  const canonical=(value:string)=>process.platform==='win32'?value.toLowerCase():value;
+  const stage=prepared.custody;
+  try{
+  for(const [name,expected]of [[stage.parent,stage.parentIdentity],[stage.directory,stage.directoryIdentity],[stage.payloadRoot,stage.payloadIdentity]]as const){
+    const stat=await fs.lstat(name,{bigint:true});
+    if(!stat.isDirectory()||stat.isSymbolicLink()||stageIdentity(stat)!==expected||canonical(await fs.realpath(name))!==canonical(name))throw Error('Prepared public activation custody changed');
+  }
+  await consume(stage.payloadRoot);prepared.state='consumed';}
+  catch(error){prepared.state='available';throw error;}
+}
+
+/** Request-local finally only, after consumer I/O closes. The fixed worker
+ * handles its own fresh unlaunched stage; it never selects a generation/App. */
+export async function discardPublicDesktopActivation(build:PublicDesktopBuild):Promise<void>{
+  const prepared=preparedStages.get(build);
+  if(!prepared||prepared.state==='consuming')return;
+  try{
+    await runPreparation({mode:'discard-preparation',profileRoot:prepared.profileRoot,repository:selectedRepository(),stage:prepared.custody,consumed:prepared.state==='consumed'},message=>{
+      if(!message||typeof message!=='object'||Object.keys(message).join(',')!=='discarded'||(message as {discarded?:unknown}).discarded!==true)throw Error('Original preparation cleanup unavailable');
+      return true;
+    });
+    preparedStages.delete(build);
+  }catch{console.warn('[AutoUpdater] Prepared native stage cleanup deferred.');}
 }
 
 export async function qualifyInitialWindowsDesktopBaseline(profileRoot: string, expected: { sourceCommit: string; fingerprint: string }): Promise<void> {
