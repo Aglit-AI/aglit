@@ -14,13 +14,43 @@ original build receipt SHA-256 and its three exact asset rows. It grants no
 identity, GitHub permission, inspection result or gate change. There is no source
 command that creates an approval automatically.
 
-The normal package deploy/verify command reads this record only for an original
-`unsigned-build-only` build, holds the original receipt and actual asset files,
-and rechecks their custody. It then selects the existing explicit public policy
+The normal package deploy/verify command admits this exact record only for an
+original `unsigned-build-only` build when no continuous policy is configured.
+It holds the original receipt and actual asset files and rechecks their custody.
+It then selects the existing explicit public policy
 `unsigned-user-accepted` for that operation. The original receipt and asset bytes
 stay unchanged; no rebuild or receipt relabel occurs. Canary and stable approval
 records are separate. Signed and already explicitly accepted legacy builds retain
 their existing policy semantics.
+
+## Separate continuous policy
+
+For explicitly authorized unattended Windows releases, the native owner may
+separately configure the protected fixed file
+`.deploy-state/windows-publication-policy.json` using
+`package-windows-publication-policy.schema.json`. This is a standing decision,
+not a claim that a human reviewed every future build. It names one package,
+platform `win`, the exact canonical checkout `sourceRoot`, the actual frozen
+`nativeBuildInputSha256`, the allowed `canary`/`stable` channel subset, and
+`unsigned-user-accepted`. Duplicate keys, unknown fields and duplicate channels
+are rejected. This change creates no policy file or automatic approval command.
+
+The selected original receipt must still say `unsigned-build-only`. Its fixed
+private `windows-native-inputs-<build-receipt-sha256>.json` producer seal must
+match the package, source, original receipt hash and allowed native input hash.
+A manual build without that seal, another checkout or another descriptor is
+not admitted by this policy. The policy, seal, original receipt, parents and
+three real assets participate in the existing held-descriptor/recheck/close
+lifecycle. Their bytes must remain unchanged for the command.
+
+An existing continuous policy takes precedence: invalid bytes, missing seals
+or an excluded channel fail closed without falling back to an exact approval.
+If the continuous file is absent, the existing exact per-channel approval path
+is unchanged while it remains absent; a policy appearing during that command
+fails its next custody check. Signed defaults and the native input descriptor's
+build-only semantics are unchanged. Neither policy route rewrites the original receipt or
+creates a per-build human approval record. Both leave actual native inspection,
+source freshness, GitHub authority, channel gates and real cohort QA mandatory.
 
 Public `github-package-release.cjs` supports only `signed` or the explicit
 `unsigned-user-accepted` policy. Pipeline performs native Authenticode, ZIP/NSIS
