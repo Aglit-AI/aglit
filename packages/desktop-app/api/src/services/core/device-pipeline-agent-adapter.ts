@@ -88,7 +88,7 @@ export function createDevicePipelineAgentAdapter(dependencies: DependencyContain
       let status:string=run.state;
       if(['succeeded','failed','cancelled'].includes(run.state)){
         const detail=await tasks.getTaskRunDetail(reference.taskId,reference.runId);
-        if(!detail||detail.run.id!==reference.runId||detail.run.taskId!==reference.taskId||!reference.agentId||!detail.run.finishedAt){status='running';}
+        if(!run.finishedAt||!detail||detail.run.id!==reference.runId||detail.run.taskId!==reference.taskId||!reference.agentId||!detail.run.finishedAt){status='running';}
         else{
           const activity=await readTaskRunActivity({taskId:reference.taskId,agentId:reference.agentId,
             sessionId:typeof detail.run.chatSessionId==='string'?detail.run.chatSessionId:undefined,startedAt:detail.run.startedAt,finishedAt:detail.run.finishedAt,
@@ -100,7 +100,7 @@ export function createDevicePipelineAgentAdapter(dependencies: DependencyContain
       task.status=status;
       const completedAt = run.finishedAt ? new Date(run.finishedAt).toISOString() : undefined;
       return {
-        status, task, ...(completedAt && status!=='running' ? { completedAt } : {}),
+        status, task,closureConfirmed:['succeeded','failed','cancelled'].includes(status), ...(completedAt && status!=='running' ? { completedAt } : {}),
         log: `Agent task: ${task.taskId}\nRun: ${task.runId}\n${task.sessionId ? `Session: ${task.sessionId}\n` : ''}Workflow status: ${status}\nDurable run status: ${run.state}\n${status!==run.state?'Waiting for canonical task outcome and provider closure evidence.\n':''}${run.waitReason ? `Waiting: ${run.waitReason}\n` : ''}`,
         ...(run.state === 'failed' || run.state === 'cancelled' ? { error: `Agent task run ${run.state}` } : {}),
       };

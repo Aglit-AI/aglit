@@ -5,8 +5,10 @@ const os = require('node:os');
 const crypto = require('node:crypto');
 const {execFile, spawn} = require('node:child_process');
 const {promisify} = require('node:util');
+const {StringDecoder} = require('node:string_decoder');
 const exec = promisify(execFile);
 const {compilePipelineConfig} = require('./pipeline-config.cjs');
+const nativeStorage = require('../scripts/package-cd-storage.cjs');
 const MAX_REPOSITORIES = 64, MAX_PIPELINES = 512, MAX_HISTORY = 1000;
 const terminal = new Set(['succeeded','failed','interrupted','superseded']);
 const now = () => new Date().toISOString();
@@ -122,9 +124,41 @@ function createDevicePipelineService(options = {}) {
   function getRunRecord(pipelineId,runId) { const value = read(runPath(pipelineId,runId),null); if (!value || value.pipelineId !== pipelineId) throw Error('Pipeline run not found'); return value; }
   const saveRun = run => atomic(runPath(run.pipelineId,run.id),run);
   const repositoryPath = record => path.join(stateRoot,'repositories',record.id + '.git');
+  const preparationFile=(command,args,cwd)=>path.join(stateRoot,'preparations',digest(JSON.stringify({command,args,cwd}))+'.json');
+  function assertPreparationClosed(command,args,cwd){const previous=read(preparationFile(command,args,cwd),null);
+    if(previous&&['running','interrupted'].includes(previous.status))throw Object.assign(Error('Unresolved source preparation preserved; inspect the original admission before retry'),{nativeClosureUnconfirmed:true});return previous;}
+  async function prepareCommand(command,args,{cwd,environment=process.env,maxBuffer=1024*1024}={}){
+    const id=digest(JSON.stringify({command,args,cwd})),file=preparationFile(command,args,cwd);
+    assertPreparationClosed(command,args,cwd);
+    const receipt={id,status:'running',startedAt:now()};atomic(file,receipt);
+    let stdout='',bytes=0,overflow=false,supervisionStarted=false;const decoder=new StringDecoder('utf8');
+    try{
+      // Keep the same guest/original-host floor, pressure watcher, process-group
+      // custody and closure proof as native package commands. A helper/Git exit
+      // without proven closure cannot silently launch another source mutation.
+      const config=nativeStorage.configuration(cwd,stateRoot);
+      supervisionStarted=true;
+      await nativeStorage.run(command,args,{cwd,env:environment,stdio:'inherit',shell:false,windowsHide:true},config,undefined,
+        (stream,data)=>{if(stream==='stdout'){bytes+=data.length;if(bytes>maxBuffer)overflow=true;else stdout+=decoder.write(data);}},false);
+      if(!overflow)stdout+=decoder.end();
+      atomic(file,{...receipt,status:'succeeded',completedAt:now()});
+      if(overflow)throw Error('Source preparation output exceeds its bounded receipt limit');
+      return {stdout};
+    }catch(error){
+      const closed=!supervisionStarted||error.packageCommandClosed===true||error.packageCommandStarted===false;
+      const status=error.nativeClosureUnconfirmed?'interrupted':closed?'failed':'interrupted';
+      // A completed output-limit failure is still a closed source operation.
+      const current=read(file,null);if(current?.status!=='succeeded')atomic(file,{...receipt,status,completedAt:now()});
+      throw error;
+    }
+  }
   async function git(record,args, extra = {}) {
-    return (await exec('git',['-c','core.hooksPath=/dev/null',...(record.directory?['-C',record.directory]:['--git-dir',repositoryPath(record)]),...args],{
-      timeout:120000,maxBuffer:8*1024*1024, env:{...process.env,GIT_TERMINAL_PROMPT:'0',GIT_SSH_COMMAND:'ssh -o BatchMode=yes -o ConnectTimeout=15'},...extra,
+    const command=['-c','core.hooksPath=/dev/null',...(record.directory?['-C',record.directory]:['--git-dir',repositoryPath(record)]),...args];
+    const environment={...process.env,GIT_TERMINAL_PROMPT:'0',GIT_SSH_COMMAND:'ssh -o BatchMode=yes -o ConnectTimeout=15'};
+    // Blob reads/diffs in a filtered clone may perform lazy fetches too.
+    if(['fetch','worktree','config','show','diff'].includes(args[0]))return (await prepareCommand('git',command,{cwd:record.directory||repositoryPath(record),environment,maxBuffer:extra.maxBuffer||8*1024*1024})).stdout;
+    return (await exec('git',command,{
+      timeout:120000,maxBuffer:8*1024*1024,env:environment,...extra,
     })).stdout;
   }
   async function source(record,file,commit) {
@@ -246,10 +280,13 @@ function createDevicePipelineService(options = {}) {
       if (typeof name!=='string' || !name.trim() || name.length>160 || /[\x00-\x1f]/.test(name)) throw Error('Invalid repository name');
       const record={id,repositoryUrl:url,branch:requestedBranch||'',name,createdAt:now(),updatedAt:now(),pipelineIds:[],configurationErrors:[]};
       const destination=repositoryPath(record);
+      const cloneArgs=['-c','core.hooksPath=/dev/null','clone','--bare','--filter=blob:none','--no-tags',...(requestedBranch?['--single-branch','--branch',requestedBranch]:[]),'--',url,destination];
+      const cloneReceipt=assertPreparationClosed('git',cloneArgs,path.dirname(destination));
+      if(fs.existsSync(destination)&&!cloneReceipt)throw Error('Existing unregistered repository clone custody is unproven; preserve it for inspection');
       if (!fs.existsSync(destination)) {
         fs.mkdirSync(path.dirname(destination),{recursive:true,mode:0o700});
-        await exec('git',['-c','core.hooksPath=/dev/null','clone','--bare','--filter=blob:none','--no-tags',...(requestedBranch?['--single-branch','--branch',requestedBranch]:[]),'--',url,destination],
-          {timeout:120000,maxBuffer:2*1024*1024,env:{...process.env,GIT_TERMINAL_PROMPT:'0',GIT_SSH_COMMAND:'ssh -o BatchMode=yes -o ConnectTimeout=15'}});
+        await prepareCommand('git',cloneArgs,
+          {cwd:path.dirname(destination),maxBuffer:2*1024*1024,environment:{...process.env,GIT_TERMINAL_PROMPT:'0',GIT_SSH_COMMAND:'ssh -o BatchMode=yes -o ConnectTimeout=15'}});
       }
       if (!record.branch) record.branch=(await git(record,['symbolic-ref','--short','HEAD'])).trim();
       branchName(record.branch);
@@ -311,9 +348,9 @@ function createDevicePipelineService(options = {}) {
     const helper=[path.resolve(__dirname,'../../../scripts/dev/create-task-worktree.py'),
       path.join(__dirname,'pipeline-resources','create-task-worktree.py')].find(candidate=>fs.existsSync(candidate));
     if(record.aglitSourceProfile&&record.directory&&helper){
-      const result=await exec('python3',[helper,directory,'--repo',record.directory,'--branch','pipeline/'+identity+'-'+sourceCommit.slice(0,12),
+      const result=await prepareCommand('python3',[helper,directory,'--repo',record.directory,'--branch','pipeline/'+identity+'-'+sourceCommit.slice(0,12),
         '--base',sourceCommit,...sourcePaths.flatMap(item=>['--include',item]),
-        ...(donor?['--generated-input-donor-root',donor.root,'--generated-input-donor-source',donor.sourceCommit,'--generated-input-donor-record',donor.recordSha256]:[])],{timeout:120000,maxBuffer:1024*1024});
+        ...(donor?['--generated-input-donor-root',donor.root,'--generated-input-donor-source',donor.sourceCommit,'--generated-input-donor-record',donor.recordSha256]:[])],{cwd:record.directory,maxBuffer:1024*1024});
       ownedWorktree(directory);
       const generatedInputReuse=verifiedGeneratedReuse(JSON.parse(result.stdout),directory,sourceCommit,donor);
       atomic(receiptFile,{directory,sourceCommit,inputsSha256,generatedInputReuse,completedAt:now()});
@@ -322,7 +359,7 @@ function createDevicePipelineService(options = {}) {
     // Generic repositories receive the same order: register an empty worktree,
     // apply source-only sparse patterns, then materialize the frozen commit.
     await git(record,['worktree','add','--no-checkout','--detach',directory,sourceCommit]);
-    await exec('git',['-C',directory,'sparse-checkout','init','--no-cone'],{timeout:10000,maxBuffer:4096});
+    await prepareCommand('git',['-C',directory,'sparse-checkout','init','--no-cone'],{cwd:directory,maxBuffer:4096});
     const gitPath=(await exec('git',['-C',directory,'rev-parse','--git-path','info/sparse-checkout'],{timeout:10000,maxBuffer:4096})).stdout.trim();
     const includes=[];
     for(const item of sourcePaths){if(item==='.')includes.push('/**');else{const kind=(await git(record,['cat-file','-t',sourceCommit+':'+item])).trim();includes.push('/'+item+(kind==='tree'?'/':''));}}
@@ -330,7 +367,7 @@ function createDevicePipelineService(options = {}) {
       '!/proof/','!/.agents/proofs/','!/release-proof/','!/test-coverage-reports/','!**/coverage/','!**/node_modules/','!**/dist/',
       '!**/dist-*/','!**/.cache/','!**/.build/','!**/.env','!**/.env.*'];
     fs.writeFileSync(path.isAbsolute(gitPath)?gitPath:path.resolve(directory,gitPath),patterns.join('\n')+'\n',{mode:0o600});
-    await exec('git',['-C',directory,'reset','--hard',sourceCommit],{timeout:120000,maxBuffer:1024*1024});
+    await prepareCommand('git',['-C',directory,'reset','--hard',sourceCommit],{cwd:directory,maxBuffer:1024*1024});
     ownedWorktree(directory);
     atomic(receiptFile,{directory,sourceCommit,inputsSha256,completedAt:now()});
     return {retainedWorktree:false};
@@ -374,21 +411,21 @@ function createDevicePipelineService(options = {}) {
           if(receipt.log){const file=path.join(attemptDirectory(run,attempt),'log.json'),snapshot=read(file,{chunks:[],complete:false,truncated:false}),text=String(receipt.log).slice(0,4095);
             if(snapshot.chunks.at(-1)?.text!==text){snapshot.chunks.push({sequence:(snapshot.chunks.at(-1)?.sequence||0)+1,stream:'stdout',text});if(snapshot.chunks.length>256){snapshot.chunks.shift();snapshot.truncated=true;}}
             snapshot.complete=terminal.has(receipt.status)||receipt.status==='cancelled';atomic(file,snapshot);}
-          if (['succeeded','failed','cancelled','interrupted'].includes(receipt.status)) {command.status=attempt.status=receipt.status==='cancelled'?'failed':receipt.status;attempt.completedAt=receipt.completedAt||now();if(receipt.error)attempt.error=receipt.error;}
+          if (['succeeded','failed','cancelled','interrupted'].includes(receipt.status)) {attempt.closureConfirmed=receipt.closureConfirmed===true;command.status=attempt.status=attempt.closureConfirmed?(receipt.status==='cancelled'?'failed':receipt.status):'interrupted';attempt.completedAt=receipt.completedAt||now();if(receipt.error)attempt.error=receipt.error;}
         } catch(error) {attempt.observationError=String(error.message||error).slice(0,1000);}
       } else if (attempt.kind==='remote') {
         if(!attempt.execution){command.status=attempt.status='interrupted';attempt.completedAt=now();attempt.error='Remote admission outcome is uncertain; no command was replayed';continue;}
         if (!options.executionAdapter) continue;
         try {
           const receipt=await options.executionAdapter.poll(clone(attempt.execution));
-          if (receipt?.status && terminal.has(receipt.status)) {command.status=attempt.status=receipt.status;attempt.completedAt=receipt.completedAt||now();if(Number.isInteger(receipt.exitCode))attempt.exitCode=receipt.exitCode; if(receipt.task)attempt.task=receipt.task;}
+          if (receipt?.status && terminal.has(receipt.status)) {attempt.closureConfirmed=receipt.closureConfirmed===true;command.status=attempt.status=attempt.closureConfirmed?receipt.status:'interrupted';attempt.completedAt=receipt.completedAt||now();if(Number.isInteger(receipt.exitCode))attempt.exitCode=receipt.exitCode; if(receipt.task)attempt.task=receipt.task;}
         } catch(error) {attempt.observationError=String(error.message||error).slice(0,1000);}
       } else {
         const receipt=read(path.join(attemptDirectory(run,attempt),'receipt.json'),null);
         if (receipt && receipt.token!==attempt.token) {command.status=attempt.status='interrupted';attempt.error='Command receipt ownership mismatch';continue;}
         if(receipt?.status==='waiting'){command.status='pending';command.attempts.pop();command.waitReason=receipt.error;command.capacityRetryAt=Date.now()+30000;
           command.capacityWait={observations:(command.capacityWait?.observations||0)+1,lastObservedAt:receipt.completedAt,reason:receipt.capacityReason};}
-        else if (receipt && terminal.has(receipt.status)) { command.status=attempt.status=receipt.status;attempt.completedAt=receipt.completedAt;
+        else if (receipt && terminal.has(receipt.status)) {attempt.closureConfirmed=receipt.closureConfirmed===true;command.status=attempt.status=attempt.closureConfirmed?receipt.status:'interrupted';attempt.completedAt=receipt.completedAt;
           if(Number.isInteger(receipt.exitCode))attempt.exitCode=receipt.exitCode;if(receipt.error)attempt.error=receipt.error;
         } else if (!alive(receipt?.supervisorPid || attempt.supervisorPid)) {
           // Uncertain commands are visible and require a deliberate new run.
@@ -419,6 +456,7 @@ function createDevicePipelineService(options = {}) {
     const nodeCache=node.branch?path.join(run.cacheDirectory,'branches',node.branch):run.cacheDirectory;
     const context={pipelineId:run.pipelineId,runId:run.id,commandId:node.key,sourceCommit:run.sourceCommit,configRevision:run.configRevision,
       node:clone(node),cwd:path.resolve(buildDirectory,run.packagePath),cacheDirectory:nodeCache,buildDirectory};
+    let admissionStarted=false;
     try {
       if(attempt.kind!=='remote'){
         const actual=(await exec('git',['-C',buildDirectory,'rev-parse','HEAD'],{timeout:10000,maxBuffer:1024})).stdout.trim();
@@ -427,8 +465,10 @@ function createDevicePipelineService(options = {}) {
           if(manifest.scripts?.[node.command]!==run.scriptDefinitions[node.command])throw Error('Admitted package script changed; select the new repository commit in a new run');}
       }
       if (attempt.kind==='agent') {
+        admissionStarted=true;
         attempt.task=await options.agentAdapter.start({...context,instruction:node.agent,admissionKey:attempt.id});saveRun(run);
       } else if(attempt.kind==='remote') {
+        admissionStarted=true;
         attempt.execution=await options.executionAdapter.start({...context,repository:clone(repo(run.repositoryId)),admissionKey:attempt.id});saveRun(run);
       } else {
         const nativeEnvironment=options.nodeEnvironment?await options.nodeEnvironment({pipeline:safePublicPipeline(pipeline(run.pipelineId)),run:publicRun(run),node:clone(node)}):{};
@@ -442,19 +482,24 @@ function createDevicePipelineService(options = {}) {
         atomic(launchPath,{token:attempt.token,script:node.command,cwd:context.cwd,cacheDirectory:context.cacheDirectory,
           buildDirectory:context.buildDirectory,nativeEnvironment,stateDirectory:stateRoot,runId:run.id,sourceCommit:run.sourceCommit,configRevision:run.configRevision,logPath:path.join(directory,'log.json'),receiptPath:path.join(directory,'receipt.json')});
         saveRun(run);
+        admissionStarted=true;
         const child=spawn(process.execPath,[supervisorPath(),launchPath],{cwd:buildDirectory,detached:true,stdio:'ignore',windowsHide:true,
           env:{...process.env,ELECTRON_RUN_AS_NODE:'1'}});
         await new Promise((resolve,reject)=>{child.once('spawn',resolve);child.once('error',reject);});
         attempt.supervisorPid=child.pid;child.unref();saveRun(run);
       }
-    } catch(error) { command.status=attempt.status='interrupted';attempt.completedAt=now();attempt.error=String(error.message||error).slice(0,1000);saveRun(run); }
+    } catch(error) { command.status=attempt.status='interrupted';attempt.closureConfirmed=!admissionStarted;attempt.completedAt=now();attempt.error=String(error.message||error).slice(0,1000);saveRun(run); }
   }
   async function advance(value) {
     if(!value.activeRunId)return;
     const run=getRunRecord(value.id,value.activeRunId);
     await reconcile(run);
+    if(run.commands.some(command=>command.status==='interrupted'&&command.attempts.some(attempt=>attempt.status==='interrupted'&&attempt.closureConfirmed!==true))){
+      run.status=value.status='waiting';run.waitReason=value.waitReason='Original package task or native command closure is unconfirmed; retained work must be reconciled before another source is admitted';saveRun(run);save();return;
+    }
+    delete run.waitReason;delete value.waitReason;
     for(const node of run.nodes){const command=run.commands.find(item=>item.id===node.key);
-      if(command.status==='failed' && node.retry==='automatic' && command.attempts.length<4){
+      if(command.status==='failed' && command.attempts.at(-1)?.closureConfirmed===true && node.retry==='automatic' && command.attempts.length<4){
         const last=command.attempts.at(-1), retryAt=Date.parse(last.completedAt)+Math.min(900000,30000*2**(command.attempts.length-1));
         command.retryAt=new Date(retryAt).toISOString();
         if(Date.now()>=retryAt){command.status='pending';delete command.retryAt;}

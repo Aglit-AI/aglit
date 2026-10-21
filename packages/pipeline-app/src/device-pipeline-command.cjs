@@ -49,7 +49,7 @@ async function supervise(file) {
   function finish(status,extra={}){
     logger.finish(status!=='interrupted');clearTimeout(flush);
     atomic(plan.logPath,logger.snapshot());
-    atomic(plan.receiptPath,{...receipt,...extra,status,completedAt:new Date().toISOString()});
+    atomic(plan.receiptPath,{...receipt,...extra,status,closureConfirmed:status!=='interrupted',completedAt:new Date().toISOString()});
   }
   try {
     const manager=nativePackageManager('pnpm');

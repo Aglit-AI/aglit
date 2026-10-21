@@ -77,7 +77,8 @@ function assertCapacity(config) {
   try { return budget.assertBuildCapacity(config); }
   catch (error) { throw Object.assign(error, { capacityReason: error.capacityReason || 'inventory', packageCommandStarted: false }); }
 }
-async function run(command, args, options, config, beforeStart, onOutput) {
+async function run(command, args, options, config, beforeStart, onOutput, forwardOutput = true) {
+  if(typeof forwardOutput!=='boolean'||!forwardOutput&&typeof onOutput!=='function')throw Error('Private output capture requires its bounded consumer');
   if(onOutput!==undefined&&(typeof onOutput!=='function'||options.stdio!=='inherit'))throw Error('Command output capture requires an inherited terminal');
   let admission = assertCapacity(config);
   let result,outcome;
@@ -129,7 +130,7 @@ async function run(command, args, options, config, beforeStart, onOutput) {
         child[name].on('data', bytes => {
           terminal.feed(name, bytes);
           if(onOutput)try{onOutput(name,bytes);}catch{onOutput=undefined;console.error('Package command log capture unavailable.');}
-          if (!process[name].write(bytes)) { child[name].pause(); process[name].once('drain', () => child[name].resume()); }
+          if (forwardOutput && !process[name].write(bytes)) { child[name].pause(); process[name].once('drain', () => child[name].resume()); }
         });
       }
       child.once('error', reject);
