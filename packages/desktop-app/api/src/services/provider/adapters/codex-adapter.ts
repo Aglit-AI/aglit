@@ -1261,9 +1261,13 @@ ${aglitModelProviderConfig}`;
         if (nativePluginSource && !path.isAbsolute(nativePluginSource)) {
           throw new Error('AGLIT_CODEX_NATIVE_PLUGIN_SOURCE requires an absolute asset directory.');
         }
+        // Assets-only discovery uses the same installed vendor location as native
+        // control. Never feed this root into account, config, memory or skill seeding.
+        const publicAssetSources = codexComputerUseEnabled && process.env.AGLIT_LOCAL_GUEST !== '1'
+          ? [...seedSourceDirs, path.join(os.userInfo().homedir, '.codex')] : seedSourceDirs;
         const nativePluginSources = guestNativePluginSource ? [guestNativePluginSource] : nativePluginSource
           ? [nativePluginSource, ...seedSourceDirs]
-          : seedSourceDirs;
+          : publicAssetSources;
         if (codexComputerUseEnabled && !nativePluginSources.some(source => {
           try {
             return fs.statSync(path.join(source, '.tmp', 'bundled-marketplaces',
