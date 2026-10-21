@@ -143,6 +143,13 @@ Inspection runs before acquiring the central publication owner, so native builds
 
 The first platform creates a public version draft, uploads the exact five-asset inventory, verifies it, then publishes it. The second appends only its disjoint platform assets, with its receipt last. Both paths update only that OS's monotonic update pointer and download/hash every public platform asset and pointer. Exact immutable bytes can be reconciled; changed bytes, incomplete drafts and uncertain writes remain held rather than being overwritten or replayed.
 
+Before reserving a publication stage, a new platform publication must pass the
+same latest relevant source check. This prevents an already superseded build
+from consuming a pending-stage slot. An existing exact version/platform receipt
+skips only this early check, preserving immutable reconciliation; its presence
+does not replace the native writer's fresh lookup and complete receipt, asset
+and publication checks. Read-only verification remains unchanged.
+
 After native inspection, the publisher checks authenticated master again before its first public mutation. The frozen package dependency graph and native inputs select relevant paths. A newer relevant tree change holds the old output; repository guidance, unrelated changes and a revert with no net input change do not. Unknown ancestry, a changing head or a capped comparison fails closed. The writer rechecks before uploading the selecting platform receipt, exposing a draft, and advancing its OS pointer. A newer relevant change during upload leaves the partial publication held for inspection and never advances its pointer; exact existing monotonic pointers can be reconciled. Required native cohort verification still separates canary from stable.
 
 ## Canary before stable

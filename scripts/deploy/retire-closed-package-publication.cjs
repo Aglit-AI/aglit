@@ -14,6 +14,10 @@ const directoryIdentity=s=>[s.dev,s.ino,s.mode,s.uid,s.gid,s.birthtimeNs].map(St
 const json=x=>Buffer.from(JSON.stringify(x)+'\n');
 function command(p,a,max=33554432){return execFileSync(p,a,{encoding:'utf8',stdio:['ignore','pipe','pipe'],timeout:15000,maxBuffer:max,env:{PATH:process.env.PATH,LC_ALL:'C',LANG:'C',GIT_OPTIONAL_LOCKS:'0',GIT_NO_LAZY_FETCH:'1',GIT_TERMINAL_PROMPT:'0'}});}
 async function retire(id,apply=false){
+ if(process.platform==='win32'){
+  need(!apply,'Windows failed publication inspection has no apply authority');
+  return require('./inspect-closed-windows-package-publication.cjs').inspect(id);
+ }
  need(process.platform==='darwin'&&process.arch==='arm64'&&/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/.test(id),'Exact native Mac stage required');
  const root=path.join(os.homedir(),'.aglit-ai/release-artifacts/.package-publication-staging'),capsule=path.join(root,id),file=path.join(capsule,'operation.json');
  files.directory(root,true);files.directory(capsule,true);
