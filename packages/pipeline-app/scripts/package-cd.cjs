@@ -762,9 +762,9 @@ async function reserveOrReportCapacity({config,configPath,args,reservationId,tar
   return {reserved:false,exitCode:0};
 }
 async function main() {
-  let invocation;
-  try { return await runMain(value=>{invocation=value;}); }
-  finally { invocation?.close(); }
+  let invocation, returned=false;
+  try { const result=await runMain(value=>{invocation=value;}); returned=true; return result; }
+  finally { invocation?.close({returned,exitCode:process.exitCode??0}); }
 }
 async function runMain(setInvocation) {
   const args=process.argv.slice(2).filter(arg=>arg!=='--'), options={};
@@ -781,6 +781,10 @@ async function runMain(setInvocation) {
   if(options['--controller-generation']) {
     invocation=controller.validateInvocation({config,configPath,args,entryScript:__filename});
     setInvocation(invocation);
+    // The immutable parent can create active.json in the SQLite gap. Only this
+    // authenticated new child coordinates with the original native collector,
+    // before any package reservation/worker admission. Unknown holders refuse.
+    await invocation.waitForSourceCollector?.();
     args.splice(0,args.length,...invocation.args);
     delete options['--controller-generation'];
   }else if(process.env.AGLIT_PACKAGE_CD_CONTROLLER_INVOCATION!==undefined)throw Error('Original controller generation invocation required');

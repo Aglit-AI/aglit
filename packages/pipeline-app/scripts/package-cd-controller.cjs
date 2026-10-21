@@ -188,10 +188,26 @@ function validateInvocation(options) {
   const repo = repository(config);
   generation(record, pool, repo);
   delete process.env[invocationEnv];
-  return { args: args.slice(0, 2), shouldStop() {
+  let sourceRetention, sourceCoordination;
+  try {
+    const sourceRole = require('../../../scripts/deploy/package-cd-controller-source-retention.cjs');
+    sourceCoordination = async () => {
+      await sourceRole.waitForCollector(config.stateDirectory);
+      await sourceRetention?.beforeAdmission?.();
+      await sourceRole.waitForCollector(config.stateDirectory);
+    };
+    sourceRetention = sourceRole.admit({ sourceRoot: root, record, pool, configPath,
+      assertOriginal() { assertLauncher(record, pool); generation(record, pool, repo); if (digest(bytes(file)) !== digest(Buffer.from(JSON.stringify(record) + '\n'))) throw Error('Original controller source invocation changed'); },
+      isQuiescent() { return readCapacityOwnership(config.stateDirectory, binding.owners).size === 0; },
+    });
+  } catch { console.error('Optional controller source retention deferred; original lock preserved.'); }
+  return { args: args.slice(0, 2), waitForSourceCollector() { return sourceCoordination?.(); }, shouldStop() {
     try { assertLauncher(record, pool); return digest(bytes(file)) !== digest(Buffer.from(JSON.stringify(record) + '\n')); }
     catch { return true; }
-  }, close() {} };
+  }, close(outcome) {
+    try { sourceRetention?.close(outcome); }
+    catch { console.error('Optional controller source retention deferred; original lock preserved.'); }
+  } };
 }
 function assertNoInheritedLease() {
   if (process.env.AGLIT_HEAVY_DEPLOY_LEASE_OWNER_PID !== undefined || process.env.AGLIT_HEAVY_DEPLOY_RELEASE_SIGNAL_PATH !== undefined ||
