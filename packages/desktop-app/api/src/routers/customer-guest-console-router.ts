@@ -33,11 +33,16 @@ export function createCustomerGuestConsoleRouter(){
     if(entry.id!==original.id||entry.agentId!==principal.agentId||entry.sessionId!==body.targetSessionId||entry.requestedAt!==original.requestedAt||entry.pausedType!==original.pausedType||entry.status!=='pending')throw Error('Pending request changed');
     if(!principal.canReadSession(body.targetSessionId,principal.agentId)||wasSessionUserCancelled(body.targetSessionId)||readSessionTerminalReason(body.targetSessionId,principal.agentId)!==null)throw Error('Stopped chat cannot be resumed by approval');
    };
-   const guard=async()=>{
-    await principal.assertCurrent();const entry=paused.getPendingApproval(original.id);if(!entry)throw Error('Pending request resolved');validate(entry);
+   const assertScope=async(entry:PendingApprovalEntry)=>{
+    await principal.assertCurrent();validate(entry);
     const config=readSessionConfig(resolveSessionPath(storage,{sessionId:body.targetSessionId,agentId:principal.agentId}));
     if(config?.taskId){const task=await container.resolve(TaskService).getTask(config.taskId);if(!task||task.status!=='active'||!principal.canReadTask(task))throw Error('Held task cannot be resumed by approval');}
-    await principal.assertCurrent();validate(paused.getPendingApproval(original.id)!);
+    await principal.assertCurrent();validate(entry);
+   };
+   const guard=async()=>{
+    const entry=paused.getPendingApproval(original.id);if(!entry)throw Error('Pending request resolved');
+    await assertScope(entry);
+    const current=paused.getPendingApproval(original.id);if(!current)throw Error('Pending request resolved');validate(current);
    };
    await guard();
    if(action==='approve'){
@@ -47,7 +52,9 @@ export function createCustomerGuestConsoleRouter(){
    await guard();const management=container.resolve(AgentManagementService);
    if(action==='approve'){
     const result=await management.approvePendingTool(principal.agentId,original.id,undefined,body.manualActionId,
-      {validate,beforeDecision:guard},guard);
+      // After durable consumption there is no pending-map entry. Recheck live
+      // principal/task/stop scope without requiring the consumed entry to reappear.
+      {validate,beforeDecision:assertScope},guard);
     return res.json({success:result.isError!==true,...(result.isError?{error:'Approved action did not complete successfully'}:{})});
    }
    await management.rejectPendingTool(principal.agentId,original.id,body.reason,{decisionGuard:guard});
