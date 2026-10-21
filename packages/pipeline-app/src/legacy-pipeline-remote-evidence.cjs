@@ -58,7 +58,7 @@ function createLegacyPipelineRemoteEvidenceReader(){
   if(namespaceProof.success!==true||namespaceProof.result?.id!==namespace)throw Error('Canonical evidence namespace unavailable');
   return {get,read:key=>get('/values/'+encodeURIComponent(key),2*1024*1024)};
  }
- async function read({configuration,includeHistory,snapshot}){
+ async function read({configuration,includeHistory,snapshot,historyPage}){
   const {runnerId,reportKey}=originalSource(configuration),configured=targets(configuration),io=await session(),gates=[],runs=[],logs=[],archiveReferences=[];
   const reference=(target,body)=>archiveReferences.push({packagePath:target.package,targetId:target.id,...body});
   const gateSelectors=configured.flatMap(target=>[...new Set(packageCdGateStages(target))].map(stage=>({target,stage})));
@@ -68,21 +68,26 @@ function createLegacyPipelineRemoteEvidenceReader(){
    return {reportKey,targetId:target.id,stage,value};
   }));
   if(!includeHistory)return {gates};
-  if(!snapshot||!Array.isArray(snapshot.executions))throw Error('Exact native snapshot required for history evidence');
+  // Archive paging reads bound canonical records only; it cannot certify a native handoff.
+  if((!historyPage&&!snapshot)||(snapshot&&!Array.isArray(snapshot.executions)))throw Error('Exact native snapshot required for adoption evidence');
+  if(historyPage&&(!configured.some(target=>target.id===historyPage.targetId)||
+    Object.keys(historyPage).some(key=>!['targetId','cursor','limit'].includes(key))||
+    historyPage.cursor!==undefined&&(typeof historyPage.cursor!=='string'||!historyPage.cursor.length||historyPage.cursor.length>4096||/[\0\r\n]/.test(historyPage.cursor))||
+    historyPage.limit!==undefined&&(!Number.isInteger(historyPage.limit)||historyPage.limit<1||historyPage.limit>100)))throw Error('Invalid original history page');
   const selected=new Map(),indexes=new Map(),currents=new Map();let indexCount=0;
   function select(target,id){pipelineRunKey(id);const old=selected.get(id);if(old&&old.id!==target.id)throw Error('Remote history identity conflict');selected.set(id,target);if(selected.size>1000)throw Error('Remote history run bound exceeded');}
-  for(const item of snapshot.executions){const run=item.execution?.run,target=configured.find(target=>run?.pipelineId===runnerId+':'+target.id);if(!target)throw Error('Native snapshot target escaped configured evidence');select(target,run.id);}
-  for(const target of configured){
+  for(const item of snapshot?.executions||[]){const run=item.execution?.run,target=configured.find(target=>run?.pipelineId===runnerId+':'+target.id);if(!target)throw Error('Native snapshot target escaped configured evidence');if(!historyPage||target.id===historyPage.targetId)select(target,run.id);}
+  for(const target of configured.filter(target=>!historyPage||target.id===historyPage.targetId)){
    const key=pipelineCurrentKey(runnerId+':'+target.id),text=await io.read(key);
    if(text===null)reference(target,{kind:'canonical-current',key,available:false});
    else{
     const current=parsePipelineCurrent(JSON.parse(text));if(current.runnerId!==runnerId||current.targetId!==target.id)throw Error('Current evidence target differs');
     select(target,current.runId);currents.set(current.runId,current);reference(target,{kind:'canonical-current',key,available:true,sha256:hash(text),record:current});
    }
-   const prefix='pipeline-run-index:'+runnerId+':'+target.id+':';let cursor;
+   const prefix='pipeline-run-index:'+runnerId+':'+target.id+':';let cursor=historyPage?.cursor;
    do{
     if(indexCount>=1000){reference(target,{kind:'canonical-history',prefix,complete:false,...(cursor?{cursor}:{}),reason:'Bounded history limit reached'});break;}
-    const query=new URLSearchParams({prefix,limit:String(Math.min(100,1000-indexCount)),...(cursor?{cursor}:{})});
+    const query=new URLSearchParams({prefix,limit:String(Math.min(historyPage?.limit||100,1000-indexCount)),...(cursor?{cursor}:{})});
     const raw=await io.get('/keys?'+query.toString(),1024*1024),page=JSON.parse(raw);
     if(page.success!==true||!Array.isArray(page.result)||page.result.length>100||typeof page.result_info?.cursor!=='string')throw Error('Canonical history listing unavailable');
     for(const row of page.result){
@@ -98,6 +103,7 @@ function createLegacyPipelineRemoteEvidenceReader(){
     const next=page.result_info.cursor;
     if(!next){reference(target,{kind:'canonical-history',prefix,complete:true,listed:indexCount});break;}
     if(next===cursor)throw Error('Canonical history cursor failed to advance');cursor=next;
+    if(historyPage){reference(target,{kind:'canonical-history',prefix,complete:false,cursor,listed:indexCount,reason:'Additional bounded history page remains'});break;}
    }while(true);
   }
   let logCount=0;
