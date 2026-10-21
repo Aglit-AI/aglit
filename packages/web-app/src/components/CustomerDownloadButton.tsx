@@ -5,7 +5,7 @@ type CustomerDownloadButtonProps = {
   className?: string;
 };
 
-/** Reuse the same public Host release link in every navigation or home-page CTA. */
+/** Every enabled Download control points directly to its native installer. */
 export function CustomerDownloadButton({ state, className }: CustomerDownloadButtonProps) {
   if (state.kind === 'ready') {
     return <a href={state.url} download={state.fileName} className={className}
