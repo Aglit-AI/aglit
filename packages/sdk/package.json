@@ -15,7 +15,8 @@
     "site-worker.js",
     "README.md",
     "LICENSE",
-    "examples"
+    "examples/*.js",
+    "examples/site-game.ts"
   ],
   "scripts": {
     "build": "node scripts/build-production.js",

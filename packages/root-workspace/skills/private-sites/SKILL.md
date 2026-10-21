@@ -21,13 +21,20 @@ members of its registered team after Aglit login.
    supported runtime operations to start and stop only the site's own process;
    preserve existing user sessions and other sites. Keep its configured local
    destination fixed rather than accepting a visitor-supplied port or URL.
-3. Site registration in v1 is code-owned: prepare a reviewed entry in
-   `packages/types/src/private-sites.ts`'s readonly `DEVICE_HOSTED_SITES` catalog
+3. Site registration in v1 is private deployment data: prepare a reviewed entry in
+   `packages/public-api/src/worker/sites-catalog.ts`'s server-only `PRIVATE_SITES` catalog
    with hostname slug `name`, human-readable `displayName`, a short `description`,
-   original `deviceId`, and fixed loopback `port`. Both the gateway
-   and device runtime consume this catalog. There is no runtime registration
-   API. Prepare the catalog change and focused evidence for the authorized code
-   release; editing source does not make the site live. The backend derives the
+   original `deviceId`, and fixed loopback `port`. Shared contracts and public SDK
+   examples must contain no actual device, employee, chat or window bindings.
+   Before first launch, the original device's authorized owner must separately
+   install its private `<userDataPath>/config/private-sites.json` matching
+   `packages/types/schema/private-sites-runtime.schema.json` and the reviewed
+   registration. Missing, unknown, duplicate or nonprivate configuration denies
+   access; no request creates it. Keep original private hosting source outside
+   public SDK/customer package contents. There is no runtime registration API.
+   Prepare the catalog/configuration changes and focused evidence for the
+   authorized release; editing source does not prove the private seed or make
+   the site live. The backend derives the
    team and workspace from its trusted device registration. A hostname,
    workspace ID, claimed role, or caller-supplied identity never grants access.
    Do not expose a local server or tunnel as an alternative public URL.

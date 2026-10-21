@@ -1,12 +1,13 @@
 import { Router, type Request } from 'express';
 import { container } from 'tsyringe';
-import { findDeviceHostedSite, type PrivateSiteRequest } from '@aglit-ai/types';
+import { findDeviceHostedSite, type DeviceHostedSiteRoute, type PrivateSiteRequest } from '@aglit-ai/types';
 import { getLocalSessionDeviceId } from '../services/chat/session-config-utils';
 import { getAuthenticatedRemoteChannel } from '../middleware/remote-channel-principal';
 import { requireAuthenticatedRemoteChannel } from '../middleware/remote-channel-admission';
 import type { RemoteAccessRequest } from '../middleware/remote-api-access-security-middleware';
 import { resolveKeyBoundEmployeeScope } from '../services/devices/employee-device-scope';
 import { FileStorageManager } from '../services/core/file-storage-manager';
+import { readPrivateSitesRuntimeConfig } from '../services/core/private-sites-runtime-config';
 
 const REQUEST_LIMIT = 10 * 1024 * 1024;
 const RESPONSE_LIMIT = 16 * 1024 * 1024;
@@ -77,9 +78,8 @@ export function createPrivateSitesRouter(): Router {
         req.query.deviceId !== deviceId || typeof req.query.agentId !== 'string' || !req.query.agentId) {
       return res.status(400).json({ error: 'Invalid or unknown site routing inputs' });
     }
-    const site = typeof name === 'string' ? findDeviceHostedSite(name, deviceId) : undefined;
     const admittedDeviceId = remote.authorizedSessionEventScope?.deviceId;
-    if (!site || admittedDeviceId !== deviceId) {
+    if (admittedDeviceId !== deviceId) {
       return res.status(403).json({ error: 'Authorized original device scope required' });
     }
     try {
@@ -95,7 +95,12 @@ export function createPrivateSitesRouter(): Router {
     let input: PrivateSiteRequest;
     try { input = validatePrivateSiteRequest(remote.decryptedBody ?? req.body); }
     catch { return res.status(400).json({ error: 'Invalid or unknown site inputs' }); }
-    if (!Number.isInteger(site.port) || site.port < 1024 || site.port > 65535) return res.status(503).json({ error: 'Site unavailable' });
+    let site: DeviceHostedSiteRoute | undefined;
+    try {
+      site = typeof name === 'string' ? findDeviceHostedSite(name, deviceId,
+        readPrivateSitesRuntimeConfig(container.resolve(FileStorageManager), deviceId)) : undefined;
+    } catch { return res.status(503).json({ error: 'Private site configuration unavailable' }); }
+    if (!site || getLocalSessionDeviceId() !== deviceId) return res.status(403).json({ error: 'Original device site unavailable' });
     const target = new URL(input.path, `http://127.0.0.1:${site.port}`);
     const cancellation = new AbortController();
     const timer = setTimeout(() => cancellation.abort(), 30_000);

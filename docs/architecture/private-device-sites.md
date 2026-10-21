@@ -36,11 +36,31 @@ sequenceDiagram
 
 ## Registration and device ownership
 
-The initial registry is `packages/types/src/private-sites.ts`:
-`DEVICE_HOSTED_SITES` contains reviewed `{name, displayName, description, deviceId,
-port}` entries. The gateway and original-device runtime use it. Unknown or ambiguous registrations
-are unavailable. Team/workspace scope derives from the authoritative device/team
-catalog, never a visitor field. There is no dynamic registration API in v1.
+The server-only registry is `packages/public-api/src/worker/sites-catalog.ts`:
+`PRIVATE_SITES` contains reviewed `{name, displayName, description, deviceId, port}`
+deployment entries. Shared types contain generic contracts and helpers only.
+Team/workspace scope still derives from the authoritative device/team catalog,
+never a visitor field. There is no dynamic registration API in v1.
+
+The original device separately reads its private owner-installed
+`<FileStorageManager.userDataPath>/config/private-sites.json`. Its closed contract
+is `packages/types/schema/private-sites-runtime.schema.json`: exactly
+`{kind:"aglit-private-sites-runtime-v1",version:1,deviceId,sites:[{name,port}]}`.
+The file is at most 32 KiB with at most 32 unique DNS-label names and ports
+1024–65535. Its device must equal the current original device. Unknown fields,
+duplicate JSON keys/names, malformed, missing, linked or nonprivate files deny
+access. No route creates or repairs it. The reader uses bounded same-fd reads,
+identity rechecks, native Windows SID/DACL verification or Unix private ownership;
+separate ACL checks do not claim a held ACL lock. Only the fixed loopback host is
+admitted, after the existing encrypted viewer and key-bound assignment checks.
+
+Before the updated runtime's first launch on Milly, its original authorized owner
+must install this private configuration to match the reviewed server registration
+and prove the existing authenticated site still works. A source change is not
+evidence that the configuration was installed. Preserve the original site server
+and task/window bindings. Private `examples/deliverance-site` hosting source stays
+in the repository but is excluded from the public SDK and customer Desktop
+packages; generic public SDK examples remain available.
 
 The site server binds to loopback on its original device. Every site request uses
 the existing web/mobile encrypted endpoint channel at

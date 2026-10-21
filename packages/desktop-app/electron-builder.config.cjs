@@ -238,6 +238,8 @@ for (const pattern of [
   // Published tsd fixture, not the package main (index.js) or type entry (index.d.ts).
   '!**/node_modules/@ffmpeg-installer/ffmpeg/types/index.test-d.ts',
   '!**/node_modules/@aglit-ai/sdk/{model-spi,provider-spi}/typescript/src/**',
+  // Private original-device hosting source is not part of the public SDK/runtime.
+  '!**/node_modules/@aglit-ai/sdk/examples/deliverance-site{,/**}',
   // Build-time generator is published beside runtime scripts, outside src/.
   '!**/node_modules/@aglit-ai/root-workspace/scripts/sync-generated-shared-runtime.ts',
 ]) {
