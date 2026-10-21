@@ -8216,6 +8216,12 @@ async function packageInstallers({ noSign = false, version = '', standardArchive
     // archives inside the notarized .app bundle. Apple scans nested archives,
     // which makes notarization fail on bundled native Python extensions.
     env.AGLIT_BUNDLE_RUNTIME_PYTHON = '0';
+    if (signingOnlyGithub) {
+      // Public prebuild signs native helpers before electron-builder runs. Give
+      // those children the same existing keychain as the final bundle signer.
+      const keychainPath = prepareManagedMacSigningKeychain({ log, warn });
+      if (keychainPath) env.CSC_KEYCHAIN = keychainPath;
+    }
   }
 
   if (platform === 'darwin' && !noSign && !managedVmShell && !signingOnlyGithub) {
