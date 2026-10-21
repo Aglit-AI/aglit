@@ -10806,7 +10806,9 @@ export class AgentManagementService {
     // Persist the approved/executing transition before returning from the approval endpoint.
     // Without this write, a refresh can rehydrate the old PENDING_APPROVAL tool-use record and
     // present the same approval again while its command is already running.
-    await this.logApprovedToolExecutionStart(agentId, entry);
+    // A live owner writes its own start/result after receiving the durable
+    // decision. A second start here can overwrite that owner's fast completion.
+    if (!hasExecutionOwnerPollerBeforeConsume) await this.logApprovedToolExecutionStart(agentId, entry);
 
     const { arguments: toolArgs, sessionId, sessionPath } = entry;
     if (decisionOptions) {
