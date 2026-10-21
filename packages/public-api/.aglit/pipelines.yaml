@@ -1,5 +1,4 @@
 version: 1
-selfUpdate: true
 name: Public API
 cache:
   directory: ~/.aglit-ai/pipelines/public-api

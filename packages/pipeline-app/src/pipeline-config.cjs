@@ -76,7 +76,7 @@ function parsePipelineConfig(value) {
   }
   sequence(value.stages, '', 0);
   // Clone so a caller cannot mutate a validated persisted plan through aliases.
-  return JSON.parse(JSON.stringify(value));
+  return JSON.parse(JSON.stringify({...value,selfUpdate:value.selfUpdate ?? true}));
 }
 /** Lists are sequential, named parallel members split, following entries join.
  * Workflows are sequential commands belonging to their enclosing stage. */

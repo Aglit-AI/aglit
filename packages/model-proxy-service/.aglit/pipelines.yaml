@@ -1,5 +1,4 @@
 version: 1
-selfUpdate: true
 name: Model proxy
 cache:
   directory: ~/.aglit-ai/pipelines/model-proxy-service

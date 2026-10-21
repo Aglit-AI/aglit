@@ -1,5 +1,4 @@
 version: 1
-selfUpdate: true
 name: Host
 cache:
   directory: ~/.aglit-ai/pipelines/host-app

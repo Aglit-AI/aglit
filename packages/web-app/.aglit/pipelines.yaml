@@ -1,5 +1,4 @@
 version: 1
-selfUpdate: true
 name: Web
 cache:
   directory: ~/.aglit-ai/pipelines/web-app

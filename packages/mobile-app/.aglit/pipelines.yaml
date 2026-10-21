@@ -1,5 +1,4 @@
 version: 1
-selfUpdate: true
 name: Mobile
 cache:
   directory: ~/.aglit-ai/pipelines/mobile-app

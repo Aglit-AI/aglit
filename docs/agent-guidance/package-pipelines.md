@@ -2,13 +2,12 @@
 
 Each independently deployed package owns one `.aglit/pipelines.yaml`. The version-one JSON Schema is `packages/types/schema/pipeline-config.schema.json`. The public OpenAPI config types are generated from it by `scripts/sync/sync-pipeline-config-schema.cjs`; the dependency-free parser/compiler is `packages/pipeline-app/src/pipeline-config.cjs`.
 
-`selfUpdate: true` explicitly enables automatic runs when the registered Git branch changes this package or its config. It defaults to true for existing version-one files. An admitted run keeps its frozen source/config; later observations coalesce to the latest pending source for that package while independent packages continue. Setting it false disables automatic new runs, while the current definition remains visible and an explicit New build can request it. Controller software updates use the trusted Aglit controller source and signed installed-runtime updater; registering another repository never changes that authority.
+Self-update defaults to true for every version-one config: omitting `selfUpdate` enables automatic runs when the registered Git branch changes this package or its config. The parser persists the normalized boolean, so no package needs an explicit opt-in. An admitted run keeps its frozen source/config; later observations coalesce to the latest pending source for that package while independent packages continue. Setting it false disables automatic new runs, while the current definition remains visible and an explicit New build can request it. Controller software updates use the trusted Aglit controller source and signed installed-runtime updater; registering another repository never changes that authority.
 
 Lists run in order. A list entry is a command stage or a `parallel` object whose user-named branches each contain another ordered list. The following list entry joins every branch. Branches are execution paths, not deployment metadata. IDs identify commands inside their branch path; display names can change independently.
 
 ```yaml
 version: 1
-selfUpdate: true
 name: Mobile
 cache:
   directory: ~/.aglit-ai/pipelines/mobile-app
@@ -170,3 +169,5 @@ The actual registered Agle launcher environment was captured under installed RSA
 The retained Agle context has now been bound to the private active launch policy after reviewing its exact environment-name digest. This writes only the fixed private context policy; it does not change the original service, grants, queues or jobs. Local native package commands resolve that reference again in the detached supervisor and use the original standalone Node. Generic Git/source preparation receives a bounded session environment. Windows command context uses the original Limited task user's OS environment block with inheritance disabled and the protected task's exact PATH/Node, explicitly a fresh-task baseline rather than a historical process capture; that Windows source still requires actual read-only verification before handoff. Build-cache fingerprints now include bound operator-file provenance, loader/expansion inputs and the actual build runtime.
 
 A subsequent read-only Eglit archive page listed eight canonical index records, eight run packets and seven log packets (previously six/six/five). The page enumeration completed for that read, with all five gates readable. Each parsed index and its digest is now retained as provenance, including alongside an unavailable run packet. This source enumeration is not a completed durable import, proof of native command closure or a migration certificate; the changing count requires fresh native/evidence validation at handoff.
+
+Following the default-policy clarification, the parser now normalizes an omitted `selfUpdate` to `true`, and all six package files use that default without redundant opt-in lines. Only an explicit `selfUpdate: false` disables automatic new runs. Previously captured admitted plans keep their frozen source/config.
