@@ -102,14 +102,70 @@ function cleanupTransientDmgState() {
 function runAttempt(args) {
   return new Promise(resolve => {
     const windowsCommand = `pnpm exec electron-builder ${args.map(quoteForCmd).join(' ')}`;
-    const spawnCommand = isWindows ? 'cmd.exe' : pnpmCmd;
-    const spawnArgs = isWindows
+    let spawnCommand = isWindows ? 'cmd.exe' : pnpmCmd;
+    let spawnArgs = isWindows
       ? ['/d', '/s', '/c', windowsCommand]
       : ['exec', 'electron-builder', ...args];
+    let ownedGroup = false;
+    if (process.platform === 'darwin' && process.env.AGLIT_PACKAGE_OUTPUT_OPERATION !== undefined) {
+      const lifecycle = require('../../../scripts/deploy/package-output-lifecycle.cjs');
+      if (lifecycle.fromEnvironment()) {
+        // pnpm 12 exec starts a new process group. Run the same frozen CLI
+        // inside a recorded guardian so signing/timing keep native custody.
+        const owned = lifecycle.groupCommand(
+          process.execPath,
+          [require.resolve('electron-builder/cli.js'), ...args],
+          'finite'
+        );
+        spawnCommand = owned.command;
+        spawnArgs = owned.args;
+        ownedGroup = true;
+      }
+    }
     const child = spawn(spawnCommand, spawnArgs, {
       stdio: ['ignore', 'pipe', 'pipe'],
       env: process.env,
+      detached: ownedGroup,
     });
+
+    const watchdog = ownedGroup && child.pid
+      ? spawn(process.execPath, [
+          require.resolve('../../../scripts/dev/process-owner-watchdog.js'),
+          String(process.pid), String(child.pid),
+        ], { stdio: 'ignore', detached: true })
+      : null;
+    let watchdogFailed = false;
+    const watchdogClosed = watchdog
+      ? new Promise(resolve => {
+          watchdog.once('close', (code, signal) => {
+            if (code !== 0 || signal !== null) {
+              watchdogFailed = true;
+              child.kill('SIGTERM');
+            }
+            resolve();
+          });
+          watchdog.once('error', () => {
+            watchdogFailed = true;
+            child.kill('SIGTERM');
+            resolve();
+          });
+        })
+      : Promise.resolve();
+    let interruptedSignal = null;
+    const handlers = ownedGroup ? new Map(['SIGINT', 'SIGTERM'].map(signal => [signal, () => {
+      interruptedSignal ??= signal;
+      child.kill(signal);
+    }])) : new Map();
+    for (const [signal, handler] of handlers) process.on(signal, handler);
+    const settle = async result => {
+      await watchdogClosed;
+      for (const [signal, handler] of handlers) process.off(signal, handler);
+      resolve(interruptedSignal
+        ? { code: interruptedSignal === 'SIGINT' ? 130 : 143, output: result.output, retryAllowed: false }
+        : watchdogFailed
+          ? { code: 1, output: appendWithLimit(result.output, '\nOriginal package owner watchdog failed.\n'), retryAllowed: false }
+          : result);
+    };
 
     let captured = '';
 
@@ -128,11 +184,11 @@ function runAttempt(args) {
     child.on('error', error => {
       const message = error instanceof Error ? error.message : String(error);
       captured = appendWithLimit(captured, `\n${message}\n`);
-      resolve({ code: 1, output: captured });
+      void settle({ code: 1, output: captured });
     });
 
     child.on('close', code => {
-      resolve({ code: code ?? 1, output: captured });
+      void settle({ code: code ?? 1, output: captured });
     });
   });
 }
@@ -163,7 +219,7 @@ async function runWithRetries(args, { stage = 'builder', retryUnknownNsisSpawn =
     }
 
     const canRetry =
-      attempt < maxRetries && isTransientBuilderError(result.output, retryUnknownNsisSpawn);
+      result.retryAllowed !== false && attempt < maxRetries && isTransientBuilderError(result.output, retryUnknownNsisSpawn);
     if (!canRetry) {
       return result.code || 1;
     }
