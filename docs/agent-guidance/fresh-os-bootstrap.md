@@ -13,13 +13,46 @@ images are optional backups; routine bootstrap does not restore or replace a VM.
    registry workflow. For an unregistered guest, infrastructure-only bootstrap
    accepts `--ssh-host <user@host> --vm-name <name> --skip-app-install`.
 3. Run `pnpm run bootstrap:managed-mac -- --host-id <host>`. This uses the existing
-   guest, configures sizing/power/display, installs Chrome if missing, seeds a
+   guest, configures sizing/power/display, installs Chrome and the BlackHole 2ch
+   microphone cable if missing, seeds a
    missing registered runtime identity, and configures the model proxy. An
    existing different key is preserved and rejected, never overwritten.
 4. Run the existing full managed app deploy for that device. Do not start with
    a fast delta on a machine that has no baseline app. Complete first-run macOS
    permissions, Chrome extension enablement and required account sign-ins;
    verify runtime health, browser connection and stable device alias.
+
+BlackHole belongs inside the remote macOS guest. The viewer computer and the
+physical Tart host do not need it. Both managed guest bootstrap and the customer
+Host's existing mini-computer app setup use one pinned official installer:
+SHA-256, Developer ID Installer identity and Gatekeeper approval are checked
+before installation; the installed driver must pass its publisher signature
+check. An existing signed driver is reused without changing its version. Other
+BlackHole variants are preserved for explicit review.
+
+Managed bootstrap uses its existing guest noninteractive sudo grant. Customer
+setup opens Apple's Installer inside the mini computer if administrator approval
+is needed. Finish that guest prompt, save guest work and restart when requested;
+setup never restarts CoreAudio or the guest to force driver activation. Default
+audio devices stay unchanged. In a remote calling app, select **BlackHole 2ch** as
+its microphone so it receives the viewer's forwarded microphone. Driver setup
+alone does not prove either audio direction; verify actual playback and recorded
+microphone input through the product. Narrow recovery modes do not install it.
+
+```mermaid
+flowchart LR
+  Setup[Host app or managed guest bootstrap] --> Guest[Verify selected macOS guest]
+  Guest --> Present{Signed 2ch driver present?}
+  Present -->|Yes| Reuse[Reuse installed driver]
+  Present -->|No| Verify[Verify pinned official package]
+  Verify --> Sudo{Existing guest sudo grant?}
+  Sudo -->|Yes| Install[Install inside guest]
+  Sudo -->|No, customer setup| Prompt[Open guest administrator installer]
+  Install --> Restart[Save work and restart guest when needed]
+  Prompt --> Restart
+  Reuse --> Proof[Verify both media directions]
+  Restart --> Proof
+```
 
 ## Windows
 
