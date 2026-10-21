@@ -29,14 +29,23 @@
       "type": "object", "additionalProperties": false,
       "required": ["outcome", "nativeOwnerClosed", "publicSnapshotSha256"],
       "properties": {
-        "outcome": {"enum": ["verified", "no-write", "uncertain"]},
+        "outcome": {"enum": ["verified", "no-write", "uncertain", "abandoned-empty-draft"]},
         "nativeOwnerClosed": {"type": "boolean"},
-        "publicSnapshotSha256": {"type": ["string", "null"], "pattern": "^[a-f0-9]{64}$"}
+        "publicSnapshotSha256": {"type": ["string", "null"], "pattern": "^[a-f0-9]{64}$"},
+        "emptyDraft": {
+          "type": "object", "additionalProperties": false,
+          "required": ["releaseId", "snapshotSha256"],
+          "properties": {
+            "releaseId": {"type": "integer", "minimum": 1},
+            "snapshotSha256": {"type": "string", "pattern": "^[a-f0-9]{64}$"}
+          }
+        }
       },
       "allOf": [
         {"if": {"properties": {"outcome": {"const": "verified"}}}, "then": {"properties": {"nativeOwnerClosed": {"const": true}, "publicSnapshotSha256": {"type": "string"}}}},
         {"if": {"properties": {"outcome": {"const": "no-write"}}}, "then": {"properties": {"nativeOwnerClosed": {"const": true}, "publicSnapshotSha256": {"const": null}}}},
-        {"if": {"properties": {"outcome": {"const": "uncertain"}}}, "then": {"properties": {"publicSnapshotSha256": {"const": null}}}}
+        {"if": {"properties": {"outcome": {"const": "uncertain"}}}, "then": {"properties": {"publicSnapshotSha256": {"const": null}}}},
+        {"if": {"properties": {"outcome": {"const": "abandoned-empty-draft"}}}, "then": {"required": ["emptyDraft"], "properties": {"nativeOwnerClosed": {"const": true}, "publicSnapshotSha256": {"const": null}}}, "else": {"properties": {"emptyDraft": false}}}
       ]
     }
   }
