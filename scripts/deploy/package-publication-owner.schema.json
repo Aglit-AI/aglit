@@ -8,7 +8,7 @@
     "input":{"type":"string","minLength":1,"maxLength":4096},
     "inputSha256":{"type":"string","pattern":"^[a-f0-9]{64}$"},
     "configPath":{"type":"string","minLength":1,"maxLength":4096},
-    "binding":{"$ref":"../../packages/pipeline-app/src/package-publication.schema.json#/$defs/binding"},
+    "binding":{"$ref":"package-publication.schema.json#/$defs/binding"},
     "ownerNonce":{"type":"string","pattern":"^[a-f0-9]{64}$"},
     "owner":{"type":"object","additionalProperties":false,"required":["pid","birth"],"properties":{"pid":{"type":"integer","minimum":2},"birth":{"type":"string","minLength":1,"maxLength":96}}},
     "createdAt":{"type":"integer","minimum":1}

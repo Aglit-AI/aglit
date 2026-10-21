@@ -75,7 +75,7 @@ function binding(input){return{packageName:input.package,channel:input.channel,p
 function parseOwner(value){
  closed(value,schema.required);need(value.kind===schema.properties.kind.const&&HEX.test(value.inputSha256)&&HEX.test(value.ownerNonce)&&Number.isSafeInteger(value.createdAt)&&value.createdAt>0);
  canonical(value.input);canonical(value.configPath);closed(value.owner,['pid','birth']);need(Number.isSafeInteger(value.owner.pid)&&value.owner.pid>1&&typeof value.owner.birth==='string'&&value.owner.birth.length>0&&value.owner.birth.length<=96);
- require('../../packages/pipeline-app/src/package-publication.cjs').parsePackagePublicationRequest({action:'package-publication-claim',binding:value.binding,ownerNonce:value.ownerNonce});return value;
+ require('./package-publication.cjs').parsePackagePublicationRequest({action:'package-publication-claim',binding:value.binding,ownerNonce:value.ownerNonce});return value;
 }
 function response(value,owner){
  closed(value,['version','state','binding','expiresAt','authorized']);need(value.version===1&&LIVE.has(value.state)&&same(value.binding,owner.binding)&&Number.isSafeInteger(value.expiresAt)&&value.expiresAt>=0&&typeof value.authorized==='boolean');return value;
@@ -92,7 +92,7 @@ function client(owner){
   const role=held(config.commandCredentialPath),ingress=held(config.ingressCredentialPath),token=role.bytes.toString('utf8').trim(),gate=ingress.bytes.toString('utf8').trim();
   need(token.length>0&&token.length<=8192&&gate.length>0&&gate.length<=8192&&!/[\r\n]/.test(token+gate));
   const body={action,binding:owner.binding,ownerNonce:owner.ownerNonce,...(settlement?{settlement}:{})};
-  require('../../packages/pipeline-app/src/package-publication.cjs').parsePackagePublicationRequest(body);
+  require('./package-publication.cjs').parsePackagePublicationRequest(body);
   let remote;
   try{remote=await fetch(endpoint,{method:'POST',redirect:'error',headers:{Authorization:'Bearer '+token,'x-aglit-pipeline-ingress':gate,'Content-Type':'application/json'},body:JSON.stringify(body),signal:AbortSignal.timeout(15000)});}
   catch{throw Error('package-publication-coordinator-unavailable');}

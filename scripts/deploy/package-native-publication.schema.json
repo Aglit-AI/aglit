@@ -94,7 +94,7 @@
           "const": "aglit-native-package-publication-result-v1"
         },
         "binding": {
-          "$ref": "../../packages/pipeline-app/src/package-publication.schema.json#/$defs/binding"
+          "$ref": "package-publication.schema.json#/$defs/binding"
         },
         "publicSnapshotSha256": {
           "type": "string",
@@ -115,7 +115,7 @@
           "const": "aglit-native-package-publication-verification-v1"
         },
         "binding": {
-          "$ref": "../../packages/pipeline-app/src/package-publication.schema.json#/$defs/binding"
+          "$ref": "package-publication.schema.json#/$defs/binding"
         },
         "receiptSha256": {
           "type": "string",

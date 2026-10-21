@@ -1,6 +1,6 @@
 import type { DurableObjectStorage } from '@cloudflare/workers-types';
 import { timingSafeEqual } from 'node:crypto';
-import { parsePackagePublicationRequest, type PackagePublicationRequest, type PackagePublicationResponse } from '../../../pipeline-app/src/package-publication.cjs';
+import { parsePackagePublicationRequest, type PackagePublicationRequest, type PackagePublicationResponse } from '../../../../scripts/deploy/package-publication.cjs';
 
 type Row={package_name:string;channel:string;binding:string;nonce_sha256:string;scope:string;state:'active'|'held'|'closed';expires_at:number;authorized_at:number|null;settlement:string|null};
 const ttl=90_000;
@@ -26,6 +26,9 @@ export async function coordinatePackagePublication(storage:DurableObjectStorage,
  const digest=new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(request.ownerNonce)));
  const nonce=Array.from(digest,byte=>byte.toString(16).padStart(2,'0')).join('');
  const b=request.binding,binding=JSON.stringify(b),now=Date.now();
+ // The central coordinator can run while the original device job service is
+ // disconnected. Its own two tables never require legacy engine initialization.
+ installPackagePublicationStorage(storage);
  return storage.transactionSync(()=>{
   let row=[...storage.sql.exec<Row>('SELECT * FROM package_publication_owners WHERE package_name=? AND channel=?',b.packageName,b.channel)][0];
   const event=(name:string,data:unknown,operationId=b.operationId)=>storage.sql.exec('INSERT INTO package_publication_events(package_name,channel,operation_id,at,event,data) VALUES (?,?,?,?,?,?)',b.packageName,b.channel,operationId,now,name,JSON.stringify(data));
