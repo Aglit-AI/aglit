@@ -50,7 +50,7 @@ export function assertCustomerHostPipelineCommandScope(command:CustomerHostPipel
 export function parseCustomerHostPipelineObservation(input:unknown,command:CustomerHostPipelineCommand):CustomerHostPipelineObservation{
   const value=object(input,['receipt','log']);
   const receipt=object(value.receipt,['id','authorizationId','sourceDeviceId','targetDeviceId','pipelineId','runId','sourceAttemptId','nodeKey','sourceCommit','configRevision','kind','command','scriptSha256','status','createdAt'],
-    ['startedAt','completedAt','exitCode','closureConfirmed','executionStarted','reason']);
+    ['startedAt','completedAt','exitCode','closureConfirmed','executionStarted','reason','result']);
   for(const key of ['authorizationId','pipelineId','runId','sourceAttemptId','nodeKey','sourceCommit','configRevision','kind','command','scriptSha256'] as const)
     if(receipt[key]!==command.admission[key])return fail();
   if(receipt.id!==command.receiptId||receipt.sourceDeviceId!==command.authorization.sourceDeviceId||
@@ -63,6 +63,11 @@ export function parseCustomerHostPipelineObservation(input:unknown,command:Custo
   if(receipt.status==='succeeded'&&(receipt.closureConfirmed!==true||receipt.exitCode!==0||!instant(receipt.completedAt)))return fail();
   if(receipt.status==='failed'&&receipt.closureConfirmed===true&&
     (!instant(receipt.completedAt)||(receipt.executionStarted!==false&&!Number.isSafeInteger(receipt.exitCode))||receipt.exitCode===0))return fail();
+  if(receipt.result!==undefined){
+    const result=object(receipt.result,['message','truncated']);
+    if(typeof result.message!=='string'||result.message.length>49152||typeof result.truncated!=='boolean'||
+      receipt.closureConfirmed!==true||!['succeeded','failed','interrupted'].includes(String(receipt.status)))return fail();
+  }
   const log=object(value.log,['available','chunks','complete','truncated']);
   if(typeof log.available!=='boolean'||typeof log.complete!=='boolean'||typeof log.truncated!=='boolean'||!Array.isArray(log.chunks)||log.chunks.length>256)return fail();
   let sequence=0;

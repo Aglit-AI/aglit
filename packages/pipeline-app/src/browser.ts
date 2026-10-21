@@ -139,8 +139,8 @@ export function pipelineBrowser(pageRoutes: PipelinePageRoute[], management: typ
     if (attempt.status === 'succeeded') return attempt.exitCode === 0 ? 'Succeeded' : 'Completed · exit not recorded';
     return { queued: 'Waiting', running: 'Running', cancelled: 'Cancelled', unknown: 'Unknown' }[attempt.status];
   }
-  type LogState = { chunks: LogRead['chunks']; after: number; next: number | null; available: boolean | null; complete: boolean; truncated: boolean; pending: boolean; attempted: boolean; error: string };
-  const logs = new Map<string, LogState>(), openLogs = new Set<string>(); let panelId = 0;
+  type LogState = { chunks: LogRead['chunks']; after: number; next: number | null; available: boolean | null; complete: boolean; truncated: boolean; pending: boolean; attempted: boolean; error: string; result?: LogRead['result']; resultRead?: boolean };
+  const logs = new Map<string, LogState>(), openLogs = new Set<string>(), openResults = new Set<string>(); let panelId = 0;
   function renderLogs(attempt: Attempt, deviceId?: string) {
     const key = attempt.runId + ':' + attempt.id, panel = element('div', undefined, 'step-logs');
     if (attempt.error) append(panel, element('small', attempt.error, 'muted'));
@@ -156,31 +156,54 @@ export function pipelineBrowser(pageRoutes: PipelinePageRoute[], management: typ
         link.target = '_blank'; link.rel = 'noopener noreferrer'; append(panel, link);
       }
     }
+    if (attempt.logRef === null && typeof attempt.resultPreview === 'string') append(panel, element('pre', attempt.resultPreview, 'mono'));
     if (attempt.logRef === null) { const button = element('button', 'View logs'); button.disabled = true; append(panel, button, element('small', 'Logs were not recorded for this attempt.', 'muted')); return panel; }
     let state = logs.get(key);
     if (!state) {
-      if (logs.size >= 16) { const oldest = logs.keys().next().value!; logs.delete(oldest); openLogs.delete(oldest); }
+      if (logs.size >= 16) { const oldest = logs.keys().next().value!; logs.delete(oldest); openLogs.delete(oldest); openResults.delete(oldest); }
       state = { chunks: [], after: 0, next: null, available: null, complete: false, truncated: false, pending: false, attempted: false, error: '' }; logs.set(key, state);
     }
     const selected = state, toggle = element('button'), content = element('div'), status = element('small', '', 'muted'), output = element('pre', '', 'mono'), more = element('button');
     toggle.type = more.type = 'button'; output.tabIndex = 0; output.setAttribute('aria-label', 'Command output');
     content.id = 'step-logs-' + (++panelId); toggle.setAttribute('aria-controls', content.id); status.setAttribute('role', 'status');
     append(content, status, output, more); append(panel, toggle, content);
+    const resultBox = element('div'), resultLabel = element('small', attempt.task ? 'Last agent message' : 'Return message', 'muted');
+    const resultPreview = element('pre', '', 'mono'), resultFull = element('pre', '', 'mono'), resultToggle = element('button'), resultStatus = element('small', '', 'muted');
+    resultToggle.type = 'button'; resultFull.tabIndex = 0;
+    resultFull.id = 'step-result-' + (++panelId); resultToggle.setAttribute('aria-controls', resultFull.id);
+    append(resultBox, resultLabel, resultPreview, resultToggle, resultFull, resultStatus); append(panel, resultBox);
     const paint = () => {
+      const hasPreview = typeof attempt.resultPreview === 'string', expanded = openResults.has(key);
+      resultBox.hidden = !hasPreview && !selected.result;
+      resultPreview.textContent = attempt.resultPreview ?? selected.result?.message.slice(0, 500) ?? '';
+      resultPreview.hidden = expanded && Boolean(selected.result);
+      resultFull.hidden = !expanded || !selected.result; resultFull.textContent = selected.result?.message ?? '';
+      resultToggle.hidden = !attempt.resultTruncated && !selected.result?.truncated && (selected.result?.message.length ?? 0) <= 500;
+      resultToggle.textContent = expanded ? 'Collapse message' : 'Expand message';
+      resultToggle.setAttribute('aria-expanded', String(expanded)); resultToggle.disabled = selected.pending;
+      resultStatus.hidden = !expanded;
+      resultStatus.textContent = selected.pending ? 'Reading saved message…' : selected.error ||
+        (selected.result?.truncated ? 'Showing a bounded saved message.' : selected.resultRead && !selected.result ? 'The full saved message is unavailable.' : '');
       const open = openLogs.has(key); content.hidden = !open; toggle.textContent = open ? 'Hide logs' : 'View logs'; toggle.setAttribute('aria-expanded', String(open));
       status.textContent = selected.error || (selected.pending ? 'Reading logs…' : selected.available === false ? 'Logs are unavailable for this attempt.' : selected.truncated ? 'Showing a bounded log excerpt.' : selected.complete ? 'End of logs.' : selected.available ? 'More output may be available.' : '');
       output.textContent = selected.chunks.map(chunk => chunk.text).join('');
       more.textContent = selected.next !== null ? 'Load more logs' : 'Refresh logs'; more.disabled = selected.pending || selected.complete;
       toggle.disabled = selected.pending;
     };
-    const load = async () => {
-      if (selected.pending || needsSignIn || !visible() || selected.complete) return;
+    const load = async (readResult = false) => {
+      if (selected.pending || needsSignIn || !visible() || selected.complete && !readResult) return;
       const after = selected.after; selected.pending = true; selected.attempted = true; selected.error = ''; paint();
       try {
         const value = await api('logs', undefined, '?after=' + after, { runId: attempt.runId, attemptId: attempt.id }) as LogRead;
         if (!value || value.after !== after || !Array.isArray(value.chunks) || value.chunks.length > 256 ||
           typeof value.available !== 'boolean' || typeof value.complete !== 'boolean' || typeof value.truncated !== 'boolean' ||
           value.nextCursor !== null && (!Number.isSafeInteger(value.nextCursor) || value.nextCursor < Math.max(0, after))) throw Error('Log response could not be confirmed.');
+        if (value.result !== undefined) {
+          if (!value.result || typeof value.result.message !== 'string' || value.result.message.length > 49152 ||
+              typeof value.result.truncated !== 'boolean' || Object.keys(value.result).some(key => key !== 'message' && key !== 'truncated')) throw Error('Saved message could not be confirmed.');
+          selected.result = value.result;
+        }
+        selected.resultRead = true;
         if (!value.available) {
           selected.chunks = []; selected.after = 0; selected.next = null;
           selected.available = false; selected.complete = false; selected.truncated = false;
@@ -202,6 +225,10 @@ export function pipelineBrowser(pageRoutes: PipelinePageRoute[], management: typ
       finally { selected.pending = false; if (panel.isConnected) paint(); }
     };
     toggle.onclick = () => { if (openLogs.has(key)) openLogs.delete(key); else openLogs.add(key); paint(); if (openLogs.has(key) && selected.available === null) void load(); };
+    resultToggle.onclick = () => {
+      if (openResults.has(key)) openResults.delete(key); else openResults.add(key);
+      paint(); if (openResults.has(key) && !selected.result) void load(true);
+    };
     more.onclick = () => { void load(); }; paint();
     if (openLogs.has(key) && !selected.attempted) queueMicrotask(() => { if (panel.isConnected) void load(); });
     return panel;
@@ -599,7 +626,7 @@ export function pipelineBrowser(pageRoutes: PipelinePageRoute[], management: typ
   window.addEventListener('aglit:pipeline-access-revoked', () => {
     accessRevision++; stopReads();
     histories.clear(); runDetails.clear(); archives.clear(); logs.clear();
-    openLogs.clear(); openSteps.clear(); openHistory.clear(); openRuns.clear();
+    openLogs.clear(); openResults.clear(); openSteps.clear(); openHistory.clear(); openRuns.clear();
     openArchives.clear(); openHistoryPages.clear();
     requested.clear(); buildSubmissions.clear(); retrySubmissions.clear();
     pipelines = []; pageRoutes.splice(0, pageRoutes.length);

@@ -8369,6 +8369,15 @@ async function initializeServices() {
       if (customerHostSession) {
         container.registerInstance('CustomerHostSessionService', customerHostSession.service);
       }
+      // Configure canonical parsers before any pipeline runtime startup.
+      if (process.platform === 'win32') {
+        const protocol = await import('../../host-setup-shared/src/contracts/customer-host-pipeline-exchange');
+        (await import('../api/src/services/core/device-pipeline-runtime')).configureDevicePipelineHostProtocol({
+          parseInput: protocol.parseCustomerHostPipelineExchangeInput,
+          parseOwner: protocol.parseCustomerHostPipelineOwner,
+          parseObservation: protocol.parseCustomerHostPipelineObservation,
+        });
+      }
       const customerHostPipelineRouter = process.platform === 'win32'
         ? (await import('../api/src/routers/customer-host-pipeline-router')).createCustomerHostPipelineRouter({
             parseInput: (await import('../../host-setup-shared/src/contracts/customer-host-pipeline-exchange')).parseCustomerHostPipelineExchangeInput,

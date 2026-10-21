@@ -126,9 +126,13 @@ export function createNativePipelineExecutionAdapter(options: {
         typeof receipt.completedAt === 'string' && Number.isFinite(Date.parse(receipt.completedAt));
       if (closed && receipt.kind === 'command' && (receipt.status === 'succeeded' && receipt.exitCode !== 0 || receipt.status === 'failed' && receipt.exitCode === 0))
         throw Error('Native pipeline terminal receipt contradicts its actual exit outcome.');
+      if(receipt.result!==undefined&&(typeof receipt.result?.message!=='string'||receipt.result.message.length>49152||
+          typeof receipt.result.truncated!=='boolean'||Object.keys(receipt.result).some(key=>!['message','truncated'].includes(key))))
+        throw Error('Native pipeline return message could not be confirmed.');
       const status = receipt.status === 'interrupted' ? 'interrupted' :
         terminal && closed ? receipt.status : 'running';
       return { status, closureConfirmed: closed,
+        ...((terminal||receipt.status==='interrupted')&&closed&&receipt.result ? {result:receipt.result} : {}),
         ...(unstartedFailure ? { error: 'Native destination admission failed before execution.' } : {}),
         ...(closed && receipt.kind === 'command' && Number.isInteger(receipt.exitCode) ? { exitCode: receipt.exitCode } : {}),
         ...(receipt.task ? { task: receipt.task } : {}),

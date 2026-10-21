@@ -161,7 +161,10 @@ function project(device: Device, pipeline: Json, run?: Json, expectedEpoch = epo
       return { id: attempt.id, runId: run!.id, stepId: command.key, attempt: index + 1,
         status: state(attempt.status), exitCode: attempt.exitCode ?? null, signal: null,
         startedAt: attempt.startedAt || null, completedAt: attempt.completedAt || null,
-        logRef: attempt.id, ...(attemptError(attempt) ? { error: attemptError(attempt) } : {}), ...(attempt.task ? { task: taskReference(attempt.task) } : {}) };
+        logRef: attempt.id,
+        ...(typeof attempt.resultPreview === 'string' && attempt.resultPreview.length <= 500
+          ? { resultPreview: attempt.resultPreview, resultTruncated: attempt.resultTruncated === true } : {}),
+        ...(attemptError(attempt) ? { error: attemptError(attempt) } : {}), ...(attempt.task ? { task: taskReference(attempt.task) } : {}) };
     }));
   if (run) runs.set(run.id, { device, pipeline, run });
   return { run: frozen, steps, stages, attempts: savedAttempts, attemptsTruncated: false,
@@ -271,14 +274,19 @@ async function api(name: string, _body?: unknown, query = '', parameters: Record
       '&attemptId=' + encodeURIComponent(parameters.attemptId));
     assertScope(saved.device.deviceId, requestEpoch);
     const after = Number(selection.get('after') || 0);
+    const result = log.result && typeof log.result.message === 'string' &&
+      log.result.message.length <= 49152 && typeof log.result.truncated === 'boolean' &&
+      Object.keys(log.result).every(key => key === 'message' || key === 'truncated')
+      ? { result: { message: log.result.message, truncated: log.result.truncated } } : {};
+
     if (log.available !== true) return { handled: true, value: {
-      available: false, after, nextCursor: null, complete: false, truncated: false, chunks: [],
+      available: false, after, nextCursor: null, complete: false, truncated: false, chunks: [], ...result,
     } };
     const chunks = (log.chunks || []).filter((chunk: Json) => chunk.sequence > after).slice(0, 256);
     const complete = Boolean(log.complete);
     return { handled: true, value: { available: true, after,
       nextCursor: complete ? null : (chunks.at(-1)?.sequence || after),
-      complete, truncated: Boolean(log.truncated), chunks } };
+      complete, truncated: Boolean(log.truncated), chunks, ...result } };
   }
   return { handled: false };
 }
