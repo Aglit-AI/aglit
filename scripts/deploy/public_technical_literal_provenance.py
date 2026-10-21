@@ -26,7 +26,13 @@ _WINDOWS_MEMBER_ROLES = {
     'resources/app.asar.unpacked/dist-electron/desktop-app/electron/customer-mac-model-admission.js': _WINDOWS_SCHEMA_SUPPORT_ROLES,
     'resources/app.asar.unpacked/dist-electron/desktop-app/electron/runtime-supervisor.js': _WINDOWS_SCHEMA_SUPPORT_ROLES,
     'resources/app.asar.unpacked/dist-electron/desktop-app/electron/runtime-generation-supervisor.js':
-        _WINDOWS_SCHEMA_SUPPORT_ROLES | frozenset(('public-tiktok-link',)),
+        _WINDOWS_SCHEMA_SUPPORT_ROLES | frozenset((
+            'public-tiktok-link', 'tool-git-author', 'inline-message-content-id',
+            'synthetic-intro-message-id', 'default-local-user-sentinel',
+            'worker-api-key-identity-sentinel', 'public-github-ssh-host',
+            'runtime-manager-alias-template', 'telemetry-template-boundary',
+            'gmail-send-as-endpoint', 'gmail-send-endpoint',
+        )),
 }
 _MAC_MEMBER_ROLES = {
     'Contents/Resources/app.asar.unpacked/dist-electron/desktop-app/electron/customer-mac-guest-worker.js': _WINDOWS_SCHEMA_SUPPORT_ROLES,

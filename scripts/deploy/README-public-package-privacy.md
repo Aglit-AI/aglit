@@ -246,6 +246,19 @@ Every source-expression, complete context, packet hash and original finding-span
 requirement remains unchanged; these member observations do not qualify the
 complete release artifact.
 
+The measured Windows `runtime-generation-supervisor.js` also selects only the
+existing tool-git author, inline/synthetic message ID, local-user and worker-key
+identity sentinel, GitHub SSH host, runtime-manager alias, telemetry template and
+two Gmail endpoint roles already supported for the exact Mac supervisor. Each
+still requires the selected release's authored expression and complete immutable
+compiled context. Its bundled undici license attribution uses only the existing
+`undici-websocket-license-attribution` copied-literal role, with the full pinned
+upstream file and release-lock SHA512 proof. The measured `5.0.13725` Windows
+member had eight email and three profile-pattern findings beyond its previous
+roles; all eleven joined those existing exact public contexts. No new literal,
+packet, whole-member exemption or other Windows member/role is added. These
+selected-member observations do not qualify the full installer or ZIP.
+
 The fixed owned-source and technical roles may also prove their own source-derived
 API module: each reviewed `packages/desktop-app/api/src/<path>.ts` rule maps only
 to `dist-electron/desktop-app/api/src/<path>.js`, packed or under the exact
