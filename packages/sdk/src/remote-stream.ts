@@ -16,7 +16,10 @@ export type RemoteStreamState = 'idle' | 'connecting' | 'connected' | 'reconnect
 export type RemoteStreamInput =
   | { type: 'move' | 'click'; x: number; y: number; coordinateSystem: 'display' | 'window'; clickType?: 'left' | 'right' }
   | { type: 'drag'; fromX: number; fromY: number; toX: number; toY: number; coordinateSystem: 'display' | 'window' }
-  | { type: 'key'; key: string; keyEvent: 'press'; modifiers: { shift: boolean; control: boolean; option: boolean; command: boolean } };
+  | { type: 'key'; key: string; modifiers: { shift: boolean; control: boolean; option: boolean; command: boolean } } &
+    ({ keyEvent: 'press'; keyHoldId?: never; keyHoldRenew?: never } |
+     { keyEvent: 'down'; keyHoldId: string; keyHoldRenew?: true } |
+     { keyEvent: 'up'; keyHoldId: string; keyHoldRenew?: never });
 
 export type RemoteStreamHandlers = {
   onStream(stream: MediaStream | null): void;
@@ -27,10 +30,12 @@ export type RemoteStreamHandlers = {
 };
 
 export type RemoteStreamConnection = {
+  /** Confirmed by the actual native helper, never inferred from an SDK version. */
+  heldKeys?: { readonly leaseTimeoutMs: 2000; readonly renewIntervalMs: 250 };
   /** Already scoped to binding; this UI never supplies or overrides routing fields. */
   sendInput?(input: RemoteStreamInput): void;
   requestControl?(): void;
-  /** Release this viewer and its input lease, never the device publisher. */
+  /** Release this viewer's held keys and stream lease, never the device publisher. */
   close(): Promise<void>;
 };
 
@@ -48,6 +53,8 @@ export type RemoteStreamOptions = {
   title?: string;
   /** App streams only; read-only by default. Desktop input is unsupported. */
   interactive?: boolean;
+  /** App-only; requires native renewable ownership. Defaults to complete presses. */
+  keyboardMode?: 'press' | 'hold';
   onStateChange?: (state: RemoteStreamState) => void;
   onControlChange?: (state: { hasControl: boolean }) => void;
   onError?: (error: unknown) => void;
@@ -79,6 +86,9 @@ export function mountRemoteStream(container: HTMLElement, options: RemoteStreamO
   if (target.streamType === 'desktop' && options.interactive) {
     throw new Error('Desktop streams are view-only until verified logical display bounds are available');
   }
+  if (options.keyboardMode === 'hold' && (target.streamType !== 'app' || options.interactive !== true)) {
+    throw new Error('Held keys require an interactive app stream');
+  }
   const doc = container.ownerDocument;
   const root = doc.createElement('div');
   root.setAttribute('role', 'group');
@@ -108,6 +118,8 @@ export function mountRemoteStream(container: HTMLElement, options: RemoteStreamO
   let pointerTimer: ReturnType<typeof setTimeout> | null = null;
   let activePointer: number | null = null;
   let pressedAt: { x: number; y: number; clickType: 'left' | 'right' } | null = null;
+  const heldKeys = new Map<string, Extract<RemoteStreamInput, { type: 'key' }> & { keyEvent: 'down'; keyHoldId: string }>();
+  let keyRenewal: ReturnType<typeof setInterval> | null = null;
   const removers: Array<() => void> = [];
   const reportError = (error: unknown) => {
     if (destroyed) return;
@@ -134,12 +146,14 @@ export function mountRemoteStream(container: HTMLElement, options: RemoteStreamO
     },
     onInputStateChange: ready => {
       if (destroyed) return;
+      if (!ready) releaseKeys();
       inputReady = ready;
       if (!ready) { hasControl = false; releasePointer(); }
       control.disabled = !ready;
     },
     onControlChange: state => {
       if (destroyed) return;
+      if (!state.hasControl) releaseKeys();
       hasControl = state.hasControl;
       control.textContent = hasControl ? 'You have control' : 'Take control';
       options.onControlChange?.(state);
@@ -148,8 +162,8 @@ export function mountRemoteStream(container: HTMLElement, options: RemoteStreamO
   };
   const canInput = () => !destroyed && options.interactive === true && inputReady && hasControl && !!connection?.sendInput;
   const send = (packet: RemoteStreamInput) => {
-    if (!canInput()) return;
-    try { connection?.sendInput?.(packet); } catch (error) { reportError(error); }
+    if (!canInput()) return false;
+    try { connection!.sendInput!(packet); return true; } catch (error) { reportError(error); return false; }
   };
   const coordinates = (event: PointerEvent) => {
     const rect = video.getBoundingClientRect();
@@ -175,6 +189,17 @@ export function mountRemoteStream(container: HTMLElement, options: RemoteStreamO
     pressedAt = null;
     if (activePointer != null && video.hasPointerCapture(activePointer)) video.releasePointerCapture(activePointer);
     activePointer = null;
+  };
+  const releaseKeys = () => {
+    if (keyRenewal !== null) clearInterval(keyRenewal);
+    keyRenewal = null;
+    const released = [...heldKeys.values()]; heldKeys.clear();
+    for (const packet of released) send({ type: 'key', key: packet.key, keyEvent: 'up', keyHoldId: packet.keyHoldId, modifiers: packet.modifiers });
+  };
+  const focusedForKeys = () => doc.visibilityState === 'visible' && doc.hasFocus() && doc.activeElement === video;
+  const renewKeys = () => {
+    if (!canInput() || !focusedForKeys()) { releaseKeys(); return; }
+    for (const packet of heldKeys.values()) if (!send({ ...packet, keyHoldRenew: true })) { releaseKeys(); return; }
   };
   listen(control, 'click', () => { if (!destroyed && options.interactive) connection?.requestControl?.(); });
   listen(video, 'click', () => { void video.play().catch(reportError); });
@@ -223,20 +248,40 @@ export function mountRemoteStream(container: HTMLElement, options: RemoteStreamO
     listen(video, 'pointercancel', releasePointer);
     listen(video, 'lostpointercapture', releasePointer);
     listen(video, 'blur', releasePointer);
+    listen(video, 'blur', releaseKeys);
+    const onVisibility = () => { if (doc.visibilityState !== 'visible') { releaseKeys(); releasePointer(); } };
+    const onWindowBlur = () => { releaseKeys(); releasePointer(); };
+    doc.addEventListener('visibilitychange', onVisibility);
+    doc.defaultView?.addEventListener('blur', onWindowBlur);
+    removers.push(() => { doc.removeEventListener('visibilitychange', onVisibility); doc.defaultView?.removeEventListener('blur', onWindowBlur); });
     listen(video, 'keydown', event => {
       if (!canInput() || event.isComposing || ['Shift', 'Control', 'Alt', 'Meta'].includes(event.key)) return;
       event.preventDefault();
       const key = ({ ArrowLeft: 'left', ArrowRight: 'right', ArrowUp: 'up', ArrowDown: 'down', ' ': 'space' } as Record<string, string>)[event.key]
         ?? event.key.toLowerCase();
+      const modifiers = { shift: event.shiftKey, control: event.ctrlKey, option: event.altKey, command: event.metaKey };
+      if (options.keyboardMode === 'hold') {
+        if (!focusedForKeys() || !connection?.heldKeys || heldKeys.has(event.code) || event.repeat) return;
+        if (heldKeys.size >= 32) { reportError(new Error('Too many simultaneous app keys')); return; }
+        const packet = { type: 'key' as const, key, keyEvent: 'down' as const, keyHoldId: crypto.randomUUID(), modifiers };
+        if (send(packet)) {
+          heldKeys.set(event.code, packet);
+          if (keyRenewal === null) keyRenewal = setInterval(renewKeys, connection.heldKeys.renewIntervalMs);
+        }
+        return;
+      }
       // Native execution owns both halves of every press. Browser key repeat
       // sends more complete presses without retaining native held-key state.
-      const packet: Extract<RemoteStreamInput, { type: 'key' }> = { type: 'key', key, keyEvent: 'press', modifiers: {
-        shift: event.shiftKey, control: event.ctrlKey, option: event.altKey, command: event.metaKey,
-      } };
+      const packet: Extract<RemoteStreamInput, { type: 'key' }> = { type: 'key', key, keyEvent: 'press', modifiers };
       send(packet);
     });
     listen(video, 'keyup', event => {
       if (canInput()) event.preventDefault();
+      const packet = heldKeys.get(event.code);
+      if (!packet) return;
+      heldKeys.delete(event.code);
+      if (!heldKeys.size && keyRenewal !== null) { clearInterval(keyRenewal); keyRenewal = null; }
+      send({ type: 'key', key: packet.key, keyEvent: 'up', keyHoldId: packet.keyHoldId, modifiers: packet.modifiers });
     });
   }
   return {
@@ -247,6 +292,10 @@ export function mountRemoteStream(container: HTMLElement, options: RemoteStreamO
       if (connection) return;
       if (!connecting) connecting = options.transport.connect(handlers, abort.signal).then(async next => {
         if (destroyed) { await next.close(); return; }
+        if (options.keyboardMode === 'hold' && !next.heldKeys) {
+          await next.close();
+          throw new Error('This runtime does not advertise safe app held-key support');
+        }
         connection = next;
         if (!options.interactive) control.hidden = true;
       }).catch(error => {
@@ -258,6 +307,7 @@ export function mountRemoteStream(container: HTMLElement, options: RemoteStreamO
     requestControl() { if (!destroyed && options.interactive) connection?.requestControl?.(); },
     async destroy() {
       if (destroyed) return;
+      releaseKeys();
       releasePointer();
       destroyed = true;
       if (pointerTimer != null) clearTimeout(pointerTimer);

@@ -2,6 +2,7 @@ import { spawn, type ChildProcessWithoutNullStreams } from 'child_process';
 import * as fs from 'fs';
 import * as path from 'path';
 import * as readline from 'readline';
+import { AsyncLocalStorage } from 'node:async_hooks';
 
 import { PathManager } from '../../../utils/path-manager';
 
@@ -39,6 +40,10 @@ type MacWebRtcInputCommand = {
   key?: string;
   keyCode?: number;
   keyEvent?: 'press' | 'down' | 'up';
+  keyHoldId?: string;
+  keyHoldRenew?: true;
+  keyHoldDeadlineEpochMs?: number;
+  heldAppKeyOwner?: string;
   holdMs?: number;
   modifiers?: {
     shift?: boolean;
@@ -49,7 +54,7 @@ type MacWebRtcInputCommand = {
 };
 
 type HelperResponse =
-  | { type: 'ready' }
+  | { type: 'ready'; heldAppKeysVersion?: number }
   | { type: 'ack'; requestId: string }
   | {
       type: 'cursor';
@@ -94,6 +99,18 @@ const CURSOR_SNAPSHOT_CACHE_TTL_MS = 250;
 let worker: ChildProcessWithoutNullStreams | null = null;
 let workerPath: string | null = null;
 let workerStartPromise: Promise<void> | null = null;
+let heldAppKeysVersion = 0;
+const appInputOwner = new AsyncLocalStorage<{ owner: string; windowNumber: number }>();
+export const withMacWebRtcAppInputOwner = <T>(owner: string, windowNumber: number, operation: () => Promise<T>): Promise<T> =>
+  appInputOwner.run({ owner, windowNumber }, operation);
+
+export const getMacWebRtcAppInputCapabilities = async () => {
+  if (process.platform !== 'darwin') return undefined;
+  await startWorker();
+  return heldAppKeysVersion === 1 ? {
+    heldKeys: { version: 1 as const, leaseTimeoutMs: 2000 as const, renewIntervalMs: 250 as const, exclusiveViewer: true as const },
+  } : undefined;
+};
 let nextRequestId = 0;
 const pendingRequests = new Map<string, PendingRequest>();
 let cursorSnapshotCache: { capturedAt: number; snapshot: MacWebRtcCursorSnapshot } | null = null;
@@ -131,6 +148,7 @@ const resetWorker = (error?: Error): void => {
   worker = null;
   workerPath = null;
   workerStartPromise = null;
+  heldAppKeysVersion = 0;
   cursorSnapshotCache = null;
   cursorSnapshotPromise = null;
 };
@@ -149,6 +167,7 @@ const handleWorkerLine = (line: string): void => {
   }
 
   if (response.type === 'ready') {
+    heldAppKeysVersion = response.heldAppKeysVersion === 1 ? 1 : 0;
     const ready = pendingRequests.get(READY_ID);
     if (!ready) {
       return;
@@ -245,7 +264,9 @@ const startWorker = (): Promise<void> => {
   });
 
   const stdout = readline.createInterface({ input: worker.stdout });
-  stdout.on('line', handleWorkerLine);
+  stdout.on('line', line => {
+    if (worker === startedWorker) handleWorkerLine(line);
+  });
 
   const stderr = readline.createInterface({ input: worker.stderr });
   stderr.on('line', line => {
@@ -387,7 +408,7 @@ export const dispatchMacWebRtcInput = async (
   command.type === 'replaceBrowserAddress'
     ? MAC_INPUT_WORKER_TYPE_TIMEOUT_MS
     : MAC_INPUT_WORKER_REQUEST_TIMEOUT_MS,
-  options: { waitForResponse?: boolean } = {}
+  options: { waitForResponse?: boolean; beforeOwnedKeyDown?: () => void } = {}
 ): Promise<void> => {
   if (process.env.AGLIT_MAC_INPUT_DEBUG === '1') {
     console.log('[macos-webrtc-input-worker] dispatch', {
@@ -397,6 +418,17 @@ export const dispatchMacWebRtcInput = async (
     });
   }
   await startWorker();
+  if (command.keyEvent === 'down' || command.keyEvent === 'up') {
+    if (heldAppKeysVersion !== 1 || !command.keyHoldId) throw new Error('Native app held-key support is unavailable');
+  }
+  if (command.keyEvent === 'down') {
+    options.beforeOwnedKeyDown?.();
+    if (!Number.isFinite(command.keyHoldDeadlineEpochMs) || Date.now() >= command.keyHoldDeadlineEpochMs!) {
+      throw new Error('App held-key input expired before native admission');
+    }
+  }
+  const scopedOwner = appInputOwner.getStore();
+  if (scopedOwner && command.pid) command = { ...command, heldAppKeyOwner: scopedOwner.owner, windowNumber: scopedOwner.windowNumber };
   if (!worker || worker.killed || !worker.stdin.writable) {
     throw new Error('macOS input helper is not writable');
   }

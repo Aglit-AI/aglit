@@ -1994,6 +1994,7 @@ export function RemoteDesktopWebRtcHostProvider({
       receivedAt?: number
     ) => {
       const queuedAt = Date.now();
+      const heldKeyReceivedAt = receivedAt ?? queuedAt;
       const initialAgeMs = getInputAgeMs(message, queuedAt);
       if (
         connection.inputQueueClosed ||
@@ -2024,6 +2025,10 @@ export function RemoteDesktopWebRtcHostProvider({
             return;
           }
           const dispatchStartedAt = Date.now();
+          if (message.type === 'key' && message.keyEvent === 'down' && message.keyHoldId &&
+              dispatchStartedAt - heldKeyReceivedAt >= 750) {
+            throw new Error('App held-key input expired in the host queue');
+          }
           const inputAgeMs = getInputAgeMs(message, dispatchStartedAt);
           if (inputAgeMs != null && inputAgeMs > getRemoteDesktopInputMaxAgeMs(message.type)) {
             return;
@@ -3641,6 +3646,12 @@ export function RemoteDesktopWebRtcHostProvider({
                 }
               })
               .catch(error => {
+                if (parsed.type === 'key' && parsed.keyHoldId && channel.readyState === 'open') {
+                  // The authenticated direct peer receives only a generic
+                  // revocation, never another viewer's identity or native data.
+                  try { channel.send(JSON.stringify({ type: 'aglit-app-input-unavailable', seq: parsed.seq })); }
+                  catch { /* Native expiry still releases the disconnected owner. */ }
+                }
                 console.warn('[RemoteDesktopWebRtcHost] Failed to dispatch input message', {
                   label: channel.label,
                   type: parsed.type,

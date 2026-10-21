@@ -88,7 +88,7 @@ async function start() {
       baseUrl: window.location.origin, runtimeFetch, captureSpeakerAudio: true,
     });
     candidate = mountAppStream(viewer, {
-      transport, title: 'Deliverance on Milly', interactive: true,
+      transport, title: 'Deliverance on Milly', interactive: true, keyboardMode: 'hold',
       onStateChange(state) {
         if (!active()) return;
         if (state === 'connected') {

@@ -6,10 +6,11 @@ import { spawn } from 'child_process';
 import { container } from 'tsyringe';
 
 import { CodexBrowserRegistryService } from '../browser/codex-browser-registry-service';
-import { randomUUID } from 'crypto';
+import { createHash, randomUUID } from 'crypto';
 import { DesktopService } from '../desktop-automation-service';
 import { PathManager } from '../../../utils/path-manager';
-import { dispatchMacWebRtcInput } from './macos-webrtc-input-worker';
+import { dispatchMacWebRtcInput, withMacWebRtcAppInputOwner } from './macos-webrtc-input-worker';
+import { RemoteDesktopWebRtcService } from './remote-desktop-webrtc-service';
 import { dispatchWinWebRtcInput } from './windows-webrtc-input-worker';
 import { normalizeWindowsWebRtcModifiers } from './remote-desktop-webrtc-modifiers';
 import {
@@ -226,6 +227,8 @@ export type WebRtcInputMessage =
       key: string;
       repeat?: number;
       keyEvent?: 'press' | 'down' | 'up';
+      keyHoldId?: string;
+      keyHoldRenew?: true;
       modifiers?: {
         shift?: boolean;
         control?: boolean;
@@ -1392,6 +1395,45 @@ const dispatchWebRtcInputOnce = async (
   sessionId: string,
   message: WebRtcInputMessage
 ): Promise<void> => {
+  if (process.platform === 'darwin' && message.target.streamType === 'app' && !message.target.registeredDeviceId) {
+    const owner = macAppInputOwner(agentId, sessionId, message.target);
+    if (message.type === 'key' && (message.keyEvent === 'down' || message.keyEvent === 'up')) {
+      if (!owner || !/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i.test(message.keyHoldId ?? '') ||
+          !/^[a-z0-9]{1,24}$/i.test(message.key) || message.repeat !== undefined && message.repeat !== 1) {
+        throw new Error('App held keys require one exact native hold identity');
+      }
+      if (message.keyEvent === 'up') {
+        // Releasing a previously admitted mutation cannot resolve or focus a
+        // replacement app, and must still work after its signaling lease ends.
+        await dispatchMacWebRtcInput({ type: 'key', key: message.key.toLowerCase(), keyEvent: 'up',
+          keyHoldId: message.keyHoldId, heldAppKeyOwner: owner }, undefined, MAC_KEY_DISPATCH_OPTIONS);
+        return;
+      }
+      assertLiveMacAppInputLease(agentId, sessionId, message.target);
+      assertFreshMacAppKeyDown(message);
+      const target = await resolveDesktopInputTarget(message.target);
+      if (target.windowId === null || target.processId === null) throw new Error('Held keys require an exact live app window and process');
+      // A queued native lookup must not carry input across lease revocation.
+      assertLiveMacAppInputLease(agentId, sessionId, message.target);
+      assertFreshMacAppKeyDown(message);
+      await dispatchMacWebRtcInput({ type: 'key', key: message.key.toLowerCase(), keyEvent: 'down',
+        keyHoldId: message.keyHoldId, heldAppKeyOwner: owner, pid: target.processId, windowNumber: target.windowId,
+        keyHoldRenew: message.keyHoldRenew, keyHoldDeadlineEpochMs: appHeldInputReceivedAt.get(message)! + 750,
+        modifiers: message.modifiers }, undefined, { ...MAC_KEY_DISPATCH_OPTIONS, beforeOwnedKeyDown: () => {
+          assertLiveMacAppInputLease(agentId, sessionId, message.target);
+          assertFreshMacAppKeyDown(message);
+        } });
+      return;
+    }
+    // The native helper uses this verified owner for all app gestures while a
+    // keyboard hold is active. Legacy/local paths stay unowned and cannot
+    // interrupt another viewer's held app keys.
+    if (owner && liveMacAppInputLease(agentId, sessionId, message.target)) {
+      const windowNumber = toNumericWindowId(message.target.windowId);
+      if (windowNumber !== null) return withMacWebRtcAppInputOwner(owner, windowNumber,
+        () => dispatchWebRtcInputOnceUnarbitrated(agentId, sessionId, message));
+    }
+  }
   if (
     message.target.streamType === 'desktop' &&
     GLOBAL_POINTER_ACTIONS.has(message.type as GlobalPointerAction)
@@ -1401,6 +1443,57 @@ const dispatchWebRtcInputOnce = async (
     );
   }
   return dispatchWebRtcInputOnceUnarbitrated(agentId, sessionId, message);
+};
+
+const macAppInputOwner = (agentId: string | null | undefined, sessionId: string, target: WebRtcInputTarget): string | null => {
+  if (!agentId?.trim() || target.chatSessionId !== sessionId || !target.streamId?.trim() || !target.webrtcSessionId?.trim() ||
+      !target.appId?.trim() || !target.windowId?.trim()) return null;
+  return createHash('sha256').update(JSON.stringify([agentId, sessionId, target.streamId, target.webrtcSessionId,
+    target.appId, target.windowId])).digest('hex');
+};
+
+const liveMacAppInputLease = (agentId: string | null | undefined, sessionId: string, target: WebRtcInputTarget): boolean => {
+  const lease = container.resolve(RemoteDesktopWebRtcService).getSession(target.webrtcSessionId);
+  return !!lease && lease.agentId === agentId && lease.chatSessionId === sessionId && target.chatSessionId === sessionId &&
+    lease.streamId === target.streamId && lease.target?.streamType === 'app' && !lease.target.registeredDeviceId &&
+    lease.target.appId === target.appId && lease.target.windowId === target.windowId;
+};
+
+const assertLiveMacAppInputLease = (agentId: string | null | undefined, sessionId: string, target: WebRtcInputTarget): void => {
+  if (!liveMacAppInputLease(agentId, sessionId, target)) throw new Error('App held-key signaling lease is no longer authorized');
+};
+
+const appHeldInputRates = new Map<string, { start: number; count: number; seen: number }>();
+const appHeldInputReceivedAt = new WeakMap<object, number>();
+const assertFreshMacAppKeyDown = (message: WebRtcInputMessage): void => {
+  const receivedAt = appHeldInputReceivedAt.get(message);
+  if (receivedAt === undefined || Date.now() - receivedAt >= 750) throw new Error('App held-key input expired in the native queue');
+};
+const validateAppHeldInput = (agentId: string | null | undefined, sessionId: string, message: WebRtcInputMessage): void => {
+  if (message.type !== 'key' || message.keyHoldId === undefined && message.keyHoldRenew === undefined && !['down', 'up'].includes(message.keyEvent ?? 'press')) return;
+  const owner = macAppInputOwner(agentId, sessionId, message.target);
+  const fields = ['type', 'target', 'key', 'keyEvent', 'keyHoldId', 'keyHoldRenew', 'modifiers', 'repeat', 'seq', 'sentAt', 'clientSentAtEpochMs', 'inputDebugId', 'agentId'];
+  const targetFields = ['streamType', 'appId', 'windowId', 'chatSessionId', 'streamId', 'webrtcSessionId', 'deviceId'];
+  if (process.platform !== 'darwin' || message.target.streamType !== 'app' || !owner ||
+      Object.keys(message).some(field => !fields.includes(field)) || Object.keys(message.target).some(field => !targetFields.includes(field)) ||
+      typeof message.key !== 'string' || !/^[a-z0-9]{1,24}$/i.test(message.key) ||
+      typeof message.keyHoldId !== 'string' || !/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i.test(message.keyHoldId) ||
+      !['down', 'up'].includes(message.keyEvent ?? '') || message.repeat !== undefined && message.repeat !== 1 ||
+      message.keyHoldRenew !== undefined && (message.keyHoldRenew !== true || message.keyEvent !== 'down') ||
+      Object.values(message.target).some(value => typeof value !== 'string' || value.length > 256) ||
+      message.modifiers && Object.entries(message.modifiers).some(([key, value]) => !['shift', 'control', 'option', 'command'].includes(key) || typeof value !== 'boolean') ||
+      JSON.stringify(message).length > 4096) throw new Error('Invalid bounded app held-key input');
+  const now = Date.now();
+  if (!appHeldInputReceivedAt.has(message)) appHeldInputReceivedAt.set(message, now);
+  for (const [key, rate] of appHeldInputRates) if (now - rate.seen > 10_000) appHeldInputRates.delete(key);
+  let rate = appHeldInputRates.get(owner);
+  if (!rate) {
+    if (appHeldInputRates.size >= 128) throw new Error('Too many app held-key viewers');
+    rate = { start: now, count: 0, seen: now }; appHeldInputRates.set(owner, rate);
+  }
+  if (now - rate.start >= 1000) { rate.start = now; rate.count = 0; }
+  rate.seen = now;
+  if (++rate.count > 256) throw new Error('App held-key input rate exceeded');
 };
 
 const UNORDERED_WEBRTC_INPUT_TYPES = new Set<WebRtcInputMessage['type']>([
@@ -1505,7 +1598,7 @@ const dispatchWebRtcInputSerialized = (
   }
   if (
     queue.pendingCount >= ORDERED_INPUT_DISPATCH_MAX_PENDING &&
-    !NEVER_DROP_ORDERED_WEBRTC_INPUT_TYPES.has(message.type)
+    (message.type === 'key' && message.keyHoldId !== undefined || !NEVER_DROP_ORDERED_WEBRTC_INPUT_TYPES.has(message.type))
   ) {
     return Promise.reject(
       new Error(
@@ -1577,6 +1670,8 @@ export const dispatchWebRtcInput = (
   sessionId: string,
   message: WebRtcInputMessage
 ): Promise<void> => {
+  try { validateAppHeldInput(agentId, sessionId, message); }
+  catch (error) { return Promise.reject(error); }
   const dedupKey = getInputDispatchDedupKey(sessionId, message);
   if (!dedupKey) {
     return dispatchWebRtcInputSerialized(agentId, sessionId, message);
