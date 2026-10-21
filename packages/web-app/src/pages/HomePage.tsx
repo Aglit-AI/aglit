@@ -73,7 +73,11 @@ const FACEBOOK_WEB_STATE_PREFIX = 'facebook::';
 const POST_LOGIN_REDIRECT_STORAGE_KEY = 'aglit_post_login_redirect_to';
 const PIPELINE_LOGIN_RETURN_COOKIE = 'aglit_pipeline_login_return';
 const TEAM_LOGIN_RETURN_COOKIE = 'aglit_team_login_return';
-const isManagementReturn = (value: string) => ['https://pipelines.aglit.ai/pipeline', 'https://teams.aglit.ai/'].includes(value);
+const MANAGEMENT_LOGIN_RETURN_COOKIE = 'aglit_management_login_return';
+const isManagementReturn = (value: string) => {
+  const normalized = normalizePostLoginRedirect(value);
+  return Boolean(normalized && ['https://pipelines.aglit.ai', 'https://teams.aglit.ai'].includes(new URL(normalized).origin));
+};
 const REMOTE_LAUNCHED_QUERY_PARAM = 'remoteLaunched';
 const ALLOWED_LOCAL_POST_LOGIN_HOSTNAMES = LOCAL_DEV_APP_HOSTNAME ? [LOCAL_DEV_APP_HOSTNAME] : [];
 const normalizeConfiguredPostLoginRedirect = (value: string | null | undefined): string | null =>
@@ -217,19 +221,21 @@ const readStoredPostLoginRedirect = (): string | null => {
     return null;
   }
 
-  if (['aglit.ai','console.aglit.ai'].includes(window.location.hostname) && readCurrentOriginCookie(TEAM_LOGIN_RETURN_COOKIE) === '1') return 'https://teams.aglit.ai/';
-  // OAuth returns to console.aglit.ai, while this login starts on aglit.ai.
-  // Bridge only fixed management destinations, never a URL or session credential.
-  if (['aglit.ai','console.aglit.ai'].includes(window.location.hostname) && readCurrentOriginCookie(PIPELINE_LOGIN_RETURN_COOKIE) === '1') {
-    return 'https://pipelines.aglit.ai/pipeline';
-  }
+  // This tab's explicit destination wins over another tab's short-lived cookie.
   try {
-    return normalizeConfiguredPostLoginRedirect(
+    const stored = normalizeConfiguredPostLoginRedirect(
       window.sessionStorage.getItem(POST_LOGIN_REDIRECT_STORAGE_KEY)
     );
-  } catch {
-    return null;
+    if (stored) return stored;
+  } catch { /* Cookie fallback also works when session storage is unavailable. */ }
+  if (['aglit.ai','console.aglit.ai'].includes(window.location.hostname)) {
+    const shared = normalizeConfiguredPostLoginRedirect(readCurrentOriginCookie(MANAGEMENT_LOGIN_RETURN_COOKIE));
+    if (shared && isManagementReturn(shared)) return shared;
+    // Compatibility for login journeys started before this update.
+    if (readCurrentOriginCookie(TEAM_LOGIN_RETURN_COOKIE) === '1') return 'https://teams.aglit.ai/';
+    if (readCurrentOriginCookie(PIPELINE_LOGIN_RETURN_COOKIE) === '1') return 'https://pipelines.aglit.ai/';
   }
+  return null;
 };
 
 const writeStoredPostLoginRedirect = (value: string | null): void => {
@@ -238,10 +244,13 @@ const writeStoredPostLoginRedirect = (value: string | null): void => {
   }
 
   if (['aglit.ai','console.aglit.ai'].includes(window.location.hostname) && window.location.protocol === 'https:') {
-    const teamReturn = normalizeConfiguredPostLoginRedirect(value) === 'https://teams.aglit.ai/';
-    document.cookie = `${TEAM_LOGIN_RETURN_COOKIE}=${teamReturn ? '1' : ''}; Path=/; Domain=.aglit.ai; Secure; SameSite=Lax; Max-Age=${teamReturn ? 300 : 0}`;
-    const pipelineReturn = normalizeConfiguredPostLoginRedirect(value) === 'https://pipelines.aglit.ai/pipeline';
-    document.cookie = `${PIPELINE_LOGIN_RETURN_COOKIE}=${pipelineReturn ? '1' : ''}; Path=/; Domain=.aglit.ai; Secure; SameSite=Lax; Max-Age=${pipelineReturn ? 300 : 0}`;
+    const destination = normalizeConfiguredPostLoginRedirect(value);
+    const managementReturn = destination && isManagementReturn(destination) ? destination : null;
+    // Navigation hint only: the receiving site still validates the session and
+    // CSRF. Store one closed destination so stale Teams/Pipeline flags cannot win.
+    document.cookie = `${MANAGEMENT_LOGIN_RETURN_COOKIE}=${managementReturn ? encodeURIComponent(managementReturn) : ''}; Path=/; Domain=.aglit.ai; Secure; SameSite=Lax; Max-Age=${managementReturn ? 300 : 0}`;
+    for (const name of [TEAM_LOGIN_RETURN_COOKIE, PIPELINE_LOGIN_RETURN_COOKIE])
+      document.cookie = `${name}=; Path=/; Domain=.aglit.ai; Secure; SameSite=Lax; Max-Age=0`;
   }
   try {
     if (value) {
@@ -620,8 +629,12 @@ const readCurrentOriginCookie = (name: string): string | null => {
     if (cookieName !== name) {
       continue;
     }
-    const value = decodeURIComponent(valueParts.join('=')).trim();
-    return value.length > 0 ? value : null;
+    try {
+      const value = decodeURIComponent(valueParts.join('=')).trim();
+      return value.length > 0 ? value : null;
+    } catch {
+      return null;
+    }
   }
 
   return null;
@@ -1467,6 +1480,14 @@ function MarketingHomePage() {
       setIsCompletingPostLoginRedirect(true);
       try {
         const targetUrl = new URL(redirectTo);
+        if (targetUrl.origin === 'https://sites.aglit.ai') {
+          // Sites owns its login cookie and per-site challenge. Resume that
+          // journey without posting a console session to its origin.
+          writeStoredPostLoginRedirect(null);
+          setPendingPostLoginRedirect(null);
+          window.location.assign(targetUrl.href);
+          return true;
+        }
         const effectiveSessionTransfer =
           await resolveCurrentSessionTransferPayload(
             sessionTransfer, isManagementReturn(redirectTo)
