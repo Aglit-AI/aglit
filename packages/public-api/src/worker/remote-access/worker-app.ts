@@ -1,3 +1,4 @@
+import type { components } from '@aglit-ai/types/generated/public-api-types';
 import { requestKvMiddleware } from '../request-kv';
 import { persistRemoteSessionMapping } from './remote-session-mapping';
 import {
@@ -2970,6 +2971,7 @@ export const createRemoteRequestMiddleware = (): MiddlewareHandler => createAuth
     const empty = { deviceId: null, workspaceId: null, selectedDevice: null, selectedRecord: null, visibleDevices: [], allowedDeviceIds: [], remoteSessionDeviceId: null };
     if (principal.kind === 'public' || principal.kind === 'handler-capability') return empty;
     const env = getRemoteEnv(c);
+    const pipelineCatalog = inputs.pathname === '/remote-access/api/pipelines' && !inputs.target.explicitDevice;
     const suppliedDevices = [...inputs.claims.deviceIds];
     const workspaceIds = [...inputs.claims.workspaceIds];
     if (principal.kind !== 'human') {
@@ -3018,7 +3020,7 @@ export const createRemoteRequestMiddleware = (): MiddlewareHandler => createAuth
       };
       let deviceId = inputs.target.deviceId;
       let remoteSessionDeviceId: string | null = null;
-      if (inputs.credentials.remoteSessionToken) remoteSessionDeviceId = await loadRemoteSessionDeviceMapping(env, userId, inputs.credentials.remoteSessionToken);
+      if (!pipelineCatalog && inputs.credentials.remoteSessionToken) remoteSessionDeviceId = await loadRemoteSessionDeviceMapping(env, userId, inputs.credentials.remoteSessionToken);
       if (!deviceId && remoteSessionDeviceId) { deviceId = remoteSessionDeviceId; suppliedDevices.push(deviceId); }
       if (!deviceId && inputs.isAuth && c.req.method === 'POST') {
         const body = await c.req.raw.clone().json().catch(() => null);
@@ -3076,8 +3078,16 @@ export const createRemoteRequestMiddleware = (): MiddlewareHandler => createAuth
       } else {
         if (needsDeviceCatalog) {
           const owned = await loadOwned();
-          await prepareCatalogPolicy((owned?.devices ?? []).map(candidate => candidate.deviceId));
-          for (const candidate of owned?.devices ?? []) if (await authorizeDevice(candidate.deviceId)) visible.push(devices.get(candidate.deviceId)!);
+          const candidates = pipelineCatalog
+            ? mergeUniqueDevicesById([...(owned?.devices ?? []),
+                ...((await loadIndexedGlobalDevices(env)) ?? []).map(scopedRemoteDeviceToDeviceRegistration)
+                  .filter((candidate): candidate is DeviceRegistration => Boolean(candidate)),
+                ...MANAGED_DEVICE_REGISTRY_ENTRIES.map(entry =>
+                  buildDeterministicDeviceRegistration(env, entry.deviceId, resolveDeterministicDeviceOverrides(entry.deviceId)))
+                  .filter((candidate): candidate is DeviceRegistration => Boolean(candidate))])
+            : (owned?.devices ?? []);
+          await prepareCatalogPolicy(candidates.map(candidate => candidate.deviceId));
+          for (const candidate of candidates) if (await authorizeDevice(candidate.deviceId)) visible.push(devices.get(candidate.deviceId)!);
         }
       }
       if (deviceId && !visible.some(device => remoteDeviceIdsMatch(device.deviceId, deviceId))) visible.unshift(devices.get(deviceId)!);
@@ -6907,6 +6917,23 @@ export function registerRemoteAccessWorkerApp<E extends Env>(
 
   routeApp.get(WORKSPACE_BRANDING_LOGO_PATH, handleWorkspaceBrandingLogoRequest);
   routeApp.get('/remote-access/api/workspace-branding/logo', handleWorkspaceBrandingLogoRequest);
+  // This aggregate returns authorized transport destinations only. Pipeline contents
+  // stay encrypted between each runtime and the viewer; the Worker never decrypts.
+  routeApp.get('/remote-access/api/pipelines', async (c, next) => {
+    const context = getAuthorizedRemoteContext(c);
+    if (context.inputs.target.explicitDevice) return next();
+    if (context.principal.kind !== 'human') return c.json({ error: 'Human authentication required' }, 403);
+    if (new URL(c.req.url).search) return c.json({ error: 'Invalid pipeline catalog query' }, 400);
+    c.header('Cache-Control', 'private, no-store');
+    const catalog: components['schemas']['RemotePipelineCatalog'] = { authenticatedEmail: context.principal.user.email,
+      transport: 'device-encrypted',
+      devices: context.visibleDevices.map(device => ({
+        deviceId: device.deviceId, name: device.deviceName, platform: device.platform,
+        lastSeen: device.lastSeen, enabled: device.enabled,
+        apiPath: '/remote-access/api/pipelines?deviceId=' + encodeURIComponent(device.deviceId),
+      })) };
+    return c.json(catalog);
+  });
   registerRemoteDesktopRealtimeRoutes(routeApp, remoteDesktopRealtimeHandlers);
   for (const routePattern of REMOTE_ACCESS_PROXY_ROUTE_PATTERNS) {
     routeApp.all(routePattern, handleChatRequest);
