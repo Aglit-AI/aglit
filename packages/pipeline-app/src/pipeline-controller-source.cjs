@@ -1,6 +1,7 @@
 'use strict';
 const fs=require('node:fs'),path=require('node:path'),crypto=require('node:crypto'),{StringDecoder}=require('node:string_decoder');
 const storage=require('../scripts/package-cd-storage.cjs');
+const {sessionCommandEnvironment}=require('../../../scripts/deploy/pipeline-session-environment.cjs');
 const {verifyManifest}=require('./pipeline-controller-manifest.cjs');
 const digest=value=>crypto.createHash('sha256').update(JSON.stringify(value)).digest('hex');
 function createControllerSourcePreparer({repositoryDirectory,stateRoot,worktreeHelper}){
@@ -9,7 +10,7 @@ function createControllerSourcePreparer({repositoryDirectory,stateRoot,worktreeH
  fs.mkdirSync(root,{recursive:true,mode:0o700});
  const helper=worktreeHelper||[path.resolve(__dirname,'../../../scripts/dev/create-task-worktree.py'),path.join(__dirname,'pipeline-resources/create-task-worktree.py')].find(file=>fs.existsSync(file));
  if(!helper)throw Error('Canonical controller source preparation helper unavailable');
- const environment={...process.env,GIT_NO_LAZY_FETCH:'1',GIT_NO_REPLACE_OBJECTS:'1',GIT_OPTIONAL_LOCKS:'0',ELECTRON_RUN_AS_NODE:'1'};
+ const environment={...sessionCommandEnvironment({environment:process.env}),GIT_TERMINAL_PROMPT:'0',GIT_SSH_COMMAND:'ssh -o BatchMode=yes -o ConnectTimeout=15',GIT_NO_LAZY_FETCH:'1',GIT_NO_REPLACE_OBJECTS:'1',GIT_OPTIONAL_LOCKS:'0',ELECTRON_RUN_AS_NODE:'1'};
  function privateRead(file){
   const s=fs.lstatSync(file);if(!s.isFile()||s.isSymbolicLink()||s.nlink!==1||s.size>2*1024*1024||s.uid!==process.getuid()||(s.mode&0o077))throw Error('Private controller preparation receipt required');
   return JSON.parse(fs.readFileSync(file,'utf8'));
@@ -37,8 +38,8 @@ function createControllerSourcePreparer({repositoryDirectory,stateRoot,worktreeH
  async function prepare(previousSourceCommit){
   const remote=(await run('git',['remote','get-url','origin'],repository,{capture:true})).trim();
   if(!['git@github.com:Aglit-AI/monorepo.git','ssh://git@github.com/Aglit-AI/monorepo.git','https://github.com/Aglit-AI/monorepo.git'].includes(remote))throw Error('Only the fixed trusted Aglit controller repository may update installed controller code');
-  await run('git',['fetch','--no-tags','--no-auto-maintenance','--no-recurse-submodules','origin','+refs/heads/master:refs/remotes/origin/master'],repository);
-  const commit=(await run('git',['rev-parse','refs/remotes/origin/master^{commit}'],repository,{capture:true})).trim();
+  await run('git',['fetch','--no-tags','--no-auto-maintenance','--no-recurse-submodules','origin','+refs/heads/master:refs/aglit-pipeline-controller/master'],repository);
+  const commit=(await run('git',['rev-parse','refs/aglit-pipeline-controller/master^{commit}'],repository,{capture:true})).trim();
   if(!/^[a-f0-9]{40}$/.test(commit))throw Error('Trusted controller source unavailable');
   if(previousSourceCommit){if(!/^[a-f0-9]{40}$/.test(previousSourceCommit))throw Error('Invalid previous controller revision');await run('git',['merge-base','--is-ancestor',previousSourceCommit,commit],repository);}
   const home=path.join(root,commit),source=path.join(home,'source'),cached=path.join(home,'candidate.json');

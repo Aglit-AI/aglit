@@ -13,7 +13,7 @@ async function main(){
    // Every external source below is included in the immutable manifest.
    builder.onResolve({filter:/\.cjs$/},args=>({path:path.resolve(args.resolveDir,args.path),external:true}));
   }}]});
- const prefixes=['packages/pipeline-app/src/','packages/pipeline-app/scripts/','packages/host-setup-shared/src/contracts/','packages/types/src/pipeline-native-execution.ts','scripts/deploy/','scripts/dev/','scripts/install/'];
+ const prefixes=['packages/pipeline-app/src/','packages/pipeline-app/scripts/','packages/pipeline-app/data/','packages/host-setup-shared/src/contracts/','packages/types/src/pipeline-native-execution.ts','scripts/deploy/','scripts/dev/','scripts/install/'];
  const tracked=execFileSync('git',['ls-files','-z'],{cwd:root,encoding:'utf8',timeout:5000,maxBuffer:4*1024*1024}).split('\0').filter(name=>name&&prefixes.some(prefix=>name.startsWith(prefix)));
  const rootInputs=['package.json','pnpm-lock.yaml','pnpm-workspace.yaml','.npmrc','.nvmrc'].filter(name=>fs.existsSync(path.join(root,name)));
  const files=[...new Set([...rootInputs,...tracked.filter(name=>fs.existsSync(path.join(root,name))),entry])];

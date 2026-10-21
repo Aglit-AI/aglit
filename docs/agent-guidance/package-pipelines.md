@@ -137,3 +137,32 @@ Stage `metadata` rows carry generic labels, HTTPS links and text alongside optio
 A bounded command comparison found exact original command order for Public API, Web, Model Proxy, Desktop macOS, Host macOS and original Desktop Windows. Mobile retains the same store verification implementation with explicit iOS/Android selectors. Original Host Windows has no predecessor target; it must remain visibly paused until explicitly configured and authorized.
 
 Private configuration is a separate parity boundary. Both original mobile workspaces reference the very same existing production/local/mobile-local environment files as the canonical operator store (`samefile` verification; no secret contents were displayed). Frozen source worktrees must keep that private configuration/signing binding without copying keys or redirecting native source/project paths into the operator checkout.
+
+## Controller integration checkpoint — 2026-10-21 07:03 UTC
+
+All six package configs explicitly set `selfUpdate: true`. A newer tracked source/config becomes the latest pending source while an admitted run retains its frozen graph and commit. Package updates do not authorize replacing privileged controller code with code from an arbitrary registered repository.
+
+The API source now composes the durable service through a separate controller worker and a stable parent facade. The parent retains canonical task/native adapters and execution custody across compatible worker changes. The candidate manifest includes the actual source/script/registry closure; readiness, durable state revision, original SQL closure and actual old process exit precede replacement activation. Reads remain available during bounded drains. Unknown retained work remains held rather than being replayed.
+
+Every device bootstraps from its real packaged worker and native build receipt. Only the installed-key-bound original Agle profile may additionally prepare controller source from the fixed Aglit monorepo `master`, using an isolated helper-created worktree and controller-specific Git ref. The existing signed native updater handles installed parent updates. That stronger transition waits for positive underlying owner closure; a rejected transition must preserve the original custody. These are source changes and focused compilation evidence; installed adoption and cross-package live progress are still unverified.
+
+```mermaid
+sequenceDiagram
+  participant API as Stable device API parent
+  participant Old as Current controller worker
+  participant New as Verified candidate worker
+  participant Native as Existing native updater
+  API->>Old: Drain bounded controller operations
+  Old-->>API: Frozen state and retained execution references
+  API->>Old: Close SQL and acknowledge handoff
+  Old-->>API: Actual process exit
+  API->>New: Initialize exact state revision
+  New-->>API: Readiness receipt
+  API->>New: Commit selection and activate
+  Note over API,Native: Installed parent promotion additionally requires execution owners closed
+  API->>Native: Existing signed promotion after worker closure
+```
+
+Fresh canonical reads corrected the earlier incomplete 20-selector Agle observation: the original runner also reads seven build gates even when the UI adapter omits them. All **27 Agle** and **five Eglit** selectors were read. Five Agle gates and all four Eglit deployment/verification gates are paused; Eglit's build gate is enabled. A later read found the original Windows scheduled task disabled externally, while its latest canonical run still recorded running. Disabled task state alone does not certify command closure or handoff. No service/task retirement was performed by this task.
+
+The actual registered Agle launcher environment was captured under installed RSA identity, native argv and kernel occurrence checks into an immutable private context receipt. Inspection exposed only names and digests. The names are the original OS/session settings plus the explicit memory override, with no API provider variables. The original Node executable remains `/Users/admin/.hermes/node/bin/node`. The receipt alone is not command admission or a completed migration; its exact private binding must be consumed by the trusted execution policy before cutover.

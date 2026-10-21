@@ -113,6 +113,26 @@
       "types": "./src/legacy-pipeline-remote-evidence.d.cts",
       "import": "./src/legacy-pipeline-remote-evidence.cjs",
       "require": "./src/legacy-pipeline-remote-evidence.cjs"
+    },
+    "./controller-supervisor": {
+      "types": "./src/pipeline-controller-supervisor.d.cts",
+      "import": "./src/pipeline-controller-supervisor.cjs",
+      "require": "./src/pipeline-controller-supervisor.cjs"
+    },
+    "./controller-manifest": {
+      "types": "./src/pipeline-controller-manifest.d.cts",
+      "import": "./src/pipeline-controller-manifest.cjs",
+      "require": "./src/pipeline-controller-manifest.cjs"
+    },
+    "./controller-source": {
+      "types": "./src/pipeline-controller-source.d.cts",
+      "import": "./src/pipeline-controller-source.cjs",
+      "require": "./src/pipeline-controller-source.cjs"
+    },
+    "./controller-adoption": {
+      "types": "./src/pipeline-controller-adoption.d.cts",
+      "import": "./src/pipeline-controller-adoption.cjs",
+      "require": "./src/pipeline-controller-adoption.cjs"
     }
   },
   "dependencies": {

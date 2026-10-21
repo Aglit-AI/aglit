@@ -13,3 +13,6 @@ export function createLegacyPipelineCustody(identity:LegacyPipelineIdentity):{
  close():void;
  inspect():{deviceId:string;physicalHost:string;config:unknown;handoffHeld:boolean;certified:boolean};
 };
+
+/** Installed-key-bound original Agle source only; never a registered user repo. */
+export function originalControllerSourceDirectory():string;

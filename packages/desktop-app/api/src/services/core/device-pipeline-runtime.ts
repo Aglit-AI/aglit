@@ -1,14 +1,39 @@
-import { createDevicePipelineService } from '@aglit-ai/pipeline-app/device-service';
-import { createLegacyPipelineCustody, isOriginalRepository } from '@aglit-ai/pipeline-app/legacy-custody';
+import path from 'node:path';
+import os from 'node:os';
+import type { createDevicePipelineService } from '@aglit-ai/pipeline-app/device-service';
+import { createLegacyPipelineCustody, isOriginalRepository, originalControllerSourceDirectory } from '@aglit-ai/pipeline-app/legacy-custody';
 import { getLocalSessionDeviceId } from '../chat/session-config-utils';
 import { createDevicePipelineAgentAdapter } from './device-pipeline-agent-adapter';
 import { createNativePipelineExecutionAdapter } from './native-pipeline-execution-adapter';
 import { createLegacyPipelineRemoteEvidenceReader } from '@aglit-ai/pipeline-app/legacy-remote-evidence';
 import { revalidateNativePipelineAuthorization } from '../../middleware/native-pipeline-channel-auth';
 
+import { createControllerSupervisor } from '@aglit-ai/pipeline-app/controller-supervisor';
+import { createControllerSourcePreparer } from '@aglit-ai/pipeline-app/controller-source';
+import { createAutomaticControllerAdoption, type InstalledControllerUpdater } from '@aglit-ai/pipeline-app/controller-adoption';
+import { getInstalledControllerCandidate, holdControllerGenerationFiles } from './pipeline-controller-installed';
+
 type Service = ReturnType<typeof createDevicePipelineService>;
 type HostProtocol = NonNullable<NonNullable<Parameters<typeof createDevicePipelineService>[0]>['hostProtocol']>;
 let hostProtocol: HostProtocol | undefined;
+let installedRuntimeUpdater: InstalledControllerUpdater | undefined;
+let controller: ReturnType<typeof createControllerSupervisor> | undefined;
+let controllerAdoption: ReturnType<typeof createAutomaticControllerAdoption> | undefined;
+
+/** Native main binds the existing signed updater, before the API starts. */
+export function configureDevicePipelineInstalledRuntimeUpdater(updater: InstalledControllerUpdater): void {
+  if (runtime || closing || installedRuntimeUpdater) throw new Error('Pipeline updater must be configured once before runtime startup');
+  installedRuntimeUpdater = updater;
+}
+
+/** The native updater calls this before admitting an installed parent change.
+ * Actual serving-parent qualification is enforced by that updater on resume.
+ */
+export async function prepareDevicePipelineInstalledPromotion() {
+  getDevicePipelineRuntime();
+  if (!controller) throw new Error('Installed pipeline controller is unavailable');
+  return controller.prepareInstalledPromotion();
+}
 /** Native composition injects the canonical shared contract before API startup. */
 export function configureDevicePipelineHostProtocol(protocol: HostProtocol): void {
   if (runtime || closing) throw new Error('Pipeline host protocol must be configured before runtime startup');
@@ -122,7 +147,14 @@ export function getDevicePipelineRuntime(): Service {
   });
   let agent: ReturnType<typeof createDevicePipelineAgentAdapter> | undefined;
   const agentRuntime = () => agent ??= createDevicePipelineAgentAdapter();
-  runtime = createDevicePipelineService({
+  const stateRoot = path.join(os.homedir(), '.aglit-ai', 'pipelines', 'device');
+  const onError = () => console.warn('[Pipelines] Durable controller is waiting; existing work is preserved.');
+  controller = createControllerSupervisor({
+    stateRoot,
+    selectionFile: path.join(stateRoot, 'controller-selection.json'),
+    holdGenerationFiles: holdControllerGenerationFiles,
+    onError,
+    options: {
     hostProtocol,
     admissionPolicy: pipeline => fence.policy(pipeline),
     executionAdapter: createNativePipelineExecutionAdapter(),
@@ -146,7 +178,26 @@ export function getDevicePipelineRuntime(): Service {
       start: input => agentRuntime().start(input),
       poll: reference => agentRuntime().poll(reference),
     },
-    onError: () => console.warn('[Pipelines] Durable controller is waiting; existing work is preserved.'),
+    onError,
+    },
+  });
+  runtime = controller.service;
+  let sourcePreparer: ReturnType<typeof createControllerSourcePreparer> | undefined;
+  // Only the original managed Agle profile polls our privileged controller
+  // source. Other employee devices bootstrap the real installed signed worker.
+  const source = getLocalSessionDeviceId() === '6274c588cc041450' ? {
+    prepare: (previousSourceCommit?: string) => {
+      const repositoryDirectory = originalControllerSourceDirectory();
+      sourcePreparer ??= createControllerSourcePreparer({ repositoryDirectory, stateRoot });
+      return sourcePreparer.prepare(previousSourceCommit);
+    },
+  } : undefined;
+  controllerAdoption = createAutomaticControllerAdoption({
+    supervisor: controller,
+    initialCandidate: getInstalledControllerCandidate,
+    sourcePreparer: source,
+    installedRuntime: installedRuntimeUpdater,
+    onError,
   });
   custody = fence;
   return runtime;
@@ -157,6 +208,7 @@ export function startDevicePipelineRuntime(): void {
   stopped = false;
   try {
     getDevicePipelineRuntime().start();
+    controllerAdoption?.start();
     scheduleLegacyAdoption();
   } catch {
     // A previous API generation may still hold the durable scheduler lease.
@@ -180,15 +232,17 @@ export async function closeDevicePipelineRuntime(): Promise<void> {
   const service = runtime;
   const owner = custody;
   closing = (async () => {
-    try {
-      await adopting;
-      if (service) await service.close();
-    } finally {
-      owner?.close();
-      runtime = undefined;
-      custody = undefined;
-      adoptionReady = false;
-    }
+    await controllerAdoption?.close();
+    await adopting;
+    if (service) await service.close();
+    // A failed close retains the singleton and its real parent custody. It is
+    // never evidence that the worker, native handles or SQL owner have closed.
+    owner?.close();
+    runtime = undefined;
+    controller = undefined;
+    controllerAdoption = undefined;
+    custody = undefined;
+    adoptionReady = false;
   })();
   try { await closing; } finally { closing = undefined; }
 }

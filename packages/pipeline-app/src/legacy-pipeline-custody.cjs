@@ -120,4 +120,10 @@ function createLegacyPipelineCustody(identity){
  }
  return {policy,nativeEnvironment,prepareAdoption,commitAdoption,restoreAdoption,close,inspect:()=>({deviceId,physicalHost,config:configuration(configPath),handoffHeld:leases.length>0,certified:Boolean(certificate)})};
 }
-module.exports={createLegacyPipelineCustody,isOriginalRepository};
+function originalControllerSourceDirectory(){
+ require('./original-agle-pipeline-identity.cjs').assertOriginalAglePipelineIdentity();
+ const directory=path.join(os.homedir(),'Projects','aglit-ai');
+ if(fs.realpathSync(directory)!==directory)throw Error('Canonical original controller repository required');
+ return directory;
+}
+module.exports={createLegacyPipelineCustody,isOriginalRepository,originalControllerSourceDirectory};
