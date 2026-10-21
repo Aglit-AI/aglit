@@ -46,15 +46,20 @@ function originalNative(admission,paths){
  const r=spawnSync('/usr/bin/python3',['-c',nativeProbe,native],{input:JSON.stringify({launcher:admission.launcher,child:admission.child,argv:admission.launcherContract.argv,files:paths}),encoding:'utf8',timeout:10000,maxBuffer:4*1024**2,stdio:['pipe','pipe','pipe'],env:{...process.env,PYTHONDONTWRITEBYTECODE:'1'}});
  need(!r.error&&!r.signal&&r.status===0&&!r.stderr,'Original native child/parent/source binding unavailable');return JSON.parse(r.stdout);
 }
-function originalSource(a){
+function originalSource(a,closing){
  need(textGit(a.sourceRoot,'rev-parse','HEAD')===a.sourceCommit&&textGit(a.sourceRoot,'rev-parse','--absolute-git-dir')===a.registration&&textGit(a.sourceRoot,'rev-parse','--path-format=absolute','--git-common-dir')===a.common&&a.common===path.join(a.repository,'.git')&&path.dirname(a.registration)===path.join(a.common,'worktrees'),'Original source/Git registration changed');
  need(!textGit(a.sourceRoot,'status','--porcelain=v1','--untracked-files=normal'),'Original controller source changed');
  for(const [name,relative]of [['contract','scripts/deploy/package-cd-controller-source-retention.cjs'],['controller','packages/pipeline-app/scripts/package-cd-controller.cjs'],['entry','packages/pipeline-app/scripts/package-cd.cjs'],['nativeObserver','scripts/deploy/package-output-native-custody.py']]){
   const control=a.controls[name];need(control?.path===path.join(a.sourceRoot,relative)&&hash(git(a.repository,'show',a.sourceCommit+':'+relative))===control.sha256,'Original committed controller contract differs');const observed=read(control.path);need(observed.sha256===control.sha256,'Original source contract bytes changed');
  }
- // A new receipt may only come from this exact reviewed original producer
- // contract. Unknown revisions remain protected; no old-lock adoption.
- need(a.controls.contract.sha256===read(path.join(__dirname,'package-cd-controller-source-retention.cjs')).sha256&&a.controls.nativeObserver.sha256===read(native).sha256,'Unknown original source producer contract');
+ // The exact first v1 producer has the same authenticated admission/closing
+ // protocol. It only over-required unrelated child files before cleanup.
+ // Its original committed bytes and explicit closing are still mandatory;
+ // unknown contracts and historical locks without admissions stay protected.
+ const firstV1Producer='1532c44e756b773f3d4cce2aa2f033f2cb36af468d6e7d3e455875a33dee3a9c';
+ const currentProducer=a.controls.contract.sha256===read(path.join(__dirname,'package-cd-controller-source-retention.cjs')).sha256;
+ const firstV1Closed=a.controls.contract.sha256===firstV1Producer&&closing&&equal(Object.keys(closing).sort(),['kind','version','id','generationId','admissionSha256','state','child','returned','exitCode','packageOwnersEmpty','nativeClosureVerified','observedAt'].sort())&&closing.kind==='aglit-controller-source-closing-v1'&&closing.version===1&&closing.id===a.id&&closing.generationId===a.generationId&&closing.admissionSha256===hash(Buffer.from(JSON.stringify(a)+'\n'))&&closing.state==='closing'&&closing.returned===true&&Number.isInteger(closing.exitCode)&&closing.exitCode>=0&&closing.exitCode<=255&&closing.packageOwnersEmpty===true&&closing.nativeClosureVerified===false&&equal(closing.child,a.child);
+ need((currentProducer||firstV1Closed)&&a.controls.nativeObserver.sha256===read(native).sha256,'Unknown original source producer contract');
 }
 
 // Active successor eligibility exists ONLY while its authenticated main is
@@ -134,7 +139,7 @@ function begin(request){
    const active=absent(path.join(pool,'active.json'))?null:json(path.join(pool,'active.json')).value;
    const freshWaiting=waitingSuccessor({selected:current.value,active,original:a,pool,configPath});need(equal(freshWaiting,waiting),'Original pre-admission waiting authority changed');
    selectionBinding({admission:a,closing:z,selected:current.value,active,prepare:prepare.value,ready:ready.value,configPath,pool,waiting:freshWaiting});
-   git(a.repository,'merge-base','--is-ancestor',a.sourceCommit,current.value.sourceCommit);originalSource(a);
+   git(a.repository,'merge-base','--is-ancestor',a.sourceCommit,current.value.sourceCommit);originalSource(a,z);
    for(const [relative,digest]of Object.entries(profile.files)){const r=read(path.join(a.launcherContract.root,relative));need(r.sha256===digest&&BigInt(r.native[7])<=ownerStarted&&BigInt(r.native[8])<=ownerStarted&&BigInt(r.native[9])<=ownerStarted,'Immutable parent source changed after load');}
    for(const relative of profile.absent||[])need(absent(path.join(a.launcherContract.root,relative)),'Original absent launcher module appeared');
    const nativeState=originalNative(a,originalNames.map(n=>({path:a.controls[n].path,directory:n.endsWith('Directory')})));need(nativeState.argvSha256===a.launcherContract.argvSha256&&nativeState.controls.length===originalNames.length,'Original launcher invocation changed');
