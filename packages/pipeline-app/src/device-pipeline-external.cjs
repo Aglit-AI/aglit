@@ -36,7 +36,7 @@ function createExternalNodeService(deps,options){
     catch{row.custodyReleasePending=true;row.reason='Actual native command closed but its original parent lease release remains unconfirmed';saveRow(row);return false;}
   }
   async function observe(row){
-    if(row.custodyReleasePending){if(await releaseParentCustody(row)){if(row.closureConfirmed===true)index.active=index.active.filter(id=>id!==row.id);saveRow(row);save();}else return;}
+    if(row.custodyReleasePending){if(await releaseParentCustody(row)){if(row.closureConfirmed===true&&row.status!=='waiting')index.active=index.active.filter(id=>id!==row.id);saveRow(row);save();}else return;}
     if(row.hostExecution)return;
     if(!['running','interrupted'].includes(row.status)||!row.attemptDirectory)return;
     if(row.kind==='agent'){
