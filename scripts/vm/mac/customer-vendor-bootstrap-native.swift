@@ -98,8 +98,13 @@ func createDirectory(_ path: String, owner: uid_t = 0) throws {
     let held = try directory(path); close(held)
 }
 func privateInput() throws -> Data {
+    // Darwin creates anonymous pipes with mode 0660, and fchmod cannot change
+    // them. Those bits do not grant filesystem access: no linked path exists.
+    // Require an anonymous pipe from the admitted root/vendor owner; named FIFOs,
+    // terminals, regular files and other modes remain inadmissible.
     var st = stat(); try require(isatty(0) == 0 && fstat(0, &st) == 0 && st.st_mode & S_IFMT == S_IFIFO &&
-        [uid_t(0), uid_t(501)].contains(st.st_uid) && st.st_mode & 0o077 == 0)
+        st.st_nlink == 0 && ((st.st_uid == 0 && st.st_gid == 0) || (st.st_uid == 501 && st.st_gid == 20)) &&
+        [mode_t(0o600), mode_t(0o660)].contains(st.st_mode & 0o7777))
     let deadline = ProcessInfo.processInfo.systemUptime + 30; var data = Data()
     while true {
         try require(ProcessInfo.processInfo.systemUptime < deadline)
