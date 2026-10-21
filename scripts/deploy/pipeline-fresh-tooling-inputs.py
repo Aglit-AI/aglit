@@ -99,6 +99,23 @@ def inspect_inputs():
                       'matchingBytes': sum(r.get('bytes', 0) for r in rows if r.get('sameFrozenBlob'))}))
 
 
+def inspect_donor():
+    require(len(sys.argv) == 3 and sys.argv[1] == '--inspect-donor', 'closed donor inspection request required')
+    root = Path(sys.argv[2])
+    require(root.is_absolute() and root.resolve() == root, 'canonical donor required')
+    frozen = manifest(root)
+    available = 0
+    for relative in inputs.FILES:
+        try:
+            inputs.stamp(root / relative)
+            require(relative in frozen, 'donor input not frozen')
+            available += 1
+        except (OSError, ValueError):
+            pass
+    print(json.dumps({'kind': 'aglit-tooling-donor-availability-v1', 'source': str(root),
+                      'expectedFiles': len(inputs.FILES), 'availableFiles': available}))
+
+
 def main():
     require(sys.platform == 'darwin' and len(sys.argv) == 1, 'native creator pipe required')
     os.nice(15)
@@ -159,7 +176,7 @@ def main():
     clone.restype = ctypes.c_int
     ledger = root.parent / 'fresh-input-sharing.jsonl'
     fd = os.open(ledger, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
-    shared = 0
+    shared = skipped = failed = inspected = 0
     with os.fdopen(fd, 'w') as log:
         def record(row):
             log.write(json.dumps({**row, 'at': time.time()}) + '\n')
@@ -167,9 +184,12 @@ def main():
             os.fsync(log.fileno())
         guard(native=True)
         for relative in inputs.FILES:
+            inspected += 1
             target, source = root / relative, donor / relative
             temporary, owned_inode = None, None
             try:
+                target.lstat()
+                source.lstat()
                 no_acl(target)
                 no_acl(source)
                 blob, before = raw_blob(target, deadline)
@@ -213,6 +233,10 @@ def main():
                 record({'path': str(target), 'blob': blob, 'action': 'shared-apfs-extents'})
                 shared += 1
             except (OSError, ValueError, subprocess.SubprocessError) as error:
+                if isinstance(error, FileNotFoundError):
+                    skipped += 1
+                else:
+                    failed += 1
                 record({'path': str(target), 'action': 'preserved-or-verified-clone', 'reason': str(error)})
             finally:
                 if temporary and os.path.lexists(temporary) and temporary.lstat().st_ino == owned_inode:
@@ -221,12 +245,19 @@ def main():
                 break
     require((inputs.stamp(index), hashlib.sha256(index.read_bytes()).hexdigest()) == index_before,
             'source index changed during sharing')
-    print(json.dumps({'freshToolingInputs': {'sharedFiles': shared, 'inspectedLimit': len(inputs.FILES),
+    uninspected = len(inputs.FILES) - inspected
+    state = 'shared' if shared == len(inputs.FILES) else 'partial' if shared else 'deferred' if failed or uninspected else 'skipped'
+    print(json.dumps({'freshToolingInputs': {'state': state, 'expectedFiles': len(inputs.FILES),
+                                            'inspectedFiles': inspected, 'sharedFiles': shared,
+                                            'skippedFiles': skipped, 'failedFiles': failed,
+                                            'uninspectedFiles': uninspected,
                                             'sourceBytesPreserved': True, 'donorUnmodified': True}}))
 
 
 if __name__ == '__main__':
-    if '--inspect' in sys.argv:
+    if '--inspect-donor' in sys.argv:
+        inspect_donor()
+    elif '--inspect' in sys.argv:
         inspect_inputs()
     else:
         main()
