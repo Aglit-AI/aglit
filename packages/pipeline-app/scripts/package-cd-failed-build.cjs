@@ -43,11 +43,16 @@ function targetForSignature(config,target,signature) {
   if(index!==value.length||releaseSignature(config,previous)!==signature)throw Error('Original failed command signature is not canonical');
   return previous;
 }
-function recoveryClosed(state) {
+function recoveryClosed(state, assertRecoveryClosed) {
   if (state.recovery===undefined) return true;
   const recovery=parsePackageCdRecoveryStatus(state.recovery);
   const terminal=recovery.status==='completed' || recovery.status==='blocked';
-  return terminal && Date.parse(recovery.completedAt)>=Date.parse(state.failedAt);
+  if(terminal && Date.parse(recovery.completedAt)>=Date.parse(state.failedAt))return true;
+  // A completed Retry can precede a later command's independent failure. Its
+  // report remains historical; only the original journal may discharge it.
+  if(recovery.status!=='completed' || typeof assertRecoveryClosed!=='function')return false;
+  assertRecoveryClosed(recovery,state.sha);
+  return true;
 }
 // A partial or foreign file is preserved. Only a byte-identical, privately held
 // archive is idempotent; no rewrite, rename, unlink or repair is authorized here.
@@ -105,13 +110,14 @@ async function preserveClosedCommandFailure({config,target,stateFile,nextSource,
       state.failureCommandClosed!==true&&!historicalHost || state.nativeClosureUnconfirmed===true || state.id!==target.id || state.package!==target.package ||
       !commit.test(state.sha||'') || state.sha===nextSource || !instant(state.startedAt) || !instant(state.failedAt) ||
       Date.parse(state.startedAt)>Date.parse(state.failedAt) || state.capacityBeforeFetch===true ||
-      state.legacyPublicationSettlement!==undefined || state.legacyStageMigrationRequired===true || !recoveryClosed(state)) return false;
+      state.legacyPublicationSettlement!==undefined || state.legacyStageMigrationRequired===true || !recoveryClosed(state,assertRecoveryClosed)) return false;
   const signature=releaseSignature(config,target);
   if (typeof assertRecoveryClosed!=='function') throw Error('Original failed command configuration and recovery custody required');
   const owner=canonicalPackageOwner(target);
   let originalPredecessor;
   function nativeClosure() {
     assertRecoveryClosed();
+    if(!recoveryClosed(state,assertRecoveryClosed))throw Error('Original recovery custody changed');
     if (process.platform==='win32') {
       if (typeof serialOwner!=='function' || serialOwner()!==true) throw Error('Original exclusive Windows runner required');
       return {kind:'original-exclusive-serial-runner-v1',platform:'win32',sourceCommit:state.sha,failedAt:state.failedAt,failureCommandClosed:true};
