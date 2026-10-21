@@ -100,7 +100,8 @@ export class NativeExecutionAdmission {
     if (!key.isFile() || key.isSymbolicLink() || key.uid !== process.getuid?.() || key.nlink !== 1 ||
         (key.mode & 0o077) !== 0 || key.size < 1 || key.size > 16_384) throw new NativeExecutionAdmissionError();
     const custody = [this.profileStamp(), model, key.dev, key.ino, key.size, key.mtimeMs, key.ctimeMs];
-    if (process.env.NODE_ENV === 'production' && process.env.AGLIT_RUNTIME_MODE === 'production') {
+    // Packaged Electron selects `bundled` through shared/runtime-env before API admission.
+    if (process.env.NODE_ENV === 'production' && process.env.AGLIT_RUNTIME_MODE === 'bundled') {
       if (process.env.AGLIT_SUPERVISED_GENERATION !== '1') throw new NativeExecutionAdmissionError();
       const parent = execFileSync('/bin/ps', ['-p', String(process.ppid), '-o', 'lstart=,comm='],
         { encoding: 'utf8', timeout: 2000, maxBuffer: 4096, env: { ...process.env, LC_ALL: 'C' } }).trim();
