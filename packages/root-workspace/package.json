@@ -45,6 +45,8 @@
     "skills/music-creation/SKILL.md",
     "task-experiments.cjs",
     "skills/task-experiments/SKILL.md",
+    "private-sites.cjs",
+    "skills/private-sites/SKILL.md",
     "scripts"
   ],
   "dependencies": {

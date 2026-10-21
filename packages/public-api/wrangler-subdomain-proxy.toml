@@ -21,6 +21,11 @@ REMOTE_DEMO_DOMAIN_ROOT = "demo.aglit.ai"
 MODELS_PROXY_TUNNEL_URL = "https://models.aglit.ai"
 MODELS_PROXY_RESOLVE_OVERRIDE = "model-proxy-origin.aglit.ai"
 
+# Sites must reach the authenticated Public API without any DNS-origin fallback.
+[[services]]
+binding = "PUBLIC_API"
+service = "aglit-public-api"
+
 # KV namespaces for subdomain proxy worker
 [[kv_namespaces]]
 binding = "SUBDOMAIN_REGISTRY"

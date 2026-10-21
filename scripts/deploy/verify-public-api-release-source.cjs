@@ -61,8 +61,14 @@ async function verifyReleaseSource(repoRoot, env = process.env) {
     throw new Error('Public API release blocked: remote master changed during source verification.');
   }
   const revision = git('checkout-head', ['rev-parse', 'HEAD']);
-  if (git('checkout-cleanliness', ['status', '--porcelain', '--untracked-files=normal'])) {
-    throw new Error('Public API release blocked: release requires a clean source checkout.');
+  const dirtyStatus = git('checkout-cleanliness', ['status', '--porcelain', '--untracked-files=normal']);
+  if (dirtyStatus) {
+    // Source paths only, never file contents. Keep the strict gate and make
+    // generated-source drift diagnosable from the retained Pipeline log.
+    const entries = dirtyStatus.split('\n').filter(Boolean);
+    const preview = entries.slice(0, 16).map(entry => entry.slice(0, 256));
+    throw new Error(`Public API release blocked: release requires a clean source checkout. ` +
+      `Dirty entries (${Math.min(entries.length, 16)} of ${entries.length}, paths truncated at 256 characters): ${JSON.stringify(preview)}`);
   }
   if (frozenSource !== undefined && revision !== frozenSource) {
     throw new Error('Public API release blocked: admitted source commit differs from checkout HEAD.');

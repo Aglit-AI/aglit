@@ -285,9 +285,14 @@ async function main(argv, worker = false) {
     const buildDirectory = path.join(candidate, `build-${randomUUID()}`); fs.mkdirSync(buildDirectory, { mode: 0o700 }); custody.directory(buildDirectory, true);
     const cacheDirectory = path.join(buildDirectory, 'cache'); fs.mkdirSync(cacheDirectory, { mode: 0o700 }); custody.directory(cacheDirectory, true);
     const temporary = path.join(buildDirectory, 'tmp'); fs.mkdirSync(temporary, { mode: 0o700 }); custody.directory(temporary, true);
-    const caches = Object.fromEntries(['electron', 'electron-builder', 'xdg'].map(name => {
+    const caches = Object.fromEntries(['electron-builder', 'xdg'].map(name => {
       const directory = path.join(cacheDirectory, name); fs.mkdirSync(directory, { mode: 0o700 }); custody.directory(directory, true); return [name, directory];
     }));
+    // The parent/guardian own the shared cache lock before this worker starts.
+    // Resolve this lock-pinned dependency version before deriving its cache.
+    qualificationStage = 'qualification-electron-cache-capacity';
+    const electron = isolatedTool('electron'); caches.electron = supervision.electronCache(electron.version);
+    qualificationStage = 'qualification-dependencies';
     for (const [key, value] of Object.entries({ ELECTRON_CACHE: caches.electron, ELECTRON_BUILDER_CACHE: caches['electron-builder'],
       XDG_CACHE_HOME: caches.xdg, APP_BUILDER_TMP_DIR: temporary, TMPDIR: temporary,
       // Keep genuine finite-work ownership separate from the new private tmp.
@@ -297,7 +302,6 @@ async function main(argv, worker = false) {
     custody.stable();
     qualificationStage = 'qualification-dependencies';
     esbuild = isolatedTool('esbuild'); const builder = isolatedTool('electron-builder', '26.15.3');
-    const electron = isolatedTool('electron');
     const notarizer = isolatedTool('@electron/notarize');
     const asar = isolatedTool('@electron/asar'); const protobuf = isolatedTool('protobufjs');
     c.need(typeof notarizer.module.notarize === 'function');

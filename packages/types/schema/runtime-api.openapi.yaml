@@ -74,7 +74,13 @@ components:
       type: apiKey
       in: header
       name: X-Aglit-Request-Signature
-      description: HMAC signature for request integrity
+      description: Existing nonce-bound v2 request proof from the enrolled endpoint signing key; the header alone grants no access.
+
+    endpointEncryption:
+      type: apiKey
+      in: header
+      name: X-Aglit-Encrypted
+      description: Mandatory authenticated browser-to-device encryption with enrolled endpoint keys; this marker alone never authenticates or grants access.
 
     notificationActionBearer:
       type: http
@@ -217,6 +223,26 @@ components:
                   type: object
                   additionalProperties: true
                   properties: {historicalOnly: {type: boolean}, nativeRecordedStatus: {type: string, maxLength: 128}, closureConfirmed: {type: boolean}, legacyLogs: {type: object, additionalProperties: false, required: [available, complete, truncated], properties: {available: {type: boolean}, complete: {type: boolean}, truncated: {type: boolean}}}, resultPreview: {type: string, maxLength: 500}, resultTruncated: {type: boolean}}
+    PrivateSiteHttpRequest:
+      type: object
+      additionalProperties: false
+      required: [method, path, headers]
+      properties:
+        method: { type: string, enum: [GET, HEAD, POST, PUT, PATCH, DELETE, OPTIONS] }
+        path: { type: string, minLength: 1, maxLength: 8192 }
+        headers:
+          type: object
+          maxProperties: 20
+          additionalProperties: { type: string, maxLength: 8192 }
+        bodyBase64: { type: string, maxLength: 13981016 }
+    PrivateSiteHttpResponse:
+      type: object
+      additionalProperties: false
+      required: [status, headers, bodyBase64]
+      properties:
+        status: { type: integer, minimum: 200, maximum: 599 }
+        headers: { type: object, additionalProperties: { type: string } }
+        bodyBase64: { type: string, maxLength: 22369624 }
     CustomerHostVmControlState:
       type: object
       additionalProperties: false
@@ -1289,10 +1315,89 @@ components:
         Raw remote desktop input event payload forwarded to the active WebRTC host. Key events
         may include repeat (1-32) to batch identical ordered presses such as Backspace.
       properties:
+        keyEvent:
+          type: string
+          enum: [press, down, up]
+          description: Down/up require the advertised native app held-key capability and keyHoldId.
+        keyHoldId:
+          type: string
+          format: uuid
+          description: One identifier per physical app key hold; down renewals retain it and up retires it.
+        keyHoldRenew:
+          type: boolean
+          enum: [true]
+          description: Down renewal only; it can extend an existing live hold but never create or restore one.
         repeat:
           type: integer
           minimum: 1
           maximum: 32
+
+    RemoteDesktopWebRtcAppInputCapabilities:
+      type: object
+      additionalProperties: false
+      required: [heldKeys]
+      properties:
+        heldKeys:
+          type: object
+          additionalProperties: false
+          required: [version, leaseTimeoutMs, renewIntervalMs, exclusiveViewer]
+          properties:
+            version: { type: integer, enum: [1] }
+            leaseTimeoutMs: { type: integer, enum: [2000] }
+            renewIntervalMs: { type: integer, enum: [250] }
+            exclusiveViewer: { type: boolean, enum: [true] }
+
+    RemoteDesktopWebRtcCreatedSession:
+      type: object
+      additionalProperties: false
+      required: [success, sessionId, chatSessionId, streamId, iceServers, createdAt, hostReady]
+      properties:
+        success: { type: boolean }
+        sessionId: { type: string, minLength: 1 }
+        chatSessionId: { type: string, minLength: 1 }
+        streamId: { type: string, minLength: 1 }
+        createdAt: { type: number }
+        hostReady: { type: boolean }
+        target:
+          type: object
+          additionalProperties: false
+          properties:
+            registeredDeviceId: { type: string }
+            workspaceId: { type: string }
+            primaryLaptopDeviceId: { type: string }
+            streamType: { type: string, enum: [desktop, app, browser] }
+            appId: { type: string }
+            appName: { type: string }
+            windowId: { type: string }
+            windowTitle: { type: string }
+            displayId: { type: [number, 'null'] }
+            captureSpeakerAudio: { type: boolean }
+            sendViewerMicrophoneAudio: { type: boolean }
+            fanoutOnly: { type: boolean }
+        iceServers:
+          type: array
+          items:
+            type: object
+            additionalProperties: false
+            required: [urls]
+            properties:
+              urls:
+                oneOf:
+                  - { type: string }
+                  - { type: array, items: { type: string } }
+              username: { type: string }
+              credential: { type: string }
+              credentialType: { type: string, enum: [password, oauth] }
+        appInputCapabilities:
+          $ref: '#/components/schemas/RemoteDesktopWebRtcAppInputCapabilities'
+        fanout:
+          type: object
+          additionalProperties: false
+          required: [transport, playbackUrl]
+          description: Existing optional media transport descriptor; direct encrypted Sites viewers reject it.
+          properties:
+            transport: { type: string, enum: [cloudflare-stream-whep] }
+            playbackUrl: { type: string }
 
     RemoteDesktopWebRtcIceCandidate:
       type: object
@@ -1835,6 +1940,36 @@ components:
 
 paths:
   /customer-guest/pipelines/exchange: {"post":{"operationId":"exchangeCustomerHostPipelines","tags":["Pipelines"],"summary":"Exchange source-bound pipeline commands with the original physical host","description":"Private enrolled host pull transport only. Requires consolidated local SDK authorization, loopback peer and local guest runtime, plus independently bound host enrollment and immutable native command authority. Posted owner IDs confer no authority. No generic shell, environment, cwd, agent task creation, host enrollment or new access grant is accepted. Physical commands and canonical guest agent workflows retain distinct actual workspaces. Admission acknowledgements never prove process closure; uncertain physical work is not replayed. Ordinary renderer proxy requests must not receive SDK authorization for this route; only the existing main-process enrolled relay capability may send it.","security":[{"localSdk":[]}],"x-aglit-reject-unknown-query":true,"requestBody":{"required":true,"content":{"application/json":{"schema":{"$ref":"#/components/schemas/CustomerHostPipelineExchangeInput"}}}},"responses":{"200":{"description":"Exact lease and original native occurrence exchange","content":{"application/json":{"schema":{"$ref":"#/components/schemas/CustomerHostPipelineExchangeResult"}}}},"400":{"description":"Invalid exchange input"},"401":{"description":"Private SDK authorization required"},"403":{"description":"Original enrolled host and guest binding required"},"409":{"description":"Original durable receipt or lease conflict"},"503":{"description":"Native pipeline custody unavailable"}},"x-aglit-native-main-only":true}}
+  /private-sites/{site_name}/request:
+    post:
+      operationId: proxyPrivateSiteRequest
+      summary: End-to-end encrypted request to a registered site on the original device
+      description: The existing consolidated remote channel validates the browser identity, original device/workspace, v2 request proof and authenticated encryption before decrypting the closed request envelope on the device. All response metadata and bytes are sealed by the same endpoint channel; the gateway never receives site plaintext or channel keys.
+      tags: [Sites]
+      x-aglit-reject-unknown-query: true
+      security:
+        - twoFactor: []
+          requestSigning: []
+          endpointEncryption: []
+      parameters:
+        - { name: site_name, in: path, required: true, schema: { type: string, pattern: '^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$' } }
+        - { name: deviceId, in: query, required: true, schema: { type: string } }
+        - { name: agentId, in: query, required: true, schema: { type: string } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/PrivateSiteHttpRequest' }
+      responses:
+        '200':
+          description: Authenticated encrypted site response including private bytes and representation headers
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/PrivateSiteHttpResponse' }
+        '400': { description: Invalid or unknown inputs }
+        '401': { description: Authenticated encrypted endpoint channel required }
+        '403': { description: Original device or workspace scope denied }
+        '503': { description: Original site server unavailable }
   /customer-guest/host-vm-control:
     post:
       operationId: exchangeCustomerHostVmControl
@@ -3548,6 +3683,13 @@ paths:
                 encryptionPublicKey:
                   type: string
                   description: Base64-encoded ECDH P-256 public key for E2E encryption
+                clientInstanceId:
+                  type: string
+                  minLength: 1
+                  description: Existing browser instance bound to the enrolled request-signing key
+                encryptionKeyAlgorithm:
+                  type: string
+                  enum: [ECDH-P256]
       responses:
         '200':
           description: Authentication result
@@ -3583,6 +3725,15 @@ paths:
                   keyHint:
                     type: string
                     description: Hint for the encryption key (when crypto is enabled)
+                  authenticatedEmail:
+                    type: string
+                  serverEncryptionPublicKey:
+                    type: string
+                  deviceIdentityProof:
+                    type: object
+                    additionalProperties: true
+                  authSessionId:
+                    type: string
 
   # ---------------------------------------------------------------------------
   # Session Assets
@@ -4114,7 +4265,7 @@ paths:
           content:
             application/json:
               schema:
-                type: object
+                $ref: '#/components/schemas/RemoteDesktopWebRtcCreatedSession'
     get:
       operationId: listRemoteDesktopWebRtcSessions
       summary: List remote desktop WebRTC signaling sessions

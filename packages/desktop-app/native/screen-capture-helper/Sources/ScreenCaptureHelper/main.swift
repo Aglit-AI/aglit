@@ -160,6 +160,11 @@ struct InputCommand: Decodable {
     let keyEvent: String?
     let holdMs: Int?
     let modifiers: InputModifiers?
+    // Set only by the authorized app dispatcher, never by a viewer-supplied PID.
+    let heldAppKeyOwner: String?
+    let keyHoldId: String?
+    let keyHoldRenew: Bool?
+    let keyHoldDeadlineEpochMs: Double?
 }
 
 struct RawCommand: Decodable {
@@ -192,6 +197,7 @@ struct CursorResponse: Encodable {
 
 struct ReadyResponse: Encodable {
     let type: String = "ready"
+    let heldAppKeysVersion: Int = 1
 }
 
 struct ErrorResponse: Encodable {
@@ -1569,7 +1575,264 @@ private func selectAllFocusedText(pid: Int32?) -> Bool {
     return AXUIElementSetAttributeValue(focused, kAXSelectedTextRangeAttribute as CFString, axRange) == .success
 }
 
+private struct HeldAppKey {
+    let code: CGKeyCode
+    let holdId: String
+    let modifiers: InputModifiers?
+    var expiresAt: TimeInterval
+}
+
+private struct HeldAppKeyboard {
+    let owner: String
+    let pid: Int32
+    let processBirth: Date
+    let windowNumber: UInt32
+    var keys: [CGKeyCode: HeldAppKey]
+}
+
+// Native state owns both halves of held input. The stdin reader is serial;
+// this lock also serializes its mutations with expiry, EOF and parent exit.
+private let heldAppKeyLock = NSLock()
+private var heldAppKeyboards: [Int32: HeldAppKeyboard] = [:]
+private var retiredAppKeyHolds: [String: TimeInterval] = [:]
+private var heldAppKeyClosing = false
+private var lastAppKeyReleaseWarning: TimeInterval = 0
+private let heldAppKeyLifetime: TimeInterval = 2
+private let retiredAppKeyLifetime: TimeInterval = 10
+private let maximumHeldAppKeyboards = 16
+private let maximumHeldAppKeys = 32
+private let maximumAppKeyHoldIds = 512
+
+private func withHeldAppKeyLock<T>(_ operation: () throws -> T) rethrows -> T {
+    heldAppKeyLock.lock()
+    defer { heldAppKeyLock.unlock() }
+    return try operation()
+}
+
+private func validHeldAppKeyOwner(_ value: String?) -> String? {
+    guard let value, value.utf8.count == 64,
+          value.utf8.allSatisfy({ (48...57).contains($0) || (97...102).contains($0) }) else {
+        return nil
+    }
+    return value
+}
+
+private func appKeyHoldIdentity(owner: String, holdId: String) -> String {
+    return owner + ":" + holdId
+}
+
+private func appKeyProcessBirth(_ pid: Int32) -> Date? {
+    guard let app = NSRunningApplication(processIdentifier: pid), !app.isTerminated else { return nil }
+    return app.launchDate
+}
+
+private func isOriginalAppKeyProcess(_ keyboard: HeldAppKeyboard) -> Bool {
+    return appKeyProcessBirth(keyboard.pid) == keyboard.processBirth
+}
+
+private func ownsExactAppKeyWindow(pid: Int32, windowNumber: UInt32) -> Bool {
+    guard let windows = CGWindowListCopyWindowInfo(.optionIncludingWindow, windowNumber) as? [[String: Any]] else { return false }
+    return windows.contains { window in
+        (window[kCGWindowNumber as String] as? NSNumber)?.uint32Value == windowNumber
+            && (window[kCGWindowOwnerPID as String] as? NSNumber)?.int32Value == pid
+    }
+}
+
+private func hasExactFocusedAppKeyWindow(pid: Int32, windowNumber: UInt32) -> Bool {
+    guard NSWorkspace.shared.frontmostApplication?.processIdentifier == pid else { return false }
+    let app = AXUIElementCreateApplication(pid)
+    guard AXUIElementSetMessagingTimeout(app, 0.05) == .success,
+          let focused = copyAXElementAttribute(app, kAXFocusedWindowAttribute as CFString),
+          AXUIElementSetMessagingTimeout(focused, 0.05) == .success else { return false }
+    var focusedNumber: CGWindowID = 0
+    return _AXUIElementGetWindow(focused, &focusedNumber) == .success && focusedNumber == windowNumber
+        && NSWorkspace.shared.frontmostApplication?.processIdentifier == pid
+}
+
+private func postHeldAppKey(_ key: HeldAppKey, keyboard: HeldAppKeyboard, down: Bool) throws {
+    guard isOriginalAppKeyProcess(keyboard) else {
+        if down { throw HelperError.inputFailed("The held app key process changed") }
+        return
+    }
+    guard let event = CGEvent(keyboardEventSource: nil, virtualKey: key.code, keyDown: down) else {
+        throw HelperError.inputFailed("Failed to create owned app key event")
+    }
+    event.flags = flagsFor(key.modifiers)
+    // Cleanup never resolves a replacement window, focuses an app or uses HID.
+    event.postToPid(pid_t(keyboard.pid))
+}
+
+// Caller holds heldAppKeyLock. Active keys reserve their future tombstone slot.
+private func retireAppKeyHold(_ key: HeldAppKey, owner: String, now: TimeInterval) {
+    let identity = appKeyHoldIdentity(owner: owner, holdId: key.holdId)
+    retiredAppKeyHolds[identity] = max(retiredAppKeyHolds[identity] ?? 0, now + retiredAppKeyLifetime)
+}
+
+private func expireHeldAppKeys(now: TimeInterval) {
+    retiredAppKeyHolds = retiredAppKeyHolds.filter { $0.value > now }
+    for pid in Array(heldAppKeyboards.keys) {
+        guard var keyboard = heldAppKeyboards[pid] else { continue }
+        let originalProcess = isOriginalAppKeyProcess(keyboard)
+        for code in Array(keyboard.keys.keys) {
+            guard let key = keyboard.keys[code], !originalProcess || key.expiresAt <= now else { continue }
+            do {
+                if originalProcess { try postHeldAppKey(key, keyboard: keyboard, down: false) }
+                retireAppKeyHold(key, owner: keyboard.owner, now: now)
+                keyboard.keys.removeValue(forKey: code)
+            } catch {
+                // Keep ownership if a native release could not be emitted; a
+                // later tick may retry, but another viewer cannot take it over.
+                if now - lastAppKeyReleaseWarning >= 5 {
+                    sckLog("Owned app key release is pending", force: true)
+                    lastAppKeyReleaseWarning = now
+                }
+            }
+        }
+        heldAppKeyboards[pid] = keyboard.keys.isEmpty ? nil : keyboard
+    }
+}
+
+private func heldAppKeyCount() -> Int {
+    return heldAppKeyboards.values.reduce(0) { $0 + $1.keys.count }
+}
+
+private func dispatchHeldAppKey(_ command: InputCommand, event: String) throws {
+    guard let owner = validHeldAppKeyOwner(command.heldAppKeyOwner),
+          let rawHoldId = command.keyHoldId, rawHoldId.utf8.count == 36,
+          let holdUuid = UUID(uuidString: rawHoldId),
+          let keyName = command.key, !keyName.isEmpty, keyName.utf8.count <= 64,
+          command.keyCode == nil, let code = keyCodeFor(keyName),
+          command.keyHoldRenew == nil || (command.keyHoldRenew == true && event == "down"),
+          command.forceHid != true, command.globalSeatAuthorized != true else {
+        throw HelperError.inputFailed("Held keys require an authorized app owner, hold ID and mapped key")
+    }
+    let holdId = holdUuid.uuidString.lowercased()
+    let identity = appKeyHoldIdentity(owner: owner, holdId: holdId)
+    let now = ProcessInfo.processInfo.systemUptime
+    expireHeldAppKeys(now: now)
+
+    if event == "up" {
+        // An up may arrive after the app window or signaling lease disappeared.
+        // Its only effect is undoing the exact native mutation already recorded.
+        if let pid = heldAppKeyboards.first(where: { $0.value.owner == owner && $0.value.keys.values.contains(where: { $0.holdId == holdId }) })?.key {
+            guard var keyboard = heldAppKeyboards[pid], let key = keyboard.keys[code], key.holdId == holdId,
+                  command.pid == nil || command.pid == keyboard.pid,
+                  command.windowNumber == nil || command.windowNumber == keyboard.windowNumber else {
+                throw HelperError.inputFailed("App key release does not match its captured hold")
+            }
+            try postHeldAppKey(key, keyboard: keyboard, down: false)
+            retireAppKeyHold(key, owner: owner, now: now)
+            keyboard.keys.removeValue(forKey: code)
+            heldAppKeyboards[pid] = keyboard.keys.isEmpty ? nil : keyboard
+        } else {
+            // Remember an early up too, so a delayed down cannot resurrect it.
+            guard retiredAppKeyHolds[identity] != nil || retiredAppKeyHolds.count + heldAppKeyCount() < maximumAppKeyHoldIds else {
+                throw HelperError.inputFailed("App key hold history is full")
+            }
+            retiredAppKeyHolds[identity] = max(retiredAppKeyHolds[identity] ?? 0, now + retiredAppKeyLifetime)
+        }
+        return
+    }
+
+    guard event == "down", !heldAppKeyClosing, retiredAppKeyHolds[identity] == nil,
+          let deadline = command.keyHoldDeadlineEpochMs, deadline.isFinite,
+          deadline > Date().timeIntervalSince1970 * 1000,
+          let pid = command.pid, pid > 0,
+          let windowNumber = command.windowNumber, windowNumber > 0,
+          let birth = appKeyProcessBirth(pid), ownsExactAppKeyWindow(pid: pid, windowNumber: windowNumber) else {
+        throw HelperError.inputFailed("Held key target is unavailable or its hold has ended")
+    }
+    guard deadline > Date().timeIntervalSince1970 * 1000 else {
+        throw HelperError.inputFailed("Held key input expired during native target admission")
+    }
+    if var keyboard = heldAppKeyboards[pid] {
+        guard keyboard.owner == owner, keyboard.processBirth == birth, keyboard.windowNumber == windowNumber else {
+            throw HelperError.inputFailed("App input is owned by another active viewer")
+        }
+        if var key = keyboard.keys[code] {
+            guard key.holdId == holdId, key.expiresAt > now else {
+                throw HelperError.inputFailed("App key already has another or expired hold")
+            }
+            if command.keyHoldRenew == true {
+                key.expiresAt = now + heldAppKeyLifetime
+                keyboard.keys[code] = key
+                heldAppKeyboards[pid] = keyboard
+            }
+            return
+        }
+    }
+    // A renewal cannot recreate an expired/released hold, even after its
+    // bounded replay tombstone is pruned. Only an initial down creates state.
+    guard command.keyHoldRenew != true,
+          heldAppKeyboards[pid] != nil || heldAppKeyboards.count < maximumHeldAppKeyboards,
+          heldAppKeyCount() < maximumHeldAppKeys,
+          retiredAppKeyHolds.count + heldAppKeyCount() < maximumAppKeyHoldIds,
+          !heldAppKeyboards.values.contains(where: { $0.owner == owner && $0.keys.values.contains(where: { $0.holdId == holdId }) }) else {
+        throw HelperError.inputFailed("App key ownership or hold history limit reached")
+    }
+    var keyboard = heldAppKeyboards[pid] ?? HeldAppKeyboard(owner: owner, pid: pid, processBirth: birth, windowNumber: windowNumber, keys: [:])
+    let key = HeldAppKey(code: code, holdId: holdId, modifiers: command.modifiers, expiresAt: now + heldAppKeyLifetime)
+    try postHeldAppKey(key, keyboard: keyboard, down: true)
+    keyboard.keys[code] = key
+    heldAppKeyboards[pid] = keyboard
+}
+
+private func guardHeldAppInputOwner(_ command: InputCommand) throws {
+    if command.heldAppKeyOwner != nil && validHeldAppKeyOwner(command.heldAppKeyOwner) == nil {
+        throw HelperError.inputFailed("Invalid app input owner")
+    }
+    if let key = command.key, key.utf8.count > 64 { throw HelperError.inputFailed("App key name is too large") }
+    if (command.pid == nil || command.forceHid == true || command.globalSeatAuthorized == true) && !heldAppKeyboards.isEmpty &&
+        ["key", "type", "replaceText", "replaceBrowserAddress", "gesture"].contains(command.action) {
+        throw HelperError.inputFailed("Global keyboard input must wait for owned app keys to be released")
+    }
+    guard let pid = command.pid, let keyboard = heldAppKeyboards[pid] else { return }
+    guard command.heldAppKeyOwner == keyboard.owner, command.windowNumber == keyboard.windowNumber else {
+        throw HelperError.inputFailed("App input is owned by another active viewer")
+    }
+    if command.action == "type" || command.action == "replaceText" || command.action == "replaceBrowserAddress" {
+        throw HelperError.inputFailed("Text input must wait for owned app keys to be released")
+    }
+    if command.action == "key" {
+        // Unicode fallback emits virtual key zero, while modified presses may
+        // also emit modifier down/up. Neither may clear an already-owned key.
+        let code = command.keyCode ?? keyCodeFor(command.key ?? "") ?? 0
+        let affectedCodes = [code] + modifierKeyCodes(command.modifiers)
+        if affectedCodes.contains(where: { keyboard.keys[$0] != nil }) {
+            throw HelperError.inputFailed("A complete press cannot interrupt an owned held key")
+        }
+    }
+}
+
+private func finishOwnedAppKeys() {
+    withHeldAppKeyLock {
+        heldAppKeyClosing = true
+        let now = ProcessInfo.processInfo.systemUptime
+        for keyboard in heldAppKeyboards.values {
+            for key in keyboard.keys.values {
+                do { try postHeldAppKey(key, keyboard: keyboard, down: false) }
+                catch { sckLog("Could not emit an owned app key release during helper exit", force: true) }
+                retireAppKeyHold(key, owner: keyboard.owner, now: now)
+            }
+        }
+        heldAppKeyboards.removeAll()
+    }
+}
+
+private func startHeldAppKeyExpiry() -> DispatchSourceTimer {
+    let timer = DispatchSource.makeTimerSource(queue: .global(qos: .userInitiated))
+    timer.schedule(deadline: .now() + .milliseconds(100), repeating: .milliseconds(100), leeway: .milliseconds(20))
+    timer.setEventHandler {
+        withHeldAppKeyLock { expireHeldAppKeys(now: ProcessInfo.processInfo.systemUptime) }
+    }
+    timer.resume()
+    return timer
+}
+
 private func sendKeyCommand(_ command: InputCommand) throws {
+    guard (command.keyEvent ?? "press").lowercased() == "press" else {
+        throw HelperError.inputFailed("Partial key input requires native app ownership")
+    }
     let secureTarget = isSecureTextInputTarget(
         pid: command.pid,
         windowNumber: command.windowNumber
@@ -1732,6 +1995,29 @@ private func gestureInput(_ command: InputCommand) throws {
 }
 
 private func dispatchInput(_ command: InputCommand) throws {
+    let event = (command.keyEvent ?? "press").lowercased()
+    if command.action == "key", event == "down" || event == "up" {
+        if event == "down" {
+            guard let deadline = command.keyHoldDeadlineEpochMs, deadline.isFinite,
+                  deadline > Date().timeIntervalSince1970 * 1000 else {
+                throw HelperError.inputFailed("Held key input expired before native target admission")
+            }
+            try ensureInputTrusted()
+            // AX can wait on an unresponsive app. Keep this bounded admission
+            // outside the ownership lock so native expiry/exit can release keys.
+            guard let pid = command.pid, pid > 0, let window = command.windowNumber, window > 0,
+                  hasExactFocusedAppKeyWindow(pid: pid, windowNumber: window) else {
+                throw HelperError.inputFailed("Held keys require the exact focused app window")
+            }
+        }
+        try withHeldAppKeyLock { try dispatchHeldAppKey(command, event: event) }
+        return
+    }
+    if command.keyHoldId != nil { throw HelperError.inputFailed("A hold ID requires an owned app down/up event") }
+    try withHeldAppKeyLock {
+        expireHeldAppKeys(now: ProcessInfo.processInfo.systemUptime)
+        try guardHeldAppInputOwner(command)
+    }
     try ensureInputTrusted()
     switch command.action {
     case "move":
@@ -2346,6 +2632,7 @@ final class ScreenCaptureHelper {
         while let line = readLine() {
             await handle(line: line)
         }
+        finishOwnedAppKeys()
     }
 
     func writeReady() {
@@ -2792,9 +3079,24 @@ struct ScreenCaptureHelperMain {
             let parentPid = getppid()
             sckLog("Helper starting (pid=\(ProcessInfo.processInfo.processIdentifier), parent=\(parentPid))", force: true)
 
+            let heldKeyExpiry = startHeldAppKeyExpiry()
+            defer { heldKeyExpiry.cancel(); finishOwnedAppKeys() }
+            let exitSignals: [DispatchSourceSignal] = [SIGTERM, SIGINT].map { number in
+                signal(number, SIG_IGN)
+                let source = DispatchSource.makeSignalSource(signal: number, queue: .global(qos: .userInitiated))
+                source.setEventHandler {
+                    finishOwnedAppKeys()
+                    exit(0)
+                }
+                source.resume()
+                return source
+            }
+            defer { exitSignals.forEach { $0.cancel() } }
+
             let parentSource = DispatchSource.makeProcessSource(identifier: parentPid, eventMask: .exit, queue: .global())
             parentSource.setEventHandler {
                 sckLog("Parent process \(parentPid) exited — shutting down", force: true)
+                finishOwnedAppKeys()
                 exit(0)
             }
             parentSource.resume()

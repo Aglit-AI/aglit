@@ -2,8 +2,8 @@
 // Packaging must verify every authoritative input SHA below before compiling.
 export const MANAGED_VIEWER_POLICY_INPUT_SHA256 = {
   "packages/types/schema/api.openapi.yaml": "cd805500b74c44028ecd1f0903e9a2ba52fb790aea56721ef7f1e2a6dd320736",
-  "packages/types/schema/runtime-api.openapi.yaml": "b67f75e21c260097eb200ba386739de4b32761cfe046f5a7d34c140b84431b6d",
-  "packages/types/schema/remote-api.openapi.yaml": "a9df8aa8382eb01aa1b988599621f90ac87206e1c061a98e67cbdcec609680e3",
+  "packages/types/schema/runtime-api.openapi.yaml": "72101dd641fe4770877195a7571273fbd04f7e79b0e7a7d7f770b43b84cf0da0",
+  "packages/types/schema/remote-api.openapi.yaml": "cd9de87f2fb69130ce76415ac4cc0640963265f638caf410e7c3486b39770e86",
   "scripts/sync/sync-runtime-api.js": "0cb5668aa1bf30989ff8c318f9ab2c58c34ef3fac30668f01d53d803e6055067",
   "scripts/sync/boolean-schema-type.js": "f43974b52d1808f50f437dbd032373775a995450867d7d875778684334d0791d",
   "scripts/sync/write-file-if-changed.js": "db31eb1df974425970e21a7ceec3ae21e2ad948d558dcccff5ed515104f9c430"
@@ -16,6 +16,16 @@ const routes = [
     "params": [],
     "nativeMainOnly": true,
     "sdkSecured": true
+  },
+  {
+    "operationId": "proxyPrivateSiteRequest",
+    "method": "POST",
+    "expressPath": "/private-sites/:site_name/request",
+    "params": [
+      "site_name"
+    ],
+    "nativeMainOnly": false,
+    "sdkSecured": false
   },
   {
     "operationId": "exchangeCustomerHostVmControl",

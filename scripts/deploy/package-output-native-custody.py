@@ -775,6 +775,33 @@ def original_source(path):
         os.close(fd)
 
 
+def maintenance_trigger(candidate, capsule, allocation_sha):
+    # The normal collector visits older candidates from one genuine original
+    # terminal invocation. Its trigger is not the candidate being retired.
+    path = Path(capsule)
+    need(path.is_absolute() and path.parent == Path(candidate['capsule']).parent
+         and UUID_RE.fullmatch(path.name) and HEX_RE.fullmatch(allocation_sha),
+         'Original same-pool maintenance trigger required')
+    trigger = native_context(path, allocation_sha)
+    a, b = candidate['allocation'], trigger['allocation']
+    required = ('home', 'packageName', 'platform', 'artifactRoot', 'artifactRootIdentity', 'device')
+    for allocation in (a, b):
+        need(all(key in allocation and allocation[key] is not None for key in required)
+             and allocation['platform'] == 'mac'
+             and allocation['packageName'] in ('desktop-app', 'host-app')
+             and isinstance(allocation['artifactRootIdentity'], list)
+             and len(allocation['artifactRootIdentity']) == 5
+             and all(isinstance(value, str) and value.isdigit() for value in allocation['artifactRootIdentity'])
+             and isinstance(allocation['device'], dict)
+             and set(allocation['device']) == {'volumeUuid', 'hardwareUuid', 'uid'},
+             'Original maintenance trigger root/device schema differs')
+    need(all(a[key] == b[key] for key in required)
+         and candidate['volumeUuid'] == trigger['volumeUuid']
+         and candidate['runDevice'] == trigger['runDevice'],
+         'Original maintenance trigger root/device differs')
+    return stable_context(trigger)
+
+
 def maintenance_ancestor(owner):
     global ORIGINAL_MAINTENANCE
     sibling = Path(__file__).resolve().parent
@@ -782,7 +809,6 @@ def maintenance_ancestor(owner):
     collector = sibling / 'package-output-retention.cjs'
     expected_source = original_source(wrapper)
     collector_source = original_source(collector)
-    expected_tail = [str(collector), '--inside', CONTEXT['capsule'], CONTEXT['allocationSha256']]
     candidate, seen, selected = os.getppid(), set(), None
     while True:
         need(candidate > 1 and candidate not in seen, 'Original maintenance ancestor unavailable')
@@ -792,8 +818,9 @@ def maintenance_ancestor(owner):
             need(Path(args[0]).is_absolute() and Path(args[0]).name == 'node'
                  and args[2:9] == ['--label', 'package-output-retention', '--wait-ms', '0',
                                     '--disk-mode', 'maintenance', '--']
-                 and args[9] == args[0] and args[10:] == expected_tail,
+                 and args[9] == args[0] and args[10:12] == [str(collector), '--inside'],
                  'Exact nonallocating package maintenance command required')
+            trigger = maintenance_trigger(CONTEXT, args[12], args[13])
             start_ns = int(native['startSeconds']) * 1_000_000_000 + int(native['startMicroseconds']) * 1000
             need(expected_source['identity'][7] <= start_ns
                  and collector_source['identity'][7] <= start_ns,
@@ -801,7 +828,7 @@ def maintenance_ancestor(owner):
             selected = {'native': {key: native[key] for key in
                          ('pid', 'pgid', 'uid', 'startSeconds', 'startMicroseconds')},
                         'wrapperSource': expected_source, 'collectorSource': collector_source,
-                        'argvSha256': sha(encode(args))}
+                        'argvSha256': sha(encode(args)), 'originalTrigger': trigger}
             break
         if candidate == owner:
             break

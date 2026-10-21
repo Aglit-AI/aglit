@@ -33,11 +33,16 @@ export function createCustomerGuestConsoleRouter(){
     if(entry.id!==original.id||entry.agentId!==principal.agentId||entry.sessionId!==body.targetSessionId||entry.requestedAt!==original.requestedAt||entry.pausedType!==original.pausedType||entry.status!=='pending')throw Error('Pending request changed');
     if(!principal.canReadSession(body.targetSessionId,principal.agentId)||wasSessionUserCancelled(body.targetSessionId)||readSessionTerminalReason(body.targetSessionId,principal.agentId)!==null)throw Error('Stopped chat cannot be resumed by approval');
    };
-   const guard=async()=>{
-    await principal.assertCurrent();const entry=paused.getPendingApproval(original.id);if(!entry)throw Error('Pending request resolved');validate(entry);
+   const assertScope=async(entry:PendingApprovalEntry)=>{
+    await principal.assertCurrent();validate(entry);
     const config=readSessionConfig(resolveSessionPath(storage,{sessionId:body.targetSessionId,agentId:principal.agentId}));
     if(config?.taskId){const task=await container.resolve(TaskService).getTask(config.taskId);if(!task||task.status!=='active'||!principal.canReadTask(task))throw Error('Held task cannot be resumed by approval');}
-    await principal.assertCurrent();validate(paused.getPendingApproval(original.id)!);
+    await principal.assertCurrent();validate(entry);
+   };
+   const guard=async()=>{
+    const entry=paused.getPendingApproval(original.id);if(!entry)throw Error('Pending request resolved');
+    await assertScope(entry);
+    const current=paused.getPendingApproval(original.id);if(!current)throw Error('Pending request resolved');validate(current);
    };
    await guard();
    if(action==='approve'){
@@ -47,12 +52,21 @@ export function createCustomerGuestConsoleRouter(){
    await guard();const management=container.resolve(AgentManagementService);
    if(action==='approve'){
     const result=await management.approvePendingTool(principal.agentId,original.id,undefined,body.manualActionId,
-      {validate,beforeDecision:guard},guard);
+      // After durable consumption there is no pending-map entry. Recheck live
+      // principal/task/stop scope without requiring the consumed entry to reappear.
+      {validate,beforeDecision:assertScope},guard);
     return res.json({success:result.isError!==true,...(result.isError?{error:'Approved action did not complete successfully'}:{})});
    }
    await management.rejectPendingTool(principal.agentId,original.id,body.reason,{decisionGuard:guard});
    return res.json({success:true});
-  }catch{return res.status(403).json({success:false,error:'Original native approval scope is unavailable or held'});}
+  }catch(error){
+   const knownReasons=['Exact native decision required','Original pending approval unavailable','Pending request changed','Stopped chat cannot be resumed by approval','Pending request resolved','Held task cannot be resumed by approval','Manager decision requires the original approval execution record.','ToolsProviderService is not initialized'];
+   const reason=error instanceof Error&&knownReasons.includes(error.message)?error.message:'internal_decision_error';
+   const location=error instanceof Error?/main\.js:(\d+):(\d+)/.exec(error.stack??''):null;
+   console.warn('[NativeConsoleApproval] Decision denied',{action,reason,
+    ...(location?{sourceLine:Number(location[1]),sourceColumn:Number(location[2])}:{})});
+   return res.status(403).json({success:false,error:'Original native approval scope is unavailable or held'});
+  }
  });
  router.get('/chats/:sessionId/queue',async(req,res,next)=>{
   const principal=customerGuestConsoleReceipt(req);if(!principal){next();return;}

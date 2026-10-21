@@ -1349,6 +1349,9 @@ importers:
 
   packages/public-api:
     dependencies:
+      '@aglit-ai/sdk':
+        specifier: workspace:*
+        version: link:../sdk
       '@aglit-ai/shared-ui':
         specifier: workspace:*
         version: link:../shared-ui
@@ -1386,6 +1389,9 @@ importers:
       '@types/node':
         specifier: ^20.0.0
         version: 20.19.39
+      esbuild:
+        specifier: ^0.23.0
+        version: 0.23.1
       eslint:
         specifier: ^9.37.0
         version: 9.39.4(jiti@2.6.1)
@@ -1434,6 +1440,12 @@ importers:
 
   packages/sdk:
     dependencies:
+      '@aglit-ai/crypto':
+        specifier: workspace:*
+        version: link:../crypto
+      '@aglit-ai/public-api-client':
+        specifier: workspace:*
+        version: link:../public-api-client
       '@aglit-ai/types':
         specifier: workspace:*
         version: link:../types

@@ -30,6 +30,12 @@ function groupClosure(candidate){
  need(root.state==='closed'&&root.nativeRecordedProcessGroupsClosedVerified===true&&root.nativeDescendantClosureVerified===false&&lifecycle.inspectGroups(c).closed,'Original package groups remain unclosed');
  return c;
 }
+function custodyDeferral(error,frames,status,signal,stderr,committed){
+ const attention=frames.find(v=>keys(v,['state','error','historicalDescendantClosureVerified'])&&v.state==='attention'&&typeof v.error==='string'&&v.error.length<=4096&&v.historicalDescendantClosureVerified===false);
+ const nativeCodes=new Map([['Exact nonallocating package maintenance command required','native-maintenance-argv'],['Original source-bound nonallocating package maintenance required','native-maintenance-ancestry'],['Original package maintenance occurrence/source changed','native-maintenance-changed'],['Original same-pool maintenance trigger required','native-maintenance-trigger'],['Original maintenance trigger root/device differs','native-maintenance-trigger'],['Original package producer is unfinished or changed','native-trigger-or-producer-unfinished']]);
+ const parentCodes=new Map([['Package references incomplete or changed; preserve original component','references-changed'],['Selected/queued/delta/readers remain protected','references-protected'],['Newer complete usable package changed','newer-usable-changed']]);
+ const parentMessage=String(error?.message||'Unknown package custody failure'),message=parentCodes.has(parentMessage)?parentMessage:attention?.error||parentMessage;return {kind:'aglit-normal-package-custody-deferral-v1',version:1,phase:committed?'after-commit':frames.some(v=>v.state==='ready')?'before-commit':'before-ready',code:parentCodes.get(String(error?.message))||nativeCodes.get(message)||(attention?'native-guard-refused':'parent-protocol-refused'),exitStatus:Number.isInteger(status)?status:null,signal:typeof signal==='string'&&/^SIG[A-Z0-9]{1,16}$/.test(signal)?signal:null,diagnosticSha256:hash(message),stderrSha256:hash(stderr)};
+}
 function child(program,args,{env=process.env,ready,allowWrapperProse=false}={}){
  return new Promise((resolve,reject)=>{
   const c=spawn(program,args,{env,stdio:['pipe','pipe','pipe']}),frames=[];let stdout='',stderr='',stdoutBytes=0,failure,processing=Promise.resolve(),committed=false;
@@ -50,8 +56,8 @@ function child(program,args,{env=process.env,ready,allowWrapperProse=false}={}){
    }
   });
   c.once('close',(status,signal)=>{processing.then(()=>{
-   if(failure)return reject(failure);need(!stdout.trim()&&!signal&&status===0,'Native package custody did not close successfully');resolve({frames,status,signal,pid:c.pid,committed});
-  }).catch(reject);});
+   if(failure)throw failure;need(!stdout.trim()&&!signal&&status===0,'Native package custody did not close successfully');resolve({frames,status,signal,pid:c.pid,committed});
+  }).catch(error=>{const failed=error instanceof Error?error:Error('Unknown package custody failure');failed.custodyDeferral=custodyDeferral(failed,frames,status,signal,stderr,committed);reject(failed);});});
   if(!ready)c.stdin.end();
  });
 }
@@ -81,18 +87,29 @@ async function retire(candidate,component,witness,lock,newest){
   before=references.snapshot({allocation:candidate.allocation,component,operationRoot:path.dirname(candidate.allocation.capsule)});
   need(before.complete===true&&before.matches.length===0,'Selected/queued/delta/readers remain protected');
   if(candidate.current.value.state==='built')need(newest&&newest!==candidate&&await usable(newest),'Newer complete usable package changed');
-  references.assertUnchanged(before);lock.assertHeld();
+  before=references.assertUnchanged(before);lock.assertHeld();
   return {commitToken:frame.commitToken,componentId:component.id,witnessSha256:witness.witnessSha256};
  }});
  lock.assertHeld();const reconciled=Boolean(completed)&&!result.committed&&result.frames.length===1;if(reconciled)files.unchanged(completionPath,completed);
  need(reconciled||result.committed&&result.frames.length===2,'Original native component retirement remains unresolved');const final=result.frames[reconciled?0:1];
  need(keys(final,['state','componentId','witnessSha256','allocationSha256','at','retirement','result','freeBeforeBytes','freeAfterBytes','journalEvents','lastJournalLineSha256','journalSha256','historicalDescendantClosureVerified'])&&final.state==='retired'&&final.componentId===component.id&&final.witnessSha256===witness.witnessSha256&&final.allocationSha256===candidate.original.value.allocationSha256&&Number.isFinite(final.at)&&final.at>0&&final.retirement===path.dirname(completionPath)&&Number.isSafeInteger(final.freeBeforeBytes)&&final.freeBeforeBytes>=0&&Number.isSafeInteger(final.freeAfterBytes)&&final.freeAfterBytes>=0&&Number.isSafeInteger(final.journalEvents)&&final.journalEvents>=4&&final.journalEvents<=1000000&&SHA.test(final.lastJournalLineSha256)&&SHA.test(final.journalSha256)&&keys(final.result,['path','state'])&&final.result.path===component.path&&['exact-original-file-retired','exact-original-tree-retired','original-custody-already-retired'].includes(final.result.state)&&final.historicalDescendantClosureVerified===false,'Native package retirement completion changed');
- return {componentId:component.id,disposition:reconciled?'reconciled-original-retirement':'retired',native:final,referenceSnapshotSha256:before?.sha256||null};
+ return {componentId:component.id,disposition:reconciled?'reconciled-original-retirement':'retired',native:final,referenceSnapshotSha256:before?.sha256||null,...(before?.nativeObservationLoss?{nativeObservationLoss:before.nativeObservationLoss}:{})};
 }
 function cursorOrder(ids,lastId){
  need(Array.isArray(ids)&&ids.length<=MAX_CAPSULES&&ids.every(v=>UUID.test(v))&&new Set(ids).size===ids.length&&(lastId===null||UUID.test(lastId)),'Bounded original output cursor required');
  const sorted=ids.slice().sort(),next=lastId===null?0:sorted.findIndex(id=>id>lastId);
  const offset=next<0?0:next;return [...sorted.slice(offset),...sorted.slice(0,offset)].slice(0,MAX_VISITS);
+}
+// Persist a small actionable summary; full immutable source snapshots remain
+// in-memory policy evidence and are never copied once per component.
+function referenceDeferralSummary(snapshot){
+ const grouped=new Map();for(const row of snapshot.unknownReaders){const family=typeof row.family==='string'?row.family:'unknown',key=family.slice(0,96);let group=grouped.get(key);if(!group){group={family:key,count:0,missingControlCount:0,sourceControls:[],omittedControls:0};grouped.set(key,group);}group.count++;if(typeof row.reason==='string'&&row.reason.startsWith('ENOENT:'))group.missingControlCount++;
+  if(typeof row.controlPath==='string'&&path.isAbsolute(row.controlPath)&&/^[a-f0-9]{64}$/.test(row.controlSHA||'')){const c={path:row.controlPath.slice(0,768),sha256:row.controlSHA,...(row.controlPath.length>768?{pathTruncated:true}:{})};if(!group.sourceControls.some(v=>v.path===c.path&&v.sha256===c.sha256)){if(group.sourceControls.length<2)group.sourceControls.push(c);else group.omittedControls++;}}
+ }
+ const all=[...grouped.values()].sort((a,b)=>a.family<b.family?-1:a.family>b.family?1:0),families=all.slice(0,8);const result={referenceCount:snapshot.references.length,matchedReferenceCount:snapshot.matches.length,unknownReaderCount:snapshot.unknownReaders.length,families,omittedFamilies:Math.max(0,all.length-families.length)};
+ // Bound durable diagnostic amplification even for hostile long path metadata.
+ while(Buffer.byteLength(JSON.stringify(result))>8192){const g=[...families].reverse().find(v=>v.sourceControls.length);if(!g)break;g.sourceControls.pop();g.omittedControls++;}
+ return result;
 }
 async function collect(capsule,allocationSha256){
  need(process.platform==='darwin'&&SHA.test(allocationSha256),'Original native Mac collection required');const trigger=original(capsule,allocationSha256),operationRoot=path.dirname(capsule);files.directory(operationRoot,true);
@@ -116,11 +133,11 @@ async function collect(capsule,allocationSha256){
    need(fs.existsSync(path.join(candidate.allocation.capsule,'native-output-custody.json')),'Original immediate output witness unavailable');
    lock=use.lock(candidate.allocation.capsule);const witness=await seal(candidate,lock);
    for(const component of witness.components){
-    try{const snapshot=references.snapshot({allocation:candidate.allocation,component,operationRoot});if(!snapshot.complete||snapshot.matches.length){rows.push({id:candidate.allocation.id,componentId:component.id,disposition:'preserved-references-or-adoption',referenceSnapshotSha256:snapshot.sha256});continue;}
+    try{const snapshot=references.snapshot({allocation:candidate.allocation,component,operationRoot});if(!snapshot.complete||snapshot.matches.length){rows.push({id:candidate.allocation.id,componentId:component.id,disposition:'preserved-references-or-adoption',referenceSnapshotSha256:snapshot.sha256,referenceDeferral:referenceDeferralSummary(snapshot)});continue;}
      rows.push({id:candidate.allocation.id,...await retire(candidate,component,witness,lock,newest)});
-    }catch{rows.push({id:candidate.allocation.id,componentId:component.id,disposition:'deferred-original-custody-or-reference-change'});}
+    }catch(error){rows.push({id:candidate.allocation.id,componentId:component.id,disposition:'deferred-original-custody-or-reference-change',...(error.custodyDeferral?{custodyDeferral:error.custodyDeferral}:{})});}
    }
-  }catch{deferred.push({id:candidate.allocation.id,reason:'native-custody-or-admission-unavailable'});}finally{if(lock)try{lock.close();}catch{deferred.push({id:candidate.allocation.id,reason:'original-admission-close-unconfirmed'});}}
+  }catch(error){deferred.push({id:candidate.allocation.id,reason:'native-custody-or-admission-unavailable',...(error.custodyDeferral?{custodyDeferral:error.custodyDeferral}:{})});}finally{if(lock)try{lock.close();}catch{deferred.push({id:candidate.allocation.id,reason:'original-admission-close-unconfirmed'});}}
  }
  const result={kind:'aglit-normal-package-output-collection-v1',version:1,id:runId,triggerId:trigger.allocation.id,newestUsableId:newest?.allocation.id||null,rows,deferred,visited:visitIds,legacyOrOtherPoolMetadata:legacyOrOtherPool,metadataEntries:names.length,nativeDescendantClosureVerified:false,finishedAt:new Date().toISOString()};files.exclusive(recordPath,json(result));
  if(visitIds.length)files.replace(cursorPath,json({kind:'aglit-normal-package-output-cursor-v1',version:1,packageName:trigger.allocation.packageName,artifactRoot:trigger.allocation.artifactRoot,operationRoot,lastId:visitIds.at(-1),visited:visitIds,updatedAt:new Date().toISOString()}),cursorOriginal);

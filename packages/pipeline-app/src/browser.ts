@@ -623,7 +623,7 @@ export function pipelineBrowser(pageRoutes: PipelinePageRoute[], management: typ
         const legacy = legacyPageRoutes.filter(route => value.pipelines.some(view => view.reportKey.startsWith('package-cd:') && view.definition.packageName === route.packageName));
         pageRoutes.splice(0, pageRoutes.length, ...legacy, ...discovered);
       }
-      pipelines = value.pipelines.map(view => ({ ...view, key: view.reportKey, gates: view.gates.map(gate => observedGate(view.reportKey, gate)) })); gateReadAt = Date.parse(value.readAt); readAvailable = true;
+      pipelines = value.pipelines.map(view => ({ ...view, key: view.reportKey, gates: view.gates.map(gate => observedGate(view.reportKey, gate)) })); gateReadAt = Number.isFinite(Date.parse(value.readAt)) ? Date.now() : undefined; readAvailable = true;
       message.textContent = ''; sync.textContent = 'Updated ' + new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }); render();
     } catch (error) { if (visible()) { readAvailable = false; message.textContent = error instanceof Error ? error.message : 'Pipelines unavailable.'; sync.textContent = 'Current status unavailable'; render(); } }
     finally { pending = false; refreshButton.disabled = false; schedule(); }
