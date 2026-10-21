@@ -5014,16 +5014,8 @@ export class AgentManagementService {
           });
           const latestPendingApproval = sortedPendingApprovals[0];
 
-          // If previous retries left multiple unresolved approvals, keep only the latest
-          // to avoid permanently blocking the session with stale pending entries.
-          if (sortedPendingApprovals.length > 1) {
-            for (const staleApproval of sortedPendingApprovals.slice(1)) {
-              this.toolApprovalService.resolvePendingApproval(staleApproval.id, {
-                status: 'rejected',
-                message: 'Superseded by a newer pending approval.',
-              });
-            }
-          }
+          // An unrelated tool call cannot decide older approvals. Reconciliation
+          // retains their original evidence; only the normal decision path may resolve them.
           const pendingApprovalId = latestPendingApproval?.id ?? null;
           const pendingApprovalLabel =
             latestPendingApproval?.presentation?.displayName ||
@@ -9708,12 +9700,20 @@ export class AgentManagementService {
       };
       delete (mergedMetadata as Record<string, unknown>).pendingApproval;
       delete (mergedMetadata as Record<string, unknown>).isPendingApproval;
-      delete (mergedMetadata as Record<string, unknown>).requestedAt;
-      delete (mergedMetadata as Record<string, unknown>).resolvedAt;
-      delete (mergedMetadata as Record<string, unknown>).chosenActionId;
       (mergedMetadata as Record<string, unknown>).status = resultForStorage?.isError
         ? 'error'
         : 'completed';
+
+      // Delivering a clarification completes this tool call, not the user's
+      // pending interaction. Keep its original decision record resolvable.
+      const pendingInteraction = this.toolApprovalService.getPendingApproval(toolUseId);
+      const retainsPendingInteraction = pendingInteraction?.status === 'pending' &&
+        pendingInteraction.agentId === agentId && pendingInteraction.sessionId === parentSessionId &&
+        pendingInteraction.toolName === toolName;
+      if (retainsPendingInteraction) {
+        Object.assign(mergedMetadata, pendingInteraction, { isExecuting: false });
+        delete (mergedMetadata as Record<string, unknown>).completedAt;
+      }
 
       const toolFileData = {
         request: sanitizeToolResponseForStorage(
@@ -9722,7 +9722,9 @@ export class AgentManagementService {
             arguments: argsForStorage,
           }
         ),
-        response: resultForStorage,
+        response: retainsPendingInteraction
+          ? { ...resultForStorage, status: 'pending_approval', approvalRequired: true }
+          : resultForStorage,
         isError: resultForStorage?.isError || false,
         timestamp: timestampIso,
         metadata: mergedMetadata,

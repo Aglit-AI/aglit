@@ -318,8 +318,22 @@ export async function admitCustomerGuestConsole(req:Request,res:Response,operati
     for(const id of toolResultReads){
       // The transport's one persisted chat remains the authority; a result selector
       // cannot choose a different chat or grant access by an execution ID alone.
-      const sessionId=[...transportSessions][0];
-      if(!managed||transportSessions.size!==1||sessions.size!==1||!sessions.has(sessionId))throw Error('Original tool result chat required');
+      const callerSessionId=[...transportSessions][0];
+      const sessionId=completionProofReads.has(id) ? callerSessionId :
+        req.body.params.arguments.sessionId ?? callerSessionId;
+      if(!managed||transportSessions.size!==1||!sessions.has(callerSessionId)||!sessions.has(sessionId)||
+          [...sessions].some(value=>value!==callerSessionId&&value!==sessionId))throw Error('Original tool result chat required');
+      if(sessionId!==callerSessionId){
+        // Only the controller-bound reviewer may read its exact producer's
+        // original receipts. A selected session/agent ID never grants that link.
+        const service=container.resolve(TaskService);
+        const reviewer=await service.resolveTaskBySessionId(callerSessionId);
+        const evidence=reviewer&&await readCustomerGuestAideEvidence({storage,task:reviewer,
+          agentId:receipt.agentId,deviceId,
+          readRoot:taskId=>service.getTaskForLifecycle(taskId),canReadRoot:canReadTask});
+        if(!evidence||evidence.sessionId!==callerSessionId||evidence.producerSessionId!==sessionId)
+          throw Error('Original tool result chat required');
+      }
       if(!isOwnedToolResult({userDataPath:storageRoot,agentId:receipt.agentId,
         sessionId,deviceId,workspaceId:managed.workspaceId,toolExecutionId:id,
         requireUniqueMatch:req.body.params.arguments.action==='wait'})){
