@@ -121,11 +121,27 @@ async function renderToolPreviewBuffer(input: ToolPreviewCaptureInput): Promise<
     webPreferences: { partition: 'tool-preview', nodeIntegration: false,
       contextIsolation: true, sandbox: true, backgroundThrottling: false, webSecurity: true } });
   activeCaptureWindows.add(window);
+  // Only static, code-owned modules run before the proof payload is supplied.
+  // Keep initialization failures observable without logging that payload.
+  const bootErrors: string[] = [];
+  const onBootConsole = (_event: unknown, level: number, message: string) => {
+    if (level >= 2 && bootErrors.length < 3) bootErrors.push(message.slice(0, 500));
+  };
+  window.webContents.on('console-message', onBootConsole);
   deadline = setTimeout(() => { if (window && !window.isDestroyed()) window.destroy(); }, 25_000);
   deadline.unref();
   window.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
   window.webContents.on('will-navigate', (event, url) => { if (url !== origin + '/preview-capture.html') event.preventDefault(); });
     await window.loadURL(origin + '/preview-capture.html');
+    const ready = await window.webContents.executeJavaScript(`(async () => {
+      const deadline = Date.now() + 15000;
+      while (typeof window.__aglitRenderToolPreview !== 'function' && Date.now() < deadline) {
+        await new Promise(resolve => setTimeout(resolve, 50));
+      }
+      return typeof window.__aglitRenderToolPreview === 'function';
+    })()`);
+    window.webContents.removeListener('console-message', onBootConsole);
+    if (!ready) throw new Error(`Shared preview renderer unavailable: ${bootErrors.join('; ') || 'module initialization timed out'}`);
     // Electron needs a loaded render frame before device emulation is enabled.
     window.webContents.enableDeviceEmulation({ screenPosition: 'desktop', screenSize: {width:390,height:900},
       viewSize: {width:390,height:900}, deviceScaleFactor: 2, scale: 1 });
