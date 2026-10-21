@@ -67,11 +67,13 @@ function assignLoadedEnvValue(key, value, { override = false, env = process.env 
   }
 }
 
+const {operatorConfigurationRoots,readOperatorFile}=require('../../../scripts/deploy/pipeline-operator-config.cjs');
+let operatorRoots;
 // Load environment variables from env files
 function loadEnvFile(envPath, options = {}) {
   const { override = false } = options;
   if (fs.existsSync(envPath)) {
-    const envContent = fs.readFileSync(envPath, 'utf8');
+    const envContent = readOperatorFile(envPath,{bound:operatorRoots.bound}).toString('utf8');
     envContent.split('\n').forEach(line => {
       const match = line.match(/^([^=:#]+)=(.*)$/);
       if (match) {
@@ -92,7 +94,8 @@ const recoveryReceipt = rawArgs.includes('--submit-only') && rawArgs.includes('-
 const recoverySource = recoveryReceipt ? require('./ios-package-upload.cjs').packageSource(recoveryReceipt).sourceRoot : null;
 const envRoot = recoverySource || repoRoot;
 const sourcePackageRoot = path.join(envRoot, 'packages/mobile-app');
-loadEnvFile(path.join(envRoot, '.env.shared'));
+operatorRoots=operatorConfigurationRoots({sourceRoot:envRoot,packagePath:'packages/mobile-app'});
+loadEnvFile(path.join(operatorRoots.operatorRoot, '.env.shared'));
 const envPreset =
   (process.env.AGLIT_ENV_PRESET || process.env.ENV_PRESET || '').trim().toLowerCase() ||
   (rawArgs.includes('--prod') || rawArgs.includes('--production') ? 'production' : '') ||
@@ -100,9 +103,9 @@ const envPreset =
   // Deploy scripts should default to production creds.
   (process.env.NODE_ENV === 'development' ? 'development' : 'production');
 const rootEnvFile = envPreset === 'development' ? '.env.development' : '.env.production';
-loadEnvFile(path.join(envRoot, rootEnvFile));
-loadEnvFile(path.join(envRoot, '.env.local'), { override: true });
-loadEnvFile(path.join(sourcePackageRoot, '.env.local'), { override: true });
+loadEnvFile(path.join(operatorRoots.operatorRoot, rootEnvFile));
+loadEnvFile(path.join(operatorRoots.operatorRoot, '.env.local'), { override: true });
+loadEnvFile(path.join(operatorRoots.operatorPackageRoot, '.env.local'), { override: true });
 // A release-specific signing selection must survive local env loading and the lease child.
 if (explicitCodeSignKeychain) {
   process.env.AGLIT_IOS_CODE_SIGN_KEYCHAIN = explicitCodeSignKeychain;
@@ -1882,11 +1885,11 @@ function readAscPrivateKey(keyPathRaw) {
 
   const keyPath = path.isAbsolute(keyPathRaw)
     ? keyPathRaw
-    : path.resolve(sourcePackageRoot, keyPathRaw);
+    : path.resolve(operatorRoots.operatorPackageRoot, keyPathRaw);
   if (!fs.existsSync(keyPath)) {
     throw new Error(`App Store Connect API key not found at ${keyPath}`);
   }
-  return fs.readFileSync(keyPath, 'utf8').trim();
+  return readOperatorFile(keyPath,{bound:operatorRoots.bound,optional:false}).toString('utf8').trim();
 }
 
 function buildXcodeAuthenticationArgs() {
@@ -1927,13 +1930,14 @@ function buildXcodeAuthenticationArgs() {
 
   const keyPath = path.isAbsolute(keyPathRaw)
     ? keyPathRaw
-    : path.resolve(__dirname, '..', keyPathRaw);
+    : path.resolve(operatorRoots.operatorPackageRoot, keyPathRaw);
 
   if (!fs.existsSync(keyPath)) {
     log(`App Store Connect key path for xcodebuild auth not found, skipping: ${keyPath}`);
     return '';
   }
 
+  if(operatorRoots.bound)readOperatorFile(keyPath,{bound:true,optional:false});
   return `-authenticationKeyPath "${keyPath}" -authenticationKeyID "${keyId}" -authenticationKeyIssuerID "${issuerId}"`;
 }
 
@@ -1985,11 +1989,12 @@ function resolveAppStoreConnectUploadConfig() {
 
   const keyPath = path.isAbsolute(keyPathRaw)
     ? keyPathRaw
-    : path.resolve(__dirname, '..', keyPathRaw);
+    : path.resolve(operatorRoots.operatorPackageRoot, keyPathRaw);
   if (!fs.existsSync(keyPath)) {
     throw new Error(`App Store Connect API key not found at ${keyPath}`);
   }
 
+  if(operatorRoots.bound)readOperatorFile(keyPath,{bound:true,optional:false});
   const expectedName = `AuthKey_${keyId}.p8`;
   if (path.basename(keyPath) !== expectedName) {
     throw new Error(

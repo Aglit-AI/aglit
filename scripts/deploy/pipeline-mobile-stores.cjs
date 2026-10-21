@@ -2,6 +2,8 @@
 // Store review observations are read-only and never authorize a release.
 const fs=require('node:fs'),path=require('node:path'),crypto=require('node:crypto');
 const {execFileSync}=require('node:child_process');
+const {operatorConfigurationRoots,readOperatorFile}=require('./pipeline-operator-config.cjs');
+function operatorBytes(file){return readOperatorFile(file,{bound:process.env.AGLIT_PIPELINE_SOURCE_COMMIT!==undefined,optional:false,maximumBytes:1048576});}
 const urls={
  'app-store':'https://appstoreconnect.apple.com/apps/6754395814/distribution/reviewsubmissions',
  'google-play':'https://play.google.com/console',
@@ -9,11 +11,12 @@ const urls={
 const appleStates={PREPARE_FOR_SUBMISSION:'draft',READY_FOR_REVIEW:'draft',DEVELOPER_REJECTED:'draft',WAITING_FOR_REVIEW:'waiting-for-review',IN_REVIEW:'in-review',REJECTED:'rejected',METADATA_REJECTED:'rejected',INVALID_BINARY:'rejected',ACCEPTED:'approved',PENDING_DEVELOPER_RELEASE:'approved',PENDING_APPLE_RELEASE:'approved',PROCESSING_FOR_DISTRIBUTION:'approved',READY_FOR_SALE:'published',READY_FOR_DISTRIBUTION:'published'};
 const playStates={RELEASE_LIFECYCLE_STATE_DRAFT:'draft',RELEASE_LIFECYCLE_STATE_NOT_SENT_FOR_REVIEW:'draft',RELEASE_LIFECYCLE_STATE_IN_REVIEW:'in-review',RELEASE_LIFECYCLE_STATE_APPROVED_NOT_PUBLISHED:'approved',RELEASE_LIFECYCLE_STATE_NOT_APPROVED:'rejected',RELEASE_LIFECYCLE_STATE_PUBLISHED:'published'};
 function credentials(repo){
+ if(process.env.AGLIT_PIPELINE_SOURCE_COMMIT!==undefined&&operatorConfigurationRoots({sourceRoot:repo,packagePath:'packages/mobile-app'}).operatorRoot!==require('node:fs').realpathSync(repo))throw Error('Store operator root differs from trusted pipeline binding');
  const env={};
  const allowed=/^(ASC_(?:APP_ID|ISSUER_ID|KEY_ID|KEY_PATH)|APP_STORE_CONNECT_(?:ISSUER_ID|KEY_ID|KEY_PATH|PRIVATE_KEY_PATH)|GOOGLE_PLAY_(?:SERVICE_ACCOUNT_KEY_PATH|SERVICE_ACCOUNT_KEY_JSON|ACCESS_TOKEN)|CLOUDSDK_CORE_ACCOUNT)$/;
  for(const rel of ['.env.shared','.env.production','.env.local','packages/mobile-app/.env.local']){
   const file=path.join(repo,rel);if(!fs.existsSync(file))continue;
-  for(const line of fs.readFileSync(file,'utf8').split('\n')){
+  for(const line of operatorBytes(file).toString('utf8').split('\n')){
    const match=/^([^=:#]+)=(.*)$/.exec(line);
    if(match&&allowed.test(match[1].trim()))env[match[1].trim()]=match[2].trim();
   }
@@ -32,7 +35,7 @@ function jwt(header,payload,key,algorithm){
 function createAppleReadClient(repo){
  const env=credentials(repo);
  if(env.ASC_APP_ID&&env.ASC_APP_ID!=='6754395814'||!env.ASC_ISSUER_ID||!env.ASC_KEY_ID||!env.ASC_KEY_PATH)throw Error('Existing App Store credential unavailable');
- const privateKey=fs.readFileSync(path.isAbsolute(env.ASC_KEY_PATH)?env.ASC_KEY_PATH:path.resolve(repo,'packages/mobile-app',env.ASC_KEY_PATH));
+ const privateKey=operatorBytes(path.isAbsolute(env.ASC_KEY_PATH)?env.ASC_KEY_PATH:path.resolve(repo,'packages/mobile-app',env.ASC_KEY_PATH));
  return require('./ios-release-window.cjs').createReadOnlyClient({appId:'6754395814',issuerId:env.ASC_ISSUER_ID,keyId:env.ASC_KEY_ID,privateKey});
 }
 async function json(url,token,options={}){
@@ -54,7 +57,7 @@ const empty=store=>({store,checkedAt:Date.now(),state:'unknown',version:null,bui
 async function apple(repo,env){
  if(env.ASC_APP_ID&&env.ASC_APP_ID!=='6754395814')throw Error('Unexpected App Store identity');
  if(!env.ASC_ISSUER_ID||!env.ASC_KEY_ID||!env.ASC_KEY_PATH)throw Error('Existing App Store credential unavailable');
- const key=fs.readFileSync(path.isAbsolute(env.ASC_KEY_PATH)?env.ASC_KEY_PATH:path.resolve(repo,'packages/mobile-app',env.ASC_KEY_PATH));
+ const key=operatorBytes(path.isAbsolute(env.ASC_KEY_PATH)?env.ASC_KEY_PATH:path.resolve(repo,'packages/mobile-app',env.ASC_KEY_PATH));
  const now=Math.floor(Date.now()/1000),token=jwt({alg:'ES256',kid:env.ASC_KEY_ID,typ:'JWT'},{iss:env.ASC_ISSUER_ID,iat:now,exp:now+300,aud:'appstoreconnect-v1'},key,'sha256');
  const base='https://api.appstoreconnect.apple.com/v1';
  const response=await json(base+'/apps/6754395814/appStoreVersions?filter[platform]=IOS&limit=20',token);
@@ -70,7 +73,7 @@ async function playToken(repo,env){
  if(env.GOOGLE_PLAY_ACCESS_TOKEN)return env.GOOGLE_PLAY_ACCESS_TOKEN;
  let account;
  if(env.GOOGLE_PLAY_SERVICE_ACCOUNT_KEY_JSON)account=JSON.parse(env.GOOGLE_PLAY_SERVICE_ACCOUNT_KEY_JSON);
- else if(env.GOOGLE_PLAY_SERVICE_ACCOUNT_KEY_PATH)account=JSON.parse(fs.readFileSync(path.isAbsolute(env.GOOGLE_PLAY_SERVICE_ACCOUNT_KEY_PATH)?env.GOOGLE_PLAY_SERVICE_ACCOUNT_KEY_PATH:path.resolve(repo,'packages/mobile-app',env.GOOGLE_PLAY_SERVICE_ACCOUNT_KEY_PATH),'utf8'));
+ else if(env.GOOGLE_PLAY_SERVICE_ACCOUNT_KEY_PATH)account=JSON.parse(operatorBytes(path.isAbsolute(env.GOOGLE_PLAY_SERVICE_ACCOUNT_KEY_PATH)?env.GOOGLE_PLAY_SERVICE_ACCOUNT_KEY_PATH:path.resolve(repo,'packages/mobile-app',env.GOOGLE_PLAY_SERVICE_ACCOUNT_KEY_PATH)).toString('utf8'));
  if(account){
   const now=Math.floor(Date.now()/1000),assertion=jwt({alg:'RS256',typ:'JWT'},{iss:account.client_email,scope:'https://www.googleapis.com/auth/androidpublisher',aud:'https://oauth2.googleapis.com/token',iat:now,exp:now+300},account.private_key,'RSA-SHA256');
   const result=await json('https://oauth2.googleapis.com/token',null,{method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded'},body:new URLSearchParams({grant_type:'urn:ietf:params:oauth:grant-type:jwt-bearer',assertion})});

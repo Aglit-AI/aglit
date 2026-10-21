@@ -8,12 +8,14 @@
 const crypto = require('crypto');
 const fs = require('fs');
 const path = require('path');
+const {operatorConfigurationRoots,readOperatorFile}=require('../../../scripts/deploy/pipeline-operator-config.cjs');
+const operatorRoots=operatorConfigurationRoots({sourceRoot:path.resolve(__dirname,'../../..'),packagePath:'packages/mobile-app'});
 
 const APP_JSON_PATH = path.join(__dirname, '..', 'app.json');
 
 function loadEnvFile(envPath) {
   if (fs.existsSync(envPath)) {
-    const envContent = fs.readFileSync(envPath, 'utf8');
+    const envContent = readOperatorFile(envPath,{bound:operatorRoots.bound}).toString('utf8');
     envContent.split('\n').forEach(line => {
       const match = line.match(/^([^=:#]+)=(.*)$/);
       if (match) {
@@ -28,8 +30,8 @@ function loadEnvFile(envPath) {
 }
 
 // Load env from root .env.development then mobile .env.local
-loadEnvFile(path.join(__dirname, '..', '..', '..', '.env.development'));
-loadEnvFile(path.join(__dirname, '..', '.env.local'));
+loadEnvFile(path.join(operatorRoots.operatorRoot, '.env.development'));
+loadEnvFile(path.join(operatorRoots.operatorPackageRoot, '.env.local'));
 
 function log(message) {
   console.log(`[Play Status] ${message}`);
@@ -148,7 +150,7 @@ function resolveServiceAccountKeyPath() {
   if (fromEnvPath) {
     const keyPath = path.isAbsolute(fromEnvPath)
       ? fromEnvPath
-      : path.resolve(__dirname, '..', fromEnvPath);
+      : path.resolve(operatorRoots.operatorPackageRoot, fromEnvPath);
     if (fs.existsSync(keyPath) && fs.statSync(keyPath).size > 0) return keyPath;
   }
 
@@ -202,9 +204,16 @@ async function main() {
   }
 
   let accessToken = process.env.GOOGLE_PLAY_ACCESS_TOKEN || null;
-  const keyPath = resolveServiceAccountKeyPath();
-  if (keyPath) {
-    const serviceAccount = JSON.parse(fs.readFileSync(keyPath, 'utf8'));
+  let operatorAccount;
+  if(operatorRoots.bound){
+    const configuredPath=process.env.GOOGLE_PLAY_SERVICE_ACCOUNT_KEY_PATH;
+    const inline=process.env.GOOGLE_PLAY_SERVICE_ACCOUNT_KEY_JSON;
+    if(configuredPath)operatorAccount=JSON.parse(readOperatorFile(path.isAbsolute(configuredPath)?configuredPath:path.resolve(operatorRoots.operatorPackageRoot,configuredPath),{bound:true,optional:false,maximumBytes:1048576}).toString('utf8'));
+    else if(inline){if(Buffer.byteLength(inline)>1048576)throw Error('Bounded Google Play account required');operatorAccount=JSON.parse(inline);}
+  }
+  const keyPath = operatorRoots.bound ? null : resolveServiceAccountKeyPath();
+  if (keyPath || operatorAccount) {
+    const serviceAccount = operatorAccount || JSON.parse(fs.readFileSync(keyPath, 'utf8'));
     if (!serviceAccount.client_email || !serviceAccount.private_key) {
       error('Service account JSON missing client_email or private_key.');
       process.exit(1);
