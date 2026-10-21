@@ -20,7 +20,7 @@ function capture(program, args, maximum = 8 * 1024 ** 2, timeout = 10000) {
 }
 function freeBytes(root) { const s = fs.statfsSync(root, { bigint: true }); return s.bavail * s.bsize; }
 function revision(root) { const value = capture('git', ['-C', root, 'rev-parse', 'HEAD'], 4096).trim(); need(/^[a-f0-9]{40}$/.test(value), 'publication-source-unavailable'); return value; }
-function tooling() { return Object.fromEntries(['package-publication-stage.cjs', 'clone-package-publication-asset.py', 'github-package-release.cjs', 'pipeline-output-volume.py', 'package-receipt-files.cjs', 'package-publication-owner.cjs', 'package-publication-owner.schema.json', 'package-publication-windows-owner.ps1', 'package-native-publication.schema.json'].map(name => [name, files.hash(fs.readFileSync(path.join(__dirname, name)))])); }
+function tooling() { return Object.fromEntries(['package-publication-stage.cjs', 'clone-package-publication-asset.py', 'github-package-release.cjs', 'pipeline-output-volume.py', 'package-receipt-files.cjs', 'package-publication-owner.cjs', 'package-publication-owner.schema.json', 'package-publication-windows-owner.ps1', 'package-native-publication.schema.json', 'package-publication-windows-retirement.cjs', 'package-publication-windows-retirement.schema.json', 'package-publication-windows-retirement.ps1', 'README-package-publication-windows-retirement.md'].map(name => [name, files.hash(fs.readFileSync(path.join(__dirname, name)))])); }
 function processRows() {
   const rows = new Map();
   for (const line of capture('/bin/ps', ['-axo', 'pid=,ppid=,pgid=,uid=,lstart=,command=']).split('\n').filter(Boolean)) {
@@ -120,6 +120,9 @@ async function prepareOriginal({ sourceRoot, directory, packageName, platform, v
   need(['darwin', 'win32'].includes(process.platform) && (process.platform === 'darwin' ? platform === 'mac' : platform === 'win'), 'publication-native-platform-required');
   need(/^[a-f0-9]{40}$/.test(source), 'publication-source-required');
   const names = assetNames(version, platform, packageName); files.directory(sourceRoot); files.directory(directory); files.directory(home);
+  const windowsRetirement = process.platform === 'win32' ? require('./package-publication-windows-retirement.cjs') : null;
+  const retirementToken = windowsRetirement?.preflight({ sourceRoot, directory, packageName, platform, version, source });
+  if (windowsRetirement) need(retirementToken && typeof retirementToken === 'object' && !Array.isArray(retirementToken) && typeof retirementToken.then !== 'function', 'publication-windows-retirement-preflight');
   const inputs = await files.holdAssets(directory, names, LIMIT.asset); let unlock;
   try {
     const reservedBytes = inputs.assets.reduce((n, row) => n + row.size, 65536);
@@ -155,6 +158,11 @@ async function prepareOriginal({ sourceRoot, directory, packageName, platform, v
     }
     files.exclusiveDirectory(workspace); files.exclusiveDirectory(output);
     update({ state: 'staging', workspaceIdentity: directoryIdentity(stat(workspace)), outputIdentity: directoryIdentity(stat(output)) });
+    if (windowsRetirement) {
+      const binding = windowsRetirement.capture(retirementToken, record, evidence);
+      need(binding && typeof binding === 'object' && !Array.isArray(binding) && typeof binding.then !== 'function', 'publication-windows-retirement-capture');
+      update({ windowsRetirement: binding });
+    }
     unlock(); unlock = null;
     for (const name of names) {
       inputs.assertUnchanged();
@@ -189,6 +197,16 @@ async function prepareOriginal({ sourceRoot, directory, packageName, platform, v
         try {
           need(sealed && published?.published === true && published.package === packageName && published.platform === platform && published.version === version && published.sourceCommit === source, 'publication-stage-success-unavailable');
           update({ state: 'published', publication: published, publishedAt: new Date().toISOString() });
+          if (windowsRetirement) {
+            need(cleanupEligible, 'publication-stage-custody-incomplete');
+            const result = windowsRetirement.complete(retirementToken, record, expected, published);
+            need(result && typeof result === 'object' && !Array.isArray(result) && same(Object.keys(result).sort(), ['completionSha256', 'disposition', 'reason']) && result.disposition === 'removed' && result.reason === 'published-owned-windows-stage-closed' && typeof result.completionSha256 === 'string' && /^[a-f0-9]{64}$/.test(result.completionSha256), 'publication-windows-retirement-incomplete');
+            const completed = files.read(path.join(capsule, 'completion.json'));
+            need(completed?.sha256 === result.completionSha256, 'publication-stage-completion-unavailable');
+            const receipt = JSON.parse(completed.bytes); need(receipt.kind === 'aglit-package-publication-stage-complete-v1' && receipt.id === id, 'publication-stage-completion-unavailable');
+            update({ state: 'cleaned', completionSha256: result.completionSha256 });
+            return { disposition: result.disposition, reason: result.reason, evidence };
+          }
           need(process.platform === 'darwin', 'publication-windows-retirement-unqualified'); need(cleanupEligible, 'publication-stage-custody-incomplete');
           const deadline = Date.now() + 90000;
           const revalidate = remaining => {

@@ -63,13 +63,21 @@ state, changed bytes, an external holder, a source transition, an uncertain uplo
 or a partial cleanup preserves the remaining payload and consumes pending capacity.
 There is no automatic replay or legacy cleanup command.
 
-Windows retains the same exact copy transport and explicitly preserves the payload
-with `publication-windows-retirement-unqualified` after successful publication.
-Its pending count and byte cap still apply. The nonwaiting `--mode stage` also
-retains pending custody after dispatch on both platforms; a later workflow result
-does not authorize a separate process to retire it. Repeated nonwaiting staging or
-Windows publication therefore stops at the pending limit until original custody
-can be reconciled through a separately qualified native policy.
+Windows retains the same exact copy transport. A fresh waiting publisher first
+admits read-only native retirement capabilities before allocating a reservation,
+then captures its original stage custody before payload inspection or publication
+children run. Only that in-process owner can request retirement after the genuine
+public publication result. The helper re-admits the exact five staged payload
+files and native reference/handle closure, writes its private intent and deletion
+journal, and retains the workspace metadata and capsule. The stage becomes
+`cleaned` only after its completion receipt hash is joined to the original
+operation. See [the Windows retirement contract](README-package-publication-windows-retirement.md).
+
+Existing stages without that fresh binding cannot be adopted or retired by a
+later process. Unknown or incomplete custody, a changed reference, or partial
+cleanup preserves the remaining payload and records `cleanup-deferred` without
+turning successful publication into an upload retry. All pending count and byte
+caps remain unchanged; legacy attention records still consume their reservations.
 
 Normal frozen package-CD source preparation includes the complete `scripts` tree
 from the admitted commit (`packages/pipeline-app/scripts/package-cd-build-current.cjs`).
