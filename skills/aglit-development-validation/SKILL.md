@@ -45,6 +45,11 @@ Normalize ASAR paths for policy matching, but use native separators for its
 metadata and extraction APIs. Verify archive admission on Windows as well as
 macOS; a public source directory named `cookies` must not bypass or break the
 browser credential-file guard.
+The thin Host renderer admits exact shared UI leaves through `browserSourceAllowed`
+in `packages/host-app/scripts/compile.cjs`. Trace the normal `setup-renderer.tsx`
+entry when a shared component adds imports: `CustomerProgressRing.tsx` required
+its own exact admission. Keep the frozen source-input custody and separate native
+and physical-worker source rosters intact.
 For Windows ZIP plus NSIS releases, prepare the pinned builder's elevation
 helper in `afterPack` before either artifact snapshots the shared app directory.
 Use the actual NSIS target's shared cached copy/sign helper so later packaging
