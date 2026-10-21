@@ -2700,8 +2700,12 @@ export class RuntimeGenerationSupervisor {
       ? path.resolve(options.appPath || defaultAppPath())
       : normalizeManagedAppPath(options.appPath || defaultAppPath());
     if (!options.developmentEntryPath) {
-      const service = readBuildInfoRecordForAppPath(this.appPath);
-      if (service?.buildInfo.files) bindPublicDesktopActivationManifest(service.artifactRoot, service.buildInfo.files);
+      // this.appPath selects the generation to launch, which can still be an
+      // older bundle during controller replacement. The worker belongs to this
+      // loaded service (including preserving adoption), never that target app.
+      const artifactRoot = path.resolve(__dirname, "..");
+      const service = JSON.parse(fs.readFileSync(path.join(artifactRoot, "build-info.json"), "utf8"));
+      bindPublicDesktopActivationManifest(artifactRoot, service.files);
     }
     this.isStandby = options.standby === true;
     this.statePath = path.join(PathManager.getUserDataPath(), 'deploy', 'runtime-generations.json');
