@@ -26,7 +26,7 @@ function createControllerSupervisor({stateRoot,selectionFile,options={},holdGene
   try{await retention.retain();retainedOwners=true;}catch(cause){await custody?.close();throw Object.assign(Error('Controller parent retention could not be committed'),{controllerCandidateClosed:true,cause});}
   const channel=randomUUID();let child;
   try{child=fork(verified.entry,[],{execPath:process.execPath,execArgv:[],env:{...process.env,ELECTRON_RUN_AS_NODE:'1',AGLIT_PIPELINE_CONTROLLER_CHANNEL:channel},stdio:['ignore','ignore','ignore','ipc'],serialization:'json',cwd:verified.root});}
-  catch(cause){await custody?.close();throw Object.assign(Error('Controller candidate process was not created'),{controllerCandidateClosed:true,cause});}
+  catch(cause){await custody?.close();if(!handoff){await retention.close();retainedOwners=false;}throw Object.assign(Error('Controller candidate process was not created'),{controllerCandidateClosed:true,cause});}
   let exited=false;const exit=new Promise(resolve=>child.once('close',(code,signal)=>{exited=true;resolve({code,signal});}));
   resident={child,exit,hasExited:()=>exited};
   const peer=createControllerPeer({endpoint:child,channel,dispatch:async()=>{throw Error('Unissued controller callback refused');}});
