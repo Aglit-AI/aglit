@@ -3,8 +3,15 @@ import { container, type DependencyContainer } from 'tsyringe';
 import { TaskService } from '../task/task-service';
 import { TaskRunEnqueueService } from '../task/task-run-enqueue-service';
 import { DurableTaskRuntimeStore } from '../task/durable-task-runtime-store';
+import { FileStorageManager } from './file-storage-manager';
+import { resolveKeyBoundEmployeeScope } from '../devices/employee-device-scope';
+import { getManagedWorkspaceAgent } from '../workspace/workspace-service';
+import { getLocalSessionDeviceId } from '../chat/session-config-utils';
+import { ChatHistoryService } from '../chat/chat-history-service';
+import { hasProviderInvocationOwnerForSession } from '../chat/chat-orchestrator-service';
+import { readTaskRunActivity } from '../task/task-run-activity';
 
-type PipelineAgentTask = { taskId: string; runId: string; sessionId?: string; status?: string };
+type PipelineAgentTask = { taskId: string; runId: string; sessionId?: string; status?: string; agentId?: string; workspaceId?: string; deviceId?: string };
 type PipelineAgentAdmission = {
   instruction: string; admissionKey: string; pipelineId: string; runId: string;
   commandId: string; sourceCommit: string; configRevision: string; cwd: string;
@@ -17,8 +24,15 @@ export function createDevicePipelineAgentAdapter(dependencies: DependencyContain
   const tasks = dependencies.resolve(TaskService);
   const enqueue = dependencies.resolve(TaskRunEnqueueService);
   const runtime = dependencies.resolve(DurableTaskRuntimeStore);
+  const storage = dependencies.resolve(FileStorageManager);
+  const history = dependencies.resolve(ChatHistoryService);
   return {
     async start(input: PipelineAgentAdmission): Promise<PipelineAgentTask> {
+      const deviceId=getLocalSessionDeviceId();
+      const owner=await resolveKeyBoundEmployeeScope(storage,deviceId);
+      if(!owner)throw new Error('Unique enrolled device pipeline owner unavailable');
+      const agent=await getManagedWorkspaceAgent(storage,owner.workspaceId,owner.agentId);
+      if(!agent)throw new Error('Registered pipeline employee agent unavailable');
       const message = [
         input.instruction,
         '',
@@ -30,6 +44,7 @@ export function createDevicePipelineAgentAdapter(dependencies: DependencyContain
       ].join('\n');
       const task = await tasks.createTask({
         name: `Pipeline: ${input.commandId}`,
+        workspaceId: owner.workspaceId,
         description: message,
         status: 'active',
         // Pipeline admission, rather than a second time-based scheduler, owns
@@ -39,7 +54,7 @@ export function createDevicePipelineAgentAdapter(dependencies: DependencyContain
           tool: {
             id: randomUUID(), type: 'call-tool', label: 'Run pipeline workflow',
             config: {
-              toolId: 'p1_chat', agentId: 'root-agent',
+              toolId: 'p1_chat', agentId: owner.agentId,
               arguments: { action: 'send_message', message, create_session_id: '{{workflow.sessionId}}' },
               metadata: { taskExecution: { autoApproveTools: false } },
             },
@@ -55,7 +70,8 @@ export function createDevicePipelineAgentAdapter(dependencies: DependencyContain
         priority: 'p2', resourceKey: `pipeline:${input.pipelineId}:${input.commandId}`,
       });
       return { taskId: task.id, runId: result.run.id,
-        ...(result.run.sessionId ? { sessionId: result.run.sessionId } : {}), status: result.run.state };
+        ...(result.run.sessionId ? { sessionId: result.run.sessionId } : {}), status: result.run.state,
+        agentId:owner.agentId,workspaceId:owner.workspaceId,deviceId };
     },
     async poll(reference: PipelineAgentTask) {
       const run = await runtime.get(reference.runId);
@@ -63,10 +79,23 @@ export function createDevicePipelineAgentAdapter(dependencies: DependencyContain
         return { status: 'interrupted', completedAt: new Date().toISOString(), error: 'Admitted agent task run is unavailable; workflow was not replayed' };
       }
       const task = { taskId: run.taskId, runId: run.id,
-        ...(run.sessionId ? { sessionId: run.sessionId } : {}), status: run.state };
+        ...(run.sessionId ? { sessionId: run.sessionId } : {}), status: run.state,
+        agentId:reference.agentId,workspaceId:reference.workspaceId,deviceId:reference.deviceId };
+      let status:string=run.state;
+      if(['succeeded','failed','cancelled'].includes(run.state)){
+        const detail=await tasks.getTaskRunDetail(reference.taskId,reference.runId);
+        if(!detail||!reference.agentId||!detail.run.finishedAt){status='running';}
+        else{
+          const activity=await readTaskRunActivity({taskId:reference.taskId,agentId:reference.agentId,
+            sessionId:detail.run.chatSessionId,startedAt:detail.run.startedAt,finishedAt:detail.run.finishedAt,
+            history,hasProviderOwner:hasProviderInvocationOwnerForSession});
+          if(activity.status!=='available'||activity.provider_owner_present!==false){status='running';}
+          else if(detail.run.status!==run.state){status='running';}
+        }
+      }
       const completedAt = run.finishedAt ? new Date(run.finishedAt).toISOString() : undefined;
       return {
-        status: run.state, task, ...(completedAt ? { completedAt } : {}),
+        status, task, ...(completedAt && status!=='running' ? { completedAt } : {}),
         log: `Agent task: ${task.taskId}\nRun: ${task.runId}\n${task.sessionId ? `Session: ${task.sessionId}\n` : ''}Status: ${run.state}\n${run.waitReason ? `Waiting: ${run.waitReason}\n` : ''}`,
         ...(run.state === 'failed' || run.state === 'cancelled' ? { error: `Agent task run ${run.state}` } : {}),
       };

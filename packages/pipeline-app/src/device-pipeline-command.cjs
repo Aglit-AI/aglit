@@ -38,7 +38,7 @@ async function supervise(file) {
       (name,data)=>logger.feed(name,data));
     finish('succeeded',{exitCode:outcome.exitCode});
   } catch(error) {
-    const status=error.nativeClosureUnconfirmed?'interrupted':error.capacityReason&&error.packageCommandStarted===false?'waiting':'failed';
+    const status=error.capacityReason&&error.packageCommandStarted===false?'waiting':error.packageCommandClosed===true?'failed':'interrupted';
     finish(status,{...(Number.isInteger(error.packageCommandExitCode)?{exitCode:error.packageCommandExitCode}:{}),
       ...(error.capacityReason?{capacityReason:error.capacityReason}:{}),
       // Error output is deliberately generic; stdout/stderr go through the
