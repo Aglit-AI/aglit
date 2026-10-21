@@ -1,11 +1,10 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
-import { Readable, Transform } from 'node:stream';
-import { pipeline } from 'node:stream/promises';
+import { Readable } from 'node:stream';
 import { isMainThread } from 'node:worker_threads';
 import { parseReceipt } from '../../../../../../scripts/deploy/github-package-contract.cjs';
-import { preparePublicDesktopActivationNative, runNative } from './public-desktop-activation-native';
+import { preparePublicDesktopActivationNative, discardPublicDesktopPreparationNative, nativePreparationChildrenClosed, runNative } from './public-desktop-activation-native';
 
 const stamp = (s: fs.Stats): string => [s.dev, s.ino, s.uid, s.mode, s.nlink, s.size, s.mtimeMs, s.ctimeMs].join(':');
 
@@ -61,26 +60,44 @@ export async function qualifyInitialWindowsDesktopBaselineNative(profileRoot: st
   // Retain ten GiB after the two exact ZIPs and the bounded eight-GiB expansion.
   if (capacity.bavail * capacity.bsize < 18 * 1024 ** 3 + 2 * asset.size) throw Error('Current public baseline capacity unavailable');
   running();
+  const parentIdentity = (s:fs.BigIntStats):string => [s.dev,s.ino,s.uid,s.gid,s.mode,s.birthtimeNs].join(':');
+  const downloadStamp = (s:fs.BigIntStats):string => [parentIdentity(s),s.nlink,s.size,s.mtimeNs,s.ctimeNs].join(':');
+  const ownedParent = fs.lstatSync(admitted,{bigint:true});
   const directory = fs.mkdtempSync(path.join(admitted, 'initial-baseline-'));
   const archivePath = path.join(directory, asset.name);
+  const ownedDirectory = fs.lstatSync(directory,{bigint:true});
+  let archiveFd:number|undefined,ownedArchive:fs.BigIntStats|undefined;
+  let admittedBuild:Awaited<ReturnType<typeof preparePublicDesktopActivationNative>>|undefined;
+  try {
+  // Establish exclusive original custody before network or writes can fail.
+  archiveFd=fs.openSync(archivePath,fs.constants.O_WRONLY|fs.constants.O_CREAT|fs.constants.O_EXCL|(fs.constants.O_NOFOLLOW||0),0o600);
+  ownedArchive=fs.fstatSync(archiveFd,{bigint:true});
+  if(!ownedArchive.isFile()||ownedArchive.nlink!==1n||ownedArchive.size!==0n)throw Error('Fresh initial baseline ZIP required');
   const download = await fetch(`${repository}/releases/download/v${receipt.version}/${asset.name}`, {
     signal: AbortSignal.any([signal, AbortSignal.timeout(15 * 60_000)]),
   });
   if (!download.ok || !download.body) throw Error('Current public baseline ZIP unavailable');
   let size = 0;
   const sha256 = crypto.createHash('sha256'), sha512 = crypto.createHash('sha512');
-  const verify = new Transform({ transform(chunk: Buffer, _encoding, callback) {
-    try {
-      running(); size += chunk.length;
-      if (size > asset.size) throw Error('Current public baseline ZIP exceeded bound');
-      sha256.update(chunk); sha512.update(chunk); callback(null, chunk);
-    } catch { callback(Error('Current public baseline download interrupted')); }
-  } });
-  await pipeline(Readable.fromWeb(download.body as any), verify, fs.createWriteStream(archivePath, { flags: 'wx', mode: 0o600 }));
+  for await(const chunk of Readable.fromWeb(download.body as any)) {
+    running();const bytes=Buffer.isBuffer(chunk)?chunk:Buffer.from(chunk);
+    size+=bytes.length;if(size>asset.size)throw Error('Current public baseline ZIP exceeded bound');
+    sha256.update(bytes);sha512.update(bytes);
+    let offset=0;
+    while(offset<bytes.length){
+      running();const count=fs.writeSync(archiveFd,bytes,offset,bytes.length-offset,null);
+      if(count<=0)throw Error('Initial baseline write did not advance');
+      offset+=count;const updated=fs.fstatSync(archiveFd,{bigint:true});
+      if(!updated.isFile()||updated.nlink!==1n||parentIdentity(updated)!==parentIdentity(ownedArchive)||updated.size!==BigInt(size-bytes.length+offset))throw Error('Initial baseline ZIP custody changed');
+      ownedArchive=updated;
+    }
+  }
+  fs.fsyncSync(archiveFd);
+  if(downloadStamp(fs.fstatSync(archiveFd,{bigint:true}))!==downloadStamp(ownedArchive))throw Error('Initial baseline ZIP changed after sync');
   if (size !== asset.size || sha256.digest('hex') !== asset.sha256 || sha512.digest('base64') !== asset.sha512) {
     throw Error('Current public baseline ZIP differs');
   }
-  const admittedBuild = await preparePublicDesktopActivationNative({ archivePath, receipt }, profileRoot, repository, signal, cancelled);
+  admittedBuild = await preparePublicDesktopActivationNative({ archivePath, receipt }, profileRoot, repository, signal, cancelled);
   try {
   if (admittedBuild.fingerprint !== expected.fingerprint) throw Error('Public baseline fingerprint differs');
   const publicRoot = path.dirname(admittedBuild.appPath);
@@ -157,5 +174,27 @@ export async function qualifyInitialWindowsDesktopBaselineNative(profileRoot: st
     // public payload cannot repair its installed/compiled mismatch. Keep UI
     // pending for deliberate recovery instead of accumulating identical ZIPs.
     throw Object.assign(Error('Current public baseline did not qualify'), { code: 'initial_public_baseline_mismatch' });
+  }
+  } finally {
+    if(admittedBuild){
+      try{discardPublicDesktopPreparationNative(admittedBuild.stageCustody,profileRoot,false);}
+      catch{console.warn('[AutoUpdater] Initial baseline preparation cleanup deferred.');}
+    }
+    try {
+      const currentParent=fs.lstatSync(admitted,{bigint:true}),currentDirectory=fs.lstatSync(directory,{bigint:true});
+      if(!nativePreparationChildrenClosed()||!currentParent.isDirectory()||currentParent.isSymbolicLink()||
+          parentIdentity(currentParent)!==parentIdentity(ownedParent)||fs.realpathSync(admitted).toLowerCase()!==path.resolve(admitted).toLowerCase()||!currentDirectory.isDirectory()||currentDirectory.isSymbolicLink()||
+          parentIdentity(currentDirectory)!==parentIdentity(ownedDirectory)||fs.realpathSync(directory).toLowerCase()!==path.resolve(directory).toLowerCase())throw Error('Original initial baseline custody changed');
+      if(archiveFd!==undefined){
+        const held=fs.fstatSync(archiveFd,{bigint:true}),named=fs.lstatSync(archivePath,{bigint:true});
+        if(!ownedArchive||!held.isFile()||held.nlink!==1n||downloadStamp(held)!==downloadStamp(ownedArchive)||downloadStamp(named)!==downloadStamp(ownedArchive))throw Error('Original initial baseline ZIP changed');
+        fs.unlinkSync(archivePath);
+        if(fs.fstatSync(archiveFd,{bigint:true}).nlink!==0n)throw Error('Initial baseline ZIP unlink unconfirmed');
+        fs.closeSync(archiveFd);archiveFd=undefined;
+      }
+      // A failed exclusive open cannot authorize adopting a colliding file.
+      fs.rmdirSync(directory);
+    }catch{console.warn('[AutoUpdater] Initial baseline download cleanup deferred.');}
+    finally{if(archiveFd!==undefined){try{fs.closeSync(archiveFd);}catch{console.warn('[AutoUpdater] Initial baseline ZIP close deferred.');}}}
   }
 }
