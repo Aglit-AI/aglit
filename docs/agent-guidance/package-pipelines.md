@@ -2,10 +2,13 @@
 
 Each independently deployed package owns one `.aglit/pipelines.yaml`. The version-one JSON Schema is `packages/types/schema/pipeline-config.schema.json`. The public OpenAPI config types are generated from it by `scripts/sync/sync-pipeline-config-schema.cjs`; the dependency-free parser/compiler is `packages/pipeline-app/src/pipeline-config.cjs`.
 
+`selfUpdate: true` explicitly enables automatic runs when the registered Git branch changes this package or its config. It defaults to true for existing version-one files. An admitted run keeps its frozen source/config; later observations coalesce to the latest pending source for that package while independent packages continue. Setting it false disables automatic new runs, while the current definition remains visible and an explicit New build can request it. Controller software updates use the trusted Aglit controller source and signed installed-runtime updater; registering another repository never changes that authority.
+
 Lists run in order. A list entry is a command stage or a `parallel` object whose user-named branches each contain another ordered list. The following list entry joins every branch. Branches are execution paths, not deployment metadata. IDs identify commands inside their branch path; display names can change independently.
 
 ```yaml
 version: 1
+selfUpdate: true
 name: Mobile
 cache:
   directory: ~/.aglit-ai/pipelines/mobile-app

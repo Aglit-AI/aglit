@@ -294,8 +294,9 @@ function createDevicePipelineService(options = {}) {
       if (!previous && Object.keys(state.pipelines).length>=MAX_PIPELINES) throw Error('Device pipeline limit reached');
       state.pipelines[current.id]={...previous,...current,
         ...(previous?.activeRunId ? {activeRunId:previous.activeRunId,status:previous.status==='configuration-error'?'running':previous.status} : {}),
-        ...(changed ? {pendingSourceCommit:commit} : previous?.pendingSourceCommit ? {pendingSourceCommit:commit} : {}),
+        ...(current.config.selfUpdate!==false&&(changed||previous?.pendingSourceCommit) ? {pendingSourceCommit:commit} : {}),
         runIds:previous?.runIds || [],gates:previous?.gates || {}};
+      if(current.config.selfUpdate===false)delete state.pipelines[current.id].pendingSourceCommit;
       delete state.pipelines[current.id].configurationError;
     }
     record.sourceCommit=commit; record.pipelineIds=definitions.map(value=>value.id); record.updatedAt=now(); record.lastError=undefined;

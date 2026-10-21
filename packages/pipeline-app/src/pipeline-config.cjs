@@ -10,9 +10,10 @@ function text(value, maximum, label) {
   if (typeof value !== 'string' || !value.trim() || value.length > maximum || /[\x00-\x1f\x7f]/.test(value)) throw Error('Invalid pipeline ' + label);
 }
 function parsePipelineConfig(value) {
-  object(value, ['version', 'name', 'description', 'cache', 'inputs', 'stages'], 'configuration');
+  object(value, ['version', 'name', 'selfUpdate', 'description', 'cache', 'inputs', 'stages'], 'configuration');
   if (value.version !== 1) throw Error('Unsupported pipeline config version');
   text(value.name, 160, 'name');
+  if(value.selfUpdate!==undefined&&typeof value.selfUpdate!=='boolean')throw Error('Invalid pipeline self-update policy');
   if (value.description !== undefined) text(value.description, 2000, 'description');
   object(value.cache, ['directory'], 'cache');
   text(value.cache.directory, 1024, 'cache directory');
