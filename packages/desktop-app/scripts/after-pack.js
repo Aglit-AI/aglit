@@ -265,6 +265,11 @@ module.exports = async function afterPack(context) {
   }
   if (macAppPath) {
     ensurePackagedMcpRuntime(macAppPath);
+    // The builder's final copy path allocates private data even for shared inputs.
+    // Re-share only this original, unsigned producer stage before signing/sealing.
+    const { sharePackagedMacInputs } = require('./utils/native-packaged-input-sharing.cjs');
+    const shared = sharePackagedMacInputs(context);
+    log(`Native final App input sharing: ${shared.skipped || shared.records.length + ' exact inputs'}`);
   }
 
   // Skip expensive operations during local testing
