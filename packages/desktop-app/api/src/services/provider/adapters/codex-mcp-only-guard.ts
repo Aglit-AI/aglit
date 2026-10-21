@@ -6,6 +6,7 @@ process.stdin.on('end', () => {
   try {
     const input=JSON.parse(raw);
     const name=input.tool_name;
+    if (process.env.AGLIT_CODEX_NATIVE_IO_ENABLED==='1' && ['Bash','exec_command','write_stdin','apply_patch','Read','read_file'].includes(name)) return;
     if (typeof name==='string' && (name.startsWith('mcp__') || name==='view_image' || name==='ViewImage')) return;
     try {
       const fs=require('fs'), path=require('path');

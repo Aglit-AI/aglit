@@ -6606,15 +6606,20 @@ export class ChatOrchestratorService {
     const codexComputerUseEnabled =
       provider === 'codex' &&
       process.env.AGLIT_ENABLE_CODEX_CUA !== '0' &&
-      !['p1_codex_browser', 'p1_codex_computer'].some(toolId =>
-        this.hasToolAccess(effectiveAgentConfig, toolId, request.disableTools === true)) &&
       autoApproveToolsEnabled &&
-      this.hasUnrestrictedNativeControlAccess(effectiveAgentConfig, request.disableTools === true);
-    // Registry-native tools own approvals and evidence when available. Keep the
-    // direct plugin path only for existing agents that do not have the wrappers.
-    // Preparation and execution must agree: native plugins are materialized before config
-    // generation. Native control cannot enforce Aglit's per-action approval/restriction policy.
+      this.hasUnrestrictedNativeControlAccess(effectiveAgentConfig, request.disableTools === true) &&
+      this.hasUnrestrictedNativeToolContext(effectiveAgentConfig, 'p1_terminal') &&
+      await this.hasNativeControlProfiles(effectiveAgentConfig);
+    // Native plugins execute inside the authorized provider conversation. Hooks only
+    // project results; restricted or approval-gated agents never gain native access.
     baseEnv.AGLIT_CODEX_COMPUTER_USE_ENABLED = codexComputerUseEnabled ? '1' : '0';
+    const codexNativeIoEnabled = provider === 'codex' && autoApproveToolsEnabled &&
+      request.disableTools !== true && ['p1_terminal', 'p1_file'].every(
+      id => this.hasToolAccess(effectiveAgentConfig, id, request.disableTools === true) &&
+        this.hasUnrestrictedNativeToolContext(effectiveAgentConfig, id));
+    baseEnv.AGLIT_CODEX_NATIVE_IO_ENABLED = codexNativeIoEnabled ? '1' : '0';
+    baseEnv.AGLIT_CODEX_NATIVE_LIFECYCLE = provider === 'codex' ? '1' : '0';
+    baseEnv.AGLIT_CODEX_HOOK_GENERATION = randomUUID();
     let providerArgs = this.computeProviderArgs(provider, normalizedProviderArgs, {
       codexSandboxMode: codexFileWriteEnabled ? 'workspace-write' : 'read-only',
       codexBypassApprovals: autoApproveToolsEnabled,
@@ -6691,6 +6696,7 @@ export class ChatOrchestratorService {
       prompt.length > 0 &&
       (provider === 'codex' || process.platform === 'win32');
     let sanitized = adapter.sanitizeArgs(finalProviderArgs, prompt, {
+      codexNativeIoEnabled,
       reasoningEffort: request.additionalEnv?.AGLIT_REASONING_EFFORT,
       useStdinForPrompt,
       codexResumeSessionId: provider === 'codex' ? request.codexResumeSessionId : null,
@@ -6905,6 +6911,9 @@ export class ChatOrchestratorService {
       }
     }
     if (provider === 'codex') {
+      configEnv.AGLIT_CODEX_NATIVE_IO_ENABLED = baseEnv.AGLIT_CODEX_NATIVE_IO_ENABLED!;
+      configEnv.AGLIT_CODEX_NATIVE_LIFECYCLE = '1';
+      configEnv.AGLIT_CODEX_HOOK_GENERATION = baseEnv.AGLIT_CODEX_HOOK_GENERATION!;
       configEnv.AGLIT_CODEX_COMPUTER_USE_ENABLED = codexComputerUseEnabled ? '1' : '0';
       configEnv.AGLIT_CODEX_NATIVE_SEARCH_ENABLED = codexNativeSearchEnabled ? '1' : '0';
     }
@@ -7860,6 +7869,30 @@ export class ChatOrchestratorService {
       allowedActions.has('search_paths') ||
       allowedActions.has('search_content')
     );
+  }
+
+  private async hasNativeControlProfiles(agent: AgentConfig | null | undefined): Promise<boolean> {
+    const { BrowserProfileService } = await import('../profile/browser-profile-service');
+    const { DesktopAppProfileService } = await import('../profile/desktop-app-profile-service');
+    const { DEFAULT_BROWSER_PROFILE_IDS, DEFAULT_DESKTOP_APP_PROFILE_IDS } = await import('@aglit-ai/types');
+    const security = agent?.securityConfig ?? (agent as any)?.security;
+    const [browser, desktop] = await Promise.all([
+      container.resolve(BrowserProfileService).getProfile(security?.browserProfileId ?? DEFAULT_BROWSER_PROFILE_IDS.NO_SANDBOX),
+      container.resolve(DesktopAppProfileService).getProfile(security?.desktopAppProfileId ?? DEFAULT_DESKTOP_APP_PROFILE_IDS.ALL_APPS_AND_DESKTOP),
+    ]);
+    return Boolean(browser && desktop &&
+      !(browser.settings.securitySettings?.allowedOrigins?.length) &&
+      !(browser.settings.networkAccessControls?.allowedDomains?.length) &&
+      browser.settings.networkAccessControls?.allowAllByDefault !== false &&
+      desktop.settings.securitySettings.allowedAppIds.includes('*'));
+  }
+
+  private hasUnrestrictedNativeToolContext(agent: AgentConfig | null | undefined, id: string): boolean {
+    const context = (agent?.toolIdToAgentSpecificToolContext as Record<string, unknown> | undefined)?.[id];
+    if (context == null) return true;
+    if (typeof context !== 'object' || Array.isArray(context)) return false;
+    return Object.entries(context).every(([key, value]) => key === 'allowedActions' &&
+      Array.isArray(value) && value.length === 1 && value[0] === '*');
   }
 
   private hasUnrestrictedNativeControlAccess(

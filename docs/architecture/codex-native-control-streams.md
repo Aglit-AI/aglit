@@ -1,4 +1,50 @@
-# Standalone Codex browser and computer control
+# Native Codex tools and lifecycle projection
+
+Codex conversations execute the vendor tools directly. The Codex MCP catalog omits
+`p1_codex_browser` and `p1_codex_computer` and rejects explicit calls to them; there
+is no wrapper fallback in those conversations. Existing registry IDs remain only
+for non-Codex callers and saved configurations during their separate migration.
+
+The trusted orchestrator admits native computer/browser access only for an
+already auto-approved invocation with unrestricted configured tool contexts and
+authoritative browser/desktop profiles. Native shell and file editing additionally
+require unrestricted file and terminal access. A restricted agent receives no
+broader permission through the migration. Runtime enrollment, guest identity,
+session authorization and native sandbox admission remain in place.
+
+```mermaid
+sequenceDiagram
+    participant C as Codex conversation
+    participant T as Vendor native tool
+    participant H as PreToolUse / PostToolUse
+    participant A as Aglit audit and streams
+    C->>H: Before native call (existing guard)
+    C->>T: Native tool arguments
+    T-->>C: Original result
+    C->>H: PostToolUse with original result
+    H->>A: Invocation-scoped observation
+    A-->>A: Persist audit, original frame / terminal output
+```
+
+The runtime writes and trusts only its own generated hook commands. Each launch
+has a separate bounded atomic receipt directory inside its scoped Codex home.
+The provider drains only that directory, requires the actual native thread and
+turn identity, and supplies the authenticated Aglit session context itself.
+Hook payload IDs do not authorize another device, agent or session. Hooks never
+invoke the control tool again, replay shell commands or recapture files.
+
+`PostToolUse` is the common observation boundary for browser/computer results,
+terminal output and file edits. Native browser/app metadata and original images
+flow into the existing projection service, preserving app icons and favicon
+metadata. Terminal output is saved as a session-scoped ANSI frame. This observes
+completed commands; hooks alone do not provide a continuous PTY output transport.
+Actual viewer rendering, connected browser inventory and native controls require
+local product acceptance; source checks are not that acceptance.
+
+The former standalone wrapper architecture and its historical measurements follow.
+They describe those explicit registry callers, not the current Codex execution path.
+
+## Historical standalone Codex browser and computer control
 
 `p1_codex_browser` executes through `CodexBrowserService` and the preinstalled Codex
 browser extension. `p1_codex_computer` executes through `CodexComputerService` and

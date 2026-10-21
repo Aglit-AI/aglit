@@ -1,3 +1,4 @@
+import { drainCodexLifecycleHooks } from './codex-native-lifecycle-hooks';
 import { spawn } from 'child_process';
 import { EventEmitter } from 'events';
 import { randomUUID } from 'crypto';
@@ -243,7 +244,10 @@ export class CodexNativeConversation {
         });
         this.turnId = started.turn.id;
       }
-      this.poll = setInterval(() => void this.deliverFollowUps(), 100);
+      this.poll = setInterval(() => {
+        try { this.drainLifecycleHooks(); } catch (error) { this.fail(error); }
+        void this.deliverFollowUps();
+      }, 100);
       this.poll.unref?.();
       await this.deliverFollowUps();
     } catch (error) {
@@ -374,6 +378,8 @@ export class CodexNativeConversation {
         command: guard.command,
         matcher: guard.matcher,
       },
+      { eventName: 'preToolUse', command: guard.lifecycleCommand, matcher: '.*' },
+      { eventName: 'postToolUse', command: guard.lifecycleCommand, matcher: '.*' },
     ];
     const inspect = async () => {
       const inventory = await this.request('hooks/list', {
@@ -385,7 +391,7 @@ export class CodexNativeConversation {
       if (hooks.length !== expected.length)
         throw new Error('Codex command guard differs from the runtime-owned policy');
       return expected.map(policy => {
-        const hook = hooks.find((entry: any) => entry.eventName === policy.eventName);
+        const hook = hooks.find((entry: any) => entry.eventName === policy.eventName && entry.command === policy.command);
         if (
           !hook ||
           hook.handlerType !== 'command' ||
@@ -505,9 +511,16 @@ export class CodexNativeConversation {
     }
   }
 
+  private drainLifecycleHooks(): void {
+    if (!this.threadId || !this.turnId || !this.options.guard) return;
+    drainCodexLifecycleHooks(this.options.guard.lifecycleDirectory, this.threadId, this.turnId,
+      hook => this.options.emit({ type: 'native.tool_hook', hook }));
+  }
+
   receive(message: RpcMessage): void {
     if (this.stopped) return;
     try {
+      this.drainLifecycleHooks();
       if (typeof message.id === 'number' && this.pending.has(message.id)) {
         const request = this.pending.get(message.id)!;
         clearTimeout(request.timeout);
@@ -771,6 +784,9 @@ export class CodexNativeConversation {
 
   stop(): void {
     if (this.stopped) return;
+    try { this.drainLifecycleHooks(); } catch {
+      this.options.emit({ type: 'native.hook_evidence_failed' });
+    }
     this.stopped = true;
     if (activeCustomerNativeConversations.get(this.options.sessionId) === this)
       activeCustomerNativeConversations.delete(this.options.sessionId);
