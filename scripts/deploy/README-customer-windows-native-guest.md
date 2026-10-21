@@ -12,6 +12,21 @@ builder observation and the genuine heavy-build and priority-19 finite queue
 owners are required. Do not substitute another employee machine, reuse an
 uncertain build, or copy an installed employee App into the release directory.
 
+The normal public Desktop Electron graph reaches Host controller source. Include
+these paths in the task checkout:
+
+```text
+--include packages/host-app/electron
+--include packages/host-app/schema/customer-windows-guest-credential-policy.schema.json
+--include packages/host-app/schema/host-generation.schema.json
+```
+
+Trace JSON imports alongside TypeScript across all normal Electron entries,
+including `public-desktop-activation-worker.ts`; selected entry checks alone can
+miss a required schema. Materializing the exact
+tracked `host-generation.schema.json` restored Electron compilation for
+5.0.13626 at source `285e220`; build and release acceptance remain separate.
+
 Before a normal public Windows Desktop build (including native package CD) or
 either baseline invocation, start a fresh operator process outside active queue
 wrappers and prepare its process-local environment:

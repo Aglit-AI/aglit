@@ -5,7 +5,9 @@
   "type": "module",
   "main": "dist/src/server.js",
   "types": "dist/src/server.d.ts",
+  "aglitPipeline": { "retryScripts": ["deploy:verify-production"] },
   "scripts": {
+    "prebuild": "node ../../scripts/deploy/package-build-dependencies.cjs",
     "build": "node scripts/build.mjs",
     "start": "node dist/src/server.js",
     "dev": "tsx src/server.ts",

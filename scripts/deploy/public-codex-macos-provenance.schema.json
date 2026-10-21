@@ -1,0 +1,232 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Exact public Codex Mac optional-alias inventory and native code prefixes",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "kind",
+    "platform",
+    "arch",
+    "wrapper",
+    "source",
+    "files"
+  ],
+  "properties": {
+    "kind": {
+      "const": "aglit-public-codex-macos-provenance-v1"
+    },
+    "platform": {
+      "const": "mac"
+    },
+    "arch": {
+      "const": "arm64"
+    },
+    "wrapper": {
+      "const": {
+        "package": "@openai/codex",
+        "version": "0.159.2",
+        "importer": "packages/desktop-app",
+        "specifier": "^0.159.2",
+        "alias": "@openai/codex-darwin-arm64",
+        "target": "@openai/codex@0.159.2-darwin-arm64",
+        "url": "https://registry.npmjs.org/@openai/codex/-/codex-0.159.2.tgz",
+        "bytes": 4904,
+        "sha256": "cf1e5d7b6e317a4a1d36dbff2ebd9b3cf048ac98d06fcb6682c57248e023cad2",
+        "integrity": "sha512-SE13C3nZCYoVL569BdegoOl6vwjb7o2sXOo7ivwVzaVoY0cswwi0/6pIE0TyO/C0vIkQh3jslExitET7PBTfIg==",
+        "entries": 3,
+        "expandedBytes": 13206
+      }
+    },
+    "source": {
+      "const": {
+        "package": "@openai/codex",
+        "version": "0.159.2-darwin-arm64",
+        "url": "https://registry.npmjs.org/@openai/codex/-/codex-0.159.2-darwin-arm64.tgz",
+        "bytes": 133844825,
+        "sha256": "4e491428fef0a676f8ed1c6b392183c24793940c958fa1e7bd99dbcb982d7cc6",
+        "integrity": "sha512-7SPaPFU0tdqapQ5VEgrF+wb+p9dxfWfLMXMKZMRKoWPn/tLMajlMjYBBnu8o6VtaVH2DHQ6kpnp5TMkv5bqvrg==",
+        "entries": 44,
+        "expandedBytes": 331570126
+      }
+    },
+    "files": {
+      "type": "array",
+      "minItems": 44,
+      "maxItems": 44,
+      "items": {
+        "oneOf": [
+          {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "path",
+              "bytes",
+              "sha256",
+              "format"
+            ],
+            "properties": {
+              "path": {
+                "enum": [
+                  "vendor/aarch64-apple-darwin/bin/codex",
+                  "vendor/aarch64-apple-darwin/bin/codex-code-mode-host",
+                  "vendor/aarch64-apple-darwin/codex-resources/voice/bin/codex-voice-host",
+                  "vendor/aarch64-apple-darwin/codex-path/rg",
+                  "vendor/aarch64-apple-darwin/codex-resources/zsh/bin/zsh",
+                  "vendor/aarch64-apple-darwin/codex-resources/voice/lib/libffi.8.dylib",
+                  "vendor/aarch64-apple-darwin/codex-resources/voice/lib/libgio-2.0.0.dylib",
+                  "vendor/aarch64-apple-darwin/codex-resources/voice/lib/libglib-2.0.0.dylib",
+                  "vendor/aarch64-apple-darwin/codex-resources/voice/lib/libgmodule-2.0.0.dylib",
+                  "vendor/aarch64-apple-darwin/codex-resources/voice/lib/libgobject-2.0.0.dylib",
+                  "vendor/aarch64-apple-darwin/codex-resources/voice/lib/libgstapp-1.0.0.dylib",
+                  "vendor/aarch64-apple-darwin/codex-resources/voice/plugins/libgstapp.dylib",
+                  "vendor/aarch64-apple-darwin/codex-resources/voice/lib/libgstaudio-1.0.0.dylib",
+                  "vendor/aarch64-apple-darwin/codex-resources/voice/plugins/libgstaudioconvert.dylib",
+                  "vendor/aarch64-apple-darwin/codex-resources/voice/plugins/libgstaudioresample.dylib",
+                  "vendor/aarch64-apple-darwin/codex-resources/voice/lib/libgstbase-1.0.0.dylib",
+                  "vendor/aarch64-apple-darwin/codex-resources/voice/plugins/libgstcoreelements.dylib",
+                  "vendor/aarch64-apple-darwin/codex-resources/voice/lib/libgstnet-1.0.0.dylib",
+                  "vendor/aarch64-apple-darwin/codex-resources/voice/plugins/libgstopus.dylib",
+                  "vendor/aarch64-apple-darwin/codex-resources/voice/lib/libgstpbutils-1.0.0.dylib",
+                  "vendor/aarch64-apple-darwin/codex-resources/voice/lib/libgstreamer-1.0.0.dylib",
+                  "vendor/aarch64-apple-darwin/codex-resources/voice/lib/libgstrtp-1.0.0.dylib",
+                  "vendor/aarch64-apple-darwin/codex-resources/voice/plugins/libgstrtp.dylib",
+                  "vendor/aarch64-apple-darwin/codex-resources/voice/plugins/libgstrtpmanager.dylib",
+                  "vendor/aarch64-apple-darwin/codex-resources/voice/lib/libgsttag-1.0.0.dylib",
+                  "vendor/aarch64-apple-darwin/codex-resources/voice/lib/libgstvideo-1.0.0.dylib",
+                  "vendor/aarch64-apple-darwin/codex-resources/voice/lib/libintl.8.dylib",
+                  "vendor/aarch64-apple-darwin/codex-resources/voice/lib/libopus.0.dylib",
+                  "vendor/aarch64-apple-darwin/codex-resources/voice/lib/libpcre2-8.0.dylib",
+                  "vendor/aarch64-apple-darwin/codex-resources/voice/lib/libz.1.dylib",
+                  "vendor/aarch64-apple-darwin/codex-package.json",
+                  "vendor/aarch64-apple-darwin/codex-resources/voice/manifest.json",
+                  "package.json",
+                  "vendor/aarch64-apple-darwin/codex-resources/voice/runtime.json",
+                  "vendor/aarch64-apple-darwin/codex-resources/voice/sources.json",
+                  "vendor/aarch64-apple-darwin/codex-resources/voice/NOTICE.md",
+                  "vendor/aarch64-apple-darwin/codex-resources/voice/licenses/PCRE2.md",
+                  "README.md",
+                  "vendor/aarch64-apple-darwin/codex-resources/voice/licenses/LGPL-2.1.txt",
+                  "vendor/aarch64-apple-darwin/codex-resources/voice/licenses/libffi.txt",
+                  "vendor/aarch64-apple-darwin/codex-resources/voice/licenses/Opus.txt",
+                  "vendor/aarch64-apple-darwin/codex-resources/voice/licenses/proxy-libintl.txt",
+                  "vendor/aarch64-apple-darwin/codex-resources/voice/licenses/sljit.txt",
+                  "vendor/aarch64-apple-darwin/codex-resources/voice/licenses/zlib.txt"
+                ]
+              },
+              "bytes": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 536870912
+              },
+              "sha256": {
+                "type": "string",
+                "pattern": "^[a-f0-9]{64}$"
+              },
+              "format": {
+                "const": "exact"
+              }
+            }
+          },
+          {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "path",
+              "bytes",
+              "sha256",
+              "format",
+              "cpu",
+              "subtype",
+              "machoKind",
+              "codePrefixBytes",
+              "codePrefixSha256"
+            ],
+            "properties": {
+              "path": {
+                "enum": [
+                  "vendor/aarch64-apple-darwin/bin/codex",
+                  "vendor/aarch64-apple-darwin/bin/codex-code-mode-host",
+                  "vendor/aarch64-apple-darwin/codex-resources/voice/bin/codex-voice-host",
+                  "vendor/aarch64-apple-darwin/codex-path/rg",
+                  "vendor/aarch64-apple-darwin/codex-resources/zsh/bin/zsh",
+                  "vendor/aarch64-apple-darwin/codex-resources/voice/lib/libffi.8.dylib",
+                  "vendor/aarch64-apple-darwin/codex-resources/voice/lib/libgio-2.0.0.dylib",
+                  "vendor/aarch64-apple-darwin/codex-resources/voice/lib/libglib-2.0.0.dylib",
+                  "vendor/aarch64-apple-darwin/codex-resources/voice/lib/libgmodule-2.0.0.dylib",
+                  "vendor/aarch64-apple-darwin/codex-resources/voice/lib/libgobject-2.0.0.dylib",
+                  "vendor/aarch64-apple-darwin/codex-resources/voice/lib/libgstapp-1.0.0.dylib",
+                  "vendor/aarch64-apple-darwin/codex-resources/voice/plugins/libgstapp.dylib",
+                  "vendor/aarch64-apple-darwin/codex-resources/voice/lib/libgstaudio-1.0.0.dylib",
+                  "vendor/aarch64-apple-darwin/codex-resources/voice/plugins/libgstaudioconvert.dylib",
+                  "vendor/aarch64-apple-darwin/codex-resources/voice/plugins/libgstaudioresample.dylib",
+                  "vendor/aarch64-apple-darwin/codex-resources/voice/lib/libgstbase-1.0.0.dylib",
+                  "vendor/aarch64-apple-darwin/codex-resources/voice/plugins/libgstcoreelements.dylib",
+                  "vendor/aarch64-apple-darwin/codex-resources/voice/lib/libgstnet-1.0.0.dylib",
+                  "vendor/aarch64-apple-darwin/codex-resources/voice/plugins/libgstopus.dylib",
+                  "vendor/aarch64-apple-darwin/codex-resources/voice/lib/libgstpbutils-1.0.0.dylib",
+                  "vendor/aarch64-apple-darwin/codex-resources/voice/lib/libgstreamer-1.0.0.dylib",
+                  "vendor/aarch64-apple-darwin/codex-resources/voice/lib/libgstrtp-1.0.0.dylib",
+                  "vendor/aarch64-apple-darwin/codex-resources/voice/plugins/libgstrtp.dylib",
+                  "vendor/aarch64-apple-darwin/codex-resources/voice/plugins/libgstrtpmanager.dylib",
+                  "vendor/aarch64-apple-darwin/codex-resources/voice/lib/libgsttag-1.0.0.dylib",
+                  "vendor/aarch64-apple-darwin/codex-resources/voice/lib/libgstvideo-1.0.0.dylib",
+                  "vendor/aarch64-apple-darwin/codex-resources/voice/lib/libintl.8.dylib",
+                  "vendor/aarch64-apple-darwin/codex-resources/voice/lib/libopus.0.dylib",
+                  "vendor/aarch64-apple-darwin/codex-resources/voice/lib/libpcre2-8.0.dylib",
+                  "vendor/aarch64-apple-darwin/codex-resources/voice/lib/libz.1.dylib",
+                  "vendor/aarch64-apple-darwin/codex-package.json",
+                  "vendor/aarch64-apple-darwin/codex-resources/voice/manifest.json",
+                  "package.json",
+                  "vendor/aarch64-apple-darwin/codex-resources/voice/runtime.json",
+                  "vendor/aarch64-apple-darwin/codex-resources/voice/sources.json",
+                  "vendor/aarch64-apple-darwin/codex-resources/voice/NOTICE.md",
+                  "vendor/aarch64-apple-darwin/codex-resources/voice/licenses/PCRE2.md",
+                  "README.md",
+                  "vendor/aarch64-apple-darwin/codex-resources/voice/licenses/LGPL-2.1.txt",
+                  "vendor/aarch64-apple-darwin/codex-resources/voice/licenses/libffi.txt",
+                  "vendor/aarch64-apple-darwin/codex-resources/voice/licenses/Opus.txt",
+                  "vendor/aarch64-apple-darwin/codex-resources/voice/licenses/proxy-libintl.txt",
+                  "vendor/aarch64-apple-darwin/codex-resources/voice/licenses/sljit.txt",
+                  "vendor/aarch64-apple-darwin/codex-resources/voice/licenses/zlib.txt"
+                ]
+              },
+              "bytes": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 536870912
+              },
+              "sha256": {
+                "type": "string",
+                "pattern": "^[a-f0-9]{64}$"
+              },
+              "format": {
+                "const": "macho"
+              },
+              "cpu": {
+                "const": 16777228
+              },
+              "subtype": {
+                "const": 0
+              },
+              "machoKind": {
+                "enum": [
+                  2,
+                  6
+                ]
+              },
+              "codePrefixBytes": {
+                "type": "integer",
+                "minimum": 32,
+                "maximum": 536870912
+              },
+              "codePrefixSha256": {
+                "type": "string",
+                "pattern": "^[a-f0-9]{64}$"
+              }
+            }
+          }
+        ]
+      }
+    }
+  }
+}

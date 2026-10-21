@@ -42,21 +42,13 @@ function nativeRetryQuiescence(directory, state) {
   return state.failureCommandClosed === true ? null : 'reconciliation-unavailable';
 }
 
-async function retryAdmission({target, state, request, failureFingerprint, reconcilePublicApi}) {
+async function retryAdmission({target, state, request}) {
   const closure = nativeRetryQuiescence(target.directory, state);
   if (closure) return {allowed:false, reason:closure};
-  if (request.stage === 'build' || request.stage.startsWith('verify-')) return {allowed:true};
-  // These package publishers inspect exact saved version/platform asset hashes
-  // and reuse matching immutable public bytes before any publication write.
-  if (['packages/desktop-app','packages/host-app'].includes(target.package) && ['canary','default'].includes(request.stage)) return {allowed:true};
-  if (target.package === 'packages/public-api' && request.stage === 'default' && reconcilePublicApi) {
-    try {
-      const result = await reconcilePublicApi({directory:target.directory,sourceCommit:request.sourceCommit,stage:request.stage,failureFingerprint,startedAt:state.startedAt,failedAt:request.failedAt});
-      if (result.outcome === 'safe-retry' && result.sourceCommit === request.sourceCommit && result.stage === request.stage && result.failureFingerprint === failureFingerprint && Date.now() - result.checkedAt >= 0 && Date.now() - result.checkedAt < 30000) return {allowed:true,expiresAt:result.checkedAt+30000};
-    } catch { /* Never let provider errors or credential-bearing text escape. */ }
-  }
-  // Mobile store uploads, Pages and service promotions have separate external
-  // effects. A failed wrapper is not permission to replay their publication.
-  return {allowed:false, reason:'publication-unconfirmed'};
+  if (request.stage !== 'build' && !target.stages.includes(request.stage)) return {allowed:false,reason:'stale-state'};
+  // Source, configuration and failure identity are bound by the recovery
+  // journal. Each package command owns its external replay/idempotence checks.
+  return {allowed:true};
 }
+
 module.exports = { nativeActivityObservation, nativeRetryQuiescence, retryAdmission };

@@ -15,6 +15,7 @@ export async function startCustomerGuestService(signal: AbortSignal, capabilitie
   let closed = false, closing: Promise<void> | undefined, current: Handle | undefined, acquiring: Promise<Handle | null> | undefined;
   const handles = new Set<Handle>(), retirements = new Set<Promise<void>>(), retirementFailures: unknown[] = [], permits = new WeakMap<http.IncomingMessage, Handle>();
   const failedStarts = new Set<{ lease: CustomerGuestRuntimeWorkerLease; worker: CustomerGuestModelWorker | null }>();
+  const pendingStarts = new Set<Promise<Handle | null>>();
   const affinities = new Map<string, Affinity>();
   const token = randomBytes(32).toString('hex'), authorization = Buffer.from('Bearer ' + token), connectionId = randomUUID();
   const selectedRuntime = () => {
@@ -38,17 +39,26 @@ export async function startCustomerGuestService(signal: AbortSignal, capabilitie
   };
   const refresh = async (): Promise<Handle | null> => {
     if (acquiring) return acquiring;
-    acquiring = (async () => {
-      await assertOwner(); const snapshot = selectedRuntime();
+    // An uncertain candidate keeps its own custody. It never revokes the
+    // broker or any old job, and cannot admit a second overlapping startup.
+    if (pendingStarts.size || failedStarts.size) throw new Error('Candidate worker startup is still settling');
+    const startup = new AbortController(), startupSignal = AbortSignal.any([lifetime.signal, signal, startup.signal]);
+    const assertStarting = () => { if (startupSignal.aborted) throw new Error('Candidate worker startup expired'); };
+    let startDeadline: ReturnType<typeof setTimeout>;
+    const deadline = new Promise<never>((_resolve, reject) => {
+      startDeadline = setTimeout(() => { startup.abort(); reject(new Error('Candidate worker startup expired')); }, 45000);
+      startDeadline.unref();
+    });
+    const operation = (async (): Promise<Handle | null> => {
+      await assertOwner(); assertStarting(); const snapshot = selectedRuntime();
       if (current && (!snapshot || current.lease.generationId !== snapshot.generationId || current.lease.source !== snapshot.source)) { retire(current); current = undefined; }
       if (!snapshot) return null;
       if (current) { current.lease.assertCurrent(); const selected = custody.selection();
         if (Object.entries(current.worker.binding).some(([k, value]) => selected[k] !== value)) { retire(current); current = undefined; return null; }
         return current; }
       let lease: CustomerGuestRuntimeWorkerLease | undefined, worker: CustomerGuestModelWorker | null = null;
-      const startDeadline = setTimeout(() => abort(), 45000); startDeadline.unref();
       try {
-        lease = await capabilities.acquireRuntimeWorker(); await assertOwner();
+        lease = await capabilities.acquireRuntimeWorker(); await assertOwner(); assertStarting();
         const live = selectedRuntime();
         if (!live || lease.generationId !== live.generationId || lease.source !== live.source || lease.generationId !== snapshot.generationId || lease.source !== snapshot.source ||
             typeof lease.assertCurrent !== 'function' || typeof lease.release !== 'function' || typeof lease.geminiWorkerPath !== 'string' || !lease.geminiWorkerPath ||
@@ -56,9 +66,9 @@ export async function startCustomerGuestService(signal: AbortSignal, capabilitie
         lease.assertCurrent();
         const factory = lease.workerExports[custody.owner.kind === 'customer-local-guest-owner-v1' ? 'createCustomerMacGuestModelWorker' : 'createCustomerWindowsGuestModelWorker'];
         if (typeof factory !== 'function') throw new Error('Fixed verified worker ABI required');
-        worker = await (factory as CustomerGuestModelWorkerFactory)({ signal: lifetime.signal, geminiWorkerPath: lease.geminiWorkerPath,
+        worker = await (factory as CustomerGuestModelWorkerFactory)({ signal: startupSignal, geminiWorkerPath: lease.geminiWorkerPath,
           admitBrokerRequest: async request => { await admit(request); const permit = permits.get(request); if (!permit || permit.worker !== worker || permit.lease !== lease) throw new Error('Original admitted request handle required'); } });
-        await assertOwner(); lease.assertCurrent(); const after = selectedRuntime();
+        await assertOwner(); assertStarting(); lease.assertCurrent(); const after = selectedRuntime();
         if (!after || after.generationId !== lease.generationId || after.source !== lease.source) throw new Error('Worker generation changed during startup');
         if (!worker) { lease.release(); lease = undefined; return null; }
         const selected = custody.selection(), binding = worker.binding;
@@ -69,9 +79,12 @@ export async function startCustomerGuestService(signal: AbortSignal, capabilitie
         const handle = { worker, lease, active: 0, jobs: 0, retired: false }; handles.add(handle); current = handle; return handle;
       } catch { if (lease) { try { if (worker) { if (typeof worker.close !== 'function') throw new Error('Unknown worker cleanup preserved'); await worker.close(); } lease.release(); }
         catch { failedStarts.add({ lease, worker }); } } throw new Error('Verified guest worker unavailable'); }
-      finally { clearTimeout(startDeadline); }
     })();
-    try { return await acquiring; } finally { acquiring = undefined; }
+    pendingStarts.add(operation);
+    void operation.finally(() => pendingStarts.delete(operation)).catch(() => undefined);
+    const boundedStart = Promise.race([operation, deadline]); acquiring = boundedStart;
+    try { return await boundedStart; }
+    finally { clearTimeout(startDeadline!); if (acquiring === boundedStart) acquiring = undefined; }
   };
   const observe = async (sessionId: string): Promise<CustomerGuestRuntimeJobObservation> => {
     try { const value = await capabilities.observeRuntimeJob(sessionId);
@@ -174,7 +187,8 @@ export async function startCustomerGuestService(signal: AbortSignal, capabilitie
     await bounded(Promise.resolve(listenCompletion?.catch(() => undefined)), 30000);
     for (const response of responses) response.destroy(); server.closeAllConnections();
     const listener = new Promise<void>((resolve, reject) => { if (!server.listening) resolve(); else server.close(error => error ? reject(new Error('Original broker listener did not settle')) : resolve()); });
-    await bounded(Promise.all([listener, acquiring?.catch(() => undefined), jobPoll]), 30000);
+    await bounded(Promise.all([listener, acquiring?.catch(() => undefined), jobPoll,
+      ...[...pendingStarts].map(start => start.catch(() => undefined))]), 30000);
     // Real supervisor shutdown explicitly revokes this broker's job owner.
     for (const [sessionId, affinity] of affinities) forgetAffinity(sessionId, affinity);
     for (const handle of handles) retire(handle);

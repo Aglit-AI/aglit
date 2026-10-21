@@ -1,0 +1,176 @@
+'use strict';
+// Original new-format package readers and retirement share one admission lock.
+// This is an input-scope contract, not a claim about descendant genealogy.
+const fs=require('node:fs'),path=require('node:path'),crypto=require('node:crypto');
+const files=require('./package-receipt-files.cjs');
+const allocation=require('./package-output-allocation.cjs');
+const lifecycle=require('./package-output-lifecycle.cjs');
+const {execFileSync}=require('node:child_process');
+const {need,hash}=files;
+const UUID=/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/;
+const CONSUMERS=Object.freeze({
+ 'github-publication-input':'package-publication-stage.cjs',
+ 'github-existing-publication-input':'github-package-release.cjs',
+ 'r2-customer-input':'desktop-release-storage.cjs',
+ 'public-cohort-zip-input':'verify-package-release-cohort.cjs',
+ 'pipeline-controller-archive-input':'pipeline-release-archive-copy.cjs',
+ 'pipeline-controller-app-input':'pipeline-artifacts.cjs',
+ 'pipeline-customer-download-input':'pipeline-customer-download-release.cjs',
+});
+// CLOSED v1 scopes from these exact reviewed implementations retain their
+// input-scope semantics after source checkout advancement/removal. This list
+// never releases an active, missing-terminal or malformed scope.
+const CLOSED_V1=Object.freeze({
+ 'github-publication-input':['b16056c2b5e1cce5f383d45c45942f1c807ec38427a4ff232d4225b679b29771'],
+ 'github-existing-publication-input':['eda58bf6f623be84110d911558faad85e1c8e82de7f2cb4be3a7e501a5df4f54','b4ece1a6b12531b21cee59b18b58252632c34680e8639d07f14d5285dc2b35ee'],
+ 'r2-customer-input':['80d51c3fdb2ffa2edd9a1f6123a8d310042d303e9411509eca20c5a2b4515099'],
+ 'public-cohort-zip-input':['af2c3346e2f731abc1c319af52d442f16c6b0fd4bd3be10737e271ea4722a6f2'],
+ 'pipeline-controller-archive-input':['2dda83afb8fe9785f9de6fc5b2e0f3bec55ff481ef68e2bdc025e3331100e2f6'],
+ 'pipeline-controller-app-input':['ad4e06e08d68a5ecb32f4772602710186c9600d28d9c8e932641a28ef9e7ea50'],
+});
+// Future reviewed helper versions may add exact compatible v2 helper digests.
+const CLOSED_V2_HELPERS=Object.freeze(['43b89c08461f2c7823ee88d333bd997bc2fc42232b9fdde8be9fd6e725a30c0b']);
+const gitCache=new Map();let gitCacheBytes=0;
+const equal=(a,b)=>JSON.stringify(a)===JSON.stringify(b);
+function nativeOwner(v){return v&&Object.keys(v).sort().join(',')==='pgid,pid,ppid,startMicroseconds,startSeconds,uid'&&['pid','ppid','pgid','uid'].every(k=>Number.isSafeInteger(v[k]))&&v.pid>1&&v.ppid>=0&&v.pgid>0&&v.uid===process.getuid()&&/^[1-9]\d{0,19}$/.test(v.startSeconds)&&/^\d{1,6}$/.test(v.startMicroseconds)&&Number(v.startMicroseconds)<1000000;}
+function read(file){const raw=files.read(file);need(raw,'Original package reader record unavailable');return {raw,value:JSON.parse(raw.bytes)};}
+function locate(input){
+ if(process.platform!=='darwin')return null;
+ files.canonical(input);let parent=fs.lstatSync(input).isDirectory()?input:path.dirname(input);
+ for(let i=0;i<12;i++){
+  const pointer=files.read(path.join(parent,'allocation-owner.json'));
+  if(pointer){
+   const owner=JSON.parse(pointer.bytes);
+   need(owner.kind==='aglit-normal-package-output-owner-v1'&&Object.keys(owner).sort().join(',')==='allocationSha256,capsule,id,kind'&&UUID.test(owner.id)&&/^[a-f0-9]{64}$/.test(owner.allocationSha256),'Original package input owner changed');
+   const a=allocation.original(owner.capsule,owner.allocationSha256);
+   need(a.id===owner.id&&a.payloadRoot===parent&&(input===a.outputs.outputDirectory||input.startsWith(a.outputs.outputDirectory+path.sep)||a.packageName==='host-app'&&[a.outputs.customerOutput,a.outputs.controllerOutput].some(root=>input===root||input.startsWith(root+path.sep))),'Exact original package input scope required');
+   const c=lifecycle.frozenContext(a.capsule,a.sourceRoot);need(c&&c.record.allocationSha256===owner.allocationSha256,'Original package input custody changed');
+   need(equal(allocation.directoryIdentity(a.artifactRoot),a.artifactRootIdentity)&&equal(allocation.device(a.artifactRoot),a.device),'Original package input root/device changed');
+   const made=read(path.join(a.capsule,'allocated.json')).value;
+   need(made.kind==='aglit-normal-package-output-created-v1'&&made.id===a.id&&equal(made.payloadIdentity,allocation.directoryIdentity(a.payloadRoot)),'Original package input allocation changed');
+   return {allocation:a,context:c,allocationSha256:owner.allocationSha256};
+  }
+  if(parent===path.dirname(parent))break;parent=path.dirname(parent);
+ }
+ // This reader does not adopt an unowned legacy output into retirement.
+ return null;
+}
+function sameDirectory(a,b){return ['dev','ino','mode','uid','gid','birthtimeNs'].every(k=>a[k]===b[k]);}
+function lock(capsule){
+ files.directory(capsule,true);need(UUID.test(path.basename(capsule)),'Original package operation identity required');const directory=path.join(capsule,'.output-admission-lock');
+ files.exclusiveDirectory(directory);let fd,owner;
+ try{
+  fd=fs.openSync(directory,fs.constants.O_RDONLY|fs.constants.O_NOFOLLOW);
+  const held=fs.fstatSync(fd,{bigint:true});
+  owner={kind:'aglit-normal-package-admission-lock-v1',version:1,id:path.basename(capsule),capsule,owner:lifecycle.occurrence(process.pid),createdAt:new Date().toISOString()};
+  files.exclusive(path.join(directory,'owner.json'),JSON.stringify(owner)+'\n');const record=files.read(path.join(directory,'owner.json'));let closed=false;
+  return {directory,owner,
+   assertHeld(){need(!closed&&sameDirectory(fs.fstatSync(fd,{bigint:true}),held)&&sameDirectory(fs.lstatSync(directory,{bigint:true}),held),'Original package admission lock changed');files.unchanged(path.join(directory,'owner.json'),record);need(lifecycle.sameOccurrence(lifecycle.occurrence(process.pid),owner.owner),'Original package admission owner changed');},
+   close(){
+    if(closed)return;try{this.assertHeld();need(equal(fs.readdirSync(directory).sort(),['owner.json']),'Package admission lock has unknown members');
+    fs.unlinkSync(path.join(directory,'owner.json'));files.syncDirectory(directory);fs.rmdirSync(directory);files.syncDirectory(capsule);
+    }finally{closed=true;if(fd!==undefined)fs.closeSync(fd);fd=undefined;}
+   },
+  };
+ }catch(error){
+  if(fd!==undefined)fs.closeSync(fd);
+  // No stale-lock removal. Any partially recorded original lock is protected.
+  throw error;
+ }
+}
+async function waitLock(capsule,waitMs=10000){
+ const deadline=Date.now()+waitMs;
+ for(;;){try{return lock(capsule);}catch(error){if(error.code!=='EEXIST'||Date.now()>=deadline)throw error;await new Promise(resolve=>setTimeout(resolve,25));}}
+}
+function ownedSource(basename){
+ const file=path.join(__dirname,basename);files.canonical(file);const before=fs.lstatSync(file,{bigint:true});
+ need(before.isFile()&&before.nlink===1n&&before.uid===BigInt(process.getuid())&&!(before.mode&0o022n)&&before.size>0n&&before.size<=2n*1024n*1024n,'Original package reader source required');
+ const fd=fs.openSync(file,fs.constants.O_RDONLY|fs.constants.O_NOFOLLOW);
+ try{const stamp=s=>['dev','ino','mode','uid','gid','nlink','size','mtimeNs','ctimeNs'].map(k=>String(s[k]));const bytes=fs.readFileSync(fd);need(equal(stamp(before),stamp(fs.fstatSync(fd,{bigint:true})))&&equal(stamp(before),stamp(fs.lstatSync(file,{bigint:true})))&&BigInt(bytes.length)===before.size,'Package reader source changed');return {bytes,sha256:hash(bytes),ctimeNs:before.ctimeNs,birthtimeNs:before.birthtimeNs};}finally{fs.closeSync(fd);}
+}
+function sourceHash(consumer){const basename=CONSUMERS[consumer];need(basename,'Closed original package reader contract required');return ownedSource(basename).sha256;}
+function gitSource(args){
+ const env={...process.env,GIT_OPTIONAL_LOCKS:'0',GIT_NO_LAZY_FETCH:'1',GIT_TERMINAL_PROMPT:'0',GCM_INTERACTIVE:'never'};for(const key of ['GIT_DIR','GIT_WORK_TREE','GIT_INDEX_FILE'])delete env[key];
+ return execFileSync('git',['-c','core.fsmonitor=false','-c','diff.autoRefreshIndex=false','-c','credential.interactive=false',...args],{cwd:path.resolve(__dirname,'../..'),env,timeout:5000,maxBuffer:2*1024**2,stdio:['ignore','pipe','pipe']});
+}
+function gitBlob(source,basename){
+ need(/^[a-f0-9]{40}$/.test(source)&&['package-output-use.cjs',...Object.values(CONSUMERS)].includes(basename),'Exact reader source blob required');const key=source+':scripts/deploy/'+basename;if(gitCache.has(key))return gitCache.get(key);
+ const bytes=gitSource(['show',key]);need(bytes.length>0&&bytes.length<=2*1024**2,'Bounded original reader blob required');
+ if(gitCache.size<64&&gitCacheBytes+bytes.length<=8*1024**2){gitCache.set(key,bytes);gitCacheBytes+=bytes.length;}return bytes;
+}
+function readerProvenance(consumer,consumerSourceSha256){
+ const readerSourceRoot=path.resolve(__dirname,'../..'),helper=ownedSource('package-output-use.cjs'),readerHelperSha256=helper.sha256;let readerSource=null,readerSourceQualified=false;
+ try{const native=lifecycle.occurrence(process.pid),started=BigInt(native.startSeconds)*1000000000n+BigInt(native.startMicroseconds)*1000n,reader=ownedSource(CONSUMERS[consumer]);need(helper.ctimeNs<=started&&helper.birthtimeNs<=started&&reader.ctimeNs<=started&&reader.birthtimeNs<=started&&reader.sha256===consumerSourceSha256,'Reader source changed after original process began');const source=gitSource(['rev-parse','HEAD']).toString('utf8').trim();need(/^[a-f0-9]{40}$/.test(source),'Exact reader revision required');need(hash(gitBlob(source,CONSUMERS[consumer]))===consumerSourceSha256&&hash(gitBlob(source,'package-output-use.cjs'))===readerHelperSha256&&gitSource(['rev-parse','HEAD']).toString('utf8').trim()===source,'Reader bytes differ from original committed source');readerSource=source;readerSourceQualified=true;}catch{/* Git-less/staged tooling still reads under a protected exact source scope. */}
+ return {readerSourceRoot,readerSource,readerHelperSha256,readerSourceQualified};
+}
+function closedCompatible(v){
+ if(v.version===1)return CLOSED_V1[v.consumer]?.includes(v.consumerSourceSha256)===true;
+ if(v.readerSourceQualified!==true)return false;
+ const helper=ownedSource('package-output-use.cjs').sha256;
+ if(v.readerHelperSha256!==helper&&!CLOSED_V2_HELPERS.includes(v.readerHelperSha256))return false;
+ if(v.readerHelperSha256===helper&&sourceHash(v.consumer)===v.consumerSourceSha256)return true;
+ try{return hash(gitBlob(v.readerSource,CONSUMERS[v.consumer]))===v.consumerSourceSha256&&hash(gitBlob(v.readerSource,'package-output-use.cjs'))===v.readerHelperSha256;}catch{return false;}
+}
+function beginHeld(located,input,consumer,held,preparedReference){
+ const {allocation:a,context:c,allocationSha256}=located;
+ let result;
+ try{
+  held.assertHeld();const consumerSourceSha256=sourceHash(consumer);need(equal(locate(input).allocation,a),'Original package input allocation changed');
+  const execution=read(path.join(c.execution,'root.json')).value;
+  need(execution.state==='closed'&&execution.nativeRecordedProcessGroupsClosedVerified===true&&execution.nativeDescendantClosureVerified===false&&lifecycle.inspectGroups(c).closed,'Original package producer remains active');
+  const current=read(path.join(a.capsule,'operation.json')).value;
+  need(current.kind==='aglit-native-package-build-operation-v1'&&current.id===a.id&&current.outputLifecycleVersion===1&&current.allocationSha256===allocationSha256,'Original package input operation required');
+  if(preparedReference){
+   need(['github-existing-publication-input','r2-customer-input','pipeline-customer-download-input'].includes(consumer)&&equal(preparedReference,c.reference)&&current.state==='building','Exact original build-to-reader reservation required');
+   const bound=require('./package-build-receipt.cjs').assertBuildReservation(preparedReference,a.packageName,'mac',a.sourceRoot,c.record.source,c.record.resourceJobId??undefined);
+   need(bound.allocation&&equal(bound.allocation,a),'Original prepared package input allocation changed');
+  }else need(current.state==='built','Original completed package input required');
+  files.canonical(input);need(fs.existsSync(input),'Original package input was retired');
+  const uses=path.join(a.capsule,'reader-uses');try{files.exclusiveDirectory(uses);}catch(error){if(error.code!=='EEXIST')throw error;files.directory(uses,true);}
+  const names=fs.readdirSync(uses);need(names.length<4096&&names.every(name=>UUID.test(name)),'Original package reader evidence bound reached');
+  const id=crypto.randomUUID(),directory=path.join(uses,id);files.exclusiveDirectory(directory);
+  const value={kind:'aglit-normal-package-reader-use-v2',version:2,...readerProvenance(consumer,consumerSourceSha256),id,operationId:a.id,allocationSha256,originalOperationSha256:c.reference.sha256,consumer,consumerSourceSha256,inputPaths:[input],owner:lifecycle.occurrence(process.pid),createdAt:new Date().toISOString()};
+  files.exclusive(path.join(directory,'use.json'),JSON.stringify(value)+'\n');const original=files.read(path.join(directory,'use.json'));let closed=false;
+  const complete=admission=>{
+   try{
+    need(!closed,'Original package reader input scope already closed');admission.assertHeld();files.unchanged(path.join(directory,'use.json'),original);need(lifecycle.sameOccurrence(lifecycle.occurrence(process.pid),value.owner),'Original package reader owner changed');
+    files.exclusive(path.join(directory,'terminal.json'),JSON.stringify({kind:'aglit-normal-package-reader-terminal-v2',version:2,id,operationId:a.id,useSha256:original.sha256,owner:value.owner,inputScopeClosed:true,nativeDescendantClosureVerified:false,completedAt:new Date().toISOString()})+'\n');closed=true;
+   }finally{admission.close();}
+  };
+  result={async close(){return complete(await waitLock(a.capsule));},closeSync(){return complete(waitLockSync(a.capsule));}};
+ }finally{held.close();}
+ return result;
+}
+function waitLockSync(capsule,waitMs=10000){
+ const deadline=Date.now()+waitMs;for(;;){try{return lock(capsule);}catch(error){if(error.code!=='EEXIST'||Date.now()>=deadline)throw error;Atomics.wait(new Int32Array(new SharedArrayBuffer(4)),0,0,25);}}
+}
+async function begin(input,consumer){const located=locate(input);return located?beginHeld(located,input,consumer,await waitLock(located.allocation.capsule)):null;}
+async function beginPrepared(input,consumer,reference){need(reference&&Object.keys(reference).sort().join(',')==='evidence,id,sha256'&&UUID.test(reference.id)&&/^[a-f0-9]{64}$/.test(reference.sha256),'Original prepared package reservation required');const located=locate(input);need(located,'Original prepared package input required');return beginHeld(located,input,consumer,await waitLock(located.allocation.capsule),reference);}
+function beginSync(input,consumer){const located=locate(input);return located?beginHeld(located,input,consumer,waitLockSync(located.allocation.capsule)):null;}
+function withReadSync(input,consumer,callback){
+ const use=beginSync(input,consumer);let unresolved=false;try{const value=callback();if(value&&typeof value.then==='function'){unresolved=true;throw Error('Synchronous package reader returned unresolved work; input scope preserved');}return value;}finally{if(use&&!unresolved)try{use.closeSync();}catch{console.warn('[PackageOutput] Input scope completed; original reader cleanup evidence deferred.');}}
+}
+async function withRead(input,consumer,callback){
+ const use=await begin(input,consumer);
+ try{return await callback();}finally{if(use)try{await use.close();}catch{console.warn('[PackageOutput] Input scope completed; original reader cleanup evidence deferred.');}}
+}
+function inspectUses(capsule){
+ const directory=path.join(capsule,'reader-uses'),initial=files.read(path.join(capsule,'original-operation.json'));need(initial,'Original package operation unavailable');const operation=JSON.parse(initial.bytes);
+ if(!fs.existsSync(directory))return {complete:true,uses:[],active:[],unknownReaders:[],controls:[],sha256:hash('[]')};
+ files.directory(directory,true);const names=fs.readdirSync(directory).sort();need(names.length<=4096&&names.every(n=>UUID.test(n)),'Bounded original package reader inventory required');
+ const uses=[],active=[],unknownReaders=[],controls=[];
+ for(const id of names){
+  const root=path.join(directory,id);files.directory(root,true);const entry=read(path.join(root,'use.json')),v=entry.value;
+  need(([1,2].includes(v.version))&&Object.keys(v).sort().join(',')===(v.version===1?'allocationSha256,consumer,consumerSourceSha256,createdAt,id,inputPaths,kind,operationId,originalOperationSha256,owner,version':'allocationSha256,consumer,consumerSourceSha256,createdAt,id,inputPaths,kind,operationId,originalOperationSha256,owner,readerHelperSha256,readerSource,readerSourceQualified,readerSourceRoot,version')&&nativeOwner(v.owner)&&Number.isFinite(Date.parse(v.createdAt))&&v.kind==='aglit-normal-package-reader-use-v'+v.version&&v.id===id&&v.operationId===operation.id&&v.originalOperationSha256===initial.sha256&&v.allocationSha256===operation.allocationSha256&&Object.hasOwn(CONSUMERS,v.consumer)&&/^[a-f0-9]{64}$/.test(v.consumerSourceSha256)&&Array.isArray(v.inputPaths)&&v.inputPaths.length===1&&path.isAbsolute(v.inputPaths[0])&&path.normalize(v.inputPaths[0])===v.inputPaths[0],'Unknown package reader record protected');
+  if(v.version===2)need(typeof v.readerSourceRoot==='string'&&path.isAbsolute(v.readerSourceRoot)&&path.normalize(v.readerSourceRoot)===v.readerSourceRoot&&/^[a-f0-9]{64}$/.test(v.readerHelperSha256)&&typeof v.readerSourceQualified==='boolean'&&(v.readerSourceQualified?/^[a-f0-9]{40}$/.test(v.readerSource):v.readerSource===null),'Unknown original reader provenance protected');
+  const leafs=fs.readdirSync(root).sort();need(equal(leafs,['use.json'])||equal(leafs,['terminal.json','use.json']),'Unknown package reader evidence protected');
+  const terminal=files.read(path.join(root,'terminal.json'));let closed=false;
+  if(terminal){const t=JSON.parse(terminal.bytes);need(Object.keys(t).sort().join(',')==='completedAt,id,inputScopeClosed,kind,nativeDescendantClosureVerified,operationId,owner,useSha256,version'&&Number.isFinite(Date.parse(t.completedAt))&&t.kind==='aglit-normal-package-reader-terminal-v'+v.version&&t.version===v.version&&t.id===id&&t.operationId===operation.id&&t.useSha256===entry.raw.sha256&&equal(t.owner,v.owner)&&t.inputScopeClosed===true&&t.nativeDescendantClosureVerified===false,'Unknown package reader close protected');closed=true;}
+  controls.push({path:path.join(root,'use.json'),sha256:entry.raw.sha256,terminalSha256:terminal?.sha256||null});const row={id,inputPaths:v.inputPaths,owner:v.owner,consumer:v.consumer,closed};uses.push(row);if(!closed)active.push(row);if(closed&&!closedCompatible(v))unknownReaders.push({id,consumer:v.consumer,reason:'reader-source-version-unqualified'});
+ }
+ need(equal(names,fs.readdirSync(directory).sort()),'Package reader registrations changed');return {complete:unknownReaders.length===0,uses,active,unknownReaders,controls,sha256:hash(JSON.stringify({controls,unknownReaders}))};
+}
+function adoptedConsumers(){
+ return Object.entries(CONSUMERS).map(([consumer,basename])=>{try{const file=path.join(__dirname,basename),bytes=fs.readFileSync(file),adopted=bytes.includes(Buffer.from("'"+consumer+"'"))&&bytes.includes(Buffer.from('package-output-use.cjs'));return {consumer,file,sourceSha256:sourceHash(consumer),adopted};}catch{return {consumer,file:path.join(__dirname,basename),adopted:false};}});
+}
+module.exports={locate,lock,waitLock,waitLockSync,begin,beginPrepared,beginSync,withRead,withReadSync,inspectUses,adoptedConsumers,CONSUMERS};

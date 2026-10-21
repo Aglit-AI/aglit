@@ -11,7 +11,7 @@ import type {HostGenerationTicket,HostGenerationReady,HostGenerationSession,Host
 /** Public updates always use an admitted side-by-side generation. The old
  * stop-first native installer is deliberately never an automatic fallback. */
 export async function applyPublicHostRelease(deps:{
-  app:App;profile:string;resourcesPath:string;installedVersion:string;mode:'adopted'|'current-customer'|'factory-customer';
+  app:App;profile:string;resourcesPath:string;installedVersion:string;mode:HostGenerationTicket['mode'];
   assertOwner():Promise<void>;identity():Promise<string>;account():Promise<HostConsoleAccount>;session(requestId:string,capability:string,account:HostConsoleAccount):Promise<HostGenerationSession>;beforeCommit?():Promise<void>;prepareNative?(ticket:HostGenerationTicket):Promise<void>;commitNative?(ticket:HostGenerationTicket,ready:HostGenerationReady):Promise<void>;assertTransferred?():Promise<void>;reserve():()=>void;retire():Promise<void>;
 },update:{receipt:ReleaseReceipt;file:string;repository:string}):Promise<'applying'|'unsupported'>{
   await deps.assertOwner();
@@ -31,7 +31,7 @@ export async function applyPublicHostRelease(deps:{
     const entry=JSON.parse(generationRead(path.join(deps.resourcesPath,'customer-host-entry.json'),16384).toString('utf8'));
     if(!active||active.sourceCommit!==entry.sourceCommit||active.version!==deps.installedVersion||prior.requestId!==active.requestId||prior.sourceCommit!==active.sourceCommit||prior.receiptSha256!==active.receiptSha256||prior.resourcesSha256!==active.resourcesSha256||prior.identitySha256!==active.identitySha256||prior.accountSha256!==active.accountSha256||prior.accountState!==active.accountState)throw hostGenerationDenied();
     const proof=parseHostGenerationReady(JSON.parse(generationRead(path.join(generationDirectoryFor(deps.profile,active.sourceCommit),'active-'+active.requestId+'.json'),16384).toString('utf8')));
-    if(proof.phase!=='active'||proof.requestId!==active.requestId||proof.sourceCommit!==active.sourceCommit||proof.receiptSha256!==active.receiptSha256||proof.resourcesSha256!==active.resourcesSha256||proof.identitySha256!==active.identitySha256||proof.accountSha256!==active.accountSha256||proof.accountState!==active.accountState||proof.pid!==active.pid||proof.birth!==active.birth||proof.capability!==prior.capability)throw hostGenerationDenied();
+    if(proof.kind!==(active.kind==='aglit-host-generation-current-v2'?'aglit-host-generation-ready-v2':'aglit-host-generation-ready-v1')||prior.kind!==(active.kind==='aglit-host-generation-current-v2'?'aglit-host-generation-ticket-v2':'aglit-host-generation-ticket-v1')||proof.phase!=='active'||proof.requestId!==active.requestId||proof.sourceCommit!==active.sourceCommit||proof.receiptSha256!==active.receiptSha256||proof.resourcesSha256!==active.resourcesSha256||proof.identitySha256!==active.identitySha256||proof.accountSha256!==active.accountSha256||proof.accountState!==active.accountState||proof.pid!==active.pid||proof.birth!==active.birth||proof.capability!==prior.capability)throw hostGenerationDenied();
     // This archives an already-proved historical activation. A legitimate cold
     // boot changes runtime identity; it never rewrites that original proof.
     await admitGeneration(deps.profile,active.sourceCommit,active.receiptSha256,active.resourcesSha256);

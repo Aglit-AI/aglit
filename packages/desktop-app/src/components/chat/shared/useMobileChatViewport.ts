@@ -40,9 +40,12 @@ export function useMobileChatViewport(): void {
       const update = () => {
         if (resettingScroll) return;
         root.dataset.aglitMobileChatViewport = "true";
+        // The shell is anchored at layout y=0. During native rotation the visual
+        // viewport can stay panned, so its bottom includes that top offset.
+        const visibleBottom = viewport.height + Math.max(0, viewport.offsetTop);
         root.style.setProperty(
           "--aglit-mobile-chat-viewport-height",
-          Math.round(viewport.height) + "px",
+          Math.round(visibleBottom) + "px",
         );
         resetOuterScroll();
         window.cancelAnimationFrame(frame);

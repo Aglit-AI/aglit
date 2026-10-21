@@ -1,0 +1,22 @@
+{
+  "$schema":"https://json-schema.org/draft/2020-12/schema",
+  "title":"Private native package publication owner",
+  "type":"object","additionalProperties":false,
+  "required":["kind","input","inputSha256","configPath","binding","ownerNonce","owner","createdAt"],
+  "properties":{
+    "kind":{"const":"aglit-native-package-publication-owner-v1"},
+    "input":{"type":"string","minLength":1,"maxLength":4096},
+    "inputSha256":{"type":"string","pattern":"^[a-f0-9]{64}$"},
+    "configPath":{"type":"string","minLength":1,"maxLength":4096},
+    "binding":{"$ref":"package-publication.schema.json#/$defs/binding"},
+    "ownerNonce":{"type":"string","pattern":"^[a-f0-9]{64}$"},
+    "owner":{"type":"object","additionalProperties":false,"required":["pid","birth"],"properties":{"pid":{"type":"integer","minimum":2},"birth":{"type":"string","minLength":1,"maxLength":96}}},
+    "createdAt":{"type":"integer","minimum":1}
+  },
+  "$defs":{"child":{"type":"object","additionalProperties":false,"required":["kind","ownerPid","nativeOwnerPid","nativeOwnerBirth","writerPid","writerBirth","platform","group"],"properties":{
+    "kind":{"const":"aglit-native-package-publication-child-v1"},
+    "ownerPid":{"type":"integer","minimum":2},"nativeOwnerPid":{"type":"integer","minimum":2},"nativeOwnerBirth":{"type":"string","minLength":1,"maxLength":96},
+    "writerPid":{"type":"integer","minimum":2},"writerBirth":{"type":"string","minLength":1,"maxLength":96},
+    "platform":{"enum":["darwin","win32"]},"group":{"type":["integer","null"],"minimum":2}
+  }}}
+}

@@ -94,6 +94,9 @@ if (process.env.AGLIT_GITHUB_RELEASE === '1' && process.env.AGLIT_GITHUB_RELEASE
   // Compiler caches and employee-bound control-plane schema inputs are not
   // customer runtime resources. Keep the generated client and tool schemas.
   for (const pattern of [
+    // Failed compiler staging remains diagnostic evidence, never runtime output.
+    '!dist-electron/desktop-app/_electron-tmp-*{,/**}',
+    '!dist-electron/desktop-app/_control-plane-tmp-*{,/**}',
     '!**/*.tsbuildinfo',
     '!**/schema/public-api.openapi.yaml',
     '!**/schema/pipeline-native-recovery-job.schema.json',
@@ -247,6 +250,9 @@ for (const pattern of [
 // These payloads cannot execute on macOS; retain all target-native dependencies.
 if (process.platform === 'darwin') {
   config.files.push(
+    // The Node SDK entry uses dist/ and its bundled schemas. Language-package
+    // sources and build/publishing commands are not desktop runtime inputs.
+    '!**/node_modules/@aglit-ai/sdk/{scripts,ruby}{,/**}',
     '!**/node_modules/gl/deps/linux{,-arm64}/**',
     '!**/node_modules/**/prebuilds/{linux,linuxmusl,win32}-*.node',
     '!**/node_modules/**/vendor/ripgrep/*-linux/**',

@@ -2,6 +2,7 @@
 """Read-only inspection of the actual installer and update ZIP. Never launch applications; only isolated native-handler contract methods run."""
 import base64
 import hashlib
+import contextlib
 import gzip
 import io
 import importlib.util
@@ -80,6 +81,8 @@ TARGET_PLATFORM = None
 ASAR_METADATA_OBSERVATIONS = []
 NPM_PROVENANCE = None
 CODEX_WINDOWS_PROVENANCE = None
+CODEX_MACOS_PROVENANCE = None
+SDK_PROVENANCE = None
 SOURCE_LOCK_BYTES = None
 SOURCE_PATCH_BYTES = None
 SOURCE_COMMIT = None
@@ -92,6 +95,7 @@ RENDERER_LITERAL_PROVENANCE = None
 SDK_SOURCE_BLOBS = None
 DOTNET_SOURCE_BLOBS = None
 PUBLIC_BYTE_RANGES = {}
+PORTABLE_GIT_PROVENANCE = None
 OWNED_SOURCE_PATHS = (
     'packages/desktop-app/api/src/services/tool/shared/tool-git.ts',
     'packages/desktop-app/api/src/remote-access-server.ts',
@@ -109,6 +113,11 @@ OWNED_SOURCE_PATHS = (
     'packages/types/src/social-links.ts',
     'packages/public-api/src/worker/team-access-catalog-shared.ts',
 ) + public_renderer.SOURCE_PATHS + public_sdk.SOURCE_PATHS + public_dotnet.SOURCE_PATHS
+SDK_SOURCE_PATHS = ('packages/sdk/LICENSE', 'packages/sdk/package.json')
+
+def owned_source_paths():
+    return tuple(dict.fromkeys(OWNED_SOURCE_PATHS + (SDK_SOURCE_PATHS if TARGET_PLATFORM == 'mac' else ())))
+
 PUBLIC_BYTE_PREFIXES = {}
 NATIVE_ELICITATION_CONTRACT = None
 
@@ -149,23 +158,25 @@ def read_source_input(raw, source):
         value = json.loads(raw, object_pairs_hook=unique)
         need(type(value) is dict and set(value) == {'kind', 'sourceCommit', 'lock', 'builderPatch', 'owned'} and
              value['kind'] == 'aglit-release-inspection-sources-v2' and value['sourceCommit'] == source and
-             type(value['owned']) is dict and set(value['owned']) == set(OWNED_SOURCE_PATHS), 'source-blob-proof')
+             type(value['owned']) is dict and set(value['owned']) == set(owned_source_paths()), 'source-blob-proof')
         def decode(text, maximum):
             need(type(text) is str and 0 < len(text) <= (maximum + 2) // 3 * 4, 'source-blob-proof')
             data = base64.b64decode(text, validate=True)
             need(0 < len(data) <= maximum and base64.b64encode(data).decode() == text, 'source-blob-proof')
             return data
         return decode(value['lock'], 4 * 1024**2), (decode(value['builderPatch'], 65536) if value['builderPatch'] is not None else None), {
-            name: decode(value['owned'][name], 2 * 1024**2) for name in OWNED_SOURCE_PATHS}
+            name: decode(value['owned'][name], 2 * 1024**2) for name in owned_source_paths()}
     except Exception:
         raise Rejected('source-blob-proof') from None
 
 
 def configure_source(source, lock_bytes=None, owned_blobs=None, builder_patch=None):
     """Bind npm proof to the actual release source, never the verifier's lock."""
-    global SDK_SOURCE_BLOBS, DOTNET_SOURCE_BLOBS, SOURCE_PATCH_BYTES, SOURCE_COMMIT, NPM_PROVENANCE, CODEX_WINDOWS_PROVENANCE, SOURCE_LOCK_BYTES, OWNED_SOURCE_PROVENANCE, API_ROUTE_PROVENANCE, TECHNICAL_LITERAL_PROVENANCE, RENDERER_LITERAL_PROVENANCE
+    global SOURCE_PATCH_BYTES, SOURCE_COMMIT, NPM_PROVENANCE, CODEX_WINDOWS_PROVENANCE, CODEX_MACOS_PROVENANCE, SDK_PROVENANCE, SOURCE_LOCK_BYTES, OWNED_SOURCE_PROVENANCE, API_ROUTE_PROVENANCE, TECHNICAL_LITERAL_PROVENANCE, RENDERER_LITERAL_PROVENANCE, SDK_SOURCE_BLOBS, DOTNET_SOURCE_BLOBS
     NPM_PROVENANCE = None
     CODEX_WINDOWS_PROVENANCE = None
+    CODEX_MACOS_PROVENANCE = None
+    SDK_PROVENANCE = None
     SOURCE_LOCK_BYTES = None
     OWNED_SOURCE_PROVENANCE = None
     API_ROUTE_PROVENANCE = None
@@ -183,10 +194,11 @@ def configure_source(source, lock_bytes=None, owned_blobs=None, builder_patch=No
         lock_bytes = release_source_blob(source, 'pnpm-lock.yaml', 4 * 1024**2)
         builder_patch = release_source_blob(source, 'patches/app-builder-lib@26.15.3.patch', 65536) if TARGET_PLATFORM == 'win' else None
         owned_blobs = {name: release_source_blob(source, name, 2 * 1024**2)
-                       for name in OWNED_SOURCE_PATHS}
+                       for name in owned_source_paths()}
     need(type(lock_bytes) is bytes and 0 < len(lock_bytes) <= 4 * 1024**2, 'source-lock-proof')
     try:
-        npm_provenance = public_npm.Provenance(lock_bytes)
+        npm_provenance = public_npm.Provenance(lock_bytes,
+            mac_native_source=public_vendor.macho_source_record if TARGET_PLATFORM == 'mac' else None)
     except Exception:
         raise Rejected('source-lock-proof') from None
     owned_provenance = None
@@ -225,6 +237,17 @@ def configure_source(source, lock_bytes=None, owned_blobs=None, builder_patch=No
                 source, {name: owned_blobs[name] for name in public_renderer.SOURCE_PATHS})
         except Exception:
             raise Rejected('source-renderer-literal-proof') from None
+    if TARGET_PLATFORM == 'mac':
+        try:
+            need(type(owned_blobs) is dict and all(name in owned_blobs for name in SDK_SOURCE_PATHS),
+                 'public-sdk-proof-unavailable')
+            spec = importlib.util.spec_from_file_location('release_public_sdk',
+                pathlib.Path(__file__).with_name('public_sdk_provenance.py'))
+            module = importlib.util.module_from_spec(spec)
+            spec.loader.exec_module(module)
+            SDK_PROVENANCE = module.Provenance(source, {name: owned_blobs[name] for name in SDK_SOURCE_PATHS})
+        except Exception:
+            raise Rejected('public-sdk-proof-unavailable') from None
     if owned_blobs is not None:
         need(all(name in owned_blobs and type(owned_blobs[name]) is bytes
                  and 0 < len(owned_blobs[name]) <= 2 * 1024**2
@@ -241,6 +264,89 @@ def configure_source(source, lock_bytes=None, owned_blobs=None, builder_patch=No
     OWNED_SOURCE_PROVENANCE = owned_provenance
 
 
+
+
+def inspect_codex_macos_entry(name, stream, length):
+    global CODEX_MACOS_PROVENANCE
+    logical = name.removeprefix('Aglit AI.app/')
+    root = 'Contents/Resources/app.asar.unpacked/node_modules/@openai/codex-darwin-arm64/'
+    if TARGET_PLATFORM != 'mac' or not logical.startswith(root):
+        return None
+    try:
+        if CODEX_MACOS_PROVENANCE is None:
+            spec = importlib.util.spec_from_file_location('release_public_codex_macos',
+                pathlib.Path(__file__).with_name('public_codex_macos_provenance.py'))
+            module = importlib.util.module_from_spec(spec)
+            spec.loader.exec_module(module)
+            CODEX_MACOS_PROVENANCE = module.Provenance(SOURCE_LOCK_BYTES)
+        if not CODEX_MACOS_PROVENANCE.applies(logical, TARGET_PLATFORM):
+            return None
+        need(count < MAX_ENTRIES and 0 < length <= MAX_FILE and total + length <= MAX_TOTAL,
+             'inspection-budget')
+        with tempfile.TemporaryFile() as saved:
+            digest, copied = hashlib.sha256(), 0
+            while chunk := stream.read(1024 * 1024):
+                copied += len(chunk)
+                need(copied <= length, 'entry-size')
+                saved.write(chunk)
+                digest.update(chunk)
+            need(copied == length, 'entry-size')
+            saved.seek(0)
+            prefix = CODEX_MACOS_PROVENANCE.admitted_prefix(logical, saved, length,
+                digest.hexdigest(), TARGET_PLATFORM, public_vendor.macho_prefix)
+            saved.seek(0)
+            result = scan_stream(saved, length, prefix)
+            need(result == digest.hexdigest(), 'entry-size')
+            PUBLIC_BYTE_PREFIXES[(name, length, result)] = prefix
+            return result
+    except Rejected:
+        raise
+    except Exception:
+        raise Rejected('public-codex-macos-proof-unavailable') from None
+
+def inspect_portable_git_entry(name, stream, length):
+    # Native qualification remains separate. Only exact source-proven email
+    # intervals in the three reviewed unchanged executables are classified here.
+    global PORTABLE_GIT_PROVENANCE
+    logical = name.removeprefix('Aglit AI.app/')
+    root = 'Contents/Resources/app.asar.unpacked/dist-electron/runtime/git/'
+    names = {root + leaf for leaf in ('bin/git', 'libexec/git-core/git-remote-http',
+                                     'libexec/git-core/git-remote-https')}
+    if TARGET_PLATFORM != 'mac' or logical not in names:
+        return None
+    need(0 < length <= 8 * 1024**2 and count < MAX_ENTRIES
+         and total + length <= MAX_TOTAL, 'inspection-budget')
+    body = stream.read(length + 1)
+    need(type(body) is bytes and len(body) == length, 'entry-size')
+    try:
+        if PORTABLE_GIT_PROVENANCE is None:
+            spec = importlib.util.spec_from_file_location('release_public_portable_git',
+                    pathlib.Path(__file__).with_name('public_portable_git_source_ranges.py'))
+            module = importlib.util.module_from_spec(spec)
+            spec.loader.exec_module(module)
+            PORTABLE_GIT_PROVENANCE = module.Provenance()
+        ranges = PORTABLE_GIT_PROVENANCE.ranges(logical, body, TARGET_PLATFORM)
+    except Exception:
+        raise Rejected('public-portable-git-source-proof') from None
+    # Every non-email rule sees the ORIGINAL bytes and all original encodings,
+    # including findings that cross an email interval. Only then classify the
+    # proven email spans; generic scanner and Windows behavior stay unchanged.
+    carry = b''
+    for start in range(0, length, 1024 * 1024):
+        window = carry + body[start:start + 1024 * 1024]
+        views = private_data_views(window)
+        for index, view in enumerate(views):
+            if any(view == previous for previous in views[:index]):
+                continue
+            for category, pattern in RULES:
+                if category != 'email-address':
+                    need(pattern.search(view) is None, category)
+        carry = window[-4096:]
+    digest = scan_stream(io.BytesIO(body), length, public_ranges=ranges)
+    if ranges:
+        PUBLIC_BYTE_RANGES[(name, length, digest)] = ranges
+    return digest
+
 def inspect_owned_entry(name, stream, length):
     # A Mac ZIP has the one fixed application root; native directory inspection
     # starts at Contents. Both resolve to the verifier's closed logical member.
@@ -249,6 +355,7 @@ def inspect_owned_entry(name, stream, length):
                     or TECHNICAL_LITERAL_PROVENANCE is not None and TECHNICAL_LITERAL_PROVENANCE.applies(logical, TARGET_PLATFORM)
                     or RENDERER_LITERAL_PROVENANCE is not None and RENDERER_LITERAL_PROVENANCE.applies(logical, TARGET_PLATFORM)
                     or NPM_PROVENANCE is not None and public_npm.copied_literal_member(logical, TARGET_PLATFORM)
+                    or SDK_PROVENANCE is not None and SDK_PROVENANCE.applies(logical, TARGET_PLATFORM)
                     or public_sdk.applies(logical, TARGET_PLATFORM))
     api_member = API_ROUTE_PROVENANCE is not None and API_ROUTE_PROVENANCE.applies(logical, TARGET_PLATFORM)
     if not fixed_member and not api_member:
@@ -257,6 +364,16 @@ def inspect_owned_entry(name, stream, length):
          'inspection-budget')
     body = stream.read(length + 1)
     need(type(body) is bytes and len(body) == length, 'entry-size')
+    if SDK_PROVENANCE is not None and SDK_PROVENANCE.applies(logical, TARGET_PLATFORM):
+        # SDK proofs classify email only; every other category sees original
+        # bytes in every representation before any email span is masked.
+        views = private_data_views(body)
+        for index, view in enumerate(views):
+            if any(view == earlier for earlier in views[:index]):
+                continue
+            for category, pattern in RULES:
+                if category != 'email-address':
+                    need(pattern.search(view) is None, category)
     ranges, matches = [], 0
     for category, pattern in RULES:
         if category not in ('email-address', 'private-key', 'developer-profile', 'access-token'):
@@ -276,6 +393,9 @@ def inspect_owned_entry(name, stream, length):
             if proof is None and RENDERER_LITERAL_PROVENANCE is not None:
                 proof = RENDERER_LITERAL_PROVENANCE.prove(logical, body, found.start(), found.end(),
                                                           category, TARGET_PLATFORM)
+            if proof is None and SDK_PROVENANCE is not None:
+                proof = SDK_PROVENANCE.prove(logical, body, found.start(), found.end(),
+                                              category, TARGET_PLATFORM)
             if proof is None and public_sdk.applies(logical, TARGET_PLATFORM):
                 try:
                     sdk_role = public_sdk.prove(logical, category, body, found.start(), found.end(),
@@ -332,35 +452,59 @@ def inspect_dotnet_entry(name, stream, length):
 
 
 def inspect_npm_entry(name, stream, length, force_public=False):
-    # Inspect normally first. Only a concrete string finding causes an upstream
-    # lookup. Record the same held bytes, then require complete member equality;
-    # a changed file retains its original rejection, never a name waiver.
-    class Recorded:
-        def __init__(self):
-            self.seen, self.digest = 0, hashlib.sha256()
-        def read(self, size=-1):
-            chunk = stream.read(size)
-            self.seen += len(chunk)
-            need(self.seen <= length, 'entry-size')
-            self.digest.update(chunk)
-            return chunk
-    held = Recorded()
-    reason = (public_name_reason(name) or 'unsupported-embedded-archive') if force_public else None
-    try:
-        digest = scan_stream(held, length)
-        if not force_public:
-            return digest
-    except Rejected as error:
-        if str(error) not in {category for category, _ in RULES}:
-            raise
-        reason = str(error)
-    while held.read(1024 * 1024):
-        pass
-    need(held.seen == length, 'entry-size')
-    digest = held.digest.hexdigest()
-    require_exact_public_file(name, length, digest, reason)
-    # scan_stream already counted the full logical entry against both budgets.
-    return digest
+    # A signed Mac member needs held bytes for exact public native-code
+    # comparison. Other platforms retain their ordinary full-member proof.
+    with (tempfile.TemporaryFile() if TARGET_PLATFORM == 'mac' else contextlib.nullcontext()) as saved:
+        class Recorded:
+            def __init__(self):
+                self.seen, self.digest = 0, hashlib.sha256()
+            def read(self, size=-1):
+                chunk = stream.read(size)
+                self.seen += len(chunk)
+                need(self.seen <= length, 'entry-size')
+                self.digest.update(chunk)
+                if TARGET_PLATFORM == 'mac':
+                    saved.write(chunk)
+                return chunk
+        held = Recorded()
+        reason = (public_name_reason(name) or 'unsupported-embedded-archive') if force_public else None
+        try:
+            digest = scan_stream(held, length)
+            if not force_public:
+                return digest
+        except Rejected as error:
+            if str(error) not in {category for category, _ in RULES}:
+                raise
+            reason = str(error)
+        while held.read(1024 * 1024):
+            pass
+        need(held.seen == length, 'entry-size')
+        digest = held.digest.hexdigest()
+        if TARGET_PLATFORM == 'mac':
+            # Prefer the existing complete public-member proof when unchanged.
+            try:
+                require_exact_public_file(name, length, digest, reason)
+                return digest
+            except Rejected as error:
+                if str(error) != reason:
+                    raise
+            saved.seek(0)
+            try:
+                prefix = NPM_PROVENANCE.prove_native_prefix(name, saved, length, digest,
+                    TARGET_PLATFORM, public_vendor.macho_prefix)
+            except public_npm.ProofUnavailable:
+                raise Rejected('public-npm-proof-unavailable') from None
+            if prefix is not None:
+                saved.seek(0)
+                # Charge the repeated verification to the existing budgets too;
+                # every actual Apple-signature byte still passes every rule.
+                result = scan_stream(saved, length, prefix)
+                need(result == digest, 'entry-size')
+                PUBLIC_BYTE_PREFIXES[(name, length, result)] = prefix
+                return result
+        require_exact_public_file(name, length, digest, reason)
+        # scan_stream already counted the full logical entry against both budgets.
+        return digest
 
 
 def require_exact_public_file(name, length, digest, reason):
@@ -641,12 +785,16 @@ def inspect_entry(name, stream, length, depth, asar_context=None):
     public_path(name)
     if TARGET_PLATFORM == 'win' and asar_context is not None and name == 'Aglit AI.exe':
         return asar_context['windows_electron'].capture(stream, length)
+    codex_macos_digest = inspect_codex_macos_entry(name, stream, length)
+    if codex_macos_digest is not None:
+        return codex_macos_digest
+    portable_git_digest = inspect_portable_git_entry(name, stream, length)
+    if portable_git_digest is not None:
+        return portable_git_digest
+
     component_digest = inspect_dotnet_entry(name, stream, length)
     if component_digest is not None:
         return component_digest
-    owned_digest = inspect_owned_entry(name, stream, length)
-    if owned_digest is not None:
-        return owned_digest
     if TARGET_PLATFORM == 'mac' and name.startswith('__MACOSX/') and posixpath.basename(name).startswith('._'):
         # A ditto sidecar such as ._app.asar is AppleDouble metadata, not ASAR.
         # Validate its native shape and scan every byte; no vendor exemption.
@@ -710,6 +858,11 @@ def inspect_entry(name, stream, length, depth, asar_context=None):
                 NPM_PROVENANCE is not None and public_npm.package_member(name) is not None):
             return inspect_npm_entry(name, stream, length, force_public=True)
         raise
+    # Partial literal proofs do not authorize an opaque/renamed container. The
+    # held prefix was replayed, so owned scanning still sees every original byte.
+    owned_digest = inspect_owned_entry(name, stream, length)
+    if owned_digest is not None:
+        return owned_digest
     if kind:
         need(depth < 5, 'archive-depth')
         with tempfile.TemporaryFile() as saved:
@@ -732,7 +885,8 @@ def inspect_entry(name, stream, length, depth, asar_context=None):
             if public_name_reason(name):
                 require_exact_public_file(name, length, digest, public_name_reason(name))
             return digest
-    if NPM_PROVENANCE is not None and public_npm.package_member(name) is not None:
+    if NPM_PROVENANCE is not None and (public_npm.package_member(name) is not None or
+            TARGET_PLATFORM == 'mac' and NPM_PROVENANCE.mac_native_member(name) is not None):
         return inspect_npm_entry(name, stream, length, force_public=bool(public_name_reason(name)))
     return scan_stream(stream, length)
 
@@ -836,8 +990,17 @@ def inspection_context():
     return {'archives': [], 'physical': {}, 'windows_electron': windows}
 
 
+def inspect_zip_metadata(body):
+    # Metadata is already bounded by the closed envelope's separate budgets.
+    # It is not another logical file and acquires no public-content exception.
+    for view in private_data_views(body):
+        reason = matches_private_data(view)
+        need(reason is None, reason)
+
+
 def inspect_zip(stream, depth=0):
-    public_zip_envelope.inspect(stream, need, max_file=MAX_FILE, max_entries=MAX_ENTRIES, max_total=MAX_TOTAL)
+    public_zip_envelope.inspect(stream, need, inspect_zip_metadata,
+                               max_file=MAX_FILE, max_entries=MAX_ENTRIES, max_total=MAX_TOTAL)
     inventory = {}
     context = inspection_context()
     try:
@@ -1058,7 +1221,21 @@ def main():
         marker = ('Aglit AI.app/Contents/Resources/' if platform == 'mac' else 'resources/') + 'customer-host-entry.json'
         with zipfile.ZipFile(zip_path) as archive:
             entry = json.loads(archive.read(marker))
-        need(entry.get('sourceCommit') == source and entry.get('version') == version and entry.get('kind') == 'aglit-customer-controller-entry-v1' and entry.get('hostUpdateProtocol') == 'warm-generation-v1' and 'buildFlavor' not in entry, 'fresh-host-source-binding')
+        if entry.get('kind') == 'aglit-customer-controller-entry-v2':
+            expected = {'kind': 'aglit-customer-controller-entry-v2',
+                        'runtimeMode': 'production', 'managedIdentity': False,
+                        'anywhereAccessDefault': False, 'guestActivationDefault': False,
+                        'modelExecution': 'guest', 'setupAuthentication': 'native-local-os-owner',
+                        'hostTaskRuntime': False, 'setupSource': 'official-vendor-image',
+                        'hostUpdateProtocol': 'warm-generation-v2'}
+            need(platform == 'mac' and set(entry) == set(expected) | {'sourceCommit', 'version'} and
+                 all(type(entry[key]) is type(value) and entry[key] == value
+                     for key, value in expected.items()) and
+                 entry.get('sourceCommit') == source and entry.get('version') == version,
+                 'fresh-host-source-binding')
+        else:
+            need(entry.get('sourceCommit') == source and entry.get('version') == version and entry.get('kind') == 'aglit-customer-controller-entry-v1' and entry.get('hostUpdateProtocol') == 'warm-generation-v1' and 'buildFlavor' not in entry, 'fresh-host-source-binding')
+        host_update_protocol = entry['hostUpdateProtocol']
     else:
         need(not any(name.endswith('/customer-host-entry.json') for name in inventory), 'desktop-package-binding')
         marker = ('Aglit AI.app/Contents/Resources/' if platform == 'mac' else 'resources/') + 'app.asar.unpacked/dist-electron/desktop-app/build-info.json'
@@ -1103,7 +1280,7 @@ def main():
     if package == 'host-app':
         # Legacy closed receipt parsers reject this field before download/apply.
         # The exact signed package marker above must advertise the same protocol.
-        receipt['hostUpdateProtocol'] = 'warm-generation-v1'
+        receipt['hostUpdateProtocol'] = host_update_protocol
     if platform == 'win':
         if allow_unsigned:
             receipt['windowsSigningPolicy'] = 'unsigned-user-accepted'

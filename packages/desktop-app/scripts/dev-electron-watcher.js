@@ -148,6 +148,13 @@ function runDevElectronWatcher(env, { strict = false } = {}) {
         if (closing) return;
         await buildStep([path.join(__dirname, script)], buildEnv);
       }
+      if (process.platform === 'darwin') {
+        if (closing) return;
+        await buildStep([path.join(__dirname, 'build-sdk-ipc-client.js')], {
+          ...buildEnv,
+          AGLIT_DEV_BUILD: '0',
+        });
+      }
       const runtimeNode = process.platform === 'win32' ? 'node.exe' : 'node';
       const runtimeDirectory = path.join(buildEnv.AGLIT_ELECTRON_DIST_DIR, 'runtime');
       fs.mkdirSync(runtimeDirectory, { recursive: true });

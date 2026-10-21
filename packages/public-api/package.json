@@ -4,6 +4,7 @@
   "description": "Public API endpoints for subdomain verification and tunnel management",
   "main": "dist/index.js",
   "types": "dist/index.d.ts",
+  "aglitPipeline": { "retryScripts": ["deploy:verify-production"] },
   "scripts": {
     "preinstall": "node ../../scripts/install/ensure-pnpm.js",
     "generate:enterprise-workspaces": "node scripts/generate-enterprise-workspace-bootstraps.mjs",
@@ -13,6 +14,7 @@
     "prepare-remote-access": "node scripts/copy-chat-dist.cjs",
     "prepare-remote-access:dev": "node scripts/copy-chat-dist.cjs --dev",
     "build": "node ../../scripts/deploy/with-heavy-deploy-lease.js --label public-api-build -- pnpm run build:raw",
+    "prebuild:raw": "node ../../scripts/deploy/package-build-dependencies.cjs",
     "build:raw": "pnpm --filter @aglit-ai/types run generate:interfaces && pnpm run build:prerequisites && pnpm run generate:enterprise-workspaces && pnpm run validate:generated-workspaces && pnpm run prepare-chat && pnpm run build:compile",
     "build:prerequisites": "node ../../scripts/deploy/verify-public-api-release-source.cjs && pnpm exec nx run @aglit-ai/public-api:build-prerequisites --outputStyle=static",
     "build:prerequisites:raw": "pnpm --filter @aglit-ai/types exec tsc && pnpm --filter @aglit-ai/pipeline-app run workspaces:enterprise:build && pnpm --filter @aglit-ai/pipeline-app run workspaces:aglit:build && pnpm --filter @aglit-ai/crypto run build && pnpm --dir ../public-api-client run build && pnpm --filter @aglit-ai/shared-ui run build:management && pnpm --filter @aglit-ai/pipeline-app run build:ui && pnpm --filter @aglit-ai/team-app run build:module",

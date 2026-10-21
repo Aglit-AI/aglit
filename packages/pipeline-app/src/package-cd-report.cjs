@@ -40,7 +40,7 @@ const phases = ['not-run', 'idle', 'building', 'ready', 'deploying', 'paused', '
 const name = /^[a-z0-9][a-z0-9-]{0,63}$/;
 const commit = /^[a-f0-9]{40}$/;
 const times = ['startedAt', 'completedAt', 'failedAt', 'checkedAt'];
-const fields = ['id', 'packageName', 'phase', 'completedStages', 'sourceCommit', 'deployedCommit', 'observedCommit', 'stage', 'stages', 'gateObservations', 'recoverySupported', 'recoveryVersion', 'recovery', 'mobileRelease', 'buildCurrentSource', 'buildCurrent', 'retainedFailure', ...times];
+const fields = ['id', 'packageName', 'phase', 'completedStages', 'sourceCommit', 'deployedCommit', 'observedCommit', 'stage', 'stages', 'gateObservations', 'recoverySupported', 'recoveryVersion', 'recovery', 'blocker', 'mobileRelease', 'buildCurrentSource', 'buildCurrent', 'retainedFailure', ...times];
 const closed = (value, keys) => value && typeof value === 'object' && !Array.isArray(value) && Object.keys(value).every(key => keys.includes(key));
 const timestamp = value => typeof value === 'string' && value.length <= 32 && /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,3})?Z$/.test(value) && Number.isFinite(Date.parse(value));
 const recoveryId = /^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/;
@@ -169,6 +169,14 @@ function parsePackageCdReport(text) {
             typeof candidate.build !== 'string' || candidate.build.length > 32 || !/^[1-9][0-9]*$/.test(candidate.build)) throw Error('Invalid mobile candidate identity');
       }
     }
+    if(target.blocker!==undefined){
+      const blocker=target.blocker;
+      if(!closed(blocker,['stage','reason'])||Object.keys(blocker).length!==2||typeof blocker.stage!=='string'||!name.test(blocker.stage)||
+        blocker.stage!=='build'&&!target.stages?.includes(blocker.stage)||!['command-failed','app-store-version-ahead','app-store-unavailable','store-rejected'].includes(blocker.reason)||
+        blocker.reason==='command-failed'&&(target.stage!==blocker.stage||!timestamp(target.failedAt))||
+        blocker.reason==='store-rejected'&&(target.packageName!=='@aglit-ai/mobile-app'||!target.mobileRelease?.candidate||blocker.stage!=='production')||
+        ['app-store-version-ahead','app-store-unavailable'].includes(blocker.reason)&&(target.packageName!=='@aglit-ai/mobile-app'||target.mobileRelease?.platform!=='ios'||!['build','production'].includes(blocker.stage)))throw Error('Invalid package CD blocker');
+    }
     for (const key of ['sourceCommit', 'deployedCommit', 'observedCommit']) if (target[key] !== undefined && (typeof target[key] !== 'string' || !commit.test(target[key]))) throw Error('Invalid package CD commit');
     if (target.stage !== undefined && (typeof target.stage !== 'string' || !name.test(target.stage))) throw Error('Invalid package CD stage');
     for (const key of times) if (target[key] !== undefined && !timestamp(target[key])) throw Error('Invalid package CD timestamp');
@@ -176,4 +184,116 @@ function parsePackageCdReport(text) {
   }
   return report;
 }
-module.exports = { packageCdBuildKey, parsePackageCdBuildRequest, parsePackageCdBuildStatus, parseRetainedFailure, packageCdRunner, packageCdRunnerToken, parsePackageCdRunnerReport, parsePackageCdRunnerGate, packageCdReportSources, parsePackageCdReport, parseMobileStoreObservations, packageCdGateKey, parsePackageCdGate, parsePackageCdGateChange, packageCdGateStages, packageCdRecoveryKey, parsePackageCdRecoveryRequest, parsePackageCdRecoveryStatus };
+// Generic execution packets are separate from the stable Package CD report wire.
+// References locate already-authorized records; they never authorize a runner.
+const pipelineIdentifier=/^(agle|eglit):[a-z0-9][a-z0-9-]{0,63}$/;
+const runStatuses=['queued','running','blocked','succeeded','paused','cancelled','superseded','unknown'];
+const attemptStatuses=['queued','running','blocked','succeeded','cancelled','unknown'];
+const exact=(value,keys)=>closed(value,keys)&&Object.keys(value).length===keys.length;
+const requirePipeline=(value,message)=>{if(!value)throw Error(message);};
+const pipelineInstant=value=>timestamp(value)&&Date.parse(value)>=0&&Date.parse(value)<=9999999999999;
+const pipelineOptionalInstant=value=>value===null||pipelineInstant(value);
+function parsePipelineJson(text) {
+  requirePipeline(typeof text==='string'&&new TextEncoder().encode(text).byteLength<=65536,'Bounded pipeline packet required');
+  const value=JSON.parse(text),stack=[],tokens=text.match(/"(?:[^"\\]|\\.)*"|[{}\[\]:,]/g)||[];
+  for(let i=0;i<tokens.length;i++){
+    const token=tokens[i];
+    if(token==='{')stack.push(new Set());else if(token==='[')stack.push(null);else if(token==='}'||token===']')stack.pop();
+    else if(token.startsWith('"')&&tokens[i+1]===':'){
+      const key=JSON.parse(token),keys=stack[stack.length-1];
+      requirePipeline(keys&&!keys.has(key),'Duplicate pipeline packet property');keys.add(key);
+    }
+  }
+  return value;
+}
+function parsePipelineRun(value) {
+  requirePipeline(exact(value,['id','pipelineId','sourceCommit','status','createdAt','startedAt','completedAt'])&&recoveryId.test(value.id||'')&&
+    pipelineIdentifier.test(value.pipelineId||'')&&commit.test(value.sourceCommit||'')&&runStatuses.includes(value.status)&&pipelineInstant(value.createdAt)&&
+    pipelineOptionalInstant(value.startedAt)&&pipelineOptionalInstant(value.completedAt),'Invalid pipeline run');
+  requirePipeline((value.startedAt===null||Date.parse(value.startedAt)>=Date.parse(value.createdAt))&&
+    (value.completedAt===null||Date.parse(value.completedAt)>=Date.parse(value.startedAt??value.createdAt))&&
+    (value.status!=='running'||value.startedAt!==null&&value.completedAt===null)&&
+    (value.status!=='queued'||value.startedAt===null&&value.completedAt===null)&&
+    (value.status!=='succeeded'||value.completedAt!==null),'Invalid pipeline run timestamps');
+  return value;
+}
+function parsePipelineStepAttempt(value) {
+  requirePipeline(exact(value,['id','runId','stepId','attempt','status','exitCode','signal','startedAt','completedAt','logRef'])&&
+    recoveryId.test(value.id||'')&&recoveryId.test(value.runId||'')&&name.test(value.stepId||'')&&Number.isSafeInteger(value.attempt)&&value.attempt>=1&&
+    attemptStatuses.includes(value.status)&&(value.exitCode===null||Number.isInteger(value.exitCode)&&value.exitCode>=-2147483648&&value.exitCode<=4294967295)&&
+    (value.signal===null||typeof value.signal==='string'&&/^SIG[A-Z0-9]{1,24}$/.test(value.signal))&&pipelineOptionalInstant(value.startedAt)&&pipelineOptionalInstant(value.completedAt)&&
+    (value.logRef===null||value.logRef===value.id),'Invalid pipeline step attempt');
+  requirePipeline((value.completedAt===null||value.startedAt===null||Date.parse(value.completedAt)>=Date.parse(value.startedAt))&&
+    !(value.exitCode!==null&&value.signal!==null)&&
+    (value.exitCode===null||value.completedAt!==null&&value.status===(value.exitCode===0?'succeeded':'blocked'))&&
+    (value.signal===null||value.completedAt!==null&&['blocked','cancelled'].includes(value.status))&&
+    (value.status!=='succeeded'||value.exitCode===0&&value.signal===null&&value.completedAt!==null)&&
+    (!['queued','running','unknown'].includes(value.status)||value.exitCode===null&&value.signal===null)&&
+    (value.status!=='running'||value.startedAt!==null&&value.completedAt===null)&&
+    (value.status!=='queued'||value.startedAt===null&&value.completedAt===null),'Unverified pipeline command result');
+  return value;
+}
+function parsePipelineExecution(value) {
+  requirePipeline(exact(value,['run','steps','attempts','attemptsTruncated'])&&typeof value.attemptsTruncated==='boolean'&&Array.isArray(value.steps)&&value.steps.length>=1&&value.steps.length<=17&&
+    Array.isArray(value.attempts)&&value.attempts.length<=128,'Invalid pipeline execution');
+  const run=parsePipelineRun(value.run),steps=new Set(),ids=new Set(),numbers=new Set();
+  for(const step of value.steps){
+    requirePipeline(closed(step,['id','script','name'])&&Object.hasOwn(step,'id')&&Object.hasOwn(step,'script')&&name.test(step.id||'')&&!steps.has(step.id)&&
+      typeof step.script==='string'&&step.script.length<=4096&&/^[a-z0-9][a-z0-9:-]*$/.test(step.script)&&
+      (step.name===undefined||typeof step.name==='string'&&step.name.length>=1&&step.name.length<=160),'Invalid pipeline step definition');
+    steps.add(step.id);
+  }
+  for(const item of value.attempts){
+    const attempt=parsePipelineStepAttempt(item),number=attempt.stepId+':'+attempt.attempt;
+    requirePipeline(attempt.runId===run.id&&steps.has(attempt.stepId)&&!ids.has(attempt.id)&&!numbers.has(number)&&
+      (attempt.startedAt===null||Date.parse(attempt.startedAt)>=Date.parse(run.createdAt)),'Pipeline attempt differs from its run');
+    ids.add(attempt.id);numbers.add(number);
+  }
+  return value;
+}
+function parsePipelineScope(runnerId,targetId) {
+  requirePipeline(['agle','eglit'].includes(runnerId)&&typeof targetId==='string'&&name.test(targetId),'Invalid pipeline runner scope');
+  if(runnerId==='eglit')requirePipeline(Object.hasOwn(packageCdRunner.targets,targetId),'Invalid Windows pipeline target scope');
+  return runnerId+':'+targetId;
+}
+function parsePipelineRunPacket(text) {
+  const value=parsePipelineJson(text);
+  requirePipeline(exact(value,['version','runnerId','targetId','execution','updatedAt'])&&value.version===1&&pipelineInstant(value.updatedAt),'Invalid pipeline run packet');
+  const pipelineId=parsePipelineScope(value.runnerId,value.targetId),execution=parsePipelineExecution(value.execution);
+  requirePipeline(execution.run.pipelineId===pipelineId&&Date.parse(value.updatedAt)>=Date.parse(execution.run.completedAt??execution.run.startedAt??execution.run.createdAt)&&
+    execution.attempts.every(attempt=>Date.parse(value.updatedAt)>=Date.parse(attempt.completedAt??attempt.startedAt??execution.run.createdAt)),'Pipeline packet identity or timestamp differs');
+  if(value.runnerId==='eglit')requirePipeline(execution.steps.every(step=>packageCdRunner.stages.includes(step.id)),'Invalid Windows pipeline step scope');
+  return value;
+}
+function parsePipelineRunIndex(value) {
+  requirePipeline(exact(value,['version','pipelineId','runId','sourceCommit','createdAt','startedAt','updatedAt'])&&value.version===1&&pipelineIdentifier.test(value.pipelineId||'')&&
+    recoveryId.test(value.runId||'')&&commit.test(value.sourceCommit||'')&&pipelineInstant(value.createdAt)&&pipelineOptionalInstant(value.startedAt)&&pipelineInstant(value.updatedAt)&&
+    (value.startedAt===null||Date.parse(value.startedAt)>=Date.parse(value.createdAt))&&Date.parse(value.updatedAt)>=Date.parse(value.startedAt??value.createdAt),'Invalid pipeline run index');
+  const [runnerId,targetId]=value.pipelineId.split(':');parsePipelineScope(runnerId,targetId);
+  return value;
+}
+function parsePipelineCurrent(value) {
+  requirePipeline(exact(value,['version','runnerId','targetId','runId','createdAt','updatedAt'])&&value.version===1&&recoveryId.test(value.runId||'')&&
+    pipelineInstant(value.createdAt)&&pipelineInstant(value.updatedAt)&&Date.parse(value.updatedAt)>=Date.parse(value.createdAt),'Invalid current pipeline run');
+  parsePipelineScope(value.runnerId,value.targetId);return value;
+}
+function parsePipelineLogPacket(text) {
+  const value=parsePipelineJson(text);
+  requirePipeline(exact(value,['version','runnerId','targetId','runId','stepAttemptId','sourceCommit','redactionVersion','updatedAt','chunks','complete','truncated'])&&
+    value.version===1&&value.redactionVersion===1&&recoveryId.test(value.runId||'')&&recoveryId.test(value.stepAttemptId||'')&&commit.test(value.sourceCommit||'')&&pipelineInstant(value.updatedAt)&&
+    Array.isArray(value.chunks)&&value.chunks.length<=256&&typeof value.complete==='boolean'&&typeof value.truncated==='boolean','Invalid pipeline log packet');
+  parsePipelineScope(value.runnerId,value.targetId);
+  let sequence=0;
+  for(const chunk of value.chunks){
+    requirePipeline(exact(chunk,['sequence','stream','text'])&&Number.isSafeInteger(chunk.sequence)&&chunk.sequence>=1&&chunk.sequence>sequence&&
+      (value.truncated||chunk.sequence===sequence+1)&&['stdout','stderr'].includes(chunk.stream)&&typeof chunk.text==='string'&&chunk.text.length<=4096,'Invalid pipeline log chunk');
+    sequence=chunk.sequence;
+  }
+  return value;
+}
+function pipelineRunKey(runId){requirePipeline(recoveryId.test(runId||''),'Invalid pipeline run key');return 'pipeline-run:'+runId;}
+function pipelineRunIndexKey(run){parsePipelineRun(run);return 'pipeline-run-index:'+run.pipelineId+':'+String(9999999999999-Date.parse(run.createdAt)).padStart(13,'0')+':'+run.id;}
+function pipelineCurrentKey(pipelineId){requirePipeline(pipelineIdentifier.test(pipelineId||''),'Invalid pipeline current key');return 'pipeline-current:'+pipelineId;}
+function pipelineLogKey(runId,attemptId){requirePipeline(recoveryId.test(runId||'')&&recoveryId.test(attemptId||''),'Invalid pipeline log key');return 'pipeline-log:'+runId+':'+attemptId;}
+
+module.exports = { parsePipelineRun, parsePipelineStepAttempt, parsePipelineExecution, parsePipelineRunPacket, parsePipelineRunIndex, parsePipelineCurrent, parsePipelineLogPacket, pipelineRunKey, pipelineRunIndexKey, pipelineCurrentKey, pipelineLogKey, packageCdBuildKey, parsePackageCdBuildRequest, parsePackageCdBuildStatus, parseRetainedFailure, packageCdRunner, packageCdRunnerToken, parsePackageCdRunnerReport, parsePackageCdRunnerGate, packageCdReportSources, parsePackageCdReport, parseMobileStoreObservations, packageCdGateKey, parsePackageCdGate, parsePackageCdGateChange, packageCdGateStages, packageCdRecoveryKey, parsePackageCdRecoveryRequest, parsePackageCdRecoveryStatus };

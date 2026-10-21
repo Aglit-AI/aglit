@@ -8,6 +8,7 @@ import base64
 import hashlib
 import json
 import re
+import sys
 import tarfile
 import tempfile
 import time
@@ -100,7 +101,10 @@ def copied_literal_member(member, platform, role=None):
     roles = ()
     if root is not None and member == root + 'dist-electron/desktop-app/electron/main.js':
         roles = ('dotenv-uri-format-example', 'undici-websocket-license-attribution')
-    elif (platform == 'win' and member == root +
+    elif (platform == 'mac' and member == root +
+          'dist-electron/desktop-app/standalone/mcp-stdio-server.bundle.js'):
+        roles = ('undici-websocket-license-attribution',)
+    elif (platform in ('mac', 'win') and member == root +
           'dist-electron/desktop-app/electron/customer-gemini-worker.js'):
         roles = ('systeminformation-package-author', 'undici-websocket-license-attribution',
                  'google-cloud-logging-bucket-add-group', 'google-cloud-logging-dataset-group',
@@ -121,7 +125,7 @@ class Provenance:
     MAX_MANIFEST = 64 * 1024
     MAX_ENCODED_SOURCE = 2 * 1024**2
 
-    def __init__(self, lock_bytes):
+    def __init__(self, lock_bytes, mac_native_source=None):
         require(type(lock_bytes) is bytes and 0 < len(lock_bytes) <= 4 * 1024**2)
         self.lock_sha256 = hashlib.sha256(lock_bytes).hexdigest()
         # Only the exact committed pnpm scalar+inline SHA512 resolution shape is
@@ -140,10 +144,58 @@ class Provenance:
             self.sources[key] = sri
         require(0 < len(self.sources) <= 20000)
         self.cache, self.fetches, self.fetched, self.expanded, self.entries = {}, 0, 0, 0, 0
+        require(mac_native_source is None or callable(mac_native_source))
+        self.mac_native_source = mac_native_source
+        self.native_signature_bytes = 0
         self.deadline = time.monotonic() + 900
         self.opener = urllib.request.build_opener(RegistryOnly())
 
     def _inventory(self, package, version):
+        try:
+            return self._load_inventory(package, version)
+        except Exception as error:
+            # Diagnostics cannot replace an exception, admit bytes or expose
+            # remote messages, artifact members, URLs or local traceback paths.
+            try:
+                known = (type(package) is str and type(version) is str and
+                         re.fullmatch(PACKAGE, package) is not None and
+                         len(version) <= 128 and re.fullmatch(VERSION, version) is not None and
+                         (package, version) in self.sources)
+                classes = {'ProofUnavailable', 'HTTPError', 'URLError', 'TimeoutError',
+                           'ConnectionError', 'ConnectionResetError', 'OSError', 'SSLError',
+                           'SSLCertVerificationError', 'ReadError', 'CompressionError',
+                           'EOFError', 'UnicodeDecodeError', 'ValueError', 'KeyError'}
+                def error_class(value):
+                    name = type(value).__name__
+                    return name if name in classes else 'Other'
+                line, trace = 0, error.__traceback__
+                while trace is not None:
+                    if trace.tb_frame.f_code is Provenance._load_inventory.__code__:
+                        line = trace.tb_lineno
+                    trace = trace.tb_next
+                status = getattr(error, 'code', None)
+                status = status if error_class(error) == 'HTTPError' and type(status) is int and 100 <= status <= 599 else None
+                cause = getattr(error, 'reason', None)
+                counter = lambda value: value if type(value) is int and 0 <= value <= 2**53 - 1 else 0
+                record = {
+                    'kind': 'aglit-public-npm-source-failure-v1',
+                    'package': package if known else None, 'version': version if known else None,
+                    'line': line, 'errorClass': error_class(error),
+                    'causeClass': error_class(cause) if isinstance(cause, BaseException) else None,
+                    'httpStatus': status, 'fetches': counter(self.fetches),
+                    'fetchedBytes': counter(self.fetched), 'expandedBytes': counter(self.expanded),
+                    'entries': counter(self.entries), 'deadlineExpired': time.monotonic() >= self.deadline,
+                }
+                encoded = json.dumps(record, separators=(',', ':'), allow_nan=False)
+                diagnostic = 'Public npm source failure: ' + encoded + '\n'
+                if len(diagnostic.encode('utf-8')) <= 1024:
+                    sys.stderr.write(diagnostic)
+                    sys.stderr.flush()
+            except Exception:
+                pass
+            raise
+
+    def _load_inventory(self, package, version):
         key = package, version
         if key in self.cache:
             return self.cache[key]
@@ -166,7 +218,7 @@ class Provenance:
                     saved.write(chunk)
             require('sha512-' + base64.b64encode(digest.digest()).decode() == self.sources[key])
             saved.seek(0)
-            files, directories, names, aliases = {}, set(), set(), []
+            files, directories, names, aliases, native_files = {}, set(), set(), [], {}
             manifest, archive_root, encoded_wasm = None, None, []
             with tarfile.open(fileobj=saved, mode='r:gz') as archive:
                 for entry in archive:
@@ -204,14 +256,35 @@ class Provenance:
                                     and re.fullmatch(r'dist/(?:dev|prod)/[A-Za-z0-9_-]{1,128}\.js', relative)
                                     and entry.size <= self.MAX_ENCODED_SOURCE)
                     captured = bytearray() if manifest_capture or wasm_capture else None
-                    with body:
-                        while chunk := body.read(1024 * 1024):
-                            seen += len(chunk)
-                            require(seen <= entry.size and time.monotonic() < self.deadline)
-                            member_sha256.update(chunk)
-                            if captured is not None:
-                                captured.extend(chunk)
-                    require(seen == entry.size)
+                    native_saved = None
+                    try:
+                        with body:
+                            while chunk := body.read(1024 * 1024):
+                                if (seen == 0 and not redundant and self.mac_native_source is not None
+                                        and chunk[:4] in (b'\xcf\xfa\xed\xfe', b'\xca\xfe\xba\xbe')):
+                                    native_saved = tempfile.TemporaryFile()
+                                seen += len(chunk)
+                                require(seen <= entry.size and time.monotonic() < self.deadline)
+                                member_sha256.update(chunk)
+                                if captured is not None:
+                                    captured.extend(chunk)
+                                if native_saved is not None:
+                                    native_saved.write(chunk)
+                        require(seen == entry.size)
+                        if native_saved is not None:
+                            native_saved.seek(0)
+                            try:
+                                native = self.mac_native_source(native_saved, seen,
+                                                                member_sha256.hexdigest())
+                            except Exception:
+                                native = None
+                            if native is not None:
+                                self.native_signature_bytes += len(native['originalSignatureBytes'])
+                                require(self.native_signature_bytes <= 128 * 1024**2)
+                                native_files[relative] = native
+                    finally:
+                        if native_saved is not None:
+                            native_saved.close()
                     if redundant:
                         aliases.append((relative, (seen, member_sha256.hexdigest())))
                         require(len(aliases) <= 1024)
@@ -244,7 +317,8 @@ class Provenance:
                   'integrity': self.sources[key], 'archiveBytes': size,
                   'archiveSha256': archive_sha256.hexdigest(),
                   'files': files, 'directories': directories, 'packageJson': manifest,
-                  'archiveRoot': archive_root, 'encodedWasm': encoded_wasm}
+                  'archiveRoot': archive_root, 'encodedWasm': encoded_wasm,
+                  'nativeFiles': native_files}
         self.cache[key] = result
         return result
 
@@ -330,6 +404,47 @@ class Provenance:
                     return proof
         return None
 
+    def mac_native_member(self, name):
+        # The sole copied Framework has one exact source member; no directory
+        # or package family confers public-byte proof.
+        logical = name.removeprefix('Aglit AI.app/')
+        if logical == 'Contents/Frameworks/libvips-cpp.8.18.3.dylib':
+            return '@img/sharp-libvips-darwin-arm64', 'lib/libvips-cpp.8.18.3.dylib'
+        return package_member(name)
+
+    def prove_native_prefix(self, name, stream, length, sha256, platform, normalizer):
+        if platform != 'mac' or self.mac_native_source is None:
+            return None
+        require(type(length) is int and 0 < length <= self.MAX_MEMBER and
+                type(sha256) is str and re.fullmatch('[a-f0-9]{64}', sha256)
+                and callable(normalizer))
+        member = self.mac_native_member(name)
+        if member is None:
+            return None
+        package, relative = member
+        for key in sorted(self.sources):
+            if key[0] != package:
+                continue
+            try:
+                source = self._inventory(*key)
+            except Exception:
+                raise ProofUnavailable('public-npm-proof-unavailable') from None
+            row = source['nativeFiles'].get(relative)
+            if row is None:
+                continue
+            # Metadata is usable only for the same complete public member.
+            require(source['files'].get(relative) ==
+                    (row['sourceBytes'], row['sourceSha256']))
+            try:
+                stream.seek(0)
+                digest, prefix = normalizer(stream, length, row,
+                    original_signature_bytes=row['originalSignatureBytes'])
+            except Exception:
+                continue
+            if digest == row['codePrefixSha256'] and prefix == row['codePrefixBytes']:
+                return prefix
+        return None
+
     def prove_renderer_public_wasm(self, member, body, start, end, category, platform):
         root = {'mac': 'Contents/Resources/app.asar.unpacked/',
                 'win': 'resources/app.asar.unpacked/'}.get(platform)
@@ -413,12 +528,14 @@ class Provenance:
             return renderer
         if (not copied_literal_member(member, platform)
                 or category not in ('email-address', 'private-key') or type(body) is not bytes
+
                 or not 0 < len(body) <= 64 * 1024**2
                 or type(start) is not int or type(end) is not int
                 or not 0 <= start < end <= len(body)):
             return None
         for role, expected_category, package, version, relative, size, digest, context, match in _COPIED_LITERALS:
             if category != expected_category or not copied_literal_member(member, platform, role):
+
                 continue
             offset = context.index(match)
             at = start - offset

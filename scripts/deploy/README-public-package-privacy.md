@@ -11,6 +11,15 @@ closed local/central/end records, supported metadata and complete compressed
 stream consumption with matching sizes and CRCs. Unreferenced records, gaps,
 trailing bytes and extra compressed streams reject. The same hook runs for
 native guest archive privacy inspection; it grants no vendor or content waiver.
+The original fixed headers, descriptors and every admitted free extra field
+(including NTFS/Unix timestamps, IDs and ZIP64 values) also undergo the existing
+raw, decoded and UTF16 privacy rules. Structural validity alone cannot admit
+private bytes in metadata. Canonical member names retain the existing path and
+exact public-source admission; the Unicode path extra must equal that same name.
+Metadata has its existing envelope budgets and does not consume an additional
+logical-file count. Partial authored literal proofs run only after prefix/magic
+admission; a recognized renamed container cannot bypass it through an eligible
+main, renderer or worker filename. Exact whole-file public authority is unchanged.
 
 Inspect the bytes actually selected for release, including ASAR entries,
 unpacked files, installer extras and blockmaps. The
@@ -20,6 +29,15 @@ addresses, environment files, private account/profile stores, internal device
 registries and workspace/team configuration files. Public vendor bytes require
 the existing immutable provenance proof; a vendor filename grants no exemption.
 Matches and surrounding private data must never appear in diagnostics.
+After repeated opaque upstream-proof failures, the npm source loader emits at
+most one bounded failure record at its failing load boundary. It contains only
+an exact selected-lock package/version (or null), an internal helper line,
+whitelisted error classes, numeric HTTP status/counters and a deadline flag.
+No exception text, URL, response, artifact member, match or local path is emitted.
+Guardian, publisher and native-guest caller accept the closed record only with the original
+`public-npm-proof-unavailable` failure, reserialize known fields and retain
+closed failure; unknown, additional or malformed stderr remains rejected.
+Logging never changes source lookup, cache, SRI, limits, privacy or admission.
 
 Nested generic ZIP and tar containers, including compressed tar, reject unless
 their complete immutable public-vendor or npm-member bytes are independently
@@ -215,6 +233,18 @@ roles through an explicit member-to-role map. Their names do not grant Mac-platf
 scope. Each occurrence still requires its unchanged hash-pinned packet, actual
 release source expression and complete compiled context. Other roles and findings
 in either member reject.
+
+The four separately measured Mac ASAR-unpacked members use the same fixed role
+limits through explicit Mac entries: `customer-mac-guest-worker.js`,
+`customer-mac-model-admission.js` and `runtime-supervisor.js` admit only those
+eight existing roles; `runtime-generation-supervisor.js` additionally selects
+the existing `public-tiktok-link` role. All four remain under the exact
+`Contents/Resources/app.asar.unpacked/dist-electron/desktop-app/electron/`
+prefix. Only that exact Mac runtime-generation member also selects the existing
+complete declared API-route proof. No other worker or customer module is added.
+Every source-expression, complete context, packet hash and original finding-span
+requirement remains unchanged; these member observations do not qualify the
+complete release artifact.
 
 The fixed owned-source and technical roles may also prove their own source-derived
 API module: each reviewed `packages/desktop-app/api/src/<path>.ts` rule maps only

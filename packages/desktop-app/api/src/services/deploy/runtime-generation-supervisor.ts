@@ -48,10 +48,8 @@ import { getRemoteInfraConfig } from '../../config/remote-config';
 import { getFetch } from '../../utils/fetch';
 import { PathManager } from '../../utils/path-manager';
 import { selectDeployCanaryAgentFromManagedResources } from '../../utils/mcp-deploy-canary-policy';
-import {
-  getManagedResourcesSnapshot,
-  getManagedWorkspaceDeviceAssignments,
-} from '../workspace/workspace-service';
+import { getManagedResourcesSnapshot } from '../workspace/workspace-service';
+import { resolveKeyBoundEmployeeScope } from '../devices/employee-device-scope';
 import { isProviderCliCommand } from '../../utils/provider-cli-process';
 import { configureRemoteAccessServerTimeouts } from '../../utils/remote-access-server-timeouts';
 import { TryCloudflareTunnelProvider } from '../remote/tunnel-providers/try-cloudflare-tunnel-provider';
@@ -2422,7 +2420,8 @@ export class RuntimeGenerationSupervisor {
         getSelectedRuntime: () => {
           const generation = this.getActiveGeneration();
           if (this.isClosing || !generation || generation.status !== 'ready' || !this.isGenerationRoutable(generation) || !isRuntimeExecutionReady(generation.lastHealth)) return null;
-          const source = generation.runtimeReleasePath ? generation.runtimeBuildInfo?.gitCommit : getDesktopBuildInfo()?.gitCommit;
+          const source = generation.runtimeReleasePath ? generation.runtimeBuildInfo?.gitCommit :
+            (process.platform === 'darwin' ? generation.publicUpdateBuild?.sourceCommit : undefined) ?? getDesktopBuildInfo()?.gitCommit;
           return source && /^[a-f0-9]{40}$/.test(source) ? Object.freeze({ generationId: generation.id, source }) : null;
         },
         acquireRuntimeWorker: () => this.acquireCustomerRuntimeWorker(),
@@ -2480,6 +2479,67 @@ export class RuntimeGenerationSupervisor {
     return options[key];
   }
 
+  private async holdCustomerPublicNativeWorker(generation: RuntimeGeneration): Promise<{
+    root: string; source: string; files: Array<{ path: string; sha256: string; bytes: number }>;
+    assertCurrent(): void; close(): void;
+  }> {
+    // A selected generation ID or its persisted build claims are not admission.
+    // Only the actual signed Mac bundle may authorize its held worker manifest.
+    const expected = generation.publicUpdateBuild && { ...generation.publicUpdateBuild };
+    if (process.platform !== 'darwin' || !expected || generation.runtimeReleasePath || generation.developmentEntryPath ||
+      !generation.appPath.endsWith('.app') || generation.appPath === this.appPath ||
+      Object.keys(expected).sort().join(',') !== 'archiveSha256,fingerprint,sourceCommit,version' ||
+      !/^[a-f0-9]{40}$/.test(expected.sourceCommit) || !/^[a-f0-9]{64}$/.test(expected.fingerprint) ||
+      !/^[a-f0-9]{64}$/.test(expected.archiveSha256) || !/^\d+\.\d+\.\d+$/.test(expected.version)) {
+      throw new Error('Selected public native worker admission required');
+    }
+    const root = path.join(generation.appPath, 'Contents', 'Resources', 'app.asar.unpacked');
+    const manifest = path.join(root, 'dist-electron', 'desktop-app', 'build-info.json');
+    const appStat = fs.lstatSync(generation.appPath), rootStat = fs.lstatSync(root), before = fs.lstatSync(manifest);
+    const directory = (file: string, initial: fs.Stats) => {
+      const current = fs.lstatSync(file);
+      if (!initial.isDirectory() || initial.isSymbolicLink() || !current.isDirectory() || current.isSymbolicLink() ||
+        ![0, process.getuid!()].includes(initial.uid) || (initial.mode & 0o022) ||
+        current.dev !== initial.dev || current.ino !== initial.ino || current.uid !== initial.uid || current.mode !== initial.mode ||
+        fs.realpathSync(file) !== file) throw new Error('Public native worker root changed');
+    };
+    if (!before.isFile() || before.isSymbolicLink() || before.nlink !== 1 || before.size < 1 || before.size > 8 * 1024 * 1024 ||
+      ![0, process.getuid!()].includes(before.uid) || (before.mode & 0o022) || fs.realpathSync(manifest) !== manifest) {
+      throw new Error('Held public native worker manifest required');
+    }
+    const descriptor = fs.openSync(manifest, fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW);
+    const stamp = (stat: fs.Stats) => [stat.dev, stat.ino, stat.uid, stat.gid, stat.mode, stat.nlink, stat.size, stat.mtimeMs, stat.ctimeMs].join(':');
+    let closed = false;
+    const close = () => { if (!closed) { closed = true; fs.closeSync(descriptor); } };
+    const assertCurrent = () => {
+      if (closed) throw new Error('Public native worker manifest is closed');
+      directory(generation.appPath, appStat); directory(root, rootStat);
+      if (stamp(fs.fstatSync(descriptor)) !== stamp(before) || stamp(fs.lstatSync(manifest)) !== stamp(before) ||
+        fs.realpathSync(manifest) !== manifest) throw new Error('Public native worker manifest changed');
+    };
+    try {
+      assertCurrent(); const bytes = fs.readFileSync(descriptor); assertCurrent();
+      if (bytes.length !== before.size) throw new Error('Public native worker manifest is incomplete');
+      const info = JSON.parse(bytes.toString('utf8'));
+      // Verification is asynchronous and bounded, leaving serving API/Codex owners running.
+      await new Promise<void>((resolve, reject) => {
+        execFile('/usr/bin/codesign', ['--verify', '--deep', '--strict', '-R',
+          '=identifier "ai.aglit.desktop" and anchor apple generic and certificate leaf[subject.OU] = "8DVJD3J343"', generation.appPath],
+        { timeout: 30000, maxBuffer: 262144 }, error => error ? reject(new Error('Public native worker publisher verification failed')) : resolve());
+      });
+      assertCurrent();
+      if (!info || info.dirty !== false || info.gitCommit !== expected.sourceCommit || info.version !== expected.version ||
+        info.fingerprint !== expected.fingerprint || !Array.isArray(info.files)) throw new Error('Public native worker identity differs');
+      const files = ['electron/customer-mac-guest-worker.js', 'electron/customer-gemini-worker.js'].map(relative => {
+        const rows = info.files.filter((file: { path?: unknown }) => file?.path === relative), row = rows[0];
+        if (rows.length !== 1 || !/^[a-f0-9]{64}$/.test(row.sha256) || !Number.isSafeInteger(row.bytes) ||
+          row.bytes < 1 || row.bytes > 64 * 1024 * 1024) throw new Error('Closed public native worker record required');
+        return Object.freeze({ path: relative, sha256: row.sha256 as string, bytes: row.bytes as number });
+      });
+      return { root, source: expected.sourceCommit, files, assertCurrent, close };
+    } catch (error) { close(); throw error; }
+  }
+
   private async acquireCustomerRuntimeWorker(): Promise<CustomerGuestRuntimeWorkerLease> {
     if (this.isClosing || this.isStandby || !this.options.customerGuestServiceFactory) throw new Error('Customer runtime owner unavailable');
     const generation = this.getActiveGeneration();
@@ -2503,6 +2563,12 @@ export class RuntimeGenerationSupervisor {
       childRecord = verified.manifest.files.find((file: { path: string }) => file.path === `dist-electron/desktop-app/${childRelative}`);
       rootCustody = await holdRuntimeCustody(root, PathManager.getUserDataPath());
       assertRootCurrent = () => rootCustody!.assertCurrent();
+    } else if (generation.appPath !== this.appPath && generation.publicUpdateBuild && process.platform === 'darwin') {
+      const native = await this.holdCustomerPublicNativeWorker(generation);
+      rootCustody = native; root = native.root; source = native.source;
+      record = native.files.find(file => file.path === relative);
+      childRecord = native.files.find(file => file.path === childRelative);
+      assertRootCurrent = () => native.assertCurrent();
     } else {
       // The first worker is admitted by the immutable manifest of this executing
       // native controller. Do not trust a later named app's mutable manifest.
@@ -2523,6 +2589,7 @@ export class RuntimeGenerationSupervisor {
     let heldChild: { file: string; assertCurrent(): void; close(): void } | undefined;
     let held: { workerExports: Record<string, unknown>; assertCurrent(): void; close(): void } | undefined;
     try {
+      if (this.isClosing || this.isStandby || this.getActiveGeneration() !== generation) throw new Error('Selected worker changed during admission');
       if (!source || !/^[a-f0-9]{40}$/.test(source) || !record || !childRecord) throw new Error('Selected release has no admitted customer worker');
       heldChild = holdCustomerGuestWorkerFile({ file: path.join(root, 'dist-electron/desktop-app', childRelative), record: childRecord, assertRootCurrent });
       held = loadHeldCustomerGuestWorker({ file: path.join(root, 'dist-electron/desktop-app', relative), record, assertRootCurrent });
@@ -2911,7 +2978,14 @@ export class RuntimeGenerationSupervisor {
     if (!this.options.developmentEntryPath) await this.reapUntrackedAglitAppRoots('startup');
 
     if (this.options.autostartGeneration !== false && !this.getActiveGeneration()) {
-      await this.ensureActiveGeneration('startup');
+      if (this.options.developmentEntryPath) {
+        // The launcher owns the current immutable build. A retired checkout can
+        // remain the historical recovery seed after its executable is gone.
+        // Admit this explicit Dev build through the normal validated handoff.
+        await this.replaceDevelopmentGeneration(this.options.developmentEntryPath);
+      } else {
+        await this.ensureActiveGeneration('startup');
+      }
       if (this.options.developmentEntryPath && !this.getActiveGeneration()) {
         throw new Error('Development generation failed initial readiness');
       }
@@ -3006,7 +3080,9 @@ export class RuntimeGenerationSupervisor {
             if (!isCurrentOwner()) throw new Error('SDK reconciliation lost its healthy active generation owner');
           };
           await reconcileLocalSdkConfigForGeneration(active.id, active.appPath,
-            this.options.stableMainPort ?? this.stableRemotePort, assertCurrentOwner);
+            this.options.stableMainPort ?? this.stableRemotePort, assertCurrentOwner, {
+              developmentEntryPath: this.options.developmentEntryPath ? active.developmentEntryPath : undefined,
+            });
         })
         .catch(error => {
           console.warn('[DeploySupervisor] Active generation monitor failed:', error);
@@ -3761,7 +3837,10 @@ export class RuntimeGenerationSupervisor {
       publishLocalSdkConfigForGeneration(
         generation.id,
         generation.appPath,
-        this.options.stableMainPort ?? this.stableRemotePort
+        this.options.stableMainPort ?? this.stableRemotePort,
+        {
+          developmentEntryPath: this.options.developmentEntryPath ? generation.developmentEntryPath : undefined,
+        }
       );
     } catch (error) {
       console.warn(
@@ -3874,10 +3953,14 @@ export class RuntimeGenerationSupervisor {
     const runtimeRoot = productionRuntime?.root || (developmentEntryPath
       ? process.env.AGLIT_RUNTIME_ROOT || resolveRuntimeRootForAppPath(appPath)
       : resolveRuntimeRootForAppPath(appPath));
-    const bundledPackageResourcesRoot = resolveBundledPackageResourcesRootForAppPath(
-      appPath,
-      productionRuntime ? resolveRuntimeRootForAppPath(appPath) : runtimeRoot
-    );
+    const developmentPackageResourcesRoot = developmentEntryPath && this.options.developmentEntryPath
+      ? generationEnvironment.AGLIT_BUNDLED_PACKAGE_RESOURCES_ROOT?.trim() : undefined;
+    const bundledPackageResourcesRoot = developmentPackageResourcesRoot
+      ? path.resolve(developmentPackageResourcesRoot)
+      : resolveBundledPackageResourcesRootForAppPath(
+          appPath,
+          productionRuntime ? resolveRuntimeRootForAppPath(appPath) : runtimeRoot
+        );
     const externalEntry = productionRuntime?.root || developmentEntryPath;
     const args = externalEntry
       ? [executablePath, externalEntry]
@@ -3997,8 +4080,8 @@ export class RuntimeGenerationSupervisor {
         AGLIT_ALLOW_MULTIPLE_INSTANCES: '1',
         AGLIT_MANAGED_APP_PATH: appPath,
         AGLIT_RUNTIME_ROOT: runtimeRoot,
-        // Never inherit the supervisor's immutable-generation workspace path. Each child must
-        // resolve code-backed workspace agents/tasks from the same app bundle it is executing.
+        // Source Dev shares its explicit package root with the controller. Packaged children
+        // always resolve code-backed workspace resources from their own immutable bundle.
         AGLIT_BUNDLED_PACKAGE_RESOURCES_ROOT: bundledPackageResourcesRoot,
         AGLIT_RUNTIME_SUPERVISOR_HOST: this.host === '0.0.0.0' ? '127.0.0.1' : this.host,
         AGLIT_RUNTIME_SUPERVISOR_PORT: String(this.stableRemotePort),
@@ -5627,6 +5710,16 @@ if renameatx_np(AT_FDCWD, left, AT_FDCWD, right, RENAME_SWAP) != 0:
 
       const customerGuest = this.getCustomerGuestService();
       let verifiedOrdinaryDefault = false;
+      let managedScope: Awaited<ReturnType<typeof resolveKeyBoundEmployeeScope>> = null;
+      const assertManagedCanaryScope = async () => {
+        if (!managedScope) return;
+        const current = await resolveKeyBoundEmployeeScope(this.storageManager, managedScope.deviceId);
+        if (getManagedRemoteAccessDeviceId() !== managedScope.deviceId ||
+            !current || current.deviceId !== managedScope.deviceId ||
+            current.workspaceId !== managedScope.workspaceId || current.agentId !== managedScope.agentId) {
+          throw new Error('Managed canary employee selection changed during verification');
+        }
+      };
       if (customerGuest) {
         const selectedAgent = await customerGuest.resolveCanaryAgent();
         if (agentId && agentId !== selectedAgent) throw new Error('Customer canary agent differs from sealed installation selection');
@@ -5656,29 +5749,25 @@ if renameatx_np(AT_FDCWD, left, AT_FDCWD, right, RENAME_SWAP) != 0:
         // Code-owned workspace resources are authoritative. The canary is launched below with
         // an explicit read-only agent config, so it must not require a duplicate mutable agent
         // record merely to select a visible managed employee.
-        const snapshot = await getManagedResourcesSnapshot(this.storageManager);
         const localDeviceId = getManagedRemoteAccessDeviceId();
         if (!localDeviceId) {
           throw new Error('Managed device identity is required for deployment MCP verification');
         }
-        const workspaceIds = [...new Set(snapshot.agents.map(entry => entry.source.workspaceId))];
-        const assignments = (
-          await Promise.all(
-            workspaceIds.map(workspaceId =>
-              getManagedWorkspaceDeviceAssignments(this.storageManager, workspaceId)
-            )
-          )
-        ).flat();
-        const localAgentIds = new Set(
-          assignments
-            .filter(assignment => assignment.primaryLaptopDeviceId === localDeviceId)
-            .map(assignment => assignment.agentId)
+        const scope = await resolveKeyBoundEmployeeScope(this.storageManager, localDeviceId);
+        if (!scope) {
+          throw new Error('Unique key-bound employee is required for deployment MCP verification');
+        }
+        managedScope = scope;
+        const snapshot = await getManagedResourcesSnapshot(this.storageManager, { readOnly: true });
+        agentId = selectDeployCanaryAgentFromManagedResources(
+          snapshot.agents.filter(entry => entry.source.workspaceId === scope.workspaceId),
+          new Set([scope.agentId])
         );
-        agentId = selectDeployCanaryAgentFromManagedResources(snapshot.agents, localAgentIds);
         await assertTargetGeneration();
       }
       if (agentId === 'root-agent' && !verifiedOrdinaryDefault)
         throw new Error('Deployment verification cannot use root agent');
+      await assertManagedCanaryScope();
 
       const child = spawn(
         nodePath,
@@ -5830,6 +5919,7 @@ if renameatx_np(AT_FDCWD, left, AT_FDCWD, right, RENAME_SWAP) != 0:
           );
         }
         await assertTargetGeneration();
+        await assertManagedCanaryScope();
         if (customerGuest && await customerGuest.resolveCanaryAgent() !== agentId) {
           throw new Error('Customer canary installation selection changed during verification');
         }

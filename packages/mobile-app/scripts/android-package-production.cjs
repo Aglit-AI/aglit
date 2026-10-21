@@ -45,7 +45,7 @@ function productionBaseline(track, code) {
   if (previous===code) hold('production-state');
   return previous;
 }
-async function json(response) {
+async function json(response, committing=false) {
   need(response.body, 'Play response is unavailable');
   const reader=response.body.getReader(), chunks=[]; let size=0;
   try {
@@ -54,7 +54,7 @@ async function json(response) {
   let value; try { value=JSON.parse(Buffer.concat(chunks).toString('utf8')); } catch { throw Error('Play response is unavailable'); }
   if (!response.ok) {
     const reasons=value?.error?.details?.map(detail=>detail?.reason) || [], message=String(value?.error?.message || '');
-    const holdReason=reasons.includes('CHANGES_ALREADY_IN_REVIEW') ? 'existing-review' :
+    const holdReason=committing && response.status===400 && value?.error?.status==='FAILED_PRECONDITION' && reasons.includes('CHANGES_ALREADY_IN_REVIEW') ? 'existing-review' :
       /Changes cannot be sent for review automatically|changesNotSentForReview to true/i.test(message) ? 'console-required' : 'provider-unavailable';
     throw Object.assign(Error('Play production continuation is held: '+holdReason+'; preserve its original edit and artifact'), {holdReason});
   }
@@ -84,7 +84,7 @@ async function continueProduction(input) {
       !git(sourceRoot,['status','--porcelain','--untracked-files=no']) && await custody.digestArtifact(built.artifact)===built.sha256, 'Saved Android source or AAB changed; preserve the original upload');
     const pkg=JSON.parse(fs.readFileSync(path.join(sourceRoot,'packages/mobile-app/package.json'),'utf8'));
     need(pkg.name==='@aglit-ai/mobile-app', 'Android package identity changed');
-    require('../../../scripts/deploy/mobile-release-version.cjs').assertRecordedVersion(sourceRoot,built.source,built.version,{continuous:process.env.AGLIT_PACKAGE_CD_SOURCE_COMMIT===undefined?undefined:true});
+    require('../../../scripts/deploy/mobile-release-version.cjs').assertRecordedVersion(sourceRoot,built.source,built.version,{continuous:process.env.AGLIT_PACKAGE_CD_SOURCE_COMMIT===undefined?undefined:true,platform:'android'});
   };
   await verify();
   need(require('./android-package-identity.cjs').readAndroidIdentity(built.artifact).version===built.version,'Saved AAB native version differs');
@@ -97,13 +97,14 @@ async function continueProduction(input) {
     record=JSON.parse(expected.bytes);
     need(record && Object.keys(record).sort().join(',')==='binding,createdAt,editId,productionVersionCode,reason,state,updatedAt,version,versionCode' && record.version===1 && JSON.stringify(record.binding)===JSON.stringify(binding) &&
       states.includes(record.state) && Number.isSafeInteger(record.createdAt) && record.createdAt>0 && Number.isSafeInteger(record.updatedAt) && record.updatedAt>=record.createdAt && record.updatedAt<=Date.now(), 'Original Android production checkpoint differs');
-    need(record.state==='submitted' && typeof record.editId==='string' && /^[A-Za-z0-9_-]{1,200}$/.test(record.editId) && typeof record.versionCode==='string' && versionCode(Number(record.versionCode))===record.versionCode && record.reason===null,
+    need((record.state==='submitted' && record.reason===null || record.state==='attention' && record.reason==='existing-review') && typeof record.editId==='string' && /^[A-Za-z0-9_-]{1,200}$/.test(record.editId) && typeof record.versionCode==='string' && versionCode(Number(record.versionCode))===record.versionCode,
       'Android production outcome is unresolved; inspect its original edit without replay');
     need(record.productionVersionCode===null || (typeof record.productionVersionCode==='string' && versionCode(Number(record.productionVersionCode))===record.productionVersionCode && Number(record.productionVersionCode)<Number(record.versionCode)), 'Original Android production baseline differs');
-    return {versionCode:record.versionCode,reviewState:'submitted'};
+    if(record.state==='submitted')return {versionCode:record.versionCode,reviewState:'submitted'};
+  } else {
+    record={version:1,binding,state:'creating-edit',editId:null,versionCode:null,productionVersionCode:null,reason:null,createdAt:Date.now(),updatedAt:Date.now()};
+    exclusive(file,JSON.stringify(record)+'\n'); expected=custody.read(file);
   }
-  record={version:1,binding,state:'creating-edit',editId:null,versionCode:null,productionVersionCode:null,reason:null,createdAt:Date.now(),updatedAt:Date.now()};
-  exclusive(file,JSON.stringify(record)+'\n'); expected=custody.read(file);
   function save(next) {
     const current=custody.read(file);
     need(current && current.stamp===expected.stamp && current.bytes.equals(expected.bytes),'Original Android production checkpoint changed');
@@ -114,26 +115,48 @@ async function continueProduction(input) {
     fs.renameSync(temporary,file); syncDirectory(built.directory); record=updated; expected=custody.read(file);
   }
   const base='https://androidpublisher.googleapis.com/androidpublisher/v3/applications/'+app;
-  const api=async(suffix,options={})=>json(await fetch(base+suffix,{...options,headers:{Authorization:'Bearer '+accessToken,'Content-Type':'application/json','Cache-Control':'no-store'},redirect:'error',credentials:'omit',cache:'no-store',signal:AbortSignal.timeout(20000)}));
-  try {
-    const edit=await api('/edits',{method:'POST',body:'{}'});
-    need(typeof edit?.id==='string' && /^[A-Za-z0-9_-]{1,200}$/.test(edit.id),'Play edit identity is unavailable');
-    save({state:'inspecting',editId:edit.id});
-    const editPath='/edits/'+edit.id, code=bundleCode(await api(editPath+'/bundles'),built.sha256);
-    need(exactTrack(await api(editPath+'/tracks/internal'),'internal',code),'Exact uploaded AAB is not in the completed internal track');
-    // The edit snapshots current deployed state. A later external commit or
-    // Console change invalidates it, so it cannot overwrite that newer state.
-    const previous=productionBaseline(await api(editPath+'/tracks/production'),code);
-    await verify(); save({state:'assigning-track',versionCode:code,productionVersionCode:previous});
-    await api(editPath+'/tracks/production',{method:'PUT',body:JSON.stringify({releases:[{name:'v'+built.version+' ('+code+')',status:'completed',versionCodes:[code]}]})});
+  const api=async(suffix,options={})=>json(await fetch(base+suffix,{...options,headers:{Authorization:'Bearer '+accessToken,'Content-Type':'application/json','Cache-Control':'no-store'},redirect:'error',credentials:'omit',cache:'no-store',signal:AbortSignal.timeout(20000)}),options.method==='POST' && suffix.endsWith(':commit?changesInReviewBehavior=ERROR_IF_IN_REVIEW'));
+  const resuming=record.state==='attention' && record.reason==='existing-review';
+  let editPath,code;
+  if(resuming){
+    editPath='/edits/'+record.editId;code=record.versionCode;
+    const validEdit=async()=>{
+      const edit=await api(editPath),expiry=edit?.expiryTimeSeconds;
+      need(edit?.id===record.editId && typeof expiry==='string' && /^[1-9][0-9]{0,15}$/.test(expiry) && Number.isSafeInteger(Number(expiry)) && Number(expiry)>Math.floor(Date.now()/1000)+30,
+        'Original Play edit is expired or unavailable; preserve its original checkpoint');
+    };
+    // ERROR_IF_IN_REVIEW leaves this edit valid. A Console change or another
+    // committed edit invalidates it, protecting the retained production baseline.
+    // Read failures leave the known no-commit checkpoint untouched for a recheck.
+    await validEdit();
+    need(bundleCode(await api(editPath+'/bundles'),built.sha256)===code && exactTrack(await api(editPath+'/tracks/internal'),'internal',code),
+      'Original Play internal artifact differs; preserve its original edit');
     const production=await api(editPath+'/tracks/production');
-    need(exactTrack(production,'production',code) && production.releases.length===1 && production.releases[0].versionCodes.length===1 && bundleCode(await api(editPath+'/bundles'),built.sha256)===code,'Play production edit differs from the verified AAB');
-    await verify(); save({state:'committing'});
+    need(exactTrack(production,'production',code) && production.releases.length===1 && production.releases[0].versionCodes.length===1,
+      'Original Play production edit differs; preserve its retained baseline');
+    await verify();await validEdit();
+  }
+  try {
+    if(!resuming){
+      const edit=await api('/edits',{method:'POST',body:'{}'});
+      need(typeof edit?.id==='string' && /^[A-Za-z0-9_-]{1,200}$/.test(edit.id),'Play edit identity is unavailable');
+      save({state:'inspecting',editId:edit.id});
+      editPath='/edits/'+edit.id;code=bundleCode(await api(editPath+'/bundles'),built.sha256);
+      need(exactTrack(await api(editPath+'/tracks/internal'),'internal',code),'Exact uploaded AAB is not in the completed internal track');
+      // A later external commit or Console change invalidates this edit.
+      const previous=productionBaseline(await api(editPath+'/tracks/production'),code);
+      await verify(); save({state:'assigning-track',versionCode:code,productionVersionCode:previous});
+      await api(editPath+'/tracks/production',{method:'PUT',body:JSON.stringify({releases:[{name:'v'+built.version+' ('+code+')',status:'completed',versionCodes:[code]}]})});
+      const production=await api(editPath+'/tracks/production');
+      need(exactTrack(production,'production',code) && production.releases.length===1 && production.releases[0].versionCodes.length===1 && bundleCode(await api(editPath+'/bundles'),built.sha256)===code,'Play production edit differs from the verified AAB');
+      await verify();
+    }
+    save({state:'committing',reason:null});
     // The default cancels an existing review. Explicitly preserve that review;
     // a Console-only submission requirement is a hold, never a fallback upload.
     const committed=await api(editPath+':commit?changesInReviewBehavior=ERROR_IF_IN_REVIEW',{method:'POST'});
-    need(committed?.id===edit.id,'Play production commit is unconfirmed; preserve its original edit');
-    save({state:'submitted'});
+    need(committed?.id===record.editId,'Play production commit is unconfirmed; preserve its original edit');
+    save({state:'submitted',reason:null});
     return {versionCode:code,reviewState:'submitted'};
   } catch (error) {
     save({state:'attention',reason:error.holdReason || 'unconfirmed'});

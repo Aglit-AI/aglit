@@ -79,8 +79,8 @@ public sealed class AglitEmployeeReadonlyImage:IDisposable {
 }
 function Open-ManagedEmployeeReadonlyImageProjection($source,$native,$custody,$retirement,[string]$backup,[string]$sid){
  Initialize-ManagedEmployeeReadonlyImage
- $copy=Read-ManagedEmployeeJson (Join-Path $backup 'whole-image-copy-complete.json') $sid 0 $source.imageCopyProofSha256
- $critical=Read-ManagedEmployeeJson (Join-Path $backup 'critical-state-proof.json') $sid 0 $source.criticalProofSha256
+ $copy=Read-ManagedEmployeeJson (Join-Path $backup 'whole-image-copy-complete.json') $sid 0 $source.imageCopyProofSha256 -RetainedRecoveryMetadata
+ $critical=Read-ManagedEmployeeJson (Join-Path $backup 'critical-state-proof.json') $sid 0 $source.criticalProofSha256 -RetainedRecoveryMetadata
  Assert-ManagedEmployeeNeed ($custody.kind -ceq 'aglit-standard-offline-custody-plan-v1' -and $custody.sourceReadOnly -eq $true)
  Assert-ManagedEmployeeNeed ($retirement.kind -ceq 'aglit-iris-verified-private-image-normal-retirement-complete-v1' -and $copy.kind -ceq 'aglit-iris-private-standard-whole-image-custody-complete-v1' -and $critical.kind -ceq 'aglit-iris-offline-critical-state-custody-v1')
  foreach($proof in @($copy,$retirement)){Assert-ManagedEmployeeNeed ($proof.runtimeSid -ceq $sid -and $proof.physicalUuid -ieq $custody.physicalUuid -and $proof.deviceId -ceq $native.deviceId -and $proof.vmId -ceq $native.originalVmId)}

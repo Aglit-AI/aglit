@@ -3,8 +3,8 @@
 // packaging still decides factory qualification, publisher and runtime admission.
 const fs=require('node:fs'),path=require('node:path'),crypto=require('node:crypto');
 const {execFileSync}=require('node:child_process');
-const schema=require('./package-cd-host-mac.schema.json');
-const required=schema.properties.inputs.required,allowed=Object.keys(schema.properties.inputs.properties);
+const schema=require('./cd-native-inputs.schema.json');
+const vendorSchema=require('./cd-native-inputs-v2.schema.json');
 const digest=bytes=>crypto.createHash('sha256').update(bytes).digest('hex');
 const fail=()=>{throw Error('Mac Host qualified build inputs are unavailable or changed');};
 const stamp=s=>[s.dev,s.ino,s.uid,s.gid,s.mode,s.nlink,s.size,s.mtimeNs,s.ctimeNs].join(':');
@@ -31,8 +31,9 @@ function bytes(file,maximum=262144,minimum=1,privateFile=false){
 }
 function closed(value,names){if(!value||typeof value!=='object'||Array.isArray(value)||Object.keys(value).some(k=>!names.includes(k)))fail();}
 function parse(raw){
- const value=JSON.parse(raw);closed(value,schema.required);
- if(Object.keys(value).length!==schema.required.length||value.kind!==schema.properties.kind.const||typeof value.notaryProfile!=='string'||!new RegExp(schema.properties.notaryProfile.pattern).test(value.notaryProfile))fail();
+ const value=JSON.parse(raw),selected=value?.kind===vendorSchema.properties.kind.const?vendorSchema:schema;
+ const required=selected.properties.inputs.required,allowed=Object.keys(selected.properties.inputs.properties);closed(value,selected.required);
+ if(Object.keys(value).length!==selected.required.length||value.kind!==selected.properties.kind.const||selected===vendorSchema&&value.setupSource!==selected.properties.setupSource.const||typeof value.notaryProfile!=='string'||!new RegExp(selected.properties.notaryProfile.pattern).test(value.notaryProfile))fail();
  closed(value.inputs,allowed);if(required.some(name=>!Object.hasOwn(value.inputs,name)))fail();
  for(const pin of Object.values(value.inputs)){closed(pin,['path','sha256']);if(Object.keys(pin).length!==2||typeof pin.path!=='string'||pin.path.length>4096||!path.isAbsolute(pin.path)||path.resolve(pin.path)!==pin.path||/[\x00-\x1f\x7f]/.test(pin.path)||typeof pin.sha256!=='string'||!/^[a-f0-9]{64}$/.test(pin.sha256))fail();}
  return value;
@@ -54,7 +55,7 @@ async function admit(target){
  const archive=value.inputs.AGLIT_CUSTOMER_MAC_GUEST_ARCHIVE;
  if(archive&&(baseline.bytes>2*1024**3||archive.sha256!==baseline.sha256||fs.lstatSync(archive.path).size!==baseline.bytes))fail();
  if(!bytes(target.nativeBuildInput,65536,1,true).equals(raw))fail();
- return{identity,environment:Object.fromEntries([...Object.entries(value.inputs).map(([key,pin])=>[key,pin.path]),['APPLE_NOTARY_PROFILE',value.notaryProfile],['CSC_NAME','Aglit AI, Inc. (8DVJD3J343)']]),async verify(){const current=await admit(target);if(current.identity!==identity)fail();}};
+ return{identity,environment:Object.fromEntries([...Object.entries(value.inputs).map(([key,pin])=>[key,pin.path]),...(value.setupSource?[['AGLIT_CUSTOMER_SETUP_SOURCE',value.setupSource]]:[]),['APPLE_NOTARY_PROFILE',value.notaryProfile],['CSC_NAME','Aglit AI, Inc. (8DVJD3J343)']]),async verify(){const current=await admit(target);if(current.identity!==identity)fail();}};
 }
 function buildEnvironment(base,admission){
  const env={...base};for(const key of Object.keys(env))if(key.startsWith('AGLIT_CUSTOMER_')||['APPLE_NOTARY_PROFILE','CSC_NAME','CSC_LINK','CSC_KEY_PASSWORD','CSC_INSTALLER_LINK','CSC_INSTALLER_KEY_PASSWORD','WIN_CSC_LINK','WIN_CSC_KEY_PASSWORD','NODE_OPTIONS','NODE_PATH'].includes(key))delete env[key];
@@ -77,13 +78,15 @@ async function dependencies({source,revision,stateDirectory,run,environment}){
  }
  for(const name of ['user.npmrc','global.npmrc']){const file=path.join(tools,name);try{fs.writeFileSync(file,'',{flag:'wx',mode:0o600});}catch(error){if(error.code!=='EEXIST')throw error;}if(bytes(file,1,0).length!==0)fail();}
  Object.assign(env,{XDG_CONFIG_HOME:path.join(tools,'config'),XDG_CACHE_HOME:path.join(tools,'cache'),XDG_DATA_HOME:path.join(tools,'data'),XDG_STATE_HOME:path.join(tools,'state'),NPM_CONFIG_USERCONFIG:path.join(tools,'user.npmrc'),NPM_CONFIG_GLOBALCONFIG:path.join(tools,'global.npmrc'),NPM_CONFIG_CACHE:path.join(tools,'npm-cache'),npm_config_manage_package_manager_versions:'false',CI:'1',AGLIT_LOW_RESOURCE_NICE:'19'});
- const pm=require('../../../scripts/deploy/native-package-manager.cjs').nativePackageManager('pnpm');
+ const nativePnpm=require('../../../scripts/deploy/bootstrap-host-mac-pnpm.cjs');let pm;
+ const queued=(directory,args,childEnv)=>{if(pm)nativePnpm.select(tools);return run(process.execPath,[path.join(source,'scripts/deploy/with-heavy-deploy-lease.js'),'--label','package-cd-host-mac','--',process.execPath,path.join(source,'scripts/dev/low-resource-run.js'),'--',...args],{cwd:directory,env:childEnv,stdio:'inherit',shell:false});};
+ await queued(tools,[process.execPath,path.join(source,'scripts/deploy/bootstrap-host-mac-pnpm.cjs'),'--source',source,'--revision',revision,'--tools',tools],nativePnpm.resourceEnvironment(env));
+ pm=nativePnpm.select(tools);env.PATH=path.dirname(pm.executable)+path.delimiter+(env.PATH||'');
  const version=execFileSync(pm.executable,[...pm.args,'--version'],{cwd:tools,env,encoding:'utf8',stdio:['ignore','pipe','ignore'],timeout:20000}).trim();
  if(JSON.parse(fs.readFileSync(path.join(source,'package.json'))).packageManager!=='pnpm@'+version)fail();
- const queued=(directory,args,childEnv)=>run(process.execPath,[path.join(source,'scripts/deploy/with-heavy-deploy-lease.js'),'--label','package-cd-host-mac','--',process.execPath,path.join(source,'scripts/dev/low-resource-run.js'),'--',...args],{cwd:directory,env:childEnv,stdio:'inherit',shell:false});
  // Selected controllers contain source only. Provision the sole parser into
  // protected state before deriving the frozen Host graph; never borrow modules.
- const dependencyRoot=await require('./package-cd-host-yaml.cjs').provision({source,revision,tools,environment:env,queued,packageManager:pm});
+ const dependencyRoot=await require('./cd-native-yaml.cjs').provision({source,revision,tools,environment:env,queued,packageManager:pm});
  const plan=planner.planHostDependencies(source,revision,dependencyRoot);plan.prepare();
  await queued(plan.directory,[pm.executable,...pm.args,'install','--prod=false','--frozen-lockfile','--ignore-scripts','--node-linker=isolated','--package-import-method=clone','--os','darwin','--cpu','arm64','--store-dir',path.join(tools,'store'),'--reporter','append-only'],env);
  plan.verify();plan.link();plan.verifyLink();
@@ -93,6 +96,6 @@ async function dependencies({source,revision,stateDirectory,run,environment}){
  // checksums. It does not run package lifecycle hooks or launch Electron.
  await queued(source,[process.execPath,path.join(electron,'install.js')],{...env,electron_config_cache:path.join(tools,'electron-cache'),ELECTRON_INSTALL_PLATFORM:'darwin',ELECTRON_INSTALL_ARCH:'arm64'});
  plan.verify();plan.verifyLink();
- return{...env,electron_config_cache:path.join(tools,'electron-cache'),ELECTRON_BUILDER_CACHE:path.join(tools,'builder-cache')};
+ return{environment:{...env,electron_config_cache:path.join(tools,'electron-cache'),ELECTRON_BUILDER_CACHE:path.join(tools,'builder-cache')},verify(){nativePnpm.select(tools);}};
 }
 module.exports={applicable,setting,parse,admit,buildEnvironment,dependencies};

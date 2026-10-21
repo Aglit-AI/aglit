@@ -806,6 +806,13 @@
       "sourceMember": "python/Lib/encodings/zlib_codec.py"
     },
     {
+      "bytes": 1822182,
+      "member": "resources/python-standalone/python/Lib/ensurepip/_bundled/pip-24.3.1-py3-none-any.whl",
+      "sha256": "3790624780082365f47549d032f3770eeb2b1e8bd1f7b2e02dace1afa361b4ed",
+      "source": "python-windows-3.12.8-20241205",
+      "sourceMember": "python/Lib/ensurepip/_bundled/pip-24.3.1-py3-none-any.whl"
+    },
+    {
       "bytes": 7488,
       "member": "resources/python-standalone/python/Lib/getopt.py",
       "sha256": "0ce875700c8798193b8e2748f7a27fc542cc4d525a1e6fc403767450ec92be99",

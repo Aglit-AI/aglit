@@ -612,25 +612,25 @@ export class LocalMacGuestController {
     }
   }
 
-  async stop(vmId?: string): Promise<LocalMacGuestStatus> {
+  async stop(vmId?: string,intent?:'user-stop'): Promise<LocalMacGuestStatus> {
     const activeVmId = this.status.vmId;
     if (vmId !== undefined && vmId !== activeVmId)
       throw new Error('VM does not match the active guest');
     if (this.stopping) return this.stopping;
-    const stopping = this.stopActive(activeVmId);
+    const stopping = this.stopActive(activeVmId,intent);
     this.stopping = stopping;
     try { return await stopping; }
     finally { if (this.stopping === stopping) this.stopping = null; }
   }
 
-  private async stopActive(activeVmId?: string): Promise<LocalMacGuestStatus> {
+  private async stopActive(activeVmId?: string,intent?:'user-stop'): Promise<LocalMacGuestStatus> {
     if(this.activation)closeManagedViewerAuthorization(this.activation);this.viewerAuthorized=false;
     this.generation += 1;
     this.cancellation?.abort();
     this.token?.fill(0); this.token = null;
     if (this.pending) await this.pending.catch(() => undefined);
     let cleanupError: unknown;
-    try { await this.cleanup(); } catch (error) { cleanupError = error; }
+    try { await this.cleanup(intent); } catch (error) { cleanupError = error; }
     if (activeVmId && this.guestProcess) {
       try {
         runTart(['stop', activeVmId], this.tartExecutable);
@@ -645,7 +645,7 @@ export class LocalMacGuestController {
     return this.getStatus();
   }
 
-  private async cleanup(): Promise<void> {
+  private async cleanup(intent?:'user-stop'): Promise<void> {
     this.token?.fill(0); this.token = null;
     if (this.authorizationTimer) clearInterval(this.authorizationTimer);
     this.authorizationTimer = null;
@@ -669,7 +669,7 @@ export class LocalMacGuestController {
     if (this.socketDirectory) fs.rmSync(this.socketDirectory, { recursive: true, force: true });
     this.socketDirectory = null;
     this.token?.fill(0); this.token = null;
-    await activation?.close();
+    await activation?.close(intent);
     if (this.cleanupActivation === activation) this.cleanupActivation = null;
   }
 }

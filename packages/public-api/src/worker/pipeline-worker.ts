@@ -1,9 +1,12 @@
 import type { KVNamespace } from '@cloudflare/workers-types';
-import { packageCdRunner, packageCdReportSources, parsePackageCdReport, parsePackageCdRunnerReport, parsePackageCdGate, parsePackageCdGateChange, packageCdGateKey, packageCdGateStages } from '../../../pipeline-app/src/package-cd-report.cjs';
-import { readPackageCdRunnerReport } from './pipeline-package-cd-auth';
+import { packageCdRunner, packageCdReportSources, parsePackageCdReport, parsePackageCdRunnerReport, parsePackageCdGate, parsePackageCdGateChange, packageCdGateKey, packageCdGateStages, parsePipelineRunPacket, parsePipelineLogPacket, pipelineRunKey, pipelineLogKey } from '../../../pipeline-app/src/package-cd-report.cjs';
+import { readPackageCdRunnerJson, readPackageCdRunnerReport } from './pipeline-package-cd-auth';
+import { parsePackagePublicationRequest } from '../../../../scripts/deploy/package-publication.cjs';
 import { readPackageCdBuilds, requestPackageCdBuild } from './pipeline-package-cd-build';
 import { readEglitPackageCdRecovery, readPackageCdRecoveries, requestPackageCdRecovery } from './pipeline-package-cd-recovery';
 import {parseStoreReviewNote} from './pipeline-mobile-stores';
+import { readPipelineModel, readPipelineRuns, readPipelineRun, readPipelineLogs, publishPipelineRun, publishPipelineLogs, pipelineScope } from './pipeline-read-model';
+import { pipelineArchiveScope, validatePipelineArchiveCursor } from './pipeline-archived-history';
 import { canonicalPipelinePagePath } from './pipeline-catalog';
 import { pipelineRunnerScope } from './pipeline-runner-auth';
 import { isPipelineOperator } from './pipeline-access';
@@ -54,6 +57,41 @@ function renderPipelinePage(c:Context){
 pipelineApp.use('*',async(c,next)=>{const url=new URL(c.req.url);if(c.req.method==='GET'&&url.hostname==='pipelines.aglit.ai'&&url.pathname!=='/pipeline'&&isPipelinePageRequest(url))return renderPipelinePage(c);return next();});
 pipelineApp.get('/pipeline/login', c => renderStandaloneSignIn(c,'Pipelines','/'));
 pipelineApp.get('/pipeline',renderPipelinePage);
+function pipelineKv(c: Context) {
+  return (c.env as PipelineEnv & {SCOPED_REMOTE_DEVICES?: KVNamespace}).SCOPED_REMOTE_DEVICES;
+}
+pipelineApp.get('/api/pipeline/pipelines', async c => {
+  if (new URL(c.req.url).search) return c.json({error: 'Invalid pipeline query'}, 400);
+  const kv = pipelineKv(c); if (!kv) return c.json({error: 'Pipeline status storage unavailable'}, 503);
+  try { return c.json(await readPipelineModel(kv)); } catch { return c.json({error: 'Pipeline status storage unavailable'}, 503); }
+});
+pipelineApp.get('/api/pipeline/runs', async c => {
+  const query = new URL(c.req.url).searchParams, pipelineId = query.get('pipelineId'), cursor = query.get('cursor'), requestedLimit = query.get('limit'), limit = requestedLimit === null ? 25 : Number(requestedLimit);
+  if ([...query.keys()].some(key => !['pipelineId', 'cursor', 'limit'].includes(key)) || query.getAll('pipelineId').length !== 1 || query.getAll('cursor').length > 1 || query.getAll('limit').length > 1 || requestedLimit !== null && !/^[1-9][0-9]{0,2}$/.test(requestedLimit) || !Number.isSafeInteger(limit) || limit < 1 || limit > 100 || !pipelineId || cursor !== null && (!cursor.length || cursor.length > 2048 || /[\u0000-\u0020\u007f]/.test(cursor))) return c.json({error: 'Invalid run query'}, 400);
+  try { pipelineScope(pipelineId); } catch { return c.json({error: 'Invalid pipeline scope'}, 400); }
+  const kv = pipelineKv(c); if (!kv) return c.json({error: 'Pipeline history storage unavailable'}, 503);
+  try { return c.json(await readPipelineRuns(kv, pipelineId, cursor ?? undefined, limit)); } catch { return c.json({error: 'Pipeline history storage unavailable'}, 503); }
+});
+pipelineApp.get('/api/pipeline/runs/:runId', async c => {
+  if (new URL(c.req.url).search) return c.json({error: 'Invalid run query'}, 400);
+  try { pipelineRunKey(c.req.param('runId')); } catch { return c.json({error: 'Invalid run'}, 400); }
+  const kv = pipelineKv(c); if (!kv) return c.json({error: 'Pipeline history storage unavailable'}, 503);
+  try { const run = await readPipelineRun(kv, c.req.param('runId')); return run ? c.json(run) : c.json({error: 'Run unavailable'}, 404); } catch { return c.json({error: 'Pipeline history storage unavailable'}, 503); }
+});
+pipelineApp.get('/api/pipeline/runs/:runId/steps/:attemptId/logs', async c => {
+  const query = new URL(c.req.url).searchParams, value = query.get('after'), after = value === null ? 0 : Number(value);
+  if ([...query.keys()].some(key => key !== 'after') || query.getAll('after').length > 1 || value !== null && !/^(?:0|[1-9][0-9]*)$/.test(value) || !Number.isSafeInteger(after) || after < 0) return c.json({error: 'Invalid log cursor'}, 400);
+  try { pipelineLogKey(c.req.param('runId'), c.req.param('attemptId')); } catch { return c.json({error: 'Invalid log scope'}, 400); }
+  const kv = pipelineKv(c); if (!kv) return c.json({error: 'Pipeline log storage unavailable'}, 503);
+  try { return c.json(await readPipelineLogs(kv, c.req.param('runId'), c.req.param('attemptId'), after)); } catch { return c.json({error: 'Pipeline log storage unavailable'}, 503); }
+});
+pipelineApp.get('/api/pipeline/archived-history', c => {
+  const query = new URL(c.req.url).searchParams, packageName = query.get('packageName'), cursor = query.get('cursor');
+  if ([...query.keys()].some(key => !['packageName', 'cursor'].includes(key)) || query.getAll('packageName').length !== 1 || query.getAll('cursor').length > 1) return c.json({error: 'Invalid archive scope'}, 400);
+  try { pipelineArchiveScope(packageName); validatePipelineArchiveCursor(cursor ?? undefined); }
+  catch { return c.json({error: 'Invalid archive scope'}, 400); }
+  return state(c, 'archived-history', {packageName, ...(cursor !== null ? {cursor} : {})});
+});
 pipelineApp.get('/api/pipeline/workflow-history',c=>{
   const query=new URL(c.req.url).searchParams,name=query.get('package');
   if([...query.keys()].some(key=>key!=='package')||query.getAll('package').length!==1||(name!=='desktop-app'&&name!=='host-app'&&name!=='mobile-app'))return c.json({error:'Invalid package scope'},400);
@@ -70,6 +108,28 @@ pipelineApp.post('/api/pipeline/package-cd/runners/eglit/report', async c => {
   if(!kv)return c.json({error:'Package status storage unavailable'},503);
   try{await kv.put(packageCdRunner.key,JSON.stringify(report));return c.body(null,204);}
   catch{return c.json({error:'Package status storage unavailable'},503);}
+});
+pipelineApp.post('/api/pipeline/package-cd/runners/eglit/execution', async c => {
+  if (c.get('packageCdRunner' as never) !== packageCdRunner) return c.json({error: 'Queue credential required'}, 401);
+  if (new URL(c.req.url).search) return c.json({error: 'Invalid execution query'}, 400);
+  let packet: ReturnType<typeof parsePipelineRunPacket>;
+  try {
+    packet = await readPackageCdRunnerJson(c.req.raw, parsePipelineRunPacket);
+    if (packet.runnerId !== packageCdRunner.id || !Object.hasOwn(packageCdRunner.targets, packet.targetId) || packet.execution.run.pipelineId !== packet.runnerId + ':' + packet.targetId || packet.execution.steps.some(step => !packageCdRunner.stages.includes(step.id))) throw Error('Invalid execution scope');
+  } catch (error) { return c.json({error: 'Invalid queue execution'}, error instanceof RangeError ? 413 : 400); }
+  const kv = pipelineKv(c); if (!kv) return c.json({error: 'Pipeline history storage unavailable'}, 503);
+  try { await publishPipelineRun(kv, packet); return c.body(null, 204); } catch { return c.json({error: 'Queue execution could not be stored'}, 409); }
+});
+pipelineApp.post('/api/pipeline/package-cd/runners/eglit/logs', async c => {
+  if (c.get('packageCdRunner' as never) !== packageCdRunner) return c.json({error: 'Queue credential required'}, 401);
+  if (new URL(c.req.url).search) return c.json({error: 'Invalid log query'}, 400);
+  let packet: ReturnType<typeof parsePipelineLogPacket>;
+  try {
+    packet = await readPackageCdRunnerJson(c.req.raw, parsePipelineLogPacket);
+    if (packet.runnerId !== packageCdRunner.id || !Object.hasOwn(packageCdRunner.targets, packet.targetId)) throw Error('Invalid log scope');
+  } catch (error) { return c.json({error: 'Invalid queue logs'}, error instanceof RangeError ? 413 : 400); }
+  const kv = pipelineKv(c); if (!kv) return c.json({error: 'Pipeline log storage unavailable'}, 503);
+  try { await publishPipelineLogs(kv, packet); return c.body(null, 204); } catch { return c.json({error: 'Queue logs could not be stored'}, 409); }
 });
 pipelineApp.get('/api/pipeline/package-cd/runners/eglit/gates', async c => {
   if(c.get('packageCdRunner' as never)!==packageCdRunner)return c.json({error:'Queue credential required'},401);
@@ -165,9 +225,10 @@ pipelineApp.post('/api/pipeline/runner',async c=>{
   const scope=await pipelineRunnerScope(c.req.raw,c.env);
   if(!scope)return c.json({error:'Runner authentication required'},401);
   try { const text=await c.req.text();if(text.length>128000)throw Error('Runner payload too large');const body=JSON.parse(text);
+    if(typeof body?.action==='string'&&body.action.startsWith('package-publication-'))return state(c,scope,parsePackagePublicationRequest(body));
     const featureFields:Record<string,string[]>={'feature-pending':['action','platform','nativeDeviceId'],'feature-claim':['action','deploymentId','deviceId','expectedRevision'],'feature-attempt':['action','deploymentId','deviceId','expectedRevision','lease','step'],'feature-observe':['action','deploymentId','deviceId','expectedRevision','lease','observation'],'feature-block':['action','deploymentId','deviceId','expectedRevision','lease','reason']};
     const hostFields:Record<string,string[]>={'host-feature-pending':['action','platform','nativeDeviceId'],'host-feature-claim':['action','deploymentId','deviceId','expectedRevision'],'host-feature-observe':['action','deploymentId','deviceId','expectedRevision','lease','observation'],'host-feature-block':['action','deploymentId','deviceId','expectedRevision','lease','reason']};
     const listenerFields:Record<string,string[]>={'listener-prepare':['action','jobId','lease','planDigest','oldPid','listenerKind','profile','initialCommandListener'],'listener-attempt':['action','jobId','lease','ticket','planDigest','listenerKind'],'listener-status':['action','jobId','lease','ticket','planDigest','listenerKind'],'listener-ready':['action','jobId','ticket','planDigest','source','pid','birthDigest','listenerKind']};
-    strictObject(body,(body?.action==='retention-candidates'?['action','scope']:body?.action==='retention-authorize'?['action','jobId','expectedUpdatedAt','scope']:undefined)??(body?.action==='claim'?['action','platform','nativeDeviceId']:undefined)??(body?.action==='claim-build'?['action','jobId','platform','listenerCapability','listenerSource']:undefined)??(body?.action==='cd-cursor'?['action']:body?.action==='cd-report'?['action','baseSha','headSha','checkedAt','paths','truncated']:undefined)??hostFields[body?.action]??listenerFields[body?.action]??featureFields[body?.action]??['action','jobId','platform','lease','success','error','results','build','source','observations','reconciliation','maintenance','maintenanceCapacity','completions','resourceReceipt','hostControllerReceipts','listenerHandoffInspection']);return state(c,scope,body); }
+    strictObject(body,(body?.action==='retention-inputs'?['action']:undefined)??(body?.action==='retention-candidates'?['action','scope']:body?.action==='retention-authorize'?['action','jobId','expectedUpdatedAt','scope']:undefined)??(body?.action==='claim'?['action','platform','nativeDeviceId']:undefined)??(body?.action==='claim-build'?['action','jobId','platform','listenerCapability','listenerSource']:undefined)??(body?.action==='cd-cursor'?['action']:body?.action==='cd-report'?['action','baseSha','headSha','checkedAt','paths','truncated']:undefined)??hostFields[body?.action]??listenerFields[body?.action]??featureFields[body?.action]??['action','jobId','platform','lease','success','error','results','build','source','observations','reconciliation','maintenance','maintenanceCapacity','completions','resourceReceipt','hostControllerReceipts','listenerHandoffInspection']);return state(c,scope,body); }
   catch{return c.json({error:'Invalid runner payload'},400);}
 });

@@ -45,6 +45,14 @@ Normalize ASAR paths for policy matching, but use native separators for its
 metadata and extraction APIs. Verify archive admission on Windows as well as
 macOS; a public source directory named `cookies` must not bypass or break the
 browser credential-file guard.
+For Windows ZIP plus NSIS releases, prepare the pinned builder's elevation
+helper in `afterPack` before either artifact snapshots the shared app directory.
+Use the actual NSIS target's shared cached copy/sign helper so later packaging
+does not recopy or resign it after ZIP creation. The measured failure had
+`resources/elevate.exe` only in the installer payload (107,520 bytes); equality
+correctly rejected it. Preserve failed assets and rebuild normally after the
+source fix. Never exclude the helper from inventory comparison, disable its
+behavior to hide the difference, or patch a sealed ZIP/installer.
 
 For native Mac bootstrap helpers, compare every request key with the frozen
 schema, including digits in names such as `bindingSha256`. Compare fixed SSH
@@ -85,3 +93,16 @@ later exclusions. Qualify the normalized builder matcher and inspect the actual
 unsigned package/ASAR before claiming payload reduction; plain glob matching
 against an earlier ZIP does not prove the builder applied a filter. Preserve any
 in-flight signed build and validate the correction in the next Pipeline job.
+
+For ordinary customer Mac installation, distinguish immediate `statfs` free
+space from Foundation's important-usage capacity before asking for cleanup.
+Use the admitted signed restore helper for the actual destination and preserve
+the archive, disk and reserve requirement. On October 20 this Mac reported
+267.87 GB for important usage but only about 62 GB immediately free. This does
+not relax the separate factory qualification guard or prove successful allocation.
+
+When updating a reviewed Codex distribution, verify the actual official DMG,
+publisher and public plugin behavior. Keep changed browser-client and installer
+script hashes version-specific so older admitted Mac and Windows versions retain
+their original bindings. A valid vendor signature does not prove private login,
+permission or model/browser handoff acceptance.

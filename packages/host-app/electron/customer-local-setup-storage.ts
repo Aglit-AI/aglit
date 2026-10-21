@@ -1,4 +1,4 @@
-import { PROVIDER_MODELS } from '@aglit-ai/types';
+import { PROVIDER_MODELS, getDefaultModel } from '@aglit-ai/types';
 import type { FileStorageManager } from '../../host-setup-shared/src/contracts/customer-host-record-storage';
 import { customerLocalProviders, type CustomerLocalDraft, type CustomerLocalProvider } from '../../host-setup-shared/src/contracts/customer-local-setup-contract';
 import { parseCustomerLocalOsPrincipal, sameLocalOsIdentity, type CustomerLocalOsPrincipal } from './customer-local-os-owner';
@@ -7,17 +7,17 @@ const namespace = 'customer-local-os-setup-v1';
 const fields = 'employeeName,model,primaryProvider,providers,systemPrompt';
 
 /** Strict native input; there are no account claims, host paths or remote settings. */
-export function parseCustomerLocalDraft(input: unknown): CustomerLocalDraft {
+export function parseCustomerLocalDraft(input: unknown, options: { allowIncomplete?: boolean } = {}): CustomerLocalDraft {
   if (!input || typeof input !== 'object' || Array.isArray(input) || Object.keys(input).sort().join(',') !== fields)
     throw new Error('Invalid local VM configuration');
   const value = input as CustomerLocalDraft;
   if (typeof value.employeeName !== 'string' || !value.employeeName.trim() || value.employeeName.length > 100 ||
       typeof value.systemPrompt !== 'string' || value.systemPrompt.length > 16000 ||
-      !Array.isArray(value.providers) || value.providers.length > 4 || new Set(value.providers).size !== value.providers.length ||
+      !Array.isArray(value.providers) || value.providers.length > customerLocalProviders.length || new Set(value.providers).size !== value.providers.length ||
       value.providers.some(provider => !customerLocalProviders.includes(provider)))
     throw new Error('Invalid local VM configuration');
   if (value.primaryProvider === null) {
-    if (value.model !== null || value.providers.length) throw new Error('Choose a primary model account');
+    if (!options.allowIncomplete || value.model !== null || value.providers.length) throw new Error('Connect Codex and choose a model before continuing');
   } else if (!customerLocalProviders.includes(value.primaryProvider) || !value.providers.includes(value.primaryProvider) ||
       typeof value.model !== 'string' || value.model.length > 100 ||
       !PROVIDER_MODELS[value.primaryProvider].some(model => model.id === value.model)) {
@@ -27,23 +27,57 @@ export function parseCustomerLocalDraft(input: unknown): CustomerLocalDraft {
     primaryProvider: value.primaryProvider, model: value.model, systemPrompt: value.systemPrompt.trim() };
 }
 
+/** Closed historical v1 storage only. Never use this to admit new renderer input. */
+export function recoverStoredCustomerLocalDraft(input: unknown): { draft: CustomerLocalDraft; requiresSave: boolean } {
+  if (!input || typeof input !== 'object' || Array.isArray(input) || Object.keys(input).sort().join(',') !== fields)
+    throw new Error('Invalid stored local VM configuration');
+  const value = input as Record<string, unknown>;
+  const historicalProviders = ['codex', 'claude', 'grok', 'gemini'];
+  if (typeof value.employeeName !== 'string' || !value.employeeName.trim() || value.employeeName.length > 100 ||
+      typeof value.systemPrompt !== 'string' || value.systemPrompt.length > 16000 ||
+      !Array.isArray(value.providers) || value.providers.length > historicalProviders.length ||
+      new Set(value.providers).size !== value.providers.length ||
+      value.providers.some(provider => typeof provider !== 'string' || !historicalProviders.includes(provider)) ||
+      (value.primaryProvider === null ? value.model !== null || value.providers.length !== 0 :
+        typeof value.primaryProvider !== 'string' || !historicalProviders.includes(value.primaryProvider) ||
+        !value.providers.includes(value.primaryProvider) || typeof value.model !== 'string' || !value.model || value.model.length > 100))
+    throw new Error('Invalid stored local VM configuration');
+  try { return { draft: parseCustomerLocalDraft(input), requiresSave: false }; }
+  catch { /* A valid historical selection needs an explicit owner save. */ }
+  const codexSelected = value.providers.includes('codex');
+  const model = codexSelected ? value.primaryProvider === 'codex' && PROVIDER_MODELS.codex.some(model => model.id === value.model)
+    ? value.model as string : getDefaultModel('codex')?.id ?? null : null;
+  const draft = parseCustomerLocalDraft({ employeeName: value.employeeName, systemPrompt: value.systemPrompt,
+    providers: codexSelected ? [...customerLocalProviders] : [], primaryProvider: codexSelected ? 'codex' : null, model }, { allowIncomplete: true });
+  return { draft, requiresSave: true };
+}
+
 /** Separate from authenticated account configuration and inaccessible to its HTTP routes. */
 export function customerLocalSetupStorage(storage: Pick<FileStorageManager, 'get' | 'put'>,
   localPrincipal: () => Promise<Readonly<CustomerLocalOsPrincipal>>) {
   let pending: Promise<unknown> = Promise.resolve();
-  const read = async (): Promise<CustomerLocalDraft | null> => {
+  const readStatus = async (): Promise<ReturnType<typeof recoverStoredCustomerLocalDraft> | null> => {
     const owner = await localPrincipal();
     const record = await storage.get<{ kind: string; owner: CustomerLocalOsPrincipal; draft: unknown }>(namespace, 'configuration');
     if (!record) return null;
     if (Object.keys(record).sort().join(',') !== 'draft,kind,owner' || record.kind !== namespace ||
         !sameLocalOsIdentity(parseCustomerLocalOsPrincipal(record.owner), owner))
       throw new Error('Local configuration ownership changed');
-    const draft = parseCustomerLocalDraft(record.draft);
+    // Recovery is a view only. The original historical record is replaced only
+    // when this owner explicitly saves current Codex choices.
+    const recovered = recoverStoredCustomerLocalDraft(record.draft);
     if (!sameLocalOsIdentity(owner, await localPrincipal())) throw new Error('Local configuration ownership changed');
-    return draft;
+    return recovered;
   };
+  const read = async () => (await readStatus())?.draft ?? null;
   return {
     read,
+    readStatus,
+    async readReady() {
+      const record = await readStatus();
+      if (!record || record.requiresSave) throw new Error('Review and save your Codex choices before finishing setup');
+      return parseCustomerLocalDraft(record.draft);
+    },
     save(input: unknown): Promise<CustomerLocalDraft> {
       const draft = parseCustomerLocalDraft(input);
       const save = async () => {

@@ -48,8 +48,8 @@ async function provision({source,revision,tools,environment,queued,packageManage
  if(git(source,['rev-parse','HEAD']).toString().trim()!==revision)fail();
  const sourcePackage=frozen(source,revision,'package.json'),sourceLock=frozen(source,revision,'pnpm-lock.yaml'),manifest=JSON.parse(sourcePackage);
  const bootstrapRevision=git(root,['rev-parse','HEAD']).toString().trim();
- const packageBytes=frozen(root,bootstrapRevision,'packages/pipeline-app/scripts/host-yaml-package.json');
- const lockBytes=frozen(root,bootstrapRevision,'packages/pipeline-app/scripts/host-yaml-pnpm-lock.yaml');
+ const packageBytes=frozen(root,bootstrapRevision,'packages/host-app/scripts/host-yaml-package.json');
+ const lockBytes=frozen(root,bootstrapRevision,'packages/host-app/scripts/host-yaml-pnpm-lock.yaml');
  const bootstrap=JSON.parse(packageBytes);
  if(manifest.devDependencies?.yaml!==version||bootstrap.name!=='aglit-package-cd-host-yaml'||bootstrap.private!==true||bootstrap.packageManager!==manifest.packageManager||
   Object.keys(bootstrap).sort().join(',')!=='dependencies,name,packageManager,private,version'||JSON.stringify(bootstrap.dependencies)!==JSON.stringify({yaml:version}))fail();
@@ -79,8 +79,8 @@ async function provision({source,revision,tools,environment,queued,packageManage
   if(fs.readdirSync(project).some(name=>!allowed.has(name))||git(source,['rev-parse','HEAD']).toString().trim()!==revision||
    !frozen(source,revision,'package.json').equals(sourcePackage)||!frozen(source,revision,'pnpm-lock.yaml').equals(sourceLock)||
    git(root,['rev-parse','HEAD']).toString().trim()!==bootstrapRevision||
-   !frozen(root,bootstrapRevision,'packages/pipeline-app/scripts/host-yaml-package.json').equals(packageBytes)||
-   !frozen(root,bootstrapRevision,'packages/pipeline-app/scripts/host-yaml-pnpm-lock.yaml').equals(lockBytes))fail();
+   !frozen(root,bootstrapRevision,'packages/host-app/scripts/host-yaml-package.json').equals(packageBytes)||
+   !frozen(root,bootstrapRevision,'packages/host-app/scripts/host-yaml-pnpm-lock.yaml').equals(lockBytes))fail();
   for(const [name,value]of files)if(!bytes(path.join(project,name),1024**2,true).equals(value))fail();
   try{
    const modules=path.join(project,'node_modules'),s=fs.lstatSync(modules);

@@ -32,10 +32,11 @@ def _read(stream, offset, size, length, need):
     return body
 
 
-def _extras(body, requests, raw_name, central, need):
+def _extras(body, requests, raw_name, central, need, inspect_metadata):
     """Only size/offset integers, timestamps, Unix IDs and identical names."""
     at, seen, values, metadata = 0, set(), {}, {}
     while at < len(body):
+        start = at
         need(at + 4 <= len(body), 'zip-envelope-metadata')
         tag, size = struct.unpack_from('<HH', body, at)
         at += 4
@@ -84,13 +85,19 @@ def _extras(body, requests, raw_name, central, need):
             metadata['unicode.path'] = value[5:].decode('utf-8')
         else:
             need(False, 'zip-envelope-metadata')
+        # The Unicode path is constrained to the canonical logical name below;
+        # that name keeps the caller's existing path/public-source admission.
+        # Every free field, including all time/ID bytes, is independently scanned.
+        inspect_metadata(body[start:start + 9] if tag == 0x7075 else body[start:at])
     need(not requests or 0x0001 in seen, 'zip-envelope-zip64')
     return values, metadata, 0x0001 in seen
 
 
-def _directory(stream, length, max_entries, need):
+def _directory(stream, length, max_entries, need, inspect_metadata):
     end_at = length - END.size
-    end = END.unpack(_read(stream, end_at, END.size, length, need))
+    raw = _read(stream, end_at, END.size, length, need)
+    inspect_metadata(raw)
+    end = END.unpack(raw)
     need(end[0] == b'PK\x05\x06' and end[1:3] == (0, 0) and
          end[3] == end[4] and end[7] == 0, 'zip-envelope-end')
     count, size, offset = end[4], end[5], end[6]
@@ -99,11 +106,15 @@ def _directory(stream, length, max_entries, need):
     locator_signature = _read(stream, locator_at, 4, length, need) if locator_at >= 0 else b''
     required = count == 0xffff or size == U32 or offset == U32
     if locator_signature == b'PK\x06\x07':
-        locator = ZIP64_LOCATOR.unpack(_read(stream, locator_at, ZIP64_LOCATOR.size, length, need))
+        raw = _read(stream, locator_at, ZIP64_LOCATOR.size, length, need)
+        inspect_metadata(raw)
+        locator = ZIP64_LOCATOR.unpack(raw)
         directory_end = locator_at - ZIP64_END.size
         need(locator[1] == 0 and locator[2] == directory_end and locator[3] == 1,
              'zip-envelope-zip64')
-        value = ZIP64_END.unpack(_read(stream, directory_end, ZIP64_END.size, length, need))
+        raw = _read(stream, directory_end, ZIP64_END.size, length, need)
+        inspect_metadata(raw)
+        value = ZIP64_END.unpack(raw)
         need(value[0] == b'PK\x06\x06' and value[1] == 44 and value[3] == 45 and
              value[4:6] == (0, 0) and value[6] == value[7], 'zip-envelope-zip64')
         need((count == 0xffff or count == value[7]) and
@@ -117,10 +128,12 @@ def _directory(stream, length, max_entries, need):
     return count, size, offset
 
 
-def _central(stream, length, count, size, offset, max_file, max_total, need):
+def _central(stream, length, count, size, offset, max_file, max_total, need, inspect_metadata):
     at, rows, names, expanded, compressed = offset, [], set(), 0, 0
     for _ in range(count):
-        header = CENTRAL.unpack(_read(stream, at, CENTRAL.size, length, need))
+        raw = _read(stream, at, CENTRAL.size, length, need)
+        inspect_metadata(raw)
+        header = CENTRAL.unpack(raw)
         (signature, made, version, flags, method, mtime, mdate, crc, packed, plain,
          name_size, extra_size, comment_size, disk, internal, external, local) = header
         need(signature == b'PK\x01\x02' and version in (10, 20, 45) and
@@ -140,7 +153,7 @@ def _central(stream, length, count, size, offset, max_file, max_total, need):
         requests = [(key, width) for key, width, value, sentinel in (
             ('size', 8, plain, U32), ('compressed', 8, packed, U32),
             ('offset', 8, local, U32), ('disk', 4, disk, 0xffff)) if value == sentinel]
-        values, metadata, zip64 = _extras(extra, requests, raw_name, True, need)
+        values, metadata, zip64 = _extras(extra, requests, raw_name, True, need, inspect_metadata)
         plain, packed = values.get('size', plain), values.get('compressed', packed)
         local, disk = values.get('offset', local), values.get('disk', disk)
         need(not zip64 or version == 45, 'zip-envelope-zip64')
@@ -186,12 +199,14 @@ def _deflate(stream, offset, row, length, need):
          seen == row['size'] and crc & U32 == row['crc'], 'zip-envelope-deflate')
 
 
-def _locals(stream, length, rows, directory_at, need):
+def _locals(stream, length, rows, directory_at, need, inspect_metadata):
     ordered, at, metadata_bytes = sorted(rows, key=lambda row: row['offset']), 0, 0
     for index, row in enumerate(ordered):
         need(row['offset'] == at, 'zip-envelope-coverage')
         end = ordered[index + 1]['offset'] if index + 1 < len(ordered) else directory_at
-        header = LOCAL.unpack(_read(stream, at, LOCAL.size, length, need))
+        raw = _read(stream, at, LOCAL.size, length, need)
+        inspect_metadata(raw)
+        header = LOCAL.unpack(raw)
         signature, version, flags, method, mtime, mdate, crc, packed, plain, name_size, extra_size = header
         need(signature == b'PK\x03\x04' and
              (version, flags, method, mtime, mdate) == tuple(row[key] for key in
@@ -203,7 +218,7 @@ def _locals(stream, length, rows, directory_at, need):
         extra = _read(stream, at + LOCAL.size + name_size, extra_size, length, need)
         requests = [(key, 8) for key, value in (('size', plain), ('compressed', packed))
                     if value == U32]
-        values, metadata, zip64 = _extras(extra, requests, row['raw_name'], False, need)
+        values, metadata, zip64 = _extras(extra, requests, row['raw_name'], False, need, inspect_metadata)
         need(not zip64 or version == 45, 'zip-envelope-zip64')
         for key in metadata.keys() & row['metadata'].keys():
             need(metadata[key] == row['metadata'][key], 'zip-envelope-metadata')
@@ -224,6 +239,7 @@ def _locals(stream, length, rows, directory_at, need):
             need(end - data_end in (descriptor_size, descriptor_size + 4),
                  'zip-envelope-descriptor')
             descriptor = _read(stream, data_end, end - data_end, length, need)
+            inspect_metadata(descriptor)
             if len(descriptor) == descriptor_size + 4:
                 need(descriptor[:4] == b'PK\x07\x08', 'zip-envelope-descriptor')
                 descriptor = descriptor[4:]
@@ -239,7 +255,7 @@ def _locals(stream, length, rows, directory_at, need):
     need(at == directory_at, 'zip-envelope-coverage')
 
 
-def inspect(stream, need, max_file=MAX_FILE, max_entries=MAX_ENTRIES, max_total=MAX_TOTAL):
+def inspect(stream, need, inspect_metadata, max_file=MAX_FILE, max_entries=MAX_ENTRIES, max_total=MAX_TOTAL):
     """Reject unaccounted bytes/metadata; restore stream zero, never extract.
 
     Supports single-disk stored/deflate ZIP, fixed ZIP64 end records and signed
@@ -247,6 +263,7 @@ def inspect(stream, need, max_file=MAX_FILE, max_entries=MAX_ENTRIES, max_total=
     archives, preambles/trailers and ZIP64 extensible sectors fail closed.
     This is not a privacy receipt: the caller still scans every logical member.
     """
+    need(callable(inspect_metadata), 'zip-envelope-metadata-inspection')
     need(all(type(value) is int and 0 < value <= maximum for value, maximum in (
         (max_file, MAX_FILE), (max_entries, MAX_ENTRIES), (max_total, MAX_TOTAL))),
         'zip-envelope-budget')
@@ -255,8 +272,8 @@ def inspect(stream, need, max_file=MAX_FILE, max_entries=MAX_ENTRIES, max_total=
         length = stream.tell()
         need(END.size < length <= max_total + 2 * MAX_METADATA + 98,
              'zip-envelope-budget')
-        count, size, offset = _directory(stream, length, max_entries, need)
-        rows = _central(stream, length, count, size, offset, max_file, max_total, need)
+        count, size, offset = _directory(stream, length, max_entries, need, inspect_metadata)
+        rows = _central(stream, length, count, size, offset, max_file, max_total, need, inspect_metadata)
         # Reuse the standard parser, but bind every interpreted member back to
         # the exact closed central records; its concat-offset heuristic is denied.
         with zipfile.ZipFile(stream) as archive:
@@ -270,7 +287,7 @@ def inspect(stream, need, max_file=MAX_FILE, max_entries=MAX_ENTRIES, max_total=
                      (row['name'], row['name'], row['offset'], row['crc'], row['compressed'],
                       row['size'], row['flags'], row['method'], row['extra'], row['internal'],
                       row['external']), 'zip-envelope-directory')
-        _locals(stream, length, rows, offset, need)
+        _locals(stream, length, rows, offset, need, inspect_metadata)
     except (zipfile.BadZipFile, UnicodeError, struct.error, zlib.error,
             ValueError, OverflowError, OSError, EOFError):
         need(False, 'zip-envelope')

@@ -1,5 +1,29 @@
 # Shared customer installers and managed VM rollout
 
+### Codex Mac setup correction — October 20, 2026
+
+The official mutable Mac Codex download now serves version `26.1013.40934`
+(build `20770`), 787,907,132 bytes, SHA-256
+`37bd7189ec7d0580b265f3f3cba5ffba9cae90a0d72482241ce57414d97d6505`.
+The native guest bootstrap and its shared public-resource admission use one
+reviewed release record. Its installer, browser client, browser service and
+Chrome native-host hashes are bound to that version; earlier admitted Mac and
+Windows resources retain their original hashes. Guest discovery prefers
+`Codex.app` when both supported app names are present.
+
+An actual official download passed strict OpenAI publisher checks, Gatekeeper
+admission and the native computer/Chrome helper signature checks. Static review
+confirmed the public plugin structure, native-host configuration and launcher
+environment remain compatible. TypeScript and the assembled guest programs
+passed bounded syntax checks. These observations do not establish a completed
+customer installation, account login, native permission setup or browser action.
+
+The ordinary Mac setup source uses the signed native helper's important-usage
+estimate after startup-volume admission, retaining the complete archive/disk plus
+16 GiB requirement. See [customer Mac storage capacity](customer-mac-storage-capacity.md)
+for the measured distinction from immediate free space and the separate unchanged
+factory qualification reserve.
+
 ### Latest artifact state — October 14, 2026
 
 This supersedes artifact-availability statements in the historical checkpoints

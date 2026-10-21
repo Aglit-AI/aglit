@@ -15,6 +15,24 @@ const { updateAppReviewNotes } = require('./app-review-notes');
 const { resolveReleaseOutput, reserveReleaseOutput } = require('./release-output.cjs');
 const { scanZip: scanReleaseZip } = require('./security-scan-release');
 const { startStage } = require('../../../scripts/deploy/build-stage.cjs');
+function prepareStoreTargetsReceipt(destination, version, build) {
+  const files=require('../../../scripts/deploy/package-receipt-files.cjs');
+  files.directory(destination);
+  const file=path.join(destination,'store-targets.json'),previous=files.read(file);
+  if(previous){
+    let saved;try{saved=JSON.parse(previous.bytes);}catch{throw Error('Existing iOS store target receipt is invalid; preserve it');}
+    if(!saved||Object.keys(saved).sort().join(',')!=='build,checkedAt,targets,version'||saved.version!==version||saved.build!==build||
+      !Number.isSafeInteger(saved.checkedAt)||saved.checkedAt<=0||saved.checkedAt>Date.now()||!Array.isArray(saved.targets)||saved.targets.length!==2||
+      saved.targets.some((target,index)=>target?.target!==['testflight','app-store'][index]||!['submitted','failed'].includes(target.state)))throw Error('Existing iOS store target receipt differs; preserve it');
+  }
+  return record=>{
+    files.unchanged(file,previous);
+    // Keep the original outcome, including a failed submission. A repeat is a
+    // separate observation of the same exact uploaded version and build.
+    files.exclusive(previous?path.join(destination,'store-targets-'+crypto.randomUUID()+'.json'):file,JSON.stringify(record)+'\n');
+    if(previous)files.unchanged(file,previous);
+  };
+}
 function timeNativeCommand(command) {
   if (!command.includes('xcodebuild') || !/(?:\barchive\b|\bbuild\b|-exportArchive)/.test(command)) return () => {};
   return startStage('mobile-ios', /-exportArchive/.test(command) ? 'export-sign' : 'compile');
@@ -930,9 +948,9 @@ function resolveSigningConfig() {
 }
 
 function getCurrentVersion() {
-  if(process.env.AGLIT_PACKAGE_CD_SOURCE_COMMIT!==undefined){
+  if((process.env.AGLIT_PACKAGE_CD_SOURCE_COMMIT!==undefined||process.env.AGLIT_MOBILE_PACKAGE_SOURCE_COMMIT!==undefined)){
     const source=execFileSync('git',['rev-parse','HEAD'],{cwd:repoRoot,encoding:'utf8',timeout:5000,maxBuffer:65536}).trim();
-    return require('../../../scripts/deploy/mobile-release-version.cjs').admittedMobileVersion(repoRoot,source);
+    return require('../../../scripts/deploy/mobile-release-version.cjs').admittedMobileVersion(repoRoot,source,'ios');
   }
   const packageJson = JSON.parse(fs.readFileSync(PACKAGE_JSON_PATH, 'utf8'));
   return packageJson.version;
@@ -3445,7 +3463,7 @@ Version Types:
 
 Options:
   --dry-run, -n      - Show what would happen without making changes
-  --build-only       - Build without uploading to App Store
+  --build-only       - Build without upload, version bump or Git commit/push
   --upload-only      - Upload from an explicitly selected output directory
   --output-dir <path> - Durable archive/export directory (AGLIT_IOS_OUTPUT_DIR)
   --clean            - Explicitly clean the selected compiler cache before building
@@ -3454,7 +3472,7 @@ Options:
   --automatic-publication - Publish after Apple approval; requires review submission
   --clear-superseded-releases - Clear only superseded pending App Store releases
   --skip-version-bump - Rebuild/upload the current version/build without bumping metadata
-  --fresh-build-number - Build only: reserve an ASC-checked iOS build, preserving marketing/source metadata
+  --fresh-build-number - Admitted Package CD build only: reserve an ASC-checked iOS build, preserving marketing/source metadata
   --submit-for-review - Submit uploaded build for App Review (default)
   --no-submit-for-review - Upload to TestFlight without submitting for public App Review
   --testflight       - Add uploaded build to TestFlight groups (default unless --no-testflight)
@@ -3528,11 +3546,12 @@ async function main() {
   if (packageReceipt && (!uploadOnly && !submitOnly || buildOnly || importedArchive || !args.includes('--skip-git'))) throw new Error('Package receipt requires an upload/distribution-only --skip-git invocation');
   if (internalOnly && (resolveSubmitForReview(args) || args.includes('--submit-beta-review'))) throw new Error('Internal TestFlight distribution cannot submit App Store or external beta review');
   const clearSupersededReleasesOnly = args.includes('--clear-superseded-releases');
-  const skipGit = args.includes('--skip-git');
-  const skipVersionBump = args.includes('--skip-version-bump');
+  const skipGit = buildOnly || args.includes('--skip-git');
+  const skipVersionBump = buildOnly || args.includes('--skip-version-bump');
   const freshBuildNumber = args.includes('--fresh-build-number');
   if (freshBuildNumber && (!buildOnly || !skipVersionBump || !skipGit || importedArchive)) throw new Error('--fresh-build-number requires a local --build-only --skip-version-bump --skip-git run');
-  if(process.env.AGLIT_PACKAGE_CD_SOURCE_COMMIT!==undefined&&!packageReceipt&&!freshBuildNumber)throw new Error('Mobile CD requires an exact package receipt or fresh native build identity');
+  if(freshBuildNumber && (!/^[a-f0-9]{40}$/.test(process.env.AGLIT_PACKAGE_CD_SOURCE_COMMIT||'') || execFileSync('git',['rev-parse','HEAD'],{cwd:repoRoot,encoding:'utf8',timeout:5000,maxBuffer:65536}).trim()!==process.env.AGLIT_PACKAGE_CD_SOURCE_COMMIT))throw new Error('Fresh iOS build numbers require the exact admitted Package CD release source');
+  if((process.env.AGLIT_PACKAGE_CD_SOURCE_COMMIT!==undefined||process.env.AGLIT_MOBILE_PACKAGE_SOURCE_COMMIT!==undefined)&&!packageReceipt&&!freshBuildNumber)throw new Error('Mobile CD requires an exact package receipt or fresh native build identity');
   const skipClean = !shouldCleanIosBuild(args);
   const submitForReviewRequested = resolveSubmitForReview(args);
   const submitForReview = !buildOnly && submitForReviewRequested;
@@ -3767,7 +3786,7 @@ async function main() {
           try { prepareIosPods(); } finally { nativeInputs.capture(); }
         }
         if (freshBuildNumber) {
-          if(process.env.AGLIT_PACKAGE_CD_SOURCE_COMMIT!==undefined)nativeInputs.applyBuildIdentity(newVersion,newBuild);
+          if((process.env.AGLIT_PACKAGE_CD_SOURCE_COMMIT!==undefined||process.env.AGLIT_MOBILE_PACKAGE_SOURCE_COMMIT!==undefined))nativeInputs.applyBuildIdentity(newVersion,newBuild);
           else nativeInputs.applyBuildNumber(newBuild);
         }
         const exportPath = resolveReleaseOutput({ args: rawArgs, repoRoot, version: newVersion, build: newBuild ?? getCurrentBuildNumber() });
@@ -3781,7 +3800,7 @@ async function main() {
           await authorizePipelineRelease();
         } else archivePath = buildArchive(exportPath, signingConfig, { clean: !skipClean, nativeInputs });
         if (importedArchive) signImportedArchive(archivePath, exportPath, signingConfig);
-        ipaPath = exportArchive(archivePath, exportPath, signingConfig,freshBuildNumber?{version:newVersion,build:newBuild}:undefined);
+        ipaPath = exportArchive(archivePath, exportPath, signingConfig,buildOnly?{version:newVersion,build:newBuild}:undefined);
       } finally {
         nativeInputs?.restore();
       }
@@ -3829,6 +3848,8 @@ async function main() {
         newBuild = uploadedArtifact.build;
       }
       if (submitToTestFlight && submitForReview) {
+        const destination=resolveReleaseOutput({args:rawArgs,repoRoot,uploadOnly:true});
+        const recordTargets=prepareStoreTargetsReceipt(destination,newVersion,String(newBuild??getCurrentBuildNumber()));
         const targets=[['testflight',()=>submitBuildToTestFlight({version:newVersion,build:newBuild??getCurrentBuildNumber(),groupSelectors:testFlightGroupSelectors,submitBetaReview,internalOnly})],['app-store',()=>submitAppStoreVersionForReview({version:newVersion,build:newBuild??getCurrentBuildNumber(),packageRelease:Boolean(packageReceipt)})]];
         const executeTarget=async([target,operation])=>{
           const finish=require('../../../scripts/deploy/build-stage.cjs').startStage('mobile-ios',target==='testflight'?'testflight-distribution':'app-store-review-submission');
@@ -3843,8 +3864,7 @@ async function main() {
           }
           while(outcomes.length<targets.length)outcomes.push({status:'rejected'});
         }else outcomes=await Promise.allSettled(targets.map(executeTarget));
-        const destination=resolveReleaseOutput({args:rawArgs,repoRoot,uploadOnly:true});
-        fs.writeFileSync(path.join(destination,'store-targets.json'),JSON.stringify({version:newVersion,build:String(newBuild??getCurrentBuildNumber()),checkedAt:Date.now(),targets:outcomes.map((r,i)=>({target:targets[i][0],state:r.status==='fulfilled'?'submitted':'failed',...(r.status==='fulfilled'?{result:r.value}:{})}))})+'\n',{flag:'wx',mode:0o600});
+        recordTargets({version:newVersion,build:String(newBuild??getCurrentBuildNumber()),checkedAt:Date.now(),targets:outcomes.map((r,i)=>({target:targets[i][0],state:r.status==='fulfilled'?'submitted':'failed',...(r.status==='fulfilled'?{result:r.value}:{})}))});
         if(outcomes.some(r=>r.status==='rejected'))throw new Error('One or more Store targets failed; preserve the uploaded build and target receipts');
       } else if (submitToTestFlight) {
         await submitBuildToTestFlight({version:newVersion,build:newBuild??getCurrentBuildNumber(),groupSelectors:testFlightGroupSelectors,submitBetaReview,internalOnly});

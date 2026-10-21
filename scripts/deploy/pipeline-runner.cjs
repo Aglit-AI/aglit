@@ -2,19 +2,24 @@
 'use strict';
 // Source-only retirement: installed pinned workers and their records remain untouched.
 // Keep explicit observations and original reconciliation inspections available.
-let retainedBuildInput;
+let retainedBuildInput, publicDesktopOneShot = false;
 if (require.main === module) {
  const retire = () => {
   console.error('Legacy Pipeline build/deploy starts are retired. Use pnpm --filter @aglit-ai/<package> run build, then run deploy (or deploy:<stage>).');
   process.exit(1);
  };
  const mode = process.argv[2];
- if (!['watch', 'inspect', 'inspect-listeners', 'execute-build'].includes(mode)) retire();
+ const publicDesktopStart = job => require('../../packages/pipeline-app/scripts/pipeline-public-desktop-producer.cjs').admitStart({mode,configPath:process.env.AGLIT_PIPELINE_RUNNER_CONFIG,job,source:process.env.PIPELINE_SOURCE_SHA});
+ if (mode === 'build') {
+  // Only this protected public producer may use an authenticated exact-ID job.
+  // Listener, command, resource and legacy build starts remain retired.
+  publicDesktopOneShot = publicDesktopStart();
+ } else if (!['watch', 'inspect', 'inspect-listeners', 'execute-build'].includes(mode)) retire();
  if (mode === 'execute-build') {
   retainedBuildInput = require('node:fs').readFileSync(0, 'utf8');
   if (Buffer.byteLength(retainedBuildInput) > 128000) throw Error('Build assignment exceeds limit');
-  let action; try { action = JSON.parse(retainedBuildInput)?.action; } catch { retire(); }
-  if (action !== 'reconcile') retire();
+  let job; try { job = JSON.parse(retainedBuildInput); } catch { retire(); }
+  if (job?.action !== 'reconcile') publicDesktopOneShot = publicDesktopStart(job);
  }
 }
 const fs=require('node:fs'),path=require('node:path'),crypto=require('node:crypto');
@@ -580,7 +585,7 @@ async function execute(job,supervision=null){
  const heartbeat=supervision?null:setInterval(async()=>{
   if(heartbeatPending)return;heartbeatPending=true;
   const sentAt=Date.now();
-  try{await api({action:job.action==='resource-release'?'authorize':'heartbeat',jobId:job.id,lease:job.lease});lastConfirmedLease=sentAt;}
+  try{await api({action:'heartbeat',jobId:job.id,lease:job.lease});lastConfirmedLease=sentAt;}
   catch(error){
    if(executionFinished)return;
    // Retry transient transport errors within the confirmed lease; never run beyond it.
@@ -655,7 +660,8 @@ async function execute(job,supervision=null){
      // private handoff; it never enters build/dependency/publication adapters.
      await run(process.execPath,[path.join(source,'scripts/deploy/pipeline-resource-release.cjs'),job.resourceId,workspace.outputs],{cwd:source,env});
     }else await run(process.execPath,['scripts/deploy/with-heavy-deploy-lease.js','--label','pipeline-resource-'+job.id,'--wait-ms','7200000','--',process.execPath,path.join(__dirname,'pipeline-build-and-run.cjs'),job.resourceId,process.execPath,'scripts/deploy/pipeline-resource-release.cjs',job.resourceId,workspace.outputs],{cwd:source,env});
-    await authorize();
+    // The native child has closed. Record its actual publication outcome under
+    // the original running lease even if a newer source arrived after admission.
     const receiptFile=path.join(workspace.outputs,'resource-receipt.json'),receipt=JSON.parse(fs.readFileSync(receiptFile,'utf8'));
     if(receipt.jobId!==job.id||receipt.sha!==job.sha||receipt.resourceId!==job.resourceId)throw Error('Resource receipt does not match the queued source');
     const resourceReceipt={jobId:job.id,sha:job.sha,resourceId:job.resourceId,receiptDigest:crypto.createHash('sha256').update(fs.readFileSync(receiptFile)).digest('hex'),verifiedAt:Date.now(),evidence:receipt.evidence,...(downloadPlatform?{customerDownload:receipt.customerDownload}:{})};
@@ -843,6 +849,12 @@ async function execute(job,supervision=null){
      env.AGLIT_PIPELINE_RUNTIME_BUILD_INPUT=input;
      await run(process.execPath,['scripts/deploy/with-heavy-deploy-lease.js','--label','pipeline-runtime-build-'+job.id,'--wait-ms','7200000','--',process.execPath,path.join(__dirname,'pipeline-build-and-run.cjs'),'desktop',process.execPath,'scripts/deploy/pipeline-managed-runtime.cjs'],{cwd:c.source,env});
      await require('./pipeline-managed-runtime.cjs').readManagedRuntime(c.payload,job,nativePlatform,config);
+    }else if(publicDesktopOneShot){
+     const publicPackage=await require(path.join(c.source,'packages/pipeline-app/scripts/pipeline-public-desktop-producer.cjs')).produce({configPath,job,source:c.source,workspace:c.workspace,payload:c.payload,stateDirectory:artifacts,run,authorize,env});
+     saveManifest(c.workspace,{...JSON.parse(fs.readFileSync(c.workspace.manifest,'utf8')),publicDesktopPackage:publicPackage});
+     if(!fs.existsSync(c.receipt))throw Error('Public Desktop did not seal a standard archive candidate');
+     await authorize();
+     await readAdmittedRelease({stateDirectory:artifacts,releaseId:job.id,platform:'win',source:job.sha,parentReceiptDigest:crypto.createHash('sha256').update(fs.readFileSync(c.receipt)).digest('hex'),allowUnsignedWindows:config.allowUnsignedWindows===true});
     }else{
      // Enroll only a public verification key. The private key never enters native build output.
      if(config.runtimeRelease){const key=require('./pipeline-managed-runtime.cjs').releaseKey(config);env.AGLIT_RUNTIME_RELEASE_PUBLIC_KEY=key.publicKey;env.AGLIT_BUILD_RUNTIME_RELEASE='1';}
@@ -975,8 +987,10 @@ async function execute(job,supervision=null){
   // is not a listener and must not contend for its singleton registration lock.
   const jobId=process.env.PIPELINE_JOB_ID,source=process.env.PIPELINE_SOURCE_SHA;
   if(process.argv.length!==3||!buildPlatform||!/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/.test(jobId||'')||!/^[a-f0-9]{40}$/.test(source||''))throw Error('Exact queued build job and source required');
+  if(publicDesktopOneShot)await require('../../packages/pipeline-app/scripts/pipeline-public-desktop-producer.cjs').admitProfile(configPath);
   const {job}=await api({action:'claim-build',platform:buildPlatform,jobId});
   if(!job||job.id!==jobId||job.sha!==source||!['build','resource-release'].includes(job.action)||job.listenerUpdateOnly)throw Error('Queued build assignment differs; preserve its original ownership');
+  if(publicDesktopOneShot)require('../../packages/pipeline-app/scripts/pipeline-public-desktop-producer.cjs').assertJob(job,config.publicDesktopProducer);
   await run(process.execPath,[__filename,'execute-build'],{input:JSON.stringify(job),superviseLease:job});return;
  }
  if(executingBuild){
@@ -988,6 +1002,7 @@ async function execute(job,supervision=null){
   const hostBuildInspection=job.action==='reconcile'&&job.reconciliationTargetAction==='build'&&job.deploymentTarget==='host-controller'&&buildPlatform===(job.listenerPlatform??'mac')&&Array.isArray(job.deviceIds)&&job.deviceIds.length===0&&/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/.test(job.targetJobId)&&Number.isSafeInteger(job.expectedUpdatedAt)&&job.expectedUpdatedAt>=0;
   if(!['build','resource-release'].includes(job.action)&&!resourceInspection&&!hostBuildInspection||!/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/.test(job.id)||!/^[a-f0-9]{40}$/.test(job.sha)||typeof job.lease!=='string')throw Error('Invalid claimed build assignment');
   const supervision=process.env.AGLIT_PIPELINE_LEASE_SUPERVISOR_PID?await require('./pipeline-build-lease-supervisor.cjs').acceptBuildLeaseSupervisor(job):null;
+  if(publicDesktopOneShot&&!supervision)throw Error('Public Desktop requires its original authenticated build lease supervisor');
   try{await api({action:'authorize',jobId:job.id,lease:job.lease});await execute(job,supervision);}finally{supervision?.close();}return;
  }
  if(executingCommand){

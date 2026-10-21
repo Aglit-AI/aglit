@@ -101,3 +101,34 @@ refuses to recreate it. Launchers clear an inherited `AGLIT_PUBLIC_RELEASE_URL`
 override so the shared profile preference controls the first updater check.
 Host preferences remain separate and untouched; preference configuration alone
 does not prove a live updater selection, download or adoption.
+
+After the factory returns its actual enrolled owner and the separate native
+VBox adoption writer succeeds, run
+`scripts/deploy/stage-managed-windows-employee-restore-request.ps1` as that same
+runtime user elevated, with only `-RequestPath`, `-RequestSha256` and
+`-RegistryPath`. The existing closed restore request schema supplies the exact
+adopted binding and one supported retained-source metadata variant. The script
+holds the actual protected enrollment and retired record, private current and
+sealed provisioning bytes, reviewed registry/RSA identity, schema and recovery
+metadata, original host/SID/DNS and exact retired Hyper-V UUID absence. It takes
+the existing one-byte maintenance lock and rejects a conflicting qualification;
+the new running VBox guest is preserved. It creates only the fixed protected
+`managed/employee-restores/<operationId>` seed directory, copies the exact
+registry, and publishes the exact request last, with CREATE_NEW and held native
+identity/security and full byte readback. Existing or partial output is retained
+and blocks replay. No source backup, guest, account, native owner, payload or
+completion receipt is changed. Continue with the existing bootstrap's
+`-StageManagedVBoxEmployeeRestore`, then apply its returned plan selector through
+`-ManagedVBoxEmployeeRestore`. Only that existing stager performs full retained
+file/image verification and payload construction; seed staging proves neither
+restoration nor live key possession, sealed owner contents or readiness.
+
+The retained backup proof readers account for old Windows PowerShell writers
+that emitted one leading UTF8 BOM. Only the fixed retired-backup JSON metadata
+slots opt in: raw bytes remain natively held and hashed, and any supplied source
+pin matches the original raw digest before one BOM is removed in memory. The
+original files and hashes are unchanged. Auxiliary proofs without an external
+digest keep their existing native private byte-custody checks; this normalization
+creates no new authority. Duplicate keys, invalid UTF8 and a second BOM deny.
+Request, native enrollment, current state, registry, schema, assets and generated
+plan JSON stay BOM strict.

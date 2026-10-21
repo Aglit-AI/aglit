@@ -58,6 +58,13 @@ temporary HOME and exact owned cleanup; no previous home is adopted by a retry.
 The reviewed `244a7bcc80429fe9fb612024bd33175e4ae54916` qualifier and its
 `portable-runtime-git.cjs` dependency must exist in the frozen tooling checkout.
 
+Public archive privacy is a separate admission. The reviewed
+`public-portable-git-source-ranges.json` packet binds the three exact signed
+executables to individual email spans in the checksum-verified upstream C/H
+source. Every other category still scans the original bytes and encodings.
+A rebuilt or re-signed executable needs a new reviewed binding; native Git
+qualification alone does not issue a guest archive privacy receipt.
+
 The final payload is copied into the guest baseline at
 `dist-electron/runtime/git/`: `bin/git`, the two `libexec/git-core` helpers,
 `COPYING` and `portable-git.json`. The original source archive remains available

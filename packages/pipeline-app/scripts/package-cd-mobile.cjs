@@ -39,6 +39,27 @@ const continuousAndroidSource = Object.freeze({
   'packages/mobile-app/scripts/android-package-production.cjs': '1ca54b5caeb28ac4fc24d9b25da1a546e93e146dbd5a3a7e45be510637d7e98e',
   'packages/mobile-app/scripts/android-package-identity.cjs': '730a184f0bd0a4de287f5be30b0791df4e16421291ad19730c9f2cf737bc6068',
 });
+// Provider-baseline allocations have a separate exact closure; retained
+// authored/history candidates keep their existing continuation capability.
+const allocatedCommonSource = Object.freeze({
+  ...continuousCommonSource,
+  'packages/mobile-app/scripts/package-commands.cjs': '957b9cfe51012240f4b5f7dd4e47f99b1bd9f16a93bd75624c42e49a39a0b4de',
+  'scripts/deploy/mobile-release-version.cjs': '25d43b43ce0ff19733136f99e5f13f4903f01d6f8267bb8fb3d839a5c8bed073',
+  'scripts/deploy/mobile-version-allocation.cjs': 'd2fa2bfb4990ba36271a1fbeffab8626c6cb31a60749d88efd70a288c2eeabe2',
+  'scripts/deploy/package-receipt-files.cjs': '9b6094eb795a8cf5a4d799f9808d1ec467e12680c81d37b4949a2c960bce5580',
+});
+const allocatedIosSource = Object.freeze({
+  ...continuousIosSource,
+  ...allocatedCommonSource,
+  'packages/mobile-app/scripts/ios-package-upload.cjs': '1c8e686f7c95b829280e963fcbef8bbcec8f1e8f2b4ba4dfd8478403b58690fe',
+  'packages/mobile-app/scripts/deploy-ios.js': '725248d105e3f80817a559ba11ad416657b91da2f41561c09d7092359c4e76fb',
+});
+const allocatedAndroidSource = Object.freeze({
+  ...continuousAndroidSource,
+  ...allocatedCommonSource,
+  'packages/mobile-app/scripts/android-package-production.cjs': 'b7e4e9c085dc4c606e5874f86677fd61e579163edc5f85236a142afba94058fa',
+  'packages/mobile-app/scripts/deploy-android.js': '8c3bd450ea359217ddd49ade012f4b678a37b262ce25805c244d32d0952bf6a6',
+});
 function git(directory, args) {
   return execFileSync('git', ['--no-optional-locks', ...args], {cwd:directory,timeout:5000,maxBuffer:2*1024*1024,stdio:['ignore','pipe','pipe'],env:{...process.env,GIT_NO_REPLACE_OBJECTS:'1',GIT_NO_LAZY_FETCH:'1',GIT_OPTIONAL_LOCKS:'0'}});
 }
@@ -49,6 +70,31 @@ function authored(directory, sourceCommit, relative) {
   if (!git(directory, ['show', sourceCommit + ':' + relative]).equals(bytes)) throw Error('Mobile source changed');
   return bytes;
 }
+// Already built allocated artifacts retain their exact reviewed continuation.
+// The standalone configuration-reader fix is a separate immutable recipe.
+const standaloneAllocatedCommonSource=Object.freeze({
+  ...allocatedCommonSource,
+  'scripts/deploy/mobile-version-allocation.cjs':'a587c2a5b380228ee336928bbc59cb3e9a666c41cce4ca3dfcdf79936fc588d9',
+});
+const standaloneAllocatedIosSource=Object.freeze({...allocatedIosSource,...standaloneAllocatedCommonSource});
+const standaloneAllocatedAndroidSource=Object.freeze({...allocatedAndroidSource,...standaloneAllocatedCommonSource});
+// Repeated store submissions retain their original target receipt. Keep older
+// uploaded candidates admitted by their original recipe as well.
+const repeatableAllocatedIosSource=Object.freeze({...standaloneAllocatedIosSource,
+  'packages/mobile-app/scripts/deploy-ios.js':'15a9bb34f58c93a527e62815fccc4335b52fb54f1360fde82b7dc1c6eb562261',
+});
+const packagePreparedSource=Object.freeze({...standaloneAllocatedCommonSource,
+  'packages/mobile-app/scripts/package-commands.cjs':'21ed1b37bfee8427dc9225d4bebe7078711cb1cc02c925ccf8bb2605ec62e6ac',
+  'scripts/deploy/package-build-dependencies.cjs':'cc05963c04db54db2955c1e04b839bac2b79c81c717ea2a3429661890cc2e1af',
+});
+const packagePreparedIosSource=Object.freeze({...repeatableAllocatedIosSource,...packagePreparedSource});
+const packagePreparedAndroidSource=Object.freeze({...standaloneAllocatedAndroidSource,...packagePreparedSource});
+const artifactSelectedSource=Object.freeze({
+  'packages/mobile-app/scripts/package-commands.cjs':'cd38c0ccf356ab0ece31ba203021f480ba1de354ca7d4cebd29f1de341d66653',
+  'packages/mobile-app/scripts/package-platform.cjs':'dba1c33f5f70867c07a7e36229e383eefc04668fb892d2203bdd5b7fac809253',
+});
+const artifactSelectedIosSource=Object.freeze({...packagePreparedIosSource,...artifactSelectedSource});
+const artifactSelectedAndroidSource=Object.freeze({...packagePreparedAndroidSource,...artifactSelectedSource});
 function sourceCapability(target,sourceCommit,read){
   if (target.package !== 'packages/mobile-app' || !/^[a-f0-9]{40}$/.test(sourceCommit || '')) return undefined;
   const platform = target.buildScript === 'build:ios' ? 'ios' : target.buildScript === 'build:android' ? 'android' : undefined;
@@ -59,7 +105,7 @@ function sourceCapability(target,sourceCommit,read){
       pkg.scripts?.['deploy:' + stagingStage] !== 'node scripts/package-commands.cjs ' + stagingStage + ' --' + platform) return undefined;
   let productionSupported = false;
   if (process.platform === 'darwin' && pkg.scripts?.['deploy:production'] === 'node scripts/package-commands.cjs production') {
-    const closures=platform==='ios'?[iosSource,continuousIosSource]:[androidSource,continuousAndroidSource];
+    const closures=platform==='ios'?[iosSource,continuousIosSource,allocatedIosSource,standaloneAllocatedIosSource,repeatableAllocatedIosSource,packagePreparedIosSource,artifactSelectedIosSource]:[androidSource,continuousAndroidSource,allocatedAndroidSource,standaloneAllocatedAndroidSource,packagePreparedAndroidSource,artifactSelectedAndroidSource];
     productionSupported=closures.some(closure=>{try{return Object.entries(closure).every(([file,digest])=>hash(read(file))===digest);}catch{return false;}});
   }
   return {version:1,platform,sourceCommit,stagingStage,productionStage:'production',productionSupported};
@@ -85,14 +131,5 @@ function reportingMobileReleaseCapability(target,sourceCommit,state){
     return sourceCapability(target,sourceCommit,file=>git(directory,['show',sourceCommit+':'+file]));
   }catch{return undefined;}
 }
-function mobileDeploymentArguments(target, sourceCommit, stage) {
-  if (target.package !== 'packages/mobile-app' || stage !== 'production') return [];
-  const capability = mobileReleaseCapability(target, sourceCommit);
-  if (!capability?.productionSupported || JSON.stringify(target.stages) !== JSON.stringify([capability.stagingStage, capability.productionStage])) {
-    throw Object.assign(Error('Mobile production requires a verified native upload continuation and ordered staging/production stages; preserve the original artifact'), {packageCommandStarted:false,mobileProductionUnavailable:true});
-  }
-  // Both mobile targets can run on macOS. Never let the process OS select iOS
-  // for an explicitly configured Android build.
-  return ['--', '--' + capability.platform];
-}
-module.exports = { mobileReleaseCapability, reportingMobileReleaseCapability, mobileDeploymentArguments };
+
+module.exports = { mobileReleaseCapability, reportingMobileReleaseCapability };

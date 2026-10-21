@@ -1,0 +1,161 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Reviewed exact portable Git public-source email occurrences",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "kind",
+    "version",
+    "platform",
+    "arch",
+    "source",
+    "build",
+    "files"
+  ],
+  "properties": {
+    "kind": {
+      "const": "aglit-public-portable-git-source-ranges-v1"
+    },
+    "version": {
+      "const": 1
+    },
+    "platform": {
+      "const": "mac"
+    },
+    "arch": {
+      "const": "arm64"
+    },
+    "source": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "url",
+        "bytes",
+        "sha256",
+        "entries",
+        "expandedBytes"
+      ],
+      "properties": {
+        "url": {
+          "const": "https://www.kernel.org/pub/software/scm/git/git-2.56.0.tar.gz"
+        },
+        "bytes": {
+          "const": 12765691
+        },
+        "sha256": {
+          "const": "826817fd3671b8565586d6d49f688298de8354ab11db829c02720e5c74b9b39f"
+        },
+        "entries": {
+          "const": 5082
+        },
+        "expandedBytes": {
+          "const": 50416387
+        }
+      }
+    },
+    "build": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "producerCommit",
+        "compileReceiptSha256",
+        "signingReceiptSha256",
+        "runtimeManifestSha256"
+      ],
+      "properties": {
+        "producerCommit": {
+          "const": "934f072fe11b548901b3004c58f6c3e9fd883cc1"
+        },
+        "compileReceiptSha256": {
+          "const": "4b3e8ca2650136479d0055852e6d8b02a1fc56711f7b11691e31505e866c2bd1"
+        },
+        "signingReceiptSha256": {
+          "const": "8d21c1ea7b1c8ecfed40f3576c551e327e8fe306b02ec13157a70ddb7f2f2cc9"
+        },
+        "runtimeManifestSha256": {
+          "const": "0c61341e9f8016e7dd73c73de020b227ca81017fdf7f2c3d2c742453eaa04829"
+        }
+      }
+    },
+    "files": {
+      "type": "array",
+      "minItems": 3,
+      "maxItems": 3,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "path",
+          "bytes",
+          "sha256",
+          "emails"
+        ],
+        "properties": {
+          "path": {
+            "enum": [
+              "bin/git",
+              "libexec/git-core/git-remote-http",
+              "libexec/git-core/git-remote-https"
+            ]
+          },
+          "bytes": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 8388608
+          },
+          "sha256": {
+            "type": "string",
+            "pattern": "^[a-f0-9]{64}$"
+          },
+          "emails": {
+            "type": "array",
+            "minItems": 1,
+            "maxItems": 16,
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "offset",
+                "bytes",
+                "sha256",
+                "sourcePath",
+                "sourceOffset",
+                "sourceSha256"
+              ],
+              "properties": {
+                "offset": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 8388608
+                },
+                "bytes": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 512
+                },
+                "sha256": {
+                  "type": "string",
+                  "pattern": "^[a-f0-9]{64}$"
+                },
+                "sourcePath": {
+                  "type": "string",
+                  "pattern": "^git-2\\.56\\.0/[A-Za-z0-9_./+-]+\\.[ch]$",
+                  "maxLength": 240
+                },
+                "sourceOffset": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 2097152
+                },
+                "sourceSha256": {
+                  "type": "string",
+                  "pattern": "^[a-f0-9]{64}$"
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}

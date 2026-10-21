@@ -1,7 +1,7 @@
 # Windows runtime public-byte provenance
 
 `public_windows_runtime_provenance.py` loads the hash-pinned, closed
-`public-windows-runtime-provenance.json` packet. Its 213 exact physical member
+`public-windows-runtime-provenance.json` packet. Its 214 exact physical member
 records cover Node, cloudflared and a finite set of Python distribution leaves.
 The Windows vendor adapter requires both the recorded full length and SHA-256.
 It does not normalize PE signatures, admit a filename prefix or inherit the Mac
@@ -23,15 +23,23 @@ The reviewed public sources are:
 - [Python standalone 3.12.8, build 20241205, Windows install-only stripped archive](https://github.com/astral-sh/python-build-standalone/releases/download/20241205/cpython-3.12.8%2B20241205-x86_64-pc-windows-msvc-install_only_stripped.tar.gz),
   21,157,986 bytes, SHA-256
   `d09c2c3a978c2c42fad3b4ff8563f1305e7f3a626f410f671b6732ac7ec5b817`.
-  The official adjacent `.sha256` file and downloaded archive agree. All 211
+  The official adjacent `.sha256` file and downloaded archive agree. All 212
   recorded leaves were independently compared with the corresponding full
   public archive members. This is a finite list, not a Python directory grant.
 
 The independently verified Python list, sorted by physical `member`, serializes
 the exact fields `member`, `sourceMember`, `bytes`, `sha256` with JSON sorted keys
-and compact separators. Its 44,867 bytes have SHA-256
-`c2920d48684b233e8e8b53ccb831032aedf7fec96680af638a27ab174475e067`.
+and compact separators. Its 45,133 bytes have SHA-256
+`cd889faa9811247651055dd401b4cb6b9facd59ebeaaca8a1627e9b59fcceae7`.
 The loader also checks this join, source counts and collision-free paths.
+
+The one added leaf is the exact `python/Lib/ensurepip/_bundled/`
+`pip-24.3.1-py3-none-any.whl` from that same official archive: 1,822,182 bytes,
+SHA-256 `3790624780082365f47549d032f3770eeb2b1e8bd1f7b2e02dace1afa361b4ed`.
+Its complete bytes equal the measured Desktop ZIP resource. The strict archive
+check correctly rejected this previously unlisted ZIP container. Only its exact
+Windows resource path and whole-file tuple gain public proof; changed, repacked,
+renamed or other unlisted archives retain their existing rejection.
 
 The native Windows inspector retains the new helper and packet as admitted
 tooling source. The ordinary package inventory, paths, ASAR integrity, budgets,

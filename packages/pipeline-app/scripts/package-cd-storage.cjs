@@ -77,8 +77,10 @@ function assertCapacity(config) {
   try { return budget.assertBuildCapacity(config); }
   catch (error) { throw Object.assign(error, { capacityReason: error.capacityReason || 'inventory', packageCommandStarted: false }); }
 }
-async function run(command, args, options, config, beforeStart) {
+async function run(command, args, options, config, beforeStart, onOutput) {
+  if(onOutput!==undefined&&(typeof onOutput!=='function'||options.stdio!=='inherit'))throw Error('Command output capture requires an inherited terminal');
   let admission = assertCapacity(config);
+  let result,outcome;
   let child, pressure, closed = false, ready = false, windowsTreeStop, escalation, abort, rejectCommand, pressureAt, forced = false;
   const groupAlive = () => {
     if (!child?.pid) return false;
@@ -119,29 +121,31 @@ async function run(command, args, options, config, beforeStart) {
     if (pressure) throw pressure;
     ready = true;
     console.log(JSON.stringify({ kind: 'package-cd-disk-reserve-v1', pid: process.pid, requiredBytes: admission.requiredBytes, guestFreeBytes: admission.volumes.map(volume => volume.freeBytes), originalPhysicalHostFreeBytes: admission.physicalHost?.freeBytes }));
-    await new Promise((resolve, reject) => {
+    result = await new Promise((resolve, reject) => {
       rejectCommand = reject;
       const terminal = options.stdio === 'inherit' ? terminalCapacityObserver() : null;
       child = spawn(command, args, { ...options, ...(terminal ? { stdio: ['inherit', 'pipe', 'pipe'] } : {}), detached: process.platform !== 'win32' });
       if (terminal) for (const name of ['stdout', 'stderr']) {
         child[name].on('data', bytes => {
           terminal.feed(name, bytes);
+          if(onOutput)try{onOutput(name,bytes);}catch{onOutput=undefined;console.error('Package command log capture unavailable.');}
           if (!process[name].write(bytes)) { child[name].pause(); process[name].once('drain', () => child[name].resume()); }
         });
       }
       child.once('error', reject);
       child.once('close', (code, signal) => {
         closed = true;
-        if (pressure) reject(pressure);
-        else if (code === 0) resolve();
+        outcome={packageCommandExitCode:code,packageCommandSignal:signal};
+        if (pressure) reject(Object.assign(pressure,outcome));
+        else if (code === 0) resolve({exitCode:code,signal});
         else {
           const frame = terminal?.finish(code, signal);
-          reject(Object.assign(Error(`Package command exited ${signal || code}`), frame ? { capacityReason: frame.capacityReason } : {}));
+          reject(Object.assign(Error(`Package command exited ${signal || code}`), outcome, frame ? { capacityReason: frame.capacityReason } : {}));
         }
       });
     });
   } catch (error) {
-    if (error.capacityReason) error.packageCommandStarted = Boolean(child?.pid);
+    error.packageCommandStarted = Boolean(child?.pid);
     // An exited wrapper with a still-live native group cannot admit a retry.
     if (child?.pid && closed && process.platform !== 'win32' && groupAlive()) error.nativeClosureUnconfirmed = true;
     error.packageCommandClosed = closed && error.nativeClosureUnconfirmed !== true;
@@ -163,13 +167,14 @@ async function run(command, args, options, config, beforeStart) {
           if (forced) throw Object.assign(Error(`Forced package group ${child.pid} shutdown requires detached-descendant inspection before retry`), { nativeClosureUnconfirmed: true });
         }
       }
-    } catch (error) { throw Object.assign(error, { nativeClosureUnconfirmed: true, capacityReason: pressure?.capacityReason || error.capacityReason, packageCommandStarted: Boolean(child?.pid) }); }
+    } catch (error) { throw Object.assign(error, outcome, { nativeClosureUnconfirmed: true, capacityReason: pressure?.capacityReason || error.capacityReason, packageCommandStarted: Boolean(child?.pid) }); }
     finally {
       if (stop) {
         try { await stop(); }
-        catch (error) { throw Object.assign(error, { nativeClosureUnconfirmed: true, capacityReason: pressure?.capacityReason || error.capacityReason, packageCommandStarted: Boolean(child?.pid) }); }
+        catch (error) { throw Object.assign(error, outcome, { nativeClosureUnconfirmed: true, capacityReason: pressure?.capacityReason || error.capacityReason, packageCommandStarted: Boolean(child?.pid) }); }
       }
     }
   }
+  return result;
 }
 module.exports = { configuration, assertCapacity, run };

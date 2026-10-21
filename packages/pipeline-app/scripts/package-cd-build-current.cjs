@@ -6,8 +6,9 @@ const { execFileSync, execFile } = require('node:child_process');
 const { promisify } = require('node:util');
 const exec = promisify(execFile);
 const { DatabaseSync } = require('node:sqlite');
-const { parsePackageCdBuildRequest, parsePackageCdBuildStatus, parseRetainedFailure, parsePackageCdRecoveryRequest } = require('../src/package-cd-report.cjs');
+const { parsePackageCdBuildRequest, parsePackageCdBuildStatus, parseRetainedFailure } = require('../src/package-cd-report.cjs');
 const storage = require('./package-cd-storage.cjs');
+const {preserveClosedCommandFailure,targetForSignature}=require('./package-cd-failed-build.cjs');
 const git = (directory, args) => execFileSync('git', args, {cwd:directory,encoding:'utf8',timeout:60000,maxBuffer:8*1024*1024,stdio:['ignore','pipe','pipe'],env:{...process.env,GIT_TERMINAL_PROMPT:'0'}}).trim();
 const digest = bytes => createHash('sha256').update(bytes).digest('hex');
 const originalFile = (config, target) => path.join(config.stateDirectory, target.id + '.json');
@@ -55,10 +56,15 @@ function paths(config, target, request) {
   const root = path.join(config.stateDirectory, 'build-attempts', target.id, request.requestId);
   return {root, directory:path.join(root,'source'), stateFile:path.join(root,'state.json')};
 }
+// A superseded intent is terminal; only the separate automatic queue continues
+// in its isolated checkout, with the retained failure still untouched.
+const continuesQueue = record => Boolean(record && ['active','completed','superseded'].includes(record.status));
 function status(record) {
   const request = parsePackageCdBuildRequest(record.request_bytes);
-  return parsePackageCdBuildStatus({requestId:request.requestId,status:record.status,sourceCommit:request.buildSourceCommit,requestedAt:request.requestedAt,...(record.reason ? {reason:record.reason} : {})});
+  if(record.status === 'superseded' && record.reason !== 'source-changed')throw Error('Invalid superseded build outcome');
+  return parsePackageCdBuildStatus({requestId:request.requestId,status:record.status === 'superseded' ? 'blocked' : record.status,sourceCommit:request.buildSourceCommit,requestedAt:request.requestedAt,...(record.reason ? {reason:record.reason} : {})});
 }
+
 function privateStateBytes(file) {
   const before=fs.lstatSync(file);
   if(!before.isFile()||before.isSymbolicLink()||before.nlink!==1||before.uid!==process.getuid()||before.mode&0o077||before.size>1048576||fs.realpathSync(file)!==file)throw Error('Retained state custody unavailable');
@@ -146,27 +152,17 @@ function createBuildJournal(stateDirectory, readOnly = false) {
       const current=record(targetId);
       if (!current) throw Error('Original build intent required');
       const latest=database.prepare('SELECT sequence,record_bytes FROM attempt_events WHERE target_id=? AND kind=? ORDER BY sequence DESC LIMIT 1');
-      const last=['closed-build-successor','closed-publication-successor'].map(kind=>latest.get(targetId,kind)).filter(Boolean).sort((a,b)=>b.sequence-a.sequence)[0];
+      const last=['closed-build-successor','closed-publication-successor','closed-command-successor'].map(kind=>latest.get(targetId,kind)).filter(Boolean).sort((a,b)=>b.sequence-a.sequence)[0];
       const previous=last && JSON.parse(last.record_bytes);
       if (previous && previous.successorRequestId!==current.request_id) throw Error('Original build successor grant chain changed');
       return parsePackageCdBuildRequest(previous ? JSON.stringify(previous.operatorRequest) : current.request_bytes);
     },
-    successor(previous,request,archive,assertUnchanged) {
+    commandSuccessor(previous,request,signature,archive,assertUnchanged) {
       return transaction(()=>{
-        if (JSON.stringify(record(request.targetId))!==JSON.stringify(previous) || previous.status!=='active' || request.requestId===previous.request_id) throw Error('Original failed build changed before successor admission');
-        assertUnchanged();
-        database.prepare('INSERT INTO attempt_events (target_id,occurred_at,kind,record_bytes) VALUES (?,?,?,?)').run(request.targetId,new Date().toISOString(),'closed-build-successor',JSON.stringify({...archive,record:previous,executionSource:previous.execution_source,successorRequestId:request.requestId}));
-        database.prepare("UPDATE attempts SET request_id=?,request_bytes=?,status='preparing',reason=NULL WHERE target_id=?").run(request.requestId,JSON.stringify(request),request.targetId);
-        database.prepare('INSERT INTO execution_generations VALUES (?, ?, NULL)').run(request.requestId,request.targetId);
-        return record(request.targetId);
-      });
-    },
-    publicationSuccessor(previous,request,signature,archive,assertUnchanged) {
-      return transaction(()=>{
-        if(JSON.stringify(record(request.targetId))!==JSON.stringify(previous) || previous.status!=='completed' || request.requestId===previous.request_id)throw Error('Original closed publication changed before successor admission');
+        if (JSON.stringify(record(request.targetId))!==JSON.stringify(previous) || !['active','completed','superseded'].includes(previous.status) || request.requestId===previous.request_id) throw Error('Original failed command changed before successor admission');
         assertUnchanged();
         if(JSON.stringify(this.completedStagePlan(request.targetId)??null)!==JSON.stringify(archive.completedStagePlan))throw Error('Original stage-plan archive changed');
-        database.prepare('INSERT INTO attempt_events (target_id,occurred_at,kind,record_bytes) VALUES (?,?,?,?)').run(request.targetId,new Date().toISOString(),'closed-publication-successor',JSON.stringify({...archive,record:previous,executionSource:previous.execution_source,successorRequestId:request.requestId}));
+        database.prepare('INSERT INTO attempt_events (target_id,occurred_at,kind,record_bytes) VALUES (?,?,?,?)').run(request.targetId,new Date().toISOString(),'closed-command-successor',JSON.stringify({...archive,record:previous,executionSource:previous.execution_source,successorRequestId:request.requestId}));
         database.prepare("UPDATE attempts SET request_id=?,request_bytes=?,signature=?,status='preparing',reason=NULL WHERE target_id=?").run(request.requestId,JSON.stringify(request),signature,request.targetId);
         database.prepare('INSERT INTO execution_generations VALUES (?, ?, NULL)').run(request.requestId,request.targetId);
         return record(request.targetId);
@@ -194,6 +190,11 @@ function createBuildJournal(stateDirectory, readOnly = false) {
       if (requestId && record(targetId)?.request_id!==requestId) throw Error('Original build generation required');
       database.prepare('UPDATE attempts SET status = ?, reason = ? WHERE target_id = ?').run(phase,reason ?? null,targetId);
     },
+    supersede(targetId, requestId) {
+      const changed=database.prepare("UPDATE attempts SET status = 'superseded', reason = 'source-changed' WHERE target_id = ? AND request_id = ? AND status = 'active'").run(targetId,requestId);
+      if(changed.changes !== 1)throw Error('Original active build intent changed before supersession');
+    },
+
     close() { database.close(); },
   };
 }
@@ -203,10 +204,11 @@ function context(config, target, journal) {
   const request = parsePackageCdBuildRequest(record.request_bytes);
   if (!request || request.targetId !== target.id) throw Error('Original new-build binding unavailable');
   const attempt = paths(config,target,request);
-  return {target:['active','completed'].includes(record.status) ? {...target,directory:attempt.directory,...(target.package === 'packages/public-api' ? {buildScript:'build'} : {})} : target,
-    stateFile:['active','completed'].includes(record.status) ? attempt.stateFile : originalFile(config,target), record, request,
+  return {target:continuesQueue(record) ? {...target,directory:attempt.directory,...(target.package === 'packages/public-api' ? {buildScript:'build'} : {})} : target,
+    stateFile:continuesQueue(record) ? attempt.stateFile : originalFile(config,target), record, request,
     buildCurrent:{...status(record),sourceCommit:record.execution_source || request.buildSourceCommit}, retainedFailure:parseRetainedFailure(JSON.parse(record.retained_failure)),
     executionSource:record.execution_source || request.buildSourceCommit};
+
 }
 function writeExclusive(file, value) {
   const fd = fs.openSync(file,'wx',0o600);
@@ -312,156 +314,78 @@ async function prepareClaimedBuild({config,target,request,journal,bytes,files,ob
     if(error.nativeClosureUnconfirmed)throw error;
   }
 }
-/** A newer integrated source is a NEW occurrence, never Retry of a closed failed
- * build. The main worker checks its fresh build gate/stopping state first. Its
- * bound dispatcher callback proves the held package lane and immediate closed
- * predecessor; source/state/configuration checks remain local to this journal. */
-async function admitLatestSuccessor({config,target,journal,signature,recoveryJournal,packageSourceCommit,publish,assertClosedPredecessor}) {
-  if (!supported(config,target) || !/^[a-f0-9]{40}$/.test(packageSourceCommit||'')) return false;
-  const current=context(config,target,journal);
-  if (current.record?.status!=='active' || !/^[a-f0-9]{40}$/.test(current.record.execution_source||'') || current.executionSource===packageSourceCommit) return false;
-  const bytes=privateStateBytes(current.stateFile),state=JSON.parse(bytes);
-  if (state.phase!=='build-failed' || state.stage!=='build' || state.failureCommandClosed!==true || state.sha!==current.executionSource ||
-      state.id!==target.id || state.package!==target.package || !Array.isArray(state.completedStages) || state.completedStages.length ||
-      state.recovery!==undefined || state.legacyPublicationSettlement!==undefined || state.legacyStageMigrationRequired===true ||
-      state.deployedSha!==undefined || state.completedAt!==undefined || state.capacityBeforeFetch===true ||
-      typeof state.startedAt!=='string' || typeof state.failedAt!=='string' ||
-      !Number.isFinite(Date.parse(state.startedAt)) || !Number.isFinite(Date.parse(state.failedAt)) || Date.parse(state.startedAt)>Date.parse(state.failedAt)) return false;
-  if (typeof assertClosedPredecessor!=='function' || typeof publish!=='function' || !recoveryJournal) throw Error('Bound successor admission required');
+/** A newer affected integrated source is a NEW occurrence, never Retry or
+ * success of a failed command. The caller supplies fresh gates, capacity,
+ * affected-source admission and the actual held package lane closure callback.
+ * No-record targets retain their checkout and enter normal exact fetch/FF;
+ * existing fresh intents retain their original grant and allocate a new UUID. */
+async function admitLatestCommandSuccessor({config,target,journal,signature,recoveryJournal,packageSourceCommit,publish,assertClosedCommandPredecessor,serialOwner,shouldStop}) {
+  if (!['darwin','win32'].includes(process.platform) || config.branch!=='master' || !/^[a-f0-9]{40}$/.test(packageSourceCommit||'') || shouldStop?.()) return false;
+  if (!recoveryJournal || typeof publish!=='function' || signature!==planSignature(config,target)) throw Error('Bound closed command admission required');
   if (recoveryJournal.unresolved(target.id) || recoveryJournal.deferred(target.id)) return false;
-  assertActive(config,target,journal,signature);
-  const buildScript=current.target.buildScript??'build',scope=current.target.rootScriptScope??'all';
-  const expectedSignature=JSON.stringify([target.package,path.resolve(current.target.directory),config.branch,target.stages,target.inputs||[],...(buildScript==='build'?[]:[buildScript]),...(scope==='all'?[]:[{rootScriptScope:scope}])]);
-  if (state.signature!==expectedSignature) throw Error('Failed build configuration changed');
-  const operatorRequest=journal.operatorRequest(target.id);
-  for (const name of ['targetId','sourceCommit','stage','failedAt']) if (operatorRequest[name]!==current.request[name]) throw Error('Original operator build grant changed');
-  const original=originalBytes(config,target),originalState=JSON.parse(original),files=retainedFiles(target);
-  if (originalState.sha!==operatorRequest.sourceCommit || originalState.stage!==operatorRequest.stage || originalState.failedAt!==operatorRequest.failedAt ||
-      !['attention','build-failed'].includes(originalState.phase)) throw Error('Original retained failed occurrence changed');
-  const observed=await observeMaster(config,target);
-  if (!observed || observed.sourceCommit!==packageSourceCommit) return false;
+  const current=context(config,target,journal),record=current.record;
+  if (record && !['active','completed','superseded'].includes(record.status)) return false;
+  if (record) {
+    targetForSignature(config,target,record.signature);
+    assertActive(config,target,journal,record.signature);
+  }
+  const observed=await observeIntegratedMaster(config,current.target);
+  if (!observed || observed.sourceCommit!==packageSourceCommit || shouldStop?.()) return false;
   storage.assertCapacity(storage.configuration(target.directory,config.stateDirectory));
-  const stateSha256=digest(bytes);
-  const assertUnchanged=(inspectSource=true)=>{
-    const prior=assertClosedPredecessor(current.executionSource);
-    if (!prior || prior.owner!==path.posix.basename(target.package) || prior.status!=='closed' || prior.source_commit!==current.executionSource || prior.successor_source!==packageSourceCommit ||
-        !Number.isFinite(Date.parse(prior.created_at)) || !Number.isFinite(Date.parse(prior.finished_at)) ||
-        Date.parse(prior.created_at)>Date.parse(state.startedAt) || Date.parse(state.failedAt)>Date.parse(prior.finished_at)) throw Error('Exact failed build native closure required');
-    if (digest(privateStateBytes(current.stateFile))!==stateSha256 || digest(originalBytes(config,target))!==current.record.original_digest ||
-        retainedFiles(target)!==current.record.retained_files || recoveryJournal.unresolved(target.id) || recoveryJournal.deferred(target.id)) throw Error('Failed build changed before successor admission');
-    // Git/native calls stay outside the short SQLite write transaction. The
-    // held package lane, file digests and exact row CAS bind its final check.
-    if (inspectSource && (git(target.directory,['rev-parse','HEAD'])!==operatorRequest.sourceCommit ||
-        git(current.target.directory,['rev-parse','HEAD'])!==current.executionSource)) throw Error('Failed build source changed before successor admission');
-    return prior;
+  const assertRecoveryClosed=()=>{
+    if(recoveryJournal.unresolved(target.id)||recoveryJournal.deferred(target.id))throw Error('Original recovery custody changed');
   };
-  const prior=assertUnchanged();
+  const failure=await preserveClosedCommandFailure({config,target:current.target,stateFile:current.stateFile,nextSource:packageSourceCommit,
+    assertClosedCommandPredecessor,serialOwner,assertRecoveryClosed});
+  if (!failure || shouldStop?.()) return false;
+  if (!record) return {ordinary:failure};
+  // The immutable original operator grant remains the admission root, even if
+  // this later failed command belongs to a subsequent ordinary source cycle.
+  const operatorRequest=journal.operatorRequest(target.id),original=originalBytes(config,target),originalState=JSON.parse(original),files=retainedFiles(target);
+  for (const name of ['targetId','sourceCommit','stage','failedAt']) if(operatorRequest[name]!==current.request[name])throw Error('Original operator build grant changed');
+  if(originalState.sha!==operatorRequest.sourceCommit || originalState.stage!==operatorRequest.stage || originalState.failedAt!==operatorRequest.failedAt ||
+      !['attention','build-failed'].includes(originalState.phase))throw Error('Original retained failed occurrence changed');
+  const stagePlan=journal.completedStagePlan(target.id)??null;
+  const assertUnchanged=(inspectSource=true)=>{
+    failure.assertUnchanged(inspectSource);
+    if (digest(originalBytes(config,target))!==record.original_digest || retainedFiles(target)!==record.retained_files ||
+        inspectSource && git(target.directory,['rev-parse','HEAD'])!==operatorRequest.sourceCommit)throw Error('Original retained grant changed');
+    assertRecoveryClosed();
+  };
+  assertUnchanged();
+  // A later completed-context source must descend from the exact immutable
+  // generation that originally produced this context. New source ancestry is
+  // checked again by normal watched preparation before any package command.
+  git(current.target.directory,['merge-base','--is-ancestor',current.executionSource,failure.sourceCommit]);
   const request=parsePackageCdBuildRequest(JSON.stringify({...operatorRequest,requestId:randomUUID(),buildSourceCommit:packageSourceCommit,requestedAt:new Date().toISOString()}));
-  journal.successor(current.record,request,{operatorRequest,stateFile:current.stateFile,stateSha256,predecessorDispatch:prior},()=>assertUnchanged(false));
+  const {assertUnchanged:unused,...archivedFailure}=failure;
+  journal.commandSuccessor(record,request,signature,{kind:'new-desired-source-after-closed-command-v1',operatorRequest,failedOccurrence:archivedFailure,completedStagePlan:stagePlan},()=>assertUnchanged(false));
   await publish();
   await prepareClaimedBuild({config,target,request,journal,bytes:original,files,observed,sourceCommit:packageSourceCommit,
-    readState:()=>JSON.parse(originalBytes(config,target)),predecessorSource:current.executionSource,assertAdmission:assertUnchanged});
-  return true;
+    readState:()=>JSON.parse(originalBytes(config,target)),predecessorSource:failure.sourceCommit,assertAdmission:assertUnchanged});
+  return {fresh:true};
 }
-// This capability deliberately pins the reviewed code-only publisher. A new
-// adapter/config shape needs its own review before it can replace a failed one.
-const normalPublisherRevision='ee84ba6096369725a4c85020eb03e69b3c62208e';
-const normalPublisherFiles=[
-  ['packages/public-api/infra/scripts/deploy-hybrid.js','df690f4310b1a85b7b07eb8b06f827b71e2ca1adc8f59fa1186d07bd46bda5aa'],
-  ['packages/public-api/infra/scripts/production-evidence.cjs','38c8413dd40e0dd6b1bb86bbe9e9e87dc917258a5d5ef55c23a926046f1f3e4a'],
-  ['packages/public-api/infra/scripts/production-receipt.cjs','f4fb889eea2e8c382883e77dc50a845b177235eb2027f52082a72b847ee1aae6'],
-  ['packages/public-api/infra/scripts/verify-production.cjs','6b9e99c36e056ac4b7b7e88bd169fd8b501615768c3618b3c544314e977e744e'],
-  ['packages/public-api/infra/scripts/verify-remote-ui.cjs','a99f38fd8f904d378a3005e6bdc7f2af17f8ff86b3fc1b5d1564351d8705fded'],
-  ['packages/public-api/wrangler.toml','14e7082b76810771706fa59ff929ea49138c01b52f174b0b55d9262dcd7144f7'],
-  ['packages/public-api/wrangler-notification.toml','0a07153c7835f0b0d61b5d22ea4e40045d7ed16d342447298759cb15e24caf64'],
-  ['packages/public-api/wrangler-subdomain-proxy.toml','c50ad0daa32681bce979d57e6bd303fb2ad0d599e18b99173a4966f701a7866a'],
-  ['packages/public-api/wrangler-third-party-api.toml','5d6b0634416f20b68aa6a078fbaa69bb3e72af707d75b5ab224d7c6e1b9fb54d'],
-  ['scripts/deploy/security-scan-web.js','7b58ad1b8fd173d7bd642da1764db757352cf8d85228a0548a236f5df73616d4'],
-  ['scripts/deploy/native-package-manager.cjs','fef96749e6894da4b04d064f1b46e782dac917e3980f146efe3428c9fd199314'],
-  ['scripts/deploy/cloudflare-deploy-auth.cjs','379103b7310bcf0dcbf591d98900c20ea11dde7259c13f76f1d060b679f2c4b4'],
-  ['scripts/deploy/verify-public-api-release-source.cjs','0f55ef9d081f275ca3b95ddaf3813168013210fd51e805c50172e4227184a303'],
-  ['scripts/deploy/package-receipt-files.cjs','9b6094eb795a8cf5a4d799f9808d1ec467e12680c81d37b4949a2c960bce5580'],
-];
-function assertNormalPublisher(directory,source){
-  git(directory,['merge-base','--is-ancestor',normalPublisherRevision,source]);
-  // Raw Git bytes, not UTF-8 reconstruction, bind every publisher/config input.
-  for(const [relative,expected]of normalPublisherFiles){
-    const bytes=execFileSync('git',['show',source+':'+relative],{cwd:directory,encoding:'buffer',timeout:10000,maxBuffer:4*1024*1024,stdio:['ignore','pipe','pipe'],env:{...process.env,GIT_NO_LAZY_FETCH:'1',GIT_TERMINAL_PROMPT:'0'}});
-    if(digest(bytes)!==expected)throw Error('Reviewed code-only publication adapter changed');
-  }
-  const pkg=JSON.parse(git(directory,['show',source+':packages/public-api/package.json']));
-  if(pkg.name!=='@aglit-ai/public-api'||pkg.scripts?.deploy!=='pnpm run security-scan && node infra/scripts/deploy-hybrid.js'||pkg.scripts?.['deploy:verify-production']!=='node infra/scripts/verify-production.cjs'||pkg.scripts.predeploy!==undefined||pkg.scripts.postdeploy!==undefined||pkg.scripts['security-scan']!=='node ../../scripts/deploy/security-scan-web.js --dirs dist/bundle/public-api,dist/bundle/subdomain,dist/bundle/third-party-api,dist/bundle/notification --skip-key-names'||pkg.scripts['presecurity-scan']!==undefined||pkg.scripts['postsecurity-scan']!==undefined||pkg.devDependencies?.wrangler!=='4.113.0')throw Error('Reviewed production command shape changed');
-}
-function noNormalPublicationStore(directory){
-  const parent=path.join(directory,'.deploy-state');
-  try{ownedRepository(parent);}catch(error){if(error.code!=='ENOENT')throw error;}
-  try{fs.lstatSync(path.join(parent,'public-api-production'));return false;}catch(error){if(error.code==='ENOENT')return true;throw error;}
-}
-/** A completed fresh context can later have a distinct failed ordinary cycle.
- * A new desired CODE publication archives that outcome; it never retries,
- * settles or reports success for any earlier provider request. */
-async function admitLatestPublicationSuccessor({config,target,journal,signature,recoveryJournal,packageSourceCommit,publish,assertOrdinaryClosedPredecessor,queuedRetry}){
-  if(!supported(config,target)||target.id!=='public-api'||target.package!=='packages/public-api'||!/^([a-f0-9]{40})$/.test(packageSourceCommit||''))return false;
-  const current=context(config,target,journal),record=current.record;
-  if(record?.status!=='completed'||!/^([a-f0-9]{40})$/.test(record.execution_source||''))return false;
-  const bytes=privateStateBytes(current.stateFile),state=JSON.parse(bytes);
-  if(state.phase!=='attention'||state.stage!=='default'||state.failureCommandClosed!==true||state.id!==target.id||state.package!==target.package||
-      !/^([a-f0-9]{40})$/.test(state.sha||'')||state.sha===packageSourceCommit||state.sha===current.executionSource||!Array.isArray(state.completedStages)||state.completedStages.length||
-      !instant(state.startedAt)||!instant(state.failedAt)||Date.parse(state.startedAt)>Date.parse(state.failedAt)||!instant(state.completedAt)||Date.parse(state.completedAt)>Date.parse(state.startedAt)||
-      state.legacyPublicationSettlement!==undefined||state.legacyStageMigrationRequired!==undefined||state.capacityBeforeFetch===true)return false;
-  const recovery=state.recovery;
-  if(recovery!==undefined&&!(recovery.status==='blocked'&&['publication-unconfirmed','retry-failed','stale-state','configuration-changed','source-changed'].includes(recovery.reason)&&instant(recovery.completedAt)&&Date.parse(recovery.completedAt)>=Date.parse(state.failedAt)))return false;
-  if(typeof assertOrdinaryClosedPredecessor!=='function'||typeof publish!=='function'||!recoveryJournal)throw Error('Bound closed code-publication admission required');
-  if(recoveryJournal.unresolved(target.id)||recoveryJournal.deferred(target.id)||!noNormalPublicationStore(current.target.directory))return false;
-  let priorStages;
-  try{priorStages=JSON.parse(record.signature)[3];}catch{throw Error('Original production plan signature unavailable');}
-  if(!productionPlan(priorStages)||!productionPlan(target.stages)||priorStages.length>target.stages.length||record.signature!==planSignature(config,{...target,stages:priorStages})||
-      signature!==planSignature(config,target)||state.signature!==planSignature(config,{...current.target,stages:priorStages}))throw Error('Only the fixed production verification plan may extend a failed code publication');
-  assertActive(config,target,journal,record.signature);
-  const operatorRequest=journal.operatorRequest(target.id),original=originalBytes(config,target),originalState=JSON.parse(original),files=retainedFiles(target);
-  for(const name of ['targetId','sourceCommit','stage','failedAt'])if(operatorRequest[name]!==current.request[name])throw Error('Original operator build grant changed');
-  if(originalState.sha!==operatorRequest.sourceCommit||originalState.stage!==operatorRequest.stage||originalState.failedAt!==operatorRequest.failedAt||!['attention','build-failed'].includes(originalState.phase))throw Error('Original retained failure changed');
-  const observed=await observeMaster(config,target);if(!observed||observed.sourceCommit!==packageSourceCommit)return false;
-  storage.assertCapacity(storage.configuration(target.directory,config.stateDirectory));
-  const stateSha256=digest(bytes),stagePlan=journal.completedStagePlan(target.id);
-  const assertUnchanged=(inspectSource=true)=>{
-    const prior=assertOrdinaryClosedPredecessor(state.sha,target.id,state.failedAt);
-    if(!closedCompletion(prior,target,state.sha,state.failedAt)||prior.successor_source!==packageSourceCommit)throw Error('Exact naturally closed failed target publication required');
-    if(digest(privateStateBytes(current.stateFile))!==stateSha256||digest(originalBytes(config,target))!==record.original_digest||retainedFiles(target)!==record.retained_files||
-        recoveryJournal.unresolved(target.id)||recoveryJournal.deferred(target.id)||!noNormalPublicationStore(current.target.directory))throw Error('Closed publication evidence changed before successor admission');
-    if(inspectSource){
-      ownedRepository(current.target.directory);
-      if(git(target.directory,['rev-parse','HEAD'])!==operatorRequest.sourceCommit||git(current.target.directory,['rev-parse','HEAD'])!==state.sha||git(current.target.directory,['status','--porcelain','--untracked-files=normal']))throw Error('Failed publication source changed');
-      git(current.target.directory,['merge-base','--is-ancestor',current.executionSource,state.sha]);
-    }
-    return prior;
-  };
-  const retryEvidence=queuedRetry===undefined?null:parsePackageCdRecoveryRequest(JSON.stringify(queuedRetry));
-  if(retryEvidence&&retryEvidence.targetId!==target.id)throw Error('Original queued Retry scope changed');
-  const prior=assertUnchanged(),archiveDirectory=path.join(paths(config,target,current.request).root,'closed-publications');
-  privateDirectory(path.dirname(archiveDirectory));try{fs.mkdirSync(archiveDirectory,{mode:0o700});}catch(error){if(error.code!=='EEXIST')throw error;}privateDirectory(archiveDirectory);
-  const archiveFile=path.join(archiveDirectory,stateSha256+'.json');
-  try{const fd=fs.openSync(archiveFile,fs.constants.O_WRONLY|fs.constants.O_CREAT|fs.constants.O_EXCL|(fs.constants.O_NOFOLLOW||0),0o600);try{fs.writeFileSync(fd,bytes);fs.fsyncSync(fd);}finally{fs.closeSync(fd);}}catch(error){if(error.code!=='EEXIST')throw error;}
-  for(const directory of [archiveDirectory,path.dirname(archiveDirectory)]){const fd=fs.openSync(directory,fs.constants.O_RDONLY);try{fs.fsyncSync(fd);}finally{fs.closeSync(fd);}}
-  if(!privateStateBytes(archiveFile).equals(bytes))throw Error('Closed publication archive differs');
-  const request=parsePackageCdBuildRequest(JSON.stringify({...operatorRequest,requestId:randomUUID(),buildSourceCommit:packageSourceCommit,requestedAt:new Date().toISOString()}));
-  const admission=()=>{assertUnchanged();if(!privateStateBytes(archiveFile).equals(bytes))throw Error('Closed publication archive changed');};
-  journal.publicationSuccessor(record,request,signature,{kind:'new-desired-code-publication-v1',operatorRequest,stateFile:current.stateFile,stateSha256,archiveFile,nativeClosure:prior,
-    failedSource:state.sha,nextSource:packageSourceCommit,queuedRetry:retryEvidence,fromSignature:record.signature,toSignature:signature,completedStagePlan:stagePlan??null,adapterRevision:normalPublisherRevision},()=>{assertUnchanged(false);if(!privateStateBytes(archiveFile).equals(bytes))throw Error('Closed publication archive changed');});
-  await publish();
-  await prepareClaimedBuild({config,target,request,journal,bytes:original,files,observed,sourceCommit:packageSourceCommit,readState:()=>JSON.parse(originalBytes(config,target)),
-    predecessorSource:state.sha,assertAdmission:admission,assertPreparedSource:assertNormalPublisher});
-  return true;
+async function observeIntegratedMaster(config,target) {
+  if(config.branch!=='master')return undefined;
+  try {
+    const {directory}=durableRepository(target);
+    const {stdout}=await exec('git',['ls-remote','--exit-code','origin','refs/heads/master'],{cwd:directory,encoding:'utf8',timeout:15000,maxBuffer:1024,env:{...process.env,GIT_TERMINAL_PROMPT:'0'}});
+    const match=/^([a-f0-9]{40})\trefs\/heads\/master$/.exec(stdout.trim());
+    return match?{sourceCommit:match[1],checkedAt:new Date().toISOString()}:undefined;
+  }catch{return undefined;}
 }
 /** A preparing outcome after process loss is never rerun or replaced. */
-function reconcileBuild(target,journal) {
-  if (journal.get(target.id)?.status === 'preparing') journal.finish(target.id,'blocked','interrupted');
+function reconcileBuild(config,target,journal,signature) {
+  const current=context(config,target,journal);
+  if (current.record?.status === 'preparing') journal.finish(target.id,'blocked','interrupted');
+  else if(current.record?.status === 'active' && fs.existsSync(current.stateFile) && JSON.parse(privateStateBytes(current.stateFile)).supersededRelease !== undefined)
+    supersedeBuild(config,target,journal,signature);
 }
 const completedPlanKeys=['version','targetId','requestId','recordSha256','requestSha256','fromSignature','toSignature','sourceCommit','completedAt','stateFile','archiveFile','stateSha256','nativeClosure'];
 const instant=value=>typeof value==='string'&&Number.isFinite(Date.parse(value));
 function planSignature(config,target) {
   const buildScript=target.buildScript??'build',scope=target.rootScriptScope??'all';
-  return JSON.stringify([target.package,path.resolve(target.directory),config.branch,target.stages,target.inputs||[],...(buildScript==='build'?[]:[buildScript]),...(scope==='all'?[]:[{rootScriptScope:scope}])]);
+  return JSON.stringify([target.package,path.resolve(target.directory),config.branch,target.stages,target.inputs||[],...(buildScript==='build'?[]:[buildScript]),...(scope==='all'?[]:[{rootScriptScope:scope}]),...(target.nativeBuildInput===undefined?[]:[{nativeBuildInput:target.nativeBuildInput}])]);
 }
 function completedPlanTarget(config,target) {
   return supported(config,target) && ['packages/public-api','packages/web-app'].includes(target.package) && JSON.stringify(target.stages)===JSON.stringify(['default','verify-production']);
@@ -546,11 +470,33 @@ async function adoptCompletedStagePlan({config,target,journal,signatureFor,recov
 }
 function assertActive(config,target,journal,signature) {
   const current = context(config,target,journal), record=current.record;
-  if (!record || !['active','completed'].includes(record.status)) return current;
+  if (!continuesQueue(record)) return current;
   ownedRepository(target.directory);
   if (record.retained_files !== retainedFiles(target) || record.signature !== signature && !validCompletedStagePlan(config,target,current,signature,journal.completedStagePlan(target.id)) || digest(originalBytes(config,target)) !== record.original_digest) throw Error('Retained occurrence or build configuration changed');
   if (git(target.directory,['rev-parse','HEAD']) !== current.request.sourceCommit) throw Error('Retained source checkout changed');
   if (record.status === 'active' && git(current.target.directory,['rev-parse','HEAD']) !== current.executionSource) throw Error('Admitted build source changed');
+  if(record.status === 'superseded') {
+    const state=JSON.parse(privateStateBytes(current.stateFile));
+    if(state.sha === current.executionSource && (state.phase !== 'idle' || typeof state.supersededRelease !== 'string'))throw Error('Closed superseded build state unavailable');
+  }
   return current;
 }
-module.exports={supported,observeMaster,createBuildJournal,context,admitBuild,admitLatestSuccessor,admitLatestPublicationSuccessor,reconcileBuild,assertActive,adoptCompletedStagePlan};
+function supersedeBuild(config,target,journal,signature) {
+  const current=assertActive(config,target,journal,signature);
+  if(current.record?.status !== 'active')return;
+  const state=JSON.parse(privateStateBytes(current.stateFile)), archiveName=state.supersededRelease;
+  if(typeof archiveName !== 'string' || !new RegExp('^'+target.id+'-'+current.executionSource+'-[a-f0-9-]{36}\\.json$').test(archiveName))throw Error('Closed fresh-build supersession unavailable');
+  const archive=JSON.parse(privateStateBytes(path.join(config.stateDirectory,'superseded',archiveName)));
+  if(archive.sha !== current.executionSource || archive.phase !== 'superseded' || archive.commandClosed !== true ||
+    !/^[a-f0-9]{40}$/.test(archive.supersededBy || '') || archive.supersededBy === archive.sha || !target.stages.includes(archive.pendingStage))throw Error('Original fresh-build supersession differs');
+  const expected={...archive,phase:'idle',checkedAt:archive.supersededAt,supersededRelease:archiveName};
+  for(const key of ['pendingStage','supersededBy','supersededAt','commandClosed','observedSha','stage','error'])delete expected[key];
+  // Recovery reporting may settle independently after a journal interruption;
+  // it does not alter the closed release or grant another command admission.
+  const actual={...state};delete actual.recovery;delete expected.recovery;
+  if(JSON.stringify(actual) !== JSON.stringify(expected))throw Error('Closed fresh-build state changed before supersession');
+  // The matching private archive proves this exact occurrence's child closed.
+  // A crash before this transaction is reconciled from those same fixed bytes.
+  journal.supersede(target.id,current.request.requestId);
+}
+module.exports={supported,observeMaster,createBuildJournal,context,admitBuild,admitLatestCommandSuccessor,reconcileBuild,assertActive,continuesQueue,supersedeBuild,adoptCompletedStagePlan};

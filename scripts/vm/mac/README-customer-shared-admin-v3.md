@@ -54,6 +54,13 @@ actual exit status, unsigned binary hash, normalized code prefix and compiler
 argument hash. The receipt also records the actual compiler binary hash and
 version. Produced helpers are never executed by this producer.
 
+The October 20 source bindings include the VNC viewer's optional guardian
+endpoint and checked challenge response for a continued Host after an update.
+The producer source map, compilation schema and current v3 factory desktop
+payload contract pin that same reviewed continuation schema. These bindings
+require a new native compile/sign bundle; retained bundles and receipts keep
+their original bytes and cannot admit the changed sources.
+
 The producer copies those fresh outputs into `AglitSharedAdminNative.bundle`,
 with publisher identifier `ai.aglit.customer.shared-admin-native-v1`. Its native
 Developer ID signature seals the exact compilation receipt and v3 schemas.

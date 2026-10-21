@@ -276,32 +276,54 @@ function createDispatchJournal(stateDirectory) {
     assertOrdinaryClosedPredecessor(owner,id,failedSource,targetId,failedAt) {
       return this.assertClosedTargetPredecessor(owner,id,failedSource,targetId,failedAt,true);
     },
-    /** A NEW desired Public API publication reads its own provider baselines.
-     * Intervening closed custody need not claim that those workflows did no work;
-     * none of their publication outcomes are settled or replayed here. */
-    assertClosedPublicationPredecessor(owner,id,failedSource,targetId,failedAt) {
-      if(owner!=='public-api'||targetId!=='public-api'||!commitPattern.test(failedSource||'')||typeof failedAt!=='string'||!Number.isFinite(Date.parse(failedAt)))throw Error('Exact failed Public API publication required');
+    /** A new source follows a command that has finished in this package lane.
+     * Intervening commands must also be closed. Their exit status never implies
+     * that a provider operation succeeded, and no old command is replayed here. */
+    assertClosedCommandPredecessor(owner,id,failedSource,targetId,failedAt) {
+      validatePackageOwner(owner);
+      if(!commitPattern.test(failedSource||'')||!/^[a-z0-9][a-z0-9-]{0,63}$/.test(targetId||'')||typeof failedAt!=='string'||!Number.isFinite(Date.parse(failedAt)))throw Error('Exact failed package command required');
       const current=currentWorker(owner,id);
-      if(current.status!=='running'||current.source_commit!==null||!commitPattern.test(current.requested_source||'')||current.requested_source===failedSource)throw Error('Unadmitted new Public API source required');
+      // A sibling target may already have finished its frozen source in this
+      // worker. Target events, rather than the first sibling's package SHA,
+      // identify whether this target has admitted the newly requested source.
+      if(current.status!=='running'||!commitPattern.test(current.requested_source||'')||current.requested_source===failedSource)throw Error('Unadmitted new package source required');
       const kind='target-source-admitted:'+targetId;
       const sourceFor=attemptId=>database.prepare('SELECT source_commit,at FROM events WHERE owner=? AND attempt_id=? AND kind=? LIMIT 1').get(owner,attemptId,kind);
-      if(sourceFor(id))throw Error('Current Public API target already admitted source work');
-      const predecessors=database.prepare('SELECT * FROM attempts WHERE owner=? AND rowid<(SELECT rowid FROM attempts WHERE id=?) ORDER BY rowid DESC LIMIT 17').all(owner,id);
-      const closed=[];
+      if(sourceFor(id))throw Error('Current package target already admitted source work');
+      const page=database.prepare('SELECT rowid AS history_sequence,* FROM attempts WHERE owner=? AND rowid<? ORDER BY rowid DESC LIMIT 64');
+      let cursor=database.prepare('SELECT rowid AS history_sequence FROM attempts WHERE id=?').get(id)?.history_sequence;
+      if(!Number.isSafeInteger(cursor)||cursor<1)throw Error('Original package history cursor required');
+      const closedHash=require('node:crypto').createHash('sha256');
+      let closedCount=0;
+      const deadline=Date.now()+5000;
+      const retain=prior=>{closedHash.update(JSON.stringify(prior)+'\n');closedCount+=1;if(!Number.isSafeInteger(closedCount))throw Error('Package history count unavailable');};
       let before=Date.parse(current.created_at);
       if(!Number.isFinite(before))throw Error('Original package dispatch timestamp required');
-      for(const prior of predecessors){
+      for(;;){
+        if(Date.now()>deadline)throw Error('Package history observation exceeded its time budget; preserve the failed command');
+        const predecessors=page.all(owner,cursor);
+        if(!predecessors.length)break;
+        for(const {history_sequence,...prior} of predecessors){
+        if(!Number.isSafeInteger(history_sequence)||history_sequence<1||history_sequence>=cursor)throw Error('Original package history order required');
+        cursor=history_sequence;
         const created=Date.parse(prior.created_at),finished=Date.parse(prior.finished_at),failed=Date.parse(failedAt);
+        if(unadmittedBusy(prior)&&Number.isFinite(created)&&Number.isFinite(finished)&&created<=finished&&finished<=before){if(created<failed)throw Error('Closed failed package command predecessor unavailable');retain(prior);before=created;continue;}
         if(prior.status!=='closed'||prior.exit_signal!==null||!Number.isFinite(created)||!Number.isFinite(finished)||created>finished||finished>before)throw Error('Previous package workflow requires native reconciliation');
         const source=sourceFor(prior.id);
         const legacy=!source&&prior.source_commit===failedSource&&!database.prepare('SELECT 1 FROM events WHERE owner=? AND attempt_id=? AND kind=? LIMIT 1').get(owner,prior.id,'target-metadata-only:'+targetId);
         const matched=source?source.source_commit===failedSource&&Number.isFinite(Date.parse(source.at))&&created<=Date.parse(source.at)&&Date.parse(source.at)<=failed:legacy;
         if(matched&&created<=failed&&failed<=finished)return {...prior,target_id:targetId,target_source_commit:failedSource,target_source_observed_at:source?.at,
-          target_source_evidence:source?'target-event':'legacy-source-and-failure-time',successor_source:current.requested_source,closed_predecessors:closed};
-        if(closed.length>=16)throw Error('Closed publication predecessor budget reached');
-        closed.push({...prior});before=created;
+          target_source_evidence:source?'target-event':'legacy-source-and-failure-time',successor_source:current.requested_source,closed_predecessors:{count:closedCount,sha256:closedHash.digest('hex')}};
+        // Older naturally ordered attempts cannot contain this failure.
+        if(created<failed)throw Error('Closed failed package command predecessor unavailable');
+        retain(prior);before=created;
+        }
       }
-      throw Error('Closed failed Public API publication predecessor unavailable');
+      throw Error('Closed failed package command predecessor unavailable');
+    },
+    // Retained entry points can finish while the generic command runner rolls out.
+    assertClosedPublicationPredecessor(owner,id,failedSource,targetId,failedAt) {
+      return this.assertClosedCommandPredecessor(owner,id,failedSource,targetId,failedAt);
     },
     /** A completed stage can continue the same source under an explicitly
      * extended plan. The exact native lane and closed occurrence remain required. */
@@ -314,13 +336,19 @@ function createDispatchJournal(stateDirectory) {
       const sourceFor=attemptId=>database.prepare('SELECT source_commit,at FROM events WHERE owner=? AND attempt_id=? AND kind=? LIMIT 1').get(owner,attemptId,kind);
       const admitted=sourceFor(id);
       if(admitted && admitted.source_commit!==(distinctSource?current.requested_source:failedSource))throw Error('Current target already admitted another source');
-      const predecessors=database.prepare('SELECT * FROM attempts WHERE owner=? AND rowid<(SELECT rowid FROM attempts WHERE id=?) ORDER BY rowid DESC LIMIT 17').all(owner,id);
+      const page=database.prepare('SELECT rowid AS history_sequence,* FROM attempts WHERE owner=? AND rowid<? ORDER BY rowid DESC LIMIT 64');
+      let cursor=database.prepare('SELECT rowid AS history_sequence FROM attempts WHERE id=?').get(id)?.history_sequence;
+      if(!Number.isSafeInteger(cursor)||cursor<1)throw Error('Original package history cursor required');
       const deferred=[];
       let before=Date.parse(current.created_at);
       if(!Number.isFinite(before))throw Error('Original package dispatch timestamp required');
-      for(const prior of predecessors){
+      for(;;){
+       const predecessors=page.all(owner,cursor);if(!predecessors.length)break;
+       for(const {history_sequence,...prior} of predecessors){
+        if(!Number.isSafeInteger(history_sequence)||history_sequence<1||history_sequence>=cursor||deferred.length>=1024)throw Error('Bounded original package history required');
+        cursor=history_sequence;
         const created=Date.parse(prior.created_at),finished=Date.parse(prior.finished_at),failed=Date.parse(failedAt);
-        if(unadmittedBusy(prior) && Number.isFinite(created) && Number.isFinite(finished) && created<=finished && finished<=before && deferred.length<16){deferred.push(prior.id);before=created;continue;}
+        if(unadmittedBusy(prior) && Number.isFinite(created) && Number.isFinite(finished) && created<=finished && finished<=before){if(created<failed)throw Error('Closed failed target predecessor unavailable');deferred.push(prior.id);before=created;continue;}
         if(prior.status!=='closed' || prior.exit_signal!==null || !Number.isFinite(created) || !Number.isFinite(finished) || created>finished || finished>before)throw Error('Previous package workflow requires native reconciliation');
         const source=sourceFor(prior.id);
         const matched=source ? source.source_commit===failedSource && Number.isFinite(Date.parse(source.at)) && created<=Date.parse(source.at) && Date.parse(source.at)<=failed : prior.source_commit===failedSource;
@@ -329,8 +357,10 @@ function createDispatchJournal(stateDirectory) {
         const metadataOnly=database.prepare("SELECT at FROM events WHERE owner=? AND attempt_id=? AND kind='workflow-metadata-only' LIMIT 1").get(owner,prior.id);
         const targetMetadataOnly=database.prepare('SELECT at FROM events WHERE owner=? AND attempt_id=? AND kind=? LIMIT 1').get(owner,prior.id,'target-metadata-only:'+targetId);
         const targetIdle=targetMetadataOnly && Number.isFinite(Date.parse(targetMetadataOnly.at)) && created<=Date.parse(targetMetadataOnly.at) && Date.parse(targetMetadataOnly.at)<=finished;
-        if(source || !(targetIdle || prior.source_commit===null && metadataOnly?.at===prior.finished_at) || deferred.length>=16)throw Error('Exact closed failed target predecessor required');
+        if(created<failed)throw Error('Closed failed target predecessor unavailable');
+        if(source || !(targetIdle || prior.source_commit===null && metadataOnly?.at===prior.finished_at))throw Error('Exact closed failed target predecessor required');
         deferred.push(prior.id);before=created;
+       }
       }
       throw Error('Closed failed target predecessor unavailable');
     },

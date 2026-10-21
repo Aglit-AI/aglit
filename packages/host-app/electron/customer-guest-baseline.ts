@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { createHash, randomUUID } from 'node:crypto';
+import { spawn } from 'node:child_process';
 import {selectedCustomerGuestRelease,openSelectedCustomerGuestArchive} from './customer-guest-release';
 import { isCustomerHostRuntime } from './customer-host-runtime';
 import type { CustomerGuestArtifact } from './customer-mac-guest-provisioning';
@@ -8,6 +9,66 @@ import type { CustomerGuestArtifact } from './customer-mac-guest-provisioning';
 export { parseCustomerGuestBaseline } from '../../host-setup-shared/src/contracts/customer-guest-baseline-contract';
 import { parseCustomerGuestBaseline, type CustomerGuestBaseline } from '../../host-setup-shared/src/contracts/customer-guest-baseline-contract';
 export type { CustomerGuestBaseline } from '../../host-setup-shared/src/contracts/customer-guest-baseline-contract';
+const archiveStamp = (s: fs.BigIntStats) => [s.dev, s.ino, s.uid, s.gid, s.mode, s.nlink, s.size, s.mtimeNs, s.ctimeNs].join(':');
+/** A fixed signed resource only. Absence selects HTTPS; invalid local bytes never do. */
+async function bundledArchive(baseline: CustomerGuestBaseline, live: () => Promise<void>, signal: AbortSignal) {
+  const resources = process.resourcesPath, file = path.join(resources, 'customer-guest-runtime.zip');
+  let before: fs.BigIntStats;
+  try { before = fs.lstatSync(file, { bigint: true }); }
+  catch (error) { if ((error as NodeJS.ErrnoException).code === 'ENOENT') return null; throw error; }
+  const bundle = path.dirname(path.dirname(resources)), uid = process.getuid?.();
+  if (process.platform !== 'darwin' || baseline.kind !== 'aglit-customer-native-guest-archive-v2' || !uid || !bundle.endsWith('.app') ||
+      path.dirname(process.execPath) !== path.join(bundle, 'Contents/MacOS') || !before.isFile() || before.isSymbolicLink() ||
+      ![0n, BigInt(uid)].includes(before.uid) || (before.mode & 0o022n) || before.nlink !== 1n || before.size !== BigInt(baseline.bytes) ||
+      fs.realpathSync(file) !== file) throw new Error('Pinned bundled native guest archive required');
+  const directories = [bundle, path.join(bundle, 'Contents'), resources].map(directory => {
+    const st = fs.lstatSync(directory, { bigint: true });
+    if (!st.isDirectory() || st.isSymbolicLink() || ![0n, BigInt(uid)].includes(st.uid) || (st.mode & 0o022n) || fs.realpathSync(directory) !== directory)
+      throw new Error('Owned native guest publisher required');
+    return { directory, dev: st.dev, ino: st.ino, uid: st.uid, mode: st.mode };
+  });
+  const fd = fs.openSync(file, fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW);
+  const assertCurrent = () => {
+    if (archiveStamp(fs.fstatSync(fd, { bigint: true })) !== archiveStamp(before) || archiveStamp(fs.lstatSync(file, { bigint: true })) !== archiveStamp(before))
+      throw new Error('Bundled native guest archive changed');
+    for (const entry of directories) {
+      const st = fs.lstatSync(entry.directory, { bigint: true });
+      if (!st.isDirectory() || st.isSymbolicLink() || st.dev !== entry.dev || st.ino !== entry.ino || st.uid !== entry.uid || st.mode !== entry.mode ||
+          fs.realpathSync(entry.directory) !== entry.directory) throw new Error('Native guest publisher directory changed');
+    }
+  };
+  const verifyPublisher = async () => {
+    await live(); assertCurrent();
+    const native = async (program: string, args: string[]) => {
+      if(signal.aborted)throw new Error('Native guest publisher admission cancelled');
+      const child=spawn(program,args,{stdio:['ignore','pipe','pipe'],env:{PATH:'/usr/bin:/bin:/usr/sbin:/sbin',LANG:'C',LC_ALL:'C'}});
+      let closed=false,failed=false,bytes=0,escalation:ReturnType<typeof setTimeout>|undefined;
+      const completed=new Promise<number|null>(resolve=>child.once('close',code=>{closed=true;resolve(code);}));
+      const stop=()=>{failed=true;if(closed)return;child.kill('SIGTERM');escalation??=setTimeout(()=>{if(!closed)child.kill('SIGKILL');},2000);};
+      child.once('error',stop);
+      for(const output of [child.stdout,child.stderr]){
+        output.on('data',(chunk:Buffer)=>{bytes+=chunk.length;chunk.fill(0);if(bytes>65536)stop();});output.once('error',stop);
+      }
+      const timeout=setTimeout(stop,30000);signal.addEventListener('abort',stop,{once:true});if(signal.aborted)stop();
+      let bound:ReturnType<typeof setTimeout>|undefined,cleanupBound:ReturnType<typeof setTimeout>|undefined;
+      try{
+        const code=await Promise.race([completed,new Promise<never>((_resolve,reject)=>{bound=setTimeout(()=>{stop();reject(new Error('Native guest publisher command did not settle'));},35000);})]);
+        if(failed||code!==0||signal.aborted)throw new Error('Installed native guest publisher admission failed');
+      }finally{
+        clearTimeout(timeout);clearTimeout(bound);signal.removeEventListener('abort',stop);
+        try{
+          if(!closed){stop();await Promise.race([completed,new Promise<never>((_resolve,reject)=>{cleanupBound=setTimeout(()=>reject(new Error('Owned native publisher command needs cleanup')),5000);})]);}
+        }finally{clearTimeout(escalation);clearTimeout(cleanupBound);child.stdout.destroy();child.stderr.destroy();}
+      }
+    };
+    await native('/usr/bin/codesign', ['--verify', '--deep', '--strict', '--all-architectures', '-R',
+      '=identifier "ai.aglit.desktop" and anchor apple generic and certificate leaf[subject.OU] = "8DVJD3J343" and certificate leaf[subject.CN] = "Developer ID Application: Aglit AI, Inc. (8DVJD3J343)"', bundle]);
+    await native('/usr/sbin/spctl', ['--assess', '--type', 'execute', bundle]);
+    await live(); assertCurrent();
+  };
+  try { assertCurrent(); await verifyPublisher(); return { fd, assertCurrent, verifyPublisher, close: () => fs.closeSync(fd) }; }
+  catch (error) { fs.closeSync(fd); throw error; }
+}
 export function installedCustomerGuestBaseline(): CustomerGuestBaseline {
   if (!isCustomerHostRuntime()) throw new Error('Installed customer controller required');
   const selected=selectedCustomerGuestRelease('darwin');
@@ -39,16 +100,23 @@ export async function acquireCustomerGuestBaseline(directory: string, assertLive
   };
   await live();
   const file = path.join(directory, 'guest-baseline-' + randomUUID() + '.zip');
-  const fd = fs.openSync(file, fs.constants.O_WRONLY | fs.constants.O_CREAT | fs.constants.O_EXCL | fs.constants.O_NOFOLLOW, 0o600);
+  const fd = fs.openSync(file, fs.constants.O_RDWR | fs.constants.O_CREAT | fs.constants.O_EXCL | fs.constants.O_NOFOLLOW, 0o600);
   const owned = fs.fstatSync(fd); let complete = false;
   try {
-    if(selected){
-      if(JSON.stringify(selected.release.baseline)!==JSON.stringify(baseline))throw Error('Selected guest release changed');
-      const source=openSelectedCustomerGuestArchive(selected.stagedArchive,baseline.bytes);
+    const bundled = selected ? null : await bundledArchive(baseline, live, signal);
+    if(selected || bundled){
+      if(selected && JSON.stringify(selected.release.baseline)!==JSON.stringify(baseline))throw Error('Selected guest release changed');
+      const source=selected ? openSelectedCustomerGuestArchive(selected.stagedArchive,baseline.bytes) : bundled!;
       try{const hash=createHash('sha256'),buffer=Buffer.alloc(1024*1024);let size=0;
         for(;;){await live();source.assertCurrent();const count=fs.readSync(source.fd,buffer,0,buffer.length,null);if(!count)break;size+=count;if(size>baseline.bytes)throw Error('Guest archive budget exceeded');hash.update(buffer.subarray(0,count));let offset=0;while(offset<count)offset+=fs.writeSync(fd,buffer,offset,count-offset);}
         await live();source.assertCurrent();fs.fsyncSync(fd);const final=fs.fstatSync(fd),named=fs.lstatSync(file);
-        if(size!==baseline.bytes||hash.digest('hex')!==baseline.sha256||final.dev!==owned.dev||final.ino!==owned.ino||named.dev!==owned.dev||named.ino!==owned.ino||final.nlink!==1||(final.mode&0o777)!==0o600)throw Error('Exact signed guest archive required');
+        if(size!==baseline.bytes||hash.digest('hex')!==baseline.sha256||final.dev!==owned.dev||final.ino!==owned.ino||named.dev!==owned.dev||named.ino!==owned.ino||final.size!==baseline.bytes||final.nlink!==1||(final.mode&0o777)!==0o600)throw Error('Exact signed guest archive required');
+        if(bundled){
+          const before=archiveStamp(fs.fstatSync(fd,{bigint:true})),copied=createHash('sha256');let offset=0;
+          for(;;){await live();source.assertCurrent();const count=fs.readSync(fd,buffer,0,buffer.length,offset);if(!count)break;offset+=count;if(offset>baseline.bytes)throw Error('Bundled guest copy exceeds baseline');copied.update(buffer.subarray(0,count));}
+          if(offset!==baseline.bytes||copied.digest('hex')!==baseline.sha256||archiveStamp(fs.fstatSync(fd,{bigint:true}))!==before||archiveStamp(fs.lstatSync(file,{bigint:true}))!==before)throw Error('Bundled guest copy changed');
+          await bundled.verifyPublisher();
+        }
         complete=true;return Object.freeze({file,sha256:baseline.sha256,nativeBaseline:baseline});
       }finally{source.close();}
     }

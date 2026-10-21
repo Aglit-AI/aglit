@@ -105,7 +105,8 @@ async function packageCustomerMac(options) {
   );
   const entryValue = JSON.parse(fs.readFileSync(entryPath, "utf8"));
   const managed = Object.hasOwn(entryValue ?? {}, 'buildFlavor');
-  const entry = validate(managed ? require('./managed-controller-entry.schema.json') : entryValue?.kind === 'aglit-customer-controller-entry-v1' ? controllerEntrySchema : entrySchema, entryValue);
+  const vendor = entryValue?.kind === 'aglit-customer-controller-entry-v2';
+  const entry = validate(managed ? require('./managed-controller-entry.schema.json') : vendor ? require('./customer-controller-entry-v2.schema.json') : entryValue?.kind === 'aglit-customer-controller-entry-v1' ? controllerEntrySchema : entrySchema, entryValue);
   if (
     entry.sourceCommit !== options.source ||
     entry.version !== options.version
@@ -113,7 +114,7 @@ async function packageCustomerMac(options) {
     throw new Error("Frozen source/version do not match the customer app");
   const { admitCustomerMacFactoryBundle, hasHardenedCodeDirectory,
     customerMacPublisherRequirement } = require('./customer-mac-factory-bundle.cjs');
-  const thin = entry.kind === 'aglit-customer-controller-entry-v1';
+  const thin = vendor || entry.kind === 'aglit-customer-controller-entry-v1';
   const controller = thin ? require('./customer-controller-package.cjs').admit(
     process.env.AGLIT_CUSTOMER_CONTROLLER_BUILD, entry.sourceCommit, repoRoot) : undefined;
   const controllerRequire = controller ? require('node:module').createRequire(
@@ -122,13 +123,22 @@ async function packageCustomerMac(options) {
     path.join(app, 'Contents/Resources/app.asar'), controller, controllerRequire('@electron/asar'));
   const factoryParsers = require(controller ? path.join(controller.app, 'controller/factory-admission.cjs') : path.join(repoRoot,
     'packages/desktop-app/dist-electron/desktop-app/electron/customer-mac-factory-package-admission.js'));
-  const factoryBundle = managed ? null : admitCustomerMacFactoryBundle(
+  if(vendor?Object.hasOwn(process.env,'AGLIT_CUSTOMER_MAC_FACTORY_BUNDLE_MANIFEST')||Object.hasOwn(process.env,'AGLIT_CUSTOMER_SETUP_SOURCE')&&process.env.AGLIT_CUSTOMER_SETUP_SOURCE!=='official-vendor-image':Object.hasOwn(process.env,'AGLIT_CUSTOMER_SETUP_SOURCE')||Object.hasOwn(process.env,'AGLIT_CUSTOMER_VENDOR_BOOTSTRAP_MANIFEST'))throw Error('Exact packaged customer setup mode required');
+  const factoryBundle = managed || vendor ? null : admitCustomerMacFactoryBundle(
     process.env.AGLIT_CUSTOMER_MAC_FACTORY_BUNDLE_MANIFEST, entry.sourceCommit, factoryParsers,
   );
+  const vendorBootstrap = vendor ? require('./customer-mac-vendor-bootstrap.cjs').admitCustomerMacVendorBootstrap(process.env.AGLIT_CUSTOMER_VENDOR_BOOTSTRAP_MANIFEST) : null;
+  if(vendorBootstrap)process.once('exit',()=>vendorBootstrap.close());
+  const resources = path.join(app, 'Contents/Resources');
+  const archiveInput = Object.hasOwn(process.env, 'AGLIT_CUSTOMER_MAC_GUEST_ARCHIVE');
+  const { admitCustomerMacBundledGuest, assertHostTreeBudget, hasBundledGuest, resource: archiveResource } = require('./customer-mac-bundled-guest.cjs');
   if(managed){
-    const resources=path.join(app,'Contents/Resources');
-    for(const leaf of ['customer-mac-factory.json','customer-tart-channel','customer-mac-vnc-client','customer-guest-desktop-observer','customer-tart-lifetime','customer-restore-image','customer-guest-baseline.json','customer-fleet-public-keys.json','customer-guest-release-trust.json'])if(fs.existsSync(path.join(resources,leaf)))throw Error('Managed existing-VM artifact contains fresh setup resources');
-  }else factoryBundle.verifyCopied(path.join(app,'Contents/Resources'));
+    if(archiveInput||hasBundledGuest(resources))throw Error('Managed existing-VM artifact cannot select a guest archive');
+    for(const leaf of ['customer-mac-factory.json','customer-tart-channel','customer-mac-vnc-client','customer-guest-desktop-observer','customer-tart-lifetime','customer-restore-image','customer-vendor-bootstrap','customer-vendor-bootstrap.json','customer-guest-baseline.json','customer-fleet-public-keys.json','customer-guest-release-trust.json',archiveResource])if(fs.existsSync(path.join(resources,leaf)))throw Error('Managed existing-VM artifact contains fresh setup resources');
+  }else {
+    factoryBundle?.verifyCopied(resources);vendorBootstrap?.verifyCopied(resources);
+    if(vendor&&fs.existsSync(path.join(resources,'customer-mac-factory.json'))||!vendor&&['customer-vendor-bootstrap','customer-vendor-bootstrap.json'].some(leaf=>fs.existsSync(path.join(resources,leaf))))throw Error('Customer setup modes cannot mix resources');
+  }
   const plist = path.join(app, "Contents/Info.plist");
   const bundleId = command("/usr/libexec/PlistBuddy", [
     "-c",
@@ -157,6 +167,16 @@ async function packageCustomerMac(options) {
     throw new Error("Developer ID and hardened runtime required");
   command("/usr/sbin/spctl", ["--assess", "--type", "execute", "--verbose=2", app]);
   command("xcrun", ["stapler", "validate", app]);
+  let guestArchive;
+  try {
+  const bundledFile = path.join(resources, archiveResource);
+  if (!managed && (archiveInput || hasBundledGuest(resources))) {
+    if (!thin || !hasBundledGuest(resources)) throw Error('Bundled guest archive requires the complete customer controller resource');
+    const baseline = require(path.join(controller.app, 'controller/baseline-admission.cjs')).parseCustomerGuestBaseline(
+      JSON.parse(require('./customer-controller-package.cjs').read(path.join(resources, 'customer-guest-baseline.json'), 16384)));
+    guestArchive = admitCustomerMacBundledGuest(archiveInput ? process.env.AGLIT_CUSTOMER_MAC_GUEST_ARCHIVE : bundledFile, baseline);
+    guestArchive.verifyCopied(bundledFile); assertHostTreeBudget(app);
+  }
   if (options["verify-only"])
     return {
       verifiedApp: app,
@@ -188,7 +208,9 @@ async function packageCustomerMac(options) {
   const zip = path.join(output, stem + ".zip");
   try {
     const stagedApp = path.join(staging, "Aglit AI.app");
+    guestArchive?.verify();
     command("ditto", [app, stagedApp], 600000);
+    if (guestArchive) { guestArchive.verifyCopied(path.join(stagedApp, 'Contents/Resources', archiveResource)); assertHostTreeBudget(stagedApp); }
     command("codesign", ["--verify", "--deep", "--strict", stagedApp]);
     command("/usr/sbin/spctl", ["--assess", "--type", "execute", stagedApp]);
     command("xcrun", ["stapler", "validate", stagedApp]);
@@ -296,6 +318,7 @@ async function packageCustomerMac(options) {
   } finally {
     fs.rmSync(staging, { recursive: true, force: true });
   }
+  } finally { guestArchive?.close(); vendorBootstrap?.close(); }
 }
 
 function parseOptions(argv) {

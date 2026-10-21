@@ -8,6 +8,7 @@ export function registerNativeChatReads(options: {
   ipcMain: IpcMain;
   ownsFrame: (contents: WebContents, frame: WebFrameMain) => boolean;
   routingEpoch: () => number | null;
+  admitRead: () => Promise<void>;
   subscribeRouting: (listener: () => void) => () => void;
   deviceId: () => Promise<string>;
   read: (path: string) => Promise<unknown>;
@@ -41,8 +42,7 @@ export function registerNativeChatReads(options: {
   });
   options.ipcMain.handle('native-chat-read:read', async (event, request: unknown) => {
     const frame = event.senderFrame;
-    const before = frame ? snapshot(event.sender, frame) : null;
-    if (!before) throw new Error('Local chat continuity is unavailable for this frame or transport.');
+    if (!frame || !options.ownsFrame(event.sender, frame)) throw new Error('Local chat continuity is unavailable for this frame or transport.');
     if (!request || typeof request !== 'object' || Array.isArray(request) ||
         Object.keys(request).length !== 1 || typeof (request as { path?: unknown }).path !== 'string')
       throw new Error('Invalid local chat read request.');
@@ -55,6 +55,9 @@ export function registerNativeChatReads(options: {
       throw new Error('Invalid local chat read route.');
     const sessionId = decodeURIComponent(target.pathname.slice('/chats/'.length));
     if (!sessionId || sessionId.includes('/')) throw new Error('Invalid local chat identity.');
+    await options.admitRead();
+    const before = snapshot(event.sender, frame);
+    if (!before) throw new Error('Local chat continuity is unavailable for this frame or transport.');
     const deviceId = await options.deviceId();
     const requestedDevice = target.searchParams.get('deviceId');
     const admitted = frame ? snapshot(event.sender, frame) : null;
@@ -64,6 +67,7 @@ export function registerNativeChatReads(options: {
     // Execute the same normal IPC route; the receipt grants no route access.
     const data = await options.read(path);
     const resolvedDevice = await options.deviceId();
+    await options.admitRead();
     const after = frame ? snapshot(event.sender, frame) : null;
     if (resolvedDevice !== deviceId || !after || after.namespace !== before.namespace || after.epoch !== before.epoch)
       throw new Error('Local chat transport changed during the read.');

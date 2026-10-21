@@ -1045,7 +1045,7 @@ export function createSystemRouter(
     path: '/deploy/drain-status',
     method: 'GET',
     handler: runtimeDrainStatusHandler,
-    vmProxy: false,
+    executionScope: 'local-control',
   });
 
   const computerMetricsHandler = async (_req: Request, res: Response) => {
@@ -1068,7 +1068,7 @@ export function createSystemRouter(
     path: '/computer-metrics',
     method: 'GET',
     handler: computerMetricsHandler,
-    vmProxy: false,
+    executionScope: 'local-control',
   });
 
   const getCliAuthStatusHandler = createTypedHandler<'/system/cli-auth-status', 'get'>(
@@ -2553,53 +2553,53 @@ export function createSystemRouter(
     path: '/security/remote-sessions',
     method: 'GET',
     handler: getRemoteSecuritySessionsHandler,
-    vmProxy: false,
+    executionScope: 'local-control',
   });
   routeRegistry.register('GET', '/system/security/remote-sessions', {
     path: '/security/remote-sessions',
     method: 'GET',
     handler: getRemoteSecuritySessionsHandler,
-    vmProxy: false,
+    executionScope: 'local-control',
   });
 
   baseRouter.registerRoute({
     path: '/security/remote-sessions',
     method: 'DELETE',
     handler: revokeAllRemoteSecuritySessionsHandler,
-    vmProxy: false,
+    executionScope: 'local-control',
   });
   routeRegistry.register('DELETE', '/system/security/remote-sessions', {
     path: '/security/remote-sessions',
     method: 'DELETE',
     handler: revokeAllRemoteSecuritySessionsHandler,
-    vmProxy: false,
+    executionScope: 'local-control',
   });
 
   baseRouter.registerRoute({
     path: '/security/remote-sessions/:sessionId',
     method: 'DELETE',
     handler: revokeRemoteSecuritySessionHandler,
-    vmProxy: false,
+    executionScope: 'local-control',
   });
   routeRegistry.register('DELETE', '/system/security/remote-sessions/:sessionId', {
     path: '/security/remote-sessions/:sessionId',
     method: 'DELETE',
     handler: revokeRemoteSecuritySessionHandler,
-    vmProxy: false,
+    executionScope: 'local-control',
   });
 
   baseRouter.registerRoute({
     path: '/security/remote-sessions/stream',
     method: 'GET',
     handler: streamRemoteSecuritySessionsHandler,
-    vmProxy: false,
+    executionScope: 'local-control',
     streaming: true,
   });
   routeRegistry.register('GET', '/system/security/remote-sessions/stream', {
     path: '/security/remote-sessions/stream',
     method: 'GET',
     handler: streamRemoteSecuritySessionsHandler,
-    vmProxy: false,
+    executionScope: 'local-control',
     streaming: true,
   });
 
@@ -2607,13 +2607,13 @@ export function createSystemRouter(
     path: '/security/remote-challenges/:challengeId',
     method: 'DELETE',
     handler: cancelRemoteSecurityChallengeHandler,
-    vmProxy: false,
+    executionScope: 'local-control',
   });
   routeRegistry.register('DELETE', '/system/security/remote-challenges/:challengeId', {
     path: '/security/remote-challenges/:challengeId',
     method: 'DELETE',
     handler: cancelRemoteSecurityChallengeHandler,
-    vmProxy: false,
+    executionScope: 'local-control',
   });
 
   const getRemoteUserAccessStatusHandler = createTypedHandler<'/system/remote-user-access', 'get'>(
@@ -4312,7 +4312,7 @@ export function createSystemRouter(
   baseRouter.registerRoute({
     path: '/remote-desktop/realtime/publisher/presence',
     method: 'PUT',
-    vmProxy: false,
+    executionScope: 'local-control',
     handler: async (req: Request, res: Response) => {
       const { rememberPublisherPresence } =
         await import('../services/remote/publisher-presence-store');
@@ -4352,7 +4352,7 @@ export function createSystemRouter(
   baseRouter.registerRoute({
     path: '/remote-desktop/realtime/publisher/presence',
     method: 'GET',
-    vmProxy: false,
+    executionScope: 'local-control',
     handler: async (req: Request, res: Response) => {
       const { listLivePublisherPresence } =
         await import('../services/remote/publisher-presence-store');

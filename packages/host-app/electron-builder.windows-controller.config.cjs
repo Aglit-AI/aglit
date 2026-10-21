@@ -9,6 +9,7 @@ const {validate}=require('../../scripts/deploy/package-customer-mac.cjs'),entryS
 const defaults={mac:{icon:path.join(repo,'assets/icons/icon.icns'),target:[{target:'dmg',arch:['arm64']},{target:'zip',arch:['arm64']}],category:'public.app-category.productivity'},win:{icon:path.join(repo,'assets/icons/icon.ico')}};
 const {parseWindowsPublisher,admitWindowsSignature}=require('../../scripts/deploy/customer-windows-signature.cjs');
 if(process.platform!=='win32'||process.arch!=='x64'||process.env.NODE_ENV!=='production')throw Error('Native Windows controller build required');
+if(['AGLIT_CUSTOMER_SETUP_SOURCE','AGLIT_CUSTOMER_VENDOR_BOOTSTRAP_MANIFEST'].some(key=>Object.hasOwn(process.env,key)))throw Error('Mac vendor-image resources cannot enter a Windows artifact');
 const signed=process.env.AGLIT_CUSTOMER_WINDOWS_SIGNED==='1';
 if(process.env.AGLIT_CUSTOMER_WINDOWS_SIGNED&&!['0','1'].includes(process.env.AGLIT_CUSTOMER_WINDOWS_SIGNED))throw Error('Explicit Windows signing mode required');
 const unsignedManagedPolicy=process.env.AGLIT_CUSTOMER_WINDOWS_ALLOW_UNSIGNED_MANAGED;
@@ -75,10 +76,29 @@ if(!managed){
 }
 const publicResources=[...updateResources,...managedResources,['customer-host-entry.json',entryPath,entryBytes],...(!managed?[['customer-windows-guest-baseline.json',baselinePath,baselineBytes],['customer-fleet-public-keys.json',exclusionsPath,exclusionsBytes]]:[]),...templates.map(v=>[v.name,v.from,v.bytes]),...(trustPath?[['customer-guest-release-trust.json',trustPath,trustBytes]]:[])];
 const verifyInputs=()=>{controller.verify();for(const [name,file,bytes] of publicResources)if(!read(file,4*1024**2).equals(bytes))throw Error('Windows controller public input changed: '+name);};
+const preparedElevateHelpers=new Map();
+const verifyElevateHelper=(root,expected)=>{const file=path.join(root,'elevate.exe'),bytes=read(file,4*1024**2);
+ if(expected&&!bytes.equals(expected))throw Error('Prepared Windows elevation helper changed');
+ assertPublicHostBytes(bytes);if(signed)admitWindowsSignature(file,publisher);
+ if(!read(file,4*1024**2).equals(bytes))throw Error('Windows elevation helper changed during admission');return bytes;};
+const prepareElevateHelper=async context=>{
+ if(!Array.isArray(context.targets))throw Error('Windows packaging targets are required');
+ for(const target of context.targets.filter(target=>['nsis','nsis-web','portable'].includes(target.name))){
+  const helper=target.packageHelper?.elevateHelper;
+  if(target.packager!==context.packager||!helper||typeof helper.copy!=='function'||!(helper.copied instanceof Map))throw Error('Pinned NSIS elevation helper is required');
+  // Reuse the real target's cached copy/sign promise before ZIP can snapshot it.
+  const preparation=helper.copy(context.appOutDir,target);await preparation;
+  // Framework/options may skip the copy. Existence alone never admits an extra.
+  if(helper.copied.get(context.appOutDir)!==preparation)continue;
+  const root=path.join(context.appOutDir,'resources'),previous=preparedElevateHelpers.get(root);
+  preparedElevateHelpers.set(root,{bytes:verifyElevateHelper(root,previous?.bytes),helper,preparation,appOutDir:context.appOutDir});
+ }
+};
 const verifyCopied=root=>{for(const [name,,bytes]of publicResources){const copied=read(path.join(root,name),4*1024**2);if(!copied.equals(bytes))throw Error('Copied Windows controller resource differs: '+name);assertPublicHostBytes(copied);}
  const nativeRoot=path.join(root,'host-update');if(fs.readdirSync(nativeRoot).sort().join(',')!==updateNames.slice().sort().join(','))throw Error('Closed native update installer resources required');
  if(!managed&&fs.readdirSync(path.join(root,'managed-windows')).join(',')!=='aglit-codex-signed-proxy.js')throw Error('Closed managed public signer resources required');
- const actual=fs.readdirSync(root).sort(),allowed=[...new Set(['app.asar',...publicResources.map(v=>v[0].split('/')[0])])].sort();if(actual.join(',')!==allowed.join(','))throw Error('Windows host contains guest/runtime resources');
+ const elevation=preparedElevateHelpers.get(root);if(elevation){if(elevation.helper.copied.get(elevation.appOutDir)!==elevation.preparation)throw Error('Original elevation helper preparation changed');verifyElevateHelper(root,elevation.bytes);}
+ const actual=fs.readdirSync(root).sort(),allowed=[...new Set(['app.asar',...(elevation?['elevate.exe']:[]),...publicResources.map(v=>v[0].split('/')[0])])].sort();if(actual.join(',')!==allowed.join(','))throw Error('Windows host contains guest/runtime resources');
  verifyAsar(path.join(root,'app.asar'),controller,own('@electron/asar'));};
 module.exports={appId:'ai.aglit.desktop',productName:'Aglit AI',copyright:defaults.copyright,forceCodeSigning:signed,asar:true,asarUnpack:[],npmRebuild:false,
  // Copy managed archives without compression's per-worker memory allocation.
@@ -86,7 +106,7 @@ module.exports={appId:'ai.aglit.desktop',productName:'Aglit AI',copyright:defaul
  extraMetadata:{version:entry.version},directories:{app:controller.app,output},files:['!node_modules{,/**/*}',{from:controller.app,to:'.',filter:controller.manifest.files.map(v=>v.path)}],
  win:{icon:defaults.win.icon,signAndEditExecutable:signed,signtoolOptions,target:[{target:'nsis',arch:['x64']},{target:'zip',arch:['x64']}],artifactName:managed?'Aglit.Managed-${version}-windows-x64.${ext}':'Aglit.Customer-${version}-windows-x64.${ext}'},
  nsis:{oneClick:true,perMachine:false,allowElevation:false,allowToChangeInstallationDirectory:false,runAfterFinish:true},
- beforePack:async context=>{if(context.packager.appInfo.version!==entry.version)throw Error('Packaged Host version differs');verifyInputs();},afterPack:async context=>{if(context.electronPlatformName!=='win32'||context.arch!==1)throw Error('Windows x64 controller target required');verifyInputs();verifyCopied(path.join(context.appOutDir,'resources'));},
- afterSign:async context=>{if(signed){const file=path.join(context.appOutDir,'Aglit AI.exe');admitWindowsSignature(file,publisher);signedAppExecutable=file;}},
+ beforePack:async context=>{if(context.packager.appInfo.version!==entry.version)throw Error('Packaged Host version differs');verifyInputs();},afterPack:async context=>{if(context.electronPlatformName!=='win32'||context.arch!==1)throw Error('Windows x64 controller target required');verifyInputs();await prepareElevateHelper(context);verifyCopied(path.join(context.appOutDir,'resources'));},
+ afterSign:async context=>{verifyCopied(path.join(context.appOutDir,'resources'));if(signed){const file=path.join(context.appOutDir,'Aglit AI.exe');admitWindowsSignature(file,publisher);signedAppExecutable=file;}},
  afterAllArtifactBuild:async()=>{verifyInputs();if(signed&&!signedAppExecutable)throw Error('Actual host signature proof required before installer manifest');return [await require('../../scripts/deploy/write-customer-windows-manifest.cjs').writeCustomerWindowsInstallerManifest({output,sourceCommit:entry.sourceCommit,version:entry.version,publisher,...(managed?{buildFlavor:'managed-existing-vm',allowUnsignedWindows:allowUnsignedManaged}:{}),...(signed?{appExecutable:signedAppExecutable}:{})})];},
  extraResources:publicResources.map(([to,from])=>({from,to}))};

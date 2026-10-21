@@ -3,6 +3,7 @@ import { isAbsolute } from 'node:path';
 import { parseCustomerLocalOsPrincipal, type CustomerLocalOsPrincipal } from './customer-local-os-owner';
 import { validateLocalMacGuestOptions, type LocalMacGuestOptions } from './local-mac-guest';
 import { validateCustomerMacFactoryRuntimeProvenance, type CustomerMacFactoryRuntimeProvenance } from './customer-mac-factory-runtime-handoff';
+import { parseCustomerVendorProvenance, type CustomerMacVendorProvenance } from './customer-mac-vendor-contract';
 import {
   customerGuestSshOptions,
   type CustomerGuestActivation,
@@ -21,6 +22,7 @@ export interface NativeCustomerGuestEnrollment {
   /** Required for legacy IPSW enrollment only; factory provenance is distinct. */
   readonly restoreSha256?: string;
   readonly factoryProvenance?: Readonly<CustomerMacFactoryRuntimeProvenance>;
+  readonly vendorProvenance?: Readonly<CustomerMacVendorProvenance>;
   readonly revision: string;
   readonly options: Readonly<LocalMacGuestOptions>;
   readonly artifact: Readonly<CustomerGuestArtifact>;
@@ -71,7 +73,12 @@ export class NativeCustomerMacGuestAuthority implements CustomerGuestAuthority {
         Object.keys(options).some(key => options[key as keyof LocalMacGuestOptions] !== canonical[key as keyof LocalMacGuestOptions])) {
       throw new Error('Native customer guest enrollment does not match this activation');
     }
-    if (enrollment.factoryProvenance !== undefined) {
+    if (enrollment.vendorProvenance !== undefined) {
+      const provenance = parseCustomerVendorProvenance(enrollment.vendorProvenance);
+      if(enrollment.restoreSha256 !== undefined || enrollment.factoryProvenance !== undefined ||
+          provenance.restoreId !== enrollment.restoreId || provenance.vmId !== canonical.vmId)
+        throw new Error('Native vendor provenance differs from this activation');
+    } else if (enrollment.factoryProvenance !== undefined) {
       const provenance = validateCustomerMacFactoryRuntimeProvenance(enrollment.factoryProvenance);
       if (enrollment.restoreSha256 !== undefined || provenance.cloneId !== enrollment.restoreId || provenance.vmId !== canonical.vmId)
         throw new Error('Native factory provenance differs from this activation');
@@ -116,7 +123,7 @@ export class NativeCustomerMacGuestAuthority implements CustomerGuestAuthority {
       unsubscribe = this.custody.onRevoked(enrollment, revoke);
       await assertLive();
       ownedVm = await this.custody.ownedVm?.(enrollment);
-      if (Boolean(enrollment.factoryProvenance) !== Boolean(ownedVm)) throw new Error('Original native factory lifecycle required');
+      if (Boolean(enrollment.factoryProvenance || enrollment.vendorProvenance) !== Boolean(ownedVm)) throw new Error('Original native VM lifecycle required');
       await assertLive();
       if (!await this.custody.confirmActivation(enrollment)) throw new Error('Customer guest activation denied');
       // Confirmation can span logout, enrollment replacement, or publisher revocation.
@@ -178,7 +185,7 @@ export class NativeCustomerMacGuestAuthority implements CustomerGuestAuthority {
         if(closed||preservedForHostUpdate)throw new Error('Original native update already detached');
         await assertLive();await this.custody.detachForHostUpdate!(enrollment);preservedForHostUpdate=true;
       }}:{}),
-      close: () => {
+      close: (intent) => {
         if (closing) return closing;
         closed = true;
         revoke();
@@ -189,7 +196,7 @@ export class NativeCustomerMacGuestAuthority implements CustomerGuestAuthority {
           // the service after logout/Stop has already returned. Preserve the install error
           // for its caller, while still cleaning up the original transport on close.
           try { await installation; } catch { /* cleanup also covers failed partial installs */ }
-          const preserving=preservedForHostUpdate||this.custody.isPreservedHostUpdate?.(enrollment)===true;
+          const preserving=Boolean(enrollment.vendorProvenance)&&intent!=='user-stop'||preservedForHostUpdate||this.custody.isPreservedHostUpdate?.(enrollment)===true;
           try { if (transport&&!preserving) await this.custody.stop(enrollment, transport.ssh, transport.destination); }
           finally { if(!preserving)await ownedVm?.stopOriginal(); }
         })();

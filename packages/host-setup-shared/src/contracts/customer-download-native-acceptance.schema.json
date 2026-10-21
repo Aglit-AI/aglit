@@ -903,6 +903,327 @@
           "pattern": "^[a-f0-9]{64}$"
         }
       }
+    },
+    {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "kind",
+        "event",
+        "sequence",
+        "previousSha256",
+        "observedAt",
+        "payload",
+        "eventSha256"
+      ],
+      "properties": {
+        "kind": {
+          "const": "aglit-customer-native-product-event-v2"
+        },
+        "event": {
+          "const": "guest"
+        },
+        "sequence": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 255
+        },
+        "previousSha256": {
+          "oneOf": [
+            {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 64,
+              "pattern": "^[a-f0-9]{64}$"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "observedAt": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 9007199254740991
+        },
+        "payload": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "vmId",
+            "enrollmentSha256",
+            "guestOwnerSha256",
+            "guestSourceCommit",
+            "guestFingerprint",
+            "modelSelectionSha256",
+            "providerAccountSha256",
+            "configurationSha256",
+            "guestIdentitySha256",
+            "providerIdentitySha256",
+            "setupSource",
+            "vendorProvenance",
+            "bootstrapReceiptJson"
+          ],
+          "properties": {
+            "vmId": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 128,
+              "pattern": "^[A-Za-z0-9._-]{1,128}$"
+            },
+            "enrollmentSha256": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 64,
+              "pattern": "^[a-f0-9]{64}$"
+            },
+            "guestOwnerSha256": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 64,
+              "pattern": "^[a-f0-9]{64}$"
+            },
+            "guestSourceCommit": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 40,
+              "pattern": "^[a-f0-9]{40}$"
+            },
+            "guestFingerprint": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 64,
+              "pattern": "^[a-f0-9]{64}$"
+            },
+            "modelSelectionSha256": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 64,
+              "pattern": "^[a-f0-9]{64}$"
+            },
+            "providerAccountSha256": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 64,
+              "pattern": "^[a-f0-9]{64}$"
+            },
+            "configurationSha256": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 64,
+              "pattern": "^[a-f0-9]{64}$"
+            },
+            "guestIdentitySha256": {
+              "type": "string",
+              "pattern": "^[a-f0-9]{64}$",
+              "maxLength": 64
+            },
+            "providerIdentitySha256": {
+              "type": "string",
+              "pattern": "^[a-f0-9]{64}$",
+              "maxLength": 64
+            },
+            "setupSource": {
+              "const": "official-vendor-image"
+            },
+            "vendorProvenance": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "kind",
+                "imageDigest",
+                "vmId",
+                "restoreId",
+                "configurationSha256",
+                "bootstrapReceiptSha256",
+                "guestUuid"
+              ],
+              "properties": {
+                "kind": {
+                  "const": "customer-mac-vendor-provenance-v1"
+                },
+                "imageDigest": {
+                  "const": "4aaa751fa7538902d73c767f27a066fc87e83f183069da4e4b5022863abd4c77"
+                },
+                "vmId": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 128,
+                  "pattern": "^[A-Za-z0-9._-]{1,128}$"
+                },
+                "restoreId": {
+                  "type": "string",
+                  "pattern": "^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$"
+                },
+                "configurationSha256": {
+                  "type": "string",
+                  "pattern": "^[a-f0-9]{64}$",
+                  "maxLength": 64
+                },
+                "bootstrapReceiptSha256": {
+                  "type": "string",
+                  "pattern": "^[a-f0-9]{64}$",
+                  "maxLength": 64
+                },
+                "guestUuid": {
+                  "type": "string",
+                  "pattern": "^[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}$"
+                }
+              }
+            },
+            "bootstrapReceiptJson": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 8192
+            }
+          }
+        },
+        "eventSha256": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64,
+          "pattern": "^[a-f0-9]{64}$"
+        }
+      }
     }
-  ]
+  ],
+  "$defs": {
+    "vendorBootstrapReceipt": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "installationId",
+        "hostBinding",
+        "vmId",
+        "imageDigest",
+        "expectedMac",
+        "expectedSerial",
+        "hostPublicKey",
+        "kind",
+        "state",
+        "actualMac",
+        "actualSerial",
+        "actualGuestUuid",
+        "guestUser",
+        "guestUid",
+        "guestGeneratedUid",
+        "sshHostPublicKey",
+        "sshHostFingerprint",
+        "adminPasswordRotated",
+        "adminPasswordVerified",
+        "adminVolumeOwnerVerified",
+        "loginKeychainPasswordRotated",
+        "autoLoginCredentialRotated",
+        "sshHostKeyRegenerated",
+        "sshPasswordAuthenticationDisabled",
+        "gatekeeperEnabled",
+        "screenSharingDisabled",
+        "runtimeReady",
+        "modelAccountsCopied",
+        "nativePermissionsVerified"
+      ],
+      "properties": {
+        "installationId": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"
+        },
+        "hostBinding": {
+          "type": "string",
+          "pattern": "^customer-mac:[0-9a-f]{64}$"
+        },
+        "vmId": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]{0,79}$"
+        },
+        "imageDigest": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        },
+        "expectedMac": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{2}(:[0-9a-f]{2}){5}$"
+        },
+        "expectedSerial": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9]{8,32}$"
+        },
+        "hostPublicKey": {
+          "type": "string",
+          "pattern": "^ssh-ed25519 [A-Za-z0-9+/]{68}$"
+        },
+        "kind": {
+          "const": "aglit-customer-vendor-bootstrap-receipt-v1"
+        },
+        "state": {
+          "const": "enrolled"
+        },
+        "actualMac": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{2}(:[0-9a-f]{2}){5}$"
+        },
+        "actualSerial": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9]{8,32}$"
+        },
+        "actualGuestUuid": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$"
+        },
+        "guestUser": {
+          "const": "admin"
+        },
+        "guestUid": {
+          "const": 501
+        },
+        "guestGeneratedUid": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$"
+        },
+        "sshHostPublicKey": {
+          "type": "string",
+          "pattern": "^ssh-ed25519 [A-Za-z0-9+/]{68}$"
+        },
+        "sshHostFingerprint": {
+          "type": "string",
+          "pattern": "^SHA256:[A-Za-z0-9+/]{43}$"
+        },
+        "adminPasswordRotated": {
+          "const": true
+        },
+        "adminPasswordVerified": {
+          "const": true
+        },
+        "adminVolumeOwnerVerified": {
+          "const": true
+        },
+        "loginKeychainPasswordRotated": {
+          "const": true
+        },
+        "autoLoginCredentialRotated": {
+          "const": true
+        },
+        "sshHostKeyRegenerated": {
+          "const": true
+        },
+        "sshPasswordAuthenticationDisabled": {
+          "const": true
+        },
+        "gatekeeperEnabled": {
+          "const": true
+        },
+        "screenSharingDisabled": {
+          "const": true
+        },
+        "runtimeReady": {
+          "const": false
+        },
+        "modelAccountsCopied": {
+          "const": false
+        },
+        "nativePermissionsVerified": {
+          "const": false
+        }
+      }
+    }
+  }
 }

@@ -335,23 +335,23 @@ export async function loginCustomerCodex(options: {
     });
   });
   try {
-    await run(['login']);
-    await run(['login', 'status']);
+    const loginConfig = ['--config', 'cli_auth_credentials_store="file"', '--config', 'forced_login_method="chatgpt"'];
+    await run([...loginConfig, 'login']);
+    await run([...loginConfig, 'login', 'status']);
     await options.assertOwner();
     if (cancellation.signal.aborted) throw new Error('Provider login cancelled');
     const handle = fs.openSync(path.join(codex, 'auth.json'), fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW);
     let credential: Buffer | undefined;
     try {
       const stat = fs.fstatSync(handle);
-      if (!stat.isFile() || stat.uid !== process.getuid?.() || stat.size < 1 || stat.size > 1024 * 1024)
+      if (!stat.isFile() || stat.uid !== process.getuid?.() || stat.nlink !== 1 || (stat.mode & 0o077) || stat.size < 1 || stat.size > 1024 * 1024)
         throw new Error('Provider login unavailable');
       credential = fs.readFileSync(handle);
-      assertChatGPTCredential(credential);
-      return credential;
+      return normalizeCustomerCodexCredential(credential);
     } catch {
       credential?.fill(0);
       throw new Error('Provider login unavailable');
-    } finally { fs.closeSync(handle); }
+    } finally { credential?.fill(0); fs.closeSync(handle); }
   } finally {
     clearTimeout(timeout);
     clearInterval(ownerTimer);

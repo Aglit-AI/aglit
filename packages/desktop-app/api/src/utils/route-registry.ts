@@ -8,7 +8,7 @@ export interface RouteDefinition {
   handler: (req: Request, res: Response) => Promise<any>;
   streaming?: boolean;
   requireCSRF?: boolean;
-  vmProxy?: boolean;
+  executionScope?: 'employee' | 'local-control';
   // ipcChannel removed - derived automatically from method:path
 }
 
