@@ -185,12 +185,15 @@ function SetPrivateDacl($item, $access, $inheritance) {
   $rules = @($actual.GetAccessRules($true, $true, [Security.Principal.SecurityIdentifier]))
   if (-not $item.Exists -or ($item.Attributes -band [IO.FileAttributes]::ReparsePoint) -or
       $actual.GetOwner([Security.Principal.SecurityIdentifier]).Value -ne $identity.User.Value -or
-      -not $actual.AreAccessRulesProtected -or $rules.Count -ne 1 -or $rules[0].IsInherited -or
-      $rules[0].IdentityReference.Value -ne $identity.User.Value -or
-      $rules[0].AccessControlType -ne [Security.AccessControl.AccessControlType]::Allow -or
-      $rules[0].FileSystemRights -ne [Security.AccessControl.FileSystemRights]::FullControl -or
-      $rules[0].InheritanceFlags -ne $inheritance -or
-      $rules[0].PropagationFlags -ne [Security.AccessControl.PropagationFlags]::None) {
+      -not $actual.AreAccessRulesProtected -or $rules.Count -ne 2 -or
+      @($rules | Where-Object { $_.IdentityReference.Value -eq $identity.User.Value }).Count -ne 1 -or
+      @($rules | Where-Object { $_.IdentityReference.Value -eq 'S-1-5-18' }).Count -ne 1 -or
+      @($rules | Where-Object {
+        $_.IsInherited -or $_.AccessControlType -ne [Security.AccessControl.AccessControlType]::Allow -or
+        $_.FileSystemRights -ne [Security.AccessControl.FileSystemRights]::FullControl -or
+        $_.InheritanceFlags -ne $inheritance -or
+        $_.PropagationFlags -ne [Security.AccessControl.PropagationFlags]::None
+      }).Count -ne 0) {
     throw 'Package CD private DACL or owner changed.'
   }
 }
@@ -198,11 +201,13 @@ function SetPrivateDacl($item, $access, $inheritance) {
 $acl = New-Object Security.AccessControl.DirectorySecurity
 $acl.SetAccessRuleProtection($true, $false)
 $acl.AddAccessRule([Security.AccessControl.FileSystemAccessRule]::new($identity.User, 'FullControl', 'ContainerInherit,ObjectInherit', 'None', 'Allow'))
+$acl.AddAccessRule([Security.AccessControl.FileSystemAccessRule]::new([Security.Principal.SecurityIdentifier]::new('S-1-5-18'), 'FullControl', 'ContainerInherit,ObjectInherit', 'None', 'Allow'))
 SetPrivateDacl ([IO.DirectoryInfo]::new($data.state)) $acl ([Security.AccessControl.InheritanceFlags]::ContainerInherit -bor [Security.AccessControl.InheritanceFlags]::ObjectInherit)
 if (-not (Test-Path -LiteralPath $log)) { [IO.File]::WriteAllText($log, '') }
 $logAcl = New-Object Security.AccessControl.FileSecurity
 $logAcl.SetAccessRuleProtection($true, $false)
 $logAcl.AddAccessRule([Security.AccessControl.FileSystemAccessRule]::new($identity.User, 'FullControl', 'Allow'))
+$logAcl.AddAccessRule([Security.AccessControl.FileSystemAccessRule]::new([Security.Principal.SecurityIdentifier]::new('S-1-5-18'), 'FullControl', 'Allow'))
 SetPrivateDacl ([IO.FileInfo]::new($log)) $logAcl ([Security.AccessControl.InheritanceFlags]::None)
 $powershell = Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
 $action = New-ScheduledTaskAction -Execute $powershell -WorkingDirectory $data.cwd -Argument ('-NoLogo -NoProfile -NonInteractive -EncodedCommand ' + $data.encodedRunner)
