@@ -3,7 +3,7 @@
 // sparse checkout created before the vendor setup source was introduced.
 const fs=require('node:fs'),path=require('node:path');
 const {execFileSync}=require('node:child_process');
-const leaves=Object.freeze(['customer-vendor-bootstrap.schema.json','customer-vendor-bootstrap-native.swift','customer-vendor-bootstrap.swift'].map(name=>'scripts/vm/mac/'+name));
+const leaves=Object.freeze(['customer-vendor-bootstrap.schema.json','customer-vendor-consumer.schema.json','customer-vendor-bootstrap-native.swift','customer-vendor-bootstrap.swift'].map(name=>'scripts/vm/mac/'+name));
 function materializeNativeSource(source,revision){
  const fail=()=>{throw Error('Exact authored Host native source closure is required');};
  if(typeof source!=='string'||!path.isAbsolute(source)||path.resolve(source)!==source||fs.realpathSync(source)!==source||!/^[a-f0-9]{40}$/.test(revision||''))fail();
