@@ -87,13 +87,13 @@ async function retire(candidate,component,witness,lock,newest){
   before=references.snapshot({allocation:candidate.allocation,component,operationRoot:path.dirname(candidate.allocation.capsule)});
   need(before.complete===true&&before.matches.length===0,'Selected/queued/delta/readers remain protected');
   if(candidate.current.value.state==='built')need(newest&&newest!==candidate&&await usable(newest),'Newer complete usable package changed');
-  references.assertUnchanged(before);lock.assertHeld();
+  before=references.assertUnchanged(before);lock.assertHeld();
   return {commitToken:frame.commitToken,componentId:component.id,witnessSha256:witness.witnessSha256};
  }});
  lock.assertHeld();const reconciled=Boolean(completed)&&!result.committed&&result.frames.length===1;if(reconciled)files.unchanged(completionPath,completed);
  need(reconciled||result.committed&&result.frames.length===2,'Original native component retirement remains unresolved');const final=result.frames[reconciled?0:1];
  need(keys(final,['state','componentId','witnessSha256','allocationSha256','at','retirement','result','freeBeforeBytes','freeAfterBytes','journalEvents','lastJournalLineSha256','journalSha256','historicalDescendantClosureVerified'])&&final.state==='retired'&&final.componentId===component.id&&final.witnessSha256===witness.witnessSha256&&final.allocationSha256===candidate.original.value.allocationSha256&&Number.isFinite(final.at)&&final.at>0&&final.retirement===path.dirname(completionPath)&&Number.isSafeInteger(final.freeBeforeBytes)&&final.freeBeforeBytes>=0&&Number.isSafeInteger(final.freeAfterBytes)&&final.freeAfterBytes>=0&&Number.isSafeInteger(final.journalEvents)&&final.journalEvents>=4&&final.journalEvents<=1000000&&SHA.test(final.lastJournalLineSha256)&&SHA.test(final.journalSha256)&&keys(final.result,['path','state'])&&final.result.path===component.path&&['exact-original-file-retired','exact-original-tree-retired','original-custody-already-retired'].includes(final.result.state)&&final.historicalDescendantClosureVerified===false,'Native package retirement completion changed');
- return {componentId:component.id,disposition:reconciled?'reconciled-original-retirement':'retired',native:final,referenceSnapshotSha256:before?.sha256||null};
+ return {componentId:component.id,disposition:reconciled?'reconciled-original-retirement':'retired',native:final,referenceSnapshotSha256:before?.sha256||null,...(before?.nativeObservationLoss?{nativeObservationLoss:before.nativeObservationLoss}:{})};
 }
 function cursorOrder(ids,lastId){
  need(Array.isArray(ids)&&ids.length<=MAX_CAPSULES&&ids.every(v=>UUID.test(v))&&new Set(ids).size===ids.length&&(lastId===null||UUID.test(lastId)),'Bounded original output cursor required');
