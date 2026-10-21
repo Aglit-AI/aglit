@@ -19,13 +19,14 @@ export type NativePipelineBinding = {
   authorizationId: string; sourceDeviceId: string; sourcePipelineId: string;
   targetDeviceId: string; workspaceId: string; sourceKeyFingerprint: string; actorEmail: string;
 };
-type Reference = PipelineNativeAdmission & { receiptId: string; platform: string; binding: NativePipelineBinding };
+type Platform = 'darwin' | 'win32' | 'linux';
+type Reference = PipelineNativeAdmission & { receiptId: string; platform: Platform; binding: NativePipelineBinding };
 export function createNativePipelineExecutionAdapter(options: {
   // Only installed, target-owner-authorized bindings belong here. A platform
   // name, viewer device ID or request actor cannot create a binding.
-  resolveBinding?(input: { pipelineId: string; platform: string }): Promise<NativePipelineBinding | null>;
+  resolveBinding?(input: { pipelineId: string; platform: Platform }): Promise<NativePipelineBinding | null>;
 } = {}) {
-  const resolveBinding = options.resolveBinding ?? (async ({ pipelineId, platform }: { pipelineId: string; platform: string }) => {
+  const resolveBinding = options.resolveBinding ?? (async ({ pipelineId, platform }: { pipelineId: string; platform: Platform }) => {
     const { getDevicePipelineRuntime } = await import("./device-pipeline-runtime");
     return getDevicePipelineRuntime().getNativeBinding(pipelineId, platform);
   });
@@ -66,7 +67,8 @@ export function createNativePipelineExecutionAdapter(options: {
       let submitted = false;
       try {
       if ((!input.node.command && !input.node.agent) || !input.node.platform || !['win32', 'darwin', 'linux'].includes(input.node.platform)) throw Error('Native pipeline package command and platform required.');
-      const binding = await resolveBinding({ pipelineId: input.pipelineId, platform: input.node.platform });
+      const platform = input.node.platform as Platform;
+      const binding = await resolveBinding({ pipelineId: input.pipelineId, platform });
       if (!binding || binding.sourcePipelineId !== input.pipelineId)
         throw Error('No native device authorization is installed for this pipeline. The destination owner must authorize this repository pipeline before it can run there.');
       const packagePath = path.relative(input.buildDirectory, input.cwd).split(path.sep).join('/');
@@ -92,7 +94,7 @@ export function createNativePipelineExecutionAdapter(options: {
       // From this boundary onward a transport failure may conceal accepted native work.
       submitted = true;
       const receipt = validateReceipt(await request(binding, 'admissions', admission), admission, binding);
-      return { ...admission, receiptId: receipt.id, platform: input.node.platform, binding };
+      return { ...admission, receiptId: receipt.id, platform, binding };
       } catch (error) {
         if (!submitted && error instanceof Error) Object.assign(error, { pipelineAdmissionNotStarted: true });
         throw error;
@@ -109,7 +111,14 @@ export function createNativePipelineExecutionAdapter(options: {
       const selector = { authorizationId: reference.authorizationId, receiptId: reference.receiptId };
       const receipt = validateReceipt(await request(current, 'receipts', selector), reference, current);
       if (receipt.id !== reference.receiptId) throw Error('Native pipeline receipt identity changed.');
-      const logSnapshot = await request(current, 'logs', selector);
+      const rawLog = await request(current, 'logs', selector);
+      if (typeof rawLog.available !== 'boolean' || typeof rawLog.complete !== 'boolean' ||
+          typeof rawLog.truncated !== 'boolean' || !Array.isArray(rawLog.chunks) || rawLog.chunks.length > 256 ||
+          rawLog.chunks.some(chunk => !chunk || typeof chunk !== 'object' || !Number.isSafeInteger(chunk.sequence) ||
+            chunk.sequence < 1 || !['stdout','stderr'].includes(chunk.stream) || typeof chunk.text !== 'string' || chunk.text.length > 4096))
+        throw Error('Native pipeline log observation could not be confirmed.');
+      const logSnapshot = { available: rawLog.available, complete: rawLog.complete, truncated: rawLog.truncated,
+        chunks: rawLog.chunks as {sequence:number;stream:'stdout'|'stderr';text:string}[] };
       const terminal = receipt.status === 'succeeded' || receipt.status === 'failed';
       const closed = receipt.closureConfirmed === true && (receipt.kind === 'agent' ? Boolean(receipt.task?.taskId && receipt.task?.runId) : Number.isInteger(receipt.exitCode)) &&
         typeof receipt.completedAt === 'string' && Number.isFinite(Date.parse(receipt.completedAt));
