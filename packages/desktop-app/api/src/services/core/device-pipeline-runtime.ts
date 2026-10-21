@@ -30,8 +30,7 @@ export function configureDevicePipelineInstalledRuntimeUpdater(updater: Installe
  * Actual serving-parent qualification is enforced by that updater on resume.
  */
 export async function prepareDevicePipelineInstalledPromotion() {
-  getDevicePipelineRuntime();
-  if (!controller) throw new Error('Installed pipeline controller is unavailable');
+  if (!runtime || stopped || closing || !controller) throw new Error('Installed pipeline controller is unavailable');
   return controller.prepareInstalledPromotion();
 }
 /** Native composition injects the canonical shared contract before API startup. */
