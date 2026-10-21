@@ -27,6 +27,7 @@ import { DEVICE_HOSTED_SITES, deviceHostedSiteHost } from '../../../types/src/pr
 import type { AnalyticsEngineDataset, KVNamespace } from '@cloudflare/workers-types';
 
 interface Env {
+  PUBLIC_API?: Fetcher;
   SUBDOMAIN_REGISTRY: KVNamespace;
   SCOPED_REMOTE_DEVICES?: KVNamespace;
   ENVIRONMENT: string;
@@ -319,8 +320,8 @@ function logEvent(c: any, eventType: string, data: any) {
 // Create Hono app with type safety
 const app = new Hono<{ Bindings: Env; Variables: Variables }>();
 
-// Sites use this existing wildcard route, with Public API Custom Domains as
-// their origin. Preserve the real URL and encrypted bytes for its auth boundary.
+// Sites use the existing wildcard route and the Public API service binding.
+// Preserve its real URL/auth boundary; never fall back to a DNS-selected origin.
 app.use('*', async (c, next) => {
   const url = new URL(c.req.url);
   if (url.hostname !== 'sites.aglit.ai' && !url.hostname.endsWith('.sites.aglit.ai')) {
@@ -331,8 +332,11 @@ app.use('*', async (c, next) => {
   if (!knownHost || url.protocol !== 'https:' || url.port) {
     return c.json({ error: 'Not Found' }, 404, { 'Cache-Control': 'no-store' });
   }
+  if (!c.env.PUBLIC_API || typeof c.env.PUBLIC_API.fetch !== 'function') {
+    return c.json({ error: 'Sites unavailable' }, 503, { 'Cache-Control': 'no-store' });
+  }
   try {
-    return await fetch(new Request(c.req.raw, { redirect: 'manual' }));
+    return await c.env.PUBLIC_API.fetch(new Request(c.req.raw, { redirect: 'manual' }));
   } catch {
     return c.json({ error: 'Sites unavailable' }, 503, { 'Cache-Control': 'no-store' });
   }
