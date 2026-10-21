@@ -6170,8 +6170,8 @@ def wait_for_public_alias_health(device_id, device_name, vm_name, generation_id)
     )
 
 def assert_guest_idle_bootstrap(vm_name, remote_port, device_id, original):
-    # Explicit single-guest maintenance only. This helper observes ownership;
-    # the existing signed atomic install/controller reload remains the actuator.
+    # Explicit single-guest maintenance only. Inspect ownership using native
+    # non-forced reaping; retain the existing signed install/controller reload.
     script = r'''
 import json, os, pathlib, re, sqlite3, stat, subprocess, sys, time, urllib.request
 original, port, device_id = json.loads(sys.argv[1]), int(sys.argv[2]), sys.argv[3]
@@ -6288,6 +6288,8 @@ while time.monotonic()<deadline:
     inventory=request('/__aglit/deploy/inventory')
     if inventory.get('deviceId')!=device_id or inventory.get('supervisorPid')!=owner_pid:
         raise RuntimeError('Original native device/controller changed; runtime preserved')
+    if 'activeGenerationId' not in inventory or inventory['activeGenerationId'] is not None or inventory.get('untrackedRuntimeCount')!=0:
+        raise RuntimeError('Serving or unknown native ownership requires the ordinary warm handoff')
     observed=request('/__aglit/deploy/reap',post=True)
     state=observed.get('supervisor') or {}
     if observed.get('success') is not True or 'activeGenerationId' not in inventory or 'activeGenerationId' not in state or not isinstance(state.get('sessionPins'),dict):
@@ -11610,8 +11612,8 @@ def wait_for_public_alias_health(device_id, device_name, vm_name, generation_id)
     )
 
 def assert_guest_idle_bootstrap(vm_name, remote_port, device_id, original):
-    # Explicit single-guest maintenance only. This helper observes ownership;
-    # the existing signed atomic install/controller reload remains the actuator.
+    # Explicit single-guest maintenance only. Inspect ownership using native
+    # non-forced reaping; retain the existing signed install/controller reload.
     script = r'''
 import json, os, pathlib, re, sqlite3, stat, subprocess, sys, time, urllib.request
 original, port, device_id = json.loads(sys.argv[1]), int(sys.argv[2]), sys.argv[3]
@@ -11728,6 +11730,8 @@ while time.monotonic()<deadline:
     inventory=request('/__aglit/deploy/inventory')
     if inventory.get('deviceId')!=device_id or inventory.get('supervisorPid')!=owner_pid:
         raise RuntimeError('Original native device/controller changed; runtime preserved')
+    if 'activeGenerationId' not in inventory or inventory['activeGenerationId'] is not None or inventory.get('untrackedRuntimeCount')!=0:
+        raise RuntimeError('Serving or unknown native ownership requires the ordinary warm handoff')
     observed=request('/__aglit/deploy/reap',post=True)
     state=observed.get('supervisor') or {}
     if observed.get('success') is not True or 'activeGenerationId' not in inventory or 'activeGenerationId' not in state or not isinstance(state.get('sessionPins'),dict):
