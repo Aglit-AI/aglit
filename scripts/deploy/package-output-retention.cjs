@@ -30,6 +30,37 @@ function groupClosure(candidate){
  need(root.state==='closed'&&root.nativeRecordedProcessGroupsClosedVerified===true&&root.nativeDescendantClosureVerified===false&&lifecycle.inspectGroups(c).closed,'Original package groups remain unclosed');
  return c;
 }
+// A terminal observation is not a synthetic native-retirement receipt. The
+// current trigger must belong to the actual root epoch before any collection.
+function sameRootEpoch(a,b){return a.artifactRoot===b.artifactRoot&&same(a.artifactRootIdentity,b.artifactRootIdentity)&&same(a.device,b.device);}
+function currentPoolRoot(trigger){
+ const a=trigger.allocation,home=fs.realpathSync(require('node:os').userInfo().homedir);
+ need(a.home===home&&a.device&&keys(a.device,['volumeUuid','hardwareUuid','uid'])&&UUID.test(a.device.volumeUuid)&&UUID.test(a.device.hardwareUuid.toLowerCase())&&a.device.uid===process.getuid(),'Original package home/device required');
+ const current=allocations.configuration(a.sourceRoot,a.home,a.configuration.file);
+ need(current.selectedRoot===a.artifactRoot&&same(allocations.directoryIdentity(a.artifactRoot),a.artifactRootIdentity)&&same(allocations.device(a.artifactRoot),a.device),'Current collection trigger root epoch changed');
+ return {artifactRoot:a.artifactRoot,artifactRootIdentity:a.artifactRootIdentity,device:a.device,home};
+}
+function payloadAbsent(candidate,trigger){
+ const a=candidate.allocation,pool=currentPoolRoot(trigger);
+ need(a.home===pool.home&&same(a.device,pool.device)&&a.artifactRoot===pool.artifactRoot&&a.parent===path.join(pool.artifactRoot,'native-packages')&&a.payloadRoot===path.join(a.parent,'github-build-'+a.outputSuffix),'Original absent-payload pool binding changed');
+ files.canonical(a.payloadRoot);
+ try{fs.lstatSync(a.payloadRoot);return false;}catch(error){if(error.code!=='ENOENT')throw error;}
+ // A disappearing/replaced ancestor cannot turn a real payload into absence.
+ currentPoolRoot(trigger);files.canonical(a.payloadRoot);
+ try{fs.lstatSync(a.payloadRoot);return false;}catch(error){if(error.code!=='ENOENT')throw error;}
+ return true;
+}
+function observePayloadAbsence(candidate,trigger,lock){
+ lock.assertHeld();if(!payloadAbsent(candidate,trigger))return null;
+ const context=groupClosure(candidate),root=read(path.join(context.execution,'root.json'));
+ const a=candidate.allocation,id=hash(json({allocationSha256:candidate.original.value.allocationSha256,currentRootIdentity:trigger.allocation.artifactRootIdentity,device:trigger.allocation.device})),directory=path.join(a.capsule,'payload-absence-observations'),file=path.join(directory,id+'.json');
+ try{files.exclusiveDirectory(directory);}catch(error){if(error.code!=='EEXIST')throw error;files.directory(directory,true);}
+ const names=fs.readdirSync(directory);need(names.length<=64&&names.every(n=>/^[a-f0-9]{64}[.]json$/.test(n)),'Original absence observation bound changed');
+ const record={kind:'aglit-normal-package-terminal-payload-absence-v1',version:1,id,operationId:a.id,allocationSha256:candidate.original.value.allocationSha256,originalOperationSha256:candidate.original.raw.sha256,terminalOperationSha256:candidate.current.raw.sha256,payloadRoot:a.payloadRoot,originalArtifactRootIdentity:a.artifactRootIdentity,observedArtifactRootIdentity:trigger.allocation.artifactRootIdentity,device:a.device,originalNativeRootSha256:root.raw.sha256,payloadAbsent:true,retirementClaim:false,reclaimedBytesClaim:null,originalRetirementCustodyClosed:false,nativeDescendantClosureVerified:false};
+ lock.assertHeld();need(files.read(path.join(a.capsule,'allocation.json'))?.sha256===candidate.original.value.allocationSha256,'Original absent-payload allocation changed');files.unchanged(path.join(a.capsule,'original-operation.json'),candidate.original.raw);files.unchanged(path.join(a.capsule,'operation.json'),candidate.current.raw);files.unchanged(path.join(context.execution,'root.json'),root.raw);groupClosure(candidate);lock.assertHeld();need(payloadAbsent(candidate,trigger),'Original payload reappeared; preserve it');
+ const previous=files.read(file);if(previous){const v=JSON.parse(previous.bytes),{observedAt,...authority}=v;need(Number.isFinite(Date.parse(observedAt))&&same(authority,record),'Original absence observation changed');}else{need(names.length<64,'Original absence observation bound reached');files.exclusive(file,json({...record,observedAt:new Date().toISOString()}));}
+ return {disposition:'observed-terminal-payload-absent',observation:file,observationSha256:files.read(file).sha256,retirementClaim:false,reclaimedBytesClaim:null,originalRetirementCustodyClosed:false};
+}
 function custodyDeferral(error,frames,status,signal,stderr,committed){
  const attention=frames.find(v=>keys(v,['state','error','historicalDescendantClosureVerified'])&&v.state==='attention'&&typeof v.error==='string'&&v.error.length<=4096&&v.historicalDescendantClosureVerified===false);
  const nativeCodes=new Map([['Exact nonallocating package maintenance command required','native-maintenance-argv'],['Original source-bound nonallocating package maintenance required','native-maintenance-ancestry'],['Original package maintenance occurrence/source changed','native-maintenance-changed'],['Original same-pool maintenance trigger required','native-maintenance-trigger'],['Original maintenance trigger root/device differs','native-maintenance-trigger'],['Original package producer is unfinished or changed','native-trigger-or-producer-unfinished']]);
@@ -140,7 +171,7 @@ function referenceDeferralSummary(snapshot){
  return result;
 }
 async function collect(capsule,allocationSha256){
- need(process.platform==='darwin'&&SHA.test(allocationSha256),'Original native Mac collection required');const trigger=original(capsule,allocationSha256),operationRoot=path.dirname(capsule);files.directory(operationRoot,true);
+ need(process.platform==='darwin'&&SHA.test(allocationSha256),'Original native Mac collection required');const trigger=original(capsule,allocationSha256),operationRoot=path.dirname(capsule);files.directory(operationRoot,true);currentPoolRoot(trigger);
  const names=fs.readdirSync(operationRoot).sort();need(names.length<=MAX_CAPSULES&&names.every(n=>UUID.test(n)),'Bounded original package operation inventory required');
  const candidates=[],deferred=[],poolIds=[];let legacyOrOtherPool=0;
  for(const id of names){const p=path.join(operationRoot,id);try{const raw=files.read(path.join(p,'allocation.json'));if(!raw){legacyOrOtherPool++;continue;}const a=JSON.parse(raw.bytes);if(a.kind!=='aglit-normal-package-output-allocation-v1'||a.version!==1||a.artifactRoot!==trigger.allocation.artifactRoot||a.packageName!==trigger.allocation.packageName){legacyOrOtherPool++;continue;}poolIds.push(id);try{candidates.push(original(p));}catch{deferred.push({id,reason:'active-or-unknown-original-custody'});}}catch{legacyOrOtherPool++;}}
@@ -151,20 +182,22 @@ async function collect(capsule,allocationSha256){
  // Rotate hint discovery with the same fair position; immutable history cannot
  // keep every fresh expanded App behind an ever-growing archive-only backlog.
  const rotated=poolIds.slice().sort(),offset=lastId===null?0:rotated.findIndex(id=>id>lastId),ordered=[...rotated.slice(offset<0?0:offset),...rotated.slice(0,offset<0?0:offset)];
- for(const id of ordered){const candidate=byId.get(id);if(candidate&&pendingExpandedApp(candidate,hintBudget))pendingIds.push(id);if(pendingIds.length>=MAX_VISITS||hintBudget.bytes===0)break;}
+ for(const id of ordered){const candidate=byId.get(id);if(candidate&&sameRootEpoch(candidate.allocation,trigger.allocation)&&pendingExpandedApp(candidate,hintBudget))pendingIds.push(id);if(pendingIds.length>=MAX_VISITS||hintBudget.bytes===0)break;}
  const schedule=visitSchedule(poolIds,lastId,pendingIds),visitIds=schedule.visited;
  let newest;
- for(const v of candidates){if(v.current.value.state!=='built')continue;try{groupClosure(v);if(await usable(v)){newest=v;break;}}catch{deferred.push({id:v.allocation.id,reason:'newest-usable-unconfirmed'});}}
+ for(const v of candidates){if(v.current.value.state!=='built'||!sameRootEpoch(v.allocation,trigger.allocation))continue;try{groupClosure(v);if(await usable(v)){newest=v;break;}}catch{deferred.push({id:v.allocation.id,reason:'newest-usable-unconfirmed'});}}
  const logs=path.join(capsule,'collection-runs');try{files.exclusiveDirectory(logs);}catch(error){if(error.code!=='EEXIST')throw error;files.directory(logs,true);}
  const runId=crypto.randomUUID(),recordPath=path.join(logs,runId+'.json'),rows=[];
  for(const id of visitIds){
   const candidate=byId.get(id);if(!candidate)continue;
   if(candidate===newest){rows.push({id:candidate.allocation.id,disposition:'preserved-newest-usable'});continue;}
-  if(candidate.current.value.state==='built'&&!newest){deferred.push({id:candidate.allocation.id,reason:'no-newer-usable-package'});continue;}
   let lock;
   try{
+   lock=use.lock(candidate.allocation.capsule);const absence=observePayloadAbsence(candidate,trigger,lock);if(absence){rows.push({id:candidate.allocation.id,...absence});continue;}
+   need(sameRootEpoch(candidate.allocation,trigger.allocation),'Original package output belongs to another root epoch');
+   if(candidate.current.value.state==='built'&&!newest){deferred.push({id:candidate.allocation.id,reason:'no-newer-usable-package'});continue;}
    need(fs.existsSync(path.join(candidate.allocation.capsule,'native-output-custody.json')),'Original immediate output witness unavailable');
-   lock=use.lock(candidate.allocation.capsule);const witness=await seal(candidate,lock);
+   const witness=await seal(candidate,lock);
    for(const component of witness.components){
     try{const snapshot=references.snapshot({allocation:candidate.allocation,component,operationRoot});if(!snapshot.complete||snapshot.matches.length){rows.push({id:candidate.allocation.id,componentId:component.id,disposition:'preserved-references-or-adoption',referenceSnapshotSha256:snapshot.sha256,referenceDeferral:referenceDeferralSummary(snapshot)});continue;}
      rows.push({id:candidate.allocation.id,...await retire(candidate,component,witness,lock,newest)});

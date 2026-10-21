@@ -639,8 +639,13 @@ function finiteReaderRole(row,home,component,allocation,controls,references,owne
 // Their Mac ZIP first-read admission and imports were reviewed byte-for-byte.
 const REVIEWED_MAC_COHORT_SOURCES=Object.freeze(['92ba65ba5ae4acc43ebbd7a8dc76021ec55722493406aeac35c2a08ca0c1c5fd','e56649a4bf65fa313168b219deaefddce525daa2326044e2e9ab8649236d838b']);
 const REVIEWED_MAC_COHORT_HELPER='90a67a075c44f6e8d149a644e989976fcd9f7c1e1805ba729cfaa1edb0c8418b';
+// These exact helpers retain every first-byte registration/closure function.
+// The successor only recovers an absent owner's admission metadata; it does
+// not close reader records or adopt a live/malformed legacy scope.
+const REVIEWED_ADMISSION_HELPERS=Object.freeze([REVIEWED_MAC_COHORT_HELPER,'d0279054fe30119bc2d5893cbdf2e99f69306fd7a12f2f93e2e63e47aa121a10']);
+function sameInputAdmissionHelper(actual,own){return actual===own||REVIEWED_ADMISSION_HELPERS.includes(actual)&&REVIEWED_ADMISSION_HELPERS.includes(own);}
 function reviewedMacCohortInputCompatible(expected,actualSha256,platform,helperSha256){
- return platform==='mac'&&expected?.adopted===true&&expected.consumer==='public-cohort-zip-input'&&REVIEWED_MAC_COHORT_SOURCES.includes(expected.sourceSha256)&&REVIEWED_MAC_COHORT_SOURCES.includes(actualSha256)&&helperSha256===REVIEWED_MAC_COHORT_HELPER;
+ return platform==='mac'&&expected?.adopted===true&&expected.consumer==='public-cohort-zip-input'&&REVIEWED_MAC_COHORT_SOURCES.includes(expected.sourceSha256)&&REVIEWED_MAC_COHORT_SOURCES.includes(actualSha256)&&REVIEWED_ADMISSION_HELPERS.includes(helperSha256);
 }
 // Exact old seven-reader registrations retain the same first-byte admission
 // boundary. This does not equate publication/Host validation or adopt the three
@@ -653,7 +658,7 @@ const REVIEWED_LEGACY_MAC_INPUT_ADMISSIONS=Object.freeze({
 const REVIEWED_LEGACY_SEVEN_READER_HELPER='5b302f9715249d67c68303f8772f9e0ab7fa8f0bf12634f055192cf0add08e49';
 function reviewedMacInputAdmissionCompatible(expected,actualSha256,platform,helperSha256,ownHelperSha256){
  const profile=REVIEWED_LEGACY_MAC_INPUT_ADMISSIONS[expected?.consumer];
- return platform==='mac'&&expected?.adopted===true&&profile!==undefined&&expected.sourceSha256===profile.expected&&actualSha256===profile.foreign&&helperSha256===REVIEWED_LEGACY_SEVEN_READER_HELPER&&ownHelperSha256===REVIEWED_MAC_COHORT_HELPER;
+ return platform==='mac'&&expected?.adopted===true&&profile!==undefined&&expected.sourceSha256===profile.expected&&actualSha256===profile.foreign&&helperSha256===REVIEWED_LEGACY_SEVEN_READER_HELPER&&REVIEWED_ADMISSION_HELPERS.includes(ownHelperSha256);
 }
 function compatibleSourceReader(root,expected,control,controls,platform,owners=[]){
  if(expected.adopted===true&&control.sha256===expected.sourceSha256)return true;
@@ -666,7 +671,7 @@ function compatibleSourceReader(root,expected,control,controls,platform,owners=[
   if(!reviewedMacInputAdmissionCompatible(expected,control.sha256,platform,helper.control.sha256,ownHelper.control.sha256)||owners.some(owner=>!sourcePredatesOccurrence(helper.control,owner)||!lifecycle.sameOccurrence(owner,lifecycle.occurrence(owner.pid))))return false;
   controls.push({path:control.path,reviewedMacInputAdmissionCompatibility:{consumer:expected.consumer,expectedSourceSha256:expected.sourceSha256,actualSourceSha256:control.sha256,helperSha256:helper.control.sha256,ownHelperSha256:ownHelper.control.sha256,platform:'mac',inputAdmissionScopeOnly:true,validationEquivalenceClaim:false,legacyNativeInputReadersAdopted:false,currentOccurrences:owners,configuredFutureSourceOnly:owners.length===0}});return true;
  }
- if(!reviewedMacCohortInputCompatible(expected,control.sha256,platform,helper.control.sha256)||ownHelper.control.sha256!==helper.control.sha256)return false;
+ if(!reviewedMacCohortInputCompatible(expected,control.sha256,platform,helper.control.sha256)||!sameInputAdmissionHelper(helper.control.sha256,ownHelper.control.sha256))return false;
  controls.push({path:control.path,reviewedMacCohortInputCompatibility:{consumer:expected.consumer,expectedSourceSha256:expected.sourceSha256,actualSourceSha256:control.sha256,helperSha256:helper.control.sha256,platform:'mac',windowsCompatibilityClaim:false}});return true;
 }
 function inspectSourceReaders(root,adoption,controls,unknownReaders,owners=[],platform){
@@ -701,7 +706,7 @@ function nativeInputReaderCoverage(root,consumer,inventory,controls,owners=[]){
   exactPath(root);const expected=inventory.find(row=>row.consumer===consumer);need(expected?.adopted===true&&SHA.test(expected.sourceSha256||''),'Current native-input consumer is not adopted');
   const ownRoot=path.resolve(__dirname,'../..'),relative=path.relative(ownRoot,expected.file);need(!relative.startsWith('..')&&!path.isAbsolute(relative),'Closed native-input consumer source required');
   const consumerSource=readControl(path.join(root,relative),controls,{json:false,maximum:2*1024**2}),ownHelper=readControl(path.join(__dirname,'package-output-use.cjs'),controls,{json:false,maximum:2*1024**2}),helper=readControl(path.join(root,'scripts/deploy/package-output-use.cjs'),controls,{json:false,maximum:2*1024**2});
-  need(consumerSource.control.sha256===expected.sourceSha256&&helper.control.sha256===ownHelper.control.sha256,'Native-input reader differs from the reviewed first-byte contract');
+  need(consumerSource.control.sha256===expected.sourceSha256&&sameInputAdmissionHelper(helper.control.sha256,ownHelper.control.sha256),'Native-input reader differs from the reviewed first-byte contract');
   for(const owner of owners){need(sourcePredatesOccurrence(consumerSource.control,owner)&&sourcePredatesOccurrence(helper.control,owner),'Native-input source changed after current occurrence began');need(lifecycle.sameOccurrence(owner,lifecycle.occurrence(owner.pid)),'Native-input reader occurrence changed');}
   controls.push({path:consumerSource.control.path,qualifiedNativeInputReader:consumer,helperSha256:helper.control.sha256,currentOccurrences:owners,configuredFutureReaderSourceOnly:owners.length===0});return true;
  }catch(error){controls.push({path:root,nativeInputReaderCoverage:false,consumer,reasonCode:'source-or-native-occurrence-unqualified'});return false;}
