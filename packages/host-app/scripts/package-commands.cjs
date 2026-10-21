@@ -35,7 +35,14 @@ async function prepareNativeBuild(source){
  Object.assign(process.env,preparedTools.environment);
  return{identity:admission.identity,async verify(){await admission.verify();preparedTools.verify();}};
 }
-function nativeReceiptFile(built){return path.join(path.dirname(built.directory),'host-native-inputs.json');}
+function nativeReceiptFile(built){
+ const payload=path.dirname(built.directory);
+ if(platform==='mac'&&fs.existsSync(path.join(payload,'allocation-owner.json'))){
+  const original=require('../../../scripts/deploy/package-output-allocation.cjs').releasedDirectory(built.directory,root,built.source);
+  return path.join(original.allocation.capsule,'host-native-inputs.json');
+ }
+ return path.join(payload,'host-native-inputs.json');
+}
 function nativeReceipt(built,identity){return Buffer.from(JSON.stringify({source:built.source,buildReceiptSha256:receiptFiles.hash(Buffer.from(JSON.stringify(built)+'\n')),nativeBuildInputSha256:identity})+'\n');}
 async function verifyNativeReceipt(built){
  if(platform!=='mac'||process.env.AGLIT_PACKAGE_CD_SOURCE_COMMIT===undefined&&process.env.AGLIT_PACKAGE_CD_NATIVE_BUILD_INPUT===undefined)return;
@@ -70,13 +77,13 @@ async function main(){
   const operation=await receiptCustody.begin({packageName:'host-app',platform,sourceRoot:root,source,version,stateFile:state});
   try{
    if(nativeAdmission)await nativeAdmission.verify();
-   const directory=require('../../../scripts/deploy/build-github-package.cjs').build('host-app',platform,policy,operation.reservation);
+   const directory=await require('../../../scripts/deploy/build-github-package.cjs').build('host-app',platform,policy,operation.reservation);
    const built={source,version,platform,directory,continuous,windowsSigningPolicy:policy,assets:await assets(directory,version)};
    await operation.publish(built);
    if(nativeAdmission){await nativeAdmission.verify();receiptFiles.exclusive(nativeReceiptFile(built),nativeReceipt(built,nativeAdmission.identity));}
-   operation.finish(true);
+   await operation.finish(true);
    console.log('Built host-app '+version+': '+directory);
-  }catch(error){try{operation.finish(false);}catch{/* Preserve original capsule and failure. */}throw error;}
+  }catch(error){try{await operation.finish(false);}catch{/* Preserve original capsule and failure. */}throw error;}
   return;
  }
  if(!fs.existsSync(state))throw Error('Run pnpm run build first in this checkout.');

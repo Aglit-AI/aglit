@@ -2,6 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { isPendingNativeApprovalRecord } from '../services/tool/deferred-tool-result-contract';
 import { assertCanonicalChatScope } from './canonical-chat-scope';
+import { MAX_DURABLE_JSON_BYTES } from '../services/agent/native-mcp-durable-json-limits';
 
 /** Admit an owned execution receipt, never an execution/approval ID by itself.
  * Native pending approvals keep their existing authorization path. */
@@ -55,15 +56,15 @@ export function isOwnedToolResult(input: {
     if (input.requireUniqueMatch && matches.length !== 1)
       throw Error('Unambiguous original wait receipt required');
     const selected = matches[0];
-    if (selected.stamp.size > 4 * 1024 * 1024) throw Error('Bounded tool result required');
+    if (selected.stamp.size > MAX_DURABLE_JSON_BYTES) throw Error('Bounded tool result required');
     const fd = fs.openSync(selected.file, fs.constants.O_RDONLY | (fs.constants.O_NOFOLLOW ?? 0));
     let record: Record<string, any>;
     try {
-      const before = fs.fstatSync(fd), bytes = Buffer.alloc(4 * 1024 * 1024 + 1);
+      const before = fs.fstatSync(fd), bytes = Buffer.alloc(MAX_DURABLE_JSON_BYTES + 1);
       let length = 0, count = 0;
       while (length < bytes.length && (count = fs.readSync(fd, bytes, length, bytes.length - length, null)) > 0) length += count;
       const after = fs.fstatSync(fd);
-      if (length > 4 * 1024 * 1024 || before.ino !== selected.stamp.ino || before.dev !== selected.stamp.dev ||
+      if (length > MAX_DURABLE_JSON_BYTES || before.ino !== selected.stamp.ino || before.dev !== selected.stamp.dev ||
           before.size !== selected.stamp.size || before.mtimeMs !== selected.stamp.mtimeMs || before.ctimeMs !== selected.stamp.ctimeMs ||
           before.ino !== after.ino || before.size !== after.size ||
           before.mtimeMs !== after.mtimeMs || before.ctimeMs !== after.ctimeMs)

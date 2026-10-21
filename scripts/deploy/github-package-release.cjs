@@ -236,7 +236,7 @@ function sourceInspectionInput(source,platform) {
   need(Buffer.byteLength(input)<=16*1024**2,'source-lock-proof');
   return input;
 }
-function inspect(directory, packageName, platform, version, source, policy='signed') {
+function inspectOriginal(directory, packageName, platform, version, source, policy='signed') {
   const unsigned = windowsSigningPolicy(packageName,platform,policy) === 'unsigned-user-accepted';
   // The inspector and its native subprocesses receive no GitHub/signing tokens.
   const env = Object.fromEntries(['PATH', 'SystemRoot', 'ProgramFiles', 'TEMP', 'TMP', 'TMPDIR', 'LANG', 'LC_ALL', 'AGLIT_NATIVE_ELICITATION_TYPESCRIPT'].filter(k => process.env[k] !== undefined).map(k => [k, process.env[k]]));
@@ -260,6 +260,13 @@ function inspect(directory, packageName, platform, version, source, policy='sign
   need((receipt.windowsSigningPolicy === 'unsigned-user-accepted') === unsigned, 'windows-signing-policy');
   need(receipt.kind === 'aglit-github-release-v1' && receipt.package === packageName && receipt.platform === platform && receipt.sourceCommit === source && receipt.version === version && JSON.stringify(receipt.assets.map(a => a.name)) === JSON.stringify(assetNames(version, platform, packageName)), 'closed-inspection-receipt');
   return receipt;
+}
+function inspect(directory, packageName, platform, version, source, policy='signed') {
+  const inspectInput = () => inspectOriginal(directory,packageName,platform,version,source,policy);
+  if (process.platform === 'darwin' && platform === 'mac' && typeof directory === 'string' && path.isAbsolute(directory) && fs.existsSync(path.join(path.dirname(directory),'allocation-owner.json'))) {
+    return require('./package-output-use.cjs').withReadSync(directory,'github-existing-publication-input',inspectInput);
+  }
+  return inspectInput();
 }
 function immutableFile(file) {
   const st = fs.lstatSync(file);

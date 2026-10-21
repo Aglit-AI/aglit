@@ -17,7 +17,7 @@ function assertArchiveCapacity(directory, bytes) {
   }
 }
 
-function copyReleaseArchive(source, target, expected) {
+function copyReleaseArchiveInput(source, target, expected) {
   if (!path.isAbsolute(source) || !path.isAbsolute(target) ||
       !source.toLowerCase().endsWith('.zip') || path.basename(target) !== 'release.zip' ||
       !/^[a-f0-9]{64}$/.test(expected || '') || fs.lstatSync(source).isSymbolicLink()) {
@@ -76,6 +76,13 @@ function copyReleaseArchive(source, target, expected) {
     fs.closeSync(input);
     if (output !== undefined) fs.closeSync(output);
   }
+}
+
+function copyReleaseArchive(source, target, expected) {
+  if (process.platform === 'darwin' && typeof source === 'string' && path.isAbsolute(source) && fs.existsSync(path.join(path.dirname(path.dirname(source)), 'allocation-owner.json'))) {
+    return require('./package-output-use.cjs').withReadSync(source, 'pipeline-controller-archive-input', () => copyReleaseArchiveInput(source, target, expected));
+  }
+  return copyReleaseArchiveInput(source, target, expected);
 }
 
 module.exports = { copyReleaseArchive, assertArchiveCapacity };

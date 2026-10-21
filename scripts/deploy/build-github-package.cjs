@@ -2,7 +2,7 @@
 'use strict';
 // Native packaging only. Never uploads source, artifacts, logs or credentials.
 const fs=require('node:fs'),path=require('node:path'),crypto=require('node:crypto');
-const {spawnSync,execFileSync}=require('node:child_process');
+const {spawn,spawnSync,execFileSync}=require('node:child_process');
 const {createRequire}=require('node:module');
 const receiptCustody=require('./package-build-receipt.cjs');
 const {parseWaitingFrame}=require('./heavy-deploy-lease-disk-admission.cjs');
@@ -25,14 +25,16 @@ function buildInside(packageName,platform,policy='signed',reservation){
  need(operation===undefined||/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/.test(operation));
  const reserved=reservation?receiptCustody.assertBuildReservation(reservation,packageName,platform,root,source,operation):null;
  const suffix=operation??(reserved?reserved.outputSuffix:crypto.randomUUID());
- const outputs=receiptCustody.plannedOutputs(root,packageName,platform,suffix);
+ need(platform!=='mac'||reserved);
+ const outputs=reserved?reserved.outputs:receiptCustody.plannedOutputs(root,packageName,platform,suffix);
  const workspace=outputs.workspace;
- fs.mkdirSync(path.dirname(workspace),{recursive:true,mode:0o700});fs.mkdirSync(workspace,{mode:0o700});
+ if(reserved?.allocation){require('./package-output-lifecycle.cjs').assertAllocation(reservation);require('./package-output-allocation.cjs').allocate(reserved.allocation);}
+ else{fs.mkdirSync(path.dirname(workspace),{recursive:true,mode:0o700});fs.mkdirSync(workspace,{mode:0o700});}
  const timingFile=path.join(workspace,'timings.jsonl');
  const timing=require('./release-timings.cjs');
  const log=fs.openSync(path.join(workspace,'build.log'),'wx',0o600);
  const run=(args,env,stage='package')=>timing.measureSync(stage,()=>{const r=spawnSync(process.execPath,args,{cwd:root,env,stdio:['ignore',log,log]});need(!r.error&&r.status===0);});
- const env={...process.env,NODE_ENV:'production',AGLIT_PACKAGE_RELEASE_VERSION:version,AGLIT_GITHUB_RELEASE:'1',AGLIT_GITHUB_RELEASE_PACKAGE:packageName,AGLIT_GITHUB_RELEASE_TIMINGS:timingFile,AGLIT_RELEASE_DIR:path.join(workspace,'artifacts'),AGLIT_FORCE_WIN_SIGN:platform==='win'?(unsigned?'0':'1'):process.env.AGLIT_FORCE_WIN_SIGN};
+ const env={...process.env,NODE_ENV:'production',AGLIT_PACKAGE_RELEASE_VERSION:version,AGLIT_GITHUB_RELEASE:'1',AGLIT_GITHUB_RELEASE_PACKAGE:packageName,AGLIT_GITHUB_RELEASE_TIMINGS:timingFile,AGLIT_RELEASE_DIR:outputs.outputDirectory,AGLIT_FORCE_WIN_SIGN:platform==='win'?(unsigned?'0':'1'):process.env.AGLIT_FORCE_WIN_SIGN};
  if(platform==='win')env.PSModulePath=path.join(env.SystemRoot||'C:\\Windows','System32/WindowsPowerShell/v1.0/Modules');
  process.env.AGLIT_GITHUB_RELEASE_TIMINGS=timingFile;
  try{
@@ -79,7 +81,7 @@ function buildInside(packageName,platform,policy='signed',reservation){
   const own=createRequire(path.join(root,'packages/host-app/package.json'));
   run([own.resolve('electron-builder/cli.js'),'--publish','never','--projectDir',path.join(root,'packages/host-app'),'--config',path.join(root,'packages/host-app',platform==='mac'?'electron-builder.customer.config.cjs':'electron-builder.windows-controller.config.cjs'),...(platform==='mac'?['--mac','--arm64','--dir']:['--win','--x64'])],env);
   if(platform==='win')return env.AGLIT_CUSTOMER_OUTPUT_DIR;
-  const output=path.join(workspace,'artifacts');
+  const output=outputs.outputDirectory;
   run(['scripts/deploy/package-customer-mac.cjs','--app',path.join(env.AGLIT_CUSTOMER_OUTPUT_DIR,'mac-arm64/Aglit AI.app'),'--output',output,'--version',version,'--source',source,'--identity','Developer ID Application: Aglit AI, Inc. (8DVJD3J343)','--notary-profile',env.APPLE_NOTARY_PROFILE],env);
   return output;
  }finally{fs.closeSync(log);if(fs.existsSync(timingFile))fs.writeFileSync(path.join(workspace,'timing-summary.json'),JSON.stringify({package:packageName,platform,sourceCommit:source,stages:timing.summarize(timingFile)},null,2)+'\n',{flag:'wx',mode:0o600});}
@@ -95,7 +97,7 @@ function terminalCapacityFailure(result){
  }
  return frame;
 }
-function build(packageName,platform,policy='signed',reservation){
+function legacyBuild(packageName,platform,policy='signed',reservation){
  signingPolicy(packageName,platform,policy);
  const env={...process.env};
  if(reservation)env.AGLIT_PACKAGE_BUILD_RESERVATION=JSON.stringify(reservation);else delete env.AGLIT_PACKAGE_BUILD_RESERVATION;
@@ -106,5 +108,57 @@ function build(packageName,platform,policy='signed',reservation){
  const records=result.stdout.split(/\r?\n/).filter(line=>line.startsWith('{')).map(line=>JSON.parse(line));
  need(records.length===1&&path.isAbsolute(records[0].releaseDirectory));return records[0].releaseDirectory;
 }
-if(require.main===module){try{const args=process.argv.slice(2),inside=args[0]==='--inside';if(inside)args.shift();need(args.length===2||args.length===4&&args[2]==='--windows-signing-policy');const policy=signingPolicy(args[0],args[1],args[3]);const metadata=process.env.AGLIT_PACKAGE_BUILD_RESERVATION;need(metadata===undefined||metadata.length<=16384);const reservation=metadata===undefined?undefined:JSON.parse(metadata);console.log(JSON.stringify({releaseDirectory:(inside?buildInside:build)(args[0],args[1],policy,reservation)}));}catch(error){const frame=parseWaitingFrame(error?.message);if(frame&&error.capacityReason===frame.capacityReason){console.error(JSON.stringify(frame));process.exitCode=75;}else{console.error('Native package build stopped; private build logs are retained locally. Nothing was uploaded.');process.exitCode=1;}}}
-module.exports={build};
+async function ownedBuild(packageName,platform,policy,reservation){
+ let operation,removeCancellation=()=>{};
+ if(!reservation){
+  const source=execFileSync('git',['rev-parse','HEAD'],{cwd:root,encoding:'utf8'}).trim();
+  const version=require('./package-release-version.cjs').packageVersion(root,packageName,source,process.env.AGLIT_PACKAGE_CD_SOURCE_COMMIT===source);
+  operation=await receiptCustody.begin({packageName,platform,sourceRoot:root,source,version,stateFile:path.join(root,'.deploy-state',packageName+'-package.json'),selectReceipt:false});reservation=operation.reservation;
+ }
+ try{
+  const lifecycle=require('./package-output-lifecycle.cjs'),execution=lifecycle.beginExecution(reservation);
+  // Already in-flight v1 reservations remain on their exact original paths.
+  if(!execution)return legacyBuild(packageName,platform,policy,reservation);
+  const env={...process.env,...execution.env,AGLIT_PACKAGE_BUILD_RESERVATION:JSON.stringify(reservation)};
+  const args=[path.join(__dirname,'with-heavy-deploy-lease.js'),'--label','github-package-build','--wait-ms','60000','--',process.execPath,path.join(root,'scripts/dev/low-resource-run.js'),'--',process.execPath,__filename,'--inside',packageName,platform,...(policy==='signed'?[]:['--windows-signing-policy',policy])];
+  let child,nativeClosed=false,cancelled=false;
+  const handlers=new Map(['SIGINT','SIGTERM'].map(name=>[name,()=>{cancelled=true;if(child&&!nativeClosed)child.kill(name);} ]));
+  for(const [name,handler]of handlers)process.on(name,handler);
+  removeCancellation=()=>{for(const [name,handler]of handlers)process.off(name,handler);};
+  child=spawn(process.execPath,args,{cwd:root,env,stdio:['ignore','pipe','pipe']});
+  let stdout='',stderr='',failure,overflow=false;
+  const completion=new Promise(resolve=>{child.once('error',error=>{failure=error;});child.once('close',(status,signal)=>{nativeClosed=true;resolve({status,signal,pid:child.pid,error:failure,kind:'native-child-close',exitCode:status});});});
+  for(const [stream,name] of [[child.stdout,'stdout'],[child.stderr,'stderr']]){stream.setEncoding('utf8');stream.on('data',chunk=>{if(overflow)return;if(Buffer.byteLength(stdout)+Buffer.byteLength(stderr)+Buffer.byteLength(chunk)>65536){overflow=true;failure=Error('Native package output exceeded its bound');child.kill('SIGTERM');return;}if(name==='stdout')stdout+=chunk;else stderr+=chunk;});}
+  try{if(child.pid)execution.spawned(child);}catch(error){failure=error;child.kill('SIGTERM');}
+  const result=await completion;if(cancelled&&!failure)failure=Error('Native package build cancelled after original child close');result.stdout=stdout;result.stderr=stderr;result.error=failure;
+  let closure;try{if(child.pid)closure=execution.complete(result);}catch(error){if(!failure)failure=error;}
+  const capacity=terminalCapacityFailure(result);if(capacity)throw Object.assign(Error(JSON.stringify(capacity)),{capacityReason:capacity.capacityReason});
+  need(!failure&&!result.error&&!result.signal&&result.status===0&&closure?.closed===true);
+  const records=stdout.split(/\r?\n/).filter(line=>line.startsWith('{')).map(line=>JSON.parse(line));need(records.length===1&&path.isAbsolute(records[0].releaseDirectory));
+  const directory=records[0].releaseDirectory;
+  if(operation){const source=execFileSync('git',['rev-parse','HEAD'],{cwd:root,encoding:'utf8'}).trim(),version=require('./package-release-version.cjs').packageVersion(root,packageName,source,process.env.AGLIT_PACKAGE_CD_SOURCE_COMMIT===source);await operation.publish({source,version,platform,directory,continuous:process.env.AGLIT_PACKAGE_CD_SOURCE_COMMIT===source,windowsSigningPolicy:policy,assets:await receiptCustody.assets(directory,version,packageName,platform)});await operation.finish(true);}
+  return directory;
+ }catch(error){if(operation){try{await operation.finish(false);}catch{/* Preserve original output and custody. */}}throw error;}finally{removeCancellation();}
+}
+async function prepareReadBuild(packageName,platform,policy,consumer){
+ need(process.platform==='darwin'&&platform==='mac'&&['github-existing-publication-input','r2-customer-input','pipeline-customer-download-input'].includes(consumer),'Exact native package read handoff required');signingPolicy(packageName,platform,policy);
+ const source=execFileSync('git',['rev-parse','HEAD'],{cwd:root,encoding:'utf8'}).trim(),continuous=process.env.AGLIT_PACKAGE_CD_SOURCE_COMMIT===source;
+ const version=require('./package-release-version.cjs').packageVersion(root,packageName,source,continuous);
+ const operation=await receiptCustody.begin({packageName,platform,sourceRoot:root,source,version,stateFile:path.join(root,'.deploy-state',packageName+'-package.json'),selectReceipt:false});let finished=false;
+ return {reservation:operation.reservation,
+  async complete(directory){
+   need(!finished,'Original package read handoff already finished');
+   const input=await require('./package-output-use.cjs').beginPrepared(directory,consumer,operation.reservation);
+   try{await operation.publish({source,version,platform,directory,continuous,windowsSigningPolicy:policy,assets:await receiptCustody.assets(directory,version,packageName,platform)});await operation.finish(true);finished=true;return input;}
+   catch(error){try{await input.close();}catch{/* Unclosed original read remains protected. */}throw error;}
+  },
+  async failed(){if(!finished){finished=true;try{await operation.finish(false);}catch{/* Preserve unfinished original custody. */}}},
+ };
+}
+function build(packageName,platform,policy='signed',reservation){
+ signingPolicy(packageName,platform,policy);
+ return platform==='mac'&&process.platform==='darwin'?ownedBuild(packageName,platform,policy,reservation):legacyBuild(packageName,platform,policy,reservation);
+}
+async function main(){try{const args=process.argv.slice(2),inside=args[0]==='--inside';if(inside)args.shift();need(args.length===2||args.length===4&&args[2]==='--windows-signing-policy');const policy=signingPolicy(args[0],args[1],args[3]);const metadata=process.env.AGLIT_PACKAGE_BUILD_RESERVATION;need(metadata===undefined||metadata.length<=16384);const reservation=metadata===undefined?undefined:JSON.parse(metadata);const releaseDirectory=await (inside?buildInside:build)(args[0],args[1],policy,reservation);console.log(JSON.stringify({releaseDirectory}));}catch(error){const frame=parseWaitingFrame(error?.message);if(frame&&error.capacityReason===frame.capacityReason){console.error(JSON.stringify(frame));process.exitCode=75;}else{console.error('Native package build stopped; private build logs are retained locally. Nothing was uploaded.');process.exitCode=1;}}}
+if(require.main===module)main();
+module.exports={build,prepareReadBuild};

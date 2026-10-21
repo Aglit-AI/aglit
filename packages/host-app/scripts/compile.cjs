@@ -72,7 +72,7 @@ function compilationDiagnostic(error){
 async function build(output){
  compileStage='arguments';
  if(process.env.NODE_ENV!=='production'||process.argv.length!==3||!path.isAbsolute(output)||path.resolve(output)!==output||fs.existsSync(output)||
-   !path.relative(controller,output).startsWith('.build'+path.sep+'customer-controller-'))throw Error('New task-local controller output required');
+   (!path.relative(controller,output).startsWith('.build'+path.sep+'customer-controller-')&&!require('../../../scripts/deploy/package-output-allocation.cjs').assertControllerOutput(output,repo)))throw Error('New task-local controller output required');
  compileStage='frozen-source';
  const source=git(['rev-parse','HEAD']);if(git(['status','--porcelain','--untracked-files=no']))throw Error('Clean frozen controller source required');
  const nativeVendorSchema=JSON.parse(execFileSync('git',['-C',repo,'show',source+':scripts/vm/mac/customer-vendor-bootstrap.schema.json'],{stdio:['ignore','pipe','ignore']}));

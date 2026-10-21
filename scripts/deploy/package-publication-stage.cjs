@@ -67,7 +67,7 @@ function pending(root) {
   }
   return { count, bytes };
 }
-async function prepare({ sourceRoot, directory, packageName, platform, version, source, home = os.homedir() }) {
+async function prepareOriginal({ sourceRoot, directory, packageName, platform, version, source, home = os.homedir() }) {
   need(['darwin', 'win32'].includes(process.platform) && (process.platform === 'darwin' ? platform === 'mac' : platform === 'win'), 'publication-native-platform-required');
   need(/^[a-f0-9]{40}$/.test(source), 'publication-source-required');
   const names = assetNames(version, platform, packageName); files.directory(sourceRoot); files.directory(directory); files.directory(home);
@@ -182,5 +182,11 @@ async function prepare({ sourceRoot, directory, packageName, platform, version, 
       attention() { try { update({ state: 'attention' }); } catch { /* Keep original custody; never remove an uncertain upload. */ } },
     };
   } finally { inputs.close(); if (unlock) unlock(); }
+}
+async function prepare(options) {
+  if (process.platform === 'darwin' && typeof options?.directory === 'string' && path.isAbsolute(options.directory) && fs.existsSync(path.join(path.dirname(options.directory), 'allocation-owner.json'))) {
+    return require('./package-output-use.cjs').withRead(options.directory, 'github-publication-input', () => prepareOriginal(options));
+  }
+  return prepareOriginal(options);
 }
 module.exports = { prepare, LIMIT, tooling };

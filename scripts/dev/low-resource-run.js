@@ -207,6 +207,12 @@ if (!isWin && !alreadyActive) {
   childArgs = ['-c', priorityPrefix];
 }
 
+if (process.platform === 'darwin' && !alreadyActive && process.env.AGLIT_PACKAGE_OUTPUT_OPERATION !== undefined) {
+  const owned = require('../deploy/package-output-lifecycle.cjs').groupCommand(childCommand, childArgs, 'finite');
+  childCommand = owned.command;
+  childArgs = owned.args;
+}
+
 const child = spawn(childCommand, childArgs, {
   stdio: 'inherit',
   detached: !isWin && !alreadyActive,
