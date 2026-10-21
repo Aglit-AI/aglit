@@ -7,12 +7,12 @@ const {readLegacyPipelineEvidence}=require('./legacy-pipeline-evidence.cjs');
 const hash=value=>crypto.createHash('sha256').update(JSON.stringify(value)).digest('hex');
 const copy=value=>JSON.parse(JSON.stringify(value));
 function createLegacyHistoryArchive({stateRoot,getState,read,atomic,persistEvidence,saveRun,runPath,attemptDirectory,historyIndex,commitState}){
- function context(repositoryId){
-  const state=getState(),receipt=state.legacyAdoptions?.[repositoryId],repository=state.repositories[repositoryId];
+ function context(repositoryId,runnerId='agle'){
+  const state=getState(),receipt=(runnerId==='eglit'?state.legacyCompanionAdoptions:state.legacyAdoptions)?.[repositoryId],repository=state.repositories[repositoryId];
   if(!receipt||!repository)throw Error('Committed original adoption required for history paging');
   const directory=path.join(stateRoot,'legacy-adoptions',receipt.planSha256);
   const original=readLegacyPipelineEvidence({directory,planSha256:receipt.planSha256,snapshotSha256:receipt.snapshotSha256,configurationSha256:receipt.configurationSha256,readRecord:file=>read(file,null)});
-  const runnerId=original.snapshot.runnerId||'agle';
+  if((original.snapshot.runnerId||'agle')!==runnerId)throw Error('Original archive runner binding differs');
   if(!original.configuration||original.configuration.branch!=='master'||!Array.isArray(original.configuration.targets))throw Error('Committed original configuration unavailable; preserve legacy state');
   const configurationTargets=original.configuration.targets;
   if(configurationTargets.length!==original.snapshot.targets.length||configurationTargets.some(target=>!original.snapshot.targets.some(value=>value.id===target.id&&value.package===target.package)))throw Error('Archived target configuration differs');
@@ -31,22 +31,26 @@ function createLegacyHistoryArchive({stateRoot,getState,read,atomic,persistEvide
   for(const target of Object.values(progress.targets))if(target.lastPageSha256)historyIndex.commitPlan(target.lastPageSha256);
   return {state,receipt,repository,original,runnerId,progress};
  }
- function request(repositoryId){
-  const value=context(repositoryId);
+ function requestFor(value){
+  const repositoryId=value.repository.id;
   for(const target of value.original.snapshot.targets){
    const progress=value.progress.targets[target.id];
    if(!progress||typeof progress.complete!=='boolean')throw Error('Original archive target progress unavailable');
    if(progress.complete)continue;
-   const request={version:1,repositoryId,adoptionPlanSha256:value.receipt.planSha256,targetId:target.id,startCursor:progress.cursor,progressSha256:hash(value.progress)};
+   const request={version:1,repositoryId,runnerId:value.runnerId,adoptionPlanSha256:value.receipt.planSha256,targetId:target.id,startCursor:progress.cursor,progressSha256:hash(value.progress)};
    return {...request,requestSha256:hash(request),configuration:copy(value.original.configuration)};
   }
   return null;
+ }
+ function request(repositoryId){
+  const primary=requestFor(context(repositoryId));if(primary)return primary;
+  return getState().legacyCompanionAdoptions?.[repositoryId]?requestFor(context(repositoryId,'eglit')):null;
  }
  function append(input){
   if(!input||Object.keys(input).sort().join(',')!=='remoteEvidence,request')throw Error('Exact internal archive append required');
   const current=request(input.request?.repositoryId);
   if(!current||JSON.stringify(current)!==JSON.stringify(input.request))throw Error('Archive cursor or adoption changed; refetch the canonical page');
-  const value=context(current.repositoryId),evidence=input.remoteEvidence;
+  const value=context(current.repositoryId,current.runnerId),evidence=input.remoteEvidence;
   const target=value.original.snapshot.targets.find(target=>target.id===current.targetId);
   const enumeration=evidence?.archiveReferences?.filter(row=>row.kind==='canonical-history');
   if(enumeration?.length!==1)throw Error('One bound canonical archive page required');
@@ -108,7 +112,7 @@ function createLegacyHistoryArchive({stateRoot,getState,read,atomic,persistEvide
   const progress=copy(value.progress);progress.targets[target.id]={complete:page.complete,cursor:page.cursor||null,pages:progress.targets[target.id].pages+1,lastPageSha256:pageSha256,importedRuns:(progress.targets[target.id].importedRuns||0)+imported,enrichedRuns:(progress.targets[target.id].enrichedRuns||0)+enriched};
   progress.enumerationComplete=Object.values(progress.targets).every(target=>target.complete);
   next.legacyHistoryArchives[value.receipt.planSha256]=progress;
-  for(const id of value.receipt.pipelineIds){const pipeline=next.pipelines[id];if(pipeline?.migration){pipeline.migration.historyEnumerationComplete=progress.enumerationComplete;pipeline.migration.historyArchiveComplete=false;pipeline.migration.historyArchiveHold='Full history projection, log visibility and sole-authority finalization still require verification';}}
+  for(const id of value.receipt.pipelineIds){const pipeline=next.pipelines[id];if(pipeline?.migration){const prefix=value.runnerId==='eglit'?'companionHistory':'history';pipeline.migration[prefix+'EnumerationComplete']=progress.enumerationComplete;pipeline.migration[prefix+'ArchiveComplete']=false;pipeline.migration[prefix+'ArchiveHold']='Full history projection, log visibility and sole-authority finalization still require verification';}}
   commitState(next);historyIndex.commitPlan(pageSha256);
   return {pageSha256,importedRuns:imported,enrichedRuns:enriched,enumerationComplete:progress.enumerationComplete};
  }

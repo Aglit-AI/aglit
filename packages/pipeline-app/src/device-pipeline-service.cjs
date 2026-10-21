@@ -16,6 +16,7 @@ const {validatePipelineResult,redactPipelineResult}=require('./device-pipeline-r
 const {pipelineTargetMetadata}=require('./device-pipeline-metadata.cjs');
 const {createPipelineHistoryIndex}=require('./device-pipeline-history-index.cjs');
 const {createLegacyHistoryArchive}=require('./device-pipeline-legacy-history.cjs');
+const {createLegacyCompanionAdoption}=require('./device-pipeline-legacy-companion.cjs');
 const nativeStorage = require('../scripts/package-cd-storage.cjs');
 const {createExternalNodeService}=require('./device-pipeline-external.cjs');
 const {releaseInputs,affectsRelease}=require('../../../scripts/deploy/package-release-inputs.cjs');
@@ -120,7 +121,7 @@ function createDevicePipelineService(options = {}) {
       // Recover the derived index after a catalog commit or an upgrade. Imported
       // preparation files absent from the committed catalog cannot become visible.
       for(const value of Object.values(state.pipelines))for(const id of value.runIds)historyIndex.put(getRunRecord(value.id,id));
-      for(const receipt of Object.values(state.legacyAdoptions||{}))historyIndex.commitPlan(receipt.planSha256);
+      for(const receipt of [...Object.values(state.legacyAdoptions||{}),...Object.values(state.legacyCompanionAdoptions||{})])historyIndex.commitPlan(receipt.planSha256);
       for(const archive of Object.values(state.legacyHistoryArchives||{}))for(const target of Object.values(archive.targets))if(target.lastPageSha256)historyIndex.commitPlan(target.lastPageSha256);
     }catch(error){candidate.close();lease=undefined;state=undefined;throw Error('Pipeline store custody unavailable: '+error.message);}
   }
@@ -648,6 +649,9 @@ function createDevicePipelineService(options = {}) {
     // commit. A failure leaves the original held catalog authoritative.
     atomic(catalogPath,next);state=next;historyIndex.commitPlan(plan.sha256);return clone(receipt);
   }
+  const legacyCompanion=createLegacyCompanionAdoption({stateRoot,getState:()=>state,read,atomic,persistEvidence,saveRun,runPath,attemptDirectory,historyIndex,definitions:legacyDefinitions,
+    verify:input=>{if(!options.physicalHostCertificateVerifier)throw Error('Protected original companion certificate verifier unavailable');return options.physicalHostCertificateVerifier(input);},
+    commitState:next=>{atomic(catalogPath,next);state=next;}});
   const legacyHistory=createLegacyHistoryArchive({stateRoot,getState:()=>state,read,atomic,persistEvidence,saveRun,runPath,attemptDirectory,historyIndex,
     commitState:next=>{atomic(catalogPath,next);state=next;}});
   async function externalRepository(grant){
@@ -785,6 +789,8 @@ function createDevicePipelineService(options = {}) {
     getNativeSupervisorCustody:()=>readOnly(()=>nativeSupervisorCustody()),
     getLegacyAdoptionDefinitions:(id,bindings)=>readOnly(()=>legacyDefinitions(id,bindings)),
     applyLegacyAdoption:input=>exclusive(()=>applyLegacyAdoption(input)),
+    applyLegacyCompanionAdoption:input=>exclusive(()=>legacyCompanion.apply(input)),
+    getLegacyCompanionAdoptionReceipt:id=>readOnly(()=>clone(state.legacyCompanionAdoptions?.[id]||null)),
     getLegacyAdoptionReceipt:id=>readOnly(()=>clone(state.legacyAdoptions?.[id]||null)),
     getLegacyHistoryArchiveRequest:id=>readOnly(()=>legacyHistory.request(id)),
     appendLegacyHistoryPage:input=>exclusive(()=>legacyHistory.append(input)),
