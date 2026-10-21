@@ -19,12 +19,14 @@ async function buildPhysicalPipelineArtifacts({sourceRoot,outputDirectory,esbuil
  // The explicit wrapper invokes supervise even after CommonJS bundling; a
  // require.main test inside a bundled source module is insufficient.
  await bundle(path.join(packageSource,'device-pipeline-command-entry.cjs'),path.join(supervisorDirectory,'device-pipeline-command.js'));
+ await bundle(path.join(packageSource,'original-windows-handoff-install-entry.cjs'),path.join(supervisorDirectory,'original-windows-handoff-install.js'));
+ fs.writeFileSync(path.join(supervisorDirectory,'original-windows-handoff-install.js.gz'),require('node:zlib').gzipSync(fs.readFileSync(path.join(supervisorDirectory,'original-windows-handoff-install.js')),{level:9}),{flag:'wx',mode:0o600});
  for(const name of ['create-task-worktree.py','task-worktree-profile.json']){
   const source=path.join(sourceRoot,'scripts/dev',name),stat=fs.lstatSync(source);
   if(!stat.isFile()||stat.isSymbolicLink()||stat.size<1||stat.size>1024*1024)throw Error('Bounded canonical worktree resource required');
   fs.copyFileSync(source,path.join(supervisorDirectory,name),fs.constants.COPYFILE_EXCL);
  }
- for(const relative of ['physical-pipeline-executor.cjs','physical-pipeline-resources/device-pipeline-command.js','physical-pipeline-resources/create-task-worktree.py','physical-pipeline-resources/task-worktree-profile.json']){
+ for(const relative of ['physical-pipeline-executor.cjs','physical-pipeline-resources/device-pipeline-command.js','physical-pipeline-resources/original-windows-handoff-install.js','physical-pipeline-resources/original-windows-handoff-install.js.gz','physical-pipeline-resources/create-task-worktree.py','physical-pipeline-resources/task-worktree-profile.json']){
   const bytes=fs.readFileSync(path.join(outputDirectory,relative));rows.push({path:relative,bytes:bytes.length,sha256:createHash('sha256').update(bytes).digest('hex')});
  }
  const manifest={version:1,kind:'aglit-physical-pipeline-artifacts-v1',files:rows};

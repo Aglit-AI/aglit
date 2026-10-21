@@ -82,6 +82,15 @@ function createOriginalWindowsPipelineCustody({certificatePath}){
    revalidate:check,close(){if(closed)return;scope?.close();lock.close();closed=true;}};
   }catch(error){scope?.close();lock.close();throw error;}
  }
- return {acquire,readNativeSnapshot:()=>copy(certificate.nativeSnapshot),inspect:()=>inspectOriginalWindowsPipeline(certificate),certificateSha256:sha(bytes),owner:copy(certificate.owner)};
+ async function captureForTransfer(){
+  const lock=lease(certificate.stateDirectory);let scope;try{
+   scope=await enrollment(certificate.owner,certificate.vmName);
+   const assert=()=>{const snapshot=readOriginalWindowsPipelineSnapshot({configuration:configuration().config,recoveryDatabase:lock.recoveryDatabase}),t=task();
+    if(snapshot.blockers.length||snapshot.sha256!==certificate.nativeSnapshotSha256||t.enabled||t.state!=='Disabled'||t.owners.length||sha(t.binding)!==certificate.taskBindingSha256||sha(held(CONFIG))!==certificate.configurationSha256||sha(held(certificate.nativeBuildInput))!==certificate.nativeBuildInputSha256||sha(held(CAPACITY))!==certificate.operatorConfigurationSha256||sha(operatorFileBindings(configuration().config,certificate.operatorRoot))!==sha(certificate.operatorFiles)||!held(certificatePath).equals(bytes))throw Error('Original retired physical handoff changed during enrolled transfer');scope.assert();return true;};assert();
+   const e=scope.enrollment,t=e.transport,guestBinding={deviceId:e.deviceId,vmName:e.vmName,physicalHostDns:e.originalHostDns,guestPublicKeyFingerprint:e.publicKeyFingerprint,guestSid:t.guestSid,guestHardwareId:t.guestHardwareId};let closed=false;
+   return {scope,certificateBytes:Buffer.from(bytes),guestBinding,assert,close(){if(closed)return;scope.close();lock.close();closed=true;}};
+  }catch(error){scope?.close();lock.close();throw error;}
+ }
+ return {acquire,captureForTransfer,readNativeSnapshot:()=>copy(certificate.nativeSnapshot),inspect:()=>inspectOriginalWindowsPipeline(certificate),certificateSha256:sha(bytes),owner:copy(certificate.owner)};
 }
 module.exports={originalWindowsRetirementBinding,inspectOriginalWindowsPipeline,retireOriginalWindowsPipeline,createOriginalWindowsPipelineCustody};

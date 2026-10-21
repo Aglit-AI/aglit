@@ -50,3 +50,31 @@ frozen configuration and script and retain real supervisor receipts. A certifica
 alone is not an execution grant, a command success, Windows history import or
 pipeline parity. Eglit's old gates, queues and history still need their explicit
 companion import into the original Agle pipeline's Windows branch before cutover.
+
+The completed private certificate can then be delivered through the existing
+administrator-enrolled, pinned original host-to-guest installer channel. This is
+an explicit operation after retirement, using the reviewed standalone artifacts:
+
+```
+node packages/pipeline-app/scripts/install-windows-pipeline-handoff.cjs --certificate <actual-private-certificate> --artifacts <reviewed-physical-artifact-directory> --install-guest
+```
+
+This source helper has not been invoked by the change. It holds the original
+runner/recovery leases and rechecks native snapshot, task, enrollment, descriptor
+and operator-file custody before and after every bounded frame. The frozen
+installer uses canonical native NTFS custody helpers; it writes only a fixed
+private guest handoff receipt and ordered private staging chunks. A partial frame
+can be resumed only with the same bytes/hash/binding. It creates no grant and
+starts no pipeline. The guest runtime must read the installed receipt through
+`readInstalledOriginalWindowsHandoff` and verify its actual installed device key,
+kernel user/hardware, and current managed scope before internal adoption.
+
+For the separate, existing Allen Mac operator SSH bridge to original Agle,
+`export-windows-pipeline-handoff.cjs --certificate <actual-private-certificate>`
+exports bounded actual certificate bytes only while those same original native
+leases and current custody remain verified. Its stdout is private transport data:
+pipe it directly through the reviewed pinned operator bridge, never to product
+logs or previews. The original Agle receiver must independently verify its own
+installed identity and retain the exact immutable bytes and delivery receipt.
+Neither export nor guest receipt installation imports remote gates/history or
+finalizes migration by itself.
