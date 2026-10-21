@@ -6,3 +6,6 @@ export function readOriginalAgleLaunchContext(reference:OriginalLaunchContextRef
 
 export function readOriginalAgleLaunchContextPolicy():import('./device-pipeline-service.cjs').PipelineCommandContext|null;
 export function bindOriginalAgleLaunchContextPolicy(input:{sha256:string;namesSha256:string}):{bound:true;context:import('./device-pipeline-service.cjs').PipelineCommandContext};
+
+/** Private operator migration only; preserves exact captured environment bytes. */
+export function migrateOriginalAgleLaunchContextPolicy(input:{sha256:string;namesSha256:string}):Promise<{migrated:true;context:import('./device-pipeline-service.cjs').PipelineCommandContext}>;
