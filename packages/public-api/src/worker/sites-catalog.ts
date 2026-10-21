@@ -1,6 +1,6 @@
 /** Device-local applications explicitly admitted by reviewed deployment metadata.
  * The hostname and port are routing context, never access grants. */
-import type { DeviceHostedSite } from '../../../types/src/private-sites';
+import type { DeviceHostedSite } from '@aglit-ai/types';
 import registry from '../../../pipeline-app/data/managed-device-registry.json';
 import { normalizeManagedDeviceRegistry } from './managed-device-registry-types';
 export type PrivateSite = DeviceHostedSite;
