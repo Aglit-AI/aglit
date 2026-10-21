@@ -3630,7 +3630,19 @@ const disableElectronHardwareAcceleration = (): void => {
   const managedRuntime =
     process.env.AGLIT_MANAGED_RUNTIME === '1' ||
     launchedAsManagedRuntime;
-  const disableByDefault = process.platform === 'linux' && managedRuntime;
+  let disableByDefault = process.platform === 'linux' && managedRuntime;
+  if (process.platform === 'darwin' && managedRuntime) {
+    // Prefer software rendering with managed virtual GPUs. The explicit
+    // hardware-acceleration preference below still takes precedence.
+    const virtualization = spawnSync('/usr/sbin/sysctl', ['-n', 'kern.hv_vmm_present'], {
+      encoding: 'utf8',
+      timeout: 1000,
+      maxBuffer: 1024,
+      stdio: ['ignore', 'pipe', 'ignore'],
+    });
+    disableByDefault = virtualization.status === 0 &&
+      typeof virtualization.stdout === 'string' && virtualization.stdout.trim() === '1';
+  }
   if (!parseBoolEnv(process.env.AGLIT_DISABLE_ELECTRON_HARDWARE_ACCELERATION, disableByDefault)) {
     return;
   }
