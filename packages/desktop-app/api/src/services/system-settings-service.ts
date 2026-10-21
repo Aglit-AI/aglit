@@ -69,9 +69,7 @@ export interface SystemSettings {
    */
   toolApprovalMode?: 'all' | 'read_only' | 'intelligent' | 'none';
   /**
-   * When enabled, the agent receives frontmost app/window context in prompts
-   * so it can tailor suggestions to what the user is doing.
-   * Default: true
+   * @deprecated Proactive Autopilot is retired. Retained for settings compatibility; always false.
    */
   proactiveAgentModeEnabled?: boolean;
   /**
@@ -217,7 +215,7 @@ export class SystemSettingsService {
       this.settingsRead = this.storageManager
         .get<SystemSettings>(SystemSettingsService.SETTINGS_DATABASE, 'settings')
         .then(settings => {
-          const resolved = settings || {};
+          const resolved = { ...(settings || {}), proactiveAgentModeEnabled: false };
           // A read started before a write must not replace the committed cache.
           if (readGeneration !== this.committedSettingsGeneration && this.cachedSettings) return this.cachedSettings;
           if (this.cachedSettings && JSON.stringify([
@@ -437,12 +435,10 @@ export class SystemSettingsService {
   }
 
   /**
-   * Check if proactive agent mode is enabled (frontmost app context in prompts).
-   * Default: true
+   * @deprecated Proactive Autopilot is retired, including existing saved opt-ins.
    */
   async isProactiveAgentModeEnabled(): Promise<boolean> {
-    const setting = await this.getSetting<boolean>('proactiveAgentModeEnabled');
-    return setting !== false;
+    return false;
   }
 
   /**
@@ -689,11 +685,6 @@ export class SystemSettingsService {
       result.wakeWordSummonMode = val === 'voice' || val === 'text' ? val : undefined;
     }
 
-    if ('proactiveAgentModeEnabled' in updates) {
-      const val = updates.proactiveAgentModeEnabled;
-      result.proactiveAgentModeEnabled = typeof val === 'boolean' ? val : undefined;
-    }
-
     if ('proactiveUILearningEnabled' in updates) {
       const val = updates.proactiveUILearningEnabled;
       result.proactiveUILearningEnabled = typeof val === 'boolean' ? val : undefined;
@@ -778,13 +769,8 @@ export class SystemSettingsService {
       }
     }
 
-    if ('proactiveAgentModeEnabled' in result) {
-      if (typeof result.proactiveAgentModeEnabled === 'boolean') {
-        result.proactiveAgentModeEnabled = result.proactiveAgentModeEnabled === true;
-      } else {
-        result.proactiveAgentModeEnabled = undefined;
-      }
-    }
+    // Legacy clients and stored opt-ins cannot reactivate the retired feature.
+    result.proactiveAgentModeEnabled = false;
 
     if ('proactiveUILearningEnabled' in result) {
       if (typeof result.proactiveUILearningEnabled === 'boolean') {

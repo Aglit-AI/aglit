@@ -832,11 +832,6 @@ export const en = {
       developerModeDescription:
         'Show internal pages for making your own agents and resources, plus advanced tools and debugging surfaces.',
       developerModeHint: 'Enable internal pages for building agents and resources in the app.',
-      proactiveAgentMode: 'Proactive Autopilot',
-      proactiveAgentModeDescription:
-        'Automatically share your frontmost apps and screen context with the agent so it can offer relevant suggestions.',
-      proactiveAgentModeWarning:
-        'Enabled by default. Disabling this will stop the agent from seeing which apps you have open.',
       wakeWordSummon: 'Wake Word Summon',
       wakeWordSummonDescription:
         'Listen for agent wake words to open a new voice window and start helping immediately.',
@@ -5227,15 +5222,6 @@ export const en = {
         step2: 'Turn on "Allow User Scripts".',
         imageAlt: 'Chrome extension details showing the Allow User Scripts toggle',
         dismiss: 'Got it',
-      },
-      proactiveAgentMode: {
-        title: 'Enable Proactive Autopilot',
-        description:
-          'Let Aglit proactively read on-screen context from your frontmost apps so it can assist you better.',
-        disclaimer:
-          "Disclaimer: When enabled, the agent can see what's on screen in your frontmost apps. You can turn this off anytime in Settings.",
-        enable: 'Enable Proactive Autopilot',
-        later: 'Not now',
       },
       apiKeyLogin: {
         title: 'API Key Required',
