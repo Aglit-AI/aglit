@@ -6212,6 +6212,10 @@ def processes():
     if not rows or len(rows)>8192: raise RuntimeError('Native process inspection exceeds bound')
     return rows
 def check_work(owner_ids):
+    # This one-time bridge must not bypass generic pipeline parent custody,
+    # including detached commands that are absent from the native child tree.
+    if os.path.lexists(pathlib.Path.home()/'.aglit-ai/pipelines/device'):
+        raise RuntimeError('Existing pipeline custody requires its ordinary guarded handoff')
     registry=base/'runtime/active-provider-invocations'
     records=list(registry.glob('*.json')) if registry.exists() else []
     if len(records)>512: raise RuntimeError('Provider ownership exceeds bound')
@@ -11654,6 +11658,10 @@ def processes():
     if not rows or len(rows)>8192: raise RuntimeError('Native process inspection exceeds bound')
     return rows
 def check_work(owner_ids):
+    # This one-time bridge must not bypass generic pipeline parent custody,
+    # including detached commands that are absent from the native child tree.
+    if os.path.lexists(pathlib.Path.home()/'.aglit-ai/pipelines/device'):
+        raise RuntimeError('Existing pipeline custody requires its ordinary guarded handoff')
     registry=base/'runtime/active-provider-invocations'
     records=list(registry.glob('*.json')) if registry.exists() else []
     if len(records)>512: raise RuntimeError('Provider ownership exceeds bound')
