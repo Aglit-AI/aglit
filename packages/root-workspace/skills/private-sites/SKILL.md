@@ -19,24 +19,36 @@ members of its registered team after Aglit login.
    supported runtime operations to start and stop only the site's own process;
    preserve existing user sessions and other sites. Keep its configured local
    destination fixed rather than accepting a visitor-supplied port or URL.
-3. Register the site through the installed generated sites API. Inspect its
-   current contract and pass only schema-defined fields. The backend binds the
-   registered site to its team and original device; a hostname, workspace ID,
-   claimed role, or caller-supplied identity never grants access. Do not expose
-   a local server or tunnel as an alternative public URL.
+3. Site registration in v1 is code-owned: prepare a reviewed entry in
+   `packages/types/src/private-sites.ts`'s readonly `DEVICE_HOSTED_SITES` catalog
+   with `name`, original `deviceId`, and fixed loopback `port`. Both the gateway
+   and device runtime consume this catalog. There is no runtime registration
+   API. Prepare the catalog change and focused evidence for the authorized code
+   release; editing source does not make the site live. The backend derives the
+   team and workspace from its trusted device registration. A hostname,
+   workspace ID, claimed role, or caller-supplied identity never grants access.
+   Do not expose a local server or tunnel as an alternative public URL.
 4. Use the existing generated Aglit SDK client unchanged, with the site's
    same-origin `/_aglit` gateway as its base URL. Use the normal server for
    application endpoints. Keep device-wide SDK tokens and browser cookies out
    of frontend code. SDK calls retain the authenticated visitor's authorization,
    original task/session binding, tool audit records, and normal approvals.
-   Team membership permits site access; it does not grant unrestricted control
-   of the device or another person's signed-in account.
-5. For native games or applications, inspect the installed SDK's app/desktop
-   stream primitive and current realtime capabilities. Reuse the authenticated
-   stream and input paths instead of introducing VNC, a public stream, or a
-   second capture stack. Select the exact authorized app/window; expose desktop
-   capture only when the requested scope requires it. Keep view and input
-   permissions explicit, and release only the owned viewer on disconnect.
+   The site cookie admits the site perimeter only; it does not establish an
+   authenticated encrypted device channel. Team membership permits site access;
+   it does not grant unrestricted control of the device or another person's
+   signed-in account.
+5. For native games or applications, use the SDK browser entry's
+   `createDirectRemoteStreamTransport` with the existing authenticated,
+   encrypted `runtimeFetch`, then mount its transport with `mountRemoteStream`
+   (or the app/desktop convenience primitive). Bind the original device, agent,
+   actual authorized persisted chat/session, stream ID, and exact enumerated
+   app/window. The primitive does not launch applications or create a permissive
+   session. Reuse existing generated WebRTC signaling and authorized input
+   paths instead of introducing VNC, a public stream, or a second capture stack.
+   Expose desktop capture only when the requested scope requires it. Keep view
+   and input permissions explicit, and release only the owned viewer on
+   disconnect. Simultaneous viewers of one native game share that game instance;
+   do not claim independent player sessions without an implemented boundary.
 6. Verify the actual browser journey: a signed-out visit reaches login at
    `sites.aglit.ai`; a team member returns to the exact registered site and can
    use it; an authenticated nonmember is denied. Check protected assets, normal
