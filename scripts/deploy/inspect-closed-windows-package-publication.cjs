@@ -6,8 +6,9 @@ const files=require('./package-receipt-files.cjs');
 const {assetNames,fields}=require('./github-package-contract.cjs');
 const bindingSchema=require('./package-publication-windows-retirement.schema.json');
 const schema=require('./inspect-closed-windows-package-publication.schema.json');
+const retention=require('./windows-inactive-publication-retention.cjs');
 const ROOT=path.resolve(__dirname,'../..'),HEX=/^[a-f0-9]{64}$/,COMMIT=/^[a-f0-9]{40}$/,UUID=/^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/;
-const OWN=['retire-closed-package-publication.cjs','inspect-closed-windows-package-publication.cjs','inspect-closed-windows-package-publication.ps1','inspect-closed-windows-package-publication.schema.json','README-closed-windows-publication-plan.md','package-publication-windows-retirement.ps1','package-receipt-files.cjs','github-package-contract.cjs','github-package-release.schema.json','customer-installer-manifest.schema.json','customer-installer-windows-manifest.schema.json','package-publication-windows-retirement.schema.json','pipeline-windows-private.cjs','customer-controller-windows-custody.cjs','customer-controller-windows-custody.schema.json'];
+const OWN=['retire-closed-package-publication.cjs','inspect-closed-windows-package-publication.cjs','inspect-closed-windows-package-publication.ps1','inspect-closed-windows-package-publication.schema.json','README-closed-windows-publication-plan.md','package-publication-windows-retirement.ps1','package-receipt-files.cjs','github-package-contract.cjs','github-package-release.schema.json','customer-installer-manifest.schema.json','customer-installer-windows-manifest.schema.json','package-publication-windows-retirement.schema.json','pipeline-windows-private.cjs','customer-controller-windows-custody.cjs','customer-controller-windows-custody.schema.json','windows-inactive-publication-retention.cjs','windows-inactive-publication-retention.schema.json','record-inactive-windows-package-publication.cjs','package-publication-stage.cjs'];
 const json=v=>Buffer.from(JSON.stringify(v)+'\n'),same=(a,b)=>JSON.stringify(a)===JSON.stringify(b);
 const need=(v,code='windows-failed-publication-observation-unavailable')=>{if(!v)throw Error(code);};
 function closed(v,keys){need(v&&typeof v==='object'&&!Array.isArray(v)&&same(Object.keys(v).sort(),[...keys].sort()));}
@@ -43,7 +44,7 @@ function remote(packageName,version){
   return{channel,repository,endpoint,status,observation:assets.length?'assets-present':'empty-at-observation',releaseId:v.id,draft:v.draft,prerelease:v.prerelease,target:v.target_commitish,assets};
  });
 }
-async function inspect(id){
+async function observe(id,record){
  need(process.platform==='win32'&&process.arch==='x64'&&UUID.test(id));
  const revision=git(ROOT,['rev-parse','HEAD']).trim();need(COMMIT.test(revision)&&!git(ROOT,['status','--porcelain','--untracked-files=normal']).trim(),'windows-failed-publication-inspection-source-changed');
  const held=[],proofs=[];const stamp=s=>[s.dev,s.ino,s.size,s.mode,s.nlink,s.birthtimeNs,s.mtimeNs,s.ctimeNs].map(String).join(':');
@@ -53,6 +54,9 @@ async function inspect(id){
   const programs={};for(const leaf of OWN){const bytes=source(path.join(__dirname,leaf));need(bytes.equals(Buffer.from(git(ROOT,['show',revision+':scripts/deploy/'+leaf]))));programs[leaf]=bytes;}
   const operation=path.join(os.homedir(),'.aglit-ai','release-artifacts','.package-publication-staging',id,'operation.json'),original=files.read(operation);need(original);
   const r=JSON.parse(original.bytes);need(json(r).equals(original.bytes));const names=admitRecord(r,id);
+  if(record)need(retention.preseal(r),'windows-inactive-publication-source-policy-unavailable');
+  const retentionFile=path.join(path.dirname(operation),retention.LEAF);
+  if(record)need(!fs.existsSync(retentionFile),'windows-inactive-publication-existing-proof-preserved');
   const sourceHeadBefore=git(r.sourceRoot,['rev-parse','HEAD']).trim();need(COMMIT.test(sourceHeadBefore));
   // The producer may have legitimately selected a newer build. Read its old
   // immutable Git blobs from our object store, never overlay its current files.
@@ -61,19 +65,23 @@ async function inspect(id){
   // A read-only directory hold needs FILE_LIST_DIRECTORY as well as metadata.
   const typeSource=parent.slice(start,end);need(typeSource.split('(directory?0x20080u:').length===2);
   const nativeType=typeSource.replace('(directory?0x20080u:','(directory?0x20081u:');
-  const beforeRemote=remote(r.packageName,r.releaseVersion);unchanged();files.unchanged(operation,original);
-  const request={stageId:id,operation,operationSha256:original.sha256,toolingRoot:ROOT,sourceFiles:proofs,typeSource:Buffer.from(nativeType).toString('base64'),requesterPid:process.pid,node:process.execPath};
+  const beforeRemote=record?null:remote(r.packageName,r.releaseVersion);unchanged();files.unchanged(operation,original);
+  let privateType=record?require('./customer-controller-windows-custody.cjs').windowsPrivateOutputTypeSource():null;
+  if(record){const creation='ref attributes,1,0x2200000,IntPtr.Zero)';need(privateType.split(creation).length===2);privateType=privateType.replace(creation,'ref attributes,1,0x82200000,IntPtr.Zero)');}
+  const request={mode:record?'retain-inactive':'inspect',stageId:id,operation,operationSha256:original.sha256,nativeBindingSha256:files.hash(json(r.windowsRetirement)),inspectionSource:revision,toolingSha256:files.hash(json(proofs.map(v=>({name:path.basename(v.path),sha256:v.sha256})))),toolingRoot:ROOT,sourceFiles:proofs,typeSource:Buffer.from(nativeType).toString('base64'),custodyTypeSource:privateType?Buffer.from(privateType).toString('base64'):null,requesterPid:process.pid,node:process.execPath};
   const bootstrap=String.raw`$ErrorActionPreference='Stop';$ProgressPreference='SilentlyContinue';$v=[Console]::In.ReadToEnd()|ConvertFrom-Json;if($v.code-isnot[string]-or$v.request-isnot[string]){exit 1};$bytes=[Convert]::FromBase64String($v.code);if($bytes.Length-gt32768){exit 1};[Console]::SetIn([IO.StringReader]::new($v.request));& ([ScriptBlock]::Create([Text.UTF8Encoding]::new($false,$true).GetString($bytes)))`;
   const env={SystemRoot:'C:\\Windows',WINDIR:'C:\\Windows',PATH:'C:\\Windows\\System32',PSModulePath:'C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\Modules'};
   for(const key of ['TEMP','TMP'])if(process.env[key])env[key]=canonical(process.env[key]);
   const child=spawnSync('C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe',['-NoLogo','-NoProfile','-NonInteractive','-EncodedCommand',Buffer.from(bootstrap,'utf16le').toString('base64')],{cwd:ROOT,env,encoding:'utf8',windowsHide:true,input:JSON.stringify({code:programs['inspect-closed-windows-package-publication.ps1'].toString('base64'),request:JSON.stringify(request)}),stdio:['pipe','pipe','pipe'],timeout:300000,maxBuffer:65536});
-  if(child.error||child.signal||child.status!==0||child.stderr){const phase=typeof child.stderr==='string'&&/^windows-failed-publication-native-observation-unavailable;phase=(request|compilation|parent|operation|identity|source-custody|owner-and-names|census|asset-custody|final-recheck)\r?\n$/.exec(child.stderr);throw Error(phase?'windows-failed-publication-native-'+phase[1]+'-unavailable':'windows-failed-publication-native-observation-unavailable');}
+  if(child.error||child.signal||child.status!==0||child.stderr){const phase=typeof child.stderr==='string'&&/^windows-failed-publication-native-observation-unavailable;phase=(request|compilation|parent|operation|identity|source-custody|owner-and-names|census|asset-custody|final-recheck|retention)\r?\n$/.exec(child.stderr);throw Error(phase?'windows-failed-publication-native-'+phase[1]+'-unavailable':'windows-failed-publication-native-observation-unavailable');}
   const native=JSON.parse(child.stdout);need(fields(native,schema)&&native.nativePid===child.pid&&native.stageId===id&&native.operationSha256===original.sha256&&same(native.copiedAssets.map(({name,size,sha256})=>({name,size,sha256})),r.originalAssets));
-  unchanged();files.unchanged(operation,original);const afterRemote=remote(r.packageName,r.releaseVersion);unchanged();files.unchanged(operation,original);
+  unchanged();files.unchanged(operation,original);const afterRemote=record?null:remote(r.packageName,r.releaseVersion);unchanged();files.unchanged(operation,original);
   const sourceHeadAfter=git(r.sourceRoot,['rev-parse','HEAD']).trim();need(COMMIT.test(sourceHeadAfter));
   need(git(ROOT,['rev-parse','HEAD']).trim()===revision&&!git(ROOT,['status','--porcelain','--untracked-files=normal']).trim(),'windows-failed-publication-inspection-source-changed');unchanged();
+  if(record){const saved=files.read(retentionFile);need(saved&&native.retention?.file===retentionFile&&native.retention.sha256===saved.sha256&&retention.qualified(saved.bytes,original.bytes,id),'windows-inactive-publication-record-unavailable');return{kind:'aglit-windows-inactive-publication-recorded-v1',stageId:id,file:retentionFile,sha256:saved.sha256,inspectionSource:revision,originalOperationSha256:original.sha256,reservedBytes:r.reservedBytes,operationUnchanged:true,allBytesRetained:true,countOnly:true,cleanupAuthority:false,publicationAuthority:false,native};}
   const remoteStable=same(beforeRemote,afterRemote);
   return{kind:'aglit-windows-failed-publication-plan-v1',stageId:id,observedAt:new Date().toISOString(),inspectionSource:revision,originalSource:r.sourceRevision,currentProducerSource:{before:sourceHeadBefore,after:sourceHeadAfter},originalOperationSha256:original.sha256,state:r.state,reservedBytes:r.reservedBytes,copiedBytes:r.originalAssets.reduce((n,v)=>n+v.size,0),originalOwner:{pid:r.windowsRetirement.profile.ownerPid,birth:r.windowsRetirement.profile.ownerBirth,sid:native.sid,hardwareUuid:native.hardwareUuid},native,remote:{stableAcrossObservation:remoteStable,releases:afterRemote},gates:{originalNativeBindingAndSourceBlobsVerified:true,originalProducerSourceStillSelected:sourceHeadBefore===r.sourceRevision&&sourceHeadAfter===r.sourceRevision,originalOwnerOccurrenceClosed:true,originalAndCopiedFullHashesVerified:true,originalCopyCreationIdentityAvailable:false,instrumentedChildrenRecorded:0,historicalDescendantClosureVerified:false,allCurrentReferencesExcluded:false,publicationAuthoritySidecarsObservedAbsent:true,remoteOutcomeReconciled:false,terminalCommandReceiptAvailable:false},eventualScope:{copies:r.originalAssets.map(v=>path.join(r.output,v.name)),emptyOutputDirectory:r.output,retain:[r.originalDirectory,r.workspace,path.dirname(operation),operation],logicalCopiedBytes:r.originalAssets.reduce((n,v)=>n+v.size,0)},disposition:'preserved-readonly-plan',applySupported:false,reservationChanged:false,publicationClaimed:false};
  }finally{for(const q of held)fs.closeSync(q.fd);}
 }
-module.exports={inspect,admitRecord};
+const inspect=id=>observe(id,false),recordInactive=id=>observe(id,true);
+module.exports={inspect,recordInactive,admitRecord};

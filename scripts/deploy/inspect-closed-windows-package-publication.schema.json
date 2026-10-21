@@ -27,7 +27,7 @@
         "copiedIdentity": {"type": "string", "minLength": 16, "maxLength": 128}
       }
     }},
-    "operationNames": {"type": "array", "minItems": 1, "maxItems": 1, "items": {"const": "operation.json"}},
+    "operationNames": {"type": "array", "minItems": 1, "maxItems": 2, "items": {"enum": ["operation.json", "inactive-retained.json"]}},
     "workspaceNames": {"type": "array", "minItems": 1, "maxItems": 1, "items": {"const": "artifacts"}},
     "observation": {"type": "object", "additionalProperties": false,
       "required": ["scope", "sidIdentifiedRows", "unknownSidRows", "argvUnavailable", "matchingReferences", "historicalDescendantClosureVerified", "allProcessReferencesExcluded"],
@@ -42,6 +42,13 @@
       }
     },
     "nativePid": {"type": "integer", "minimum": 2, "maximum": 2147483647},
-    "handlesClosed": {"const": true}
+    "handlesClosed": {"const": true},
+    "retention": {"type": "object", "additionalProperties": false,
+      "required": ["file", "sha256"],
+      "properties": {
+        "file": {"type": "string", "minLength": 4, "maxLength": 4096},
+        "sha256": {"type": "string", "pattern": "^[a-f0-9]{64}$"}
+      }
+    }
   }
 }

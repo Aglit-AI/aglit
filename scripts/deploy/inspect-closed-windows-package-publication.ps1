@@ -10,11 +10,12 @@ try {
  $r=$text|ConvertFrom-Json
  function Check($value){if(!$value){throw 'observation'}}
  function Closed($value,[string[]]$keys){Check ($null-ne$value-and(@($value.PSObject.Properties.Name|Sort-Object)-join ',')-ceq(@($keys|Sort-Object)-join ','))}
- Closed $r @('stageId','operation','operationSha256','toolingRoot','sourceFiles','typeSource','requesterPid','node')
- Check ([Environment]::Is64BitProcess-and$r.stageId-cmatch'^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$'-and$r.operationSha256-cmatch'^[a-f0-9]{64}$'-and$r.requesterPid-is[int]-and$r.requesterPid-gt1)
+ Closed $r @('mode','stageId','operation','operationSha256','nativeBindingSha256','inspectionSource','toolingSha256','toolingRoot','sourceFiles','typeSource','custodyTypeSource','requesterPid','node')
+ Check ([Environment]::Is64BitProcess-and$r.mode-cin@('inspect','retain-inactive')-and$r.stageId-cmatch'^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$'-and$r.operationSha256-cmatch'^[a-f0-9]{64}$'-and$r.nativeBindingSha256-cmatch'^[a-f0-9]{64}$'-and$r.inspectionSource-cmatch'^[a-f0-9]{40}$'-and$r.toolingSha256-cmatch'^[a-f0-9]{64}$'-and$r.requesterPid-is[int]-and$r.requesterPid-gt1)
  $type=[Convert]::FromBase64String($r.typeSource)
  Check ($type.Length-gt0-and$type.Length-le65536-and[Convert]::ToBase64String($type)-ceq$r.typeSource)
  $phase='compilation';Add-Type -TypeDefinition ([Text.UTF8Encoding]::new($false,$true).GetString($type))
+ if($r.mode-ceq'retain-inactive'){$privateType=[Convert]::FromBase64String($r.custodyTypeSource);Check ($privateType.Length-gt0-and$privateType.Length-le65536-and[Convert]::ToBase64String($privateType)-ceq$r.custodyTypeSource);Add-Type -TypeDefinition ([Text.UTF8Encoding]::new($false,$true).GetString($privateType))}else{Check ($null-eq$r.custodyTypeSource)}
  $sid=[Security.Principal.WindowsIdentity]::GetCurrent().User.Value
  function Hold([string]$file,[bool]$directory,[bool]$private){$h=[AglitPublicationRetirement+Held]::new($file,$sid,$directory,$false,$private);$held.Add($h);return $h}
  function Read-Private([string]$file){$h=Hold $file $false $true;$bytes=[IO.File]::ReadAllBytes($file);Check ($bytes.Length-gt0-and$bytes.Length-le65536-and$h.Digest($bytes.Length)-ceq[AglitPublicationRetirement]::Hash($bytes));return ,$bytes}
@@ -23,7 +24,8 @@ try {
  Check ($self.ParentProcessId-eq$r.requesterPid-and$parent.sid-ceq$sid-and$parent.image-ieq$r.node)
  $parentRow=Get-CimInstance Win32_Process -Filter ('ProcessId='+$r.requesterPid) -OperationTimeoutSec 5
  $tokens=[AglitPublicationRetirement]::Arguments($parentRow.CommandLine)
- Check ($tokens.Length-eq4-and($tokens[0]-ieq$r.node-or$tokens[0]-cin@('node','node.exe'))-and[IO.Path]::GetFullPath($tokens[1])-ieq(Join-Path $r.toolingRoot 'scripts\deploy\retire-closed-package-publication.cjs')-and$tokens[2]-ceq$r.stageId-and$tokens[3]-ceq'--inspect')
+ $scriptLeaf=if($r.mode-ceq'inspect'){'retire-closed-package-publication.cjs'}else{'record-inactive-windows-package-publication.cjs'};$argument=if($r.mode-ceq'inspect'){'--inspect'}else{'--record'}
+ Check ($tokens.Length-eq4-and($tokens[0]-ieq$r.node-or$tokens[0]-cin@('node','node.exe'))-and[IO.Path]::GetFullPath($tokens[1])-ieq(Join-Path $r.toolingRoot ('scripts\deploy\'+$scriptLeaf))-and$tokens[2]-ceq$r.stageId-and$tokens[3]-ceq$argument)
  $phase='operation';$capsule=Join-Path ([Environment]::GetFolderPath('UserProfile')) ('.aglit-ai\release-artifacts\.package-publication-staging\'+$r.stageId)
  Check ($r.operation-ieq(Join-Path $capsule 'operation.json'))
  $capsuleHeld=Hold $capsule $true $true
@@ -31,6 +33,9 @@ try {
  Check ([AglitPublicationRetirement]::Hash($operationBytes)-ceq$r.operationSha256)
  $o=[Text.UTF8Encoding]::new($false,$true).GetString($operationBytes)|ConvertFrom-Json
  Check ($o.id-ceq$r.stageId-and$o.platform-ceq'win'-and$o.state-ceq'attention'-and$o.nativeChildren.Count-eq0)
+ $bindingBytes=[Text.UTF8Encoding]::new($false,$true).GetBytes(($o.windowsRetirement|ConvertTo-Json -Depth 12 -Compress)+"`n")
+ Check ([AglitPublicationRetirement]::Hash($bindingBytes)-ceq$r.nativeBindingSha256)
+ if($r.mode-ceq'retain-inactive'){Check ($o.sourceRevision-ceq'c87f499301e57cbabcd27c3e500f09843101d4c4'-and$o.requestedSource-ceq$o.sourceRevision-and!(@($o.PSObject.Properties.Name)|Where-Object{$_-cin@('assets','outputFiles','publication','completionSha256','deleteIntentSha256')}))}
  $expected=$o.windowsRetirement.profile
  Check ($o.windowsRetirement.kind-ceq'aglit-windows-publication-retirement-binding-v1'-and$o.windowsRetirement.policy-ceq'fresh-original-publisher-v1'-and$o.windowsRetirement.stageId-ceq$r.stageId-and$expected.ownerSid-ceq$sid-and$expected.ownerPid-eq$o.owner.pid)
  $phase='identity';$hardware=[string](Get-CimInstance Win32_ComputerSystemProduct -OperationTimeoutSec 5).UUID
@@ -46,8 +51,9 @@ try {
  $phase='source-custody';Check ($r.sourceFiles-is[array]-and$r.sourceFiles.Count-ge6-and$r.sourceFiles.Count-le38)
  foreach($proof in $r.sourceFiles){Closed $proof @('path','sha256');Check ($proof.sha256-cmatch'^[a-f0-9]{64}$');$h=Hold $proof.path $false $false;$length=(Get-Item -LiteralPath $proof.path).Length;Check ($length-gt0-and$length-le2097152-and$h.Digest($length)-ceq$proof.sha256)}
  function Owner-Closed {Check ([AglitPublicationRetirement]::Closed([int]$expected.ownerPid,[long]$expected.ownerBirth))}
- function Names-Exact {
-  Check ((@($capsuleHeld.Names()|Sort-Object)-join "`n")-ceq'operation.json')
+ function Names-Exact([bool]$recorded=$false) {
+  $expectedNames=if($recorded){@('inactive-retained.json','operation.json')}else{@('operation.json')}
+  Check ((@($capsuleHeld.Names()|Sort-Object)-join "`n")-ceq(@($expectedNames|Sort-Object)-join "`n"))
   Check ((@($workspace.Names()|Sort-Object)-join "`n")-ceq'artifacts')
   Check ((@($output.Names()|Sort-Object)-join "`n")-ceq(@($o.originalAssets.name|Sort-Object)-join "`n"))
  }
@@ -89,6 +95,25 @@ try {
  foreach($h in $held){$h.Current()}
  Check ([AglitPublicationRetirement]::Hash([IO.File]::ReadAllBytes($r.operation))-ceq$r.operationSha256-and[AglitPublicationRetirement]::Process($r.requesterPid).birth-ceq$parent.birth)
  $result=[ordered]@{kind='aglit-windows-failed-publication-observation-v1';stageId=$r.stageId;operationSha256=$r.operationSha256;sid=$sid;hardwareUuid=$hardware;volume=$source.Volume;sourceIdentity=$source.Identity;originalIdentity=$original.Identity;workspaceIdentity=$workspace.Identity;outputIdentity=$output.Identity;ownerOccurrenceClosed=$true;copiedAssets=$assets;operationNames=@('operation.json');workspaceNames=@('artifacts');observation=$observation;nativePid=$PID;handlesClosed=$false}
+ if($r.mode-ceq'retain-inactive'){
+  $phase='retention';Owner-Closed;Names-Exact
+  foreach($h in $held){$h.Current()}
+  $receipt=[ordered]@{kind='aglit-windows-inactive-publication-retention-v1';version=1;policy='canonical-preseal-no-continuation-c87-v1';stageId=$r.stageId;operationSha256=$r.operationSha256;nativeBindingSha256=$r.nativeBindingSha256;sourceRevision=$o.sourceRevision;inspectionSource=$r.inspectionSource;toolingSha256=$r.toolingSha256;reservedBytes=$o.reservedBytes;originalOwner=[ordered]@{pid=$expected.ownerPid;birth=$expected.ownerBirth;sid=$sid;hardwareUuid=$hardware;volume=$source.Volume};directories=[ordered]@{source=$source.Identity;original=$original.Identity;workspace=$workspace.Identity;output=$output.Identity};assets=$assets;allBytesRetained=$true;countOnly=$true;cleanupAuthority=$false;publicationAuthority=$false;historicalDescendantClosureVerified=$false;currentReferenceClosureVerified=$false;remoteOutcome='not-asserted'}
+  $bytes=[Text.UTF8Encoding]::new($false,$true).GetBytes(($receipt|ConvertTo-Json -Depth 12 -Compress)+"`n")
+  Check ($bytes.Length-gt0-and$bytes.Length-le65536)
+  $retentionFile=Join-Path $capsule 'inactive-retained.json'
+  # Native CREATE_NEW uses a creation-time SID+SYSTEM protected DACL and
+  # FILE_FLAG_WRITE_THROUGH; the maintained writer checks DACL before writing.
+  # Its share-none output makes concurrent census reads fail closed until flush.
+  $written=[AglitControllerBuildCustody]::WritePrivateFile($retentionFile,$sid,$bytes)
+  Check ($written.sha256-ceq[AglitPublicationRetirement]::Hash($bytes))
+  Check ([AglitPublicationRetirement]::Hash((Read-Private $retentionFile))-ceq$written.sha256)
+  Owner-Closed;Names-Exact $true
+  foreach($h in $held){$h.Current()}
+  Check ([AglitPublicationRetirement]::Hash([IO.File]::ReadAllBytes($r.operation))-ceq$r.operationSha256)
+  $result['retention']=[ordered]@{file=$retentionFile;sha256=$written.sha256}
+  $result.operationNames=@('inactive-retained.json','operation.json')
+ }
 } catch {
  [Console]::Error.WriteLine('windows-failed-publication-native-observation-unavailable;phase='+$phase)
  $result=$null
