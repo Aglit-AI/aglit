@@ -584,6 +584,9 @@ importers:
       '@aglit-ai/crypto':
         specifier: workspace:*
         version: link:../crypto
+      '@aglit-ai/pipeline-app':
+        specifier: workspace:*
+        version: link:../pipeline-app
       '@aglit-ai/public-api-client':
         specifier: workspace:*
         version: link:../public-api-client
