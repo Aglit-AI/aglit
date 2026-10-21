@@ -245,7 +245,7 @@ export class CustomerWindowsGuestCustody {
     const templateStat=await fs.promises.lstat(template);
     if(!templateStat.isFile()||templateStat.isSymbolicLink()||templateStat.size>16384)throw new Error('Reviewed Windows answer template required');
     const templateBytes=await fs.promises.readFile(template);
-    if(createHash('sha256').update(templateBytes).digest('hex')!=='72bba5a6cf349284aea1116b57e755da6d858bc22665343ad9e3f7c05ebf70b5')throw new Error('Windows answer template changed');
+    if(createHash('sha256').update(templateBytes).digest('hex')!=='bdef4f93602f321f73d8b956663ce124d6f2cd19b20cc524f01569d654a187aa')throw new Error('Windows answer template changed');
     const postTemplate=path.win32.join(process.resourcesPath,'customer-windows-postinstall.cmd');
     const postStat=await fs.promises.lstat(postTemplate);
     if(!postStat.isFile()||postStat.isSymbolicLink()||postStat.size>16384||createHash('sha256').update(await fs.promises.readFile(postTemplate)).digest('hex')!=='6d0a0fd90aa6582d63ecc6a3549ce595a44c125ebef1b2e32348ba6fd90553c9')throw new Error('Reviewed guest integration template required');
