@@ -5,6 +5,11 @@ import type { PipelinePageRoute } from './contracts';
 /** Pipelines display native runs and command attempts; controls retain their existing CAS boundary. */
 export function pipelineBrowser(pageRoutes: PipelinePageRoute[], management: typeof managementComponents) {
   type View = components['schemas']['PipelineView'];
+  type Remote = {
+    api(name:string,body?:unknown,query?:string,parameters?:Record<string,string>):Promise<{handled:boolean;value?:unknown}>;
+    pageRoutes?():PipelinePageRoute[];
+  };
+  const remote = () => (window as unknown as {aglitPipelineRemote?:Remote}).aglitPipelineRemote;
   type ReadModel = components['schemas']['PipelineReadModel'];
   type Run = components['schemas']['PipelineRun'];
   type Attempt = components['schemas']['PipelineStepAttempt'];
@@ -66,10 +71,13 @@ export function pipelineBrowser(pageRoutes: PipelinePageRoute[], management: typ
       ? pageRoutes.find(route => route.name === hash || route.aliases.includes('/' + hash))
       : pageRoutes.find(route => route.path === path || route.aliases.includes(path));
     const next = selected?.path || '/';
+    if (!selected && !readAvailable && /^\/p\/[^/]+\/[^/]+$/.test(location.pathname)) return;
     if (location.pathname !== next || location.hash) history.replaceState(null, '', next + location.search);
   }
   function stopReads() { clearTimeout(timer); for (const read of reads) read.abort(); reads.clear(); }
   async function api(name: string, body?: unknown, query = '', parameters: Record<string, string> = {}): Promise<unknown> {
+    const delegated = await remote()?.api(name, body, query, parameters);
+    if (delegated?.handled) return delegated.value;
     const controller = new AbortController(); if (!body) reads.add(controller);
     const timeout = setTimeout(() => controller.abort('request-timeout'), 15000);
     const csrf = document.cookie.split(';').map(value => value.trim()).find(value => value.startsWith('aglit_csrf_token='));
@@ -119,6 +127,7 @@ export function pipelineBrowser(pageRoutes: PipelinePageRoute[], management: typ
   const latestAttempt = (view: View, stepId: string) => view.attempts.filter(attempt => attempt.runId === view.run?.id && attempt.stepId === stepId).sort((a, b) => b.attempt - a.attempt)[0];
   function attemptStatus(attempt?: Attempt) {
     if (!attempt) return 'Not recorded';
+    if (attempt.task) return ({queued:'Waiting',running:'Running',succeeded:'Succeeded',failed:'Blocked',cancelled:'Cancelled',unknown:'Unknown'} as const)[attempt.task.status];
     if (attempt.status === 'blocked' || attempt.exitCode !== null && attempt.exitCode !== 0 || attempt.signal !== null) return 'Blocked';
     if (attempt.status === 'succeeded') return attempt.exitCode === 0 ? 'Succeeded' : 'Completed · exit not recorded';
     return { queued: 'Waiting', running: 'Running', cancelled: 'Cancelled', unknown: 'Unknown' }[attempt.status];
@@ -127,6 +136,7 @@ export function pipelineBrowser(pageRoutes: PipelinePageRoute[], management: typ
   const logs = new Map<string, LogState>(), openLogs = new Set<string>(); let panelId = 0;
   function renderLogs(attempt: Attempt) {
     const key = attempt.runId + ':' + attempt.id, panel = element('div', undefined, 'step-logs');
+    if (attempt.task) { append(panel, element('small', 'Agent task · ' + attempt.task.status + ' · ' + attempt.task.taskId, 'muted')); return panel; }
     if (attempt.logRef === null) { const button = element('button', 'View logs'); button.disabled = true; append(panel, button, element('small', 'Logs were not recorded for this attempt.', 'muted')); return panel; }
     let state = logs.get(key);
     if (!state) {
@@ -178,7 +188,7 @@ export function pipelineBrowser(pageRoutes: PipelinePageRoute[], management: typ
     const waiting = compact && !attempt && !view.attemptsTruncated && view.run && ['queued', 'running'].includes(view.run.status);
     const status = !current ? 'Unknown' : waiting ? 'Waiting' : compact && !attempt && view.run?.status === 'superseded' ? 'Superseded' : attemptStatus(attempt);
     const outcome = attempt ? 'Attempt ' + attempt.attempt + (attempt.exitCode === null ? '' : ' · Exit ' + attempt.exitCode) : '';
-    const text = compact ? outcome : 'Script: ' + step.script + (attempt ? ' · Attempt ' + attempt.attempt + ' · ' + (attempt.exitCode === null ? 'Exit not recorded' : 'Exit ' + attempt.exitCode) : ' · Step attempts have not been reported.');
+    const text = compact ? outcome : (step.agent ? 'Agent: ' + step.agent : 'Script: ' + step.script) + (attempt ? ' · Attempt ' + attempt.attempt + ' · ' + (attempt.exitCode === null ? 'Exit not recorded' : 'Exit ' + attempt.exitCode) : ' · Step attempts have not been reported.');
     const card = stageCard(name, status, text, current && attempt?.status === 'running');
     append(card, renderTargetMetadata(view, step.id));
     if (attempt) append(card, renderLogs(attempt)); else if (!compact) append(card, element('small', 'Logs are unavailable until a command attempt is recorded.', 'muted'));
@@ -191,7 +201,8 @@ export function pipelineBrowser(pageRoutes: PipelinePageRoute[], management: typ
     return card;
   }
   type Stage = { name: string; command: Step; workflows: Step[] };
-  function stageCommands(steps: Step[]): Stage[] {
+  function stageCommands(steps: Step[], persisted?: View['definition']['stages']): Stage[] {
+    if (persisted) return persisted.map(stage => ({name:stage.name,command:stage.command,workflows:stage.workflows}));
     const stages: Stage[] = [];
     for (const step of steps) {
       const stage = stages.at(-1);
@@ -206,7 +217,7 @@ export function pipelineBrowser(pageRoutes: PipelinePageRoute[], management: typ
     const commit = view.run?.sourceCommit || view.target?.sourceCommit;
     const source = stageCard('Source', fresh(view) && commit ? 'Ready' : 'Unknown', short(commit));
     append(source, renderTargetMetadata(view, 'source')); append(stages, source);
-    for (const stage of stageCommands(view.definition.steps)) {
+    for (const stage of stageCommands(view.definition.steps, view.definition.stages)) {
       append(stages, renderArrow(target, stage.command.id), renderStep(view, stage.command, true, stage.name));
       if (!stage.workflows.length) continue;
       const box = element('section', undefined, 'workflows production'), heading = element('div', undefined, 'workflow-heading'), rows = element('div', undefined, 'release-workflow');
@@ -217,7 +228,40 @@ export function pipelineBrowser(pageRoutes: PipelinePageRoute[], management: typ
     if (!view.definition.steps.length) append(stages, element('p', 'Command progress is not available yet.', 'muted'));
     return stages;
   }
+  function renderLayout(view: Queue, entries: NonNullable<View['definition']['layout']>, scope = ''): HTMLElement {
+    const flow = element('section', undefined, 'release-workflow');
+    for (const entry of entries) {
+      if ('parallel' in entry) {
+        const branches = element('div', undefined, 'platform-branches');
+        for (const [name, children] of Object.entries(entry.parallel)) {
+          const lane = element('section', undefined, 'platform-lane');
+          lane.setAttribute('aria-label', name);
+          append(lane, element('h2', name, 'platform-name'), renderLayout(view, children, scope ? scope + '/' + name : name));
+          append(branches, lane);
+        }
+        append(flow, branches);
+      } else {
+        const key = (scope ? scope + '/' : '') + entry.id;
+        const command = view.definition.steps.find(step => step.id === key);
+        if (!command) { append(flow, element('p', 'Stage configuration is unavailable.', 'muted')); continue; }
+        append(flow, renderStep(view, command, false, entry.name ?? entry.id));
+        if (entry.workflows?.length) {
+          const box = element('section', undefined, 'workflows production'), rows = element('div', undefined, 'release-workflow');
+          box.setAttribute('aria-label', (entry.name ?? entry.id) + ' workflows');
+          append(box, element('h3', 'Workflows'), rows);
+          for (const item of entry.workflows) {
+            const workflow = view.definition.steps.find(step => step.id === (scope ? scope + '/' : '') + item.id);
+            if (workflow) append(rows, renderStep(view, workflow, true, item.name ?? item.id));
+          }
+          append(flow, box);
+        }
+      }
+    }
+    return flow;
+  }
   function renderSteps(view: Queue) {
+    if (view.definition.layout) return renderLayout(view, view.definition.layout);
+
     const target = view.target ? { ...view.target, owner: view } : undefined, lane = element('section', undefined, 'platform-lane');
     lane.setAttribute('aria-label', view.definition.name + ' pipeline'); append(lane, element('h2', view.definition.name, 'platform-name'));
     append(lane, element('small', 'Source ' + short(view.run?.sourceCommit || view.target?.sourceCommit), 'muted'));
@@ -232,9 +276,15 @@ export function pipelineBrowser(pageRoutes: PipelinePageRoute[], management: typ
         append(lane, settings);
       }
     }
-    for (const step of view.definition.steps) {
-      append(lane, renderArrow(target, step.id));
-      append(lane, renderStep(view, step));
+    for (const stage of stageCommands(view.definition.steps, view.definition.stages)) {
+      append(lane, renderArrow(target, stage.command.id), renderStep(view, stage.command, false, stage.name));
+      if (stage.workflows.length) {
+        const box = element('section', undefined, 'workflows production'), rows = element('div', undefined, 'release-workflow');
+        box.setAttribute('aria-label', stage.name + ' workflows');
+        append(box, element('h3', 'Workflows'), rows);
+        for (const workflow of stage.workflows) append(rows, renderArrow(target, workflow.id), renderStep(view, workflow, true));
+        append(lane, box);
+      }
     }
     return lane;
   }
@@ -449,7 +499,7 @@ export function pipelineBrowser(pageRoutes: PipelinePageRoute[], management: typ
     return card;
   }
   function pipelineState(selected: PipelinePageRoute) {
-    const views = pipelines.filter(view => view.definition.packageName === selected.packageName), blockers: string[] = [];
+    const views = pipelines.filter(view => selected.pipelineId ? view.definition.id === selected.pipelineId : view.definition.packageName === selected.packageName), blockers: string[] = [];
     const targets = views.flatMap(view => view.target ? [{ ...view.target, owner: view }] : []);
     let setup = !views.length, failed = false;
     if (!readAvailable) blockers.push('Current pipeline status is unavailable.');
@@ -462,7 +512,7 @@ export function pipelineBrowser(pageRoutes: PipelinePageRoute[], management: typ
       if (view.status === 'blocked' || view.definition.steps.some(step => attemptStatus(latestAttempt(view, step.id)) === 'Blocked')) { failed = true; blockers.push(name + ': a command is blocked.'); }
       if (view.status === 'unknown') blockers.push(name + ': current run progress is unknown.');
       if (!view.run) blockers.push(name + ': native run identity has not been reported.');
-      for (const step of view.definition.steps) {
+      for (const step of view.controlMode === 'configuration' ? [] : view.definition.steps) {
         const gate = view.gates.find(value => value.targetId === view.targetId && value.stage === step.id);
         if (!gate?.available || !gate.value) blockers.push(name + ': ' + (step.name || step.id) + ' progression is unavailable.');
         else if (!gate.value.enabled) blockers.push(name + ': ' + (step.name || step.id) + ' progression is disabled.');
@@ -498,7 +548,7 @@ export function pipelineBrowser(pageRoutes: PipelinePageRoute[], management: typ
     history.ontoggle = () => { if (history.open) openHistoryPages.add(selected.name); else openHistoryPages.delete(selected.name); };
     append(history, element('summary', 'History'));
     for (const view of views) append(history, renderHistory(view));
-    if (selected.packageName) append(history, renderArchivedHistory(selected.packageName));
+    if (selected.packageName && !selected.pipelineId) append(history, renderArchivedHistory(selected.packageName));
     append(detail, history);
   }
   function schedule() { clearTimeout(timer); if (visible() && !needsSignIn) timer = setTimeout(() => { void refresh(); }, 15000); }
@@ -509,6 +559,8 @@ export function pipelineBrowser(pageRoutes: PipelinePageRoute[], management: typ
       const value = await api('pipelines') as ReadModel;
       if (!visible()) return;
       if (!value || !Array.isArray(value.pipelines)) throw Error('Pipeline response is unavailable.');
+      const discovered = remote()?.pageRoutes?.();
+      if (discovered) pageRoutes.splice(0, pageRoutes.length, ...discovered);
       pipelines = value.pipelines.map(view => ({ ...view, key: view.reportKey, gates: view.gates.map(gate => observedGate(view.reportKey, gate)) })); gateReadAt = Date.parse(value.readAt); readAvailable = true;
       message.textContent = ''; sync.textContent = 'Updated ' + new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }); render();
     } catch (error) { if (visible()) { readAvailable = false; message.textContent = error instanceof Error ? error.message : 'Pipelines unavailable.'; sync.textContent = 'Current status unavailable'; render(); } }
@@ -516,6 +568,7 @@ export function pipelineBrowser(pageRoutes: PipelinePageRoute[], management: typ
   }
   function navigate() { stopReads(); canonicalize(); render(); void refresh(); }
   refreshButton.onclick = () => { histories.clear(); runDetails.clear(); archives.clear(); logs.clear(); void refresh(); };
+  window.addEventListener('aglit:pipelines-changed', () => { void refresh(); });
   window.addEventListener('hashchange', navigate); window.addEventListener('popstate', navigate);
   document.addEventListener('visibilitychange', () => { if (visible()) void refresh(); else stopReads(); });
   window.addEventListener('pagehide', () => { active = false; stopReads(); });

@@ -5,7 +5,11 @@
   "type": "module",
   "main": "dist/src/server.js",
   "types": "dist/src/server.d.ts",
-  "aglitPipeline": { "retryScripts": ["deploy:verify-production"] },
+  "aglitPipeline": {
+    "retryScripts": [
+      "deploy:verify-production"
+    ]
+  },
   "scripts": {
     "prebuild": "node ../../scripts/deploy/package-build-dependencies.cjs",
     "build": "node scripts/build.mjs",
@@ -16,7 +20,8 @@
     "summarize:usage": "node scripts/summarize-usage.mjs",
     "deploy": "node scripts/deploy-package.mjs",
     "deploy:verify-production": "node scripts/deploy-package.mjs --verify-production",
-    "deploy:mike": "pnpm run deploy"
+    "deploy:mike": "pnpm run deploy",
+    "pipeline:install": "node ../../packages/pipeline-app/scripts/install-pipeline-dependencies.cjs --package @aglit-ai/model-proxy-service"
   },
   "dependencies": {
     "@openai/codex": "0.155.1",

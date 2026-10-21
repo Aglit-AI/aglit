@@ -58,7 +58,8 @@
     "cd:watch": "node scripts/package-cd.cjs --watch",
     "cd:plan": "node scripts/package-cd.cjs --plan",
     "cd:status": "node scripts/package-cd.cjs --status",
-    "cd:install": "node scripts/install-package-cd.cjs"
+    "cd:install": "node scripts/install-package-cd.cjs",
+    "pipelines:validate": "node scripts/package-pipeline-config.cjs --validate"
   },
   "exports": {
     "./presets/demo": {

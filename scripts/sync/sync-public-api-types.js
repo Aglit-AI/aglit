@@ -494,6 +494,7 @@ ${clientRouteTypeMetadata
   );
 }
 
+require('./sync-pipeline-config-schema.cjs').syncPipelineConfigSchema();
 generateTypes();
 
 require('../music/generate-contract.cjs');

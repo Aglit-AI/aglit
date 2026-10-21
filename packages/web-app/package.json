@@ -3,7 +3,11 @@
   "version": "0.3.6",
   "private": true,
   "type": "module",
-  "aglitPipeline": { "retryScripts": ["deploy:verify-production"] },
+  "aglitPipeline": {
+    "retryScripts": [
+      "deploy:verify-production"
+    ]
+  },
   "scripts": {
     "preinstall": "node ../../scripts/install/ensure-pnpm.js",
     "predev": "node ./scripts/cleanup-dev-ports.mjs 5173 6173",
@@ -39,7 +43,8 @@
     "security-scan": "node ../../scripts/deploy/security-scan-web.js",
     "deploy:production": "pnpm run deploy",
     "build:raw": "tsc && pnpm exec cross-env NODE_ENV=production vite build",
-    "build:app:raw": "tsc && pnpm exec cross-env NODE_ENV=production vite build --config vite.config.app.ts"
+    "build:app:raw": "tsc && pnpm exec cross-env NODE_ENV=production vite build --config vite.config.app.ts",
+    "pipeline:install": "node ../../packages/pipeline-app/scripts/install-pipeline-dependencies.cjs --package @aglit-ai/web-app"
   },
   "dependencies": {
     "@aglit-ai/public-api-client": "workspace:*",

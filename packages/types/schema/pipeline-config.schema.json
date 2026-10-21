@@ -1,0 +1,204 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://aglit.ai/schemas/pipeline-config.v1.json",
+  "title": "Package pipeline",
+  "description": "One pipeline per .aglit/pipelines.yaml. Lists execute in order; named parallel members split and the following list item joins.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "version",
+    "name",
+    "cache",
+    "stages"
+  ],
+  "properties": {
+    "version": {
+      "const": 1
+    },
+    "name": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 160
+    },
+    "description": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 2000
+    },
+    "cache": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "directory"
+      ],
+      "properties": {
+        "directory": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 1024
+        }
+      }
+    },
+    "inputs": {
+      "type": "array",
+      "maxItems": 128,
+      "items": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 1024,
+        "pattern": "^[A-Za-z0-9._/*?{}-]+$"
+      }
+    },
+    "stages": {
+      "$ref": "#/$defs/sequence"
+    }
+  },
+  "$defs": {
+    "workflow": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id"
+      ],
+      "properties": {
+        "id": {
+          "type": "string",
+          "pattern": "^[a-z0-9][a-z0-9-]{0,63}$"
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 160
+        },
+        "command": {
+          "type": "string",
+          "pattern": "^[a-z0-9][a-z0-9:-]{0,127}$"
+        },
+        "agent": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 16000
+        },
+        "retry": {
+          "enum": [
+            "manual",
+            "automatic"
+          ],
+          "default": "manual"
+        }
+      },
+      "oneOf": [
+        {
+          "required": [
+            "command"
+          ]
+        },
+        {
+          "required": [
+            "agent"
+          ]
+        }
+      ]
+    },
+    "stage": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "command"
+      ],
+      "properties": {
+        "id": {
+          "type": "string",
+          "pattern": "^[a-z0-9][a-z0-9-]{0,63}$"
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 160
+        },
+        "command": {
+          "type": "string",
+          "pattern": "^[a-z0-9][a-z0-9:-]{0,127}$"
+        },
+        "runner": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "platform"
+          ],
+          "properties": {
+            "platform": {
+              "enum": [
+                "darwin",
+                "win32",
+                "linux"
+              ]
+            }
+          }
+        },
+        "url": {
+          "type": "string",
+          "format": "uri",
+          "pattern": "^https://",
+          "maxLength": 2048
+        },
+        "text": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 2048
+        },
+        "workflows": {
+          "type": "array",
+          "maxItems": 16,
+          "items": {
+            "$ref": "#/$defs/workflow"
+          }
+        },
+        "retry": {
+          "enum": [
+            "manual",
+            "automatic"
+          ],
+          "default": "manual"
+        }
+      }
+    },
+    "parallel": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "parallel"
+      ],
+      "properties": {
+        "parallel": {
+          "type": "object",
+          "minProperties": 2,
+          "maxProperties": 16,
+          "propertyNames": {
+            "type": "string",
+            "pattern": "^[a-z0-9][a-z0-9-]{0,63}$"
+          },
+          "additionalProperties": {
+            "$ref": "#/$defs/sequence"
+          }
+        }
+      }
+    },
+    "sequence": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 32,
+      "items": {
+        "oneOf": [
+          {
+            "$ref": "#/$defs/stage"
+          },
+          {
+            "$ref": "#/$defs/parallel"
+          }
+        ]
+      }
+    }
+  }
+}

@@ -3,7 +3,18 @@
   "version": "1.2.0",
   "private": true,
   "main": "./index.js",
-  "aglitPipeline": { "retryScripts": ["build:ios", "build:android", "deploy:verify-production"], "retryScriptsByBuild": { "build:android": ["deploy:production"] } },
+  "aglitPipeline": {
+    "retryScripts": [
+      "build:ios",
+      "build:android",
+      "deploy:verify-production"
+    ],
+    "retryScriptsByBuild": {
+      "build:android": [
+        "deploy:production"
+      ]
+    }
+  },
   "scripts": {
     "predev": "node ./scripts/install-expo-client.js",
     "start": "node ./scripts/start-expo.js --skip-build --clear",
@@ -45,7 +56,8 @@
     "deploy:testflight": "node scripts/package-commands.cjs testflight --ios",
     "deploy:internal": "node scripts/package-commands.cjs internal --android",
     "deploy:production": "node scripts/package-commands.cjs production",
-    "maintenance:ios:cleanup": "node scripts/deploy-ios.js --clear-superseded-releases"
+    "maintenance:ios:cleanup": "node scripts/deploy-ios.js --clear-superseded-releases",
+    "pipeline:install": "node ../../packages/pipeline-app/scripts/install-pipeline-dependencies.cjs --package @aglit-ai/mobile-app"
   },
   "dependencies": {
     "@aglit-ai/public-api-client": "workspace:*",

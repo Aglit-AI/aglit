@@ -79,7 +79,10 @@ export async function readPipelineModel(kv: KVNamespace): Promise<Schemas['Pipel
         catch { return {targetId, stage, available: false}; }
       }));
       const page = pipelinePageRoutes.find(value => value.packageName === packageName);
-      return {definition: {id, name: targetId, description: page?.description ?? '', packageName, steps: packet?.execution.steps ?? [], targetMetadata: pipelineTargetMetadata(packageName, targetId, packet?.execution.run.sourceCommit ?? target?.sourceCommit)},
+      return {definition: {id, name: targetId, description: page?.description ?? '', packageName, steps: packet?.execution.steps ?? [], ...(packet?.execution.stages ? {stages:packet.execution.stages} : {}), ...(packet?.execution.config ? {config:packet.execution.config} : {}), targetMetadata: packet?.execution.stages ? [
+          ...pipelineTargetMetadata(packageName, targetId, packet.execution.run.sourceCommit).filter(item=>item.stageId==='source'),
+          ...packet.execution.stages.flatMap(stage=>stage.url||stage.text ? [{stageId:stage.id,label:stage.name,text:stage.text??stage.url!,...(stage.url?{url:stage.url}:{})}] : []),
+        ] : pipelineTargetMetadata(packageName, targetId, packet?.execution.run.sourceCommit ?? target?.sourceCommit)},
         runnerId, targetId, reportKey: source.key, available: Boolean(target), reportedAt: report?.reportedAt ?? null, intervalSeconds: report?.intervalSeconds ?? null,
         status: fresh ? packet?.execution.run.status ?? phaseStatus(target) : 'unknown', run: packet?.execution.run ?? null, attempts: packet?.execution.attempts ?? [], attemptsTruncated: packet?.execution.attemptsTruncated ?? false, target: target ?? null,
         gates, recoveries: recoveries.filter(value => value.targetId === targetId), builds: builds.filter(value => value.targetId === targetId)};
@@ -103,7 +106,7 @@ export async function readPipelineRuns(kv: KVNamespace, pipelineId: string, curs
 }
 export async function readPipelineRun(kv: KVNamespace, runId: string): Promise<Schemas['PipelineRunDetail'] | null> {
   const packet = await packetFor(kv, runId);
-  return packet ? {run: packet.execution.run, steps: packet.execution.steps, attempts: packet.execution.attempts, attemptsTruncated: packet.execution.attemptsTruncated} : null;
+  return packet ? {run: packet.execution.run, steps: packet.execution.steps, ...(packet.execution.stages ? {stages:packet.execution.stages} : {}), ...(packet.execution.config ? {config:packet.execution.config} : {}), attempts: packet.execution.attempts, attemptsTruncated: packet.execution.attemptsTruncated} : null;
 }
 export async function readPipelineLogs(kv: KVNamespace, runId: string, attemptId: string, after: number): Promise<Schemas['PipelineLogRead']> {
   const unavailable: Schemas['PipelineLogRead'] = {available: false, after, nextCursor: null, complete: false, truncated: false, chunks: []};

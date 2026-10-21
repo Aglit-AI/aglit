@@ -116,7 +116,8 @@
     "release:github": "node ../../scripts/deploy/github-package-release.cjs desktop-app",
     "prebuild:app": "node ../../scripts/dev/low-resource-run.js -- node scripts/run-prebuild.js",
     "build:app": "pnpm run build:ui && pnpm run build:api && pnpm run build:electron && pnpm run prepare:runtime && node scripts/write-build-info.js",
-    "repair:dev-native": "node scripts/postdeploy.js"
+    "repair:dev-native": "node scripts/postdeploy.js",
+    "pipeline:install": "node ../../packages/pipeline-app/scripts/install-pipeline-dependencies.cjs --package @aglit-ai/desktop-app"
   },
   "dependencies": {
     "@aglit-ai/crypto": "workspace:*",

@@ -4,7 +4,11 @@
   "description": "Public API endpoints for subdomain verification and tunnel management",
   "main": "dist/index.js",
   "types": "dist/index.d.ts",
-  "aglitPipeline": { "retryScripts": ["deploy:verify-production"] },
+  "aglitPipeline": {
+    "retryScripts": [
+      "deploy:verify-production"
+    ]
+  },
   "scripts": {
     "preinstall": "node ../../scripts/install/ensure-pnpm.js",
     "generate:enterprise-workspaces": "node scripts/generate-enterprise-workspace-bootstraps.mjs",
@@ -45,7 +49,8 @@
     "types": "wrangler types",
     "validate:generated-workspaces": "node scripts/validate-generated-workspaces.mjs",
     "build:compile": "node ../../scripts/deploy/verify-public-api-release-source.cjs && pnpm exec nx run @aglit-ai/public-api:build-compile --outputStyle=static",
-    "build:compile:raw": "tsc && pnpm run build:workers"
+    "build:compile:raw": "tsc && pnpm run build:workers",
+    "pipeline:install": "node ../../packages/pipeline-app/scripts/install-pipeline-dependencies.cjs --package @aglit-ai/public-api"
   },
   "keywords": [
     "subdomain",

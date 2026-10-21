@@ -38,7 +38,8 @@
     "deploy:verify-production": "node scripts/package-commands.cjs verify-production",
     "build:managed": "node scripts/managed-package.cjs build",
     "deploy:managed": "node scripts/managed-package.cjs deploy",
-    "deploy:managed-local": "node scripts/managed-package.cjs deploy-local"
+    "deploy:managed-local": "node scripts/managed-package.cjs deploy-local",
+    "pipeline:install": "node ../../packages/pipeline-app/scripts/install-pipeline-dependencies.cjs --package @aglit-ai/host-app"
   },
   "dependencies": {
     "ws": "8.21.0"

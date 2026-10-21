@@ -1,0 +1,64 @@
+# Package-owned pipelines
+
+Each independently deployed package owns one `.aglit/pipelines.yaml`. The version-one JSON Schema is `packages/types/schema/pipeline-config.schema.json`. The public OpenAPI config types are generated from it by `scripts/sync/sync-pipeline-config-schema.cjs`; the dependency-free parser/compiler is `packages/pipeline-app/src/pipeline-config.cjs`.
+
+Lists run in order. A list entry is a command stage or a `parallel` object whose user-named branches each contain another ordered list. The following list entry joins every branch. Branches are execution paths, not deployment metadata. IDs identify commands inside their branch path; display names can change independently.
+
+```yaml
+version: 1
+name: Mobile
+cache:
+  directory: ~/.aglit-ai/pipelines/mobile-app
+stages:
+  - parallel:
+      ios:
+        - id: build
+          runner:
+            platform: darwin
+          command: build:ios
+        - id: testflight
+          command: deploy:testflight
+          workflows:
+            - id: verify
+              command: verify:ios:review
+            - id: acceptance
+              agent: "Open the deployed app and verify sign-in."
+      android:
+        - id: build
+          runner:
+            platform: darwin
+          command: build:android
+        - id: internal
+          command: deploy:internal
+```
+
+A stage's `command` names a script in that package's `package.json`. A workflow has exactly one `command` or `agent` instruction. Workflow lists are sequential and remain attached to their owning stage. Agent workflows use the employee's existing durable task runtime and retain original task/run/session references. Task completion is not a terminal exit code. An uncertain command or task is not successful and must not be replayed merely because its observer restarted.
+
+`runner.platform` selects the required native platform and carries forward within that sequence. It does not grant access to another device or relocate an employee. Agle can own a repository registration while Windows work remains on its original registered Windows machine.
+
+`retry: automatic` opts an individual command into automatic retry of a confirmed failure; the default is `manual`. Existing backoff and native-closure requirements apply. An absent process handle or a timer alone never proves command closure. Submission and publication commands must not be repeated without their actual native/store outcome.
+
+`inputs` entries resolve relative to the owning package and supplement package/workspace dependency inputs. The config itself, lockfiles and package command definitions are build inputs. The cache directory is local to each execution device and is namespaced per pipeline/branch. Source snapshots and run plans remain bound to immutable commits; queue, gate and task history is durable state, not disposable cache. New configs include a visible Dependencies stage using a frozen filtered install and the existing dependency-install reuse proof.
+
+The repository currently has six independent deployment configs: Public API, Web, Model proxy, Mobile, Desktop and Host. Pipeline and Team are shipped by Public API and remain dependencies of that pipeline rather than independently publishing the same Worker three times.
+
+```mermaid
+flowchart LR
+  Config[Committed package pipeline] --> Compile[Freeze config revision and command graph]
+  Compile --> Queue[Package source admission]
+  Queue --> Split[Parallel native branches]
+  Split --> Command[Package script and bounded command logs]
+  Split --> Agent[Existing durable employee task]
+  Command --> Join[Following ordered stage]
+  Agent --> Join
+```
+
+## Migration and acceptance
+
+The migration must retain old native lane IDs, source custody, active jobs, user gates and historical logs. A new registration begins held while a legacy execution owner still admits that package; active work is not moved or cancelled. Imported historical success requires its original exit/task evidence and source, never a newly fabricated attempt or success for the new config revision.
+
+The launcher originally installed at controller-entry/b6bc9c14f91f0246f826a801338e7df65e6baab5 still requires automatic launcher-source adoption. PR #2204's child-controller policy and PR #2199's UI changes being merged does not establish installation. The separately prepared e114d0422bc93b2a3996a9bc504f89c538156490 refresh helper must not be replayed or run against changed bindings.
+
+Acceptance requires device-authorized New Pipeline registration using the existing encrypted Remote Access transport, the rendered sequence/parallel/workflow UI and working logs, config adoption without altering an active run, native Windows routing on the original host, and migration of the six existing pipelines under Agle. Mobile acceptance uses real native command/store outcomes; unavailable reviewer text remains unavailable. Preserve historical GitHub Actions logs while removing current authored runtime references.
+
+At initial implementation review, live native Public API, Desktop and Host workers were present on Agle. No service/launcher changes had been made by this migration. Host/Desktop release completion remains excluded; preserving their work does not.
