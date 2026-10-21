@@ -42,7 +42,8 @@
     "pipeline:install": "node ../../packages/pipeline-app/scripts/install-pipeline-dependencies.cjs --package @aglit-ai/host-app"
   },
   "dependencies": {
-    "ws": "8.21.0"
+    "ws": "8.21.0",
+    "@aglit-ai/pipeline-app": "workspace:*"
   },
   "devDependencies": {
     "@electron/asar": "^4.3.0",

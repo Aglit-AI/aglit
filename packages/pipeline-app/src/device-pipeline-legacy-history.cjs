@@ -85,7 +85,7 @@ function createLegacyHistoryArchive({stateRoot,getState,read,atomic,persistEvide
      if(old&&log){
       const bySequence=new Map(log.chunks.map(chunk=>[chunk.sequence,chunk]));
       for(const chunk of old.chunks){const observed=bySequence.get(chunk.sequence);if(observed&&JSON.stringify(observed)!==JSON.stringify(chunk))throw Error('Original historical log bytes conflict');}
-      if(old.complete&&log.complete&&JSON.stringify(old.chunks)!==JSON.stringify(log.chunks))throw Error('Completed original historical log changed');
+      if(old.complete&&!old.truncated&&log.complete&&JSON.stringify(old.chunks)!==JSON.stringify(log.chunks))throw Error('Completed original historical log changed');
      }
      const retains=old&&log&&old.chunks.every(chunk=>log.chunks.some(next=>JSON.stringify(next)===JSON.stringify(chunk)));
      const improves=log&&(!old||retains&&(!old.complete&&log.complete||!old.complete&&log.chunks.length>old.chunks.length||old.truncated&&!log.truncated&&log.complete));

@@ -581,6 +581,9 @@ importers:
 
   packages/host-app:
     dependencies:
+      '@aglit-ai/pipeline-app':
+        specifier: workspace:*
+        version: link:../pipeline-app
       ws:
         specifier: 8.21.0
         version: 8.21.0

@@ -59,10 +59,10 @@ Before retiring original Windows CD, import and certify at least:
 - Completed/current package states, immutable source/script signatures, build/native-input receipts, retained failures and archive references.
 - Existing physical source/cache/build directories and signing/fleet/baseline policy pins; no relocation or replacement caches presented as retained state.
 - Native process/task descriptors and original finite/heavy queue owners; an idle guest is not physical idle proof.
-- All Windows KV gates under `package-cd:eglit`, exact target IDs `desktop-app-win` and `host-app-win`, and canonical stages `build`, `canary`, `verify-canary`, `default`, `verify-production`.
+- All Windows KV gates under `package-cd:eglit`, the actual original target ID `desktop-app-win` (there was no original Host Windows target), and canonical stages `build`, `canary`, `verify-canary`, `default`, `verify-production`.
 - Current selectors `pipeline-current:eglit:<target>`, bounded `pipeline-run-index:eglit:<target>:` pages, `pipeline-run:<runUUID>` packets and `pipeline-log:<runUUID>:<attemptUUID>` packets. Validate source/target/run/attempt bindings and preserve incomplete history cursors or unavailable logs explicitly.
 - Frozen historical definitions, branch/stage grouping and task references. Superseded unattempted stages remain unattempted; missing evidence is not an empty successful log.
 
-The current `legacy-pipeline-remote-evidence.cjs` reader and Agle adoption planner are deliberately scoped to `package-cd:agle`/`runnerId:agle`. Windows evidence requires an explicit reviewed scope extension, canonical Eglit parsers/gates and physical snapshot support; substituting Agle IDs is invalid.
+The evidence reader and adoption planner now explicitly support the original Eglit serial snapshot and its sole Desktop Windows target. This source support is not an installed import or a verified handoff. The companion import, protected certificate transport to Agle, and final sole-authority transition still require completion and live verification; substituting Agle IDs is invalid.
 
 Live proof must cover physical admission and actual closure, independent package progress, gate preservation, source supersession, cache reuse, historical log/task links, and the real New Pipeline/UI path. Keep all old evidence until the user-requested parity is demonstrated.
