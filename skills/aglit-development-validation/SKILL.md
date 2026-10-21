@@ -138,3 +138,13 @@ publisher and public plugin behavior. Keep changed browser-client and installer
 script hashes version-specific so older admitted Mac and Windows versions retain
 their original bindings. A valid vendor signature does not prove private login,
 permission or model/browser handoff acceptance.
+
+A selected Windows image index does not suppress the installer product-key
+prompt. Use the reviewed edition-matching installation-only key in the answer
+template and disable that prompt; this neither activates Windows nor copies a
+physical host license. Verify the actual vendor-generated answer and VM screen.
+A retained, stopped, not-yet-installed guest may regenerate only its answer
+media under native provisioning and blank-disk guards. Preserve previous media
+and metadata, inventory the real new vendor output, and retain VM/disk identity.
+The Windows 11 26H2 test passed the former key prompt and reached real OS
+installation; that alone does not prove guest integration or Desktop readiness.

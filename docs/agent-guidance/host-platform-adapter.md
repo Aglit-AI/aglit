@@ -60,3 +60,9 @@ Windows currently reuses the protected existing-account import, and Mac reuses
 the official verified-app login flow. The shared contract does not establish
 that a missing dependency or missing login has been provisioned. Native OAuth,
 guest bootstrap and full end-to-end qualification remain required.
+
+Windows initial creation now waits for the original guest integration and native
+enrollment through the same bounded runtime continuation used for recovery.
+Native custody failures remain terminal. The shared page retains Cancel while
+that operation is pending and distinguishes a stopped installer from a running
+installation. Existing setup checkpoints remain resumable.

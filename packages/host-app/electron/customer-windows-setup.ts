@@ -167,7 +167,7 @@ export function createCustomerWindowsSetup(deps:CustomerWindowsSetupDependencies
       const selectionLocked=!!configuration&&!(configuration.state==='installed'&&!configuration.agentId);
       const vm:CustomerWindowsSetupState['vm']={state:guestState==='enrolled'?'enrolled':saved.state,vmId:saved.vmId,selectionLocked,
         ...(downloadingWindows ? {state:'creating' as const,phase:'Downloading and verifying Windows…',downloadedBytes} : {}),
-        ...(guestState==='installing-windows'?{phase:'installing-windows' as const}:{}),
+        ...(guestState==='installing-windows'?{phase:'runtime' in saved&&saved.runtime==='stopped'?'windows-installation-stopped':'installing-windows'}:{}),
         ...('runtime' in saved&&(saved.runtime==='running'||saved.runtime==='stopped')?{guestPower:saved.runtime,runtime:{state:saved.runtime==='stopped'?'stopped' as const:configuration?.state==='installed'||configuration?.state==='ready'?'ready' as const:'starting' as const}}:{}),...(configuration?{configuration}: {})};
       return {platform,engine,vm,configurationAvailable:typeof deps.configureGuest==='function',providerChoicesEditable:!operation&&(!configuration||(configuration.state==='installed'&&!configuration.agentId))};
     },
@@ -220,7 +220,12 @@ export function createCustomerWindowsSetup(deps:CustomerWindowsSetupDependencies
       finally { downloadingWindows = false; }
       if(!created)return null;
       await deps.assertConsent('install-windows-in-mini-computer',created.vmId);
-      await runtime.prepare(signal);await custody.open(deps.backgroundVm?'headless':'separate');return {vmId:created.vmId,state:'setup' as const};
+      await runtime.prepare(signal);await custody.open(deps.backgroundVm?'headless':'separate');
+      // The create action owns installation through real guest integration and
+      // enrollment. The renderer shows progress and can cancel this operation;
+      // users do not need to guess when Windows is ready and click Connect.
+      await runtime.waitForEnrollment(signal);
+      return {vmId:created.vmId,state:'enrolled' as const};
     }),
     enrollVm:() => exclusive(async signal => {await runtime.enroll(signal);return {state:'enrolled' as const};}),
     assertEnrolledVm:(vmId:string) => runtime.assertEnrolledVm(vmId),

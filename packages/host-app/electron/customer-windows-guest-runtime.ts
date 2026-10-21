@@ -265,6 +265,25 @@ export class CustomerWindowsGuestRuntime {
   await this.deps.custody.retireAnswerMedia(signal);
   v.state='enrolled';v.enrollment=owner;await this.save(v);return Object.freeze({...owner});
  }
+ /** Poll only the original guest integration; all native custody/identity errors
+  * remain terminal. Cancellation leaves the native owner to stop its own VM.
+  */
+ async waitForEnrollment(signal:AbortSignal):Promise<Readonly<CustomerWindowsGuestLocalOwner>>{
+  signal.throwIfAborted();const existing=await this.load();
+  if(existing?.state==='enrolled'&&existing.enrollment){await this.assertEnrolledVm(existing.vmId);return Object.freeze({...existing.enrollment});}
+  const deadline=Date.now()+30*60*1000;
+  for(;;){
+   signal.throwIfAborted();
+   try{return await this.enroll(signal);}
+   catch(error){signal.throwIfAborted();if(!(error instanceof Error)||error.message!=='Mini computer operation failed; existing machines preserved'||Date.now()>=deadline)throw error;}
+   await new Promise<void>((resolve,reject)=>{
+    const finish=()=>{signal.removeEventListener('abort',abort);resolve();};
+    const timer=setTimeout(finish,15000);
+    const abort=()=>{clearTimeout(timer);signal.removeEventListener('abort',abort);reject(signal.reason);};
+    signal.addEventListener('abort',abort,{once:true});if(signal.aborted)abort();
+   });
+  }
+ }
  async assertEnrolledVm(vmId:string):Promise<void>{
   const v=await this.load();if(!v||v.state!=='enrolled'||!v.enrollment||vmId!==v.vmId)throw new Error('Actual enrolled Windows VM required');
   const result=JSON.parse(await this.run(guestIdentityScript,{hardwareId:v.vmId}));
