@@ -3,7 +3,11 @@ const path=require('node:path');
 const {execFileSync}=require('node:child_process');
 const {sessionCommandEnvironment}=require('../../../scripts/deploy/pipeline-session-environment.cjs');
 const {readOriginalWindowsTaskContext}=require('./original-windows-launch-context.cjs');
-const {readOriginalAgleLaunchContext}=require('./original-agle-launch-context.cjs');
+// Only the physical-Windows artifact compiler sets this flag. Runtime platform
+// checks remain intact; ordinary source/API bundles retain the original reader.
+const {readOriginalAgleLaunchContext}=typeof __AGLIT_PHYSICAL_WINDOWS_ARTIFACT__!=='undefined'&&__AGLIT_PHYSICAL_WINDOWS_ARTIFACT__
+ ? {readOriginalAgleLaunchContext(){throw Error('Original Agle launch context is unavailable in the physical Windows artifact');}}
+ : require('./original-agle-launch-context.cjs');
 function resolveCommandContext(context,nativeEnvironment={}){
  if(context!==undefined&&context!==null){
   if(!context||typeof context!=='object'||Array.isArray(context)||Object.keys(context).sort().join(',')!=='kind,reference,reviewedNamesSha256'||!['original-agle','original-windows'].includes(context.kind))throw Error('Invalid trusted native launch context');
