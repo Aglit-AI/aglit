@@ -1,7 +1,7 @@
 import type { KVNamespace } from '@cloudflare/workers-types';
 import { packageCdRunner, packageCdReportSources, parsePackageCdReport, parsePackageCdRunnerReport, parsePackageCdGate, parsePackageCdGateChange, packageCdGateKey, packageCdGateStages, parsePipelineRunPacket, parsePipelineLogPacket, pipelineRunKey, pipelineLogKey } from '../../../pipeline-app/src/package-cd-report.cjs';
 import { readPackageCdRunnerJson, readPackageCdRunnerReport } from './pipeline-package-cd-auth';
-import { parsePackagePublicationRequest } from '../../../pipeline-app/src/package-publication.cjs';
+import { parsePackagePublicationRequest } from '../../../../scripts/deploy/package-publication.cjs';
 import { readPackageCdBuilds, requestPackageCdBuild } from './pipeline-package-cd-build';
 import { readEglitPackageCdRecovery, readPackageCdRecoveries, requestPackageCdRecovery } from './pipeline-package-cd-recovery';
 import {parseStoreReviewNote} from './pipeline-mobile-stores';

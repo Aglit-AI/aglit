@@ -1,6 +1,6 @@
 import type { DurableObjectStorage } from '@cloudflare/workers-types';
 import { timingSafeEqual } from 'node:crypto';
-import { parsePackagePublicationRequest, type PackagePublicationRequest, type PackagePublicationResponse } from '../../../pipeline-app/src/package-publication.cjs';
+import { parsePackagePublicationRequest, type PackagePublicationRequest, type PackagePublicationResponse } from '../../../../scripts/deploy/package-publication.cjs';
 
 type Row={package_name:string;channel:string;binding:string;nonce_sha256:string;scope:string;state:'active'|'held'|'closed';expires_at:number;authorized_at:number|null;settlement:string|null};
 const ttl=90_000;
