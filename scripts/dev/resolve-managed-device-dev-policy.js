@@ -3,6 +3,8 @@
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
+const { resolveDevManagedDeviceId } = require('../../packages/desktop-app/scripts/dev-managed-device');
+const { getDefaultDevUserDataPath } = require('../../packages/desktop-app/scripts/dev-user-data');
 
 const DEFAULT_REGISTRY_PATH = path.resolve(
   __dirname,
@@ -21,17 +23,13 @@ function resolveManagedDeviceDevPolicy(options = {}) {
     return null;
   }
 
-  const appSupport = path.join(options.homeDir || os.homedir(), 'Library', 'Application Support');
-  const prodSettingsPath =
-    options.prodSettingsPath || path.join(appSupport, 'Aglit AI', 'system-settings.json');
+  const userDataPath = options.userDataPath || process.env.AGLIT_DEV_USER_DATA_PATH ||
+    getDefaultDevUserDataPath({ platform: 'darwin', homeDir: options.homeDir || os.homedir() });
   const registryPath = options.registryPath || DEFAULT_REGISTRY_PATH;
 
   try {
-    const prodSettings = readJson(prodSettingsPath)?.settings || {};
-    const deviceId = String(prodSettings.remoteAccessDeviceId || '').trim();
-    if (prodSettings.runInVirtualMachine !== true || !deviceId) {
-      return null;
-    }
+    const deviceId = resolveDevManagedDeviceId(userDataPath);
+    if (!deviceId) return null;
 
     const registry = readJson(registryPath);
     const device = Array.isArray(registry)

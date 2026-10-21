@@ -4,7 +4,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const crypto = require('node:crypto');
 const { execFileSync } = require('node:child_process');
-function digestPath(root) {
+function digestPathInput(root) {
   const hash = crypto.createHash('sha256');
   const base = path.resolve(root);
   function visit(target, relative) {
@@ -23,6 +23,14 @@ function digestPath(root) {
   }
   visit(base,''); return hash.digest('hex');
 }
+function originalNormalInput(root) {
+  if(process.platform!=='darwin'||typeof root!=='string'||!path.isAbsolute(root))return false;
+  let current=root;for(let i=0;i<12;i++){if(fs.existsSync(path.join(current,'allocation-owner.json')))return true;if(current===path.dirname(current))break;current=path.dirname(current);}return false;
+}
+function digestPath(root) {
+  if(originalNormalInput(root))return require('./package-output-use.cjs').withReadSync(root,'pipeline-controller-app-input',()=>digestPathInput(root));
+  return digestPathInput(root);
+}
 function writeCandidate(directory, sha, payloads) {
   if (!/^[a-f0-9]{40}$/.test(sha)) throw Error('Candidate requires exact source SHA');
   fs.mkdirSync(directory,{recursive:true});
@@ -30,6 +38,7 @@ function writeCandidate(directory, sha, payloads) {
   if(fs.existsSync(receiptPath))throw Error('Candidate already sealed; never overwrite it');
   const sealed={};
   for(const [platform,payload] of Object.entries(payloads)) {
+    const freeze = () => {
     const target=path.join(directory,platform,path.basename(payload.sourceApp));fs.mkdirSync(path.dirname(target),{recursive:true,mode:0o700});
     if(process.platform==='darwin'&&platform==='mac'){
       execFileSync('/usr/bin/python3',[path.join(__dirname,'clone-controller-app.py'),payload.sourceApp,target],
@@ -38,6 +47,8 @@ function writeCandidate(directory, sha, payloads) {
       fs.cpSync(payload.sourceApp,target,{recursive:true,dereference:false,verbatimSymlinks:true,errorOnExist:true,force:false});
     }
     sealed[platform]={...payload,sourceApp:target,digest:digestPath(target)};
+    };
+    if(originalNormalInput(payload.sourceApp))require('./package-output-use.cjs').withReadSync(payload.sourceApp,'pipeline-controller-app-input',freeze);else freeze();
   }
   fs.writeFileSync(receiptPath,JSON.stringify({version:1,sha,payloads:sealed},null,2),{flag:'wx',mode:0o600});
 }

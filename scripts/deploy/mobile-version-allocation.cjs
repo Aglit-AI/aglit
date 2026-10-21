@@ -21,8 +21,8 @@ function operatorRoot(root){
  files.directory(selected);files.unchanged(file,held);return selected;
 }
 async function allocateMobileVersion(root,source,platform){
- const continuous=process.env.AGLIT_PACKAGE_CD_SOURCE_COMMIT!==undefined;
- if(continuous&&process.env.AGLIT_PACKAGE_CD_SOURCE_COMMIT!==source)throw Error('Mobile allocation source differs');
+ if(process.env.AGLIT_PACKAGE_CD_SOURCE_COMMIT!==source)throw Error('Mobile version allocation requires the exact admitted Package CD release source');
+ const continuous=true;
  const unchanged=()=>{
   files.directory(root);
   const git=args=>execFileSync('git',['--no-optional-locks','-c','core.fsmonitor=false',...args],{cwd:root,encoding:'utf8',timeout:5000,maxBuffer:65536,stdio:['ignore','pipe','pipe'],env:{...process.env,GIT_NO_LAZY_FETCH:'1',GIT_NO_REPLACE_OBJECTS:'1',GIT_OPTIONAL_LOCKS:'0'}}).trim();

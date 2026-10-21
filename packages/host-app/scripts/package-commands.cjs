@@ -12,15 +12,23 @@ const platform=process.platform==='darwin'&&process.arch==='arm64'?'mac':process
 const assets=(directory,version)=>receiptCustody.assets(directory,version,'host-app',platform);
 async function prepareNativeBuild(source){
  const selector=process.env.AGLIT_PACKAGE_CD_NATIVE_BUILD_INPUT;
+ if(platform==='win'&&(selector!==undefined||process.env.AGLIT_PACKAGE_CD_SOURCE_COMMIT!==undefined)){
+  const native=require('../../../scripts/deploy/package-cd-windows-native-input.cjs');
+  const admission=await native.admit({sourceRoot:root,source,packageName:'host-app',selector});
+  const environment=native.environment(process.env,admission);
+  for(const key of Object.keys(process.env))if(!Object.hasOwn(environment,key))delete process.env[key];
+  Object.assign(process.env,environment);return admission;
+ }
  if(selector===undefined){
   if(process.env.AGLIT_PACKAGE_CD_SOURCE_COMMIT!==undefined&&platform==='mac')throw Error('Mac Host CD requires its configured native input descriptor');
   return;
  }
  const stateDirectory=process.env.AGLIT_PACKAGE_CD_STATE_DIRECTORY;
  if(process.platform!=='darwin'||process.arch!=='arm64'||typeof stateDirectory!=='string'||!path.isAbsolute(stateDirectory)||path.resolve(stateDirectory)!==stateDirectory)throw Error('Canonical native Host CD input and state paths are required');
+ require('./cd-native-source.cjs').materializeNativeSource(root,source);
  const native=require('./cd-native-inputs.cjs');
  const admission=await native.admit({package:'packages/host-app',platform:'darwin',buildScript:'build',nativeBuildInput:selector});
- const environment=await native.dependencies({source:root,revision:source,stateDirectory,environment:native.buildEnvironment(process.env,admission),run:async(command,args,options)=>{
+ const preparedTools=await native.dependencies({source:root,revision:source,stateDirectory,environment:native.buildEnvironment(process.env,admission),run:async(command,args,options)=>{
   await admission.verify();
   await new Promise((resolve,reject)=>{
    const child=spawn(command,args,options);child.once('error',reject);
@@ -30,13 +38,25 @@ async function prepareNativeBuild(source){
  await admission.verify();
  // The package command owns its native environment. The controller supplies
  // only the configured descriptor path, never individual input overrides.
- for(const key of Object.keys(process.env))if(!(key in environment))delete process.env[key];
- Object.assign(process.env,environment);
- return admission;
+ for(const key of Object.keys(process.env))if(!(key in preparedTools.environment))delete process.env[key];
+ Object.assign(process.env,preparedTools.environment);
+ return{identity:admission.identity,async verify(){await admission.verify();preparedTools.verify();}};
 }
-function nativeReceiptFile(built){return path.join(path.dirname(built.directory),'host-native-inputs.json');}
+function nativeReceiptFile(built){
+ const payload=path.dirname(built.directory);
+ if(platform==='mac'&&fs.existsSync(path.join(payload,'allocation-owner.json'))){
+  const original=require('../../../scripts/deploy/package-output-allocation.cjs').releasedDirectory(built.directory,root,built.source);
+  return path.join(original.allocation.capsule,'host-native-inputs.json');
+ }
+ return path.join(payload,'host-native-inputs.json');
+}
 function nativeReceipt(built,identity){return Buffer.from(JSON.stringify({source:built.source,buildReceiptSha256:receiptFiles.hash(Buffer.from(JSON.stringify(built)+'\n')),nativeBuildInputSha256:identity})+'\n');}
 async function verifyNativeReceipt(built){
+ if(platform==='win'&&(process.env.AGLIT_PACKAGE_CD_SOURCE_COMMIT!==undefined||process.env.AGLIT_PACKAGE_CD_NATIVE_BUILD_INPUT!==undefined)){
+  const native=require('../../../scripts/deploy/package-cd-windows-native-input.cjs');
+  const admission=await native.admit({sourceRoot:root,source:built.source,packageName:'host-app'});
+  native.verifyBuild({sourceRoot:root,source:built.source,packageName:'host-app',buildReceiptPath:state,identity:admission.identity});return;
+ }
  if(platform!=='mac'||process.env.AGLIT_PACKAGE_CD_SOURCE_COMMIT===undefined&&process.env.AGLIT_PACKAGE_CD_NATIVE_BUILD_INPUT===undefined)return;
  const admission=await require('./cd-native-inputs.cjs').admit({package:'packages/host-app',platform:'darwin',buildScript:'build',nativeBuildInput:process.env.AGLIT_PACKAGE_CD_NATIVE_BUILD_INPUT});
  const original=receiptFiles.read(nativeReceiptFile(built));
@@ -60,36 +80,52 @@ async function main(){
  const verificationChannel=args[0]==='verify-canary'?'canary':args[0]==='verify-production'?'stable':null;
  const channel=options['--channel']??verificationChannel??'stable';
  if(!['canary','stable'].includes(channel)||verificationChannel&&channel!==verificationChannel)throw Error('Use the required canary or stable verification channel.');
- const policy=options['--windows-signing-policy']??process.env.AGLIT_GITHUB_WINDOWS_SIGNING_POLICY??'signed';
- if(!['signed','unsigned-user-accepted'].includes(policy)||platform!=='win'&&policy!=='signed')throw Error('Explicit Windows signing policy required');
+ let policy=options['--windows-signing-policy']??process.env.AGLIT_GITHUB_WINDOWS_SIGNING_POLICY??'signed';
+ if(!['signed','unsigned-user-accepted','unsigned-build-only'].includes(policy)||platform!=='win'&&policy!=='signed')throw Error('Explicit Windows signing policy required');
  const source=git('rev-parse','HEAD');
  if(args[0]==='build'){
   const nativeAdmission=await prepareNativeBuild(source);
+  if(nativeAdmission?.policy){if(options['--windows-signing-policy']!==undefined&&options['--windows-signing-policy']!==nativeAdmission.policy)throw Error('Frozen Windows build policy differs');policy=nativeAdmission.policy;}
+  if(policy==='unsigned-build-only'&&!nativeAdmission)throw Error('Closed Windows local build inputs required');
   const continuous=process.env.AGLIT_PACKAGE_CD_SOURCE_COMMIT===source,version=packageVersion(root,'host-app',source,continuous);
   const operation=await receiptCustody.begin({packageName:'host-app',platform,sourceRoot:root,source,version,stateFile:state});
   try{
-   const directory=require('../../../scripts/deploy/build-github-package.cjs').build('host-app',platform,policy,operation.reservation);
+   if(nativeAdmission)await nativeAdmission.verify();
+   const directory=await require('../../../scripts/deploy/build-github-package.cjs').build('host-app',platform,policy,operation.reservation);
    const built={source,version,platform,directory,continuous,windowsSigningPolicy:policy,assets:await assets(directory,version)};
    await operation.publish(built);
-   if(nativeAdmission){await nativeAdmission.verify();receiptFiles.exclusive(nativeReceiptFile(built),nativeReceipt(built,nativeAdmission.identity));}
-   operation.finish(true);
+   if(nativeAdmission){await nativeAdmission.verify();if(platform==='win')require('../../../scripts/deploy/package-cd-windows-native-input.cjs').sealBuild({sourceRoot:root,source,packageName:'host-app',buildReceiptPath:state,identity:nativeAdmission.identity});else receiptFiles.exclusive(nativeReceiptFile(built),nativeReceipt(built,nativeAdmission.identity));}
+   await operation.finish(true);
    console.log('Built host-app '+version+': '+directory);
-  }catch(error){try{operation.finish(false);}catch{/* Preserve original capsule and failure. */}throw error;}
+  }catch(error){try{await operation.finish(false);}catch{/* Preserve original capsule and failure. */}throw error;}
   return;
  }
  if(!fs.existsSync(state))throw Error('Run pnpm run build first in this checkout.');
- const built=JSON.parse(fs.readFileSync(state,'utf8'));
+ const originalReceipt=receiptFiles.read(state);if(!originalReceipt)throw Error('Original native package receipt required');
+ const built=JSON.parse(originalReceipt.bytes);
+ receiptCustody.validateBuild(built,'host-app',platform);
+ if(built.windowsSigningPolicy==='unsigned-build-only')policy='unsigned-build-only';
  if(Object.keys(built).sort().join(',')!=='assets,continuous,directory,platform,source,version,windowsSigningPolicy'||
   typeof built.continuous!=='boolean'||built.source!==source||built.version!==packageVersion(root,'host-app',source,built.continuous)||
   built.platform!==platform||built.windowsSigningPolicy!==policy||typeof built.directory!=='string'||!path.isAbsolute(built.directory)||
   JSON.stringify(built.assets)!==JSON.stringify(await assets(built.directory,built.version)))throw Error('Built source/version/platform/policy or artifact bytes changed; run pnpm run build again.');
  await verifyNativeReceipt(built);
+ let acceptance;
+ try{
+ if(policy==='unsigned-build-only'){
+  acceptance=await require('../../../scripts/deploy/package-windows-publication-acceptance.cjs').admit({packageName:'host-app',sourceRoot:root,source,version:built.version,channel,buildReceiptPath:state});
+  policy=acceptance.policy;acceptance.verify();
+ }
+ receiptFiles.unchanged(state,originalReceipt);
  if(verificationChannel){
   const verification=spawnSync(process.execPath,[path.join(root,'scripts/deploy/verify-package-release-cohort.cjs'),'--package','host-app','--channel',verificationChannel,'--build-receipt',state],{cwd:root,stdio:'inherit',env:process.env});
   if(verification.error||verification.status!==0)throw Error('Required Host '+verificationChannel+' cohort verification failed; saved build is retained.');
+  receiptFiles.unchanged(state,originalReceipt);acceptance?.verify();
   return;
  }
  const result=spawnSync(process.execPath,[path.join(root,'scripts/deploy/github-package-release.cjs'),'host-app','--mode','deploy','--channel',channel,'--platform',platform,'--release-dir',built.directory,'--source',source,'--version',built.version,'--windows-signing-policy',policy],{cwd:root,stdio:'inherit',env:process.env});
  if(result.error||result.status!==0)throw Error('Host publication failed ('+(result.status??'start failure')+')');
+ receiptFiles.unchanged(state,originalReceipt);acceptance?.verify();
+ }finally{acceptance?.close();}
 }
 void main().catch(error=>{console.error(error.message);process.exitCode=1;});

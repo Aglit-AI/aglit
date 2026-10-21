@@ -7,7 +7,7 @@ export const packageCdRunnerPrefix = '/api/pipeline/package-cd/runners/';
 /** Installed only in the consolidated pre-dispatch boundary, before all handlers/fallbacks. */
 export async function authorizePackageCdRunner(c: Context, next: Next) {
   const url=new URL(c.req.url), root=packageCdRunnerPrefix+packageCdRunner.id;
-  if(url.origin!==packageCdRunner.origin||!(c.req.method==='POST'&&url.pathname===root+'/report'||c.req.method==='GET'&&(url.pathname===root+'/gates'||url.pathname===root+'/recovery'))) return c.json({error:'Queue credential scope denied'},401);
+  if(url.origin!==packageCdRunner.origin||!(c.req.method==='POST'&&[root+'/report',root+'/execution',root+'/logs'].includes(url.pathname)||c.req.method==='GET'&&(url.pathname===root+'/gates'||url.pathname===root+'/recovery'))) return c.json({error:'Queue credential scope denied'},401);
   const authorization=c.req.header('Authorization') || '';
   if(!authorization.startsWith('Bearer ')||!packageCdRunnerToken.test(authorization.slice(7))) return c.json({error:'Queue credential required'},401);
   const kv=(c.env as {SCOPED_REMOTE_DEVICES?:KVNamespace}).SCOPED_REMOTE_DEVICES;
@@ -27,7 +27,7 @@ export async function authorizePackageCdRunner(c: Context, next: Next) {
   return next();
 }
 /** Bound streaming bytes, including requests without a truthful Content-Length. */
-export async function readPackageCdRunnerReport(request: Request) {
+export async function readPackageCdRunnerJson<T>(request: Request, parse: (text: string) => T): Promise<T> {
   if(!/^application\/json(?:\s*;\s*charset=utf-8)?$/i.test(request.headers.get('content-type')||''))throw Error('Invalid report');
   if(Number(request.headers.get('content-length'))>65536)throw RangeError('Too large');
   const reader=request.body?.getReader();
@@ -38,5 +38,9 @@ export async function readPackageCdRunnerReport(request: Request) {
   } finally {await reader.cancel();reader.releaseLock();}
   const body=new Uint8Array(bytes);let offset=0;
   for(const chunk of chunks){body.set(chunk,offset);offset+=chunk.byteLength;}
-  return parsePackageCdRunnerReport(new TextDecoder('utf-8',{fatal:true}).decode(body));
+  return parse(new TextDecoder('utf-8',{fatal:true}).decode(body));
+}
+
+export async function readPackageCdRunnerReport(request: Request) {
+  return readPackageCdRunnerJson(request, parsePackageCdRunnerReport);
 }

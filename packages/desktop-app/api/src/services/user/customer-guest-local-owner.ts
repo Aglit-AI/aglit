@@ -21,12 +21,14 @@ const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{1
 const preservedWindowsRootId: typeof customerWindowsPreservedRootAgentId = 'root-agent';
 
 /** Private native enrollment, never a request field, claimed email or backend role. */
-export function readCustomerGuestLocalOwner(): Readonly<CustomerGuestLocalOwner> | null {
+export function readCustomerGuestLocalOwner(expectedProfile?: string): Readonly<CustomerGuestLocalOwner> | null {
   if (process.env.AGLIT_LOCAL_GUEST !== '1') return null;
-  if (process.platform === 'win32') return readCustomerWindowsGuestLocalOwner();
+  if (process.platform === 'win32') return readCustomerWindowsGuestLocalOwner(expectedProfile);
   if (process.platform !== 'darwin') return null;
   const parent = path.join(os.homedir(), 'Library/Application Support/Aglit Customer Guest');
   const root = path.join(parent, 'profile');
+  if (expectedProfile !== undefined && fs.realpathSync(expectedProfile) !== root)
+    throw new Error('Canonical native guest profile required');
   const file = path.join(root, 'native-local-owner.json');
   try { fs.lstatSync(file); }
   catch (error) { if ((error as NodeJS.ErrnoException).code === 'ENOENT') return null; throw error; }

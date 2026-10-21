@@ -4,6 +4,7 @@ import { readMobileStoreObservations, withStoreReviewNotes, type StoreReviewNote
 import { PipelineState as PipelineEngine, type PipelineEnv } from './pipeline-state';
 import { pipelineRunnerScope, runnerCredentialDigest } from './pipeline-runner-auth';
 import { strictObject } from './pipeline-contract';
+import { coordinatePackagePublication } from './pipeline-package-publication';
 import { PipelineDeviceTransfer, PipelineServiceConflict, deviceAuthorityKey, type DeviceAuthority } from './pipeline-device-transfer';
 import { parseDeviceClientFrame, parseDeviceServiceControl, pipelineController, pipelineControllerId, pipelineDeviceFrameLimit,
   verifyDeviceHello, type DeviceServerFrame, type DeviceServiceStatus } from './pipeline-device-protocol';
@@ -132,6 +133,12 @@ export class PipelineDeviceState {
       }
       const payload=await request.json() as Payload;
       strictObject(payload,['operation','body','actor']);
+      if((payload.operation==='runner'||payload.operation==='build-runner')&&
+        typeof payload.body?.action==='string'&&payload.body.action.startsWith('package-publication-')){
+        // This new write reservation is central across native builders. It
+        // neither initializes nor forwards to the retired device job engine.
+        return await this.serial(()=>coordinatePackagePublication(this.ctx.storage,payload.operation,payload.body));
+      }
       if(payload.operation==='workflow-history')return await this.serial(async()=>{
         strictObject(payload.body,['packageName']);
         const name=payload.body.packageName;

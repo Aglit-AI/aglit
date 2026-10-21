@@ -61,6 +61,15 @@ the authenticated workspace and agent. That authoritative selection admits the
 original managed task even when its definition has no legacy `source` tag;
 caller-provided task or `managedSource` metadata cannot add a resource.
 
+AIDE experiment evidence reads also admit the exact backend-owned startup intent
+while dispatch is settling its journal record. This read-only path rechecks the
+active root and child, unchanged leaf binding, current goal definition and both
+persisted chat/device owners. Missing, replaced, stopped or foreign intents stay
+denied; a source tag or caller-selected child ID cannot grant access.
+
+Tool discovery's `local` provider filter uses the registered provider type, not
+an ID prefix. Discovery does not grant invocation access to the listed tools.
+
 Direct custom-tool calls require the current resolved managed agent's exact tool
 ID and the runtime registry's exact local provider entry. Pinned session tool
 lists cannot restore removed managed tools. The registered input object schema

@@ -42,8 +42,6 @@ export type User = {
   anywhereAccessShareUnlockExpiresAt?: number;
   anywhereAccessShareUnlockClaimedAt?: number;
   anywhereAccessShareUnlockPlatform?: AnywhereAccessSharePlatform;
-  // Virtual machine settings
-  runInVirtualMachine?: boolean;
   // OAuth token metadata (Google)
   googleRefreshToken?: string;
   googleAccessToken?: string;
@@ -89,8 +87,6 @@ export type UpdateUserRequest = {
   anywhereAccessShareUnlockExpiresAt?: number;
   anywhereAccessShareUnlockClaimedAt?: number;
   anywhereAccessShareUnlockPlatform?: AnywhereAccessSharePlatform;
-  // Virtual machine settings
-  runInVirtualMachine?: boolean;
   // OAuth token metadata (Google)
   googleRefreshToken?: string | null;
   googleAccessToken?: string | null;

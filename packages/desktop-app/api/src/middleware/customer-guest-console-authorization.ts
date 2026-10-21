@@ -43,6 +43,43 @@ const nativeDesktopRtcOperations = new Set([
   'getRemoteDesktopWebRtcEvents','getRemoteDesktopWebRtcSession','deleteRemoteDesktopWebRtcSession',
   'submitRemoteDesktopWebRtcInput',
 ]);
+
+const denialReasons = new Map([
+  ['Private guest operator required', 'sdk_operator_required'],
+  ['Key-bound managed guest required', 'managed_owner_required'],
+  ['Guest SDK custody changed', 'sdk_custody_changed'],
+  ['Guest authority changed', 'native_authority_changed'],
+  ['Closed native product tool input required', 'tool_envelope_invalid'],
+  ['Canonical tool result input required', 'tool_result_schema_invalid'],
+  ['Closed native tool context required', 'tool_context_invalid'],
+  ['Original tool result chat required', 'tool_result_transport_invalid'],
+  ['Stored execution identity required', 'tool_result_selector_invalid'],
+  ['Invalid session scope', 'chat_scope_invalid'],
+  ['Invalid canonical session owner', 'chat_owner_invalid'],
+  ['Persisted session scope is unavailable', 'chat_scope_missing'],
+  ['Persisted session owner is unavailable', 'chat_owner_missing'],
+  ['Canonical session runtime access denied', 'chat_device_denied'],
+  ['Canonical owner access denied', 'chat_owner_denied'],
+  ['Conflicting session owner', 'chat_owner_conflict'],
+  ['Closed tool result identity required', 'tool_result_identity_invalid'],
+  ['Original tool result directory required', 'tool_result_directory_denied'],
+  ['Bounded tool result directory required', 'tool_result_directory_limit'],
+  ['Original tool result file required', 'tool_result_file_denied'],
+  ['Unambiguous original wait receipt required', 'tool_result_ambiguous'],
+  ['Bounded tool result required', 'tool_result_size_limit'],
+  ['Tool result changed during admission', 'tool_result_changed_during_read'],
+  ['Stored tool execution receipt required', 'tool_result_metadata_missing'],
+  ['Stored tool result ownership denied', 'tool_result_ownership_denied'],
+  ['Tool result changed before admission', 'tool_result_changed_before_admission'],
+  ['Original pending approval required', 'pending_approval_missing'],
+  ['Original approval chat required', 'pending_approval_chat_denied'],
+]);
+
+/** Backend diagnostics expose only closed reason codes, never exception text or record data. */
+export function customerGuestConsoleDenialReason(error: unknown): string {
+  return error instanceof Error ? denialReasons.get(error.message) ?? 'scope_denied_unknown' : 'scope_denied_unknown';
+}
+
 /** Consolidated enrolled-customer boundary, before route handlers or metadata delivery.
  * Managed runtimes use their existing key-bound employee assignment; they never acquire
  * a fabricated customer enrollment, configured agent, cloud user, or workspace here.

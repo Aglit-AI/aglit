@@ -1,0 +1,13 @@
+# Pipeline execution and log contract
+
+The public read model is `PipelineDefinition`, `PipelineRun`, and `PipelineStepAttempt` in `packages/types/schema/public-api.openapi.yaml`. A pipeline is one configured native target; `agle:mobile-ios` and `agle:mobile-android` are separate pipelines grouped by their package. Each target cycle owns a native run UUID. Each command invocation owns a distinct attempt UUID. Source commit, ordered package scripts, command exit code, signal, and timestamps remain bound to that occurrence.
+
+An exit code of zero is a succeeded command. A known nonzero exit code is blocked. Missing historical exit codes remain null and never imply zero. Logs are referenced by the attempt UUID, not a filesystem path or an arbitrary URL. The authenticated backend verifies runner, target, run, attempt, and source before exposing text.
+
+`package-cd-report.cjs` is the shared dependency-free validator for separate version-one execution and log packets. Existing Package CD report fields and mutation protocols are unchanged. Execution packets contain at most 17 ordered steps and 128 recent attempts; `attemptsTruncated` explicitly records pruning. Log packets contain at most 256 chunks and 64 KiB of JSON, require redaction version one, and use sequences beginning at one. The initial read cursor is zero. Empty reads may retain the same cursor. Redaction is the writer's responsibility; the version marker alone is not a redactor.
+
+Run detail, reverse-created-time index, current pointer, and log keys are constructed by the shared key helpers. IDs only select records inside an already authenticated operator or fixed runner scope. Eglit ingestion remains restricted to its existing Windows target and step scope. No browser or caller can select a different credential scope by claiming a runner ID.
+
+The read model preserves missing and stale runner reports explicitly. Native run history uses saved native identities and the saved ordered step plan. The single package-scoped archived-history adapter exposes old saved jobs with their original opaque IDs, null or absent native evidence, and unavailable logs. It does not fabricate native run identities, replay old work, migrate history, or expose the global runner log. Archived pages use a bounded cursor even when filtering yields an empty page.
+
+Deploy readers before enabling scoped execution/log packet writers. A native command recorder may retain private execution state before public packet publishing is available. New packets do not extend the old report wire, so an older report reader continues to show status while the new reader is introduced.

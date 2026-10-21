@@ -1,14 +1,15 @@
 import { useEffect, useState } from 'react';
 
-import { API_BASE_URL } from '../config';
-import { customerInstallerDownloadUrl, customerReleaseUrl, readCustomerInstaller, type CustomerInstaller } from '../lib/customerInstaller';
 import { detectCustomerDownloadPlatform } from '../lib/customerPlatform';
+
+const HOST_RELEASE_REPOSITORY = 'Aglit-AI/host-app-release';
+const HOST_RELEASES_URL = `https://github.com/${HOST_RELEASE_REPOSITORY}/releases`;
 
 export const CUSTOMER_DOWNLOAD_SUPPORT_CAPTION = 'Only Available on Apple Silicon and Windows 11';
 
 export type CustomerDownloadState =
   | { kind: 'checking' | 'unsupported' | 'unavailable' | 'error' }
-  | { kind: 'ready'; installer: CustomerInstaller; url: string };
+  | { kind: 'ready'; platform: 'mac' | 'windows'; url: string; fileName: string };
 
 export function customerDownloadCaption(state: CustomerDownloadState): string | null {
   switch (state.kind) {
@@ -20,7 +21,7 @@ export function customerDownloadCaption(state: CustomerDownloadState): string | 
   }
 }
 
-/** Public release discovery never signs in or accepts an asset-provided URL. */
+/** Enable Download only when it points directly to a published native installer. */
 export function useCustomerDownload(): CustomerDownloadState {
   const [state, setState] = useState<CustomerDownloadState>({ kind: 'checking' });
   useEffect(() => {
@@ -45,36 +46,34 @@ export function useCustomerDownload(): CustomerDownloadState {
           return;
         }
         const target = platform === 'windows' ? 'windows' : 'mac';
-        const manifestName = target === 'windows' ? 'customer-installer-windows.json' : 'customer-installer.json';
-        const metadataResponse = await request(customerReleaseUrl(API_BASE_URL, undefined, undefined, target));
-        if (metadataResponse.status === 404) {
+        const response = await request(`https://api.github.com/repos/${HOST_RELEASE_REPOSITORY}/releases?per_page=20`);
+        if (response.status === 404) {
           if (active) setState({ kind: 'unavailable' });
           return;
         }
-        if (!metadataResponse.ok) throw new Error('Customer release unavailable');
-        const metadata: unknown = await metadataResponse.json();
-        if (!metadata || typeof metadata !== 'object' || Array.isArray(metadata)) {
-          if (active) setState({ kind: 'unavailable' });
+        if (!response.ok) throw new Error('Installer lookup unavailable');
+        const releases: unknown = await response.json();
+        if (!Array.isArray(releases) || releases.length > 20) throw new Error('Invalid installer lookup');
+        for (const release of releases) {
+          if (!release || typeof release !== 'object' || release.draft !== false || release.prerelease !== false ||
+              typeof release.tag_name !== 'string' || !/^v\d+\.\d+\.\d+$/.test(release.tag_name) ||
+              typeof release.published_at !== 'string' || !Number.isFinite(Date.parse(release.published_at)) || !Array.isArray(release.assets)) continue;
+          // The native publisher uploads this platform's receipt last.
+          const receiptName = `github-release-${target === 'windows' ? 'win' : 'mac'}.json`;
+          if (release.assets.filter((asset: unknown) => asset && typeof asset === 'object' &&
+            'name' in asset && asset.name === receiptName && 'state' in asset && asset.state === 'uploaded' &&
+            'size' in asset && Number.isSafeInteger(asset.size) && (asset.size as number) > 0 && (asset.size as number) <= 65536).length !== 1) continue;
+          const version = release.tag_name.slice(1);
+          const fileName = `Aglit.Customer-${version}-${target === 'windows' ? 'windows-x64.exe' : 'mac-arm64.dmg'}`;
+          const assets = release.assets.filter((asset: unknown) => asset && typeof asset === 'object' &&
+            'name' in asset && asset.name === fileName && 'state' in asset && asset.state === 'uploaded' &&
+            'size' in asset && Number.isSafeInteger(asset.size) && (asset.size as number) > 0);
+          if (assets.length !== 1) continue;
+          if (active) setState({ kind: 'ready', platform: target, fileName,
+            url: `${HOST_RELEASES_URL}/download/${release.tag_name}/${encodeURIComponent(fileName)}` });
           return;
         }
-        const release = metadata as { assets?: unknown; tagName?: unknown };
-        if (!Array.isArray(release.assets) || release.assets.length !== 2 ||
-            release.assets.filter(asset => asset && typeof asset === 'object' && asset.name === manifestName).length !== 1 ||
-            typeof release.tagName !== 'string' || !/^v\d+\.\d+\.\d+$/.test(release.tagName)) {
-          if (active) setState({ kind: 'unavailable' });
-          return;
-        }
-        const manifestResponse = await request(customerReleaseUrl(API_BASE_URL, manifestName, release.tagName, target));
-        if (manifestResponse.status === 404) {
-          if (active) setState({ kind: 'unavailable' });
-          return;
-        }
-        if (!manifestResponse.ok) throw new Error('Customer manifest unavailable');
-        const installer = readCustomerInstaller(await manifestResponse.json(), metadata, target);
-        if (active) setState(installer ? {
-          kind: 'ready', installer,
-          url: customerInstallerDownloadUrl(installer),
-        } : { kind: 'unavailable' });
+        if (active) setState({ kind: 'unavailable' });
       } catch {
         if (active) setState({ kind: 'error' });
       } finally {

@@ -336,13 +336,19 @@ function createDispatchJournal(stateDirectory) {
       const sourceFor=attemptId=>database.prepare('SELECT source_commit,at FROM events WHERE owner=? AND attempt_id=? AND kind=? LIMIT 1').get(owner,attemptId,kind);
       const admitted=sourceFor(id);
       if(admitted && admitted.source_commit!==(distinctSource?current.requested_source:failedSource))throw Error('Current target already admitted another source');
-      const predecessors=database.prepare('SELECT * FROM attempts WHERE owner=? AND rowid<(SELECT rowid FROM attempts WHERE id=?) ORDER BY rowid DESC LIMIT 17').all(owner,id);
+      const page=database.prepare('SELECT rowid AS history_sequence,* FROM attempts WHERE owner=? AND rowid<? ORDER BY rowid DESC LIMIT 64');
+      let cursor=database.prepare('SELECT rowid AS history_sequence FROM attempts WHERE id=?').get(id)?.history_sequence;
+      if(!Number.isSafeInteger(cursor)||cursor<1)throw Error('Original package history cursor required');
       const deferred=[];
       let before=Date.parse(current.created_at);
       if(!Number.isFinite(before))throw Error('Original package dispatch timestamp required');
-      for(const prior of predecessors){
+      for(;;){
+       const predecessors=page.all(owner,cursor);if(!predecessors.length)break;
+       for(const {history_sequence,...prior} of predecessors){
+        if(!Number.isSafeInteger(history_sequence)||history_sequence<1||history_sequence>=cursor||deferred.length>=1024)throw Error('Bounded original package history required');
+        cursor=history_sequence;
         const created=Date.parse(prior.created_at),finished=Date.parse(prior.finished_at),failed=Date.parse(failedAt);
-        if(unadmittedBusy(prior) && Number.isFinite(created) && Number.isFinite(finished) && created<=finished && finished<=before && deferred.length<16){deferred.push(prior.id);before=created;continue;}
+        if(unadmittedBusy(prior) && Number.isFinite(created) && Number.isFinite(finished) && created<=finished && finished<=before){if(created<failed)throw Error('Closed failed target predecessor unavailable');deferred.push(prior.id);before=created;continue;}
         if(prior.status!=='closed' || prior.exit_signal!==null || !Number.isFinite(created) || !Number.isFinite(finished) || created>finished || finished>before)throw Error('Previous package workflow requires native reconciliation');
         const source=sourceFor(prior.id);
         const matched=source ? source.source_commit===failedSource && Number.isFinite(Date.parse(source.at)) && created<=Date.parse(source.at) && Date.parse(source.at)<=failed : prior.source_commit===failedSource;
@@ -351,8 +357,10 @@ function createDispatchJournal(stateDirectory) {
         const metadataOnly=database.prepare("SELECT at FROM events WHERE owner=? AND attempt_id=? AND kind='workflow-metadata-only' LIMIT 1").get(owner,prior.id);
         const targetMetadataOnly=database.prepare('SELECT at FROM events WHERE owner=? AND attempt_id=? AND kind=? LIMIT 1').get(owner,prior.id,'target-metadata-only:'+targetId);
         const targetIdle=targetMetadataOnly && Number.isFinite(Date.parse(targetMetadataOnly.at)) && created<=Date.parse(targetMetadataOnly.at) && Date.parse(targetMetadataOnly.at)<=finished;
-        if(source || !(targetIdle || prior.source_commit===null && metadataOnly?.at===prior.finished_at) || deferred.length>=16)throw Error('Exact closed failed target predecessor required');
+        if(created<failed)throw Error('Closed failed target predecessor unavailable');
+        if(source || !(targetIdle || prior.source_commit===null && metadataOnly?.at===prior.finished_at))throw Error('Exact closed failed target predecessor required');
         deferred.push(prior.id);before=created;
+       }
       }
       throw Error('Closed failed target predecessor unavailable');
     },

@@ -1592,7 +1592,7 @@ export function createSessionAssetsRouter(
       path: '/read',
       method: 'POST',
       requireCSRF: false,
-      vmProxy: false,
+      executionScope: 'local-control',
       handler: async (req: Request, res: Response) => {
         if (config?.requireEncryptedRead &&
             (!getAuthenticatedRemoteChannel(req) || !(req as RemoteAccessRequest).authorizedAssetRead)) {
@@ -1624,21 +1624,21 @@ export function createSessionAssetsRouter(
       method: 'PUT',
       handler: createEmployeeSessionAssetUploadHandler(deps.storageManager),
       requireCSRF: false,
-      vmProxy: false,
+      executionScope: 'local-control',
     },
     {
       path: '/sessions/:sessionId/*assetPath',
       method: 'GET',
       handler: (_req, res) => res.status(410).json({ error: 'asset_url_retired' }),
       requireCSRF: false,
-      vmProxy: false,
+      executionScope: 'local-control',
     },
     {
       path: '/:agentId/:sessionId/*assetPath',
       method: 'GET',
       handler: (_req, res) => res.status(410).json({ error: 'asset_url_retired' }),
       requireCSRF: false,
-      vmProxy: false,
+      executionScope: 'local-control',
     },
   ]);
 

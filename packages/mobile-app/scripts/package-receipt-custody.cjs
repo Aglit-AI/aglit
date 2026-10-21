@@ -132,13 +132,15 @@ async function begin(options) {
   const inventory = fs.opendirSync(root); let entries = 0;
   try { while (inventory.readSync() !== null) need(++entries < 4096, 'Package operation evidence budget reached; reconcile original records'); }
   finally { inventory.closeSync(); }
+  const archiveOwner = platform === 'ios' && process.platform === 'darwin'
+    ? require('./package-output-retention.cjs').originalArchiveOwner() : null;
   const id = crypto.randomUUID(), capsule = path.join(root, id);
   if (process.platform === 'win32') windows().createExclusiveDirectory(capsule);
   else fs.mkdirSync(capsule, { mode: 0o700 });
   syncDirectory(root);
   if (previous) exclusive(path.join(capsule, 'previous-package-receipt.json'), previous.bytes);
   const file = path.join(capsule, 'operation.json');
-  let record = { version: process.platform === 'darwin' ? 2 : 1, ...(process.platform === 'darwin' ? { retentionPolicy: platform === 'ios' ? 'superseded-internal-ipa-v1' : null, nativeChildren: [] } : {}), id, action, platform, sourceRoot, source, marketingVersion: version, outputDirectory, artifact, stateFile, createdAt: new Date().toISOString(), owner: { pid: process.pid, parentPid: process.ppid, platform: process.platform }, previousReceiptSha256: previous?.sha256 || null, state: action === 'build' ? 'building' : 'uploading' };
+  let record = { version: process.platform === 'darwin' ? 2 : 1, ...(process.platform === 'darwin' ? { retentionPolicy: platform === 'ios' ? 'superseded-internal-ipa-v1' : null, nativeChildren: [] } : {}), ...(archiveOwner ? { copiedArchivePolicy: archiveOwner.policy, archiveNativeOwner: archiveOwner.owner } : {}), id, action, platform, sourceRoot, source, marketingVersion: version, outputDirectory, artifact, stateFile, createdAt: new Date().toISOString(), owner: { pid: process.pid, parentPid: process.ppid, platform: process.platform }, previousReceiptSha256: previous?.sha256 || null, state: action === 'build' ? 'building' : 'uploading' };
   exclusive(file, `${JSON.stringify(record)}\n`);
   let expected = read(file), closed = false, published = false;
   function update(fields) {

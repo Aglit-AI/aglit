@@ -48,10 +48,8 @@ import { getRemoteInfraConfig } from '../../config/remote-config';
 import { getFetch } from '../../utils/fetch';
 import { PathManager } from '../../utils/path-manager';
 import { selectDeployCanaryAgentFromManagedResources } from '../../utils/mcp-deploy-canary-policy';
-import {
-  getManagedResourcesSnapshot,
-  getManagedWorkspaceDeviceAssignments,
-} from '../workspace/workspace-service';
+import { getManagedResourcesSnapshot } from '../workspace/workspace-service';
+import { resolveKeyBoundEmployeeScope } from '../devices/employee-device-scope';
 import { isProviderCliCommand } from '../../utils/provider-cli-process';
 import { configureRemoteAccessServerTimeouts } from '../../utils/remote-access-server-timeouts';
 import { TryCloudflareTunnelProvider } from '../remote/tunnel-providers/try-cloudflare-tunnel-provider';
@@ -2980,7 +2978,14 @@ export class RuntimeGenerationSupervisor {
     if (!this.options.developmentEntryPath) await this.reapUntrackedAglitAppRoots('startup');
 
     if (this.options.autostartGeneration !== false && !this.getActiveGeneration()) {
-      await this.ensureActiveGeneration('startup');
+      if (this.options.developmentEntryPath) {
+        // The launcher owns the current immutable build. A retired checkout can
+        // remain the historical recovery seed after its executable is gone.
+        // Admit this explicit Dev build through the normal validated handoff.
+        await this.replaceDevelopmentGeneration(this.options.developmentEntryPath);
+      } else {
+        await this.ensureActiveGeneration('startup');
+      }
       if (this.options.developmentEntryPath && !this.getActiveGeneration()) {
         throw new Error('Development generation failed initial readiness');
       }
@@ -3075,7 +3080,9 @@ export class RuntimeGenerationSupervisor {
             if (!isCurrentOwner()) throw new Error('SDK reconciliation lost its healthy active generation owner');
           };
           await reconcileLocalSdkConfigForGeneration(active.id, active.appPath,
-            this.options.stableMainPort ?? this.stableRemotePort, assertCurrentOwner);
+            this.options.stableMainPort ?? this.stableRemotePort, assertCurrentOwner, {
+              developmentEntryPath: this.options.developmentEntryPath ? active.developmentEntryPath : undefined,
+            });
         })
         .catch(error => {
           console.warn('[DeploySupervisor] Active generation monitor failed:', error);
@@ -3830,7 +3837,10 @@ export class RuntimeGenerationSupervisor {
       publishLocalSdkConfigForGeneration(
         generation.id,
         generation.appPath,
-        this.options.stableMainPort ?? this.stableRemotePort
+        this.options.stableMainPort ?? this.stableRemotePort,
+        {
+          developmentEntryPath: this.options.developmentEntryPath ? generation.developmentEntryPath : undefined,
+        }
       );
     } catch (error) {
       console.warn(
@@ -3943,10 +3953,14 @@ export class RuntimeGenerationSupervisor {
     const runtimeRoot = productionRuntime?.root || (developmentEntryPath
       ? process.env.AGLIT_RUNTIME_ROOT || resolveRuntimeRootForAppPath(appPath)
       : resolveRuntimeRootForAppPath(appPath));
-    const bundledPackageResourcesRoot = resolveBundledPackageResourcesRootForAppPath(
-      appPath,
-      productionRuntime ? resolveRuntimeRootForAppPath(appPath) : runtimeRoot
-    );
+    const developmentPackageResourcesRoot = developmentEntryPath && this.options.developmentEntryPath
+      ? generationEnvironment.AGLIT_BUNDLED_PACKAGE_RESOURCES_ROOT?.trim() : undefined;
+    const bundledPackageResourcesRoot = developmentPackageResourcesRoot
+      ? path.resolve(developmentPackageResourcesRoot)
+      : resolveBundledPackageResourcesRootForAppPath(
+          appPath,
+          productionRuntime ? resolveRuntimeRootForAppPath(appPath) : runtimeRoot
+        );
     const externalEntry = productionRuntime?.root || developmentEntryPath;
     const args = externalEntry
       ? [executablePath, externalEntry]
@@ -4066,8 +4080,8 @@ export class RuntimeGenerationSupervisor {
         AGLIT_ALLOW_MULTIPLE_INSTANCES: '1',
         AGLIT_MANAGED_APP_PATH: appPath,
         AGLIT_RUNTIME_ROOT: runtimeRoot,
-        // Never inherit the supervisor's immutable-generation workspace path. Each child must
-        // resolve code-backed workspace agents/tasks from the same app bundle it is executing.
+        // Source Dev shares its explicit package root with the controller. Packaged children
+        // always resolve code-backed workspace resources from their own immutable bundle.
         AGLIT_BUNDLED_PACKAGE_RESOURCES_ROOT: bundledPackageResourcesRoot,
         AGLIT_RUNTIME_SUPERVISOR_HOST: this.host === '0.0.0.0' ? '127.0.0.1' : this.host,
         AGLIT_RUNTIME_SUPERVISOR_PORT: String(this.stableRemotePort),
@@ -5696,6 +5710,16 @@ if renameatx_np(AT_FDCWD, left, AT_FDCWD, right, RENAME_SWAP) != 0:
 
       const customerGuest = this.getCustomerGuestService();
       let verifiedOrdinaryDefault = false;
+      let managedScope: Awaited<ReturnType<typeof resolveKeyBoundEmployeeScope>> = null;
+      const assertManagedCanaryScope = async () => {
+        if (!managedScope) return;
+        const current = await resolveKeyBoundEmployeeScope(this.storageManager, managedScope.deviceId);
+        if (getManagedRemoteAccessDeviceId() !== managedScope.deviceId ||
+            !current || current.deviceId !== managedScope.deviceId ||
+            current.workspaceId !== managedScope.workspaceId || current.agentId !== managedScope.agentId) {
+          throw new Error('Managed canary employee selection changed during verification');
+        }
+      };
       if (customerGuest) {
         const selectedAgent = await customerGuest.resolveCanaryAgent();
         if (agentId && agentId !== selectedAgent) throw new Error('Customer canary agent differs from sealed installation selection');
@@ -5725,29 +5749,25 @@ if renameatx_np(AT_FDCWD, left, AT_FDCWD, right, RENAME_SWAP) != 0:
         // Code-owned workspace resources are authoritative. The canary is launched below with
         // an explicit read-only agent config, so it must not require a duplicate mutable agent
         // record merely to select a visible managed employee.
-        const snapshot = await getManagedResourcesSnapshot(this.storageManager);
         const localDeviceId = getManagedRemoteAccessDeviceId();
         if (!localDeviceId) {
           throw new Error('Managed device identity is required for deployment MCP verification');
         }
-        const workspaceIds = [...new Set(snapshot.agents.map(entry => entry.source.workspaceId))];
-        const assignments = (
-          await Promise.all(
-            workspaceIds.map(workspaceId =>
-              getManagedWorkspaceDeviceAssignments(this.storageManager, workspaceId)
-            )
-          )
-        ).flat();
-        const localAgentIds = new Set(
-          assignments
-            .filter(assignment => assignment.primaryLaptopDeviceId === localDeviceId)
-            .map(assignment => assignment.agentId)
+        const scope = await resolveKeyBoundEmployeeScope(this.storageManager, localDeviceId);
+        if (!scope) {
+          throw new Error('Unique key-bound employee is required for deployment MCP verification');
+        }
+        managedScope = scope;
+        const snapshot = await getManagedResourcesSnapshot(this.storageManager, { readOnly: true });
+        agentId = selectDeployCanaryAgentFromManagedResources(
+          snapshot.agents.filter(entry => entry.source.workspaceId === scope.workspaceId),
+          new Set([scope.agentId])
         );
-        agentId = selectDeployCanaryAgentFromManagedResources(snapshot.agents, localAgentIds);
         await assertTargetGeneration();
       }
       if (agentId === 'root-agent' && !verifiedOrdinaryDefault)
         throw new Error('Deployment verification cannot use root agent');
+      await assertManagedCanaryScope();
 
       const child = spawn(
         nodePath,
@@ -5899,6 +5919,7 @@ if renameatx_np(AT_FDCWD, left, AT_FDCWD, right, RENAME_SWAP) != 0:
           );
         }
         await assertTargetGeneration();
+        await assertManagedCanaryScope();
         if (customerGuest && await customerGuest.resolveCanaryAgent() !== agentId) {
           throw new Error('Customer canary installation selection changed during verification');
         }
@@ -8494,25 +8515,8 @@ if renameatx_np(AT_FDCWD, left, AT_FDCWD, right, RENAME_SWAP) != 0:
         generation.status = 'stopped';
         generation.stoppedAt = now();
         generation.requiresReplacementWebRtcPeer = false;
-        if (
-          generation.developmentEntryPath &&
-          this.options.developmentEntryPath &&
-          generation.developmentEntryPath !== this.options.developmentEntryPath &&
-          generation.developmentEntryPath !== this.options.developmentControllerEntryPath
-        ) {
-          const buildRoot = path.resolve(
-            path.dirname(this.options.developmentEntryPath),
-            '../../..'
-          );
-          const generationRoot = path.resolve(
-            path.dirname(generation.developmentEntryPath),
-            '../..'
-          );
-          const relativeRoot = path.relative(buildRoot, generationRoot);
-          if (relativeRoot && !relativeRoot.startsWith('..') && !path.isAbsolute(relativeRoot)) {
-            await removePathRecursive(generationRoot);
-          }
-        }
+        // The resource-aware Dev pruner owns compiler output collection. A retired
+        // process's build can still supply the active runtime's emulation resources.
         for (const [key, generationId] of Object.entries(this.state.sessionPins)) {
           if (generationId === generation.id) {
             delete this.state.sessionPins[key];

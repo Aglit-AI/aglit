@@ -112,15 +112,11 @@ codesign -dv --verbose=4 ../../release/mac-arm64/Aglit\ AI.app
 spctl -a -vv -t install ../../release/mac-arm64/Aglit\ AI.app
 ```
 
-## CI/CD Setup
+## Release signing
 
-For GitHub Actions, add these secrets:
-
-- `APPLE_ID`
-- `APPLE_APP_SPECIFIC_PASSWORD`
-- `APPLE_TEAM_ID`
-- `CSC_LINK` (base64 encoded .p12 certificate)
-- `CSC_KEY_PASSWORD` (certificate password)
+The original native Pipeline builder uses its protected signing configuration.
+Package `pnpm run build` and `pnpm run deploy` commands own signing and publication;
+keep credentials on that builder and preserve its existing signing prerequisites.
 
 ## Important Files
 

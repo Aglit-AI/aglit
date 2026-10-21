@@ -1,6 +1,7 @@
 # Fast GitHub installer releases
 
-Both packages use one `package-github-release.yml` workflow. The public
+Both packages build, inspect and publish through their original native Pipelines.
+GitHub stores verified release assets; it does not run release jobs. The public
 `Aglit-AI/host-app-release` repository contains host installers; the public
 `Aglit-AI/desktop-app-release` repository contains desktop runtime installers.
 The separate canary repositories are `Aglit-AI/host-app-release-canary` and
@@ -10,20 +11,18 @@ a single `v<version>` release with Mac and Windows assets. The
 installed host manages VM setup while desktop code runs inside the VM.
 
 ```sh
-pnpm --filter @aglit-ai/host-app release:github --platform mac
-pnpm --filter @aglit-ai/desktop-app release:github --platform mac
-
 # Package CD reuses one build across canary and stable publication.
 pnpm --filter @aglit-ai/desktop-app run build
 pnpm --filter @aglit-ai/desktop-app run deploy:canary
 pnpm --filter @aglit-ai/desktop-app run deploy
 ```
 
-Use `--platform win` on the native Windows builder. These targets build from a clean
-committed source on master, inspect native artifacts locally before their first
-upload, and dispatch the shared promotion workflow. An already-built candidate can
-supply `--release-dir <absolute-directory> --source <exact-commit>`. Source version
-must match the selected package manifest. The original native signing and fresh
+The same package commands run on the original Windows builder. They build from
+clean committed source on master and inspect native artifacts before publication.
+The package-owned `release:github` helper accepts already-built native assets with
+`--mode deploy --platform mac|win --release-dir <absolute-directory>` plus
+`--source <exact-commit> --version <saved-version>`. Source and version must match
+the saved artifact receipt and the authored continuous-version policy. The original native signing and fresh
 customer setup prerequisites still apply; the target does not invent a factory
 catalog, signing identity, credential, or acceptance receipt.
 
@@ -55,8 +54,8 @@ that setting the existing R2 customer channel remains selected. Both retain
 and updater manifest formats. VM runtime changes do not require a host rebuild.
 
 Each platform has exactly five assets: installer, update payload, blockmap,
-updater YAML and `github-release-mac.json` or `github-release-win.json`. The shared
-workflow serializes promotion by app. The first OS publishes the version; the
+updater YAML and `github-release-mac.json` or `github-release-win.json`. The native
+publication owner serializes writes by package and channel. The first OS publishes the version; the
 second appends only its five distinct files without clobbering the first OS.
 Its receipt is uploaded last. Readers select a complete platform independently
 and retain its previous complete version while the other platform publishes.
@@ -66,7 +65,7 @@ for inspection; the publisher does not replace or automatically replay it.
 Ordinary Host and Desktop checks use one fixed public URL per OS:
 `releases/download/updates-mac/github-release-mac.json` or
 `releases/download/updates-win/github-release-win.json`. There is no REST discovery
-fallback. After exact public version readback, the serialized promotion workflow
+fallback. After exact public version readback, the native publication owner
 updates only that platform's pointer release. Its sole asset is the unchanged
 closed inspection receipt, read back with a 64 KiB limit and exact size/SHA-256
 verification. Pointer releases use `--latest=false`; GitHub's global latest release
@@ -129,9 +128,9 @@ Both payload source and the local release tooling must be clean reviewed source
 on master before even a draft upload; an older payload cannot select an
 unreviewed local privacy policy.
 
-The workflow checks the draft's exact asset inventory, downloads and independently
-inspects the real bytes, verifies source ancestry/version and generated updater
-hashes and rechecks that the remote draft is unchanged. An existing version accepts
+The native publisher inspects the exact staged bytes, verifies source ancestry,
+version and generated updater hashes, and rechecks native artifact custody and
+public release metadata. An existing version accepts
 only the missing platform when the other platform has exactly its five assets;
 existing platform assets are never replaced. Publication uses fixed release notes.
 Its token is never passed to the archive inspector or native subprocesses. Both
@@ -157,9 +156,9 @@ never infer its signing time from file mtimes. Report unavailable phases honestl
 
 Package `deploy:canary` publishes the same saved build to its `-release-canary`
 repository. Default `deploy` publishes it to stable. Both wrappers and the shared
-publisher accept `--channel canary|stable`, with stable as the default. Candidate
-prefixes bind the unchanged publication workflow to the selected channel; it
-cannot turn a canary candidate into a stable write. Public receipts, updater YAML
+publisher accept `--channel canary|stable`, with stable as the default. Publication
+metadata binds the native publication input to the selected channel; it
+cannot turn a canary publication into a stable write. Public receipts, updater YAML
 and installer hashes stay identical across channels. See
 [the serial package release contract](../../scripts/deploy/package-cd-public-releases.md).
 

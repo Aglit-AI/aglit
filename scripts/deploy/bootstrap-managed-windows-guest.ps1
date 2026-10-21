@@ -752,11 +752,11 @@ if ($DevelopmentToolchainOnly) {
         $settingsPath = Join-Path $candidateData 'system-settings.json'
         if (Test-Path -LiteralPath $settingsPath) {
           $existingSettings = (Get-Content -LiteralPath $settingsPath -Raw | ConvertFrom-Json).settings
-          if ($existingSettings.remoteAccessDeviceId -ne $candidateDeviceId -or $existingSettings.enableAnywhereAccess -ne $false -or $existingSettings.runInVirtualMachine -ne $true) {
+          if ($existingSettings.remoteAccessDeviceId -ne $candidateDeviceId -or $existingSettings.enableAnywhereAccess -ne $false) {
             throw 'Existing candidate settings do not match isolated managed-device scope; preserve them and coordinate.'
           }
         } else {
-          $candidateSettingsJson = @{ settings = @{ runInVirtualMachine = $true; remoteAccessDeviceId = $candidateDeviceId; remoteAccessDeviceName = $device.deviceName; enableAnywhereAccess = $false } } | ConvertTo-Json -Depth 5
+          $candidateSettingsJson = @{ settings = @{ remoteAccessDeviceId = $candidateDeviceId; remoteAccessDeviceName = $device.deviceName; enableAnywhereAccess = $false } } | ConvertTo-Json -Depth 5
           [IO.File]::WriteAllText($settingsPath, $candidateSettingsJson, (New-Object Text.UTF8Encoding($false)))
         }
         function Quote-CandidatePowerShell([string]$Value) { return "'" + $Value.Replace("'", "''") + "'" }

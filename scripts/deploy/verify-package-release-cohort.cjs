@@ -27,7 +27,7 @@ function admitPublic(packageName,built,value){
  need(JSON.stringify(receipt.assets.map(({name,size,sha256})=>({name,size,sha256})))===JSON.stringify(built.assets),'Published package bytes differ from saved build');
  return receipt;
 }
-function readPublicMacZip(built,receipt,packageName,reader){
+function readPublicMacZipInput(built,receipt,packageName,reader){
  need(receipt.package===packageName&&receipt.platform==='mac'&&typeof built.directory==='string'&&path.isAbsolute(built.directory),'Actual public Mac package artifact required');
  const asset=receipt.assets.find(row=>row.name.endsWith('.zip'));
  need(asset&&built.assets.some(row=>row.name===asset.name&&row.size===asset.size&&row.sha256===asset.sha256),'Exact inspected public ZIP required');
@@ -47,6 +47,13 @@ function readPublicMacZip(built,receipt,packageName,reader){
   need(stamp(fs.fstatSync(fd))===stamp(stat)&&stamp(fs.lstatSync(file))===stamp(stat)&&fs.realpathSync(file)===file,'Public ZIP changed during identity inspection');
   return {asset,bytes};
  }finally{fs.closeSync(fd);}
+}
+function readPublicMacZip(built,receipt,packageName,reader){
+ const name=receipt.assets.find(row=>row.name.endsWith('.zip'))?.name;
+ if(process.platform==='darwin'&&typeof built?.directory==='string'&&path.isAbsolute(built.directory)&&typeof name==='string'&&path.basename(name)===name&&fs.existsSync(path.join(path.dirname(built.directory),'allocation-owner.json'))) {
+  return require('./package-output-use.cjs').withReadSync(path.join(built.directory,name),'public-cohort-zip-input',()=>readPublicMacZipInput(built,receipt,packageName,reader));
+ }
+ return readPublicMacZipInput(built,receipt,packageName,reader);
 }
 function publicBuildIdentity(built,receipt){
  const {asset,bytes}=readPublicMacZip(built,receipt,'desktop-app','read-public-release-build-info.py');

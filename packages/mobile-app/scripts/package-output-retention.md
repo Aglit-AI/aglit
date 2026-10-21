@@ -9,13 +9,49 @@ and selected build identity remain unchanged.
 
 Admission preserves the canonical 10,000,000,000-byte free-space reserve plus a
 1,000,000,000-byte minimum allowance for new output. Each platform has a conservative
-24 GiB logical output budget and fewer than 64 top-level output directories; accounting
-includes legacy output, is limited to 100,000 entries / 30 seconds, and never follows
-links. Logical bytes are not APFS private allocation or recovered free space. This
+24 GiB logical output budget and fewer than 64 live or unknown output slots.
+iOS accounting also includes every original iOS operation capsule: full witnesses,
+journals and payload held by an interrupted native claim. Recorded producers whose
+output has not appeared yet still consume a live slot. Accounting includes legacy
+output, is limited to 100,000 entries / 30 seconds, and never follows links. Logical bytes are not APFS private allocation or recovered free space. This
 is an additional admission bound, not a prediction of the full compiler's disk use.
 The normal Pipeline physical-host admission and its continuous capacity guard remain
 necessary. At the measured 11.8 GB iOS / 1.43 GB Android footprint, the pool budgets
 admit existing data; the actual free-space reserve can still defer a build.
+
+New iOS producers record their native PID occurrence before starting the build.
+After the exact successful built receipt is published and all original recorded
+command groups close, `ios-copied-archive-custody.py seal` captures the successful
+`AglitAI.xcarchive` from that same original producer. Its private witness binds the
+original operation/receipt bytes, source provenance, complete held native tree,
+volume UUID, full inode birth, ACL/xattrs and file hashes. The held IPA's SHA-256
+and native bundle identifier, marketing version and build number must agree with
+the copied archive. Boot-local filesystem device numbers and private allocation
+are observations, not permanent identity. Historical descendant closure stays
+**false**. An old checkout disappearing or advancing does not establish closure.
+
+A deferred capture logs preserved custody after the known successful build; it
+cannot turn that successful outcome into a failure or duplicate upload. The helper
+accepts `owner`, `seal` and bounded read-only `account` actions. Archive retirement
+is pending a separately qualified generic current/captured/queued/delta reader
+projection plus the mobile Store policy. The helper has no retirement command.
+Failed signed fallback archives require their own exact creation-time producer
+record; a later filename scan cannot adopt them.
+
+Admission separately bounds 4096 platform roots. Only small source-known iOS audit
+content (at most 128 entries / 8 MiB per root), with an original new producer's
+compact seal, exact receipts and fresh original native owner-occurrence
+observations, can stop consuming a live slot. Active, building, pending, unknown, changed or legacy roots remain live.
+All audit bytes still count in the 24 GiB budget. A single bounded Python `account`
+request verifies original new producer IDs and exact already-completed native
+claim/member journals without reopening retired source names. Python compares full
+native integers losslessly, including values above JavaScript's safe range, then
+returns compact string hashes/IDs. Mutated or interrupted ledgers stay live. An
+unavailable/malformed bookkeeping response marks every output live and is reported
+in `bookkeepingState`; the independent byte and actual free-space limits still apply.
+Each producer/owner ID array is limited to 4096 IDs, with 512 KiB of closed input,
+256 MiB of control
+observations and 25 seconds. This accounting does not delete or reselect anything.
 
 Retention is a separate policy for new v2 iOS package operations. It can unlink
 only one superseded `AglitAI.ipa` per pass, after all of these checks:
@@ -77,3 +113,11 @@ original intent, it records that absence without another unlink, upload or selec
 change, and claims **zero** newly recovered bytes. Changed/unknown inode, source,
 records, pins, volume, owner or incomplete intent remains protected. Reconciliation
 never uses a boot-local filesystem device number as persistent authority.
+
+Historical bookkeeping compares PID, UID and native start seconds/microseconds for
+every related original build/upload owner. An unrelated process reusing that PID
+does not keep completed metadata live; the same original process or an unknown
+observation does. Recorded successful closed command groups are verified through
+the original sealed snapshot, without probing unrelated reused numeric PGIDs.
+Immediate original archive capture still requires actual command-group absence.
+These observations only affect bounded accounting, never deletion authority.

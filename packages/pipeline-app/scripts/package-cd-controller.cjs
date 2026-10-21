@@ -149,12 +149,21 @@ function ancestor(repo, previous, next) {
   if (!sha.test(previous || '') || !sha.test(next || '')) throw Error('Exact controller ancestry required');
   git(repo.directory, ['merge-base', '--is-ancestor', previous, next]);
 }
+// Read-only compatibility for generations prepared by the exact expanded-profile
+// controller. New preparation still writes only closureHash()'s current profile.
+function historicalGenerationClosure(repo, record) {
+  if (git(repo.directory, ['rev-parse', record.sourceCommit + ':packages/pipeline-app/scripts/package-cd-controller.cjs']) !== '9c857e5975e718a1dc961f1778c741b37fb948f4') return false;
+  return digest(git(repo.directory, ['ls-tree', '-r', '--full-tree', record.sourceCommit, '--', ...closure,
+    'packages/pipeline-app/src/package-publication.cjs', 'packages/pipeline-app/src/package-publication.d.cts',
+    'packages/pipeline-app/src/package-publication.schema.json'])) === record.closureSha256;
+}
 function generation(record, pool, repo) {
   if (!record || record.version !== 1 || !uuid.test(record.id || '') || !sha.test(record.sourceCommit || '') || !/^[a-f0-9]{64}$/.test(record.closureSha256 || '') ||
       record.directory !== path.join(pool, 'generations', record.id, 'source') || record.repository !== repo.directory || record.common !== repo.common) throw Error('Selected controller generation binding unavailable');
   directory(path.dirname(record.directory)); directory(record.directory, false);
   if (git(record.directory, ['rev-parse', 'HEAD']) !== record.sourceCommit || git(record.directory, ['rev-parse', '--path-format=absolute', '--git-common-dir']) !== repo.common ||
-      git(record.directory, ['status', '--porcelain', '--untracked-files=normal']) || closureHash(repo, record.sourceCommit) !== record.closureSha256) throw Error('Selected controller source changed');
+      git(record.directory, ['status', '--porcelain', '--untracked-files=normal']) ||
+      closureHash(repo, record.sourceCommit) !== record.closureSha256 && !historicalGenerationClosure(repo, record)) throw Error('Selected controller source changed');
   return record;
 }
 function assertLauncher(record, pool) {
@@ -228,15 +237,21 @@ async function prepareCommand(requestFile) {
       record.repository !== repo.directory || record.common !== repo.common || record.launcherBirth !== birth(record.launcherPid) || !Number.isSafeInteger(record.createdAt) || record.createdAt > Date.now()) throw Error('Original controller preparation binding required');
   failureContext={home,record};
   step = 'native-lease';
-  const owner = JSON.parse(bytes(path.join(globalRoot, 'build.lease/owner.json'), 16384, false)), ownerPid = Number(process.env.AGLIT_HEAVY_DEPLOY_LEASE_OWNER_PID);
-  if (process.env.AGLIT_HEAVY_DEPLOY_LOCK_ROOT !== globalRoot || ownerPid !== process.ppid || owner.pid !== ownerPid || owner.label !== 'package-cd-controller-update' ||
+  const leaseRoot = process.env.AGLIT_HEAVY_DEPLOY_LOCK_ROOT, invocations = path.join(globalRoot, 'build-invocations');
+  if (leaseRoot !== globalRoot && (typeof leaseRoot !== 'string' || !path.isAbsolute(leaseRoot) || path.resolve(leaseRoot) !== leaseRoot ||
+      path.dirname(leaseRoot) !== invocations || !uuid.test(path.basename(leaseRoot)))) throw Error('Actual original controller preparation lease required');
+  directory(globalRoot, false);
+  if (leaseRoot !== globalRoot) { directory(invocations, false); directory(leaseRoot, false); }
+  directory(path.join(leaseRoot, 'build.lease'), false);
+  const owner = JSON.parse(bytes(path.join(leaseRoot, 'build.lease/owner.json'), 16384, false)), ownerPid = Number(process.env.AGLIT_HEAVY_DEPLOY_LEASE_OWNER_PID);
+  if (ownerPid !== process.ppid || owner.pid !== ownerPid || owner.label !== 'package-cd-controller-update' ||
       owner.family !== 'build' || owner.hostname !== os.hostname() || owner.cwd !== root || !Number.isFinite(Date.parse(owner.startedAt)) || Date.parse(owner.startedAt) < record.createdAt) throw Error('Actual original controller preparation lease required');
   const parent = execFileSync('/bin/ps', ['-p', String(ownerPid), '-o', 'ppid='], { encoding: 'utf8', timeout: 5000, maxBuffer: 1024 }).trim();
   if (parent !== String(record.launcherPid)) throw Error('Actual launcher ancestor required');
   const probe = lock(path.join(pool, 'launcher.sqlite'), true);
   if (probe) { probe.close(); throw Error('Original launcher lease unavailable'); }
   const capacity = storage.configuration(config.targets[0].directory, config.stateDirectory);
-  // Fetch only this observed integrated commit, under the real global lease and
+  // Fetch only this observed integrated commit, under its actual native lease and
   // the same native capacity/watch protocol as every package command.
   step = 'git-fetch';
   await storage.run('git', ['-c', 'core.commitGraph=false', 'fetch', '--no-tags', '--no-auto-maintenance', '--no-recurse-submodules', 'origin', record.sourceCommit], { cwd: repo.directory, stdio: 'ignore', shell: false, env: gitEnv() }, capacity);

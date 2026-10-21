@@ -578,8 +578,8 @@ function bumpVersion(type = 'patch') {
   return newVersion;
 }
 
-function getCurrentVersionCode() {
-  if (process.env.ORG_GRADLE_PROJECT_ANDROID_VERSION_CODE !== undefined) {
+function getCurrentVersionCode(authored=false) {
+  if (!authored && process.env.ORG_GRADLE_PROJECT_ANDROID_VERSION_CODE !== undefined) {
     return androidVersionCode(process.env.ORG_GRADLE_PROJECT_ANDROID_VERSION_CODE);
   }
   const buildGradle = fs.readFileSync(BUILD_GRADLE_PATH, 'utf8');
@@ -1224,11 +1224,11 @@ Version Types:
 Options:
   --dry-run, -n      - Show what would happen without making changes
   --qa-debug-signing - Bundled local QA APK signed to update an existing debug app; requires --apk --build-only --skip-git --no-bump
-  --build-only       - Build without submitting to Google Play
+  --build-only       - Build without upload, version bump or Git commit/push
   --submit-only      - Submit latest build without rebuilding
   --apk              - Build APK instead of AAB (for direct install)
   --no-bump          - Skip version bump (use current version)
-  --fresh-version-code - Package build only: reserve a Play-checked code without editing tracked versions; requires the native lease
+  --fresh-version-code - Admitted Package CD build only: reserve a Play-checked code without editing tracked versions; requires the native lease
   --no-version-bump  - Keep current app version but still increment Android versionCode
   --skip-clean       - Skip Gradle clean step
   --skip-git         - Skip git commit/tag/push
@@ -1303,14 +1303,16 @@ async function main() {
   const buildOnly = args.includes('--build-only');
   const submitOnly = args.includes('--submit-only');
   const buildAPKFlag = args.includes('--apk');
-  const skipVersionBump = args.includes('--no-bump');
+  const skipVersionBump = buildOnly || args.includes('--no-bump');
   const skipMarketingVersionBump = args.includes('--no-version-bump');
   const skipClean = args.includes('--skip-clean');
-  const skipGit = args.includes('--skip-git');
+  const skipGit = buildOnly || args.includes('--skip-git');
   const freshVersionCode = args.includes('--fresh-version-code');
   if (freshVersionCode && (!buildOnly || !skipVersionBump || !skipGit || submitOnly || buildAPKFlag || qaDebugSigning)) {
     throw new Error('--fresh-version-code requires --build-only --no-bump --skip-git for a release AAB');
   }
+  if(freshVersionCode && (!/^[a-f0-9]{40}$/.test(process.env.AGLIT_PACKAGE_CD_SOURCE_COMMIT||'') || execFileSync('git',['rev-parse','HEAD'],{cwd:repoRoot,encoding:'utf8',timeout:5000,maxBuffer:65536}).trim()!==process.env.AGLIT_PACKAGE_CD_SOURCE_COMMIT))throw new Error('Fresh Android version codes require the exact admitted Package CD release source');
+  if(buildOnly && process.env.AGLIT_PACKAGE_CD_SOURCE_COMMIT!==undefined && !freshVersionCode)throw new Error('Mobile CD build requires a fresh native Android release identity');
   const consoleAutomation = !args.includes('--no-console-automation');
   const sendForReview =
     args.includes('--send-for-review') || process.env.GOOGLE_PLAY_SEND_FOR_REVIEW === '1';
@@ -1434,7 +1436,7 @@ async function main() {
 
     if (isDryRun) {
       const currentVersion = getCurrentVersion();
-      const currentCode = getCurrentVersionCode();
+      const currentCode = getCurrentVersionCode(buildOnly&&!freshVersionCode);
       log(`Current version: ${currentVersion} (code ${currentCode})`);
       if (freshVersionCode) log('Would inspect Play and reserve a fresh versionCode while preserving tracked version metadata');
 
@@ -1472,7 +1474,7 @@ async function main() {
 
     // 1. Bump version and version code (unless submit-only or skipVersionBump)
     let newVersion = getCurrentVersion();
-    let newVersionCode = packageProductionReceipt ? null : getCurrentVersionCode();
+    let newVersionCode = packageProductionReceipt ? null : getCurrentVersionCode(buildOnly&&!freshVersionCode);
     if (!submitOnly && !skipVersionBump) {
       if (!skipMarketingVersionBump) {
         newVersion = bumpVersion(versionType);
@@ -1484,6 +1486,10 @@ async function main() {
       newVersionCode = await reserveFreshVersionCode();
       process.env.ORG_GRADLE_PROJECT_ANDROID_VERSION_CODE = String(newVersionCode);
       if((process.env.AGLIT_PACKAGE_CD_SOURCE_COMMIT!==undefined||process.env.AGLIT_MOBILE_PACKAGE_SOURCE_COMMIT!==undefined))process.env.ORG_GRADLE_PROJECT_ANDROID_VERSION_NAME=newVersion;
+    }
+    if(buildOnly&&!freshVersionCode){
+      process.env.ORG_GRADLE_PROJECT_ANDROID_VERSION_CODE=String(newVersionCode);
+      process.env.ORG_GRADLE_PROJECT_ANDROID_VERSION_NAME=newVersion;
     }
 
     // 2. Build (unless submit-only)
@@ -1497,7 +1503,7 @@ async function main() {
       const expoIdentity=preserveCdExpoIdentity(newVersion,newVersionCode);
       try{artifactPath = buildAPKFlag ? buildAPK({ qaDebugSigning }) : buildAAB();}
       finally{expoIdentity.restore();}
-      if(freshVersionCode){
+      if(freshVersionCode||buildOnly&&!buildAPKFlag){
         const identity=require('./android-package-identity.cjs').readAndroidIdentity(artifactPath);
         if(identity.version!==newVersion||Number(identity.build)!==newVersionCode)throw new Error('Built AAB differs from its admitted native version');
       }

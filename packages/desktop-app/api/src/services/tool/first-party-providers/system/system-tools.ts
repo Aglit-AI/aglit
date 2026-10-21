@@ -1,4 +1,5 @@
 import { replaceJsonFileDurably } from '../../../agent/native-mcp-durable-json';
+import { MAX_DURABLE_JSON_BYTES } from '../../../agent/native-mcp-durable-json-limits';
 ﻿/**
  * System Tools Provider
  * Provides core system functionality for agent operations
@@ -4274,8 +4275,7 @@ export class SystemToolsProvider {
 
     const latestMatch = matchingPaths.sort((a, b) => b.mtimeMs - a.mtimeMs)[0];
     const toolUseFilePath = latestMatch.filePath;
-    const MAX_TOOL_RESULT_READ_BYTES = 4 * 1024 * 1024;
-    if (latestMatch.size > MAX_TOOL_RESULT_READ_BYTES) {
+    if (latestMatch.size > MAX_DURABLE_JSON_BYTES) {
       const resultPayload = {
         action: 'view_tool_result',
         status: 'failed',
@@ -4285,7 +4285,7 @@ export class SystemToolsProvider {
         isError: true,
         oversized: true,
         sizeBytes: latestMatch.size,
-        maxReadableBytes: MAX_TOOL_RESULT_READ_BYTES,
+        maxReadableBytes: MAX_DURABLE_JSON_BYTES,
         error:
           'The persisted tool result is too large to load safely. Re-run the originating read with explicit limits or inspect a bounded artifact range.',
       };

@@ -46,17 +46,6 @@ const packageSummaries:Record<string,string>={
   'host-app':'The native controller that sets up, displays and maintains the local virtual computer.',
 };
 
-/** Closed shell paths only; API and authorization routes keep their namespace. */
-function nativeReleasePlan(name: string): PipelinePageRoute['nativeRelease'] {
-  if (name !== desktopPackage && name !== hostPackage) return undefined;
-  const repository = 'https://github.com/Aglit-AI/' + packageName(name) + '-release';
-  return { platforms: ['Mac', 'Windows'], canaryUrl: repository + '-canary', productionUrl: repository, stages: [
-    { id: 'canary', label: 'Canary release', description: 'Publish the built packages to the canary GitHub repository.' },
-    { id: 'verify-canary', label: 'Aglit team workflows', description: 'Verify the Aglit team received the update and its runtime and tools work.' },
-    { id: 'default', label: 'Production release', description: 'Publish the verified packages to the production GitHub repository.' },
-    { id: 'verify-production', label: 'Production workflows', description: 'Verify production demo devices received the update and run successfully.' },
-  ] };
-}
 /** Hosted IDs identify package verification stages; retired device workflows remain display metadata. */
 export function pipelineWorkflowDefinitions(name: string) {
   if ([publicApiPackage, pipelinePackage, teamPackage, webPackage, modelProxyPackage].some(value => packageName(value) === name)) {
@@ -68,11 +57,13 @@ export function pipelineWorkflowDefinitions(name: string) {
   if (name === 'mobile-app') selected.push({id:'app-store-review',name:'Check App Store approval'},{id:'google-play-review',name:'Check Google Play approval'});
   return selected;
 }
-const mobileRelease: NonNullable<PipelinePageRoute['mobileRelease']> = {platforms:[
-  {id:'ios',name:'iOS',stagingStage:'testflight',productionStage:'production',stagingResource:'testflight',productionResource:'app-store'},
-  {id:'android',name:'Android',stagingStage:'internal',productionStage:'production',stagingResource:'android-internal',productionResource:'google-play'},
-]};
-export const pipelinePageRoutes: PipelinePageRoute[]=pipelineFlows.flatMap(flow=>(flow.packages??[]).map((pkg,index)=>{const name=pkg.pageName??packageName(pkg.packageName),releasePackageName=pkg.deploymentTarget?pkg.packageName:flow.packages?.[0]?.packageName;return {name,description:packageSummaries[name]??'',releasePackageName,nativeRelease:nativeReleasePlan(releasePackageName??''),...(name==='mobile-app'?{mobileRelease}:{}),workflowDefinitions:pipelineWorkflowDefinitions(name),...(![desktopPackage,hostPackage].includes(pkg.packageName)?{releaseResources:flow.resources.map(({id,name,stage,provider,integration,url})=>({id,name,stage,provider,integration,...(id==='testflight'?{deployStage:'testflight'}:id==='android-internal'?{deployStage:'internal'}:id==='app-store'||id==='google-play'?{deployStage:'production'}:flow.id!=='mobile'&&stage==='production'?{deployStage:'default'}:{}),...(url?{url}:{})}))}:{}),path:'/'+name,aliases:[...(index===0&&flow.id!==name?['/'+flow.id]:[]),...(name===packageName(hostPackage)?['/downloads']:[])]};}));
+/** Page metadata groups execution packages without exposing retired release models. */
+export const pipelinePageRoutes: PipelinePageRoute[] = pipelineFlows.flatMap(flow => (flow.packages ?? []).map((pkg, index) => {
+  const name = pkg.pageName ?? packageName(pkg.packageName);
+  return { name, description: packageSummaries[name] ?? '',
+    packageName: pkg.deploymentTarget ? pkg.packageName : flow.packages?.[0]?.packageName,
+    path: '/' + name, aliases: [...(index === 0 && flow.id !== name ? ['/' + flow.id] : []), ...(name === packageName(hostPackage) ? ['/downloads'] : [])] };
+}));
 export function canonicalPipelinePagePath(path:string):string|null {
   if(path==='/'||path==='/pipeline')return '/';
   const normalized=path.endsWith('/')?path.slice(0,-1):path;

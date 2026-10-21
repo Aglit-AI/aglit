@@ -1,0 +1,109 @@
+'use strict';
+// Read-only policy admission. No producer, credential, signature or public-write authority.
+const fs = require('node:fs');
+const path = require('node:path');
+const files = require('./package-receipt-files.cjs');
+const { fields, assetNames } = require('./github-package-contract.cjs');
+const { validateBuild } = require('./package-build-receipt.cjs');
+const schema = require('./package-windows-publication-acceptance.schema.json');
+const { need } = files;
+const denied = 'Exact private Windows publication acceptance required';
+const directoryStamp = stat => [stat.dev, stat.ino, stat.uid, stat.gid, stat.mode].map(String).join(':');
+const sameAssets = (left, right) => left.length === right.length && left.every((row, i) =>
+  row.name === right[i].name && row.size === right[i].size && row.sha256 === right[i].sha256);
+
+function parsePrivateJson(bytes) {
+  const text = bytes.toString('utf8');
+  need(Buffer.from(text).equals(bytes), denied);
+  const value = JSON.parse(text);
+  // JSON.parse discards duplicate keys. Reject them before interpreting a policy
+  // record or build receipt, including escaped spellings and nested asset rows.
+  const tokens = text.match(/"(?:[^"\\]|\\.)*"|[{}\[\]:,]/g) || [];
+  const stack = [];
+  for (const token of tokens) {
+    if (token === '{') stack.push({ object: true, nextKey: true, keys: new Set() });
+    else if (token === '[') stack.push({ object: false });
+    else if (token === '}' || token === ']') stack.pop();
+    else if (token === ',') { if (stack.at(-1)?.object) stack.at(-1).nextKey = true; }
+    else if (token.startsWith('"') && stack.at(-1)?.object && stack.at(-1).nextKey) {
+      const owner = stack.at(-1), key = JSON.parse(token);
+      need(!owner.keys.has(key), denied); owner.keys.add(key); owner.nextKey = false;
+    }
+  }
+  return value;
+}
+
+function privateSnapshot(file, held) {
+  const original = files.read(file);
+  need(original, denied);
+  const fd = fs.openSync(file, fs.constants.O_RDONLY | (fs.constants.O_NOFOLLOW || 0));
+  const record = { file, original, fd }; held.push(record);
+  need(files.hash(original.bytes) === original.sha256, denied);
+  const stamp = s => [s.dev, s.ino, s.size, s.mode, s.uid, s.gid, s.nlink, s.mtimeNs, s.ctimeNs].map(String).join(':');
+  record.assertUnchanged = () => {
+    need(stamp(fs.fstatSync(fd, { bigint: true })) === original.stamp, denied);
+    files.unchanged(file, original);
+  };
+  record.assertUnchanged();
+  return record;
+}
+
+/** An explicit, separately retained operator record is required only when the
+ * immutable original build says unsigned-build-only. Caller owns close() in
+ * finally; native inspection, update metadata, gates and GitHub authority follow. */
+async function admit(options) {
+  need(process.platform === 'win32' && options && typeof options === 'object' && !Array.isArray(options) &&
+    Object.keys(options).sort().join(',') === 'buildReceiptPath,channel,packageName,source,sourceRoot,version', denied);
+  const { packageName, sourceRoot, source, version, channel, buildReceiptPath } = options;
+  need(schema.properties.package.enum.includes(packageName) && schema.properties.channel.enum.includes(channel) &&
+    typeof source === 'string' && new RegExp(schema.properties.sourceCommit.pattern).test(source) &&
+    typeof version === 'string' && version.length <= schema.properties.version.maxLength && new RegExp(schema.properties.version.pattern).test(version), denied);
+  files.directory(sourceRoot);
+  const stateDirectory = path.join(sourceRoot, '.deploy-state');
+  files.directory(stateDirectory, true);
+  need(buildReceiptPath === path.join(stateDirectory, packageName + '-package.json'), denied);
+  const acceptancePath = path.join(stateDirectory, 'windows-publication-acceptance-' + channel + '.json');
+  const held = [], parents = []; let assets, closed = false;
+  const parent = (file, privateOnly = false) => {
+    files.directory(file, privateOnly);
+    const expected = directoryStamp(fs.lstatSync(file, { bigint: true }));
+    parents.push(() => { files.directory(file, privateOnly); need(directoryStamp(fs.lstatSync(file, { bigint: true })) === expected, denied); });
+  };
+  const close = () => {
+    if (closed) return; closed = true; let failure;
+    try { assets?.close(); } catch (error) { failure = error; }
+    for (const item of held) try { fs.closeSync(item.fd); } catch (error) { failure ||= error; }
+    if (failure) throw Error('Native Windows acceptance custody did not close');
+  };
+  try {
+    parent(sourceRoot); parent(stateDirectory, true);
+    const originalBuild = privateSnapshot(buildReceiptPath, held), built = parsePrivateJson(originalBuild.original.bytes);
+    validateBuild(built, packageName, 'win');
+    need(built.windowsSigningPolicy === 'unsigned-build-only' && built.source === source && built.version === version, denied);
+    // Read only the original producer's fixed reserved output shape, never an
+    // arbitrary directory supplied by an acceptance record.
+    const relative = path.relative(sourceRoot, built.directory).split(path.sep);
+    const prefix = packageName === 'host-app' ? 'customer-' : 'github-build-';
+    need(relative[0] === 'release' && relative.length === (packageName === 'host-app' ? 2 : 3) &&
+      relative[1].startsWith(prefix) && /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/.test(relative[1].slice(prefix.length)) &&
+      (packageName === 'host-app' || relative[2] === 'artifacts'), denied);
+    for (let i = 1; i <= relative.length; i++) parent(path.join(sourceRoot, ...relative.slice(0, i)));
+    const approvalFile = privateSnapshot(acceptancePath, held), approval = parsePrivateJson(approvalFile.original.bytes);
+    need(fields(approval, schema) && approval.package === packageName && approval.sourceCommit === source && approval.version === version &&
+      approval.channel === channel && approval.buildReceiptSha256 === originalBuild.original.sha256 &&
+      sameAssets(approval.assets, built.assets), denied);
+    const expectedNames = assetNames(version, 'win', packageName);
+    need(JSON.stringify(approval.assets.map(row => row.name)) === JSON.stringify(expectedNames), denied);
+    assets = await files.holdAssets(built.directory, expectedNames, (packageName === 'host-app' ? 32 : 8) * 1024 ** 3);
+    need(sameAssets(assets.assets, built.assets), denied);
+    const verify = () => {
+      need(!closed, denied);
+      for (const assert of parents) assert();
+      for (const item of held) item.assertUnchanged();
+      assets.assertUnchanged();
+    };
+    verify();
+    return Object.freeze({ policy: schema.properties.windowsSigningPolicy.const, verify, close });
+  } catch (error) { close(); throw error; }
+}
+module.exports = { admit };
