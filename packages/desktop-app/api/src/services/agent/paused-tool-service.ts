@@ -1446,6 +1446,11 @@ export class PausedToolService {
         sessionPath,
         requestedAt,
         status: 'pending',
+        // Preserve the original durable waiter across runtime generations. This
+        // prevents an approval reader from replaying its action in a new REPL.
+        ...(Number.isSafeInteger(metadata?.executionOwnerPid) && metadata.executionOwnerPid > 0
+          ? { executionOwnerPid: metadata.executionOwnerPid }
+          : {}),
         ...(typeof metadata?.message === 'string' ? { message: metadata.message } : {}),
         ...(typeof metadata?.approvalRequest === 'string'
           ? { approvalRequest: metadata.approvalRequest }
