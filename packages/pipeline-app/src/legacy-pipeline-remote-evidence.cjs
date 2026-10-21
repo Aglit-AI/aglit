@@ -11,8 +11,15 @@ function privateRead(file,encoding){
  const fd=fs.openSync(file,fs.constants.O_RDONLY|fs.constants.O_NOFOLLOW);
  try{const bytes=fs.readFileSync(fd),after=fs.lstatSync(file),held=fs.fstatSync(fd);if(['dev','ino','size','mtimeMs','ctimeMs'].some(key=>before[key]!==held[key]||held[key]!==after[key]))throw Error('Protected credential changed');return bytes.toString(encoding);}finally{fs.closeSync(fd);}
 }
+function originalSource(configuration){
+ if(configuration?.report?.key==='package-cd:agle'&&!configuration.report.runner)return {runnerId:'agle',reportKey:'package-cd:agle'};
+ if(configuration?.report?.runner==='eglit'&&(configuration.report.key===undefined||configuration.report.key==='package-cd:eglit')&&
+   configuration.targets?.length===1&&configuration.targets[0]?.id==='desktop-app-win'&&configuration.targets[0]?.package==='packages/desktop-app')return {runnerId:'eglit',reportKey:'package-cd:eglit'};
+ throw Error('Original evidence source required');
+}
 function targets(configuration){
- if(!configuration||configuration.report?.key!=='package-cd:agle'||configuration.branch!=='master'||!Array.isArray(configuration.targets)||!configuration.targets.length||configuration.targets.length>32)throw Error('Original evidence configuration required');
+ originalSource(configuration);
+ if(!configuration||configuration.branch!=='master'||!Array.isArray(configuration.targets)||!configuration.targets.length||configuration.targets.length>32)throw Error('Original evidence configuration required');
  const seen=new Set();
  return configuration.targets.map(target=>{
   if(!target||!/^[a-z0-9][a-z0-9-]{0,63}$/.test(target.id)||seen.has(target.id)||!/^packages\/[a-z0-9-]+$/.test(target.package))throw Error('Invalid original evidence target');
@@ -52,27 +59,27 @@ function createLegacyPipelineRemoteEvidenceReader(){
   return {get,read:key=>get('/values/'+encodeURIComponent(key),2*1024*1024)};
  }
  async function read({configuration,includeHistory,snapshot}){
-  const configured=targets(configuration),io=await session(),gates=[],runs=[],logs=[],archiveReferences=[];
+  const {runnerId,reportKey}=originalSource(configuration),configured=targets(configuration),io=await session(),gates=[],runs=[],logs=[],archiveReferences=[];
   const reference=(target,body)=>archiveReferences.push({packagePath:target.package,targetId:target.id,...body});
   const gateSelectors=configured.flatMap(target=>[...new Set(packageCdGateStages(target))].map(stage=>({target,stage})));
   if(gateSelectors.length>512)throw Error('Original gate selector bound exceeded');
   gates.push(...await mapFour(gateSelectors,async({target,stage})=>{
-   const value=await io.read(packageCdGateKey('package-cd:agle',target.id,stage));parsePackageCdGate(value);
-   return {reportKey:'package-cd:agle',targetId:target.id,stage,value};
+   const value=await io.read(packageCdGateKey(reportKey,target.id,stage));parsePackageCdGate(value);
+   return {reportKey,targetId:target.id,stage,value};
   }));
   if(!includeHistory)return {gates};
   if(!snapshot||!Array.isArray(snapshot.executions))throw Error('Exact native snapshot required for history evidence');
   const selected=new Map(),indexes=new Map(),currents=new Map();let indexCount=0;
   function select(target,id){pipelineRunKey(id);const old=selected.get(id);if(old&&old.id!==target.id)throw Error('Remote history identity conflict');selected.set(id,target);if(selected.size>1000)throw Error('Remote history run bound exceeded');}
-  for(const item of snapshot.executions){const run=item.execution?.run,target=configured.find(target=>run?.pipelineId==='agle:'+target.id);if(!target)throw Error('Native snapshot target escaped configured evidence');select(target,run.id);}
+  for(const item of snapshot.executions){const run=item.execution?.run,target=configured.find(target=>run?.pipelineId===runnerId+':'+target.id);if(!target)throw Error('Native snapshot target escaped configured evidence');select(target,run.id);}
   for(const target of configured){
-   const key=pipelineCurrentKey('agle:'+target.id),text=await io.read(key);
+   const key=pipelineCurrentKey(runnerId+':'+target.id),text=await io.read(key);
    if(text===null)reference(target,{kind:'canonical-current',key,available:false});
    else{
-    const current=parsePipelineCurrent(JSON.parse(text));if(current.runnerId!=='agle'||current.targetId!==target.id)throw Error('Current evidence target differs');
+    const current=parsePipelineCurrent(JSON.parse(text));if(current.runnerId!==runnerId||current.targetId!==target.id)throw Error('Current evidence target differs');
     select(target,current.runId);currents.set(current.runId,current);reference(target,{kind:'canonical-current',key,available:true,sha256:hash(text),record:current});
    }
-   const prefix='pipeline-run-index:agle:'+target.id+':';let cursor;
+   const prefix='pipeline-run-index:'+runnerId+':'+target.id+':';let cursor;
    do{
     if(indexCount>=1000){reference(target,{kind:'canonical-history',prefix,complete:false,...(cursor?{cursor}:{}),reason:'Bounded history limit reached'});break;}
     const query=new URLSearchParams({prefix,limit:String(Math.min(100,1000-indexCount)),...(cursor?{cursor}:{})});
@@ -85,7 +92,7 @@ function createLegacyPipelineRemoteEvidenceReader(){
      if(rawIndex===null){reference(target,{kind:'canonical-history-index',key:row.name,available:false});continue;}
      const index=parsePipelineRunIndex(JSON.parse(rawIndex));
      const expected=prefix+String(9999999999999-Date.parse(index.createdAt)).padStart(13,'0')+':'+index.runId;
-     if(index.pipelineId!=='agle:'+target.id||row.name!==expected)throw Error('History index binding differs');
+     if(index.pipelineId!==runnerId+':'+target.id||row.name!==expected)throw Error('History index binding differs');
      select(target,index.runId);indexes.set(index.runId,index);
     }
     const next=page.result_info.cursor;
@@ -99,7 +106,7 @@ function createLegacyPipelineRemoteEvidenceReader(){
    const key=pipelineRunKey(id),text=await io.read(key);
    if(text===null){reference({kind:'canonical-run',key,runId:id,available:false});return {references,logs:[]};}
    const packet=parsePipelineRunPacket(text),run=packet.execution.run,index=indexes.get(id),current=currents.get(id);
-   if(packet.runnerId!=='agle'||packet.targetId!==target.id||run.id!==id||index&&(run.sourceCommit!==index.sourceCommit||run.createdAt!==index.createdAt)||current&&(run.createdAt!==current.createdAt||packet.updatedAt!==current.updatedAt))throw Error('Canonical run source binding differs');
+   if(packet.runnerId!==runnerId||packet.targetId!==target.id||run.id!==id||index&&(run.sourceCommit!==index.sourceCommit||run.createdAt!==index.createdAt)||current&&(run.createdAt!==current.createdAt||packet.updatedAt!==current.updatedAt))throw Error('Canonical run source binding differs');
    if(packet.execution.attemptsTruncated)reference({kind:'canonical-run',key,runId:id,available:true,sha256:hash(text),attemptsComplete:false});
    logCount+=packet.execution.attempts.length;if(logCount>4096)throw Error('Remote log evidence bound exceeded');
    const observations=await mapFour(packet.execution.attempts,async attempt=>{
@@ -107,7 +114,7 @@ function createLegacyPipelineRemoteEvidenceReader(){
     const key=pipelineLogKey(id,attempt.id),raw=await io.read(key);
     if(raw===null)return {reference:{kind:'canonical-log',key,runId:id,attemptId:attempt.id,available:false}};
     const log=parsePipelineLogPacket(raw);
-    if(log.runnerId!=='agle'||log.targetId!==target.id||log.runId!==id||log.stepAttemptId!==attempt.id||log.sourceCommit!==run.sourceCommit)throw Error('Canonical log source binding differs');
+    if(log.runnerId!==runnerId||log.targetId!==target.id||log.runId!==id||log.stepAttemptId!==attempt.id||log.sourceCommit!==run.sourceCommit)throw Error('Canonical log source binding differs');
     return {log};
    });
    for(const observation of observations)if(observation.reference)reference(observation.reference);
@@ -118,15 +125,15 @@ function createLegacyPipelineRemoteEvidenceReader(){
   return {gates,runs,logs,archiveReferences};
  }
  async function readLog(selector,configuration){
-  const configured=targets(configuration),target=configured.find(target=>target.id===selector.targetId);
-  if(!target||selector.pipelineId!=='agle:'+target.id)throw Error('Original log target required');
+  const {runnerId}=originalSource(configuration),configured=targets(configuration),target=configured.find(target=>target.id===selector.targetId);
+  if(!target||selector.pipelineId!==runnerId+':'+target.id)throw Error('Original log target required');
   const io=await session(),raw=await io.read(pipelineRunKey(selector.runId));
   if(raw===null)return null;
   const packet=parsePipelineRunPacket(raw),attempt=packet.execution.attempts.find(attempt=>attempt.id===selector.attemptId);
-  if(packet.runnerId!=='agle'||packet.targetId!==target.id||packet.execution.run.id!==selector.runId||!attempt||attempt.logRef!==selector.attemptId)throw Error('Original log occurrence binding differs');
+  if(packet.runnerId!==runnerId||packet.targetId!==target.id||packet.execution.run.id!==selector.runId||!attempt||attempt.logRef!==selector.attemptId)throw Error('Original log occurrence binding differs');
   const text=await io.read(pipelineLogKey(selector.runId,selector.attemptId));if(text===null)return null;
   const log=parsePipelineLogPacket(text);
-  if(log.runnerId!=='agle'||log.targetId!==target.id||log.runId!==selector.runId||log.stepAttemptId!==selector.attemptId||log.sourceCommit!==packet.execution.run.sourceCommit)throw Error('Original log source binding differs');
+  if(log.runnerId!==runnerId||log.targetId!==target.id||log.runId!==selector.runId||log.stepAttemptId!==selector.attemptId||log.sourceCommit!==packet.execution.run.sourceCommit)throw Error('Original log source binding differs');
   return log;
  }
  return {read,readLog};
