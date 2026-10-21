@@ -2745,8 +2745,8 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
         // message with context so the LLM knows to acknowledge and plan before acting.
         const prefixedQuery =
           `[INSTRUCTIONS]\n` +
-          `1) Screen-first rule: If the user refers to something visible ("this", "that", "on screen", "this page", "this bear", etc.), first use p1_codex_computer action:"execute" with cua.getState to identify the visible app, then capture its exact native binding. ` +
-          `If a browser is frontmost, immediately follow with p1_codex_browser using documented native APIs to read page content. Do NOT ask the user to upload or describe the asset until after you have viewed the screen.\n` +
+          `1) Screen-first rule: If the user refers to something visible ("this", "that", "on screen", "this page", "this bear", etc.), first use the available native computer tool with cua.getState to identify the visible app, then capture its exact native binding. ` +
+          `If a browser is frontmost, immediately follow with the available native browser tool using its documented APIs to read page content. Do NOT ask the user to upload or describe the asset until after you have viewed the screen.\n` +
           `1b) For image-editing or image-to-3D requests, check recommended skills early and prefer the primary web/image workflow before switching to local terminal image processing (ffmpeg/sips/python/imagemagick/etc.). Only switch to local/offline CLI processing when the user explicitly asks for that or the web workflow is unavailable.\n` +
           `1c) When multiple near-identical screenshots/frames exist, use the latest relevant frame from the active stream; do not stall trying to find an exact historical image match.\n` +
           `2) Otherwise, ${buildAutomaticSpokenReplyInstruction()}\n` +

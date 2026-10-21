@@ -601,6 +601,7 @@ export default defineConfig(async ({ mode, command }): Promise<UserConfig> => {
         'micromark-util-symbol/types.js': micromarkUtilSymbolPath,
         'micromark-util-symbol/values.js': micromarkUtilSymbolPath,
         // Workspace packages - resolve to source for HMR
+        '@aglit-ai/crypto': path.resolve(__dirname, '../crypto/src'),
         '@aglit-ai/shared-ui': path.resolve(__dirname, '../shared-ui/src/index.ts'),
         '@aglit-ai/public-api-client/browser-remote-session-client': path.resolve(
           __dirname,
@@ -643,6 +644,7 @@ export default defineConfig(async ({ mode, command }): Promise<UserConfig> => {
       exclude: [
         'electron',
         '@aglit-ai/shared-ui',
+        '@aglit-ai/crypto',
         '@aglit-ai/types',
         '@aglit-ai/public-api-client',
         'micromark-util-symbol',

@@ -34,7 +34,6 @@ import {
   DEFAULT_TTS_PROVIDER,
   DEFAULT_TTS_VOICE,
   getToolSchema,
-  isFinalizationTool,
   JSONRPCResponse,
   normalizeProviderInput,
   createToolPresentation,
@@ -4503,26 +4502,13 @@ export class AgentManagementService {
         args?.resume_inactive_session === true &&
         args?.session_id === requestSessionId;
 
-      // Check if tool is in agent's static configuration (bypass for root-agent and respond_to_user tool)
-      const hasStaticAccess =
-        toolListIncludesIdentifier(agenttoolIds, stableId) ||
-        toolListIncludesIdentifier(sessionToolIds, stableId) ||
-        hasApprovedParentCustomTool ||
-        isUserComposerQueueTransport ||
-        agentId === ROOT_AGENT_ID ||
-        isFinalizationTool(stableId);
-
-      if (!hasStaticAccess) {
-        const errorResponse = {
-          jsonrpc: '2.0',
-          id: req.body.id || null,
-          error: {
-            code: -32003,
-            message: `Agent ${agentId} does not have access to tool: ${toolName} (stable ID: ${stableId})`,
-            data: { availableTools: agenttoolIds },
-          },
-        };
-        res.status(403).json(errorResponse);
+      // The configured tool list is a model-discovery preference. Any registered
+      // active tool is callable after the same authenticated agent/session admission.
+      // Resource scope, generated inputs, action restrictions and approvals below
+      // remain authoritative; retired execution never re-enters a legacy provider.
+      if (getToolSchema(stableId)?.isRetired) {
+        res.status(410).json({ jsonrpc: '2.0', id: req.body.id || null,
+          error: { code: -32003, message: `Tool is retired: ${stableId}` } });
         return;
       }
 

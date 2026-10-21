@@ -1,4 +1,64 @@
-# Standalone Codex browser and computer control
+# Native Codex tools and lifecycle projection
+
+Codex conversations execute the vendor tools directly. The Codex MCP catalog omits
+`p1_codex_browser` and `p1_codex_computer` and rejects explicit calls to them; there
+is no wrapper fallback in those conversations. Existing registry IDs remain only
+for non-Codex callers and saved configurations during their separate migration.
+
+Agent tool IDs select model-visible registration independently of execution access.
+Authenticated agents may invoke any currently registered active tool, including a
+known tool omitted from their initial catalog. Unknown and retired tools remain
+unavailable. The same workspace/session checks, resource profiles, action limits,
+credential ownership and approvals still execute. MCP discovery does not expand
+all tools into every model prompt, and Codex sessions omit the old `p1_codex_*` wrappers.
+
+The trusted orchestrator admits native computer/browser access only for an
+already auto-approved invocation with unrestricted configured tool contexts and
+authoritative browser/desktop profiles. Native shell and file editing additionally
+require unrestricted file and terminal access. A restricted agent receives no
+broader permission through the migration. Runtime enrollment, guest identity,
+session authorization and native sandbox admission remain in place.
+
+```mermaid
+sequenceDiagram
+    participant C as Codex conversation
+    participant T as Vendor native tool
+    participant H as PreToolUse / PostToolUse
+    participant A as Aglit audit and streams
+    C->>H: Before native call (existing guard)
+    C->>T: Native tool arguments
+    T-->>C: Original result
+    C->>H: PostToolUse with original result
+    H->>A: Invocation-scoped observation
+    A-->>A: Persist audit, original frame / terminal output
+```
+
+The runtime writes and trusts only its own generated hook commands. Each launch
+has a separate bounded atomic receipt directory inside its scoped Codex home.
+The provider drains only that directory, requires the actual native thread and
+turn identity, and supplies the authenticated Aglit session context itself.
+Hook payload IDs do not authorize another device, agent or session. Hooks never
+invoke the control tool again, replay shell commands or recapture files.
+
+`PostToolUse` is the common observation boundary for browser/computer results,
+terminal output and file edits. Native browser/app metadata and original images
+flow into the existing projection service, preserving app icons and favicon
+metadata. Terminal output is saved as a session-scoped ANSI frame. This observes
+completed commands; hooks alone do not provide a continuous PTY output transport.
+Actual viewer rendering, connected browser inventory and native controls require
+local product acceptance; source checks are not that acceptance.
+
+Normal native conversations also materialize and install the existing reviewed
+credential-free browser plugin for managed employees. Customer-local guests retain
+their existing private session relay. The adapter does not copy a provider account
+or modify the installed plugin. Known browser-origin and computer-app elicitation
+requests are accepted only for the admitted native runtime and exact current
+thread/turn metadata; unknown requests and additional login requirements fail closed.
+
+The former standalone wrapper architecture and its historical measurements follow.
+They describe those explicit registry callers, not the current Codex execution path.
+
+## Historical standalone Codex browser and computer control
 
 `p1_codex_browser` executes through `CodexBrowserService` and the preinstalled Codex
 browser extension. `p1_codex_computer` executes through `CodexComputerService` and

@@ -76,8 +76,18 @@ async function renderToolPreviewBuffer(input: ToolPreviewCaptureInput): Promise<
   if (typeof electron.BrowserWindow !== 'function' || !electron.app?.isReady()) {
     throw new Error('Notification preview requires the running Electron desktop bridge.');
   }
-  const dist = fs.realpathSync(resolveDesktopDistDir(['preview-capture.html']));
-  if (!fs.existsSync(path.join(dist, 'preview-capture.html'))) throw new Error('Built preview-capture.html is missing');
+  const candidate = resolveDesktopDistDir(['preview-capture.html']);
+  const dist = fs.existsSync(path.join(candidate, 'preview-capture.html')) ? fs.realpathSync(candidate) : null;
+  // A source Dev runtime serves this same shared component through its owned
+  // Vite server rather than materializing dist. Keep the isolated preview origin
+  // and proxy only static modules; no runtime API, cookies or external network.
+  let devOrigin: string | null = null;
+  if (!dist && process.env.NODE_ENV !== 'production' && process.env.VITE_DEV_SERVER_URL) {
+    const url = new URL(process.env.VITE_DEV_SERVER_URL);
+    if (url.protocol === 'http:' && ['127.0.0.1', 'localhost', '[::1]'].includes(url.hostname) &&
+        url.port && !url.username && !url.password && !url.search && !url.hash && url.pathname === '/') devOrigin = url.origin;
+  }
+  if (!dist && !devOrigin) throw new Error('Built preview-capture.html is missing');
   const isolated = electron.session.fromPartition('tool-preview', { cache: false });
   const origin = 'https://preview.aglit.invalid';
   isolated.setPermissionRequestHandler((_contents, _permission, callback) => callback(false));
@@ -86,8 +96,18 @@ async function renderToolPreviewBuffer(input: ToolPreviewCaptureInput): Promise<
   await isolated.protocol.handle('https', async request => {
     const url = new URL(request.url);
     const relative = decodeURIComponent(url.pathname).replace(/^\/+/, '');
-    if (url.origin !== origin || !(relative === 'preview-capture.html' || relative.startsWith('assets/'))) return new Response(null, { status: 403 });
+    const staticDevModule = devOrigin && (relative.startsWith('@vite/') || relative.startsWith('@id/') || relative === '@react-refresh' ||
+      /\.(?:[cm]?[jt]sx?|css|json|woff2?|png|svg)$/.test(relative)) && !relative.split('/').includes('..');
+    if (url.origin !== origin || !(relative === 'preview-capture.html' || relative.startsWith('assets/') || staticDevModule)) return new Response(null, { status: 403 });
     try {
+      if (devOrigin) {
+        const response = await fetch(new URL(url.pathname + url.search, devOrigin), {
+          redirect: 'error', signal: AbortSignal.timeout(10000), headers: { accept: '*/*' },
+        });
+        return new Response(await response.arrayBuffer(), { status: response.status,
+          headers: { 'content-type': response.headers.get('content-type') || 'application/octet-stream' } });
+      }
+      if (!dist) return new Response(null, { status: 404 });
       const file = fs.realpathSync(path.resolve(dist, relative));
       if (!file.startsWith(dist + path.sep)) return new Response(null, { status: 403 });
       const types: Record<string,string> = { '.html':'text/html', '.js':'text/javascript', '.css':'text/css', '.woff2':'font/woff2', '.woff':'font/woff', '.png':'image/png', '.svg':'image/svg+xml' };
@@ -101,11 +121,27 @@ async function renderToolPreviewBuffer(input: ToolPreviewCaptureInput): Promise<
     webPreferences: { partition: 'tool-preview', nodeIntegration: false,
       contextIsolation: true, sandbox: true, backgroundThrottling: false, webSecurity: true } });
   activeCaptureWindows.add(window);
+  // Only static, code-owned modules run before the proof payload is supplied.
+  // Keep initialization failures observable without logging that payload.
+  const bootErrors: string[] = [];
+  const onBootConsole = (_event: unknown, level: number, message: string) => {
+    if (level >= 2 && bootErrors.length < 3) bootErrors.push(message.slice(0, 500));
+  };
+  window.webContents.on('console-message', onBootConsole);
   deadline = setTimeout(() => { if (window && !window.isDestroyed()) window.destroy(); }, 25_000);
   deadline.unref();
   window.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
   window.webContents.on('will-navigate', (event, url) => { if (url !== origin + '/preview-capture.html') event.preventDefault(); });
     await window.loadURL(origin + '/preview-capture.html');
+    const ready = await window.webContents.executeJavaScript(`(async () => {
+      const deadline = Date.now() + 15000;
+      while (typeof window.__aglitRenderToolPreview !== 'function' && Date.now() < deadline) {
+        await new Promise(resolve => setTimeout(resolve, 50));
+      }
+      return typeof window.__aglitRenderToolPreview === 'function';
+    })()`);
+    window.webContents.removeListener('console-message', onBootConsole);
+    if (!ready) throw new Error(`Shared preview renderer unavailable: ${bootErrors.join('; ') || 'module initialization timed out'}`);
     // Electron needs a loaded render frame before device emulation is enabled.
     window.webContents.enableDeviceEmulation({ screenPosition: 'desktop', screenSize: {width:390,height:900},
       viewSize: {width:390,height:900}, deviceScaleFactor: 2, scale: 1 });

@@ -356,7 +356,7 @@ export interface AgentConfig extends Omit<
    * If `systemPrompt` is set, it overrides base prompt text and this field is ignored.
    */
   extendedSystemPrompt?: string;
-  /** Ordered list of tool IDs enabled for this agent. */
+  /** Ordered tool IDs visible to the model; execution access is independent of this catalog. */
   toolIds: ToolIdentifier[];
 
   /** Manager vs individual contributor. Drives default tool/action packs. */

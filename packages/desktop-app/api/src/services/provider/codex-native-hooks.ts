@@ -1,4 +1,5 @@
 import fs from 'fs';
+import { CODEX_LIFECYCLE_HOOK_FILENAME, codexLifecycleDirectory } from './codex-native-lifecycle-hooks';
 import path from 'path';
 import { PathManager } from '../../utils/path-manager';
 import { CODEX_NATIVE_SEARCH_HOOK_FILENAME } from './adapters/codex-native-search';
@@ -9,6 +10,8 @@ export interface CodexNativeGuard {
   command: string;
   matcher: string;
   stopGuard?: CodexPendingMcpGuard;
+  lifecycleCommand: string;
+  lifecycleDirectory: string;
 }
 
 export function createCodexNativeGuard(
@@ -17,7 +20,7 @@ export function createCodexNativeGuard(
 ): CodexNativeGuard {
   const home = env.CODEX_HOME;
   if (!home) throw new Error('Codex command guard requires a session-scoped home');
-  const search = env.AGLIT_CODEX_NATIVE_SEARCH_ENABLED === '1';
+  const search = env.AGLIT_CODEX_NATIVE_SEARCH_ENABLED === '1' && env.AGLIT_CODEX_NATIVE_IO_ENABLED !== '1';
   const script = search
     ? path.join(env.CODEX_HOME_DIR || home, 'hooks', CODEX_NATIVE_SEARCH_HOOK_FILENAME)
     : path.join(home, 'mcp-only-guard.cjs');
@@ -32,6 +35,9 @@ export function createCodexNativeGuard(
       '"',
     matcher: search ? '^Bash$' : '.*',
     stopGuard: createCodexPendingMcpGuard(home, nodeExecutable),
+    lifecycleDirectory: codexLifecycleDirectory(env),
+    lifecycleCommand: '"' + PathManager.getShortPath(nodeExecutable) + '" "' +
+      PathManager.getShortPath(path.join(home, CODEX_LIFECYCLE_HOOK_FILENAME)) + '"',
   };
 }
 
@@ -45,7 +51,12 @@ export function codexNativeGuardManifest(guard: CodexNativeGuard): string {
               matcher: guard.matcher,
               hooks: [{ type: 'command', command: guard.command, timeout: 5 }],
             },
+            {
+              matcher: '.*',
+              hooks: [{ type: 'command', command: guard.lifecycleCommand, timeout: 5 }],
+            },
           ],
+          PostToolUse: [{ matcher: '.*', hooks: [{ type: 'command', command: guard.lifecycleCommand, timeout: 5 }] }],
         },
       },
       null,

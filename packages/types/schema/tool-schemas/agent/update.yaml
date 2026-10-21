@@ -37,7 +37,7 @@ $defs:
         type: array
         items:
           type: string
-        description: Tool ids.
+        description: Ordered tool IDs visible in the model catalog. Active tools remain callable under existing authentication, resource scope and approval checks.
       categories:
         type: array
         items:
