@@ -269,6 +269,18 @@ roles; all eleven joined those existing exact public contexts. No new literal,
 packet, whole-member exemption or other Windows member/role is added. These
 selected-member observations do not qualify the full installer or ZIP.
 
+Windows Codex alias proof accepts only the exact `0.159.2` Desktop importer pin
+or its historical `^0.159.2` form, each resolving to exactly `0.159.2`. The wrapper
+and Windows target SRIs, unique selected optional-alias snapshot, fixed package
+identity and seventeen whole-file tuples remain mandatory. Changing the authored
+dependency from a caret to the exact pin does not change those public bytes or
+grant arbitrary semver, alias or member admission.
+The Windows inspector's closed held-source roster also includes the twelve
+previously omitted Windows-reachable scanner/proof dependencies and packets,
+including this Codex helper and packet. All thirty-seven files retain raw Git
+byte equality, native file custody and before/after checks under the original
+per-file, frame and output limits; no Mac-only helper is added.
+
 The fixed owned-source and technical roles may also prove their own source-derived
 API module: each reviewed `packages/desktop-app/api/src/<path>.ts` rule maps only
 to `dist-electron/desktop-app/api/src/<path>.js`, packed or under the exact

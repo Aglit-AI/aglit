@@ -132,8 +132,11 @@ class Provenance:
         dependencies = blocks(importers[0], 'dependencies', 4)
         require(len(dependencies) == 1)
         require(len(re.findall(r"^      ['\"]?" + re.escape(WRAPPER) + r"['\"]?:", dependencies[0], re.M)) == 1)
-        require(blocks(dependencies[0], "'" + WRAPPER + "'", 6) == [
-            '        specifier: ^' + VERSION + '\n        version: ' + VERSION + '\n'])
+        selected_wrapper = blocks(dependencies[0], "'" + WRAPPER + "'", 6)
+        require(selected_wrapper in (
+            ['        specifier: ^' + VERSION + '\n        version: ' + VERSION + '\n'],
+            ['        specifier: ' + VERSION + '\n        version: ' + VERSION + '\n'],
+        ))
         packages = blocks(text, 'packages', 0)
         for name, integrity, suffix in [
             (WRAPPER + '@' + VERSION, value['wrapper']['integrity'], "    engines: {node: '>=16'}\n    hasBin: true\n\n"),
