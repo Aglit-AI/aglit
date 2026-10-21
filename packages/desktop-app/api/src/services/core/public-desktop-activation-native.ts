@@ -68,23 +68,23 @@ export async function preparePublicDesktopActivationNative(input:PublicDesktopUp
   const admitted=path.resolve(profileRoot,'deploy','managed-updates'),archive=path.resolve(input.archivePath);
   if(!canonical(archive).startsWith(canonical(admitted)+path.sep)||canonical(fs.realpathSync(archive))!==canonical(archive))throw Error('Public ZIP must remain in the original profile');
   const asset=receipt.assets[platform==='mac'?1:2];
-  const stat=fs.lstatSync(archive);if(!stat.isFile()||stat.isSymbolicLink()||stat.nlink!==1||stat.size!==asset.size)throw Error('Actual public ZIP required');
+  const stat=fs.lstatSync(archive,{bigint:true});if(!stat.isFile()||stat.isSymbolicLink()||stat.nlink!==1n||stat.size!==BigInt(asset.size))throw Error('Actual public ZIP required');
   const originalStageParent=fs.lstatSync(admitted,{bigint:true});
   const directory=fs.mkdtempSync(path.join(admitted,'native-activation-')),zip=path.join(directory,'release.zip'),extracted=path.join(directory,'app');
   const originalStageIdentity=stageIdentity(fs.lstatSync(directory,{bigint:true}));
-  const identity=(s:fs.Stats)=>[s.dev,s.ino,s.uid,s.gid,s.mode,s.nlink,s.size,s.birthtimeMs,s.mtimeMs,s.ctimeMs].join(':');
-  const parentIdentity=(s:fs.Stats)=>[s.dev,s.ino,s.uid,s.gid,s.mode,s.birthtimeMs].join(':');
-  const ownedDirectory=fs.lstatSync(directory);
-  let fd:number|undefined,copiedZip:fs.Stats|undefined,returnedApp=false,cleanupDeferred=false,returnedStage:PublicDesktopStageCustody|undefined;
+  const identity=(s:fs.BigIntStats)=>[s.dev,s.ino,s.uid,s.gid,s.mode,s.nlink,s.size,s.birthtimeNs,s.mtimeNs,s.ctimeNs].join(':');
+  const parentIdentity=(s:fs.BigIntStats)=>[s.dev,s.ino,s.uid,s.gid,s.mode,s.birthtimeNs].join(':');
+  const ownedDirectory=fs.lstatSync(directory,{bigint:true});
+  let fd:number|undefined,copiedZip:fs.BigIntStats|undefined,returnedApp=false,cleanupDeferred=false,returnedStage:PublicDesktopStageCustody|undefined;
   try {
     assertRunning();
     // Establish custody before copying, including partial writes on a full disk.
     fd=fs.openSync(zip,fs.constants.O_RDWR|fs.constants.O_CREAT|fs.constants.O_EXCL|(fs.constants.O_NOFOLLOW||0),0o600);
-    copiedZip=fs.fstatSync(fd);
-    if(!copiedZip.isFile()||copiedZip.nlink!==1||copiedZip.size!==0)throw Error('Fresh copied public ZIP required');
+    copiedZip=fs.fstatSync(fd,{bigint:true});
+    if(!copiedZip.isFile()||copiedZip.nlink!==1n||copiedZip.size!==0n)throw Error('Fresh copied public ZIP required');
     const input=fs.openSync(archive,fs.constants.O_RDONLY|(fs.constants.O_NOFOLLOW||0));
     try {
-      if(identity(fs.fstatSync(input))!==identity(stat))throw Error('Public ZIP changed before copying');
+      if(identity(fs.fstatSync(input,{bigint:true}))!==identity(stat))throw Error('Public ZIP changed before copying');
       const buffer=Buffer.alloc(128*1024);let count,total=0;
       while((count=fs.readSync(input,buffer,0,buffer.length,null))){
         assertRunning();total+=count;if(total>asset.size)throw Error('Public ZIP exceeded inspected bytes');
@@ -92,17 +92,17 @@ export async function preparePublicDesktopActivationNative(input:PublicDesktopUp
         while(written<count){
           const size=fs.writeSync(fd,buffer,written,count-written,null);
           if(size<=0)throw Error('Public ZIP copy did not advance');
-          written+=size;const updated=fs.fstatSync(fd);
-          if(updated.size!==total-count+written||updated.nlink!==1||parentIdentity(updated)!==parentIdentity(copiedZip))throw Error('Copied public ZIP changed');
+          written+=size;const updated=fs.fstatSync(fd,{bigint:true});
+          if(updated.size!==BigInt(total-count+written)||updated.nlink!==1n||parentIdentity(updated)!==parentIdentity(copiedZip))throw Error('Copied public ZIP changed');
           copiedZip=updated;
         }
       }
-      if(total!==asset.size||identity(fs.fstatSync(input))!==identity(stat))throw Error('Public ZIP changed while copying');
-      fs.fsyncSync(fd);if(identity(fs.fstatSync(fd))!==identity(copiedZip))throw Error('Copied public ZIP changed after sync');
+      if(total!==asset.size||identity(fs.fstatSync(input,{bigint:true}))!==identity(stat))throw Error('Public ZIP changed while copying');
+      fs.fsyncSync(fd);if(identity(fs.fstatSync(fd,{bigint:true}))!==identity(copiedZip))throw Error('Copied public ZIP changed after sync');
     } finally { fs.closeSync(input); }
     const sha256=crypto.createHash('sha256'),sha512=crypto.createHash('sha512'),buffer=Buffer.alloc(128*1024);let count,total=0;
     while((count=fs.readSync(fd,buffer,0,buffer.length,total))){assertRunning();total+=count;if(total>asset.size)throw Error('Public ZIP exceeded inspected bytes');sha256.update(buffer.subarray(0,count));sha512.update(buffer.subarray(0,count));}
-    if(total!==asset.size||sha256.digest('hex')!==asset.sha256||sha512.digest('base64')!==asset.sha512||identity(fs.fstatSync(fd))!==identity(copiedZip))throw Error('Public ZIP digest differs');
+    if(total!==asset.size||sha256.digest('hex')!==asset.sha256||sha512.digest('base64')!==asset.sha512||identity(fs.fstatSync(fd,{bigint:true}))!==identity(copiedZip))throw Error('Public ZIP digest differs');
   fs.mkdirSync(extracted,{mode:0o700});
   let appPath:string;
   if(platform==='mac'){
@@ -135,13 +135,13 @@ export async function preparePublicDesktopActivationNative(input:PublicDesktopUp
     // only this worker's redundant copy after its extraction children close.
     if(fd!==undefined){
       try {
-        const held=fs.fstatSync(fd),named=fs.lstatSync(zip),parent=fs.lstatSync(directory);
-        if(!copiedZip||!nativePreparationChildrenClosed()||!held.isFile()||held.nlink!==1||
+        const held=fs.fstatSync(fd,{bigint:true}),named=fs.lstatSync(zip,{bigint:true}),parent=fs.lstatSync(directory,{bigint:true});
+        if(!copiedZip||!nativePreparationChildrenClosed()||!held.isFile()||held.nlink!==1n||
             identity(held)!==identity(copiedZip)||identity(named)!==identity(copiedZip)||
             !parent.isDirectory()||parent.isSymbolicLink()||parentIdentity(parent)!==parentIdentity(ownedDirectory)||
             canonical(fs.realpathSync(directory))!==canonical(directory))throw Error('Copied public ZIP custody changed');
         fs.unlinkSync(zip);
-        if(fs.fstatSync(fd).nlink!==0)throw Error('Copied public ZIP removal unconfirmed');
+        if(fs.fstatSync(fd,{bigint:true}).nlink!==0n)throw Error('Copied public ZIP removal unconfirmed');
       } catch {
         cleanupDeferred=true;
         if(returnedStage)returnedStage.unpublishedRetirementAllowed=false;
@@ -154,7 +154,7 @@ export async function preparePublicDesktopActivationNative(input:PublicDesktopUp
     }
     if(!returnedApp&&!cleanupDeferred){
       try {
-        const parent=fs.lstatSync(directory);
+        const parent=fs.lstatSync(directory,{bigint:true});
         if(!nativePreparationChildrenClosed()||!parent.isDirectory()||parent.isSymbolicLink()||
             parentIdentity(parent)!==parentIdentity(ownedDirectory)||canonical(fs.realpathSync(directory))!==canonical(directory))throw Error('Unpublished public preparation custody changed');
         // This fresh private operation has not returned an App to the supervisor.
