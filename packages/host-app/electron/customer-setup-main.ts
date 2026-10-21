@@ -1,3 +1,4 @@
+import { customerProfilePlatformAdapter } from './customer-profile-platform-adapter';
 import { customerVmResourceLimits, parseCustomerVmResources } from '../../host-setup-shared/src/contracts/customer-vm-resources';
 import type { CustomerNativeVmControls } from './customer-host-vm-control';
 import os from 'node:os';
@@ -50,6 +51,7 @@ export function mountCustomerSetup(deps: {
   status(): LocalMacGuestStatus;
   startGuest(options: LocalMacGuestOptions): Promise<unknown>;
   stopGuest(): Promise<unknown>;
+  selectGuest?(): Promise<void>;
   focusGuestWindow?(): Promise<boolean>;
 }) {
   if (process.platform === 'win32') return mountCustomerWindowsFirstPartySetup(deps);
@@ -187,36 +189,17 @@ export function mountCustomerSetup(deps: {
       } finally { vmOperationPending = false; }
     },
   };
-  ipcMain.handle('customer-first-party-setup', async (event, request: unknown) => {
+  let continuation: AbortController | undefined;
+  let creationInput: unknown;
+  let creationResult: unknown;
+  const invokeNative = async (fields: { action: string; input?: unknown }) => {
     const window = deps.window();
-    const action = request && typeof request === 'object' ? (request as Record<string, unknown>).action : undefined;
-    if (!window || window.isDestroyed() || event.sender !== window.webContents ||
-        event.senderFrame !== event.sender.mainFrame || !isCustomerHostSetupRequestEntry(event.senderFrame.url, entry, action) ||
-        !isCustomerHostSetupRequestEntry(event.sender.getURL(), entry, action) || !request || typeof request !== 'object' || Array.isArray(request))
-      throw new Error('Customer setup requires its own local window');
-    const fields = request as Record<string, unknown>;
-    if (Object.keys(fields).some(key => !customerSetupRequestSchema.fields.includes(key as 'action' | 'input')) ||
-        !customerSetupRequestSchema.actions.some(action => action === fields.action) ||
-        (!['save', 'save-resources', 'enroll-vm', 'connect-provider', 'create-vm', 'open-setup-terms'].includes(fields.action as string) && fields.input !== undefined))
-      throw new Error('Invalid customer setup request');
-    if (fields.action === 'save') parseCustomerLocalDraft(fields.input);
-    if (fields.action === 'create-vm') parseComputerSetupInput(fields.input, 'mac');
-    if (fields.action === 'open-setup-terms') { const url = computerSetupTermUrl(fields.input, 'mac'); assertRuntime(); await shell.openExternal(url); return { opened: true }; }
-    if (fields.action === 'connect-provider' && (!fields.input || typeof fields.input !== 'object' || Array.isArray(fields.input) ||
-        Object.keys(fields.input).sort().join(',') !== customerLocalProviderConnectionSchema.required.join(',') ||
-        !customerLocalProviders.some(provider => provider === (fields.input as Record<string, unknown>).provider) ||
-        (fields.input as Record<string, unknown>).source !== customerLocalProviderConnectionSchema.properties.source.const))
-      throw new Error('Invalid Codex sign-in request');
-    if (fields.action === 'save-resources') parseCustomerVmResources(fields.input, customerVmResourceLimits(os.cpus().length, os.totalmem()));
-    if (fields.action === 'enroll-vm' && (!fields.input || typeof fields.input !== 'object' || Array.isArray(fields.input) ||
-        Object.keys(fields.input).join(',') !== 'sshUser' ||
-        typeof (fields.input as Record<string, unknown>).sshUser !== 'string' ||
-        !/^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/.test((fields.input as { sshUser: string }).sshUser)))
-      throw new Error('Enter the username created inside your mini computer');
-    if((deps.active?.()===false||hostUpdatePreparing)&&!['state','read-resources','read-vm-control'].includes(fields.action as string))throw Error('Original Host update is pending');
+    if (!window || window.isDestroyed()) throw Error('Open local setup to continue');
+    assertRuntime();
+    if ((deps.active?.() === false || hostUpdatePreparing) && !['state', 'read-resources', 'read-vm-control'].includes(fields.action)) throw Error('Original Host update is pending');
     const scope = await principal();
     const assertOwner = async () => {
-      if (window.isDestroyed() || window.webContents.isDestroyed() || !isCustomerHostSetupRequestEntry(window.webContents.getURL(), entry, fields.action))
+      if (window.isDestroyed() || window.webContents.isDestroyed() || !isCustomerHostSetupRequestEntry(window.webContents.getURL(), entry, fields.action === 'activate-native' ? 'activate-vm' : fields.action === 'create-vm-native' ? 'create-vm' : fields.action))
         throw new Error('Customer setup window closed');
       await assertScope(scope);
     };
@@ -307,6 +290,7 @@ export function mountCustomerSetup(deps: {
           deps.status().vmId !== current.vmId || deps.status().state === 'stopped')
         throw new Error('Mini computer setup changed during validation');
       validation.status = result;
+      if (!continuation) await platformSetup.finish(new AbortController().signal);
       return { success: true };
     }
     if (fields.action === 'choose-downloaded-factory') {
@@ -317,6 +301,12 @@ export function mountCustomerSetup(deps: {
       finally { vmOperationPending = false; }
     }
     if (fields.action === 'create-vm') {
+      if (creationInput !== undefined) throw Error('Mini computer creation is already active');
+      creationInput = fields.input;
+      try { await platformSetup.adapter.createComputer(new AbortController().signal); return creationResult; }
+      finally { creationInput = undefined; creationResult = undefined; }
+    }
+    if (fields.action === 'create-vm-native') {
       if (configurationSaving || vmOperationPending || deps.status().state !== 'stopped')
         throw new Error('Finish the current setup step first');
       const platform = await inspectCustomerHostPlatform();
@@ -360,6 +350,13 @@ export function mountCustomerSetup(deps: {
       return custody.enroll((fields.input as { sshUser: string }).sshUser);
     }
     if (fields.action === 'activate-vm') {
+      if (continuation) throw Error('Mini computer setup is already active');
+      const controller = new AbortController(); continuation = controller;
+      const abort = () => controller.abort(); window.webContents.once('destroyed', abort);
+      try { return await platformSetup.finish(controller.signal); }
+      finally { window.webContents.removeListener('destroyed', abort); if (continuation === controller) continuation = undefined; }
+    }
+    if (fields.action === 'activate-native') {
       if (configurationSaving || vmOperationPending) throw new Error('Wait for the current VM operation to finish');
       // Reject an incomplete legacy draft before starting the VM or installing apps.
       await configuration.readReady();
@@ -368,6 +365,7 @@ export function mountCustomerSetup(deps: {
       finally { vmOperationPending = false; }
     }
     if (fields.action === 'stop-vm') {
+      continuation?.abort();
       for (const controller of active) controller.abort();
       let factoryStopped = false; let factoryFailed = false; let failure: unknown; let stopped: unknown;
       try { factoryStopped = await custody.cancelFactorySetup(); } catch (error) { factoryFailed = true; failure = error; }
@@ -389,11 +387,60 @@ export function mountCustomerSetup(deps: {
       finally { configurationSaving = false; }
     }
     throw new Error('Unsupported customer setup action');
+  };
+  const platformSetup = customerProfilePlatformAdapter({
+    profile: app.getPath('userData'), platform: 'mac', assertOwner: assertRuntime, controls: vmControls,
+    invoke: (action, input) => invokeNative({ action, input }),
+    create: async () => {
+      if (creationInput === undefined) throw Error('Accept the installer terms in this computer before creating it');
+      creationResult = await invokeNative({ action: 'create-vm-native', input: creationInput }); return creationResult;
+    },
+    hasCodexLogin: async () => { const owner = await principal(), current = await custody.current(); return await codexCopy.state(owner, current.vmId) === 'ready'; },
+    signInCodex: async signal => {
+      const owner = await principal(), current = await custody.current();
+      if (await codexCopy.state(owner, current.vmId) !== 'ready' &&
+          !deps.accounts.listExisting(owner.installationId).some(account => account.provider === 'codex') &&
+          !(await detectCustomerAccounts({ principal: owner, assertLive: assertScope, signal })).some(account => account.provider === 'codex' && account.status === 'available'))
+        await invokeNative({ action: 'connect-provider', input: { provider: 'codex', source: 'new-login' } });
+      await invokeNative({ action: 'activate-native' });
+    },
+    select: async () => { assertRuntime(); await deps.selectGuest?.(); },
+    cancel: async () => { await invokeNative({ action: 'stop-vm' }); },
+  });
+  ipcMain.handle('customer-first-party-setup', async (event, request: unknown) => {
+    const window = deps.window();
+    const action = request && typeof request === 'object' ? (request as Record<string, unknown>).action : undefined;
+    if (!window || window.isDestroyed() || event.sender !== window.webContents ||
+        event.senderFrame !== event.sender.mainFrame || !isCustomerHostSetupRequestEntry(event.senderFrame.url, entry, action) ||
+        !isCustomerHostSetupRequestEntry(event.sender.getURL(), entry, action) || !request || typeof request !== 'object' || Array.isArray(request))
+      throw new Error('Customer setup requires its own local window');
+    const fields = request as Record<string, unknown>;
+    if (Object.keys(fields).some(key => !customerSetupRequestSchema.fields.includes(key as 'action' | 'input')) ||
+        !customerSetupRequestSchema.actions.some(action => action === fields.action) ||
+        (!['save', 'save-resources', 'enroll-vm', 'connect-provider', 'create-vm', 'open-setup-terms'].includes(fields.action as string) && fields.input !== undefined))
+      throw new Error('Invalid customer setup request');
+    if (fields.action === 'save') parseCustomerLocalDraft(fields.input);
+    if (fields.action === 'create-vm') parseComputerSetupInput(fields.input, 'mac');
+    if (fields.action === 'open-setup-terms') { const url = computerSetupTermUrl(fields.input, 'mac'); assertRuntime(); await shell.openExternal(url); return { opened: true }; }
+    if (fields.action === 'connect-provider' && (!fields.input || typeof fields.input !== 'object' || Array.isArray(fields.input) ||
+        Object.keys(fields.input).sort().join(',') !== customerLocalProviderConnectionSchema.required.join(',') ||
+        !customerLocalProviders.some(provider => provider === (fields.input as Record<string, unknown>).provider) ||
+        (fields.input as Record<string, unknown>).source !== customerLocalProviderConnectionSchema.properties.source.const))
+      throw new Error('Invalid Codex sign-in request');
+    if (fields.action === 'save-resources') parseCustomerVmResources(fields.input, customerVmResourceLimits(os.cpus().length, os.totalmem()));
+    if (fields.action === 'enroll-vm' && (!fields.input || typeof fields.input !== 'object' || Array.isArray(fields.input) ||
+        Object.keys(fields.input).join(',') !== 'sshUser' ||
+        typeof (fields.input as Record<string, unknown>).sshUser !== 'string' ||
+        !/^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/.test((fields.input as { sshUser: string }).sshUser)))
+      throw new Error('Enter the username created inside your mini computer');
+    if((deps.active?.()===false||hostUpdatePreparing)&&!['state','read-resources','read-vm-control'].includes(fields.action as string))throw Error('Original Host update is pending');
+    return invokeNative(fields as { action: string; input?: unknown });
   });
   const assertFactoryUpdateIdle=(ownPrepare=false)=>{
     assertRuntime();if(configurationSaving||vmOperationPending||active.size||hostUpdatePreparing&&!ownPrepare)throw Error('Finish the current setup step before updating Host');
   };
   const dispose = () => {
+    continuation?.abort(); platformSetup.adapter.dispose();
     closed = true;
     for (const controller of active) controller.abort();
     active.clear();
@@ -403,7 +450,7 @@ export function mountCustomerSetup(deps: {
     ipcMain.removeHandler('customer-first-party-setup');
   };
   app.once('will-quit', dispose);
-  return { principal, custody, authority, vmControls, dispose,
+  return { principal, custody, authority, platformAdapter: platformSetup.adapter, vmControls, dispose,
     async standbyHostUpdate(requestId:string){const enrollment=await custody.standbyHostUpdate(requestId);await deps.startGuest(enrollment.options);return true;},
     async readWarmHostIdentity(){return custody.readWarmHostIdentity();},
     async prepareWarmHostUpdate(target:import('./customer-tart-lifetime').CustomerTartWarmTarget,assertAdmission:()=>Promise<void>){

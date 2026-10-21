@@ -185,6 +185,33 @@ if($existing.Count -eq 0){
 [pscustomobject]@{state='installed';sourceCommit=$r.sourceCommit;version=$r.version;chromeVersion=(Get-Item -LiteralPath $chrome).VersionInfo.ProductVersion;chromeInstalledByBootstrap=$chromeInstalled;vendorAppVersion=$vendorPackage.Version.ToString();vendorAppSignatureKind='Store';nativeRuntimeHandoff='unverified'}|ConvertTo-Json -Compress
 `;
 
+/** Read-only login observation. Never returns a token or adopts a foreign login. */
+export const customerWindowsCodexLoginState=customerWindowsPrivateFilePrelude+String.raw`
+$ErrorActionPreference='Stop'
+$r=[Console]::In.ReadToEnd()|ConvertFrom-Json
+$sid=[Security.Principal.WindowsIdentity]::GetCurrent().User
+if((Get-CimInstance Win32_ComputerSystem).Model -ne 'VirtualBox' -or (Get-CimInstance Win32_ComputerSystemProduct).UUID.ToLowerInvariant() -ne $r.owner.guestHardwareId -or $sid.Value -ne $r.owner.guestSid){throw 'Original enrolled guest required'}
+$profile=Join-Path ([Environment]::GetFolderPath('LocalApplicationData')) 'Aglit Customer Guest\profile'
+$ownerFile=Join-Path $profile 'native-local-owner.json'
+[AglitPrivateGuestFile]::Verify($ownerFile,$sid.Value,$false)
+$owner=Get-Content -LiteralPath $ownerFile -Raw|ConvertFrom-Json
+foreach($name in @('kind','installationId','hostBinding','vmId','guestSid','guestHardwareId','enrollmentRevision')){if($owner.$name -ne $r.owner.$name){throw 'Original enrolled guest changed'}}
+$receiptFile=Join-Path $profile 'provider-account-copies\codex.json'
+$loginFile=Join-Path ([Environment]::GetFolderPath('UserProfile')) '.codex\auth.json'
+if(!(Test-Path -LiteralPath $receiptFile) -and !(Test-Path -LiteralPath $loginFile)){[Console]::Write('missing');exit 0}
+foreach($file in @($receiptFile,$loginFile)){
+ [AglitPrivateGuestFile]::Verify($file,$sid.Value,$false)
+ if((Get-Item -LiteralPath $file -Force).Length -gt 65536){throw 'Original private Codex login required'}
+}
+$receipt=Get-Content -LiteralPath $receiptFile -Raw|ConvertFrom-Json
+$keys=($receipt.PSObject.Properties.Name|Sort-Object)-join ','
+if($keys -ne 'accountId,guestSid,installationId,kind,provider,sha256,vmId' -or $receipt.kind -ne 'customer-windows-provider-copy-v1' -or $receipt.provider -ne 'codex' -or $receipt.installationId -ne $owner.installationId -or $receipt.vmId -ne $owner.vmId -or $receipt.guestSid -ne $sid.Value -or $receipt.accountId -notmatch '^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$'){throw 'Original Codex copy required'}
+$login=Get-Content -LiteralPath $loginFile -Raw|ConvertFrom-Json
+if($login.auth_mode -ne 'chatgpt' -or $login.OPENAI_API_KEY -or !$login.tokens.access_token -or !$login.tokens.refresh_token -or !$login.tokens.id_token){throw 'Existing guest Codex login needs attention'}
+# Vendor refreshes may change token bytes; never overwrite them with a host login.
+[Console]::Write('connected')
+`;
+
 export const customerWindowsProviderCopy=customerWindowsPrivateFilePrelude+String.raw`
 $ErrorActionPreference='Stop'
 $r=[Console]::In.ReadToEnd()|ConvertFrom-Json

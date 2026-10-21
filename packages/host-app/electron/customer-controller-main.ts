@@ -342,7 +342,7 @@ async function startController() {
     },
   });
   const stopGuest=async(intent?:'user-stop')=>{if(managedWindowsRecovery){await managedWindowsRecovery.stop();return controller.getStatus();}if(managedRecovery){await managedRecovery.stop();return controller.getStatus();}nativeSdk.revoke();const old=product;product=undefined;await old?.detach?.();if(managedWindows)return controller.getStatus();const status=await controller.stop(undefined,intent);if(intent==='user-stop'&&setup&&'custody'in setup)await setup.custody.stopVendorGuestExplicitly();return status;};
-  const openGuest=async(options:Parameters<LocalMacGuestController['start']>[0])=>{
+  const openGuest=async(options:Parameters<LocalMacGuestController['start']>[0],present=true)=>{
     if(updating||closing||quitting||window.isDestroyed())throw new Error('Host connection is closing or updating');
     if(managedRecovery){
       if(!managed||JSON.stringify(options)!==JSON.stringify(managed.options))throw new Error('Original enrolled managed VM required');
@@ -354,7 +354,7 @@ async function startController() {
     startupPhase = 'guest-connection';
     const active=await controller.start(options);product={url:active.url,token:active.token,isLive:()=>controller.getStatus().state==='ready',onInvalidated:listener=>{chatInvalidations.add(listener);return()=>{chatInvalidations.delete(listener);};}};
     startupPhase = 'console-presentation';
-    await showPrimary();return{success:true,...active.status};
+    if(present)await showPrimary();return{success:true,...active.status};
   };
   if (process.platform === 'darwin' && !managed) {
     startupPhase='customer-storage-preparation';
@@ -363,7 +363,7 @@ async function startController() {
     const storage = createCustomerControllerStorage(app.getPath('userData'), assertRuntime);
     accounts = mountCustomerControllerAccounts(assertRuntime);
     setup = mountCustomerSetup({ storage, accounts,active:()=>!updating&&!closing&&!quitting&&(!standby||standby.active()), window: () => window.isDestroyed() ? null : window, origin,
-      guestModels: startCustomerGuestModelSelection, status: () => controller.getStatus(), startGuest: openGuest, stopGuest:()=>stopGuest('user-stop'),
+      guestModels: startCustomerGuestModelSelection, status: () => controller.getStatus(), startGuest: options => openGuest(options, false), selectGuest: () => showPrimary(), stopGuest:()=>stopGuest('user-stop'),
       focusGuestWindow: async () => { if (!setup || !('custody' in setup) || !product || window.isDestroyed()) return false;
         const current = await setup.custody.current(), active = controller.getStatus();
         if (current.state !== 'enrolled' || current.vmId !== active.vmId || active.state === 'stopped') return false;

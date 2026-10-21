@@ -1,6 +1,41 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { app, type BrowserWindow } from 'electron';
+import type { CustomerHostPlatformAdapter } from '../../host-setup-shared/src/contracts/customer-host-platform-adapter';
+
+/** Bounded native inspection of the current development profile. No credentials,
+ * guest input, creation, account import or successful lifecycle mutation.
+ */
+export async function inspectDevelopmentPlatformAdapter(adapter: CustomerHostPlatformAdapter,
+  window: BrowserWindow, profile: string) {
+  if (app.isPackaged || !backgroundDevelopment || !process.argv.includes('--capture-setup')) return;
+  const inspection = new AbortController();
+  const stop = () => inspection.abort(); app.once('before-quit', stop);
+  try {
+    if (window.isVisible()) throw Error('Hidden development inspection required');
+    const computers = await adapter.listComputers(); inspection.signal.throwIfAborted();
+    const observations = [];
+    for (const computer of computers) {
+      const setup = await adapter.getSetupState(computer.id, inspection.signal);
+      observations.push({ id: computer.id, platform: computer.platform, controls: computer.controls,
+        setup: setup.vm.state, configuration: setup.vm.configuration?.state ?? null,
+        nativeValidation: setup.vm.nativeValidation?.state ?? null });
+    }
+    let foreignRejected = false, abortedRejected = false;
+    try { await adapter.shutdownComputer('unowned-development-probe', inspection.signal); }
+    catch (error) { foreignRejected = error instanceof Error && error.message === 'Original native computer required'; }
+    const aborted = new AbortController(); aborted.abort();
+    try { await adapter.getSetupState(computers[0]?.id ?? 'primary', aborted.signal); }
+    catch (error) { abortedRejected = error instanceof Error && error.name === 'AbortError'; }
+    inspection.signal.throwIfAborted();
+    fs.writeFileSync(path.join(profile, 'development-platform-adapter-' + Date.now() + '.json'), JSON.stringify({
+      kind: 'aglit-development-platform-adapter-v1', version: adapter.version, platform: adapter.platform,
+      hidden: !window.isVisible(), foreignRejected, abortedRejected, computers: observations,
+    }), { flag: 'wx', mode: 0o600 });
+    console.log('Background native platform adapter inspection saved');
+  } catch { if (!inspection.signal.aborted) console.warn('Background native platform adapter inspection unavailable'); }
+  finally { app.removeListener('before-quit', stop); }
+}
 
 export const backgroundDevelopment = process.argv.includes('--background');
 // The development wrapper asks the native owner to quit normally. Killing

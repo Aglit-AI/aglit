@@ -1,6 +1,6 @@
 import { app, BrowserWindow, dialog, Menu, safeStorage } from 'electron';
 import { randomUUID } from 'node:crypto';
-import { backgroundDevelopment, boundBackgroundDevelopment } from './background';
+import { backgroundDevelopment, boundBackgroundDevelopment, inspectDevelopmentPlatformAdapter } from './background';
 import fs from 'node:fs';
 import path from 'node:path';
 import http from 'node:http';
@@ -96,6 +96,7 @@ async function start() {
   await window.loadURL(entry);
   if (!backgroundDevelopment) { window.show(); window.focus(); }
   boundBackgroundDevelopment(window, selected.profile, entry);
+  void inspectDevelopmentPlatformAdapter(setup.platformAdapter, window, selected.profile);
   if (operation) void runWindowsDevelopmentOperation(window, selected.profile, entry, operation);
 }
 void start().catch(error => {

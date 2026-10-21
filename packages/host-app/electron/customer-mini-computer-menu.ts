@@ -57,7 +57,7 @@ export function customerMiniComputerMenu(deps: {
     slots.push(item); menu.append(item);
   }
   menu.append(new MenuItem({ type: 'separator' }));
-  const create = new MenuItem({ label: 'New mini computer…',
+  const create = new MenuItem({ label: 'New employee…',
     click: () => { void collection.create().then(async profile => { refresh(); await open(profile); }).catch(failed); },
   });
   menu.append(create);

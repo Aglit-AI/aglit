@@ -36,3 +36,27 @@ runtime and native-validation states all confirm readiness.
 The contract tests exercise shared sequencing and refusal behavior in process.
 They do not establish Mac/Windows installation, OAuth, inference, computer tools,
 public release or rollout acceptance. Those require the actual native paths.
+
+## Selected-profile native composition
+
+The Host controller and both local development entries now compose
+`customerProfilePlatformAdapter` around their existing native operations and
+use the shared continuation for Finish setup and native-validation completion.
+Each process remains bound to one private catalog profile. The collection menu
+allocates a separate profile for New employee and opens its own native process;
+the profile adapter lists only that process's computer. It cannot retarget a
+running enrollment or reset the primary computer. Initial creation retains the
+versioned installer terms and uses the adapter's guarded create operation.
+
+An existing configured application checkpoint named `installed` is presented
+as `ready` to the shared continuation only while its original runtime is ready
+and its existing native validation is validated. That derivation is not saved
+as another readiness flag. Product selection independently rechecks all three.
+Windows observes its original enrolled guest's Codex login without returning
+credentials, and preserves vendor-refreshed tokens when continuing setup.
+
+Automatic sign-in dependency provisioning remains a native migration gap:
+Windows currently reuses the protected existing-account import, and Mac reuses
+the official verified-app login flow. The shared contract does not establish
+that a missing dependency or missing login has been provisioned. Native OAuth,
+guest bootstrap and full end-to-end qualification remain required.

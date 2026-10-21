@@ -11,7 +11,7 @@ import {customerWindowsGuestSignIn,type CustomerWindowsGuestSignInChoice} from '
 import path from 'node:path';
 import {randomUUID,createHash} from 'node:crypto';
 import type {CustomerWindowsGuestLocalOwner} from '../../host-setup-shared/src/contracts/customer-windows-guest-local-owner';
-import {customerWindowsSharedAppBootstrap,customerWindowsProviderCopy,customerWindowsApplicationCopyPlan} from './customer-windows-guest-bootstrap';
+import {customerWindowsCodexLoginState,customerWindowsSharedAppBootstrap,customerWindowsProviderCopy,customerWindowsApplicationCopyPlan} from './customer-windows-guest-bootstrap';
 import type {CustomerWindowsAccountReference} from './customer-windows-accounts';
 import {CustomerWindowsGuestCustody,runCustomerWindowsVerification} from './customer-windows-guest-custody';
 import {readCustomerWindowsNativeReadiness} from './customer-windows-readiness';
@@ -229,6 +229,16 @@ export class CustomerWindowsGuestRuntime {
   const owner=await this.deps.custody.ownerRecord();const v:SecretRecord={kind:'customer-windows-provisioning-v1',sid:owner.sid,hostBinding:owner.hostBinding,installationId:owner.installationId,vmId:owner.vmId,...customerWindowsDefaultGuestCredential,state:'prepared',activationTracking:1};
   await this.save(v);await this.password(v,file=>this.deps.custody.prepareUnattended(file,v.user,signal));
  }
+ /** Rebuild only the retained, stopped, not-yet-installed guest's answer media.
+  * Native custody additionally rejects disks beyond the blank preparation size.
+  */
+ async resumeUnattendedPreparation(signal:AbortSignal):Promise<void>{
+  signal.throwIfAborted();const v=await this.load();
+  if(!v||v.state!=='prepared'||v.enrollment||v.activation||v.signInMode||v.pendingPassword)throw Error('Existing guest installation preserved');
+  const owner=await this.deps.custody.ownerRecord();
+  if(owner.vmId!==v.vmId||owner.installationId!==v.installationId||owner.sid!==v.sid||owner.hostBinding!==v.hostBinding)throw Error('Original prepared guest required');
+  await this.password(v,file=>this.deps.custody.prepareUnattended(file,v.user,signal,true));
+ }
  private async run(source:string,data:object,signal?:AbortSignal,timeout=30000):Promise<string>{
   const v=await this.load();if(!v)throw new Error('Private guest provisioning unavailable');
   return this.runRecord(v,source,data,signal,timeout);
@@ -399,6 +409,14 @@ export class CustomerWindowsGuestRuntime {
     releaseCustody:()=>admitted.held.close(),assertLive:async()=>{this.deps.assertRuntime();admitted.held.assertLive();await binding.assertLeaseLive();}}));
    uiSignal.throwIfAborted();admitted.held.assertLive();await assertCustomerManagedWindowsVBoxBinding(binding);await this.assertEnrolledVm(binding.enrollment.vmId);uiSignal.throwIfAborted();return connection;
   }catch(error){try{await connection?.detach();}finally{await admitted.held.close();}throw error;}
+ }
+ async hasCodexLogin(signal:AbortSignal):Promise<boolean>{
+  signal.throwIfAborted();const v=await this.load();if(!v?.enrollment||v.state!=='enrolled')return false;
+  await this.assertEnrolledVm(v.vmId);
+  const result=await this.run(customerWindowsCodexLoginState,{owner:v.enrollment},signal);
+  await this.assertEnrolledVm(v.vmId);signal.throwIfAborted();
+  if(result!=='connected'&&result!=='missing')throw Error('Native guest Codex observation unavailable');
+  return result==='connected';
  }
  async copyProviderAccounts(references:readonly CustomerWindowsAccountReference[],credential:(reference:CustomerWindowsAccountReference)=>Promise<Buffer>,signal:AbortSignal):Promise<{provider:string;accountId:string;state:'copied'}[]>{
   const v=await this.load();if(!v?.enrollment||v.state!=='enrolled'||references.length>4)throw new Error('Native guest account transfer unavailable');

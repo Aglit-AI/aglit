@@ -225,7 +225,7 @@ export class CustomerWindowsGuestCustody {
     await fs.promises.writeFile(temp, JSON.stringify(v), { flag: 'wx' });
     await fs.promises.rename(temp, path.win32.join(this.root, 'current.json'));
   }
-  async prepareUnattended(passwordFile:string,user:CustomerWindowsGuestUser,signal?:AbortSignal):Promise<void>{
+  async prepareUnattended(passwordFile:string,user:CustomerWindowsGuestUser,signal?:AbortSignal,retry=false):Promise<void>{
     const record=await this.ownerRecord();const state=await this.verifyVm(record);
     if(state!=='poweroff')throw new Error('Stopped new mini computer required');
     const folder=path.win32.join(this.root,'machines','aglit-'+record.vmId);
@@ -240,7 +240,30 @@ export class CustomerWindowsGuestCustody {
     const hash=createHash('sha256');for await(const chunk of fs.createReadStream(original))hash.update(chunk);
     if(hash.digest('hex')!=='4c6ba898e37b307cf9088be8ff480d9aec13bb0e395aaf31c78d564bb35916e7')throw new Error('Verified VirtualBox guest additions required');
     const additions=path.win32.join(folder,'guest-additions.iso');
-    await fs.promises.copyFile(original,additions,fs.constants.COPYFILE_EXCL);
+    if (!retry) await fs.promises.copyFile(original,additions,fs.constants.COPYFILE_EXCL);
+    else {
+      const st=await fs.promises.lstat(additions);
+      if(!st.isFile()||st.isSymbolicLink()||st.nlink!==1||(await fs.promises.realpath(additions)).toLowerCase()!==additions.toLowerCase())throw Error('Original guest additions preserved');
+      const existing=createHash('sha256');for await(const chunk of fs.createReadStream(additions,{highWaterMark:4*1024**2}))existing.update(chunk);
+      if(existing.digest('hex')!=='4c6ba898e37b307cf9088be8ff480d9aec13bb0e395aaf31c78d564bb35916e7')throw Error('Original guest additions preserved');
+    }
+    const prior: {file:string;bytes:Buffer;stamp:string}[]=[];
+    const stamp=(st:fs.Stats)=>[st.dev,st.ino,st.size,st.mtimeMs,st.ctimeMs].join(':');
+    const attempt=retry?randomUUID():undefined;
+    if(retry){
+      const historyRoot=path.win32.join(this.root,'preparation-history-v1');await this.directory(historyRoot);
+      const history=path.win32.join(historyRoot,attempt!);await ensureCustomerWindowsPrivateDirectory(history,true);
+      for(const name of ['native-auxiliary-media.json','native-staging-files.json']){
+        const file=path.win32.join(folder,name);const st=await fs.promises.lstat(file).catch(error=>{if(error.code==='ENOENT')return null;throw error;});
+        if(!st)continue;
+        if(!st.isFile()||st.isSymbolicLink()||st.nlink!==1||st.size>4096||(await fs.promises.realpath(file)).toLowerCase()!==file.toLowerCase())throw Error('Original preparation metadata preserved');
+        const bytes=await fs.promises.readFile(file);
+        if(stamp(st)!==stamp(await fs.promises.lstat(file)))throw Error('Original preparation metadata changed');
+        await fs.promises.writeFile(path.win32.join(history,name),bytes,{flag:'wx'});prior.push({file,bytes,stamp:stamp(st)});
+      }
+      // A retry changes only installation media, never the original VM or disk.
+      await fs.promises.copyFile(path.win32.join(folder,'aglit-'+record.vmId+'.vbox'),path.win32.join(history,'before.vbox'),fs.constants.COPYFILE_EXCL);
+    }
     const template=path.win32.join(process.resourcesPath,'customer-windows-unattended.xml');
     const templateStat=await fs.promises.lstat(template);
     if(!templateStat.isFile()||templateStat.isSymbolicLink()||templateStat.size>16384)throw new Error('Reviewed Windows answer template required');
@@ -253,7 +276,11 @@ export class CustomerWindowsGuestCustody {
       '--user',user,'--user-password-file',passwordFile,'--admin-password-file',passwordFile,
       '--full-user-name','Aglit','--install-additions','--additions-iso',additions,'--no-install-txs',
       '--hostname','aglit-'+record.vmId.slice(0,8)+'.local','--image-index','1','--locale','en_US','--language','en-US',
-      '--auxiliary-base-path',path.win32.join(folder,'Unattended-'+record.vmId+'-'),'--start-vm','none'],120000,undefined,signal);
+      '--auxiliary-base-path',path.win32.join(folder,'Unattended-'+record.vmId+'-'+(attempt?attempt+'-':'')),'--start-vm','none'],120000,undefined,signal);
+    for(const held of prior){
+      if(stamp(await fs.promises.lstat(held.file))!==held.stamp||!held.bytes.equals(await fs.promises.readFile(held.file)))throw Error('Original preparation metadata changed');
+      await fs.promises.unlink(held.file);
+    }
     await this.recordUnattendedPreparation();
   }
   /** Inventory the real vendor output, including its uppercase Windows .CMD.

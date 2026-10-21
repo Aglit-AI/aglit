@@ -15,6 +15,17 @@ export function customerMiniComputerRoot(profile: string): string {
   return root;
 }
 export type CustomerMiniComputerProfile = { id?: string; number: number; profile: string };
+/** Resolve one selected profile once; every call still rechecks native custody. */
+export function customerSelectedMiniComputer(profile: string, assertOwner: () => void): CustomerMiniComputerProfile {
+  assertOwner();
+  if (path.basename(path.dirname(profile)) === directoryName) {
+    const selected = customerMiniComputers(path.dirname(path.dirname(profile)), assertOwner).read(path.basename(profile));
+    if (selected.profile !== profile) throw Error('Original native mini computer profile required');
+    return selected;
+  }
+  if (!path.isAbsolute(profile) || !isPrivateCustomerProfile(profile)) throw Error('Original private Host profile required');
+  return { number: 1, profile };
+}
 const stamp = (st: fs.Stats) => [st.dev, st.ino, st.size, st.mtimeMs, st.ctimeMs].join(':');
 
 /** The private, native-user-owned root authorizes access. Records route to a

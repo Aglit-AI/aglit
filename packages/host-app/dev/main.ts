@@ -1,8 +1,9 @@
+import { customerProfilePlatformAdapter } from '../electron/customer-profile-platform-adapter';
 // Development-only entry. Runs the production vendor VM engine with its own
 // native owner and persistent private profile. Managed attachment is explicit.
 import {app,BrowserWindow,ipcMain,dialog,Menu,shell} from 'electron';
 import { hostDevelopmentRoot } from './profile';
-import { backgroundDevelopment, boundBackgroundDevelopment } from './background';
+import { backgroundDevelopment, boundBackgroundDevelopment, inspectDevelopmentPlatformAdapter } from './background';
 import { parseComputerSetupInput, computerSetupTermUrl } from '../../host-setup-shared/src/contracts/customer-computer-setup';
 import { recordComputerSetupTerms } from '../electron/customer-computer-setup-terms';
 import { customerMiniComputerArgument } from '../../host-setup-shared/src/contracts/customer-mini-computers';
@@ -84,17 +85,15 @@ const server=http.createServer((request,response)=>{
  response.writeHead(200,{'content-type':asset[1],'cache-control':'no-store'});fs.createReadStream(path.join(__dirname,asset[0])).pipe(response);
 });
 async function control(){const record=await consumer.current();if(!record||record.state!=='enrolled')return{state:'unavailable',canStart:false,canStop:false,canRestart:false};const state=await consumer.readResources();return{state:state.stopped?'stopped':'running',canStart:state.stopped,canStop:!state.stopped,canRestart:!state.stopped};}
-ipcMain.handle('customer-first-party-setup',async(event,request)=>{
- if(!window||event.sender!==window.webContents||event.senderFrame!==window.webContents.mainFrame||event.senderFrame.url!==url||!request||typeof request!=='object'||Object.keys(request).some(key=>!['action','input'].includes(key)))throw Error('Owned development window required');
- const {action,input}=request;
- if(managed)throw Error('The original managed VM is already enrolled; its existing work is preserved');
- if(!['open-setup-terms','state','detect-accounts','save','connect-provider','create-vm','open-vm-setup','vm-instructions','enroll-vm','activate-vm','stop-vm','open-devices','check-native-setup','read-vm-control','start-vm','restart-vm','read-resources','save-resources'].includes(action))throw Error('Unknown development action');
- assertDevelopment();
- if(!['save','connect-provider','save-resources','create-vm','open-setup-terms'].includes(action)&&input!==undefined)throw Error('Unknown development input');
- if(action==='create-vm')parseComputerSetupInput(input,'mac');
+let creationInput:unknown,creationResult:unknown,continuation:AbortController|undefined;
+const invokeNative=async(action:string,input?:any):Promise<any>=>{
+ assertDevelopment();if(!window||window.isDestroyed()||managed)throw Error('Original development setup required');
  if(action==='open-setup-terms'){await shell.openExternal(computerSetupTermUrl(input,'mac'));return{opened:true};}
  if(action==='state'){const record=await consumer.current(),native=await guestRuntime!.state();return{localSetupAvailable:true,configurationAvailable:true,platform:await inspectCustomerHostPlatform(),detectedAccounts,draft:await configuration.read(),vm:{state:busy?'creating':!record?'new':record.state==='enrolled'?'enrolled':'setup',setupMethod:'vendor',...(record?{vmId:record.vmId}:{}),...(record?.state==='interrupted'?{phase:'Setup was interrupted. Your mini computer is preserved.'}:phase?{phase}:{}),...native,runtime:controller.getStatus()}};}
  if(action==='read-vm-control')return await control();
+ if(action==='create-vm'){if(creationInput!==undefined)throw Error('Creation is already active');creationInput=input;try{await platformSetup.adapter.createComputer(cancellation.signal);return creationResult;}finally{creationInput=undefined;creationResult=undefined;}}
+ if(action==='activate-vm'){if(continuation)throw Error('Setup is already active');continuation=new AbortController();try{return await platformSetup.finish(AbortSignal.any([continuation.signal,cancellation.signal]));}finally{continuation=undefined;}}
+ if(action==='stop-vm')continuation?.abort();
  if(action==='stop-vm'&&busy){await consumer.cancelOwnedSetup();return{stopped:true};}
  if(busy)throw Error('Finish the current setup operation first');busy=true;
  try{
@@ -105,21 +104,49 @@ ipcMain.handle('customer-first-party-setup',async(event,request)=>{
    const decision=await dialog.showMessageBox(window,{type:'question',message:'Sign in to Codex for this development VM?',detail:'The existing official Codex login flow stores a separate encrypted development copy. Existing guest logins stay unchanged.',buttons:['Cancel','Sign in'],cancelId:0,defaultId:0});
    if(decision.response!==1)throw Error('Sign-in cancelled');await accounts.signInCodex(await owner(),cancellation.signal,assertOwner);detectedAccounts=[{provider:'codex',status:'available',source:'protected-local-login'}];return{success:true};
   }
-  if(action==='create-vm'){recordComputerSetupTerms(profile,input,'mac',assertDevelopment);return await consumer.create();}
+  if(action==='create-vm-native'){recordComputerSetupTerms(profile,input,'mac',assertDevelopment);return await consumer.create();}
   if(action==='check-native-setup'){await guestRuntime!.validate();return{success:true};}
   if(action==='open-devices'){if(!product?.isLive?.())throw Error('Finish connecting the development mini computer first');await window.loadURL(CUSTOMER_HOST_CONSOLE_ORIGIN+'/');return{opened:true};}
   const record=await consumer.current();
   if(!record)throw Error('Create the development VM first');
   if(action==='open-vm-setup')return await consumer.openSetup();
-  if(action==='activate-vm'){await configuration.readReady();await consumer.activate(await owner());const active=await controller.start(consumer.options(record));publish(active);return{started:record.vmId};}
+  if(action==='activate-native'){await configuration.readReady();await consumer.activate(await owner());const active=await controller.start(consumer.options(record));publish(active);return{started:record.vmId};}
   if(action==='start-vm'||action==='restart-vm'){if(action==='restart-vm')await consumer.stopOriginal(record);await consumer.activate(await owner());return{started:record.vmId};}
   if(action==='stop-vm'){await controller.stop();await consumer.stopOriginal(record);return{stopped:record.vmId};}
   if(action==='read-resources')return await consumer.readResources();
   throw Error('This local development step has not been connected yet');
  }finally{busy=false;}
+};
+const platformSetup=customerProfilePlatformAdapter({profile,platform:'mac',assertOwner:assertDevelopment,
+ controls:{state:async()=>await control() as import('../../host-setup-shared/src/contracts/customer-host-vm-control').CustomerHostVmControlState,execute:async operation=>{await invokeNative(operation==='stop'?'stop-vm':'start-vm');}},
+ invoke:invokeNative,create:async()=>{if(creationInput===undefined)throw Error('Accept the installer terms first');creationResult=await invokeNative('create-vm-native',creationInput);return creationResult;},
+ hasCodexLogin:async()=>{const native=await guestRuntime!.state();return Boolean(native.configuration?.agentId&&['installed','ready'].includes(native.configuration.state));},
+ signInCodex:async signal=>{
+  const principal=await owner();
+  if(!accounts.listExisting(principal.installationId).some(account=>account.provider==='codex')){
+   const detected=await detectCustomerAccounts({principal,assertLive:assertOwner,signal});
+   if(!detected.some(account=>account.provider==='codex'&&account.status==='available'))await invokeNative('connect-provider',{provider:'codex',source:'new-login'});
+   else await accounts.enrollLocalProvider(principal,'codex',signal,assertOwner);
+  }
+  await invokeNative('activate-native');
+ },
+ select:async()=>{if(!window||!product?.isLive?.())throw Error('Original development product connection required');await window.loadURL(CUSTOMER_HOST_CONSOLE_ORIGIN+'/');},
+ cancel:async()=>{await invokeNative('stop-vm');},
+});
+ipcMain.handle('customer-first-party-setup',async(event,request)=>{
+ if(!window||event.sender!==window.webContents||event.senderFrame!==window.webContents.mainFrame||event.senderFrame.url!==url||!request||typeof request!=='object'||Object.keys(request).some(key=>!['action','input'].includes(key)))throw Error('Owned development window required');
+ const {action,input}=request;
+ if(managed)throw Error('The original managed VM is already enrolled; its existing work is preserved');
+ if(!['open-setup-terms','state','detect-accounts','save','connect-provider','create-vm','open-vm-setup','vm-instructions','enroll-vm','activate-vm','stop-vm','open-devices','check-native-setup','read-vm-control','start-vm','restart-vm','read-resources','save-resources'].includes(action))throw Error('Unknown development action');
+ assertDevelopment();
+ if(!['save','connect-provider','save-resources','create-vm','open-setup-terms'].includes(action)&&input!==undefined)throw Error('Unknown development input');
+ if(action==='create-vm')parseComputerSetupInput(input,'mac');
+ const result=await invokeNative(action,input);
+ if(action==='check-native-setup')await platformSetup.finish(cancellation.signal);
+ return result;
 });
 app.on('before-quit',event=>{
- if(quitting)return;event.preventDefault();quitting=true;
+ if(quitting)return;event.preventDefault();quitting=true;continuation?.abort();platformSetup.adapter.dispose();
  void(async()=>{try{nativeSdk?.dispose();if(managed)await managedRecovery?.stop();else{await controller.stop();await guestRuntime?.dispose();const record=await consumer.current();if(record?.plistSha256){await consumer.readResources();await consumer.stopOriginal(record);}}await consumer.dispose();}catch(error){console.error('Development shutdown could not finish:',error instanceof Error?error.message:'Cleanup unavailable');}finally{accounts.dispose();server.close();cancellation.abort();app.quit();}})();
 });
 void app.whenReady().then(async()=>{
@@ -142,5 +169,6 @@ void app.whenReady().then(async()=>{
   });
  if(managed){await window.loadURL(CUSTOMER_HOST_CONSOLE_ORIGIN+'/');void managedRecovery!.connect();}else await window.loadURL(url);
  boundBackgroundDevelopment(window, profile, url);
+ if(!managed)void inspectDevelopmentPlatformAdapter(platformSetup.adapter,window,profile);
 });
 app.on('window-all-closed',()=>app.quit());

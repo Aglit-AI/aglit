@@ -117,10 +117,12 @@ export function createCustomerWindowsAccounts(deps:CustomerWindowsAccountDepende
       importing=true;
       try{
       if(signal?.aborted)throw new Error('Provider import cancelled');
-      await live();await deps.assertEnrolledVm(vmId);await deps.assertImportConsent(selected,vmId);
+      await live();await deps.assertEnrolledVm(vmId);
       if(signal?.aborted)throw new Error('Provider import cancelled');
       await ensureCustomerWindowsPrivateDirectory(directory);
-      const index=await readIndex(vmId);const result:CustomerWindowsAccountReference[]=[];
+      const index=await readIndex(vmId);
+      if(selected.some(provider=>!index.accounts[provider])){await deps.assertImportConsent(selected,vmId);await live();await deps.assertEnrolledVm(vmId);if(signal?.aborted)throw Error('Provider import cancelled');}
+      const result:CustomerWindowsAccountReference[]=[];
       for(const provider of selected){
         if(signal?.aborted)throw new Error('Provider import cancelled');
         const existing=index.accounts[provider];if(existing){const reference={provider,accountId:existing,vmId};const verified=await api.credential(reference);verified.fill(0);result.push(reference);continue;}
