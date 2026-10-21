@@ -1,10 +1,11 @@
 import react from '@vitejs/plugin-react-swc';
 import { buildProvenancePlugin } from './scripts/build-provenance-plugin';
-import { defineConfig } from 'vite';
+import { defineConfig, loadEnv } from 'vite';
 import type { Plugin, ProxyOptions } from 'vite';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { resolveViteWorktreeConfig } from '../../scripts/dev/vite-worktree-config.cjs';
+import { createOperatorViteEnvironmentPlugin } from '../../scripts/dev/vite-operator-env.cjs';
 import { LOCAL_WEB_VITE_PORT } from '@aglit-ai/types';
 
 const __filename = fileURLToPath(import.meta.url);
@@ -72,10 +73,12 @@ function micromarkUtilSymbolAlias(): Plugin {
 }
 
 // https://vitejs.dev/config/
-export default defineConfig(({ mode, command }) => ({
+export default defineConfig(({ mode, command }) => {
+  const operatorEnvPlugin = createOperatorViteEnvironmentPlugin({packageRoot:__dirname,mode,loadEnv});
+  return {
   ...worktreeViteConfig,
   logLevel: 'warn', // Only show warnings and errors, hide transformation logs
-  plugins: [buildProvenancePlugin('website', __dirname), micromarkUtilSymbolAlias(), react()],
+  plugins: [...(operatorEnvPlugin ? [operatorEnvPlugin] : []),buildProvenancePlugin('website', __dirname), micromarkUtilSymbolAlias(), react()],
   base: '/',
   server: {
     host: process.env.VITE_WEB_HOST || '127.0.0.1',
@@ -193,4 +196,5 @@ export default defineConfig(({ mode, command }) => ({
       },
     },
   },
-}));
+};
+});

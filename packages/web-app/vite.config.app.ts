@@ -1,9 +1,10 @@
 import react from '@vitejs/plugin-react-swc';
 import { buildProvenancePlugin } from './scripts/build-provenance-plugin';
-import { defineConfig } from 'vite';
+import { defineConfig, loadEnv } from 'vite';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { resolveViteWorktreeConfig } from '../../scripts/dev/vite-worktree-config.cjs';
+import { createOperatorViteEnvironmentPlugin } from '../../scripts/dev/vite-operator-env.cjs';
 import fs from 'node:fs';
 import type { Plugin } from 'vite';
 import type { ProxyOptions } from 'vite';
@@ -200,9 +201,11 @@ function appHtmlPlugin(): Plugin {
 // Vite configuration for console.aglit.ai (authenticated app)
 // Runs on port 6173 in development
 // https://vitejs.dev/config/
-export default defineConfig(({ mode, command }) => ({
+export default defineConfig(({ mode, command }) => {
+  const operatorEnvPlugin = createOperatorViteEnvironmentPlugin({packageRoot:__dirname,mode,loadEnv});
+  return {
   ...worktreeViteConfig,
-  plugins: [buildProvenancePlugin('app', __dirname), appHtmlPlugin(), micromarkUtilSymbolAlias(), react()],
+  plugins: [...(operatorEnvPlugin ? [operatorEnvPlugin] : []),buildProvenancePlugin('app', __dirname), appHtmlPlugin(), micromarkUtilSymbolAlias(), react()],
   base: '/',
   server: {
     host: localAppBindHost,
@@ -423,4 +426,5 @@ export default defineConfig(({ mode, command }) => ({
       },
     },
   },
-}));
+};
+});

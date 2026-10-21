@@ -8,6 +8,8 @@ import type { Plugin, ProxyOptions, UserConfig } from 'vite';
 import path from 'path';
 import { defineConfig, loadEnv } from 'vite';
 import { resolveViteWorktreeConfig } from '../../scripts/dev/vite-worktree-config.cjs';
+import { createOperatorViteEnvironmentPlugin, loadOperatorViteEnvironment } from '../../scripts/dev/vite-operator-env.cjs';
+import { operatorConfigurationRoots, readOperatorFile } from '../../scripts/deploy/pipeline-operator-config.cjs';
 
 const { resolveDevRemoteAccessOrigin, shouldUsePackagedDataOwner } =
   require('./scripts/dev-user-data') as {
@@ -196,14 +198,15 @@ const localSdkToolExecutionBridge = () => ({
 
 const loadMonorepoEnv = (mode: string): Record<string, string> => {
   const envFileName = mode === 'production' ? '.env.production' : '.env.development';
-  const envFilePath = path.resolve(__dirname, '..', '..', envFileName);
+  const operatorRoots = process.env.AGLIT_PIPELINE_SOURCE_COMMIT === undefined ? null : operatorConfigurationRoots({sourceRoot:path.resolve(__dirname,'../..'),packagePath:'packages/desktop-app'});
+  const envFilePath = path.join(operatorRoots?.operatorRoot ?? path.resolve(__dirname,'../..'), envFileName);
 
   if (!fs.existsSync(envFilePath)) {
     console.warn(`⚠️  No ${envFileName} found at ${envFilePath}. Falling back to defaults.`);
     return {};
   }
 
-  const parsed = dotenv.parse(fs.readFileSync(envFilePath));
+  const parsed = dotenv.parse(operatorRoots ? readOperatorFile(envFilePath,{bound:true,optional:false})! : fs.readFileSync(envFilePath));
   for (const [key, value] of Object.entries(parsed)) {
     if (typeof process.env[key] === 'undefined') {
       process.env[key] = value;
@@ -215,7 +218,8 @@ const loadMonorepoEnv = (mode: string): Record<string, string> => {
 export default defineConfig(async ({ mode, command }): Promise<UserConfig> => {
   // Load env file based on mode
   const monorepoEnv = loadMonorepoEnv(mode);
-  const baseEnv = loadEnv(mode, __dirname, '');
+  const baseEnv = loadOperatorViteEnvironment({packageRoot:__dirname,mode,loadEnv,prefixes:'',allowEmptyPrefix:true}) ?? loadEnv(mode, __dirname, '');
+  const operatorEnvPlugin = createOperatorViteEnvironmentPlugin({packageRoot:__dirname,mode,loadEnv});
   const env = { ...baseEnv, ...monorepoEnv, ...process.env };
 
   // Use bundled env vars for production builds. Local dev runtime is served over HTTP,
@@ -334,7 +338,7 @@ export default defineConfig(async ({ mode, command }): Promise<UserConfig> => {
     // Bundled DEV assets use the production JSX transform while the runtime
     // stays in development mode; JSX self metadata must not reference CJS exports.
     ...(command === 'build' ? { oxc: { jsx: { development: false } } } : {}),
-    plugins: [
+    plugins: [...(operatorEnvPlugin ? [operatorEnvPlugin] : []),
       ...(command === 'serve'
         ? [rewriteViteClientHmrForPublicHttpsOrigin(), localSdkToolExecutionBridge()]
         : []),
