@@ -3,7 +3,7 @@
 // atomically commit this entire plan before issuing a migration certificate.
 const {createHash} = require('node:crypto');
 const {compilePipelineConfig} = require('./pipeline-config.cjs');
-const {repositoryIdentity} = require('./device-pipeline-service.cjs');
+const {repositoryIdentity} = require('./device-pipeline-repository.cjs');
 const {parsePipelineRunPacket,parsePipelineLogPacket,parsePackageCdGate,packageCdGateKey} = require('./package-cd-report.cjs');
 const hash = value => createHash('sha256').update(typeof value === 'string' ? value : JSON.stringify(value)).digest('hex');
 const copy = value => JSON.parse(JSON.stringify(value));
@@ -122,7 +122,7 @@ function buildLegacyPipelineAdoptionPlan({snapshot,pipelines,repository,remoteEv
       if (log && (log.targetId !== binding.targetId || log.sourceCommit !== run.sourceCommit || attempt.logRef !== attempt.id)) throw Error('Native command log binding differs');
       const closed = Boolean(log?.complete&&attempt.completedAt&&['succeeded','blocked','cancelled'].includes(attempt.status));
       const status=closed?(attempt.status==='succeeded'?'succeeded':attempt.status==='cancelled'?'interrupted':'failed'):'interrupted';
-      if (!closed) completeLogs = false;
+      if (!closed || log.truncated) completeLogs = false;
       return {id:attempt.id,kind:attempt.task?'agent':'command',status,nativeRecordedStatus:attempt.status,historicalOnly:true,...(attempt.startedAt?{startedAt:attempt.startedAt}:{}),...(attempt.completedAt?{completedAt:attempt.completedAt}:{}),closureConfirmed:closed,legacyLogs:{available:Boolean(log),complete:log?.complete===true,truncated:log?.truncated===true},
        ...(attempt.exitCode !== null?{exitCode:attempt.exitCode}:{}),...(attempt.signal !== null?{signal:attempt.signal}:{}),...(attempt.task?{task:copy(attempt.task)}:{}),legacyLog:logRef,...(log?{legacyLogEvidence:{sha256:hash(log),complete:log.complete,truncated:log.truncated}}:{})};
      });

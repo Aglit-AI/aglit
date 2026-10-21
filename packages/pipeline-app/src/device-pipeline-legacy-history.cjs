@@ -23,7 +23,9 @@ function createLegacyHistoryArchive({stateRoot,getState,read,atomic,persistEvide
     if(values.length!==1||typeof values[0].complete!=='boolean')throw Error('Original canonical history enumeration evidence unavailable');
     const value=values[0];
     if(value.complete&&value.cursor||!value.complete&&value.cursor!==undefined&&(typeof value.cursor!=='string'||!value.cursor||value.cursor.length>4096))throw Error('Original archive cursor differs');
-    return [target.id,{complete:value.complete,cursor:value.cursor||null,pages:0}];
+    // Re-enumerate once from the beginning: initially bounded projections may
+    // lack logs even when their initial key enumeration was complete.
+    return [target.id,{complete:false,cursor:null,pages:0}];
    }))};
   if(progress.version!==1||progress.adoptionPlanSha256!==receipt.planSha256||Object.keys(progress.targets).length!==original.snapshot.targets.length)throw Error('Committed archive progress differs');
   for(const target of Object.values(progress.targets))if(target.lastPageSha256)historyIndex.commitPlan(target.lastPageSha256);
@@ -64,28 +66,51 @@ function createLegacyHistoryArchive({stateRoot,getState,read,atomic,persistEvide
   persistEvidence(directory,{plan,snapshot:value.original.snapshot,remoteEvidence:evidence,definitions:value.original.definitions,configuration:value.original.configuration,configurationText:value.original.configurationText});
   atomic(path.join(directory,'page.json'),{version:1,pageSha256,request:current,planSha256:plan.sha256,complete:page.complete,nextCursor:page.cursor||null});
   const next=copy(value.state),logs=new Map(plan.verifiedLogs.map(item=>[item.packet.runId+':'+item.packet.stepAttemptId,item.packet]));
-  let imported=0;
+  let imported=0,enriched=0;
   for(const part of plan.pipelines){
    const pipeline=next.pipelines[part.pipelineId];if(!pipeline)throw Error('Original history pipeline must remain visible');
    for(const run of part.runs.filter(run=>run.legacyDefinition?.run?.pipelineId===value.runnerId+':'+target.id)){
     const previous=read(runPath(pipeline.id,run.id),null);
     if(previous){
      if(previous.imported!==true||previous.historicalOnly!==true||previous.sourceCommit!==run.sourceCommit||previous.configRevision!==run.configRevision||JSON.stringify(previous.legacyDefinition)!==JSON.stringify(run.legacyDefinition))throw Error('Existing occurrence conflicts with original history; never overwrite live work');
-     // A page may repeat the native/current run. Its first projection remains
-     // authoritative; the complete new evidence is retained in the page archive.
-     continue;
     }
-    saveRun(run,pageSha256);imported++;
-    for(const command of run.commands)for(const attempt of command.attempts){const log=logs.get(run.id+':'+attempt.id);if(log)atomic(path.join(attemptDirectory(run,attempt),'log.json'),{chunks:log.chunks,complete:log.complete,truncated:log.truncated});}
+    // Only immutable, already historical occurrences can be repaired. Native
+    // execution versions still have to match exactly above; this is log
+    // enrichment, never an inferred outcome or a live execution transition.
+    let changed=!previous;
+    for(const command of run.commands)for(const attempt of command.attempts){
+     const log=logs.get(run.id+':'+attempt.id),file=path.join(attemptDirectory(run,attempt),'log.json');
+     const old=previous?read(file,null):null;
+     const oldAttempt=previous?.commands.find(item=>item.id===command.id)?.attempts.find(item=>item.id===attempt.id);
+     if(old&&log){
+      const bySequence=new Map(log.chunks.map(chunk=>[chunk.sequence,chunk]));
+      for(const chunk of old.chunks){const observed=bySequence.get(chunk.sequence);if(observed&&JSON.stringify(observed)!==JSON.stringify(chunk))throw Error('Original historical log bytes conflict');}
+      if(old.complete&&log.complete&&JSON.stringify(old.chunks)!==JSON.stringify(log.chunks))throw Error('Completed original historical log changed');
+     }
+     const retains=old&&log&&old.chunks.every(chunk=>log.chunks.some(next=>JSON.stringify(next)===JSON.stringify(chunk)));
+     const improves=log&&(!old||retains&&(!old.complete&&log.complete||!old.complete&&log.chunks.length>old.chunks.length||old.truncated&&!log.truncated&&log.complete));
+     if(improves){atomic(file,{chunks:log.chunks,complete:log.complete,truncated:log.truncated});changed=true;}
+     else if(oldAttempt){Object.assign(attempt,copy(oldAttempt));}
+     // Truncated storage can prove command closure while remaining incomplete
+     // history. These are separate facts and must not be conflated.
+     if(attempt.legacyLogs?.truncated)run.legacyHistoryComplete=false;
+    }
+    for(const command of run.commands)command.status=command.attempts.at(-1)?.status||'skipped';
+    run.legacyHistoryComplete=!run.legacyDefinition.attemptsTruncated&&Boolean(run.legacyDefinition.run.completedAt)&&['succeeded','blocked','cancelled','superseded'].includes(run.nativeRecordedStatus)&&run.commands.every(command=>command.attempts.every(attempt=>attempt.closureConfirmed&&attempt.legacyLogs?.available&&attempt.legacyLogs.complete&&!attempt.legacyLogs.truncated));
+    if(run.legacyHistoryComplete)run.status=run.nativeRecordedStatus==='blocked'?'failed':run.nativeRecordedStatus==='cancelled'?'interrupted':run.nativeRecordedStatus;
+    if(run.status==='succeeded'&&run.commands.some(command=>command.status!=='succeeded')){run.status='interrupted';run.legacyHistoryComplete=false;}
+    if(previous&&(previous.legacyHistoryComplete!==run.legacyHistoryComplete||previous.status!==run.status))changed=true;
+    if(changed){saveRun(run,pageSha256);if(previous)enriched++;else imported++;}
+
    }
   }
   next.legacyHistoryArchives||={};
-  const progress=copy(value.progress);progress.targets[target.id]={complete:page.complete,cursor:page.cursor||null,pages:progress.targets[target.id].pages+1,lastPageSha256:pageSha256,importedRuns:(progress.targets[target.id].importedRuns||0)+imported};
+  const progress=copy(value.progress);progress.targets[target.id]={complete:page.complete,cursor:page.cursor||null,pages:progress.targets[target.id].pages+1,lastPageSha256:pageSha256,importedRuns:(progress.targets[target.id].importedRuns||0)+imported,enrichedRuns:(progress.targets[target.id].enrichedRuns||0)+enriched};
   progress.enumerationComplete=Object.values(progress.targets).every(target=>target.complete);
   next.legacyHistoryArchives[value.receipt.planSha256]=progress;
   for(const id of value.receipt.pipelineIds){const pipeline=next.pipelines[id];if(pipeline?.migration){pipeline.migration.historyEnumerationComplete=progress.enumerationComplete;pipeline.migration.historyArchiveComplete=false;pipeline.migration.historyArchiveHold='Full history projection, log visibility and sole-authority finalization still require verification';}}
   commitState(next);historyIndex.commitPlan(pageSha256);
-  return {pageSha256,importedRuns:imported,enumerationComplete:progress.enumerationComplete};
+  return {pageSha256,importedRuns:imported,enrichedRuns:enriched,enumerationComplete:progress.enumerationComplete};
  }
  return {request,append};
 }
