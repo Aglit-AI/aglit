@@ -399,7 +399,7 @@ function createDevicePipelineService(options = {}) {
         attempt.token=crypto.randomUUID();
         const launchPath=path.join(directory,'launch.json');
         atomic(launchPath,{token:attempt.token,script:node.command,cwd:context.cwd,cacheDirectory:context.cacheDirectory,
-          nativeEnvironment,stateDirectory:stateRoot,runId:run.id,sourceCommit:run.sourceCommit,configRevision:run.configRevision,logPath:path.join(directory,'log.json'),receiptPath:path.join(directory,'receipt.json')});
+          buildDirectory:context.buildDirectory,nativeEnvironment,stateDirectory:stateRoot,runId:run.id,sourceCommit:run.sourceCommit,configRevision:run.configRevision,logPath:path.join(directory,'log.json'),receiptPath:path.join(directory,'receipt.json')});
         saveRun(run);
         const child=spawn(process.execPath,[supervisorPath(),launchPath],{cwd:buildDirectory,detached:true,stdio:'ignore',windowsHide:true,
           env:{...process.env,ELECTRON_RUN_AS_NODE:'1'}});

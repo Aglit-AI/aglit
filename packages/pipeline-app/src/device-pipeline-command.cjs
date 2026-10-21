@@ -14,7 +14,8 @@ function atomic(file, value) {
 }
 async function supervise(file) {
   const plan = JSON.parse(fs.readFileSync(file, 'utf8'));
-  if (!/^[a-z0-9][a-z0-9:-]{0,127}$/.test(plan.script) || !path.isAbsolute(plan.cwd) || !path.isAbsolute(plan.logPath)) throw Error('Invalid admitted command');
+  if (!/^[a-z0-9][a-z0-9:-]{0,127}$/.test(plan.script) || !path.isAbsolute(plan.cwd) || !path.isAbsolute(plan.logPath) ||
+    !path.isAbsolute(plan.buildDirectory) || !(plan.cwd===plan.buildDirectory||plan.cwd.startsWith(plan.buildDirectory+path.sep))) throw Error('Invalid admitted command');
   const receipt = {token:plan.token, supervisorPid:process.pid, startedAt:new Date().toISOString(), status:'running'};
   atomic(plan.receiptPath, receipt);
   const inherited={...process.env};
@@ -34,7 +35,7 @@ async function supervise(file) {
   }
   try {
     const manager=nativePackageManager('pnpm');
-    const config=storage.configuration(plan.cwd,plan.stateDirectory);
+    const config=storage.configuration(plan.buildDirectory,plan.nativeEnvironment?.AGLIT_PACKAGE_CD_STATE_DIRECTORY||plan.stateDirectory);
     const outcome=await storage.run(manager.executable,[...manager.args,'--dir',plan.cwd,'run',plan.script],
       {cwd:plan.cwd,env:environment,stdio:'inherit',shell:false,windowsHide:true},config,undefined,
       (name,data)=>logger.feed(name,data));
