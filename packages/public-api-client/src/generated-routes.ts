@@ -7,6 +7,7 @@ export interface GeneratedPublicApiRoutes {
   "site": {
   "name": string;
   "deviceId": string;
+  "agentId": string;
 };
   "user": {
   "email": string;

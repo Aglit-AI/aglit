@@ -3,13 +3,13 @@ import type { DurableObjectNamespace } from '@cloudflare/workers-types';
 import { teamForDevice, type TeamDefinition } from './team-access-catalog';
 import { requestTeamPolicy, type TeamAccessEnv } from './team-access-state';
 import {
-  PRIVATE_SITES, SITES_LOGIN_ORIGIN, isSitesHostname, privateSiteHostname,
+  PRIVATE_SITES, SITES_LOGIN_ORIGIN, isSitesHostname, privateSiteHostname, privateSiteAgentId,
   resolvePrivateSite, type PrivateSite,
 } from './sites-catalog';
 import type { SitesPrincipal, SitesSession } from './sites-state';
 
 export type SitesEnv = TeamAccessEnv & { SITES_STATE?: DurableObjectNamespace };
-export type AuthorizedPrivateSite = PrivateSite & { team: TeamDefinition; hostname: string };
+export type AuthorizedPrivateSite = PrivateSite & { team: TeamDefinition; hostname: string; agentId: string };
 export type SitesGatewayDependencies = {
   /** Consolidated Aglit authentication; may render its metadata-free login UI. */
   authenticate(c: Context): Promise<SitesPrincipal | Response>;
@@ -23,7 +23,6 @@ const CHALLENGE_COOKIE = '__Host-aglit-site-login';
 const TOKEN = /^[a-f0-9]{64}$/;
 const SAFE_METHODS = new Set(['GET', 'HEAD', 'OPTIONS']);
 const RETURN_LIMIT = 2048;
-const RESERVED_COOKIE = /^(?:__Host-aglit-|aglit_|aglit-)/i;
 
 function randomToken(): string {
   return Array.from(crypto.getRandomValues(new Uint8Array(32)), byte => byte.toString(16).padStart(2, '0')).join('');
@@ -53,16 +52,11 @@ function secureResponse(response: Response): Response {
   headers.set('X-Frame-Options', 'DENY');
   return new Response(response.body, { status: response.status, statusText: response.statusText, headers });
 }
-/** Keep application cookies host-only, without allowing it to overwrite gateway auth. */
+/** The encrypted SDK relay never sets browser credentials. */
 function sanitizeSiteResponse(response: Response): Response {
   if (response.status === 101) return response;
   const headers = new Headers(response.headers);
-  const cookies = headers.getSetCookie();
   headers.delete('Set-Cookie');
-  for (const value of cookies) {
-    const name = value.split('=', 1)[0].trim();
-    if (!RESERVED_COOKIE.test(name)) headers.append('Set-Cookie', value.replace(/;\s*Domain=[^;]*/gi, ''));
-  }
   return new Response(response.body, { status: response.status, statusText: response.statusText, headers });
 }
 function error(status: number): Response {
@@ -77,9 +71,10 @@ function redirect(target: string, cookies: { name: string; value: string; maxAge
 /** Relative navigation only; reserved gateway routes cannot be return destinations. */
 function returnPath(value: string | null): string | undefined {
   const path = value ?? '/';
-  if (path.length > RETURN_LIMIT || !path.startsWith('/') || path.startsWith('//') || /[\\\r\n]/.test(path)) return;
+  if (path.length > RETURN_LIMIT || !path.startsWith('/') || path.startsWith('//') || /[\\\r\n\0]/.test(path)) return;
   const parsed = new URL(path, SITES_LOGIN_ORIGIN);
-  if (parsed.origin !== SITES_LOGIN_ORIGIN || parsed.pathname.startsWith('/_sites')) return;
+  if (parsed.origin !== SITES_LOGIN_ORIGIN || parsed.pathname.startsWith('/_sites') ||
+      parsed.pathname.startsWith('/remote-access/api') || parsed.pathname.startsWith('/_aglit')) return;
   return `${parsed.pathname}${parsed.search}${parsed.hash}`;
 }
 function exactQuery(url: URL, allowed: readonly string[], required: readonly string[] = []): boolean {
@@ -90,7 +85,8 @@ function authorizedSite(host: string, sites: readonly PrivateSite[]): Authorized
   const site = resolvePrivateSite(host, sites);
   if (!site) return;
   const team = teamForDevice(site.deviceId);
-  return team ? { ...site, team, hostname: host } : undefined;
+  const agentId = team ? privateSiteAgentId(site, team.workspaceId) : undefined;
+  return team && agentId ? { ...site, team, hostname: host, agentId } : undefined;
 }
 function binding(site: AuthorizedPrivateSite): string {
   // Changes to tenant, device, name or port invalidate prior site sessions/codes.
@@ -119,16 +115,11 @@ function permittedOrigin(request: Request, origin: string): boolean {
 /** Browser credentials never reach arbitrary site code or select a runtime principal. */
 function sanitizeRequest(request: Request): Request {
   const headers = new Headers(request.headers);
-  const applicationCookies = (headers.get('cookie') ?? '').split(';').map(part => part.trim()).filter(part => {
-    const equals = part.indexOf('=');
-    return equals > 0 && !RESERVED_COOKIE.test(part.slice(0, equals).trim());
-  });
   for (const name of [...headers.keys()]) {
     const lower = name.toLowerCase();
     if (['cookie', 'authorization', 'proxy-authorization', 'host', 'forwarded', 'x-forwarded-host', 'x-forwarded-proto'].includes(lower) ||
       lower.startsWith('x-aglit-') || lower.startsWith('x_aglit_')) headers.delete(name);
   }
-  if (applicationCookies.length) headers.set('Cookie', applicationCookies.join('; '));
   return new Request(request, { headers });
 }
 const html = (value: string) => value.replace(/[&<>"']/g, char => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[char]!));
@@ -207,15 +198,20 @@ export function createSitesGateway(deps: SitesGatewayDependencies, sites: readon
           { name: CHALLENGE_COOKIE, value: '', maxAge: 0 },
         ]);
       }
-      if (url.pathname.startsWith('/_sites/') && !['/_sites/logout', '/_sites/context'].includes(url.pathname)) return error(404);
+      if (url.pathname.startsWith('/_sites/') && !['/_sites/logout', '/_sites/context', '/_sites/bootstrap', '/_sites/bootstrap.js', '/_sites/worker.js'].includes(url.pathname)) return error(404);
       const sessionToken = cookie(c.req.raw, SESSION_COOKIE);
       const session = sessionToken ? await state<SitesSession>(c, site, { action: 'read', hash: await digest(sessionToken) }) : undefined;
       if (!session || session instanceof Response && session.status === 401) {
         // APIs receive a real 401; only navigations initiate the login journey.
         if (c.req.method === 'GET' && !url.pathname.startsWith('/_aglit') && !url.pathname.startsWith('/remote-access/api') &&
+          (!url.pathname.startsWith('/_sites') || url.pathname === '/_sites/bootstrap') &&
           (c.req.header('Sec-Fetch-Mode') === 'navigate' || c.req.header('Accept')?.includes('text/html'))) {
+          const destination = url.pathname === '/_sites/bootstrap'
+            ? exactQuery(url, []) && '/'
+            : returnPath(`${url.pathname}${url.search}`);
+          if (!destination) return error(400);
           const start = new URL(`https://${site.hostname}/_sites/auth/start`);
-          start.searchParams.set('return_to', `${url.pathname}${url.search}`);
+          start.searchParams.set('return_to', destination);
           return redirect(start.href);
         }
         return error(401);
@@ -226,7 +222,7 @@ export function createSitesGateway(deps: SitesGatewayDependencies, sites: readon
       if (c.req.header('Origin') && !permittedOrigin(c.req.raw, url.origin)) return error(403);
       if (url.pathname === '/_sites/context') {
         if (c.req.method !== 'GET' || !exactQuery(url, [])) return error(400);
-        return secureResponse(Response.json({ site: { name: site.name, deviceId: site.deviceId },
+        return secureResponse(Response.json({ site: { name: site.name, deviceId: site.deviceId, agentId: site.agentId },
           user: { email: session.principal.email }, teamId: site.team.teamId }));
       }
       if ((!SAFE_METHODS.has(c.req.method) || c.req.header('Upgrade')?.toLowerCase() === 'websocket') &&

@@ -1,4 +1,4 @@
-import type { operations } from './generated/private-sites-api';
+import type { PrivateSiteHttpRequest, PrivateSiteHttpResponse } from './generated/runtime-api-types';
 /** Code-owned private site registrations. Hostnames and ports never come from visitors. */
 export type DeviceHostedSite = Readonly<{
   name: string;
@@ -17,5 +17,5 @@ export function findDeviceHostedSite(name: string, deviceId: string): DeviceHost
   return DEVICE_HOSTED_SITES.find(site => site.name === name && site.deviceId === deviceId);
 }
 
-export type PrivateSiteRequest = operations['proxy_private_site_request']['requestBody']['content']['application/json'];
-export type PrivateSiteResponse = operations['proxy_private_site_request']['responses'][200]['content']['application/json'];
+export type PrivateSiteRequest = PrivateSiteHttpRequest;
+export type PrivateSiteResponse = PrivateSiteHttpResponse;

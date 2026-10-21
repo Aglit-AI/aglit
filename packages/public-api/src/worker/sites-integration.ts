@@ -5,7 +5,7 @@ import type { SitesPrincipal } from './sites-state';
 import { ensureUserManagementAuthServices, requireAuth } from './user-management-worker';
 import { getTeamManagementActor } from './team-management-access';
 import { renderStandaloneSignIn } from './standalone-site-login';
-import { dispatchPrivateSiteSdk, proxyPrivateSiteRuntime } from './remote-access/worker-app';
+import { dispatchPrivateSiteSdk } from './remote-access/worker-app';
 import type { RemoteChatEnv } from './remote-access/contracts';
 import { matchRoute } from '@aglit-ai/types';
 
@@ -89,6 +89,30 @@ export const handlePrivateSites = createSitesGateway({
     }
     if (url.pathname === '/_aglit' || url.pathname.startsWith('/_aglit/'))
       return Response.json({ error: 'Use the generated /remote-access/api contract on this origin' }, { status: 404 });
-    return proxyPrivateSiteRuntime(c, site, principal.email, request);
+    if (url.pathname === '/_sites/bootstrap') {
+      if (request.method !== 'GET' || url.search)
+        return Response.json({ error: 'Invalid bootstrap request' }, { status: 400 });
+      return new Response('<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Aglit Site</title></head><body><p id="site-status" role="status">Connecting securely to your computer…</p><main id="site-root"></main><script type="module" src="/_sites/bootstrap.js"></script></body></html>', {
+        headers: { 'Content-Type': 'text/html; charset=utf-8',
+          'Content-Security-Policy': "default-src 'none'; script-src 'self'; connect-src 'self'; frame-src 'self'; worker-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'" },
+      });
+    }
+    if (['/_sites/bootstrap.js', '/_sites/worker.js'].includes(url.pathname)) {
+      if (request.method !== 'GET' || url.search) return Response.json({ error: 'Invalid asset request' }, { status: 400 });
+      const assets = c.env.ASSETS as { fetch(request: Request): Promise<Response> } | undefined;
+      if (!assets) return Response.json({ error: 'Encrypted site assets unavailable' }, { status: 503 });
+      // Fixed generic code only: no website content or caller headers reach Assets.
+      const asset = await assets.fetch(new Request(new URL(url.pathname, 'https://console.aglit.ai')));
+      if (!asset.ok) return Response.json({ error: 'Encrypted site assets unavailable' }, { status: 503 });
+      return new Response(asset.body, { headers: { 'Content-Type': 'text/javascript; charset=utf-8',
+        'Cache-Control': 'private, no-store', ...(url.pathname === '/_sites/worker.js' ? { 'Service-Worker-Allowed': '/' } : {}) } });
+    }
+    // Never expose original-device website bytes to this relay. The trusted shell
+    // obtains them through the exact same encrypted endpoint channel as web/mobile.
+    if (request.method !== 'GET' || request.headers.get('upgrade'))
+      return Response.json({ error: 'Authenticated encrypted site channel required' }, { status: 401 });
+    const shell = new URL('/_sites/bootstrap', url.origin);
+    shell.hash = new URLSearchParams({ path: url.pathname + url.search }).toString();
+    return new Response(null, { status: 303, headers: { Location: shell.href } });
   },
 });

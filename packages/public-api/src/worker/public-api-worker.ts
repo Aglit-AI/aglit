@@ -822,6 +822,7 @@ validatePublicApiRouteSpecCoverage({
     // Host-scoped routes terminate in the consolidated sites middleware above.
     'GET /login', 'GET /_sites/auth/start', 'GET /_sites/auth/callback',
     'POST /_sites/logout', 'GET /_sites/context',
+    'GET /_sites/bootstrap', 'GET /_sites/bootstrap.js', 'GET /_sites/worker.js',
     ...teamManagementApp.routes.filter(route => route.method !== 'ALL').map(route => `${route.method.toUpperCase()} ${route.path}`),
     ...pipelineApp.routes.filter(route => route.method !== 'ALL').map(route => `${route.method.toUpperCase()} ${route.path}`),
   ],

@@ -10,7 +10,7 @@ import { FileStorageManager } from '../services/core/file-storage-manager';
 
 const REQUEST_LIMIT = 10 * 1024 * 1024;
 const RESPONSE_LIMIT = 16 * 1024 * 1024;
-const REQUEST_HEADERS = new Set(['accept', 'accept-language', 'content-type', 'range', 'if-range', 'if-none-match', 'if-modified-since', 'cookie']);
+const REQUEST_HEADERS = new Set(['accept', 'accept-language', 'content-type', 'range', 'if-range', 'if-none-match', 'if-modified-since']);
 const RESPONSE_HEADERS = new Set(['content-type', 'content-disposition', 'content-range', 'accept-ranges', 'etag', 'last-modified', 'location']);
 const METHODS = new Set(['GET', 'HEAD', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS']);
 
@@ -73,6 +73,10 @@ export function createPrivateSitesRouter(): Router {
     }
     const name = req.params.site_name;
     const deviceId = getLocalSessionDeviceId();
+    if (Object.keys(req.query).some(key => !['deviceId', 'agentId'].includes(key)) ||
+        req.query.deviceId !== deviceId || typeof req.query.agentId !== 'string' || !req.query.agentId) {
+      return res.status(400).json({ error: 'Invalid or unknown site routing inputs' });
+    }
     const site = typeof name === 'string' ? findDeviceHostedSite(name, deviceId) : undefined;
     const admittedDeviceId = remote.authorizedSessionEventScope?.deviceId;
     if (!site || admittedDeviceId !== deviceId) {
@@ -81,11 +85,8 @@ export function createPrivateSitesRouter(): Router {
     try {
       const assignment = await resolveKeyBoundEmployeeScope(container.resolve(FileStorageManager), deviceId);
       const selectedAgent = remote.agentId;
-      const workspaceClaims = [req.query.workspaceId, req.query.workspace_id]
-        .filter(value => value !== undefined);
       if (!assignment || assignment.deviceId !== deviceId || getLocalSessionDeviceId() !== deviceId ||
-          (selectedAgent && selectedAgent !== assignment.agentId) ||
-          workspaceClaims.some(value => typeof value !== 'string' || value !== assignment.workspaceId)) {
+          selectedAgent !== assignment.agentId || req.query.agentId !== assignment.agentId) {
         return res.status(403).json({ error: 'Assigned site workspace scope required' });
       }
     } catch {
@@ -109,6 +110,11 @@ export function createPrivateSitesRouter(): Router {
       const bytes = await readBounded(upstream);
       const headers: Record<string, string> = {};
       upstream.headers.forEach((value, key) => { if (RESPONSE_HEADERS.has(key)) headers[key] = value; });
+      if (headers.location) {
+        const redirect = new URL(headers.location, target);
+        if (redirect.origin !== target.origin) return res.status(403).json({ error: 'External site redirect denied' });
+        headers.location = redirect.pathname + redirect.search + redirect.hash;
+      }
       // The existing remote-channel responder seals these bytes and metadata together.
       // Server-set cookies and credentials never leave the original local server.
       return res.json({ status: upstream.status, headers, bodyBase64: bytes.toString('base64') });

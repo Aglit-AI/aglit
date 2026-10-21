@@ -74,7 +74,13 @@ components:
       type: apiKey
       in: header
       name: X-Aglit-Request-Signature
-      description: HMAC signature for request integrity
+      description: Existing nonce-bound v2 request proof from the enrolled endpoint signing key; the header alone grants no access.
+
+    endpointEncryption:
+      type: apiKey
+      in: header
+      name: X-Aglit-Encrypted
+      description: Mandatory authenticated browser-to-device encryption with enrolled endpoint keys; this marker alone never authenticates or grants access.
 
     notificationActionBearer:
       type: http
@@ -93,6 +99,26 @@ components:
         to widen the terminal profile.
 
   schemas:
+    PrivateSiteHttpRequest:
+      type: object
+      additionalProperties: false
+      required: [method, path, headers]
+      properties:
+        method: { type: string, enum: [GET, HEAD, POST, PUT, PATCH, DELETE, OPTIONS] }
+        path: { type: string, minLength: 1, maxLength: 8192 }
+        headers:
+          type: object
+          maxProperties: 20
+          additionalProperties: { type: string, maxLength: 8192 }
+        bodyBase64: { type: string, maxLength: 13981016 }
+    PrivateSiteHttpResponse:
+      type: object
+      additionalProperties: false
+      required: [status, headers, bodyBase64]
+      properties:
+        status: { type: integer, minimum: 200, maximum: 599 }
+        headers: { type: object, additionalProperties: { type: string } }
+        bodyBase64: { type: string, maxLength: 22369624 }
     CustomerHostVmControlState:
       type: object
       additionalProperties: false
@@ -1710,6 +1736,36 @@ components:
 # =============================================================================
 
 paths:
+  /private-sites/{site_name}/request:
+    post:
+      operationId: proxyPrivateSiteRequest
+      summary: End-to-end encrypted request to a registered site on the original device
+      description: The existing consolidated remote channel validates the browser identity, original device/workspace, v2 request proof and authenticated encryption before decrypting the closed request envelope on the device. All response metadata and bytes are sealed by the same endpoint channel; the gateway never receives site plaintext or channel keys.
+      tags: [Sites]
+      x-aglit-reject-unknown-query: true
+      security:
+        - twoFactor: []
+          requestSigning: []
+          endpointEncryption: []
+      parameters:
+        - { name: site_name, in: path, required: true, schema: { type: string, pattern: '^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$' } }
+        - { name: deviceId, in: query, required: true, schema: { type: string } }
+        - { name: agentId, in: query, required: true, schema: { type: string } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/PrivateSiteHttpRequest' }
+      responses:
+        '200':
+          description: Authenticated encrypted site response including private bytes and representation headers
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/PrivateSiteHttpResponse' }
+        '400': { description: Invalid or unknown inputs }
+        '401': { description: Authenticated encrypted endpoint channel required }
+        '403': { description: Original device or workspace scope denied }
+        '503': { description: Original site server unavailable }
   /customer-guest/host-vm-control:
     post:
       operationId: exchangeCustomerHostVmControl

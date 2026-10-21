@@ -53,6 +53,32 @@ x-aglit-public-api-client:
     - /api/users/auth/email/request-code
     - /api/users/auth/email/verify-code
 paths:
+  /_sites/bootstrap:
+    get:
+      operationId: get_encrypted_site_bootstrap
+      summary: Trusted metadata-free wrapper for the standard encrypted browser runtime
+      security: [{ privateSiteSession: [] }]
+      responses:
+        '200': { description: Generic bootstrap shell containing no private website content }
+        '303': { description: Redirect to central Sites login for unauthenticated document navigation }
+        '401': { description: Authentication required }
+        '403': { description: Accepted team membership required }
+  /_sites/bootstrap.js:
+    get:
+      operationId: get_encrypted_site_bootstrap_code
+      summary: Generic browser code reusing the existing endpoint encryption setup
+      security: [{ privateSiteSession: [] }]
+      responses:
+        '200': { description: Generic static JavaScript, no website content or channel keys }
+        '503': { description: Required bootstrap bundle unavailable }
+  /_sites/worker.js:
+    get:
+      operationId: get_encrypted_site_content_worker
+      summary: Generic service worker returning only browser-decrypted device responses
+      security: [{ privateSiteSession: [] }]
+      responses:
+        '200': { description: Static service-worker source with root scope; no private data or keys }
+        '503': { description: Required worker source unavailable }
   /_sites/context:
     get:
       operationId: get_private_site_context
@@ -71,10 +97,11 @@ paths:
                   site:
                     type: object
                     additionalProperties: false
-                    required: [name, deviceId]
+                    required: [name, deviceId, agentId]
                     properties:
                       name: { type: string }
                       deviceId: { type: string }
+                      agentId: { type: string }
                   user:
                     type: object
                     additionalProperties: false

@@ -1,4 +1,3 @@
-import type { DeviceHostedSite, PrivateSiteRequest, PrivateSiteResponse } from '@aglit-ai/types';
 import { requestKvMiddleware } from '../request-kv';
 import { persistRemoteSessionMapping } from './remote-session-mapping';
 import {
@@ -4117,77 +4116,6 @@ const createProxiedRequest = async (
   }
   return new Request(targetUrlObj.toString(), init);
 };
-
-/** Narrow signed site transport; never forwards caller credentials or selects an arbitrary port. */
-export async function proxyPrivateSiteRuntime(
-  c: Context, site: DeviceHostedSite, email: string, original: Request
-): Promise<Response> {
-  const env = getRemoteEnv(c);
-  const origin = buildDeterministicDeviceApiOrigin(site.deviceId, env);
-  if (!origin) return Response.json({ error: 'Original device unavailable' }, { status: 503 });
-  if (original.headers.get('upgrade')) return Response.json({ error: 'Site WebSocket transport unavailable' }, { status: 501 });
-  const requested = new URL(original.url);
-  const headers: Record<string, string> = {};
-  for (const name of ['accept', 'accept-language', 'content-type', 'range', 'if-range', 'if-none-match', 'if-modified-since', 'cookie']) {
-    const value = original.headers.get(name); if (value) headers[name] = value;
-  }
-  const bodyBytes = original.body ? await readBoundedSiteBody(original.body, 10 * 1024 * 1024) : new Uint8Array();
-  const envelope: PrivateSiteRequest = { method: original.method as PrivateSiteRequest['method'],
-    path: requested.pathname + requested.search, headers,
-    ...(bodyBytes.length ? { bodyBase64: Buffer.from(bodyBytes).toString('base64') } : {}),
-  };
-  const body = JSON.stringify(envelope);
-  const target = new URL(`/private-sites/${encodeURIComponent(site.name)}/request`, origin);
-  const timestamp = String(Date.now()), nonce = crypto.randomUUID();
-  const payload = buildRemoteWorkerIdentityPayload({ method: 'POST', path: target.pathname,
-    email, userId: `${site.deviceId}:${site.name}`, authMode: 'private-site', timestamp, nonce,
-    bodyHash: await sha256Base64url(serializeTunnelRequestBody(new TextEncoder().encode(body).buffer)),
-  });
-  const signature = await crypto.subtle.sign({ name: 'RSASSA-PKCS1-v1_5' },
-    await importRemoteWorkerIdentityPrivateKey(env), new TextEncoder().encode(payload));
-  const response = await fetch(target, { method: 'POST', redirect: 'manual', signal: AbortSignal.timeout(35_000), body,
-    headers: { 'content-type': 'application/json', 'x-aglit-user-email': email,
-      'x-aglit-worker-identity-version': REMOTE_WORKER_IDENTITY_VERSION,
-      'x-aglit-worker-identity-algorithm': REMOTE_WORKER_IDENTITY_ALGORITHM,
-      'x-aglit-worker-identity-timestamp': timestamp, 'x-aglit-worker-identity-nonce': nonce,
-      'x-aglit-worker-identity-path': target.pathname,
-      'x-aglit-worker-identity-signature': btoa(String.fromCharCode(...new Uint8Array(signature))) },
-  });
-  if (!response.ok) return Response.json({ error: 'Original device site unavailable' }, { status: 503 });
-  const bytes = await readBoundedSiteBody(response.body, 23 * 1024 * 1024);
-  const result = JSON.parse(new TextDecoder().decode(bytes)) as PrivateSiteResponse;
-  if (!Number.isInteger(result.status) || result.status < 200 || result.status > 599 ||
-      typeof result.bodyBase64 !== 'string' || !result.headers || typeof result.headers !== 'object')
-    throw new Error('Invalid site response');
-  const responseHeaders = new Headers();
-  for (const name of ['content-type', 'content-disposition', 'content-range', 'accept-ranges', 'etag', 'last-modified', 'location']) {
-    const value = result.headers[name]; if (typeof value === 'string') responseHeaders.set(name, value);
-  }
-  // Internal loopback redirects must stay on the authenticated site origin.
-  if (responseHeaders.has('location')) {
-    const location = new URL(responseHeaders.get('location')!, `http://127.0.0.1:${site.port}`);
-    if (location.origin !== `http://127.0.0.1:${site.port}`) throw new Error('External site redirect denied');
-    responseHeaders.set('location', location.pathname + location.search + location.hash);
-  }
-  const noBody = original.method === 'HEAD' || [204, 205, 304].includes(result.status);
-  return new Response(noBody ? null : Buffer.from(result.bodyBase64, 'base64'), { status: result.status, headers: responseHeaders });
-}
-
-async function readBoundedSiteBody(body: ReadableStream<Uint8Array> | null, limit: number): Promise<Uint8Array> {
-  if (!body) return new Uint8Array();
-  const reader = body.getReader(); const chunks: Uint8Array[] = []; let length = 0;
-  try {
-    while (true) {
-      const part = await reader.read(); if (part.done) break;
-      length += part.value.length;
-      if (length > limit) { await reader.cancel(); throw new Error('Site transport too large'); }
-      chunks.push(part.value);
-    }
-  } finally { reader.releaseLock(); }
-  const bytes = new Uint8Array(length); let offset = 0;
-  for (const chunk of chunks) { bytes.set(chunk, offset); offset += chunk.length; }
-  return bytes;
-}
 
 /** Re-enter the existing consolidated remote boundary; site membership grants no device channel. */
 export function dispatchPrivateSiteSdk(request: Request, env: RemoteChatEnv, execution: Context['executionCtx']) {

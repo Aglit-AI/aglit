@@ -28,8 +28,8 @@ members of its registered team after Aglit login.
    team and workspace from its trusted device registration. A hostname,
    workspace ID, claimed role, or caller-supplied identity never grants access.
    Do not expose a local server or tunnel as an alternative public URL.
-4. Use the existing generated Aglit SDK client unchanged, with the site's
-   site origin as its base URL and retain the generated `/remote-access/api`
+4. Use the existing generated Aglit SDK client unchanged, with the site origin
+   as its base URL and retain the generated `/remote-access/api`
    paths and query exactly: endpoint request proofs bind that original URL.
    Use the normal server for
    application endpoints. Keep device-wide SDK tokens and browser cookies out
@@ -39,6 +39,14 @@ members of its registered team after Aglit login.
    authenticated encrypted device channel. Team membership permits site access;
    it does not grant unrestricted control of the device or another person's
    signed-in account.
+   All website content and requests must reuse the existing web/mobile endpoint
+   encryption, signing and device identity setup. The trusted browser wrapper
+   uses `mountEncryptedSite` to decrypt HTML and assets only in the browser.
+   Never add a gateway-decrypted proxy, plaintext fallback, or another crypto
+   protocol. The original device alone decrypts requests to the local server;
+   its existing channel writer seals responses and representation metadata.
+   Share content deep links through `/_sites/bootstrap#path=<encoded-path>`;
+   never put private app query data into a relay-visible bootstrap query string.
 5. For native games or applications, use the SDK browser entry's
    `createDirectRemoteStreamTransport` with the existing authenticated,
    encrypted `runtimeFetch`, then mount its transport with `mountRemoteStream`

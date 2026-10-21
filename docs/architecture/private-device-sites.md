@@ -23,8 +23,10 @@ sequenceDiagram
   Site-->>Browser: __Host-aglit-site cookie and clean original URL
   Browser->>Site: Page, asset, data or SDK request
   Site->>Site: Revalidate canonical session, membership, exact scope and Origin
-  Site->>Runtime: Signed site request or existing encrypted SDK channel
-  Runtime-->>Browser: Protected site content or direct app/desktop media
+  Browser->>Runtime: Existing web/mobile endpoint identity verification through Site
+  Browser->>Runtime: Encrypted and signed site or SDK request through Site
+  Runtime-->>Browser: Authenticated encrypted HTML/assets/results through Site
+  Runtime-->>Browser: Direct encrypted app/desktop media
 ```
 
 ## Registration and device ownership
@@ -35,13 +37,16 @@ gateway and original-device runtime use it. Unknown or ambiguous registrations
 are unavailable. Team/workspace scope derives from the authoritative device/team
 catalog, never a visitor field. There is no dynamic registration API in v1.
 
-The site server binds to loopback on its original device. The gateway wraps
-ordinary requests in the schema-owned private site envelope. The runtime verifies
-the existing Worker signature, timestamp, nonce and method/path/body binding,
-with `authMode=private-site` and exact device/site audience before contacting that
-registered loopback port. That narrow capability never admits ordinary runtime
-or SDK routes. Bodies are bounded at 10 MiB request and 16 MiB response. Normal
-site WebSockets and server-set app cookies are not transported in this version.
+The site server binds to loopback on its original device. Every site request uses
+the existing web/mobile encrypted endpoint channel at
+`POST /remote-access/api/private-sites/{site_name}/request`. The runtime requires
+the admitted encrypted viewer, enrolled v2 signing identity, authenticated email,
+original device and key-bound workspace before decrypting the closed envelope
+and contacting the registered loopback port. The same endpoint response writer
+seals all bytes and representation metadata. The gateway has no website plaintext
+or channel keys. Bodies are bounded at 10 MiB request and 16 MiB response. Normal
+site WebSockets and server-set app cookies are not transported in this version;
+external redirects are denied on the device.
 
 Devices stay on their original physical hosts. An offline device yields an
 unavailable site; it does not cause reassignment or fallback to another device.
@@ -58,8 +63,8 @@ after eight hours and recheck the canonical session and live team policy on ever
 request. Registration changes invalidate existing bindings.
 
 Only schema-owned login/bootstrap endpoints are public and metadata-free.
-`GET /_sites/context` is authenticated and returns the site/device, user email and
-team without session credentials. Exact Origin is checked on all protected
+`GET /_sites/context` is authenticated and returns the registered site/device,
+code-owned agent, user email and team without session credentials. Exact Origin is checked on all protected
 requests that carry it and required for mutations/upgrades; SameSite alone is
 insufficient for sibling origins. Platform cookies/headers do not reach site
 servers, private responses are no-store, and upstream CORS grants are removed.
@@ -74,7 +79,24 @@ device/workspace routing context, then re-enters consolidated remote admission.
 The existing device trust, key enrollment, encryption and any required 2FA remain
 mandatory; the site cookie alone never creates a device channel or tool grant.
 
-`@aglit-ai/sdk/browser` provides `createDirectRemoteStreamTransport`,
+Website delivery uses a generic trusted shell at `/_sites/bootstrap`, its generic
+bundle at `/_sites/bootstrap.js`, and `/_sites/worker.js`. All require site login
+and live team membership. The persistent shell owns the existing browser channel;
+the service worker routes its child document and assets through that channel and
+returns only browser-decrypted responses. It does not introduce another crypto
+protocol. Without the owning shell/channel it returns an error, never an ordinary
+network-content fallback. No private content or keys are cached by the worker or
+stored at the gateway. Central authentication and routing metadata remain control
+plane data, as in the existing web/mobile setup; private website content, requests,
+responses and media are encrypted between browser and original device.
+The shell carries content paths/queries in its browser-only fragment, including
+worker redirects, rather than sending them as bootstrap query parameters. Share
+deep links in that form; a URL entered before worker control necessarily reaches
+the gateway as initial routing metadata. Restored browser-history shells reload
+to establish fresh endpoint credentials and child-client custody.
+
+`@aglit-ai/sdk/browser` provides `createAuthenticatedSiteRuntimeFetch`,
+`mountEncryptedSite`, `createDirectRemoteStreamTransport`,
 `mountRemoteStream`, `mountAppStream` and `mountDesktopStream`. Media uses the active
 direct ICE/TURN transport and the existing input protocol. The caller binds a
 real persisted chat, exact source stream and app/window or display. Input is
@@ -91,9 +113,8 @@ through the new Sites origin.
 
 ## Generation and release checks
 
-Run `node scripts/sync/sync-public-api-types.js`,
-`node scripts/sync/sync-runtime-api.js` and
-`node scripts/sync/sync-private-sites-api.js` after schema changes. These are
+Run `node scripts/sync/sync-public-api-types.js` and
+`node scripts/sync/sync-runtime-api.js` after schema changes. These are
 contract generators, not builds or test runners.
 
 Release requires the SitesState namespace/migration, a reviewed original-device
