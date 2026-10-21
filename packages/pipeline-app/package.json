@@ -14,7 +14,9 @@
     "src/device-pipeline-service.cjs",
     "src/device-pipeline-service.d.cts",
     "src/device-pipeline-command.cjs",
-    "src/pipeline-config.cjs"
+    "src/pipeline-config.cjs",
+    "src/legacy-pipeline-custody.cjs",
+    "src/legacy-pipeline-custody.d.cts"
   ],
   "scripts": {
     "build:managed-workspaces": "node scripts/workspaces.cjs build",
@@ -93,6 +95,11 @@
       "types": "./dist/remote-browser-source.d.ts",
       "import": "./dist/remote-browser-source.js",
       "default": "./dist/remote-browser-source.js"
+    },
+    "./legacy-custody": {
+      "types": "./src/legacy-pipeline-custody.d.cts",
+      "import": "./src/legacy-pipeline-custody.cjs",
+      "require": "./src/legacy-pipeline-custody.cjs"
     }
   },
   "dependencies": {

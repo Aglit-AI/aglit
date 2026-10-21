@@ -1,17 +1,17 @@
 import { Router, type Request, type Response, type NextFunction } from 'express';
-import { createDevicePipelineService } from '@aglit-ai/pipeline-app/device-service';
+import { getDevicePipelineRuntime, startDevicePipelineRuntime } from '../services/core/device-pipeline-runtime';
 import type { RemoteAccessRequest } from '../middleware/remote-api-access-security-middleware';
 import { getLocalSessionDeviceId } from '../services/chat/session-config-utils';
 
 // One service per runtime; durable admission leases protect controller-generation overlaps.
-let service: ReturnType<typeof createDevicePipelineService> | undefined;
-const pipelines = () => service ??= createDevicePipelineService();
+const pipelines = getDevicePipelineRuntime;
 const safeId = (value: unknown): value is string => typeof value === 'string' && /^[a-zA-Z0-9._:-]{1,200}$/.test(value);
 const exactBody = (value: unknown, keys: string[]): value is Record<string, unknown> =>
   Boolean(value && typeof value === 'object' && !Array.isArray(value) &&
     Object.keys(value).every(key => keys.includes(key)));
 
 export function createRemotePipelinesRouter(): Router {
+  startDevicePipelineRuntime();
   const router = Router();
   router.use((request: Request, res: Response, next: NextFunction) => {
     const req = request as RemoteAccessRequest;

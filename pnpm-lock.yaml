@@ -1101,6 +1101,9 @@ importers:
       fast-xml-parser:
         specifier: ^5.11.2
         version: 5.11.2
+      yaml:
+        specifier: 2.8.4
+        version: 2.8.4
     devDependencies:
       esbuild:
         specifier: 0.28.1
