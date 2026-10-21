@@ -9,6 +9,7 @@
 const fs = require('fs');
 const { copyNativeBuildInput } = require('./utils/native-build-input-copy.cjs');
 const { prepareWindowsClaude, assertWindowsClaudePair } = require('./utils/windows-claude-package.cjs');
+const { prepareWindowsCloudflared } = require('./utils/windows-cloudflared-package.cjs');
 const path = require('path');
 const https = require('https');
 const { execFileSync, spawnSync } = require('child_process');
@@ -746,6 +747,9 @@ function isExecutableCloudflaredBinary(binaryPath) {
 }
 
 function ensureBundledCloudflaredBinary({ cloudflaredTarget, targetPlatform, targetArch }) {
+  if (targetPlatform === 'win32' && targetArch === 'x64') {
+    return prepareWindowsCloudflared({ projectRoot: path.resolve(__dirname, '../../..'), packageNodeModules: path.dirname(cloudflaredTarget) });
+  }
   if (!fs.existsSync(cloudflaredTarget)) {
     warn('  ⚠️  Skipping cloudflared binary install: package directory missing');
     return;
