@@ -8,6 +8,7 @@ const {promisify} = require('node:util');
 const {StringDecoder} = require('node:string_decoder');
 const exec = promisify(execFile);
 const {compilePipelineConfig} = require('./pipeline-config.cjs');
+const {validatePipelineResult}=require('./device-pipeline-result.cjs');
 const {pipelineTargetMetadata}=require('./device-pipeline-metadata.cjs');
 const nativeStorage = require('../scripts/package-cd-storage.cjs');
 const {createExternalNodeService}=require('./device-pipeline-external.cjs');
@@ -434,6 +435,10 @@ function createDevicePipelineService(options = {}) {
     value.runIds=[id,...value.runIds].slice(0,MAX_HISTORY);value.activeRunId=id;delete value.pendingSourceCommit;delete value.waitReason;value.status='running';save();
   }
   const attemptDirectory=(run,attempt)=>path.join(stateRoot,'commands',run.pipelineId,run.id,attempt.id);
+  function retainResult(run,attempt,receipt){
+    if(receipt?.closureConfirmed!==true||!['succeeded','failed'].includes(receipt.status)||!receipt.result)return;
+    const result=validatePipelineResult(receipt.result);atomic(path.join(attemptDirectory(run,attempt),'result.json'),result);attempt.resultPreview=result.message.slice(0,500);attempt.resultTruncated=result.truncated||result.message.length>500;
+  }
   async function reconcile(run) {
     // Observe retained uncertain attempts for later positive closure evidence.
     // Observation never creates a new command or task admission.
@@ -446,6 +451,7 @@ function createDevicePipelineService(options = {}) {
         try {
           const receipt=await options.agentAdapter.poll(clone(attempt.task));
           if (!receipt) continue;
+          retainResult(run,attempt,receipt);
           if(receipt.task)attempt.task=receipt.task;
           if(receipt.log){const file=path.join(attemptDirectory(run,attempt),'log.json'),snapshot=read(file,{chunks:[],complete:false,truncated:false}),text=String(receipt.log).slice(0,4095);
             if(snapshot.chunks.at(-1)?.text!==text){snapshot.chunks.push({sequence:(snapshot.chunks.at(-1)?.sequence||0)+1,stream:'stdout',text});if(snapshot.chunks.length>256){snapshot.chunks.shift();snapshot.truncated=true;}}
@@ -457,6 +463,7 @@ function createDevicePipelineService(options = {}) {
         if (!options.executionAdapter) continue;
         try {
           const receipt=await options.executionAdapter.poll(clone(attempt.execution));
+          retainResult(run,attempt,receipt);
           if(typeof receipt?.error==='string')attempt.error=receipt.error.slice(0,1000);
           if(receipt?.logSnapshot){const snapshot=validateLogSnapshot(receipt.logSnapshot);if(snapshot.available)atomic(path.join(attemptDirectory(run,attempt),'log.json'),snapshot);}
           if (receipt?.status && terminal.has(receipt.status)) {attempt.closureConfirmed=receipt.closureConfirmed===true;command.status=attempt.status=attempt.closureConfirmed?receipt.status:'interrupted';attempt.completedAt=receipt.completedAt||now();if(Number.isInteger(receipt.exitCode))attempt.exitCode=receipt.exitCode; if(receipt.task)attempt.task=receipt.task;}
@@ -467,7 +474,7 @@ function createDevicePipelineService(options = {}) {
         if(receipt?.status==='waiting'&&receipt.closureConfirmed!==true){command.status=attempt.status='interrupted';attempt.error='Native admission closure is unconfirmed';}
         else if(receipt?.status==='waiting'){command.status='pending';command.attempts.pop();command.waitReason=receipt.error;command.capacityRetryAt=Date.now()+30000;
           command.capacityWait={observations:(command.capacityWait?.observations||0)+1,lastObservedAt:receipt.completedAt,reason:receipt.capacityReason};}
-        else if (receipt && terminal.has(receipt.status)) {attempt.closureConfirmed=receipt.closureConfirmed===true;command.status=attempt.status=attempt.closureConfirmed?receipt.status:'interrupted';attempt.completedAt=receipt.completedAt;
+        else if (receipt && terminal.has(receipt.status)) {retainResult(run,attempt,receipt);attempt.closureConfirmed=receipt.closureConfirmed===true;command.status=attempt.status=attempt.closureConfirmed?receipt.status:'interrupted';attempt.completedAt=receipt.completedAt;
           if(Number.isInteger(receipt.exitCode))attempt.exitCode=receipt.exitCode;if(receipt.error)attempt.error=receipt.error;
         } else if (!alive(receipt?.supervisorPid || attempt.supervisorPid)) {
           // Uncertain commands are visible and require a deliberate new run.
@@ -723,11 +730,12 @@ function createDevicePipelineService(options = {}) {
       const attempt=attemptId?command.attempts.find(item=>item.id===attemptId):command.attempts.at(-1);
       if(attemptId&&!attempt)throw Error('Pipeline attempt not found');
       if(!attempt)return {available:false,text:'',chunks:[],complete:false,status:command.status,offset:0,totalBytes:0};
+      const storedResult=attempt.closureConfirmed===true?read(path.join(attemptDirectory(run,attempt),'result.json'),null):null,result=storedResult?validatePipelineResult(storedResult):undefined;
       let snapshot=read(path.join(attemptDirectory(run,attempt),'log.json'),null);
       if(!snapshot&&attempt.legacyLog&&options.legacyLogReader){const packet=await options.legacyLogReader(clone(attempt.legacyLog));if(packet){const {parsePipelineLogPacket}=require('./package-cd-report.cjs'),verified=parsePipelineLogPacket(JSON.stringify(packet));if(verified.runId!==attempt.legacyLog.runId||verified.stepAttemptId!==attempt.id||verified.targetId!==attempt.legacyLog.targetId||verified.sourceCommit!==run.sourceCommit)throw Error('Legacy log binding differs');snapshot={chunks:verified.chunks,complete:verified.complete,truncated:verified.truncated};}}
-      if(!snapshot)return {available:false,text:'',chunks:[],complete:false,status:attempt.status,attemptId:attempt.id,offset:0,totalBytes:0,...(attempt.task?{task:clone(attempt.task)}:{})};
+      if(!snapshot)return {...(result?{result}:{}),available:false,text:'',chunks:[],complete:false,status:attempt.status,attemptId:attempt.id,offset:0,totalBytes:0,...(attempt.task?{task:clone(attempt.task)}:{})};
       const text=snapshot.chunks.map(chunk=>chunk.text).join('');
-      return {...snapshot,available:true,text,status:attempt.status,attemptId:attempt.id,offset:0,totalBytes:Buffer.byteLength(text),...(attempt.task?{task:clone(attempt.task)}:{})};
+      return {...snapshot,...(result?{result}:{}),available:true,text,status:attempt.status,attemptId:attempt.id,offset:0,totalBytes:Buffer.byteLength(text),...(attempt.task?{task:clone(attempt.task)}:{})};
     }),
     requestRun:(id,input={})=>exclusive(()=>{if(Object.keys(input).some(key=>!['requestedBy','sourceCommit'].includes(key)))throw Error('Invalid pipeline run request');const value=pipeline(id);if(value.status==='configuration-error')throw Error('Fix the pipeline configuration before requesting a run');if(input.sourceCommit&&input.sourceCommit!==value.sourceCommit)throw Error('Run requests must select the current tracked source');value.pendingSourceCommit=value.sourceCommit;value.requestedAt=now();save();return safePublicPipeline(value);}),
     setGate:(id,stageId,enabled)=>exclusive(()=>{const value=pipeline(id);if(typeof enabled!=='boolean'||!value.nodes.some(node=>node.key===stageId))throw Error('Invalid pipeline stage gate');value.gates[stageId]=enabled;save();return safePublicPipeline(value);}),
