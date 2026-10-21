@@ -1,3 +1,4 @@
+import { createRemotePipelinesRouter } from './remote-pipelines-router';
 import { createRemoteAccessBootstrapRouter } from './remote-access-bootstrap-router';
 import { requireAuthenticatedRemoteChannel } from '../middleware/remote-channel-admission';
 import { getAuthenticatedRemoteChannel } from '../middleware/remote-channel-principal';
@@ -1016,6 +1017,7 @@ const createSurfaceApiRouter = (): Router => {
   const sharedChatsRouter = lazyMount(() => createChatsRouter());
   const alreadyAuthenticated: RequestHandler = (_req, _res, next) => next();
   router.use(requireAuthenticatedRemoteChannel);
+  router.use('/pipelines', lazyMount(createRemotePipelinesRouter));
   router.post('/notification-recipients', notificationRecipientHandler(
     () => container.resolve<FileStorageManager>('StorageManager')
   ));

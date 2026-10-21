@@ -295,7 +295,8 @@ const REMOTE_ACCESS_AGENT_OPTIONAL_PATHS = new Set([
 ]);
 
 export const isRemoteAccessAgentOptionalPath = (value: string | null | undefined): boolean =>
-  REMOTE_ACCESS_AGENT_OPTIONAL_PATHS.has(normalizeSurfaceRoutePath(value));
+  REMOTE_ACCESS_AGENT_OPTIONAL_PATHS.has(normalizeSurfaceRoutePath(value)) ||
+  /^\/pipelines(?:\/|$)/.test(normalizeSurfaceRoutePath(value));
 
 const isDeviceRemoteAuthRequest = (
   req: RemoteAccessRequest,

@@ -93,6 +93,82 @@ components:
         to widen the terminal profile.
 
   schemas:
+    DevicePipelineRepository:
+      type: object
+      required: [id, repositoryUrl, branch, pipelineIds, configurationErrors]
+      properties:
+        id: { type: string }
+        repositoryUrl: { type: string }
+        branch: { type: string }
+        name: { type: string }
+        createdAt: { type: string }
+        updatedAt: { type: string }
+        pipelineIds: { type: array, items: { type: string } }
+        configurationErrors: { type: array, items: { type: object, additionalProperties: true } }
+    DevicePipeline:
+      type: object
+      required: [id, repositoryId, name, packagePath, configPath, sourceCommit, configRevision, status]
+      properties:
+        id: { type: string }
+        repositoryId: { type: string }
+        name: { type: string }
+        packagePath: { type: string }
+        configPath: { type: string }
+        sourceCommit: { type: string }
+        configRevision: { type: string }
+        status: { type: string }
+        activeRunId: { type: string }
+        pendingSourceCommit: { type: string }
+        config: { type: object, additionalProperties: true }
+    DevicePipelineCatalog:
+      type: object
+      required: [deviceId, permissions, pipelines]
+      properties:
+        deviceId: { type: string }
+        permissions:
+          type: object
+          required: [manage]
+          properties:
+            manage: { type: boolean }
+        pipelines:
+          type: array
+          items: { $ref: '#/components/schemas/DevicePipeline' }
+    DevicePipelineRegistrationRequest:
+      type: object
+      additionalProperties: false
+      required: [repositoryUrl]
+      properties:
+        repositoryUrl: { type: string, minLength: 1, maxLength: 2048 }
+        branch: { type: string, minLength: 1, maxLength: 256 }
+        name: { type: string, minLength: 1, maxLength: 120 }
+    DevicePipelineRun:
+      type: object
+      required: [id, pipelineId, sourceCommit, configRevision, status, createdAt, commands]
+      properties:
+        id: { type: string }
+        pipelineId: { type: string }
+        sourceCommit: { type: string }
+        configRevision: { type: string }
+        status: { type: string }
+        createdAt: { type: string }
+        startedAt: { type: string }
+        completedAt: { type: string }
+        config: { type: object, additionalProperties: true }
+        nodes: { type: array, items: { type: object, additionalProperties: true } }
+        commands:
+          type: array
+          items:
+            type: object
+            required: [id, key, status, attempts]
+            properties:
+              id: { type: string }
+              key: { type: string }
+              status: { type: string }
+              attempts:
+                type: array
+                items:
+                  type: object
+                  additionalProperties: true
     CustomerHostVmControlState:
       type: object
       additionalProperties: false

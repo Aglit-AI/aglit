@@ -1,3 +1,4 @@
+import { getAuthenticatedRemoteChannel } from './remote-channel-principal';
 import { admitRemoteTerminalOperation, getTerminalOperation } from './terminal-operation-admission';
 import { authenticateManagedDeviceChannel, requireAuthenticatedRemoteChannel } from './remote-channel-admission';
 import { assertCanonicalChatScope } from './canonical-chat-scope';
@@ -82,6 +83,7 @@ export type RemoteAccessSecurityMode = 'mcp' | 'remote';
  */
 export interface RemoteAccessRequest extends SubdomainRequest {
   /** Minted only after human authentication, canonical session and registered-device admission. */
+  authorizedPipelineScope?: Readonly<{ deviceId: string; actorEmail: string; canManage: boolean }>;
   authorizedApprovalOversight?: {
     deviceId: string;
     workspaceId: string;
@@ -2176,7 +2178,7 @@ export function createRemoteAccessSecurityMiddleware(mode: RemoteAccessSecurityM
         try {
           if (
             mode === 'remote' &&
-            (viewedUpdateMatch || normalizedSecurityPath.replace(/\/$/, '') === '/chats/active')
+            (viewedUpdateMatch || normalizedSecurityPath.replace(/\/$/, '') === '/chats/active' || /^\/pipelines(?:\/|$)/.test(normalizedSecurityPath))
           ) {
             localOwnerEmail = await resolveLocalAttentionOwner(
               attentionStorage,
@@ -2265,6 +2267,21 @@ export function createRemoteAccessSecurityMiddleware(mode: RemoteAccessSecurityM
                 }
               },
             };
+          }
+          if (/^\/pipelines(?:\/|$)/.test(normalizedSecurityPath)) {
+            const actorEmail = req.remoteUser?.email?.trim().toLowerCase();
+            if (mode !== 'remote' || !actorEmail || actorEmail === WORKER_API_KEY_IDENTITY_EMAIL ||
+                !requestedDeviceId || requestedDeviceId !== getLocalSessionDeviceId() ||
+                getAuthenticatedRemoteChannel(req)?.kind !== 'viewer') {
+              res.status(403).json({ error: 'Authenticated pipeline device scope required' });
+              return;
+            }
+            req.authorizedPipelineScope = Object.freeze({ deviceId: requestedDeviceId, actorEmail,
+              canManage: Boolean(localOwnerEmail && actorEmail === localOwnerEmail.trim().toLowerCase()) });
+            if (!['GET', 'HEAD'].includes(req.method) && !req.authorizedPipelineScope.canManage) {
+              res.status(403).json({ error: 'Pipeline management permission required' });
+              return;
+            }
           }
           const oversightMatch = /^\/chats\/([^/]+)\/approval-oversight(?:\/decision)?$/.exec(
             normalizedSecurityPath

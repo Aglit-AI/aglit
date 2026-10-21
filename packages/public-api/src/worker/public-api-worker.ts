@@ -603,6 +603,8 @@ app.use('*', async (c, next) => {
     return result;
   }
   if (isPipelineRequest(url,c.req.path)) {
+    if (url.hostname === 'pipelines.aglit.ai' &&
+        /^\/remote-access\/api\/(?:pipelines(?:\/|$)|auth$)/.test(url.pathname)) return next();
     if (!(url.pathname==='/api/pipeline/runner/connection' && c.req.header('Upgrade')?.toLowerCase()==='websocket')) c.header('Cache-Control', 'private, no-store');
     if (url.pathname === '/pipeline/login' && c.req.method === 'GET') return next();
     // Reuse the existing homepage session handoff; it validates source origin,
@@ -615,7 +617,9 @@ app.use('*', async (c, next) => {
     if (url.pathname.startsWith(packageCdRunnerPrefix)) return authorizePackageCdRunner(c as unknown as Context,next);
     ensureUserManagementAuthServices(c as never);
     const result = await requireAuth(c as never, async () => {
-      const denial = authorizePipelineActor(c as Context);
+      const viewerPage = isPipelinePageRequest(url) || c.req.path === '/pipeline' ||
+        c.req.path === '/pipeline/remote-client.js';
+      const denial = viewerPage ? undefined : authorizePipelineActor(c as Context);
       if (denial) { c.res=denial; return; }
       await next();
     });
@@ -702,6 +706,7 @@ app.all('/remote-access/api/notification-assets/*', async c => {
 app.route('/', teamManagementApp);
 app.route('/', pipelineApp);
 app.use('*', async (c,next) => {
+  if (new URL(c.req.url).hostname === 'pipelines.aglit.ai' && /^\/remote-access\/api\/(?:pipelines(?:\/|$)|auth$)/.test(c.req.path)) return next();
   if (['pipelines.aglit.ai', 'teams.aglit.ai'].includes(new URL(c.req.url).hostname) && !isStandaloneEmailLoginRequest(new URL(c.req.url),c.req.method) && !(c.req.path === '/remote-access/api/session/sync' && c.req.method === 'POST')) return c.json({error:'Not found'},404);
   return next();
 });

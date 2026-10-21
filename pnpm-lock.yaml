@@ -1102,6 +1102,9 @@ importers:
         specifier: ^5.11.2
         version: 5.11.2
     devDependencies:
+      esbuild:
+        specifier: 0.28.1
+        version: 0.28.1
       '@types/adm-zip':
         specifier: ^0.5.5
         version: 0.5.8
