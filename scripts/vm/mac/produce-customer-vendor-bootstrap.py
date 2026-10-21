@@ -90,17 +90,22 @@ def run(argv):
         for name, data in source_data.items():
             new_file(job / "source" / Path(name).name, data, 0o600)
             custody.hold(job / "source" / Path(name).name)
-        PHASE = "apple-toolchain"
+        PHASE = "apple-toolchain-compiler"
         compiler = ctx["command"](["/usr/bin/xcrun", "--find", "swiftc"]).strip().decode("ascii")
         compiler_real = str(Path(compiler).resolve(strict=True))
         compiler_stamp = ctx["full_stamp"](os.lstat(compiler))
+        PHASE = "apple-toolchain-sdk"
         sdk = str(Path(ctx["command"](["/usr/bin/xcrun", "--sdk", "macosx", "--show-sdk-path"]).strip().decode("ascii")).resolve(strict=True))
         comp_rule = contract["$defs"]["compilation"]["properties"]
         for field, item in (("compilerPath", compiler), ("compilerRealPath", compiler_real), ("sdkPath", sdk)):
             validate(item, comp_rule[field])
         compiler_fd = compiler_custody.hold(Path(compiler_real))
         compiler_custody.hold(Path(sdk), directory=True)
-        ctx["command"](["/usr/bin/codesign", "--verify", "--strict", "-R", "=anchor apple", compiler_real], seconds=120)
+        # This re-reads a large Apple binary under background I/O. Observed
+        # native custody checks vary substantially; keep the overall 900s bound.
+        PHASE = "apple-toolchain-signature"
+        ctx["command"](["/usr/bin/codesign", "--verify", "--strict", "-R", "=anchor apple", compiler_real], seconds=240)
+        PHASE = "apple-toolchain-version"
         version = ctx["command"]([compiler, "--version"])
 
         def stable():

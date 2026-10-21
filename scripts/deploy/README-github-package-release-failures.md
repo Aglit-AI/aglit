@@ -45,6 +45,15 @@ edit, publish or delete anything in GitHub, replay a command, or clean artifacts
 Preserve the draft and all original evidence. An uncertain response requires
 inspection of that same owner, never a new claim or blind resubmission.
 
+Unexpected scanner failures additionally emit one closed "Release inspection
+failure:" record with a fixed operation, canonical inspection phase and finite
+exception class. The Windows guardian validates and reserializes that record only
+beside the existing "inspection-incomplete" category. Its source prepare/close
+and guardian launch/execution failures use the same bounded protocol, so a source
+custody recheck failure is distinguishable from a Python exception. Unknown
+classes become "Other"; messages, traces, filenames, paths and artifact data are
+never emitted. These records diagnose a failure and supply no inspection receipt.
+
 The diagnostic is best-effort and never replaces the original exception, return,
 exit failure or closed `Release check:` category. It does not authorize a retry,
 alternate credentials, uploads, promotion or any bypass of source, asset,

@@ -52,8 +52,10 @@ export function customerGuestSshOptions(options: Readonly<LocalMacGuestOptions>)
     // their fixed -L/-R tunnel, so do not clear command-line forwarding here.
     '-o', 'ForwardAgent=no',
     '-o', 'BatchMode=yes', '-o', 'ConnectTimeout=8', '-o', 'StrictHostKeyChecking=yes',
-    '-o', `UserKnownHostsFile=${options.sshKnownHostsFile}`,
-    '-o', `IdentityFile=${options.sshIdentityFile}`, '-o', 'IdentitiesOnly=yes',
+    // -o values use ssh_config parsing even when passed as one argv item.
+    // Quote the known-hosts path and pass the identity as its own -i argument.
+    '-o', `UserKnownHostsFile="${options.sshKnownHostsFile.replace(/["\\]/g, '\\$&')}"`,
+    '-i', options.sshIdentityFile, '-o', 'IdentitiesOnly=yes',
     '-o', `HostKeyAlias=aglit-guest-${options.vmId}`,
   ];
 }
