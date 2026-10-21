@@ -30,6 +30,7 @@ Options:
                                   Default: ad-hoc (-)
   --no-sign                       Skip guest signing entirely
   --unpacked-runtime-only        Delta mode: update unpacked dist-electron only
+  --recover-idle-bootstrap       Recover one non-serving guest only after authenticated idle-work proof
   --allow-active-work-promotion   Permit physical-host replacement and
                                   stopped-generation recovery during maintenance
   --help                          Show this help
@@ -124,6 +125,7 @@ REMOTE_LOCK_TTL_SECONDS="${AGLIT_MANAGED_MAC_DEPLOY_LOCK_TTL_SECONDS:-1200}"
 GUEST_LOCK_TTL_SECONDS="${AGLIT_MANAGED_MAC_GUEST_DEPLOY_LOCK_TTL_SECONDS:-1800}"
 PROMOTE_TIMEOUT_SECONDS="${AGLIT_MANAGED_MAC_PROMOTE_TIMEOUT_SECONDS:-1500}"
 ALLOW_ACTIVE_WEBRTC_PROMOTION="${AGLIT_DEPLOY_ALLOW_ACTIVE_WEBRTC_PROMOTION:-0}"
+RECOVER_IDLE_BOOTSTRAP=0
 # Screen capture is a release gate; HTTP health cannot prove macOS privacy access.
 SKIP_DESKTOP_CAPTURE_READY_GATE="${AGLIT_DEPLOY_SKIP_DESKTOP_CAPTURE_READY_GATE:-0}"
 GUEST_METADATA_TIMEOUT_SECONDS="${AGLIT_MANAGED_MAC_GUEST_METADATA_TIMEOUT_SECONDS:-60}"
@@ -186,6 +188,10 @@ while [[ $# -gt 0 ]]; do
     --unpacked-runtime-only)
       DELTA_JS_ONLY=1
       DELTA_UNPACKED_RUNTIME_ONLY=1
+      shift
+      ;;
+    --recover-idle-bootstrap)
+      RECOVER_IDLE_BOOTSTRAP=1
       shift
       ;;
     --allow-active-work-promotion)
@@ -497,6 +503,10 @@ const data = JSON.parse(fs.readFileSync(0, "utf8"));
 process.stdout.write(String((data.hostTargets || []).length));
 '
 )"
+if [[ "$RECOVER_IDLE_BOOTSTRAP" == "1" && ( "$HOST_TARGET_COUNT" != "0" || "$GUEST_TARGET_COUNT" != "1" ) ]]; then
+  echo "Idle bootstrap recovery requires exactly one managed guest and no physical-host app target." >&2
+  exit 1
+fi
 # Physical-host installation still stops the app and connector. Broad fleet
 # selection must not silently authorize that maintenance path.
 if [[ "$HOST_TARGET_COUNT" != "0" && "$ALLOW_ACTIVE_WEBRTC_PROMOTION" != "1" ]]; then
@@ -2403,7 +2413,7 @@ elif [[ ! -x "$host_fanout_python" ]]; then
   host_fanout_python="$(command -v python3)"
 fi
 remote_env_cmd="$(
-  printf 'env PATH=%q PYTHONDONTWRITEBYTECODE=%q HOST_FANOUT_DEPLOY_ROOT=%q HOST_FANOUT_DEPLOY_ID=%q HOST_FANOUT_HOST_IDENTIFIER=%q HOST_FANOUT_HTTP_GATEWAY=%q HOST_FANOUT_PAYLOAD_ROOT=%q HOST_FANOUT_PAYLOAD_NAME=%q HOST_FANOUT_TARGET_APP=%q HOST_FANOUT_SMOKE_WAIT_SECONDS=%q HOST_FANOUT_SIGN_STAGED_APP=%q HOST_FANOUT_SIGN_IDENTITY=%q HOST_FANOUT_DELTA_JS_ONLY=%q HOST_FANOUT_DELTA_UNPACKED_RUNTIME_ONLY=%q HOST_FANOUT_ALLOW_UNPACKED_RUNTIME_DELTA=%q HOST_FANOUT_ALLOW_ACTIVE_WEBRTC_PROMOTION=%q HOST_FANOUT_SKIP_DESKTOP_CAPTURE_READY_GATE=%q HOST_FANOUT_CAPTURE_DISPLAY=%q HOST_FANOUT_TART_RUN_EXTRA_ARGS=%q HOST_FANOUT_GUEST_LOCK_TTL_SECONDS=%q HOST_FANOUT_PROMOTE_TIMEOUT_SECONDS=%q HOST_FANOUT_GUEST_METADATA_TIMEOUT_SECONDS=%q HOST_FANOUT_MANAGED_CHROME_POLICY_SCRIPT_B64=%q HOST_FANOUT_MANAGED_MACOS_TCC_SCRIPT_B64=%q HOST_FANOUT_MANAGED_MACOS_RETENTION_SCRIPT_B64=%q HOST_FANOUT_MANAGED_MACOS_REPLAYD_WATCHDOG_SCRIPT_B64=%q AGLIT_CLOUDFLARE_TURN_TTL_SECONDS=%q AGLIT_WEBRTC_MEDIA_FANOUT=%q AGLIT_CLOUDFLARE_STREAM_WEBRTC_PUBLISH_URL=%q AGLIT_CLOUDFLARE_STREAM_WEBRTC_PLAYBACK_URL=%q AGLIT_MANAGED_GENERATION_NICE=%q AGLIT_MANAGED_GENERATIONS_KEEP=%q %q -c %q' \
+  printf 'env PATH=%q PYTHONDONTWRITEBYTECODE=%q HOST_FANOUT_DEPLOY_ROOT=%q HOST_FANOUT_DEPLOY_ID=%q HOST_FANOUT_HOST_IDENTIFIER=%q HOST_FANOUT_HTTP_GATEWAY=%q HOST_FANOUT_PAYLOAD_ROOT=%q HOST_FANOUT_PAYLOAD_NAME=%q HOST_FANOUT_TARGET_APP=%q HOST_FANOUT_SMOKE_WAIT_SECONDS=%q HOST_FANOUT_SIGN_STAGED_APP=%q HOST_FANOUT_SIGN_IDENTITY=%q HOST_FANOUT_DELTA_JS_ONLY=%q HOST_FANOUT_DELTA_UNPACKED_RUNTIME_ONLY=%q HOST_FANOUT_ALLOW_UNPACKED_RUNTIME_DELTA=%q HOST_FANOUT_ALLOW_ACTIVE_WEBRTC_PROMOTION=%q HOST_FANOUT_RECOVER_IDLE_BOOTSTRAP=%q HOST_FANOUT_SKIP_DESKTOP_CAPTURE_READY_GATE=%q HOST_FANOUT_CAPTURE_DISPLAY=%q HOST_FANOUT_TART_RUN_EXTRA_ARGS=%q HOST_FANOUT_GUEST_LOCK_TTL_SECONDS=%q HOST_FANOUT_PROMOTE_TIMEOUT_SECONDS=%q HOST_FANOUT_GUEST_METADATA_TIMEOUT_SECONDS=%q HOST_FANOUT_MANAGED_CHROME_POLICY_SCRIPT_B64=%q HOST_FANOUT_MANAGED_MACOS_TCC_SCRIPT_B64=%q HOST_FANOUT_MANAGED_MACOS_RETENTION_SCRIPT_B64=%q HOST_FANOUT_MANAGED_MACOS_REPLAYD_WATCHDOG_SCRIPT_B64=%q AGLIT_CLOUDFLARE_TURN_TTL_SECONDS=%q AGLIT_WEBRTC_MEDIA_FANOUT=%q AGLIT_CLOUDFLARE_STREAM_WEBRTC_PUBLISH_URL=%q AGLIT_CLOUDFLARE_STREAM_WEBRTC_PLAYBACK_URL=%q AGLIT_MANAGED_GENERATION_NICE=%q AGLIT_MANAGED_GENERATIONS_KEEP=%q %q -c %q' \
     '/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin' \
     '1' \
     "$DEPLOY_ROOT" \
@@ -2420,6 +2430,7 @@ remote_env_cmd="$(
     "$DELTA_UNPACKED_RUNTIME_ONLY" \
     "${AGLIT_MANAGED_MAC_ALLOW_UNPACKED_RUNTIME_DELTA:-0}" \
     "$ALLOW_ACTIVE_WEBRTC_PROMOTION" \
+    "$RECOVER_IDLE_BOOTSTRAP" \
     "$SKIP_DESKTOP_CAPTURE_READY_GATE" \
     "$CAPTURE_DISPLAY" \
     "${AGLIT_TART_RUN_EXTRA_ARGS:-}" \
@@ -2459,6 +2470,7 @@ if [[ "$HOST_LOCAL_MODE" == "1" ]]; then
     HOST_FANOUT_DELTA_UNPACKED_RUNTIME_ONLY="$DELTA_UNPACKED_RUNTIME_ONLY" \
     HOST_FANOUT_ALLOW_UNPACKED_RUNTIME_DELTA="${AGLIT_MANAGED_MAC_ALLOW_UNPACKED_RUNTIME_DELTA:-0}" \
     HOST_FANOUT_ALLOW_ACTIVE_WEBRTC_PROMOTION="$ALLOW_ACTIVE_WEBRTC_PROMOTION" \
+    HOST_FANOUT_RECOVER_IDLE_BOOTSTRAP="$RECOVER_IDLE_BOOTSTRAP" \
     HOST_FANOUT_SKIP_DESKTOP_CAPTURE_READY_GATE="$SKIP_DESKTOP_CAPTURE_READY_GATE" \
     HOST_FANOUT_CAPTURE_DISPLAY="$CAPTURE_DISPLAY" \
     HOST_FANOUT_TART_RUN_EXTRA_ARGS="${AGLIT_TART_RUN_EXTRA_ARGS:-}" \
@@ -2523,6 +2535,7 @@ sign_identity = os.environ['HOST_FANOUT_SIGN_IDENTITY']
 delta_js_only = os.environ.get('HOST_FANOUT_DELTA_JS_ONLY') == '1'
 delta_unpacked_runtime_only = os.environ.get('HOST_FANOUT_DELTA_UNPACKED_RUNTIME_ONLY') == '1'
 allow_active_webrtc_promotion = os.environ.get('HOST_FANOUT_ALLOW_ACTIVE_WEBRTC_PROMOTION') == '1'
+recover_idle_bootstrap = os.environ.get('HOST_FANOUT_RECOVER_IDLE_BOOTSTRAP') == '1'
 skip_desktop_capture_ready_gate = (
     os.environ.get('HOST_FANOUT_SKIP_DESKTOP_CAPTURE_READY_GATE') == '1'
 )
@@ -5788,9 +5801,11 @@ raise SystemExit(0)
     )
     return json.loads(result.stdout.decode('utf-8'))
 
-def reload_managed_supervisor_launch_agent(vm_name, remote_port=49118):
+def reload_managed_supervisor_launch_agent(vm_name, remote_port=49118, expected_idle_owner=None):
     before = (supervisor_status(vm_name, remote_port) or {}).get('supervisor') or {}
     before_pid = (before.get('process') or {}).get('pid')
+    if expected_idle_owner is not None and (before_pid != expected_idle_owner or before.get('activeGenerationId') or before.get('sessionPins') or before.get('persistentPublisher') is not None):
+        raise RuntimeError('Idle bootstrap controller changed before reload; runtime preserved')
     script = r'''
 import json
 import os
@@ -6154,7 +6169,145 @@ def wait_for_public_alias_health(device_id, device_name, vm_name, generation_id)
         f'for {device_id}: {last_error}'
     )
 
-def assert_guest_cold_recovery_idle(vm_name, remote_port):
+def assert_guest_idle_bootstrap(vm_name, remote_port, device_id, original):
+    # Explicit single-guest maintenance only. This helper observes ownership;
+    # the existing signed atomic install/controller reload remains the actuator.
+    script = r'''
+import json, os, pathlib, re, sqlite3, stat, subprocess, sys, time, urllib.request
+original, port, device_id = json.loads(sys.argv[1]), int(sys.argv[2]), sys.argv[3]
+base = pathlib.Path.home() / 'Library/Application Support/Aglit AI'
+owner = original.get('process') or {}
+owner_pid, owner_app = owner.get('pid'), owner.get('appPath')
+if not isinstance(owner_pid, int) or not isinstance(owner_app, str) or not re.fullmatch(r'/Applications/\.aglit-deploys/controllers/[a-f0-9]{64}/Aglit AI\.app', owner_app):
+    raise RuntimeError('Immutable registered controller ownership required for bootstrap recovery')
+if original.get('persistentPublisher') is not None:
+    raise RuntimeError('Persistent publisher ownership requires a warm handoff')
+def read_owned(file, maximum=65536, private=False):
+    file = pathlib.Path(file); before = file.lstat()
+    if not stat.S_ISREG(before.st_mode) or before.st_nlink != 1 or before.st_uid != os.getuid() or before.st_mode & (0o077 if private else 0o022) or not 0 < before.st_size <= maximum or str(file.resolve()) != str(file):
+        raise RuntimeError('Original bounded operator file custody required')
+    fd = os.open(file, os.O_RDONLY | os.O_NOFOLLOW)
+    try:
+        raw = os.read(fd, maximum+1); after = file.lstat(); held = os.fstat(fd)
+        keys = ('st_dev','st_ino','st_size','st_mtime_ns','st_ctime_ns')
+        if len(raw) != before.st_size or any(getattr(before,k) != getattr(after,k) or getattr(before,k) != getattr(held,k) for k in keys):
+            raise RuntimeError('Original operator evidence changed')
+        return raw
+    finally: os.close(fd)
+sdk = json.loads(read_owned(base / 'ipc/sdk-ipc.json', private=True))
+def request(route, main_port=None, post=False):
+    url = 'http://127.0.0.1:' + str(main_port or port) + route
+    req = urllib.request.Request(url, headers={'x-aglit-sdk-authorization':sdk['token'],'content-type':'application/json'}, data=b'{}' if post else None)
+    with urllib.request.urlopen(req, timeout=8) as response:
+        raw=response.read(2097153)
+        if len(raw)>2097152: raise RuntimeError('Native ownership response exceeds bound')
+        return json.loads(raw)
+def processes():
+    raw=subprocess.check_output(['/bin/ps','-axo','pid=,ppid=,lstart=,comm='], timeout=5, env={**os.environ,'LC_ALL':'C'}).decode()
+    rows={}
+    for line in raw.splitlines():
+        match=re.fullmatch(r'\s*(\d+)\s+(\d+)\s+(.{24})\s+(.+)',line)
+        if not match: raise RuntimeError('Native process identity unavailable')
+        rows[int(match[1])] = (int(match[2]),match[3],match[4])
+    if not rows or len(rows)>8192: raise RuntimeError('Native process inspection exceeds bound')
+    return rows
+def check_work(owner_ids):
+    registry=base/'runtime/active-provider-invocations'
+    records=list(registry.glob('*.json')) if registry.exists() else []
+    if len(records)>512: raise RuntimeError('Provider ownership exceeds bound')
+    for file in records:
+        record=json.loads(read_owned(file))
+        if record.get('status') in ('released','stopped','ended'): continue
+        pid=record.get('pid')
+        if not isinstance(pid,int) or isinstance(pid,bool) or pid<=0: raise RuntimeError('Provider ownership is unknown')
+        try: os.kill(pid,0)
+        except ProcessLookupError: continue
+        raise RuntimeError('A provider retains native custody')
+    database=base/'storage-v2.sqlite'; before=database.lstat()
+    if not stat.S_ISREG(before.st_mode) or before.st_uid!=os.getuid() or before.st_mode&0o022 or before.st_nlink!=1 or database.resolve()!=database:
+        raise RuntimeError('Original task database custody required')
+    connection=sqlite3.connect(database.as_uri()+'?mode=ro',uri=True,timeout=1)
+    try:
+        connection.execute('PRAGMA query_only=ON'); started=time.monotonic()
+        connection.set_progress_handler(lambda:int(time.monotonic()-started>3),10000)
+        for owner_id in owner_ids:
+            row=connection.execute("SELECT 1 FROM task_runtime_runs WHERE owner_id=? AND state IN ('starting','running') AND (lease_expires_at IS NULL OR lease_expires_at>?) LIMIT 1",(owner_id,int(time.time()*1000))).fetchone()
+            if row: raise RuntimeError('A task retains native execution ownership')
+        after=database.lstat()
+        if (before.st_dev,before.st_ino)!=(after.st_dev,after.st_ino): raise RuntimeError('Task database ownership changed')
+    finally: connection.close()
+def proof(inventory, state):
+    if inventory.get('untrackedRuntimeCount')!=0: raise RuntimeError('Untracked native runtime retains custody')
+    rows=processes(); roots={owner_pid:owner_app}; generations=[]
+    for observed in inventory.get('generations',[]):
+        if not observed.get('live'): continue
+        generation=(state.get('generations') or {}).get(observed['id'])
+        if not generation or generation.get('pid')!=observed.get('pid') or generation.get('promotedAt') or not re.fullmatch(r'gen-[a-z0-9]+-recovery',generation['id']) or generation.get('status') not in ('starting','ready'):
+            raise RuntimeError('Only an unpromoted recovery bootstrap may use this maintenance path')
+        app=generation.get('appPath','')
+        if not re.fullmatch(r'/Applications/\.aglit-deploys/generations/[A-Za-z0-9_-]+/Aglit AI\.app',app) or str(pathlib.Path(app).resolve())!=app:
+            raise RuntimeError('Immutable original bootstrap bundle required')
+        roots[generation['pid']]=app; generations.append(generation)
+    if len(generations)>2: raise RuntimeError('Bootstrap ownership exceeds native capacity')
+    tree=set(roots)
+    for _ in range(64):
+        added={pid for pid,row in rows.items() if row[0] in tree}-tree
+        if not added: break
+        tree.update(added)
+    if len(tree)>256: raise RuntimeError('Native controller child scope exceeds bound')
+    for pid in tree:
+        if pid not in rows: raise RuntimeError('Native process changed')
+        executable=rows[pid][2]
+        if pid in roots:
+            if executable != roots[pid]+'/Contents/MacOS/Aglit AI': raise RuntimeError('Original native root changed')
+            continue
+        leaf=pathlib.Path(executable).name.lower()
+        if executable=='/usr/bin/caffeinate': continue
+        if not re.fullmatch(r'aglit ai helper(?: \([^)]*\))?|chrome_crashpad_handler|screen-capture-helper',leaf) or not any(executable.startswith(app+'/') for app in roots.values()):
+            raise RuntimeError('Unknown native child retains custody (pid '+str(pid)+')')
+    owner_ids=[g['id']+':'+str(g['pid']) for g in generations]
+    check_work(owner_ids)
+    for generation in generations:
+        main=generation.get('mainPort')
+        if not isinstance(main,int) or not 1024<=main<=65535: raise RuntimeError('Bootstrap work endpoint is unknown')
+        drain=request('/system/deploy/drain-status',main_port=main)
+        if drain.get('success') is not True or drain.get('generationId')!=generation['id'] or drain.get('activeProviderInvocations')!=0 or drain.get('unknownProviderLinkages')!=0 or drain.get('activeWebRtcSessions')!=0 or any(drain.get(key)!=[] for key in ('activeTaskRuns','providerTaskLinkages','activeProviderSessionIds','activeWebRtcSessionIds')):
+            raise RuntimeError('Bootstrap retains work, connections or unknown linkages')
+    after=processes()
+    if any(after.get(pid)!=rows[pid] for pid in tree) or any(pid not in tree and row[0] in tree for pid,row in after.items()):
+        raise RuntimeError('Native process scope changed during idle proof')
+    check_work(owner_ids)
+    return [g['id'] for g in generations]
+deadline=time.monotonic()+600; last_report=0
+while time.monotonic()<deadline:
+    inventory=request('/__aglit/deploy/inventory')
+    if inventory.get('deviceId')!=device_id or inventory.get('supervisorPid')!=owner_pid:
+        raise RuntimeError('Original native device/controller changed; runtime preserved')
+    state=request('/__aglit/deploy/reap',post=True).get('supervisor') or {}
+    if inventory.get('activeGenerationId') or state.get('activeGenerationId') or state.get('sessionPins'):
+        raise RuntimeError('Serving or pinned work appeared; use the ordinary warm handoff')
+    try:
+        generations=proof(inventory,state)
+        final=request('/__aglit/deploy/inventory')
+        before=[(g['id'],g.get('pid')) for g in inventory.get('generations',[]) if g.get('live')]
+        after=[(g['id'],g.get('pid')) for g in final.get('generations',[]) if g.get('live')]
+        if final.get('activeGenerationId') or final.get('supervisorPid')!=owner_pid or final.get('untrackedRuntimeCount')!=0 or before!=after:
+            raise RuntimeError('Native owner changed before maintenance')
+        if time.monotonic()>=deadline: raise RuntimeError('Bootstrap proof deadline elapsed')
+        print(json.dumps({'idleBootstrapVerified':True,'controllerPid':owner_pid,'unpromotedGenerations':generations}),flush=True)
+        break
+    except (RuntimeError, OSError, ValueError, sqlite3.Error) as error:
+        if time.monotonic()-last_report>=30:
+            reason=str(error) if type(error) is RuntimeError else type(error).__name__
+            print('Waiting for authenticated bootstrap idle-work proof: '+reason,flush=True);last_report=time.monotonic()
+        time.sleep(3)
+else: raise RuntimeError('Bootstrap idle-work proof unavailable; existing runtime preserved')
+'''
+    result = tart_python(vm_name, [json.dumps(original), str(remote_port), device_id], script.encode('utf-8'), timeout=660)
+    return json.loads(result.stdout.decode('utf-8').strip().splitlines()[-1])
+
+
+def assert_guest_cold_recovery_idle(vm_name, remote_port, device_id):
     status = (supervisor_status(vm_name, remote_port) or {}).get('supervisor')
     if not status or status.get('activeGenerationId') or status.get('sessionPins'):
         raise RuntimeError('Cold recovery requires authenticated idle controller status; runtime preserved')
@@ -6193,16 +6346,24 @@ if registry.exists():
             raise RuntimeError('A provider is still live; defer cold recovery')
 print('cold recovery idle check passed')
 '''
+    if recover_idle_bootstrap:
+        return assert_guest_idle_bootstrap(vm_name, remote_port, device_id, status)
     tart_python(vm_name, [json.dumps(pids)], script.encode('utf-8'), timeout=20)
 
 
-def recover_unhealthy_supervisor_with_staged_app(vm_name, stage_app, target_app, backup_app, remote_port):
-    assert_guest_cold_recovery_idle(vm_name, remote_port)
-    # The candidate is signed and prewarmed; cold replacement requires no live
-    # generation, pinned session, or registered provider before the atomic swap.
+def recover_unhealthy_supervisor_with_staged_app(vm_name, stage_app, target_app, backup_app, remote_port, device_id):
+    ownership = assert_guest_cold_recovery_idle(vm_name, remote_port, device_id)
+    # The default requires no live generation. Explicit bootstrap maintenance
+    # additionally proves immutable, unpromoted UI-only roots with no work.
     install_staged_app_for_supervised_promotion(vm_name, stage_app, target_app, backup_app)
     set_managed_supervisor_app_path(vm_name, target_app)
-    reload_managed_supervisor_launch_agent(vm_name)
+    if recover_idle_bootstrap:
+        # Recheck after bundle work and before the existing native controller reload.
+        confirmed = assert_guest_cold_recovery_idle(vm_name, remote_port, device_id)
+        if confirmed['controllerPid'] != ownership['controllerPid']:
+            raise RuntimeError('Native controller changed; preserve the serving owner')
+    reload_managed_supervisor_launch_agent(vm_name, remote_port,
+        expected_idle_owner=ownership['controllerPid'] if recover_idle_bootstrap else None)
 
 
 def install_staged_app_for_supervised_promotion(vm_name, stage_app, target_app, backup_app):
@@ -7526,7 +7687,7 @@ done''',
                     vm_name, supervisor_port, wait_seconds=8
                 ):
                     recover_unhealthy_supervisor_with_staged_app(
-                        vm_name, stage_app, target_app, backup_app, supervisor_port
+                        vm_name, stage_app, target_app, backup_app, supervisor_port, device_id
                     )
                     supervised_canonical_replaced = True
                     missing_active_recovery_base = True
@@ -7812,6 +7973,7 @@ sign_identity = os.environ['HOST_FANOUT_SIGN_IDENTITY']
 delta_js_only = os.environ.get('HOST_FANOUT_DELTA_JS_ONLY') == '1'
 delta_unpacked_runtime_only = os.environ.get('HOST_FANOUT_DELTA_UNPACKED_RUNTIME_ONLY') == '1'
 allow_active_webrtc_promotion = os.environ.get('HOST_FANOUT_ALLOW_ACTIVE_WEBRTC_PROMOTION') == '1'
+recover_idle_bootstrap = os.environ.get('HOST_FANOUT_RECOVER_IDLE_BOOTSTRAP') == '1'
 skip_desktop_capture_ready_gate = (
     os.environ.get('HOST_FANOUT_SKIP_DESKTOP_CAPTURE_READY_GATE') == '1'
 )
@@ -11072,9 +11234,11 @@ raise SystemExit(0)
     )
     return json.loads(result.stdout.decode('utf-8'))
 
-def reload_managed_supervisor_launch_agent(vm_name, remote_port=49118):
+def reload_managed_supervisor_launch_agent(vm_name, remote_port=49118, expected_idle_owner=None):
     before = (supervisor_status(vm_name, remote_port) or {}).get('supervisor') or {}
     before_pid = (before.get('process') or {}).get('pid')
+    if expected_idle_owner is not None and (before_pid != expected_idle_owner or before.get('activeGenerationId') or before.get('sessionPins') or before.get('persistentPublisher') is not None):
+        raise RuntimeError('Idle bootstrap controller changed before reload; runtime preserved')
     script = r'''
 import json
 import os
@@ -11437,7 +11601,145 @@ def wait_for_public_alias_health(device_id, device_name, vm_name, generation_id)
         f'for {device_id}: {last_error}'
     )
 
-def assert_guest_cold_recovery_idle(vm_name, remote_port):
+def assert_guest_idle_bootstrap(vm_name, remote_port, device_id, original):
+    # Explicit single-guest maintenance only. This helper observes ownership;
+    # the existing signed atomic install/controller reload remains the actuator.
+    script = r'''
+import json, os, pathlib, re, sqlite3, stat, subprocess, sys, time, urllib.request
+original, port, device_id = json.loads(sys.argv[1]), int(sys.argv[2]), sys.argv[3]
+base = pathlib.Path.home() / 'Library/Application Support/Aglit AI'
+owner = original.get('process') or {}
+owner_pid, owner_app = owner.get('pid'), owner.get('appPath')
+if not isinstance(owner_pid, int) or not isinstance(owner_app, str) or not re.fullmatch(r'/Applications/\.aglit-deploys/controllers/[a-f0-9]{64}/Aglit AI\.app', owner_app):
+    raise RuntimeError('Immutable registered controller ownership required for bootstrap recovery')
+if original.get('persistentPublisher') is not None:
+    raise RuntimeError('Persistent publisher ownership requires a warm handoff')
+def read_owned(file, maximum=65536, private=False):
+    file = pathlib.Path(file); before = file.lstat()
+    if not stat.S_ISREG(before.st_mode) or before.st_nlink != 1 or before.st_uid != os.getuid() or before.st_mode & (0o077 if private else 0o022) or not 0 < before.st_size <= maximum or str(file.resolve()) != str(file):
+        raise RuntimeError('Original bounded operator file custody required')
+    fd = os.open(file, os.O_RDONLY | os.O_NOFOLLOW)
+    try:
+        raw = os.read(fd, maximum+1); after = file.lstat(); held = os.fstat(fd)
+        keys = ('st_dev','st_ino','st_size','st_mtime_ns','st_ctime_ns')
+        if len(raw) != before.st_size or any(getattr(before,k) != getattr(after,k) or getattr(before,k) != getattr(held,k) for k in keys):
+            raise RuntimeError('Original operator evidence changed')
+        return raw
+    finally: os.close(fd)
+sdk = json.loads(read_owned(base / 'ipc/sdk-ipc.json', private=True))
+def request(route, main_port=None, post=False):
+    url = 'http://127.0.0.1:' + str(main_port or port) + route
+    req = urllib.request.Request(url, headers={'x-aglit-sdk-authorization':sdk['token'],'content-type':'application/json'}, data=b'{}' if post else None)
+    with urllib.request.urlopen(req, timeout=8) as response:
+        raw=response.read(2097153)
+        if len(raw)>2097152: raise RuntimeError('Native ownership response exceeds bound')
+        return json.loads(raw)
+def processes():
+    raw=subprocess.check_output(['/bin/ps','-axo','pid=,ppid=,lstart=,comm='], timeout=5, env={**os.environ,'LC_ALL':'C'}).decode()
+    rows={}
+    for line in raw.splitlines():
+        match=re.fullmatch(r'\s*(\d+)\s+(\d+)\s+(.{24})\s+(.+)',line)
+        if not match: raise RuntimeError('Native process identity unavailable')
+        rows[int(match[1])] = (int(match[2]),match[3],match[4])
+    if not rows or len(rows)>8192: raise RuntimeError('Native process inspection exceeds bound')
+    return rows
+def check_work(owner_ids):
+    registry=base/'runtime/active-provider-invocations'
+    records=list(registry.glob('*.json')) if registry.exists() else []
+    if len(records)>512: raise RuntimeError('Provider ownership exceeds bound')
+    for file in records:
+        record=json.loads(read_owned(file))
+        if record.get('status') in ('released','stopped','ended'): continue
+        pid=record.get('pid')
+        if not isinstance(pid,int) or isinstance(pid,bool) or pid<=0: raise RuntimeError('Provider ownership is unknown')
+        try: os.kill(pid,0)
+        except ProcessLookupError: continue
+        raise RuntimeError('A provider retains native custody')
+    database=base/'storage-v2.sqlite'; before=database.lstat()
+    if not stat.S_ISREG(before.st_mode) or before.st_uid!=os.getuid() or before.st_mode&0o022 or before.st_nlink!=1 or database.resolve()!=database:
+        raise RuntimeError('Original task database custody required')
+    connection=sqlite3.connect(database.as_uri()+'?mode=ro',uri=True,timeout=1)
+    try:
+        connection.execute('PRAGMA query_only=ON'); started=time.monotonic()
+        connection.set_progress_handler(lambda:int(time.monotonic()-started>3),10000)
+        for owner_id in owner_ids:
+            row=connection.execute("SELECT 1 FROM task_runtime_runs WHERE owner_id=? AND state IN ('starting','running') AND (lease_expires_at IS NULL OR lease_expires_at>?) LIMIT 1",(owner_id,int(time.time()*1000))).fetchone()
+            if row: raise RuntimeError('A task retains native execution ownership')
+        after=database.lstat()
+        if (before.st_dev,before.st_ino)!=(after.st_dev,after.st_ino): raise RuntimeError('Task database ownership changed')
+    finally: connection.close()
+def proof(inventory, state):
+    if inventory.get('untrackedRuntimeCount')!=0: raise RuntimeError('Untracked native runtime retains custody')
+    rows=processes(); roots={owner_pid:owner_app}; generations=[]
+    for observed in inventory.get('generations',[]):
+        if not observed.get('live'): continue
+        generation=(state.get('generations') or {}).get(observed['id'])
+        if not generation or generation.get('pid')!=observed.get('pid') or generation.get('promotedAt') or not re.fullmatch(r'gen-[a-z0-9]+-recovery',generation['id']) or generation.get('status') not in ('starting','ready'):
+            raise RuntimeError('Only an unpromoted recovery bootstrap may use this maintenance path')
+        app=generation.get('appPath','')
+        if not re.fullmatch(r'/Applications/\.aglit-deploys/generations/[A-Za-z0-9_-]+/Aglit AI\.app',app) or str(pathlib.Path(app).resolve())!=app:
+            raise RuntimeError('Immutable original bootstrap bundle required')
+        roots[generation['pid']]=app; generations.append(generation)
+    if len(generations)>2: raise RuntimeError('Bootstrap ownership exceeds native capacity')
+    tree=set(roots)
+    for _ in range(64):
+        added={pid for pid,row in rows.items() if row[0] in tree}-tree
+        if not added: break
+        tree.update(added)
+    if len(tree)>256: raise RuntimeError('Native controller child scope exceeds bound')
+    for pid in tree:
+        if pid not in rows: raise RuntimeError('Native process changed')
+        executable=rows[pid][2]
+        if pid in roots:
+            if executable != roots[pid]+'/Contents/MacOS/Aglit AI': raise RuntimeError('Original native root changed')
+            continue
+        leaf=pathlib.Path(executable).name.lower()
+        if executable=='/usr/bin/caffeinate': continue
+        if not re.fullmatch(r'aglit ai helper(?: \([^)]*\))?|chrome_crashpad_handler|screen-capture-helper',leaf) or not any(executable.startswith(app+'/') for app in roots.values()):
+            raise RuntimeError('Unknown native child retains custody (pid '+str(pid)+')')
+    owner_ids=[g['id']+':'+str(g['pid']) for g in generations]
+    check_work(owner_ids)
+    for generation in generations:
+        main=generation.get('mainPort')
+        if not isinstance(main,int) or not 1024<=main<=65535: raise RuntimeError('Bootstrap work endpoint is unknown')
+        drain=request('/system/deploy/drain-status',main_port=main)
+        if drain.get('success') is not True or drain.get('generationId')!=generation['id'] or drain.get('activeProviderInvocations')!=0 or drain.get('unknownProviderLinkages')!=0 or drain.get('activeWebRtcSessions')!=0 or any(drain.get(key)!=[] for key in ('activeTaskRuns','providerTaskLinkages','activeProviderSessionIds','activeWebRtcSessionIds')):
+            raise RuntimeError('Bootstrap retains work, connections or unknown linkages')
+    after=processes()
+    if any(after.get(pid)!=rows[pid] for pid in tree) or any(pid not in tree and row[0] in tree for pid,row in after.items()):
+        raise RuntimeError('Native process scope changed during idle proof')
+    check_work(owner_ids)
+    return [g['id'] for g in generations]
+deadline=time.monotonic()+600; last_report=0
+while time.monotonic()<deadline:
+    inventory=request('/__aglit/deploy/inventory')
+    if inventory.get('deviceId')!=device_id or inventory.get('supervisorPid')!=owner_pid:
+        raise RuntimeError('Original native device/controller changed; runtime preserved')
+    state=request('/__aglit/deploy/reap',post=True).get('supervisor') or {}
+    if inventory.get('activeGenerationId') or state.get('activeGenerationId') or state.get('sessionPins'):
+        raise RuntimeError('Serving or pinned work appeared; use the ordinary warm handoff')
+    try:
+        generations=proof(inventory,state)
+        final=request('/__aglit/deploy/inventory')
+        before=[(g['id'],g.get('pid')) for g in inventory.get('generations',[]) if g.get('live')]
+        after=[(g['id'],g.get('pid')) for g in final.get('generations',[]) if g.get('live')]
+        if final.get('activeGenerationId') or final.get('supervisorPid')!=owner_pid or final.get('untrackedRuntimeCount')!=0 or before!=after:
+            raise RuntimeError('Native owner changed before maintenance')
+        if time.monotonic()>=deadline: raise RuntimeError('Bootstrap proof deadline elapsed')
+        print(json.dumps({'idleBootstrapVerified':True,'controllerPid':owner_pid,'unpromotedGenerations':generations}),flush=True)
+        break
+    except (RuntimeError, OSError, ValueError, sqlite3.Error) as error:
+        if time.monotonic()-last_report>=30:
+            reason=str(error) if type(error) is RuntimeError else type(error).__name__
+            print('Waiting for authenticated bootstrap idle-work proof: '+reason,flush=True);last_report=time.monotonic()
+        time.sleep(3)
+else: raise RuntimeError('Bootstrap idle-work proof unavailable; existing runtime preserved')
+'''
+    result = tart_python(vm_name, [json.dumps(original), str(remote_port), device_id], script.encode('utf-8'), timeout=660)
+    return json.loads(result.stdout.decode('utf-8').strip().splitlines()[-1])
+
+
+def assert_guest_cold_recovery_idle(vm_name, remote_port, device_id):
     status = (supervisor_status(vm_name, remote_port) or {}).get('supervisor')
     if not status or status.get('activeGenerationId') or status.get('sessionPins'):
         raise RuntimeError('Cold recovery requires authenticated idle controller status; runtime preserved')
@@ -11476,16 +11778,24 @@ if registry.exists():
             raise RuntimeError('A provider is still live; defer cold recovery')
 print('cold recovery idle check passed')
 '''
+    if recover_idle_bootstrap:
+        return assert_guest_idle_bootstrap(vm_name, remote_port, device_id, status)
     tart_python(vm_name, [json.dumps(pids)], script.encode('utf-8'), timeout=20)
 
 
-def recover_unhealthy_supervisor_with_staged_app(vm_name, stage_app, target_app, backup_app, remote_port):
-    assert_guest_cold_recovery_idle(vm_name, remote_port)
-    # The candidate is signed and prewarmed; cold replacement requires no live
-    # generation, pinned session, or registered provider before the atomic swap.
+def recover_unhealthy_supervisor_with_staged_app(vm_name, stage_app, target_app, backup_app, remote_port, device_id):
+    ownership = assert_guest_cold_recovery_idle(vm_name, remote_port, device_id)
+    # The default requires no live generation. Explicit bootstrap maintenance
+    # additionally proves immutable, unpromoted UI-only roots with no work.
     install_staged_app_for_supervised_promotion(vm_name, stage_app, target_app, backup_app)
     set_managed_supervisor_app_path(vm_name, target_app)
-    reload_managed_supervisor_launch_agent(vm_name)
+    if recover_idle_bootstrap:
+        # Recheck after bundle work and before the existing native controller reload.
+        confirmed = assert_guest_cold_recovery_idle(vm_name, remote_port, device_id)
+        if confirmed['controllerPid'] != ownership['controllerPid']:
+            raise RuntimeError('Native controller changed; preserve the serving owner')
+    reload_managed_supervisor_launch_agent(vm_name, remote_port,
+        expected_idle_owner=ownership['controllerPid'] if recover_idle_bootstrap else None)
 
 
 def install_staged_app_for_supervised_promotion(vm_name, stage_app, target_app, backup_app):
@@ -12796,7 +13106,7 @@ done''',
                     vm_name, supervisor_port, wait_seconds=8
                 ):
                     recover_unhealthy_supervisor_with_staged_app(
-                        vm_name, stage_app, target_app, backup_app, supervisor_port
+                        vm_name, stage_app, target_app, backup_app, supervisor_port, device_id
                     )
                     supervised_canonical_replaced = True
                     missing_active_recovery_base = True

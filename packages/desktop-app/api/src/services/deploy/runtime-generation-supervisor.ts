@@ -4539,7 +4539,7 @@ export class RuntimeGenerationSupervisor {
   }
 
   private maybeRecoverMissingActiveGeneration(reason: string): void {
-    if (this.isClosing || this.ordinaryQuitReserved() || this.getActiveGeneration() || this.activeRecoveryPromise) {
+    if (this.isClosing || this.ordinaryQuitReserved() || this.getActiveGeneration() || this.activeRecoveryPromise || this.promotionInFlightGenerationId) {
       return;
     }
     if (this.repairMissingActiveGeneration(reason)) {
@@ -7458,8 +7458,12 @@ if renameatx_np(AT_FDCWD, left, AT_FDCWD, right, RENAME_SWAP) != 0:
           return;
         }
         const previousActive = this.getActiveGeneration();
+        // Verify the requested immutable Mac bundle even before the first
+        // active selection. The old canonical app is not a candidate for new
+        // bytes, and a canonical restart would require a third runtime slot.
         const preserveCanonicalApp =
           prepareOnly ||
+          (!this.options.developmentEntryPath && shouldInstallManagedAppViaCanonicalPath(this.appPath, this.appPath)) ||
           Boolean(
             previousActive &&
             previousActive.status !== 'stopped' &&
