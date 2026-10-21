@@ -27,6 +27,8 @@ export type ScopedRemoteTransportDependencies = {
   getRemoteUserEmail(): string | null;
   getRemotePublicApiAuthHeaders(): Record<string, string>;
   getScopeEpoch(): number;
+  /** Optional authorization revision, distinct from desktop presentation/cache epochs. */
+  getAuthorizationEpoch?(): number;
   rememberWarmChatRead(account: string, device: string, conversation: SessionConversation, current: () => boolean): void;
   warmChatReadInvalidation(account: string | null, device?: string | null, session?: string | null): string;
   clearWarmChatReads(): void;
@@ -38,6 +40,7 @@ export type ScopedRemoteTransportDependencies = {
  * Device/session keys and identity verification remain owned by this canonical transport.
  */
 export function createScopedRemoteTransport(dependencies: ScopedRemoteTransportDependencies) {
+  const getAuthorizationEpoch = dependencies.getAuthorizationEpoch ?? (() => 0);
   const { getRemoteUserEmail, getRemotePublicApiAuthHeaders, getScopeEpoch,
     rememberWarmChatRead, warmChatReadInvalidation, clearWarmChatReads, revokeWarmChatRead } = dependencies;
 type Scope = { deviceId: string };
@@ -99,8 +102,10 @@ async function responsePayload(response: Response, aesKey?: Uint8Array): Promise
 
 async function authenticate(scope: Scope, account: string, runtimeSessionId?: string): Promise<Session> {
   if (isNativeRemoteSessionContext()) throw new Error('Switch to this verified device in the native app before connecting.');
+  const authorizationEpoch = getAuthorizationEpoch();
   const assertAccount = () => {
     if (getRemoteUserEmail()?.trim().toLowerCase() !== account) throw new Error('Remote authentication account changed');
+    if (getAuthorizationEpoch() !== authorizationEpoch) throw new Error('Remote authorization changed; refresh to retry.');
   };
   assertAccount();
   const [encryption, signing] = await Promise.all([generateEncryptionKeyPair(), generateKeyPair()]);
@@ -219,8 +224,10 @@ async function requestScopedRemote<T>(
   if (isNativeRemoteSessionContext()) throw new Error('Switch to this verified device in the native app before connecting.');
   const account = getRemoteUserEmail()?.trim().toLowerCase();
   if (!account) throw new Error('Authenticated account is required for a scoped remote connection');
+  const authorizationEpoch = getAuthorizationEpoch();
   const assertAccount = () => {
     if (getRemoteUserEmail()?.trim().toLowerCase() !== account) throw new Error('Remote request account changed');
+    if (getAuthorizationEpoch() !== authorizationEpoch) throw new Error('Remote authorization changed; refresh to inspect the saved outcome.');
   };
   if (account !== sessionAccount) {
     sessions.clear();
@@ -254,7 +261,7 @@ async function requestScopedRemote<T>(
   const requestEpoch = getScopeEpoch();
   const readGeneration = warmChatReadInvalidation(`email:${account}`, scope.deviceId, options?.protectedChatRead?.sessionId);
   const session = await waitForSession(pending, options?.signal);
-  if (getRemoteUserEmail()?.trim().toLowerCase() !== account) throw new Error('Remote request account changed');
+  assertAccount();
   const hasBody = method !== 'GET' && method !== 'HEAD';
   const payload = hasBody
     ? encryptRemoteSessionPayload(body ?? {}, session.aesKey, length =>
