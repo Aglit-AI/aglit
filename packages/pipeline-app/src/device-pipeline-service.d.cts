@@ -1,3 +1,5 @@
+import type {OriginalLaunchContextReference} from './original-agle-launch-context.cjs';
+export interface PipelineCommandContext {kind:'original-agle'|'original-windows';reference:OriginalLaunchContextReference;reviewedNamesSha256:string}
 export type PipelineExecutionStatus = 'pending' | 'running' | 'succeeded' | 'failed' | 'interrupted' | 'skipped';
 export type PipelineTaskReference = {taskId:string;runId:string;sessionId?:string;status?:string;nativeStatus?:string;agentId?:string;workspaceId?:string;deviceId?:string};
 export type PipelineNode = {key:string;branch:string;stageId:string;command?:string;agent?:string;name:string;needs:string[];platform?:'darwin'|'win32'|'linux';workflow?:boolean;retry?:'automatic'|'manual'};
@@ -32,9 +34,10 @@ export type DevicePipelineServiceOptions = {
   hostProtocol?:{parseInput(input:unknown):PhysicalHostPipelineExchangeInput;parseOwner(input:unknown):PhysicalHostPipelineOwner;parseObservation(input:unknown,command:PhysicalHostPipelineCommand):{receipt:NativePipelineReceipt;log:PipelineLogSnapshot}};
   physicalHostCertificateVerifier?:(input:unknown)=>Promise<{verified:true;owner:PhysicalHostPipelineOwner;certificateSha256:string}>;
 
-  externalAdmissionPolicy?:(context:NativePipelineAdmissionContext)=>Promise<{allowed:boolean;reason?:string;close?:()=>void;revalidate?:()=>Promise<boolean>|boolean;nativeEnvironment?:Record<string,string>;physicalHostOwner?:PhysicalHostPipelineOwner;parentCustodyReference?:string}>|{allowed:boolean;reason?:string;close?:()=>void;revalidate?:()=>Promise<boolean>|boolean;nativeEnvironment?:Record<string,string>;physicalHostOwner?:PhysicalHostPipelineOwner;parentCustodyReference?:string};
+  externalAdmissionPolicy?:(context:NativePipelineAdmissionContext)=>Promise<{allowed:boolean;reason?:string;close?:()=>void;revalidate?:()=>Promise<boolean>|boolean;nativeEnvironment?:Record<string,string>;commandContext?:PipelineCommandContext;physicalHostOwner?:PhysicalHostPipelineOwner;parentCustodyReference?:string}>|{allowed:boolean;reason?:string;close?:()=>void;revalidate?:()=>Promise<boolean>|boolean;nativeEnvironment?:Record<string,string>;commandContext?:PipelineCommandContext;physicalHostOwner?:PhysicalHostPipelineOwner;parentCustodyReference?:string};
   legacyLogReader?:(reference:{pipelineId:string;runId:string;attemptId:string;targetId:string})=>Promise<unknown|null>;
   onError?:(error:unknown)=>void;
+  commandContext?:(input:{pipeline:DevicePipeline;run:DevicePipelineRun;node:PipelineNode})=>Promise<PipelineCommandContext|null>|PipelineCommandContext|null;
   nodeEnvironment?:(input:{pipeline:DevicePipeline;run:DevicePipelineRun;node:PipelineNode})=>Promise<Partial<Record<'AGLIT_PACKAGE_CD_SOURCE_COMMIT'|'AGLIT_PACKAGE_CD_STATE_DIRECTORY'|'AGLIT_PACKAGE_CD_NATIVE_BUILD_INPUT'|'AGLIT_DEPLOY_CONFIG_ROOT'|'AGLIT_PIPELINE_RUNNER_CONFIG',string>>>|Partial<Record<'AGLIT_PACKAGE_CD_SOURCE_COMMIT'|'AGLIT_PACKAGE_CD_STATE_DIRECTORY'|'AGLIT_PACKAGE_CD_NATIVE_BUILD_INPUT'|'AGLIT_DEPLOY_CONFIG_ROOT'|'AGLIT_PIPELINE_RUNNER_CONFIG',string>>;
   decodeYaml?:(text:string)=>unknown;
   admissionPolicy?:(pipeline:DevicePipeline,sourceCommit:string)=>Promise<{allowed:boolean;reason?:string}>|{allowed:boolean;reason?:string};

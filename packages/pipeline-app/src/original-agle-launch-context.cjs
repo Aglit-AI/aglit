@@ -49,4 +49,14 @@ function readOriginalAgleLaunchContext(reference,{reviewedNamesSha256}={}){
  files.unchanged(reference.path,held);return {environment,executable:value.executable,workingDirectory:value.workingDirectory,reference:{...reference},environmentSha256:sha(environment)};
  }finally{held.bytes.fill(0);}
 }
-module.exports={inspectOriginalAgleLaunchContext,captureOriginalAgleLaunchContext,readOriginalAgleLaunchContext};
+function readOriginalAgleLaunchContextPolicy(){
+ const identity=assertOriginalAglePipelineIdentity(),file=path.join(contextRoot(),'active-policy.json'),held=files.read(file);if(!held)return null;
+ try{const value=JSON.parse(new TextDecoder('utf-8',{fatal:true}).decode(held.bytes));need(value.version===1&&value.kind==='aglit-original-agle-launch-policy-v1'&&value.deviceId===identity.deviceId&&value.context?.kind==='original-agle','Original private launch policy binding differs');readOriginalAgleLaunchContext(value.context.reference,{reviewedNamesSha256:value.context.reviewedNamesSha256});files.unchanged(file,held);return value.context;}finally{held.bytes.fill(0);}
+}
+function bindOriginalAgleLaunchContextPolicy({sha256,namesSha256}){
+ need(/^[a-f0-9]{64}$/.test(sha256||'')&&/^[a-f0-9]{64}$/.test(namesSha256||''),'Explicit reviewed private context and names digests required');
+ const identity=assertOriginalAglePipelineIdentity(),reference={path:path.join(contextRoot(),sha256+'.json'),sha256,namesSha256,deviceId:identity.deviceId};readOriginalAgleLaunchContext(reference,{reviewedNamesSha256:namesSha256});
+ const context={kind:'original-agle',reference,reviewedNamesSha256:namesSha256},file=path.join(contextRoot(),'active-policy.json'),previous=readOriginalAgleLaunchContextPolicy();if(previous){need(JSON.stringify(previous)===JSON.stringify(context),'Existing original context policy differs; preserve it for controlled review');return {bound:true,context};}
+ files.exclusive(file,Buffer.from(JSON.stringify({version:1,kind:'aglit-original-agle-launch-policy-v1',deviceId:identity.deviceId,context,boundAt:new Date().toISOString()})));return {bound:true,context};
+}
+module.exports={inspectOriginalAgleLaunchContext,captureOriginalAgleLaunchContext,readOriginalAgleLaunchContext,readOriginalAgleLaunchContextPolicy,bindOriginalAgleLaunchContextPolicy};

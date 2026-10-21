@@ -1,4 +1,6 @@
 'use strict';
+const {sessionCommandEnvironment}=require('../../../scripts/deploy/pipeline-session-environment.cjs');
+const {resolveCommandContext}=require('./device-pipeline-execution-context.cjs');
 const fs = require('node:fs');
 const path = require('node:path');
 const os = require('node:os');
@@ -6,7 +8,8 @@ const crypto = require('node:crypto');
 const {execFile, execFileSync, spawn} = require('node:child_process');
 const {promisify} = require('node:util');
 const {StringDecoder} = require('node:string_decoder');
-const exec = promisify(execFile);
+const execFileAsync=promisify(execFile);
+const exec=(command,args,options={})=>execFileAsync(command,args,{env:sessionCommandEnvironment({environment:process.env}),...options});
 const {compilePipelineConfig} = require('./pipeline-config.cjs');
 const {validatePipelineResult,redactPipelineResult}=require('./device-pipeline-result.cjs');
 const {pipelineTargetMetadata}=require('./device-pipeline-metadata.cjs');
@@ -30,7 +33,7 @@ function windowsPrivate(file,create=false){
   const script="$ErrorActionPreference='Stop';$sid=[Security.Principal.WindowsIdentity]::GetCurrent().User;$p='"+quoted+"';$a=Get-Acl -LiteralPath $p;"+
     (create?"$a.SetAccessRuleProtection($true,$false);foreach($r in @($a.Access)){[void]$a.RemoveAccessRuleAll($r)};$a.SetOwner($sid);$inherit=if((Get-Item -LiteralPath $p).PSIsContainer){[Security.AccessControl.InheritanceFlags]'ContainerInherit,ObjectInherit'}else{[Security.AccessControl.InheritanceFlags]::None};$rule=New-Object Security.AccessControl.FileSystemAccessRule($sid,'FullControl',$inherit,'None','Allow');$a.AddAccessRule($rule);Set-Acl -LiteralPath $p -AclObject $a;$a=Get-Acl -LiteralPath $p;":"")+
     "if($a.GetOwner([Security.Principal.SecurityIdentifier]).Value -ne $sid.Value){exit 1};foreach($r in $a.GetAccessRules($true,$true,[Security.Principal.SecurityIdentifier])){if($r.AccessControlType -eq 'Allow' -and $r.IdentityReference.Value -ne $sid.Value){exit 1}}";
-  execFileSync(powershell,['-NoProfile','-NonInteractive','-EncodedCommand',Buffer.from(script,'utf16le').toString('base64')],{stdio:'pipe',timeout:3000,maxBuffer:4096,env:{...process.env,PSModulePath:path.join(path.dirname(powershell),'Modules')}});
+  execFileSync(powershell,['-NoProfile','-NonInteractive','-EncodedCommand',Buffer.from(script,'utf16le').toString('base64')],{stdio:'pipe',timeout:3000,maxBuffer:4096,env:{...sessionCommandEnvironment({environment:process.env}),PSModulePath:path.join(path.dirname(powershell),'Modules')}});
 }
 function privateMkdir(directory){
   if(fs.existsSync(directory)){privateDirectory(directory);return;}
@@ -155,7 +158,7 @@ function createDevicePipelineService(options = {}) {
   const preparationFile=(command,args,cwd)=>path.join(stateRoot,'preparations',digest(JSON.stringify({command,args,cwd}))+'.json');
   function assertPreparationClosed(command,args,cwd){const previous=read(preparationFile(command,args,cwd),null);
     if(previous&&['running','interrupted'].includes(previous.status))throw Object.assign(Error('Unresolved source preparation preserved; inspect the original admission before retry'),{nativeClosureUnconfirmed:true});return previous;}
-  async function prepareCommand(command,args,{cwd,environment=process.env,maxBuffer=1024*1024}={}){
+  async function prepareCommand(command,args,{cwd,environment=sessionCommandEnvironment({environment:process.env}),maxBuffer=1024*1024}={}){
     const id=digest(JSON.stringify({command,args,cwd})),file=preparationFile(command,args,cwd);
     assertPreparationClosed(command,args,cwd);
     const receipt={id,status:'running',startedAt:now()};atomic(file,receipt);
@@ -183,7 +186,7 @@ function createDevicePipelineService(options = {}) {
   }
   async function git(record,args, extra = {}) {
     const command=['-c','core.hooksPath=/dev/null',...(record.directory?['-C',record.directory]:['--git-dir',repositoryPath(record)]),...args];
-    const environment={...process.env,GIT_TERMINAL_PROMPT:'0',GIT_SSH_COMMAND:'ssh -o BatchMode=yes -o ConnectTimeout=15'};
+    const environment={...sessionCommandEnvironment({environment:process.env}),GIT_TERMINAL_PROMPT:'0',GIT_SSH_COMMAND:'ssh -o BatchMode=yes -o ConnectTimeout=15'};
     // Blob reads/diffs in a filtered clone may perform lazy fetches too.
     if(['fetch','worktree','config','show','diff'].includes(args[0]))return (await prepareCommand('git',command,{cwd:record.directory||repositoryPath(record),environment,maxBuffer:extra.maxBuffer||8*1024*1024})).stdout;
     return (await exec('git',command,{
@@ -308,7 +311,7 @@ function createDevicePipelineService(options = {}) {
       const url=repositoryUrl(input.repositoryUrl);
       let requestedBranch=branchName(input.branch);
       if(!requestedBranch){
-        const head=(await exec('git',['ls-remote','--symref','--',url,'HEAD'],{timeout:60000,maxBuffer:16384,env:{...process.env,GIT_TERMINAL_PROMPT:'0',GIT_SSH_COMMAND:'ssh -o BatchMode=yes -o ConnectTimeout=15'}})).stdout;
+        const head=(await exec('git',['ls-remote','--symref','--',url,'HEAD'],{timeout:60000,maxBuffer:16384,env:{...sessionCommandEnvironment({environment:process.env}),GIT_TERMINAL_PROMPT:'0',GIT_SSH_COMMAND:'ssh -o BatchMode=yes -o ConnectTimeout=15'}})).stdout;
         requestedBranch=branchName(/^ref: refs\/heads\/([^\t\r\n]+)\tHEAD$/m.exec(head)?.[1]);
         if(!requestedBranch)throw Error('Repository default branch unavailable; select an explicit branch');
       }
@@ -327,7 +330,7 @@ function createDevicePipelineService(options = {}) {
       if (!fs.existsSync(destination)) {
         privateMkdir(path.dirname(destination));
         await prepareCommand('git',cloneArgs,
-          {cwd:path.dirname(destination),maxBuffer:2*1024*1024,environment:{...process.env,GIT_TERMINAL_PROMPT:'0',GIT_SSH_COMMAND:'ssh -o BatchMode=yes -o ConnectTimeout=15'}});
+          {cwd:path.dirname(destination),maxBuffer:2*1024*1024,environment:{...sessionCommandEnvironment({environment:process.env}),GIT_TERMINAL_PROMPT:'0',GIT_SSH_COMMAND:'ssh -o BatchMode=yes -o ConnectTimeout=15'}});
       }
       if (!record.branch) record.branch=(await git(record,['symbolic-ref','--short','HEAD'])).trim();
       branchName(record.branch);
@@ -447,7 +450,7 @@ function createDevicePipelineService(options = {}) {
   function retainResult(run,attempt,receipt){
     if(receipt?.closureConfirmed!==true||!['succeeded','failed'].includes(receipt.status)||!receipt.result)return;
     const admitted=read(path.join(attemptDirectory(run,attempt),'launch.json'),null);
-    const result=redactPipelineResult(receipt.result,{...process.env,...admitted?.nativeEnvironment});atomic(path.join(attemptDirectory(run,attempt),'result.json'),result);attempt.resultPreview=result.message.slice(0,500);attempt.resultTruncated=result.truncated||result.message.length>500;
+    try{const result=redactPipelineResult(receipt.result,{...(admitted?resolveCommandContext(admitted.commandContext,admitted.nativeEnvironment).environment:process.env),...admitted?.nativeEnvironment});atomic(path.join(attemptDirectory(run,attempt),'result.json'),result);attempt.resultPreview=result.message.slice(0,500);attempt.resultTruncated=result.truncated||result.message.length>500;}catch{attempt.resultUnavailable=true;}
   }
   async function reconcile(run) {
     // Observe retained uncertain attempts for later positive closure evidence.
@@ -540,15 +543,17 @@ function createDevicePipelineService(options = {}) {
           throw Error('Invalid trusted native pipeline execution context');
         if(nativeEnvironment.AGLIT_PACKAGE_CD_SOURCE_COMMIT&&nativeEnvironment.AGLIT_PACKAGE_CD_SOURCE_COMMIT!==run.sourceCommit)throw Error('Native context must match admitted pipeline source');
         if(nativeEnvironment.AGLIT_PACKAGE_CD_STATE_DIRECTORY&&!path.isAbsolute(nativeEnvironment.AGLIT_PACKAGE_CD_STATE_DIRECTORY))throw Error('Native state context requires an absolute owning directory');
+        const commandContext=options.commandContext?await options.commandContext({pipeline:safePublicPipeline(pipeline(run.pipelineId)),run:publicRun(run),node:clone(node)}):null;
+        const executionContext=resolveCommandContext(commandContext,nativeEnvironment);
         if(state.controllerDrain){command.attempts.pop();command.status='pending';command.waitReason='Pipeline controller is updating';saveRun(run);return;}
         attempt.token=crypto.randomUUID();
         const launchPath=path.join(directory,'launch.json');
         atomic(launchPath,{token:attempt.token,script:node.command,cwd:context.cwd,cacheDirectory:context.cacheDirectory,
-          buildDirectory:context.buildDirectory,nativeEnvironment,stateDirectory:stateRoot,runId:run.id,sourceCommit:run.sourceCommit,configRevision:run.configRevision,logPath:path.join(directory,'log.json'),receiptPath:path.join(directory,'receipt.json')});
+          buildDirectory:context.buildDirectory,nativeEnvironment,commandContext:executionContext.context,stateDirectory:stateRoot,runId:run.id,sourceCommit:run.sourceCommit,configRevision:run.configRevision,logPath:path.join(directory,'log.json'),receiptPath:path.join(directory,'receipt.json')});
         saveRun(run);
         admissionStarted=true;
-        const child=spawn(process.execPath,[supervisorPath(),launchPath],{cwd:buildDirectory,detached:true,stdio:'ignore',windowsHide:true,
-          env:{...process.env,ELECTRON_RUN_AS_NODE:'1'}});
+        const child=spawn(executionContext.executable,[supervisorPath(),launchPath],{cwd:buildDirectory,detached:true,stdio:'ignore',windowsHide:true,
+          env:{...executionContext.environment,...(executionContext.context?{}:{ELECTRON_RUN_AS_NODE:'1'})}});
         await new Promise((resolve,reject)=>{child.once('spawn',resolve);child.once('error',reject);});
         attempt.supervisorPid=child.pid;child.unref();saveRun(run);
       }
@@ -661,7 +666,7 @@ function createDevicePipelineService(options = {}) {
     const record={id:'external-repository-'+digest(repositoryIdentity(grant.repositoryUrl)+'\0'+grant.branch).slice(0,32),repositoryUrl:grant.repositoryUrl,branch:grant.branch};
     const directory=repositoryPath(record),args=['-c','core.hooksPath=/dev/null','clone','--bare','--filter=blob:none','--no-tags','--single-branch','--branch',grant.branch,'--',grant.repositoryUrl,directory];
     privateMkdir(path.dirname(directory));const receipt=assertPreparationClosed('git',args,stateRoot);if(fs.existsSync(directory)&&!receipt)throw Object.assign(Error('Unregistered native clone custody is unproven'),{nativeClosureUnconfirmed:true});
-    if(!fs.existsSync(directory))await prepareCommand('git',args,{cwd:stateRoot,environment:{...process.env,GIT_TERMINAL_PROMPT:'0',GIT_SSH_COMMAND:'ssh -o BatchMode=yes -o ConnectTimeout=15'},maxBuffer:1024*1024});
+    if(!fs.existsSync(directory))await prepareCommand('git',args,{cwd:stateRoot,environment:{...sessionCommandEnvironment({environment:process.env}),GIT_TERMINAL_PROMPT:'0',GIT_SSH_COMMAND:'ssh -o BatchMode=yes -o ConnectTimeout=15'},maxBuffer:1024*1024});
     ownedWorktree(directory);await git(record,['fetch','--no-tags','--no-recurse-submodules','origin','+refs/heads/'+grant.branch+':refs/heads/'+grant.branch]);return record;
   }
   function external(){

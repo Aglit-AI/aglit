@@ -1,4 +1,6 @@
 'use strict';
+const {resolveCommandContext}=require('./device-pipeline-execution-context.cjs');
+const {sessionCommandEnvironment}=require('../../../scripts/deploy/pipeline-session-environment.cjs');
 const fs=require('node:fs'),path=require('node:path'),os=require('node:os');
 const {createHash,randomUUID}=require('node:crypto');
 const {execFileSync,spawn}=require('node:child_process');
@@ -47,7 +49,7 @@ async function createPhysicalPipelineExecutor({stateRoot,assertOwner,certificate
  }
  function save(file,value){const bytes=Buffer.from(JSON.stringify(value));if(bytes.length>65536)throw Error('Bounded physical execution record required');const prior=files.read(file);if(prior)files.replace(file,bytes,prior);else files.exclusive(file,bytes);}
  async function owner(){if(closed)throw Error('Physical executor closed');await assertOwner();files.unchanged(certificatePath,certificate);windows.admitPrivateDirectory(root);}
- function git(directory,args,maximum=1024*1024){return execFileSync('git',['--no-optional-locks','-c','core.fsmonitor=false','-c','core.hooksPath=NUL','-C',directory,...args],{encoding:'utf8',timeout:15000,maxBuffer:maximum,stdio:['ignore','pipe','pipe'],env:{...process.env,GIT_NO_LAZY_FETCH:'1',GIT_NO_REPLACE_OBJECTS:'1',GIT_OPTIONAL_LOCKS:'0',GIT_TERMINAL_PROMPT:'0',GCM_INTERACTIVE:'never'}}).trim();}
+ function git(directory,args,maximum=1024*1024){return execFileSync('git',['--no-optional-locks','-c','core.fsmonitor=false','-c','core.hooksPath=NUL','-C',directory,...args],{encoding:'utf8',timeout:15000,maxBuffer:maximum,stdio:['ignore','pipe','pipe'],env:{...sessionCommandEnvironment({environment:process.env}),GIT_NO_LAZY_FETCH:'1',GIT_NO_REPLACE_OBJECTS:'1',GIT_OPTIONAL_LOCKS:'0',GIT_TERMINAL_PROMPT:'0',GCM_INTERACTIVE:'never'}}).trim();}
  async function revalidate(handle){await owner();if(await handle.revalidate()!==true)throw Error('Original physical command custody changed');}
  async function release(id){const handle=handles.get(id);if(handle){await handle.close();handles.delete(id);}}
  function inspectSource(repository,command){
@@ -117,10 +119,11 @@ async function createPhysicalPipelineExecutor({stateRoot,assertOwner,certificate
    if(!handle||handle.allowed!==true||typeof handle.revalidate!=='function'||typeof handle.close!=='function'||typeof handle.sourceRepositoryDirectory!=='string'||!path.isAbsolute(handle.sourceRepositoryDirectory))throw Error('Concrete original physical command handoff unavailable');
    handles.set(command.receiptId,handle);await revalidate(handle);
    const repository=fs.realpathSync(handle.sourceRepositoryDirectory),environment=nativeEnvironment(handle.environment,command.admission.sourceCommit);
+   const executionContext=resolveCommandContext(handle.commandContext,environment);
    const capacity=storage.configuration(repository,environment.AGLIT_PACKAGE_CD_STATE_DIRECTORY||stateRoot);
    // The durable preparation intent precedes every fetch/worktree side effect.
    record.phase='preparing';record.preparationStartedAt=now();save(file,record);
-   await storage.run('git',['-C',repository,'fetch','--no-tags','--no-auto-maintenance','--no-recurse-submodules','origin',command.authorization.branch],{cwd:repository,env:{...process.env,...environment,GIT_TERMINAL_PROMPT:'0',GCM_INTERACTIVE:'never'},stdio:'ignore',shell:false,windowsHide:true},capacity);
+   await storage.run('git',['-C',repository,'fetch','--no-tags','--no-auto-maintenance','--no-recurse-submodules','origin',command.authorization.branch],{cwd:repository,env:{...executionContext.environment,...environment,GIT_TERMINAL_PROMPT:'0',GCM_INTERACTIVE:'never'},stdio:'ignore',shell:false,windowsHide:true},capacity);
    await revalidate(handle);
    const definition=inspectSource(repository,command),cacheDirectory=cacheRoot(definition.config,command,definition.node);
    await windows.ensurePrivateDirectory(cacheDirectory,()=>revalidate(handle));
@@ -134,7 +137,7 @@ async function createPhysicalPipelineExecutor({stateRoot,assertOwner,certificate
    }else{
     const includes=sourcePaths(repository,command.admission.sourceCommit,definition.packagePath,definition.config.inputs);
     await revalidate(handle);
-    await storage.run('python3',[resource('create-task-worktree.py'),buildDirectory,'--repo',repository,'--branch','pipeline-physical/'+command.receiptId,'--base',command.admission.sourceCommit,...includes.flatMap(value=>['--include',value])],{cwd:repository,env:{...process.env,...environment},stdio:'ignore',shell:false,windowsHide:true},capacity);
+    await storage.run('python3',[resource('create-task-worktree.py'),buildDirectory,'--repo',repository,'--branch','pipeline-physical/'+command.receiptId,'--base',command.admission.sourceCommit,...includes.flatMap(value=>['--include',value])],{cwd:repository,env:{...executionContext.environment,...environment},stdio:'ignore',shell:false,windowsHide:true},capacity);
     save(capture,{buildDirectory,sourceCommit:command.admission.sourceCommit,configRevision:command.admission.configRevision,inputsSha256:hash(JSON.stringify(includes)),completedAt:now()});
    }
    await revalidate(handle);
@@ -206,18 +209,18 @@ async function createPhysicalPipelineExecutor({stateRoot,assertOwner,certificate
    if(record.phase!=='prepared'||!handles.has(command.receiptId))return null;
    const handle=handles.get(command.receiptId);await revalidate(handle);
    if(git(record.buildDirectory,['rev-parse','HEAD'],4096)!==command.admission.sourceCommit||hash(JSON.parse(fs.readFileSync(path.join(record.cwd,'package.json'),'utf8')).scripts?.[command.admission.command]||'')!==command.admission.scriptSha256)throw Error('Physical source changed at command boundary');
-   const native=nativeEnvironment(handle.environment,command.admission.sourceCommit),entry=resource('device-pipeline-command.cjs');
+   const native=nativeEnvironment(handle.environment,command.admission.sourceCommit),entry=resource('device-pipeline-command.cjs'),executionContext=resolveCommandContext(handle.commandContext,native);
    const admissionsDirectory=path.join(directory,'admissions');await windows.ensurePrivateDirectory(admissionsDirectory,()=>revalidate(handle));
    const generation=(record.admissions||0)+1;
    if(generation>32)throw Error('Physical capacity recovery budget exhausted; preserve original receipts');
    const activeDirectory=path.join(admissionsDirectory,String(generation).padStart(2,'0'));
    windows.createExclusiveDirectory(activeDirectory);
    const launch=path.join(activeDirectory,'launch.json');record.token=randomUUID();record.admissions=generation;record.activeDirectory=activeDirectory;
-   save(launch,{token:record.token,script:command.admission.command,cwd:record.cwd,buildDirectory:record.buildDirectory,cacheDirectory:record.cacheDirectory,stateDirectory:stateRoot,runId:command.admission.runId,sourceCommit:command.admission.sourceCommit,configRevision:command.admission.configRevision,nativeEnvironment:native,logPath:path.join(activeDirectory,'log.json'),receiptPath:path.join(activeDirectory,'receipt.json')});
+   save(launch,{token:record.token,script:command.admission.command,cwd:record.cwd,buildDirectory:record.buildDirectory,cacheDirectory:record.cacheDirectory,stateDirectory:stateRoot,runId:command.admission.runId,sourceCommit:command.admission.sourceCommit,configRevision:command.admission.configRevision,nativeEnvironment:native,commandContext:executionContext.context,logPath:path.join(activeDirectory,'log.json'),receiptPath:path.join(activeDirectory,'receipt.json')});
    await revalidate(handle);await checkpoint();await revalidate(handle);
    // Persist uncertainty before process creation. A crash here is never replayed.
    record.phase='starting';record.launchIntentAt=now();save(file,record);
-   const child=spawn(process.execPath,[entry,launch],{cwd:record.buildDirectory,detached:true,stdio:'ignore',windowsHide:true,env:{...process.env,...native,ELECTRON_RUN_AS_NODE:'1'}});
+   const child=spawn(executionContext.executable,[entry,launch],{cwd:record.buildDirectory,detached:true,stdio:'ignore',windowsHide:true,env:{...executionContext.environment,...native,...(executionContext.context?{}:{ELECTRON_RUN_AS_NODE:'1'})}});
    await new Promise((resolve,reject)=>{child.once('spawn',resolve);child.once('error',reject);});child.unref();
    record.phase='launched';record.supervisorPid=child.pid;save(file,record);
    return observation(command,record,directory);

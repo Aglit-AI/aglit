@@ -4,7 +4,7 @@
 const fs=require('node:fs'),path=require('node:path');
 const {randomUUID,createHash}=require('node:crypto');
 const {DatabaseSync}=require('node:sqlite');
-const {pipelineHostCommandDigest}=require('./pipeline-host-command.cjs');
+const {pipelineHostCommandDigest}=require('@aglit-ai/host-setup-shared/pipeline-command');
 const privateWindows=require('../../../scripts/deploy/pipeline-windows-private.cjs');
 const uuid=/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/,sha256=/^[a-f0-9]{64}$/;
 const hash=value=>createHash('sha256').update(value).digest('hex');

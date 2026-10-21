@@ -1,4 +1,5 @@
 'use strict';
+const {resolveCommandContext}=require('./device-pipeline-execution-context.cjs');
 // A detached supervisor preserves real outcomes across API controller restarts.
 // It shares the native runner's disk admission and credential-safe command log.
 const fs = require('node:fs');
@@ -31,7 +32,7 @@ async function supervise(file) {
     !path.isAbsolute(plan.buildDirectory) || !(plan.cwd===plan.buildDirectory||plan.cwd.startsWith(plan.buildDirectory+path.sep))) throw Error('Invalid admitted command');
   const receipt = {token:plan.token, supervisorPid:process.pid, supervisorIdentity:nativeProcessIdentity(), startedAt:new Date().toISOString(), status:'running'};
   atomic(plan.receiptPath, receipt);
-  const inherited={...process.env};delete inherited.ELECTRON_RUN_AS_NODE;
+  const inherited={...resolveCommandContext(plan.commandContext,plan.nativeEnvironment).environment};delete inherited.ELECTRON_RUN_AS_NODE;
   for(const key of ['AGLIT_PACKAGE_CD_SOURCE_COMMIT','AGLIT_PACKAGE_CD_STATE_DIRECTORY','AGLIT_PACKAGE_CD_NATIVE_BUILD_INPUT','AGLIT_DEPLOY_CONFIG_ROOT','AGLIT_PIPELINE_RUNNER_CONFIG'])delete inherited[key];
   const toolCache=path.join(plan.cacheDirectory,'tool-cache'),outputs=path.join(plan.cacheDirectory,'outputs');
   cacheDirectory(outputs);
@@ -56,7 +57,7 @@ async function supervise(file) {
     atomic(plan.receiptPath,{...receipt,...extra,status,closureConfirmed:status!=='interrupted',completedAt:new Date().toISOString()});
   }
   try {
-    const manager=nativePackageManager('pnpm');
+    const manager=nativePackageManager('pnpm',{env:environment});
     const config=storage.configuration(plan.buildDirectory,plan.nativeEnvironment?.AGLIT_PACKAGE_CD_STATE_DIRECTORY||plan.stateDirectory);
     const outcome=await storage.run(manager.executable,[...manager.args,'--dir',plan.cwd,'run',plan.script],
       {cwd:plan.cwd,env:environment,stdio:'inherit',shell:false,windowsHide:true},config,undefined,

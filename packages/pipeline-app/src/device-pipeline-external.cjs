@@ -1,4 +1,5 @@
 'use strict';
+const {resolveCommandContext}=require('./device-pipeline-execution-context.cjs');
 // A target-owned authorization admits one frozen source attempt. This module
 // never registers an autonomous repository or interprets a remote shell string.
 const fs=require('node:fs'),path=require('node:path'),crypto=require('node:crypto');
@@ -28,7 +29,7 @@ function createExternalNodeService(deps,options){
     value=value||{};closed(value,['AGLIT_PACKAGE_CD_SOURCE_COMMIT','AGLIT_PACKAGE_CD_STATE_DIRECTORY','AGLIT_PACKAGE_CD_NATIVE_BUILD_INPUT','AGLIT_DEPLOY_CONFIG_ROOT','AGLIT_PIPELINE_RUNNER_CONFIG']);
     if(Object.values(value).some(item=>typeof item!=='string'||item.length>65536||item.includes('\0'))||value.AGLIT_PACKAGE_CD_SOURCE_COMMIT&&value.AGLIT_PACKAGE_CD_SOURCE_COMMIT!==sourceCommit||value.AGLIT_PACKAGE_CD_STATE_DIRECTORY&&!path.isAbsolute(value.AGLIT_PACKAGE_CD_STATE_DIRECTORY))throw Error('Native target execution context differs');return value;
   }
-  function retainResult(row,receipt){if(receipt?.closureConfirmed!==true||!['succeeded','failed'].includes(receipt.status)||!receipt.result)return;const admitted=row.attemptDirectory?deps.read(path.join(row.attemptDirectory,'launch.json'),null):null;row.result=redactPipelineResult(receipt.result,{...process.env,...admitted?.nativeEnvironment});}
+  function retainResult(row,receipt){if(receipt?.closureConfirmed!==true||!['succeeded','failed'].includes(receipt.status)||!receipt.result)return;const admitted=row.attemptDirectory?deps.read(path.join(row.attemptDirectory,'launch.json'),null):null;try{row.result=redactPipelineResult(receipt.result,{...(admitted?resolveCommandContext(admitted.commandContext,admitted.nativeEnvironment).environment:process.env),...admitted?.nativeEnvironment});}catch{row.resultUnavailable=true;}}
   const hostQueue=createHostPipelineQueue({isDraining:deps.isDraining,retainResult,getCertificate:()=>{init();return index.physicalHostCertificate||null;},setCertificate:value=>{index.physicalHostCertificate=value;save();},authorization,saveRow,readRow,active:()=>{init();return [...index.active];},finish:id=>{index.active=index.active.filter(value=>value!==id);save();}},options);
   async function releaseParentCustody(row){
     const handle=held.get(row.id);if(!handle){if(row.custodyReleasePending)return false;return true;}
@@ -134,18 +135,21 @@ function createExternalNodeService(deps,options){
       row.attemptDirectory=path.join(root,'commands',row.id,crypto.randomUUID());deps.privateMkdir(row.attemptDirectory);
       row.status='running';row.startedAt=instant();row.closureConfirmed=false;saveRow(row);
       try{verify(authorization(row.authorizationId),verified);if(handle.revalidate&&await handle.revalidate()!==true)throw Error('Native peer or owner scope changed');verify(authorization(row.authorizationId),verified);if(deps.isDraining())throw Object.assign(Error('Pipeline controller is draining before native execution'),{pipelineControllerDraining:true});}catch(error){throw Object.assign(error,{pipelineNativeExecutionNotStarted:true});}
-      row.executionStarted=true;saveRow(row);
+      if(input.kind==='agent'){row.executionStarted=true;saveRow(row);}
       if(input.kind==='agent'){row.task=await options.agentAdapter.start({pipelineId:input.pipelineId,runId:input.runId,commandId:node.key,sourceCommit:input.sourceCommit,configRevision:input.configRevision,node:copy(node),cwd,cacheDirectory,buildDirectory,instruction:node.agent,admissionKey:row.id});saveRow(row);return publicReceipt(row);}
       const launch=path.join(row.attemptDirectory,'launch.json');
+      const admittedEnvironment=nativeEnvironment(handle.nativeEnvironment,input.sourceCommit);
+      let executionContext;try{executionContext=resolveCommandContext(handle.commandContext,admittedEnvironment);}catch(error){throw Object.assign(error,{pipelineNativeExecutionNotStarted:true});}
       deps.atomic(launch,{token:row.token,script:node.command,cwd,buildDirectory,cacheDirectory,stateDirectory:deps.stateRoot,runId:input.runId,sourceCommit:input.sourceCommit,configRevision:input.configRevision,
-        nativeEnvironment:nativeEnvironment(handle.nativeEnvironment,input.sourceCommit),logPath:path.join(row.attemptDirectory,'log.json'),receiptPath:path.join(row.attemptDirectory,'receipt.json')});
-      const child=spawn(process.execPath,[deps.supervisorPath(),launch],{cwd:buildDirectory,detached:true,stdio:'ignore',windowsHide:true,env:{...process.env,ELECTRON_RUN_AS_NODE:'1'}});
+        nativeEnvironment:admittedEnvironment,commandContext:executionContext.context,logPath:path.join(row.attemptDirectory,'log.json'),receiptPath:path.join(row.attemptDirectory,'receipt.json')});
+      row.executionStarted=true;saveRow(row);
+      const child=spawn(executionContext.executable,[deps.supervisorPath(),launch],{cwd:buildDirectory,detached:true,stdio:'ignore',windowsHide:true,env:{...executionContext.environment,...(executionContext.context?{}:{ELECTRON_RUN_AS_NODE:'1'})}});
       await new Promise((resolve,reject)=>{child.once('spawn',resolve);child.once('error',reject);});child.unref();
       return publicReceipt(row);
     }catch(error){
       if(error.pipelineControllerDraining===true){row.status='waiting';row.executionStarted=false;row.closureConfirmed=true;row.reason='Pipeline controller is updating before native execution';row.notBefore=Date.now()+5000;saveRow(row);await releaseParentCustody(row);return publicReceipt(row);}
       const closed=error.pipelineNativeExecutionNotStarted===true||!admissionStarted&&!error.nativeClosureUnconfirmed;
-      row.status=closed?'failed':'interrupted';row.reason=String(error.message||error).slice(0,1000);row.closureConfirmed=closed;row.completedAt=instant();saveRow(row);
+      if(closed)row.executionStarted=false;row.status=closed?'failed':'interrupted';row.reason=String(error.message||error).slice(0,1000);row.closureConfirmed=closed;row.completedAt=instant();saveRow(row);
       if(closed){if(handle&&!held.has(row.id))held.set(row.id,handle);if(await releaseParentCustody(row)){index.active=index.active.filter(id=>id!==row.id);save();}}
       return publicReceipt(row);
     }
