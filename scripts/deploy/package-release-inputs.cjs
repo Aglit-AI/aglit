@@ -23,7 +23,7 @@ function releaseInputs(packageName,platform,readManifest){
   }
  };
  include(packageName,'@aglit-ai/'+packageName);
- for(const relative of ['assets/icons','patches','.github/workflows/package-github-release.yml'])paths.add(relative);
+ for(const relative of ['assets/icons','patches'])paths.add(relative);
  if(packageName==='desktop-app'){
   // Native runtime/workspace inputs already watched by normal package CD.
   for(const relative of ['scripts','packages/public-api/src/worker','packages/host-app/electron','packages/pipeline-app/data/managed-device-registry.json','packages/pipeline-app/workspaces','packages/model-proxy-service/src'])paths.add(relative);
