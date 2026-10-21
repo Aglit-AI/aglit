@@ -12,6 +12,7 @@ export interface LegacyAdoptionPipeline {
  sourceCommit:string;
  runs:DevicePipelineRun[];
  gates:Record<string,boolean>;
+ gateHolds:Array<{nodeKey:string;targetId?:string;reason:string}>;
  gateEvidence: Array<{key:string;targetId:string;stage:string;nodeKey:string;value:{revision:number;enabled:boolean;updatedAt?:string};rawSha256:string}>;
  sourceQueue:Array<{owner:string;observed:unknown;pending:unknown;notBefore:number}>;
  archiveReferences:unknown[];
@@ -35,7 +36,7 @@ export interface LegacyPipelineAdoptionPlan {
  * The caller must retain the snapshot/remote evidence used to certify it. */
 export function buildLegacyPipelineAdoptionPlan(input:{
  snapshot:LegacyPipelineSnapshot;
- pipelines:Array<DevicePipeline & {nodes:PipelineNode[];legacyTargets:Array<{targetId:string;branch:string}>}>;
+ pipelines:Array<DevicePipeline & {nodes:PipelineNode[];legacyTargets:Array<{targetId:string;branch:string;gateStages?:Record<string,string>}>}>;
  repository:DevicePipelineRepository;
  remoteEvidence:LegacyRemoteEvidence;
 }):LegacyPipelineAdoptionPlan;

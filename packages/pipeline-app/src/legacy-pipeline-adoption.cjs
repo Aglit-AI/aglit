@@ -56,10 +56,10 @@ function buildLegacyPipelineAdoptionPlan({snapshot,pipelines,repository,remoteEv
   if (JSON.stringify(plan.nodes) !== JSON.stringify(pipeline.nodes) || !Array.isArray(pipeline.legacyTargets) || !pipeline.legacyTargets.length || pipeline.legacyTargets.length > 16) throw Error('Exact graph and explicit legacy target bindings required');
   for (const binding of pipeline.legacyTargets) {
    const target = snapshot.targets.find(item => item.id === binding.targetId);
-   if (!binding || Object.keys(binding).some(key => !['targetId','branch'].includes(key)) || !target || target.package !== pipeline.packagePath || targetBindings.has(binding.targetId) || typeof binding.branch !== 'string' || !plan.nodes.some(node => node.branch === binding.branch)) throw Error('Exact original package/branch binding required');
+   if (!binding || Object.keys(binding).some(key => !['targetId','branch','gateStages'].includes(key)) || !target || target.package !== pipeline.packagePath || targetBindings.has(binding.targetId) || typeof binding.branch !== 'string' || !plan.nodes.some(node => node.branch === binding.branch)) throw Error('Exact original package/branch binding required');
    targetBindings.set(binding.targetId,{pipeline,binding});
   }
-  return {pipelineId:pipeline.id,configRevision:pipeline.configRevision,sourceCommit:pipeline.sourceCommit,runs:[],gates:Object.fromEntries(plan.nodes.map(node => [node.key,false])),gateEvidence:[],sourceQueue:[],archiveReferences:[],blockers:[]};
+  return {pipelineId:pipeline.id,configRevision:pipeline.configRevision,sourceCommit:pipeline.sourceCommit,runs:[],gates:Object.fromEntries(plan.nodes.map(node => [node.key,false])),gateEvidence:[],gateHolds:[],sourceQueue:[],archiveReferences:[],blockers:[]};
  });
  for (const target of snapshot.targets) if (!targetBindings.has(target.id)) blockers.push({kind:'unmapped-native-target',targetId:target.id});
  for (const pipeline of pipelines) {
@@ -75,30 +75,8 @@ function buildLegacyPipelineAdoptionPlan({snapshot,pipelines,repository,remoteEv
     const execution = item.execution, run = execution.run;
     const reference = {kind:'native-execution',targetId:binding.targetId,pipelineId:run.pipelineId,runId:run.id,sourceCommit:run.sourceCommit,status:run.status,provenance:item.provenance};
     output.archiveReferences.push(reference);
-    if (!['succeeded','blocked','cancelled','superseded'].includes(run.status)) { output.blockers.push({kind:'native-run-unresolved',runId:run.id,status:run.status}); continue; }
-    const branchNodes = pipeline.nodes.filter(node => node.branch === binding.branch), mapping = new Map();
-    for (const step of execution.steps) {
-     const matched = branchNodes.filter(node => node.command === step.script && node.agent === step.agent && (node.key.split('/').at(-1) === step.id || node.stageId === step.id));
-     if (matched.length !== 1 || [...mapping.values()].some(node => node.key === matched[0]?.key)) { output.blockers.push({kind:'legacy-definition-unmapped',runId:run.id,stepId:step.id}); continue; }
-     mapping.set(step.id,matched[0]);
-    }
-    if (mapping.size !== execution.steps.length || branchNodes.some(node => ![...mapping.values()].some(mapped => mapped.key === node.key))) { output.blockers.push({kind:'legacy-graph-incomplete',targetId:binding.targetId,runId:run.id}); continue; }
-    if (execution.attemptsTruncated || execution.attempts.some(attempt => !['succeeded','blocked','cancelled'].includes(attempt.status))) { output.blockers.push({kind:'native-attempts-incomplete',runId:run.id}); continue; }
-    let completeLogs = true;
-    const commands = branchNodes.map(node => {
-     const stepId = [...mapping].find(([,value]) => value.key === node.key)[0];
-     const attempts = execution.attempts.filter(attempt => attempt.stepId === stepId).map(attempt => {
-      const log = logPackets.get(run.id+':'+attempt.id), logRef = {pipelineId:run.pipelineId,runId:run.id,attemptId:attempt.id,targetId:binding.targetId};
-      if (log && (log.targetId !== binding.targetId || log.sourceCommit !== run.sourceCommit || attempt.logRef !== attempt.id)) throw Error('Native command log binding differs');
-      const closed = Boolean(log?.complete);
-      if (!closed) completeLogs = false;
-      return {id:attempt.id,kind:attempt.task?'agent':'command',status:attempt.status === 'succeeded'?'succeeded':attempt.status === 'cancelled'?'interrupted':'failed',startedAt:attempt.startedAt,completedAt:attempt.completedAt,closureConfirmed:closed,
-       ...(attempt.exitCode !== null?{exitCode:attempt.exitCode}:{}),...(attempt.signal !== null?{signal:attempt.signal}:{}),...(attempt.task?{task:copy(attempt.task)}:{}),legacyLog:logRef,...(log?{legacyLogEvidence:{sha256:hash(log),complete:log.complete,truncated:log.truncated}}:{})};
-     });
-     return {id:node.key,key:node.key,status:attempts.at(-1)?.status || 'skipped',...(attempts.length?{}:{reason:'Unattempted in the authoritative legacy run'}),attempts};
-    });
-    // Preserve the frozen legacy branch only. No dependency node or sibling
-    // branch acquires synthetic success from a native package-level outcome.
+    if (!['succeeded','blocked','cancelled','superseded'].includes(run.status)) { reference.outcomeAvailable = false;reference.reason = 'Historical native run is unresolved';continue; }
+    if (!run.completedAt || execution.attemptsTruncated || execution.attempts.some(attempt => !['succeeded','blocked','cancelled'].includes(attempt.status) || !attempt.startedAt || !attempt.completedAt)) { reference.outcomeAvailable = false;reference.reason = 'Historical command attempt evidence is incomplete';continue; }
     const definitionCommand = step => ({id:step.id,...(step.name?{name:step.name}:{}),...(step.script?{command:step.script}:{agent:step.agent})});
     const historicalStages = execution.stages ? execution.stages.map(stage => ({...definitionCommand(stage.command),name:stage.name,
      ...(stage.url?{url:stage.url}:{}),...(stage.text?{text:stage.text}:{}),...(stage.workflows.length?{workflows:stage.workflows.map(definitionCommand)}:{})})) : [];
@@ -108,22 +86,48 @@ function buildLegacyPipelineAdoptionPlan({snapshot,pipelines,repository,remoteEv
      else throw Error('Original agent-only stage grouping unavailable');
     }
     const historicalConfig = {version:1,name:pipeline.name,cache:copy(pipeline.config.cache),stages:historicalStages};
-    compilePipelineConfig(historicalConfig);
-    const imported = {id:run.id,pipelineId:pipeline.id,repositoryId:repository.id,sourceCommit:run.sourceCommit,configRevision:pipeline.configRevision,
-     config:historicalConfig,nodes:copy(branchNodes),packagePath:pipeline.packagePath,status:run.status==='blocked'?'failed':run.status==='cancelled'?'interrupted':run.status,
+    const historicalPlan = compilePipelineConfig(historicalConfig), mapping = new Map();
+    for (const step of execution.steps) {
+     const matched = historicalPlan.nodes.filter(node => node.key === step.id && node.command === step.script && node.agent === step.agent);
+     if (matched.length !== 1) throw Error('Recorded historical step differs from its own compiled definition');
+     mapping.set(step.id,matched[0]);
+    }
+    if (mapping.size !== historicalPlan.nodes.length) throw Error('Recorded historical stage plan differs from its flat step list');
+    let completeLogs = true;
+    const commands = historicalPlan.nodes.map(node => {
+     const attempts = execution.attempts.filter(attempt => attempt.stepId === node.key).map(attempt => {
+      const log = logPackets.get(run.id+':'+attempt.id), logRef = {pipelineId:run.pipelineId,runId:run.id,attemptId:attempt.id,targetId:binding.targetId};
+      if (log && (log.targetId !== binding.targetId || log.sourceCommit !== run.sourceCommit || attempt.logRef !== attempt.id)) throw Error('Native command log binding differs');
+      const closed = Boolean(log?.complete);
+      if (!closed) completeLogs = false;
+      return {id:attempt.id,kind:attempt.task?'agent':'command',status:attempt.status === 'succeeded'?'succeeded':attempt.status === 'cancelled'?'interrupted':'failed',startedAt:attempt.startedAt,completedAt:attempt.completedAt,closureConfirmed:closed,
+       ...(attempt.exitCode !== null?{exitCode:attempt.exitCode}:{}),...(attempt.signal !== null?{signal:attempt.signal}:{}),...(attempt.task?{task:copy(attempt.task)}:{}),legacyLog:logRef,...(log?{legacyLogEvidence:{sha256:hash(log),complete:log.complete,truncated:log.truncated}}:{})};
+     });
+     return {id:node.key,key:node.key,status:attempts.at(-1)?.status || 'skipped',...(attempts.length?{}:{reason:'Unattempted in the authoritative legacy run'}),attempts};
+    });
+    if (!completeLogs) { reference.outcomeAvailable = false;reference.logsAvailable = false;reference.reason = 'Complete native command logs unavailable; original outcome remains a historical reference';continue; }
+    const historicalRevision = hash({sourceCommit:run.sourceCommit,steps:execution.steps,stages:execution.stages??null,sourceConfig:execution.config??null});
+    const imported = {id:run.id,pipelineId:pipeline.id,repositoryId:repository.id,sourceCommit:run.sourceCommit,configRevision:historicalRevision,
+     config:historicalConfig,nodes:copy(historicalPlan.nodes),packagePath:pipeline.packagePath,status:run.status==='blocked'?'failed':run.status==='cancelled'?'interrupted':run.status,
      createdAt:run.createdAt,...(run.startedAt?{startedAt:run.startedAt}:{}),...(run.completedAt?{completedAt:run.completedAt}:{}),imported:true,commands,
      legacyDefinition:copy(execution),legacyProvenance:item.provenance,legacyBranch:binding.branch};
-    if (run.status === 'succeeded' && commands.some(command => command.status !== 'succeeded')) { output.blockers.push({kind:'native-success-incomplete',runId:run.id});continue; }
+    if (run.status === 'succeeded' && commands.some(command => command.status !== 'succeeded')) { reference.outcomeAvailable = false;reference.reason = 'Native success lacks complete command evidence';continue; }
     output.runs.push(imported);
-    if (!completeLogs) output.blockers.push({kind:'native-command-logs-unavailable',runId:run.id});
+    reference.outcomeAvailable = true;reference.logsAvailable = true;
    }
-   for (const node of pipeline.nodes.filter(node => node.branch === binding.branch)) {
-    const leaf = node.key.split('/').at(-1), evidence = gateByKey.get(packageCdGateKey('package-cd:agle',binding.targetId,leaf));
-    if (!evidence) { output.blockers.push({kind:'native-gate-unmapped',targetId:binding.targetId,nodeKey:node.key}); continue; }
-    output.gates[node.key] = evidence.value.enabled;output.gateEvidence.push({...copy(evidence),nodeKey:node.key});
+   if (binding.gateStages !== undefined && (!binding.gateStages || typeof binding.gateStages !== 'object' || Array.isArray(binding.gateStages))) throw Error('Explicit gate stage mapping required');
+   for (const [nodeKey,nativeStage] of Object.entries(binding.gateStages || {})) {
+    if (!pipeline.nodes.some(node => node.key === nodeKey) || typeof nativeStage !== 'string') throw Error('Native gate mapping escaped current pipeline');
+    const evidence = gateByKey.get(packageCdGateKey('package-cd:agle',binding.targetId,nativeStage));
+    if (!evidence) { output.gateHolds.push({nodeKey,targetId:binding.targetId,reason:'Authoritative mapped native gate unavailable'});continue; }
+    output.gateEvidence.push({...copy(evidence),nodeKey});
    }
   }
-  for (const node of pipeline.nodes) if (!bindings.some(binding => binding.branch === node.branch)) output.blockers.push({kind:'new-node-requires-adoption',nodeKey:node.key});
+  for (const node of pipeline.nodes) {
+   const observations = output.gateEvidence.filter(evidence => evidence.nodeKey === node.key);
+   if (!observations.length) output.gateHolds.push({nodeKey:node.key,reason:'New or unmapped stage is manually paused pending explicit gate adoption'});
+   output.gates[node.key] = observations.length > 0 && observations.every(evidence => evidence.value.enabled) && !output.gateHolds.some(hold => hold.nodeKey === node.key);
+  }
   for (const file of snapshot.files) if (file.value?.package === pipeline.packagePath) output.archiveReferences.push({kind:'native-private-state',path:file.path,sha256:file.sha256,bytes:file.bytes,provenance:file.provenance});
   for (const reference of archives) if (reference.packagePath === pipeline.packagePath) output.archiveReferences.push(copy(reference));
   if (output.runs.length > 1000 || output.archiveReferences.length > 2000) throw Error('Pipeline adoption history limit exceeded');
