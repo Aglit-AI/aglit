@@ -76,6 +76,13 @@ export class AutoUpdaterService extends EventEmitter {
       (process.platform === 'darwin' && process.arch === 'arm64' || process.platform === 'win32' && process.arch === 'x64');
   }
 
+  private pipelineControllerStandaloneQualification?:()=>boolean;
+
+  public setPipelineControllerStandaloneQualification(qualify:()=>boolean):void {
+    if(this.pipelineControllerStandaloneQualification)throw new Error('Native app qualification is already installed.');
+    this.pipelineControllerStandaloneQualification=qualify;
+  }
+
   private pipelineControllerActivationGuard?: PipelineControllerActivationGuard;
 
   /** Native-main composition only. This grants no renderer or remote operation. */
@@ -86,6 +93,7 @@ export class AutoUpdaterService extends EventEmitter {
 
   public createPipelineControllerUpdateAdapter() {
     return {
+      qualify: () => this.qualifyPipelineControllerParent(),
       current: () => ({version:app.getVersion(),sourceCommit:getDesktopBuildInfo()?.gitCommit}),
       stage: async () => {
         if (!this.autoUpdaterEnabled || !this.isSupervisedRuntimeUpdate() || !await this.isServingUpdaterOwner())
@@ -359,13 +367,13 @@ export class AutoUpdaterService extends EventEmitter {
         expectedActiveGenerationId: supervisor.activeGenerationId, completion: 'serving', publicUpdate: update,
         ...(updaterPolicy ? { updaterPolicy } : {}) }) });
     const body = await response.json();
-    if (response.status === 409 && body.error === 'automatic_update_busy') { await record(false); this.managedPromotionSent = false; await controllerHandoff?.resume(); return; }
+    if (response.status === 409 && body.error === 'automatic_update_busy') { await record(false); this.managedPromotionSent = false; if (controllerHandoff) { if (!await this.isServingUpdaterOwner()) throw new Error('Original serving parent qualification was lost; pipeline closure remains held.'); await controllerHandoff.resume(); } return; }
     if (!response.ok || body.success !== true) throw new Error('Native activation is unconfirmed; original pending bytes are retained.');
     if (!await observe((await read()).supervisor)) throw new Error('Expected public update is not the active native runtime.');
     } catch (error) {
       // Only a positively unsent request may reopen the old worker. An ambiguous
       // native promotion remains held for its real occurrence to be observed.
-      if (!this.managedPromotionSent) await controllerHandoff?.resume();
+      if (!this.managedPromotionSent) if (controllerHandoff) { if (!await this.isServingUpdaterOwner()) throw new Error('Original serving parent qualification was lost; pipeline closure remains held.'); await controllerHandoff.resume(); }
       throw error;
     }
   }
@@ -419,23 +427,32 @@ export class AutoUpdaterService extends EventEmitter {
   }
 
   private async isServingUpdaterOwner(): Promise<boolean> {
-    if (!this.isSupervisedRuntimeUpdate()) return false;
+    return await this.qualifyPipelineControllerParent() === 'serving';
+  }
+
+  private async qualifyPipelineControllerParent(): Promise<'serving'|'retired'|'unknown'> {
+    if (!this.isSupervisedRuntimeUpdate()) {
+      if (process.env.AGLIT_DEPLOY_GENERATION_ID || process.env.AGLIT_SUPERVISED_GENERATION) return 'unknown';
+      try{return this.pipelineControllerStandaloneQualification?.()===true?'serving':'unknown';}catch{return 'unknown';}
+    }
     const generationId = process.env.AGLIT_DEPLOY_GENERATION_ID;
     const host = process.env.AGLIT_RUNTIME_SUPERVISOR_HOST || '127.0.0.1';
     const port = Number(process.env.AGLIT_RUNTIME_SUPERVISOR_PORT);
     if (!generationId || !['127.0.0.1', 'localhost', '[::1]', '::1'].includes(host) ||
-        !Number.isInteger(port) || port < 1 || port > 65535) return false;
+        !Number.isInteger(port) || port < 1 || port > 65535) return 'unknown';
     try {
-      const response = await fetch(`http://${host === '::1' ? '[::1]' : host}:${port}/__aglit/deploy/status`, {
+      const response = await fetch('http://' + (host === '::1' ? '[::1]' : host) + ':' + port + '/__aglit/deploy/status', {
         headers: getLocalSdkAuthorizationHeaders(), redirect: 'error', signal: AbortSignal.timeout(15000),
       });
-      if (!response.ok) return false;
-      const state = await response.json();
-      return state.success === true && state.supervisor?.activeGenerationId === generationId &&
-        state.supervisor.generations?.[generationId]?.status === 'ready' &&
-        !state.supervisor.generations?.[generationId]?.initialSetup &&
-        state.supervisor.generations?.[generationId]?.pid === process.pid;
-    } catch { return false; }
+      if (!response.ok) return 'unknown';
+      const state = await response.json(), supervisor = state.supervisor;
+      const own = supervisor?.generations?.[generationId], serving = supervisor?.generations?.[supervisor?.activeGenerationId];
+      if (state.success !== true || own?.pid !== process.pid || !serving || serving.status !== 'ready' ||
+          serving.initialSetup || !Number.isSafeInteger(serving.pid) || serving.pid < 1) return 'unknown';
+      if (supervisor.activeGenerationId === generationId)
+        return own.status === 'ready' && !own.initialSetup ? 'serving' : 'unknown';
+      return 'retired';
+    } catch { return 'unknown'; }
   }
 
   private emitUpdateError(error: Error): void {

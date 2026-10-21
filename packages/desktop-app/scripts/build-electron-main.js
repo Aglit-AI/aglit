@@ -110,6 +110,11 @@ function stageMainRuntimeResources(outputDir) {
     fs.mkdirSync(path.dirname(target), { recursive: true });
     fs.copyFileSync(source, target);
   }
+  // Original managed Agle environment capture uses this exact packaged helper;
+  // bundled __dirname cannot resolve a repository scripts/ directory.
+  const contextTarget=path.join(outputDir,'pipeline-resources','original-launch-context.py');
+  fs.mkdirSync(path.dirname(contextTarget),{recursive:true});
+  fs.copyFileSync(path.resolve(packageDir,'../../scripts/deploy/original-launch-context.py'),contextTarget);
   // The canonical Python helper applies source-only sparse rules before any
   // checkout. A packaged runtime cannot assume a source checkout around main.js.
   for (const filename of ['create-task-worktree.py', 'task-worktree-profile.json']) {
@@ -126,6 +131,7 @@ function stagePipelineControllerManifest(outputDir) {
   const manifest=createManifest({root:outputDir,sourceCommit,entry:'pipeline-controller-worker.js',files:[
     'pipeline-controller-worker.js','device-pipeline-command.js',
     'pipeline-resources/create-task-worktree.py','pipeline-resources/task-worktree-profile.json',
+    'pipeline-resources/original-launch-context.py',
   ]});
   fs.writeFileSync(path.join(outputDir,'pipeline-controller-manifest.json'),JSON.stringify(manifest),{mode:0o600});
 }

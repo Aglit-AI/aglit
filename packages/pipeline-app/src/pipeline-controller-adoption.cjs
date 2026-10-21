@@ -7,9 +7,14 @@ function createAutomaticControllerAdoption({supervisor,sourcePreparer,initialCan
  function report(message){status={...status,error:message};if(lastError!==message){lastError=message;onError(Error(message));}}
  async function reconcile(){
   if(stopped)return;
+  if(installedRuntime){
+   const qualification=await installedRuntime.qualify().catch(()=>'unknown');
+   await supervisor.qualifyParent(qualification);
+   if(qualification!=='serving'){status={phase:qualification==='retired'?'parent-retired':'parent-unqualified'};return;}
+  }
   const initial=supervisor.inspect();
   if(!initial.ready&&initial.phase==='idle'){
-   try{if(initialCandidate)await supervisor.adopt(await initialCandidate());else await supervisor.restore();}catch{report('Installed pipeline worker readiness or custody could not be confirmed.');}
+   try{if(sourcePreparer&&supervisor.hasSelection())await supervisor.restore();else if(initialCandidate)await supervisor.adopt(await initialCandidate());else await supervisor.restore();}catch{report('Installed pipeline worker readiness or custody could not be confirmed.');}
   }
   if(sourcePreparer&&supervisor.inspect().phase!=='installing'){
    try{
