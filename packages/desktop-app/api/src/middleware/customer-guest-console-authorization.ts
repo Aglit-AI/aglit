@@ -206,7 +206,7 @@ export async function admitCustomerGuestConsole(req:Request,res:Response,operati
     const scopedResultRead=!!managed&&payload.params.name==='p1_system'&&
       (toolAction==='view_tool_result'||toolAction==='wait');
     if(scopedResultRead&&!validateGeneratedToolInput(payload.params.name,payload.params.arguments).ok)throw Error('Canonical tool result input required');
-    aideEvidenceRead=!!managed&&payload.params.name==='p1_task'&&['get','get_run'].includes(toolAction);
+    aideEvidenceRead=!!managed&&payload.params.name==='p1_task';
     if(managed&&['p1_task','p1_chat','p1_approvals'].includes(payload.params.name)){
       if(['workspaceId','workspace_id','defaultWorkspaceId','default_workspace_id','_defaultWorkspaceId','strict_workspace_scope'].some(key=>Object.prototype.hasOwnProperty.call(payload.params.arguments,key))||
          !validateGeneratedToolInput(payload.params.name,payload.params.arguments).ok)throw Error('Canonical managed tool action required');
