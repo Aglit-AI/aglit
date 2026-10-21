@@ -1,3 +1,4 @@
+import { admitCustomerHostPipelineExchange } from './customer-host-pipeline-admission';
 import { admitCustomerGuestConsole, customerGuestConsoleDenialReason } from './customer-guest-console-authorization';
 import { admitLocalTerminalOperation, getTerminalOperation } from './terminal-operation-admission';
 import type { NextFunction, Request, Response } from 'express';
@@ -64,6 +65,15 @@ export const runtimeApiAuthorization = (req: Request, res: Response, next: NextF
   requireLocalSdkHttpAuthorization(req, res, error => {
     if (error) { next(error); return; }
     // Local enrollment scope is enforced before handlers, never by claimed UI IDs.
+    if (matched.operationId === 'exchangeCustomerHostPipelines') {
+      if (!definition.nativeMainOnly) { res.status(403).json({ error: 'original_host_pipeline_scope_denied' }); return; }
+      void admitCustomerHostPipelineExchange(req).then(() => {
+        if (!req.aborted && !res.destroyed && !res.writableEnded) next();
+      }).catch(() => {
+        if (!res.headersSent) res.status(403).json({ error: 'original_host_pipeline_scope_denied' }); else res.destroy();
+      });
+      return;
+    }
     void admitCustomerGuestConsole(req, res, matched.operationId, matched.params).then(() => {
       if (!req.aborted && !res.destroyed && !res.writableEnded) next();
     }).catch(error => {

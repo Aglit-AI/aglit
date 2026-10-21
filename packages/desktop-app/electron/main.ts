@@ -8369,6 +8369,10 @@ async function initializeServices() {
       if (customerHostSession) {
         container.registerInstance('CustomerHostSessionService', customerHostSession.service);
       }
+      const customerHostPipelineRouter = process.platform === 'win32'
+        ? (await import('../api/src/routers/customer-host-pipeline-router')).createCustomerHostPipelineRouter({
+            parseInput: (await import('../../host-setup-shared/src/contracts/customer-host-pipeline-exchange')).parseCustomerHostPipelineExchangeInput,
+          }) : undefined;
       const customerHostVmControlRouter = process.env.AGLIT_LOCAL_GUEST === '1'
         ? (await import('../api/src/routers/customer-host-vm-control-router')).createCustomerHostVmControlRouter({
             storage: storageManager, chats: sessionService, tasks: container.resolve(TaskService),
@@ -8947,6 +8951,8 @@ async function initializeServices() {
       validateAndMountRouter('/agents', agentRouter, 'Agents');
       validateAndMountRouter('/api/agents', agentRouter, 'Agents (API compatibility)');
       validateAndMountRouter('/user/settings', userSettingsRouter, 'User Settings');
+      if (customerHostPipelineRouter)
+        validateAndMountRouter('/', customerHostPipelineRouter, 'Original Host Pipeline Exchange');
       if (customerHostVmControlRouter)
         validateAndMountRouter('/', customerHostVmControlRouter, 'Original Host VM Control');
       if (customerGuestSessionRouter)
