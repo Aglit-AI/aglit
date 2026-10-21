@@ -25,8 +25,10 @@ const vendorBootstrapSources = ['scripts/vm/mac/customer-vendor-bootstrap-native
 // UI/browser changes do not restart a controller. Its executable source,
 // parser, manifests and native/source-preparation policy do.
 const closure = ['packages/pipeline-app/scripts', 'packages/pipeline-app/src/package-cd-report.cjs', 'packages/pipeline-app/src/package-cd-report.d.cts',
+  'packages/pipeline-app/src/pipeline-retention-inputs.cjs',
   'packages/pipeline-app/package.json', 'scripts/deploy', 'scripts/dev', 'scripts/install', 'package.json', 'pnpm-lock.yaml', 'pnpm-workspace.yaml', '.npmrc', '.nvmrc', ...manifests, ...vendorBootstrapSources];
 const materialize = ['packages/pipeline-app/scripts', 'packages/pipeline-app/src/package-cd-report.cjs', 'packages/pipeline-app/src/package-cd-report.d.cts',
+  'packages/pipeline-app/src/pipeline-retention-inputs.cjs',
   'packages/pipeline-app/package.json', 'scripts/deploy', 'scripts/dev', 'scripts/install', ...manifests, ...vendorBootstrapSources];
 const preparationSteps = new Set(['request-binding','native-lease','git-fetch','integrated-source','source-worktree','source-lock','source-readback']);
 const capacityReasons = new Set(['low-space','guest-reserve','inventory','configuration','stale-frame','future-frame','malformed-frame','disk-identity','trust-pin','ssh-error','ssh-exit','ssh-stderr','route-unavailable']);
@@ -152,8 +154,14 @@ function ancestor(repo, previous, next) {
 // Read-only compatibility for generations prepared by the exact expanded-profile
 // controller. New preparation still writes only closureHash()'s current profile.
 function historicalGenerationClosure(repo, record) {
-  if (git(repo.directory, ['rev-parse', record.sourceCommit + ':packages/pipeline-app/scripts/package-cd-controller.cjs']) !== '9c857e5975e718a1dc961f1778c741b37fb948f4') return false;
-  return digest(git(repo.directory, ['ls-tree', '-r', '--full-tree', record.sourceCommit, '--', ...closure,
+  const controllerBlob = git(repo.directory, ['rev-parse', record.sourceCommit + ':packages/pipeline-app/scripts/package-cd-controller.cjs']);
+  // The original profile omitted the shared local queue reader. Accept only
+  // its exact controller bytes and original digest while draining that owner.
+  const previousClosure = closure.filter(name => name !== 'packages/pipeline-app/src/pipeline-retention-inputs.cjs');
+  if (controllerBlob === '77286dcc1b05c5896aaad8be9fa556ba38513345' &&
+      digest(git(repo.directory, ['ls-tree', '-r', '--full-tree', record.sourceCommit, '--', ...previousClosure])) === record.closureSha256) return true;
+  if (controllerBlob !== '9c857e5975e718a1dc961f1778c741b37fb948f4') return false;
+  return digest(git(repo.directory, ['ls-tree', '-r', '--full-tree', record.sourceCommit, '--', ...previousClosure,
     'packages/pipeline-app/src/package-publication.cjs', 'packages/pipeline-app/src/package-publication.d.cts',
     'packages/pipeline-app/src/package-publication.schema.json'])) === record.closureSha256;
 }
