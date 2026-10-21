@@ -76,7 +76,9 @@ public static class AglitPublicationRetirement {
  public sealed class Observed {public int pid,session;public string sid;}
  public static int Session(int pid){uint value;Need(ProcessIdToSessionId((uint)pid,out value)&&value<=Int32.MaxValue);return (int)value;}
  public static Observed[] SidRows(bool allSessions,int session){uint level=0,count;IntPtr rows;if(!WTSEnumerateProcessesExW(IntPtr.Zero,ref level,allSessions?0xfffffffeu:(uint)session,out rows,out count))throw new Win32Exception(Marshal.GetLastWin32Error());try{Need(level==0&&count>0&&count<=4096&&rows!=IntPtr.Zero);int size=Marshal.SizeOf(typeof(WtsInfo));var result=new List<Observed>();var visited=new HashSet<uint>();for(int i=0;i<count;i++){var row=(WtsInfo)Marshal.PtrToStructure(IntPtr.Add(rows,i*size),typeof(WtsInfo));Need(row.Pid<=Int32.MaxValue&&row.Session<=Int32.MaxValue&&visited.Add(row.Pid));result.Add(new Observed{pid=(int)row.Pid,session=(int)row.Session,sid=row.Sid==IntPtr.Zero?null:new SecurityIdentifier(row.Sid).Value});}return result.ToArray();}finally{Need(WTSFreeMemoryExW(0,rows,count));}}
- public static void ObserveRestartManagerUse(string[] paths,int allowedPid,long allowedBirth){Need(paths.Length>0&&paths.Length<=5);uint session;Need(RmStartSession(out session,0,new StringBuilder(33))==0);try{Need(RmRegisterResources(session,(uint)paths.Length,paths,0,IntPtr.Zero,0,null)==0);uint needed,count=16,reasons;var rows=new RmInfo[16];uint status=RmGetList(session,out needed,ref count,rows,out reasons);Need(status==0&&reasons==0&&needed<=16&&count<=16);for(int i=0;i<count;i++)Need(rows[i].Process.Pid==allowedPid&&rows[i].Process.Birth==allowedBirth);}finally{Need(RmEndSession(session)==0);}}
+ public static void ProbeRestartManagerAvailability(string[] paths){CheckRestartManager(paths,0,0,false);}
+ public static void ObserveRestartManagerUse(string[] paths,int allowedPid,long allowedBirth){CheckRestartManager(paths,allowedPid,allowedBirth,true);}
+ static void CheckRestartManager(string[] paths,int allowedPid,long allowedBirth,bool copiedOutput){Need(paths.Length>0&&paths.Length<=5);uint session;Need(RmStartSession(out session,0,new StringBuilder(33))==0);try{Need(RmRegisterResources(session,(uint)paths.Length,paths,0,IntPtr.Zero,0,null)==0);uint needed,count=16,reasons;var rows=new RmInfo[16];uint status=RmGetList(session,out needed,ref count,rows,out reasons);Need(status==0&&reasons==0&&needed<=16&&count<=16);if(copiedOutput)for(int i=0;i<count;i++)Need(rows[i].Process.Pid==allowedPid&&rows[i].Process.Birth==allowedBirth);}finally{Need(RmEndSession(session)==0);}}
 }
 '@
 function Need($value){[AglitPublicationRetirement]::Need([bool]$value)}
@@ -130,7 +132,7 @@ try{
  if($r.mode-ceq'preflight'){
   Need ($null-eq$r.workspace -and $null-eq$r.output -and $null-eq$r.evidence -and $null-eq$r.expected -and $r.assets.Count-eq3)
   $paths=@();foreach($asset in $r.assets){Closed $asset @('name','size','sha256');Need ([IO.Path]::GetFileName($asset.name)-ceq$asset.name -and $asset.size-gt0 -and $asset.size-le2147483648 -and $null-eq$asset.sha256);$paths+=Join-Path $r.originalDirectory $asset.name}
-  Census '';$script:phase='restart-manager-observation';[AglitPublicationRetirement]::ObserveRestartManagerUse($paths,$r.requesterPid,[long]$owner.birth)
+  Census '';$script:phase='restart-manager-observation';[AglitPublicationRetirement]::ProbeRestartManagerAvailability($paths)
  }else{
   $script:phase='capture'
   Need ($r.stageId-cmatch'^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$' -and $r.workspace-ieq(Join-Path $r.sourceRoot ('release\github-stage-'+$r.stageId)) -and $r.output-ieq(Join-Path $r.workspace 'artifacts'))
