@@ -312,6 +312,18 @@
       "matchOffset": 7,
       "matchBytes": 14,
       "matchSha256": "3de132cd98be7bf26b6f08e81c31c799a891bc32046b61f0b6fe3671ca2e44b5"
+    },
+    {
+      "role": "customer-vendor-existing-profile-guard",
+      "category": "developer-profile",
+      "sourcePath": "packages/host-app/electron/customer-mac-vendor-consumer.ts",
+      "sourceSnippet": "test ! -L /private/var/db/aglit-customer-vendor/receipt.json; test ! -e '/Users/admin/Library/Application Support/Aglit Customer Guest'; if /usr/bin/pgrep -f '^/usr/local/libexec/aglit-customer/customer-vendor-bootstrap --bootstrap$' >/dev/null; then exit 1; fi;",
+      "sourceSnippetSha256": "8898cfaa8f390dee1daa43a68e1f5d51eee6abaedf4787bd4af0b6fe79f7ea71",
+      "context": "test ! -L /private/var/db/aglit-customer-vendor/receipt.json; test ! -e '/Users/admin/Library/Application Support/Aglit Customer Guest'; if /usr/bin/pgrep -f '^/usr/local/libexec/aglit-customer/customer-vendor-bootstrap --bootstrap$' >/dev/null; then exit 1; fi;",
+      "contextSha256": "8898cfaa8f390dee1daa43a68e1f5d51eee6abaedf4787bd4af0b6fe79f7ea71",
+      "matchOffset": 73,
+      "matchBytes": 13,
+      "matchSha256": "09adf2a74acae2053873f7856e4a2b007c5e590d9eb78ebce6737edddd44005a"
     }
   ]
 }

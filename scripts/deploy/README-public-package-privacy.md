@@ -432,3 +432,13 @@ download is bounded and both the entire official tarball and member are verified
 before using it. Windows' closed inspector does not load these Mac-only inputs.
 This does not grant original-runner custody or waive managed admission, signing,
 controller handoff, gates, or encrypted device acceptance.
+
+
+The customer vendor pre-bootstrap preservation guard has one fixed product-account
+path. Its technical role requires the exact authored guard from the selected
+release Git blob and the same complete compiled context in Desktop's main bundle.
+Only its original developer-profile match span is classified; different accounts,
+changed guards, other members and other privacy categories receive no exemption.
+The guard and its native setup behavior remain unchanged. The retained 5.0.14263
+Mac bundle exposed this missing source role; release acceptance still requires
+normal native inspection of the next signed build.
