@@ -4,6 +4,7 @@
 const fs=require('node:fs'),path=require('node:path'),crypto=require('node:crypto');
 const {execFileSync}=require('node:child_process');
 const files=require('../../../scripts/deploy/pipeline-windows-private.cjs');
+const {writePrivateWindowsFile}=require('../../../scripts/deploy/customer-controller-windows-custody.cjs');
 const sha=value=>crypto.createHash('sha256').update(typeof value==='string'||Buffer.isBuffer(value)?value:JSON.stringify(value)).digest('hex');
 const SID='S-1-5-21-1778931381-4266543411-850914771-1001';
 const root='C:\\Users\\shiki\\.aglit-ai\\package-cd-eglit-fc33c45b-a533-4736-8a9a-8ed342c41f41\\state\\launch-contexts';
@@ -44,7 +45,7 @@ function baseline({path:taskPath,node,taskBindingSha256}){
 function inspectOriginalWindowsTaskContext(input){return baseline(input).summary;}
 async function captureOriginalWindowsTaskContext(input){
  const {packet,summary}=baseline(input);await files.ensurePrivateDirectory(root);const bytes=Buffer.from(JSON.stringify(packet));
- try{const digest=sha(bytes),file=path.join(root,digest+'.json');if(fs.existsSync(file))need(files.heldPrivateBytes(file,65536).equals(bytes),'Original task context collision');else{const fd=fs.openSync(file,'wx',0o600);try{fs.writeFileSync(fd,bytes);fs.fsyncSync(fd);}finally{fs.closeSync(fd);}files.heldPrivateBytes(file,65536);}
+ try{const digest=sha(bytes),file=path.join(root,digest+'.json');if(fs.existsSync(file))need(files.heldPrivateBytes(file,65536).equals(bytes),'Original task context collision');else{writePrivateWindowsFile(file,bytes);files.heldPrivateBytes(file,65536);}
  return {...summary,reference:{path:file,sha256:digest,namesSha256:packet.namesSha256,deviceId:'ecc0ab8810cb1ebf'}};
  }finally{bytes.fill(0);}
 }
