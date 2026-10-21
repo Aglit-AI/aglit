@@ -509,7 +509,8 @@ export function pipelineBrowser(pageRoutes: PipelinePageRoute[], management: typ
       const value = await api('pipelines') as ReadModel;
       if (!visible()) return;
       if (!value || !Array.isArray(value.pipelines)) throw Error('Pipeline response is unavailable.');
-      pipelines = value.pipelines.map(view => ({ ...view, key: view.reportKey, gates: view.gates.map(gate => observedGate(view.reportKey, gate)) })); gateReadAt = Date.parse(value.readAt); readAvailable = true;
+      // Measure gate freshness from local response arrival; the server clock may be ahead of this browser.
+      pipelines = value.pipelines.map(view => ({ ...view, key: view.reportKey, gates: view.gates.map(gate => observedGate(view.reportKey, gate)) })); gateReadAt = Date.now(); readAvailable = true;
       message.textContent = ''; sync.textContent = 'Updated ' + new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }); render();
     } catch (error) { if (visible()) { readAvailable = false; message.textContent = error instanceof Error ? error.message : 'Pipelines unavailable.'; sync.textContent = 'Current status unavailable'; render(); } }
     finally { pending = false; refreshButton.disabled = false; schedule(); }
