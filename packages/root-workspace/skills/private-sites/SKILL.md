@@ -29,7 +29,9 @@ members of its registered team after Aglit login.
    workspace ID, claimed role, or caller-supplied identity never grants access.
    Do not expose a local server or tunnel as an alternative public URL.
 4. Use the existing generated Aglit SDK client unchanged, with the site's
-   same-origin `/_aglit` gateway as its base URL. Use the normal server for
+   site origin as its base URL and retain the generated `/remote-access/api`
+   paths and query exactly: endpoint request proofs bind that original URL.
+   Use the normal server for
    application endpoints. Keep device-wide SDK tokens and browser cookies out
    of frontend code. SDK calls retain the authenticated visitor's authorization,
    original task/session binding, tool audit records, and normal approvals.
@@ -56,7 +58,7 @@ members of its registered team after Aglit login.
    must stop access. Record actual play/input and decoded frames for a game;
    a healthy server or successful registration is not evidence of playability.
 
-The gateway owns authentication callbacks and `/_aglit`. Do not replace it with
+The gateway owns authentication callbacks and `/remote-access/api`. Do not replace it with
 site JavaScript, add wildcard CORS, or store bearer credentials in URLs or browser
 storage. Its site cookie must be host-only (`__Host-`, Secure, HttpOnly, Path=/,
 no Domain), and login return destinations must be exact registered HTTPS hosts.

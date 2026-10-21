@@ -6,6 +6,8 @@ account_id = "8ccd8a0c0c37fbe50594937c55680004"
 
 # Routes for main API worker
 routes = [
+  { pattern = "sites.aglit.ai/*", zone_name = "aglit.ai" },
+  { pattern = "*.sites.aglit.ai/*", zone_name = "aglit.ai" },
   { pattern = "teams.aglit.ai/*", zone_name = "aglit.ai" },
   { pattern = "pipelines.aglit.ai/*", zone_name = "aglit.ai" },
   # Installed managed publishers still call this legacy origin. Keep its API
@@ -42,7 +44,7 @@ directory = "./remote-access-dist"
 not_found_handling = "none"
 # Only public build assets bypass execution. APIs, scoped HTML, unknown paths,
 # and notification capabilities still cross the default-deny Worker boundary.
-run_worker_first = ["/*", "!/assets/*", "!/favicon.png", "!/remote-access/assets/*", "!/employees/assets/*"]
+run_worker_first = true
 
 
 # Environment variables for main API worker
@@ -240,3 +242,12 @@ new_sqlite_classes = ["PipelineState"]
 [[migrations]]
 tag = "pipeline-device-wrapper-v1"
 renamed_classes = [{ from = "PipelineState", to = "PipelineDeviceState" }]
+
+# Exact-site one-time login codes and revocable browser sessions.
+[[durable_objects.bindings]]
+name = "SITES_STATE"
+class_name = "SitesState"
+
+[[migrations]]
+tag = "private-sites-v1"
+new_sqlite_classes = ["SitesState"]

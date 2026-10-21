@@ -29,6 +29,7 @@ x-aglit-public-api-client:
     - /api/subscriptions/
     - /remote-access/api/employees/{employeeId}/chats/{sessionId}/remote-desktop/realtime/
   includeExact:
+    - /_sites/context
     - /api/team/access
     - /api/downloads/customer/mac
     - /api/downloads/customer/mac/versions/{version}/assets/{assetName}
@@ -52,6 +53,78 @@ x-aglit-public-api-client:
     - /api/users/auth/email/request-code
     - /api/users/auth/email/verify-code
 paths:
+  /_sites/context:
+    get:
+      operationId: get_private_site_context
+      summary: Verified site and signed-in user context for the browser SDK
+      security: [{ privateSiteSession: [] }]
+      responses:
+        '200':
+          description: Exact site/device and authenticated user, with no device or session credentials
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [site, user, teamId]
+                properties:
+                  site:
+                    type: object
+                    additionalProperties: false
+                    required: [name, deviceId]
+                    properties:
+                      name: { type: string }
+                      deviceId: { type: string }
+                  user:
+                    type: object
+                    additionalProperties: false
+                    required: [email]
+                    properties:
+                      email: { type: string, format: email }
+                  teamId: { type: string }
+        '401': { description: Authentication required }
+        '403': { description: Accepted team membership required }
+  /login:
+    get:
+      operationId: private_sites_login
+      summary: Aglit Sites sign-in and exact registered-host authorization handoff
+      servers: [{ url: 'https://sites.aglit.ai' }]
+      security: []
+      parameters:
+        - { name: target, in: query, schema: { type: string, maxLength: 253 } }
+        - { name: challenge, in: query, schema: { type: string, pattern: '^[a-f0-9]{64}$' } }
+        - { name: return_to, in: query, schema: { type: string, maxLength: 2048 } }
+      responses:
+        '200': { description: Metadata-free Aglit sign-in document }
+        '303': { description: Single-use browser-bound code to exact registered callback }
+        '403': { description: Current accepted team membership required }
+  /_sites/auth/start:
+    get:
+      operationId: start_private_site_login
+      summary: Create destination-host browser challenge and redirect to Sites login
+      security: []
+      parameters:
+        - { name: return_to, in: query, schema: { type: string, maxLength: 2048 } }
+      responses:
+        '303': { description: Host-only challenge cookie and central login redirect }
+  /_sites/auth/callback:
+    get:
+      operationId: complete_private_site_login
+      summary: Atomically exchange exact-site single-use code and browser challenge
+      security: []
+      parameters:
+        - { name: code, in: query, required: true, schema: { type: string, pattern: '^[a-f0-9]{64}$' } }
+      responses:
+        '303': { description: Destination host-only session cookie and clean same-origin redirect }
+        '403': { description: Invalid, expired, foreign or consumed code }
+  /_sites/logout:
+    post:
+      operationId: logout_private_site
+      summary: Revoke exact-site session; same-origin mutation required
+      security: [{ privateSiteSession: [] }]
+      responses:
+        '303': { description: Site session revoked, host-only cookie cleared and redirect to Sites }
+        '403': { description: Same-origin authenticated site session required }
   /setup/local-employee:
     get:
       operationId: get_customer_host_setup_shell
@@ -3319,6 +3392,11 @@ paths:
                 $ref: '#/components/schemas/GenericObject'
 components:
   securitySchemes:
+    privateSiteSession:
+      type: apiKey
+      in: cookie
+      name: __Host-aglit-site
+      description: Exact-site session, canonical Aglit authentication and live accepted team membership required before content, assets, API or streams.
     packageCdRunnerToken:
       type: http
       scheme: bearer

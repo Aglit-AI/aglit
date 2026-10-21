@@ -1,3 +1,4 @@
+import { createPrivateSitesRouter } from './routers/private-sites-router';
 import { createCustomerGuestConsoleRouter } from './routers/customer-guest-console-router';
 import {
   hasAuthenticatedEmployeeTaskDelegation,
@@ -1760,6 +1761,9 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
   app.use('/chats', mountLoopbackOnly(loopbackChatsRouter));
   app.use('/chats', mountLoopbackOnly(proxyLoopbackChatsRoute));
   app.use('/workspaces', mountLoopbackOnly(workspaceRouter));
+  // Body-bound site capability is isolated from the encrypted runtime channel.
+  // The router authorizes its exact code-registered site before contacting loopback.
+  app.use('/private-sites', createPrivateSitesRouter());
   mountRemoteChannelBoundary(app, REMOTE_ACCESS_API_PREFIX, {
     transport: requireRemoteWorkerIdentity, bootstrap: bootstrapRouter,
     encryptedAsset: encryptedNotificationAssetHandler,

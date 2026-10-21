@@ -1,6 +1,19 @@
 import type { components } from '@aglit-ai/types/generated/public-api-types';
 
 export interface GeneratedPublicApiRoutes {
+  '/_sites/context': {
+    input: {};
+    output: {
+  "site": {
+  "name": string;
+  "deviceId": string;
+};
+  "user": {
+  "email": string;
+};
+  "teamId": string;
+};
+  };
   '/companies/email-access': {
     input: {
   "email": string;
@@ -683,6 +696,14 @@ export type GeneratedPublicApiRouteSpec = {
 };
 
 export const GENERATED_PUBLIC_API_ROUTE_SPECS = {
+  '/_sites/context': {
+    pathTemplate: '/_sites/context',
+    method: 'GET',
+    methods: ["GET"],
+    target: 'root',
+    responseKind: 'json',
+    requestBodyKeys: null,
+  },
   '/companies/email-access': {
     pathTemplate: '/companies/email-access',
     method: 'POST',

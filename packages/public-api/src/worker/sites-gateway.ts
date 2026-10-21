@@ -46,6 +46,7 @@ function secureResponse(response: Response): Response {
   // Never reconstruct a WebSocket upgrade response: Cloudflare owns its socket.
   if (response.status === 101) return response;
   const headers = new Headers(response.headers);
+  for (const name of [...headers.keys()]) if (name.toLowerCase().startsWith('access-control-')) headers.delete(name);
   headers.set('Cache-Control', 'private, no-store');
   headers.set('Referrer-Policy', 'no-referrer');
   headers.set('X-Content-Type-Options', 'nosniff');
@@ -206,12 +207,12 @@ export function createSitesGateway(deps: SitesGatewayDependencies, sites: readon
           { name: CHALLENGE_COOKIE, value: '', maxAge: 0 },
         ]);
       }
-      if (url.pathname.startsWith('/_sites/') && url.pathname !== '/_sites/logout') return error(404);
+      if (url.pathname.startsWith('/_sites/') && !['/_sites/logout', '/_sites/context'].includes(url.pathname)) return error(404);
       const sessionToken = cookie(c.req.raw, SESSION_COOKIE);
       const session = sessionToken ? await state<SitesSession>(c, site, { action: 'read', hash: await digest(sessionToken) }) : undefined;
       if (!session || session instanceof Response && session.status === 401) {
         // APIs receive a real 401; only navigations initiate the login journey.
-        if (c.req.method === 'GET' && !url.pathname.startsWith('/_aglit') &&
+        if (c.req.method === 'GET' && !url.pathname.startsWith('/_aglit') && !url.pathname.startsWith('/remote-access/api') &&
           (c.req.header('Sec-Fetch-Mode') === 'navigate' || c.req.header('Accept')?.includes('text/html'))) {
           const start = new URL(`https://${site.hostname}/_sites/auth/start`);
           start.searchParams.set('return_to', `${url.pathname}${url.search}`);
@@ -222,6 +223,12 @@ export function createSitesGateway(deps: SitesGatewayDependencies, sites: readon
       if (session instanceof Response) return session;
       if (!await deps.validatePrincipal(c, session.principal)) return error(401);
       if (!await member(c, site, session.principal)) return error(403);
+      if (c.req.header('Origin') && !permittedOrigin(c.req.raw, url.origin)) return error(403);
+      if (url.pathname === '/_sites/context') {
+        if (c.req.method !== 'GET' || !exactQuery(url, [])) return error(400);
+        return secureResponse(Response.json({ site: { name: site.name, deviceId: site.deviceId },
+          user: { email: session.principal.email }, teamId: site.team.teamId }));
+      }
       if ((!SAFE_METHODS.has(c.req.method) || c.req.header('Upgrade')?.toLowerCase() === 'websocket') &&
         !permittedOrigin(c.req.raw, url.origin)) return error(403);
       if (url.pathname === '/_sites/logout') {

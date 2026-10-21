@@ -1,0 +1,105 @@
+# Private device-hosted sites
+
+`sites.aglit.ai` is the sign-in and directory surface. A registered website uses
+`<name>.<deviceId>.sites.aglit.ai`. All pages, application data, assets and SDK
+requests require canonical Aglit authentication and current accepted membership
+in the original device's team. There is no public-site mode.
+
+```mermaid
+sequenceDiagram
+  participant Browser
+  participant Site as Exact site gateway
+  participant Login as sites.aglit.ai
+  participant State as Per-site consistent state
+  participant Runtime as Original device
+  Browser->>Site: Navigate without site session
+  Site-->>Browser: Host-only browser challenge and central login redirect
+  Browser->>Login: Existing Aglit email-code authentication
+  Login->>Login: Revalidate canonical session and accepted team membership
+  Login->>State: Issue hashed 60-second authorization code
+  Login-->>Browser: Redirect to exact registered site callback
+  Browser->>Site: Code and original host-only challenge
+  Site->>State: Atomically consume code and create bound site session
+  Site-->>Browser: __Host-aglit-site cookie and clean original URL
+  Browser->>Site: Page, asset, data or SDK request
+  Site->>Site: Revalidate canonical session, membership, exact scope and Origin
+  Site->>Runtime: Signed site request or existing encrypted SDK channel
+  Runtime-->>Browser: Protected site content or direct app/desktop media
+```
+
+## Registration and device ownership
+
+The initial registry is `packages/types/src/private-sites.ts`:
+`DEVICE_HOSTED_SITES` contains reviewed `{name, deviceId, port}` entries. Both the
+gateway and original-device runtime use it. Unknown or ambiguous registrations
+are unavailable. Team/workspace scope derives from the authoritative device/team
+catalog, never a visitor field. There is no dynamic registration API in v1.
+
+The site server binds to loopback on its original device. The gateway wraps
+ordinary requests in the schema-owned private site envelope. The runtime verifies
+the existing Worker signature, timestamp, nonce and method/path/body binding,
+with `authMode=private-site` and exact device/site audience before contacting that
+registered loopback port. That narrow capability never admits ordinary runtime
+or SDK routes. Bodies are bounded at 10 MiB request and 16 MiB response. Normal
+site WebSockets and server-set app cookies are not transported in this version.
+
+Devices stay on their original physical hosts. An offline device yields an
+unavailable site; it does not cause reassignment or fallback to another device.
+
+## Authentication and origins
+
+The central login and each destination use separate host-only Secure, HttpOnly
+cookies with the `__Host-` prefix and Path=/, without a Domain attribute. The
+central origin wraps the existing Aglit email-code login; it does not propagate a
+parent-domain cookie. Redirects are fixed to exact registered HTTPS origins.
+One-time codes and browser challenge hashes are exchanged transactionally in
+`SitesState`, separate from canonical account credentials. Site sessions expire
+after eight hours and recheck the canonical session and live team policy on every
+request. Registration changes invalidate existing bindings.
+
+Only schema-owned login/bootstrap endpoints are public and metadata-free.
+`GET /_sites/context` is authenticated and returns the site/device, user email and
+team without session credentials. Exact Origin is checked on all protected
+requests that carry it and required for mutations/upgrades; SameSite alone is
+insufficient for sibling origins. Platform cookies/headers do not reach site
+servers, private responses are no-store, and upstream CORS grants are removed.
+Worker execution precedes static asset serving for these protected origins.
+
+## SDK and media
+
+Use the generated SDK unchanged with the site origin as base URL. Canonical
+`/remote-access/api/...` paths and queries stay verbatim because v2 request proofs
+bind them. The gateway supplies only its verified human principal and exact
+device/workspace routing context, then re-enters consolidated remote admission.
+The existing device trust, key enrollment, encryption and any required 2FA remain
+mandatory; the site cookie alone never creates a device channel or tool grant.
+
+`@aglit-ai/sdk/browser` provides `createDirectRemoteStreamTransport`,
+`mountRemoteStream`, `mountAppStream` and `mountDesktopStream`. Media uses the active
+direct ICE/TURN transport and the existing input protocol. The caller binds a
+real persisted chat, exact source stream and app/window or display. Input is
+explicit and defaults to disabled. Destroying the viewer releases held keys and
+buttons and closes only its own viewer lease. Native game viewers share one app
+instance; independent simultaneous games are not provided.
+
+Seb's installed game is the native LÖVE application
+`/Users/admin/Downloads/deliverance.app` (`com.sebsong.deliverance`, “slurp's up!”)
+on original Milly device `6ff440cb793a8849`. Hosting uses the separate Demo Team
+task DEMO-576; the existing paused QA task DEMO-571 remains unchanged. A native
+window capture verifies the game renders; that alone does not prove playback
+through the new Sites origin.
+
+## Generation and release checks
+
+Run `node scripts/sync/sync-public-api-types.js`,
+`node scripts/sync/sync-runtime-api.js` and
+`node scripts/sync/sync-private-sites-api.js` after schema changes. These are
+contract generators, not builds or test runners.
+
+Release requires the SitesState namespace/migration, a reviewed original-device
+site registration and server, compatible gateway/runtime versions, and TLS for
+every nested site hostname. `*.sites.aglit.ai` does not cover
+`name.deviceId.sites.aglit.ai`. Deployment is distinct from local implementation.
+Validate login, team member access, nonmember denial, assets, existing SDK
+authorization and actual decoded media/input on the requested product surface
+before claiming a native game is browser-playable.

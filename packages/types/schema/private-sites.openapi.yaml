@@ -1,0 +1,56 @@
+openapi: 3.1.0
+info:
+  title: Private device-hosted sites transport
+  version: 1.0.0
+  description: Signed gateway capability for a code-registered site on its original device. No SDK credentials or arbitrary ports are accepted.
+paths:
+  /private-sites/{site_name}/request:
+    post:
+      operationId: proxy_private_site_request
+      x-internal: true
+      security:
+        - workerIdentity: []
+      parameters:
+        - name: site_name
+          in: path
+          required: true
+          schema: { type: string, pattern: '^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$' }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [method, path, headers]
+              properties:
+                method: { type: string, enum: [GET, HEAD, POST, PUT, PATCH, DELETE, OPTIONS] }
+                path: { type: string, minLength: 1, maxLength: 8192 }
+                headers:
+                  type: object
+                  maxProperties: 20
+                  additionalProperties: { type: string, maxLength: 8192 }
+                bodyBase64: { type: string, maxLength: 13981016 }
+      responses:
+        '200':
+          description: Bounded upstream response. Authentication cookies and internal headers are removed.
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [status, headers, bodyBase64]
+                properties:
+                  status: { type: integer, minimum: 200, maximum: 599 }
+                  headers: { type: object, additionalProperties: { type: string } }
+                  bodyBase64: { type: string, maxLength: 22369624 }
+        '403': { description: Signature or original device/site scope denied }
+        '400': { description: Invalid, unknown or oversized request inputs }
+        '503': { description: Original device or local server unavailable }
+components:
+  securitySchemes:
+    workerIdentity:
+      type: apiKey
+      in: header
+      name: x-aglit-worker-identity-signature
+      description: Existing body-bound Worker identity with replay protection; authMode=private-site and exact device/site claims. The gateway attests canonical user authentication and current accepted team membership; the browser cookie never reaches the runtime.
