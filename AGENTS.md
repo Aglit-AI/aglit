@@ -25,6 +25,8 @@ Agents and standups should improve relevant skills from observed failures and me
 
 ## Discoverable skills
 
+- [karpathy-guidelines](skills/karpathy-guidelines/SKILL.md): Apply when writing, reviewing or refactoring code; keep changes small and verify the actual behavior.
+- [frontend-design](skills/frontend-design/SKILL.md): Apply when creating or reshaping user interfaces; follow the requested product reference, simplify copy and inspect the rendered result.
 - [aglit-computer-cleanup](skills/aglit-computer-cleanup/SKILL.md): Guarded daily device maintenance, allocation attribution, inactive owned resource cleanup and idle-only routine OS updates.
 - [aglit-storage-design](skills/aglit-storage-design/SKILL.md): Design SQL access paths, bounded lists, committed subscriptions, and cache invalidation.
 
