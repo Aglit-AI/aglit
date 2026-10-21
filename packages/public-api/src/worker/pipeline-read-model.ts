@@ -70,10 +70,13 @@ export async function readPipelineModel(kv: KVNamespace): Promise<Schemas['Pipel
       } catch { packet = null; }
       const age = report ? Date.now() - Date.parse(report.reportedAt) : Infinity;
       const fresh = Boolean(report && age >= 0 && age <= Math.max(180000, report.intervalSeconds * 3000));
-      const gates = target ? await Promise.all(packageCdGateStages(target).map(async stage => {
+      // Registered Windows gates control future progression even when its runner is offline.
+      const gateStages = runnerId === packageCdRunner.id && Object.hasOwn(packageCdRunner.targets, targetId)
+        ? packageCdRunner.stages : target ? packageCdGateStages(target) : [];
+      const gates = await Promise.all(gateStages.map(async stage => {
         try { return {targetId, stage, available: true, value: parsePackageCdGate(await kv.get(packageCdGateKey(source.key, targetId, stage)))}; }
         catch { return {targetId, stage, available: false}; }
-      })) : [];
+      }));
       const page = pipelinePageRoutes.find(value => value.packageName === packageName);
       return {definition: {id, name: targetId, description: page?.description ?? '', packageName, steps: packet?.execution.steps ?? []},
         runnerId, targetId, reportKey: source.key, available: Boolean(target), reportedAt: report?.reportedAt ?? null, intervalSeconds: report?.intervalSeconds ?? null,
