@@ -135,9 +135,16 @@ export function pipelineBrowser(pageRoutes: PipelinePageRoute[], management: typ
   }
   type LogState = { chunks: LogRead['chunks']; after: number; next: number | null; available: boolean | null; complete: boolean; truncated: boolean; pending: boolean; attempted: boolean; error: string };
   const logs = new Map<string, LogState>(), openLogs = new Set<string>(); let panelId = 0;
-  function renderLogs(attempt: Attempt) {
+  function renderLogs(attempt: Attempt, deviceId?: string) {
     const key = attempt.runId + ':' + attempt.id, panel = element('div', undefined, 'step-logs');
-    if (attempt.task) { append(panel, element('small', 'Agent task · ' + attempt.task.status + ' · ' + attempt.task.taskId, 'muted')); return panel; }
+    if (attempt.task) {
+      append(panel, element('small', 'Agent task · ' + attempt.task.status, 'muted'));
+      if (deviceId && /^[a-f0-9]{16}$/.test(deviceId) && /^[A-Za-z0-9_-]{1,128}$/.test(attempt.task.sessionId)) {
+        const link = element('a', 'Open agent task');
+        link.href = 'https://console.aglit.ai/employees/' + encodeURIComponent(deviceId) + '/chats/' + encodeURIComponent(attempt.task.sessionId);
+        link.target = '_blank'; link.rel = 'noopener noreferrer'; append(panel, link);
+      }
+    }
     if (attempt.logRef === null) { const button = element('button', 'View logs'); button.disabled = true; append(panel, button, element('small', 'Logs were not recorded for this attempt.', 'muted')); return panel; }
     let state = logs.get(key);
     if (!state) {
@@ -192,11 +199,11 @@ export function pipelineBrowser(pageRoutes: PipelinePageRoute[], management: typ
     const text = compact ? outcome : (step.agent ? 'Agent: ' + step.agent : 'Script: ' + step.script) + (attempt ? ' · Attempt ' + attempt.attempt + ' · ' + (attempt.exitCode === null ? 'Exit not recorded' : 'Exit ' + attempt.exitCode) : ' · Step attempts have not been reported.');
     const card = stageCard(name, status, text, current && attempt?.status === 'running');
     append(card, renderTargetMetadata(view, step.id));
-    if (attempt) append(card, renderLogs(attempt)); else if (!compact) append(card, element('small', 'Logs are unavailable until a command attempt is recorded.', 'muted'));
+    if (attempt) append(card, renderLogs(attempt, view.runnerId)); else if (!compact) append(card, element('small', 'Logs are unavailable until a command attempt is recorded.', 'muted'));
     const earlier = view.attempts.filter(value => value.runId === view.run?.id && value.stepId === step.id && value.id !== attempt?.id).sort((a, b) => b.attempt - a.attempt);
     if (earlier.length) {
       const key = view.run!.id + ':' + step.id, saved = element('details', undefined, 'workflow-detail'); saved.open = openSteps.has(key); saved.ontoggle = () => { if (saved.open) openSteps.add(key); else openSteps.delete(key); }; append(saved, element('summary', 'Earlier attempts (' + earlier.length + ')'));
-      for (const previous of earlier) { const row = stageCard('Attempt ' + previous.attempt, attemptStatus(previous), previous.exitCode === null ? 'Exit not recorded' : 'Exit ' + previous.exitCode); append(row, renderLogs(previous)); append(saved, row); }
+      for (const previous of earlier) { const row = stageCard('Attempt ' + previous.attempt, attemptStatus(previous), previous.exitCode === null ? 'Exit not recorded' : 'Exit ' + previous.exitCode); append(row, renderLogs(previous, view.runnerId)); append(saved, row); }
       append(card, saved);
     }
     return card;
@@ -310,7 +317,7 @@ export function pipelineBrowser(pageRoutes: PipelinePageRoute[], management: typ
             if (!attempts.length) append(content, stageCard(stepName(step), 'Not recorded', 'Script: ' + step.script + ' · No command attempt was recorded.'));
             for (const attempt of attempts) {
               const card = stageCard(stepName(step), attemptStatus(attempt), 'Script: ' + step.script + ' · Attempt ' + attempt.attempt + ' · ' + (attempt.exitCode === null ? 'Exit not recorded' : 'Exit ' + attempt.exitCode));
-              append(card, renderLogs(attempt)); append(content, card);
+              append(card, renderLogs(attempt, view.runnerId)); append(content, card);
             }
           }
           read.hidden = true;
