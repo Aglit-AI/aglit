@@ -89,7 +89,9 @@ const id = (value: string): string => {
 /** Classify the route before reading device claims or ambient remote cookies. */
 export const isRemoteRequest = (request: Request): boolean => {
   const url = new URL(request.url);
-  if (["pipelines.aglit.ai", "teams.aglit.ai"].includes(url.hostname.toLowerCase())) return false;
+  if (url.hostname.toLowerCase() === 'teams.aglit.ai') return false;
+  if (url.hostname.toLowerCase() === 'pipelines.aglit.ai' &&
+      !/^\/remote-access\/api\/(?:pipelines(?:\/|$)|auth$|session\/sync$)/.test(url.pathname)) return false;
   const safe = request.method === "GET" || request.method === "HEAD";
   return url.pathname === "/" ||
     /^\/(?:remote-access|employees|workspaces)(?:\/|$)/.test(url.pathname) ||
@@ -191,7 +193,7 @@ export const resolveRemoteRouteInputs = (
     headerDevice?.trim() ||
     null;
   const cookieDevice =
-    !explicitDevice && !isExplicitLogin
+    !explicitDevice && !isExplicitLogin && pathname !== "/remote-access/api/pipelines"
       ? cookies["aglit_chat_device_id"]?.trim() || null
       : null;
   if (cookieDevice) add(devices, cookieDevice);
