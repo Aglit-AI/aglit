@@ -28,7 +28,11 @@
     "src/original-*-launch-context.cjs",
     "src/original-*-launch-context.d.cts",
     "src/original-windows-launch-readiness.cjs",
-    "src/original-windows-launch-readiness.d.cts"
+    "src/original-windows-launch-readiness.d.cts",
+    "src/original-windows-handoff-*.cjs",
+    "src/original-windows-handoff-*.d.cts",
+    "src/original-windows-agle-receipt.cjs",
+    "src/original-windows-agle-receipt.d.cts"
   ],
   "scripts": {
     "build:managed-workspaces": "node scripts/workspaces.cjs build",
@@ -152,6 +156,16 @@
       "types": "./src/original-windows-launch-readiness.d.cts",
       "import": "./src/original-windows-launch-readiness.cjs",
       "require": "./src/original-windows-launch-readiness.cjs"
+    },
+    "./original-windows-handoff": {
+      "types": "./src/original-windows-handoff-receipt.d.cts",
+      "import": "./src/original-windows-handoff-receipt.cjs",
+      "require": "./src/original-windows-handoff-receipt.cjs"
+    },
+    "./original-windows-agle-handoff": {
+      "types": "./src/original-windows-agle-receipt.d.cts",
+      "import": "./src/original-windows-agle-receipt.cjs",
+      "require": "./src/original-windows-agle-receipt.cjs"
     }
   },
   "dependencies": {
