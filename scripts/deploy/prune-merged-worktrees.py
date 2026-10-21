@@ -912,6 +912,8 @@ def main():
     parser.add_argument("--controller-node", type=Path, help="Existing native Node for original new controller-source guards")
     parser.add_argument("--controller-sources-only", action="store_true",
                         help="Authenticated pre-admission event: inspect only the canonical managed controller source pool")
+    parser.add_argument("--capture-dependencies", action="store_true",
+                        help="Also inspect bounded original CLOSED capture dependency graphs; source/Git/cache stay")
     args = parser.parse_args()
     if args.controller_node and (not args.controller_node.is_absolute() or args.controller_node.resolve() != args.controller_node
             or not args.controller_node.is_file() or args.controller_node.is_symlink()):
@@ -963,6 +965,22 @@ def main():
             blocker = "native-reference-inventory-unavailable"
             blocker_detail = (error.detail if isinstance(error, ReferenceInventoryUnavailable)
                               else {"stage": "native-inventory", "category": "unavailable"})
+        if args.capture_dependencies and args.apply and not blocker:
+            try:
+                if not args.controller_node:
+                    raise RuntimeError("Original native capture collector Node required")
+                command = [str(args.controller_node), str(Path(__file__).with_name("package-cd-capture-dependencies.cjs")),
+                           "--inside", str(Path(pwd.getpwuid(os.getuid()).pw_dir) / ".aglit-ai/package-cd/config.json")]
+                result = subprocess.run(command, capture_output=True, text=True, timeout=240,
+                                        env={**os.environ, "PYTHONDONTWRITEBYTECODE": "1", "NODE_NO_WARNINGS": "1"})
+                if result.returncode or result.stderr or len(result.stdout) > 4 * 1024 * 1024:
+                    raise RuntimeError("Optional capture dependency pass deferred")
+                value = json.loads(result.stdout)
+                if value.get("kind") != "aglit-package-cd-capture-dependency-retention-v1":
+                    raise RuntimeError("Unknown capture dependency result")
+                print(json.dumps({"captureDependencyRetention": value}))
+            except (OSError, ValueError, RuntimeError, subprocess.TimeoutExpired) as error:
+                print(json.dumps({"captureDependencyRetention": {"state": "preserved", "reason": str(error)[:200]}}))
         # The shared fetch/native preflight must not consume the entire scan budget.
         deadline = time.monotonic() + args.budget_seconds
         records = []

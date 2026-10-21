@@ -277,8 +277,8 @@ function originalMaintenanceSelection({root,record}) {
       finally{for(const row of pair)fs.closeSync(row.fd);}
     }
     const flags=argv.slice(split+3),options=new Map();for(let i=0;i<flags.length;i++){
-      const k=flags[i];need(['--repo','--allowed-root','--apply','--fetch','--max-removals','--budget-seconds','--state-file','--controller-node'].includes(k),'Unknown original cleanup option');
-      const v=['--apply','--fetch'].includes(k)?true:flags[++i];need(v!==undefined&&(k==='--allowed-root'||!options.has(k)),'Ambiguous cleanup option');options.set(k,k==='--allowed-root'?[...(options.get(k)||[]),v]:v);
+      const k=flags[i];need(['--repo','--allowed-root','--apply','--fetch','--max-removals','--budget-seconds','--state-file','--controller-node','--capture-dependencies'].includes(k),'Unknown original cleanup option');
+      const v=['--apply','--fetch','--capture-dependencies'].includes(k)?true:flags[++i];need(v!==undefined&&(k==='--allowed-root'||!options.has(k)),'Ambiguous cleanup option');options.set(k,k==='--allowed-root'?[...(options.get(k)||[]),v]:v);
     }
     need(options.get('--repo')===record.repository&&options.get('--controller-node')===process.execPath&&options.get('--apply')===true&&options.get('--fetch')===true&&options.get('--allowed-root')?.includes(path.join(home,'.aglit-ai/package-cd/state/controllers/generations')),'Original source-only cleanup owner differs');
     need(Number.isInteger(Number(options.get('--max-removals')))&&Number(options.get('--max-removals'))>=1&&Number(options.get('--max-removals'))<=8&&Number(options.get('--budget-seconds'))>0&&Number(options.get('--budget-seconds'))<=120,'Bounded original cleanup limits required');
