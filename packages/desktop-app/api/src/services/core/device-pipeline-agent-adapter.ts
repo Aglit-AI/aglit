@@ -97,7 +97,7 @@ export function createDevicePipelineAgentAdapter(dependencies: DependencyContain
             history,hasProviderOwner:hasProviderInvocationOwnerForSession});
           if(activity.status!=='available'||activity.provider_owner_present!==false){status='running';}
           else if(detail.run.status!==run.state){status='running';}
-          else if (detail.run.chatSessionId) {
+          else if (typeof detail.run.chatSessionId === 'string') {
             // Read only this run's persisted session after its provider has closed.
             // The activity projection is deliberately short; retain the actual reply
             // separately so expanding a pipeline result does not fabricate a summary.
