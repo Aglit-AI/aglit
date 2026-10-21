@@ -8002,6 +8002,9 @@ async function initializeServices() {
         container.registerInstance('AutoUpdaterService', autoUpdaterService);
         // Managed/headless generations never create a product window. Updating
         // belongs to the runtime lifecycle; renderer attachment is independent.
+        const pipelineRuntime = await import('../api/src/services/core/device-pipeline-runtime');
+        pipelineRuntime.configureDevicePipelineInstalledRuntimeUpdater(autoUpdaterService.createPipelineControllerUpdateAdapter());
+        autoUpdaterService.setPipelineControllerActivationGuard(() => pipelineRuntime.prepareDevicePipelineInstalledPromotion());
         autoUpdaterService.enableAutoUpdater();
         console.log('✅ Auto-updater service initialized');
       }

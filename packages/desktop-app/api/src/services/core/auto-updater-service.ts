@@ -23,6 +23,11 @@ const UPDATE_INTERVAL_MS = 5 * 60 * 1000;
 
 type PublicDesktopRelease = Awaited<ReturnType<typeof publicDesktopRelease>>;
 type DesktopReleaseMetadata = PublicDesktopRelease['metadata'];
+export type PipelineControllerInstalledHandoff = {
+  receipt: {version:1;drainId:string;stateSha256:string;closedAt:string};
+  resume():Promise<void>;
+};
+export type PipelineControllerActivationGuard = () => Promise<PipelineControllerInstalledHandoff>;
 export interface UpdateInfo {
   version: string;
   releaseNotes?: string | Array<{ note: string | null }> | null;
@@ -69,6 +74,38 @@ export class AutoUpdaterService extends EventEmitter {
     this.autoUpdaterEnabled = app.isPackaged && process.env.NODE_ENV !== 'development' &&
       !app.getVersion().includes('-local.') && process.env.AGLIT_DISABLE_AUTO_UPDATER !== '1' &&
       (process.platform === 'darwin' && process.arch === 'arm64' || process.platform === 'win32' && process.arch === 'x64');
+  }
+
+  private pipelineControllerActivationGuard?: PipelineControllerActivationGuard;
+
+  /** Native-main composition only. This grants no renderer or remote operation. */
+  public setPipelineControllerActivationGuard(guard: PipelineControllerActivationGuard): void {
+    if (this.pipelineControllerActivationGuard) throw new Error('Pipeline activation guard is already installed.');
+    this.pipelineControllerActivationGuard = guard;
+  }
+
+  public createPipelineControllerUpdateAdapter() {
+    return {
+      current: () => ({version:app.getVersion(),sourceCommit:getDesktopBuildInfo()?.gitCommit}),
+      stage: async () => {
+        if (!this.autoUpdaterEnabled || !this.isSupervisedRuntimeUpdate() || !await this.isServingUpdaterOwner())
+          throw new Error('Original serving native supervisor is required for controller bootstrap adoption.');
+        await this.downloadUpdate();
+        const update = this.managedPublicUpdate;
+        if (!update) return null;
+        return {id:crypto.createHash('sha256').update(JSON.stringify(update.receipt)).digest('hex'),
+          version:update.receipt.version,sourceCommit:update.receipt.sourceCommit};
+      },
+      promote: async (candidate:{id:string;version:string;sourceCommit:string}) => {
+        const update=this.managedPublicUpdate;
+        if (!update || candidate.id!==crypto.createHash('sha256').update(JSON.stringify(update.receipt)).digest('hex') ||
+            candidate.version!==update.receipt.version || candidate.sourceCommit!==update.receipt.sourceCommit)
+          throw new Error('Staged signed controller package changed.');
+        await this.activatePublicUpdate();
+        if (this.managedPublicUpdate) throw new Error('Installed controller activation has not been verified.');
+        return {verified:true as const,version:candidate.version,sourceCommit:candidate.sourceCommit};
+      },
+    };
   }
 
   public setMainWindow(window: BrowserWindow): void { this.mainWindow = window; }
@@ -306,6 +343,12 @@ export class AutoUpdaterService extends EventEmitter {
         supervisor.generations?.[supervisor.activeGenerationId]?.pid !== process.pid) {
       throw new Error('Only the qualified serving runtime may initiate its replacement.');
     }
+    const controllerHandoff = await this.pipelineControllerActivationGuard?.();
+    if (controllerHandoff && (controllerHandoff.receipt.version!==1 ||
+        !/^[a-f0-9]{64}$/.test(controllerHandoff.receipt.stateSha256) ||
+        !Number.isFinite(Date.parse(controllerHandoff.receipt.closedAt))))
+      throw new Error('Confirmed pipeline worker closure is required for installed bootstrap activation.');
+    try {
     await record(true); this.managedPromotionSent = true;
     const updaterPolicy = supervisor.capabilities?.warmUpdaterPolicyVersion === 1
       ? { checksEnabled: true, automaticInstall: this.automaticInstallEnabled() } : undefined;
@@ -316,9 +359,15 @@ export class AutoUpdaterService extends EventEmitter {
         expectedActiveGenerationId: supervisor.activeGenerationId, completion: 'serving', publicUpdate: update,
         ...(updaterPolicy ? { updaterPolicy } : {}) }) });
     const body = await response.json();
-    if (response.status === 409 && body.error === 'automatic_update_busy') { await record(false); this.managedPromotionSent = false; return; }
+    if (response.status === 409 && body.error === 'automatic_update_busy') { await record(false); this.managedPromotionSent = false; await controllerHandoff?.resume(); return; }
     if (!response.ok || body.success !== true) throw new Error('Native activation is unconfirmed; original pending bytes are retained.');
     if (!await observe((await read()).supervisor)) throw new Error('Expected public update is not the active native runtime.');
+    } catch (error) {
+      // Only a positively unsent request may reopen the old worker. An ambiguous
+      // native promotion remains held for its real occurrence to be observed.
+      if (!this.managedPromotionSent) await controllerHandoff?.resume();
+      throw error;
+    }
   }
 
   private async tryAutomaticInstall(): Promise<void> {

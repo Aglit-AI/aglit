@@ -1,3 +1,4 @@
+import {parse as decodeYaml} from 'yaml';
 import {createDevicePipelineService, type DevicePipelineServiceOptions,type PipelineControllerHandoff} from './device-pipeline-service.cjs';
 import {parseCustomerHostPipelineExchangeInput,parseCustomerHostPipelineOwner,parseCustomerHostPipelineObservation} from '../../host-setup-shared/src/contracts/customer-host-pipeline-exchange';
 import {createControllerPeer} from './pipeline-controller-peer.cjs';
@@ -14,7 +15,7 @@ const peer=createControllerPeer({endpoint:process,channel,dispatch:async(method:
   if(initialized||args.length!==1)throw Error('Controller already initialized');
   const options=args[0] as DevicePipelineServiceOptions;
   if(!options||typeof options.stateRoot!=='string')throw Error('Exact pipeline state root required');
-  service=createDevicePipelineService({...options,
+  service=createDevicePipelineService({...options,decodeYaml,
    onError:()=>{try{void Promise.resolve(options.onError?.('Pipeline controller operation could not be confirmed.')).catch(()=>{});}catch{}},
    hostProtocol:{
    parseInput:parseCustomerHostPipelineExchangeInput,
@@ -24,16 +25,20 @@ const peer=createControllerPeer({endpoint:process,channel,dispatch:async(method:
   initialized=true;
   return await service.getControllerStateRevision();
  }
- if(!service||!initialized)throw Error('Controller not initialized');
+ if(method==='abortUnactivated'){
+  if(activated)throw Error('Activated controller cannot use unstarted abort');
+  await service?.close();closed=true;
+  return {neverActivated:true,leaseClosed:true};
+ }
  if(method==='activate'){
-  if(activated||closed||args.length!==1)throw Error('Controller activation refused');
+  if(!service||!initialized||activated||closed||args.length!==1)throw Error('Controller activation refused');
   const receipt=args[0];
   if(receipt){
    const value=receipt as PipelineControllerHandoff;
    if(value.version!==1||typeof value.drainId!=='string'||!/^[a-f0-9]{64}$/.test(value.stateSha256)||!Number.isFinite(Date.parse(value.closedAt)))throw Error('Exact controller handoff receipt required');
    await service.resumeControllerAfterHandoff(value);
   }
-  const revision=await service.getControllerStateRevision();service.start();activated=true;return revision;
+  const revision=await service.getControllerStateRevision();activated=true;service.start();return revision;
  }
  if(method==='shutdown'){
   if(!closed)throw Error('Unclosed controller cannot exit');
@@ -43,6 +48,7 @@ const peer=createControllerPeer({endpoint:process,channel,dispatch:async(method:
   setImmediate(finish);
   return {closed:true};
  }
+ if(!service||!initialized)throw Error('Controller not initialized');
  if(!methods.includes(method)||closed)throw Error('Controller method unavailable');
  const result=await (service[method as keyof typeof service] as (...values:unknown[])=>unknown)(...args);
  if(method==='closeControllerForHandoff'){

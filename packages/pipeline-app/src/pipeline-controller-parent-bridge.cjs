@@ -11,6 +11,14 @@ function readPrivate(file){
  * policy leases and TaskService/remote adapters, never grants from child IDs. */
 function createControllerParentBridge(options){
  const handles=new Map(),contexts=new Map(),references=new Map(),proofs=new Map(),supervisors=new Map();
+ const proofRoot=path.join(path.resolve(options.stateRoot),'controller-parent-transfers');
+ fs.mkdirSync(proofRoot,{recursive:true,mode:0o700});
+ function retainProof(proof){
+  const file=path.join(proofRoot,proof.ownersSha256+'.json'),temporary=file+'.'+crypto.randomUUID()+'.tmp';
+  fs.writeFileSync(temporary,JSON.stringify(proof),{flag:'wx',mode:0o600});fs.renameSync(temporary,file);
+  const records=fs.readdirSync(proofRoot).filter(name=>/^[a-f0-9]{64}\.json$/.test(name));
+  for(const name of records.slice(0,Math.max(0,records.length-32)))if(name!==path.basename(file))fs.unlinkSync(path.join(proofRoot,name));
+ }
  let operations=0;
  const invoke=async(callback,...args)=>{operations++;try{return await callback(...args);}finally{operations--;}};
  const immutableAuthorization=value=>Object.fromEntries(Object.entries(value).filter(([key])=>key!=='revokedAt'));
@@ -18,10 +26,10 @@ function createControllerParentBridge(options){
  function bind(handle,key){
   return {...handle,parentCustodyReference:references.get(key),
    ...(typeof handle.revalidate==='function'?{revalidate:()=>invoke(handle.revalidate)}:{}),
-   close:()=>{
+   close:async()=>{
     const current=handles.get(key);if(!current)return;
     // Close the real parent lease before dropping the immutable custody binding.
-    current.close?.();handles.delete(key);contexts.delete(key);references.delete(key);
+    await current.close?.();handles.delete(key);contexts.delete(key);references.delete(key);
    }};
  }
  const workerOptions={...options};
@@ -30,7 +38,7 @@ function createControllerParentBridge(options){
   if(held)return bind(held,key);
   const decision=await invoke(options.externalAdmissionPolicy,context);
   if(!decision?.allowed)return decision;
-  if(handles.size>=512){decision.close?.();throw Error('Parent native custody capacity exceeded');}
+  if(handles.size>=512){await decision.close?.();throw Error('Parent native custody capacity exceeded');}
   handles.set(key,decision);contexts.set(key,clone(context));references.set(key,crypto.randomUUID());return bind(decision,key);
  };
  async function observe(owner){
@@ -83,10 +91,11 @@ function createControllerParentBridge(options){
   if(input.phase==='prepare'){
    const proof={ownersSha256:input.ownersSha256,proofSha256:hash({ownersSha256:input.ownersSha256,observations,nonce:crypto.randomUUID()})};
    if(proofs.size>=32)proofs.delete(proofs.keys().next().value);
-   proofs.set(input.ownersSha256,proof);return proof;
+   proofs.set(input.ownersSha256,proof);retainProof(proof);return proof;
   }
-  const proof=proofs.get(input.ownersSha256);
-  if(!proof)throw Error('Same canonical parent ownership transfer proof unavailable');
+  let proof=proofs.get(input.ownersSha256);
+  if(!proof){try{proof=readPrivate(path.join(proofRoot,input.ownersSha256+'.json'));}catch{}}
+  if(!proof||proof.ownersSha256!==input.ownersSha256||!/^[a-f0-9]{64}$/.test(proof.proofSha256))throw Error('Same canonical parent ownership transfer proof unavailable');
   const custodyHandles=[];
   for(const owner of input.owners){
    if(owner.kind!=='external')continue;
