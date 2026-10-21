@@ -382,11 +382,11 @@ function pipelineInputGraph(config,control,controls,unknownReaders,localContext)
 }
 function pipelinePlanningAppScope(job,config,control,controls,references,context){
  // This contract is intentionally component-specific. It does not declare an
- // unfinished publisher closed or allow archive/ZIP retirement.
- if(!context?.allocation||!finiteInputComponent(context.allocation,context.component))return false;
+ // unfinished publisher closed. Archives require their separately certified role.
+ if(!context?.allocation||!(finiteInputComponent(context.allocation,context.component)||packageArchiveComponent(context.allocation,context.component)))return false;
  const mode=['build','resource-release'].includes(job.action)?'listen-builds':['canary','promote','reconcile'].includes(job.action)?'commands':null;
  if(!mode||job.resourceId!==undefined&&!PIPELINE_RESOURCES.includes(job.resourceId))return false;
- const qualified=controls.find(c=>c.verifiedFiniteReaderRole==='pipeline-runner'&&c.mode===mode&&c.entrypointSha256==='d7a753b9e949522b55764968e0da819f47d467757247bb641ebcfacbd339f270'&&c.configurationPath===control.path&&c.configurationSha256===control.sha256&&c.candidateInputScopeDisjoint===true);
+ const qualified=controls.find(c=>c.verifiedFiniteReaderRole==='pipeline-runner'&&c.mode===mode&&c.entrypointSha256==='d7a753b9e949522b55764968e0da819f47d467757247bb641ebcfacbd339f270'&&c.configurationPath===control.path&&c.configurationSha256===control.sha256&&c.candidateInputScopeDisjoint===true&&(!packageArchiveComponent(context.allocation,context.component)||c.archiveCandidateOnly===true&&c.archiveInputScope==='canonical-and-explicit-inputs-v1'));
  if(!qualified)return false;
  // The reviewed e4 fresh workers hard-set build outputs/work-dir to their
  // canonical lane; resource resume resolves its typed graph owner in jobs.
@@ -395,7 +395,7 @@ function pipelinePlanningAppScope(job,config,control,controls,references,context
  const {artifactRoot}=require('./pipeline-build-workspace.cjs'),pool=artifactRoot(config),state=exactPath(config.stateDirectory),scopes=[...finitePipelineScopes(config,context.home,sourceRoot(qualified.path)),path.join(pool,'cache')];
  if(config.operatorConfigRoot!==undefined)scopes.push(exactPath(config.operatorConfigRoot));
  admitFiniteScopeRoutes(scopes,controls);const disjoint=fixedScope(scopes,context.component,{...control,authorityKind:'verified-pipeline-action-input-envelope'},references);
- controls.push({path:control.path,pipelineActionScope:{jobId:job.id,action:job.action,resourceId:job.resourceId??null,sourceSha:job.sha??null,sourceEntrypointSha256:qualified.entrypointSha256,sourceClosureSha256:qualified.sourceClosureSha256,expandedAppOnly:!controllerSourceContexts.has(context.allocation),...(controllerSourceContexts.has(context.allocation)?{controllerSourceOnly:true}:{}),custodyClosureClaim:false,candidateInputScopeDisjoint:disjoint}});
+ controls.push({path:control.path,pipelineActionScope:{jobId:job.id,action:job.action,resourceId:job.resourceId??null,sourceSha:job.sha??null,sourceEntrypointSha256:qualified.entrypointSha256,sourceClosureSha256:qualified.sourceClosureSha256,expandedAppOnly:!controllerSourceContexts.has(context.allocation)&&!packageArchiveComponent(context.allocation,context.component),...(controllerSourceContexts.has(context.allocation)?{controllerSourceOnly:true}:{}),...(packageArchiveComponent(context.allocation,context.component)?{archiveOnly:true,explicitDeltaInputsStillRequired:true}:{}),custodyClosureClaim:false,candidateInputScopeDisjoint:disjoint}});
  return disjoint;
 }
 
@@ -538,6 +538,18 @@ function finiteInputComponent(context,component){
  const admitted=controllerSourceContexts.get(context);
  return expandedAppComponent(context,component)||Boolean(admitted&&admitted.component.id===component.id&&admitted.component.path===component.path);
 }
+// Only original sealed normal-package ZIP/DMG file roles may use an
+// archive certificate. No Host directory, VM bundle or sidecar is included.
+function packageArchiveComponent(a,c){
+ if(a?.kind!=='aglit-normal-package-output-allocation-v1'||a.version!==1||a.platform!=='mac'||!['desktop-app','host-app'].includes(a.packageName)||!UUID.test(a.id||'')||!UUID.test(a.outputSuffix||'')||typeof a.artifactRoot!=='string'||!path.isAbsolute(a.artifactRoot)||path.normalize(a.artifactRoot)!==a.artifactRoot||!a.outputs)return false;
+ const name=path.basename(c.path),suffix=path.extname(name);
+ return ['.zip','.dmg'].includes(suffix)&&name.length<=255&&!name.startsWith('.')&&a.parent===path.join(a.artifactRoot,'native-packages')&&a.payloadRoot===path.join(a.parent,'github-build-'+a.outputSuffix)&&a.outputs.outputDirectory===path.join(a.payloadRoot,'artifacts')&&path.dirname(c.path)===a.outputs.outputDirectory&&c.id===hash('artifacts/'+name);
+}
+function certifiedArchiveInputRole(profile,a,c){return packageArchiveComponent(a,c)&&profile?.archiveInputScope==='canonical-and-explicit-inputs-v1';}
+function finiteComponentClaims(a,c){return controllerSourceContexts.has(a)?{expandedAppCandidateOnly:false,controllerSourceOnly:true}:packageArchiveComponent(a,c)?{expandedAppCandidateOnly:false,archiveCandidateOnly:true,archiveInputScope:'canonical-and-explicit-inputs-v1',explicitDeltaInputsStillRequired:true}:{expandedAppCandidateOnly:true};}
+function normalMacArchiveTarget(target){
+ return (target.buildScript??'build')==='build'&&['all','inputs'].includes(target.rootScriptScope??'all')&&Array.isArray(target.stages)&&target.stages.length>0&&target.stages.length<=4&&new Set(target.stages).size===target.stages.length&&target.stages.every(v=>['canary','verify-canary','default','verify-production'].includes(v));
+}
 function controllerSourceControls(config,control,controls,references){
  const pool=path.join(exactPath(config.stateDirectory),'controllers');
  const scopes=[path.join(config.stateDirectory,'runner-lock.sqlite'),path.join(config.stateDirectory,'build-current.sqlite'),path.join(config.stateDirectory,'package-dispatch/journal.sqlite'),path.join(pool,'launcher.sqlite')];
@@ -587,15 +599,15 @@ function projectNativeRecoveryRole(root,profile,config,controls,references,base)
  }finally{fs.closeSync(fd);}
 }
 function finiteProxyRole(row,home,component,allocation,controls,references,owners=[]){
- if(!finiteInputComponent(allocation,component)||row.invocationRole?.kind!=='pipeline-private-proxy')return false;
+ if(!(finiteInputComponent(allocation,component)||packageArchiveComponent(allocation,component))||row.invocationRole?.kind!=='pipeline-private-proxy')return false;
  try{
-  const root=sourceRoot(row.source),entry=readControl(row.source,controls,{json:false,maximum:2*1024**2}),profile=readerPolicy.proxy.find(p=>p.files[path.relative(root,row.source)]===entry.control.sha256);need(profile,'Unknown native proxy source role');let owner;
+  const root=sourceRoot(row.source),entry=readControl(row.source,controls,{json:false,maximum:2*1024**2}),profile=readerPolicy.proxy.find(p=>p.files[path.relative(root,row.source)]===entry.control.sha256);need(profile,'Unknown native proxy source role');need(finiteInputComponent(allocation,component)||certifiedArchiveInputRole(profile,allocation,component),'Proxy archive input envelope is not certified');let owner;
   if(row.pid!==undefined){owner=owners.find(o=>o.pid===row.pid);need(owner&&owner.ppid===row.ppid,'Original native proxy occurrence required');nativeInvocationUnchanged(row,owner);}
   const c=readControl(exactPath(row.configPath),controls),config=c.value,selectors=row.environmentSelectors;strictKeys(selectors,['AGLIT_RELEASE_DIR','AGLIT_DEPLOY_WORK_DIR','AGLIT_PIPELINE_NATIVE_RECOVERY_SOURCE','AGLIT_REMOTE_ACCESS_SOURCE_DIST_DIR','AGLIT_REMOTE_ACCESS_DIST_DIR','AGLIT_PIPELINE_RUNNER_CONFIG']);need(Object.values(selectors).every(v=>v===null||typeof v==='string'&&v.length<=4096&&!/[\x00-\x1f\x7f]/.test(v)),'Unknown native proxy path selector');
   need((selectors.AGLIT_PIPELINE_RUNNER_CONFIG||path.join(home,'.aglit-ai/pipeline/config.json'))===row.configPath,'Actual proxy config selector differs from original registration');const registration=row.selectedRegistration;need(registration&&registration.label==='ai.aglit.pipeline.proxy'&&typeof registration.registered==='boolean','Original proxy registration required');if(registration.pid!==null)need(owners.some(o=>o.pid===registration.pid&&lifecycle.sameOccurrence(o,lifecycle.occurrence(o.pid))),'Original proxy registration/owner differs');verifyFiniteSource(root,profile,controls,owners);const scopes=finitePipelineScopes(config,home,root);for(const key of ['AGLIT_RELEASE_DIR','AGLIT_DEPLOY_WORK_DIR','AGLIT_REMOTE_ACCESS_SOURCE_DIST_DIR','AGLIT_REMOTE_ACCESS_DIST_DIR','AGLIT_PIPELINE_RUNNER_CONFIG']){const value=selectors[key],useTrim=key.startsWith('AGLIT_REMOTE_ACCESS_');if(value!==null&&(useTrim?value.trim():value)!=='')scopes.push(exactPath(useTrim?value.trim():value));}
   const recovery=selectors.AGLIT_PIPELINE_NATIVE_RECOVERY_SOURCE;need(recovery===null||recovery===''||recovery===root,'Unreviewed dynamically selected native recovery source');if(recovery===root)projectNativeRecoveryRole(root,profile,config,controls,references,c.control);
   admitFiniteScopeRoutes(scopes,controls);const disjoint=fixedScope(scopes,component,{...c.control,authorityKind:'verified-native-proxy-public-api-input-role'},references);if(owner)nativeInvocationUnchanged(row,owner);
-  controls.push({path:row.source,verifiedFiniteReaderRole:'pipeline-private-proxy',sourceClosureSha256:hash(JSON.stringify(profile)),entrypointSha256:entry.control.sha256,configurationPath:row.configPath,configurationSha256:c.control.sha256,environmentSelectors:selectors,actualOccurrences:owners,loadedCurrentConfigClaim:false,originalRecoveryJobSourceGuard:recovery===root,expandedAppCandidateOnly:!controllerSourceContexts.has(allocation),...(controllerSourceContexts.has(allocation)?{controllerSourceOnly:true}:{}),candidateInputScopeDisjoint:disjoint});return disjoint;
+  controls.push({path:row.source,verifiedFiniteReaderRole:'pipeline-private-proxy',sourceClosureSha256:hash(JSON.stringify(profile)),entrypointSha256:entry.control.sha256,configurationPath:row.configPath,configurationSha256:c.control.sha256,environmentSelectors:selectors,actualOccurrences:owners,loadedCurrentConfigClaim:false,originalRecoveryJobSourceGuard:recovery===root,...finiteComponentClaims(allocation,component),candidateInputScopeDisjoint:disjoint});return disjoint;
  }catch(error){controls.push({path:row.source,finiteReaderRoleUnqualified:true,role:'pipeline-private-proxy',reason:String(error.message).slice(0,180)});return false;}
 }
 
@@ -613,12 +625,12 @@ function refreshFiniteRunner(row,home,allocation,controls){
 }
 
 function finiteReaderRole(row,home,component,allocation,controls,references,owners=[]){
- if(!finiteInputComponent(allocation,component)||!['pipeline-runner','pipeline-device-service'].includes(row.invocationRole?.kind))return false;
+ if(!(finiteInputComponent(allocation,component)||packageArchiveComponent(allocation,component))||!['pipeline-runner','pipeline-device-service'].includes(row.invocationRole?.kind))return false;
  let role=row.invocationRole;
  try{
   if(role.kind==='pipeline-runner'&&(row.pid!==undefined&&!owners.some(o=>o.pid===row.pid)||row.pid===undefined&&row.selectedRegistration?.pid!==null&&!owners.some(o=>o.pid===row.selectedRegistration?.pid))){const refreshed=refreshFiniteRunner(row,home,allocation,controls);row=refreshed.row;owners=refreshed.owners;role=row.invocationRole;}
   const root=sourceRoot(row.source),entry=readControl(row.source,controls,{json:false,maximum:2*1024**2}),relative=path.relative(root,row.source),profiles=role.kind==='pipeline-runner'?readerPolicy.runner:readerPolicy.service;
-  const profile=profiles.find(p=>p.files[relative]===entry.control.sha256&&(!p.modes||p.modes.includes(role.mode)));need(profile,'Unreviewed finite reader source/mode');
+  const profile=profiles.find(p=>p.files[relative]===entry.control.sha256&&(!p.modes||p.modes.includes(role.mode)));need(profile,'Unreviewed finite reader source/mode');need(finiteInputComponent(allocation,component)||certifiedArchiveInputRole(profile,allocation,component),'Finite archive input envelope is not certified');
   let owner;if(row.pid!==undefined){owner=owners.find(o=>o.pid===row.pid);need(owner&&owner.ppid===row.ppid,'Original finite reader occurrence required');nativeInvocationUnchanged(row,owner);}if(role.kind==='pipeline-runner'&&row.pid===undefined){const registration=row.selectedRegistration;need(registration&&registration.registered===true&&controls.some(c=>c.selectedNativeInventory?.completeAllUserPsEnumeration===true&&c.selectedNativeInventory.unknownNativeRows===0),'Complete original future-runner native/registration inspection required');if(registration.pid!==null)need(owners.some(o=>o.pid===registration.pid&&lifecycle.sameOccurrence(o,lifecycle.occurrence(o.pid))),'Registered runner owner not bound to current occurrence');else if(!owners.length)need(['spawn scheduled','not running'].includes(registration.state),'Original installed future runner idle state unavailable');}
   const config=readControl(exactPath(row.configPath),controls),v=config.value;need(typeof v.repo==='string'&&typeof v.stateDirectory==='string','Original finite reader config required');
   verifyFiniteSource(root,profile,controls,owners);
@@ -629,7 +641,7 @@ function finiteReaderRole(row,home,component,allocation,controls,references,owne
   }
   const scopes=finitePipelineScopes(v,home,root);admitFiniteScopeRoutes(scopes,controls);const disjoint=fixedScope(scopes,component,{...config.control,authorityKind:'verified-finite-pipeline-reader'},references);
   if(owner)nativeInvocationUnchanged(row,owner);
-  controls.push({path:row.source,verifiedFiniteReaderRole:role.kind,mode:role.mode??null,sourceClosureSha256:hash(JSON.stringify(profile)),entrypointSha256:entry.control.sha256,configurationPath:row.configPath,configurationSha256:config.control.sha256,actualOccurrences:owners,configuredFutureSourceOnly:owners.length===0,selectedRegistration:row.selectedRegistration??null,loadedCurrentConfigClaim:false,freshPayloadChildrenReloadConfig:role.kind==='pipeline-runner',expandedAppCandidateOnly:!controllerSourceContexts.has(allocation),...(controllerSourceContexts.has(allocation)?{controllerSourceOnly:true}:{}),candidateInputScopeDisjoint:disjoint});
+  controls.push({path:row.source,verifiedFiniteReaderRole:role.kind,mode:role.mode??null,sourceClosureSha256:hash(JSON.stringify(profile)),entrypointSha256:entry.control.sha256,configurationPath:row.configPath,configurationSha256:config.control.sha256,actualOccurrences:owners,configuredFutureSourceOnly:owners.length===0,selectedRegistration:row.selectedRegistration??null,loadedCurrentConfigClaim:false,freshPayloadChildrenReloadConfig:role.kind==='pipeline-runner',...finiteComponentClaims(allocation,component),candidateInputScopeDisjoint:disjoint});
   return disjoint;
  }catch(error){
   if(role.kind==='pipeline-runner'&&/occurrence|required|Registered runner owner|Selected native invocation/.test(String(error.message))&&(controls.budget.runnerRefreshes??0)<2){try{const refreshed=refreshFiniteRunner(row,home,allocation,controls);return finiteReaderRole(refreshed.row,home,component,allocation,controls,references,refreshed.owners);}catch{}}
@@ -687,19 +699,19 @@ function inspectSourceReaders(root,adoption,controls,unknownReaders,owners=[],pl
 // The reviewed parent loads its literal module closure. Payload readers are
 // fresh children whose current first-byte contracts stay independently checked.
 function packageCdFiniteDelegation(row,home,allocation,component,controls,references,adoption,owners=[]){
- if(!expandedAppComponent(allocation,component)||!['package-cd-finite-delegation','package-cd-finite-relay'].includes(row.invocationRole?.kind)||row.pid===undefined)return false;
+ if(!(expandedAppComponent(allocation,component)||packageArchiveComponent(allocation,component))||!['package-cd-finite-delegation','package-cd-finite-relay'].includes(row.invocationRole?.kind)||row.pid===undefined)return false;
  try{
   const root=sourceRoot(row.source),role=row.invocationRole,owner=owners.find(v=>v.pid===row.pid);strictKeys(role,['kind','configPath','targetId','packageWorker','reservationId'],role.kind==='package-cd-finite-relay'?['wrapperPath','stopFile','nodePath']:[]);need(owner&&owner.ppid===row.ppid,'Original finite PackageCD owner required');nativeInvocationUnchanged(row,owner);
   need(row.basename==='package-cd.cjs'&&role.configPath===path.join(home,'.aglit-ai/package-cd/config.json')&&/^[a-z0-9][a-z0-9-]{0,63}$/.test(role.targetId),'Original finite PackageCD invocation required');
-  const entry=readControl(row.source,controls,{json:false,maximum:2*1024**2}),profile=readerPolicy.packageCdFinite?.find(p=>p.files['packages/pipeline-app/scripts/package-cd.cjs']===entry.control.sha256);need(profile&&equal(profile.dynamicImportEdges,[]),'Unreviewed PackageCD loaded module closure');
+  const entry=readControl(row.source,controls,{json:false,maximum:2*1024**2}),profile=readerPolicy.packageCdFinite?.find(p=>p.files['packages/pipeline-app/scripts/package-cd.cjs']===entry.control.sha256);need(profile&&equal(profile.dynamicImportEdges,[]),'Unreviewed PackageCD loaded module closure');need(expandedAppComponent(allocation,component)||certifiedArchiveInputRole(profile,allocation,component),'PackageCD archive input envelope is not certified');
   const relay=role.kind==='package-cd-finite-relay';need(row.nativeScriptTokenIndex===(relay?8:1),'Actual PackageCD invocation token differs');
   if(relay){need(role.wrapperPath===path.join(root,'scripts/deploy/with-heavy-deploy-lease.js')&&object(row.readerEnvironmentPresence)&&equal(Object.keys(row.readerEnvironmentPresence),['AGLIT_PACKAGE_OUTPUT_OPERATION'])&&row.readerEnvironmentPresence.AGLIT_PACKAGE_OUTPUT_OPERATION===false,'Relay conditional package-output reader remains unknown');for(const [relative,digest]of Object.entries(profile.relayFiles)){const c=sourceDigest(path.join(root,relative),digest,controls);need(sourcePredatesOccurrence(c.control,owner),'Relay loaded source changed after native start');}for(const p of [role.stopFile,role.nodePath])exactPath(p);}
   for(const [relative,digest]of Object.entries(profile.files)){const c=sourceDigest(path.join(root,relative),digest,controls);if(!relay)need(sourcePredatesOccurrence(c.control,owner),'PackageCD loaded module changed after native start');}
   const config=readControl(role.configPath,controls),p=projectKnownAuthority('package-cd-config',config.value,{...config.control,cdCapturedProjected:true});need(p.complete,'Original finite PackageCD config required');need(relay||sourcePredatesOccurrence(config.control,owner),'PackageCD loaded configuration changed after native start');
-  const targets=config.value.targets.filter(t=>(!t.platform||t.platform==='darwin')&&t.id===role.targetId);need(targets.length===1&&['packages/desktop-app','packages/host-app'].includes(targets[0].package),'Exact finite Mac package target required');if(role.packageWorker!==null)need(role.packageWorker===path.posix.basename(targets[0].package)&&role.reservationId===null,'Finite PackageCD worker target differs');else need(role.reservationId===null||UUID.test(role.reservationId),'Original finite reservation differs');
+  const targets=config.value.targets.filter(t=>(!t.platform||t.platform==='darwin')&&t.id===role.targetId);need(targets.length===1&&['packages/desktop-app','packages/host-app'].includes(targets[0].package),'Exact finite Mac package target required');if(packageArchiveComponent(allocation,component))need(normalMacArchiveTarget(targets[0]),'Custom PackageCD scripts/stages require their own archive input contract');if(role.packageWorker!==null)need(role.packageWorker===path.posix.basename(targets[0].package)&&role.reservationId===null,'Finite PackageCD worker target differs');else need(role.reservationId===null||UUID.test(role.reservationId),'Original finite reservation differs');
   const scopes=[root,role.configPath,exactPath(config.value.stateDirectory),...targets.map(t=>exactPath(t.directory))];if(relay)scopes.push(role.stopFile,role.nodePath);admitFiniteScopeRoutes(scopes,controls);const disjoint=fixedScope(scopes,component,{...config.control,authorityKind:'verified-finite-package-cd-parent'},references);
   const future=[];inspectSourceReaders(root,adoption,controls,future,[],allocation.platform);need(!future.length,'Future PackageCD consumer source contract is unreviewed');nativeInvocationUnchanged(row,owner);
-  controls.push({path:row.source,verifiedFiniteReaderRole:role.kind,sourceClosureSha256:hash(JSON.stringify(profile)),actualOccurrence:owner,configurationSha256:config.control.sha256,targetId:role.targetId,packageWorker:role.packageWorker,reservationId:role.reservationId,loadedParentOnly:!relay,packageCdLoadedByRelay:false,futureConsumerLoadedByParent:false,expandedAppCandidateOnly:true,candidateInputScopeDisjoint:disjoint});return disjoint;
+  controls.push({path:row.source,verifiedFiniteReaderRole:role.kind,sourceClosureSha256:hash(JSON.stringify(profile)),actualOccurrence:owner,configurationSha256:config.control.sha256,targetId:role.targetId,packageWorker:role.packageWorker,reservationId:role.reservationId,loadedParentOnly:!relay,packageCdLoadedByRelay:false,futureConsumerLoadedByParent:false,...finiteComponentClaims(allocation,component),candidateInputScopeDisjoint:disjoint});return disjoint;
  }catch(error){controls.push({path:row.source,finiteReaderRoleUnqualified:true,role:row.invocationRole.kind,reason:String(error.message).slice(0,180)});return false;}
 }
 
