@@ -193,6 +193,12 @@ hash. An unrelated edit elsewhere in the source file does not disable the same
 unchanged expression; changing the expression does. This permits ordinary CD
 without approving an entire source file or compiled member.
 
+The exact Windows `runtime-generation-supervisor.js` member also carries the two
+existing Pipeline controller repository roles. The retained 5.0.14180 rejection
+matched their unchanged authored expressions and complete frozen compiled
+contexts. The proof keeps its original token intervals, including the 14-byte
+token inside a 16-byte finding; it adds no literal, domain or broader member rule.
+
 The source envelope carries fifteen named source blobs and the lock. Only each
 original proven finding interval is masked; the complete original member is
 still hashed and every remaining ASCII, encoded and ASAR view is inspected.
@@ -387,8 +393,42 @@ Public Desktop builds replace the original employee handoff, remote evidence and
 physical-capacity modules with closed unavailable boundaries. Generic authorized
 pipelines retain their ordinary local disk reserve. The original repository
 remains denied, and original physical-host capacity requests reject; a public
-installer cannot retire or assume the existing source runner. Source builds keep
-the original modules. The fixed Pipeline manifest repository SSH expression is
+installer cannot retire or assume the existing source runner. On original Agle,
+only the installed private RSA key matching the fixed public SPKI pin may prepare
+the existing fixed monorepo controller source. After native serving qualification,
+the parent may load original custody/evidence/context callbacks from that exact
+helper-created private source generation. It verifies and holds the complete
+controller manifest and rechecks the full original registration in private code;
+the public unavailable fence remains in force until this succeeds. The parent
+retains those callbacks and file custody across independent worker updates and
+closes them only after the runtime closes. No registry or employee route is added
+to public bundles, and loading private callbacks does not retire any launcher,
+change a gate, certify adoption or start a release. Source builds keep the original
+modules. The fixed Pipeline manifest repository SSH expression is
 classified only from its exact immutable source expression, complete quoted URL
 and named packaged members; employee addresses and private hostnames remain
 rejected. Native packaging and full release inspection must still run.
+
+## Mac Remote Access connector
+
+Mac Desktop explicitly copies `cloudflared` to its unpacked executable path;
+the dependency collector can otherwise leave only the package directory. The
+ARM64 build hook and copied-resource check require the exact pinned official
+2025.8.1 executable before signing. Independent release inspection rejects a
+missing or non-executable connector before the expensive content scan.
+
+`public-cloudflared-macos-provenance.json` binds the official GitHub asset
+(`284833688`, 19,377,433 compressed bytes, SHA-256 `2802da687e731e35bbf0edc86645ae6618135f0334c488dd7e0366c7f59ab1ed`)
+and its sole `cloudflared` member (39,528,688 bytes, SHA-256
+`8d8a7a2c0114ae357919aeaf6f937244059202590d4f5e5f2c98bc10750c9344`).
+The release-note checksum describes the executable; the asset API digest describes
+the compressed tarball. These were independently compared with the downloaded
+[official release](https://github.com/cloudflare/cloudflared/releases/tag/2025.8.1).
+
+Only this exact member/path receives vendor-byte admission. A changed signed
+executable must retain its independently reproduced Mach-O code prefix; final
+signature bytes remain scanned. When original signature padding is needed, its
+download is bounded and both the entire official tarball and member are verified
+before using it. Windows' closed inspector does not load these Mac-only inputs.
+This does not grant original-runner custody or waive managed admission, signing,
+controller handoff, gates, or encrypted device acceptance.

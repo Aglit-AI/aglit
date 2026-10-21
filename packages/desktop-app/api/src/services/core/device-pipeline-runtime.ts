@@ -1,7 +1,7 @@
 import path from 'node:path';
 import os from 'node:os';
 import type { createDevicePipelineService } from '@aglit-ai/pipeline-app/device-service';
-import { createLegacyPipelineCustody, isOriginalRepository, originalControllerSourceDirectory } from '@aglit-ai/pipeline-app/legacy-custody';
+import { createLegacyPipelineCustody, isOriginalRepository, originalControllerSourceDirectory, requiresPrivateSourceParent } from '@aglit-ai/pipeline-app/legacy-custody';
 import { getLocalSessionDeviceId } from '../chat/session-config-utils';
 import { createDevicePipelineAgentAdapter } from './device-pipeline-agent-adapter';
 import { createNativePipelineExecutionAdapter } from './native-pipeline-execution-adapter';
@@ -13,6 +13,7 @@ import { createControllerSupervisor } from '@aglit-ai/pipeline-app/controller-su
 import { createControllerSourcePreparer } from '@aglit-ai/pipeline-app/controller-source';
 import { createAutomaticControllerAdoption, type InstalledControllerUpdater } from '@aglit-ai/pipeline-app/controller-adoption';
 import { getInstalledControllerCandidate, holdControllerGenerationFiles } from './pipeline-controller-installed';
+import { loadPrivatePipelineParent } from './pipeline-controller-private-parent';
 
 type Service = ReturnType<typeof createDevicePipelineService>;
 type HostProtocol = NonNullable<NonNullable<Parameters<typeof createDevicePipelineService>[0]>['hostProtocol']>;
@@ -47,6 +48,7 @@ export function configureDevicePipelineHostProtocol(protocol: HostProtocol): voi
 }
 let runtime: Service | undefined;
 let custody: ReturnType<typeof createLegacyPipelineCustody> | undefined;
+let privateParent: Awaited<ReturnType<typeof loadPrivatePipelineParent>> | undefined;
 let closing: Promise<void> | undefined;
 let stopped = false;
 let startRetry: ReturnType<typeof setTimeout> | undefined;
@@ -181,10 +183,11 @@ export function getDevicePipelineRuntime(): Service {
   if (runtime) return runtime;
   const evidence = createLegacyPipelineRemoteEvidenceReader();
   legacyEvidence = evidence;
-  const fence = createLegacyPipelineCustody({
+  let fence = createLegacyPipelineCustody({
     deviceId: getLocalSessionDeviceId(),
     readRemoteEvidence: input => evidence.read(input),
   });
+  let readCommandContext = readOriginalAgleLaunchContextPolicy;
   let agent: ReturnType<typeof createDevicePipelineAgentAdapter> | undefined;
   const agentRuntime = () => agent ??= createDevicePipelineAgentAdapter();
   const stateRoot = path.join(os.homedir(), '.aglit-ai', 'pipelines', 'device');
@@ -202,12 +205,12 @@ export function getDevicePipelineRuntime(): Service {
     },
     commandContext: ({ pipeline }) => {
       if (!isOriginalRepository(pipeline.repositoryUrl)) return null;
-      const context = readOriginalAgleLaunchContextPolicy();
+      const context = readCommandContext();
       if (!context) throw new Error('Original native command context has not been certified');
       return context;
     },
     executionAdapter: createNativePipelineExecutionAdapter(),
-    legacyLogReader: reference => evidence.readLog(reference, fence.inspect().config),
+    legacyLogReader: reference => legacyEvidence!.readLog(reference, fence.inspect().config),
     externalAdmissionPolicy: async context => {
       await revalidateNativePipelineAuthorization(context.authorization);
       const qualification = await qualifyNewAdmission();
@@ -237,10 +240,27 @@ export function getDevicePipelineRuntime(): Service {
   // Only the original managed Agle profile polls our privileged controller
   // source. Other employee devices bootstrap the real installed signed worker.
   const source = getLocalSessionDeviceId() === '6274c588cc041450' ? {
-    prepare: (previousSourceCommit?: string) => {
+    prepare: async (previousSourceCommit?: string) => {
       const repositoryDirectory = originalControllerSourceDirectory();
       sourcePreparer ??= createControllerSourcePreparer({ repositoryDirectory, stateRoot });
-      return sourcePreparer.prepare(previousSourceCommit);
+      const candidate = await sourcePreparer.prepare(previousSourceCommit);
+      if (requiresPrivateSourceParent && !privateParent) {
+        if (!(await qualifyNewAdmission()).allowed || stopped || closing)
+          throw Error('Serving native parent required for private controller custody');
+        const prepared = await loadPrivatePipelineParent(candidate, stateRoot, getLocalSessionDeviceId());
+        if (stopped || closing) { await prepared.close(); throw Error('Pipeline parent is closing'); }
+        // The unavailable public fence has never admitted original work. Keep
+        // the verified private source held for this parent's entire lifetime;
+        // independent worker updates must not release its original SQL leases.
+        fence.close();
+        fence = prepared.hooks.custody;
+        custody = fence;
+        legacyEvidence = prepared.hooks.evidence;
+        readCommandContext = prepared.hooks.readCommandContext;
+        privateParent = prepared;
+        scheduleLegacyAdoption();
+      }
+      return candidate;
     },
   } : undefined;
   controllerAdoption = createAutomaticControllerAdoption({
@@ -292,10 +312,12 @@ export async function closeDevicePipelineRuntime(): Promise<void> {
     // A failed close retains the singleton and its real parent custody. It is
     // never evidence that the worker, native handles or SQL owner have closed.
     owner?.close();
+    await privateParent?.close();
     runtime = undefined;
     controller = undefined;
     controllerAdoption = undefined;
     custody = undefined;
+    privateParent = undefined;
     adoptionReady = false;
     historyEnumerationComplete = false;
     legacyEvidence = undefined;
