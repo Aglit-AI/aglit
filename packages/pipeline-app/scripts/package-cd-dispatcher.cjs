@@ -279,6 +279,30 @@ function createDispatchJournal(stateDirectory) {
     /** A new source follows a command that has finished in this package lane.
      * Intervening commands must also be closed. Their exit status never implies
      * that a provider operation succeeded, and no old command is replayed here. */
+    assertClosedPreparationPredecessor(owner,id,preparedSource,targetId,requestedAt) {
+      validatePackageOwner(owner);
+      const requested=Date.parse(requestedAt),current=currentWorker(owner,id);
+      if(!commitPattern.test(preparedSource||'')||!/^[a-z0-9][a-z0-9-]{0,63}$/.test(targetId||'')||!Number.isFinite(requested)||
+          current.status!=='running'||!commitPattern.test(current.requested_source||'')||current.requested_source===preparedSource||current.source_commit!==null)
+        throw Error('Exact unstarted preparation successor required');
+      let before=Date.parse(current.created_at);
+      const priorRows=database.prepare('SELECT * FROM attempts WHERE owner=? AND rowid<(SELECT rowid FROM attempts WHERE id=?) ORDER BY rowid DESC LIMIT 512').all(owner,id);
+      for(const prior of priorRows){
+        const created=Date.parse(prior.created_at),finished=Date.parse(prior.finished_at);
+        if(prior.status!=='closed'||prior.exit_code!==0||prior.exit_signal!==null||!Number.isFinite(created)||!Number.isFinite(finished)||created>finished||finished>before)
+          throw Error('Previous package preparation requires native reconciliation');
+        if(created<=requested&&requested<=finished&&prior.requested_source===preparedSource&&prior.source_commit===null){
+          if(database.prepare("SELECT 1 FROM events WHERE owner=? AND attempt_id=? AND kind=? LIMIT 1").get(owner,prior.id,'target-source-admitted:'+targetId))
+            throw Error('Original preparation already admitted a package command');
+          if(!Number.isSafeInteger(prior.worker_pid)||typeof prior.worker_birth!=='string'||nativeProcessIdentity(prior.worker_pid).birth===prior.worker_birth)
+            throw Error('Original preparation worker closure is unconfirmed');
+          return {...prior,target_id:targetId,preparation_source:preparedSource,successor_source:current.requested_source};
+        }
+        if(created<requested)break;
+        before=created;
+      }
+      throw Error('Exact closed preparation worker unavailable');
+    },
     assertClosedCommandPredecessor(owner,id,failedSource,targetId,failedAt) {
       validatePackageOwner(owner);
       if(!commitPattern.test(failedSource||'')||!/^[a-z0-9][a-z0-9-]{0,63}$/.test(targetId||'')||typeof failedAt!=='string'||!Number.isFinite(Date.parse(failedAt)))throw Error('Exact failed package command required');

@@ -612,6 +612,13 @@ async function runPass(config,targets,options,stopped,onSource,packageSourceComm
         try {
           let currentContext=targetContext(config,originalTarget);
           let file=currentContext.stateFile;
+          if(currentContext.record?.status==='blocked'&&currentContext.record.reason==='preparation-failed'&&packageSourceCommit&&
+              (await readGate(config,target,'build')).enabled===true){
+            const advanced=await freshBuild.admitLatestPreparationSuccessor({config,target:originalTarget,journal:buildJournal,
+              signature:releaseSignature(config,originalTarget),recoveryJournal:recoveryJournal??=createRecoveryJournal(config.stateDirectory),packageSourceCommit,
+              publish:()=>publishReport(config),assertClosedPreparationPredecessor:workerAdmission?.assertClosedPreparationPredecessor,shouldStop:stopped});
+            if(advanced){packageWorkAttempted=true;targetWorkAttempted=true;currentContext=targetContext(config,originalTarget);file=currentContext.stateFile;}
+          }
           if (currentContext.record && !freshBuild.continuesQueue(currentContext.record) && !canRequeueBuild(currentContext)) continue;
 
           const readState = () => JSON.parse(fs.readFileSync(file, 'utf8'));
@@ -863,7 +870,8 @@ async function runMain(setInvocation) {
         workerJournal.noteTargetSource(workerBinding.owner,workerBinding.attemptId,targetId,sha);
         if(!noted){workerJournal.noteSource(workerBinding.owner,sha);noted=true;}
       },packageSourceCommit,
-        {assertClosedCommandPredecessor:(source,targetId,failedAt)=>workerJournal.assertClosedCommandPredecessor(workerBinding.owner,workerBinding.attemptId,source,targetId,failedAt),
+        {assertClosedPreparationPredecessor:(source,targetId,requestedAt)=>workerJournal.assertClosedPreparationPredecessor(workerBinding.owner,workerBinding.attemptId,source,targetId,requestedAt),
+          assertClosedCommandPredecessor:(source,targetId,failedAt)=>workerJournal.assertClosedCommandPredecessor(workerBinding.owner,workerBinding.attemptId,source,targetId,failedAt),
           assertClosedTargetSource:(source,targetId,completedAt)=>workerJournal.assertClosedTargetPredecessor(workerBinding.owner,workerBinding.attemptId,source,targetId,completedAt),
           noteTargetMetadataOnly:targetId=>workerJournal.noteTargetMetadataOnly(workerBinding.owner,workerBinding.attemptId,targetId)});
       // This receipt is written while the package lease is still held and only

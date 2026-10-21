@@ -136,6 +136,8 @@ function createBuildJournal(stateDirectory, readOnly = false) {
     generatedInputPredecessor(targetId, requestId) {
       const selected=record(targetId);
       if(!selected || selected.request_id!==requestId || selected.status!=='preparing')throw Error('Original preparing generated-input owner required');
+      const preparation=database.prepare("SELECT record_bytes FROM attempt_events WHERE target_id=? AND kind='closed-preparation-successor' ORDER BY sequence DESC LIMIT 1").get(targetId);
+      if(preparation&&JSON.parse(preparation.record_bytes).successorRequestId===requestId)return undefined;
       const row=database.prepare("SELECT record_bytes FROM attempt_events WHERE target_id=? AND kind='closed-command-successor' ORDER BY sequence DESC LIMIT 1").get(targetId);
       if(!row)return undefined;
       const event=JSON.parse(row.record_bytes);
@@ -168,7 +170,7 @@ function createBuildJournal(stateDirectory, readOnly = false) {
       const current=record(targetId);
       if (!current) throw Error('Original build intent required');
       const latest=database.prepare('SELECT sequence,record_bytes FROM attempt_events WHERE target_id=? AND kind=? ORDER BY sequence DESC LIMIT 1');
-      const last=['closed-build-successor','closed-publication-successor','closed-command-successor'].map(kind=>latest.get(targetId,kind)).filter(Boolean).sort((a,b)=>b.sequence-a.sequence)[0];
+      const last=['closed-build-successor','closed-publication-successor','closed-command-successor','closed-preparation-successor'].map(kind=>latest.get(targetId,kind)).filter(Boolean).sort((a,b)=>b.sequence-a.sequence)[0];
       const previous=last && JSON.parse(last.record_bytes);
       if (previous && previous.successorRequestId!==current.request_id) throw Error('Original build successor grant chain changed');
       return parsePackageCdBuildRequest(previous ? JSON.stringify(previous.operatorRequest) : current.request_bytes);
@@ -182,6 +184,16 @@ function createBuildJournal(stateDirectory, readOnly = false) {
         database.prepare("UPDATE attempts SET request_id=?,request_bytes=?,signature=?,status='preparing',reason=NULL WHERE target_id=?").run(request.requestId,JSON.stringify(request),signature,request.targetId);
         database.prepare('INSERT INTO execution_generations VALUES (?, ?, NULL)').run(request.requestId,request.targetId);
         return record(request.targetId);
+      });
+    },
+    preparationSuccessor(previous,request,signature,proof,assertUnchanged) {
+      return transaction(()=>{
+        if(JSON.stringify(record(request.targetId))!==JSON.stringify(previous)||previous.status!=='blocked'||previous.reason!=='preparation-failed')throw Error('Original preparation changed');
+        assertUnchanged();
+        const operatorRequest=this.operatorRequest(request.targetId);
+        database.prepare('INSERT INTO attempt_events (target_id,occurred_at,kind,record_bytes) VALUES (?,?,?,?)').run(request.targetId,new Date().toISOString(),'closed-preparation-successor',JSON.stringify({kind:'new-source-after-unstarted-preparation-v1',record:previous,operatorRequest,nativeClosure:proof,successorRequestId:request.requestId}));
+        database.prepare("UPDATE attempts SET request_id=?,request_bytes=?,signature=?,status='preparing',reason=NULL WHERE target_id=?").run(request.requestId,JSON.stringify(request),signature,request.targetId);
+        database.prepare('INSERT INTO execution_generations VALUES (?, ?, NULL)').run(request.requestId,request.targetId);
       });
     },
     completedStagePlan(targetId) {
@@ -421,6 +433,34 @@ async function admitLatestCommandSuccessor({config,target,journal,signature,reco
     readState:()=>JSON.parse(originalBytes(config,target)),predecessorSource:failure.sourceCommit,assertAdmission:assertUnchanged});
   return {fresh:true};
 }
+// A closed source-preparation failure with no checkout never ran a package
+// command. A distinct source can proceed while preserving the entire old intent.
+async function admitLatestPreparationSuccessor({config,target,journal,signature,recoveryJournal,packageSourceCommit,publish,assertClosedPreparationPredecessor,shouldStop}) {
+  if(process.platform!=='darwin'||config.branch!=='master'||!/^[a-f0-9]{40}$/.test(packageSourceCommit||'')||shouldStop?.())return false;
+  const current=context(config,target,journal),record=current.record;
+  if(record?.status!=='blocked'||record.reason!=='preparation-failed'||current.executionSource===packageSourceCommit)return false;
+  if(typeof assertClosedPreparationPredecessor!=='function'||signature!==record.signature||signature!==planSignature(config,target))return false;
+  const attempt=paths(config,target,current.request);
+  const unchanged=()=>{
+    if(shouldStop?.()||recoveryJournal.unresolved(target.id)||recoveryJournal.deferred(target.id))throw Error('Original preparation recovery remains unresolved');
+    privateDirectory(attempt.root);
+    if(fs.readdirSync(attempt.root).length!==0||digest(originalBytes(config,target))!==record.original_digest||retainedFiles(target)!==record.retained_files||git(target.directory,['rev-parse','HEAD'])!==current.request.sourceCommit)
+      throw Error('Unstarted preparation or retained source changed');
+  };
+  unchanged();
+  const observed=await observeIntegratedMaster(config,target);
+  if(!observed||observed.sourceCommit!==packageSourceCommit||shouldStop?.())return false;
+  const operatorRequest=journal.operatorRequest(target.id),original=originalBytes(config,target);
+  const request=parsePackageCdBuildRequest(JSON.stringify({...operatorRequest,requestId:randomUUID(),buildSourceCommit:packageSourceCommit,requestedAt:new Date().toISOString()}));
+  const proof=await assertClosedPreparationPredecessor(current.executionSource,target.id,current.request.requestedAt);
+  storage.assertCapacity(storage.configuration(target.directory,config.stateDirectory));
+  unchanged();
+  journal.preparationSuccessor(record,request,signature,proof,unchanged);
+  await publish();
+  await prepareClaimedBuild({config,target,request,journal,bytes:original,files:record.retained_files,observed,sourceCommit:packageSourceCommit,
+    readState:()=>JSON.parse(originalBytes(config,target)),predecessorSource:current.executionSource});
+  return true;
+}
 async function observeIntegratedMaster(config,target) {
   if(config.branch!=='master')return undefined;
   try {
@@ -555,4 +595,4 @@ function supersedeBuild(config,target,journal,signature) {
   // A crash before this transaction is reconciled from those same fixed bytes.
   journal.supersede(target.id,current.request.requestId);
 }
-module.exports={supported,observeMaster,createBuildJournal,context,admitBuild,admitLatestCommandSuccessor,reconcileBuild,assertActive,continuesQueue,supersedeBuild,adoptCompletedStagePlan};
+module.exports={supported,observeMaster,createBuildJournal,context,admitBuild,admitLatestCommandSuccessor,admitLatestPreparationSuccessor,reconcileBuild,assertActive,continuesQueue,supersedeBuild,adoptCompletedStagePlan};
