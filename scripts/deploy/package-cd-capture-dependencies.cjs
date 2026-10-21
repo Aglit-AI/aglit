@@ -45,7 +45,7 @@ async function nativeSelection({authorityFile,apply,beforeCommit,remainingMs=180
  need(Number.isSafeInteger(remainingMs)&&remainingMs>0&&remainingMs<=180000,'Bounded remaining capture pass time required');
  const nativeDeadline=Date.now()+remainingMs;
  const child=spawn('/usr/bin/python3',[path.join(__dirname,'package-cd-capture-dependencies.py'),apply?'--apply':'--plan',authorityFile],{stdio:['pipe','pipe','pipe'],env:{...process.env,AGLIT_PIPELINE_RUNNER_CONFIG:path.join(fs.realpathSync(os.userInfo().homedir),'.aglit-ai/pipeline/config.json'),PYTHONDONTWRITEBYTECODE:'1'}});
- let stdout='',stderr='',pending=Promise.resolve(),failure,final,closed=false;
+ let stdout='',stderr='',pending=Promise.resolve(),failure,final,closed=false;const readyTimings=[];
  const maximum=4*1024**2,deadline=setTimeout(()=>{failure??=Error('Capture native retirement deadline; preserve custody');child.stdin.end();child.kill('SIGTERM');},remainingMs);
  child.stderr.on('data',b=>{stderr+=b;if(stderr.length>65536){failure??=Error('Capture native diagnostic bound');child.stdin.end();}});
  child.stdout.on('data',b=>{
@@ -54,16 +54,22 @@ async function nativeSelection({authorityFile,apply,beforeCommit,remainingMs=180
    if(failure)return;const row=JSON.parse(line);
    if(row.state==='ready'){
     need(apply&&Number.isInteger(row.index)&&row.index>=0&&row.index<128&&typeof row.path==='string'&&/^[a-f0-9]{64}$/.test(row.planSha256||'')&&/^[a-f0-9-]{36}$/.test(row.token||''),'Exact original capture ready frame required');
-    await beforeCommit(row);need(!closed&&Date.now()<nativeDeadline,'Original capture child closed or pass deadline elapsed');child.stdin.write(JSON.stringify({index:row.index,planSha256:row.planSha256,token:row.token})+'\n');
+    // A root that has not been claimed can be deferred without stranding
+    // earlier completed roots. Leave enough time for a full strict pair and
+    // stop before committing a root when the remaining budget is short.
+    need(readyTimings.length<128,'Capture ready timing bound');const timing={index:row.index,readyAt:Date.now(),checkStartedAt:null,checkCompletedAt:null,commandSentAt:null,stopped:false};readyTimings.push(timing);
+    let stop=Date.now()+90000>=nativeDeadline;
+    if(!stop){timing.checkStartedAt=Date.now();try{stop=await beforeCommit(row)===false;}catch(error){failure??=error;stop=true;}finally{timing.checkCompletedAt=Date.now();}}
+    need(!closed&&Date.now()<nativeDeadline,'Original capture child closed or pass deadline elapsed');timing.stopped=stop;timing.commandSentAt=Date.now();child.stdin.write(JSON.stringify({index:row.index,planSha256:row.planSha256,token:row.token,...(stop?{stop:true}:{})})+'\n');
    }else{need(!final,'One capture terminal result required');final=row;}
   }).catch(error=>{failure??=error;child.stdin.end();});}
  });
  const outcome=await new Promise(resolve=>{child.once('error',error=>{failure??=error;});child.once('close',(code,signal)=>{closed=true;resolve({code,signal});});});
- clearTimeout(deadline);await pending;need(!failure&&!outcome.signal&&outcome.code===0&&!stderr&&stdout===''&&final&&['planned','retired'].includes(final.state),'Capture dependencies preserved: '+String(failure?.message||stderr||final?.reason||'native closure unavailable').slice(0,240));return final;
+ clearTimeout(deadline);await pending;need(!failure&&!outcome.signal&&outcome.code===0&&!stderr&&stdout===''&&final&&['planned','retired'].includes(final.state),'Capture dependencies preserved: '+String(failure?.message||stderr||final?.reason||'native closure unavailable').slice(0,240));return {...final,readyTimings,nativeChildClosedAt:Date.now()};
 }
 async function collect({pipelineConfig,assertMaintenance,apply=true,targetId,requestId,maximum=4}){
  need(process.platform==='darwin'&&typeof assertMaintenance==='function'&&Number.isInteger(maximum)&&maximum>=1&&maximum<=4,'Original bounded Mac maintenance required');
- const passDeadline=Date.now()+120000;
+ const passDeadline=Date.now()+180000;
  const home=fs.realpathSync(os.userInfo().homedir),configurationPath=path.join(home,'.aglit-ai/package-cd/config.json'),selector=read(configurationPath),config=JSON.parse(selector.value);
  need(config.stateDirectory===path.join(home,'.aglit-ai/package-cd/state')&&config.branch==='master'&&config.report?.key==='package-cd:agle'&&Array.isArray(config.targets),'Canonical captured source selector required');
  let selected=config.targets.filter(t=>fresh.supported(config,t)&&(!targetId||t.id===targetId));
@@ -109,7 +115,7 @@ async function collect({pipelineConfig,assertMaintenance,apply=true,targetId,req
      const snapshot=refs.snapshotCaptureDependencies({configurationPath,targetId:target.id,requestId:candidate.requestId,dependencyRelativePath:relative});
      need(snapshot.complete&&snapshot.matches.length===0,'Capture dependency references incomplete or selected');const freshSnapshot=refs.assertCaptureDependenciesUnchanged(snapshot);
      if(ready.index===0){const plan=read(path.join(capsule,'plan.json'));need(plan.sha256===ready.planSha256,'Original native capture plan changed');const selected=JSON.parse(plan.value);need(selected.authority?.sha256===read(authorityFile).sha256,'Native capture plan authority differs');plannedTargetsUnselected(freshSnapshot,source,selected.selection?.targets);}
-     inspect();
+     inspect();return Date.now()+30000<passDeadline;
     }});}catch(error){row={state:'preserved',reason:String(error.message).slice(0,240)};}
     results.push({target:target.id,requestId:candidate.requestId,...row});
    }
