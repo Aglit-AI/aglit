@@ -6,6 +6,7 @@ const schema=require('./package-cd-windows-native-input.schema.json');
 const files=require('./package-receipt-files.cjs');
 const fail=()=>{throw Error('Frozen Windows package inputs or local build policy changed');};
 const hash=bytes=>crypto.createHash('sha256').update(bytes).digest('hex');
+const signerNames=['CSC_LINK','WIN_CSC_LINK','CSC_KEY_PASSWORD','WIN_CSC_KEY_PASSWORD','GCP_KMS_KEY_URI','GCP_SIGNING_CERT_PATH','WIN_CERT_SUBJECT','WIN_CERT_SHA1','WIN_CERTIFICATE_SUBJECT','WIN_CERTIFICATE_SHA1','AGLIT_WIN_CERT_SUBJECT','AGLIT_WIN_CERT_SHA1','AGLIT_CUSTOMER_WINDOWS_PUBLISHER_SUBJECT','AGLIT_CUSTOMER_WINDOWS_CERTIFICATE_THUMBPRINT'];
 function environment(base,admission){
  if(admission.policy==='unsigned-build-only'&&signerNames.some(k=>Boolean(base[k])))fail();
  if(['AGLIT_CUSTOMER_WINDOWS_ALLOW_UNSIGNED_MANAGED','AGLIT_MANAGED_PLAIN_FILES','AGLIT_DESKTOP_DIST_SOURCE','SKIP_CODE_SIGNING'].some(k=>Boolean(base[k])))fail();
