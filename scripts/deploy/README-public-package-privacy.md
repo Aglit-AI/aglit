@@ -393,8 +393,18 @@ Public Desktop builds replace the original employee handoff, remote evidence and
 physical-capacity modules with closed unavailable boundaries. Generic authorized
 pipelines retain their ordinary local disk reserve. The original repository
 remains denied, and original physical-host capacity requests reject; a public
-installer cannot retire or assume the existing source runner. Source builds keep
-the original modules. The fixed Pipeline manifest repository SSH expression is
+installer cannot retire or assume the existing source runner. On original Agle,
+only the installed private RSA key matching the fixed public SPKI pin may prepare
+the existing fixed monorepo controller source. After native serving qualification,
+the parent may load original custody/evidence/context callbacks from that exact
+helper-created private source generation. It verifies and holds the complete
+controller manifest and rechecks the full original registration in private code;
+the public unavailable fence remains in force until this succeeds. The parent
+retains those callbacks and file custody across independent worker updates and
+closes them only after the runtime closes. No registry or employee route is added
+to public bundles, and loading private callbacks does not retire any launcher,
+change a gate, certify adoption or start a release. Source builds keep the original
+modules. The fixed Pipeline manifest repository SSH expression is
 classified only from its exact immutable source expression, complete quoted URL
 and named packaged members; employee addresses and private hostnames remain
 rejected. Native packaging and full release inspection must still run.

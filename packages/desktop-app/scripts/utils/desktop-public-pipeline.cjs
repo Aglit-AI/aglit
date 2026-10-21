@@ -21,7 +21,8 @@ function publicPipelineModules(packageDir) {
         close(){},inspect:()=>({handoffHeld:false,certified:false})
       };
     }
-    module.exports={createLegacyPipelineCustody,isOriginalRepository,originalControllerSourceDirectory:unavailable};
+    const {originalControllerSourceDirectory}=require('./pipeline-controller-source-owner.cjs');
+    module.exports={createLegacyPipelineCustody,isOriginalRepository,originalControllerSourceDirectory};
   `;
   const capacity = unavailable + `
     function inspect(config){
