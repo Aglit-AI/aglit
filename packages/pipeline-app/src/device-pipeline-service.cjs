@@ -99,7 +99,7 @@ function createDevicePipelineService(options = {}) {
     return filename;
   }
   let externalService;
-  let state, lease, serial = Promise.resolve(), closed = false, timer, ticking, mutationsPending=0, controllerTransfer;
+  let state, lease, serial = Promise.resolve(), closed = false, timer, ticking, mutationsPending=0, controllerTransfer, activationAttached;
   function initialize() {
     if (closed) throw Error('Pipeline service closed');
     if (state) return;
@@ -716,14 +716,50 @@ function createDevicePipelineService(options = {}) {
   }
   function beginControllerDrain(){if(!state.controllerDrain){controllerTransfer=undefined;state.controllerDrain={drainId:crypto.randomUUID(),requestedAt:now()};save();}return clone(state.controllerDrain);}
   function cancelControllerDrain(drainId){if(!/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/.test(drainId||''))throw Error('Exact original drain identifier required');if(state.controllerDrain?.drainId!==drainId||state.controllerDrain.closedAt||read(path.join(stateRoot,'controller-handoffs',drainId+'.json'),null))throw Error('Only an unclosed original controller drain can be cancelled');delete state.controllerDrain;controllerTransfer=undefined;save();return {stateSha256:digest(JSON.stringify(state))};}
-  async function resumeControllerAfterHandoff(input){
+  function validateControllerActivation(input){
+    if(!input||Object.keys(input).sort().join(',')!=='id,manifestSha256,previousStateSha256,version'||input.version!==1||
+      !/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/.test(input.id||'')||
+      !/^[a-f0-9]{64}$/.test(input.manifestSha256||'')||!/^[a-f0-9]{64}$/.test(input.previousStateSha256||''))
+      throw Error('Exact controller activation binding required');
+    return input;
+  }
+  function controllerActivation(input){
+    validateControllerActivation(input);
+    const binding=state.controllerActivation;
+    if(binding?.id===input.id&&JSON.stringify(binding)!==JSON.stringify(input))throw Error('Controller activation binding changed');
+    return binding?.id===input.id?clone(binding):null;
+  }
+  async function prepareControllerActivation(input){
+    validateControllerActivation(input);
+    if(ticking||mutationsPending||state.controllerDrain)throw Error('Controller activation requires quiescent exact catalog custody');
+    const existing=controllerActivation(input);
+    if(!existing&&digest(JSON.stringify(state))!==input.previousStateSha256)throw Error('Exact preactivation catalog required');
+    if(activationAttached!==input.id){
+        const revision=digest(JSON.stringify(state)),owners=controllerOwnerReferences(),ownersSha256=digest(JSON.stringify(owners));
+        if(owners.length>64||Buffer.byteLength(JSON.stringify(owners))>262144)throw Error('Controller activation owner bound exceeded');
+        if(owners.length){
+          const prepared=await options.controllerOwnershipTransfer?.({phase:'prepare',owners:clone(owners),ownersSha256});
+          if(!prepared||prepared.ownersSha256!==ownersSha256)throw Error('Original controller owners require canonical parent preparation');
+          const proof=await options.controllerOwnershipTransfer?.({phase:'resume',owners:clone(owners),ownersSha256});
+          if(!proof||proof.ownersSha256!==ownersSha256||!/^[a-f0-9]{64}$/.test(proof.proofSha256||'')||
+            digest(JSON.stringify(state))!==revision||digest(JSON.stringify(controllerOwnerReferences()))!==ownersSha256)
+            throw Error('Original controller owners changed during activation recovery');
+          external().reattachControllerCustody(proof.custodyHandles||[]);
+        }
+    }
+    if(!existing){state.controllerActivation=clone(input);save();}
+    activationAttached=input.id;
+    return {stateSha256:digest(JSON.stringify(state)),previousStateSha256:input.previousStateSha256,binding:clone(input)};
+  }
+  async function resumeControllerAfterHandoff(input,activation){
+    if(activation){validateControllerActivation(activation);if(activation.previousStateSha256!==input?.stateSha256)throw Error('Activation and original handoff differ');if(controllerActivation(activation))return prepareControllerActivation(activation);}
     if(!input||input.version!==1||!/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/.test(input.drainId||'')||!/^[a-f0-9]{64}$/.test(input.stateSha256||'')||typeof input.closedAt!=='string'||!Number.isFinite(Date.parse(input.closedAt))||Object.keys(input).some(key=>!['version','drainId','stateSha256','closedAt'].includes(key)))throw Error('Closed controller handoff receipt required');
     const stored=read(path.join(stateRoot,'controller-handoffs',input.drainId+'.json'),null);
     if(!stored||JSON.stringify(input)!==JSON.stringify(stored.receipt)||state.controllerDrain?.drainId!==input.drainId||digest(JSON.stringify(state))!==input.stateSha256)throw Error('Exact private controller handoff receipt and catalog revision required');
     const owners=controllerOwnerReferences(),ownersSha256=digest(JSON.stringify(owners));if(ownersSha256!==stored.ownersSha256)throw Error('Frozen admitted controller owners changed before reattachment');
     const proof=owners.length?await options.controllerOwnershipTransfer?.({phase:'resume',owners:clone(owners),ownersSha256}):{ownersSha256,proofSha256:digest('closed-empty-owner-set')};
     if(!proof||proof.ownersSha256!==ownersSha256||!/^[a-f0-9]{64}$/.test(proof.proofSha256||'')||digest(JSON.stringify(state))!==input.stateSha256||digest(JSON.stringify(controllerOwnerReferences()))!==ownersSha256)throw Error('Original parent owner custody remains unconfirmed');
-    external().reattachControllerCustody(proof.custodyHandles||[]);delete state.controllerDrain;controllerTransfer=undefined;save();return {stateSha256:digest(JSON.stringify(state)),previousStateSha256:input.stateSha256};
+    external().reattachControllerCustody(proof.custodyHandles||[]);delete state.controllerDrain;controllerTransfer=undefined;if(activation){state.controllerActivation=clone(activation);activationAttached=activation.id;}save();return {stateSha256:digest(JSON.stringify(state)),previousStateSha256:input.stateSha256};
   }
   function closeControllerForHandoff(){
     const proof=controllerTransfer;if(!proof||!state.controllerDrain||proof.drainId!==state.controllerDrain.drainId||ticking||mutationsPending||digest(JSON.stringify(state))!==proof.stateSha256||digest(JSON.stringify(controllerOwnerReferences()))!==proof.ownersSha256)throw Error('Original controller operations and exact owner transfer must settle before handoff');
@@ -735,9 +771,11 @@ function createDevicePipelineService(options = {}) {
     beginControllerDrain:()=>readOnly(()=>beginControllerDrain()),
     cancelControllerDrain:id=>readOnly(()=>cancelControllerDrain(id)),
     inspectControllerDrain:()=>readOnly(()=>controllerDrainInspection()),
+    getControllerActivation:input=>readOnly(()=>({binding:controllerActivation(input),stateSha256:digest(JSON.stringify(state))})),
+    prepareControllerActivation:input=>readOnly(()=>prepareControllerActivation(input)),
     getControllerStateRevision:()=>readOnly(()=>({stateSha256:digest(JSON.stringify(state))})),
     closeControllerForHandoff:()=>readOnly(()=>closeControllerForHandoff()),
-    resumeControllerAfterHandoff:input=>readOnly(()=>resumeControllerAfterHandoff(input)),
+    resumeControllerAfterHandoff:(input,activation)=>readOnly(()=>resumeControllerAfterHandoff(input,activation)),
     getCommittedPhysicalHostOwner:()=>readOnly(()=>external().getCommittedPhysicalHostOwner()),
     commitPhysicalHostOwnerCertificate:input=>readOnly(()=>external().commitPhysicalHostOwnerCertificate(input)),
     exchangeHostPipeline:(input,owner,revalidate)=>readOnly(()=>external().exchangeHostPipeline(input,owner,revalidate)),

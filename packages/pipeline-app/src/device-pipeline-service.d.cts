@@ -45,14 +45,17 @@ export type DevicePipelineServiceOptions = {
   agentAdapter?:{start(input:PipelineNodeContext & {instruction:string;admissionKey:string}):Promise<PipelineTaskReference>;poll(reference:PipelineTaskReference):Promise<{status:string;closureConfirmed?:boolean;task?:PipelineTaskReference;completedAt?:string;log?:string;error?:string;result?:PipelineResult}>};
   executionAdapter?:{start(input:PipelineNodeContext & {repository:DevicePipelineRepository;admissionKey:string}):Promise<unknown>;poll(reference:unknown):Promise<{status:string;closureConfirmed?:boolean;completedAt?:string;exitCode?:number;task?:PipelineTaskReference;error?:string;logSnapshot?:PipelineLogSnapshot;result?:PipelineResult}>};
 };
+export type ControllerActivationBinding={version:1;id:string;manifestSha256:string;previousStateSha256:string};
 export type PipelineControllerHandoff={version:1;drainId:string;stateSha256:string;closedAt:string};
 export interface DevicePipelineService {
   beginControllerDrain():Promise<{drainId:string;requestedAt:string;closedAt?:string}>;
   cancelControllerDrain(drainId:string):Promise<{stateSha256:string}>;
   inspectControllerDrain():Promise<{drainId:string|null;requestedAt:string|null;stateSha256:string;ownersSha256:string;transferProofSha256?:string;ready:boolean;operationInFlight:boolean;owners:ControllerOwnerReference[];ownerCount:number;transferError?:string;pendingRuns:number}>;
+  getControllerActivation(binding:ControllerActivationBinding):Promise<{binding:ControllerActivationBinding|null;stateSha256:string}>;
+  prepareControllerActivation(binding:ControllerActivationBinding):Promise<{stateSha256:string;previousStateSha256:string;binding:ControllerActivationBinding}>;
   getControllerStateRevision():Promise<{stateSha256:string}>;
   closeControllerForHandoff():Promise<PipelineControllerHandoff>;
-  resumeControllerAfterHandoff(receipt:PipelineControllerHandoff):Promise<{stateSha256:string;previousStateSha256:string}>;
+  resumeControllerAfterHandoff(receipt:PipelineControllerHandoff,activation?:ControllerActivationBinding):Promise<{stateSha256:string;previousStateSha256:string}>;
 
   getCommittedPhysicalHostOwner():Promise<PhysicalHostPipelineOwner|null>;
   /** Internal guarded handoff only. No owner or machine remote route admits this. */

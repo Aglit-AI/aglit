@@ -1,7 +1,8 @@
 import {parse as decodeYaml} from 'yaml';
-import {createDevicePipelineService, type DevicePipelineServiceOptions,type PipelineControllerHandoff} from './device-pipeline-service.cjs';
+import {createDevicePipelineService, type DevicePipelineServiceOptions,type PipelineControllerHandoff,type ControllerActivationBinding} from './device-pipeline-service.cjs';
 import {parseCustomerHostPipelineExchangeInput,parseCustomerHostPipelineOwner,parseCustomerHostPipelineObservation} from '../../host-setup-shared/src/contracts/customer-host-pipeline-exchange';
 import {createControllerPeer} from './pipeline-controller-peer.cjs';
+const {nativeProcessIdentity}=require('../scripts/package-cd-dispatcher.cjs') as {nativeProcessIdentity(pid?:number):{pid:number;birth:string}};
 import {methods} from './pipeline-controller-protocol.cjs';
 
 /** Bundled standalone entry. It never loads API auth, employee storage or tasks:
@@ -10,6 +11,7 @@ const channel=process.env.AGLIT_PIPELINE_CONTROLLER_CHANNEL;
 if(!process.send||!channel||!/^[a-f0-9-]{36}$/.test(channel))throw Error('Inherited controller IPC required');
 let service:ReturnType<typeof createDevicePipelineService>|undefined;
 let initialized=false,activated=false,closed=false;
+let activationInFlight:{key:string;operation:Promise<unknown>}|undefined;
 const peer=createControllerPeer({endpoint:process,channel,dispatch:async(method:string,args:unknown[])=>{
  if(method==='initialize'){
   if(initialized||args.length!==1)throw Error('Controller already initialized');
@@ -23,26 +25,41 @@ const peer=createControllerPeer({endpoint:process,channel,dispatch:async(method:
    parseObservation:parseCustomerHostPipelineObservation,
   }});
   initialized=true;
-  return await service.getControllerStateRevision();
+  return {...await service.getControllerStateRevision(),occurrence:nativeProcessIdentity()};
  }
  if(method==='abortUnactivated'){
   if(activated)throw Error('Activated controller cannot use unstarted abort');
   await service?.close();closed=true;
   return {neverActivated:true,leaseClosed:true};
  }
- if(method==='activate'){
-  if(!service||!initialized||activated||closed||args.length!==1)throw Error('Controller activation refused');
-  const receipt=args[0];
-  let previousStateSha256:string;
-  if(receipt){
-   const value=receipt as PipelineControllerHandoff;
-   if(value.version!==1||typeof value.drainId!=='string'||!/^[a-f0-9]{64}$/.test(value.stateSha256)||!Number.isFinite(Date.parse(value.closedAt)))throw Error('Exact controller handoff receipt required');
-   const resumed=await service.resumeControllerAfterHandoff(value);
-   previousStateSha256=resumed.previousStateSha256;
-  }else previousStateSha256=(await service.getControllerStateRevision()).stateSha256;
-  const revision=await service.getControllerStateRevision();activated=true;service.start();
-  return {...revision,previousStateSha256};
+ if(method==='activationStatus'){
+  if(!service||!initialized||closed||args.length!==1)throw Error('Controller activation status unavailable');
+  return {...await service.getControllerActivation(args[0] as ControllerActivationBinding),activated,occurrence:nativeProcessIdentity()};
  }
+ if(method==='activate'){
+  if(!service||!initialized||closed||args.length!==1)throw Error('Controller activation refused');
+  const input=args[0] as {binding:ControllerActivationBinding;receipt:PipelineControllerHandoff|null};
+  if(!input||Object.keys(input).sort().join(',')!=='binding,receipt')throw Error('Exact controller activation intent required');
+  const key=JSON.stringify(input);
+  if(activationInFlight){if(activationInFlight.key!==key)throw Error('Another activation intent is unresolved');return await activationInFlight.operation;}
+  const current=service;
+  const operation=(async()=>{
+  if(activated){
+   const status=await current.getControllerActivation(input.binding);
+   if(!status.binding)throw Error('Actual activated occurrence differs');
+   return {...status,previousStateSha256:input.binding.previousStateSha256,occurrence:nativeProcessIdentity()};
+  }
+  if(input.receipt)await current.resumeControllerAfterHandoff(input.receipt,input.binding);
+  else await current.prepareControllerActivation(input.binding);
+  const status=await current.getControllerActivation(input.binding);
+  if(!status.binding)throw Error('Durable activation receipt unavailable');
+  activated=true;current.start();
+  return {...status,previousStateSha256:input.binding.previousStateSha256,occurrence:nativeProcessIdentity()};
+  })();
+  activationInFlight={key,operation};
+  try{return await operation;}finally{if(activationInFlight?.operation===operation)activationInFlight=undefined;}
+ }
+
  if(method==='shutdown'){
   if(!closed)throw Error('Unclosed controller cannot exit');
   // The close receipt response must leave IPC before disconnecting. No signal
