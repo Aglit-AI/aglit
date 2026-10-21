@@ -13,9 +13,9 @@ their fixed internal boundary without including the input or parser message.
 The diagnostic is best-effort and never replaces the original exception, return,
 exit failure or closed `Release check:` category. It does not authorize a retry,
 alternate credentials, uploads, promotion or any bypass of source, asset,
-privacy, signing, inventory or platform-pointer checks. GitHub-hosted
+privacy, signing, inventory or platform-pointer checks. Native publisher
 access and transport can differ from an operator's read-only candidate audit;
-an intact candidate alone does not prove the independent workflow can read it.
+an intact candidate alone does not prove the publisher can read it.
 
 This change preserves the reviewed admitted-frozen-plan policy from
 `58373478d3f`: an admitted source finishes its existing release plan after
@@ -29,3 +29,6 @@ result/current source for the actual release build. A merged feature branch
 head can omit runtime changes integrated after that head. Preserve earlier
 candidates and rebuild normally for those required changes; never relabel an
 existing artifact or change its source/dirty metadata.
+
+The producer normalizes unrecognized operation labels to `unknown`. Existing saved
+diagnostics and logs remain unchanged; reporting does not reinterpret or rewrite them.
