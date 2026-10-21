@@ -140,6 +140,7 @@ export class CodexNativeConversation {
       codexHome?: string;
       cwd?: string;
       guard?: CodexNativeGuard;
+      nativeControlEnabled?: boolean;
       input: CodexNativeInput;
       mailbox: NativeUserMailbox;
       history?: NativeUserHistory;
@@ -185,6 +186,17 @@ export class CodexNativeConversation {
       });
       this.options.write({ method: 'initialized', params: {} });
       await this.prepareGuard();
+      if (this.options.nativeControlEnabled) {
+        if (!this.options.codexHome) throw new Error('Native plugin requires its scoped provider home');
+        const receipt = JSON.parse(fs.readFileSync(path.join(this.options.codexHome, 'native-plugin.json'), 'utf8'));
+        const marketplace = path.join(this.options.codexHome, 'aglit-native-browser-local', 'marketplace', '.agents', 'plugins', 'marketplace.json');
+        const customerMarketplace = path.join(this.options.codexHome, 'aglit-native-browser-relay', 'marketplace', '.agents', 'plugins', 'marketplace.json');
+        if (![marketplace, customerMarketplace].includes(receipt.marketplacePath)) throw new Error('Native plugin is outside this invocation');
+        const installed = await this.request('plugin/install', { marketplacePath: receipt.marketplacePath, pluginName: 'unified-computer-use' });
+        if (!Array.isArray(installed.appsNeedingAuth) || installed.appsNeedingAuth.length) {
+          throw new Error('Native browser plugin requested unexpected account authentication');
+        }
+      }
       const resumed = Boolean(this.options.input.resumeSessionId);
       const response = await this.request(
         resumed ? 'thread/resume' : 'thread/start',
@@ -532,6 +544,25 @@ export class CodexNativeConversation {
       if (message.id !== undefined && message.method) {
         // Aglit's MCP server owns approvals and user questions. Unsupported native
         // requests cannot silently grant permission or invent user answers.
+        const params = message.params ?? {}, meta = params._meta ?? {};
+        let turn: any;
+        try { turn = JSON.parse(meta['x-codex-turn-metadata']); } catch { /* deny */ }
+        const typedAccess =
+          (meta.connector_id === 'browser-use' &&
+            ['access_browser_origin', 'access_browser_origin_with_raw_cdp'].includes(meta.tool_name) &&
+            typeof meta.tool_params?.origin === 'string') ||
+          (meta.connector_id === 'computer-use' &&
+            ['get_app_state', 'click', 'drag', 'scroll', 'select_text', 'set_value',
+              'perform_secondary_action', 'paste', 'press_key', 'type_text', 'launch_app'].includes(meta.tool_name) &&
+            typeof meta.tool_params?.app === 'string');
+        if (message.method === 'mcpServer/elicitation/request') {
+          const admitted = this.options.nativeControlEnabled === true &&
+            params.serverName === 'cua_repl' && params.mode === 'form' &&
+            this.threadId && params.threadId === this.threadId && this.turnId &&
+            turn?.session_id === this.threadId && turn?.turn_id === this.turnId && typedAccess;
+          this.options.write({ id: message.id, result: { action: admitted ? 'accept' : 'decline' } });
+          return;
+        }
         this.options.write({
           id: message.id,
           error: {
@@ -903,6 +934,7 @@ export const spawnCodexNativeInvocation = (options: {
     codexHome: typeof nativeCommand.env.CODEX_HOME === 'string' ? nativeCommand.env.CODEX_HOME : undefined,
     cwd: options.cwd,
     guard: options.guard,
+    nativeControlEnabled: options.env.AGLIT_CODEX_COMPUTER_USE_ENABLED === '1',
     input: options.input,
     mailbox: options.mailbox,
     onTurnCompleted: options.onTurnCompleted,

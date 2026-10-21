@@ -41,6 +41,13 @@ completed commands; hooks alone do not provide a continuous PTY output transport
 Actual viewer rendering, connected browser inventory and native controls require
 local product acceptance; source checks are not that acceptance.
 
+Normal native conversations also materialize and install the existing reviewed
+credential-free browser plugin for managed employees. Customer-local guests retain
+their existing private session relay. The adapter does not copy a provider account
+or modify the installed plugin. Known browser-origin and computer-app elicitation
+requests are accepted only for the admitted native runtime and exact current
+thread/turn metadata; unknown requests and additional login requirements fail closed.
+
 The former standalone wrapper architecture and its historical measurements follow.
 They describe those explicit registry callers, not the current Codex execution path.
 

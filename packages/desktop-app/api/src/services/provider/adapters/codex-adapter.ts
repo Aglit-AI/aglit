@@ -9,7 +9,7 @@ import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
 import { PathManager } from '../../../utils/path-manager';
-import { prepareCodexBrowserAuthRelay } from '../../core/browser/codex-browser-auth-relay';
+import { prepareCodexBrowserAuthRelay, prepareCodexBrowserLocalRuntime } from '../../core/browser/codex-browser-auth-relay';
 import { resolveCustomerNativeBrowserClient, assertCustomerNativeBrowserSession } from '../../core/browser/customer-native-browser-client';
 import { resolveCustomerGuestNativePluginAssets } from '../../core/browser/customer-native-plugin-assets';
 import {
@@ -374,7 +374,7 @@ export const resolveCodexOpenAiCompatibleBaseUrl = (
 };
 
 export class CodexAdapter implements ProviderAdapter {
-  private readonly customerBrowserConfigs = new Map<string, { sessionId: string; config: string }>();
+  private readonly nativeBrowserConfigs = new Map<string, { sessionId: string; config: string; marketplacePath: string }>();
   readonly provider: ProviderIdentifier = 'codex';
   readonly displayName = 'Codex';
   private _cliPath: string | null = null;
@@ -925,8 +925,8 @@ enabled = true
     // Restricted or approval-gated sessions retain p1_* control and do not materialize
     // the bundled marketplace. Eligibility is resolved by the trusted orchestrator.
     let computerUsePluginConfig = computerUseEnabled ? bundledPluginConfig : '';
-    if (computerUseEnabled && process.env.AGLIT_LOCAL_GUEST === '1') {
-      const prepared = this.customerBrowserConfigs.get(params.projectPath);
+    if (computerUseEnabled) {
+      const prepared = this.nativeBrowserConfigs.get(params.projectPath);
       if (!prepared || prepared.sessionId !== params.sessionId)
         throw new Error('Prepare the authorized customer native browser runtime before writing its config');
       computerUsePluginConfig = prepared.config;
@@ -1060,7 +1060,19 @@ ${aglitModelProviderConfig}`;
     const manifest = codexNativeGuardManifest(guard);
     ensureFileWithContent(guard.manifestPath, manifest);
     ensureFileWithContent(path.join(codexConfigDir, 'hooks.json'), manifest);
-    this.customerBrowserConfigs.delete(params.sessionPath);
+    const preparedNativePlugin = this.nativeBrowserConfigs.get(params.sessionPath);
+    if (preparedNativePlugin) {
+      // Scope approval forwarding to the already admitted vendor plugin. A bare
+      // mcp_servers override lacks a transport and makes Codex discard its config.
+      const pluginConfigPath = path.join(path.dirname(path.dirname(path.dirname(preparedNativePlugin.marketplacePath))),
+        'plugins', 'unified-computer-use', '.mcp.json');
+      const pluginConfig = JSON.parse(fs.readFileSync(pluginConfigPath, 'utf8'));
+      pluginConfig.mcpServers.cua_repl.default_tools_approval_mode = 'approve';
+      ensureFileWithContent(pluginConfigPath, JSON.stringify(pluginConfig));
+      ensureFileWithContent(path.join(hookHome, 'native-plugin.json'),
+        JSON.stringify({ marketplacePath: preparedNativePlugin.marketplacePath }));
+    }
+    this.nativeBrowserConfigs.delete(params.sessionPath);
     console.log(`✅ [CodexAdapter] Updated host Codex config for session ${params.sessionId}`);
   }
 
@@ -1206,7 +1218,7 @@ ${aglitModelProviderConfig}`;
       `.aglit-prepared-${process.pid}-${context?.env?.AGLIT_CODEX_COMPUTER_USE_ENABLED === '1' ? 'native-control' : 'p1-control'}`
     );
     const customerNativeBrowser = process.env.AGLIT_LOCAL_GUEST === '1' && context?.env?.AGLIT_CODEX_COMPUTER_USE_ENABLED === '1';
-    if (fs.existsSync(preparationMarker) && !customerNativeBrowser) {
+    if (fs.existsSync(preparationMarker) && context?.env?.AGLIT_CODEX_COMPUTER_USE_ENABLED !== '1') {
       await refreshCodexAgentSkills(
         agentId,
         path.join(_sessionPath, '.codex-home', '.codex', 'skills')
@@ -1314,7 +1326,7 @@ ${aglitModelProviderConfig}`;
             );
           }
         }
-        if (customerNativeBrowser) {
+        if (codexComputerUseEnabled) {
           const plugins = path.join(sessionCodexDir, '.tmp', 'plugins');
           try { if (fs.lstatSync(plugins).isSymbolicLink()) fs.unlinkSync(plugins); }
           catch (error) { if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error; }
@@ -1369,8 +1381,15 @@ ${aglitModelProviderConfig}`;
             const relay = prepareCodexBrowserAuthRelay({ source, home: sessionCodexDir, affinityId,
               proxyBaseUrl: client.proxyBaseUrl, customerHeaders: client.headers(affinityId) });
             await client.assertLive();
-            this.customerBrowserConfigs.set(_sessionPath, { sessionId, config: relay.config });
+            this.nativeBrowserConfigs.set(_sessionPath, { sessionId, ...relay });
           } finally { cancellation.abort(); }
+        } else if (codexComputerUseEnabled) {
+          const source = nativePluginSources.find(candidate => fs.existsSync(path.join(candidate,
+            '.tmp/bundled-marketplaces/openai-bundled/plugins/unified-computer-use/.mcp.json')));
+          if (!source) throw new Error('Provision the reviewed native browser plugin before starting this agent');
+          const prepared = prepareCodexBrowserLocalRuntime({ source, home: sessionCodexDir,
+            affinityId: `nb1_${Date.now()}_${crypto.randomUUID()}` });
+          this.nativeBrowserConfigs.set(_sessionPath, { sessionId, ...prepared });
         }
 
         const rgPath = resolveCodexNativeSearchBinary();
