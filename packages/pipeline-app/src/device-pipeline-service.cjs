@@ -149,6 +149,7 @@ function createDevicePipelineService(options = {}) {
       const status=error.nativeClosureUnconfirmed?'interrupted':closed?'failed':'interrupted';
       // A completed output-limit failure is still a closed source operation.
       const current=read(file,null);if(current?.status!=='succeeded')atomic(file,{...receipt,status,completedAt:now()});
+      if(status==='interrupted'&&current?.status!=='succeeded')error.nativeClosureUnconfirmed=true;
       throw error;
     }
   }
@@ -342,7 +343,7 @@ function createDevicePipelineService(options = {}) {
     privateDirectory(path.dirname(directory));
     const receiptFile=path.join(stateRoot,'source-captures',digest(directory)+'.json'),inputsSha256=digest(JSON.stringify([...sourcePaths].sort()));
     try{fs.lstatSync(directory);ownedWorktree(directory);const receipt=read(receiptFile,null);
-      if(!receipt||receipt.directory!==directory||receipt.sourceCommit!==sourceCommit||receipt.inputsSha256!==inputsSha256)throw Error('Retained source preparation is unproven; preserve the checkout for inspection');
+      if(!receipt||receipt.directory!==directory||receipt.sourceCommit!==sourceCommit||receipt.inputsSha256!==inputsSha256)throw Object.assign(Error('Retained source preparation is unproven; preserve the checkout for inspection'),{nativeClosureUnconfirmed:true});
       return {retainedWorktree:true,...(receipt.generatedInputReuse?{generatedInputReuse:receipt.generatedInputReuse}:{})};
     }catch(error){if(error.code!=='ENOENT')throw error;}
     const helper=[path.resolve(__dirname,'../../../scripts/dev/create-task-worktree.py'),
@@ -375,6 +376,7 @@ function createDevicePipelineService(options = {}) {
   async function admit(value) {
     if(closed)return;
     if (!value.pendingSourceCommit || value.activeRunId || value.status==='configuration-error') return;
+    if(value.preparationHold){value.status='waiting';value.waitReason=value.preparationHold;save();return;}
     const owner=repo(value.repositoryId);
     if(owner.admissionHold){value.status='waiting';value.waitReason=owner.admissionHold;return;}
     if (options.admissionPolicy) {
@@ -386,7 +388,9 @@ function createDevicePipelineService(options = {}) {
     const buildDirectory=path.join(cacheDirectory,'builds',value.sourceCommit+'-'+value.configRevision.slice(0,16));
     fs.mkdirSync(path.dirname(buildDirectory),{recursive:true,mode:0o700});
     const previous=await previousCompletedRun(value);
-    const sourceReuse=await createBuildWorktree(record,buildDirectory,value.sourceCommit,value.sourcePaths,value.id+'-source-'+value.configRevision.slice(0,8),generatedDonor(previous,''));
+    let sourceReuse;
+    try{sourceReuse=await createBuildWorktree(record,buildDirectory,value.sourceCommit,value.sourcePaths,value.id+'-source-'+value.configRevision.slice(0,8),generatedDonor(previous,''));}
+    catch(error){if(error.nativeClosureUnconfirmed){value.preparationHold='Original source preparation custody is unconfirmed; preserve and reconcile it before admitting another source';save();}throw error;}
     const actual=(await exec('git',['-C',buildDirectory,'rev-parse','HEAD'],{timeout:10000,maxBuffer:1024})).stdout.trim();
     if(actual!==value.sourceCommit) throw Error('Retained pipeline worktree source mismatch');
     const manifestFile=value.packagePath==='.'?'package.json':value.packagePath+'/package.json';
@@ -423,7 +427,8 @@ function createDevicePipelineService(options = {}) {
       } else {
         const receipt=read(path.join(attemptDirectory(run,attempt),'receipt.json'),null);
         if (receipt && receipt.token!==attempt.token) {command.status=attempt.status='interrupted';attempt.error='Command receipt ownership mismatch';continue;}
-        if(receipt?.status==='waiting'){command.status='pending';command.attempts.pop();command.waitReason=receipt.error;command.capacityRetryAt=Date.now()+30000;
+        if(receipt?.status==='waiting'&&receipt.closureConfirmed!==true){command.status=attempt.status='interrupted';attempt.error='Native admission closure is unconfirmed';}
+        else if(receipt?.status==='waiting'){command.status='pending';command.attempts.pop();command.waitReason=receipt.error;command.capacityRetryAt=Date.now()+30000;
           command.capacityWait={observations:(command.capacityWait?.observations||0)+1,lastObservedAt:receipt.completedAt,reason:receipt.capacityReason};}
         else if (receipt && terminal.has(receipt.status)) {attempt.closureConfirmed=receipt.closureConfirmed===true;command.status=attempt.status=attempt.closureConfirmed?receipt.status:'interrupted';attempt.completedAt=receipt.completedAt;
           if(Number.isInteger(receipt.exitCode))attempt.exitCode=receipt.exitCode;if(receipt.error)attempt.error=receipt.error;
