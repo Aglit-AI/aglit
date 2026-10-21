@@ -30,5 +30,11 @@ head can omit runtime changes integrated after that head. Preserve earlier
 candidates and rebuild normally for those required changes; never relabel an
 existing artifact or change its source/dirty metadata.
 
+Windows Host release inputs include the exact authored physical Pipeline
+executor/worker closure, artifact builder and package manifest pinned by the Host
+compiler. Normal CD observation and native latest-source admission use that same
+shared scope. Changes to those inputs require a normal new Host build; unrelated
+Pipeline UI source does not. Earlier artifacts retain their original source.
+
 The producer normalizes unrecognized operation labels to `unknown`. Existing saved
 diagnostics and logs remain unchanged; reporting does not reinterpret or rewrite them.

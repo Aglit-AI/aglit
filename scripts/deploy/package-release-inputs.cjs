@@ -30,7 +30,36 @@ function releaseInputs(packageName,platform,readManifest){
  }else{
   // These relative/native imports are outside host-app's npm dependency graph.
   for(const relative of ['packages/host-setup-shared','packages/types','scripts/deploy','scripts/vm/'+(platform==='mac'?'mac':'windows'),'scripts/sync','scripts/dev','scripts/install','packages/desktop-app/scripts/utils/build-info-fingerprint.js'])paths.add(relative);
-  if(platform==='win')paths.add('packages/desktop-app/native');
+  if(platform==='win'){
+   paths.add('packages/desktop-app/native');
+   // Exact physical Pipeline inputs bundled/pinned by host-app/scripts/compile.cjs.
+   // Other Pipeline UI/controller source does not enter the Windows Host artifact.
+   for(const relative of [
+    'packages/pipeline-app/package.json',
+    'packages/pipeline-app/scripts/package-cd-command-log.cjs',
+    'packages/pipeline-app/scripts/package-cd-dispatcher.cjs',
+    'packages/pipeline-app/scripts/package-cd-storage.cjs',
+    'packages/pipeline-app/scripts/package-cd-windows-runner.cjs',
+    'packages/pipeline-app/src/device-pipeline-command-entry.cjs',
+    'packages/pipeline-app/src/device-pipeline-command.cjs',
+    'packages/pipeline-app/src/device-pipeline-execution-context.cjs',
+    'packages/pipeline-app/src/device-pipeline-repository.cjs',
+    'packages/pipeline-app/src/device-pipeline-result.cjs',
+    'packages/pipeline-app/src/original-windows-handoff-install-entry.cjs',
+    'packages/pipeline-app/src/original-windows-handoff-receipt.cjs',
+    'packages/pipeline-app/src/original-windows-launch-context.cjs',
+    'packages/pipeline-app/src/original-windows-launch-readiness.cjs',
+    'packages/pipeline-app/src/original-windows-pipeline-custody.cjs',
+    'packages/pipeline-app/src/original-windows-pipeline-snapshot.cjs',
+    'packages/pipeline-app/src/package-cd-report.cjs',
+    'packages/pipeline-app/src/physical-pipeline-artifacts.cjs',
+    'packages/pipeline-app/src/physical-pipeline-command-executor.cjs',
+    'packages/pipeline-app/src/physical-pipeline-executor.cjs',
+    'packages/pipeline-app/src/physical-pipeline-host-worker-entry.cjs',
+    'packages/pipeline-app/src/physical-pipeline-host-worker.cjs',
+    'packages/pipeline-app/src/pipeline-config.cjs',
+   ])paths.add(relative);
+  }
  }
  return Object.freeze([...paths].sort());
 }
