@@ -7,6 +7,13 @@ import { createLegacyPipelineRemoteEvidenceReader } from '@aglit-ai/pipeline-app
 import { revalidateNativePipelineAuthorization } from '../../middleware/native-pipeline-channel-auth';
 
 type Service = ReturnType<typeof createDevicePipelineService>;
+type HostProtocol = NonNullable<NonNullable<Parameters<typeof createDevicePipelineService>[0]>['hostProtocol']>;
+let hostProtocol: HostProtocol | undefined;
+/** Native composition injects the canonical shared contract before API startup. */
+export function configureDevicePipelineHostProtocol(protocol: HostProtocol): void {
+  if (runtime || closing) throw new Error('Pipeline host protocol must be configured before runtime startup');
+  hostProtocol = protocol;
+}
 let runtime: Service | undefined;
 let custody: ReturnType<typeof createLegacyPipelineCustody> | undefined;
 let closing: Promise<void> | undefined;
@@ -116,6 +123,7 @@ export function getDevicePipelineRuntime(): Service {
   let agent: ReturnType<typeof createDevicePipelineAgentAdapter> | undefined;
   const agentRuntime = () => agent ??= createDevicePipelineAgentAdapter();
   runtime = createDevicePipelineService({
+    hostProtocol,
     admissionPolicy: pipeline => fence.policy(pipeline),
     executionAdapter: createNativePipelineExecutionAdapter(),
     legacyLogReader: reference => evidence.readLog(reference, fence.inspect().config),
