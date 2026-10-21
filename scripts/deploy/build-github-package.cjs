@@ -40,6 +40,7 @@ function buildInside(packageName,platform,policy='signed',reservation){
  process.env.AGLIT_GITHUB_RELEASE_TIMINGS=timingFile;
  try{
   if(packageName==='desktop-app'){
+   if(platform==='win'&&(process.env.AGLIT_BUNDLE_RUNTIME_TOOLS||'').trim()!=='0')require('../../packages/desktop-app/scripts/utils/windows-claude-package.cjs').prepareWindowsClaude({projectRoot:root,packageNodeModules:path.join(root,'packages/desktop-app/node_modules')});
    // The normal deploy command requires production configuration. Public builds
    // use only these checked-in public values, never the operator's env files.
    const publicConfig=path.join(workspace,'public-config');fs.mkdirSync(publicConfig,{mode:0o700});
