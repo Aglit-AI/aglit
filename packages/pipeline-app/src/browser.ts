@@ -4,6 +4,7 @@ import type { PipelinePageRoute } from './contracts';
 
 /** Pipelines display native runs and command attempts; controls retain their existing CAS boundary. */
 export function pipelineBrowser(pageRoutes: PipelinePageRoute[], management: typeof managementComponents) {
+  const legacyPageRoutes = [...pageRoutes];
   type View = components['schemas']['PipelineView'];
   type Remote = {
     api(name:string,body?:unknown,query?:string,parameters?:Record<string,string>):Promise<{handled:boolean;value?:unknown}>;
@@ -560,7 +561,10 @@ export function pipelineBrowser(pageRoutes: PipelinePageRoute[], management: typ
       if (!visible()) return;
       if (!value || !Array.isArray(value.pipelines)) throw Error('Pipeline response is unavailable.');
       const discovered = remote()?.pageRoutes?.();
-      if (discovered) pageRoutes.splice(0, pageRoutes.length, ...discovered);
+      if (discovered) {
+        const legacy = legacyPageRoutes.filter(route => value.pipelines.some(view => view.reportKey.startsWith('package-cd:') && view.definition.packageName === route.packageName));
+        pageRoutes.splice(0, pageRoutes.length, ...legacy, ...discovered);
+      }
       pipelines = value.pipelines.map(view => ({ ...view, key: view.reportKey, gates: view.gates.map(gate => observedGate(view.reportKey, gate)) })); gateReadAt = Date.parse(value.readAt); readAvailable = true;
       message.textContent = ''; sync.textContent = 'Updated ' + new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }); render();
     } catch (error) { if (visible()) { readAvailable = false; message.textContent = error instanceof Error ? error.message : 'Pipelines unavailable.'; sync.textContent = 'Current status unavailable'; render(); } }
