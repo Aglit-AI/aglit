@@ -178,8 +178,13 @@ async function release({root,output,run}){
  if(platform==='mac'){env.APPLE_NOTARY_PROFILE=selected.producer.notaryProfile;env.CSC_NAME=selected.producer.publisherIdentity.slice('Developer ID Application: '.length);}
  else if(selected.producer.windowsPublisher){env.AGLIT_CUSTOMER_WINDOWS_PUBLISHER_SUBJECT=selected.producer.windowsPublisher.subject;env.AGLIT_CUSTOMER_WINDOWS_CERTIFICATE_THUMBPRINT=selected.producer.windowsPublisher.certificateThumbprint;}
  const unsigned=platform==='win'&&!selected.producer.windowsPublisher;
- const built=JSON.parse((await run(process.execPath,['scripts/deploy/build-github-package.cjs','host-app',platform,...(unsigned?['--windows-signing-policy','unsigned-user-accepted']:[])],{cwd:root,env,capture:true})).trim());
- const releaseDir=built.releaseDirectory;need(typeof releaseDir==='string'&&path.isAbsolute(releaseDir)&&fs.realpathSync(releaseDir)===releaseDir&&releaseDir.startsWith(root+path.sep+'release'+path.sep),'Original full customer output required');
+ const readBuild=platform==='mac'&&process.platform==='darwin'?await require('./build-github-package.cjs').prepareReadBuild('host-app',platform,'signed','pipeline-customer-download-input'):null;
+ let inputUse;
+ try {
+ const buildEnv=readBuild?{...env,AGLIT_PACKAGE_BUILD_RESERVATION:JSON.stringify(readBuild.reservation)}:env;
+ const built=JSON.parse((await run(process.execPath,['scripts/deploy/build-github-package.cjs','host-app',platform,...(unsigned?['--windows-signing-policy','unsigned-user-accepted']:[])],{cwd:root,env:buildEnv,capture:true})).trim());
+ if(readBuild)inputUse=await readBuild.complete(built.releaseDirectory);
+ const releaseDir=built.releaseDirectory;need(typeof releaseDir==='string'&&path.isAbsolute(releaseDir)&&fs.realpathSync(releaseDir)===releaseDir&&(releaseDir.startsWith(root+path.sep+'release'+path.sep)||platform==='mac'&&require('./package-output-allocation.cjs').releasedDirectory(releaseDir,root,source)),'Original full customer output required');
  intent.releaseDirectory=releaseDir;persist(intentFile,intent);
  const inspection=await separateVerification({root,directory:releaseDir,platform,version,source,allowUnsignedWindows:unsigned});
  persist(path.join(output,'customer-download-byte-inspection.json'),inspection,true);intent.verifier=inspection.verifier;
@@ -222,6 +227,10 @@ async function release({root,output,run}){
  intent.phase='serving-verified';persist(intentFile,intent);
  const receipt={version:1,jobId,sha:source,resourceId:resource,createdAt:Date.now(),evidence:'Exact native-qualified customer installer published through the existing R2 backend; actual public metadata, manifest and streamed installer bytes verified',artifacts:[],customerDownload};
  persist(path.join(output,'resource-receipt.json'),receipt,true);return receipt;
+ }finally{
+  if(inputUse)try{await inputUse.close();}catch{console.warn('[PackageOutput] Original R2 input remains protected; reader close deferred.');}
+  else if(readBuild)await readBuild.failed();
+ }
 }
 function parseIntent(value,job){
  const fields=['version','kind','jobId','source','sourceTree','resourceId','platform','versionString','inputSha256','storage','phase','releaseDirectory','assets','qualification','verifier','operations','metadata','backend'];
@@ -249,8 +258,10 @@ async function inspect(config,job){
  result.resource.preparationState='present';result.resource.downloadInspection={state:intent.operations.length?'draft':'no-write',intentSha256:sha(bytes)};
  if(!intent.operations.length)return result;
  const receiptFile=path.join(workspace.outputs,'resource-receipt.json');if(!fs.existsSync(receiptFile))return result;
+ let inspectionUse;
  try{
-  need(typeof lifecycle.sourceRoot==='string'&&intent.releaseDirectory&&intent.releaseDirectory.startsWith(lifecycle.sourceRoot+path.sep+'release'+path.sep)&&fs.realpathSync(intent.releaseDirectory)===intent.releaseDirectory,'Original retained candidate escaped its frozen source');
+  need(typeof lifecycle.sourceRoot==='string'&&intent.releaseDirectory&&fs.realpathSync(intent.releaseDirectory)===intent.releaseDirectory&&(intent.releaseDirectory.startsWith(lifecycle.sourceRoot+path.sep+'release'+path.sep)||platform==='mac'&&require('./package-output-allocation.cjs').releasedDirectory(intent.releaseDirectory,lifecycle.sourceRoot,job.sha)),'Original retained candidate escaped its frozen source');
+  if(platform==='mac'&&fs.existsSync(path.join(path.dirname(intent.releaseDirectory),'allocation-owner.json')))inspectionUse=await require('./package-output-use.cjs').begin(intent.releaseDirectory,'pipeline-customer-download-input');
   const originalBytes=privateBytes(receiptFile),original=JSON.parse(originalBytes),proof=require('./pipeline-customer-download-contract.cjs').parseNativeDownloadReceipt(original.customerDownload);
   need(original.jobId===job.targetJobId&&original.sha===job.sha&&original.resourceId===job.resourceId&&proof.jobId===job.targetJobId&&proof.sourceCommit===job.sha&&proof.sourceTree===intent.sourceTree&&proof.inputSha256===intent.inputSha256,'Original retained completion binding differs');
   const selected=producer.select(config,platform,job.sha,intent.sourceTree,intent.versionString);
@@ -273,6 +284,7 @@ async function inspect(config,job){
   require('./pipeline-resource-lifecycle.cjs').inspectDownloadResourceClosure(config,job);
   result.resource.downloadInspection={state:'published',intentSha256:sha(bytes),completionReceiptSha256:sha(originalBytes),completionProof};
  }catch{result.resource.downloadInspection={state:'unknown',intentSha256:sha(bytes)};}
+ finally{if(inspectionUse)try{await inspectionUse.close();}catch{console.warn('[PackageOutput] Original reconciliation input remains protected; reader close deferred.');}}
  result.checkedAt=Date.now();return result;
 }
 function publicationSettlement({workspace,job,completion,resourceReceipt}){

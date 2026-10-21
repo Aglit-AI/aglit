@@ -32,7 +32,7 @@ function customerR2Transport(chunkSize) {
 }
 
 // Customer installers never share the fleet prefix or mutable asset paths.
-async function stageR2CustomerRelease({ releaseDir, sourceCommit, version, putObject, getObject, chunkSize = 16 * 1024 * 1024 }) {
+async function stageR2CustomerReleaseInput({ releaseDir, sourceCommit, version, putObject, getObject, chunkSize = 16 * 1024 * 1024 }) {
   const { validate } = require('./package-customer-mac.cjs');
   const schema = require('./customer-installer-manifest.schema.json');
   const manifest = validate(schema, JSON.parse(fs.readFileSync(path.join(releaseDir, 'customer-installer.json'), 'utf8')));
@@ -129,6 +129,13 @@ async function stageR2CustomerRelease({ releaseDir, sourceCommit, version, putOb
       return { published: true, tagName, url: '/api/downloads/customer/mac' };
     },
   };
+}
+
+async function stageR2CustomerRelease(options) {
+  if (process.platform === 'darwin' && typeof options?.releaseDir === 'string' && path.isAbsolute(options.releaseDir) && fs.existsSync(path.join(path.dirname(options.releaseDir), 'allocation-owner.json'))) {
+    return require('./package-output-use.cjs').withRead(options.releaseDir, 'r2-customer-input', () => stageR2CustomerReleaseInput(options));
+  }
+  return stageR2CustomerReleaseInput(options);
 }
 
 /** Exact unsigned customer NSIS release only. Staging never moves a latest pointer. */

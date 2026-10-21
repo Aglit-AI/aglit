@@ -427,6 +427,9 @@ function verifyBoundReleaseSource() {
 }
 
 async function main() {
+  if (process.platform === 'darwin' && process.env.AGLIT_PACKAGE_OUTPUT_OPERATION !== undefined) {
+    require('./package-output-lifecycle.cjs').awaitRootAdmission();
+  }
   const diskPolicy = diskAdmission.policy(argv.slice(0, separator));
   verifyBoundReleaseSource();
   await acquire();
@@ -489,7 +492,11 @@ async function main() {
   console.log(
     `[HeavyDeployLease] Starting without a machine admission queue; build worker cap ${buildMaxProcs}.`
   );
-  child = diskAdmission.start(diskPolicy, sharedLeaseRoot, () => spawn(command, commandArgs, {
+  child = diskAdmission.start(diskPolicy, sharedLeaseRoot, () => {
+    const owned = process.platform === 'darwin' && process.env.AGLIT_PACKAGE_OUTPUT_OPERATION !== undefined
+      ? require('./package-output-lifecycle.cjs').groupCommand(command, commandArgs, 'heavy')
+      : { command, args: commandArgs };
+    return spawn(owned.command, owned.args, {
     cwd: process.cwd(),
     env: {
       ...process.env,
@@ -510,7 +517,8 @@ async function main() {
     stdio: 'inherit',
     detached: process.platform !== 'win32',
     shell: process.platform === 'win32' && !/\.exe$/i.test(command),
-  }));
+    });
+  });
   child.once('error', error => {
     console.error(`[HeavyDeployLease] Failed to start ${label}: ${error.message}`);
     if (stopping) return;

@@ -58,9 +58,13 @@ async function reportBuildFailure(error,stage,component) {
 const failure = () => new Error('Native qualification build supervision rejected; original inputs are preserved');
 const need = value => { if (!value) throw failure(); };
 const sourcePins = Object.freeze({
-  'scripts/deploy/with-heavy-deploy-lease.js': '6ab32a77ca4ae2f81e0405b374b9ccdb95d0de491f31de122b3c484f3e0d659e',
+  'scripts/deploy/with-heavy-deploy-lease.js': '57f73f6fc64b441b6d494314fa5256a59b56393bb2c694b847d5cf14a93fefc2',
   'scripts/deploy/heavy-deploy-lease-disk-admission.cjs': 'b1c7c0f3779ea091fdbd084b1c9729c845d8a0dd8b45d3f26f61a1cf40a6c3c3',
-  'scripts/dev/low-resource-run.js': 'f94f610ca2da7b9cf3e5adec49438740ffd7a400c4973b89a4081ba2e0a09f14',
+  'scripts/deploy/package-output-lifecycle.cjs': '396147bd4ca275f5b073a1f964ee0304fe47cea5345613d7bc059e76a91dc9c3',
+  'scripts/deploy/package-output-native-group.cjs': '764df1cc7f175e068694a133f544eb1bb1fee2a6f23224eef9ab54dca74e8f8d',
+  'scripts/deploy/package-output-native-occurrence.py': 'f081db4359a759c0dd557a40eb0f18005ffe2acc8d05fa338a8a1db8406d7ba0',
+  'scripts/deploy/package-receipt-files.cjs': '9b6094eb795a8cf5a4d799f9808d1ec467e12680c81d37b4949a2c960bce5580',
+  'scripts/dev/low-resource-run.js': 'b824b67d3d5ed790b84105d6937e73402d025e5ac6e560b9972401f19ffad333',
   'scripts/dev/cpu-work-capacity.js': 'b1cba33cdba39493faeeaf153e2ea673c042f56443ad6da79b7854c587dfb537',
   'scripts/dev/process-owner-watchdog.js': 'ecb97f451b61dbdaa694d2c14b8b881ab3b5e8a6b19147d6fc67c933b5295b5c',
 });
@@ -111,6 +115,13 @@ function canonicalWrapper(pid, relative) {
     const helper = 'scripts/deploy/heavy-deploy-lease-disk-admission.cjs';
     need(hash(ownedBytes(path.join(path.dirname(file), path.basename(helper)))) === sourcePins[helper] &&
       hash(ownedBytes(path.join(root, helper))) === sourcePins[helper]);
+  }
+  if (process.env.AGLIT_PACKAGE_OUTPUT_OPERATION !== undefined) {
+    const deploy = relative.endsWith('low-resource-run.js') ? path.resolve(path.dirname(file),'../deploy') : path.dirname(file);
+    for (const helper of ["scripts/deploy/package-output-lifecycle.cjs", "scripts/deploy/package-output-native-group.cjs", "scripts/deploy/package-output-native-occurrence.py", "scripts/deploy/package-receipt-files.cjs"]) {
+      need(hash(ownedBytes(path.join(deploy,path.basename(helper)))) === sourcePins[helper] &&
+        hash(ownedBytes(path.join(root,helper))) === sourcePins[helper]);
+    }
   }
   const dev = path.basename(path.dirname(file)) === 'dev' ? path.dirname(file) : path.join(path.dirname(file),'../dev');
   for (const leaf of ['cpu-work-capacity.js', ...(relative.endsWith('low-resource-run.js') ? ['process-owner-watchdog.js'] : [])]) {
