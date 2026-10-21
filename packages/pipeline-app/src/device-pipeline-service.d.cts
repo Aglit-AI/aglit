@@ -14,9 +14,9 @@ export type NativePipelineAuthorization=NativePipelineAuthorizationInput & {id:s
 export type NativePipelineBinding={sourcePipelineId:string;platform:'darwin'|'win32'|'linux';targetDeviceId:string;workspaceId:string;authorizationId:string;sourceDeviceId:string;sourceKeyFingerprint:string;actorEmail:string;createdAt?:string};
 export type NativePipelinePeer={sourceDeviceId:string;targetDeviceId:string;workspaceId:string;sourceKeyFingerprint:string};
 export type NativePipelineRequest={authorizationId:string;pipelineId:string;runId:string;sourceAttemptId:string;nodeKey:string;sourceCommit:string;configRevision:string;kind:'command'|'agent';command?:string;scriptSha256?:string;instructionSha256?:string};
-export type NativePipelineReceipt=NativePipelineRequest & {id:string;sourceDeviceId:string;targetDeviceId:string;status:'preparing'|'running'|'waiting'|'succeeded'|'failed'|'interrupted';createdAt:string;startedAt?:string;completedAt?:string;exitCode?:number;closureConfirmed?:boolean;reason?:string;task?:PipelineTaskReference};
+export type NativePipelineReceipt=NativePipelineRequest & {id:string;sourceDeviceId:string;targetDeviceId:string;status:'preparing'|'running'|'waiting'|'succeeded'|'failed'|'interrupted';createdAt:string;startedAt?:string;completedAt?:string;exitCode?:number;closureConfirmed?:boolean;executionStarted?:boolean;reason?:string;task?:PipelineTaskReference};
 export type NativePipelineAdmissionContext={authorization:NativePipelineAuthorization;request:NativePipelineRequest;verified:NativePipelinePeer;packagePath:string;node:PipelineNode};
-export type LegacyAdoptionReceipt={version:1;repositoryId:string;planSha256:string;snapshotSha256:string;remoteEvidenceSha256:string;gateEvidenceSha256:string;pipelineIds:string[];committedAt:string};
+export type LegacyAdoptionReceipt={version:1;repositoryId:string;planSha256:string;snapshotSha256:string;remoteEvidenceSha256:string;configurationSha256:string;gateEvidenceSha256:string;pipelineIds:string[];committedAt:string};
 export type DevicePipelineServiceOptions = {
   stateRoot?:string;
   externalAdmissionPolicy?:(context:NativePipelineAdmissionContext)=>Promise<{allowed:boolean;reason?:string;close?:()=>void;revalidate?:()=>Promise<boolean>|boolean;nativeEnvironment?:Record<string,string>}>|{allowed:boolean;reason?:string;close?:()=>void;revalidate?:()=>Promise<boolean>|boolean;nativeEnvironment?:Record<string,string>};
@@ -26,7 +26,7 @@ export type DevicePipelineServiceOptions = {
   decodeYaml?:(text:string)=>unknown;
   admissionPolicy?:(pipeline:DevicePipeline,sourceCommit:string)=>Promise<{allowed:boolean;reason?:string}>|{allowed:boolean;reason?:string};
   agentAdapter?:{start(input:PipelineNodeContext & {instruction:string;admissionKey:string}):Promise<PipelineTaskReference>;poll(reference:PipelineTaskReference):Promise<{status:string;closureConfirmed?:boolean;task?:PipelineTaskReference;completedAt?:string;log?:string;error?:string}>};
-  executionAdapter?:{start(input:PipelineNodeContext & {repository:DevicePipelineRepository;admissionKey:string}):Promise<unknown>;poll(reference:unknown):Promise<{status:string;closureConfirmed?:boolean;completedAt?:string;exitCode?:number;task?:PipelineTaskReference;logSnapshot?:PipelineLogSnapshot}>};
+  executionAdapter?:{start(input:PipelineNodeContext & {repository:DevicePipelineRepository;admissionKey:string}):Promise<unknown>;poll(reference:unknown):Promise<{status:string;closureConfirmed?:boolean;completedAt?:string;exitCode?:number;task?:PipelineTaskReference;error?:string;logSnapshot?:PipelineLogSnapshot}>};
 };
 export interface DevicePipelineService {
   setNativeBinding(input:NativePipelineBinding):Promise<NativePipelineBinding>;
@@ -49,8 +49,9 @@ export interface DevicePipelineService {
   tick():Promise<{checkedAt:string;pipelines:number}>;
   start():void;
   close():Promise<void>;
+  getNativeSupervisorCustody():Promise<{pid:number;birth:string;launchPath:string;pipelineId:string;runId:string;attemptId:string}[]>;
   getLegacyAdoptionDefinitions(id:string,bindings:Record<string,{targetId:string;branch:string;gateStages?:Record<string,string>}[]>):Promise<(DevicePipeline & {nodes:PipelineNode[];legacyTargets:{targetId:string;branch:string;gateStages?:Record<string,string>}[]})[]>;
-  applyLegacyAdoption(input:{repositoryId:string;legacyTargetsByPipeline:Record<string,{targetId:string;branch:string;gateStages?:Record<string,string>}[]>;snapshot:import('./legacy-pipeline-snapshot.cjs').LegacyPipelineSnapshot;remoteEvidence:import('./legacy-pipeline-adoption.cjs').LegacyRemoteEvidence}):Promise<LegacyAdoptionReceipt>;
+  applyLegacyAdoption(input:{repositoryId:string;legacyTargetsByPipeline:Record<string,{targetId:string;branch:string;gateStages?:Record<string,string>}[]>;configurationSha256:string;snapshot:import('./legacy-pipeline-snapshot.cjs').LegacyPipelineSnapshot;remoteEvidence:import('./legacy-pipeline-adoption.cjs').LegacyRemoteEvidence}):Promise<LegacyAdoptionReceipt>;
   getLegacyAdoptionReceipt(id:string):Promise<LegacyAdoptionReceipt|null>;
   adoptRepository(input:{directory:string;repositoryUrl:string;branch:string;name?:string;holdReason?:string}):Promise<DevicePipelineRepository>;
   setAdmissionHold(id:string,reason:string|null):Promise<DevicePipelineRepository>;

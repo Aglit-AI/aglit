@@ -7,6 +7,7 @@ const crypto = require('node:crypto');
 const {nativePackageManager} = require('../../../scripts/deploy/native-package-manager.cjs');
 const storage = require('../scripts/package-cd-storage.cjs');
 const {commandLog} = require('../scripts/package-cd-command-log.cjs');
+const {nativeProcessIdentity}=require('../scripts/package-cd-dispatcher.cjs');
 const {buildCacheEnvironment} = require('../../../scripts/deploy/pipeline-build-cache.cjs');
 function atomic(file, value) {
   const temporary = file + '.' + crypto.randomUUID() + '.tmp';
@@ -27,7 +28,7 @@ async function supervise(file) {
   const plan = JSON.parse(fs.readFileSync(file, 'utf8'));
   if (!/^[a-z0-9][a-z0-9:-]{0,127}$/.test(plan.script) || !path.isAbsolute(plan.cwd) || !path.isAbsolute(plan.logPath) ||
     !path.isAbsolute(plan.buildDirectory) || !(plan.cwd===plan.buildDirectory||plan.cwd.startsWith(plan.buildDirectory+path.sep))) throw Error('Invalid admitted command');
-  const receipt = {token:plan.token, supervisorPid:process.pid, startedAt:new Date().toISOString(), status:'running'};
+  const receipt = {token:plan.token, supervisorPid:process.pid, supervisorIdentity:nativeProcessIdentity(), startedAt:new Date().toISOString(), status:'running'};
   atomic(plan.receiptPath, receipt);
   const inherited={...process.env};
   for(const key of ['AGLIT_PACKAGE_CD_SOURCE_COMMIT','AGLIT_PACKAGE_CD_STATE_DIRECTORY','AGLIT_PACKAGE_CD_NATIVE_BUILD_INPUT'])delete inherited[key];

@@ -26,7 +26,7 @@ function configuration(configPath){
 // original guest AND original host, with bounded process/cwd inventories. An
 // uninspectable candidate never establishes idle custody. No command text is
 // returned to product clients or included in the certificate.
-function processInventory(host){
+function processInventory(host,supervisedOwners=[]){
  const run=(command,args)=>execFileSync(host?'ssh':command,host?['-o','BatchMode=yes','-o','ConnectTimeout=10',physicalHost,command,...args]:args,{stdio:['ignore','pipe','pipe'],timeout:15000,maxBuffer:4*1024*1024,encoding:'utf8'});
  const output=run('/bin/ps',['-axo','pid=,ppid=,command=']);
  const rows=output.trim().split('\n').map(line=>/^\s*(\d+)\s+(\d+)\s+(.+)$/.exec(line)).filter(Boolean).map(item=>({pid:Number(item[1]),ppid:Number(item[2]),command:item[3]}));
@@ -34,6 +34,12 @@ function processInventory(host){
  let cwdOutput;try{cwdOutput=run('/usr/sbin/lsof',['-n','-P','-d','cwd','-Fpn']);}catch{throw Error('Original native working-directory inventory unavailable');}
  const cwd=new Map();let pid;for(const line of cwdOutput.split('\n')){if(/^p\d+$/.test(line))pid=Number(line.slice(1));else if(line.startsWith('n')&&pid)cwd.set(pid,line.slice(1));}
  const exempt=new Set();if(!host){let current=process.pid;for(let depth=0;current&&depth<32;depth++){exempt.add(current);current=rows.find(row=>row.pid===current)?.ppid;}}
+ if(!host){
+  const {nativeProcessIdentity}=require('../scripts/package-cd-dispatcher.cjs');
+  const supervised=new Set();
+  for(const owner of supervisedOwners){const row=rows.find(value=>value.pid===owner.pid);if(!row||nativeProcessIdentity(owner.pid).birth!==owner.birth||!row.command.endsWith(owner.launchPath)||!row.command.includes('device-pipeline-command.'))throw Error('Generalized supervisor native identity changed');exempt.add(owner.pid);supervised.add(owner.pid);}
+  for(let depth=0;depth<64;depth++){let added=false;for(const row of rows)if(supervised.has(row.ppid)&&!supervised.has(row.pid)){supervised.add(row.pid);exempt.add(row.pid);added=true;}if(!added)break;}
+ }
  const nativePattern=/(?:package-cd(?:-launcher|-controller)?\.cjs|device-pipeline-command\.(?:cjs|js)|heavy-deploy|host-takeover|scripts\/[^\s]*(?:release|deploy|build|pipeline)[^\s]*\.(?:cjs|mjs|js|py)|\b(?:build|pipeline):(?:windows|mac|ios|android|deploy|install)\b)/i;
  const candidate=/\b(?:node|pnpm|npm|yarn|python3?|bash|zsh|sh|xcodebuild|swift|cargo|rustc|clang|cmake|ninja|gradle|java|dotnet|msbuild)(?:\s|$)/i;
  const owners=rows.filter(row=>!exempt.has(row.pid)&&(nativePattern.test(row.command)||candidate.test(row.command)&&(!cwd.has(row.pid)||/(?:\/aglit-ai(?:\/|$)|\/aglit-task-worktrees(?:\/|$)|\/\.aglit-ai\/package-cd(?:\/|$))/.test(cwd.get(row.pid)))));
@@ -49,7 +55,7 @@ function createLegacyPipelineCustody(identity){
  let leases=[],binding,journals,configSha256,ownerProof,certificate;
  function close(){for(const database of [...leases].reverse()){try{database.close();}catch{}}leases=[];binding=undefined;journals=undefined;certificate=undefined;}
  function scope(){if(identity.deviceId!==deviceId||process.platform!=='darwin')throw Error('Original Agle native custody is unavailable on this device');}
- function acquire(){
+ function acquire(supervisedOwners=[]){
   scope();if(leases.length)return;
   const config=configuration(configPath);
   try{execFileSync('/bin/launchctl',['print','gui/'+process.getuid()+'/ai.aglit.package-cd'],{stdio:'pipe',timeout:5000,maxBuffer:16384});throw Error('Original native launcher remains registered');}catch(error){if(error.status!==113)throw error;}
@@ -60,13 +66,14 @@ function createLegacyPipelineCustody(identity){
    for(const file of [path.join(config.stateDirectory,'controllers/launcher.sqlite'),path.join(config.stateDirectory,'runner-lock.sqlite'),...owners.map(owner=>path.join(config.stateDirectory,'package-dispatch',owner+'-lease.sqlite'))])hold(file,'BEGIN EXCLUSIVE');
    journals={dispatchDatabase:hold(path.join(config.stateDirectory,'package-dispatch/journal.sqlite'),'BEGIN IMMEDIATE'),recoveryDatabase:hold(path.join(config.stateDirectory,'recovery.sqlite'),'BEGIN IMMEDIATE'),buildDatabase:hold(path.join(config.stateDirectory,'build-current.sqlite'),'BEGIN IMMEDIATE')};
    if(journals.dispatchDatabase.prepare('SELECT owner FROM owners WHERE active_id IS NOT NULL LIMIT 1').get())throw Error('Original native package owner remains active');
-   ownerProof=[processInventory(false),processInventory(true)];binding=config;configSha256=hash(privateFile(configPath));
+   ownerProof=[processInventory(false,supervisedOwners),processInventory(true)];binding=config;configSha256=hash(privateFile(configPath));
   }catch(error){close();throw error;}
  }
- function prepareAdoption(){acquire();if(hash(privateFile(configPath))!==configSha256)throw Error('Original native configuration changed');const snapshot=readLegacyPipelineSnapshot({config:binding,...journals});if(snapshot.blockers.length)throw Error('Original native queue/work custody remains unresolved');return {snapshot,configuration:binding,ownerProof};}
+ function prepareAdoption({supervisedOwners=[]}={}){acquire(supervisedOwners);if(hash(privateFile(configPath))!==configSha256)throw Error('Original native configuration changed');const snapshot=readLegacyPipelineSnapshot({config:binding,...journals});if(snapshot.blockers.length)throw Error('Original native queue/work custody remains unresolved');return {snapshot,configuration:binding,ownerProof};}
  async function commitAdoption(service,input){
+  if(await service.getLegacyAdoptionReceipt(input.repositoryId))return restoreAdoption(service,{repositoryId:input.repositoryId});
   const prepared=prepareAdoption();if(typeof identity.readRemoteEvidence!=='function')throw Error('Canonical original gate/history reader is required for adoption');
-  const remoteEvidence=await identity.readRemoteEvidence({configuration:binding,includeHistory:true});if(input.remoteEvidence&&hash(input.remoteEvidence)!==hash(remoteEvidence))throw Error('Supplied evidence differs from fresh canonical native state');
+  const remoteEvidence=await identity.readRemoteEvidence({configuration:binding,includeHistory:true,snapshot:prepared.snapshot});if(input.remoteEvidence&&hash(input.remoteEvidence)!==hash(remoteEvidence))throw Error('Supplied evidence differs from fresh canonical native state');
   const repository=(await service.listRepositories()).repositories.find(value=>value.id===input.repositoryId);
   const pipelines=await service.getLegacyAdoptionDefinitions(input.repositoryId,input.legacyTargetsByPipeline);
   const plan=buildLegacyPipelineAdoptionPlan({snapshot:prepared.snapshot,pipelines,repository,remoteEvidence});
@@ -74,14 +81,27 @@ function createLegacyPipelineCustody(identity){
   // Re-read process custody after remote I/O and immediately before the atomic
   // generalized catalog commit. Held original SQL leases prevent admissions.
   ownerProof=[processInventory(false),processInventory(true)];if(readLegacyPipelineSnapshot({config:binding,...journals}).sha256!==prepared.snapshot.sha256)throw Error('Original native evidence changed before adoption commit');
-  const receipt=await service.applyLegacyAdoption({repositoryId:input.repositoryId,legacyTargetsByPipeline:input.legacyTargetsByPipeline,snapshot:prepared.snapshot,remoteEvidence});
+  const receipt=await service.applyLegacyAdoption({repositoryId:input.repositoryId,legacyTargetsByPipeline:input.legacyTargetsByPipeline,snapshot:prepared.snapshot,remoteEvidence,configurationSha256:configSha256});
   if(receipt.planSha256!==plan.sha256||receipt.snapshotSha256!==prepared.snapshot.sha256)throw Error('Committed adoption certificate differs');
   certificate={...receipt,configSha256,gateSha256:gateDigest(remoteEvidence.gates),pipelineIds:plan.pipelines.map(value=>value.pipelineId),ownerProof};
   await service.setAdmissionHold(input.repositoryId,null);return {...receipt,ownerProof:ownerProof.map(value=>({...value}))};
  }
+ async function restoreAdoption(service,{repositoryId}){
+  const receipt=await service.getLegacyAdoptionReceipt(repositoryId);if(!receipt)throw Error('Committed original pipeline adoption is unavailable');
+  const supervisedOwners=await service.getNativeSupervisorCustody();
+  const prepared=prepareAdoption({supervisedOwners});
+  if(receipt.snapshotSha256!==prepared.snapshot.sha256||receipt.configurationSha256!==configSha256)throw Error('Original native custody or configuration changed after adoption');
+  if(typeof identity.readRemoteEvidence!=='function')throw Error('Canonical original gate reader required');
+  const evidence=await identity.readRemoteEvidence({configuration:binding,includeHistory:false});
+  if(gateDigest(evidence.gates)!==receipt.gateEvidenceSha256)throw Error('Original native gate revisions changed after adoption');
+  // Re-certify existing immutable evidence, without reimporting histories or
+  // replacing current definitions, gates, active work or newly observed source.
+  certificate={...receipt,configSha256,gateSha256:receipt.gateEvidenceSha256,ownerProof:prepared.ownerProof};
+  return {...receipt,ownerProof:prepared.ownerProof.map(value=>({...value}))};
+ }
  async function policy(pipeline){
   if(!isOriginalRepository(pipeline.repositoryUrl))return {allowed:true};
-  try{scope();if(!certificate||!leases.length||!certificate.pipelineIds.includes(pipeline.id)||hash(privateFile(configPath))!==certificate.configSha256)return {allowed:false,reason:'Waiting for verified adoption of original queues, gates and history'};
+  try{scope();if(!certificate||!leases.length||certificate.repositoryId!==pipeline.repositoryId||hash(privateFile(configPath))!==certificate.configSha256)return {allowed:false,reason:'Waiting for verified adoption of original queues, gates and history'};
    const evidence=await identity.readRemoteEvidence({configuration:binding,includeHistory:false});if(gateDigest(evidence.gates)!==certificate.gateSha256)return {allowed:false,reason:'Original native gate revisions changed; controlled reconciliation is required'};
    return {allowed:true};
   }catch{return {allowed:false,reason:'Waiting for original native ownership and adoption evidence'};}
@@ -90,9 +110,9 @@ function createLegacyPipelineCustody(identity){
   if(!isOriginalRepository(input.repositoryUrl))return {};
   const decision=await policy(input);if(!decision.allowed)throw Error(decision.reason);
   const target=binding.targets.find(target=>target.package===input.packagePath&&(!target.platform||target.platform===(input.node.platform||process.platform))&&(input.packagePath!=='packages/mobile-app'||!input.node.branch||target.buildScript==='build:'+input.node.branch.split('/')[0]));
-  if(!target)throw Error('Original package native input binding unavailable');
+  if(!target){if(!binding.targets.some(value=>value.package===input.packagePath))return {};throw Error('Original package native input binding unavailable');}
   return {AGLIT_PACKAGE_CD_SOURCE_COMMIT:input.sourceCommit,AGLIT_PACKAGE_CD_STATE_DIRECTORY:binding.stateDirectory,...(target.nativeBuildInput?{AGLIT_PACKAGE_CD_NATIVE_BUILD_INPUT:target.nativeBuildInput}:{})};
  }
- return {policy,nativeEnvironment,prepareAdoption,commitAdoption,close,inspect:()=>({deviceId,physicalHost,config:configuration(configPath),handoffHeld:leases.length>0,certified:Boolean(certificate)})};
+ return {policy,nativeEnvironment,prepareAdoption,commitAdoption,restoreAdoption,close,inspect:()=>({deviceId,physicalHost,config:configuration(configPath),handoffHeld:leases.length>0,certified:Boolean(certificate)})};
 }
 module.exports={createLegacyPipelineCustody,isOriginalRepository};

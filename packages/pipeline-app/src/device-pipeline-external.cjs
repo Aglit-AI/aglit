@@ -21,7 +21,7 @@ function createExternalNodeService(deps,options){
   function verify(grant,verified,authorizationId){
     if(!verified||['sourceDeviceId','targetDeviceId','workspaceId','sourceKeyFingerprint'].some(key=>verified[key]!==grant[key])||authorizationId&&authorizationId!==grant.id)throw Error('Native pipeline authorization binding differs');
   }
-  function publicReceipt(row){const keys=['id','authorizationId','sourceDeviceId','targetDeviceId','pipelineId','runId','sourceAttemptId','nodeKey','sourceCommit','configRevision','command','scriptSha256','instructionSha256','kind','task','status','createdAt','startedAt','completedAt','exitCode','closureConfirmed','reason'];return Object.fromEntries(keys.filter(key=>row[key]!==undefined).map(key=>[key,row[key]]));}
+  function publicReceipt(row){const keys=['id','authorizationId','sourceDeviceId','targetDeviceId','pipelineId','runId','sourceAttemptId','nodeKey','sourceCommit','configRevision','command','scriptSha256','instructionSha256','kind','task','status','createdAt','startedAt','completedAt','exitCode','closureConfirmed','executionStarted','reason'];return Object.fromEntries(keys.filter(key=>row[key]!==undefined).map(key=>[key,row[key]]));}
   function nativeEnvironment(value,sourceCommit){
     value=value||{};closed(value,['AGLIT_PACKAGE_CD_SOURCE_COMMIT','AGLIT_PACKAGE_CD_STATE_DIRECTORY','AGLIT_PACKAGE_CD_NATIVE_BUILD_INPUT']);
     if(Object.values(value).some(item=>typeof item!=='string'||item.length>65536||item.includes('\0'))||value.AGLIT_PACKAGE_CD_SOURCE_COMMIT&&value.AGLIT_PACKAGE_CD_SOURCE_COMMIT!==sourceCommit||value.AGLIT_PACKAGE_CD_STATE_DIRECTORY&&!path.isAbsolute(value.AGLIT_PACKAGE_CD_STATE_DIRECTORY))throw Error('Native target execution context differs');return value;
@@ -78,7 +78,7 @@ function createExternalNodeService(deps,options){
     const previous=index.requests[requestKey]?readRow(index.requests[requestKey]):null;
     if(previous){if(previous.requestSha256!==requestSha256)throw Error('Native source attempt was already bound to a different plan');return previous;}
     if(Object.keys(index.requests).length>=1000||index.active.length>=64)throw Error('Native receipt limit reached');
-    const row={...copy(input),id:crypto.randomUUID(),request:copy(input),verified:copy(verified),requestSha256,sourceDeviceId:grant.sourceDeviceId,targetDeviceId:grant.targetDeviceId,status:'preparing',createdAt:instant(),packagePath:path.posix.dirname(path.posix.dirname(grant.configPath))};
+    const row={...copy(input),id:crypto.randomUUID(),request:copy(input),verified:copy(verified),requestSha256,sourceDeviceId:grant.sourceDeviceId,targetDeviceId:grant.targetDeviceId,status:'preparing',executionStarted:false,createdAt:instant(),packagePath:path.posix.dirname(path.posix.dirname(grant.configPath))};
     index.requests[requestKey]=row.id;index.active.push(row.id);saveRow(row);save();return row;
   }
   async function admitExternalNode(input,verified){return publicReceipt(bindRequest(input,verified));}
@@ -114,6 +114,7 @@ function createExternalNodeService(deps,options){
       row.attemptDirectory=path.join(root,'commands',row.id,crypto.randomUUID());deps.privateMkdir(row.attemptDirectory);
       row.status='running';row.startedAt=instant();row.closureConfirmed=false;saveRow(row);
       try{verify(authorization(row.authorizationId),verified);if(handle.revalidate&&await handle.revalidate()!==true)throw Error('Native peer or owner scope changed');}catch(error){throw Object.assign(error,{pipelineNativeExecutionNotStarted:true});}
+      row.executionStarted=true;saveRow(row);
       if(input.kind==='agent'){row.task=await options.agentAdapter.start({pipelineId:input.pipelineId,runId:input.runId,commandId:node.key,sourceCommit:input.sourceCommit,configRevision:input.configRevision,node:copy(node),cwd,cacheDirectory,buildDirectory,instruction:node.agent,admissionKey:row.id});saveRow(row);return publicReceipt(row);}
       const launch=path.join(row.attemptDirectory,'launch.json');
       deps.atomic(launch,{token:row.token,script:node.command,cwd,buildDirectory,cacheDirectory,stateDirectory:deps.stateRoot,runId:input.runId,sourceCommit:input.sourceCommit,configRevision:input.configRevision,

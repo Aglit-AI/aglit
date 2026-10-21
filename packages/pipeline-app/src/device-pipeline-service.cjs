@@ -444,6 +444,7 @@ function createDevicePipelineService(options = {}) {
         if (!options.executionAdapter) continue;
         try {
           const receipt=await options.executionAdapter.poll(clone(attempt.execution));
+          if(typeof receipt?.error==='string')attempt.error=receipt.error.slice(0,1000);
           if(receipt?.logSnapshot){const snapshot=validateLogSnapshot(receipt.logSnapshot);if(snapshot.available)atomic(path.join(attemptDirectory(run,attempt),'log.json'),snapshot);}
           if (receipt?.status && terminal.has(receipt.status)) {attempt.closureConfirmed=receipt.closureConfirmed===true;command.status=attempt.status=attempt.closureConfirmed?receipt.status:'interrupted';attempt.completedAt=receipt.completedAt||now();if(Number.isInteger(receipt.exitCode))attempt.exitCode=receipt.exitCode; if(receipt.task)attempt.task=receipt.task;}
         } catch(error) {attempt.observationError=String(error.message||error).slice(0,1000);}
@@ -464,6 +465,7 @@ function createDevicePipelineService(options = {}) {
   }
   async function launch(run,node,command) {
     if(closed)return;
+    if(options.admissionPolicy){const decision=await options.admissionPolicy(safePublicPipeline(pipeline(run.pipelineId)),run.sourceCommit);if(!decision?.allowed){command.waitReason=decision?.reason||'Package admission custody is not ready';return;}}
     if(node.platform && node.platform!==process.platform && !options.executionAdapter){command.waitReason='Required '+node.platform+' runner unavailable';return;}
     if(node.agent && !options.agentAdapter){command.waitReason='Agent task runtime unavailable';return;}
     const attempt={id:crypto.randomUUID(),status:'running',startedAt:now(),kind:node.platform&&node.platform!==process.platform?'remote':node.agent?'agent':'command'};
@@ -554,9 +556,27 @@ function createDevicePipelineService(options = {}) {
     }
     saveRun(run);save();
   }
+  function nativeSupervisorCustody(){
+    const {nativeProcessIdentity}=require('../scripts/package-cd-dispatcher.cjs'),owners=[];
+    for(const value of Object.values(state.pipelines)){
+      if(!value.activeRunId)continue;const run=getRunRecord(value.id,value.activeRunId);
+      for(const command of run.commands){const attempt=command.attempts.at(-1);if(!attempt||attempt.kind!=='command'||!['running','interrupted'].includes(attempt.status))continue;
+        const directory=attemptDirectory(run,attempt),launchPath=path.join(directory,'launch.json'),launch=read(launchPath,null),receipt=read(path.join(directory,'receipt.json'),null),identity=receipt?.supervisorIdentity;
+        if(!launch||!receipt||receipt.token!==attempt.token||launch.token!==attempt.token||launch.runId!==run.id||launch.sourceCommit!==run.sourceCommit||receipt.closureConfirmed===true||!identity?.birth||identity.pid!==receipt.supervisorPid)continue;
+        const actual=nativeProcessIdentity(identity.pid);if(actual.birth!==identity.birth)continue;
+        if(process.platform!=='darwin')continue;
+        const commandLine=execFileSync('/bin/ps',['-p',String(identity.pid),'-o','command='],{encoding:'utf8',timeout:3000,maxBuffer:8192,stdio:['ignore','pipe','ignore']}).trim();
+        if(!commandLine.includes(supervisorPath())||!commandLine.endsWith(launchPath))continue;
+        owners.push({pid:identity.pid,birth:identity.birth,launchPath,pipelineId:run.pipelineId,runId:run.id,attemptId:attempt.id});
+        if(owners.length>64)throw Error('Bounded native supervisor custody inventory exceeded');
+      }
+    }
+    return owners;
+  }
   function legacyDefinitions(repositoryId,bindings){
     const record=repo(repositoryId);if(!bindings||typeof bindings!=='object'||Array.isArray(bindings))throw Error('Explicit native target bindings required');
-    return record.pipelineIds.map(id=>{const value=pipeline(id);return {...safePublicPipeline(value),nodes:clone(value.nodes),legacyTargets:clone(bindings[id]||[])};});
+    if(Object.keys(bindings).some(id=>!record.pipelineIds.includes(id)))throw Error('Native bindings include an unregistered pipeline');
+    return record.pipelineIds.filter(id=>Array.isArray(bindings[id])&&bindings[id].length).map(id=>{const value=pipeline(id);return {...safePublicPipeline(value),nodes:clone(value.nodes),legacyTargets:clone(bindings[id]||[])};});
   }
   function persistEvidence(directory,value){
     const entries=[];
@@ -571,6 +591,7 @@ function createDevicePipelineService(options = {}) {
   }
   async function applyLegacyAdoption(input){
     const record=repo(input.repositoryId);
+    if(!/^[a-f0-9]{64}$/.test(input.configurationSha256||''))throw Error('Original native configuration digest required');
     if(!record.admissionHold||record.pipelineIds.some(id=>pipeline(id).activeRunId))throw Error('Legacy adoption requires a held repository without generalized active owners');
     const definitions=legacyDefinitions(record.id,input.legacyTargetsByPipeline);
     const {buildLegacyPipelineAdoptionPlan}=require('./legacy-pipeline-adoption.cjs');
@@ -589,9 +610,12 @@ function createDevicePipelineService(options = {}) {
       value.gates=clone(part.gates);value.legacyAdoption={planSha256:plan.sha256,evidenceDirectory:directory,sourceQueue:clone(part.sourceQueue),gateEvidence:clone(part.gateEvidence),archiveReferences:clone(part.archiveReferences)};
       value.migration={planSha256:plan.sha256,historyRuns:part.runs.length,archiveReferences:part.archiveReferences.length,gateHolds:clone(part.gateHolds)};
       for(const queue of part.sourceQueue){if(!Number.isSafeInteger(queue.notBefore)||queue.notBefore<0)throw Error('Native queue backoff is invalid');value.legacyNotBefore=Math.max(value.legacyNotBefore||0,queue.notBefore);
-        if(queue.pending?.source_commit){if(queue.pending.source_commit!==value.sourceCommit)value.preparationHold='Preserved native pending source requires explicit source/config reconciliation before admission';else value.pendingSourceCommit=queue.pending.source_commit;}}
+        if(queue.pending?.source_commit){
+          if(queue.pending.source_commit===value.sourceCommit)value.pendingSourceCommit=value.sourceCommit;
+          else{try{await git(record,['merge-base','--is-ancestor',queue.pending.source_commit,value.sourceCommit]);value.pendingSourceCommit=value.sourceCommit;value.legacyAdoption.latestSourceSelection={previousPending:queue.pending.source_commit,selectedSource:value.sourceCommit,reason:'Current tracked descendant replaces the retained pending observation'};}catch{value.preparationHold='Preserved native pending source requires explicit source/config reconciliation before admission';}}
+        }else if(queue.observed?.source_commit===value.sourceCommit){delete value.pendingSourceCommit;value.legacyObservedBaseline={sourceCommit:value.sourceCommit,observationId:queue.observed.id,reason:'Original observed source retained without replay; no new stage outcome was inferred'};}}
     }
-    const receipt={version:1,repositoryId:record.id,planSha256:plan.sha256,snapshotSha256:input.snapshot.sha256,remoteEvidenceSha256:plan.remoteEvidenceSha256,gateEvidenceSha256:digest(JSON.stringify(plan.remoteGateEvidence)),pipelineIds:plan.pipelines.map(value=>value.pipelineId),committedAt:now()};
+    const receipt={version:1,repositoryId:record.id,planSha256:plan.sha256,snapshotSha256:input.snapshot.sha256,remoteEvidenceSha256:plan.remoteEvidenceSha256,configurationSha256:input.configurationSha256,gateEvidenceSha256:digest(JSON.stringify(plan.remoteGateEvidence.map(value=>({key:value.key,rawSha256:value.rawSha256})).sort((a,b)=>a.key.localeCompare(b.key)))),pipelineIds:plan.pipelines.map(value=>value.pipelineId),committedAt:now()};
     next.legacyAdoptions||={};next.legacyAdoptions[record.id]=receipt;
     // All immutable evidence and occurrence files precede this one catalog
     // commit. A failure leaves the original held catalog authoritative.
@@ -634,6 +658,7 @@ function createDevicePipelineService(options = {}) {
   }
   return {
     registerRepository,tick,
+    getNativeSupervisorCustody:()=>readOnly(()=>nativeSupervisorCustody()),
     getLegacyAdoptionDefinitions:(id,bindings)=>readOnly(()=>legacyDefinitions(id,bindings)),
     applyLegacyAdoption:input=>exclusive(()=>applyLegacyAdoption(input)),
     getLegacyAdoptionReceipt:id=>readOnly(()=>clone(state.legacyAdoptions?.[id]||null)),
