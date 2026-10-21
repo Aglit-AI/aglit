@@ -123,6 +123,33 @@ function metadata(config: Json, pipeline: Json) {
   return values;
 }
 const state = (value: string) => value === 'failed' ? 'blocked' : value === 'interrupted' ? 'unknown' : value === 'pending' ? 'queued' : value === 'skipped' ? 'cancelled' : value;
+function attemptError(attempt: Json): string | undefined {
+  // Authored capability errors contain no provider body, key, URL credential or
+  // command environment. Unknown errors stay generic; actual command logs retain
+  // the existing native redaction path.
+  const safe = new Set([
+    'No native device authorization is installed for this pipeline. The destination owner must authorize this repository pipeline before it can run there.',
+    'Native pipeline source registration no longer matches this employee.',
+    'Native pipeline endpoint binding is unavailable. Its owner must authorize the current enrolled source.',
+    'Native pipeline package command and platform required.',
+    'Native pipeline package source binding is invalid.',
+    'Native pipeline source commit is invalid.',
+    'Native pipeline command is missing from the frozen package source.',
+    'Native pipeline observation reference unavailable.',
+    'Native pipeline authorization changed; inspect the original native occurrence.',
+    'Native pipeline receipt admission changed.',
+    'Native pipeline receipt scope could not be confirmed.',
+    'Native pipeline receipt identity changed.',
+    'Native pipeline terminal receipt contradicts its actual exit outcome.',
+  ]);
+  const message = (value: unknown) => typeof value === 'string' && safe.has(value) ? value.slice(0, 2000) : undefined;
+  const error = typeof attempt.error === 'string' && attempt.error
+    ? message(attempt.error) || 'Command admission failed. Inspect the recorded attempt before retrying.' : undefined;
+  const observation = typeof attempt.observationError === 'string' && attempt.observationError
+    ? 'Observation error: ' + (message(attempt.observationError) || 'Execution evidence is unavailable. The original work was not replayed.') : undefined;
+  return [error, observation].filter(Boolean).join(' · ').slice(0, 2000) || undefined;
+}
+
 function taskReference(task: Json) {
   const effectiveStatus = typeof task.status === 'string' && task.status ? task.status : 'unknown';
   const nativeStatus = typeof task.nativeStatus === 'string' && task.nativeStatus
@@ -154,7 +181,7 @@ function project(device: Device, pipeline: Json, run?: Json, expectedEpoch = epo
       return { id: attempt.id, runId: run!.id, stepId: command.key, attempt: index + 1,
         status: state(attempt.status), exitCode: attempt.exitCode ?? null, signal: null,
         startedAt: attempt.startedAt || null, completedAt: attempt.completedAt || null,
-        logRef: attempt.id, ...(attempt.task ? { task: taskReference(attempt.task) } : {}) };
+        logRef: attempt.id, ...(attemptError(attempt) ? { error: attemptError(attempt) } : {}), ...(attempt.task ? { task: taskReference(attempt.task) } : {}) };
     }));
   if (run) runs.set(run.id, { device, pipeline, run });
   return { run: frozen, steps, stages, attempts: savedAttempts, attemptsTruncated: false,

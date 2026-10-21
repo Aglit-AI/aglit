@@ -143,6 +143,7 @@ export function pipelineBrowser(pageRoutes: PipelinePageRoute[], management: typ
   const logs = new Map<string, LogState>(), openLogs = new Set<string>(); let panelId = 0;
   function renderLogs(attempt: Attempt, deviceId?: string) {
     const key = attempt.runId + ':' + attempt.id, panel = element('div', undefined, 'step-logs');
+    if (attempt.error) append(panel, element('small', attempt.error, 'muted'));
     if (attempt.task) {
       const nativeStatus = attempt.task.nativeStatus ?? attempt.task.status;
       const observing = attempt.status === 'running' && ['succeeded', 'failed', 'cancelled'].includes(nativeStatus);

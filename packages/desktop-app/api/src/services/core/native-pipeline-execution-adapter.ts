@@ -1,0 +1,120 @@
+import { createHash, createPublicKey } from 'node:crypto';
+import { execFileSync } from 'node:child_process';
+import path from 'node:path';
+import { container } from 'tsyringe';
+import { employeeTeamPublicKeys } from '@aglit-ai/types/employee-task-delegation';
+import { parsePipelineNativeAdmission, type PipelineNativeAdmission, type PipelineNativeReceipt } from '@aglit-ai/types/pipeline-native-execution';
+import { readManagedDeviceIdentity, signedManagedDeviceRequest } from '@aglit-ai/crypto/managed-device-request';
+import { FileStorageManager } from './file-storage-manager';
+import { getManagedWorkspaceDeviceAssignments } from '../workspace/workspace-service';
+import { resolveWorkspaceScope } from '../tool/first-party-providers/system/tools/workspace-scope';
+import { resolveLocalAttentionOwner } from '../remote/notification-session-scope';
+import { getLocalSessionDeviceId } from '../chat/session-config-utils';
+
+type Context = {
+  pipelineId: string; runId: string; sourceCommit: string; configRevision: string;
+  admissionKey: string; buildDirectory: string; cwd: string; node: { key: string; command?: string; agent?: string; platform?: string };
+};
+export type NativePipelineBinding = {
+  authorizationId: string; sourceDeviceId: string; sourcePipelineId: string;
+  targetDeviceId: string; workspaceId: string; sourceKeyFingerprint: string; actorEmail: string;
+};
+type Reference = PipelineNativeAdmission & { receiptId: string; platform: string; binding: NativePipelineBinding };
+export function createNativePipelineExecutionAdapter(options: {
+  // Only installed, target-owner-authorized bindings belong here. A platform
+  // name, viewer device ID or request actor cannot create a binding.
+  resolveBinding?(input: { pipelineId: string; platform: string }): Promise<NativePipelineBinding | null>;
+} = {}) {
+  const resolveBinding = options.resolveBinding ?? (async ({ pipelineId, platform }: { pipelineId: string; platform: string }) => {
+    const { getDevicePipelineRuntime } = await import("./device-pipeline-runtime");
+    return getDevicePipelineRuntime().getNativeBinding(pipelineId, platform);
+  });
+  const storage = () => container.resolve<FileStorageManager>('StorageManager');
+  async function request(binding: NativePipelineBinding, operation: 'admissions' | 'receipts' | 'logs', body: unknown) {
+    const store = storage(), sourceDeviceId = getLocalSessionDeviceId();
+    const scope = await resolveWorkspaceScope(store, {});
+    if (scope.workspaceId !== binding.workspaceId || binding.sourceDeviceId !== sourceDeviceId ||
+        (await resolveLocalAttentionOwner(store, sourceDeviceId))?.trim().toLowerCase() !== binding.actorEmail)
+      throw Error('Native pipeline source registration no longer matches this employee.');
+    const assignments = await getManagedWorkspaceDeviceAssignments(store, binding.workspaceId, sourceDeviceId);
+    const keys = employeeTeamPublicKeys(assignments), targetKey = keys.get(binding.targetDeviceId);
+    const targets = assignments.filter(entry => entry.primaryLaptopDeviceId === binding.targetDeviceId);
+    const identity = readManagedDeviceIdentity(store.userDataPath, sourceDeviceId);
+    if (!targetKey || targets.length !== 1 || !keys.has(sourceDeviceId) ||
+        identity.keyFingerprint !== binding.sourceKeyFingerprint ||
+        createHash('sha256').update(createPublicKey(keys.get(sourceDeviceId)!).export({ type: 'spki', format: 'der' })).digest('hex') !== identity.keyFingerprint)
+      throw Error('Native pipeline endpoint binding is unavailable. Its owner must authorize the current enrolled source.');
+    return signedManagedDeviceRequest({
+      baseUrl: 'https://console.aglit.ai', method: 'POST',
+      path: '/remote-access/api/pipelines/native/' + operation, body: body as Record<string, unknown>,
+      deviceId: sourceDeviceId, privateKey: identity.privateKey,
+      targetDeviceId: binding.targetDeviceId, targetPublicKey: targetKey, targetAgentId: targets[0].agentId,
+      timeoutMs: operation === 'admissions' ? 15000 : 8000,
+    });
+  }
+  function validateReceipt(value: Record<string, unknown>, reference: PipelineNativeAdmission, binding: NativePipelineBinding): PipelineNativeReceipt {
+    for (const key of ['authorizationId', 'pipelineId', 'runId', 'nodeKey', 'sourceCommit', 'configRevision', 'kind', 'command', 'scriptSha256', 'instructionSha256', 'sourceAttemptId'] as const)
+      if (value[key] !== reference[key]) throw Error('Native pipeline receipt admission changed.');
+    if (value.sourceDeviceId !== binding.sourceDeviceId || value.targetDeviceId !== binding.targetDeviceId ||
+        typeof value.id !== 'string' || !/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/.test(value.id) ||
+        !['preparing', 'running', 'waiting', 'succeeded', 'failed', 'interrupted'].includes(String(value.status)))
+      throw Error('Native pipeline receipt scope could not be confirmed.');
+    return value as unknown as PipelineNativeReceipt;
+  }
+  return {
+    async start(input: Context): Promise<Reference> {
+      if ((!input.node.command && !input.node.agent) || !input.node.platform || !['win32', 'darwin', 'linux'].includes(input.node.platform)) throw Error('Native pipeline package command and platform required.');
+      const binding = await resolveBinding({ pipelineId: input.pipelineId, platform: input.node.platform });
+      if (!binding || binding.sourcePipelineId !== input.pipelineId)
+        throw Error('No native device authorization is installed for this pipeline. The destination owner must authorize this repository pipeline before it can run there.');
+      const packagePath = path.relative(input.buildDirectory, input.cwd).split(path.sep).join('/');
+      if (packagePath && packagePath.split('/').some(part => !/^[A-Za-z0-9._-]+$/.test(part) || part === '..' || part === '.'))
+        throw Error('Native pipeline package source binding is invalid.');
+      if (!/^[a-f0-9]{40}$/.test(input.sourceCommit)) throw Error('Native pipeline source commit is invalid.');
+      let execution: Record<string, string>;
+      if (input.node.agent) {
+        execution = { kind: 'agent', instructionSha256: createHash('sha256').update(input.node.agent).digest('hex') };
+      } else {
+        const manifest = JSON.parse(execFileSync('git', ['-C', input.buildDirectory, 'show', input.sourceCommit + ':' + (packagePath ? packagePath + '/' : '') + 'package.json'],
+          { encoding: 'utf8', timeout: 10000, maxBuffer: 1048576 }));
+        const script = manifest.scripts?.[input.node.command!];
+        if (typeof script !== 'string' || !script) throw Error('Native pipeline command is missing from the frozen package source.');
+        execution = { kind: 'command', command: input.node.command!, scriptSha256: createHash('sha256').update(script).digest('hex') };
+      }
+      const admission = parsePipelineNativeAdmission({
+        authorizationId: binding.authorizationId, pipelineId: input.pipelineId, runId: input.runId,
+        nodeKey: input.node.key, sourceCommit: input.sourceCommit, configRevision: input.configRevision,
+        ...execution,
+        sourceAttemptId: input.admissionKey,
+      });
+      const receipt = validateReceipt(await request(binding, 'admissions', admission), admission, binding);
+      return { ...admission, receiptId: receipt.id, platform: input.node.platform, binding };
+    },
+    async poll(value: unknown) {
+      const reference = value as Reference;
+      if (!reference?.binding || reference.binding.authorizationId !== reference.authorizationId)
+        throw Error('Native pipeline observation reference unavailable.');
+      parsePipelineNativeAdmission(Object.fromEntries(['authorizationId', 'pipelineId', 'runId', 'nodeKey', 'sourceCommit', 'configRevision', 'kind', 'command', 'scriptSha256', 'instructionSha256', 'sourceAttemptId'].filter(key => Object.hasOwn(reference, key)).map(key => [key, (reference as unknown as Record<string, unknown>)[key]])));
+      const current = await resolveBinding({ pipelineId: reference.pipelineId, platform: reference.platform });
+      if (!current || Object.keys(reference.binding).some(key => current[key as keyof NativePipelineBinding] !== reference.binding[key as keyof NativePipelineBinding]))
+        throw Error('Native pipeline authorization changed; inspect the original native occurrence.');
+      const selector = { authorizationId: reference.authorizationId, receiptId: reference.receiptId };
+      const receipt = validateReceipt(await request(current, 'receipts', selector), reference, current);
+      if (receipt.id !== reference.receiptId) throw Error('Native pipeline receipt identity changed.');
+      const logSnapshot = await request(current, 'logs', selector);
+      const terminal = receipt.status === 'succeeded' || receipt.status === 'failed';
+      const closed = receipt.closureConfirmed === true && (receipt.kind === 'agent' ? Boolean(receipt.task?.taskId && receipt.task?.runId) : Number.isInteger(receipt.exitCode)) &&
+        typeof receipt.completedAt === 'string' && Number.isFinite(Date.parse(receipt.completedAt));
+      if (closed && receipt.kind === 'command' && (receipt.status === 'succeeded' && receipt.exitCode !== 0 || receipt.status === 'failed' && receipt.exitCode === 0))
+        throw Error('Native pipeline terminal receipt contradicts its actual exit outcome.');
+      const status = receipt.status === 'interrupted' ? 'interrupted' :
+        terminal && closed ? receipt.status : 'running';
+      return { status, closureConfirmed: closed,
+        ...(closed && receipt.kind === 'command' ? { exitCode: receipt.exitCode } : {}),
+        ...(receipt.task ? { task: receipt.task } : {}),
+        ...(closed && receipt.completedAt ? { completedAt: receipt.completedAt } : {}),
+        logSnapshot,
+      };
+    },
+  };
+}

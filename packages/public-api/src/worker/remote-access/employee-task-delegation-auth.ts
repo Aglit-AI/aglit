@@ -6,16 +6,18 @@ import workspaces from '../../../../pipeline-app/data/generated-enterprise-works
 import { verifyThirdPartyDeviceRequest } from '../third-party-api/device-signature-auth';
 
 const TASK_ROUTE = /^\/remote-access\/api\/agents\/([^/]+)\/tools\/execute$/;
+const PIPELINE_ROUTE = /^\/remote-access\/api\/pipelines\/native\/(?:admissions|receipts|logs)$/;
 const FILE_ROUTE = /^\/remote-access\/api\/session-assets\/([^/]+)\/([^/]+)\/e2ee\/([0-9a-f-]{36})$/;
 export type AuthenticatedEmployeeRequest = {
-  kind: 'task' | 'file';
+  kind: 'task' | 'file' | 'pipeline';
   targetDeviceId: string;
   rawBody: string;
   byteCount?: number;
 };
 
 /** The relay authorizes enrolled endpoints using signed opaque envelopes.
- * Only the destination can parse or authorize application task/file contents.
+ * Only the destination can parse or authorize application task/file/native-pipeline contents.
+ * An enrolled transport key is never a native pipeline execution grant.
  */
 export async function authenticateEmployeeRequest(
   request: Request,
@@ -23,12 +25,13 @@ export async function authenticateEmployeeRequest(
 ): Promise<AuthenticatedEmployeeRequest | Response | null> {
   const url = new URL(request.url);
   const file = request.method === 'PUT';
-  const route = file ? FILE_ROUTE.exec(url.pathname) : TASK_ROUTE.exec(url.pathname);
+  const pipeline = PIPELINE_ROUTE.test(url.pathname);
+  const route = file ? FILE_ROUTE.exec(url.pathname) : TASK_ROUTE.exec(url.pathname) ?? (pipeline ? PIPELINE_ROUTE.exec(url.pathname) : null);
   const employeeHeaders = request.headers.has('x-aglit-device-id') || request.headers.has('x-aglit-employee-file-manifest');
   if (!employeeHeaders) return null;
   // Legacy plaintext file routes cannot fall through into ordinary viewer dispatch.
   const isEmployeeRoute = /^\/remote-access\/api\/(?:agents\/[^/]+\/tools\/execute|session-assets\/)/.test(url.pathname);
-  if (!isEmployeeRoute) return null;
+  if (!isEmployeeRoute && !pipeline) return null;
   const deny = (status: number, error: string) => Response.json({ error }, { status });
   if (!route || (!file && request.method !== 'POST')) return deny(400, 'Encrypted employee transport required');
   try {
@@ -43,14 +46,14 @@ export async function authenticateEmployeeRequest(
       if (!/^[1-9][0-9]*$/.test(length) || Number(length) < 20 || Number(length) > 1074069524 || request.headers.get('content-type')?.split(';')[0] !== 'application/octet-stream') return deny(400, 'Invalid encrypted file length');
       byteCount = Number(length);
     } else {
-      if (Number(request.headers.get('content-length')) > 24 * 1024 * 1024) return deny(413, 'Encrypted request too large');
+      if (Number(request.headers.get('content-length')) > (pipeline ? 65536 : 24 * 1024 * 1024)) return deny(413, 'Encrypted request too large');
       rawBody = await request.clone().text();
-      if (rawBody.length > 24 * 1024 * 1024) return deny(413, 'Encrypted request too large');
+      if (rawBody.length > (pipeline ? 65536 : 24 * 1024 * 1024)) return deny(413, 'Encrypted request too large');
     }
     let envelope;
     try { envelope = parseManagedDeviceEnvelope(JSON.parse(rawBody)); }
     catch { return deny(400, 'Encrypted employee envelope required'); }
-    if (envelope.method !== request.method || envelope.path !== url.pathname || envelope.agentId !== decodeURIComponent(route[1])) return deny(403, 'Employee routing scope mismatch');
+    if (envelope.method !== request.method || envelope.path !== url.pathname || (!pipeline && envelope.agentId !== decodeURIComponent(route[1]))) return deny(403, 'Employee routing scope mismatch');
     const configuredTeams = workspaces.workspaces.filter(entry =>
       'employeeTeams' in entry && entry.employeeTeams?.some(team => team.managerDeviceId === envelope.sourceDeviceId || team.icDeviceIds.includes(envelope.sourceDeviceId))
     );
@@ -74,6 +77,6 @@ export async function authenticateEmployeeRequest(
     const nonceKey = createHash('sha256').update(JSON.stringify([signed.deviceId, request.headers.get('x-aglit-request-nonce')])).digest('hex');
     const claimed = await env.AGLIT_ARTIFACTS.put(`employee-delegation/nonces/${nonceKey}`, '1', { onlyIf: { etagDoesNotMatch: '*' } });
     if (!claimed) return deny(409, 'Employee request nonce consumed');
-    return { kind: file ? 'file' : 'task', targetDeviceId: envelope.targetDeviceId, rawBody, ...(file ? { byteCount } : {}) };
+    return { kind: file ? 'file' : pipeline ? 'pipeline' : 'task', targetDeviceId: envelope.targetDeviceId, rawBody, ...(file ? { byteCount } : {}) };
   } catch { return deny(503, 'Employee delegation authorization unavailable'); }
 }
