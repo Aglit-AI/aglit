@@ -19,13 +19,23 @@ function targets(configuration){
   seen.add(target.id);return target;
  });
 }
+async function mapFour(items, operation) {
+ const result=new Array(items.length);let next=0,failure;
+ await Promise.all(Array.from({length:Math.min(4,items.length)},async()=>{
+  while(next<items.length&&!failure){const index=next++;try{result[index]=await operation(items[index],index);}catch(error){failure=error;}}
+ }));if(failure)throw failure;return result;
+}
 function createLegacyPipelineRemoteEvidenceReader(){
  async function session(){
   const token=resolveCloudflareDeployToken({readFile:privateRead,execute:(command,args,options)=>execFileSync(command,args,{...options,timeout:2000,maxBuffer:16384})});
-  const started=Date.now();let total=0;
+  const started=Date.now();let total=0,active=0;const queued=[];
   async function get(suffix,maximum){
+   if(active<4)active++;else await new Promise(resolve=>queued.push(resolve));
+   try{return await fetchBounded(suffix,maximum);}finally{const next=queued.shift();if(next)next();else active--;}
+  }
+  async function fetchBounded(suffix,maximum){
    if(Date.now()-started>60000)throw Error('Bounded canonical evidence read expired');
-   const controller=new AbortController(),timer=setTimeout(()=>controller.abort(),8000);let response;
+   const controller=new AbortController(),timer=setTimeout(()=>controller.abort(),Math.min(8000,60000-(Date.now()-started)));let response;
    try{
     response=await fetch('https://api.cloudflare.com/client/v4/accounts/'+account+'/storage/kv/namespaces/'+namespace+suffix,{method:'GET',headers:{Authorization:'Bearer '+token},signal:controller.signal,redirect:'error'});
     if(response.status===404&&suffix.startsWith('/values/'))return null;
@@ -44,10 +54,12 @@ function createLegacyPipelineRemoteEvidenceReader(){
  async function read({configuration,includeHistory,snapshot}){
   const configured=targets(configuration),io=await session(),gates=[],runs=[],logs=[],archiveReferences=[];
   const reference=(target,body)=>archiveReferences.push({packagePath:target.package,targetId:target.id,...body});
-  for(const target of configured)for(const stage of [...new Set(packageCdGateStages(target))]){
+  const gateSelectors=configured.flatMap(target=>[...new Set(packageCdGateStages(target))].map(stage=>({target,stage})));
+  if(gateSelectors.length>512)throw Error('Original gate selector bound exceeded');
+  gates.push(...await mapFour(gateSelectors,async({target,stage})=>{
    const value=await io.read(packageCdGateKey('package-cd:agle',target.id,stage));parsePackageCdGate(value);
-   gates.push({reportKey:'package-cd:agle',targetId:target.id,stage,value});if(gates.length>512)throw Error('Original gate selector bound exceeded');
-  }
+   return {reportKey:'package-cd:agle',targetId:target.id,stage,value};
+  }));
   if(!includeHistory)return {gates};
   if(!snapshot||!Array.isArray(snapshot.executions))throw Error('Exact native snapshot required for history evidence');
   const selected=new Map(),indexes=new Map(),currents=new Map();let indexCount=0;
@@ -81,23 +93,27 @@ function createLegacyPipelineRemoteEvidenceReader(){
     if(next===cursor)throw Error('Canonical history cursor failed to advance');cursor=next;
    }while(true);
   }
-  for(const [id,target]of selected){
+  let logCount=0;
+  const packets=await mapFour([...selected],async([id,target])=>{
+   const references=[],reference=body=>references.push({packagePath:target.package,targetId:target.id,...body});
    const key=pipelineRunKey(id),text=await io.read(key);
-   if(text===null){reference(target,{kind:'canonical-run',key,runId:id,available:false});continue;}
+   if(text===null){reference({kind:'canonical-run',key,runId:id,available:false});return {references,logs:[]};}
    const packet=parsePipelineRunPacket(text),run=packet.execution.run,index=indexes.get(id),current=currents.get(id);
    if(packet.runnerId!=='agle'||packet.targetId!==target.id||run.id!==id||index&&(run.sourceCommit!==index.sourceCommit||run.createdAt!==index.createdAt)||current&&(run.createdAt!==current.createdAt||packet.updatedAt!==current.updatedAt))throw Error('Canonical run source binding differs');
-   runs.push(packet);
-   if(packet.execution.attemptsTruncated)reference(target,{kind:'canonical-run',key,runId:id,available:true,sha256:hash(text),attemptsComplete:false});
-   for(const attempt of packet.execution.attempts){
-    if(attempt.logRef!==attempt.id){reference(target,{kind:'canonical-log',runId:id,attemptId:attempt.id,available:false,reason:'Native attempt has no bound log reference'});continue;}
-    if(logs.length>=4096)throw Error('Remote log evidence bound exceeded');
+   if(packet.execution.attemptsTruncated)reference({kind:'canonical-run',key,runId:id,available:true,sha256:hash(text),attemptsComplete:false});
+   logCount+=packet.execution.attempts.length;if(logCount>4096)throw Error('Remote log evidence bound exceeded');
+   const observations=await mapFour(packet.execution.attempts,async attempt=>{
+    if(attempt.logRef!==attempt.id)return {reference:{kind:'canonical-log',runId:id,attemptId:attempt.id,available:false,reason:'Native attempt has no bound log reference'}};
     const key=pipelineLogKey(id,attempt.id),raw=await io.read(key);
-    if(raw===null){reference(target,{kind:'canonical-log',key,runId:id,attemptId:attempt.id,available:false});continue;}
+    if(raw===null)return {reference:{kind:'canonical-log',key,runId:id,attemptId:attempt.id,available:false}};
     const log=parsePipelineLogPacket(raw);
     if(log.runnerId!=='agle'||log.targetId!==target.id||log.runId!==id||log.stepAttemptId!==attempt.id||log.sourceCommit!==run.sourceCommit)throw Error('Canonical log source binding differs');
-    logs.push(log);
-   }
-  }
+    return {log};
+   });
+   for(const observation of observations)if(observation.reference)reference(observation.reference);
+   return {packet,references,logs:observations.flatMap(value=>value.log?[value.log]:[])};
+  });
+  for(const value of packets){if(value.packet)runs.push(value.packet);logs.push(...value.logs);archiveReferences.push(...value.references);}
   if(archiveReferences.length>1000)throw Error('Remote evidence provenance bound exceeded');
   return {gates,runs,logs,archiveReferences};
  }
