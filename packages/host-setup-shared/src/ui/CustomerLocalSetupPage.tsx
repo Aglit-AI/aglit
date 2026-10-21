@@ -10,7 +10,7 @@ import { computerSetupTerms } from '../contracts/customer-computer-setup';
 const providers = customerLocalProviders.map(id => ({ id, label: 'ChatGPT / Codex' }));
 const initialDraft: CustomerLocalDraft = { employeeName: 'My AI', providers: [],
   primaryProvider: null, model: null, systemPrompt: '' };
-const buttonLayout = 'rounded-lg border border-neutral-200 px-4 py-2 text-sm font-medium disabled:opacity-50';
+const buttonLayout = 'min-h-11 rounded-lg border border-neutral-200 px-4 py-2.5 text-sm font-medium transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-neutral-950 disabled:cursor-not-allowed disabled:opacity-40';
 const button = `${buttonLayout} bg-white text-neutral-950 hover:bg-neutral-50`;
 const primaryButton = `${buttonLayout} bg-neutral-950 text-white hover:bg-neutral-800`;
 
@@ -147,15 +147,30 @@ export function CustomerLocalSetupPage({ embedded = false }: { embedded?: boolea
     ? state.draft || state.vm.configuration ? 2 : 1 : currentStep;
   const step = selectedStep !== null && selectedStep <= lastAvailableStep
     ? selectedStep : currentStep;
-  const steps = ['Set up your mini computer', 'Connect Codex', 'Finish setup'];
-  const descriptions = ['Give your AI its own mini computer, separate from your personal apps and files.', 'Use your ChatGPT account inside your mini computer.', 'Get your AI and browser ready to work.'];
+  const steps = ['Create a mini computer', 'Connect Codex', 'Start working'];
+  const descriptions = ['A separate space for your AI, with its own apps and files.', 'Choose the ChatGPT account your AI will use.', 'We’ll get Aglit and your browser ready inside your mini computer.'];
   return (
-    <main className={embedded ? "text-neutral-950" : "flex min-h-screen items-center justify-center bg-white px-6 py-16 text-neutral-950"}>
-      <div className={embedded ? "space-y-4" : "w-full max-w-md space-y-6"}>
-      {!embedded && <header className="space-y-4 text-center">
-        <span aria-hidden="true" className={`mx-auto block h-3 w-3 rounded-full bg-neutral-950 ${progressing ? 'animate-pulse' : ''}`} />
-        <h1 className="text-2xl font-semibold">{steps[step]}</h1>
-        <p className="text-neutral-600">{descriptions[step]}</p>
+    <main className={embedded ? "text-neutral-950" : "min-h-screen bg-[#f5f7fa] px-5 py-8 text-[#182230] sm:px-8 md:flex md:items-center md:justify-center"}>
+      <div className={embedded ? "" : "mx-auto w-full max-w-[920px] overflow-hidden rounded-2xl border border-[#e4e7ec] bg-white md:grid md:min-h-[560px] md:grid-cols-[230px_1fr]"}>
+      {!embedded && <aside className="border-b border-[#e4e7ec] bg-[#fafbfc] px-6 py-6 md:border-b-0 md:border-r md:px-7 md:py-9">
+        <div className="flex items-center gap-2.5 text-xl font-semibold tracking-tight"><span aria-hidden="true" className="h-2.5 w-2.5 rounded-full bg-neutral-950" />Aglit</div>
+        <nav aria-label="Computer setup progress" className="mt-7 flex gap-3 md:mt-12 md:flex-col md:gap-6">
+          {steps.map((label, index) => <button key={label} type="button" aria-current={index === step ? 'step' : undefined}
+            disabled={busy || index > lastAvailableStep} onClick={() => setSelectedStep(index)}
+            className={`flex flex-1 items-start gap-3 rounded-md text-left text-sm focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-neutral-950 md:flex-none ${index === step ? 'font-semibold text-[#182230]' : 'text-[#667085]'}`}>
+            <span aria-hidden="true" className={`flex h-6 w-6 shrink-0 items-center justify-center rounded-full border text-xs ${index === step ? 'border-neutral-950 bg-neutral-950 text-white' : index < currentStep ? 'border-[#98a2b3] text-[#344054]' : 'border-[#d0d5dd] text-[#98a2b3]'}`}>{index < currentStep ? '✓' : index + 1}</span>
+            <span className="pt-0.5">{label}</span>
+          </button>)}
+        </nav>
+        <div className="mt-16 hidden text-sm leading-6 text-[#667085] md:block">
+          <svg aria-hidden="true" viewBox="0 0 170 110" className="mb-5 h-28 w-40 fill-none stroke-[#667085]" strokeWidth="1.5"><rect x="16" y="11" width="132" height="80" rx="8" /><path d="M16 73h132M67 91v12m28-12v12m-40 0h52" /><rect x="29" y="24" width="30" height="9" rx="2" /><path d="M29 44h72m-72 9h96m-96 9h57" /><circle cx="137" cy="82" r="1.5" /></svg>
+          <p>Its own computer.<br />Your files stay separate.</p>
+        </div>
+      </aside>}
+      <div className={embedded ? "space-y-4" : "space-y-6 px-6 py-8 sm:px-10 md:py-10"}>
+      {!embedded && <header className="space-y-3 text-left">
+        <h1 className="text-[28px] font-semibold leading-tight tracking-[-0.025em]">{steps[step]}</h1>
+        <p className="max-w-[48ch] text-sm leading-6 text-[#667085]">{descriptions[step]}</p>
       </header>}
       {!state && initializing && <p role="status">Getting setup ready…</p>}
       {!state && !initializing && bridge && <button className={primaryButton}
@@ -175,28 +190,29 @@ export function CustomerLocalSetupPage({ embedded = false }: { embedded?: boolea
           <button className={primaryButton} disabled={busy} onClick={() => bridge && void run('Downloading mini computer engine…', () => bridge.installVmEngine())}>Install mini computer engine</button>
         </div>}
         {state?.platform.supported && state.platform.os === 'windows' && state.vm.state === 'new' && <div className="space-y-3">
-          <p>Aglit downloads the Windows installer from Microsoft when needed and verifies it before use. You’ll need a valid Windows license for each mini computer.</p>
+          <p className="text-sm leading-6 text-[#475467]">We’ll download Windows from Microsoft and prepare your mini computer. Each one needs a valid Windows license.</p>
         </div>}
         {(state?.vm.state === 'new' || vendorSetup && state?.vm.state === 'setup') && <div className="space-y-3">
-          <div className="space-y-2 rounded-xl border border-neutral-200 p-4 text-sm text-neutral-600">
-            <p>Review the software terms before setting up this mini computer:</p>
+          <div className="space-y-4 border-y border-[#e4e7ec] py-5 text-sm text-[#475467]">
+            <p className="font-medium text-[#182230]">Software license terms</p>
             <ul className="list-disc space-y-1 pl-5">{terms.documents.map(document => <li key={document.id}>
               <a className="underline" href={document.url} target="_blank" rel="noreferrer" onClick={event => {
                 if (bridge?.openSetupTerms) { event.preventDefault(); void run('Opening license terms…', () => bridge.openSetupTerms!({ term: document.id })); }
               }}>{document.label}</a>
             </li>)}</ul>
-            <label className="flex items-start gap-2"><input type="checkbox" checked={termsAccepted} disabled={busy} onChange={event => setTermsAccepted(event.target.checked)} className="mt-1" />
-              <span>I have reviewed and accept these software license terms for this mini computer.</span></label>
+            <label className="flex min-h-11 cursor-pointer items-start gap-3 leading-6"><input type="checkbox" checked={termsAccepted} disabled={busy} onChange={event => setTermsAccepted(event.target.checked)} className="mt-1 h-4 w-4 shrink-0 accent-neutral-950" />
+              <span>I accept these software license terms for this mini computer.</span></label>
           </div>
-          <button className={primaryButton}
+          <button className={`${primaryButton} w-full`}
             disabled={!termsAccepted || !bridge || busy || !state?.platform.supported || (state.platform.os === 'windows' && (state.platform.preparation !== 'ready' || state.engine !== 'ready'))}
             onClick={() => bridge && void run('Preparing your mini computer…', () => bridge.createVm({ accepted: true, termsVersion: terms.version, media: 'automatic' }))}>
             {vendorSetup && state?.vm.state === 'setup' ? 'Retry setup' : 'Set up mini computer'}</button>
-          {state?.platform.os === 'windows' && <div className="space-y-2 text-sm text-neutral-600">
-            <p>If Microsoft requires a browser download, download the ISO there and select it here.</p>
+          {state?.platform.os === 'windows' && <details className="space-y-3 pt-1 text-sm text-[#667085]">
+            <summary className="cursor-pointer rounded-sm py-2 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2">Use a Windows download you already have</summary>
+            <p>If Microsoft asks you to download in your browser, choose that ISO file here.</p>
             <button className={button} disabled={busy || !bridge} onClick={() => bridge && void run('Opening Microsoft’s Windows download…', () => bridge.openWindowsDownload())}>Open Microsoft download</button>{' '}
             <button className={button} disabled={busy || !termsAccepted || !bridge || !state.platform.supported || state.engine !== 'ready' || state.platform.preparation !== 'ready'} onClick={() => bridge && void run('Checking your Windows download…', () => bridge.createVm({ accepted: true, termsVersion: terms.version, media: 'downloaded' }))}>Use downloaded Windows</button>
-          </div>}
+          </details>}
         </div>}
         {state?.platform.supported && state.platform.os === 'mac' && !vendorSetup && state.vm.state === 'new' && bridge?.chooseDownloadedFactory && <div className="space-y-2 text-sm text-neutral-600">
           <button className={button} disabled={busy} onClick={() => void run('Checking your download…', async () => {
@@ -342,6 +358,7 @@ export function CustomerLocalSetupPage({ embedded = false }: { embedded?: boolea
       {pending === 'Signing in to Codex…' && !stopping && <button className={button} onClick={() => void stop()}>Cancel sign-in</button>}
       {stopping && <p role="status">Stopping setup…</p>}
       {error && <p role="alert" className="text-sm text-red-700">{error}</p>}
+      </div>
       </div>
     </main>
   );

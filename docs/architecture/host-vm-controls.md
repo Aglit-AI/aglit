@@ -24,6 +24,10 @@ Tart license on Mac. The checkbox starts unchecked. The native sender/main-frame
 boundary rejects missing, outdated, cross-platform or unknown acceptance inputs
 before download or creation, and records a versioned local receipt in that mini
 computer's private profile. A second mini computer requires its own acceptance.
+The accepted first-party setup action covers creation and Windows installation
+for that one newly generated VM, without a second pair of native dialogs. Account
+copying retains its independent consent. Background development boots its own VM
+headlessly; it never opens a VirtualBox frontend or changes employee enrollments.
 The links open only fixed publisher documents through the native bridge; no
 arbitrary URL is accepted. Installer and native account consent remain separate.
 

@@ -15,6 +15,9 @@ let duration=60000;
 const durationAt=args.indexOf('--duration-ms');
 if(durationAt>=0){const value=args[durationAt+1];if(!/^[0-9]+$/.test(value??''))throw Error('Bounded development duration required');duration=Number(value);args.splice(durationAt,2);}
 if(!Number.isSafeInteger(duration)||duration<20000||duration>3600000||(capture&&!background)||(durationAt>=0&&!background))throw Error('Use --background [--duration-ms 20000..3600000] [--capture-setup]');
+let setupArgument;
+const setupAt=args.findIndex(argument=>argument.startsWith('--set-up-computer='));
+if(setupAt>=0){setupArgument=args.splice(setupAt,1)[0];if(process.platform!=='win32'||!background||!/^--set-up-computer=[A-Za-z0-9_-]{16,1024}$/.test(setupArgument))throw Error('Explicit background Windows setup operation required');}
 let miniComputer;
 for(let i=0;i<args.length;i++){if(args[i]==='--fresh'){fresh=true;continue;}if(args[i]==='--managed'){fresh=false;continue;}if(args[i]==='--resources'&&path.isAbsolute(args[i+1]??'')){resources=args[++i];continue;}if(args[i].startsWith('--aglit-mini-computer=')&&!miniComputer&&/^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/.test(args[i].slice(22))){miniComputer=args[i];continue;}throw Error('Usage: dev [--managed] [--resources absolute-helper-directory] [--aglit-mini-computer=owned-uuid]');}
 if(process.platform==='win32'&&!fresh)throw Error('Windows development never adopts a managed employee');
@@ -40,7 +43,7 @@ const resolve=name=>require.resolve(name,{paths:[root,tooling]});
  const electron=require(resolve('electron'));
  const env={...process.env,NODE_ENV:'development'};delete env.ELECTRON_RUN_AS_NODE;
  for(const key of Object.keys(env))if(key.startsWith('AGLIT_')||['NODE_OPTIONS','NODE_EXTRA_CA_CERTS','ELECTRON_OVERRIDE_DIST_PATH'].includes(key))delete env[key];
- const child=spawn(electron,[path.join(output,'main.cjs'),'--resources',resources,...(fresh?[]:['--managed']),...(miniComputer?[miniComputer]:[]),...(background?['--background','--duration-ms',String(duration)]:[]),...(capture?['--capture-setup']:[])],{stdio:['inherit','inherit','inherit','ipc'],env,windowsHide:background});
+ const child=spawn(electron,[path.join(output,'main.cjs'),'--resources',resources,...(fresh?[]:['--managed']),...(miniComputer?[miniComputer]:[]),...(background?['--background','--duration-ms',String(duration)]:[]),...(capture?['--capture-setup']:[]),...(setupArgument?[setupArgument]:[])],{stdio:['inherit','inherit','inherit','ipc'],env,windowsHide:background});
  for(const signal of ['SIGINT','SIGTERM'])process.once(signal,()=>{if(child.connected)child.send({kind:'aglit-host-development-quit-v1'},()=>{});});
  child.once('exit',code=>{process.exitCode=code??1;});
 })().catch(error=>{console.error(error.message);process.exitCode=1;});

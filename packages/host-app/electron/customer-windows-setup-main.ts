@@ -25,12 +25,15 @@ const actions = ['open-setup-terms', 'read-vm-control', 'start-vm', 'restart-vm'
 
 /** OS-owned Windows setup, exposed only to the app's fixed first-party main frame. */
 export function mountCustomerWindowsFirstPartySetup(deps: {
+  backgroundVm?: true;
+  developmentWindowsIso?: string;
   window(): BrowserWindow | null;
   origin: string;
   active?:()=>boolean;
   onGuestReady?:(connection:CustomerHostProductConnection)=>Promise<void>;
   onGuestDisconnected?:()=>Promise<void>;
 }) {
+  if ((deps.backgroundVm || deps.developmentWindowsIso) && app.isPackaged) throw Error('Background development mode requires an unpackaged Host');
   const entry = new URL('/setup/local-employee', deps.origin).href;
   let closed = false;
   let detectedAccounts: Awaited<ReturnType<ReturnType<typeof createCustomerWindowsSetup>['detectAccounts']>> = [];
@@ -51,6 +54,7 @@ export function mountCustomerWindowsFirstPartySetup(deps: {
   const localStorage = createCustomerWindowsRecordStorage({ profile: app.getPath('userData'), assertRuntime, encryption: safeStorage });
   const choices = createCustomerWindowsSetupStorage({ profile: app.getPath('userData'), assertRuntime, protectedStorage: localStorage });
   let setup: ReturnType<typeof createCustomerWindowsSetup>;
+  let creatingWithConsent: { vmId?: string } | undefined;
   const accounts = createCustomerWindowsAccounts({ profile: app.getPath('userData'), home: app.getPath('home'),
     assertRuntime, protectedStorage: localStorage,
     assertEnrolledVm: vmId => setup.assertEnrolledVm(vmId),
@@ -63,6 +67,7 @@ export function mountCustomerWindowsFirstPartySetup(deps: {
     },
   });
   setup = createCustomerWindowsSetup({
+    ...(deps.backgroundVm ? { backgroundVm: true as const } : {}),
     profile: app.getPath('userData'), assertRuntime, protectedStorage: localStorage, accounts,
     assertControlActive: () => { assertRuntime(); if (deps.active?.() === false) throw Error('Original Host VM control is inactive'); },
     connectGuest: async connection => { assertRuntime(); await deps.onGuestReady?.(await connection.openProductUi()); },
@@ -105,6 +110,14 @@ export function mountCustomerWindowsFirstPartySetup(deps: {
     },
     assertConsent: async (action, vmId) => {
       if (action === 'open-mini-computer' || action === 'stop-mini-computer') { assertWindow(); return; }
+      // The first-party setup click and current license acceptance authorize
+      // this new VM's creation and Windows installation as one operation.
+      if (creatingWithConsent && action === 'create-mini-computer' && !creatingWithConsent.vmId && vmId) {
+        assertWindow(); creatingWithConsent.vmId = vmId; return;
+      }
+      if (creatingWithConsent && action === 'install-windows-in-mini-computer' && creatingWithConsent.vmId === vmId) {
+        assertWindow(); return;
+      }
       const descriptions = {
         'install-mini-computer-engine': ['Install the mini computer engine?', 'Download the verified free Oracle VirtualBox base package. Windows guides you through its installer and driver permissions. No Extension Pack is installed.'],
         'prepare-windows': ['Prepare Windows?', 'Open Windows Features so you can enable Windows Hypervisor Platform. Windows may require a restart. Aglit does not restart your computer.'],
@@ -123,6 +136,7 @@ export function mountCustomerWindowsFirstPartySetup(deps: {
       if (result.response !== 1) throw new Error('Setup cancelled');
     },
     selectWindowsIso: async () => {
+      if (deps.developmentWindowsIso) { assertWindow(); return deps.developmentWindowsIso; }
       const result = await dialog.showOpenDialog(assertWindow(), { title: 'Choose the Windows download for your mini computer',
         properties: ['openFile'], filters: [{ name: 'Windows installation image', extensions: ['iso'] }] });
       assertWindow();
@@ -202,7 +216,14 @@ export function mountCustomerWindowsFirstPartySetup(deps: {
     if (fields.action === 'prepare-windows') return setup.prepareWindows();
     if (fields.action === 'install-vm-engine') return setup.installEngine();
     if (fields.action === 'open-windows-download') return setup.openWindowsDownload();
-    if (fields.action === 'create-vm') { const accepted = recordComputerSetupTerms(app.getPath('userData'), fields.input, 'windows', assertRuntime); validationEpoch++; nativeValidation = undefined; validationVmId = undefined; return setup.createVm(accepted.media); }
+    if (fields.action === 'create-vm') {
+      const accepted = recordComputerSetupTerms(app.getPath('userData'), fields.input, 'windows', assertRuntime);
+      if (creatingWithConsent) throw Error('Mini computer setup is already active');
+      validationEpoch++; nativeValidation = undefined; validationVmId = undefined;
+      creatingWithConsent = {};
+      try { return await setup.createVm(accepted.media); }
+      finally { creatingWithConsent = undefined; }
+    }
     if (fields.action === 'open-vm-setup') return setup.openVm();
     if (fields.action === 'enroll-windows-vm') { validationEpoch++; nativeValidation = undefined; validationVmId = undefined; return setup.enrollVm(); }
     if (fields.action === 'activate-vm') {

@@ -21,6 +21,8 @@ export interface CustomerWindowsSetupState {
   providerChoicesEditable:boolean;
 }
 export interface CustomerWindowsSetupDependencies {
+  /** Native caller only; development can boot without a foreground VBox window. */
+  backgroundVm?: true;
   profile: string;
   protectedStorage:CustomerWindowsStorage;
   prepareGuest?:(connection:Awaited<ReturnType<CustomerWindowsGuestRuntime['getConnection']>>,signal:AbortSignal)=>Promise<void>;
@@ -135,7 +137,7 @@ export function createCustomerWindowsSetup(deps:CustomerWindowsSetupDependencies
       try {
         if (command !== 'start') await stopOriginal(signal, deps.disconnectGuest);
         if (command !== 'stop') {
-          await custody.open();
+          await custody.open(deps.backgroundVm?'headless':'separate');
           // Reconnect only; do not repeat account import, app install or configuration.
           const deadline = Date.now() + 60000;
           for (;;) {
@@ -218,7 +220,7 @@ export function createCustomerWindowsSetup(deps:CustomerWindowsSetupDependencies
       finally { downloadingWindows = false; }
       if(!created)return null;
       await deps.assertConsent('install-windows-in-mini-computer',created.vmId);
-      await runtime.prepare(signal);await custody.open();return {vmId:created.vmId,state:'setup' as const};
+      await runtime.prepare(signal);await custody.open(deps.backgroundVm?'headless':'separate');return {vmId:created.vmId,state:'setup' as const};
     }),
     enrollVm:() => exclusive(async signal => {await runtime.enroll(signal);return {state:'enrolled' as const};}),
     assertEnrolledVm:(vmId:string) => runtime.assertEnrolledVm(vmId),
@@ -268,7 +270,7 @@ export function createCustomerWindowsSetup(deps:CustomerWindowsSetupDependencies
         if(Date.now()>=deadline)throw new Error('Original graceful VM stop remains unconfirmed');
         await new Promise(resolve=>setTimeout(resolve,1000));}
     }),
-    openVm:() => exclusive(async () => custody.open()),
+    openVm:() => exclusive(async () => custody.open(deps.backgroundVm?'headless':'separate')),
     stopVm:() => exclusive(async () => custody.stop()),
     async cancelAndStop() {
       operation?.abort(); await operationSettled;

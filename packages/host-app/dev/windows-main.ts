@@ -10,11 +10,13 @@ import { mountCustomerWindowsFirstPartySetup } from '../electron/customer-window
 import { mountCustomerHostSdk, type CustomerHostProductConnection } from '../electron/customer-host-sdk';
 import { CUSTOMER_HOST_CONSOLE_ORIGIN } from '../../host-setup-shared/src/contracts/customer-host-console';
 import { isCustomerConsoleSignInNavigation } from '../electron/customer-console-navigation';
+import { windowsDevelopmentOperation, runWindowsDevelopmentOperation } from './windows-operation';
 
 // This entry is never admitted into a production controller bundle.
 process.env.NODE_ENV = 'development';
 
 async function start() {
+  const operation = windowsDevelopmentOperation(process.argv);
   console.log('Host development: admitting private profile');
   const selected = await configureWindowsDevelopment();
   console.log('Host development: profile admitted');
@@ -62,6 +64,8 @@ async function start() {
     catch { event.preventDefault(); }
   });
   const setup = mountCustomerWindowsFirstPartySetup({ window: () => window, origin,
+    ...(backgroundDevelopment ? { backgroundVm: true as const } : {}),
+    ...(operation?.media === 'downloaded' ? { developmentWindowsIso: path.join(resources, 'Windows11-26H2-English-x64.iso') } : {}),
     onGuestReady: async connection => { assertOwner(); product = connection; await window.loadURL(CUSTOMER_HOST_CONSOLE_ORIGIN + '/'); },
     onGuestDisconnected: async () => { product = undefined; },
   });
@@ -92,6 +96,7 @@ async function start() {
   await window.loadURL(entry);
   if (!backgroundDevelopment) { window.show(); window.focus(); }
   boundBackgroundDevelopment(window, selected.profile, entry);
+  if (operation) void runWindowsDevelopmentOperation(window, selected.profile, entry, operation);
 }
 void start().catch(error => {
   const known = ['Native Windows verification failed', 'Native Windows verification unavailable', 'Native Windows runtime required', 'Canonical private Windows directory required', 'Private custody directory required', 'Original private Host profile required', 'Original Windows development owner required'];

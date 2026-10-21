@@ -418,7 +418,8 @@ export class CustomerWindowsGuestCustody {
       return Object.freeze({ ...record });
     } finally { this.busy = false; }
   }
-  async open(): Promise<void> {
+  async open(display: 'separate' | 'headless' = 'separate'): Promise<void> {
+    if (!['separate', 'headless'].includes(display)) throw Error('Known mini computer display mode required');
     const record = await this.record();
     if (record) { const journal = await this.resourceJournal(record);
       if (journal) { const actual = await this.resourceSnapshot(record);
@@ -433,8 +434,8 @@ export class CustomerWindowsGuestCustody {
       throw new Error('Finish automatic Windows installation preparation before starting the mini computer');
     await this.deps.assertConsent('open-mini-computer', record.vmId);
     if(state!=='running'){
-      await this.run(['startvm',record.vmId,'--type','separate'],60000);
-    }else{
+      await this.run(['startvm',record.vmId,'--type',display],60000);
+    }else if(display==='separate'){
       // Attach only this custody's VM to the detachable native frontend.
       // This does not open VirtualBox Manager or stop the VM on detach.
       const facts=await this.ready();
