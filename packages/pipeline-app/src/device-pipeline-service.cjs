@@ -1,0 +1,402 @@
+'use strict';
+const fs = require('node:fs');
+const path = require('node:path');
+const os = require('node:os');
+const crypto = require('node:crypto');
+const {execFile, spawn} = require('node:child_process');
+const {promisify} = require('node:util');
+const exec = promisify(execFile);
+const {compilePipelineConfig} = require('./pipeline-config.cjs');
+const MAX_REPOSITORIES = 64, MAX_PIPELINES = 512, MAX_HISTORY = 1000;
+const terminal = new Set(['succeeded','failed','interrupted','superseded']);
+const now = () => new Date().toISOString();
+const digest = input => crypto.createHash('sha256').update(input).digest('hex');
+const clone = value => JSON.parse(JSON.stringify(value));
+const safeId = value => typeof value === 'string' && /^[a-z0-9][a-z0-9-]{0,95}$/.test(value);
+const commitId = value => typeof value === 'string' && /^[a-f0-9]{40}$/.test(value);
+function atomic(file, value) {
+  fs.mkdirSync(path.dirname(file), {recursive:true, mode:0o700});
+  const temp = file + '.' + crypto.randomUUID() + '.tmp';
+  const fd = fs.openSync(temp, 'wx', 0o600);
+  try { fs.writeFileSync(fd, JSON.stringify(value)); fs.fsyncSync(fd); } finally { fs.closeSync(fd); }
+  fs.renameSync(temp, file);
+}
+function read(file, fallback) {
+  try { return JSON.parse(fs.readFileSync(file, 'utf8')); } catch (error) { if (error.code === 'ENOENT') return fallback; throw error; }
+}
+function alive(pid) {
+  if (!Number.isInteger(pid) || pid < 1) return false;
+  try { process.kill(pid,0); return true; } catch (error) { return error.code === 'EPERM'; }
+}
+function repositoryUrl(value) {
+  if (typeof value !== 'string' || value.length > 2048 || /[\s\x00-\x1f\x7f]/.test(value) || value.startsWith('-')) throw Error('Invalid Git repository URL');
+  // Credential-free SSH is preferred. Use the device account's existing SSH
+  // identity and known_hosts; never copy credentials or disable host checks.
+  if (/^[A-Za-z0-9._-]+@[A-Za-z0-9.-]+:[A-Za-z0-9._/-]+(?:\.git)?$/.test(value)) return value;
+  const url = new URL(value);
+  if (!['ssh:','https:'].includes(url.protocol) || url.password || url.search || url.hash || (url.protocol === 'https:' && url.username) || !url.hostname || !url.pathname || /\.\.(?:\/|$)/.test(url.pathname)) throw Error('Repository must use credential-free SSH or HTTPS');
+  return value;
+}
+function branchName(value) {
+  if (value === undefined) return undefined;
+  if (typeof value !== 'string' || value.length > 200 || !/^[A-Za-z0-9][A-Za-z0-9._/-]*$/.test(value) || value.includes('..') || value.includes('//') || value.endsWith('/') || value.endsWith('.lock')) throw Error('Invalid repository branch');
+  return value;
+}
+function createDevicePipelineService(options = {}) {
+  const stateRoot = path.resolve(options.stateRoot || path.join(os.homedir(), '.aglit-ai','pipelines','device'));
+  const catalogPath = path.join(stateRoot, 'state.json');
+  let state, lockToken, serial = Promise.resolve(), closed = false;
+  function initialize() {
+    if (closed) throw Error('Pipeline service closed');
+    if (state) return;
+    fs.mkdirSync(stateRoot,{recursive:true,mode:0o700});
+    const lock = path.join(stateRoot,'owner.json');
+    const previous = read(lock,null);
+    if (previous && alive(previous.pid)) throw Error('Another pipeline service owns this durable store');
+    if (previous) fs.unlinkSync(lock);
+    lockToken = crypto.randomUUID();
+    const fd = fs.openSync(lock,'wx',0o600);
+    fs.writeFileSync(fd,JSON.stringify({pid:process.pid,token:lockToken})); fs.closeSync(fd);
+    state = read(catalogPath,{version:1,repositories:{},pipelines:{}});
+    if (state.version !== 1 || !state.repositories || !state.pipelines) throw Error('Unsupported pipeline durable store');
+  }
+  function exclusive(action) {
+    const result = serial.then(async()=>{ initialize(); return action(); });
+    serial = result.catch(()=>{}); return result;
+  }
+  const save = () => atomic(catalogPath,state);
+  function repo(id) { if (!safeId(id) || !state.repositories[id]) throw Error('Repository not found'); return state.repositories[id]; }
+  function pipeline(id) { if (!safeId(id) || !state.pipelines[id]) throw Error('Pipeline not found'); return state.pipelines[id]; }
+  function runPath(pipelineId, runId) {
+    if (!safeId(pipelineId) || !safeId(runId)) throw Error('Invalid pipeline run identity');
+    return path.join(stateRoot,'runs',pipelineId,runId + '.json');
+  }
+  function getRunRecord(pipelineId,runId) { const value = read(runPath(pipelineId,runId),null); if (!value || value.pipelineId !== pipelineId) throw Error('Pipeline run not found'); return value; }
+  const saveRun = run => atomic(runPath(run.pipelineId,run.id),run);
+  const repositoryPath = record => path.join(stateRoot,'repositories',record.id + '.git');
+  async function git(record,args, extra = {}) {
+    return (await exec('git',['-c','core.hooksPath=/dev/null',...(record.directory?['-C',record.directory]:['--git-dir',repositoryPath(record)]),...args],{
+      timeout:120000,maxBuffer:8*1024*1024, env:{...process.env,GIT_TERMINAL_PROMPT:'0',GIT_SSH_COMMAND:'ssh -o BatchMode=yes -o ConnectTimeout=15'},...extra,
+    })).stdout;
+  }
+  async function source(record,file,commit) {
+    return git(record,['show',commit + ':' + file],{maxBuffer:1024*1024});
+  }
+  function yaml(text) {
+    if (options.decodeYaml) return options.decodeYaml(text);
+    // The dependency ships with the API; decoding is kept out of the compiler.
+    const YAML = require('yaml');
+    const document = YAML.parseDocument(text,{uniqueKeys:true,maxAliasCount:0});
+    if (document.errors.length) throw Error('Invalid pipeline YAML: ' + document.errors[0].message);
+    return document.toJS({maxAliasCount:0});
+  }
+  async function discover(record, commit) {
+    const files = (await git(record,['ls-tree','-rz','--name-only',commit])).split('\0').filter(Boolean);
+    if (files.length > 100000) throw Error('Repository exceeds bounded pipeline discovery limit');
+    const configs = files.filter(file => /(^|\/)\.aglit\/pipelines\.yaml$/.test(file));
+    if (configs.length > 64) throw Error('Repository exceeds pipeline limit');
+    const manifests = new Map();
+    for (const file of files.filter(file => /(^|\/)package\.json$/.test(file)).slice(0,2048)) {
+      try { const value=JSON.parse(await source(record,file,commit)); if (value.name) manifests.set(value.name,{path:path.posix.dirname(file),value}); } catch { /* unreadable manifests fail script validation at admission */ }
+    }
+    const errors=[], found=[];
+    for (const configPath of configs) {
+      const id = 'pipeline-' + digest(record.id + '\0' + configPath).slice(0,32);
+      try {
+        const raw = await source(record,configPath,commit);
+        const plan = compilePipelineConfig(yaml(raw));
+        const packagePath = path.posix.dirname(path.posix.dirname(configPath));
+        const manifestFile = packagePath === '.' ? 'package.json' : packagePath + '/package.json';
+        const manifest = JSON.parse(await source(record,manifestFile,commit));
+        for (const node of plan.nodes) if (node.command && typeof manifest.scripts?.[node.command] !== 'string') throw Error('Missing package script: ' + node.command);
+        const dependencyPaths = new Set([packagePath]);
+        function includeDependencies(value,seen=new Set()) {
+          for (const name of Object.keys({...value.dependencies,...value.devDependencies,...value.optionalDependencies})) {
+            if (seen.has(name)) continue; seen.add(name);
+            const dependency = manifests.get(name);
+            if (dependency) { dependencyPaths.add(dependency.path); includeDependencies(dependency.value,seen); }
+          }
+        }
+        includeDependencies(manifest);
+        found.push({id,repositoryId:record.id,name:plan.config.name,packageName:manifest.name || plan.config.name,
+          packagePath,configPath,sourceCommit:commit,configRevision:digest(raw),config:plan.config,nodes:plan.nodes,
+          dependencyPaths:[...dependencyPaths],status:'idle',updatedAt:now()});
+      } catch (error) { errors.push({configPath,message:String(error.message || error).slice(0,1000)}); if (state.pipelines[id]) { state.pipelines[id].status='configuration-error'; state.pipelines[id].configurationError=errors.at(-1).message; } }
+    }
+    // A removed or invalid config cannot silently execute a previous definition.
+    for (const old of Object.values(state.pipelines).filter(value=>value.repositoryId===record.id)) {
+      if (!found.some(value=>value.id===old.id)) { old.status='configuration-error'; old.configurationError ||= 'Pipeline configuration removed or invalid'; delete old.pendingSourceCommit; }
+    }
+    record.configurationErrors=errors;
+    return found;
+  }
+  function safePublicPipeline(value) {
+    const {dependencyPaths,nodes,runIds,...result}=value;
+    return clone(result);
+  }
+  async function affected(record, previous, current) {
+    if (!previous || previous.configRevision !== current.configRevision || !commitId(previous.sourceCommit)) return true;
+    if (previous.sourceCommit === current.sourceCommit) return false;
+    const changed=(await git(record,['diff','--name-only','-z',previous.sourceCommit,current.sourceCommit])).split('\0').filter(Boolean);
+    const globalFiles = new Set(['package.json','pnpm-lock.yaml','pnpm-workspace.yaml','tsconfig.base.json','.npmrc']);
+    return changed.some(file => globalFiles.has(file) || file===current.configPath || current.dependencyPaths.some(directory=>directory==='.' || file.startsWith(directory+'/')) ||
+      (current.config.inputs || []).some(input=> {
+        // Resolve package-relative glob roots conservatively; a broader rebuild
+        // is safe, missing a transitive input would reuse the wrong artifact.
+        const prefix=path.posix.normalize(path.posix.join(current.packagePath,input.split(/[?*{]/)[0]));
+        return file===prefix || file.startsWith(prefix.endsWith('/') ? prefix : prefix+'/');
+      }));
+  }
+  async function refresh(record) {
+    const tracked=record.directory?'refs/remotes/origin/'+record.branch:'refs/heads/'+record.branch;
+    await git(record,['fetch','--no-tags','--prune','origin','+refs/heads/'+record.branch+':'+tracked]);
+    const commit=(await git(record,['rev-parse',tracked])).trim();
+    if (!commitId(commit)) throw Error('Invalid repository source commit');
+    if (record.sourceCommit===commit && !record.configurationErrors.length) return;
+    const definitions=await discover(record,commit);
+    for (const current of definitions) {
+      const previous=state.pipelines[current.id];
+      const changed=await affected(record,previous,current);
+      if (!previous && Object.keys(state.pipelines).length>=MAX_PIPELINES) throw Error('Device pipeline limit reached');
+      state.pipelines[current.id]={...previous,...current,
+        ...(previous?.activeRunId ? {activeRunId:previous.activeRunId,status:previous.status==='configuration-error'?'running':previous.status} : {}),
+        ...(changed ? {pendingSourceCommit:commit} : previous?.pendingSourceCommit ? {pendingSourceCommit:commit} : {}),
+        runIds:previous?.runIds || [],gates:previous?.gates || {}};
+      delete state.pipelines[current.id].configurationError;
+    }
+    record.sourceCommit=commit; record.pipelineIds=definitions.map(value=>value.id); record.updatedAt=now(); record.lastError=undefined;
+    save();
+  }
+  async function registerRepository(input) {
+    return exclusive(async()=>{
+      if (!input || Object.keys(input).some(key=>!['repositoryUrl','branch','name','displayName'].includes(key))) throw Error('Invalid repository registration');
+      const url=repositoryUrl(input.repositoryUrl);
+      let requestedBranch=branchName(input.branch);
+      if(!requestedBranch){
+        const head=(await exec('git',['ls-remote','--symref','--',url,'HEAD'],{timeout:60000,maxBuffer:16384,env:{...process.env,GIT_TERMINAL_PROMPT:'0',GIT_SSH_COMMAND:'ssh -o BatchMode=yes -o ConnectTimeout=15'}})).stdout;
+        requestedBranch=branchName(/^ref: refs\/heads\/([^\t\r\n]+)\tHEAD$/m.exec(head)?.[1]);
+        if(!requestedBranch)throw Error('Repository default branch unavailable; select an explicit branch');
+      }
+      const id='repository-'+digest(url+'\0'+requestedBranch).slice(0,32);
+      if (state.repositories[id]) return clone(state.repositories[id]);
+      if (Object.keys(state.repositories).length>=MAX_REPOSITORIES) throw Error('Device repository limit reached');
+      const name=input.name || input.displayName || url.split(/[/:]/).at(-1).replace(/\.git$/,'');
+      if (typeof name!=='string' || !name.trim() || name.length>160 || /[\x00-\x1f]/.test(name)) throw Error('Invalid repository name');
+      const record={id,repositoryUrl:url,branch:requestedBranch||'',name,createdAt:now(),updatedAt:now(),pipelineIds:[],configurationErrors:[]};
+      const destination=repositoryPath(record);
+      if (!fs.existsSync(destination)) {
+        fs.mkdirSync(path.dirname(destination),{recursive:true,mode:0o700});
+        await exec('git',['-c','core.hooksPath=/dev/null','clone','--bare','--filter=blob:none','--no-tags',...(requestedBranch?['--single-branch','--branch',requestedBranch]:[]),'--',url,destination],
+          {timeout:120000,maxBuffer:2*1024*1024,env:{...process.env,GIT_TERMINAL_PROMPT:'0',GIT_SSH_COMMAND:'ssh -o BatchMode=yes -o ConnectTimeout=15'}});
+      }
+      if (!record.branch) record.branch=(await git(record,['symbolic-ref','--short','HEAD'])).trim();
+      branchName(record.branch);
+      state.repositories[id]=record; save();
+      try { await refresh(record); } catch (error) { record.lastError=String(error.message||error).slice(0,1000);save();throw error; }
+      return clone(record);
+    });
+  }
+  function cacheRoot(value) {
+    const configured=value.config.cache.directory;
+    const expanded=configured==='~'?os.homedir():configured.startsWith('~/')?path.join(os.homedir(),configured.slice(2)):configured;
+    const base=path.isAbsolute(expanded)?path.resolve(expanded):path.resolve(stateRoot,'cache',expanded);
+    const home=path.resolve(os.homedir());
+    if (base===home || base===path.parse(base).root || !(base.startsWith(home+path.sep)||base.startsWith(stateRoot+path.sep))) throw Error('Pipeline cache directory must be a dedicated path under the device home or pipeline state');
+    // Only an identity-specific child is ever populated; existing user paths
+    // and other pipelines' build directories are never removed or reset.
+    const root=path.join(base,value.id);
+    fs.mkdirSync(root,{recursive:true,mode:0o700});
+    const real=fs.realpathSync(root);
+    if (!(real.startsWith(home+path.sep)||real.startsWith(fs.realpathSync(stateRoot)+path.sep))) throw Error('Cache directory escapes permitted roots through a symlink');
+    return real;
+  }
+  async function admit(value) {
+    if (!value.pendingSourceCommit || value.activeRunId || value.status==='configuration-error') return;
+    const owner=repo(value.repositoryId);
+    if(owner.admissionHold){value.status='waiting';value.waitReason=owner.admissionHold;return;}
+    if (options.admissionPolicy) {
+      const policy=await options.admissionPolicy(clone(value),value.pendingSourceCommit);
+      if (!policy?.allowed) { value.status='waiting';value.waitReason=policy?.reason || 'Existing pipeline ownership must finish';return; }
+    }
+    const record=repo(value.repositoryId), id=crypto.randomUUID();
+    const cacheDirectory=cacheRoot(value);
+    const buildDirectory=path.join(cacheDirectory,'builds',value.sourceCommit+'-'+value.configRevision.slice(0,16));
+    fs.mkdirSync(path.dirname(buildDirectory),{recursive:true,mode:0o700});
+    if (!fs.existsSync(buildDirectory)) await git(record,['worktree','add','--detach',buildDirectory,value.sourceCommit]);
+    const actual=(await exec('git',['-C',buildDirectory,'rev-parse','HEAD'],{timeout:10000,maxBuffer:1024})).stdout.trim();
+    if(actual!==value.sourceCommit) throw Error('Retained pipeline worktree source mismatch');
+    const manifestFile=value.packagePath==='.'?'package.json':value.packagePath+'/package.json';
+    const scriptDefinitions=JSON.parse(await source(record,manifestFile,value.sourceCommit)).scripts||{};
+    const run={id,pipelineId:value.id,repositoryId:value.repositoryId,sourceCommit:value.sourceCommit,configRevision:value.configRevision,
+      config:clone(value.config),nodes:clone(value.nodes),packagePath:value.packagePath,cacheDirectory,buildDirectory,
+      scriptDefinitions,status:'running',createdAt:now(),startedAt:now(),commands:value.nodes.map(node=>({id:node.key,key:node.key,status:'pending',attempts:[]}))};
+    saveRun(run);
+    value.runIds=[id,...value.runIds].slice(0,MAX_HISTORY);value.activeRunId=id;delete value.pendingSourceCommit;delete value.waitReason;value.status='running';save();
+  }
+  const attemptDirectory=(run,attempt)=>path.join(stateRoot,'commands',run.pipelineId,run.id,attempt.id);
+  async function reconcile(run) {
+    for (const command of run.commands.filter(value=>value.status==='running')) {
+      const attempt=command.attempts.at(-1);
+      if (attempt.kind==='agent') {
+        if(!attempt.task){command.status=attempt.status='interrupted';attempt.completedAt=now();attempt.error='Agent admission outcome is uncertain; no task was replayed';continue;}
+        if (!options.agentAdapter) { command.status=attempt.status='interrupted';attempt.error='Agent runtime unavailable; admission will not be replayed';continue; }
+        try {
+          const receipt=await options.agentAdapter.poll(clone(attempt.task));
+          if (!receipt) continue;
+          if(receipt.task)attempt.task=receipt.task;
+          if(receipt.log){const file=path.join(attemptDirectory(run,attempt),'log.json'),snapshot=read(file,{chunks:[],complete:false,truncated:false}),text=String(receipt.log).slice(0,4095);
+            if(snapshot.chunks.at(-1)?.text!==text){snapshot.chunks.push({sequence:(snapshot.chunks.at(-1)?.sequence||0)+1,stream:'stdout',text});if(snapshot.chunks.length>256){snapshot.chunks.shift();snapshot.truncated=true;}}
+            snapshot.complete=terminal.has(receipt.status)||receipt.status==='cancelled';atomic(file,snapshot);}
+          if (['succeeded','failed','cancelled','interrupted'].includes(receipt.status)) {command.status=attempt.status=receipt.status==='cancelled'?'failed':receipt.status;attempt.completedAt=receipt.completedAt||now();if(receipt.error)attempt.error=receipt.error;}
+        } catch(error) {attempt.observationError=String(error.message||error).slice(0,1000);}
+      } else if (attempt.kind==='remote') {
+        if(!attempt.execution){command.status=attempt.status='interrupted';attempt.completedAt=now();attempt.error='Remote admission outcome is uncertain; no command was replayed';continue;}
+        if (!options.executionAdapter) continue;
+        try {
+          const receipt=await options.executionAdapter.poll(clone(attempt.execution));
+          if (receipt?.status && terminal.has(receipt.status)) {command.status=attempt.status=receipt.status;attempt.completedAt=receipt.completedAt||now();if(Number.isInteger(receipt.exitCode))attempt.exitCode=receipt.exitCode; if(receipt.task)attempt.task=receipt.task;}
+        } catch(error) {attempt.observationError=String(error.message||error).slice(0,1000);}
+      } else {
+        const receipt=read(path.join(attemptDirectory(run,attempt),'receipt.json'),null);
+        if (receipt && receipt.token!==attempt.token) {command.status=attempt.status='interrupted';attempt.error='Command receipt ownership mismatch';continue;}
+        if(receipt?.status==='waiting'){command.status='pending';attempt.status='failed';attempt.completedAt=receipt.completedAt;attempt.error=receipt.error;command.waitReason=receipt.error;command.capacityRetryAt=Date.now()+30000;}
+        else if (receipt && terminal.has(receipt.status)) { command.status=attempt.status=receipt.status;attempt.completedAt=receipt.completedAt;
+          if(Number.isInteger(receipt.exitCode))attempt.exitCode=receipt.exitCode;if(receipt.error)attempt.error=receipt.error;
+        } else if (!alive(receipt?.supervisorPid || attempt.supervisorPid)) {
+          // Uncertain commands are visible and require a deliberate new run.
+          command.status=attempt.status='interrupted';attempt.completedAt=now();attempt.error='Command supervisor missing without an exit receipt; command was not replayed';
+        }
+      }
+    }
+  }
+  async function launch(run,node,command) {
+    if(node.platform && node.platform!==process.platform && !options.executionAdapter){command.waitReason='Required '+node.platform+' runner unavailable';return;}
+    if(node.agent && !options.agentAdapter){command.waitReason='Agent task runtime unavailable';return;}
+    const attempt={id:crypto.randomUUID(),status:'running',startedAt:now(),kind:node.platform&&node.platform!==process.platform?'remote':node.agent?'agent':'command'};
+    const directory=attemptDirectory(run,attempt);fs.mkdirSync(directory,{recursive:true,mode:0o700});
+    command.attempts.push(attempt);command.status='running';delete command.waitReason;saveRun(run);
+    let buildDirectory=run.buildDirectory;
+    // Platform branches keep their native outputs and dependencies isolated.
+    // The shared source worktree remains available to common/join stages.
+    if(node.branch && (!node.platform || node.platform===process.platform)){
+      buildDirectory=path.join(run.cacheDirectory,'branches',node.branch,'builds',run.sourceCommit+'-'+run.configRevision.slice(0,16));
+      fs.mkdirSync(path.dirname(buildDirectory),{recursive:true,mode:0o700});
+      if(!fs.existsSync(buildDirectory))await git(repo(run.repositoryId),['worktree','add','--detach',buildDirectory,run.sourceCommit]);
+    }
+    const nodeCache=node.branch?path.join(run.cacheDirectory,'branches',node.branch):run.cacheDirectory;
+    const context={pipelineId:run.pipelineId,runId:run.id,commandId:node.key,sourceCommit:run.sourceCommit,configRevision:run.configRevision,
+      node:clone(node),cwd:path.resolve(buildDirectory,run.packagePath),cacheDirectory:nodeCache,buildDirectory};
+    try {
+      if(attempt.kind!=='remote'){
+        const actual=(await exec('git',['-C',buildDirectory,'rev-parse','HEAD'],{timeout:10000,maxBuffer:1024})).stdout.trim();
+        if(actual!==run.sourceCommit)throw Error('Admitted source changed; select the new repository commit in a new run');
+        if(node.command){const manifest=JSON.parse(fs.readFileSync(path.join(context.cwd,'package.json'),'utf8'));
+          if(manifest.scripts?.[node.command]!==run.scriptDefinitions[node.command])throw Error('Admitted package script changed; select the new repository commit in a new run');}
+      }
+      if (attempt.kind==='agent') {
+        attempt.task=await options.agentAdapter.start({...context,instruction:node.agent,admissionKey:attempt.id});saveRun(run);
+      } else if(attempt.kind==='remote') {
+        attempt.execution=await options.executionAdapter.start({...context,repository:clone(repo(run.repositoryId)),admissionKey:attempt.id});saveRun(run);
+      } else {
+        attempt.token=crypto.randomUUID();
+        const launchPath=path.join(directory,'launch.json');
+        atomic(launchPath,{token:attempt.token,script:node.command,cwd:context.cwd,cacheDirectory:context.cacheDirectory,
+          stateDirectory:stateRoot,runId:run.id,sourceCommit:run.sourceCommit,configRevision:run.configRevision,logPath:path.join(directory,'log.json'),receiptPath:path.join(directory,'receipt.json')});
+        saveRun(run);
+        const child=spawn(process.execPath,[path.join(__dirname,'device-pipeline-command.cjs'),launchPath],{cwd:buildDirectory,detached:true,stdio:'ignore',windowsHide:true});
+        await new Promise((resolve,reject)=>{child.once('spawn',resolve);child.once('error',reject);});
+        attempt.supervisorPid=child.pid;child.unref();saveRun(run);
+      }
+    } catch(error) { command.status=attempt.status='interrupted';attempt.completedAt=now();attempt.error=String(error.message||error).slice(0,1000);saveRun(run); }
+  }
+  async function advance(value) {
+    if(!value.activeRunId)return;
+    const run=getRunRecord(value.id,value.activeRunId);
+    await reconcile(run);
+    for(const node of run.nodes){const command=run.commands.find(item=>item.id===node.key);
+      if(command.status==='failed' && node.retry==='automatic' && command.attempts.length<4){
+        const last=command.attempts.at(-1), retryAt=Date.parse(last.completedAt)+Math.min(900000,30000*2**(command.attempts.length-1));
+        command.retryAt=new Date(retryAt).toISOString();
+        if(Date.now()>=retryAt){command.status='pending';delete command.retryAt;}
+      }
+    }
+    let changed=true;
+    while(changed){changed=false;for(const node of run.nodes){const command=run.commands.find(item=>item.id===node.key);if(command.status!=='pending')continue;
+      const predecessors=node.needs.map(key=>run.commands.find(item=>item.id===key));
+      if(predecessors.some(item=>['failed','interrupted','skipped'].includes(item.status)&&!item.retryAt)){command.status='skipped';command.reason='Dependency did not succeed';changed=true;}
+    }}
+    // Save all admission decisions before starting children. Distinct ready
+    // branches may run together; joins wait for every predecessor's outcome.
+    for(const node of run.nodes){const command=run.commands.find(item=>item.id===node.key);if(command.status!=='pending')continue;
+      if(!node.needs.every(key=>run.commands.find(item=>item.id===key).status==='succeeded'))continue;
+      if(command.capacityRetryAt && Date.now()<command.capacityRetryAt)continue;
+      delete command.capacityRetryAt;
+      if(value.gates[node.key]===false){command.waitReason='Stage paused';continue;}
+      await launch(run,node,command);
+    }
+    if(run.commands.every(item=>['succeeded','failed','interrupted','skipped'].includes(item.status)&&!item.retryAt)){
+      run.status=run.commands.every(item=>item.status==='succeeded')?'succeeded':run.commands.some(item=>item.status==='interrupted')?'interrupted':'failed';run.completedAt=now();
+      delete value.activeRunId;value.status=value.status==='configuration-error'?'configuration-error':run.status;value.lastRunId=run.id;
+    }
+    saveRun(run);save();
+  }
+  async function tick() {
+    return exclusive(async()=>{
+      for(const record of Object.values(state.repositories)){
+        if(record.lastCheckedAt && Date.now()-Date.parse(record.lastCheckedAt)<30000)continue;
+        record.lastCheckedAt=now();
+        try{await refresh(record);}catch(error){record.lastError=String(error.message||error).slice(0,1000);save();}
+      }
+      for(const value of Object.values(state.pipelines)){
+        try{await advance(value);await admit(value);await advance(value);}catch(error){value.lastError=String(error.message||error).slice(0,1000);value.status='attention';save();}
+      }
+      return {checkedAt:now(),pipelines:Object.keys(state.pipelines).length};
+    });
+  }
+  return {
+    registerRepository,tick,
+    // Trusted migration boundary. No remote route accepts these fields or
+    // methods: existing histories/gates are evidence, never deployment intents.
+    adoptRepository:input=>exclusive(async()=>{
+      const url=repositoryUrl(input.repositoryUrl), branch=branchName(input.branch);
+      if(!branch || !path.isAbsolute(input.directory))throw Error('Adoption requires an absolute repository directory and explicit branch');
+      const directory=fs.realpathSync(input.directory);
+      const root=(await exec('git',['-C',directory,'rev-parse','--show-toplevel'],{timeout:10000,maxBuffer:4096})).stdout.trim();
+      if(fs.realpathSync(root)!==directory)throw Error('Adoption directory must be the repository root');
+      const origin=(await exec('git',['-C',directory,'remote','get-url','origin'],{timeout:10000,maxBuffer:4096})).stdout.trim();
+      if(origin!==url)throw Error('Adoption repository URL does not match the existing origin');
+      const id='repository-'+digest(url+'\0'+branch).slice(0,32);
+      if(state.repositories[id])return clone(state.repositories[id]);
+      const record={id,repositoryUrl:url,directory,branch,name:input.name||path.basename(directory),createdAt:now(),updatedAt:now(),pipelineIds:[],configurationErrors:[],admissionHold:input.holdReason||'Migration ownership handoff pending'};
+      state.repositories[id]=record;save();await refresh(record);return clone(record);
+    }),
+    setAdmissionHold:(id,reason)=>exclusive(()=>{const record=repo(id);if(reason!==null&&(typeof reason!=='string'||!reason||reason.length>1000))throw Error('Invalid admission hold');if(reason===null)delete record.admissionHold;else record.admissionHold=reason;save();return clone(record);}),
+    seedHistory:input=>exclusive(()=>{const value=pipeline(input.pipelineId);if(value.activeRunId)throw Error('Cannot seed history while a generalized run is active');if(!Array.isArray(input.runs)||input.runs.length>1000)throw Error('Invalid imported history');
+      for(const run of input.runs){if(!safeId(run.id)||run.pipelineId!==value.id||!commitId(run.sourceCommit)||!terminal.has(run.status)||!Array.isArray(run.commands)||run.commands.some(command=>!['succeeded','failed','interrupted','skipped'].includes(command.status)))throw Error('Imported history requires terminal authoritative outcomes');saveRun({...clone(run),imported:true});}
+      value.runIds=[...new Set([...input.runs.map(run=>run.id),...value.runIds])].slice(0,MAX_HISTORY);
+      if(input.completedSourceCommit){if(!commitId(input.completedSourceCommit))throw Error('Invalid adopted completed source');value.completedSourceCommit=input.completedSourceCommit;if(value.pendingSourceCommit===input.completedSourceCommit)delete value.pendingSourceCommit;}
+      if(input.gates){if(Object.entries(input.gates).some(([key,enabled])=>typeof enabled!=='boolean'||!value.nodes.some(node=>node.key===key)))throw Error('Invalid imported stage gates');value.gates={...input.gates};}
+      save();return safePublicPipeline(value);
+    }),
+    listRepositories:()=>exclusive(()=>({repositories:clone(Object.values(state.repositories))})),
+    listPipelines:()=>exclusive(()=>({pipelines:Object.values(state.pipelines).map(safePublicPipeline)})),
+    getPipeline:id=>exclusive(()=>safePublicPipeline(pipeline(id))),
+    listRuns:(id,{limit=50,before}={})=>exclusive(()=>{const value=pipeline(id);if(!Number.isInteger(limit)||limit<1||limit>100)throw Error('Invalid run limit');const start=before?value.runIds.indexOf(before)+1:0;if(before&&start===0)throw Error('Unknown history cursor');const ids=value.runIds.slice(start,start+limit);return {runs:ids.map(runId=>publicRun(getRunRecord(id,runId))),hasMore:start+limit<value.runIds.length,...(ids.length?{nextCursor:ids.at(-1)}:{})};}),
+    getRun:(id,runId)=>exclusive(()=>{pipeline(id);return publicRun(getRunRecord(id,runId));}),
+    getCommandLog:(id,runId,commandId,attemptId)=>exclusive(()=>{
+      pipeline(id);const run=getRunRecord(id,runId),command=run.commands.find(item=>item.id===commandId);
+      if(!command)throw Error('Pipeline command not found');
+      const attempt=attemptId?command.attempts.find(item=>item.id===attemptId):command.attempts.at(-1);
+      if(attemptId&&!attempt)throw Error('Pipeline attempt not found');
+      if(!attempt)return {text:'',chunks:[],complete:false,status:command.status,offset:0,totalBytes:0};
+      const snapshot=read(path.join(attemptDirectory(run,attempt),'log.json'),{chunks:[],complete:terminal.has(attempt.status),truncated:false});
+      const text=snapshot.chunks.map(chunk=>chunk.text).join('');
+      return {...snapshot,text,status:attempt.status,attemptId:attempt.id,offset:0,totalBytes:Buffer.byteLength(text),...(attempt.task?{task:clone(attempt.task)}:{})};
+    }),
+    requestRun:(id,input={})=>exclusive(()=>{if(Object.keys(input).some(key=>!['requestedBy','sourceCommit'].includes(key)))throw Error('Invalid pipeline run request');const value=pipeline(id);if(value.status==='configuration-error')throw Error('Fix the pipeline configuration before requesting a run');if(input.sourceCommit&&input.sourceCommit!==value.sourceCommit)throw Error('Run requests must select the current tracked source');value.pendingSourceCommit=value.sourceCommit;value.requestedAt=now();save();return safePublicPipeline(value);}),
+    setGate:(id,stageId,enabled)=>exclusive(()=>{const value=pipeline(id);if(typeof enabled!=='boolean'||!value.nodes.some(node=>node.key===stageId))throw Error('Invalid pipeline stage gate');value.gates[stageId]=enabled;save();return safePublicPipeline(value);}),
+    close:()=>{closed=true;if(lockToken){const file=path.join(stateRoot,'owner.json');if(read(file,null)?.token===lockToken)fs.unlinkSync(file);}},
+  };
+}
+function publicRun(run){const {buildDirectory,cacheDirectory,scriptDefinitions,...value}=run;const output=clone(value);for(const command of output.commands){for(const attempt of command.attempts){delete attempt.token;delete attempt.supervisorPid;delete attempt.execution;}}return output;}
+module.exports={createDevicePipelineService,validateRepositoryUrl:repositoryUrl};

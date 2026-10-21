@@ -10,7 +10,11 @@
     "workspaces.config.json",
     "workspaces",
     "scripts",
-    "dist"
+    "dist",
+    "src/device-pipeline-service.cjs",
+    "src/device-pipeline-service.d.cts",
+    "src/device-pipeline-command.cjs",
+    "src/pipeline-config.cjs"
   ],
   "scripts": {
     "build:managed-workspaces": "node scripts/workspaces.cjs build",
@@ -79,6 +83,11 @@
       "types": "./dist/index.d.ts",
       "import": "./dist/index.js",
       "default": "./dist/index.js"
+    },
+    "./device-service": {
+      "types": "./src/device-pipeline-service.d.cts",
+      "import": "./src/device-pipeline-service.cjs",
+      "require": "./src/device-pipeline-service.cjs"
     }
   },
   "dependencies": {
@@ -88,7 +97,8 @@
     "adm-zip": "^0.6.0",
     "fast-xml-parser": "^5.11.2",
     "@aglit-ai/public-api-client": "workspace:*",
-    "@aglit-ai/shared-ui": "workspace:*"
+    "@aglit-ai/shared-ui": "workspace:*",
+    "yaml": "2.8.4"
   },
   "devDependencies": {
     "typescript": "^5.9.3",
