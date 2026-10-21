@@ -26,8 +26,8 @@ and credentials are never printed. This check neither establishes native process
 closure nor authorizes resubmission, settlement, cleanup or lock removal.
 
 An original Mac Desktop Canary owner that already received write authorization
-can be reconciled with `--inspect-empty-draft <authority> --release-id <id>`, then
-`--settle-empty-draft <authority> --release-id <id>`. This narrow case requires the
+can be reconciled with `--inspect-incomplete-draft <authority> --release-id <id>`, then
+`--settle-incomplete-draft <authority> --release-id <id>`. This narrow case requires the
 unchanged original authority/input/stage and independent native verification;
 the original stage owner, publication owner, writer, verifier and their isolated
 writer/verifier groups must be absent. The original stage's earlier children
@@ -35,10 +35,14 @@ must already have positive recorded closure. A writer result is a hold.
 
 The native command reads GitHub twice through the existing original account. It
 requires the exact version's unchanged, unpublished, non-prerelease draft,
-created during that owner's admission window, with zero assets and no tag ref.
-Any live native process, changed file, asset, published release, tag, changed
+created during that owner's admission window, with zero uploaded assets and no
+tag ref. The separate assets endpoint may contain only one unchanged `starter`
+placeholder matching the first asset's name/size in the verified native receipt,
+with no digest and timestamps within that owner's admission window. The release
+summary omits these unfinished uploads; the snapshot retains their exact metadata.
+Any live native process, changed file, uploaded asset, published release, tag, changed
 draft, missing access or different coordinator owner refuses settlement. The
-`abandoned-empty-draft` outcome records the draft ID and canonical snapshot digest
+`abandoned-incomplete-draft` outcome records the draft ID and canonical snapshot digest
 against the original native role, binding and nonce. It closes only an already
 authorized held owner; it grants no write admission. The command does not upload,
 edit, publish or delete anything in GitHub, replay a command, or clean artifacts.

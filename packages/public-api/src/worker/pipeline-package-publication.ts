@@ -63,7 +63,7 @@ export async function coordinatePackagePublication(storage:DurableObjectStorage,
   const settlement=JSON.stringify(s);
   if(row!.state==='closed')return row!.settlement===settlement?response():conflict('Original native publication settlement changed');
   if(s.outcome==='verified'&&row!.authorized_at===null||s.outcome==='no-write'&&row!.authorized_at!==null)return conflict('Native publication write admission and settlement disagree');
-  if(s.outcome==='abandoned-empty-draft'&&(row!.state!=='held'||row!.authorized_at===null))return conflict('Original held draft publication required');
+  if(s.outcome==='abandoned-incomplete-draft'&&(row!.state!=='held'||row!.authorized_at===null))return conflict('Original held draft publication required');
   row!.state=s.outcome==='uncertain'?'held':'closed';row!.settlement=settlement;save();event('settled',{binding:b,settlement:s});return response();
  });
 }
