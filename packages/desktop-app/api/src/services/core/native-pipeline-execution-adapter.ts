@@ -63,6 +63,8 @@ export function createNativePipelineExecutionAdapter(options: {
   }
   return {
     async start(input: Context): Promise<Reference> {
+      let submitted = false;
+      try {
       if ((!input.node.command && !input.node.agent) || !input.node.platform || !['win32', 'darwin', 'linux'].includes(input.node.platform)) throw Error('Native pipeline package command and platform required.');
       const binding = await resolveBinding({ pipelineId: input.pipelineId, platform: input.node.platform });
       if (!binding || binding.sourcePipelineId !== input.pipelineId)
@@ -87,8 +89,14 @@ export function createNativePipelineExecutionAdapter(options: {
         ...execution,
         sourceAttemptId: input.admissionKey,
       });
+      // From this boundary onward a transport failure may conceal accepted native work.
+      submitted = true;
       const receipt = validateReceipt(await request(binding, 'admissions', admission), admission, binding);
       return { ...admission, receiptId: receipt.id, platform: input.node.platform, binding };
+      } catch (error) {
+        if (!submitted && error instanceof Error) Object.assign(error, { pipelineAdmissionNotStarted: true });
+        throw error;
+      }
     },
     async poll(value: unknown) {
       const reference = value as Reference;
