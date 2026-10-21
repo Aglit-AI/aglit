@@ -19,3 +19,10 @@ and launcher ancestry must still match the admitted preparation request. This
 does not serialize independent builds or accept another invocation's selector.
 An installed stable entry containing the old global-only check needs the normal
 preserving installer refresh; merging source alone cannot update that entry.
+
+Saved generations authored by controller blob
+`9c857e5975e718a1dc961f1778c741b37fb948f4` may retain its expanded closure hash.
+Read compatibility requires that exact authored controller blob and the complete
+Git-tree hash over the established paths plus all three historical publication
+contract paths. It changes no saved record or source bytes. Other historical
+profiles remain rejected; new generations always record the current closure.

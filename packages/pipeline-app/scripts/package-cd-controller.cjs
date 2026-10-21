@@ -149,12 +149,21 @@ function ancestor(repo, previous, next) {
   if (!sha.test(previous || '') || !sha.test(next || '')) throw Error('Exact controller ancestry required');
   git(repo.directory, ['merge-base', '--is-ancestor', previous, next]);
 }
+// Read-only compatibility for generations prepared by the exact expanded-profile
+// controller. New preparation still writes only closureHash()'s current profile.
+function historicalGenerationClosure(repo, record) {
+  if (git(repo.directory, ['rev-parse', record.sourceCommit + ':packages/pipeline-app/scripts/package-cd-controller.cjs']) !== '9c857e5975e718a1dc961f1778c741b37fb948f4') return false;
+  return digest(git(repo.directory, ['ls-tree', '-r', '--full-tree', record.sourceCommit, '--', ...closure,
+    'packages/pipeline-app/src/package-publication.cjs', 'packages/pipeline-app/src/package-publication.d.cts',
+    'packages/pipeline-app/src/package-publication.schema.json'])) === record.closureSha256;
+}
 function generation(record, pool, repo) {
   if (!record || record.version !== 1 || !uuid.test(record.id || '') || !sha.test(record.sourceCommit || '') || !/^[a-f0-9]{64}$/.test(record.closureSha256 || '') ||
       record.directory !== path.join(pool, 'generations', record.id, 'source') || record.repository !== repo.directory || record.common !== repo.common) throw Error('Selected controller generation binding unavailable');
   directory(path.dirname(record.directory)); directory(record.directory, false);
   if (git(record.directory, ['rev-parse', 'HEAD']) !== record.sourceCommit || git(record.directory, ['rev-parse', '--path-format=absolute', '--git-common-dir']) !== repo.common ||
-      git(record.directory, ['status', '--porcelain', '--untracked-files=normal']) || closureHash(repo, record.sourceCommit) !== record.closureSha256) throw Error('Selected controller source changed');
+      git(record.directory, ['status', '--porcelain', '--untracked-files=normal']) ||
+      closureHash(repo, record.sourceCommit) !== record.closureSha256 && !historicalGenerationClosure(repo, record)) throw Error('Selected controller source changed');
   return record;
 }
 function assertLauncher(record, pool) {
