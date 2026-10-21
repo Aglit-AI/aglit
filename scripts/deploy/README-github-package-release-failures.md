@@ -25,6 +25,15 @@ event. An absent owner returns 404 and remains absent. The private authority fil
 and credentials are never printed. This check neither establishes native process
 closure nor authorizes resubmission, settlement, cleanup or lock removal.
 
+Unexpected scanner failures additionally emit one closed "Release inspection
+failure:" record with a fixed operation, canonical inspection phase and finite
+exception class. The Windows guardian validates and reserializes that record only
+beside the existing "inspection-incomplete" category. Its source prepare/close
+and guardian launch/execution failures use the same bounded protocol, so a source
+custody recheck failure is distinguishable from a Python exception. Unknown
+classes become "Other"; messages, traces, filenames, paths and artifact data are
+never emitted. These records diagnose a failure and supply no inspection receipt.
+
 The diagnostic is best-effort and never replaces the original exception, return,
 exit failure or closed `Release check:` category. It does not authorize a retry,
 alternate credentials, uploads, promotion or any bypass of source, asset,
