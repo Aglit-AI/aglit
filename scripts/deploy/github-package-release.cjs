@@ -420,7 +420,7 @@ async function stage(packageName, platform, options) {
   const timings=timing.summarize(timingFile);fs.writeFileSync(path.join(workspace,'timing-summary.json'),JSON.stringify({package:packageName,platform,sourceCommit:source,timings},null,2)+'\n',{flag:'wx',mode:0o600});
   console.error('Publication staging: '+JSON.stringify(await staging.complete(published)));
   console.log(JSON.stringify({...published,timings}));
-  } catch(error) { staging.attention(); throw error; }
+  } catch(error) { console.error('Publication staging: '+JSON.stringify(await staging.attention())); throw error; }
   finally { publicationStage = previousStage; }
 }
 function readPublicationInput(file,{parent}={}){
