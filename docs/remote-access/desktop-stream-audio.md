@@ -48,14 +48,23 @@ For certificate-free local development, prepare the Dev bundle with `CSC_NAME=-`
 renamed app and its helpers after bundle changes, checks the expected app identifier and
 recursive signature validity, and reuses an unchanged valid seal. `SKIP_CODE_SIGNING=1`
 still skips signing. Packaged release signing is unchanged; a live Dev bundle is preserved
-until its owned processes stop.
+until its owned processes stop. Ad-hoc Dev verification permits the intentional resource
+and runtime symlinks outside its cache; certificate-signed verification remains strict.
+
+Concurrent task worktrees must use distinct, stable `AGLIT_DEV_BUNDLE_ID` values, for
+example `ai.aglit-dev.desktop.audio20261020`, and can set `AGLIT_DEV_ELECTRON_NAME` to a
+matching task-specific display name. Keep these values in both preparation and launch
+environments. Two active Dev apps with the same bundle ID can show one recording row
+whose stored code requirement belongs to the other app. Change the task's identity only
+after its exact owned processes stop; preserve other owners' running apps.
 
 After changing a Dev signature, macOS can retain a recording permission tied to its old
 code requirement. Quit that exact Dev app and remove/re-add it through **Privacy & Security
 → Screen & System Audio Recording**, then relaunch it. Also approve **System Audio Recording
 Only** when requested. A visible old enabled row does not establish access for the new
 signature. Keep the granted bundle unchanged during the audio check; future changed ad-hoc
-builds may need the same normal regrant.
+builds may need the same normal regrant. Approve any subsequent native screen/window-picker
+consent normally; the recording rows alone do not prove a successful capture.
 
 ```mermaid
 sequenceDiagram

@@ -35,7 +35,9 @@ function signDevAppIfAvailable(appName, bundleId) {
   const requirement = `=identifier ${JSON.stringify(bundleId)}${adHoc ? '' : ' and anchor apple generic'}`;
   const verify = () => execFileSync(
     '/usr/bin/codesign',
-    ['--verify', '--deep', '--strict', '-R', requirement, appPath],
+    // Dev runtime/resources deliberately link outside this cached bundle.
+    // Strict symlink validation belongs to the certificate-signed path.
+    ['--verify', '--deep', ...(adHoc ? [] : ['--strict']), '-R', requirement, appPath],
     { stdio: 'ignore' }
   );
   try {
