@@ -136,4 +136,4 @@ async function retire(options){
 }
 function parseArgs(args){let retire=false,expectedBinding;for(let index=0;index<args.length;index++){const value=args[index];if(value==='--dry-run'&&!retire)continue;if(value==='--retire'&&!retire)retire=true;else if(value==='--expect-binding'&&expectedBinding===undefined){expectedBinding=args[++index];if(!/^[a-f0-9]{64}$/.test(expectedBinding||''))fail('Exact reviewed binding SHA256 required');}else fail('Usage: retire-package-cd-launcher.cjs [--dry-run | --retire --expect-binding <sha256>]');}if(retire&&!expectedBinding||!retire&&expectedBinding)fail('Explicit --retire and reviewed --expect-binding must be supplied together');return {retire,expectedBinding};}
 if(require.main===module)Promise.resolve().then(()=>retire(parseArgs(process.argv.slice(2)))).then(value=>process.stdout.write(JSON.stringify(value)+'\n')).catch(error=>{process.stderr.write(JSON.stringify({retired:false,error:error.message,...(error.receiptPath?{receiptPath:error.receiptPath}:{})})+'\n');process.exitCode=1;});
-module.exports={retire,parseArgs};
+module.exports={retire,parseArgs,inspectOriginalLauncher:inspect};
