@@ -403,8 +403,10 @@ function pipelineJobs(config,control,controls,references,unknownReaders,readerRo
  const {artifactRoot,buildWorkspace}=require('./pipeline-build-workspace.cjs'),root=artifactRoot(config),jobs=path.join(root,'jobs');files.canonical(jobs);
  if(control.absentConfiguration===true&&!fs.existsSync(jobs)){controls.push({path:jobs,absentUnconfiguredNamespace:true});return;}
  const graph=pipelineInputGraph(config,control,controls,unknownReaders,localContext),selected=graph?new Map(graph.jobs.map(j=>[j.id,j])):null;
- if(!fs.existsSync(jobs)){controls.push({path:jobs,absentDirectory:true});if(selected?.size)unknown(unknownReaders,'pipeline-selected-job','Authoritative selected jobs have no original local namespace',control);return;}
- files.directory(jobs);const names=fs.readdirSync(jobs).sort();need(names.length<=2048,'Bounded Pipeline job projection required');controls.push({path:jobs,selectedEntries:names});let latest=null;const remaining=new Set(selected?.keys()||[]);
+ // A removed namespace still has a real selected/queued graph. Keep the same
+ // per-job planning policy, candidate receipts and use markers below.
+ const jobsPresent=fs.existsSync(jobs);if(jobsPresent)files.directory(jobs);
+ const names=jobsPresent?fs.readdirSync(jobs).sort():[];need(names.length<=2048,'Bounded Pipeline job projection required');controls.push(jobsPresent?{path:jobs,selectedEntries:names}:{path:jobs,absentDirectory:true});let latest=null;const remaining=new Set(selected?.keys()||[]);
  for(const id of names){
   need(/^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/.test(id)&&id!=='.'&&id!=='..','Unknown Pipeline job namespace');const workspace=buildWorkspace(config,id);files.directory(workspace.root);const selectedJob=selected?.get(id),selectedNode=Boolean(selectedJob),current=selectedNode&&['queued','dispatching','running','uncertain'].includes(selectedJob.state);remaining.delete(id);const scoped=current&&pipelinePlanningAppScope(selectedJob,config,control,controls,references,localContext);
   const readJobControl=(filename,options)=>{try{return readControl(filename,controls,options);}catch(error){need(!controls.budget||Date.now()<controls.budget.deadline&&controls.length<controls.budget.maximumControls&&controls.budget.bytes<=controls.budget.maximumBytes,'Reference control inspection bound reached');if(current)unknown(unknownReaders,'pipeline-selected-job-control',String(error.message).slice(0,200),{path:filename,sha256:'0'.repeat(64)});let native=null;try{native=stamp(fs.lstatSync(filename,{bigint:true}));}catch{}controls.push({path:filename,historicalControlUnparsed:true,native});return null;}};
@@ -427,7 +429,7 @@ function pipelineJobs(config,control,controls,references,unknownReaders,readerRo
  const directory=path.join(root,'uses');files.canonical(directory);
  if(!fs.existsSync(directory))controls.push({path:directory,absentDirectory:true});
  else{files.directory(directory);const entries=fs.readdirSync(directory).sort();need(entries.length<=2048,'Bounded Pipeline current uses required');controls.push({path:directory,selectedEntries:entries});for(const name of entries){need(/^[A-Za-z0-9][A-Za-z0-9._-]{0,127}\.json$/.test(name),'Unknown Pipeline use marker');const c=readControl(path.join(directory,name),controls,{maximum:4096});strictKeys(c.value,['releaseId','pid']);need(/^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/.test(c.value.releaseId)&&Number.isSafeInteger(c.value.pid)&&c.value.pid>0,'Unknown Pipeline use binding');ref(references,{...c.control,authorityKind:'pipeline-release-use'},'configured-release-use',path.join(root,'candidates',c.value.releaseId,'payload'));}}
- need(equal(names,fs.readdirSync(jobs).sort()),'Pipeline job namespace changed');
+ if(jobsPresent)need(equal(names,fs.readdirSync(jobs).sort()),'Pipeline job namespace changed');else{files.canonical(jobs);need(!fs.existsSync(jobs),'Pipeline job namespace appeared during inspection');}
 }
 // Reviewed legacy code profiles declare a finite input scope. They do not
 // adopt legacy payloads into retirement. A new/changed entrypoint, transitive
@@ -898,6 +900,20 @@ function resolveReference(p,controls,deadline){
  const resolved=walk(p,0);controls.push({path:p,nativeReferenceResolution:resolved,existingPrefixIdentities:identities});return resolved;
 }
 function assertControllerSourceUnchanged(previous){const request=snapshots.get(previous);need(request?.sourceRequest,'Original in-process source reference snapshot required');const fresh=snapshotControllerSource(request.sourceRequest);need(previous.complete&&fresh.complete&&previous.sha256===fresh.sha256,'Source references incomplete or changed; preserve original controller');return fresh;}
-function assertUnchanged(previous){const request=snapshots.get(previous);need(request,'Original in-process reference snapshot required');if(request.sourceRequest)return assertControllerSourceUnchanged(previous);const fresh=snapshot(request);need(previous.complete&&fresh.complete,'Package references incomplete or changed; preserve original component');if(previous.sha256!==fresh.sha256)fresh.nativeObservationLoss=disappearedNativeObservations(previous,fresh);return fresh;}
+// Bounded nonsecret evidence of a real refusal; this never changes authority.
+function referenceTransitionSummary(previous,fresh){
+ const delta=(before,after,samples)=>{
+  const counts=new Map();for(const row of after){const key=JSON.stringify(row);counts.set(key,(counts.get(key)||0)+1);}
+  const removed=[];for(const row of before){const key=JSON.stringify(row),count=counts.get(key)||0;if(count)counts.set(key,count-1);else removed.push(row);}
+  const added=[];for(const row of after){const key=JSON.stringify(row),count=counts.get(key)||0;if(count){added.push(row);counts.set(key,count-1);}}
+  const sample=row=>({pathSha256:hash(typeof row.path==='string'?row.path:typeof row.exactPath==='string'?row.exactPath:''),shape:Object.keys(row).filter(k=>k!=='path'&&k!=='exactPath'&&/^[A-Za-z][A-Za-z0-9]{0,47}$/.test(k)).sort().slice(0,6),rowSha256:hash(JSON.stringify(row))});
+  return {removedCount:removed.length,addedCount:added.length,removedSha256:hash(JSON.stringify(removed)),addedSha256:hash(JSON.stringify(added)),removedSamples:removed.slice(0,samples).map(sample),addedSamples:added.slice(0,samples).map(sample)};
+ };
+ const families=rows=>{const counts=new Map();for(const row of rows){const f=typeof row.family==='string'&&/^[a-z][a-z0-9-]{0,95}$/.test(row.family)?row.family:'unknown';counts.set(f,(counts.get(f)||0)+1);}return [...counts].sort((a,b)=>a[0]<b[0]?-1:a[0]>b[0]?1:0).slice(0,8).map(([family,count])=>({family,count}));};
+ const result={kind:'aglit-package-reference-transition-refusal-v1',version:1,previousSha256:previous.sha256,freshSha256:fresh.sha256,complete:[previous.complete,fresh.complete],matchedReferenceCounts:[previous.matches.length,fresh.matches.length],unknownReaderCounts:[previous.unknownReaders.length,fresh.unknownReaders.length],unknownFamiliesBefore:families(previous.unknownReaders),unknownFamiliesAfter:families(fresh.unknownReaders),controls:delta(inputFingerprintControls(previous.controls),inputFingerprintControls(fresh.controls),2),references:delta(previous.references,fresh.references,1)};
+ while(Buffer.byteLength(JSON.stringify(result))>4096){const target=[result.controls.removedSamples,result.controls.addedSamples,result.references.removedSamples,result.references.addedSamples,result.unknownFamiliesBefore,result.unknownFamiliesAfter].find(rows=>rows.length);need(target,'Bounded reference transition diagnostic required');target.pop();}
+ return result;
+}
+function assertUnchanged(previous){const request=snapshots.get(previous);need(request,'Original in-process reference snapshot required');if(request.sourceRequest)return assertControllerSourceUnchanged(previous);const fresh=snapshot(request);try{need(previous.complete&&fresh.complete,'Package references incomplete or changed; preserve original component');if(previous.sha256!==fresh.sha256)fresh.nativeObservationLoss=disappearedNativeObservations(previous,fresh);return fresh;}catch(error){try{error.referenceTransition=referenceTransitionSummary(previous,fresh);}catch{/* Diagnostic failure never relaxes the original refusal. */}throw error;}}
 function inspectSelectedContexts({home,artifactRoot}){exactPath(home);exactPath(artifactRoot);return selectedContexts(home,artifactRoot);}
 module.exports={snapshot,snapshotControllerSource,assertControllerSourceUnchanged,assertUnchanged,projectKnownAuthority,selectDurableRuntimeState,sourcePredatesOccurrence,overlaps,inspectSelectedContexts};
