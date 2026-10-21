@@ -772,7 +772,7 @@ async function runMain(setInvocation) {
   // An explicit finite target retains the same reservation, journal and worker
   // lane. Its coordinator need not wait for unrelated workflows to drain.
   const finiteTargetCoordinator=process.platform==='darwin'&&supportsDispatchReservation()&&!workerMode&&!invocation&&
-    typeof options['--target']==='string'&&targets.length===1&&!options['--watch']&&!options['--retry']&&!options['--status']&&!options['--plan'];
+    typeof options['--target']==='string'&&targets.length===1&&!options['--watch']&&!options['--status']&&!options['--plan'];
   // Keep the canonical four-argument LaunchAgent stable. Its source-only
   // launcher adopts integrated controller changes after admitted work drains.
   if(process.platform==='darwin'&&config.report?.key==='package-cd:agle'&&!invocation&&args.length===2&&args[0]==='--config'&&args[1]===configPath) {
