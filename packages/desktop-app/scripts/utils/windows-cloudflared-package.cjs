@@ -99,26 +99,40 @@ function download(file) {
   const output = fs.openSync(file, 'wx', 0o600);
   return new Promise((resolve, reject) => {
     let total = 0, settled = false;
-    const finish = error => { if (settled) return; settled = true; clearTimeout(timer); if (error) request?.destroy(); try { if (!error) fs.fsyncSync(output); } catch { error = Error('Pinned cloudflared download incomplete'); } finally { fs.closeSync(output); } error ? reject(Error('Pinned cloudflared download incomplete')) : resolve(); };
-    let request;
-    const timer = setTimeout(() => { request?.destroy(); finish(Error('deadline')); }, 120000);
+    const requests = new Set(), responses = new Set();
+    const close = owned => { try { owned.destroy(); } catch { /* Close the remaining owned transports too. */ } };
+    const finish = error => {
+      if (settled) return; settled = true; clearTimeout(timer);
+      for (const response of responses) close(response);
+      for (const request of requests) close(request);
+      responses.clear(); requests.clear();
+      try { if (!error) fs.fsyncSync(output); } catch { error = Error('Pinned cloudflared download incomplete'); } finally { fs.closeSync(output); }
+      error ? reject(Error('Pinned cloudflared download incomplete')) : resolve();
+    };
+    const timer = setTimeout(() => finish(Error('deadline')), 120000);
     function get(url, redirects) {
       const parsed = new global.URL(url);
       need(parsed.protocol === 'https:' && !parsed.username && !parsed.password && redirects <= 5 && Date.now() < deadline && ['github.com', 'release-assets.githubusercontent.com'].includes(parsed.hostname));
-      request = https.get(parsed, { headers: { 'user-agent': 'aglit-desktop-packager' } }, response => {
+      const request = https.get(parsed, { headers: { 'user-agent': 'aglit-desktop-packager' } }, response => {
+        if (settled || !requests.has(request)) { close(response); return; }
+        responses.add(response);
+        response.on('error', () => { if (responses.has(response)) finish(Error('transport')); });
+        response.on('aborted', () => { if (responses.has(response)) finish(Error('transport')); });
         if ([301, 302, 303, 307, 308].includes(response.statusCode) && response.headers.location) {
-          response.resume(); try { get(new global.URL(response.headers.location, parsed).href, redirects + 1); } catch { finish(Error('redirect')); } return;
+          const location = response.headers.location;
+          responses.delete(response); requests.delete(request); close(response); close(request);
+          try { get(new global.URL(location, parsed).href, redirects + 1); } catch { finish(Error('redirect')); } return;
         }
-        if (response.statusCode !== 200 || response.headers['content-length'] !== undefined && response.headers['content-length'] !== String(BYTES)) { response.resume(); finish(Error('response')); return; }
+        if (response.statusCode !== 200 || response.headers['content-length'] !== undefined && response.headers['content-length'] !== String(BYTES)) { finish(Error('response')); return; }
         response.on('data', chunk => {
           if (settled) return;
           try { total += chunk.length; need(total <= BYTES); let at = 0; while (at < chunk.length) { const n = fs.writeSync(output, chunk, at, chunk.length - at); need(n > 0); at += n; } } catch { response.destroy(); finish(Error('length')); }
         });
         response.on('end', () => finish(total === BYTES ? null : Error('length')));
-        response.on('error', () => finish(Error('transport')));
       });
-      request.setTimeout(30000, () => { request.destroy(); finish(Error('timeout')); });
-      request.on('error', () => finish(Error('transport')));
+      requests.add(request);
+      request.setTimeout(30000, () => { if (requests.has(request)) finish(Error('timeout')); });
+      request.on('error', () => { if (requests.has(request)) finish(Error('transport')); });
     }
     try { get(URL, 0); } catch { finish(Error('transport')); }
   });
