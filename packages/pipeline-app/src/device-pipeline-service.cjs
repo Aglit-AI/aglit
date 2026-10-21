@@ -10,6 +10,7 @@ const exec = promisify(execFile);
 const {compilePipelineConfig} = require('./pipeline-config.cjs');
 const {validatePipelineResult,redactPipelineResult}=require('./device-pipeline-result.cjs');
 const {pipelineTargetMetadata}=require('./device-pipeline-metadata.cjs');
+const {createPipelineHistoryIndex}=require('./device-pipeline-history-index.cjs');
 const nativeStorage = require('../scripts/package-cd-storage.cjs');
 const {createExternalNodeService}=require('./device-pipeline-external.cjs');
 const {releaseInputs,affectsRelease}=require('../../../scripts/deploy/package-release-inputs.cjs');
@@ -99,6 +100,8 @@ function branchName(value) {
 function createDevicePipelineService(options = {}) {
   const stateRoot = path.resolve(options.stateRoot || path.join(os.homedir(), '.aglit-ai','pipelines','device'));
   const catalogPath = path.join(stateRoot, 'state.json');
+  const historyIndex = createPipelineHistoryIndex({file:path.join(stateRoot,'history.sqlite'),
+    admitFile:file=>privateFile(file,1024*1024*1024),protectNewFile:file=>windowsPrivate(file,true)});
   // Source package and bundled Electron/API layouts both ship an exact native
   // supervisor, never a guessed current checkout or downloaded launcher.
   function supervisorPath(){
@@ -128,6 +131,10 @@ function createDevicePipelineService(options = {}) {
       lease=candidate;
       state=read(catalogPath,{version:1,repositories:{},pipelines:{}});
       if(state.version!==1||!state.repositories||!state.pipelines)throw Error('Unsupported pipeline durable store');
+      // Recover the derived index after a catalog commit or an upgrade. Imported
+      // preparation files absent from the committed catalog cannot become visible.
+      for(const value of Object.values(state.pipelines))for(const id of value.runIds)historyIndex.put(getRunRecord(value.id,id));
+      for(const receipt of Object.values(state.legacyAdoptions||{}))historyIndex.commitPlan(receipt.planSha256);
     }catch(error){candidate.close();lease=undefined;state=undefined;throw Error('Pipeline store custody unavailable: '+error.message);}
   }
   function exclusive(action) {
@@ -143,7 +150,7 @@ function createDevicePipelineService(options = {}) {
     return path.join(stateRoot,'runs',pipelineId,runId + '.json');
   }
   function getRunRecord(pipelineId,runId) { const value = read(runPath(pipelineId,runId),null); if (!value || value.pipelineId !== pipelineId) throw Error('Pipeline run not found'); return value; }
-  const saveRun = run => atomic(runPath(run.pipelineId,run.id),run);
+  const saveRun = (run,originPlan) => {atomic(runPath(run.pipelineId,run.id),run);historyIndex.put(run,originPlan);};
   const repositoryPath = record => path.join(stateRoot,'repositories',record.id + '.git');
   const preparationFile=(command,args,cwd)=>path.join(stateRoot,'preparations',digest(JSON.stringify({command,args,cwd}))+'.json');
   function assertPreparationClosed(command,args,cwd){const previous=read(preparationFile(command,args,cwd),null);
@@ -629,7 +636,7 @@ function createDevicePipelineService(options = {}) {
     const logs=new Map(plan.verifiedLogs.map(value=>[value.packet.runId+':'+value.packet.stepAttemptId,value.packet]));
     for(const part of plan.pipelines){
       const value=next.pipelines[part.pipelineId];
-      for(const run of part.runs){const file=runPath(value.id,run.id),previous=read(file,null);if(previous&&JSON.stringify(previous)!==JSON.stringify(run))throw Error('Existing pipeline history differs from original native occurrence');saveRun(run);
+      for(const run of part.runs){const file=runPath(value.id,run.id),previous=read(file,null);if(previous&&JSON.stringify(previous)!==JSON.stringify(run))throw Error('Existing pipeline history differs from original native occurrence');saveRun(run,plan.sha256);
         for(const command of run.commands)for(const attempt of command.attempts){const packet=logs.get(run.id+':'+attempt.id);if(packet)atomic(path.join(attemptDirectory(run,attempt),'log.json'),{chunks:packet.chunks,complete:packet.complete,truncated:packet.truncated});}
       }
       value.runIds=[...new Set([...[...part.runs].sort((a,b)=>Date.parse(b.createdAt)-Date.parse(a.createdAt)).map(run=>run.id),...value.runIds])].slice(0,MAX_HISTORY);
@@ -645,7 +652,7 @@ function createDevicePipelineService(options = {}) {
     next.legacyAdoptions||={};next.legacyAdoptions[record.id]=receipt;
     // All immutable evidence and occurrence files precede this one catalog
     // commit. A failure leaves the original held catalog authoritative.
-    atomic(catalogPath,next);state=next;return clone(receipt);
+    atomic(catalogPath,next);state=next;historyIndex.commitPlan(plan.sha256);return clone(receipt);
   }
   async function externalRepository(grant){
     const record={id:'external-repository-'+digest(repositoryIdentity(grant.repositoryUrl)+'\0'+grant.branch).slice(0,32),repositoryUrl:grant.repositoryUrl,branch:grant.branch};
@@ -779,7 +786,7 @@ function createDevicePipelineService(options = {}) {
     listRepositories:()=>readOnly(()=>({repositories:Object.values(state.repositories).map(({directory,...record})=>clone(record))})),
     listPipelines:()=>readOnly(()=>({pipelines:Object.values(state.pipelines).map(safePublicPipeline)})),
     getPipeline:id=>readOnly(()=>safePublicPipeline(pipeline(id))),
-    listRuns:(id,{limit=50,before}={})=>readOnly(()=>{const value=pipeline(id);if(!Number.isInteger(limit)||limit<1||limit>100)throw Error('Invalid run limit');const start=before?value.runIds.indexOf(before)+1:0;if(before&&start===0)throw Error('Unknown history cursor');const ids=value.runIds.slice(start,start+limit);return {runs:ids.map(runId=>publicRun(getRunRecord(id,runId))),hasMore:start+limit<value.runIds.length,...(ids.length?{nextCursor:ids.at(-1)}:{})};}),
+    listRuns:(id,{limit=50,before}={})=>readOnly(()=>{pipeline(id);if(!Number.isInteger(limit)||limit<1||limit>100)throw Error('Invalid run limit');const {ids,hasMore}=historyIndex.list(id,{limit,before});return {runs:ids.map(runId=>publicRun(getRunRecord(id,runId))),hasMore,...(ids.length?{nextCursor:ids.at(-1)}:{})};}),
     getRun:(id,runId)=>readOnly(()=>{pipeline(id);return publicRun(getRunRecord(id,runId));}),
     getCommandLog:(id,runId,commandId,attemptId)=>readOnly(async()=>{
       pipeline(id);const run=getRunRecord(id,runId),command=run.commands.find(item=>item.id===commandId);
