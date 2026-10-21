@@ -482,7 +482,7 @@ function createDevicePipelineService(options = {}) {
     }
     const nodeCache=node.branch?path.join(run.cacheDirectory,'branches',node.branch):run.cacheDirectory;
     const context={pipelineId:run.pipelineId,runId:run.id,commandId:node.key,sourceCommit:run.sourceCommit,configRevision:run.configRevision,
-      node:clone(node),scriptSha256:node.command?digest(run.scriptDefinitions[node.command]):undefined,cwd:path.resolve(buildDirectory,run.packagePath),cacheDirectory:nodeCache,buildDirectory};
+      node:clone(node),scriptSha256:node.command?digest(run.scriptDefinitions[node.command]):undefined,instructionSha256:node.agent?digest(node.agent):undefined,cwd:path.resolve(buildDirectory,run.packagePath),cacheDirectory:nodeCache,buildDirectory};
     let admissionStarted=false;
     try {
       if(attempt.kind!=='remote'){

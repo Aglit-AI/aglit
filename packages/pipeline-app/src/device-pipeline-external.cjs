@@ -21,13 +21,20 @@ function createExternalNodeService(deps,options){
   function verify(grant,verified,authorizationId){
     if(!verified||['sourceDeviceId','targetDeviceId','workspaceId','sourceKeyFingerprint'].some(key=>verified[key]!==grant[key])||authorizationId&&authorizationId!==grant.id)throw Error('Native pipeline authorization binding differs');
   }
-  function publicReceipt(row){const keys=['id','authorizationId','sourceDeviceId','targetDeviceId','pipelineId','runId','sourceAttemptId','nodeKey','sourceCommit','configRevision','command','scriptSha256','status','createdAt','startedAt','completedAt','exitCode','closureConfirmed','reason'];return Object.fromEntries(keys.filter(key=>row[key]!==undefined).map(key=>[key,row[key]]));}
+  function publicReceipt(row){const keys=['id','authorizationId','sourceDeviceId','targetDeviceId','pipelineId','runId','sourceAttemptId','nodeKey','sourceCommit','configRevision','command','scriptSha256','instructionSha256','kind','task','status','createdAt','startedAt','completedAt','exitCode','closureConfirmed','reason'];return Object.fromEntries(keys.filter(key=>row[key]!==undefined).map(key=>[key,row[key]]));}
   function nativeEnvironment(value,sourceCommit){
     value=value||{};closed(value,['AGLIT_PACKAGE_CD_SOURCE_COMMIT','AGLIT_PACKAGE_CD_STATE_DIRECTORY','AGLIT_PACKAGE_CD_NATIVE_BUILD_INPUT']);
     if(Object.values(value).some(item=>typeof item!=='string'||item.length>65536||item.includes('\0'))||value.AGLIT_PACKAGE_CD_SOURCE_COMMIT&&value.AGLIT_PACKAGE_CD_SOURCE_COMMIT!==sourceCommit||value.AGLIT_PACKAGE_CD_STATE_DIRECTORY&&!path.isAbsolute(value.AGLIT_PACKAGE_CD_STATE_DIRECTORY))throw Error('Native target execution context differs');return value;
   }
   async function observe(row){
     if(!['running','interrupted'].includes(row.status)||!row.attemptDirectory)return;
+    if(row.kind==='agent'){
+      if(!row.task||!options.agentAdapter){row.status='interrupted';row.reason='Original target agent admission remains unconfirmed';saveRow(row);return;}
+      const receipt=await options.agentAdapter.poll(copy(row.task));
+      if(receipt?.task)row.task=copy(receipt.task);
+      if(receipt?.log){const file=path.join(row.attemptDirectory,'log.json'),snapshot=deps.read(file,{chunks:[],complete:false,truncated:false}),text=String(receipt.log).slice(0,1000);if(snapshot.chunks.at(-1)?.text!==text){snapshot.chunks.push({sequence:(snapshot.chunks.at(-1)?.sequence||0)+1,stream:'stdout',text});if(snapshot.chunks.length>256){snapshot.chunks.shift();snapshot.truncated=true;}}snapshot.complete=receipt.closureConfirmed===true&&['succeeded','failed','cancelled','interrupted'].includes(receipt.status);deps.atomic(file,snapshot);}
+      if(['succeeded','failed','cancelled','interrupted'].includes(receipt?.status)){row.closureConfirmed=receipt.closureConfirmed===true;row.status=row.closureConfirmed?(receipt.status==='cancelled'?'failed':receipt.status):'interrupted';row.completedAt=receipt.completedAt;if(receipt.error)row.reason=receipt.error;if(row.closureConfirmed){held.get(row.id)?.close();held.delete(row.id);index.active=index.active.filter(id=>id!==row.id);save();}}saveRow(row);return;
+    }
     const receipt=deps.read(path.join(row.attemptDirectory,'receipt.json'),null);
     if(!receipt){row.status='interrupted';row.reason='Native command receipt is unavailable; original command closure remains unconfirmed';saveRow(row);return;}
     if(receipt.token!==row.token){row.status='interrupted';row.reason='Native receipt ownership differs';saveRow(row);return;}
@@ -62,10 +69,10 @@ function createExternalNodeService(deps,options){
   }
   function getNativeBinding(pipelineId,platform){init();deps.getPipeline(pipelineId);if(!['darwin','win32','linux'].includes(platform))throw Error('Invalid native pipeline platform');return copy(index.bindings[pipelineId+':'+platform]||null);}
   function bindRequest(input,verified){
-    closed(input,['authorizationId','pipelineId','runId','sourceAttemptId','nodeKey','sourceCommit','configRevision','command','scriptSha256']);
+    closed(input,['authorizationId','pipelineId','runId','sourceAttemptId','nodeKey','sourceCommit','configRevision','kind','command','scriptSha256','instructionSha256']);
     const grant=authorization(input.authorizationId);verify(grant,verified);
-    if(input.pipelineId!==grant.sourcePipelineId||!uuid.test(input.runId||'')||!uuid.test(input.sourceAttemptId||'')||!/^[a-f0-9]{40}$/.test(input.sourceCommit||'')||!hex.test(input.configRevision||'')||!hex.test(input.scriptSha256||'')||
-      !/^[a-z0-9][a-z0-9:-]{0,127}$/.test(input.command||'')||!/^([a-z0-9][a-z0-9-]{0,63}\/)*[a-z0-9][a-z0-9-]{0,63}$/.test(input.nodeKey||''))throw Error('Native node identity differs');
+    if(input.pipelineId!==grant.sourcePipelineId||!uuid.test(input.runId||'')||!uuid.test(input.sourceAttemptId||'')||!/^[a-f0-9]{40}$/.test(input.sourceCommit||'')||!hex.test(input.configRevision||'')||
+      (input.kind==='command'? !hex.test(input.scriptSha256||'')||!/^[A-Za-z0-9][A-Za-z0-9:_-]{0,127}$/.test(input.command||'')||input.instructionSha256!==undefined : input.kind==='agent'? !hex.test(input.instructionSha256||'')||input.command!==undefined||input.scriptSha256!==undefined : true)||!/^([a-z0-9][a-z0-9-]{0,63}\/)*[a-z0-9][a-z0-9-]{0,63}$/.test(input.nodeKey||''))throw Error('Native node identity differs');
     const requestKey=sha(JSON.stringify([grant.id,input.runId,input.nodeKey,input.sourceAttemptId])),requestSha256=sha(JSON.stringify(input));
     const previous=index.requests[requestKey]?readRow(index.requests[requestKey]):null;
     if(previous){if(previous.requestSha256!==requestSha256)throw Error('Native source attempt was already bound to a different plan');return previous;}
@@ -87,9 +94,10 @@ function createExternalNodeService(deps,options){
       const definitions=await deps.discover(repository,input.sourceCommit),definition=definitions.find(item=>item.configPath===grant.configPath);
       if(!definition||definition.configRevision!==input.configRevision)throw Error('Frozen native configuration differs from the selected repository commit');
       const node=definition.nodes.find(item=>item.key===input.nodeKey);
-      if(!node||node.agent||node.command!==input.command||node.platform&&node.platform!==process.platform)throw Error('Frozen native command/platform differs');
+      if(!node||(input.kind==='command'?node.agent||node.command!==input.command:!node.agent||node.command||sha(node.agent)!==input.instructionSha256)||node.platform&&node.platform!==process.platform)throw Error('Frozen native command/platform differs');
       const manifest=JSON.parse(await deps.source(repository,(definition.packagePath==='.'?'':definition.packagePath+'/')+'package.json',input.sourceCommit));
-      if(typeof manifest.scripts?.[node.command]!=='string'||sha(manifest.scripts[node.command])!==input.scriptSha256)throw Error('Frozen native package script differs');
+      if(input.kind==='command'&&(typeof manifest.scripts?.[node.command]!=='string'||sha(manifest.scripts[node.command])!==input.scriptSha256))throw Error('Frozen native package script differs');
+      if(input.kind==='agent'&&!options.agentAdapter){row.status='waiting';row.reason='Canonical target employee agent runtime unavailable';row.closureConfirmed=true;row.notBefore=Date.now()+30000;saveRow(row);return publicReceipt(row);}
       handle=options.externalAdmissionPolicy?await options.externalAdmissionPolicy({authorization:copy(grant),request:copy(input),verified:copy(verified),packagePath:definition.packagePath,node:copy(node)}):null;
       if(!handle?.allowed||typeof handle.close!=='function'){row.status='waiting';row.reason=handle?.reason||'Original target native custody has not been transferred';row.closureConfirmed=true;row.notBefore=Date.now()+30000;saveRow(row);return publicReceipt(row);}
       held.set(row.id,handle);
@@ -99,11 +107,12 @@ function createExternalNodeService(deps,options){
       row.status='preparing';saveRow(row);save();admissionStarted=true;
       await deps.createBuildWorktree(repository,buildDirectory,input.sourceCommit,definition.sourcePaths,'external-'+row.id);
       const cwd=path.resolve(buildDirectory,definition.packagePath),actual=(await deps.readWorktreeHead(buildDirectory)).trim();
-      if(actual!==input.sourceCommit||sha(JSON.parse(fs.readFileSync(path.join(cwd,'package.json'),'utf8')).scripts?.[node.command]||'')!==input.scriptSha256)throw Error('Prepared native source/script changed');
+      if(actual!==input.sourceCommit||input.kind==='command'&&sha(JSON.parse(fs.readFileSync(path.join(cwd,'package.json'),'utf8')).scripts?.[node.command]||'')!==input.scriptSha256)throw Error('Prepared native source/script changed');
       row.token=crypto.randomUUID();row.admissions=(row.admissions||0)+1;
       if(row.admissions>32)throw Error('Native capacity admissions require operator reconciliation');
       row.attemptDirectory=path.join(root,'commands',row.id,crypto.randomUUID());deps.privateMkdir(row.attemptDirectory);
       row.status='running';row.startedAt=instant();row.closureConfirmed=false;saveRow(row);
+      if(input.kind==='agent'){row.task=await options.agentAdapter.start({pipelineId:input.pipelineId,runId:input.runId,commandId:node.key,sourceCommit:input.sourceCommit,configRevision:input.configRevision,node:copy(node),cwd,cacheDirectory,buildDirectory,instruction:node.agent,admissionKey:row.id});saveRow(row);return publicReceipt(row);}
       const launch=path.join(row.attemptDirectory,'launch.json');
       deps.atomic(launch,{token:row.token,script:node.command,cwd,buildDirectory,cacheDirectory,stateDirectory:deps.stateRoot,runId:input.runId,sourceCommit:input.sourceCommit,configRevision:input.configRevision,
         nativeEnvironment:nativeEnvironment(handle.nativeEnvironment,input.sourceCommit),logPath:path.join(row.attemptDirectory,'log.json'),receiptPath:path.join(row.attemptDirectory,'receipt.json')});
