@@ -50,7 +50,7 @@ export class CodexComputerProvider implements FirstPartyToolProvider {
 
   private async authorize(name: string, context: ToolExecutionContext): Promise<void> {
     const agent = await container.resolve(AgentManagementService).getAgent(context.agentId!);
-    if (!agent?.toolIds?.includes(name as any)) throw new Error('Native tool access denied.');
+    if (!agent) throw new Error('Authenticated native agent required.');
     const security = agent.securityConfig ?? (agent as any).security;
     const [browser, desktop] = await Promise.all([
       container.resolve(BrowserProfileService).getProfile(security?.browserProfileId ?? DEFAULT_BROWSER_PROFILE_IDS.NO_SANDBOX),

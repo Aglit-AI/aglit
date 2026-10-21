@@ -5,6 +5,13 @@ Codex conversations execute the vendor tools directly. The Codex MCP catalog omi
 is no wrapper fallback in those conversations. Existing registry IDs remain only
 for non-Codex callers and saved configurations during their separate migration.
 
+Agent tool IDs select model-visible registration independently of execution access.
+Authenticated agents may invoke any currently registered active tool, including a
+known tool omitted from their initial catalog. Unknown and retired tools remain
+unavailable. The same workspace/session checks, resource profiles, action limits,
+credential ownership and approvals still execute. MCP discovery does not expand
+all tools into every model prompt, and Codex sessions omit the old `p1_codex_*` wrappers.
+
 The trusted orchestrator admits native computer/browser access only for an
 already auto-approved invocation with unrestricted configured tool contexts and
 authoritative browser/desktop profiles. Native shell and file editing additionally
