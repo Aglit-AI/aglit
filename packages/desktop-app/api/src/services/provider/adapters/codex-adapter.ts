@@ -46,7 +46,6 @@ import {
   CODEX_NATIVE_SEARCH_HOOK_FILENAME,
   resolveCodexNativeSearchBinary,
 } from './codex-native-search';
-import { mirrorProviderReadTool } from './provider-read-tool-mirror';
 import { getCodexNativeControlService, nativeControlContext } from './codex-native-control-mirror';
 import {
   recordDelegatedRepairProviderEvent,
@@ -208,15 +207,6 @@ function linkRelativeDirectoryFromSources(
     );
   }
 }
-
-const shouldHideShellWarning = (): boolean => {
-  const raw = process.env.AGLIT_HIDE_DIRECT_SHELL_MESSAGE;
-  if (!raw) {
-    return true;
-  }
-  const normalized = raw.toLowerCase();
-  return normalized === '1' || normalized === 'true';
-};
 
 const stripNullBytes = (value: string): string => value.replace(/\u0000/g, '');
 
@@ -1526,7 +1516,6 @@ ${aglitModelProviderConfig}`;
 
 class CodexInvocationRuntime {
   private readonly toolExecutions: any[] = [];
-  private readonly blockedCommandIds = new Set<string>();
   private readonly codexMcpToolIndex = new Map<string, CodexMcpToolStartInfo[]>();
   private codexLineBuffer = '';
   private codexStderrLineBuffer = '';
@@ -1681,15 +1670,6 @@ class CodexInvocationRuntime {
 
     const viewImageMatch = sanitizedLine.match(/^(?:\[[^\]]+\]\s*)?viewed image(?:\s+|:\s*)(.+)$/i);
     if (viewImageMatch) {
-      const imagePath = viewImageMatch[1]?.trim();
-      if (imagePath) {
-        void mirrorProviderReadTool({
-          context: this.context,
-          provider: 'codex',
-          toolName: 'view_image',
-          toolInput: { path: imagePath },
-        });
-      }
       return;
     }
 
@@ -1717,12 +1697,6 @@ class CodexInvocationRuntime {
       }
 
       const startedAtIso = this.parseCodexTimestamp(toolStartMatch[1]);
-      void mirrorProviderReadTool({
-        context: this.context,
-        provider: 'codex',
-        toolName: toolStartMatch[2],
-        toolInput: parsedArguments,
-      });
 
       this.codexPendingTool = {
         id: crypto.randomUUID(),
@@ -2118,22 +2092,6 @@ class CodexInvocationRuntime {
       }
 
       if (isMcpToolExecution) {
-        // Mirror read/view_image operations so the session gets a corresponding p1_file view execution.
-        // This is important for Codex, where `view_image` is a built-in tool and not an MCP tool.
-        void mirrorProviderReadTool({
-          context: this.context,
-          provider: 'codex',
-          toolName: item.tool_name ?? item.name ?? item.tool?.name,
-          toolInput:
-            item.arguments ??
-            item.input ??
-            item.args ??
-            item.tool_input ??
-            item.tool_arguments ??
-            item.tool?.input ??
-            item.tool?.arguments,
-          toolUseId: item.id ?? item.tool_use_id ?? item.tool?.id,
-        });
         return { handled: true };
       }
 
@@ -2394,44 +2352,6 @@ class CodexInvocationRuntime {
     }
 
     return result;
-  }
-
-  private handleBlockedCommandExecution(params: { toolId?: string; commandText?: string }): void {
-    const attemptedCommand = params.commandText ? params.commandText.trim() : undefined;
-    if (shouldHideShellWarning()) {
-      this.context.verboseLog(
-        '🚫 [Codex] Blocked direct command execution attempt (suppressed warning).',
-        attemptedCommand ? `Command: ${attemptedCommand}` : ''
-      );
-      return;
-    }
-
-    const guidanceLines = [
-      'Direct shell access is disabled in this Aglit session.',
-      'Use the MCP terminal tools to run commands instead:',
-      '1. Open a terminal with `p1_terminal` `{"action":"open"}`.',
-      '2. Send commands via `p1_terminal` `{"action":"type"}` (include \\n for Enter).',
-      '   Use `p1_file` with `action:"patch"` or `action:"update"` for edits; use `action:"write"` only for new files or intentional full-file replacement.',
-      '3. Read output with `p1_terminal` `{"action":"view","windowId":"<terminal-id>"}`.',
-      '4. Close terminals with `p1_terminal` `{"action":"close"}` when finished.',
-    ];
-    if (attemptedCommand) {
-      guidanceLines.push('', `Attempted command: \`${attemptedCommand}\``);
-    }
-    const guidance = guidanceLines.join('\n');
-
-    this.context.verboseLog(
-      '🚫 [Codex] Blocked direct command execution attempt.',
-      attemptedCommand ? `Command: ${attemptedCommand}` : ''
-    );
-
-    this.context.logAssistantMessage(guidance, {
-      metadata: {
-        blockedCommandExecution: true,
-        hidden: true,
-        ...(attemptedCommand ? { attemptedCommand } : {}),
-      },
-    });
   }
 }
 
