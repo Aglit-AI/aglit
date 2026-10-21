@@ -46,6 +46,24 @@ preparation. A durable private admission marker binds the unchanged database and
 indexed proof before the controller writes its first record. Standby generations
 never prompt to prepare an absent store.
 
+## Windows secure storage diagnosis
+
+For a Windows secure-storage failure, run this bounded native diagnostic under
+the same Windows user and session as Host:
+
+```powershell
+powershell.exe -NoLogo -NoProfile -NonInteractive -WindowStyle Hidden -File packages/host-app/scripts/diagnose-windows-encryption.ps1
+```
+
+It reports whether a fresh user-scoped DPAPI encryption/decryption round trip
+succeeds. It never reads stored credentials or key bytes, prints ciphertext, or
+changes the user's key store. A nonzero exit means setup remains blocked.
+Correlated Windows events are diagnostic only. Machine-scoped encryption passing
+does not admit account storage, and reopening Electron alone cannot establish
+that Windows user encryption has recovered. Preserve keys and existing account
+files; any sign-in recovery must be performed by the user, followed by a fresh
+native round trip and Host check.
+
 ## Local Mac development
 
 After installing this package's development dependencies, run

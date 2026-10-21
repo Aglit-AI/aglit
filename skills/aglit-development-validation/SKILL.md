@@ -22,6 +22,15 @@ not permission to bypass vendor controls. Native Electron secure storage must
 pass in the exact development session before VM enrollment; profile admission
 alone does not prove encryption or end-to-end guest readiness. Use hidden,
 bounded local renderer captures when the user requires background validation.
+When Electron reports encryption unavailable, use the same-user native DPAPI
+diagnostic before attributing the failure to Electron or its launch context.
+An interactive, unpackaged scheduled launch can still reproduce an account-level
+failure. A machine-scoped round trip is a diagnostic comparison only; never use
+it as an account-storage fallback. A Crypto-DPAPI event must be correlated with
+the exact probe before treating its master-key error as the probe's cause.
+Do not reset keys, alter credential policy, or interrupt the user's Windows
+session as an unattended repair. Require a fresh user-scoped round trip after
+the user performs any normal sign-in recovery.
 
 Include `packages/chrome-extension` when creating a desktop packaging worktree.
 Electron-builder can silently omit an extra resource absent from a sparse checkout;

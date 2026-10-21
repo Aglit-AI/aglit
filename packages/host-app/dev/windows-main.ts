@@ -37,7 +37,11 @@ async function start() {
   console.log('Host development: native app ready');
   let encryptionProbe = false;
   if (safeStorage.isEncryptionAvailable()) {
-    try { const bytes = safeStorage.encryptString(randomUUID()); bytes.fill(0); encryptionProbe = true; } catch { /* Closed status only. */ }
+    const sample = randomUUID();
+    let bytes: Buffer | undefined;
+    try { bytes = safeStorage.encryptString(sample); encryptionProbe = safeStorage.decryptString(bytes) === sample; }
+    catch { /* Closed status only. */ }
+    finally { bytes?.fill(0); }
   }
   fs.writeFileSync(path.join(selected.profile, 'development-preflight-' + Date.now() + '.json'), JSON.stringify({
     kind: 'aglit-host-development-preflight-v1', profileAdmitted: true, encryptionAvailable: safeStorage.isEncryptionAvailable(), encryptionProbe,
