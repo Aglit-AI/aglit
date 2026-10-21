@@ -1,6 +1,6 @@
 import { getLocalSdkAuthorizationHeaders } from '../sdk/local-sdk-authorization';
 import { PathManager } from '../../utils/path-manager';
-import { tryPublicDesktopZipDelta } from './public-desktop-delta';
+import { reusePublicDesktopZipBaseline, tryPublicDesktopZipDelta } from './public-desktop-delta';
 import { assertDesktopDownloadCapacity } from './public-desktop-download-capacity';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
@@ -222,13 +222,16 @@ export class AutoUpdaterService extends EventEmitter {
       if (!asset || !inspected || inspected.size !== asset.size || !url) throw new Error('Exact inspected public ZIP required.');
       this.availableUpdateSizeBytes = inspected.size;
       if (!this.shouldAllowAutoDownload()) { await this.showManualDownloadDialog(); return; }
+      const baseline = this.storageManager ? await this.storageManager.get('deploy', 'public-desktop-zip-baseline').catch(() => null) : null;
+      const reusedZip = await reusePublicDesktopZipBaseline({ baseline, receipt, profileRoot: PathManager.getUserDataPath() });
+      let zipPath = reusedZip;
+      if (!zipPath) {
       assertDesktopDownloadCapacity(PathManager.getUserDataPath(), inspected.size);
       const updateRoot = path.join(PathManager.getUserDataPath(), 'deploy', 'managed-updates',
         `${receipt.version}-${crypto.randomUUID()}`);
       const downloadDir = path.join(updateRoot, 'download');
       fs.mkdirSync(downloadDir, { recursive: true, mode: 0o700 });
-      const zipPath = path.join(downloadDir, inspected.name);
-      const baseline = this.storageManager ? await this.storageManager.get('deploy', 'public-desktop-zip-baseline').catch(() => null) : null;
+      zipPath = path.join(downloadDir, inspected.name);
       const differential = await tryPublicDesktopZipDelta({ baseline, receipt, repository: desktopReleaseRepository(),
         profileRoot: PathManager.getUserDataPath(), destination: zipPath, executor: this.nodeHttpExecutor });
       if (!differential) {
@@ -276,7 +279,9 @@ export class AutoUpdaterService extends EventEmitter {
           }
         }
       }
-      if (this.storageManager) await this.storageManager.put('deploy', 'public-desktop-zip-baseline', { archivePath: zipPath, receipt })
+      }
+      // A read-only cache hit must not overwrite a newer runtime's baseline.
+      if (this.storageManager && !reusedZip) await this.storageManager.put('deploy', 'public-desktop-zip-baseline', { archivePath: zipPath, receipt })
         .catch(() => console.warn('[AutoUpdater] Verified ZIP retained without a persistent delta pointer.'));
       this.managedPublicUpdate = { archivePath: zipPath, receipt };
       this.managedPromotionGenerationId = null; this.managedPromotionSent = false;
