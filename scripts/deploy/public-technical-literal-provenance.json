@@ -288,6 +288,18 @@
       "matchOffset": 14,
       "matchBytes": 10,
       "matchSha256": "ae103706e066e74d5d17e4e8ed665a0e858fb5092504970d5c1f4ead8aed1a7a"
+    },
+    {
+      "role": "pipeline-controller-public-repository",
+      "category": "email-address",
+      "sourcePath": "packages/pipeline-app/src/pipeline-controller-manifest.cjs",
+      "sourceSnippet": "const TRUSTED_REPOSITORY='git@github.com:Aglit-AI/monorepo.git',MAX_FILES=2048,MAX_TOTAL=128*1024*1024;",
+      "sourceSnippetSha256": "223025f9e162d39749a12a8f4a149e8c9d0baa560464d9237d52eb2d21d36077",
+      "context": "\"git@github.com:Aglit-AI/monorepo.git\"",
+      "contextSha256": "86034e1be66464e090f0ae4e328debdd63f6f441eaa457cbdadb4eeaf2ebb1ee",
+      "matchOffset": 1,
+      "matchBytes": 14,
+      "matchSha256": "3de132cd98be7bf26b6f08e81c31c799a891bc32046b61f0b6fe3671ca2e44b5"
     }
   ]
 }

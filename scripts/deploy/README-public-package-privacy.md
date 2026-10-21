@@ -380,3 +380,15 @@ flowchart TD
     M --> S[Scan every remaining byte and representation]
     S --> G[Native signatures and device workflow gates]
 ```
+
+## Public Pipeline controller closure
+
+Public Desktop builds replace the original employee handoff, remote evidence and
+physical-capacity modules with closed unavailable boundaries. Generic authorized
+pipelines retain their ordinary local disk reserve. The original repository
+remains denied, and original physical-host capacity requests reject; a public
+installer cannot retire or assume the existing source runner. Source builds keep
+the original modules. The fixed Pipeline manifest repository SSH expression is
+classified only from its exact immutable source expression, complete quoted URL
+and named packaged members; employee addresses and private hostnames remain
+rejected. Native packaging and full release inspection must still run.
