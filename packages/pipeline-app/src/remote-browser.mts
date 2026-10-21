@@ -124,9 +124,11 @@ function metadata(config: Json, pipeline: Json) {
 }
 const state = (value: string) => value === 'failed' ? 'blocked' : value === 'interrupted' ? 'unknown' : value === 'pending' ? 'queued' : value === 'skipped' ? 'cancelled' : value;
 function taskReference(task: Json) {
-  const nativeStatus = typeof task.status === 'string' && task.status ? task.status.slice(0, 128) : 'unknown';
-  const status = ['queued', 'running', 'succeeded', 'failed', 'cancelled'].includes(nativeStatus)
-    ? nativeStatus : nativeStatus === 'ready' ? 'queued' : 'unknown';
+  const effectiveStatus = typeof task.status === 'string' && task.status ? task.status : 'unknown';
+  const nativeStatus = typeof task.nativeStatus === 'string' && task.nativeStatus
+    ? task.nativeStatus.slice(0, 128) : effectiveStatus.slice(0, 128);
+  const status = ['queued', 'running', 'succeeded', 'failed', 'cancelled'].includes(effectiveStatus)
+    ? effectiveStatus : effectiveStatus === 'ready' ? 'queued' : 'unknown';
   return { taskId: task.taskId, runId: task.runId, status, nativeStatus,
     ...(typeof task.sessionId === 'string' && task.sessionId ? { sessionId: task.sessionId } : {}),
     ...(typeof task.deviceId === 'string' && /^[a-f0-9]{16}$/.test(task.deviceId) ? { deviceId: task.deviceId } : {}) };
