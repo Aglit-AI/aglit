@@ -416,7 +416,7 @@ export class CodexNativeConversation {
           keyPath: 'hooks.state.' + JSON.stringify(hook.key) + '.trusted_hash',
           value: hook.currentHash,
           mergeStrategy: 'replace',
-          filePath: path.join(path.dirname(guard.manifestPath), 'config.toml'),
+          filePath: path.join(path.dirname(sourcePath), 'config.toml'),
         });
         if (written.status !== 'ok') throw new Error('Cannot trust the Codex command guard');
       }
