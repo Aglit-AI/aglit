@@ -403,7 +403,10 @@ function createDevicePipelineService(options = {}) {
   }
   const attemptDirectory=(run,attempt)=>path.join(stateRoot,'commands',run.pipelineId,run.id,attempt.id);
   async function reconcile(run) {
-    for (const command of run.commands.filter(value=>value.status==='running')) {
+    // Observe retained uncertain attempts for later positive closure evidence.
+    // Observation never creates a new command or task admission.
+    for (const command of run.commands.filter(value=>value.status==='running'||
+      value.status==='interrupted'&&value.attempts.at(-1)?.closureConfirmed!==true)) {
       const attempt=command.attempts.at(-1);
       if (attempt.kind==='agent') {
         if(!attempt.task){command.status=attempt.status='interrupted';attempt.completedAt=now();attempt.error='Agent admission outcome is uncertain; no task was replayed';continue;}
@@ -503,6 +506,7 @@ function createDevicePipelineService(options = {}) {
       run.status=value.status='waiting';run.waitReason=value.waitReason='Original package task or native command closure is unconfirmed; retained work must be reconciled before another source is admitted';saveRun(run);save();return;
     }
     delete run.waitReason;delete value.waitReason;
+    run.status='running';if(value.status!=='configuration-error')value.status='running';
     for(const node of run.nodes){const command=run.commands.find(item=>item.id===node.key);
       if(command.status==='failed' && command.attempts.at(-1)?.closureConfirmed===true && node.retry==='automatic' && command.attempts.length<4){
         const last=command.attempts.at(-1), retryAt=Date.parse(last.completedAt)+Math.min(900000,30000*2**(command.attempts.length-1));
