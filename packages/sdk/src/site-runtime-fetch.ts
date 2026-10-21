@@ -144,8 +144,10 @@ export function createAuthenticatedSiteRuntimeFetch(options: SiteRuntimeFetchOpt
     });
     if (!result || !sessionToken || !cryptoSessionId) throw new Error('Verified computer session is unavailable');
     const scope = security.getAuthenticationScopeKey();
+    const verifiedToken = sessionToken;
+    const channelCrypto = await security.captureRemoteSessionCrypto();
     const assertCurrent = () => {
-      if (security.getAuthenticationScopeKey() !== scope || !sessionToken || !cryptoSessionId) throw new Error('Site runtime credentials changed; reload to connect');
+      if (security.getAuthenticationScopeKey() !== scope || sessionToken !== verifiedToken || !cryptoSessionId) throw new Error('Site runtime credentials changed; reload to connect');
     };
     return async (input, init) => {
       assertCurrent();
@@ -161,7 +163,9 @@ export function createAuthenticatedSiteRuntimeFetch(options: SiteRuntimeFetchOpt
       });
       await security.waitForCredentialUpdate();
       assertCurrent();
-      const snapshot = await security.captureRemoteSessionCrypto();
+      // Another same-origin frame can enroll its own endpoint session and update
+      // stored server ECDH material. Keep this channel on its verified snapshot.
+      const snapshot = channelCrypto;
       let payload: unknown = undefined;
       if (request.method !== 'GET' && request.method !== 'HEAD') {
         const text = await request.text();

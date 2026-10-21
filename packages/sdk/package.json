@@ -12,6 +12,7 @@
     "dist",
     "browser.js",
     "browser.d.ts",
+    "site-worker.js",
     "README.md",
     "LICENSE",
     "examples"

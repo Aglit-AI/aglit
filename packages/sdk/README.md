@@ -9,6 +9,62 @@ MIT-licensed SDK for building against the Aglit AI desktop API and tool runtime.
 
 > You must have the Aglit AI desktop app/API running locally (localhost). Set `SERVER_PORT`/`PORT`/`AGLIT_DESKTOP_BASE_URL` as needed.
 
+## Encrypted private website content
+
+The trusted `/_sites/bootstrap` shell can render a normal device-local website
+without exposing its HTML, scripts, assets or HTTP API bodies to the gateway:
+
+```ts
+import { createAuthenticatedSiteRuntimeFetch, mountEncryptedSite } from '@aglit-ai/sdk/browser';
+
+const response = await fetch('/_sites/context', { credentials: 'same-origin', cache: 'no-store' });
+if (!response.ok) throw new Error('Sign in to this site’s team');
+const context = await response.json();
+const runtimeFetch = await createAuthenticatedSiteRuntimeFetch({
+  deviceId: context.site.deviceId,
+  authenticatedEmail: context.user.email,
+});
+const surface = await mountEncryptedSite(document.querySelector('#site')!, {
+  siteName: context.site.name,
+  deviceId: context.site.deviceId,
+  agentId: context.site.agentId,
+  initialPath: new URLSearchParams(location.search).get('path') ?? '/',
+  runtimeFetch,
+});
+// On teardown: await surface.destroy();
+```
+
+Serve the SDK's standalone `site-worker.js` as the trusted, authenticated
+`/_sites/worker.js`, with `Service-Worker-Allowed: /` and a JavaScript content type.
+Serve the bundled shell code at `/_sites/bootstrap.js`. The shell, worker,
+context and existing `/remote-access/api/...` endpoints remain protected by their
+canonical server authentication and route allowlists. All other site content is
+requested only through the generated `proxyPrivateSiteRequest` operation inside
+the existing signed and encrypted runtime channel. A bare site cookie never
+replaces that channel.
+
+The page holds the canonical endpoint crypto; the worker receives no keys. An
+in-memory MessageChannel binds the exact top-level shell, one-use initial iframe
+navigation, and browser-owned child client IDs. It returns decrypted responses
+locally to the iframe. It never fetches site content directly or stores content
+or keys in CacheStorage, IndexedDB, or a service-worker cache. Responses use
+`no-store` and a same-origin CSP; external content requests fail closed. The
+worker leaves only gateway-reserved `/_sites/*` and `/remote-access/api/*`
+requests to their existing authenticated handlers.
+
+The persistent shell must stay alive. A closed shell, rejected membership,
+missing endpoint verification, or unavailable crypto returns an error rather
+than plaintext fallback. A worker restart loses client custody, so the shell
+reconnects and reloads a newly owned iframe. Site documents share their site's
+origin and code trust; the iframe is a rendering surface, **not** an isolation
+boundary between the site's own scripts and its Aglit SDK capabilities.
+
+The first version supports bounded HTTP request bodies up to 1 MiB and individual
+responses up to 8 MiB. Open-ended media ranges are bounded to 1 MiB segments.
+Site cookies, worker registrations, external resources, WebSockets and unbounded
+HTTP streams are not forwarded by the content bridge. Use the direct WebRTC
+primitive below for live app/desktop video and input.
+
 ## Private-site app and desktop streams
 
 Browser applications can import `@aglit-ai/sdk/browser` without loading local
