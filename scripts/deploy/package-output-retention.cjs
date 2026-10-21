@@ -94,6 +94,17 @@ function cursorOrder(ids,lastId){
  const sorted=ids.slice().sort(),next=lastId===null?0:sorted.findIndex(id=>id>lastId);
  const offset=next<0?0:next;return [...sorted.slice(offset),...sorted.slice(0,offset)].slice(0,MAX_VISITS);
 }
+// Persist a small actionable summary; full immutable source snapshots remain
+// in-memory policy evidence and are never copied once per component.
+function referenceDeferralSummary(snapshot){
+ const grouped=new Map();for(const row of snapshot.unknownReaders){const family=typeof row.family==='string'?row.family:'unknown',key=family.slice(0,96);let group=grouped.get(key);if(!group){group={family:key,count:0,missingControlCount:0,sourceControls:[],omittedControls:0};grouped.set(key,group);}group.count++;if(typeof row.reason==='string'&&row.reason.startsWith('ENOENT:'))group.missingControlCount++;
+  if(typeof row.controlPath==='string'&&path.isAbsolute(row.controlPath)&&/^[a-f0-9]{64}$/.test(row.controlSHA||'')){const c={path:row.controlPath.slice(0,768),sha256:row.controlSHA,...(row.controlPath.length>768?{pathTruncated:true}:{})};if(!group.sourceControls.some(v=>v.path===c.path&&v.sha256===c.sha256)){if(group.sourceControls.length<2)group.sourceControls.push(c);else group.omittedControls++;}}
+ }
+ const all=[...grouped.values()].sort((a,b)=>a.family<b.family?-1:a.family>b.family?1:0),families=all.slice(0,8);const result={referenceCount:snapshot.references.length,matchedReferenceCount:snapshot.matches.length,unknownReaderCount:snapshot.unknownReaders.length,families,omittedFamilies:Math.max(0,all.length-families.length)};
+ // Bound durable diagnostic amplification even for hostile long path metadata.
+ while(Buffer.byteLength(JSON.stringify(result))>8192){const g=[...families].reverse().find(v=>v.sourceControls.length);if(!g)break;g.sourceControls.pop();g.omittedControls++;}
+ return result;
+}
 async function collect(capsule,allocationSha256){
  need(process.platform==='darwin'&&SHA.test(allocationSha256),'Original native Mac collection required');const trigger=original(capsule,allocationSha256),operationRoot=path.dirname(capsule);files.directory(operationRoot,true);
  const names=fs.readdirSync(operationRoot).sort();need(names.length<=MAX_CAPSULES&&names.every(n=>UUID.test(n)),'Bounded original package operation inventory required');
@@ -116,7 +127,7 @@ async function collect(capsule,allocationSha256){
    need(fs.existsSync(path.join(candidate.allocation.capsule,'native-output-custody.json')),'Original immediate output witness unavailable');
    lock=use.lock(candidate.allocation.capsule);const witness=await seal(candidate,lock);
    for(const component of witness.components){
-    try{const snapshot=references.snapshot({allocation:candidate.allocation,component,operationRoot});if(!snapshot.complete||snapshot.matches.length){rows.push({id:candidate.allocation.id,componentId:component.id,disposition:'preserved-references-or-adoption',referenceSnapshotSha256:snapshot.sha256});continue;}
+    try{const snapshot=references.snapshot({allocation:candidate.allocation,component,operationRoot});if(!snapshot.complete||snapshot.matches.length){rows.push({id:candidate.allocation.id,componentId:component.id,disposition:'preserved-references-or-adoption',referenceSnapshotSha256:snapshot.sha256,referenceDeferral:referenceDeferralSummary(snapshot)});continue;}
      rows.push({id:candidate.allocation.id,...await retire(candidate,component,witness,lock,newest)});
     }catch{rows.push({id:candidate.allocation.id,componentId:component.id,disposition:'deferred-original-custody-or-reference-change'});}
    }

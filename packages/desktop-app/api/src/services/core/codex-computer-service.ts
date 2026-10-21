@@ -7,6 +7,7 @@ import { PathManager } from '../../utils/path-manager';
 import { resolveCodexNativeCommand } from '../provider/codex-native-command';
 import type { NativeRecord } from './browser/codex-browser-extension-service';
 import { prepareCodexBrowserAuthRelay, prepareCodexBrowserLocalRuntime } from './browser/codex-browser-auth-relay';
+import { ensureNativeBrowserExtension } from './browser/native-browser-extension-setup';
 import { resolveCustomerNativeBrowserClient, assertCustomerNativeBrowserSession } from './browser/customer-native-browser-client';
 import { resolveCustomerGuestNativePluginAssets } from './browser/customer-native-plugin-assets';
 import { prepareCodexSkyDiagnostics } from './desktop/codex-sky-diagnostics';
@@ -361,6 +362,7 @@ export class CodexComputerService {
     }
     const quoted = JSON.stringify(path.join(home, '.tmp', 'bundled-marketplaces', 'openai-bundled'));
     const affinityId = `nb1_${Date.now()}_${randomUUID()}`;
+    if (localBrowser) await ensureNativeBrowserExtension(source, agentId);
     const browserRuntime = relayBaseUrl
       ? prepareCodexBrowserAuthRelay({ source, home, affinityId, proxyBaseUrl: relayBaseUrl,
           ...(customerBrowser ? { customerHeaders: customerBrowser.headers(affinityId) } : {}) })

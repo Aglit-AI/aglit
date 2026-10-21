@@ -263,13 +263,14 @@ async function prepareListenerSource({config,source,jobId,run}){
  native('git',['-C',config.repo,'merge-base','--is-ancestor',source,'refs/remotes/origin/master']);
  // Reusing a prepared successor is recovery-only. Materializing a new source
  // still writes hundreds of MB and must honor the same machine disk floor.
- const donor=fresh&&process.platform==='darwin'?materializedToolingDonor(config):undefined;
+ const toolingProfile=require('./pipeline-build-lane.cjs').toolingSourceProfile(config,source);
+ const donor=fresh&&!toolingProfile&&process.platform==='darwin'?materializedToolingDonor(config):undefined;
  try{
- if(fresh){require('./pipeline-disk-budget.cjs').assertBuildCapacity(config);await checkout(config,sourceRoot,source,run);}
+ if(fresh){require('./pipeline-disk-budget.cjs').assertBuildCapacity(config);await checkout(config,sourceRoot,source,run,toolingProfile?{toolingProfile}:{});}
  sourceIdentity(config,sourceRoot,source);
  // Only this fresh preparation may create lifecycle custody. Historical
  // snapshots without a receipt remain protected rather than being adopted.
- const closeTooling=fresh?require('./pipeline-tooling-retention.cjs').registerTooling(config,sourceRoot,jobId,donor?{donor}:{}):()=>{};
+ const closeTooling=fresh?require('./pipeline-tooling-retention.cjs').registerTooling(config,sourceRoot,jobId,toolingProfile?{toolingProfile}:donor?{donor}:{}):()=>{};
  // Prepare the device-owned engine inside the existing guarded listener job.
  // The live service only loads this hash-checked bundle after handoff verifies.
  const serviceDirectory=path.join(config.stateDirectory,'device-service');

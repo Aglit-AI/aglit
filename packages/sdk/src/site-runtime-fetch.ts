@@ -167,16 +167,17 @@ export function createAuthenticatedSiteRuntimeFetch(options: SiteRuntimeFetchOpt
       // stored server ECDH material. Keep this channel on its verified snapshot.
       const snapshot = channelCrypto;
       let payload: unknown = undefined;
-      if (request.method !== 'GET' && request.method !== 'HEAD') {
+      if (!['GET', 'HEAD', 'OPTIONS'].includes(request.method)) {
         const text = await request.text();
+        let original: unknown = {};
         if (text) {
           if (!request.headers.get('content-type')?.includes('application/json')) throw new Error('Runtime body must use its JSON contract');
-          const original: unknown = JSON.parse(text);
-          const envelope = await snapshot.encrypt(original);
-          const agentId = asRecord(original).agentId;
-          payload = typeof agentId === 'string' ? { ...envelope, agentId } : envelope;
-          headers.set('X-Aglit-Encrypted', '1');
+          original = JSON.parse(text);
         }
+        const envelope = await snapshot.encrypt(original);
+        const agentId = asRecord(original).agentId;
+        payload = typeof agentId === 'string' ? { ...envelope, agentId } : envelope;
+        headers.set('X-Aglit-Encrypted', '1');
       }
       const proof = await security.getSigningHeaders(payload ?? {}, {
         method: request.method, path: url.href, sessionToken,
@@ -204,5 +205,10 @@ export function createAuthenticatedSiteRuntimeFetch(options: SiteRuntimeFetchOpt
     };
   })();
   siteRuntime = { key, pending };
+  void pending.catch(() => {
+    // A cancelled verification or transient bootstrap error may be retried by
+    // this account without replacing an established channel or another attempt.
+    if (siteRuntime?.pending === pending) siteRuntime = null;
+  });
   return pending;
 }

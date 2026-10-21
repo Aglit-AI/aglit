@@ -1,0 +1,21 @@
+{
+  "version": 1,
+  "kind": "aglit-release-tooling-only-source-v1",
+  "packageSources": [
+    "/packages/public-api/src/worker/",
+    "/packages/public-api/infra/scripts/",
+    "/packages/pipeline-app/scripts/",
+    "/packages/pipeline-app/src/",
+    "/packages/pipeline-app/data/",
+    "/packages/pipeline-app/workspaces/aglit/src/workspace-config.ts",
+    "/packages/pipeline-app/workspaces/aglit/src/workspace.json",
+    "/packages/types/src/",
+    "/packages/types/schema/",
+    "/packages/desktop-app/scripts/",
+    "/packages/desktop-app/api/src/services/deploy/",
+    "/packages/host-app/scripts/",
+    "/packages/host-setup-shared/",
+    "/packages/chrome-extension/managed-unpacked.cjs"
+  ],
+  "generatedInputFiles": []
+}

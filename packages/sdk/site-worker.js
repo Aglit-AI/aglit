@@ -174,6 +174,11 @@ self.addEventListener('fetch', event => {
   event.respondWith((async () => {
     try {
       if (url.origin !== self.location.origin) return denied(403);
+      if (event.request.mode === 'navigate' && event.request.destination === 'document') {
+        const shell = new URL(SHELL, self.location.origin);
+        shell.hash = new URLSearchParams({ path: url.pathname + url.search }).toString();
+        return Response.redirect(shell.href, 303);
+      }
       let entry = children.get(event.clientId) || children.get(event.replacesClientId) || children.get(event.resultingClientId);
       const marker = url.searchParams.get(NAVIGATION_MARKER);
       if (!entry && event.request.mode === 'navigate' && event.request.destination === 'iframe' && event.resultingClientId && marker) {
@@ -189,11 +194,6 @@ self.addEventListener('fetch', event => {
         }
       }
       if (!entry) {
-        if (event.request.mode === 'navigate' && event.request.destination === 'document') {
-          const shell = new URL(SHELL, self.location.origin);
-          shell.searchParams.set('path', url.pathname + url.search);
-          return Response.redirect(shell.href, 303);
-        }
         await reconnectShells();
         return denied();
       }

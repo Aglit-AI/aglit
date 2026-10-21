@@ -28,7 +28,7 @@ const surface = await mountEncryptedSite(document.querySelector('#site')!, {
   siteName: context.site.name,
   deviceId: context.site.deviceId,
   agentId: context.site.agentId,
-  initialPath: new URLSearchParams(location.search).get('path') ?? '/',
+  initialPath: new URLSearchParams(location.hash.slice(1)).get('path') ?? '/',
   runtimeFetch,
 });
 // On teardown: await surface.destroy();
@@ -58,6 +58,11 @@ than plaintext fallback. A worker restart loses client custody, so the shell
 reconnects and reloads a newly owned iframe. Site documents share their site's
 origin and code trust; the iframe is a rendering surface, **not** an isolation
 boundary between the site's own scripts and its Aglit SDK capabilities.
+
+Shell links use `/_sites/bootstrap#path=<encoded-local-path>` so application
+paths and queries stay browser-local during worker navigation. Keep secrets out
+of ordinary URLs entered before the worker controls the page, as those initial
+network URLs are necessarily routing metadata.
 
 The first version supports bounded HTTP request bodies up to 1 MiB and individual
 responses up to 8 MiB. Open-ended media ranges are bounded to 1 MiB segments.

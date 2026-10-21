@@ -113,8 +113,10 @@ def _lock(lock_bytes, value):
     dependencies = _blocks(importers[0], 'dependencies', 4)
     _need(len(dependencies) == 1 and len(re.findall(
         r"^      ['\"]?" + re.escape(_WRAPPER) + r"['\"]?:", dependencies[0], re.M)) == 1)
-    _need(_blocks(dependencies[0], "'" + _WRAPPER + "'", 6) == [
-        '        specifier: ^' + _VERSION + '\n        version: ' + _VERSION + '\n'])
+    _need(_blocks(dependencies[0], "'" + _WRAPPER + "'", 6) in (
+        ['        specifier: ^' + _VERSION + '\n        version: ' + _VERSION + '\n'],
+        ['        specifier: ' + _VERSION + '\n        version: ' + _VERSION + '\n'],
+    ))
     packages = _blocks(text, 'packages', 0)
     for name, integrity, suffix in [
         (_WRAPPER + '@' + _VERSION, value['wrapper']['integrity'],

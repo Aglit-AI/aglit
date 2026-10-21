@@ -20,3 +20,9 @@ This module performs no Codex execution, installation, signing or native
 qualification. It grants no whole-file exception based on a pathname or signer.
 The scanner's existing closed archive and actual native signature admission
 remain separate requirements. Source proof alone does not admit a final ZIP.
+
+The importer proof accepts the exact `0.159.2` pin as well as the historical
+`^0.159.2` spelling, only when both resolve to `0.159.2` and retain the same
+wrapper/platform SRI and optional alias. Other versions, ranges, duplicate
+entries and changed integrity values still reject. This does not change public
+source packets, native prefixes or the ordinary scan of signing bytes.

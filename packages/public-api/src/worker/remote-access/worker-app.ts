@@ -4117,6 +4117,11 @@ const createProxiedRequest = async (
   return new Request(targetUrlObj.toString(), init);
 };
 
+/** Re-enter the existing consolidated remote boundary; site membership grants no device channel. */
+export function dispatchPrivateSiteSdk(request: Request, env: RemoteChatEnv, execution: Context['executionCtx']) {
+  return app.fetch(request, env, execution);
+}
+
 const buildRemoteUserBootstrapHtml = (user: AuthenticatedUser | null, nonce: string): string => {
   if (!user?.accessToken) {
     return '';

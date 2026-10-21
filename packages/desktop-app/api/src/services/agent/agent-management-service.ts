@@ -9436,10 +9436,23 @@ export class AgentManagementService {
       await fs.promises.mkdir(toolUseDir, { recursive: true });
 
       const timestampForFile = options.timestamp.replace(/:/g, '-').replace(/\.\d+Z$/, 'Z');
-      const toolFileName = `${timestampForFile}_${options.toolExecutionId}.json`;
-      const toolFilePath = path.join(toolUseDir, toolFileName);
+      // Approval already created the original execution receipt. Keep its path
+      // and decision metadata when transitioning to execution; a second file
+      // makes exact-ID result readers ambiguous and can strand the waiting agent.
+      const mappedPath = this.toolExecutionFileMap.get(options.toolExecutionId);
+      const originalPath = (mappedPath && path.dirname(mappedPath) === toolUseDir ? mappedPath : null) ??
+        await this.findExistingToolExecutionFilePath(sessionPath, options.toolExecutionId);
+      const originalRecord = originalPath
+        ? JSON.parse(await fs.promises.readFile(originalPath, 'utf8'))
+        : null;
+      if (originalRecord && originalRecord.request?.toolName !== toolName) {
+        throw new Error('Original execution receipt belongs to a different tool.');
+      }
+      const toolFilePath = originalPath ?? path.join(toolUseDir, `${timestampForFile}_${options.toolExecutionId}.json`);
+      const toolFileName = path.basename(toolFilePath);
 
       const metadata = {
+        ...originalRecord?.metadata,
         provider: 'mcp',
         agentId: agentId,
         mode: 'one-shot',
@@ -9456,6 +9469,7 @@ export class AgentManagementService {
 
       const sanitizedArgs = sanitizeToolResponseForStorage(args);
       const toolFileData = {
+        ...originalRecord,
         request: {
           toolName: toolName,
           arguments: sanitizedArgs,
@@ -9560,7 +9574,7 @@ export class AgentManagementService {
 
       if (options?.toolExecutionId) {
         const existingPath = this.toolExecutionFileMap.get(options.toolExecutionId);
-        if (existingPath) {
+        if (existingPath && path.dirname(existingPath) === toolUseDir) {
           try {
             // Check if file exists and read it in one async call
             const existingRaw = await fs.promises.readFile(existingPath, 'utf-8');
@@ -9830,7 +9844,7 @@ export class AgentManagementService {
       const toolUseDir = path.join(sessionPath, 'tool-use');
       const entries = await fs.promises.readdir(toolUseDir);
       const matches = entries
-        .filter(fileName => fileName.endsWith('.json') && fileName.includes(`_${toolExecutionId}`))
+        .filter(fileName => fileName.endsWith(`_${toolExecutionId}.json`))
         .sort();
       if (matches.length === 0) {
         return null;
@@ -10789,6 +10803,15 @@ export class AgentManagementService {
     // causing us to execute the tool here even though executeAgentTool will also execute it.
     const hasExecutionOwnerPollerBeforeConsume =
       toolApprovalService.hasExecutionOwnerPoller(toolExecutionId);
+    // Another runtime generation can own the original waiter. Its durable owner
+    // is routing metadata: do not steal or replay that execution in this process.
+    const ownedByOtherProcess = Number.isSafeInteger(pendingApproval.executionOwnerPid) &&
+      pendingApproval.executionOwnerPid! > 0 && pendingApproval.executionOwnerPid !== process.pid;
+    if (ownedByOtherProcess) {
+      try { process.kill(pendingApproval.executionOwnerPid!, 0); }
+      catch { throw new Error('The original execution owner is unavailable; this approval cannot replay its action.'); }
+    }
+    const originalOwnerHandlesExecution = hasExecutionOwnerPollerBeforeConsume || ownedByOtherProcess;
 
     const entry = toolApprovalService.consumePendingApproval(toolExecutionId, {
       status: 'approved',
@@ -10806,7 +10829,9 @@ export class AgentManagementService {
     // Persist the approved/executing transition before returning from the approval endpoint.
     // Without this write, a refresh can rehydrate the old PENDING_APPROVAL tool-use record and
     // present the same approval again while its command is already running.
-    await this.logApprovedToolExecutionStart(agentId, entry);
+    // A live owner writes its own start/result after receiving the durable
+    // decision. A second start here can overwrite that owner's fast completion.
+    if (!originalOwnerHandlesExecution) await this.logApprovedToolExecutionStart(agentId, entry);
 
     const { arguments: toolArgs, sessionId, sessionPath } = entry;
     if (decisionOptions) {
@@ -10823,6 +10848,12 @@ export class AgentManagementService {
       clearFinalizedFlag(sessionId);
       await clearSessionTerminalState(sessionId, agentId, sessionPath);
       this.reactivateChatTaskAfterApproval(sessionId);
+    }
+    if (originalOwnerHandlesExecution) {
+      return {
+        content: [{ type: 'text', text: 'Approval recorded for the original execution owner.' }],
+        isError: false,
+      };
     }
     const resolvedToolId = entry.presentation.resolvedToolId || entry.toolName;
     const toolsProviderService = this.requireToolsProviderService();
