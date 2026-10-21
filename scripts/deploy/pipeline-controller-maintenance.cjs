@@ -8,6 +8,71 @@ const {verifyRuntimeArtifacts} = require('./pipeline-controller-artifacts.cjs');
 const hash = bytes => crypto.createHash('sha256').update(bytes).digest('hex');
 const canonical = '/Applications/Aglit AI.app';
 const service = 'electron/runtime-generation-supervisor.js';
+const maintenanceRoot = '/Applications/.aglit-deploys/controller-maintenance';
+const maintenanceOperation = /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/;
+function maintenancePayloads(root = maintenanceRoot) {
+  let directory;
+  try { directory = fs.lstatSync(root, {bigint:true}); }
+  catch (error) {
+    if (error.code !== 'ENOENT') throw error;
+    const parent = fs.lstatSync(path.dirname(root), {bigint:true});
+    if (!parent.isDirectory() || parent.isSymbolicLink() || parent.uid !== BigInt(process.getuid()) || parent.mode & 0o022n || fs.realpathSync(path.dirname(root)) !== path.dirname(root)) throw Error('Canonical original maintenance parent required');
+    return [];
+  }
+  if (!directory.isDirectory() || directory.isSymbolicLink() || directory.uid !== BigInt(process.getuid()) || directory.mode & 0o022n || fs.realpathSync(root) !== root) throw Error('Original owned maintenance storage required');
+  const operations = fs.readdirSync(root);
+  if (operations.length > 1024) throw Error('Maintenance namespace inspection bound exceeded');
+  const payloads = [];
+  for (const id of operations) {
+    const operation = path.join(root,id), stat = fs.lstatSync(operation,{bigint:true});
+    if (!maintenanceOperation.test(id) || !stat.isDirectory() || stat.isSymbolicLink() || stat.uid !== BigInt(process.getuid()) || stat.mode & 0o077n || fs.realpathSync(operation) !== operation) throw Error('Unknown original maintenance operation requires reconciliation');
+    const names = fs.readdirSync(operation);
+    if (names.length > 64 || names.some(name => !['previous.app','Aglit AI.app','candidate.app','maintenance-receipt.json'].includes(name) && !/^adoption-attempt-[a-f0-9-]{36}\.json$/.test(name))) throw Error('Unknown maintenance operation content protected');
+    for (const name of names) {
+      const file = path.join(operation,name), current = fs.lstatSync(file,{bigint:true});
+      if (current.isSymbolicLink() || current.uid !== BigInt(process.getuid()) || current.mode & 0o022n || fs.realpathSync(file) !== file) throw Error('Unknown or aliased maintenance entry protected');
+      if (name.endsWith('.app')) {
+        if (!current.isDirectory()) throw Error('Unknown maintenance payload type protected');
+        payloads.push({operationId:id,path:file});
+      } else if (!current.isFile() || current.nlink !== 1n || current.size > 65536n) throw Error('Unknown bounded maintenance control protected');
+    }
+    const after = fs.lstatSync(operation,{bigint:true});
+    if (after.dev !== stat.dev || after.ino !== stat.ino || after.birthtimeNs !== stat.birthtimeNs || after.mtimeNs !== stat.mtimeNs || after.ctimeNs !== stat.ctimeNs || JSON.stringify(fs.readdirSync(operation)) !== JSON.stringify(names)) throw Error('Original maintenance operation changed during admission');
+  }
+  const after = fs.lstatSync(root,{bigint:true});
+  if (after.dev !== directory.dev || after.ino !== directory.ino || after.birthtimeNs !== directory.birthtimeNs || after.mtimeNs !== directory.mtimeNs || after.ctimeNs !== directory.ctimeNs || JSON.stringify(fs.readdirSync(root)) !== JSON.stringify(operations)) throw Error('Original maintenance namespace changed during admission');
+  return payloads;
+}
+function admitMaintenanceStorage(mode, operationId, {root = maintenanceRoot, retire = retireCompletedMaintenance} = {}) {
+  if (!['install','resume'].includes(mode)) throw Error('Exact maintenance allocation mode required');
+  // This invokes only the receipt-backed namespace, under its original flock.
+  // Unknown/active/resumable copies are preserved by the collector and counted.
+  retire();
+  const payloads = maintenancePayloads(root);
+  if (mode === 'resume') {
+    if (!maintenanceOperation.test(operationId || '') || !payloads.some(row => row.operationId === operationId && path.basename(row.path) === 'previous.app')) throw Error('Exact original retained maintenance operation required');
+    return {existingPayloads:payloads.length,newPayloadSlots:0};
+  }
+  // A fresh install transiently owns its clone and the renamed canonical app.
+  // Reserve both slots before mkdir/clone. Never allocate past two, including
+  // original operations with another UUID or another recognized App filename.
+  if (payloads.length + 2 > 2) {
+    const error = Error('Controller maintenance payload pool is full; preserve original custody and reconcile verified terminal copies before a new install');
+    error.code = 'AGLIT_CONTROLLER_MAINTENANCE_CAPACITY';
+    throw error;
+  }
+  return {existingPayloads:0,newPayloadSlots:2};
+}
+function retireCompletedMaintenance() {
+  const helper = path.join(__dirname,'managed-macos-deploy-retention.py');
+  const before = fs.lstatSync(helper,{bigint:true});
+  if (!before.isFile() || before.isSymbolicLink() || before.uid !== BigInt(process.getuid()) || before.nlink !== 1n || before.mode & 0o022n || before.size < 1n || before.size > 2n*1024n**2n || fs.realpathSync(helper) !== helper) throw Error('Same-source maintenance retention helper unavailable');
+  const bytes = fs.readFileSync(helper);
+  execFileSync('/usr/bin/python3',[helper,'--deploy-root','/Applications/.aglit-deploys','--keep','0','--include-retired-artifacts','--maintenance-only','--apply'],{stdio:'pipe',timeout:180000,maxBuffer:1024*1024});
+  const after = fs.lstatSync(helper,{bigint:true});
+  if (after.dev !== before.dev || after.ino !== before.ino || after.birthtimeNs !== before.birthtimeNs || after.mtimeNs !== before.mtimeNs || after.ctimeNs !== before.ctimeNs || !fs.readFileSync(helper).equals(bytes)) throw Error('Original maintenance retention helper changed during admission');
+}
+
 function manifest(app) {
   const roots = ['Contents/Resources/app.asar.unpacked', 'Contents/Resources/app']
     .flatMap(relative => [path.join(app, relative), path.join(app, relative, 'dist-electron/desktop-app')])
@@ -151,12 +216,13 @@ async function maintain(input) {
   fs.mkdirSync(lock); // Never reclaim unknown or expired device locks here.
   fs.writeFileSync(path.join(lock,'deploy_id'),id,{flag:'wx'});
   fs.writeFileSync(path.join(lock,'created_at'),String(Math.floor(Date.now()/1000)),{flag:'wx'});
-  const operation = path.join('/Applications/.aglit-deploys/controller-maintenance', id);
+  const operation = path.join(maintenanceRoot, id);
   const staged = path.join(operation,'Aglit AI.app'), previous = path.join(operation,'previous.app');
   let installed = false, adoptionStarted = false, attemptFile;
   try {
     const fresh = await check();
     if (runtimeIdentity(fresh.inventory) !== runtimeIdentity(before.inventory)) throw Error('Runtime changed before installation');
+    admitMaintenanceStorage(input.mode, input.operationId);
     if (input.mode === 'resume') {
       const stat = fs.lstatSync(operation);
       if (!stat.isDirectory() || stat.isSymbolicLink() || stat.uid !== process.getuid() || stat.mode & 0o077 || fs.realpathSync(operation) !== operation || fs.existsSync(staged) || fs.existsSync(path.join(operation,'candidate.app')) || fs.existsSync(path.join(operation,'maintenance-receipt.json'))) throw Error('Original uncompleted maintenance custody required');
@@ -170,7 +236,9 @@ async function maintain(input) {
       verifyRuntimeArtifacts(previous,prior.info.files);
       if (fs.lstatSync(canonical).isSymbolicLink() || digestPath(canonical) !== artifact.receipt.digest) throw Error('Original installed candidate changed; preserve quarantine');
     } else {
-      fs.mkdirSync(operation,{recursive:true,mode:0o700});
+      fs.mkdirSync(maintenanceRoot,{recursive:true,mode:0o700});
+      fs.mkdirSync(operation,{mode:0o700});
+      if (maintenancePayloads().length !== 0) throw Error('Another original maintenance payload appeared before cloning');
       // Use the same qualified native clone boundary as controller assembly.
       // Darwin CLONE_FORCE cannot silently allocate a full private app copy.
       const cloned = JSON.parse(execFileSync('/usr/bin/python3',[path.join(__dirname,'clone-controller-app.py'),artifact.app,staged],{encoding:'utf8',timeout:150000,maxBuffer:65536}));
@@ -216,7 +284,7 @@ async function maintain(input) {
     if (fs.readFileSync(path.join(lock,'deploy_id'),'utf8') === id) fs.rmSync(lock,{recursive:true});
   }
 }
-module.exports = {maintain};
+module.exports = {maintain, maintenancePayloads, admitMaintenanceStorage};
 if (require.main === module) {
   if (process.argv.length !== 3) {console.error('Usage: pipeline-controller-maintenance.cjs input.json');process.exitCode=2;}
   else maintain(JSON.parse(fs.readFileSync(process.argv[2]))).then(result=>console.log(JSON.stringify(result))).catch(error=>{console.error(error.message);process.exitCode=1;});

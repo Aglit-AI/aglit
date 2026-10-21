@@ -552,3 +552,17 @@ writer allowance and mobile output keeps its additional 1 GB allowance. An
 explicit stronger configured minimum remains authoritative until its existing
 owner updates it. Recovery targets, retained output quotas, original-host identity
 and cleanup ownership guards remain independent requirements.
+
+
+Fresh listener preparation selects a materialized donor before allocating the successor.
+The installed module source remains the normal donor; a sparse operator instead binds
+the original build and command LaunchAgent sources to the same canonical configuration,
+source owner, HEAD and native occurrences. Different, missing or unavailable selectors
+defer preparation. Held source/selector/configuration controls are rechecked around
+the existing six-second fixed seven-input native sharing child. Donor bytes and running
+source paths remain unchanged; no historical source catalog is searched or adopted.
+
+Fresh sharing receipts report shared, skipped, failed and uninspected counts. A successful
+child that shared no inputs is recorded as skipped/deferred, and partial sharing remains
+partial; process exit zero no longer implies all seven inputs shared. Existing historical
+receipts remain evidence of their original attempt and are never replayed or rewritten.

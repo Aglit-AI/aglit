@@ -201,6 +201,59 @@ function sourceIdentity(config,source,sha){
  if(!require('./pipeline-source-owner.cjs').sourceOwnerMatches(config,source,owner)||native('git',['-C',source,'rev-parse','HEAD'])!==sha||native('git',['--no-optional-locks','-C',source,'status','--porcelain','--untracked-files=all']))throw Error('Immutable listener source custody unavailable');
  return native('git',['-C',source,'rev-parse',sha+'^{tree}']);
 }
+
+// Only fresh successor creation may consume this binding. Hold the original
+// materialized donor and selector controls through the synchronous sharing child.
+function materializedToolingDonor(config){
+ const handles=[];
+ const identity=s=>Object.fromEntries(['dev','ino','mode','uid','gid','nlink','size','birthtimeNs','mtimeNs','ctimeNs'].map(k=>[k,String(s[k])]));
+ const same=(a,b)=>JSON.stringify(a)===JSON.stringify(b);
+ const hold=(file,maximum=4*1024*1024,privateFile=false)=>{
+  const before=fs.lstatSync(file,{bigint:true});
+  if(fs.realpathSync(file)!==file||!before.isFile()||before.isSymbolicLink()||before.uid!==BigInt(process.getuid())||before.nlink!==1n||before.size>BigInt(maximum)||(before.mode&0o022n)||privateFile&&(before.mode&0o077n))throw Error('Original tooling donor control unavailable');
+  const fd=fs.openSync(file,fs.constants.O_RDONLY|fs.constants.O_NOFOLLOW),stamp=identity(before);let bytes;try{bytes=fs.readFileSync(fd);}catch(error){fs.closeSync(fd);throw error;}const sha256=hash(bytes);
+  // readFileSync(fd) consumes its descriptor offset; compare bytes with positional reads.
+  const check=()=>{const value=Buffer.alloc(bytes.length);let at=0;while(at<value.length){const n=fs.readSync(fd,value,at,value.length-at,at);if(!n)throw Error('Original tooling donor short read');at+=n;}if(hash(value)!==sha256||!same(identity(fs.fstatSync(fd,{bigint:true})),stamp)||!same(identity(fs.lstatSync(file,{bigint:true})),stamp)||fs.realpathSync(file)!==file)throw Error('Original tooling donor control changed');};
+  handles.push({fd,check,audit:{path:file,sha256,identity:stamp}});check();return{bytes,check};
+ };
+ const close=()=>{for(const h of handles.splice(0))fs.closeSync(h.fd);};
+ const root=path.resolve(__dirname,'../..');
+ const available=source=>{
+  const r=require('node:child_process').spawnSync('python3',[path.join(__dirname,'pipeline-fresh-tooling-inputs.py'),'--inspect-donor',source],{encoding:'utf8',timeout:5000,maxBuffer:16384,env:{...process.env,GIT_OPTIONAL_LOCKS:'0',GIT_NO_LAZY_FETCH:'1',GIT_TERMINAL_PROMPT:'0'}});
+  if(r.error||r.status!==0)return false;
+  try{const v=JSON.parse(r.stdout);return Object.keys(v).sort().join(',')==='availableFiles,expectedFiles,kind,source'&&v.kind==='aglit-tooling-donor-availability-v1'&&v.source===source&&v.expectedFiles===7&&v.availableFiles===7;}catch{return false;}
+ };
+ let selected,selectorBindings=[];
+ try{
+  const configurationPath=process.env.AGLIT_PIPELINE_RUNNER_CONFIG;
+  if(!configurationPath||!path.isAbsolute(configurationPath))throw Error('Original donor configuration required');
+  const configured=hold(configurationPath,128000,true);
+  if(JSON.stringify(JSON.parse(configured.bytes))!==JSON.stringify(config))throw Error('Original donor configuration differs');
+  // A materialized installed module is the original normal producer donor.
+  const relative=path.relative(path.join(pipelineRoot(config),'release-tooling'),root);
+  if(/^runner-[a-f0-9]{40}\/source$/.test(relative)&&available(root))selected=root;
+  else{
+   for(const kind of ['build','commands']){
+    const file=path.join(os.homedir(),'Library/LaunchAgents',definition(kind).label+'.plist'),state=selectorState(file,kind),f=hold(file,128000,false),source=path.resolve(path.dirname(state.plist.ProgramArguments[1]),'../..');
+    if(!f.bytes.equals(state.original.bytes)||state.plist.ProgramArguments[1]!==path.join(source,'scripts/deploy/pipeline-runner.cjs')||state.plist.EnvironmentVariables?.AGLIT_PIPELINE_RUNNER_CONFIG!==configurationPath||fs.realpathSync(state.plist.ProgramArguments[0])!==fs.realpathSync(process.execPath))throw Error('Original materialized donor selector differs');
+    selectorBindings.push({kind,file,source,pid:state.pid,birthDigest:state.birthDigest,selectorSha256:hash(state.original.bytes)});
+   }
+   if(selectorBindings[0].source!==selectorBindings[1].source)throw Error('Original materialized donor selectors disagree');
+   selected=selectorBindings[0].source;
+   if(!available(selected))throw Error('Original selected tooling donor inputs unavailable');
+  }
+  const sha=native('git',['--no-optional-locks','-C',selected,'rev-parse','HEAD']),tree=sourceIdentity(config,selected,sha);
+  const directory=fs.openSync(selected,fs.constants.O_RDONLY|fs.constants.O_DIRECTORY|fs.constants.O_NOFOLLOW),rootIdentity=identity(fs.fstatSync(directory,{bigint:true}));handles.push({fd:directory,check:()=>{if(!same(identity(fs.fstatSync(directory,{bigint:true})),rootIdentity)||!same(identity(fs.lstatSync(selected,{bigint:true})),rootIdentity)||fs.realpathSync(selected)!==selected)throw Error('Original materialized donor root changed');},audit:{path:selected,directory:true,identity:rootIdentity}});
+  for(const file of [path.join(path.dirname(selected),'source-owner.json'),path.join(selected,'.git/HEAD'),path.join(selected,'.git/index')])hold(file,4*1024*1024,file.endsWith('source-owner.json'));
+  const assert=()=>{
+   for(const h of handles)h.check();
+   if(sourceIdentity(config,selected,sha)!==tree)throw Error('Original materialized donor source changed');
+   for(const b of selectorBindings){const now=selectorState(b.file,b.kind);if(now.pid!==b.pid||now.birthDigest!==b.birthDigest||hash(now.original.bytes)!==b.selectorSha256)throw Error('Original materialized donor occurrence changed');}
+  };
+  assert();return{source:selected,assert,close,audit:{version:1,source:selected,sha,tree,controls:handles.map(h=>h.audit),selectors:selectorBindings}};
+ }catch(error){close();throw error;}
+}
+
 async function prepareListenerSource({config,source,jobId,run}){
  if(!/^[a-f0-9]{40}$/.test(source)||!/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/.test(jobId))throw Error('Original listener source/job required');
  const sourceRoot=path.join(pipelineRoot(config),'release-tooling','runner-'+source,'source');
@@ -210,16 +263,19 @@ async function prepareListenerSource({config,source,jobId,run}){
  native('git',['-C',config.repo,'merge-base','--is-ancestor',source,'refs/remotes/origin/master']);
  // Reusing a prepared successor is recovery-only. Materializing a new source
  // still writes hundreds of MB and must honor the same machine disk floor.
+ const donor=fresh&&process.platform==='darwin'?materializedToolingDonor(config):undefined;
+ try{
  if(fresh){require('./pipeline-disk-budget.cjs').assertBuildCapacity(config);await checkout(config,sourceRoot,source,run);}
  sourceIdentity(config,sourceRoot,source);
  // Only this fresh preparation may create lifecycle custody. Historical
  // snapshots without a receipt remain protected rather than being adopted.
- const closeTooling=fresh?require('./pipeline-tooling-retention.cjs').registerTooling(config,sourceRoot,jobId):()=>{};
+ const closeTooling=fresh?require('./pipeline-tooling-retention.cjs').registerTooling(config,sourceRoot,jobId,donor?{donor}:{}):()=>{};
  // Prepare the device-owned engine inside the existing guarded listener job.
  // The live service only loads this hash-checked bundle after handoff verifies.
  const serviceDirectory=path.join(config.stateDirectory,'device-service');
  if(fs.existsSync(path.join(serviceDirectory,'installation.json')))await require(path.join(sourceRoot,'scripts/deploy/pipeline-device-build.cjs')).buildDeviceEngine({root:sourceRoot,config,source,directory:serviceDirectory});
  return{sourceRoot,closeTooling};
+ }finally{donor?.close();}
 }
 function readHandoff(file){const data=JSON.parse(regular(file).bytes);validate(data);if(hash(JSON.stringify(data.plan))!==data.planDigest)throw Error('Original listener plan digest changed');return data;}
 function writeHandoff(file,value,exclusive=false){validate(value);if(exclusive){fs.writeFileSync(file,JSON.stringify(value)+'\n',{flag:'wx',mode:0o600});return;}const old=readHandoff(file);if(old.planDigest!==value.planDigest||old.ticket!==value.ticket)throw Error('Original listener plan owner changed');const temp=file+'.'+crypto.randomUUID()+'.tmp';fs.writeFileSync(temp,JSON.stringify(value)+'\n',{flag:'wx',mode:0o600});fs.renameSync(temp,file);}

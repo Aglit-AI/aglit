@@ -1,0 +1,54 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Fresh original Windows publication copy retirement binding",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["kind", "policy", "stageId", "sourceRevision", "nonce", "profile"],
+  "properties": {
+    "kind": {"const": "aglit-windows-publication-retirement-binding-v1"},
+    "policy": {"const": "fresh-original-publisher-v1"},
+    "stageId": {"type": "string", "pattern": "^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$"},
+    "sourceRevision": {"type": "string", "pattern": "^[a-f0-9]{40}$"},
+    "nonce": {"type": "string", "pattern": "^[a-f0-9]{64}$"},
+    "profile": {"type": "object", "additionalProperties": false,
+      "required": ["ownerPid", "ownerBirth", "ownerSid", "ownerImage", "ownerImageSha256", "hardwareUuid", "volume", "sourceIdentity", "sourceSecurity", "originalIdentity", "workspaceIdentity", "outputIdentity", "observationScope", "ownerSession"],
+      "properties": {
+        "ownerPid": {"type": "integer", "minimum": 2, "maximum": 2147483647},
+        "ownerBirth": {"type": "string", "pattern": "^[0-9]{1,19}$"},
+        "ownerSid": {"type": "string", "pattern": "^S-1-5-21-(?:[0-9]+-){3}[0-9]+$"},
+        "ownerImage": {"type": "string", "minLength": 4, "maxLength": 4096},
+        "ownerImageSha256": {"type": "string", "pattern": "^[a-f0-9]{64}$"},
+        "hardwareUuid": {"type": "string", "pattern": "^[A-Fa-f0-9]{8}-(?:[A-Fa-f0-9]{4}-){3}[A-Fa-f0-9]{12}$"},
+        "volume": {"type": "string", "pattern": "^[a-f0-9]{8}$"},
+        "sourceIdentity": {"type": "string", "minLength": 16, "maxLength": 128},
+        "sourceSecurity": {"type": "string", "pattern": "^[a-f0-9]{64}$"},
+        "originalIdentity": {"type": "string", "minLength": 16, "maxLength": 128},
+        "workspaceIdentity": {"type": "string", "maxLength": 128},
+        "outputIdentity": {"type": "string", "maxLength": 128},
+        "observationScope": {"enum": ["sid-identified-all-sessions", "current-original-session"]},
+        "ownerSession": {"type": "integer", "minimum": 0, "maximum": 2147483647}
+      }
+    }
+  },
+  "$defs": {
+    "profile": {"type": "object", "additionalProperties": false,
+      "required": ["ownerPid", "ownerBirth", "ownerSid", "ownerImage", "ownerImageSha256", "hardwareUuid", "volume", "sourceIdentity", "sourceSecurity", "originalIdentity", "workspaceIdentity", "outputIdentity", "observationScope", "ownerSession"],
+      "properties": {
+        "ownerPid": {"type": "integer", "minimum": 2, "maximum": 2147483647},
+        "ownerBirth": {"type": "string", "pattern": "^[0-9]{1,19}$"},
+        "ownerSid": {"type": "string", "pattern": "^S-1-5-21-(?:[0-9]+-){3}[0-9]+$"},
+        "ownerImage": {"type": "string", "minLength": 4, "maxLength": 4096},
+        "ownerImageSha256": {"type": "string", "pattern": "^[a-f0-9]{64}$"},
+        "hardwareUuid": {"type": "string", "pattern": "^[A-Fa-f0-9]{8}-(?:[A-Fa-f0-9]{4}-){3}[A-Fa-f0-9]{12}$"},
+        "volume": {"type": "string", "pattern": "^[a-f0-9]{8}$"},
+        "sourceIdentity": {"type": "string", "minLength": 16, "maxLength": 128},
+        "sourceSecurity": {"type": "string", "pattern": "^[a-f0-9]{64}$"},
+        "originalIdentity": {"type": "string", "minLength": 16, "maxLength": 128},
+        "workspaceIdentity": {"type": "string", "maxLength": 128},
+        "outputIdentity": {"type": "string", "maxLength": 128},
+        "observationScope": {"enum": ["sid-identified-all-sessions", "current-original-session"]},
+        "ownerSession": {"type": "integer", "minimum": 0, "maximum": 2147483647}
+      }
+    }
+  }
+}
