@@ -1,7 +1,7 @@
 'use strict';
 // Protected internal host delegation. The exchange never creates a host binding;
 // a reviewed physical handoff certificate must already exist in this private store.
-const {pipelineHostCommandDigest}=require('../../host-setup-shared/src/contracts/customer-host-pipeline-command.cjs');
+const {pipelineHostCommandDigest}=require('@aglit-ai/host-setup-shared/pipeline-command');
 const copy=value=>JSON.parse(JSON.stringify(value));
 const fields=['deviceId','hostBinding','vmId','runtimeSid','publicKeyFingerprint','enrollmentSha256'];
 const same=(a,b)=>!!a&&!!b&&fields.every(key=>a[key]===b[key]);
