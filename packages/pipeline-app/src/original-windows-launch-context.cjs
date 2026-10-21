@@ -30,6 +30,12 @@ public static class AglitOriginalUserEnvironment {
 $environment=[AglitOriginalUserEnvironment]::Read($i.Token)
 [pscustomobject]@{sid=$i.User.Value;environment=$environment}|ConvertTo-Json -Depth 4 -Compress
 `;
+function assertOriginalWindowsLimitedHost(){
+ need(process.platform==='win32'&&process.arch==='x64','Original Limited physical host required');
+ const script=String.raw`$ErrorActionPreference='Stop';$i=[Security.Principal.WindowsIdentity]::GetCurrent();$p=[Security.Principal.WindowsPrincipal]::new($i);if($i.User.Value -cne 'S-1-5-21-1778931381-4266543411-850914771-1001' -or $p.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator) -or (Get-CimInstance Win32_ComputerSystemProduct).UUID.ToLowerInvariant() -cne '89a8789a-a446-7914-ad3d-d843ae4e4089'){throw 'Original Limited physical host required'};[Console]::Write('limited-original')`;
+ const raw=execFileSync('C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe',['-NoLogo','-NoProfile','-NonInteractive','-EncodedCommand',Buffer.from(script,'utf16le').toString('base64')],{stdio:['ignore','pipe','pipe'],timeout:15000,maxBuffer:4096,env:{SystemRoot:'C:\\Windows',WINDIR:'C:\\Windows',PATH:'C:\\Windows\\System32',PSModulePath:'C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\Modules'}});
+ need(raw.toString('utf8').trim()==='limited-original','Original Limited physical host required');return true;
+}
 function baseline({path:taskPath,node,taskBindingSha256}){
  need(process.platform==='win32'&&process.arch==='x64'&&typeof taskPath==='string'&&!/[\0\r\n]/.test(taskPath)&&taskPath.length<=32768&&typeof node==='string'&&path.isAbsolute(node)&&/^[a-f0-9]{64}$/.test(taskBindingSha256||''),'Original task action context required');
  const raw=execFileSync('C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe',['-NoLogo','-NoProfile','-NonInteractive','-EncodedCommand',Buffer.from(nativeScript,'utf16le').toString('base64')],{input:'{}',stdio:['pipe','pipe','pipe'],timeout:30000,maxBuffer:1048576,env:{USERPROFILE:'C:\\Users\\shiki',TEMP:'C:\\Users\\shiki\\AppData\\Local\\Temp',TMP:'C:\\Users\\shiki\\AppData\\Local\\Temp',SystemRoot:'C:\\Windows',WINDIR:'C:\\Windows',PATH:'C:\\Windows\\System32',PSModulePath:'C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\Modules'}});
@@ -57,4 +63,4 @@ function readOriginalWindowsTaskContext(reference,{reviewedNamesSha256}={}){
  return {executable:value.executable,environment:current.packet.environment,environmentSha256:current.summary.environmentSha256,reference:{...reference}};
  }finally{bytes.fill(0);}
 }
-module.exports={inspectOriginalWindowsTaskContext,captureOriginalWindowsTaskContext,readOriginalWindowsTaskContext};
+module.exports={inspectOriginalWindowsTaskContext,captureOriginalWindowsTaskContext,readOriginalWindowsTaskContext,assertOriginalWindowsLimitedHost};

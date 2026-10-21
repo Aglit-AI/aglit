@@ -4,3 +4,5 @@ export interface OriginalWindowsLaunchReadinessPacket {version:1;kind:'aglit-ori
 export type OriginalWindowsLaunchReadiness={available:false;reason:string}|{available:true;receiptPath:string;receiptSha256:string;packet:OriginalWindowsLaunchReadinessPacket};
 export function publishOriginalWindowsLaunchReadiness():Promise<OriginalWindowsLaunchReadiness>;
 export function readOriginalWindowsLaunchReadiness():OriginalWindowsLaunchReadiness;
+
+export function inspectOriginalWindowsLaunchIdentity():Promise<{owner:PhysicalHostPipelineOwner}>;

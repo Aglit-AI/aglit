@@ -22,6 +22,10 @@ function validateReceipt(packet){
  const c=packet.launchContext;need(c?.kind==='current-original-task-user-environment'&&c.historicalProcessCapture===false&&c.reference?.deviceId===DEVICE&&c.reference.namesSha256===c.namesSha256&&sha(c.environmentNames)===c.namesSha256&&c.taskBindingSha256===packet.taskBindingSha256&&/^[a-f0-9]{64}$/.test(c.environmentSha256||'')&&/^[a-f0-9]{64}$/.test(c.reference.sha256||'')&&c.reference.path===path.join(ROOT,c.reference.sha256+'.json'),'Original private launch-readiness context differs');
  return packet;
 }
+async function inspectOriginalWindowsLaunchIdentity(){
+ if(process.platform!=='win32'||process.arch!=='x64')throw Error('Original Windows physical host lifecycle required');let scope;
+ try{scope=await captureLocalWindowsGuest(DEVICE,{platform:'win',connection:{transport:'hyper-v',physicalHost:HOST,vmName:VM},deviceIdentity:{publicKeyFingerprint:FINGERPRINT}});const e=scope.enrollment,owner={deviceId:e.deviceId,hostBinding:e.hostBinding,vmId:e.vmId,runtimeSid:e.runtimeSid,publicKeyFingerprint:e.publicKeyFingerprint,enrollmentSha256:scope.enrollmentSha256};require('./original-windows-launch-context.cjs').assertOriginalWindowsLimitedHost();scope.assert();return {owner};}finally{scope?.close();}
+}
 async function publishOriginalWindowsLaunchReadiness(){
  if(process.platform!=='win32'||process.arch!=='x64')return {available:false,reason:'Original Windows physical host lifecycle required'};
  let scope;
@@ -39,6 +43,8 @@ async function publishOriginalWindowsLaunchReadiness(){
   // Capturing names is not approval of them. Actual retirement still requires
   // explicit reviewed binding and all original owners positively closed.
   const packet=validateReceipt({version:1,kind:'aglit-original-windows-launch-readiness-v1',observedAt:new Date().toISOString(),deviceId:DEVICE,physicalHost:HOST,vmName:VM,owner,configurationSha256:after.configurationSha256,taskBindingSha256:after.taskBindingSha256,retirementBindingSha256:originalWindowsRetirementBinding(after),observedTaskState:after.taskState,observedTaskEnabled:after.enabled,observedFiniteOwners:after.finiteOwners,admissionFenced:false,retirementReady:false,historicalProcessCapture:false,launchContext});
+  const prior=readOriginalWindowsLaunchReadiness();if(prior.available&&prior.packet.retirementBindingSha256===packet.retirementBindingSha256&&prior.packet.launchContext.reference.sha256===packet.launchContext.reference.sha256&&sameOwner(prior.packet.owner,packet.owner))return prior;
+  const directory=fs.opendirSync(ROOT);let entries=0;try{while(directory.readSync()){if(++entries>1024)throw Error('Original readiness archive requires bounded maintenance');}}finally{directory.closeSync();}
   const bytes=Buffer.from(JSON.stringify(packet));need(bytes.length<=65536,'Original readiness receipt exceeds bound');
   await privateFiles.ensurePrivateDirectory(ROOT,()=>scope.assert());const digest=sha(bytes),file=path.join(ROOT,digest+'.readiness.json');
   if(fs.existsSync(file))need(privateFiles.heldPrivateBytes(file,65536).equals(bytes),'Original readiness receipt collision');else writePrivateWindowsFile(file,bytes);
@@ -63,4 +69,4 @@ function readOriginalWindowsLaunchReadiness(){
  need(privateFiles.heldPrivateBytes(POINTER,65536).equals(pointerBytes),'Original readiness discovery changed while reading');
  return {available:true,receiptPath:pointer.path,receiptSha256:pointer.sha256,packet};
 }
-module.exports={publishOriginalWindowsLaunchReadiness,readOriginalWindowsLaunchReadiness};
+module.exports={publishOriginalWindowsLaunchReadiness,readOriginalWindowsLaunchReadiness,inspectOriginalWindowsLaunchIdentity};

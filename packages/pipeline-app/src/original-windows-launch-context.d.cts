@@ -4,3 +4,5 @@ export interface OriginalWindowsTaskContextInput {path:string;node:string;taskBi
 export function inspectOriginalWindowsTaskContext(input:OriginalWindowsTaskContextInput):OriginalWindowsTaskContextSummary;
 export function captureOriginalWindowsTaskContext(input:OriginalWindowsTaskContextInput):Promise<OriginalWindowsTaskContextSummary & {reference:OriginalLaunchContextReference}>;
 export function readOriginalWindowsTaskContext(reference:OriginalLaunchContextReference,options:{reviewedNamesSha256:string}):{executable:string;environment:Record<string,string>;environmentSha256:string;reference:OriginalLaunchContextReference};
+
+export function assertOriginalWindowsLimitedHost():true;
