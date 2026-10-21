@@ -1,0 +1,23 @@
+{
+  "kind": "aglit-public-cloudflared-macos-v1",
+  "platform": "mac",
+  "source": {
+    "vendor": "cloudflare",
+    "version": "2025.8.1",
+    "url": "https://github.com/cloudflare/cloudflared/releases/download/2025.8.1/cloudflared-darwin-arm64.tgz",
+    "bytes": 19377433,
+    "sha256": "2802da687e731e35bbf0edc86645ae6618135f0334c488dd7e0366c7f59ab1ed"
+  },
+  "file": {
+    "format": "macho",
+    "sourcePath": "cloudflared",
+    "paths": ["Aglit AI.app/Contents/Resources/app.asar.unpacked/node_modules/cloudflared/bin/cloudflared"],
+    "cpu": 16777228,
+    "subtype": 0,
+    "machoKind": 2,
+    "originalBytes": 39528688,
+    "originalSha256": "8d8a7a2c0114ae357919aeaf6f937244059202590d4f5e5f2c98bc10750c9344",
+    "codePrefixSha256": "7679205e6e0ba688ce04b21e3971a757d7cd80fb11c8d3e681fcacb9f0b5b069",
+    "codePrefixBytes": 39203984
+  }
+}

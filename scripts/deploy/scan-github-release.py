@@ -1264,6 +1264,14 @@ def main():
     names = asset_names(version, platform, package)
     zip_path = root / next(name for name in names if name.endswith('.zip'))
     shared_zip.inspect(str(zip_path), platform)
+    if package == 'desktop-app' and platform == 'mac':
+        connector = 'Aglit AI.app/Contents/Resources/app.asar.unpacked/node_modules/cloudflared/bin/cloudflared'
+        with zipfile.ZipFile(zip_path) as archive:
+            need(connector in archive.namelist(), 'packaged-remote-connector-missing')
+            mode = archive.getinfo(connector).external_attr >> 16
+            need(stat.S_ISREG(mode), 'packaged-remote-connector-not-regular')
+            need(mode & stat.S_IXUSR,
+                 'packaged-remote-connector-not-executable')
     with zip_path.open('rb') as data:
         inventory = inspect_zip(data)
     # ditto preserves signed macOS metadata as scanned AppleDouble sidecars.
