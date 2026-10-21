@@ -8,7 +8,7 @@ const {promisify} = require('node:util');
 const {StringDecoder} = require('node:string_decoder');
 const exec = promisify(execFile);
 const {compilePipelineConfig} = require('./pipeline-config.cjs');
-const {validatePipelineResult}=require('./device-pipeline-result.cjs');
+const {validatePipelineResult,redactPipelineResult}=require('./device-pipeline-result.cjs');
 const {pipelineTargetMetadata}=require('./device-pipeline-metadata.cjs');
 const nativeStorage = require('../scripts/package-cd-storage.cjs');
 const {createExternalNodeService}=require('./device-pipeline-external.cjs');
@@ -437,7 +437,8 @@ function createDevicePipelineService(options = {}) {
   const attemptDirectory=(run,attempt)=>path.join(stateRoot,'commands',run.pipelineId,run.id,attempt.id);
   function retainResult(run,attempt,receipt){
     if(receipt?.closureConfirmed!==true||!['succeeded','failed'].includes(receipt.status)||!receipt.result)return;
-    const result=validatePipelineResult(receipt.result);atomic(path.join(attemptDirectory(run,attempt),'result.json'),result);attempt.resultPreview=result.message.slice(0,500);attempt.resultTruncated=result.truncated||result.message.length>500;
+    const admitted=read(path.join(attemptDirectory(run,attempt),'launch.json'),null);
+    const result=redactPipelineResult(receipt.result,{...process.env,...admitted?.nativeEnvironment});atomic(path.join(attemptDirectory(run,attempt),'result.json'),result);attempt.resultPreview=result.message.slice(0,500);attempt.resultTruncated=result.truncated||result.message.length>500;
   }
   async function reconcile(run) {
     // Observe retained uncertain attempts for later positive closure evidence.
