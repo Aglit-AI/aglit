@@ -176,6 +176,12 @@ async function main() {
         try { operation.finish(false); } catch { console.error(`Preserve mobile package custody: ${operation.evidence}`); }
         throw error;
       }
+      // Record copied-output custody only after this original build succeeds.
+      // Deferred custody capture never changes the known successful outcome.
+      if (platform === 'ios') {
+        try { console.log(JSON.stringify(retention.sealCopiedArchive({ operation: operation.evidence }))); }
+        catch (error) { console.error(`Copied iOS archive custody deferred; original output preserved: ${error.message}`); }
+      }
       console.log(`Built mobile-app ${platform}: ${artifact}`);
       continue;
     }
