@@ -1,5 +1,5 @@
-import type { PipelineNativeAdmission, PipelineNativeAuthorizationRequest, PipelineNativeReceiptRead, PipelineNativeBindingRequest } from './generated/runtime-api-types';
-export type { PipelineNativeAdmission, PipelineNativeAuthorizationRequest, PipelineNativeReceiptRead, PipelineNativeReceipt, PipelineNativeAuthorization, PipelineNativeLog, PipelineNativeBinding, PipelineNativeBindingRequest } from './generated/runtime-api-types';
+import type { PipelineNativeAdmission, PipelineNativeAuthorizationRequest, PipelineNativeReceiptRead, PipelineNativeBindingRequest, PipelineNativeAuthorizationRevokeRequest } from './generated/runtime-api-types';
+export type { PipelineNativeAdmission, PipelineNativeAuthorizationRequest, PipelineNativeReceiptRead, PipelineNativeReceipt, PipelineNativeAuthorization, PipelineNativeLog, PipelineNativeBinding, PipelineNativeBindingRequest, PipelineNativeAuthorizationRevokeRequest } from './generated/runtime-api-types';
 
 const uuid = /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/;
 const id = /^[a-z0-9][a-z0-9-]{0,127}$/;
@@ -45,4 +45,10 @@ export function parsePipelineNativeBindingRequest(value: unknown): PipelineNativ
       !/^[a-f0-9]{16}$/.test(String(value.targetDeviceId)) || !/^[A-Za-z0-9_-]{1,256}$/.test(String(value.workspaceId)) ||
       !uuid.test(String(value.authorizationId))) throw Error('Invalid native pipeline binding');
   return value as unknown as PipelineNativeBindingRequest;
+}
+
+export function parsePipelineNativeAuthorizationRevokeRequest(value: unknown): PipelineNativeAuthorizationRevokeRequest {
+  exact(value, ['authorizationId']);
+  if (!uuid.test(String(value.authorizationId))) throw Error('Invalid native pipeline authorization');
+  return value as unknown as PipelineNativeAuthorizationRevokeRequest;
 }

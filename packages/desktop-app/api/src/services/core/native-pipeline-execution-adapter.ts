@@ -79,8 +79,9 @@ export function createNativePipelineExecutionAdapter(options: {
       if (input.node.agent) {
         execution = { kind: 'agent', instructionSha256: createHash('sha256').update(input.node.agent).digest('hex') };
       } else {
-        const manifest = JSON.parse(execFileSync('git', ['-C', input.buildDirectory, 'show', input.sourceCommit + ':' + (packagePath ? packagePath + '/' : '') + 'package.json'],
-          { encoding: 'utf8', timeout: 10000, maxBuffer: 1048576 }));
+        const manifest = JSON.parse(execFileSync('git', ['--no-optional-locks', '-C', input.buildDirectory, 'show', input.sourceCommit + ':' + (packagePath ? packagePath + '/' : '') + 'package.json'],
+          { encoding: 'utf8', timeout: 10000, maxBuffer: 1048576,
+            env: { ...process.env, GIT_NO_LAZY_FETCH: '1', GIT_NO_REPLACE_OBJECTS: '1', GIT_OPTIONAL_LOCKS: '0' } }));
         const script = manifest.scripts?.[input.node.command!];
         if (typeof script !== 'string' || !script) throw Error('Native pipeline command is missing from the frozen package source.');
         execution = { kind: 'command', command: input.node.command!, scriptSha256: createHash('sha256').update(script).digest('hex') };

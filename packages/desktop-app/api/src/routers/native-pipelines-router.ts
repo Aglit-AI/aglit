@@ -1,6 +1,6 @@
 import { Router, type Request, type Response } from 'express';
 import { container } from 'tsyringe';
-import { parsePipelineNativeAdmission, parsePipelineNativeAuthorizationRequest, parsePipelineNativeReceiptRead, parsePipelineNativeBindingRequest } from '@aglit-ai/types/pipeline-native-execution';
+import { parsePipelineNativeAdmission, parsePipelineNativeAuthorizationRequest, parsePipelineNativeReceiptRead, parsePipelineNativeBindingRequest, parsePipelineNativeAuthorizationRevokeRequest } from '@aglit-ai/types/pipeline-native-execution';
 import { getAuthenticatedNativePipelineRequest, resolveNativePipelinePeer } from '../middleware/native-pipeline-channel-auth';
 import type { RemoteAccessRequest } from '../middleware/remote-api-access-security-middleware';
 import { createHash, createPublicKey } from 'node:crypto';
@@ -23,7 +23,7 @@ export function createNativePipelinesRouter(): Router {
       return res.status(403).json({ error: 'Native pipeline authorization or custody denied' });
     }); };
   router.use((req, res, next) => {
-    const allowed = ['/authorizations','/bindings'].includes(req.path) ? ['deviceId', 'workspaceId'] : [];
+    const allowed = ['/authorizations','/authorizations/revoke','/bindings'].includes(req.path) ? ['deviceId', 'workspaceId'] : [];
     if (Object.keys(req.query).some(key => !allowed.includes(key)) || Object.values(req.query).some(value => typeof value !== 'string'))
       return res.status(400).json({ error: 'Invalid native pipeline query' });
     next();
@@ -32,7 +32,7 @@ export function createNativePipelinesRouter(): Router {
     const owner = (req as RemoteAccessRequest).authorizedPipelineScope;
     if (!owner?.canManage) return res.status(403).json({ error: 'Authenticated source-owner management permission required' });
     const body = parsePipelineNativeBindingRequest((req as Request & { decryptedBody?: unknown }).decryptedBody ?? req.body);
-    const storage = container.resolve(FileStorageManager), sourceDeviceId = getLocalSessionDeviceId();
+    const storage = container.resolve<FileStorageManager>('StorageManager'), sourceDeviceId = getLocalSessionDeviceId();
     const scope = await resolveWorkspaceScope(storage, {});
     const actorEmail = owner.actorEmail.trim().toLowerCase();
     if (sourceDeviceId !== owner.deviceId || body.targetDeviceId === sourceDeviceId ||
@@ -47,11 +47,21 @@ export function createNativePipelinesRouter(): Router {
       ...body, sourceDeviceId, sourceKeyFingerprint: identity.keyFingerprint, actorEmail,
     }));
   }));
+  router.post('/authorizations/revoke', handle(async (req, res) => {
+    const owner = (req as RemoteAccessRequest).authorizedPipelineScope;
+    if (!owner?.canManage) return res.status(403).json({ error: 'Authenticated target-owner management permission required' });
+    const body = parsePipelineNativeAuthorizationRevokeRequest((req as Request & { decryptedBody?: unknown }).decryptedBody ?? req.body);
+    const storage = container.resolve<FileStorageManager>('StorageManager'), targetDeviceId = getLocalSessionDeviceId();
+    const actorEmail = owner.actorEmail.trim().toLowerCase();
+    if (targetDeviceId !== owner.deviceId || (await resolveLocalAttentionOwner(storage, targetDeviceId))?.trim().toLowerCase() !== actorEmail)
+      return res.status(403).json({ error: 'Native pipeline target owner mismatch' });
+    return res.json(await getDevicePipelineRuntime().revokeNativeAuthorization(body.authorizationId));
+  }));
   router.post('/authorizations', handle(async (req, res) => {
     const owner = (req as RemoteAccessRequest).authorizedPipelineScope;
     if (!owner?.canManage) return res.status(403).json({ error: 'Authenticated target-owner management permission required' });
     const body = parsePipelineNativeAuthorizationRequest((req as Request & { decryptedBody?: unknown }).decryptedBody ?? req.body);
-    const peer = await resolveNativePipelinePeer(container.resolve(FileStorageManager), body.sourceDeviceId);
+    const peer = await resolveNativePipelinePeer(container.resolve<FileStorageManager>('StorageManager'), body.sourceDeviceId);
     if (peer.targetDeviceId !== owner.deviceId || peer.targetOwnerEmail !== owner.actorEmail.trim().toLowerCase()) return res.status(403).json({ error: 'Native pipeline target owner mismatch' });
     return res.json(await getDevicePipelineRuntime().createNativeAuthorization({
       ...body, workspaceId: peer.workspaceId, actorEmail: owner.actorEmail,

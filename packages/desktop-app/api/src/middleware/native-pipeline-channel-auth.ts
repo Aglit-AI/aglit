@@ -60,7 +60,7 @@ export async function authenticateNativePipelineChannel(req: Request, res: Respo
     const envelope = parseManagedDeviceEnvelope(req.body);
     if (JSON.stringify(envelope) !== rawBody || envelope.method !== 'POST' || envelope.path !== routePath)
       return deny(403, 'Sealed native pipeline route mismatch');
-    const peer = await resolveNativePipelinePeer(container.resolve(FileStorageManager), envelope.sourceDeviceId);
+    const peer = await resolveNativePipelinePeer(container.resolve<FileStorageManager>('StorageManager'), envelope.sourceDeviceId);
     if (peer.targetDeviceId !== envelope.targetDeviceId || peer.targetAgentId !== envelope.agentId)
       return deny(403, 'Sealed native pipeline destination mismatch');
     const headers = new Headers();
@@ -89,8 +89,9 @@ export async function authenticateNativePipelineChannel(req: Request, res: Respo
 }
 
 /** Revalidate at actual admission opening, including after a durable queue wait. */
-export async function revalidateNativePipelineAuthorization(grant: NativePipelinePeer & { actorEmail: string }): Promise<NativePipelinePeer> {
-  const peer = await resolveNativePipelinePeer(container.resolve(FileStorageManager), grant.sourceDeviceId);
+export async function revalidateNativePipelineAuthorization(grant: NativePipelinePeer & { actorEmail: string; revokedAt?: string }): Promise<NativePipelinePeer> {
+  if (grant.revokedAt) throw Error('Native pipeline authorization revoked');
+  const peer = await resolveNativePipelinePeer(container.resolve<FileStorageManager>('StorageManager'), grant.sourceDeviceId);
   if (peer.sourceDeviceId !== grant.sourceDeviceId || peer.targetDeviceId !== grant.targetDeviceId ||
       peer.workspaceId !== grant.workspaceId || peer.sourceKeyFingerprint !== grant.sourceKeyFingerprint ||
       peer.targetOwnerEmail !== grant.actorEmail)
