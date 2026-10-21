@@ -31,6 +31,7 @@ export function CustomerLocalSetupPage({ embedded = false }: { embedded?: boolea
   const actionBusy = useRef(false);
   const stopBusy = useRef(false);
   const actionCancelled = useRef(false);
+  const automaticPreparation = useRef(false);
   useEffect(() => setSelectedStep(embedded ? 1 : null), [state?.vm.state, embedded]);
 
   async function readState(shouldApply = () => live.current) {
@@ -55,7 +56,6 @@ export function CustomerLocalSetupPage({ embedded = false }: { embedded?: boolea
         return;
       }
       if (cancelled) return;
-      setInitializing(false);
       if (current.draft) setDraft(current.draft);
       await bridge.detectAccounts();
       const detected = await readState(() => !cancelled && live.current);
@@ -124,6 +124,13 @@ export function CustomerLocalSetupPage({ embedded = false }: { embedded?: boolea
       stopBusy.current = false;
     }
   }
+
+  useEffect(() => {
+    if (embedded || initializing || !bridge || automaticPreparation.current || !state?.platform.supported ||
+        state.platform.os !== 'mac' || state.vm.setupMethod !== 'vendor' || state.vm.state !== 'new') return;
+    automaticPreparation.current = true;
+    void run('Preparing your mini computer…', () => bridge.createVm());
+  }, [embedded, initializing, bridge, state]);
 
   const busy = Boolean(pending || stopping || initializing);
   const waitingForWindowsCodex = state?.platform.os === 'windows' && state.vm.configuration?.state === 'waiting-for-codex-installation';
