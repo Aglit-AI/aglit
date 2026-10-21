@@ -1,12 +1,19 @@
 # Original Agle launcher retirement
 
 This helper is prepared source. It has not been invoked on the installed launcher.
-It neither certifies pipeline parity nor completes migration. Do not use `--retire`
-until all package/native branch behavior, cache/build reuse, command and agent
-workflows, deploy outcomes, gates, queues, history, logs, UI and self-update have
-been verified with the successor on the original devices. Original active work
-must first finish. Windows physical-host bridge and companion evidence remain
-separate requirements; this helper cannot authorize them.
+It neither certifies pipeline parity nor completes migration. Before `--retire`,
+all successor source/configuration/native executor parity must be implemented and
+reviewed, the successor installed and its readiness plus state-transfer plan
+validated, and original admitted work positively idle. The Windows physical-host
+bridge and companion evidence are required before this cutover; this helper cannot
+authorize them. Retain old source and configuration for controlled rollback.
+
+Reversible persistent retirement and guarded handoff then allow the successor's
+real commands, UI and automatic updates to be verified on the original devices.
+Only after every parity check passes may authority be finalized and legacy source,
+configuration and services deleted. Real successor command verification is a gate
+for finalization/deletion, rather than a precondition that would prevent the
+initial guarded handoff. No partial bridge is authorized by this sequencing.
 
 Run with the reviewed source's Node runtime:
 

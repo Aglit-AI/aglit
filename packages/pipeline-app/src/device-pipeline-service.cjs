@@ -8,6 +8,7 @@ const {promisify} = require('node:util');
 const {StringDecoder} = require('node:string_decoder');
 const exec = promisify(execFile);
 const {compilePipelineConfig} = require('./pipeline-config.cjs');
+const {pipelineTargetMetadata}=require('./device-pipeline-metadata.cjs');
 const nativeStorage = require('../scripts/package-cd-storage.cjs');
 const {createExternalNodeService}=require('./device-pipeline-external.cjs');
 const {releaseInputs,affectsRelease}=require('../../../scripts/deploy/package-release-inputs.cjs');
@@ -248,10 +249,11 @@ function createDevicePipelineService(options = {}) {
     record.configurationErrors=errors;
     return found;
   }
+  function publicRun(run){return projectRun(run,repo(run.repositoryId).repositoryUrl);}
   function safePublicPipeline(value) {
     const {dependencyPaths,sourcePaths,publisherInputs,nodes,runIds,legacyAdoption,...result}=value;
     const repository=repo(value.repositoryId);
-    const resultValue={...result,repositoryUrl:repository.repositoryUrl,branch:repository.branch};
+    const resultValue={...result,repositoryUrl:repository.repositoryUrl,branch:repository.branch,targetMetadata:pipelineTargetMetadata({config:value.config,repositoryUrl:repository.repositoryUrl,packagePath:value.packagePath,sourceCommit:value.sourceCommit})};
     const latest=value.activeRunId||value.lastRunId||value.runIds?.[0];
     if(latest){try{resultValue.currentRun=publicRun(getRunRecord(value.id,latest));for(const command of resultValue.currentRun.commands)command.attempts=command.attempts.slice(-1);}catch{resultValue.currentRunUnavailable=true;}}
     return clone(resultValue);
@@ -734,5 +736,5 @@ function validateLogSnapshot(value){
   let previous=-1;for(const chunk of value.chunks){if(!chunk||!Number.isSafeInteger(chunk.sequence)||chunk.sequence<=previous||!['stdout','stderr'].includes(chunk.stream)||typeof chunk.text!=='string'||chunk.text.length>4096)throw Error('Invalid native command log chunk');previous=chunk.sequence;}
   if(!value.available&&(value.chunks.length||value.complete))throw Error('Unavailable native logs cannot claim completion');return clone({available:value.available,chunks:value.chunks,complete:value.complete,truncated:value.truncated});
 }
-function publicRun(run){const {buildDirectory,cacheDirectory,scriptDefinitions,sourcePaths,...value}=run;const output=clone(value);for(const command of output.commands){for(const attempt of command.attempts){delete attempt.token;delete attempt.supervisorPid;delete attempt.execution;}}return output;}
+function projectRun(run,repositoryUrl){const {buildDirectory,cacheDirectory,scriptDefinitions,sourcePaths,...value}=run;const output=clone(value);output.targetMetadata=pipelineTargetMetadata({config:run.config,repositoryUrl,packagePath:run.packagePath,sourceCommit:run.sourceCommit});for(const command of output.commands){for(const attempt of command.attempts){delete attempt.token;delete attempt.supervisorPid;delete attempt.execution;}}return output;}
 module.exports={createDevicePipelineService,validateRepositoryUrl:repositoryUrl,repositoryIdentity};
