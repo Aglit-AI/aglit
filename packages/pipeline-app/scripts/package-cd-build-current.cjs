@@ -29,11 +29,11 @@ function ownedRepository(directory) {
   if (!stat.isDirectory() || stat.isSymbolicLink() || fs.realpathSync(directory) !== path.resolve(directory) || stat.uid !== process.getuid() || stat.mode & 0o022) throw Error('Original source repository custody unavailable');
 }
 function durableRepository(target) {
-  const common = git(target.directory, ['rev-parse','--path-format=absolute','--git-common-dir']);
+  const common = path.resolve(git(target.directory, ['rev-parse','--path-format=absolute','--git-common-dir']));
   if (path.basename(common) !== '.git' || /\/release-tooling\/runner-[a-f0-9]{40}\/source\/\.git$/.test(common)) throw Error('Durable original source repository required');
   const directory = path.dirname(common);
   ownedRepository(directory); ownedRepository(common);
-  if (git(directory, ['rev-parse','--show-toplevel']) !== directory || git(directory, ['rev-parse','--path-format=absolute','--git-common-dir']) !== common) throw Error('Original repository binding changed');
+  if (path.resolve(git(directory, ['rev-parse','--show-toplevel'])) !== directory || path.resolve(git(directory, ['rev-parse','--path-format=absolute','--git-common-dir'])) !== common) throw Error('Original repository binding changed');
   const origin = git(directory, ['remote','get-url','origin']);
   if (!['https://github.com/Aglit-AI/monorepo.git','git@github.com:Aglit-AI/monorepo.git','ssh://git@github.com/Aglit-AI/monorepo.git'].includes(origin)) throw Error('Original repository origin unavailable');
   return {directory, origin};
