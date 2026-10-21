@@ -10789,6 +10789,11 @@ export class AgentManagementService {
     // causing us to execute the tool here even though executeAgentTool will also execute it.
     const hasExecutionOwnerPollerBeforeConsume =
       toolApprovalService.hasExecutionOwnerPoller(toolExecutionId);
+    // Another runtime generation can own the original waiter. Its durable owner
+    // is routing metadata: do not steal or replay that execution in this process.
+    const originalOwnerHandlesExecution = hasExecutionOwnerPollerBeforeConsume ||
+      (Number.isInteger(pendingApproval.executionOwnerPid) && pendingApproval.executionOwnerPid! > 0 &&
+        pendingApproval.executionOwnerPid !== process.pid);
 
     const entry = toolApprovalService.consumePendingApproval(toolExecutionId, {
       status: 'approved',
@@ -10808,7 +10813,7 @@ export class AgentManagementService {
     // present the same approval again while its command is already running.
     // A live owner writes its own start/result after receiving the durable
     // decision. A second start here can overwrite that owner's fast completion.
-    if (!hasExecutionOwnerPollerBeforeConsume) await this.logApprovedToolExecutionStart(agentId, entry);
+    if (!originalOwnerHandlesExecution) await this.logApprovedToolExecutionStart(agentId, entry);
 
     const { arguments: toolArgs, sessionId, sessionPath } = entry;
     if (decisionOptions) {
@@ -10825,6 +10830,12 @@ export class AgentManagementService {
       clearFinalizedFlag(sessionId);
       await clearSessionTerminalState(sessionId, agentId, sessionPath);
       this.reactivateChatTaskAfterApproval(sessionId);
+    }
+    if (originalOwnerHandlesExecution) {
+      return {
+        content: [{ type: 'text', text: 'Approval recorded for the original execution owner.' }],
+        isError: false,
+      };
     }
     const resolvedToolId = entry.presentation.resolvedToolId || entry.toolName;
     const toolsProviderService = this.requireToolsProviderService();
