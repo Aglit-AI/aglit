@@ -12,6 +12,9 @@ function buildLegacyPipelineAdoptionPlan({snapshot,pipelines,repository,remoteEv
  if (!snapshot || snapshot.version !== 1 || !digest.test(snapshot.sha256 || '') || !Array.isArray(snapshot.targets) || !Array.isArray(snapshot.executions) || !Array.isArray(snapshot.files) || !Array.isArray(snapshot.blockers)) throw Error('Native snapshot required');
  const {sha256:snapshotSha256,...snapshotBody} = snapshot;
  if (hash(snapshotBody) !== snapshotSha256) throw Error('Native snapshot digest differs');
+ const runnerId=snapshot.runnerId??'agle',reportKey='package-cd:'+runnerId;
+ if(!['agle','eglit'].includes(runnerId)||runnerId==='agle'&&snapshot.sourceDeviceId!==undefined&&snapshot.sourceDeviceId!=='6274c588cc041450'||
+   runnerId==='eglit'&&(snapshot.sourceDeviceId!=='ecc0ab8810cb1ebf'||snapshot.targets.length!==1||snapshot.targets[0].id!=='desktop-app-win'||snapshot.targets[0].package!=='packages/desktop-app'))throw Error('Original native snapshot source differs');
  if (!repository || typeof repository.id !== 'string' || repository.branch !== 'master' || repositoryIdentity(repository.repositoryUrl) !== 'github.com/aglit-ai/monorepo') throw Error('Original repository binding required');
  if (!Array.isArray(pipelines) || pipelines.length < 1 || pipelines.length > 32 || !remoteEvidence || !Array.isArray(remoteEvidence.gates)) throw Error('Bounded explicit native adoption inputs required');
  for (const key of Object.keys(remoteEvidence)) if (!['gates','runs','logs','archiveReferences'].includes(key)) throw Error('Unknown remote evidence field');
@@ -21,7 +24,7 @@ function buildLegacyPipelineAdoptionPlan({snapshot,pipelines,repository,remoteEv
  const packets = new Map(), logPackets = new Map(), remoteGateEvidence = [], gateByKey = new Map();
  function packet(value, provenance) {
   const parsed = parsePipelineRunPacket(typeof value === 'string' ? value : JSON.stringify(value));
-  if (parsed.runnerId !== 'agle' || !snapshot.targets.some(target => target.id === parsed.targetId)) throw Error('Remote run escaped original targets');
+  if (parsed.runnerId !== runnerId || !snapshot.targets.some(target => target.id === parsed.targetId)) throw Error('Remote run escaped original targets');
   const key = parsed.execution.run.id, existing = packets.get(key);
   if (existing && JSON.stringify(existing.execution) !== JSON.stringify(parsed.execution)) {
    blockers.push({kind:'execution-versions',targetId:parsed.targetId,runId:key});
@@ -37,13 +40,13 @@ function buildLegacyPipelineAdoptionPlan({snapshot,pipelines,repository,remoteEv
  for (const value of runs) packet(value,{kind:'canonical-kv-run',sha256:hash(value)});
  for (const value of logs) {
   const parsed = parsePipelineLogPacket(typeof value === 'string' ? value : JSON.stringify(value));
-  if (parsed.runnerId !== 'agle') throw Error('Remote log escaped original device');
+  if (parsed.runnerId !== runnerId) throw Error('Remote log escaped original device');
   const key = parsed.runId+':'+parsed.stepAttemptId;
   if (logPackets.has(key) && JSON.stringify(logPackets.get(key)) !== JSON.stringify(parsed)) throw Error('Conflicting native log evidence');
   logPackets.set(key,parsed);
  }
  for (const entry of remoteEvidence.gates) {
-  if (!entry || Object.keys(entry).some(key => !['reportKey','targetId','stage','value'].includes(key)) || entry.reportKey !== 'package-cd:agle' || !snapshot.targets.some(target => target.id === entry.targetId) || !(entry.value === null || typeof entry.value === 'string')) throw Error('Explicit authoritative native gate required');
+  if (!entry || Object.keys(entry).some(key => !['reportKey','targetId','stage','value'].includes(key)) || entry.reportKey !== reportKey || !snapshot.targets.some(target => target.id === entry.targetId) || !(entry.value === null || typeof entry.value === 'string')) throw Error('Explicit authoritative native gate required');
   const key = packageCdGateKey(entry.reportKey,entry.targetId,entry.stage), value = parsePackageCdGate(entry.value);
   if (gateByKey.has(key)) throw Error('Duplicate native gate evidence');
   const evidence = {key,targetId:entry.targetId,stage:entry.stage,value,rawSha256:hash(entry.value === null ? 'null' : entry.value)};
@@ -122,7 +125,7 @@ function buildLegacyPipelineAdoptionPlan({snapshot,pipelines,repository,remoteEv
    if (binding.gateStages !== undefined && (!binding.gateStages || typeof binding.gateStages !== 'object' || Array.isArray(binding.gateStages))) throw Error('Explicit gate stage mapping required');
    for (const [nodeKey,nativeStage] of Object.entries(binding.gateStages || {})) {
     if (!pipeline.nodes.some(node => node.key === nodeKey) || typeof nativeStage !== 'string') throw Error('Native gate mapping escaped current pipeline');
-    const evidence = gateByKey.get(packageCdGateKey('package-cd:agle',binding.targetId,nativeStage));
+    const evidence = gateByKey.get(packageCdGateKey(reportKey,binding.targetId,nativeStage));
     if (!evidence) { output.gateHolds.push({nodeKey,targetId:binding.targetId,reason:'Authoritative mapped native gate unavailable'});continue; }
     output.gateEvidence.push({...copy(evidence),nodeKey});
    }

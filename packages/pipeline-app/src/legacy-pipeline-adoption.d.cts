@@ -1,7 +1,7 @@
 import type {LegacyPipelineSnapshot} from './legacy-pipeline-snapshot.cjs';
 import type {DevicePipeline,DevicePipelineRepository,DevicePipelineRun,PipelineNode} from './device-pipeline-service.cjs';
 export interface LegacyRemoteEvidence {
- gates: Array<{reportKey:'package-cd:agle';targetId:string;stage:string;value:string|null}>;
+ gates: Array<{reportKey:'package-cd:agle'|'package-cd:eglit';targetId:string;stage:string;value:string|null}>;
  runs?: unknown[];
  logs?: unknown[];
  archiveReferences?: Array<{packagePath:string;[key:string]:unknown}>;

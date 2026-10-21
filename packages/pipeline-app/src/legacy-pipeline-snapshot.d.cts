@@ -7,6 +7,8 @@ export interface LegacySnapshotConfig {
 }
 export interface LegacyPipelineSnapshot {
   readonly version: 1;
+  readonly runnerId?: 'agle'|'eglit';
+  readonly sourceDeviceId?: '6274c588cc041450'|'ecc0ab8810cb1ebf';
   readonly sha256: string;
   readonly targets: readonly Readonly<{id: string; package: string; directory: string}>[];
   readonly targetStates: readonly Readonly<{targetId: string; path: string; available: boolean; sha256: string | null; sourceCommit: string | null; buildRequestId: string | null; generationSource: string | null}>[];
