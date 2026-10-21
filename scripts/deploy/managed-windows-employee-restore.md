@@ -5,6 +5,21 @@ operator modes. Neither reaches the legacy Hyper-V bootstrap, imports physical
 user accounts, or executes renderer-provided code. This is employee restoration,
 separate from fresh customer-download qualification and package publication.
 
+## Retiring the original Hyper-V selector
+
+Use the existing `enroll-windows-hyperv.ps1 -Retire` entry with the exact reviewed
+registry and original enrollment hash. The canonical retirement primitive holds
+the protected controller, managed directory and original selector before checking
+the original registered host, runtime SID, hardware/DNS binding, absent original
+Hyper-V object, absent Hyper-V workers and inactive qualification. Only after those
+checks may it create a missing fixed `customer-qualification-maintenance` child,
+with an Admins/SYSTEM-only protected DACL at creation, and its existing fixed lock.
+It holds the directory and rechecks the same native scope under the exclusive lock
+before the non-overwriting selector archive rename. An existing directory is
+admitted unchanged or rejected; no ACL repair, qualification job, replacement VM,
+helper staging or data movement is part of retirement. A pre-rename admission
+failure preserves the original selector and any created fixed maintenance metadata.
+
 ## Preparing a new native guest before adoption
 
 `-ManagedVBoxEmployeePrepare` launches only the supported installed full Host's
