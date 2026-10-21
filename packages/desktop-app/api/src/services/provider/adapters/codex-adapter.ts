@@ -12,6 +12,7 @@ import { PathManager } from '../../../utils/path-manager';
 import { prepareCodexBrowserAuthRelay, prepareCodexBrowserLocalRuntime } from '../../core/browser/codex-browser-auth-relay';
 import { resolveCustomerNativeBrowserClient, assertCustomerNativeBrowserSession } from '../../core/browser/customer-native-browser-client';
 import { resolveCustomerGuestNativePluginAssets } from '../../core/browser/customer-native-plugin-assets';
+import { ensureNativeBrowserExtension } from '../../core/browser/native-browser-extension-setup';
 import {
   materializeCodexValidationSkillsAsync,
   refreshCodexAgentSkills,
@@ -1381,6 +1382,9 @@ ${aglitModelProviderConfig}`;
             const source = nativePluginSources.find(candidate => fs.existsSync(path.join(candidate,
               '.tmp/bundled-marketplaces/openai-bundled/plugins/unified-computer-use/.mcp.json')));
             if (!source) throw new Error('Complete guest native plugin onboarding before starting this agent');
+            await ensureNativeBrowserExtension(source, agentId).catch(() => {
+              console.warn('[NativeBrowserSetup] Automatic extension setup is pending; existing browser state was preserved.');
+            });
             const affinityId = `nb1_${Date.now()}_${crypto.randomUUID()}`;
             const relay = prepareCodexBrowserAuthRelay({ source, home: sessionCodexDir, affinityId,
               proxyBaseUrl: client.proxyBaseUrl, customerHeaders: client.headers(affinityId) });
@@ -1391,6 +1395,9 @@ ${aglitModelProviderConfig}`;
           const source = nativePluginSources.find(candidate => fs.existsSync(path.join(candidate,
             '.tmp/bundled-marketplaces/openai-bundled/plugins/unified-computer-use/.mcp.json')));
           if (!source) throw new Error('Provision the reviewed native browser plugin before starting this agent');
+          await ensureNativeBrowserExtension(source, agentId).catch(() => {
+            console.warn('[NativeBrowserSetup] Automatic extension setup is pending; existing browser state was preserved.');
+          });
           const prepared = prepareCodexBrowserLocalRuntime({ source, home: sessionCodexDir,
             affinityId: `nb1_${Date.now()}_${crypto.randomUUID()}` });
           this.nativeBrowserConfigs.set(_sessionPath, { sessionId, ...prepared });
