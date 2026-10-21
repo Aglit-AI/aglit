@@ -59,3 +59,12 @@ test('cancel also stops engine preparation before a VM record exists',async()=>{
  assert.equal(consumer.signal.aborted,true);
  consumer.busy=false;await consumer.dispose();
 });
+
+test('native process failure exposes only a fixed command category and status',async()=>{
+ const {consumer}=fixture(undefined);
+ await assert.rejects(consumer.command('/usr/bin/false',[]),error=>{
+  assert.equal(error.message,'Mini computer setup command could not finish');
+  assert.deepEqual(error.cause,{command:'native',status:1,transportFailed:false});return true;
+ });
+ await consumer.dispose();
+});

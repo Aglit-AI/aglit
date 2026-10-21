@@ -146,7 +146,7 @@ export class CustomerMacVendorConsumer {
           }catch{/* Only the closed public native failure record may reach logs. */}
         }
         diagnostics.fill(0);
-        if (failed || status === null || (!options.allowFailure && status !== 0)) { output.fill(0); reject(Error('Mini computer setup command could not finish')); }
+        if (failed || status === null || (!options.allowFailure && status !== 0)) { output.fill(0); reject(Error('Mini computer setup command could not finish', {cause: {command: executable===record?.tart?'tart':executable==='/usr/bin/ssh'?'ssh':'native', status, transportFailed:failed}})); }
         else resolve({status, stdout: output});
       });
       child.stdin.end(options.input);
@@ -504,15 +504,26 @@ socket.once('error',error=>{if(error.code!=='ECONNREFUSED'){done(2);return}try{i
   async activate(session: CustomerLocalOsPrincipal):Promise<VendorRecord> {
     const record=await this.current();if(!record||record.state!=='enrolled')throw Error('Finish local mini computer setup');
     await this.scope(record,session);await this.launch(record);await this.assertLive(record,session);
-    const options=this.options(record),ip=await this.privateAddress(record,this.signal);
-    const b=(await this.command('/usr/bin/ssh',[...customerGuestSshOptions(options),`admin@${ip}`,
-      `/usr/bin/sudo -n /bin/cat ${shellQuote(customerVendorMarkerPath)}`],undefined,{timeout:30000})).stdout;
+    const options=this.options(record),deadline=Date.now()+180000;let b:Buffer|undefined;
+    // A live Tart process precedes the guest's network and SSH service. Wait on
+    // the real pinned peer and native receipt, rather than failing a cold start.
+    while(Date.now()<deadline){
+      const ip=await this.privateAddress(record,this.signal);
+      const result=await this.command('/usr/bin/ssh',[...customerGuestSshOptions(options),`admin@${ip}`,
+        `/usr/bin/sudo -n /bin/cat ${shellQuote(customerVendorMarkerPath)}`],undefined,
+        {allowFailure:true,timeout:Math.min(10000,Math.max(1,deadline-Date.now()))});
+      if(result.status===0){b=result.stdout;break;}
+      result.stdout.fill(0);
+      if(result.status!==255)throw Error('Original mini computer receipt unavailable');
+      await new Promise(resolve=>setTimeout(resolve,1000));
+    }
+    if(!b)throw Error('The mini computer did not finish starting. Try again.');
     const receipt=parseFactoryJson(b.toString('utf8'));validateCustomerMacFactorySourceValue(receipt,bootstrapSchema.$defs.receipt);
     if(JSON.stringify(receipt)!==JSON.stringify(record.bootstrapReceipt)){
       const canonical=(v:unknown)=>JSON.stringify(Object.fromEntries(Object.entries(v as Record<string,unknown>).sort(([a],[b])=>a.localeCompare(b))));
       if(canonical(receipt)!==canonical(record.bootstrapReceipt))throw Error('Original local bootstrap receipt changed');
     }
-    return record;
+    await this.assertLive(record,session);return record;
   }
   private async socketNames(pid:number, port:number, state:'LISTEN'|'ESTABLISHED'):Promise<string[]> {
     const result=await this.command('/usr/sbin/lsof',['-n','-P','-a','-p',String(pid),'-iTCP:'+port,'-sTCP:'+state,'-Fpn']);
