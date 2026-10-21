@@ -3475,6 +3475,9 @@ function ensureStagedCloudflaredBinary({
   stagingNodeModulesRoot,
   targetPlatform = process.platform,
 }) {
+  if (targetPlatform === 'win32' && process.platform === 'win32' && process.arch === 'x64') {
+    return require('./utils/windows-cloudflared-package.cjs').assertWindowsCloudflared(stagingNodeModulesRoot);
+  }
   const cloudflaredRoot = path.join(stagingNodeModulesRoot, 'cloudflared');
   if (!fs.existsSync(cloudflaredRoot)) {
     throw new Error(`cloudflared package missing in runtime tool staging: ${cloudflaredRoot}`);
@@ -8157,6 +8160,9 @@ async function packageInstallers({ noSign = false, version = '', standardArchive
   const signingOnlyGithub = process.env.AGLIT_GITHUB_RELEASE === '1' && process.env.AGLIT_GITHUB_RELEASE_PACKAGE === 'desktop-app';
   // Determine target based on platform
   const platform = process.platform;
+  if (platform === 'win32' && process.arch === 'x64') {
+    await require('./utils/windows-cloudflared-package.cjs').prepareWindowsCloudflared({ projectRoot: REPO_ROOT, packageNodeModules: path.join(DESKTOP_APP_DIR, 'node_modules') });
+  }
   const targets =
     platform === 'darwin' ? ['--mac'] : platform === 'win32' ? ['--win'] : ['--linux'];
   if (standardArchiveOnly) {

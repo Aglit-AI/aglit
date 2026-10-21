@@ -27,7 +27,7 @@ function lifecycleLock(parent) {
   return () => fs.rmdirSync(lock);
 }
 function registerTooling(config, source = path.resolve(__dirname, '../..'), jobId, options = {}) {
-  if(!options||typeof options!=='object'||Array.isArray(options)||Object.keys(options).some(k=>k!=='donor')||options.donor&&(typeof options.donor.source!=='string'||!path.isAbsolute(options.donor.source)||typeof options.donor.assert!=='function'||!options.donor.audit))throw Error('Original tooling donor binding required');
+  if(!options||typeof options!=='object'||Array.isArray(options)||Object.keys(options).some(k=>!['donor','toolingProfile'].includes(k))||options.donor&&options.toolingProfile||options.donor&&(typeof options.donor.source!=='string'||!path.isAbsolute(options.donor.source)||typeof options.donor.assert!=='function'||!options.donor.audit))throw Error('Original tooling donor binding required');
   const explicitNewSource = arguments.length >= 2 && source !== undefined && source !== path.resolve(__dirname, '../..');
   if (!source.startsWith(path.join(pipelineRoot(config), 'release-tooling') + path.sep)) return () => {};
   const s = snapshot(config, source), unlock = lifecycleLock(s.parent);
@@ -42,6 +42,11 @@ function registerTooling(config, source = path.resolve(__dirname, '../..'), jobI
   // Only original fresh successor preparation owns this unselected checkout.
   // Sharing reads the donor; an installed/retained source is never rewritten.
   if (created && explicitNewSource && jobId && process.platform === 'darwin') {
+    if(options.toolingProfile){
+      const profile=require('./pipeline-build-lane.cjs').assertToolingSourceProfile(source,options.toolingProfile);
+      const file=path.join(s.parent,'fresh-input-sharing.json');
+      fs.writeFileSync(file,JSON.stringify({version:1,state:'not-required',pid:process.pid,source,sha:s.sha,profile,summary:{state:'not-required',expectedFiles:0,inspectedFiles:0,sharedFiles:0,skippedFiles:0,failedFiles:0,uninspectedFiles:0},finishedAt:Date.now()})+'\n',{flag:'wx',mode:0o600});
+    }else{
     const intent = path.join(s.parent, 'fresh-input-sharing.json');
     options.donor?.assert();
     if(options.donor){const proof=fs.openSync(path.join(s.parent,'fresh-input-sharing-donor.json'),'wx',0o600);try{fs.writeFileSync(proof,JSON.stringify(options.donor.audit)+'\n');fs.fsyncSync(proof);}finally{fs.closeSync(proof);}}
@@ -59,6 +64,7 @@ function registerTooling(config, source = path.resolve(__dirname, '../..'), jobI
     const successfulChild=result.status===0&&!result.error&&!result.signal;
     write(intent, { ...value, state: successfulChild&&summary?summary.state:'deferred', ...(summary?{summary}:{countsUnknown:true}), finishedAt: Date.now() });
     if (result.error || result.status !== 0 || !summary || summary.state!=='shared') console.error('Fresh tooling input sharing deferred; original source and registration preserved');
+    }
     snapshot(config, source);
     if (git(source, ['--no-optional-locks', '-c', 'core.fsmonitor=false', 'status', '--porcelain', '--untracked-files=all'])) throw Error('Fresh tooling source changed; preserve it before publication');
   }

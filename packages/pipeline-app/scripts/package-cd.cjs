@@ -112,6 +112,14 @@ function affected(directory, packagePath, previous, current, extraInputs = [], r
   let names;
   try { names = new TextDecoder('utf-8', { fatal: true }).decode(bytes.subarray(0, -1)).split('\0'); }
   catch { return true; } // Unknown path bytes cannot prove that release inputs are unchanged.
+  if (['packages/desktop-app', 'packages/host-app'].includes(packagePath) && ['darwin', 'win32'].includes(process.platform)) {
+    // Native publication rechecks this exact frozen scope. A configured sparse
+    // checkout must not hide producer inputs and strand an unpublishable build.
+    const { releaseInputs, affectsRelease } = require('../../../scripts/deploy/package-release-inputs.cjs');
+    const inputs = releaseInputs(packagePath.slice('packages/'.length), process.platform === 'darwin' ? 'mac' : 'win',
+      relative => JSON.parse(git(directory, ['show', `${previous}:${relative}`])));
+    return names.some(file => affectsRelease(inputs, file) || extraInputs.some(prefix => file === prefix || file.startsWith(`${prefix.replace(/\/$/, '')}/`)));
+  }
   const changed = names.filter(file => file && !releaseDocumentation(file));
   if (!changed.length) return false;
   // Read the compared tree rather than the executing checkout's index/HEAD.
