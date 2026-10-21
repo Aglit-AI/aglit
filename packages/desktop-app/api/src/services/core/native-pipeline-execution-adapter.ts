@@ -129,6 +129,7 @@ export function createNativePipelineExecutionAdapter(options: {
       const status = receipt.status === 'interrupted' ? 'interrupted' :
         terminal && closed ? receipt.status : 'running';
       return { status, closureConfirmed: closed,
+        ...(unstartedFailure ? { error: 'Native destination admission failed before execution.' } : {}),
         ...(closed && receipt.kind === 'command' && Number.isInteger(receipt.exitCode) ? { exitCode: receipt.exitCode } : {}),
         ...(receipt.task ? { task: receipt.task } : {}),
         ...(closed && receipt.completedAt ? { completedAt: receipt.completedAt } : {}),
