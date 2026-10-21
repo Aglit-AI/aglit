@@ -517,7 +517,9 @@ async function release(config, target, retry, stopped, recovery = {}) {
       }
       if (git(directory, ['rev-parse', 'HEAD']) !== sha) throw Error('Frozen deployment source changed during freshness verification');
       if (stopped()) return result();
-      if (newest !== sha && affected(directory, target.package, sha, newest, target.inputs, rootScriptScope)) {
+      // A package-owned pipeline finishes its admitted frozen run. The package
+      // dispatcher retains the latest pending source for the following run.
+      if (!target.pipelinePlan && newest !== sha && affected(directory, target.package, sha, newest, target.inputs, rootScriptScope)) {
         const supersededAt = new Date().toISOString(), history = path.join(config.stateDirectory, 'superseded');
         fs.mkdirSync(history, { recursive: true, mode: 0o700 });
         const archiveName=`${target.id}-${sha}-${randomUUID()}.json`;
