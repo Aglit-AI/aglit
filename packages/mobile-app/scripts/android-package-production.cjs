@@ -45,7 +45,7 @@ function productionBaseline(track, code) {
   if (previous===code) hold('production-state');
   return previous;
 }
-async function json(response, committing=false) {
+async function json(response, committing=false, inspectingEdit=false) {
   need(response.body, 'Play response is unavailable');
   const reader=response.body.getReader(), chunks=[]; let size=0;
   try {
@@ -56,7 +56,9 @@ async function json(response, committing=false) {
     const reasons=value?.error?.details?.map(detail=>detail?.reason) || [], message=String(value?.error?.message || '');
     const holdReason=committing && response.status===400 && value?.error?.status==='FAILED_PRECONDITION' && reasons.includes('CHANGES_ALREADY_IN_REVIEW') ? 'existing-review' :
       /Changes cannot be sent for review automatically|changesNotSentForReview to true/i.test(message) ? 'console-required' : 'provider-unavailable';
-    throw Object.assign(Error('Play production continuation is held: '+holdReason+'; preserve its original edit and artifact'), {holdReason});
+    const editAbsent=inspectingEdit && response.status===404 && value?.error?.code===404 &&
+      (value.error.status==='NOT_FOUND' || Array.isArray(value.error.errors) && value.error.errors.some(error=>error?.domain==='androidpublisher' && error.reason==='editNotFound'));
+    throw Object.assign(Error('Play production continuation is held: '+holdReason+'; preserve its original edit and artifact'), {holdReason,...(editAbsent?{editAbsent:true}:{})});
   }
   return value;
 }
@@ -115,36 +117,56 @@ async function continueProduction(input) {
     fs.renameSync(temporary,file); syncDirectory(built.directory); record=updated; expected=custody.read(file);
   }
   const base='https://androidpublisher.googleapis.com/androidpublisher/v3/applications/'+app;
-  const api=async(suffix,options={})=>json(await fetch(base+suffix,{...options,headers:{Authorization:'Bearer '+accessToken,'Content-Type':'application/json','Cache-Control':'no-store'},redirect:'error',credentials:'omit',cache:'no-store',signal:AbortSignal.timeout(20000)}),options.method==='POST' && suffix.endsWith(':commit?changesInReviewBehavior=ERROR_IF_IN_REVIEW'));
-  const resuming=record.state==='attention' && record.reason==='existing-review';
+  const api=async(suffix,options={},inspectingEdit=false)=>json(await fetch(base+suffix,{...options,headers:{Authorization:'Bearer '+accessToken,'Content-Type':'application/json','Cache-Control':'no-store'},redirect:'error',credentials:'omit',cache:'no-store',signal:AbortSignal.timeout(20000)}),options.method==='POST' && suffix.endsWith(':commit?changesInReviewBehavior=ERROR_IF_IN_REVIEW'),inspectingEdit);
+  let resuming=record.state==='attention' && record.reason==='existing-review',rollover;
   let editPath,code;
   if(resuming){
     editPath='/edits/'+record.editId;code=record.versionCode;
     const validEdit=async()=>{
-      const edit=await api(editPath),expiry=edit?.expiryTimeSeconds;
-      need(edit?.id===record.editId && typeof expiry==='string' && /^[1-9][0-9]{0,15}$/.test(expiry) && Number.isSafeInteger(Number(expiry)) && Number(expiry)>Math.floor(Date.now()/1000)+30,
-        'Original Play edit is expired or unavailable; preserve its original checkpoint');
+      let edit;try{edit=await api(editPath,{},true);}catch(error){if(error.editAbsent===true)return false;throw error;}
+      const expiry=edit?.expiryTimeSeconds;
+      need(edit?.id===record.editId && typeof expiry==='string' && /^[1-9][0-9]{0,15}$/.test(expiry) && Number.isSafeInteger(Number(expiry)),
+        'Original Play edit identity or expiry is unavailable; preserve its original checkpoint');
+      const now=Math.floor(Date.now()/1000);
+      if(Number(expiry)<=now)return false;
+      need(Number(expiry)>now+30,'Original Play edit is near expiry; preserve it until a fresh recheck');
+      return true;
     };
     // ERROR_IF_IN_REVIEW leaves this edit valid. A Console change or another
     // committed edit invalidates it, protecting the retained production baseline.
     // Read failures leave the known no-commit checkpoint untouched for a recheck.
-    await validEdit();
-    need(bundleCode(await api(editPath+'/bundles'),built.sha256)===code && exactTrack(await api(editPath+'/tracks/internal'),'internal',code),
-      'Original Play internal artifact differs; preserve its original edit');
-    const production=await api(editPath+'/tracks/production');
-    need(exactTrack(production,'production',code) && production.releases.length===1 && production.releases[0].versionCodes.length===1,
-      'Original Play production edit differs; preserve its retained baseline');
-    await verify();await validEdit();
+    if(await validEdit()){
+      need(bundleCode(await api(editPath+'/bundles'),built.sha256)===code && exactTrack(await api(editPath+'/tracks/internal'),'internal',code),
+        'Original Play internal artifact differs; preserve its original edit');
+      const production=await api(editPath+'/tracks/production');
+      need(exactTrack(production,'production',code) && production.releases.length===1 && production.releases[0].versionCodes.length===1,
+        'Original Play production edit differs; preserve its retained baseline');
+      await verify();need(await validEdit(),'Original Play edit expired during inspection; recheck its original checkpoint');
+    }else{
+      // Only the confirmed no-commit existing-review outcome reaches here.
+      // Archive it before creating a durable, non-replayable replacement intent.
+      await verify();
+      const archive=path.join(built.directory,'.aglit-android-review-hold-'+expected.sha256+'.json');
+      try{exclusive(archive,expected.bytes);}catch(error){if(error.code!=='EEXIST')throw error;}
+      need(custody.read(archive)?.bytes.equals(expected.bytes),'Original Play review hold archive differs');
+      rollover={editId:record.editId,versionCode:code,productionVersionCode:record.productionVersionCode};
+      save({state:'creating-edit',editId:null,reason:null});
+      resuming=false;
+    }
   }
   try {
     if(!resuming){
       const edit=await api('/edits',{method:'POST',body:'{}'});
       need(typeof edit?.id==='string' && /^[A-Za-z0-9_-]{1,200}$/.test(edit.id),'Play edit identity is unavailable');
+      need(!rollover || edit.id!==rollover.editId,'Replacement Play edit did not receive a new identity');
       save({state:'inspecting',editId:edit.id});
       editPath='/edits/'+edit.id;code=bundleCode(await api(editPath+'/bundles'),built.sha256);
+      need(!rollover || code===rollover.versionCode,'Replacement Play edit differs from the retained version code');
       need(exactTrack(await api(editPath+'/tracks/internal'),'internal',code),'Exact uploaded AAB is not in the completed internal track');
       // A later external commit or Console change invalidates this edit.
       const previous=productionBaseline(await api(editPath+'/tracks/production'),code);
+      need(!rollover || rollover.productionVersionCode===null || previous!==null && Number(previous)>=Number(rollover.productionVersionCode),
+        'Play production baseline regressed; preserve the retained review hold');
       await verify(); save({state:'assigning-track',versionCode:code,productionVersionCode:previous});
       await api(editPath+'/tracks/production',{method:'PUT',body:JSON.stringify({releases:[{name:'v'+built.version+' ('+code+')',status:'completed',versionCodes:[code]}]})});
       const production=await api(editPath+'/tracks/production');
