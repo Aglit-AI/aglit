@@ -256,7 +256,7 @@ export interface GeneratedPublicApiRoutes {
   };
   '/pipeline/runner': {
     input: components['schemas']['PipelineRunnerRequest'];
-    output: Record<string, unknown>;
+    output: components['schemas']['PipelineRetentionInputs'] | Record<string, unknown>;
   };
   '/pipeline/runner/connection': {
     input: {

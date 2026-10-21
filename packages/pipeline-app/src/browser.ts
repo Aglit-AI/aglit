@@ -161,7 +161,7 @@ export function pipelineBrowser(pageRoutes: PipelinePageRoute[], management: typ
     card.setAttribute('aria-label', 'Windows Desktop native build');
     append(card, element('small', 'Selected source', 'muted'), element('code', windowsBuildSource?.headSha || 'Unavailable'));
     if (job) {
-      append(card, element('p', 'Job ' + job.id), element('small', 'Job source ' + job.sha, 'muted'), element('small', 'Observed state: ' + job.state + ' · ' + date(job.updatedAt), 'muted'));
+      append(card, element('p', 'Job ' + job.id), element('small', 'Job source ' + job.sha, 'muted'), element('small', 'Observed state: ' + job.state + ' · ' + date(new Date(job.updatedAt).toISOString()), 'muted'));
       if (job.blockingReason) append(card, element('p', job.blockingReason));
       if (job.error) append(card, element('p', job.error.slice(0, 500)));
     }
