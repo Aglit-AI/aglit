@@ -26,7 +26,9 @@
     "src/package-cd-report.cjs",
     "src/package-cd-report.d.cts",
     "src/original-*-launch-context.cjs",
-    "src/original-*-launch-context.d.cts"
+    "src/original-*-launch-context.d.cts",
+    "src/original-windows-launch-readiness.cjs",
+    "src/original-windows-launch-readiness.d.cts"
   ],
   "scripts": {
     "build:managed-workspaces": "node scripts/workspaces.cjs build",
@@ -145,6 +147,11 @@
       "types": "./src/pipeline-controller-custody.d.cts",
       "import": "./src/pipeline-controller-custody.cjs",
       "require": "./src/pipeline-controller-custody.cjs"
+    },
+    "./original-windows-readiness": {
+      "types": "./src/original-windows-launch-readiness.d.cts",
+      "import": "./src/original-windows-launch-readiness.cjs",
+      "require": "./src/original-windows-launch-readiness.cjs"
     }
   },
   "dependencies": {
