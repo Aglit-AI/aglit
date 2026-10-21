@@ -1,0 +1,78 @@
+# Normal Mac package outputs
+
+Desktop and Host builds reserve their output paths before allocating payloads.
+New Mac builds use the original Pipeline runner configuration's artifact root
+(`artifactDirectory`, then `buildDirectory`, then its state artifact directory),
+or `~/.aglit-ai/purgeable-artifacts` when that configuration is absent. PackageCD's
+capacity-only storage override does not select the payload root.
+
+Payloads live under `native-packages/github-build-<original output identity>`.
+Original allocations, receipt selection, logs, timings, native witnesses, reader
+uses and retirement journals remain in private package operation capsules under
+`~/.aglit-ai/release-artifacts/.package-operations-<package>`.
+Existing output paths are not moved or adopted into the new protocol.
+
+After the original build command and every recorded heavy/finite process group
+close, the original operation becomes terminal. Before allocation, the Pipeline
+customer publisher creates the same original reservation as package commands.
+It registers its prepared reader under the output admission lock before finishing
+the build, preserving the gap before inspection or upload. The GitHub publisher
+consumes an explicit saved native build; its cloning and independent inspection
+readers register the actual input scope. Ordinary readers require a completed
+build. Reader scopes close only after
+the actual synchronous or awaited input work closes. Independent Pipeline
+customer reconciliation registers its own input scope as well as initial upload.
+
+V2 reader records bind the actual reader source root/revision and held helper and
+consumer digests. Committed blobs and native process/source timing qualify that
+history; the producer revision is not substituted for the reader revision.
+Git-less or staged tooling can still read under a registered protected scope.
+Its unavailable historical qualification defers retirement. Closed records can
+use exact recorded Git blobs and reviewed helper compatibility after source
+advancement; a missing original source checkout is not itself a live reader.
+Explicitly reviewed v1 consumer digests have closed-scope compatibility. Active,
+missing, malformed or unknown-version/source records remain protected.
+
+Finishing an original Mac build attempts an immediate native component seal
+under the output lock. A later collector requires that original witness; it
+does not recreate missing initial membership. Collection runs through the
+supported heavy wrapper in explicit nonallocating maintenance mode, including
+below the build reserve, without force-releasing another owner's lease. A busy wrapper,
+unknown native custody or incomplete reader adoption preserves the output and
+does not turn a completed build or upload into a retry.
+
+The collector preserves the newest complete usable package, exact current and
+queued inputs, selected publication and installer inputs, paused work, registered
+readers, and actual delta or incremental bases. Artifact files are independent
+components, so retaining a delta ZIP does not itself retain an unrelated DMG or
+raw App. Native directory custody is still required for any tree retirement.
+Warm dependency, CAS and Nx caches, source, Git history, user data, logs and audit
+records are outside this payload retirement scope.
+
+Before each component commit the collector repeats typed reference projection
+and verifies its unchanged controls while holding that output's admission lock.
+Each projection admits at most 2,048 controls within 16 MiB and 30 seconds. The
+authoritative Pipeline current/queued input graph must also be available; an old
+backend or incomplete graph defers collection rather than treating a bounded
+UI snapshot as the complete queue.
+The native helper independently rechecks original volume/inode/birth/metadata,
+full file digests, native process/cwd/open/mapped references, the original global
+lease and exact maintenance ancestry. It claims only the original component and
+records durable per-member unlink intent and completion. Unknown, legacy or
+unadopted current readers defer retirement. Old audit receipts are provenance;
+current selectors and unresolved operations provide active references.
+
+Each invocation visits up to eight original output capsules. Its private cursor
+wraps and advances across completed, selected and deferred capsules. A separate
+65,536-entry metadata bound protects inspection; there is no payload slot quota
+that requires deleting a valid delta base. Completed control records remain
+preserved rather than being counted as retained payload slots.
+
+The recorded group checks do not prove historical descendant genealogy.
+Escaped descendants, interrupted initial custody, unknown selectors, unsupported
+volumes and frozen old producer versions remain explicit adoption or recovery
+work. This source change does not hot-edit frozen builds or establish production
+adoption by itself. Host descriptor, configured producer and stored admission
+readers keep an explicit deferral until original output read admission spans
+descriptor/base reads through durable reference publication. Windows keeps its
+existing output lifecycle.

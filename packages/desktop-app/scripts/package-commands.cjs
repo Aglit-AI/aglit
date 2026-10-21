@@ -44,17 +44,17 @@ async function main() {
     const operation = await receiptCustody.begin({ packageName: 'desktop-app', platform, sourceRoot: root, source, version, stateFile: state });
     try {
       await nativeAdmission?.verify();
-      const directory = require('../../../scripts/deploy/build-github-package.cjs').build('desktop-app', platform, windowsSigningPolicy, operation.reservation);
+      const directory = await require('../../../scripts/deploy/build-github-package.cjs').build('desktop-app', platform, windowsSigningPolicy, operation.reservation);
       const value = { source, version, platform, directory, continuous, windowsSigningPolicy, assets: await assets(directory, version) };
       await operation.publish(value);
       if (nativeAdmission) {
         await nativeAdmission.verify();
         require('../../../scripts/deploy/package-cd-windows-native-input.cjs').sealBuild({sourceRoot:root,source,packageName:'desktop-app',buildReceiptPath:state,identity:nativeAdmission.identity});
       }
-      operation.finish(true);
+      await operation.finish(true);
       console.log(`Built desktop-app ${value.version}: ${directory}`);
     } catch (error) {
-      try { operation.finish(false); } catch { /* Preserve the original capsule and failure. */ }
+      try { await operation.finish(false); } catch { /* Preserve the original capsule and failure. */ }
       throw error;
     }
     return;

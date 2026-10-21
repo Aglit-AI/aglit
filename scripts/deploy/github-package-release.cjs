@@ -19,6 +19,7 @@ let nativeWriteAdmission = null;
 let failurePhase = 'arguments';
 const failureContexts = new WeakMap();
 const failurePhases = new Set(['arguments','source-admission','repository-admission','staging','candidate-read','candidate-download','candidate-metadata','inspection-source','inspection','publication','platform-pointer']);
+// Keep historical failure-operation values stable for diagnostic compatibility.
 const failureOperations = new Set(['unknown','git-status','git-revision','git-source','git-other','github-compare','github-contents','github-blob','github-ref','github-graphql','github-release-lookup','github-api','github-download','github-release-view','github-release-create','github-release-edit','github-release-upload','github-workflow','github-other','inspector','json-api','json-manifest','json-history','json-release','json-receipt','json-pointer']);
 const failureCodes = new Set(['ENOENT','EACCES','EPERM','ETIMEDOUT','ENOBUFS','ENOMEM','ECONNRESET','ECONNREFUSED','EAI_AGAIN','ENOTFOUND','EPIPE','ERR_CHILD_PROCESS_STDIO_MAXBUFFER','ABORT_ERR']);
 const failureSignals = new Set(['SIGTERM','SIGKILL','SIGABRT','SIGINT','SIGHUP','SIGPIPE']);
@@ -33,7 +34,7 @@ function commandOperation(program,args) {
     return 'github-api';
   }
   if(args[0]==='release')return new Map([['download','github-download'],['view','github-release-view'],['create','github-release-create'],['edit','github-release-edit'],['upload','github-release-upload']]).get(args[1])??'github-other';
-  return args[0]==='workflow'?'github-workflow':'github-other';
+  return 'github-other';
   } catch { return 'unknown'; }
 }
 function failureDetails(error,operation,details=error) {
@@ -235,7 +236,7 @@ function sourceInspectionInput(source,platform) {
   need(Buffer.byteLength(input)<=16*1024**2,'source-lock-proof');
   return input;
 }
-function inspect(directory, packageName, platform, version, source, policy='signed') {
+function inspectOriginal(directory, packageName, platform, version, source, policy='signed') {
   const unsigned = windowsSigningPolicy(packageName,platform,policy) === 'unsigned-user-accepted';
   // The inspector and its native subprocesses receive no GitHub/signing tokens.
   const env = Object.fromEntries(['PATH', 'SystemRoot', 'ProgramFiles', 'TEMP', 'TMP', 'TMPDIR', 'LANG', 'LC_ALL', 'AGLIT_NATIVE_ELICITATION_TYPESCRIPT'].filter(k => process.env[k] !== undefined).map(k => [k, process.env[k]]));
@@ -259,6 +260,13 @@ function inspect(directory, packageName, platform, version, source, policy='sign
   need((receipt.windowsSigningPolicy === 'unsigned-user-accepted') === unsigned, 'windows-signing-policy');
   need(receipt.kind === 'aglit-github-release-v1' && receipt.package === packageName && receipt.platform === platform && receipt.sourceCommit === source && receipt.version === version && JSON.stringify(receipt.assets.map(a => a.name)) === JSON.stringify(assetNames(version, platform, packageName)), 'closed-inspection-receipt');
   return receipt;
+}
+function inspect(directory, packageName, platform, version, source, policy='signed') {
+  const inspectInput = () => inspectOriginal(directory,packageName,platform,version,source,policy);
+  if (process.platform === 'darwin' && platform === 'mac' && typeof directory === 'string' && path.isAbsolute(directory) && fs.existsSync(path.join(path.dirname(directory),'allocation-owner.json'))) {
+    return require('./package-output-use.cjs').withReadSync(directory,'github-existing-publication-input',inspectInput);
+  }
+  return inspectInput();
 }
 function immutableFile(file) {
   const st = fs.lstatSync(file);
