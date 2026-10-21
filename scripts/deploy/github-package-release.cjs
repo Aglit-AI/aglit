@@ -347,7 +347,7 @@ function publishPlatformPointer(repo,receipt,directory,beforePromotion=()=>{}) {
     need(current?.body===previous.release.body && candidateSnapshot(current)===candidateSnapshot(previous.release),'platform-pointer-changed');
   }
   const bytes=JSON.stringify(receipt)+'\n';
-  const file=path.join(fs.mkdtempSync(path.join(directory,'platform-pointer-')),name);
+  const file=path.join(fs.mkdtempSync(path.join(path.dirname(directory),'platform-pointer-')),name);
   fs.writeFileSync(file,bytes,{flag:'wx',mode:0o400});
   if(advancing)beforePromotion();
   if(previous){
