@@ -671,6 +671,9 @@ function createDevicePipelineService(options = {}) {
   }
   return {
     registerRepository,tick,
+    getCommittedPhysicalHostOwner:()=>readOnly(()=>external().getCommittedPhysicalHostOwner()),
+    commitPhysicalHostOwnerCertificate:input=>readOnly(()=>external().commitPhysicalHostOwnerCertificate(input)),
+    exchangeHostPipeline:(input,owner,revalidate)=>readOnly(()=>external().exchangeHostPipeline(input,owner,revalidate)),
     getNativeSupervisorCustody:()=>readOnly(()=>nativeSupervisorCustody()),
     getLegacyAdoptionDefinitions:(id,bindings)=>readOnly(()=>legacyDefinitions(id,bindings)),
     applyLegacyAdoption:input=>exclusive(()=>applyLegacyAdoption(input)),

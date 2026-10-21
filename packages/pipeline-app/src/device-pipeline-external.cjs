@@ -3,6 +3,7 @@
 // never registers an autonomous repository or interprets a remote shell string.
 const fs=require('node:fs'),path=require('node:path'),crypto=require('node:crypto');
 const {spawn}=require('node:child_process');
+const {createHostPipelineQueue}=require('./device-pipeline-host-queue.cjs');
 const uuid=/^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/;
 const hex=/^[a-f0-9]{64}$/,device=/^[a-f0-9]{16}$/;
 const sha=value=>crypto.createHash('sha256').update(value).digest('hex');
@@ -26,7 +27,9 @@ function createExternalNodeService(deps,options){
     value=value||{};closed(value,['AGLIT_PACKAGE_CD_SOURCE_COMMIT','AGLIT_PACKAGE_CD_STATE_DIRECTORY','AGLIT_PACKAGE_CD_NATIVE_BUILD_INPUT']);
     if(Object.values(value).some(item=>typeof item!=='string'||item.length>65536||item.includes('\0'))||value.AGLIT_PACKAGE_CD_SOURCE_COMMIT&&value.AGLIT_PACKAGE_CD_SOURCE_COMMIT!==sourceCommit||value.AGLIT_PACKAGE_CD_STATE_DIRECTORY&&!path.isAbsolute(value.AGLIT_PACKAGE_CD_STATE_DIRECTORY))throw Error('Native target execution context differs');return value;
   }
+  const hostQueue=createHostPipelineQueue({getCertificate:()=>{init();return index.physicalHostCertificate||null;},setCertificate:value=>{index.physicalHostCertificate=value;save();},authorization,saveRow,readRow,active:()=>{init();return [...index.active];},finish:id=>{index.active=index.active.filter(value=>value!==id);save();}},options);
   async function observe(row){
+    if(row.hostExecution)return;
     if(!['running','interrupted'].includes(row.status)||!row.attemptDirectory)return;
     if(row.kind==='agent'){
       if(!row.task||!options.agentAdapter){row.status='interrupted';row.reason='Original target agent admission remains unconfirmed';saveRow(row);return;}
@@ -101,6 +104,11 @@ function createExternalNodeService(deps,options){
       if(input.kind==='agent'&&!options.agentAdapter){row.status='waiting';row.reason='Canonical target employee agent runtime unavailable';row.closureConfirmed=true;row.notBefore=Date.now()+30000;saveRow(row);return publicReceipt(row);}
       handle=options.externalAdmissionPolicy?await options.externalAdmissionPolicy({authorization:copy(grant),request:copy(input),verified:copy(verified),packagePath:definition.packagePath,node:copy(node)}):null;
       if(!handle?.allowed||typeof handle.close!=='function'){row.status='waiting';row.reason=handle?.reason||'Original target native custody has not been transferred';row.closureConfirmed=true;row.notBefore=Date.now()+30000;saveRow(row);return publicReceipt(row);}
+      if(handle.physicalHostOwner){
+        if(input.kind!=='command')throw Error('Physical host delegation accepts frozen package commands only');
+        try{hostQueue.enqueue(row,handle.physicalHostOwner);}finally{handle.close();}
+        return publicReceipt(row);
+      }
       held.set(row.id,handle);
       const cache=deps.cacheRoot({id:'external-'+sha(grant.id).slice(0,32),config:definition.config});
       const cacheDirectory=node.branch?path.join(cache,'branches',node.branch):cache;
@@ -130,7 +138,7 @@ function createExternalNodeService(deps,options){
     }
   }
   async function getExternalNodeReceipt(id,verified){const row=readRow(id),grant=authorization(row.authorizationId,true);if(!verified?.authorizationId)throw Error('Exact native authorization selector required');verify(grant,verified,verified.authorizationId);await observe(row);return publicReceipt(row);}
-  async function getExternalNodeLog(id,verified){const receipt=await getExternalNodeReceipt(id,verified),row=readRow(id),snapshot=row.attemptDirectory?deps.read(path.join(row.attemptDirectory,'log.json'),null):null;
+  async function getExternalNodeLog(id,verified){const receipt=await getExternalNodeReceipt(id,verified),row=readRow(id),snapshot=row.hostLog||(row.attemptDirectory?deps.read(path.join(row.attemptDirectory,'log.json'),null):null);
     return snapshot?{...snapshot,available:true}:{available:false,chunks:[],complete:false,truncated:false};}
   async function tick(){init();for(const id of [...index.active]){const row=readRow(id);await observe(row);
     if(row.status==='preparing'&&!row.preparationStartedAt||row.status==='waiting'&&row.closureConfirmed===true&&(!row.notBefore||Date.now()>=row.notBefore)){
@@ -142,6 +150,6 @@ function createExternalNodeService(deps,options){
   function close(){// Native commands and uncertain rows survive an API generation.
     for(const [id,handle] of held){const row=readRow(id);if(row.closureConfirmed===true){handle.close();held.delete(id);}}
   }
-  return {setNativeBinding,getNativeBinding,createNativeAuthorization,revokeNativeAuthorization,getNativeAuthorization:id=>copy(authorization(id,true)),admitExternalNode,getExternalNodeReceipt,getExternalNodeLog,tick,close};
+  return {...hostQueue,setNativeBinding,getNativeBinding,createNativeAuthorization,revokeNativeAuthorization,getNativeAuthorization:id=>copy(authorization(id,true)),admitExternalNode,getExternalNodeReceipt,getExternalNodeLog,tick,close};
 }
 module.exports={createExternalNodeService};

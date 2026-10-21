@@ -18,9 +18,17 @@ export type NativePipelineRequest={authorizationId:string;pipelineId:string;runI
 export type NativePipelineReceipt=NativePipelineRequest & {id:string;sourceDeviceId:string;targetDeviceId:string;status:'preparing'|'running'|'waiting'|'succeeded'|'failed'|'interrupted';createdAt:string;startedAt?:string;completedAt?:string;exitCode?:number;closureConfirmed?:boolean;executionStarted?:boolean;reason?:string;task?:PipelineTaskReference};
 export type NativePipelineAdmissionContext={authorization:NativePipelineAuthorization;request:NativePipelineRequest;verified:NativePipelinePeer;packagePath:string;node:PipelineNode};
 export type LegacyAdoptionReceipt={version:1;repositoryId:string;planSha256:string;snapshotSha256:string;remoteEvidenceSha256:string;configurationSha256:string;gateEvidenceSha256:string;pipelineIds:string[];committedAt:string};
+export type PhysicalHostPipelineOwner={deviceId:string;hostBinding:string;vmId:string;runtimeSid:string;publicKeyFingerprint:string;enrollmentSha256:string};
+export type PhysicalHostPipelineCommand={receiptId:string;admissionSha256:string;authorization:NativePipelineAuthorization;admission:NativePipelineRequest & {kind:'command';command:string;scriptSha256:string}};
+export type PhysicalHostPipelineExchangeInput={version:1;owner:PhysicalHostPipelineOwner;leaseId:string} & ({action:'poll'}|{action:'claim';receiptId:string;admissionSha256:string}|{action:'observe';receiptId:string;admissionSha256:string;receipt:NativePipelineReceipt;log:PipelineLogSnapshot});
+export type PhysicalHostPipelineExchangeResult={version:1;leaseId:string} & ({action:'poll';command:PhysicalHostPipelineCommand|null}|{action:'claim'|'observe';receiptId:string;admissionSha256:string;accepted:boolean});
+export type PhysicalHostPipelineCertificate={version:1;owner:PhysicalHostPipelineOwner;certificateSha256:string;committedAt:string};
 export type DevicePipelineServiceOptions = {
   stateRoot?:string;
-  externalAdmissionPolicy?:(context:NativePipelineAdmissionContext)=>Promise<{allowed:boolean;reason?:string;close?:()=>void;revalidate?:()=>Promise<boolean>|boolean;nativeEnvironment?:Record<string,string>}>|{allowed:boolean;reason?:string;close?:()=>void;revalidate?:()=>Promise<boolean>|boolean;nativeEnvironment?:Record<string,string>};
+  hostProtocol?:{parseInput(input:unknown):PhysicalHostPipelineExchangeInput;parseOwner(input:unknown):PhysicalHostPipelineOwner;parseObservation(input:unknown,command:PhysicalHostPipelineCommand):{receipt:NativePipelineReceipt;log:PipelineLogSnapshot}};
+  physicalHostCertificateVerifier?:(input:unknown)=>Promise<{verified:true;owner:PhysicalHostPipelineOwner;certificateSha256:string}>;
+
+  externalAdmissionPolicy?:(context:NativePipelineAdmissionContext)=>Promise<{allowed:boolean;reason?:string;close?:()=>void;revalidate?:()=>Promise<boolean>|boolean;nativeEnvironment?:Record<string,string>;physicalHostOwner?:PhysicalHostPipelineOwner}>|{allowed:boolean;reason?:string;close?:()=>void;revalidate?:()=>Promise<boolean>|boolean;nativeEnvironment?:Record<string,string>;physicalHostOwner?:PhysicalHostPipelineOwner};
   legacyLogReader?:(reference:{pipelineId:string;runId:string;attemptId:string;targetId:string})=>Promise<unknown|null>;
   onError?:(error:unknown)=>void;
   nodeEnvironment?:(input:{pipeline:DevicePipeline;run:DevicePipelineRun;node:PipelineNode})=>Promise<Partial<Record<'AGLIT_PACKAGE_CD_SOURCE_COMMIT'|'AGLIT_PACKAGE_CD_STATE_DIRECTORY'|'AGLIT_PACKAGE_CD_NATIVE_BUILD_INPUT',string>>>|Partial<Record<'AGLIT_PACKAGE_CD_SOURCE_COMMIT'|'AGLIT_PACKAGE_CD_STATE_DIRECTORY'|'AGLIT_PACKAGE_CD_NATIVE_BUILD_INPUT',string>>;
@@ -30,6 +38,11 @@ export type DevicePipelineServiceOptions = {
   executionAdapter?:{start(input:PipelineNodeContext & {repository:DevicePipelineRepository;admissionKey:string}):Promise<unknown>;poll(reference:unknown):Promise<{status:string;closureConfirmed?:boolean;completedAt?:string;exitCode?:number;task?:PipelineTaskReference;error?:string;logSnapshot?:PipelineLogSnapshot}>};
 };
 export interface DevicePipelineService {
+  getCommittedPhysicalHostOwner():Promise<PhysicalHostPipelineOwner|null>;
+  /** Internal guarded handoff only. No owner or machine remote route admits this. */
+  commitPhysicalHostOwnerCertificate(input:unknown):Promise<PhysicalHostPipelineCertificate>;
+  exchangeHostPipeline(input:PhysicalHostPipelineExchangeInput,verifiedCanonicalOwner:PhysicalHostPipelineOwner,revalidate:()=>Promise<boolean>):Promise<PhysicalHostPipelineExchangeResult>;
+
   setNativeBinding(input:NativePipelineBinding):Promise<NativePipelineBinding>;
   getNativeBinding(sourcePipelineId:string,platform:'darwin'|'win32'|'linux'):Promise<NativePipelineBinding|null>;
   revokeNativeAuthorization(id:string):Promise<NativePipelineAuthorization>;
