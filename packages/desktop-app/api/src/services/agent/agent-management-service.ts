@@ -34,7 +34,6 @@ import {
   DEFAULT_TTS_PROVIDER,
   DEFAULT_TTS_VOICE,
   getToolSchema,
-  isFinalizationTool,
   JSONRPCResponse,
   normalizeProviderInput,
   createToolPresentation,
@@ -4503,26 +4502,13 @@ export class AgentManagementService {
         args?.resume_inactive_session === true &&
         args?.session_id === requestSessionId;
 
-      // Check if tool is in agent's static configuration (bypass for root-agent and respond_to_user tool)
-      const hasStaticAccess =
-        toolListIncludesIdentifier(agenttoolIds, stableId) ||
-        toolListIncludesIdentifier(sessionToolIds, stableId) ||
-        hasApprovedParentCustomTool ||
-        isUserComposerQueueTransport ||
-        agentId === ROOT_AGENT_ID ||
-        isFinalizationTool(stableId);
-
-      if (!hasStaticAccess) {
-        const errorResponse = {
-          jsonrpc: '2.0',
-          id: req.body.id || null,
-          error: {
-            code: -32003,
-            message: `Agent ${agentId} does not have access to tool: ${toolName} (stable ID: ${stableId})`,
-            data: { availableTools: agenttoolIds },
-          },
-        };
-        res.status(403).json(errorResponse);
+      // The configured tool list is a model-discovery preference. Any registered
+      // active tool is callable after the same authenticated agent/session admission.
+      // Resource scope, generated inputs, action restrictions and approvals below
+      // remain authoritative; retired execution never re-enters a legacy provider.
+      if (getToolSchema(stableId)?.isRetired) {
+        res.status(410).json({ jsonrpc: '2.0', id: req.body.id || null,
+          error: { code: -32003, message: `Tool is retired: ${stableId}` } });
         return;
       }
 
@@ -5028,16 +5014,8 @@ export class AgentManagementService {
           });
           const latestPendingApproval = sortedPendingApprovals[0];
 
-          // If previous retries left multiple unresolved approvals, keep only the latest
-          // to avoid permanently blocking the session with stale pending entries.
-          if (sortedPendingApprovals.length > 1) {
-            for (const staleApproval of sortedPendingApprovals.slice(1)) {
-              this.toolApprovalService.resolvePendingApproval(staleApproval.id, {
-                status: 'rejected',
-                message: 'Superseded by a newer pending approval.',
-              });
-            }
-          }
+          // An unrelated tool call cannot decide older approvals. Reconciliation
+          // retains their original evidence; only the normal decision path may resolve them.
           const pendingApprovalId = latestPendingApproval?.id ?? null;
           const pendingApprovalLabel =
             latestPendingApproval?.presentation?.displayName ||
@@ -9722,12 +9700,20 @@ export class AgentManagementService {
       };
       delete (mergedMetadata as Record<string, unknown>).pendingApproval;
       delete (mergedMetadata as Record<string, unknown>).isPendingApproval;
-      delete (mergedMetadata as Record<string, unknown>).requestedAt;
-      delete (mergedMetadata as Record<string, unknown>).resolvedAt;
-      delete (mergedMetadata as Record<string, unknown>).chosenActionId;
       (mergedMetadata as Record<string, unknown>).status = resultForStorage?.isError
         ? 'error'
         : 'completed';
+
+      // Delivering a clarification completes this tool call, not the user's
+      // pending interaction. Keep its original decision record resolvable.
+      const pendingInteraction = this.toolApprovalService.getPendingApproval(toolUseId);
+      const retainsPendingInteraction = pendingInteraction?.status === 'pending' &&
+        pendingInteraction.agentId === agentId && pendingInteraction.sessionId === parentSessionId &&
+        pendingInteraction.toolName === toolName;
+      if (retainsPendingInteraction) {
+        Object.assign(mergedMetadata, pendingInteraction, { isExecuting: false });
+        delete (mergedMetadata as Record<string, unknown>).completedAt;
+      }
 
       const toolFileData = {
         request: sanitizeToolResponseForStorage(
@@ -9736,7 +9722,9 @@ export class AgentManagementService {
             arguments: argsForStorage,
           }
         ),
-        response: resultForStorage,
+        response: retainsPendingInteraction
+          ? { ...resultForStorage, status: 'pending_approval', approvalRequired: true }
+          : resultForStorage,
         isError: resultForStorage?.isError || false,
         timestamp: timestampIso,
         metadata: mergedMetadata,
@@ -9763,7 +9751,7 @@ export class AgentManagementService {
         persistedResponse?.status === 'pending_approval' ||
         responseMetaResult?.status === 'pending_approval' ||
         responseMeta?.approvalStatus === 'pending';
-      if (pendingApprovalPersisted) {
+      if (pendingApprovalPersisted && !(retainsPendingInteraction && pendingInteraction.pausedType === 'manual')) {
         const metadataRecord = mergedMetadata as Record<string, unknown>;
         const presentationRecord =
           metadataRecord.presentation && typeof metadataRecord.presentation === 'object'

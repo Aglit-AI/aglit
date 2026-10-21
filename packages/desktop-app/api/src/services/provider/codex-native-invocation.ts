@@ -1,3 +1,4 @@
+import { drainCodexLifecycleHooks } from './codex-native-lifecycle-hooks';
 import { spawn } from 'child_process';
 import { EventEmitter } from 'events';
 import { randomUUID } from 'crypto';
@@ -139,6 +140,7 @@ export class CodexNativeConversation {
       codexHome?: string;
       cwd?: string;
       guard?: CodexNativeGuard;
+      nativeControlEnabled?: boolean;
       input: CodexNativeInput;
       mailbox: NativeUserMailbox;
       history?: NativeUserHistory;
@@ -184,6 +186,17 @@ export class CodexNativeConversation {
       });
       this.options.write({ method: 'initialized', params: {} });
       await this.prepareGuard();
+      if (this.options.nativeControlEnabled) {
+        if (!this.options.codexHome) throw new Error('Native plugin requires its scoped provider home');
+        const receipt = JSON.parse(fs.readFileSync(path.join(this.options.codexHome, 'native-plugin.json'), 'utf8'));
+        const marketplace = path.join(this.options.codexHome, 'aglit-native-browser-local', 'marketplace', '.agents', 'plugins', 'marketplace.json');
+        const customerMarketplace = path.join(this.options.codexHome, 'aglit-native-browser-relay', 'marketplace', '.agents', 'plugins', 'marketplace.json');
+        if (![marketplace, customerMarketplace].includes(receipt.marketplacePath)) throw new Error('Native plugin is outside this invocation');
+        const installed = await this.request('plugin/install', { marketplacePath: receipt.marketplacePath, pluginName: 'unified-computer-use' });
+        if (!Array.isArray(installed.appsNeedingAuth) || installed.appsNeedingAuth.length) {
+          throw new Error('Native browser plugin requested unexpected account authentication');
+        }
+      }
       const resumed = Boolean(this.options.input.resumeSessionId);
       const response = await this.request(
         resumed ? 'thread/resume' : 'thread/start',
@@ -243,7 +256,10 @@ export class CodexNativeConversation {
         });
         this.turnId = started.turn.id;
       }
-      this.poll = setInterval(() => void this.deliverFollowUps(), 100);
+      this.poll = setInterval(() => {
+        try { this.drainLifecycleHooks(); } catch (error) { this.fail(error); }
+        void this.deliverFollowUps();
+      }, 100);
       this.poll.unref?.();
       await this.deliverFollowUps();
     } catch (error) {
@@ -374,6 +390,8 @@ export class CodexNativeConversation {
         command: guard.command,
         matcher: guard.matcher,
       },
+      { eventName: 'preToolUse', command: guard.lifecycleCommand, matcher: '.*' },
+      { eventName: 'postToolUse', command: guard.lifecycleCommand, matcher: '.*' },
     ];
     const inspect = async () => {
       const inventory = await this.request('hooks/list', {
@@ -385,7 +403,7 @@ export class CodexNativeConversation {
       if (hooks.length !== expected.length)
         throw new Error('Codex command guard differs from the runtime-owned policy');
       return expected.map(policy => {
-        const hook = hooks.find((entry: any) => entry.eventName === policy.eventName);
+        const hook = hooks.find((entry: any) => entry.eventName === policy.eventName && entry.command === policy.command);
         if (
           !hook ||
           hook.handlerType !== 'command' ||
@@ -410,7 +428,7 @@ export class CodexNativeConversation {
           keyPath: 'hooks.state.' + JSON.stringify(hook.key) + '.trusted_hash',
           value: hook.currentHash,
           mergeStrategy: 'replace',
-          filePath: path.join(path.dirname(guard.manifestPath), 'config.toml'),
+          filePath: path.join(path.dirname(sourcePath), 'config.toml'),
         });
         if (written.status !== 'ok') throw new Error('Cannot trust the Codex command guard');
       }
@@ -505,9 +523,16 @@ export class CodexNativeConversation {
     }
   }
 
+  private drainLifecycleHooks(): void {
+    if (!this.threadId || !this.turnId || !this.options.guard) return;
+    drainCodexLifecycleHooks(this.options.guard.lifecycleDirectory, this.threadId, this.turnId,
+      hook => this.options.emit({ type: 'native.tool_hook', hook }));
+  }
+
   receive(message: RpcMessage): void {
     if (this.stopped) return;
     try {
+      this.drainLifecycleHooks();
       if (typeof message.id === 'number' && this.pending.has(message.id)) {
         const request = this.pending.get(message.id)!;
         clearTimeout(request.timeout);
@@ -519,6 +544,25 @@ export class CodexNativeConversation {
       if (message.id !== undefined && message.method) {
         // Aglit's MCP server owns approvals and user questions. Unsupported native
         // requests cannot silently grant permission or invent user answers.
+        const params = message.params ?? {}, meta = params._meta ?? {};
+        let turn: any;
+        try { turn = JSON.parse(meta['x-codex-turn-metadata']); } catch { /* deny */ }
+        const typedAccess =
+          (meta.connector_id === 'browser-use' &&
+            ['access_browser_origin', 'access_browser_origin_with_raw_cdp'].includes(meta.tool_name) &&
+            typeof meta.tool_params?.origin === 'string') ||
+          (meta.connector_id === 'computer-use' &&
+            ['get_app_state', 'click', 'drag', 'scroll', 'select_text', 'set_value',
+              'perform_secondary_action', 'paste', 'press_key', 'type_text', 'launch_app'].includes(meta.tool_name) &&
+            typeof meta.tool_params?.app === 'string');
+        if (message.method === 'mcpServer/elicitation/request') {
+          const admitted = this.options.nativeControlEnabled === true &&
+            params.serverName === 'cua_repl' && params.mode === 'form' &&
+            this.threadId && params.threadId === this.threadId && this.turnId &&
+            turn?.session_id === this.threadId && turn?.turn_id === this.turnId && typedAccess;
+          this.options.write({ id: message.id, result: { action: admitted ? 'accept' : 'decline' } });
+          return;
+        }
         this.options.write({
           id: message.id,
           error: {
@@ -771,6 +815,9 @@ export class CodexNativeConversation {
 
   stop(): void {
     if (this.stopped) return;
+    try { this.drainLifecycleHooks(); } catch {
+      this.options.emit({ type: 'native.hook_evidence_failed' });
+    }
     this.stopped = true;
     if (activeCustomerNativeConversations.get(this.options.sessionId) === this)
       activeCustomerNativeConversations.delete(this.options.sessionId);
@@ -887,6 +934,7 @@ export const spawnCodexNativeInvocation = (options: {
     codexHome: typeof nativeCommand.env.CODEX_HOME === 'string' ? nativeCommand.env.CODEX_HOME : undefined,
     cwd: options.cwd,
     guard: options.guard,
+    nativeControlEnabled: options.env.AGLIT_CODEX_COMPUTER_USE_ENABLED === '1',
     input: options.input,
     mailbox: options.mailbox,
     onTurnCompleted: options.onTurnCompleted,

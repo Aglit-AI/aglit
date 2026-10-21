@@ -40,6 +40,8 @@ export type WebRtcInputSessionBinding = {
   chatSessionId: string;
 };
 
+export type WebRtcAudioWarningKind = 'speaker' | 'microphone';
+
 export type UseWebRtcLiveStreamViewerOptions = {
   agentId?: string | null;
   appId?: string | null;
@@ -51,6 +53,8 @@ export type UseWebRtcLiveStreamViewerOptions = {
   desktopDisplayId?: number | null;
   speakerAudioEnabled?: boolean;
   viewerMicrophoneEnabled?: boolean;
+  onAudioWarning?: (kind: WebRtcAudioWarningKind, message: string | null) => void;
+  onViewerMicrophoneCaptureFailed?: () => void;
   webAuthnEnabled?: boolean;
   webAuthnGeneration?: number;
   attachWebAuthnPeer?: (peer: RTCPeerConnection) => () => void;
@@ -289,12 +293,11 @@ export const buildWebRtcViewerTargetKey = ({
     return null;
   }
 
-  // Key the viewer to the actual remote stream identity only.
+  // Key the viewer to the remote stream and its negotiated audio capabilities.
   // Browser/window metadata can settle later during bootstrap and must not
   // tear down an in-flight viewer for the same stream.
   void browserInteractionWindowId;
   void browserTabId;
-  void speakerAudioEnabled;
   void windowId;
   return [
     isDeviceScopedRemoteDesktopStream({ deviceId, sessionId, streamType })
@@ -306,6 +309,7 @@ export const buildWebRtcViewerTargetKey = ({
     streamId,
     streamType,
     desktopDisplayId != null ? String(desktopDisplayId) : '',
+    speakerAudioEnabled ? 'speaker-audio:on' : 'speaker-audio:off',
     viewerMicrophoneEnabled ? 'viewer-mic:on' : 'viewer-mic:off',
   ].join('::');
 };

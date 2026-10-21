@@ -5579,13 +5579,20 @@ if renameatx_np(AT_FDCWD, left, AT_FDCWD, right, RENAME_SWAP) != 0:
     const launcher = ['app.asar', 'app.asar.unpacked', 'app'].map(root => path.join(resources, root,
       'node_modules', '@openai', 'codex', 'bin', 'codex.js')).find(file => fs.existsSync(file));
     if (!node || !launcher) throw new Error('Candidate packaged native Codex launcher is missing.');
+    const appManifest = ['app.asar', 'app'].map(root => path.join(resources, root, 'package.json'))
+      .find(file => fs.existsSync(file));
+    const expected = appManifest
+      ? JSON.parse(fs.readFileSync(appManifest, 'utf8')).dependencies?.['@openai/codex'] : undefined;
+    if (typeof expected !== 'string' || !/^\d+\.\d+\.\d+$/.test(expected)) {
+      throw new Error('Candidate packaged Codex dependency must have an exact version pin.');
+    }
     const isolatedHome = fs.mkdtempSync(path.join(os.tmpdir(), 'aglit-native-preflight-'));
     try {
       const launch = resolveCodexNativeCommand(node, [launcher, '--version'], { ...process.env, HOME: isolatedHome, USERPROFILE: isolatedHome, CODEX_HOME: isolatedHome });
       const result = spawnSync(launch.command, launch.args, { cwd: isolatedHome,
         env: launch.env,
         encoding: 'utf8', timeout: 10_000, stdio: ['ignore', 'pipe', 'pipe'] });
-      if (result.error || result.status !== 0 || !/^codex-cli \S+\s*$/.test(result.stdout ?? '')) {
+      if (result.error || result.status !== 0 || result.stdout?.trim() !== `codex-cli ${expected}`) {
         throw new Error('Candidate packaged native Codex launch failed.');
       }
       console.log(`[DeploySupervisor] Native Codex launch prepared for ${id}; interactive acceptance is separate.`);

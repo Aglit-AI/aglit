@@ -6,7 +6,7 @@ const { execFileSync, execFile } = require('node:child_process');
 const { promisify } = require('node:util');
 const exec = promisify(execFile);
 const { DatabaseSync } = require('node:sqlite');
-const { parsePackageCdBuildRequest, parsePackageCdBuildStatus, parseRetainedFailure } = require('../src/package-cd-report.cjs');
+const { parsePackageCdBuildRequest, parsePackageCdBuildStatus, parseRetainedFailure, parsePackageCdRecoveryStatus, parsePackageCdRecoveryRequest } = require('../src/package-cd-report.cjs');
 const storage = require('./package-cd-storage.cjs');
 const {preserveClosedCommandFailure,targetForSignature}=require('./package-cd-failed-build.cjs');
 const git = (directory, args) => execFileSync('git', args, {cwd:directory,encoding:'utf8',timeout:60000,maxBuffer:8*1024*1024,stdio:['ignore','pipe','pipe'],env:{...process.env,GIT_TERMINAL_PROMPT:'0'}}).trim();
@@ -378,8 +378,16 @@ async function admitLatestCommandSuccessor({config,target,journal,signature,reco
   const observed=await observeIntegratedMaster(config,current.target);
   if (!observed || observed.sourceCommit!==packageSourceCommit || shouldStop?.()) return false;
   storage.assertCapacity(storage.configuration(target.directory,config.stateDirectory));
-  const assertRecoveryClosed=()=>{
+  const assertRecoveryClosed=(historicalRecovery,failedSource)=>{
     if(recoveryJournal.unresolved(target.id)||recoveryJournal.deferred(target.id))throw Error('Original recovery custody changed');
+    if(historicalRecovery!==undefined){
+      const status=parsePackageCdRecoveryStatus(historicalRecovery),record=recoveryJournal.get(status.requestId);
+      const request=record&&parsePackageCdRecoveryRequest(record.request_bytes);
+      if(status.status!=='completed'||status.reason!==undefined||!record||record.status!=='completed'||record.reason!==null||
+          record.request_id!==status.requestId||record.target_id!==target.id||record.completed_at!==status.completedAt||
+          !request||request.requestId!==status.requestId||request.targetId!==target.id||request.requestedAt!==status.requestedAt||
+          !/^[a-f0-9]{40}$/.test(failedSource||'')||request.sourceCommit!==failedSource)throw Error('Original completed recovery journal differs');
+    }
   };
   const failure=await preserveClosedCommandFailure({config,target:current.target,stateFile:current.stateFile,nextSource:packageSourceCommit,
     assertClosedCommandPredecessor,serialOwner,assertRecoveryClosed});

@@ -145,6 +145,7 @@ export async function admitCustomerGuestConsole(req:Request,res:Response,operati
   const sessions=new Set<string>();
   const transportSessions=new Set<string>();
   const toolResultReads=new Set<string>();
+  const completionProofReads=new Set<string>();
   let managedCustomTool: { id: string; args: Record<string, unknown> } | undefined;
   const sources:Record<string,unknown>[]=[params,req.query];
   if(req.body!==undefined){
@@ -208,8 +209,10 @@ export async function admitCustomerGuestConsole(req:Request,res:Response,operati
       throw Error('Canonical original host VM action required');
     const scopedResultRead=!!managed&&payload.params.name==='p1_system'&&
       (toolAction==='view_tool_result'||toolAction==='wait');
+    const scopedCompletionProof=!!managed&&payload.params.name==='p1_todo'&&toolAction==='mark_done';
     if(scopedResultRead&&!validateGeneratedToolInput(payload.params.name,payload.params.arguments).ok)throw Error('Canonical tool result input required');
-    aideEvidenceRead=!!managed&&payload.params.name==='p1_task'&&['get','get_run'].includes(toolAction);
+    if(scopedCompletionProof&&!validateGeneratedToolInput(payload.params.name,payload.params.arguments).ok)throw Error('Canonical tool result input required');
+    aideEvidenceRead=!!managed&&payload.params.name==='p1_task';
     if(managed&&['p1_task','p1_chat','p1_approvals'].includes(payload.params.name)){
       if(['workspaceId','workspace_id','defaultWorkspaceId','default_workspace_id','_defaultWorkspaceId','strict_workspace_scope'].some(key=>Object.prototype.hasOwnProperty.call(payload.params.arguments,key))||
          !validateGeneratedToolInput(payload.params.name,payload.params.arguments).ok)throw Error('Canonical managed tool action required');
@@ -262,6 +265,9 @@ export async function admitCustomerGuestConsole(req:Request,res:Response,operati
           // Normalize only after schema admission; neither selector grants ownership.
           if(scopedResultRead&&value===payload.params.arguments&&
              key===(toolAction==='wait'?'tool_execution_id':'toolExecutionId'))toolResultReads.add(item);
+          else if(scopedCompletionProof&&value===payload.params.arguments.proof&&key==='toolExecutionId'){
+            toolResultReads.add(item);completionProofReads.add(item);
+          }
           else if(!delegatedTeamSnapshot||transportContext)approvals.add(item);
         }
         if(['taskId','task_id','project_id','parent_task_id','clone_from'].includes(key)&&item!==undefined){
@@ -312,11 +318,28 @@ export async function admitCustomerGuestConsole(req:Request,res:Response,operati
     for(const id of toolResultReads){
       // The transport's one persisted chat remains the authority; a result selector
       // cannot choose a different chat or grant access by an execution ID alone.
-      const sessionId=[...transportSessions][0];
-      if(!managed||transportSessions.size!==1||sessions.size!==1||!sessions.has(sessionId))throw Error('Original tool result chat required');
+      const callerSessionId=[...transportSessions][0];
+      const sessionId=completionProofReads.has(id) ? callerSessionId :
+        req.body.params.arguments.sessionId ?? callerSessionId;
+      if(!managed||transportSessions.size!==1||!sessions.has(callerSessionId)||!sessions.has(sessionId)||
+          [...sessions].some(value=>value!==callerSessionId&&value!==sessionId))throw Error('Original tool result chat required');
+      if(sessionId!==callerSessionId){
+        // Only the controller-bound reviewer may read its exact producer's
+        // original receipts. A selected session/agent ID never grants that link.
+        const service=container.resolve(TaskService);
+        const reviewer=await service.resolveTaskBySessionId(callerSessionId);
+        const evidence=reviewer&&await readCustomerGuestAideEvidence({storage,task:reviewer,
+          agentId:receipt.agentId,deviceId,
+          readRoot:taskId=>service.getTaskForLifecycle(taskId),canReadRoot:canReadTask});
+        if(!evidence||evidence.sessionId!==callerSessionId||evidence.producerSessionId!==sessionId)
+          throw Error('Original tool result chat required');
+      }
       if(!isOwnedToolResult({userDataPath:storageRoot,agentId:receipt.agentId,
         sessionId,deviceId,workspaceId:managed.workspaceId,toolExecutionId:id,
-        requireUniqueMatch:req.body.params.arguments.action==='wait'}))approvals.add(id);
+        requireUniqueMatch:req.body.params.arguments.action==='wait'})){
+        if(completionProofReads.has(id))throw Error('Original completion proof required');
+        approvals.add(id);
+      }
     }
     if(['startRemoteCamera','uploadRemoteCameraFrame','stopRemoteCamera'].includes(operationId)){
       if(typeof req.body?.streamId!=='string'||!params.sessionId)throw Error('Original camera stream required');

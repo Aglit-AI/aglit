@@ -21,12 +21,12 @@ export async function assertManagedCustomToolScope(input: {
   assertCanonicalChatScope({userDataPath:input.storage.userDataPath,sessionId:input.sessionId,
     authorizedAgentId:input.agentId,authorizedDeviceId:input.deviceId,requirePersistedScope:true});
   // Resolve current code-owned configuration, including its normal inheritance.
-  // Old session tool snapshots cannot re-enable a removed managed tool.
+  // Catalog selection does not grant execution authority; current workspace identity does.
   const { AgentManagementService } = await import('../services/agent/agent-management-service');
   const agent = await container.resolve(AgentManagementService).getManagedAgentForWorkspace(
     input.workspaceId, input.agentId, { skipProviderHydration: true });
-  if (!agent || agent.id !== input.agentId || !agent.toolIds?.some(id => id === input.toolId))
-    throw Error('Current configured custom tool required');
+  if (!agent || agent.id !== input.agentId)
+    throw Error('Current managed workspace agent required');
   const tool = await container.resolve(ToolsProviderService).getTool(input.toolId);
   if (!tool || tool.id !== input.toolId || tool.name !== input.toolId || tool.providerType !== 'local')
     throw Error('Exact registered custom tool required');

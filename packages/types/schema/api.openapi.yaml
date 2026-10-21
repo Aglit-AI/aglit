@@ -4431,6 +4431,7 @@ components:
         picture:
           type: string
         toolIds:
+          description: Ordered tools visible in this agent's model catalog. Active tools remain callable subject to authentication, resource scope and approvals.
           type: array
           items:
             type: string
@@ -4842,6 +4843,7 @@ components:
         picture:
           type: string
         toolIds:
+          description: Ordered tools visible in this agent's model catalog. Active tools remain callable subject to authentication, resource scope and approvals.
           type: array
           items:
             type: string
@@ -4960,6 +4962,7 @@ components:
         picture:
           type: string
         toolIds:
+          description: Ordered tools visible in this agent's model catalog. Active tools remain callable subject to authentication, resource scope and approvals.
           type: array
           items:
             type: string
