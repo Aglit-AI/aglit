@@ -101,8 +101,8 @@ export function mountCustomerSetup(deps: {
         privateIp: destination.slice(destination.indexOf('@') + 1), assertLive, signal,
         assertConsent: async () => {
           const decision = await dialog.showMessageBox(window, { type: 'question', title: 'Set up your mini computer',
-            message: 'Install the browser and AI apps inside your mini computer?',
-            detail: 'Aglit downloads verified Google Chrome and OpenAI apps into your mini computer. Any browser extension or computer-access permissions are granted inside it. Your physical computer’s permissions stay unchanged.',
+            message: 'Install the apps and microphone support inside your mini computer?',
+            detail: 'Aglit downloads verified Google Chrome, OpenAI apps and the BlackHole 2ch microphone cable into your mini computer. BlackHole may ask for administrator approval and a restart inside it. Browser extension and computer-access permissions are also granted inside your mini computer. Your physical computer stays unchanged.',
             buttons: ['Cancel', 'Install apps'], defaultId: 0, cancelId: 0, noLink: true });
           await assertLive(); if (decision.response !== 1 || signal.aborted) throw new Error('App setup cancelled');
         } });
