@@ -49,7 +49,7 @@ function createHostPipelineQueue(deps,options){
   if(row.closureConfirmed===true){if(JSON.stringify(row.hostFinalReceipt)!==JSON.stringify(receipt))throw Error('Closed physical receipt cannot be rewritten');row.hostLog=copy(observation.log);deps.saveRow(row);return {...result,accepted:true};}
   if(row.executionStarted===true&&receipt.executionStarted===false)throw Error('Physical execution evidence cannot move backwards');
   for(const key of ['status','startedAt','completedAt','exitCode','closureConfirmed','executionStarted','reason'])if(receipt[key]!==undefined)row[key]=receipt[key];
-  row.hostLog=copy(observation.log);row.hostObservedAt=new Date().toISOString();
+  deps.retainResult(row,receipt);row.hostLog=copy(observation.log);row.hostObservedAt=new Date().toISOString();
   if(receipt.closureConfirmed===true&&['succeeded','failed'].includes(receipt.status)){row.hostFinalReceipt=copy(receipt);deps.finish(row.id);}
   deps.saveRow(row);return {...result,accepted:true};
  }

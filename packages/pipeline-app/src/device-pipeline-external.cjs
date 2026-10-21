@@ -3,6 +3,7 @@
 // never registers an autonomous repository or interprets a remote shell string.
 const fs=require('node:fs'),path=require('node:path'),crypto=require('node:crypto');
 const {spawn}=require('node:child_process');
+const {redactPipelineResult}=require('./device-pipeline-result.cjs');
 const {createHostPipelineQueue}=require('./device-pipeline-host-queue.cjs');
 const uuid=/^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/;
 const hex=/^[a-f0-9]{64}$/,device=/^[a-f0-9]{16}$/;
@@ -22,12 +23,13 @@ function createExternalNodeService(deps,options){
   function verify(grant,verified,authorizationId){
     if(!verified||['sourceDeviceId','targetDeviceId','workspaceId','sourceKeyFingerprint'].some(key=>verified[key]!==grant[key])||authorizationId&&authorizationId!==grant.id)throw Error('Native pipeline authorization binding differs');
   }
-  function publicReceipt(row){const keys=['id','authorizationId','sourceDeviceId','targetDeviceId','pipelineId','runId','sourceAttemptId','nodeKey','sourceCommit','configRevision','command','scriptSha256','instructionSha256','kind','task','status','createdAt','startedAt','completedAt','exitCode','closureConfirmed','executionStarted','reason'];return Object.fromEntries(keys.filter(key=>row[key]!==undefined).map(key=>[key,row[key]]));}
+  function publicReceipt(row){const keys=['id','authorizationId','sourceDeviceId','targetDeviceId','pipelineId','runId','sourceAttemptId','nodeKey','sourceCommit','configRevision','command','scriptSha256','instructionSha256','kind','task','result','status','createdAt','startedAt','completedAt','exitCode','closureConfirmed','executionStarted','reason'];return Object.fromEntries(keys.filter(key=>row[key]!==undefined).map(key=>[key,row[key]]));}
   function nativeEnvironment(value,sourceCommit){
     value=value||{};closed(value,['AGLIT_PACKAGE_CD_SOURCE_COMMIT','AGLIT_PACKAGE_CD_STATE_DIRECTORY','AGLIT_PACKAGE_CD_NATIVE_BUILD_INPUT','AGLIT_DEPLOY_CONFIG_ROOT','AGLIT_PIPELINE_RUNNER_CONFIG']);
     if(Object.values(value).some(item=>typeof item!=='string'||item.length>65536||item.includes('\0'))||value.AGLIT_PACKAGE_CD_SOURCE_COMMIT&&value.AGLIT_PACKAGE_CD_SOURCE_COMMIT!==sourceCommit||value.AGLIT_PACKAGE_CD_STATE_DIRECTORY&&!path.isAbsolute(value.AGLIT_PACKAGE_CD_STATE_DIRECTORY))throw Error('Native target execution context differs');return value;
   }
-  const hostQueue=createHostPipelineQueue({getCertificate:()=>{init();return index.physicalHostCertificate||null;},setCertificate:value=>{index.physicalHostCertificate=value;save();},authorization,saveRow,readRow,active:()=>{init();return [...index.active];},finish:id=>{index.active=index.active.filter(value=>value!==id);save();}},options);
+  function retainResult(row,receipt){if(receipt?.closureConfirmed!==true||!['succeeded','failed'].includes(receipt.status)||!receipt.result)return;const admitted=row.attemptDirectory?deps.read(path.join(row.attemptDirectory,'launch.json'),null):null;row.result=redactPipelineResult(receipt.result,{...process.env,...admitted?.nativeEnvironment});}
+  const hostQueue=createHostPipelineQueue({retainResult,getCertificate:()=>{init();return index.physicalHostCertificate||null;},setCertificate:value=>{index.physicalHostCertificate=value;save();},authorization,saveRow,readRow,active:()=>{init();return [...index.active];},finish:id=>{index.active=index.active.filter(value=>value!==id);save();}},options);
   async function observe(row){
     if(row.hostExecution)return;
     if(!['running','interrupted'].includes(row.status)||!row.attemptDirectory)return;
@@ -36,11 +38,13 @@ function createExternalNodeService(deps,options){
       const receipt=await options.agentAdapter.poll(copy(row.task));
       if(receipt?.task)row.task=copy(receipt.task);
       if(receipt?.log){const file=path.join(row.attemptDirectory,'log.json'),snapshot=deps.read(file,{chunks:[],complete:false,truncated:false}),text=String(receipt.log).slice(0,1000);if(snapshot.chunks.at(-1)?.text!==text){snapshot.chunks.push({sequence:(snapshot.chunks.at(-1)?.sequence||0)+1,stream:'stdout',text});if(snapshot.chunks.length>256){snapshot.chunks.shift();snapshot.truncated=true;}}snapshot.complete=receipt.closureConfirmed===true&&['succeeded','failed','cancelled','interrupted'].includes(receipt.status);deps.atomic(file,snapshot);}
+      retainResult(row,receipt);
       if(['succeeded','failed','cancelled','interrupted'].includes(receipt?.status)){row.closureConfirmed=receipt.closureConfirmed===true;row.status=row.closureConfirmed?(receipt.status==='cancelled'?'failed':receipt.status):'interrupted';row.completedAt=receipt.completedAt;if(receipt.error)row.reason=receipt.error;if(row.closureConfirmed){held.get(row.id)?.close();held.delete(row.id);index.active=index.active.filter(id=>id!==row.id);save();}}saveRow(row);return;
     }
     const receipt=deps.read(path.join(row.attemptDirectory,'receipt.json'),null);
     if(!receipt){row.status='interrupted';row.reason='Native command receipt is unavailable; original command closure remains unconfirmed';saveRow(row);return;}
     if(receipt.token!==row.token){row.status='interrupted';row.reason='Native receipt ownership differs';saveRow(row);return;}
+    retainResult(row,receipt);
     if(['succeeded','failed','waiting','interrupted'].includes(receipt.status)){
       row.closureConfirmed=receipt.closureConfirmed===true;
       row.status=row.closureConfirmed?receipt.status:'interrupted';
