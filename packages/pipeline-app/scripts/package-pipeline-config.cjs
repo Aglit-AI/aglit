@@ -5,7 +5,7 @@ const os = require('node:os');
 const {createHash} = require('node:crypto');
 const {execFileSync} = require('node:child_process');
 const {createRequire}=require('node:module');
-const {compilePipelineConfig} = require('../src/pipeline-config.cjs');
+const {compilePipelineConfig} = require('./package-pipeline-definition.cjs');
 const root = path.resolve(__dirname, '../../..');
 function yaml(directories=[]){
   for(const load of [require,...directories.map(directory=>createRequire(path.join(directory,'package.json')))]){try{if(load('yaml/package.json').version==='2.8.4')return load('yaml');}catch(error){if(error.code!=='MODULE_NOT_FOUND')throw error;}}
