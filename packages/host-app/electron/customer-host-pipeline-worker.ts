@@ -1,6 +1,3 @@
-import http from 'node:http';
-import {randomUUID} from 'node:crypto';
-import {RuntimeApiEndpoint,RUNTIME_API_ROUTE_DEFS} from '@aglit-ai/types/generated/runtime-api-types';
 import type {CustomerHostProductConnection} from './customer-host-product-connection';
 import {
   parseCustomerHostPipelineOwner, sameCustomerHostPipelineOwner,
@@ -15,46 +12,25 @@ import {
  * shell, renderer capability, VM lifecycle action or default native grant. */
 export function createCustomerHostPipelineTransport(){
   let closed=false;
-  const pending=new Set<http.ClientRequest>();
+  const pending=new Set<AbortController>();
   return {
     async exchange(connection:CustomerHostProductConnection,input:CustomerHostPipelineExchangeInput):Promise<CustomerHostPipelineExchangeResult>{
-      if(closed||connection.isLive?.()===false||!connection.token)throw Error('Original live guest pipeline connection required');
+      const exchange=connection.requestNativePipelineExchange;
+      if(closed||connection.isLive?.()===false||!exchange)throw Error('Original main-process guest pipeline relay required');
       const value=parseCustomerHostPipelineExchangeInput(input);
-      const operation=RUNTIME_API_ROUTE_DEFS[RuntimeApiEndpoint.EXCHANGE_CUSTOMER_HOST_PIPELINES];
-      const endpoint=new URL(connection.url),target=new URL(operation.openApiPath,endpoint);
-      if(endpoint.protocol!=='http:'||endpoint.hostname!=='127.0.0.1'||endpoint.username||endpoint.password||
-        target.origin!==endpoint.origin||target.search||target.hash)throw Error('Original loopback guest pipeline transport required');
-      const body=Buffer.from(JSON.stringify(value));
-      if(body.length>2*1024*1024){body.fill(0);throw Error('Native pipeline exchange exceeds bound');}
+      if(Buffer.byteLength(JSON.stringify(value))>2*1024*1024)throw Error('Native pipeline exchange exceeds bound');
+      const controller=new AbortController(),timer=setTimeout(()=>controller.abort(),8000);
+      pending.add(controller);
       try{
-        return await new Promise<CustomerHostPipelineExchangeResult>((resolve,reject)=>{
-          const chunks:Buffer[]=[];let length=0;
-          const request=http.request(target,{method:operation.method,signal:AbortSignal.timeout(8000),headers:{
-            'content-type':'application/json','content-length':body.length,'x-aglit-local-guest-token':connection.token,
-          }},response=>{
-            response.on('data',(chunk:Buffer)=>{length+=chunk.length;if(length>2*1024*1024)request.destroy(Error('Native pipeline response exceeds bound'));else chunks.push(chunk);});
-            response.once('aborted',()=>reject(Error('Native pipeline exchange outcome unconfirmed')));
-            response.once('error',()=>reject(Error('Native pipeline exchange outcome unconfirmed')));
-            response.once('end',()=>{
-              try{
-                if(closed||connection.isLive?.()===false||response.statusCode!==200)throw Error('Native pipeline exchange unavailable');
-                const result=parseCustomerHostPipelineExchangeResult(JSON.parse(Buffer.concat(chunks).toString('utf8')));
-                if(result.action!==value.action||result.leaseId!==value.leaseId||
-                  value.action!=='poll'&&(result.action==='poll'||result.receiptId!==value.receiptId||result.admissionSha256!==value.admissionSha256))
-                  throw Error('Native pipeline exchange occurrence changed');
-                resolve(result);
-              }catch{reject(Error('Native pipeline exchange binding could not be confirmed'));}
-            });
-          });
-          pending.add(request);
-          request.once('close',()=>pending.delete(request));
-          request.once('error',()=>reject(Error('Native pipeline exchange outcome unconfirmed')));
-          request.setTimeout(8000,()=>request.destroy(Error('Native pipeline exchange deadline')));
-          request.end(body);
-        });
-      }finally{body.fill(0);}
+        const result=parseCustomerHostPipelineExchangeResult(await exchange(value,controller.signal));
+        if(closed||controller.signal.aborted||connection.isLive?.()===false||connection.requestNativePipelineExchange!==exchange||
+          result.action!==value.action||result.leaseId!==value.leaseId||
+          value.action!=='poll'&&(result.action==='poll'||result.receiptId!==value.receiptId||result.admissionSha256!==value.admissionSha256))
+          throw Error('Native pipeline exchange occurrence changed or outcome unconfirmed');
+        return result;
+      }finally{clearTimeout(timer);pending.delete(controller);}
     },
-    dispose(){closed=true;for(const request of pending)request.destroy();pending.clear();},
+    dispose(){closed=true;for(const controller of pending)controller.abort();pending.clear();},
   };
 }
 
@@ -67,12 +43,15 @@ export function createCustomerHostPipelineTransport(){
 export function startCustomerHostPipelineWorker(deps:{
   connection():CustomerHostProductConnection|null;
   active():boolean;
+  leaseId:string;
   owner():Promise<CustomerHostPipelineOwner>;
   advance(command:CustomerHostPipelineCommand,checkpoint:()=>Promise<void>):Promise<CustomerHostPipelineObservation|null>;
   onUnavailable?():void;
 }){
   if(process.platform!=='win32'||process.arch!=='x64')throw Error('Original native Windows pipeline host required');
-  const transport=createCustomerHostPipelineTransport(),leaseId=randomUUID();
+  const leaseId=deps.leaseId;
+  if(!/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/.test(leaseId))throw Error('Durable native pipeline executor lease required');
+  const transport=createCustomerHostPipelineTransport();
   let closed=false,timer:ReturnType<typeof setTimeout>|undefined,pending:Promise<void>|undefined;
   async function poll(){
     if(closed||!deps.active())return;

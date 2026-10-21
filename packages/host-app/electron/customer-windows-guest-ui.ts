@@ -2,7 +2,9 @@ import { randomBytes, randomUUID, timingSafeEqual } from 'node:crypto';
 import { createServer, request, type IncomingHttpHeaders } from 'node:http';
 import { Duplex, type Readable, type Writable } from 'node:stream';
 import type { Socket } from 'node:net';
-import { managedViewerSdkSecured } from '../src/managed-viewer-route-policy';
+import type {CustomerHostProductConnection} from './customer-host-product-connection';
+import {parseCustomerHostPipelineExchangeInput,parseCustomerHostPipelineExchangeResult} from '../../host-setup-shared/src/contracts/customer-host-pipeline-exchange';
+import { customerHostPipelineOperation, managedViewerSdkSecured } from '../src/managed-viewer-route-policy';
 
 /** Main-only lease created after actual original guest authority is proved.
  * IDs, health, VM inventory and this TypeScript interface never grant authority.
@@ -88,6 +90,7 @@ class GuestChannels {
 
 export async function openCustomerWindowsGuestUi(lease:CustomerWindowsGuestUiLease):Promise<{
   url:string;token:string;detach():Promise<void>;isLive():boolean;onInvalidated(listener:()=>void):()=>void;
+  requestNativePipelineExchange:NonNullable<CustomerHostProductConnection['requestNativePipelineExchange']>;
 }> {
   await lease.assertLive();
   if(!Buffer.isBuffer(lease.sdkToken)||! /^[A-Za-z0-9._~-]{16,8190}$/.test(lease.sdkToken.toString('utf8'))) {
@@ -131,6 +134,45 @@ export async function openCustomerWindowsGuestUi(lease:CustomerWindowsGuestUiLea
       })().catch(()=>{void detach().catch(()=>{});}).finally(()=>{renewing=undefined;});
     },1000);renewal.unref();
   }
+  // Main-only capability: renderer proxy traffic never receives SDK injection
+  // for this route. The original enrolled relay and protected SDK token remain
+  // inside this closure; no new credential, listener or guest identity is made.
+  const requestNativePipelineExchange:NonNullable<CustomerHostProductConnection['requestNativePipelineExchange']>=async(input,signal)=>{
+    const value=parseCustomerHostPipelineExchangeInput(input),operation=customerHostPipelineOperation();
+    await lease.assertLive();
+    if(detachPromise||revoked||Date.now()>=expiresAt||signal.aborted)throw Error('Original native pipeline relay unavailable');
+    const body=Buffer.from(JSON.stringify(value));
+    if(body.length>2*1024*1024){body.fill(0);throw Error('Native pipeline exchange exceeds bound');}
+    try{
+      const result=await new Promise<ReturnType<typeof parseCustomerHostPipelineExchangeResult>>((resolve,reject)=>{
+        const chunks:Buffer[]=[];let length=0;
+        const native=request({host:'127.0.0.1',port:49117,path:operation.path,method:operation.method,
+          signal:AbortSignal.any([signal,AbortSignal.timeout(8000)]),
+          headers:{'content-type':'application/json','content-length':body.length,'x-aglit-sdk-authorization':lease.sdkToken.toString('utf8')},
+          createConnection:()=>channels.connect() as Socket},response=>{
+            response.on('data',(chunk:Buffer)=>{length+=chunk.length;if(length>2*1024*1024)native.destroy(Error('Native pipeline response exceeds bound'));else chunks.push(chunk);});
+            response.once('aborted',()=>reject(Error('Native pipeline exchange outcome unconfirmed')));
+            response.once('error',()=>reject(Error('Native pipeline exchange outcome unconfirmed')));
+            response.once('end',()=>{
+              try{
+                if(response.statusCode!==200)throw Error();
+                const parsed=parseCustomerHostPipelineExchangeResult(JSON.parse(Buffer.concat(chunks).toString('utf8')));
+                if(parsed.action!==value.action||parsed.leaseId!==value.leaseId||
+                  value.action!=='poll'&&(parsed.action==='poll'||parsed.receiptId!==value.receiptId||parsed.admissionSha256!==value.admissionSha256))throw Error();
+                resolve(parsed);
+              }catch{reject(Error('Native pipeline exchange binding unavailable'));}
+              finally{for(const chunk of chunks)chunk.fill(0);}
+            });
+          });
+        native.once('error',()=>reject(Error('Native pipeline exchange outcome unconfirmed')));
+        native.setTimeout(8000,()=>native.destroy(Error('Native pipeline exchange deadline')));
+        native.end(body);
+      });
+      await lease.assertLive();
+      if(detachPromise||revoked||Date.now()>=expiresAt||signal.aborted)throw Error('Original native pipeline relay changed');
+      return result;
+    }finally{body.fill(0);}
+  };
   const authorize=async(headers:IncomingHttpHeaders)=>{
     if(detachPromise||Date.now()>=expiresAt)return false;
     const supplied=headers['x-aglit-local-guest-token'];
@@ -181,6 +223,6 @@ export async function openCustomerWindowsGuestUi(lease:CustomerWindowsGuestUiLea
   try {
     await new Promise<void>((resolve,reject)=>{server!.once('error',reject);server!.listen(0,'127.0.0.1',resolve);});
     const address=server.address();if(!address||typeof address==='string')throw Error();
-    await lease.assertLive();return {url:`http://127.0.0.1:${address.port}`,token:capability.toString('hex'),detach,isLive:()=>!revoked&&!detachPromise&&Date.now()<expiresAt&&lease.isLive?.()===true,onInvalidated:listener=>{listeners.add(listener);return()=>{listeners.delete(listener);};}};
+    await lease.assertLive();return {requestNativePipelineExchange,url:`http://127.0.0.1:${address.port}`,token:capability.toString('hex'),detach,isLive:()=>!revoked&&!detachPromise&&Date.now()<expiresAt&&lease.isLive?.()===true,onInvalidated:listener=>{listeners.add(listener);return()=>{listeners.delete(listener);};}};
   }catch(error){await detach();throw error;}
 }

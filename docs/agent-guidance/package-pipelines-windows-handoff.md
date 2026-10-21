@@ -38,6 +38,8 @@ A separate `/customer-guest/pipelines/exchange` local SDK endpoint carries only 
 7. Every asynchronous boundary rechecks connection, enrollment, grant revision and physical custody. Transport disposal stops exchange requests without signaling the native supervisor.
 8. Restart recovery reattaches to exact durable physical receipts; a fresh process lease cannot reclaim uncertain work without the original ledger's custody proof.
 
+The private exchange is marked `x-aglit-native-main-only`. Ordinary renderer proxy requests must not receive SDK-token injection for it. The original Windows relay exposes a main-process-only request closure over the existing GuestChannels and protected SDK token; it creates no new token or listener. A connection lacking this capability is unavailable. The ordinary product renderer cannot authorize physical receipt observations by issuing a fetch to its proxy origin.
+
 The transport implementation is not activation. The guest queue, physical executor, host grant installation, restart recovery and shutdown ownership must be wired and verified before enabling this path.
 
 ## Commands and agent workflows

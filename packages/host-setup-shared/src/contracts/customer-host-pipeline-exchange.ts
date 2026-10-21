@@ -4,7 +4,7 @@ import type {
   PipelineNativeReceipt, PipelineNativeLog,
 } from '../../../types/src/generated/runtime-api-types';
 import {parsePipelineNativeAdmission,parsePipelineNativeAuthorizationRequest} from '../../../types/src/pipeline-native-execution';
-import {pipelineHostCommandDigest} from '../../../pipeline-app/src/pipeline-host-command.cjs';
+import {pipelineHostCommandDigest} from './customer-host-pipeline-command.cjs';
 export type {CustomerHostPipelineOwner,CustomerHostPipelineCommand,CustomerHostPipelineExchangeInput,CustomerHostPipelineExchangeResult};
 export type CustomerHostPipelineObservation = {receipt:PipelineNativeReceipt;log:PipelineNativeLog};
 

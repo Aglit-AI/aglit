@@ -143,6 +143,7 @@ components:
       type: object
       required: [id, repositoryId, name, packagePath, configPath, sourceCommit, configRevision, status]
       properties:
+        targetMetadata: {"type":"array","maxItems":32,"items":{"type":"object","additionalProperties":false,"required":["stageId","label","text"],"properties":{"stageId":{"type":"string","maxLength":512},"label":{"type":"string","maxLength":160},"text":{"type":"string","maxLength":2048},"url":{"type":"string","format":"uri","maxLength":2048}}}}
         id: { type: string }
         repositoryId: { type: string }
         name: { type: string }
@@ -187,6 +188,7 @@ components:
       type: object
       required: [id, pipelineId, sourceCommit, configRevision, status, createdAt, commands]
       properties:
+        targetMetadata: {"type":"array","maxItems":32,"items":{"type":"object","additionalProperties":false,"required":["stageId","label","text"],"properties":{"stageId":{"type":"string","maxLength":512},"label":{"type":"string","maxLength":160},"text":{"type":"string","maxLength":2048},"url":{"type":"string","format":"uri","maxLength":2048}}}}
         id: { type: string }
         pipelineId: { type: string }
         sourceCommit: { type: string }
@@ -1828,7 +1830,7 @@ components:
 # =============================================================================
 
 paths:
-  /customer-guest/pipelines/exchange: {"post":{"operationId":"exchangeCustomerHostPipelines","tags":["Pipelines"],"summary":"Exchange source-bound pipeline commands with the original physical host","description":"Private enrolled host pull transport only. Requires consolidated local SDK authorization, loopback peer and local guest runtime, plus independently bound host enrollment and immutable native command authority. Posted owner IDs confer no authority. No generic shell, environment, cwd, agent task creation, host enrollment or new access grant is accepted. Physical commands and canonical guest agent workflows retain distinct actual workspaces. Admission acknowledgements never prove process closure; uncertain physical work is not replayed.","security":[{"localSdk":[]}],"x-aglit-reject-unknown-query":true,"requestBody":{"required":true,"content":{"application/json":{"schema":{"$ref":"#/components/schemas/CustomerHostPipelineExchangeInput"}}}},"responses":{"200":{"description":"Exact lease and original native occurrence exchange","content":{"application/json":{"schema":{"$ref":"#/components/schemas/CustomerHostPipelineExchangeResult"}}}},"400":{"description":"Invalid exchange input"},"401":{"description":"Private SDK authorization required"},"403":{"description":"Original enrolled host and guest binding required"},"409":{"description":"Original durable receipt or lease conflict"},"503":{"description":"Native pipeline custody unavailable"}}}}
+  /customer-guest/pipelines/exchange: {"post":{"operationId":"exchangeCustomerHostPipelines","tags":["Pipelines"],"summary":"Exchange source-bound pipeline commands with the original physical host","description":"Private enrolled host pull transport only. Requires consolidated local SDK authorization, loopback peer and local guest runtime, plus independently bound host enrollment and immutable native command authority. Posted owner IDs confer no authority. No generic shell, environment, cwd, agent task creation, host enrollment or new access grant is accepted. Physical commands and canonical guest agent workflows retain distinct actual workspaces. Admission acknowledgements never prove process closure; uncertain physical work is not replayed. Ordinary renderer proxy requests must not receive SDK authorization for this route; only the existing main-process enrolled relay capability may send it.","security":[{"localSdk":[]}],"x-aglit-reject-unknown-query":true,"requestBody":{"required":true,"content":{"application/json":{"schema":{"$ref":"#/components/schemas/CustomerHostPipelineExchangeInput"}}}},"responses":{"200":{"description":"Exact lease and original native occurrence exchange","content":{"application/json":{"schema":{"$ref":"#/components/schemas/CustomerHostPipelineExchangeResult"}}}},"400":{"description":"Invalid exchange input"},"401":{"description":"Private SDK authorization required"},"403":{"description":"Original enrolled host and guest binding required"},"409":{"description":"Original durable receipt or lease conflict"},"503":{"description":"Native pipeline custody unavailable"}},"x-aglit-native-main-only":true}}
   /customer-guest/host-vm-control:
     post:
       operationId: exchangeCustomerHostVmControl
