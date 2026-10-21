@@ -138,18 +138,24 @@ account/device scope per page; reload after account, device or credential change
 
 Input is off by default. With `interactive: true`, the user explicitly selects
 **Take control** after the authorized direct input channel opens. Pointer input
-is mapped to the contained video rather than its letterbox. Held game keys use
-the existing `keyEvent: down/up` protocol and send releases on blur and destroy.
-Native held-key support depends on the device runtime; macOS supports it, while
-the current Windows desktop handler synthesizes complete presses.
+is mapped to the contained video rather than its letterbox. This first SDK
+version sends the canonical complete `keyEvent: press` gestures, including
+browser keyboard repeats, and complete clicks or left-button drags on pointer
+release. Interrupted pointer gestures are cancelled locally. It never leaves a
+native key or button waiting for a later release from a vanished viewer.
+Continuous key holds, live button-held dragging, and standalone modifier keys
+are unsupported; games that require those controls need native input ownership
+and release on exact viewer disconnect before this primitive can support them.
 Audio starts muted to respect browser playback requirements; a site can expose
 its own sound control using `surface.video.muted`. All viewers currently share
 the same running app; this does not provision an independent game per player or
 add exclusive multi-viewer control arbitration.
 
-Call `surface.destroy()` on unmount to abort signaling, release held input, and
+Call `surface.destroy()` on unmount to abort signaling, cancel pending input, and
 delete only this exact viewer session. An auth/signaling failure closes the
 peer; create a new surface after restoring the authorized runtime session.
+Offer creation and local SDP readiness are bounded separately inside the full
+60-second startup deadline, matching the web viewer's browser compatibility path.
 
 See `examples/site-game.ts` for the minimal game wrapper.
 
