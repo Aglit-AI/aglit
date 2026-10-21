@@ -13,12 +13,20 @@ function checkedEnvironment(value){
  const keys=Object.keys(value);need(keys.length>0&&keys.length<=512&&keys.every(k=>/^[A-Za-z_][A-Za-z0-9_]{0,127}$/.test(k)&&typeof value[k]==='string'&&!value[k].includes('\0'))&&Buffer.byteLength(JSON.stringify(value))<=49152,'Bounded original environment required');
  return Object.fromEntries(keys.sort().map(k=>[k,value[k]]));
 }
+function kernelContextHelper(){
+ const packaged=path.join(__dirname,'pipeline-resources/original-launch-context.py');
+ const file=fs.existsSync(packaged)?packaged:path.resolve(__dirname,'../../../scripts/deploy/original-launch-context.py');
+ const stat=fs.lstatSync(file);
+ need(stat.isFile()&&!stat.isSymbolicLink()&&stat.nlink===1&&stat.size>0&&stat.size<=262144&&fs.realpathSync(file)===file&&
+  (stat.uid===process.getuid()||stat.uid===0)&&!(stat.mode&0o022),'Canonical native launch-context resource unavailable');
+ return file;
+}
 function inspectOriginalAgleLaunchContext(){
  const identity=assertOriginalAglePipelineIdentity();
  const {inspectOriginalLauncher}=require('../scripts/retire-package-cd-launcher.cjs');
  const before=inspectOriginalLauncher();need(before.binding.launcher&&before.binding.registered,'Actual registered original launcher required for capture');
  const args=before.plist.value.ProgramArguments;
- function captureKernel(){const raw=execFileSync('/usr/bin/python3',[path.resolve(__dirname,'../../../scripts/deploy/original-launch-context.py')],{input:JSON.stringify({pid:before.binding.launcher.pid,argv:args}),stdio:['pipe','pipe','pipe'],maxBuffer:1048576,timeout:10000,env:{PATH:'/usr/bin:/bin',HOME:os.homedir(),PYTHONDONTWRITEBYTECODE:'1'}});
+ function captureKernel(){const raw=execFileSync('/usr/bin/python3',[kernelContextHelper()],{input:JSON.stringify({pid:before.binding.launcher.pid,argv:args}),stdio:['pipe','pipe','pipe'],maxBuffer:1048576,timeout:10000,env:{PATH:'/usr/bin:/bin',HOME:os.homedir(),PYTHONDONTWRITEBYTECODE:'1'}});
  try{return JSON.parse(new TextDecoder('utf-8',{fatal:true}).decode(raw));}finally{raw.fill(0);}}
  const kernel=captureKernel();
  const environment=checkedEnvironment(kernel.environment),overrides=checkedEnvironment(before.plist.value.EnvironmentVariables);
