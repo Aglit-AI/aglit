@@ -123,6 +123,14 @@ function metadata(config: Json, pipeline: Json) {
   return values;
 }
 const state = (value: string) => value === 'failed' ? 'blocked' : value === 'interrupted' ? 'unknown' : value === 'pending' ? 'queued' : value === 'skipped' ? 'cancelled' : value;
+function taskReference(task: Json) {
+  const nativeStatus = typeof task.status === 'string' && task.status ? task.status.slice(0, 128) : 'unknown';
+  const status = ['queued', 'running', 'succeeded', 'failed', 'cancelled'].includes(nativeStatus)
+    ? nativeStatus : nativeStatus === 'ready' ? 'queued' : 'unknown';
+  return { taskId: task.taskId, runId: task.runId, status, nativeStatus,
+    ...(typeof task.sessionId === 'string' && task.sessionId ? { sessionId: task.sessionId } : {}),
+    ...(typeof task.deviceId === 'string' && /^[a-f0-9]{16}$/.test(task.deviceId) ? { deviceId: task.deviceId } : {}) };
+}
 function project(device: Device, pipeline: Json, run?: Json, expectedEpoch = epoch) {
   assertScope(device.deviceId, expectedEpoch);
   const config = run?.config || pipeline.config;
@@ -144,7 +152,7 @@ function project(device: Device, pipeline: Json, run?: Json, expectedEpoch = epo
       return { id: attempt.id, runId: run!.id, stepId: command.key, attempt: index + 1,
         status: state(attempt.status), exitCode: attempt.exitCode ?? null, signal: null,
         startedAt: attempt.startedAt || null, completedAt: attempt.completedAt || null,
-        logRef: attempt.id, ...(attempt.task ? { task: attempt.task } : {}) };
+        logRef: attempt.id, ...(attempt.task ? { task: taskReference(attempt.task) } : {}) };
     }));
   if (run) runs.set(run.id, { device, pipeline, run });
   return { run: frozen, steps, stages, attempts: savedAttempts, attemptsTruncated: false,
@@ -254,6 +262,9 @@ async function api(name: string, _body?: unknown, query = '', parameters: Record
       '&attemptId=' + encodeURIComponent(parameters.attemptId));
     assertScope(saved.device.deviceId, requestEpoch);
     const after = Number(selection.get('after') || 0);
+    if (log.available !== true) return { handled: true, value: {
+      available: false, after, nextCursor: null, complete: false, truncated: false, chunks: [],
+    } };
     const chunks = (log.chunks || []).filter((chunk: Json) => chunk.sequence > after).slice(0, 256);
     const complete = Boolean(log.complete);
     return { handled: true, value: { available: true, after,

@@ -41,6 +41,7 @@ export function pipelineBrowser(pageRoutes: PipelinePageRoute[], management: typ
   const refreshButton = document.querySelector<HTMLButtonElement>('#refresh')!;
   const cleanPaths = location.hostname === 'pipelines.aglit.ai';
   let pipelines: Queue[] = [], gateReadAt: number | undefined, readAvailable = false, active = true, pending = false, needsSignIn = false;
+  let accessRevision = 0;
   let timer: ReturnType<typeof setTimeout> | undefined;
   const reads = new Set<AbortController>();
   const requested = new Map<string, { gate: Gate; requestedAt: number }>();
@@ -77,7 +78,9 @@ export function pipelineBrowser(pageRoutes: PipelinePageRoute[], management: typ
   }
   function stopReads() { clearTimeout(timer); for (const read of reads) read.abort(); reads.clear(); }
   async function api(name: string, body?: unknown, query = '', parameters: Record<string, string> = {}): Promise<unknown> {
+    const revision = accessRevision;
     const delegated = await remote()?.api(name, body, query, parameters);
+    if (revision !== accessRevision) throw Error('Employee access changed. Refresh to read current pipelines.');
     if (delegated?.handled) return delegated.value;
     const controller = new AbortController(); if (!body) reads.add(controller);
     const timeout = setTimeout(() => controller.abort('request-timeout'), 15000);
@@ -90,6 +93,7 @@ export function pipelineBrowser(pageRoutes: PipelinePageRoute[], management: typ
       if (response.status === 401 || response.status === 403) { needsSignIn = true; throw Error('Reload this page to sign in again.'); }
       const value = await response.json() as { error?: string };
       if (!response.ok) throw Error(value.error || 'Unable to read the pipeline.');
+      if (revision !== accessRevision) throw Error('Employee access changed. Refresh to read current pipelines.');
       return value;
     } catch (error) {
       if (controller.signal.reason === 'request-timeout') throw Error(body ? 'Request timed out. Refresh to check its saved outcome before trying again.' : 'Pipeline read timed out. Use Refresh to retry.');
@@ -128,7 +132,9 @@ export function pipelineBrowser(pageRoutes: PipelinePageRoute[], management: typ
   const latestAttempt = (view: View, stepId: string) => view.attempts.filter(attempt => attempt.runId === view.run?.id && attempt.stepId === stepId).sort((a, b) => b.attempt - a.attempt)[0];
   function attemptStatus(attempt?: Attempt) {
     if (!attempt) return 'Not recorded';
-    if (attempt.task) return ({queued:'Waiting',running:'Running',succeeded:'Succeeded',failed:'Blocked',cancelled:'Cancelled',unknown:'Unknown'} as const)[attempt.task.status];
+    // The task runtime can report terminal state while its provider owner still
+    // runs. Only the pipeline attempt's confirmed observation closes this step.
+    if (attempt.task) return ({queued:'Waiting',running:'Running',succeeded:'Succeeded',blocked:'Blocked',cancelled:'Cancelled',unknown:'Unknown'} as const)[attempt.status];
     if (attempt.status === 'blocked' || attempt.exitCode !== null && attempt.exitCode !== 0 || attempt.signal !== null) return 'Blocked';
     if (attempt.status === 'succeeded') return attempt.exitCode === 0 ? 'Succeeded' : 'Completed · exit not recorded';
     return { queued: 'Waiting', running: 'Running', cancelled: 'Cancelled', unknown: 'Unknown' }[attempt.status];
@@ -138,10 +144,14 @@ export function pipelineBrowser(pageRoutes: PipelinePageRoute[], management: typ
   function renderLogs(attempt: Attempt, deviceId?: string) {
     const key = attempt.runId + ':' + attempt.id, panel = element('div', undefined, 'step-logs');
     if (attempt.task) {
-      append(panel, element('small', 'Agent task · ' + attempt.task.status, 'muted'));
-      if (deviceId && /^[a-f0-9]{16}$/.test(deviceId) && /^[A-Za-z0-9_-]{1,128}$/.test(attempt.task.sessionId)) {
+      const nativeStatus = attempt.task.nativeStatus ?? attempt.task.status;
+      const observing = attempt.status === 'running' && ['succeeded', 'failed', 'cancelled'].includes(nativeStatus);
+      append(panel, element('small', 'Agent task · ' + nativeStatus + (observing ? ' · Waiting for workflow completion evidence' : ''), 'muted'));
+      const taskDeviceId = attempt.task.deviceId ?? deviceId;
+      if (taskDeviceId && /^[a-f0-9]{16}$/.test(taskDeviceId) &&
+          typeof attempt.task.sessionId === 'string' && /^[A-Za-z0-9_-]{1,128}$/.test(attempt.task.sessionId)) {
         const link = element('a', 'Open agent task');
-        link.href = 'https://console.aglit.ai/employees/' + encodeURIComponent(deviceId) + '/chats/' + encodeURIComponent(attempt.task.sessionId);
+        link.href = 'https://console.aglit.ai/employees/' + encodeURIComponent(taskDeviceId) + '/chats/' + encodeURIComponent(attempt.task.sessionId);
         link.target = '_blank'; link.rel = 'noopener noreferrer'; append(panel, link);
       }
     }
@@ -170,6 +180,11 @@ export function pipelineBrowser(pageRoutes: PipelinePageRoute[], management: typ
         if (!value || value.after !== after || !Array.isArray(value.chunks) || value.chunks.length > 256 ||
           typeof value.available !== 'boolean' || typeof value.complete !== 'boolean' || typeof value.truncated !== 'boolean' ||
           value.nextCursor !== null && (!Number.isSafeInteger(value.nextCursor) || value.nextCursor < Math.max(0, after))) throw Error('Log response could not be confirmed.');
+        if (!value.available) {
+          selected.chunks = []; selected.after = 0; selected.next = null;
+          selected.available = false; selected.complete = false; selected.truncated = false;
+          return;
+        }
         let cursor = after, bytes = selected.chunks.reduce((sum, chunk) => sum + chunk.text.length, 0);
         for (const chunk of value.chunks) {
           if (!Number.isSafeInteger(chunk.sequence) || chunk.sequence <= cursor || !['stdout', 'stderr'].includes(chunk.stream) || typeof chunk.text !== 'string' || chunk.text.length > 4096) throw Error('Log sequence changed. Refresh to inspect the saved attempt.');
@@ -196,14 +211,14 @@ export function pipelineBrowser(pageRoutes: PipelinePageRoute[], management: typ
     const waiting = compact && !attempt && !view.attemptsTruncated && view.run && ['queued', 'running'].includes(view.run.status);
     const status = !current ? 'Unknown' : waiting ? 'Waiting' : compact && !attempt && view.run?.status === 'superseded' ? 'Superseded' : attemptStatus(attempt);
     const outcome = attempt ? 'Attempt ' + attempt.attempt + (attempt.exitCode === null ? '' : ' · Exit ' + attempt.exitCode) : '';
-    const text = compact ? outcome : (step.agent ? 'Agent: ' + step.agent : 'Script: ' + step.script) + (attempt ? ' · Attempt ' + attempt.attempt + ' · ' + (attempt.exitCode === null ? 'Exit not recorded' : 'Exit ' + attempt.exitCode) : ' · Step attempts have not been reported.');
+    const text = compact ? outcome : (step.agent ? 'Agent: ' + step.agent : 'Script: ' + step.script) + (attempt ? ' · Attempt ' + attempt.attempt + (step.agent ? '' : ' · ' + (attempt.exitCode === null ? 'Exit not recorded' : 'Exit ' + attempt.exitCode)) : ' · Step attempts have not been reported.');
     const card = stageCard(name, status, text, current && attempt?.status === 'running');
     append(card, renderTargetMetadata(view, step.id));
     if (attempt) append(card, renderLogs(attempt, view.runnerId)); else if (!compact) append(card, element('small', 'Logs are unavailable until a command attempt is recorded.', 'muted'));
     const earlier = view.attempts.filter(value => value.runId === view.run?.id && value.stepId === step.id && value.id !== attempt?.id).sort((a, b) => b.attempt - a.attempt);
     if (earlier.length) {
       const key = view.run!.id + ':' + step.id, saved = element('details', undefined, 'workflow-detail'); saved.open = openSteps.has(key); saved.ontoggle = () => { if (saved.open) openSteps.add(key); else openSteps.delete(key); }; append(saved, element('summary', 'Earlier attempts (' + earlier.length + ')'));
-      for (const previous of earlier) { const row = stageCard('Attempt ' + previous.attempt, attemptStatus(previous), previous.exitCode === null ? 'Exit not recorded' : 'Exit ' + previous.exitCode); append(row, renderLogs(previous, view.runnerId)); append(saved, row); }
+      for (const previous of earlier) { const row = stageCard('Attempt ' + previous.attempt, attemptStatus(previous), step.agent ? 'Agent workflow' : previous.exitCode === null ? 'Exit not recorded' : 'Exit ' + previous.exitCode); append(row, renderLogs(previous, view.runnerId)); append(saved, row); }
       append(card, saved);
     }
     return card;
@@ -314,9 +329,10 @@ export function pipelineBrowser(pageRoutes: PipelinePageRoute[], management: typ
           if (value.attemptsTruncated) append(content, element('p', 'Older command attempts are unavailable in this bounded run record.', 'muted'));
           for (const step of value.steps) {
             const attempts = value.attempts.filter(attempt => attempt.stepId === step.id).sort((a, b) => a.attempt - b.attempt);
-            if (!attempts.length) append(content, stageCard(stepName(step), 'Not recorded', 'Script: ' + step.script + ' · No command attempt was recorded.'));
+            const execution = step.agent ? 'Agent: ' + step.agent : 'Script: ' + step.script;
+            if (!attempts.length) append(content, stageCard(stepName(step), 'Not recorded', execution + ' · No attempt was recorded.'));
             for (const attempt of attempts) {
-              const card = stageCard(stepName(step), attemptStatus(attempt), 'Script: ' + step.script + ' · Attempt ' + attempt.attempt + ' · ' + (attempt.exitCode === null ? 'Exit not recorded' : 'Exit ' + attempt.exitCode));
+              const card = stageCard(stepName(step), attemptStatus(attempt), execution + ' · Attempt ' + attempt.attempt + (step.agent ? '' : ' · ' + (attempt.exitCode === null ? 'Exit not recorded' : 'Exit ' + attempt.exitCode)));
               append(card, renderLogs(attempt, view.runnerId)); append(content, card);
             }
           }
@@ -579,6 +595,18 @@ export function pipelineBrowser(pageRoutes: PipelinePageRoute[], management: typ
   }
   function navigate() { stopReads(); canonicalize(); render(); void refresh(); }
   refreshButton.onclick = () => { histories.clear(); runDetails.clear(); archives.clear(); logs.clear(); void refresh(); };
+  window.addEventListener('aglit:pipeline-access-revoked', () => {
+    accessRevision++; stopReads();
+    histories.clear(); runDetails.clear(); archives.clear(); logs.clear();
+    openLogs.clear(); openSteps.clear(); openHistory.clear(); openRuns.clear();
+    openArchives.clear(); openHistoryPages.clear();
+    requested.clear(); buildSubmissions.clear(); retrySubmissions.clear();
+    pipelines = []; pageRoutes.splice(0, pageRoutes.length);
+    gateReadAt = undefined; readAvailable = false;
+    message.textContent = 'Employee access changed. Refresh to read current pipelines.';
+    sync.textContent = 'Current status unavailable'; render();
+    if (!pending) void refresh();
+  });
   window.addEventListener('aglit:pipelines-changed', () => { void refresh(); });
   window.addEventListener('hashchange', navigate); window.addEventListener('popstate', navigate);
   document.addEventListener('visibilitychange', () => { if (visible()) void refresh(); else stopReads(); });
