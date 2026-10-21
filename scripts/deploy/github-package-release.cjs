@@ -392,6 +392,9 @@ async function stage(packageName, platform, options) {
   const channel = releaseChannel(options['--channel']);
   const repo = repository(packageName,platform,channel);publicRepository(repo);
   need(typeof directory === 'string' && path.isAbsolute(directory) && fs.realpathSync(directory) === directory, 'absolute-release-directory-required');
+  const existingPlatform = Boolean(publishedAt(repo,version)?.assets?.some(asset=>asset.name===`github-release-${platform}.json`));
+  // Presence skips only this early check; the native writer rechecks the full publication.
+  if(!existingPlatform){failurePhase='source-admission';latestSourceAdmission(packageName,platform,source);}
   failurePhase='staging';
   const staging = await require('./package-publication-stage.cjs').prepare({sourceRoot:root,directory,packageName,platform,version,source});
   const {workspace,directory:stageRoot} = staging;
