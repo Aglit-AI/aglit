@@ -232,6 +232,7 @@ function sourceInspectionInput(source,platform) {
     'packages/public-api/src/worker/team-access-catalog-shared.ts',
     'packages/pipeline-app/src/pipeline-controller-manifest.cjs',
     'packages/pipeline-app/src/pipeline-controller-source.cjs',
+    'packages/host-app/electron/customer-mac-vendor-consumer.ts',
     'packages/desktop-app/src/components/CompanyEmailLoginDialog.tsx',
     'packages/desktop-app/src/components/chat/multi-chat/MiniChatSettingsPopover.tsx',
     'packages/desktop-app/src/components/settings/SettingsDialog.tsx',
