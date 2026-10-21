@@ -59,7 +59,12 @@ export function createCustomerGuestConsoleRouter(){
    }
    await management.rejectPendingTool(principal.agentId,original.id,body.reason,{decisionGuard:guard});
    return res.json({success:true});
-  }catch{return res.status(403).json({success:false,error:'Original native approval scope is unavailable or held'});}
+  }catch(error){
+   const knownReasons=['Exact native decision required','Original pending approval unavailable','Pending request changed','Stopped chat cannot be resumed by approval','Pending request resolved','Held task cannot be resumed by approval','Manager decision requires the original approval execution record.'];
+   const reason=error instanceof Error&&knownReasons.includes(error.message)?error.message:'internal_decision_error';
+   console.warn('[NativeConsoleApproval] Decision denied',{action,reason});
+   return res.status(403).json({success:false,error:'Original native approval scope is unavailable or held'});
+  }
  });
  router.get('/chats/:sessionId/queue',async(req,res,next)=>{
   const principal=customerGuestConsoleReceipt(req);if(!principal){next();return;}
