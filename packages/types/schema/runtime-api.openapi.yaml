@@ -1246,7 +1246,7 @@ components:
             appName: { type: string }
             windowId: { type: string }
             windowTitle: { type: string }
-            displayId: { type: number }
+            displayId: { type: [number, 'null'] }
             captureSpeakerAudio: { type: boolean }
             sendViewerMicrophoneAudio: { type: boolean }
             fanoutOnly: { type: boolean }
@@ -1263,8 +1263,17 @@ components:
                   - { type: array, items: { type: string } }
               username: { type: string }
               credential: { type: string }
+              credentialType: { type: string, enum: [password, oauth] }
         appInputCapabilities:
           $ref: '#/components/schemas/RemoteDesktopWebRtcAppInputCapabilities'
+        fanout:
+          type: object
+          additionalProperties: false
+          required: [transport, playbackUrl]
+          description: Existing optional media transport descriptor; direct encrypted Sites viewers reject it.
+          properties:
+            transport: { type: string, enum: [cloudflare-stream-whep] }
+            playbackUrl: { type: string }
 
     RemoteDesktopWebRtcIceCandidate:
       type: object

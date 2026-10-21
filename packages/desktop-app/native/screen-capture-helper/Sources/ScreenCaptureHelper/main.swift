@@ -1639,12 +1639,14 @@ private func ownsExactAppKeyWindow(pid: Int32, windowNumber: UInt32) -> Bool {
 }
 
 private func hasExactFocusedAppKeyWindow(pid: Int32, windowNumber: UInt32) -> Bool {
+    guard NSWorkspace.shared.frontmostApplication?.processIdentifier == pid else { return false }
     let app = AXUIElementCreateApplication(pid)
     guard AXUIElementSetMessagingTimeout(app, 0.05) == .success,
           let focused = copyAXElementAttribute(app, kAXFocusedWindowAttribute as CFString),
           AXUIElementSetMessagingTimeout(focused, 0.05) == .success else { return false }
     var focusedNumber: CGWindowID = 0
     return _AXUIElementGetWindow(focused, &focusedNumber) == .success && focusedNumber == windowNumber
+        && NSWorkspace.shared.frontmostApplication?.processIdentifier == pid
 }
 
 private func postHeldAppKey(_ key: HeldAppKey, keyboard: HeldAppKeyboard, down: Bool) throws {
@@ -1780,7 +1782,7 @@ private func guardHeldAppInputOwner(_ command: InputCommand) throws {
         throw HelperError.inputFailed("Invalid app input owner")
     }
     if let key = command.key, key.utf8.count > 64 { throw HelperError.inputFailed("App key name is too large") }
-    if command.pid == nil && !heldAppKeyboards.isEmpty &&
+    if (command.pid == nil || command.forceHid == true || command.globalSeatAuthorized == true) && !heldAppKeyboards.isEmpty &&
         ["key", "type", "replaceText", "replaceBrowserAddress", "gesture"].contains(command.action) {
         throw HelperError.inputFailed("Global keyboard input must wait for owned app keys to be released")
     }
@@ -1996,6 +1998,10 @@ private func dispatchInput(_ command: InputCommand) throws {
     let event = (command.keyEvent ?? "press").lowercased()
     if command.action == "key", event == "down" || event == "up" {
         if event == "down" {
+            guard let deadline = command.keyHoldDeadlineEpochMs, deadline.isFinite,
+                  deadline > Date().timeIntervalSince1970 * 1000 else {
+                throw HelperError.inputFailed("Held key input expired before native target admission")
+            }
             try ensureInputTrusted()
             // AX can wait on an unresponsive app. Keep this bounded admission
             // outside the ownership lock so native expiry/exit can release keys.

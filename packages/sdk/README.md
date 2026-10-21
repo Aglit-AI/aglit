@@ -163,11 +163,13 @@ only while the video has focus, the page is visible, and this surface has contro
 Blur, hidden pages, key-up and teardown stop renewal before sending releases.
 Queued down/renew packets expire before native admission; a renewal cannot
 create a hold. Native down/renew also requires the captured window to remain
-the app's exact focused window, without focusing or changing that window.
+the foreground app's exact focused window, without focusing or changing that window.
 
-The native helper holds one exclusive keyboard/input owner per app process,
-bound to its process birth and admitted exact window. Another viewer cannot
-release or interrupt those keys. A missing renewal expires its two-second native
+The native helper holds one exclusive app-keyboard owner per process,
+bound to its process birth and admitted exact window. App input and global
+keyboard events from another viewer cannot release or interrupt those keys.
+Existing authorized desktop pointer control may change focus; that stops app
+key renewal. A missing renewal expires its two-second native
 lease, checked every 100 ms; helper EOF/orderly shutdown also releases them. Cleanup uses the
 captured process identity and never focuses or resolves a replacement app.
 Expired/released hold IDs cannot be renewed into a new hold. Older runtimes
