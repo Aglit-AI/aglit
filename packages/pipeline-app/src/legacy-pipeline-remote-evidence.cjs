@@ -61,7 +61,7 @@ function createLegacyPipelineRemoteEvidenceReader(){
  async function read({configuration,includeHistory,snapshot,historyPage}){
   const {runnerId,reportKey}=originalSource(configuration),configured=targets(configuration),io=await session(),gates=[],runs=[],logs=[],archiveReferences=[];
   const reference=(target,body)=>archiveReferences.push({packagePath:target.package,targetId:target.id,...body});
-  const gateSelectors=configured.flatMap(target=>[...new Set(packageCdGateStages(target))].map(stage=>({target,stage})));
+  const gateSelectors=configured.flatMap(target=>[...new Set(['build',...packageCdGateStages(target)])].map(stage=>({target,stage})));
   if(gateSelectors.length>512)throw Error('Original gate selector bound exceeded');
   gates.push(...await mapFour(gateSelectors,async({target,stage})=>{
    const value=await io.read(packageCdGateKey(reportKey,target.id,stage));parsePackageCdGate(value);
