@@ -18,6 +18,12 @@ type Service = ReturnType<typeof createDevicePipelineService>;
 type HostProtocol = NonNullable<NonNullable<Parameters<typeof createDevicePipelineService>[0]>['hostProtocol']>;
 let hostProtocol: HostProtocol | undefined;
 let installedRuntimeUpdater: InstalledControllerUpdater | undefined;
+async function qualifyNewAdmission(): Promise<{allowed:boolean;reason?:string}> {
+  try {
+    if (await installedRuntimeUpdater?.qualify() === 'serving') return { allowed: true };
+  } catch { /* Unknown parent custody grants no new execution. */ }
+  return { allowed: false, reason: 'Waiting for current native pipeline parent qualification' };
+}
 let controller: ReturnType<typeof createControllerSupervisor> | undefined;
 let controllerAdoption: ReturnType<typeof createAutomaticControllerAdoption> | undefined;
 
@@ -156,7 +162,10 @@ export function getDevicePipelineRuntime(): Service {
     onError,
     options: {
     hostProtocol,
-    admissionPolicy: pipeline => fence.policy(pipeline),
+    admissionPolicy: async pipeline => {
+      const legacy = await fence.policy(pipeline);
+      return legacy.allowed ? qualifyNewAdmission() : legacy;
+    },
     commandContext: ({ pipeline }) => {
       if (!isOriginalRepository(pipeline.repositoryUrl)) return null;
       const context = readOriginalAgleLaunchContextPolicy();
@@ -167,6 +176,8 @@ export function getDevicePipelineRuntime(): Service {
     legacyLogReader: reference => evidence.readLog(reference, fence.inspect().config),
     externalAdmissionPolicy: async context => {
       await revalidateNativePipelineAuthorization(context.authorization);
+      const qualification = await qualifyNewAdmission();
+      if (!qualification.allowed) return qualification;
       if (isOriginalRepository(context.authorization.repositoryUrl))
         return { allowed: false, reason: 'Original native work is waiting for its certified physical-host controller handoff' };
       return { allowed: true, close: () => {}, revalidate: async () => {

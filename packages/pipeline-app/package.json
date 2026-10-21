@@ -140,6 +140,11 @@
       "types": "./src/original-agle-launch-context.d.cts",
       "import": "./src/original-agle-launch-context.cjs",
       "require": "./src/original-agle-launch-context.cjs"
+    },
+    "./controller-custody": {
+      "types": "./src/pipeline-controller-custody.d.cts",
+      "import": "./src/pipeline-controller-custody.cjs",
+      "require": "./src/pipeline-controller-custody.cjs"
     }
   },
   "dependencies": {
