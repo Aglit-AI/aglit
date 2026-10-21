@@ -59,7 +59,7 @@ import { publishLocalSdkConfigForGeneration, reconcileLocalSdkConfigForGeneratio
 import { hasValidLocalSdkHttpAuthorization, getLocalSdkAuthorizationHeaders } from '../sdk/local-sdk-authorization';
 import { parsePersistentPublisherOrchestrationRequest, type PersistentPublisherOrchestrationRequest } from '../remote/persistent-publisher-orchestrator';
 import { getDesktopBuildInfo } from '../../build-info';
-import {preparePublicDesktopActivation,closePublicDesktopActivation,bindPublicDesktopActivationManifest,qualifyInitialWindowsDesktopBaseline,hasPublicDesktopPreparation,type PublicDesktopBuild} from '../core/public-desktop-activation';
+import {preparePublicDesktopActivation,consumePublicDesktopActivation,discardPublicDesktopActivation,closePublicDesktopActivation,bindPublicDesktopActivationManifest,qualifyInitialWindowsDesktopBaseline,hasPublicDesktopPreparation,type PublicDesktopBuild} from '../core/public-desktop-activation';
 import {
   DEFAULT_SUPERVISOR_MAX_CONNECTIONS,
   GENERATION_PROXY_MAX_SOCKETS,
@@ -294,6 +294,7 @@ type PromotionOutcome = {
 
 type PrepareGenerationAppPathOptions = {
   preserveCanonicalApp?: boolean;
+  publicBuild?: PublicDesktopBuild;
 };
 
 const CONTROL_PREFIX = '/__aglit/deploy';
@@ -4895,7 +4896,14 @@ if renameatx_np(AT_FDCWD, left, AT_FDCWD, right, RENAME_SWAP) != 0:
       const canConsumeIsolatedManagedStage =
         options.preserveCanonicalApp === true &&
         normalizePathForCompare(sourceRoot) === normalizePathForCompare(isolatedManagedStageRoot);
-      if (canConsumeIsolatedManagedStage) {
+      if (options.publicBuild) {
+        await consumePublicDesktopActivation(options.publicBuild, async source => {
+          if (normalizePathForCompare(source) !== normalizePathForCompare(sourceRoot)) {
+            throw new Error('Original prepared public source differs');
+          }
+          await this.movePathReplacing(source, targetRoot);
+        });
+      } else if (canConsumeIsolatedManagedStage) {
         await this.movePathReplacing(sourceRoot, targetRoot);
       } else {
         await copyPathRecursive(sourceRoot, targetRoot);
@@ -4920,7 +4928,14 @@ if renameatx_np(AT_FDCWD, left, AT_FDCWD, right, RENAME_SWAP) != 0:
       options.preserveCanonicalApp === true &&
       normalizePathForCompare(requestedAppPath) ===
         normalizePathForCompare(isolatedManagedStagePath);
-    if (canConsumeIsolatedManagedStage) {
+    if (options.publicBuild) {
+      await consumePublicDesktopActivation(options.publicBuild, async source => {
+        if (normalizePathForCompare(source) !== normalizePathForCompare(requestedAppPath)) {
+          throw new Error('Original prepared public source differs');
+        }
+        await this.movePathReplacing(source, immutableGenerationPath);
+      });
+    } else if (canConsumeIsolatedManagedStage) {
       // The managed deployer created this generation-specific bundle solely for this promotion.
       // The active generation runs from a different immutable path, so retaining a duplicate gives
       // rollback no additional safety. Rename it into place on the same deploy volume and let
@@ -4992,7 +5007,8 @@ if renameatx_np(AT_FDCWD, left, AT_FDCWD, right, RENAME_SWAP) != 0:
 
   private async prepareCanonicalAppReplacement(
     requestedAppPath: string,
-    generationId: string
+    generationId: string,
+    publicBuild?: PublicDesktopBuild
   ): Promise<PreparedGenerationApp> {
     const deployRoot = resolveDeployRootForAppPath(this.appPath);
     const backupRoot = path.join(deployRoot, 'backups');
@@ -5009,7 +5025,16 @@ if renameatx_np(AT_FDCWD, left, AT_FDCWD, right, RENAME_SWAP) != 0:
     // network/GPU helpers at any time, and those restarts fail fatally if the canonical app bundle
     // disappears during a multi-minute copy.
     if (!sourceIsCanonical) {
-      await copyPathRecursive(requestedAppPath, incomingPath);
+      if (publicBuild) {
+        await consumePublicDesktopActivation(publicBuild, async source => {
+          if (normalizePathForCompare(source) !== normalizePathForCompare(requestedAppPath)) {
+            throw new Error('Original prepared public source differs');
+          }
+          await this.movePathReplacing(source, incomingPath);
+        });
+      } else {
+        await copyPathRecursive(requestedAppPath, incomingPath);
+      }
       assertLaunchableAppPath(incomingPath);
     }
 
@@ -7166,6 +7191,7 @@ if renameatx_np(AT_FDCWD, left, AT_FDCWD, right, RENAME_SWAP) != 0:
         return;
       }
       let publicBuild:PublicDesktopBuild|undefined;
+      try {
       if(body.publicUpdate){
         const admissionBusy = () => this.liveRuntimeGenerationCount() >= 2 ||
           this.isClosing || this.isStandby || this.stateWritesFrozen || this.ordinaryQuitReserved() ||
@@ -7455,9 +7481,10 @@ if renameatx_np(AT_FDCWD, left, AT_FDCWD, right, RENAME_SWAP) != 0:
         preparedApp = runtimeReleasePath
           ? { appPath, commit: async () => {}, rollback: async () => {} }
           : useCanonicalReplacement
-          ? await this.prepareCanonicalAppReplacement(appPath, generationId)
+          ? await this.prepareCanonicalAppReplacement(appPath, generationId, publicBuild)
           : await this.prepareGenerationAppPath(appPath, generationId, {
               preserveCanonicalApp,
+              publicBuild,
             });
         const preparedGenerationApp = preparedApp;
         const shouldActivateCanonicalAfterCommit =
@@ -7647,6 +7674,9 @@ if renameatx_np(AT_FDCWD, left, AT_FDCWD, right, RENAME_SWAP) != 0:
         this.suppressActiveHealthRecoveryUntil = previousActiveRecoverySuppressionUntil;
       }
       return;
+      } finally {
+        if (publicBuild) await discardPublicDesktopActivation(publicBuild);
+      }
     }
     if (method === 'POST' && url.pathname === `${CONTROL_PREFIX}/report-desktop-ready`) {
       const body = await readRequestBody(req);
