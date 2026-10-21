@@ -55,6 +55,9 @@ function createLegacyPipelineCustody(identity){
   if(!isOriginalRepository(pipeline.repositoryUrl))return {allowed:true};
   if(identity.deviceId!==deviceId)return {allowed:false,reason:'This repository remains assigned to Agle on its original physical host'};
   if(process.platform!=='darwin')return {allowed:false,reason:'Original Agle native custody is unavailable'};
+  // Retirement alone does not transfer gates, queued source or historical
+  // evidence. Only the controlled in-process migration may certify adoption.
+  if(identity.migrationReady?.(pipeline)!==true)return {allowed:false,reason:'Waiting for verified adoption of original queues, gates and history'};
   try{acquire();return {allowed:true};}
   catch{return {allowed:false,reason:'Waiting for the original Agle launcher and admitted package work to retire safely'};}
  }

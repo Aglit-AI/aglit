@@ -1,4 +1,4 @@
-export type LegacyPipelineIdentity={deviceId:string;configPath?:string};
+export type LegacyPipelineIdentity={deviceId:string;configPath?:string;migrationReady?:(pipeline:{repositoryUrl?:string})=>boolean};
 export function isOriginalRepository(url:unknown):boolean;
 export function createLegacyPipelineCustody(identity:LegacyPipelineIdentity):{
  policy(pipeline:{repositoryUrl?:string}):{allowed:boolean;reason?:string};

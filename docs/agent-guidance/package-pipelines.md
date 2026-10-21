@@ -61,7 +61,7 @@ The launcher originally installed at controller-entry/b6bc9c14f91f0246f826a80133
 
 Acceptance requires device-authorized New Pipeline registration using the existing encrypted Remote Access transport, the rendered sequence/parallel/workflow UI and working logs, config adoption without altering an active run, native Windows routing on the original host, and migration of the six existing pipelines under Agle. Mobile acceptance uses real native command/store outcomes; unavailable reviewer text remains unavailable. Preserve historical GitHub Actions logs while removing current authored runtime references.
 
-At initial implementation review, live native Public API, Desktop and Host workers were present on Agle. No service/launcher changes had been made by this migration. Host/Desktop release completion remains excluded; preserving their work does not.
+At initial implementation review, live native Public API, Desktop and Host workers were present on Agle. A subsequent read of the original ownership journal still showed Host running. No service/launcher changes had been made by this migration. The device runtime currently keeps this repository held until a controlled migration certifies adoption of original queues, gates and history; stopping the old launcher alone cannot authorize a fresh run. Host/Desktop release completion remains excluded; preserving their work does not.
 
 ## Remote viewing and registration
 
