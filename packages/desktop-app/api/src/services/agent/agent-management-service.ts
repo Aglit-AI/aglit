@@ -9436,10 +9436,22 @@ export class AgentManagementService {
       await fs.promises.mkdir(toolUseDir, { recursive: true });
 
       const timestampForFile = options.timestamp.replace(/:/g, '-').replace(/\.\d+Z$/, 'Z');
-      const toolFileName = `${timestampForFile}_${options.toolExecutionId}.json`;
-      const toolFilePath = path.join(toolUseDir, toolFileName);
+      // Approval already created the original execution receipt. Keep its path
+      // and decision metadata when transitioning to execution; a second file
+      // makes exact-ID result readers ambiguous and can strand the waiting agent.
+      const originalPath = this.toolExecutionFileMap.get(options.toolExecutionId) ??
+        await this.findExistingToolExecutionFilePath(sessionPath, options.toolExecutionId);
+      const originalRecord = originalPath
+        ? JSON.parse(await fs.promises.readFile(originalPath, 'utf8'))
+        : null;
+      if (originalRecord && originalRecord.request?.toolName !== toolName) {
+        throw new Error('Original execution receipt belongs to a different tool.');
+      }
+      const toolFilePath = originalPath ?? path.join(toolUseDir, `${timestampForFile}_${options.toolExecutionId}.json`);
+      const toolFileName = path.basename(toolFilePath);
 
       const metadata = {
+        ...originalRecord?.metadata,
         provider: 'mcp',
         agentId: agentId,
         mode: 'one-shot',
@@ -9456,6 +9468,7 @@ export class AgentManagementService {
 
       const sanitizedArgs = sanitizeToolResponseForStorage(args);
       const toolFileData = {
+        ...originalRecord,
         request: {
           toolName: toolName,
           arguments: sanitizedArgs,
