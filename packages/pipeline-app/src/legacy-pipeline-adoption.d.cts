@@ -1,0 +1,41 @@
+import type {LegacyPipelineSnapshot} from './legacy-pipeline-snapshot.cjs';
+import type {DevicePipeline,DevicePipelineRepository,DevicePipelineRun,PipelineNode} from './device-pipeline-service.cjs';
+export interface LegacyRemoteEvidence {
+ gates: Array<{reportKey:'package-cd:agle';targetId:string;stage:string;value:string|null}>;
+ runs?: unknown[];
+ logs?: unknown[];
+ archiveReferences?: Array<{packagePath:string;[key:string]:unknown}>;
+}
+export interface LegacyAdoptionPipeline {
+ pipelineId:string;
+ configRevision:string;
+ sourceCommit:string;
+ runs:DevicePipelineRun[];
+ gates:Record<string,boolean>;
+ gateEvidence: Array<{key:string;targetId:string;stage:string;nodeKey:string;value:{revision:number;enabled:boolean;updatedAt?:string};rawSha256:string}>;
+ sourceQueue:Array<{owner:string;observed:unknown;pending:unknown;notBefore:number}>;
+ archiveReferences:unknown[];
+ blockers:Array<Record<string,unknown>>;
+}
+export interface LegacyPipelineAdoptionPlan {
+ readonly version:1;
+ readonly snapshotSha256:string;
+ readonly repositoryId:string;
+ readonly remoteEvidenceSha256:string;
+ readonly remoteGateEvidence:readonly unknown[];
+ readonly verifiedLogs:readonly Readonly<{sha256:string;packet:unknown}>[];
+ readonly pipelines:readonly LegacyAdoptionPipeline[];
+ readonly blockers:readonly Readonly<Record<string,unknown>>[];
+ readonly ready:boolean;
+ readonly sha256:string;
+}
+/** Pure private plan. Acceptance requires digest verification, ready=true,
+ * current native custody, unchanged definitions and one durable atomic commit
+ * of all history, source pointers, gates/revisions, logs and archive references.
+ * The caller must retain the snapshot/remote evidence used to certify it. */
+export function buildLegacyPipelineAdoptionPlan(input:{
+ snapshot:LegacyPipelineSnapshot;
+ pipelines:Array<DevicePipeline & {nodes:PipelineNode[];legacyTargets:Array<{targetId:string;branch:string}>}>;
+ repository:DevicePipelineRepository;
+ remoteEvidence:LegacyRemoteEvidence;
+}):LegacyPipelineAdoptionPlan;
