@@ -59,6 +59,16 @@ function repositoryUrl(value) {
   if (!['ssh:','https:'].includes(url.protocol) || url.password || url.search || url.hash || (url.protocol === 'https:' && url.username) || !/^[A-Za-z0-9][A-Za-z0-9.-]*$/.test(url.hostname) || !/^\/[A-Za-z0-9._/-]+$/.test(url.pathname) || /\.\.(?:\/|$)/.test(url.pathname)) throw Error('Repository must use credential-free SSH or HTTPS');
   return value;
 }
+function repositoryIdentity(value){
+  repositoryUrl(value);
+  const scp=/^([A-Za-z0-9._-]+)@([A-Za-z0-9.-]+):(.+)$/.exec(value);
+  const url=scp?null:new URL(value);
+  const host=(scp?scp[2]:url.hostname).toLowerCase();
+  const user=scp?scp[1]:(url.username||'git');
+  const pathname=(scp?scp[3]:url.pathname).replace(/^\/+|\/+$/g,'').replace(/\.git$/i,'');
+  if(host==='github.com')return 'github.com/'+pathname.toLowerCase();
+  return (scp||url.protocol==='ssh:'?'ssh:'+user+'@'+host+':'+(url?.port||'22'):'https:'+host+':'+(url.port||'443'))+'/'+pathname;
+}
 function branchName(value) {
   if (value === undefined) return undefined;
   if (typeof value !== 'string' || value.length > 200 || !/^[A-Za-z0-9][A-Za-z0-9._/-]*$/.test(value) || value.includes('..') || value.includes('//') || value.endsWith('/') || value.endsWith('.lock')) throw Error('Invalid repository branch');
@@ -227,8 +237,10 @@ function createDevicePipelineService(options = {}) {
         requestedBranch=branchName(/^ref: refs\/heads\/([^\t\r\n]+)\tHEAD$/m.exec(head)?.[1]);
         if(!requestedBranch)throw Error('Repository default branch unavailable; select an explicit branch');
       }
-      const id='repository-'+digest(url+'\0'+requestedBranch).slice(0,32);
-      if (state.repositories[id]) return clone(state.repositories[id]);
+      const identity=repositoryIdentity(url);
+      const existing=Object.values(state.repositories).find(record=>record.branch===requestedBranch&&repositoryIdentity(record.repositoryUrl)===identity);
+      if(existing)return clone(existing);
+      const id='repository-'+digest(identity+'\0'+requestedBranch).slice(0,32);
       if (Object.keys(state.repositories).length>=MAX_REPOSITORIES) throw Error('Device repository limit reached');
       const name=input.name || input.displayName || url.split(/[/:]/).at(-1).replace(/\.git$/,'');
       if (typeof name!=='string' || !name.trim() || name.length>160 || /[\x00-\x1f]/.test(name)) throw Error('Invalid repository name');
@@ -456,9 +468,11 @@ function createDevicePipelineService(options = {}) {
       const root=(await exec('git',['-C',directory,'rev-parse','--show-toplevel'],{timeout:10000,maxBuffer:4096})).stdout.trim();
       if(fs.realpathSync(root)!==directory)throw Error('Adoption directory must be the repository root');
       const origin=(await exec('git',['-C',directory,'remote','get-url','origin'],{timeout:10000,maxBuffer:4096})).stdout.trim();
-      if(origin!==url)throw Error('Adoption repository URL does not match the existing origin');
-      const id='repository-'+digest(url+'\0'+branch).slice(0,32);
-      if(state.repositories[id])return clone(state.repositories[id]);
+      const identity=repositoryIdentity(url);
+      if(repositoryIdentity(origin)!==identity)throw Error('Adoption repository URL does not match the existing origin');
+      const existing=Object.values(state.repositories).find(record=>record.branch===branch&&repositoryIdentity(record.repositoryUrl)===identity);
+      if(existing)return clone(existing);
+      const id='repository-'+digest(identity+'\0'+branch).slice(0,32);
       const record={id,repositoryUrl:url,directory,branch,name:input.name||path.basename(directory),createdAt:now(),updatedAt:now(),pipelineIds:[],configurationErrors:[],admissionHold:input.holdReason||'Migration ownership handoff pending'};
       state.repositories[id]=record;save();await refresh(record);return clone(record);
     }),
@@ -492,4 +506,4 @@ function createDevicePipelineService(options = {}) {
   };
 }
 function publicRun(run){const {buildDirectory,cacheDirectory,scriptDefinitions,sourcePaths,...value}=run;const output=clone(value);for(const command of output.commands){for(const attempt of command.attempts){delete attempt.token;delete attempt.supervisorPid;delete attempt.execution;}}return output;}
-module.exports={createDevicePipelineService,validateRepositoryUrl:repositoryUrl};
+module.exports={createDevicePipelineService,validateRepositoryUrl:repositoryUrl,repositoryIdentity};

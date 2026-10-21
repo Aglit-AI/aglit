@@ -35,3 +35,4 @@ export interface DevicePipelineService {
 }
 export function createDevicePipelineService(options?:DevicePipelineServiceOptions):DevicePipelineService;
 export function validateRepositoryUrl(value:string):string;
+export function repositoryIdentity(value:string):string;
