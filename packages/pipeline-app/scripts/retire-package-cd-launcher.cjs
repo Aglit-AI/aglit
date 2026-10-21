@@ -34,7 +34,7 @@ function disabled(domain){const text=command('/bin/launchctl',['print-disabled',
 function identity(pid,expectedCommand,rows){const row=rows.find(value=>value.pid===pid),native=nativeProcessIdentity(pid);if(!row||native.birth===null||row.command!==expectedCommand)fail('Actual original native process binding required');return {...native,commandSha256:sha(row.command)};}
 function inspect(){
  if(process.platform!=='darwin'||typeof process.getuid!=='function'||process.getuid()===0)fail('Original unprivileged Agle runtime required');
- const local=process.env.AGLIT_REMOTE_ACCESS_DEVICE_ID?.trim()||sha([os.hostname(),os.platform(),os.arch()].join(':')).slice(0,16);if(local!==DEVICE)fail('Original Agle device identity required');
+ if(require('../src/original-agle-pipeline-identity.cjs').assertOriginalAglePipelineIdentity().deviceId!==DEVICE)fail('Original key-bound Agle device identity required');
  const configPath=path.join(os.homedir(),'.aglit-ai/package-cd/config.json'),config=read(configPath,false),c=config.value;
  if(!Number.isInteger(c.intervalSeconds)||c.intervalSeconds<15||c.intervalSeconds>3600||c.branch!=='master'||c.report?.key!=='package-cd:agle'||!path.isAbsolute(c.stateDirectory||'')||path.resolve(c.stateDirectory)!==c.stateDirectory||!Array.isArray(c.targets)||!c.targets.length||c.targets.length>32||c.targets.some(t=>!/^packages\/[a-z0-9-]+$/.test(t.package||'')||!owners.includes(t.package.slice(9))||!path.isAbsolute(t.directory||'')||t.platform&&t.platform!=='darwin'))fail('Original Agle configuration binding required');
  const actualOwners=[...new Set(c.targets.map(t=>t.package.slice(9)))].sort();if(JSON.stringify(actualOwners)!==JSON.stringify(owners))fail('All original package owner bindings are required');

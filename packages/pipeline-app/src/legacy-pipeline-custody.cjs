@@ -54,7 +54,7 @@ function createLegacyPipelineCustody(identity){
  const configPath=identity.configPath||path.join(os.homedir(),'.aglit-ai/package-cd/config.json');
  let leases=[],binding,journals,configSha256,ownerProof,certificate;
  function close(){for(const database of [...leases].reverse()){try{database.close();}catch{}}leases=[];binding=undefined;journals=undefined;certificate=undefined;}
- function scope(){if(identity.deviceId!==deviceId||process.platform!=='darwin')throw Error('Original Agle native custody is unavailable on this device');}
+ function scope(){if(identity.deviceId!==deviceId||require('./original-agle-pipeline-identity.cjs').assertOriginalAglePipelineIdentity().deviceId!==deviceId||process.platform!=='darwin')throw Error('Original Agle native custody is unavailable on this device');}
  function acquire(supervisedOwners=[]){
   scope();if(leases.length)return;
   const config=configuration(configPath);
