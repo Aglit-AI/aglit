@@ -617,7 +617,9 @@ function createDevicePipelineService(options = {}) {
     function item(name,body){const file=path.join(directory,name+'.json');atomic(file,body);entries.push({name,sha256:digest(JSON.stringify(body))});}
     function list(name,values){values.forEach((body,index)=>item(name+'/'+String(index).padStart(6,'0'),body));}
     const {files,executions,dispatch,recovery,build,...snapshot}=value.snapshot;item('snapshot',snapshot);list('native-files',files);list('native-executions',executions);
-    for(const [group,tables] of Object.entries({dispatch,recovery,build}))for(const [table,rows] of Object.entries(tables))list('native-'+group+'/'+table,rows);
+    for(const [group,tables] of Object.entries({dispatch,recovery,build}))if(tables)for(const [table,rows] of Object.entries(tables))list('native-'+group+'/'+table,rows);
+    item('snapshot-structure',{fields:Object.keys(value.snapshot),groups:Object.fromEntries(Object.entries({dispatch,recovery,build}).filter(([,tables])=>tables).map(([name,tables])=>[name,Object.keys(tables)]))});
+    list('definitions',value.definitions);
     for(const [key,rows] of Object.entries(value.remoteEvidence))list('remote-'+key,rows);
     const {pipelines,verifiedLogs,...plan}=value.plan;item('plan',plan);list('verified-logs',verifiedLogs);
     for(const part of pipelines){const {runs,archiveReferences,...metadata}=part;item('pipelines/'+part.pipelineId,metadata);list('runs/'+part.pipelineId,runs);list('archives/'+part.pipelineId,archiveReferences);}
@@ -632,7 +634,7 @@ function createDevicePipelineService(options = {}) {
     const plan=buildLegacyPipelineAdoptionPlan({snapshot:input.snapshot,pipelines:definitions,repository:clone(record),remoteEvidence:input.remoteEvidence});
     if(!plan.ready)throw Object.assign(Error('Legacy adoption evidence remains incomplete'),{adoptionBlockers:[...plan.blockers,...plan.pipelines.flatMap(value=>value.blockers)]});
     const existing=state.legacyAdoptions?.[record.id];if(existing){if(existing.planSha256!==plan.sha256)throw Error('A different native adoption is already committed');return clone(existing);}
-    const directory=path.join(stateRoot,'legacy-adoptions',plan.sha256);persistEvidence(directory,{plan,snapshot:input.snapshot,remoteEvidence:input.remoteEvidence});
+    const directory=path.join(stateRoot,'legacy-adoptions',plan.sha256);persistEvidence(directory,{plan,snapshot:input.snapshot,remoteEvidence:input.remoteEvidence,definitions});
     const next=clone(state);
     const logs=new Map(plan.verifiedLogs.map(value=>[value.packet.runId+':'+value.packet.stepAttemptId,value.packet]));
     for(const part of plan.pipelines){
