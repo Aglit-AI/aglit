@@ -47,7 +47,8 @@ remain the Host coordinator's authority before VM creation.
 Use `stage-managed-windows-employee-prepare.ps1 -PlanPath <existing-plan.json>
 -PlanSha256 <exact-plan-sha256> -RegistryPath <reviewed-registry.json>
 -WindowsIsoPath <verified-Microsoft.iso>` as the original runtime user in elevated
-x64 Windows PowerShell. To stage an already human-confirmed acknowledgment in the
+x64 Windows PowerShell. Direct `powershell.exe -File` and nested script invocations
+both reject unknown arguments before staging. To stage an already human-confirmed acknowledgment in the
 same operation, supply both `-WindowsLicenseAcknowledgmentPath <existing-ack.json>`
 and `-WindowsLicenseAcknowledgmentSha256 <exact-ack-sha256>`. The helper admits the
 unchanged closed acknowledgment schema and requires the same operation and image
