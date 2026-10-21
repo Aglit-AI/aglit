@@ -17,6 +17,25 @@ function memberRejectionDiagnostic(line,category){
  need(row.sourceFile==='scan-github-release.py'&&Number.isSafeInteger(row.line)&&row.line>0&&row.line<=1000000&&row.offset===null);
  return start+JSON.stringify({kind:row.kind,category:row.category,memberNameSha256:row.memberNameSha256,memberBytes:row.memberBytes,sourceFile:row.sourceFile,line:row.line,offset:null})+'\n';
 }
+function inspectionFailureDiagnostic(line,category){
+ const start='Release inspection failure: ';need(category==='inspection-incomplete'&&line.startsWith(start)&&Buffer.byteLength(line+'\n')<=1024);
+ const raw=line.slice(start.length),row=JSON.parse(raw);
+ closed(row,['kind','operation','phase','errorClass']);need(JSON.stringify(row)===raw&&row.kind==='aglit-release-inspection-failure-v1');
+ const python=['OSError','FileNotFoundError','PermissionError','ValueError','TypeError','KeyError','IndexError','RuntimeError','TimeoutError','ConnectionError','ConnectionResetError','EOFError','UnicodeDecodeError','MemoryError','OverflowError','StructError','BadZipFile','BadGzipFile','JSONDecodeError','TimeoutExpired','CalledProcessError','Other'];
+ const native=['Error','TypeError','RangeError','SyntaxError','ReferenceError','AggregateError','Other'];
+ if(row.operation==='python-scanner')need(['arguments','source-configuration','zip-inspection','package-binding','installer-inspection','native-elicitation','asset-hash','blockmap-inspection','receipt'].includes(row.phase)&&python.includes(row.errorClass));
+ else need((row.operation==='source-custody'&&['prepare','close'].includes(row.phase)||row.operation==='guardian-process'&&['launch','execution'].includes(row.phase))&&native.includes(row.errorClass));
+ return start+JSON.stringify({kind:row.kind,operation:row.operation,phase:row.phase,errorClass:row.errorClass})+'\n';
+}
+function annotateInspectionFailure(error,script,operation,phase,cause=error){
+ try{
+  const known=['Error','TypeError','RangeError','SyntaxError','ReferenceError','AggregateError'];
+  const name=cause?.name,errorClass=known.includes(name)?name:'Other';
+  const line='Release inspection failure: '+JSON.stringify({kind:'aglit-release-inspection-failure-v1',operation,phase,errorClass});
+  const diagnostic=inspectionFailureDiagnostic(line,'inspection-incomplete'),prefix=script==='scan-public-native-guest.py'?'Native guest privacy rejected':'GitHub release rejected';
+  Object.defineProperty(error,'stderr',{value:Buffer.from(diagnostic+prefix+': inspection-incomplete\n'),writable:true,configurable:true});
+ }catch{/* Diagnostics cannot replace the original exception. */}
+}
 function parseInspectionFailure(stderr,prefix='GitHub release rejected'){
  try{
   need(['GitHub release rejected','Native guest privacy rejected'].includes(prefix));
@@ -25,6 +44,8 @@ function parseInspectionFailure(stderr,prefix='GitHub release rejected'){
   const category=match[1];let diagnostic=null;
   if(lines.length&&lines[0].startsWith('Release member rejection: ')){
    diagnostic=memberRejectionDiagnostic(lines[0],category);
+  }else if(lines.length&&lines[0].startsWith('Release inspection failure: ')){
+   diagnostic=inspectionFailureDiagnostic(lines[0],category);
   }else if(lines.length){
    const start='Public npm source failure: ';need(category==='public-npm-proof-unavailable'&&lines[0].startsWith(start));
    const raw=lines[0].slice(start.length);need(Buffer.byteLength(lines[0]+'\n')<=1024);const row=JSON.parse(raw);
@@ -68,7 +89,7 @@ const environment=given=>{
  env.PATH=path.dirname(process.execPath)+path.delimiter+(env.PATH||'');return env;
 };
 const stamp=s=>[s.dev,s.ino,s.size,s.mtimeMs,s.ctimeMs,s.mode,s.nlink].join(':');
-function prepare(script,args,options){
+function prepareOriginal(script,args,options){
  checkedArgs(script,args);need(options&&Object.keys(options).every(key=>['env','input'].includes(key))&&Buffer.byteLength(options.input||'')<=16*1024**2);
  const custody=require('./customer-controller-windows-custody.cjs');
  const gitArgs={cwd:ROOT,env:{...process.env,GIT_NO_REPLACE_OBJECTS:'1',GIT_NO_LAZY_FETCH:'1',GIT_CONFIG_NOSYSTEM:'1',GIT_CONFIG_GLOBAL:'NUL',GIT_CONFIG_SYSTEM:'NUL',GIT_TERMINAL_PROMPT:'0'},stdio:['ignore','pipe','pipe'],timeout:15000,maxBuffer:8*1024**2};
@@ -93,20 +114,27 @@ function prepare(script,args,options){
  return {input,env:environment(options.env||process.env),close};
  }catch(error){for(const row of held)fs.closeSync(row.fd);throw error;}
 }
+function prepare(script,args,options){
+ try{
+  const owned=prepareOriginal(script,args,options);
+  return {...owned,close(){try{return owned.close();}catch(error){annotateInspectionFailure(error,script,'source-custody','close');throw error;}}};
+ }catch(error){annotateInspectionFailure(error,script,'source-custody','prepare');throw error;}
+}
 // This bootstrap executes the exact admitted guardian/custody buffers. It reads
 // no module or packet source by reopening a candidate or caller-selected path.
 const BOOTSTRAP=String.raw`const fs=require('node:fs'),path=require('node:path'),vm=require('node:vm');let n=0,chunks=[],b=Buffer.alloc(65536),c;while((c=fs.readSync(0,b,0,b.length,null))){n+=c;if(n>25165824)throw Error('bound');chunks.push(Buffer.from(b.subarray(0,c)));}const v=JSON.parse(Buffer.concat(chunks).toString());if(v.kind!=='aglit-windows-release-inspector-bootstrap-v1'||!path.isAbsolute(v.root))throw Error('frame');const cache=new Map(),core=new Set(['node:fs','node:path','node:os','node:crypto','node:child_process','node:events','node:vm']);function load(id){if(cache.has(id))return cache.get(id).exports;const text=v.files[id];if(typeof text!=='string')throw Error('source');const bytes=Buffer.from(text,'base64');if(bytes.toString('base64')!==text)throw Error('source');const m={exports:{}};cache.set(id,m);if(id.endsWith('.json'))m.exports=JSON.parse(bytes);else{const r=name=>{if(core.has(name))return require(name);if(!name.startsWith('./'))throw Error('module');return load(path.posix.normalize(path.posix.join(path.posix.dirname(id),name)));};vm.runInThisContext('(function(module,exports,require,__filename,__dirname){'+bytes.toString('utf8')+'\n})',{filename:id})(m,m.exports,r,path.join(v.root,id),path.dirname(path.join(v.root,id)));}return m.exports;}load('scripts/deploy/windows-release-inspector.cjs').guardian(v).catch(()=>{process.stderr.write((v.script==='scan-public-native-guest.py'?'Native guest privacy rejected: ':'GitHub release rejected: ')+'windows-electron-provenance-unavailable'+String.fromCharCode(10));process.exitCode=1;});`;
 function inspectSync(script,args,options={}){
  const owned=prepare(script,args,options);let result;
  try{result=spawnSync(process.execPath,['-e',BOOTSTRAP],{cwd:ROOT,env:owned.env,input:owned.input,encoding:'utf8',stdio:['pipe','pipe','pipe'],windowsHide:true,timeout:1800000,maxBuffer:4*1024**2});}
+ catch(error){annotateInspectionFailure(error,script,'guardian-process','launch');throw error;}
  finally{owned.close();}
- if(result.error||result.status!==0){const error=Error('Native Windows release inspection rejected');error.stderr=Buffer.from(result.stderr||'');throw error;}
+ if(result.error||result.status!==0){const error=Error('Native Windows release inspection rejected');error.stderr=Buffer.from(result.stderr||'');if(result.error)annotateInspectionFailure(error,script,'guardian-process','execution',result.error);throw error;}
  need(!result.stderr);return result.stdout;
 }
 function spawnInspector(script,args,options={}){
  const owned=prepare(script,args,options);let child;
  try{child=spawn(process.execPath,['-e',BOOTSTRAP],{cwd:ROOT,env:owned.env,stdio:['pipe','pipe','pipe'],windowsHide:true});child.once('error',()=>{});child.stdin.on('error',()=>{});child.stdin.end(owned.input);}
- catch(error){owned.close();throw error;}
+ catch(error){annotateInspectionFailure(error,script,'guardian-process','launch');owned.close();throw error;}
  return {child,close:owned.close};
 }
 class Reader{

@@ -122,6 +122,7 @@ def owned_source_paths():
 
 PUBLIC_BYTE_PREFIXES = {}
 NATIVE_ELICITATION_CONTRACT = None
+INSPECTION_PHASE = 'arguments'
 
 class Rejected(Exception):
     pass
@@ -168,6 +169,34 @@ def print_member_rejection(error):
                 type(row['line']) is not int or not 0 < row['line'] <= 1000000 or row['offset'] is not None):
             return
         line = 'Release member rejection: ' + json.dumps(row, separators=(',', ':'))
+        if len(line.encode('utf-8')) + 1 <= 1024:
+            print(line, file=sys.stderr)
+    except Exception:
+        pass
+
+
+def print_inspection_failure(error):
+    """Best-effort fixed boundary/class only; never exception text or trace."""
+    try:
+        classes = {OSError: 'OSError', FileNotFoundError: 'FileNotFoundError',
+                   PermissionError: 'PermissionError', ValueError: 'ValueError',
+                   TypeError: 'TypeError', KeyError: 'KeyError', IndexError: 'IndexError',
+                   RuntimeError: 'RuntimeError', TimeoutError: 'TimeoutError',
+                   ConnectionError: 'ConnectionError', ConnectionResetError: 'ConnectionResetError',
+                   EOFError: 'EOFError', UnicodeDecodeError: 'UnicodeDecodeError',
+                   MemoryError: 'MemoryError', OverflowError: 'OverflowError',
+                   struct.error: 'StructError', zipfile.BadZipFile: 'BadZipFile',
+                   gzip.BadGzipFile: 'BadGzipFile', json.JSONDecodeError: 'JSONDecodeError',
+                   subprocess.TimeoutExpired: 'TimeoutExpired',
+                   subprocess.CalledProcessError: 'CalledProcessError'}
+        phases = {'arguments', 'source-configuration', 'zip-inspection', 'package-binding',
+                  'installer-inspection', 'native-elicitation', 'asset-hash',
+                  'blockmap-inspection', 'receipt'}
+        if INSPECTION_PHASE not in phases:
+            return
+        row = {'kind': 'aglit-release-inspection-failure-v1', 'operation': 'python-scanner',
+               'phase': INSPECTION_PHASE, 'errorClass': classes.get(type(error), 'Other')}
+        line = 'Release inspection failure: ' + json.dumps(row, separators=(',', ':'))
         if len(line.encode('utf-8')) + 1 <= 1024:
             print(line, file=sys.stderr)
     except Exception:
@@ -1245,13 +1274,14 @@ def asset_names(version, platform, package):
     return [stem + '.dmg', stem + '.zip', stem + '.zip.blockmap'] if platform == 'mac' else [stem + '.exe', stem + '.exe.blockmap', stem + '.zip']
 
 def main():
-    global TARGET_PLATFORM, NATIVE_ELICITATION_CONTRACT
+    global TARGET_PLATFORM, NATIVE_ELICITATION_CONTRACT, INSPECTION_PHASE
     need(len(sys.argv) in (6, 7), 'arguments')
     directory, package, platform, version, source = sys.argv[1:6]
     allow_unsigned = len(sys.argv) == 7
     need(not allow_unsigned or sys.argv[6] == '--allow-unsigned-windows' and platform == 'win', 'unsigned-windows-policy')
     need(package in ('desktop-app', 'host-app') and platform in ('mac', 'win') and re.fullmatch(r'\d+\.\d+\.\d+', version) and re.fullmatch('[a-f0-9]{40}', source), 'arguments')
     TARGET_PLATFORM = platform
+    INSPECTION_PHASE = 'source-configuration'
     NATIVE_ELICITATION_CONTRACT = native_elicitation.ArtifactContract(package, platform, source, need)
     source_input = sys.stdin.buffer.read(16 * 1024**2 + 1)
     if source_input:
@@ -1263,6 +1293,7 @@ def main():
     need(root.is_absolute() and root.is_dir() and not root.is_symlink(), 'canonical-release-directory')
     names = asset_names(version, platform, package)
     zip_path = root / next(name for name in names if name.endswith('.zip'))
+    INSPECTION_PHASE = 'zip-inspection'
     shared_zip.inspect(str(zip_path), platform)
     if package == 'desktop-app' and platform == 'mac':
         connector = 'Aglit AI.app/Contents/Resources/app.asar.unpacked/node_modules/cloudflared/bin/cloudflared'
@@ -1278,6 +1309,7 @@ def main():
     comparison_inventory = {name: value for name, value in inventory.items() if not name.startswith('__MACOSX/')}
     if platform == 'mac':
         need(all(name.startswith('Aglit AI.app/') for name in comparison_inventory), 'mac-zip-inventory')
+    INSPECTION_PHASE = 'package-binding'
     if package == 'host-app':
         marker = ('Aglit AI.app/Contents/Resources/' if platform == 'mac' else 'resources/') + 'customer-host-entry.json'
         with zipfile.ZipFile(zip_path) as archive:
@@ -1306,15 +1338,18 @@ def main():
         need(info.get('gitCommit') == source and info.get('dirty') is False and re.fullmatch('[a-f0-9]{64}', info.get('fingerprint', '')), 'desktop-source-binding')
     installer = root / names[0]
     publisher = None
+    INSPECTION_PHASE = 'installer-inspection'
     if platform == 'mac':
         inspect_mac(installer, comparison_inventory, package)
     else:
         publisher = inspect_windows(installer, inventory, allow_unsigned)
     # Source/build-info and native installer identity are admitted before any
     # selected artifact methods run; application/module initialization never runs.
+    INSPECTION_PHASE = 'native-elicitation'
     NATIVE_ELICITATION_CONTRACT.verify()
     assets = []
     for name in names:
+        INSPECTION_PHASE = 'asset-hash'
         file = root / name
         before = file.lstat()
         need(stat.S_ISREG(before.st_mode) and before.st_nlink == 1 and not file.is_symlink() and 0 < before.st_size <= MAX_FILE, 'release-asset')
@@ -1326,6 +1361,7 @@ def main():
         after = file.stat()
         need((before.st_dev, before.st_ino, before.st_size, before.st_mtime_ns, before.st_ctime_ns) == (after.st_dev, after.st_ino, after.st_size, after.st_mtime_ns, after.st_ctime_ns), 'release-asset-changed')
         if name.endswith('.blockmap'):
+            INSPECTION_PHASE = 'blockmap-inspection'
             need(before.st_size <= 16 * 1024**2, 'blockmap-size')
             with gzip.open(file, 'rb') as data:
                 raw = data.read(16 * 1024**2 + 1)
@@ -1337,6 +1373,7 @@ def main():
             need(isinstance(row, dict) and set(row) == {'name', 'offset', 'checksums', 'sizes'} and row['name'] == 'file' and row['offset'] == 0 and isinstance(row['checksums'], list) and isinstance(row['sizes'], list) and len(row['checksums']) == len(row['sizes']) and 0 < len(row['sizes']) <= 1000000, 'blockmap-format')
             need(all(isinstance(value, str) and re.fullmatch(r'[A-Za-z0-9+/]{24}', value) for value in row['checksums']) and all(type(value) is int and value > 0 for value in row['sizes']), 'blockmap-format')
         assets.append({'name': name, 'size': before.st_size, 'sha256': sha256.hexdigest(), 'sha512': base64.b64encode(sha512.digest()).decode()})
+    INSPECTION_PHASE = 'receipt'
     receipt = {'kind': 'aglit-github-release-v1', 'package': package, 'platform': platform, 'version': version, 'sourceCommit': source, 'assets': assets}
     if package == 'host-app':
         # Legacy closed receipt parsers reject this field before download/apply.
@@ -1356,7 +1393,8 @@ if __name__ == '__main__':
         print_member_rejection(error)
         print('GitHub release rejected: ' + str(error), file=sys.stderr)
         sys.exit(1)
-    except Exception:
+    except Exception as error:
+        print_inspection_failure(error)
         # Archive paths, subprocess output and sensitive matches never reach logs.
         print('GitHub release rejected: inspection-incomplete', file=sys.stderr)
         sys.exit(1)
