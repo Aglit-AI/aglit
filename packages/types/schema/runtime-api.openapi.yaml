@@ -74,7 +74,13 @@ components:
       type: apiKey
       in: header
       name: X-Aglit-Request-Signature
-      description: HMAC signature for request integrity
+      description: Existing nonce-bound v2 request proof from the enrolled endpoint signing key; the header alone grants no access.
+
+    endpointEncryption:
+      type: apiKey
+      in: header
+      name: X-Aglit-Encrypted
+      description: Mandatory authenticated browser-to-device encryption with enrolled endpoint keys; this marker alone never authenticates or grants access.
 
     notificationActionBearer:
       type: http
@@ -93,6 +99,223 @@ components:
         to widen the terminal profile.
 
   schemas:
+    PipelineNativeAuthorizationRequest: {"type":"object","additionalProperties":false,"required":["sourceDeviceId","sourcePipelineId","repositoryUrl","branch","configPath"],"properties":{"sourceDeviceId":{"type":"string","pattern":"^[a-f0-9]{16}$"},"sourcePipelineId":{"type":"string","pattern":"^[a-z0-9][a-z0-9-]{0,127}$"},"repositoryUrl":{"type":"string","minLength":1,"maxLength":2048},"branch":{"type":"string","minLength":1,"maxLength":200},"configPath":{"type":"string","minLength":1,"maxLength":1024,"pattern":"^(?:[a-zA-Z0-9._-]+/)*\\.aglit/pipelines\\.yaml$"}}}
+    PipelineNativeAuthorization: {"type":"object","additionalProperties":false,"required":["sourceDeviceId","sourcePipelineId","repositoryUrl","branch","configPath","id","workspaceId","actorEmail","sourceKeyFingerprint","targetDeviceId","createdAt"],"properties":{"sourceDeviceId":{"type":"string","pattern":"^[a-f0-9]{16}$"},"sourcePipelineId":{"type":"string","pattern":"^[a-z0-9][a-z0-9-]{0,127}$"},"repositoryUrl":{"type":"string","minLength":1,"maxLength":2048},"branch":{"type":"string","minLength":1,"maxLength":200},"configPath":{"type":"string","minLength":1,"maxLength":1024,"pattern":"^(?:[a-zA-Z0-9._-]+/)*\\.aglit/pipelines\\.yaml$"},"id":{"type":"string","format":"uuid"},"workspaceId":{"type":"string","pattern":"^[A-Za-z0-9_-]{1,256}$"},"actorEmail":{"type":"string","format":"email","maxLength":254},"sourceKeyFingerprint":{"type":"string","pattern":"^[a-f0-9]{64}$"},"targetDeviceId":{"type":"string","pattern":"^[a-f0-9]{16}$"},"createdAt":{"type":"string","format":"date-time"},"revokedAt":{"type":"string","format":"date-time"}}}
+    PipelineNativeAdmission: {"type":"object","additionalProperties":false,"required":["authorizationId","pipelineId","runId","nodeKey","sourceCommit","configRevision","sourceAttemptId","kind"],"properties":{"authorizationId":{"type":"string","format":"uuid"},"pipelineId":{"type":"string","pattern":"^[a-z0-9][a-z0-9-]{0,127}$"},"runId":{"type":"string","format":"uuid"},"nodeKey":{"type":"string","pattern":"^[a-z0-9][a-z0-9-]{0,63}(?:/[a-z0-9][a-z0-9-]{0,63}){0,8}$"},"sourceCommit":{"type":"string","pattern":"^[a-f0-9]{40}$"},"configRevision":{"type":"string","pattern":"^[a-f0-9]{64}$"},"command":{"type":"string","pattern":"^[a-z0-9][a-z0-9:-]{0,127}$"},"scriptSha256":{"type":"string","pattern":"^[a-f0-9]{64}$"},"sourceAttemptId":{"type":"string","format":"uuid"},"kind":{"type":"string","enum":["command","agent"]},"instructionSha256":{"type":"string","pattern":"^[a-f0-9]{64}$"}},"oneOf":[{"required":["authorizationId","pipelineId","runId","nodeKey","sourceCommit","configRevision","sourceAttemptId","kind","command","scriptSha256"],"properties":{"authorizationId":{"type":"string","format":"uuid"},"pipelineId":{"type":"string","pattern":"^[a-z0-9][a-z0-9-]{0,127}$"},"runId":{"type":"string","format":"uuid"},"nodeKey":{"type":"string","pattern":"^[a-z0-9][a-z0-9-]{0,63}(?:/[a-z0-9][a-z0-9-]{0,63}){0,8}$"},"sourceCommit":{"type":"string","pattern":"^[a-f0-9]{40}$"},"configRevision":{"type":"string","pattern":"^[a-f0-9]{64}$"},"command":{"type":"string","pattern":"^[a-z0-9][a-z0-9:-]{0,127}$"},"scriptSha256":{"type":"string","pattern":"^[a-f0-9]{64}$"},"sourceAttemptId":{"type":"string","format":"uuid"},"kind":{"type":"string","enum":["command"]},"instructionSha256":{"type":"string","pattern":"^[a-f0-9]{64}$"}},"not":{"required":["instructionSha256"]},"type":"object","additionalProperties":false},{"required":["authorizationId","pipelineId","runId","nodeKey","sourceCommit","configRevision","sourceAttemptId","kind","instructionSha256"],"properties":{"authorizationId":{"type":"string","format":"uuid"},"pipelineId":{"type":"string","pattern":"^[a-z0-9][a-z0-9-]{0,127}$"},"runId":{"type":"string","format":"uuid"},"nodeKey":{"type":"string","pattern":"^[a-z0-9][a-z0-9-]{0,63}(?:/[a-z0-9][a-z0-9-]{0,63}){0,8}$"},"sourceCommit":{"type":"string","pattern":"^[a-f0-9]{40}$"},"configRevision":{"type":"string","pattern":"^[a-f0-9]{64}$"},"command":{"type":"string","pattern":"^[a-z0-9][a-z0-9:-]{0,127}$"},"scriptSha256":{"type":"string","pattern":"^[a-f0-9]{64}$"},"sourceAttemptId":{"type":"string","format":"uuid"},"kind":{"type":"string","enum":["agent"]},"instructionSha256":{"type":"string","pattern":"^[a-f0-9]{64}$"}},"not":{"anyOf":[{"required":["command"]},{"required":["scriptSha256"]}]},"type":"object","additionalProperties":false}]}
+    PipelineNativeAuthorizationRevokeRequest: {"type":"object","additionalProperties":false,"required":["authorizationId"],"properties":{"authorizationId":{"type":"string","format":"uuid"}}}
+    PipelineNativeReceiptRead: {"type":"object","additionalProperties":false,"required":["authorizationId","receiptId"],"properties":{"authorizationId":{"type":"string","format":"uuid"},"receiptId":{"type":"string","format":"uuid"}}}
+    PipelineNativeReceipt: {"type":"object","additionalProperties":false,"required":["id","sourceDeviceId","targetDeviceId","pipelineId","runId","nodeKey","sourceCommit","configRevision","status","sourceAttemptId","authorizationId","kind","createdAt"],"properties":{"id":{"type":"string","format":"uuid"},"sourceDeviceId":{"type":"string","pattern":"^[a-f0-9]{16}$"},"targetDeviceId":{"type":"string","pattern":"^[a-f0-9]{16}$"},"pipelineId":{"type":"string","pattern":"^[a-z0-9][a-z0-9-]{0,127}$"},"runId":{"type":"string","format":"uuid"},"nodeKey":{"type":"string","pattern":"^[a-z0-9][a-z0-9-]{0,63}(?:/[a-z0-9][a-z0-9-]{0,63}){0,8}$"},"sourceCommit":{"type":"string","pattern":"^[a-f0-9]{40}$"},"configRevision":{"type":"string","pattern":"^[a-f0-9]{64}$"},"command":{"type":"string","pattern":"^[a-z0-9][a-z0-9:-]{0,127}$"},"scriptSha256":{"type":"string","pattern":"^[a-f0-9]{64}$"},"status":{"enum":["preparing","running","waiting","succeeded","failed","interrupted"]},"startedAt":{"type":"string","format":"date-time"},"completedAt":{"type":"string","format":"date-time"},"exitCode":{"type":"integer"},"closureConfirmed":{"type":"boolean"},"reason":{"type":"string","maxLength":2000},"sourceAttemptId":{"type":"string","format":"uuid"},"authorizationId":{"type":"string","format":"uuid"},"kind":{"type":"string","enum":["command","agent"]},"instructionSha256":{"type":"string","pattern":"^[a-f0-9]{64}$"},"task":{"type":"object","additionalProperties":false,"required":["taskId","runId"],"properties":{"taskId":{"type":"string","maxLength":256},"runId":{"type":"string","maxLength":256},"sessionId":{"type":"string","maxLength":256},"status":{"type":"string","maxLength":256},"nativeStatus":{"type":"string","maxLength":256},"agentId":{"type":"string","maxLength":256},"workspaceId":{"type":"string","maxLength":256},"deviceId":{"type":"string","maxLength":256}}},"createdAt":{"type":"string","format":"date-time"},"executionStarted":{"type":"boolean","description":"False only when the destination positively proves no native command or agent admission began."},"result":{"type":"object","additionalProperties":false,"required":["message","truncated"],"properties":{"message":{"type":"string","maxLength":49152},"truncated":{"type":"boolean"}}}},"oneOf":[{"required":["id","sourceDeviceId","targetDeviceId","pipelineId","runId","nodeKey","sourceCommit","configRevision","status","sourceAttemptId","authorizationId","kind","createdAt","command","scriptSha256"],"properties":{"id":{"type":"string","format":"uuid"},"sourceDeviceId":{"type":"string","pattern":"^[a-f0-9]{16}$"},"targetDeviceId":{"type":"string","pattern":"^[a-f0-9]{16}$"},"pipelineId":{"type":"string","pattern":"^[a-z0-9][a-z0-9-]{0,127}$"},"runId":{"type":"string","format":"uuid"},"nodeKey":{"type":"string","pattern":"^[a-z0-9][a-z0-9-]{0,63}(?:/[a-z0-9][a-z0-9-]{0,63}){0,8}$"},"sourceCommit":{"type":"string","pattern":"^[a-f0-9]{40}$"},"configRevision":{"type":"string","pattern":"^[a-f0-9]{64}$"},"command":{"type":"string","pattern":"^[a-z0-9][a-z0-9:-]{0,127}$"},"scriptSha256":{"type":"string","pattern":"^[a-f0-9]{64}$"},"status":{"enum":["preparing","running","waiting","succeeded","failed","interrupted"]},"startedAt":{"type":"string","format":"date-time"},"completedAt":{"type":"string","format":"date-time"},"exitCode":{"type":"integer"},"closureConfirmed":{"type":"boolean"},"reason":{"type":"string","maxLength":2000},"sourceAttemptId":{"type":"string","format":"uuid"},"authorizationId":{"type":"string","format":"uuid"},"kind":{"type":"string","enum":["command"]},"instructionSha256":{"type":"string","pattern":"^[a-f0-9]{64}$"},"task":{"type":"object","additionalProperties":false,"required":["taskId","runId"],"properties":{"taskId":{"type":"string","maxLength":256},"runId":{"type":"string","maxLength":256},"sessionId":{"type":"string","maxLength":256},"status":{"type":"string","maxLength":256},"nativeStatus":{"type":"string","maxLength":256},"agentId":{"type":"string","maxLength":256},"workspaceId":{"type":"string","maxLength":256},"deviceId":{"type":"string","maxLength":256}}},"createdAt":{"type":"string","format":"date-time"},"executionStarted":{"type":"boolean","description":"False only when the destination positively proves no native command or agent admission began."},"result":{"type":"object","additionalProperties":false,"required":["message","truncated"],"properties":{"message":{"type":"string","maxLength":49152},"truncated":{"type":"boolean"}}}},"not":{"required":["instructionSha256"]},"type":"object","additionalProperties":false},{"required":["id","sourceDeviceId","targetDeviceId","pipelineId","runId","nodeKey","sourceCommit","configRevision","status","sourceAttemptId","authorizationId","kind","createdAt","instructionSha256"],"properties":{"id":{"type":"string","format":"uuid"},"sourceDeviceId":{"type":"string","pattern":"^[a-f0-9]{16}$"},"targetDeviceId":{"type":"string","pattern":"^[a-f0-9]{16}$"},"pipelineId":{"type":"string","pattern":"^[a-z0-9][a-z0-9-]{0,127}$"},"runId":{"type":"string","format":"uuid"},"nodeKey":{"type":"string","pattern":"^[a-z0-9][a-z0-9-]{0,63}(?:/[a-z0-9][a-z0-9-]{0,63}){0,8}$"},"sourceCommit":{"type":"string","pattern":"^[a-f0-9]{40}$"},"configRevision":{"type":"string","pattern":"^[a-f0-9]{64}$"},"command":{"type":"string","pattern":"^[a-z0-9][a-z0-9:-]{0,127}$"},"scriptSha256":{"type":"string","pattern":"^[a-f0-9]{64}$"},"status":{"enum":["preparing","running","waiting","succeeded","failed","interrupted"]},"startedAt":{"type":"string","format":"date-time"},"completedAt":{"type":"string","format":"date-time"},"exitCode":{"type":"integer"},"closureConfirmed":{"type":"boolean"},"reason":{"type":"string","maxLength":2000},"sourceAttemptId":{"type":"string","format":"uuid"},"authorizationId":{"type":"string","format":"uuid"},"kind":{"type":"string","enum":["agent"]},"instructionSha256":{"type":"string","pattern":"^[a-f0-9]{64}$"},"task":{"type":"object","additionalProperties":false,"required":["taskId","runId"],"properties":{"taskId":{"type":"string","maxLength":256},"runId":{"type":"string","maxLength":256},"sessionId":{"type":"string","maxLength":256},"status":{"type":"string","maxLength":256},"nativeStatus":{"type":"string","maxLength":256},"agentId":{"type":"string","maxLength":256},"workspaceId":{"type":"string","maxLength":256},"deviceId":{"type":"string","maxLength":256}}},"createdAt":{"type":"string","format":"date-time"},"executionStarted":{"type":"boolean","description":"False only when the destination positively proves no native command or agent admission began."},"result":{"type":"object","additionalProperties":false,"required":["message","truncated"],"properties":{"message":{"type":"string","maxLength":49152},"truncated":{"type":"boolean"}}}},"not":{"anyOf":[{"required":["command"]},{"required":["scriptSha256"]}]},"type":"object","additionalProperties":false}]}
+    PipelineNativeLog: {"type":"object","required":["available","chunks","complete","truncated"],"properties":{"available":{"type":"boolean"},"chunks":{"type":"array","maxItems":256,"items":{"type":"object","required":["sequence","stream","text"],"properties":{"sequence":{"type":"integer","minimum":1},"stream":{"enum":["stdout","stderr"]},"text":{"type":"string","maxLength":4096}}}},"complete":{"type":"boolean"},"truncated":{"type":"boolean"}}}
+    PipelineNativeBindingRequest: {"type":"object","additionalProperties":false,"required":["sourcePipelineId","targetDeviceId","workspaceId","platform","authorizationId"],"properties":{"sourcePipelineId":{"type":"string","pattern":"^[a-z0-9][a-z0-9-]{0,127}$"},"targetDeviceId":{"type":"string","pattern":"^[a-f0-9]{16}$"},"workspaceId":{"type":"string","pattern":"^[A-Za-z0-9_-]{1,256}$"},"platform":{"type":"string","enum":["darwin","win32","linux"]},"authorizationId":{"type":"string","format":"uuid"}}}
+    PipelineNativeBinding: {"type":"object","additionalProperties":false,"required":["sourcePipelineId","targetDeviceId","workspaceId","platform","authorizationId","sourceDeviceId","sourceKeyFingerprint","actorEmail","createdAt"],"properties":{"sourcePipelineId":{"type":"string","pattern":"^[a-z0-9][a-z0-9-]{0,127}$"},"targetDeviceId":{"type":"string","pattern":"^[a-f0-9]{16}$"},"workspaceId":{"type":"string","pattern":"^[A-Za-z0-9_-]{1,256}$"},"platform":{"type":"string","enum":["darwin","win32","linux"]},"authorizationId":{"type":"string","format":"uuid"},"sourceDeviceId":{"type":"string","pattern":"^[a-f0-9]{16}$"},"sourceKeyFingerprint":{"type":"string","pattern":"^[a-f0-9]{64}$"},"actorEmail":{"type":"string","format":"email","maxLength":254},"createdAt":{"type":"string","format":"date-time"}}}
+    CustomerHostPipelineOwner: {"type":"object","additionalProperties":false,"required":["deviceId","hostBinding","vmId","runtimeSid","publicKeyFingerprint","enrollmentSha256"],"properties":{"deviceId":{"type":"string","pattern":"^[a-f0-9]{16}$"},"hostBinding":{"type":"string","pattern":"^customer-windows:[a-f0-9]{64}$"},"vmId":{"type":"string","format":"uuid"},"runtimeSid":{"type":"string","pattern":"^S-1-5-21-(?:[0-9]+-){3}[0-9]+$"},"publicKeyFingerprint":{"type":"string","pattern":"^[a-f0-9]{64}$"},"enrollmentSha256":{"type":"string","pattern":"^[a-f0-9]{64}$"}}}
+    CustomerHostPipelineCommandAdmission: {"required":["authorizationId","pipelineId","runId","nodeKey","sourceCommit","configRevision","sourceAttemptId","kind","command","scriptSha256"],"properties":{"authorizationId":{"type":"string","format":"uuid"},"pipelineId":{"type":"string","pattern":"^[a-z0-9][a-z0-9-]{0,127}$"},"runId":{"type":"string","format":"uuid"},"nodeKey":{"type":"string","pattern":"^[a-z0-9][a-z0-9-]{0,63}(?:/[a-z0-9][a-z0-9-]{0,63}){0,8}$"},"sourceCommit":{"type":"string","pattern":"^[a-f0-9]{40}$"},"configRevision":{"type":"string","pattern":"^[a-f0-9]{64}$"},"command":{"type":"string","pattern":"^[a-z0-9][a-z0-9:-]{0,127}$"},"scriptSha256":{"type":"string","pattern":"^[a-f0-9]{64}$"},"sourceAttemptId":{"type":"string","format":"uuid"},"kind":{"type":"string","enum":["command"]},"instructionSha256":{"type":"string","pattern":"^[a-f0-9]{64}$"}},"not":{"required":["instructionSha256"]},"type":"object","additionalProperties":false}
+    CustomerHostPipelineCommand: {"type":"object","additionalProperties":false,"required":["receiptId","admissionSha256","authorization","admission"],"properties":{"receiptId":{"type":"string","format":"uuid"},"admissionSha256":{"type":"string","pattern":"^[a-f0-9]{64}$"},"authorization":{"$ref":"#/components/schemas/PipelineNativeAuthorization"},"admission":{"$ref":"#/components/schemas/CustomerHostPipelineCommandAdmission"}}}
+    CustomerHostPipelineExchangeInput: {"oneOf":[{"type":"object","additionalProperties":false,"required":["version","action","owner","leaseId"],"properties":{"version":{"const":1},"action":{"const":"poll"},"owner":{"$ref":"#/components/schemas/CustomerHostPipelineOwner"},"leaseId":{"type":"string","format":"uuid"}}},{"type":"object","additionalProperties":false,"required":["version","action","owner","leaseId","receiptId","admissionSha256"],"properties":{"version":{"const":1},"action":{"const":"claim"},"owner":{"$ref":"#/components/schemas/CustomerHostPipelineOwner"},"leaseId":{"type":"string","format":"uuid"},"receiptId":{"type":"string","format":"uuid"},"admissionSha256":{"type":"string","pattern":"^[a-f0-9]{64}$"}}},{"type":"object","additionalProperties":false,"required":["version","action","owner","leaseId","receiptId","admissionSha256","receipt","log"],"properties":{"version":{"const":1},"action":{"const":"observe"},"owner":{"$ref":"#/components/schemas/CustomerHostPipelineOwner"},"leaseId":{"type":"string","format":"uuid"},"receiptId":{"type":"string","format":"uuid"},"admissionSha256":{"type":"string","pattern":"^[a-f0-9]{64}$"},"receipt":{"$ref":"#/components/schemas/PipelineNativeReceipt"},"log":{"$ref":"#/components/schemas/PipelineNativeLog"}}}]}
+    CustomerHostPipelineExchangeResult: {"oneOf":[{"type":"object","additionalProperties":false,"required":["version","action","leaseId","command"],"properties":{"version":{"const":1},"action":{"const":"poll"},"leaseId":{"type":"string","format":"uuid"},"command":{"oneOf":[{"$ref":"#/components/schemas/CustomerHostPipelineCommand"},{"type":"null"}]}}},{"type":"object","additionalProperties":false,"required":["version","action","leaseId","receiptId","admissionSha256","accepted"],"properties":{"version":{"const":1},"action":{"const":"claim"},"leaseId":{"type":"string","format":"uuid"},"receiptId":{"type":"string","format":"uuid"},"admissionSha256":{"type":"string","pattern":"^[a-f0-9]{64}$"},"accepted":{"type":"boolean"}}},{"type":"object","additionalProperties":false,"required":["version","action","leaseId","receiptId","admissionSha256","accepted"],"properties":{"version":{"const":1},"action":{"const":"observe"},"leaseId":{"type":"string","format":"uuid"},"receiptId":{"type":"string","format":"uuid"},"admissionSha256":{"type":"string","pattern":"^[a-f0-9]{64}$"},"accepted":{"type":"boolean"}}}]}
+    RemotePipelineDeviceCatalog:
+      type: object
+      additionalProperties: false
+      required: [authenticatedEmail, transport, devices]
+      properties:
+        authenticatedEmail: { type: string }
+        transport: { const: device-encrypted }
+        devices:
+          type: array
+          items:
+            type: object
+            additionalProperties: false
+            required: [deviceId, name, enabled, apiPath]
+            properties:
+              deviceId: { type: string }
+              name: { type: string }
+              platform: { type: string }
+              lastSeen: { type: string }
+              enabled: { type: boolean }
+              apiPath: { type: string }
+    DevicePipelineRepository:
+      type: object
+      required: [id, repositoryUrl, branch, pipelineIds, configurationErrors]
+      properties:
+        id: { type: string }
+        repositoryUrl: { type: string }
+        branch: { type: string }
+        name: { type: string }
+        createdAt: { type: string }
+        updatedAt: { type: string }
+        pipelineIds: { type: array, items: { type: string } }
+        configurationErrors: { type: array, items: { type: object, additionalProperties: true } }
+    DevicePipeline:
+      type: object
+      required: [id, repositoryId, name, packagePath, configPath, sourceCommit, configRevision, status]
+      properties:
+        targetMetadata: {"type":"array","maxItems":32,"items":{"type":"object","additionalProperties":false,"required":["stageId","label","text"],"properties":{"stageId":{"type":"string","maxLength":512},"label":{"type":"string","maxLength":160},"text":{"type":"string","maxLength":2048},"url":{"type":"string","format":"uri","maxLength":2048}}}}
+        id: { type: string }
+        repositoryId: { type: string }
+        name: { type: string }
+        packagePath: { type: string }
+        configPath: { type: string }
+        sourceCommit: { type: string }
+        configRevision: { type: string }
+        gates: { type: object, additionalProperties: { type: boolean } }
+        gateRevision: { type: integer, minimum: 0 }
+        lastRequestId: { type: string }
+        lastRunId: { type: string }
+        status: { type: string }
+        activeRunId: { type: string }
+        pendingSourceCommit: { type: string }
+        repositoryUrl: { type: string }
+        branch: { type: string }
+        packageName: { type: string }
+        currentRun: { $ref: '#/components/schemas/DevicePipelineRun' }
+        currentRunUnavailable: { type: boolean }
+        configurationError: { type: string }
+        lastError: { type: string }
+        waitReason: { type: string }
+        config: { type: object, additionalProperties: true }
+    DevicePipelineCatalog:
+      type: object
+      required: [deviceId, permissions, pipelines]
+      properties:
+        deviceId: { type: string }
+        permissions:
+          type: object
+          required: [manage]
+          properties:
+            manage: { type: boolean }
+        pipelines:
+          type: array
+          items: { $ref: '#/components/schemas/DevicePipeline' }
+    DevicePipelineRegistrationRequest:
+      type: object
+      additionalProperties: false
+      required: [repositoryUrl]
+      properties:
+        repositoryUrl: { type: string, minLength: 1, maxLength: 2048 }
+        branch: { type: string, minLength: 1, maxLength: 256 }
+        name: { type: string, minLength: 1, maxLength: 120 }
+    DevicePipelineRun:
+      type: object
+      required: [id, pipelineId, sourceCommit, configRevision, status, createdAt, commands]
+      properties:
+        historicalOnly: { type: boolean }
+        nativeRecordedStatus: { type: string, maxLength: 128 }
+        legacyHistoryComplete: { type: boolean }
+        targetMetadata: {"type":"array","maxItems":32,"items":{"type":"object","additionalProperties":false,"required":["stageId","label","text"],"properties":{"stageId":{"type":"string","maxLength":512},"label":{"type":"string","maxLength":160},"text":{"type":"string","maxLength":2048},"url":{"type":"string","format":"uri","maxLength":2048}}}}
+        id: { type: string }
+        pipelineId: { type: string }
+        sourceCommit: { type: string }
+        configRevision: { type: string }
+        status: { type: string }
+        createdAt: { type: string }
+        startedAt: { type: string }
+        completedAt: { type: string }
+        config: { type: object, additionalProperties: true }
+        nodes: { type: array, items: { type: object, additionalProperties: true } }
+        commands:
+          type: array
+          items:
+            type: object
+            required: [id, key, status, attempts]
+            properties:
+              id: { type: string }
+              key: { type: string }
+              status: { type: string }
+              attempts:
+                type: array
+                items:
+                  type: object
+                  additionalProperties: true
+                  properties: {historicalOnly: {type: boolean}, nativeRecordedStatus: {type: string, maxLength: 128}, closureConfirmed: {type: boolean}, legacyLogs: {type: object, additionalProperties: false, required: [available, complete, truncated], properties: {available: {type: boolean}, complete: {type: boolean}, truncated: {type: boolean}}}, resultPreview: {type: string, maxLength: 500}, resultTruncated: {type: boolean}}
+    PrivateSiteHttpRequest:
+      type: object
+      additionalProperties: false
+      required: [method, path, headers]
+      properties:
+        method: { type: string, enum: [GET, HEAD, POST, PUT, PATCH, DELETE, OPTIONS] }
+        path: { type: string, minLength: 1, maxLength: 8192 }
+        headers:
+          type: object
+          maxProperties: 20
+          additionalProperties: { type: string, maxLength: 8192 }
+        bodyBase64: { type: string, maxLength: 13981016 }
+    PrivateSiteHttpResponse:
+      type: object
+      additionalProperties: false
+      required: [status, headers, bodyBase64]
+      properties:
+        status: { type: integer, minimum: 200, maximum: 599 }
+        headers: { type: object, additionalProperties: { type: string } }
+        bodyBase64: { type: string, maxLength: 22369624 }
+    CustomerHostVmControlState:
+      type: object
+      additionalProperties: false
+      required: [state, canStart, canStop, canRestart]
+      properties:
+        state: { type: string, enum: [running, stopped, starting, unavailable] }
+        canStart: { type: boolean }
+        canStop: { type: boolean }
+        canRestart: { type: boolean }
+    CustomerHostVmControlOwner:
+      type: object
+      additionalProperties: false
+      required: [installationId, hostBinding, vmId, enrollmentRevision]
+      properties:
+        installationId: { type: string, format: uuid }
+        hostBinding: { type: string, pattern: '^customer-(mac|windows):[a-f0-9]{64}$' }
+        vmId: { type: string, pattern: '^aglit-[a-f0-9-]{36}$' }
+        enrollmentRevision: { type: string, format: uuid }
+    CustomerHostVmControlRequest:
+      type: object
+      additionalProperties: false
+      required: [request_id, operation, expires_at]
+      properties:
+        request_id: { type: string, format: uuid }
+        operation: { type: string, enum: [stop, restart] }
+        expires_at: { type: integer, minimum: 1, description: Epoch milliseconds; expired or uncertain delivery is never replayed. }
+    CustomerHostVmControlExchangeInput:
+      oneOf:
+        - type: object
+          additionalProperties: false
+          required: [version, action, owner, lease_id, state]
+          properties:
+            version: { const: 1 }
+            action: { const: poll }
+            owner: { $ref: '#/components/schemas/CustomerHostVmControlOwner' }
+            lease_id: { type: string, format: uuid }
+            state: { $ref: '#/components/schemas/CustomerHostVmControlState' }
+        - type: object
+          additionalProperties: false
+          required: [version, action, owner, lease_id, request_id, outcome]
+          properties:
+            version: { const: 1 }
+            action: { const: ack }
+            owner: { $ref: '#/components/schemas/CustomerHostVmControlOwner' }
+            lease_id: { type: string, format: uuid }
+            request_id: { type: string, format: uuid }
+            outcome: { type: string, enum: [accepted, failed] }
+    CustomerHostVmControlExchangeResult:
+      oneOf:
+        - type: object
+          additionalProperties: false
+          required: [version, action, lease_id, request]
+          properties:
+            version: { const: 1 }
+            action: { const: poll }
+            lease_id: { type: string, format: uuid }
+            request:
+              oneOf:
+                - { $ref: '#/components/schemas/CustomerHostVmControlRequest' }
+                - { type: 'null' }
+        - type: object
+          additionalProperties: false
+          required: [version, action, lease_id, request_id, outcome]
+          properties:
+            version: { const: 1 }
+            action: { const: ack }
+            lease_id: { type: string, format: uuid }
+            request_id: { type: string, format: uuid }
+            outcome: { type: string, enum: [accepted, failed] }
     ChatMessageAcceptanceReceipt: {"type":"object","additionalProperties":false,"required":["requestId","agentId","sessionId","action","completionMode"],"properties":{"requestId":{"type":"string","format":"uuid"},"agentId":{"type":"string","minLength":1,"maxLength":128},"sessionId":{"type":"string","format":"uuid"},"action":{"enum":["queue_message","send_message"]},"completionMode":{"enum":["queued","finalized"]},"provider":{"type":"string","maxLength":100},"finalMessage":{"type":"string","maxLength":65536},"finalMessageSource":{"type":"string","maxLength":100},"awaitFinalMessage":{"type":"boolean"},"awaitFinalMessageTimedOut":{"type":"boolean"},"awaitFinalMessageBlockedByUnresolvedTodos":{"type":"boolean"},"aideController":{"type":"boolean"},"taskId":{"type":"string","format":"uuid"},"runId":{"type":"string","format":"uuid"},"status":{"enum":["pending","admitted","accepted"]}}}
     LocalSdkIpcHandshakeSuccess:
       type: object
@@ -1096,10 +1319,89 @@ components:
         Raw remote desktop input event payload forwarded to the active WebRTC host. Key events
         may include repeat (1-32) to batch identical ordered presses such as Backspace.
       properties:
+        keyEvent:
+          type: string
+          enum: [press, down, up]
+          description: Down/up require the advertised native app held-key capability and keyHoldId.
+        keyHoldId:
+          type: string
+          format: uuid
+          description: One identifier per physical app key hold; down renewals retain it and up retires it.
+        keyHoldRenew:
+          type: boolean
+          enum: [true]
+          description: Down renewal only; it can extend an existing live hold but never create or restore one.
         repeat:
           type: integer
           minimum: 1
           maximum: 32
+
+    RemoteDesktopWebRtcAppInputCapabilities:
+      type: object
+      additionalProperties: false
+      required: [heldKeys]
+      properties:
+        heldKeys:
+          type: object
+          additionalProperties: false
+          required: [version, leaseTimeoutMs, renewIntervalMs, exclusiveViewer]
+          properties:
+            version: { type: integer, enum: [1] }
+            leaseTimeoutMs: { type: integer, enum: [2000] }
+            renewIntervalMs: { type: integer, enum: [250] }
+            exclusiveViewer: { type: boolean, enum: [true] }
+
+    RemoteDesktopWebRtcCreatedSession:
+      type: object
+      additionalProperties: false
+      required: [success, sessionId, chatSessionId, streamId, iceServers, createdAt, hostReady]
+      properties:
+        success: { type: boolean }
+        sessionId: { type: string, minLength: 1 }
+        chatSessionId: { type: string, minLength: 1 }
+        streamId: { type: string, minLength: 1 }
+        createdAt: { type: number }
+        hostReady: { type: boolean }
+        target:
+          type: object
+          additionalProperties: false
+          properties:
+            registeredDeviceId: { type: string }
+            workspaceId: { type: string }
+            primaryLaptopDeviceId: { type: string }
+            streamType: { type: string, enum: [desktop, app, browser] }
+            appId: { type: string }
+            appName: { type: string }
+            windowId: { type: string }
+            windowTitle: { type: string }
+            displayId: { type: [number, 'null'] }
+            captureSpeakerAudio: { type: boolean }
+            sendViewerMicrophoneAudio: { type: boolean }
+            fanoutOnly: { type: boolean }
+        iceServers:
+          type: array
+          items:
+            type: object
+            additionalProperties: false
+            required: [urls]
+            properties:
+              urls:
+                oneOf:
+                  - { type: string }
+                  - { type: array, items: { type: string } }
+              username: { type: string }
+              credential: { type: string }
+              credentialType: { type: string, enum: [password, oauth] }
+        appInputCapabilities:
+          $ref: '#/components/schemas/RemoteDesktopWebRtcAppInputCapabilities'
+        fanout:
+          type: object
+          additionalProperties: false
+          required: [transport, playbackUrl]
+          description: Existing optional media transport descriptor; direct encrypted Sites viewers reject it.
+          properties:
+            transport: { type: string, enum: [cloudflare-stream-whep] }
+            playbackUrl: { type: string }
 
     RemoteDesktopWebRtcIceCandidate:
       type: object
@@ -1641,6 +1943,68 @@ components:
 # =============================================================================
 
 paths:
+  /customer-guest/pipelines/exchange: {"post":{"operationId":"exchangeCustomerHostPipelines","tags":["Pipelines"],"summary":"Exchange source-bound pipeline commands with the original physical host","description":"Private enrolled host pull transport only. Requires consolidated local SDK authorization, loopback peer and local guest runtime, plus independently bound host enrollment and immutable native command authority. Posted owner IDs confer no authority. No generic shell, environment, cwd, agent task creation, host enrollment or new access grant is accepted. Physical commands and canonical guest agent workflows retain distinct actual workspaces. Admission acknowledgements never prove process closure; uncertain physical work is not replayed. Ordinary renderer proxy requests must not receive SDK authorization for this route; only the existing main-process enrolled relay capability may send it.","security":[{"localSdk":[]}],"x-aglit-reject-unknown-query":true,"requestBody":{"required":true,"content":{"application/json":{"schema":{"$ref":"#/components/schemas/CustomerHostPipelineExchangeInput"}}}},"responses":{"200":{"description":"Exact lease and original native occurrence exchange","content":{"application/json":{"schema":{"$ref":"#/components/schemas/CustomerHostPipelineExchangeResult"}}}},"400":{"description":"Invalid exchange input"},"401":{"description":"Private SDK authorization required"},"403":{"description":"Original enrolled host and guest binding required"},"409":{"description":"Original durable receipt or lease conflict"},"503":{"description":"Native pipeline custody unavailable"}},"x-aglit-native-main-only":true}}
+  /private-sites/{site_name}/request:
+    post:
+      operationId: proxyPrivateSiteRequest
+      summary: End-to-end encrypted request to a registered site on the original device
+      description: The existing consolidated remote channel validates the browser identity, original device/workspace, v2 request proof and authenticated encryption before decrypting the closed request envelope on the device. All response metadata and bytes are sealed by the same endpoint channel; the gateway never receives site plaintext or channel keys.
+      tags: [Sites]
+      x-aglit-reject-unknown-query: true
+      security:
+        - twoFactor: []
+          requestSigning: []
+          endpointEncryption: []
+      parameters:
+        - { name: site_name, in: path, required: true, schema: { type: string, pattern: '^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$' } }
+        - { name: deviceId, in: query, required: true, schema: { type: string } }
+        - { name: agentId, in: query, required: true, schema: { type: string } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/PrivateSiteHttpRequest' }
+      responses:
+        '200':
+          description: Authenticated encrypted site response including private bytes and representation headers
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/PrivateSiteHttpResponse' }
+        '400': { description: Invalid or unknown inputs }
+        '401': { description: Authenticated encrypted endpoint channel required }
+        '403': { description: Original device or workspace scope denied }
+        '503': { description: Original site server unavailable }
+  /customer-guest/host-vm-control:
+    post:
+      operationId: exchangeCustomerHostVmControl
+      tags: [Auth]
+      summary: Exchange original native host lifecycle intents with its enrolled local guest
+      description: >-
+        Private loopback SDK transport only; no enqueue HTTP action exists. The native host
+        polls using its current original enrollment and process lease, advertises closed
+        capabilities, and acknowledges each delivered request before any disruptive action.
+        The guest independently matches its sealed OS owner and exact configured agent receipt.
+        Each intent is delivered at most once; uncertain delivery expires without replay.
+        Accepted acknowledges admission, never completed shutdown or restart. Host identity,
+        VM selectors, arbitrary commands and new access grants are not accepted.
+      security: [{ localSdk: [] }]
+      x-aglit-reject-unknown-query: true
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/CustomerHostVmControlExchangeInput' }
+      responses:
+        '200':
+          description: Closed original host lease exchange
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/CustomerHostVmControlExchangeResult' }
+        '400': { description: Invalid or unknown exchange input }
+        '401': { description: Missing private SDK authorization }
+        '403': { description: Original enrolled guest and host scope required }
+        '409': { description: Original active lease or delivered intent conflict }
+        '503': { description: Original host lifecycle exchange unavailable }
   /customer-guest/configuration:
     post:
       operationId: configureCustomerGuest
@@ -3323,6 +3687,13 @@ paths:
                 encryptionPublicKey:
                   type: string
                   description: Base64-encoded ECDH P-256 public key for E2E encryption
+                clientInstanceId:
+                  type: string
+                  minLength: 1
+                  description: Existing browser instance bound to the enrolled request-signing key
+                encryptionKeyAlgorithm:
+                  type: string
+                  enum: [ECDH-P256]
       responses:
         '200':
           description: Authentication result
@@ -3358,6 +3729,15 @@ paths:
                   keyHint:
                     type: string
                     description: Hint for the encryption key (when crypto is enabled)
+                  authenticatedEmail:
+                    type: string
+                  serverEncryptionPublicKey:
+                    type: string
+                  deviceIdentityProof:
+                    type: object
+                    additionalProperties: true
+                  authSessionId:
+                    type: string
 
   # ---------------------------------------------------------------------------
   # Session Assets
@@ -3889,7 +4269,7 @@ paths:
           content:
             application/json:
               schema:
-                type: object
+                $ref: '#/components/schemas/RemoteDesktopWebRtcCreatedSession'
     get:
       operationId: listRemoteDesktopWebRtcSessions
       summary: List remote desktop WebRTC signaling sessions

@@ -907,6 +907,11 @@ const getToolApprovalModeForMcp = async (): Promise<ToolApprovalMode> => {
   return 'intelligent';
 };
 
+// Native Codex sessions discover vendor tools directly. No renamed wrapper fallback.
+const isNativeCodexWrapper = (id: string): boolean =>
+  process.env.AGLIT_CODEX_NATIVE_LIFECYCLE === '1' &&
+  (id === 'p1_codex_browser' || id === 'p1_codex_computer');
+
 const fetchToolsForMcp = async (toolIds: string[]): Promise<any[]> => {
   const toolsUrlBase = resolveTargetUrl('/user/tools');
   toolsUrlBase.searchParams.set('minimalSchema', 'true');
@@ -930,7 +935,7 @@ function startToolsPrefetch() {
   if (!config?.toolIds?.length) return; // No config yet
 
   const toolIds = resolveMcpCatalogToolIds(config.toolIds, ALWAYS_ENABLED_TOOL_IDS, deployCanary)
-    .filter(id => !getToolSchema(id)?.isRetired);
+    .filter(id => !getToolSchema(id)?.isRetired && !isNativeCodexWrapper(id));
   process.stderr.write(`🚀 [MCP Stdio] Pre-fetching ${toolIds.length} tools...\n`);
   const startTime = Date.now();
 
@@ -1187,7 +1192,7 @@ function setupMCPHandlers(server: Server) {
       // Always include core tools (respond_to_user, todo tools) that cannot be disabled
       const toolIdSet = new Set<string>(
         resolveMcpCatalogToolIds(agentToolIds, ALWAYS_ENABLED_TOOL_IDS, deployCanary)
-          .filter(id => !getToolSchema(id)?.isRetired)
+          .filter(id => !getToolSchema(id)?.isRetired && !isNativeCodexWrapper(id))
       );
       // Type the tool contexts map properly for access to AgentToolContext properties
       const toolContexts: Partial<Record<string, Partial<AgentToolContext>>> =
@@ -1420,6 +1425,7 @@ function setupMCPHandlers(server: Server) {
         const aliasName = request.params.name;
         const resolvedName = resolveOriginalToolName(aliasName);
         const toolId = resolvedName;
+        if (isNativeCodexWrapper(toolId)) throw new Error('Use the native Codex tools in this conversation.');
         const args = { ...(request.params.arguments || {}) };
         if (deployCanary) assertDeployCanaryCall(toolId, args);
         const buildFriendlyReason = (toolName: string, toolArgs: Record<string, any>): string => {

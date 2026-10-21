@@ -288,6 +288,30 @@
       "matchOffset": 14,
       "matchBytes": 10,
       "matchSha256": "ae103706e066e74d5d17e4e8ed665a0e858fb5092504970d5c1f4ead8aed1a7a"
+    },
+    {
+      "role": "pipeline-controller-public-repository",
+      "category": "email-address",
+      "sourcePath": "packages/pipeline-app/src/pipeline-controller-manifest.cjs",
+      "sourceSnippet": "const TRUSTED_REPOSITORY='git@github.com:Aglit-AI/monorepo.git',MAX_FILES=2048,MAX_TOTAL=128*1024*1024;",
+      "sourceSnippetSha256": "223025f9e162d39749a12a8f4a149e8c9d0baa560464d9237d52eb2d21d36077",
+      "context": "\"git@github.com:Aglit-AI/monorepo.git\"",
+      "contextSha256": "86034e1be66464e090f0ae4e328debdd63f6f441eaa457cbdadb4eeaf2ebb1ee",
+      "matchOffset": 1,
+      "matchBytes": 14,
+      "matchSha256": "3de132cd98be7bf26b6f08e81c31c799a891bc32046b61f0b6fe3671ca2e44b5"
+    },
+    {
+      "role": "pipeline-controller-public-source-repository",
+      "category": "email-address",
+      "sourcePath": "packages/pipeline-app/src/pipeline-controller-source.cjs",
+      "sourceSnippet": "  if(!['git@github.com:Aglit-AI/monorepo.git','ssh://git@github.com/Aglit-AI/monorepo.git','https://github.com/Aglit-AI/monorepo.git'].includes(remote))throw Error('Only the fixed trusted Aglit controller repository may update installed controller code');",
+      "sourceSnippetSha256": "90cea24e52a218aa81c216ba9f6b05c7c41b7623f4c1f78b205e3e5844c5ae01",
+      "context": "\"ssh://git@github.com/Aglit-AI/monorepo.git\"",
+      "contextSha256": "cb63f49ab0d603467fc6e9055f990a62ec489d62ec5a4142fd4c4a6616b362f2",
+      "matchOffset": 7,
+      "matchBytes": 14,
+      "matchSha256": "3de132cd98be7bf26b6f08e81c31c799a891bc32046b61f0b6fe3671ca2e44b5"
     }
   ]
 }

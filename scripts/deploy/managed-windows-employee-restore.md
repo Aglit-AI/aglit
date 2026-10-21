@@ -5,6 +5,21 @@ operator modes. Neither reaches the legacy Hyper-V bootstrap, imports physical
 user accounts, or executes renderer-provided code. This is employee restoration,
 separate from fresh customer-download qualification and package publication.
 
+## Retiring the original Hyper-V selector
+
+Use the existing `enroll-windows-hyperv.ps1 -Retire` entry with the exact reviewed
+registry and original enrollment hash. The canonical retirement primitive holds
+the protected controller, managed directory and original selector before checking
+the original registered host, runtime SID, hardware/DNS binding, absent original
+Hyper-V object, absent Hyper-V workers and inactive qualification. Only after those
+checks may it create a missing fixed `customer-qualification-maintenance` child,
+with an Admins/SYSTEM-only protected DACL at creation, and its existing fixed lock.
+It holds the directory and rechecks the same native scope under the exclusive lock
+before the non-overwriting selector archive rename. An existing directory is
+admitted unchanged or rejected; no ACL repair, qualification job, replacement VM,
+helper staging or data movement is part of retirement. A pre-rename admission
+failure preserves the original selector and any created fixed maintenance metadata.
+
 ## Preparing a new native guest before adoption
 
 `-ManagedVBoxEmployeePrepare` launches only the supported installed full Host's
@@ -28,6 +43,27 @@ after actual human confirmation of the Windows license prerequisite. The
 bootstrap reads that acknowledgment; it never manufactures consent or downloads
 media. Native original-host/retirement/image/license and fresh-factory checks
 remain the Host coordinator's authority before VM creation.
+
+Use `stage-managed-windows-employee-prepare.ps1 -PlanPath <existing-plan.json>
+-PlanSha256 <exact-plan-sha256> -RegistryPath <reviewed-registry.json>
+-WindowsIsoPath <verified-Microsoft.iso>` as the original runtime user in elevated
+x64 Windows PowerShell. Direct `powershell.exe -File` and nested script invocations
+both reject unknown arguments before staging. To stage an already human-confirmed acknowledgment in the
+same operation, supply both `-WindowsLicenseAcknowledgmentPath <existing-ack.json>`
+and `-WindowsLicenseAcknowledgmentSha256 <exact-ack-sha256>`. The helper admits the
+unchanged closed acknowledgment schema and requires the same operation and image
+as the held plan, with `windowsLicenseConfirmed: true`. It copies the exact bytes
+to the fixed acknowledgment leaf using CREATE_NEW and a protected Admins/SYSTEM
+full-control DACL plus original-runtime-SID read access at creation, then publishes
+the plan last. Held plan/source bytes are rechecked before and after copying.
+Missing, mismatched, changed or unknown input rejects; existing/partial operation
+output is preserved, never overwritten or repaired. Supplying neither optional
+argument retains the original three-file staging behavior and reports
+`licenseAcknowledgmentCreated: false`; supplying both reports true only after the
+existing acknowledgment was copied. Neither mode creates consent, launches a Host
+or guest, or establishes readiness. The installed Host is not required for this
+metadata/media staging step; native original-host retirement, source custody,
+inactive qualification and exclusive maintenance-lock checks still apply.
 
 The bootstrap rejects an existing or unobservable installed Host, then holds the
 exact EXE, ASAR, entry, descriptor, signer, plan and acknowledgment against writes

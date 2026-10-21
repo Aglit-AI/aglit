@@ -6,6 +6,16 @@ downloads the exact draft assets and runs the same native inspection again.
 Publication requires installer/update-ZIP payload equality, source binding,
 checksums and updater equality in addition to privacy admission.
 
+Final per-entry privacy rejections may include one closed diagnostic record with
+the existing category, member-name SHA256, member size and fixed scanner source
+basename/internal line. It contains no raw name/path, matched text, matched-value
+hash, exception message or traceback. The offset is null because existing final
+rejections do not retain an exact byte offset. Provisional private matches that
+later pass existing public-source proof emit nothing. The guardian accepts only
+the exact bounded canonical record paired with the same final privacy category;
+malformed, extra or mismatched stderr remains rejected. This record grants no
+admission, waiver or release receipt and preserves the original closed failure.
+
 Before reading logical outer ZIP members, `public_zip_envelope.py` requires
 closed local/central/end records, supported metadata and complete compressed
 stream consumption with matching sizes and CRCs. Unreferenced records, gaps,
@@ -246,6 +256,31 @@ Every source-expression, complete context, packet hash and original finding-span
 requirement remains unchanged; these member observations do not qualify the
 complete release artifact.
 
+The measured Windows `runtime-generation-supervisor.js` also selects only the
+existing tool-git author, inline/synthetic message ID, local-user and worker-key
+identity sentinel, GitHub SSH host, runtime-manager alias, telemetry template and
+two Gmail endpoint roles already supported for the exact Mac supervisor. Each
+still requires the selected release's authored expression and complete immutable
+compiled context. Its bundled undici license attribution uses only the existing
+`undici-websocket-license-attribution` copied-literal role, with the full pinned
+upstream file and release-lock SHA512 proof. The measured `5.0.13725` Windows
+member had eight email and three profile-pattern findings beyond its previous
+roles; all eleven joined those existing exact public contexts. No new literal,
+packet, whole-member exemption or other Windows member/role is added. These
+selected-member observations do not qualify the full installer or ZIP.
+
+Windows Codex alias proof accepts only the exact `0.159.2` Desktop importer pin
+or its historical `^0.159.2` form, each resolving to exactly `0.159.2`. The wrapper
+and Windows target SRIs, unique selected optional-alias snapshot, fixed package
+identity and seventeen whole-file tuples remain mandatory. Changing the authored
+dependency from a caret to the exact pin does not change those public bytes or
+grant arbitrary semver, alias or member admission.
+The Windows inspector's closed held-source roster also includes the twelve
+previously omitted Windows-reachable scanner/proof dependencies and packets,
+including this Codex helper and packet. All thirty-seven files retain raw Git
+byte equality, native file custody and before/after checks under the original
+per-file, frame and output limits; no Mac-only helper is added.
+
 The fixed owned-source and technical roles may also prove their own source-derived
 API module: each reviewed `packages/desktop-app/api/src/<path>.ts` rule maps only
 to `dist-electron/desktop-app/api/src/<path>.js`, packed or under the exact
@@ -345,3 +380,15 @@ flowchart TD
     M --> S[Scan every remaining byte and representation]
     S --> G[Native signatures and device workflow gates]
 ```
+
+## Public Pipeline controller closure
+
+Public Desktop builds replace the original employee handoff, remote evidence and
+physical-capacity modules with closed unavailable boundaries. Generic authorized
+pipelines retain their ordinary local disk reserve. The original repository
+remains denied, and original physical-host capacity requests reject; a public
+installer cannot retire or assume the existing source runner. Source builds keep
+the original modules. The fixed Pipeline manifest repository SSH expression is
+classified only from its exact immutable source expression, complete quoted URL
+and named packaged members; employee addresses and private hostnames remain
+rejected. Native packaging and full release inspection must still run.

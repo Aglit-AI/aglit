@@ -4,7 +4,13 @@ import type { PipelinePageRoute } from './contracts';
 
 /** Pipelines display native runs and command attempts; controls retain their existing CAS boundary. */
 export function pipelineBrowser(pageRoutes: PipelinePageRoute[], management: typeof managementComponents) {
+  const legacyPageRoutes = [...pageRoutes];
   type View = components['schemas']['PipelineView'];
+  type Remote = {
+    api(name:string,body?:unknown,query?:string,parameters?:Record<string,string>):Promise<{handled:boolean;value?:unknown}>;
+    pageRoutes?():PipelinePageRoute[];
+  };
+  const remote = () => (window as unknown as {aglitPipelineRemote?:Remote}).aglitPipelineRemote;
   type ReadModel = components['schemas']['PipelineReadModel'];
   type Run = components['schemas']['PipelineRun'];
   type Attempt = components['schemas']['PipelineStepAttempt'];
@@ -35,6 +41,7 @@ export function pipelineBrowser(pageRoutes: PipelinePageRoute[], management: typ
   const refreshButton = document.querySelector<HTMLButtonElement>('#refresh')!;
   const cleanPaths = location.hostname === 'pipelines.aglit.ai';
   let pipelines: Queue[] = [], gateReadAt: number | undefined, readAvailable = false, active = true, pending = false, needsSignIn = false;
+  let accessRevision = 0;
   let timer: ReturnType<typeof setTimeout> | undefined;
   const reads = new Set<AbortController>();
   const requested = new Map<string, { gate: Gate; requestedAt: number }>();
@@ -66,10 +73,15 @@ export function pipelineBrowser(pageRoutes: PipelinePageRoute[], management: typ
       ? pageRoutes.find(route => route.name === hash || route.aliases.includes('/' + hash))
       : pageRoutes.find(route => route.path === path || route.aliases.includes(path));
     const next = selected?.path || '/';
+    if (!selected && !readAvailable && /^\/p\/[^/]+\/[^/]+$/.test(location.pathname)) return;
     if (location.pathname !== next || location.hash) history.replaceState(null, '', next + location.search);
   }
   function stopReads() { clearTimeout(timer); for (const read of reads) read.abort(); reads.clear(); }
   async function api(name: string, body?: unknown, query = '', parameters: Record<string, string> = {}): Promise<unknown> {
+    const revision = accessRevision;
+    const delegated = await remote()?.api(name, body, query, parameters);
+    if (revision !== accessRevision) throw Error('Employee access changed. Refresh to read current pipelines.');
+    if (delegated?.handled) return delegated.value;
     const controller = new AbortController(); if (!body) reads.add(controller);
     const timeout = setTimeout(() => controller.abort('request-timeout'), 15000);
     const csrf = document.cookie.split(';').map(value => value.trim()).find(value => value.startsWith('aglit_csrf_token='));
@@ -81,6 +93,7 @@ export function pipelineBrowser(pageRoutes: PipelinePageRoute[], management: typ
       if (response.status === 401 || response.status === 403) { needsSignIn = true; throw Error('Reload this page to sign in again.'); }
       const value = await response.json() as { error?: string };
       if (!response.ok) throw Error(value.error || 'Unable to read the pipeline.');
+      if (revision !== accessRevision) throw Error('Employee access changed. Refresh to read current pipelines.');
       return value;
     } catch (error) {
       if (controller.signal.reason === 'request-timeout') throw Error(body ? 'Request timed out. Refresh to check its saved outcome before trying again.' : 'Pipeline read timed out. Use Refresh to retry.');
@@ -99,6 +112,18 @@ export function pipelineBrowser(pageRoutes: PipelinePageRoute[], management: typ
     return card;
   }
   type Step = View['definition']['steps'][number];
+  function renderTargetMetadata(view: Queue, stageId: string) {
+    const rows = element('dl', undefined, 'target-metadata');
+    for (const item of view.definition.targetMetadata ?? []) {
+      if (item.stageId !== stageId) continue;
+      const value = element('dd'); let url: URL | undefined;
+      try { if (item.url) { const parsed = new URL(item.url); if (parsed.protocol === 'https:' && !parsed.username && !parsed.password) url = parsed; } } catch { /* Invalid links remain plain text. */ }
+      if (url) { const link = element('a', item.text); link.href = url.href; link.target = '_blank'; link.rel = 'noopener noreferrer'; append(value, link); }
+      else value.textContent = item.text;
+      append(rows, element('dt', item.label), value);
+    }
+    return rows;
+  }
   function stepName(step: Pick<Step, 'id' | 'name'>) {
     if (page()?.name !== 'public-api' || step.name && step.name !== step.id) return step.name || step.id;
     return ({ build: 'Build', default: 'Production', 'verify-production': 'Production verification' } as Record<string, string>)[step.id] || step.id.replace(/[-_]+/g, ' ').replace(/^./, value => value.toUpperCase());
@@ -107,39 +132,87 @@ export function pipelineBrowser(pageRoutes: PipelinePageRoute[], management: typ
   const latestAttempt = (view: View, stepId: string) => view.attempts.filter(attempt => attempt.runId === view.run?.id && attempt.stepId === stepId).sort((a, b) => b.attempt - a.attempt)[0];
   function attemptStatus(attempt?: Attempt) {
     if (!attempt) return 'Not recorded';
+    if (attempt.historicalOnly && attempt.closureConfirmed !== true) return 'Unknown';
+    // The task runtime can report terminal state while its provider owner still
+    // runs. Only the pipeline attempt's confirmed observation closes this step.
+    if (attempt.task) return ({queued:'Waiting',running:'Running',succeeded:'Succeeded',blocked:'Blocked',cancelled:'Cancelled',unknown:'Unknown'} as const)[attempt.status];
     if (attempt.status === 'blocked' || attempt.exitCode !== null && attempt.exitCode !== 0 || attempt.signal !== null) return 'Blocked';
     if (attempt.status === 'succeeded') return attempt.exitCode === 0 ? 'Succeeded' : 'Completed · exit not recorded';
     return { queued: 'Waiting', running: 'Running', cancelled: 'Cancelled', unknown: 'Unknown' }[attempt.status];
   }
-  type LogState = { chunks: LogRead['chunks']; after: number; next: number | null; available: boolean | null; complete: boolean; truncated: boolean; pending: boolean; attempted: boolean; error: string };
-  const logs = new Map<string, LogState>(), openLogs = new Set<string>(); let panelId = 0;
-  function renderLogs(attempt: Attempt) {
+  type LogState = { chunks: LogRead['chunks']; after: number; next: number | null; available: boolean | null; complete: boolean; truncated: boolean; pending: boolean; attempted: boolean; error: string; result?: LogRead['result']; resultRead?: boolean };
+  const logs = new Map<string, LogState>(), openLogs = new Set<string>(), openResults = new Set<string>(); let panelId = 0;
+  function renderLogs(attempt: Attempt, deviceId?: string) {
     const key = attempt.runId + ':' + attempt.id, panel = element('div', undefined, 'step-logs');
+    if (attempt.historicalOnly) append(panel, element('small',
+      'Imported history' + (attempt.nativeRecordedStatus ? ' · Native recorded status: ' + attempt.nativeRecordedStatus : '') +
+      (attempt.closureConfirmed === true ? ' · Completion evidence retained.' : ' · Completion could not be confirmed.'), 'muted'));
+    if (attempt.error) append(panel, element('small', attempt.error, 'muted'));
+    if (attempt.task) {
+      const nativeStatus = attempt.task.nativeStatus ?? attempt.task.status;
+      const observing = attempt.status === 'running' && ['succeeded', 'failed', 'cancelled'].includes(nativeStatus);
+      append(panel, element('small', 'Agent task · ' + nativeStatus + (observing ? ' · Waiting for workflow completion evidence' : ''), 'muted'));
+      const taskDeviceId = attempt.task.deviceId ?? deviceId;
+      if (taskDeviceId && /^[a-f0-9]{16}$/.test(taskDeviceId) &&
+          typeof attempt.task.sessionId === 'string' && /^[A-Za-z0-9_-]{1,128}$/.test(attempt.task.sessionId)) {
+        const link = element('a', 'Open agent task');
+        link.href = 'https://console.aglit.ai/employees/' + encodeURIComponent(taskDeviceId) + '/chats/' + encodeURIComponent(attempt.task.sessionId);
+        link.target = '_blank'; link.rel = 'noopener noreferrer'; append(panel, link);
+      }
+    }
+    if (attempt.logRef === null && typeof attempt.resultPreview === 'string') append(panel, element('pre', attempt.resultPreview, 'mono'));
     if (attempt.logRef === null) { const button = element('button', 'View logs'); button.disabled = true; append(panel, button, element('small', 'Logs were not recorded for this attempt.', 'muted')); return panel; }
     let state = logs.get(key);
     if (!state) {
-      if (logs.size >= 16) { const oldest = logs.keys().next().value!; logs.delete(oldest); openLogs.delete(oldest); }
+      if (logs.size >= 16) { const oldest = logs.keys().next().value!; logs.delete(oldest); openLogs.delete(oldest); openResults.delete(oldest); }
       state = { chunks: [], after: 0, next: null, available: null, complete: false, truncated: false, pending: false, attempted: false, error: '' }; logs.set(key, state);
     }
     const selected = state, toggle = element('button'), content = element('div'), status = element('small', '', 'muted'), output = element('pre', '', 'mono'), more = element('button');
     toggle.type = more.type = 'button'; output.tabIndex = 0; output.setAttribute('aria-label', 'Command output');
     content.id = 'step-logs-' + (++panelId); toggle.setAttribute('aria-controls', content.id); status.setAttribute('role', 'status');
     append(content, status, output, more); append(panel, toggle, content);
+    const resultBox = element('div'), resultLabel = element('small', attempt.task ? 'Last agent message' : 'Return message', 'muted');
+    const resultPreview = element('pre', '', 'mono'), resultFull = element('pre', '', 'mono'), resultToggle = element('button'), resultStatus = element('small', '', 'muted');
+    resultToggle.type = 'button'; resultFull.tabIndex = 0;
+    resultFull.id = 'step-result-' + (++panelId); resultToggle.setAttribute('aria-controls', resultFull.id);
+    append(resultBox, resultLabel, resultPreview, resultToggle, resultFull, resultStatus); append(panel, resultBox);
     const paint = () => {
+      const hasPreview = typeof attempt.resultPreview === 'string', expanded = openResults.has(key);
+      resultBox.hidden = !hasPreview && !selected.result;
+      resultPreview.textContent = attempt.resultPreview ?? selected.result?.message.slice(0, 500) ?? '';
+      resultPreview.hidden = expanded && Boolean(selected.result);
+      resultFull.hidden = !expanded || !selected.result; resultFull.textContent = selected.result?.message ?? '';
+      resultToggle.hidden = !attempt.resultTruncated && !selected.result?.truncated && (selected.result?.message.length ?? 0) <= 500;
+      resultToggle.textContent = expanded ? 'Collapse message' : 'Expand message';
+      resultToggle.setAttribute('aria-expanded', String(expanded)); resultToggle.disabled = selected.pending;
+      resultStatus.hidden = !expanded;
+      resultStatus.textContent = selected.pending ? 'Reading saved message…' : selected.error ||
+        (selected.result?.truncated ? 'Showing a bounded saved message.' : selected.resultRead && !selected.result ? 'The full saved message is unavailable.' : '');
       const open = openLogs.has(key); content.hidden = !open; toggle.textContent = open ? 'Hide logs' : 'View logs'; toggle.setAttribute('aria-expanded', String(open));
-      status.textContent = selected.error || (selected.pending ? 'Reading logs…' : selected.available === false ? 'Logs are unavailable for this attempt.' : selected.truncated ? 'Showing a bounded log excerpt.' : selected.complete ? 'End of logs.' : selected.available ? 'More output may be available.' : '');
+      status.textContent = selected.error || (selected.pending ? 'Reading logs…' : selected.available === false ? 'Logs are unavailable for this attempt.' : attempt.historicalOnly && selected.available && !selected.complete ? 'Saved logs are incomplete; execution closure is unknown.' : selected.truncated ? 'Showing a bounded log excerpt.' : selected.complete ? 'End of logs.' : selected.available ? 'More output may be available.' : '');
       output.textContent = selected.chunks.map(chunk => chunk.text).join('');
       more.textContent = selected.next !== null ? 'Load more logs' : 'Refresh logs'; more.disabled = selected.pending || selected.complete;
       toggle.disabled = selected.pending;
     };
-    const load = async () => {
-      if (selected.pending || needsSignIn || !visible() || selected.complete) return;
+    const load = async (readResult = false) => {
+      if (selected.pending || needsSignIn || !visible() || selected.complete && !readResult) return;
       const after = selected.after; selected.pending = true; selected.attempted = true; selected.error = ''; paint();
       try {
         const value = await api('logs', undefined, '?after=' + after, { runId: attempt.runId, attemptId: attempt.id }) as LogRead;
         if (!value || value.after !== after || !Array.isArray(value.chunks) || value.chunks.length > 256 ||
           typeof value.available !== 'boolean' || typeof value.complete !== 'boolean' || typeof value.truncated !== 'boolean' ||
           value.nextCursor !== null && (!Number.isSafeInteger(value.nextCursor) || value.nextCursor < Math.max(0, after))) throw Error('Log response could not be confirmed.');
+        if (value.result !== undefined) {
+          if (!value.result || typeof value.result.message !== 'string' || value.result.message.length > 49152 ||
+              typeof value.result.truncated !== 'boolean' || Object.keys(value.result).some(key => key !== 'message' && key !== 'truncated')) throw Error('Saved message could not be confirmed.');
+          selected.result = value.result;
+        }
+        selected.resultRead = true;
+        if (!value.available) {
+          selected.chunks = []; selected.after = 0; selected.next = null;
+          selected.available = false; selected.complete = false; selected.truncated = false;
+          return;
+        }
         let cursor = after, bytes = selected.chunks.reduce((sum, chunk) => sum + chunk.text.length, 0);
         for (const chunk of value.chunks) {
           if (!Number.isSafeInteger(chunk.sequence) || chunk.sequence <= cursor || !['stdout', 'stderr'].includes(chunk.stream) || typeof chunk.text !== 'string' || chunk.text.length > 4096) throw Error('Log sequence changed. Refresh to inspect the saved attempt.');
@@ -156,29 +229,72 @@ export function pipelineBrowser(pageRoutes: PipelinePageRoute[], management: typ
       finally { selected.pending = false; if (panel.isConnected) paint(); }
     };
     toggle.onclick = () => { if (openLogs.has(key)) openLogs.delete(key); else openLogs.add(key); paint(); if (openLogs.has(key) && selected.available === null) void load(); };
+    resultToggle.onclick = () => {
+      if (openResults.has(key)) openResults.delete(key); else openResults.add(key);
+      paint(); if (openResults.has(key) && !selected.result) void load(true);
+    };
     more.onclick = () => { void load(); }; paint();
     if (openLogs.has(key) && !selected.attempted) queueMicrotask(() => { if (panel.isConnected) void load(); });
     return panel;
+  }
+  const nativeRequests = new Set<string>();
+  async function changeDevicePipeline(view: Queue, name: string, body: unknown, parameters: Record<string,string> = {}) {
+    const key = view.definition.id;
+    if (nativeRequests.has(key)) return;
+    nativeRequests.add(key); render();
+    try {
+      await api(name, body, '', { pipelineId:key, ...parameters });
+      message.textContent = 'Pipeline change saved.';
+    } catch (error) { message.textContent = error instanceof Error ? error.message : 'Pipeline change could not be confirmed. Refresh before retrying.'; }
+    finally { nativeRequests.delete(key); await refresh(); render(); }
+  }
+  function renderDeviceControls(view: Queue) {
+    const controls = element('section', undefined, 'pipeline-controls'), management = view.management!;
+    const disabled = !management.canManage || !fresh(view) || needsSignIn || nativeRequests.has(view.definition.id);
+    const build = actionButton('New build', () => changeDevicePipeline(view, 'deviceRun', {
+      requestId:crypto.randomUUID(), sourceCommit:management.sourceCommit,
+      expectedRunId:management.activeRunId || management.lastRunId || null,
+    }));
+    build.disabled = disabled || Boolean(management.pendingSourceCommit) || Boolean(view.configurationError) || view.run?.status === 'running';
+    append(controls, build);
+    const settings = element('details'); append(settings, element('summary', 'Progression settings'));
+    for (const step of view.definition.steps) {
+      const enabled = management.gates[step.id] !== false, row = element('div', undefined, 'workflow-row');
+      const toggle = actionButton(enabled ? 'Pause' : 'Enable', () => changeDevicePipeline(view, 'deviceGate',
+        { enabled:!enabled, expectedRevision:management.revision }, { commandId:step.id }));
+      toggle.disabled = disabled; toggle.setAttribute('aria-label', (enabled ? 'Pause ' : 'Enable ') + stepName(step));
+      append(row, element('span', stepName(step)), toggle); append(settings, row);
+    }
+    append(controls, settings); return controls;
   }
   const openSteps = new Set<string>();
   function renderStep(view: Queue, step: Step, compact = false, name = stepName(step)) {
     const attempt = latestAttempt(view, step.id), current = fresh(view);
     const waiting = compact && !attempt && !view.attemptsTruncated && view.run && ['queued', 'running'].includes(view.run.status);
-    const status = !current ? 'Unknown' : waiting ? 'Waiting' : attemptStatus(attempt);
+    const status = !current ? 'Unknown' : waiting ? 'Waiting' : compact && !attempt && view.run?.status === 'superseded' ? 'Superseded' : attemptStatus(attempt);
     const outcome = attempt ? 'Attempt ' + attempt.attempt + (attempt.exitCode === null ? '' : ' · Exit ' + attempt.exitCode) : '';
-    const text = compact ? outcome : 'Script: ' + step.script + (attempt ? ' · Attempt ' + attempt.attempt + ' · ' + (attempt.exitCode === null ? 'Exit not recorded' : 'Exit ' + attempt.exitCode) : ' · Step attempts have not been reported.');
+    const text = compact ? outcome : (step.agent ? 'Agent: ' + step.agent : 'Script: ' + step.script) + (attempt ? ' · Attempt ' + attempt.attempt + (step.agent ? '' : ' · ' + (attempt.exitCode === null ? 'Exit not recorded' : 'Exit ' + attempt.exitCode)) : ' · Step attempts have not been reported.');
     const card = stageCard(name, status, text, current && attempt?.status === 'running');
-    if (attempt) append(card, renderLogs(attempt)); else if (!compact) append(card, element('small', 'Logs are unavailable until a command attempt is recorded.', 'muted'));
+    append(card, renderTargetMetadata(view, step.id));
+    if (view.management?.canManage && view.run && !view.run.historicalOnly && attempt && !attempt.historicalOnly &&
+        attempt.closureConfirmed === true && ['blocked','unknown'].includes(attempt.status)) {
+      const retry = actionButton('Retry ' + ('agent' in step ? 'workflow' : 'step'), () => changeDevicePipeline(view, 'deviceRetry',
+        { attemptId:attempt.id }, { runId:view.run!.id, commandId:step.id }));
+      retry.disabled = !fresh(view) || needsSignIn || nativeRequests.has(view.definition.id);
+      append(card, retry);
+    }
+    if (attempt) append(card, renderLogs(attempt, view.runnerId)); else if (!compact) append(card, element('small', 'Logs are unavailable until a command attempt is recorded.', 'muted'));
     const earlier = view.attempts.filter(value => value.runId === view.run?.id && value.stepId === step.id && value.id !== attempt?.id).sort((a, b) => b.attempt - a.attempt);
     if (earlier.length) {
       const key = view.run!.id + ':' + step.id, saved = element('details', undefined, 'workflow-detail'); saved.open = openSteps.has(key); saved.ontoggle = () => { if (saved.open) openSteps.add(key); else openSteps.delete(key); }; append(saved, element('summary', 'Earlier attempts (' + earlier.length + ')'));
-      for (const previous of earlier) { const row = stageCard('Attempt ' + previous.attempt, attemptStatus(previous), previous.exitCode === null ? 'Exit not recorded' : 'Exit ' + previous.exitCode); append(row, renderLogs(previous)); append(saved, row); }
+      for (const previous of earlier) { const row = stageCard('Attempt ' + previous.attempt, attemptStatus(previous), step.agent ? 'Agent workflow' : previous.exitCode === null ? 'Exit not recorded' : 'Exit ' + previous.exitCode); append(row, renderLogs(previous, view.runnerId)); append(saved, row); }
       append(card, saved);
     }
     return card;
   }
   type Stage = { name: string; command: Step; workflows: Step[] };
-  function stageCommands(steps: Step[]): Stage[] {
+  function stageCommands(steps: Step[], persisted?: View['definition']['stages']): Stage[] {
+    if (persisted) return persisted.map(stage => ({name:stage.name,command:stage.command,workflows:stage.workflows}));
     const stages: Stage[] = [];
     for (const step of steps) {
       const stage = stages.at(-1);
@@ -188,13 +304,13 @@ export function pipelineBrowser(pageRoutes: PipelinePageRoute[], management: typ
     return stages;
   }
   function renderHostedPipeline(view: Queue) {
-    const stages = element('section', undefined, 'stages'), source = element('section', undefined, 'source'), sourceSteps = element('div', undefined, 'release-workflow');
+    const stages = element('section', undefined, 'stages');
     const target = view.target ? { ...view.target, owner: view } : undefined;
-    const commit = view.run?.sourceCommit || view.target?.sourceCommit;
-    append(sourceSteps, stageCard('Source', fresh(view) && commit ? 'Ready' : 'Unknown', short(commit)));
-    append(source, sourceSteps); append(stages, source);
-    for (const stage of stageCommands(view.definition.steps)) {
-      append(stage.command.id === 'build' ? sourceSteps : stages, renderArrow(target, stage.command.id), renderStep(view, stage.command, true, stage.name));
+    const commit = view.run?.sourceCommit || view.target?.sourceCommit || view.definition.config?.sourceCommit;
+    const source = stageCard('Source', fresh(view) && commit ? 'Ready' : 'Unknown', short(commit));
+    append(source, renderTargetMetadata(view, 'source')); append(stages, source);
+    for (const stage of stageCommands(view.definition.steps, view.definition.stages)) {
+      append(stages, renderArrow(target, stage.command.id), renderStep(view, stage.command, true, stage.name));
       if (!stage.workflows.length) continue;
       const box = element('section', undefined, 'workflows production'), heading = element('div', undefined, 'workflow-heading'), rows = element('div', undefined, 'release-workflow');
       box.setAttribute('aria-label', stage.name + ' workflows'); append(heading, element('h3', 'Workflows')); append(box, heading, rows);
@@ -204,10 +320,44 @@ export function pipelineBrowser(pageRoutes: PipelinePageRoute[], management: typ
     if (!view.definition.steps.length) append(stages, element('p', 'Command progress is not available yet.', 'muted'));
     return stages;
   }
+  function renderLayout(view: Queue, entries: NonNullable<View['definition']['layout']>, scope = ''): HTMLElement {
+    const flow = element('section', undefined, 'release-workflow');
+    for (const entry of entries) {
+      if ('parallel' in entry) {
+        const branches = element('div', undefined, 'platform-branches');
+        for (const [name, children] of Object.entries(entry.parallel)) {
+          const lane = element('section', undefined, 'platform-lane');
+          lane.setAttribute('aria-label', name);
+          append(lane, element('h2', name, 'platform-name'), renderLayout(view, children, scope ? scope + '/' + name : name));
+          append(branches, lane);
+        }
+        append(flow, branches);
+      } else {
+        const key = (scope ? scope + '/' : '') + entry.id;
+        const command = view.definition.steps.find(step => step.id === key);
+        if (!command) { append(flow, element('p', 'Stage configuration is unavailable.', 'muted')); continue; }
+        append(flow, renderStep(view, command, false, entry.name ?? entry.id));
+        if (entry.workflows?.length) {
+          const box = element('section', undefined, 'workflows production'), rows = element('div', undefined, 'release-workflow');
+          box.setAttribute('aria-label', (entry.name ?? entry.id) + ' workflows');
+          append(box, element('h3', 'Workflows'), rows);
+          for (const item of entry.workflows) {
+            const workflow = view.definition.steps.find(step => step.id === (scope ? scope + '/' : '') + item.id);
+            if (workflow) append(rows, renderStep(view, workflow, true, item.name ?? item.id));
+          }
+          append(flow, box);
+        }
+      }
+    }
+    return flow;
+  }
   function renderSteps(view: Queue) {
+    if (view.definition.layout) return renderLayout(view, view.definition.layout);
+
     const target = view.target ? { ...view.target, owner: view } : undefined, lane = element('section', undefined, 'platform-lane');
     lane.setAttribute('aria-label', view.definition.name + ' pipeline'); append(lane, element('h2', view.definition.name, 'platform-name'));
-    append(lane, element('small', 'Source ' + short(view.run?.sourceCommit || view.target?.sourceCommit), 'muted'));
+    append(lane, element('small', 'Source ' + short(view.run?.sourceCommit || view.target?.sourceCommit || view.definition.config?.sourceCommit), 'muted'));
+    append(lane, renderTargetMetadata(view, 'source'));
     if (view.attemptsTruncated) append(lane, element('small', 'Older command attempts are unavailable in this bounded run record.', 'muted'));
     if (reportCurrent(view) && !view.available) append(lane, element('p', 'This pipeline is not configured on the original runner.', 'muted'));
     if (!view.definition.steps.length) {
@@ -218,9 +368,15 @@ export function pipelineBrowser(pageRoutes: PipelinePageRoute[], management: typ
         append(lane, settings);
       }
     }
-    for (const step of view.definition.steps) {
-      append(lane, renderArrow(target, step.id));
-      append(lane, renderStep(view, step));
+    for (const stage of stageCommands(view.definition.steps, view.definition.stages)) {
+      append(lane, renderArrow(target, stage.command.id), renderStep(view, stage.command, false, stage.name));
+      if (stage.workflows.length) {
+        const box = element('section', undefined, 'workflows production'), rows = element('div', undefined, 'release-workflow');
+        box.setAttribute('aria-label', stage.name + ' workflows');
+        append(box, element('h3', 'Workflows'), rows);
+        for (const workflow of stage.workflows) append(rows, renderArrow(target, workflow.id), renderStep(view, workflow, true));
+        append(lane, box);
+      }
     }
     return lane;
   }
@@ -236,16 +392,20 @@ export function pipelineBrowser(pageRoutes: PipelinePageRoute[], management: typ
       more.disabled = selected.pending; more.hidden = selected.loaded && selected.next === null; more.textContent = selected.loaded ? 'Load more runs' : 'Load run history'; rows.replaceChildren();
       for (const run of selected.runs) {
         const row = element('details'), summary = element('summary', short(run.sourceCommit) + ' · ' + run.status + ' · ' + date(run.startedAt || run.createdAt)); row.open = openRuns.has(run.id); row.ontoggle = () => { if (row.open) openRuns.add(run.id); else openRuns.delete(run.id); }; append(row, summary);
+        if (run.historicalOnly) append(row, element('small',
+          'Imported history' + (run.nativeRecordedStatus ? ' · Native recorded status: ' + run.nativeRecordedStatus : '') +
+          (run.legacyHistoryComplete === true ? ' · Saved execution evidence retained.' : ' · History is incomplete; outcome is unknown.'), 'muted'));
         const content = element('div'), read = element('button', 'View step attempts'); append(row, content, read); append(rows, row);
         const show = (value: RunDetail) => {
           content.replaceChildren();
           if (value.attemptsTruncated) append(content, element('p', 'Older command attempts are unavailable in this bounded run record.', 'muted'));
           for (const step of value.steps) {
             const attempts = value.attempts.filter(attempt => attempt.stepId === step.id).sort((a, b) => a.attempt - b.attempt);
-            if (!attempts.length) append(content, stageCard(stepName(step), 'Not recorded', 'Script: ' + step.script + ' · No command attempt was recorded.'));
+            const execution = step.agent ? 'Agent: ' + step.agent : 'Script: ' + step.script;
+            if (!attempts.length) append(content, stageCard(stepName(step), 'Not recorded', execution + ' · No attempt was recorded.'));
             for (const attempt of attempts) {
-              const card = stageCard(stepName(step), attemptStatus(attempt), 'Script: ' + step.script + ' · Attempt ' + attempt.attempt + ' · ' + (attempt.exitCode === null ? 'Exit not recorded' : 'Exit ' + attempt.exitCode));
-              append(card, renderLogs(attempt)); append(content, card);
+              const card = stageCard(stepName(step), attemptStatus(attempt), execution + ' · Attempt ' + attempt.attempt + (step.agent ? '' : ' · ' + (attempt.exitCode === null ? 'Exit not recorded' : 'Exit ' + attempt.exitCode)));
+              append(card, renderLogs(attempt, view.runnerId)); append(content, card);
             }
           }
           read.hidden = true;
@@ -357,7 +517,7 @@ export function pipelineBrowser(pageRoutes: PipelinePageRoute[], management: typ
     const failed = ['attention', 'build-failed'].includes(target.phase) && Boolean(target.sourceCommit && target.stage && target.failedAt);
     const observedRequest = selectedRequest || (!failed && request?.sourceCommit === target.sourceCommit ? request : undefined);
     const native = observedRequest && target.recovery?.requestId === observedRequest.requestId ? target.recovery : undefined;
-    if (!failed && !native && !selectedRequest) return undefined;
+    if (!failed && (!native && !selectedRequest || native?.status === 'completed')) return undefined;
     const uncertain = native?.status === 'blocked' && ['interrupted', 'publication-unconfirmed', 'reconciliation-unavailable'].includes(native.reason || '');
     const status = !fresh(queue) ? 'Retry status unknown' : native ? native.status === 'running' ? 'Retry running' : native.status === 'deferred' ? 'Retry waiting' : native.status === 'completed' ? 'Retry completed' : uncertain ? 'Retry uncertain' : 'Retry rejected' : retained?.state === 'uncertain' ? 'Retry uncertain' : selectedRequest ? 'Retry pending' : 'Failed stage';
     const reasons = { 'publication-unconfirmed': 'The previous publication is not confirmed. The runner will preserve it for reconciliation.', 'native-work-active': 'Work from the previous attempt is still active. Retry will preserve that work.', 'reconciliation-unavailable': 'The original publication could not be checked. Refresh after reconciliation is available.', interrupted: 'The original runner stopped before a retry outcome was recorded. Inspect the retained outcome before another request.', 'stale-state': 'The failed stage changed before this request was admitted.', 'source-changed': 'The original source checkout changed before this request was admitted.', 'configuration-changed': 'The original builder configuration changed before this request was admitted.', 'retry-failed': 'The retry failed. The original build and remaining stages are retained.' };
@@ -405,13 +565,14 @@ export function pipelineBrowser(pageRoutes: PipelinePageRoute[], management: typ
   }
   function renderNewBuild(target: Target) {
     const queue=target.owner, entry=queue.builds.find(value=>value.targetId===target.id), native=target.buildCurrent;
+    if(native?.status==='completed')return undefined;
     const retained=retainedBuild(target), request=entry?.request || retained?.request, source=target.buildCurrentSource;
     if(!source&&!native&&!request)return undefined;
     const sourceAge=source?Date.now()-Date.parse(source.checkedAt):Infinity;
     const canBuild=fresh(queue)&&sourceAge>=0&&sourceAge<=120000&&entry?.available&&['attention','build-failed'].includes(target.phase)&&Boolean(target.sourceCommit&&target.stage&&target.failedAt);
     const reasons={'interrupted':'Source preparation stopped before its outcome was recorded. Inspect the retained attempt; it will not be recreated automatically.','stale-state':'The held occurrence changed before admission.','source-changed':'Master or the held source changed before admission.','configuration-changed':'The original target configuration changed.','preparation-failed':'Source preparation could not be admitted. The owned attempt and held occurrence are preserved.','native-work-active':'Work from the previous occurrence is still active.','reconciliation-unavailable':'Native activity could not be inspected safely.'};
-    const text=!fresh(queue)?'Refresh for current new-build status.':native?.status==='blocked'?reasons[native.reason!]:native?.status==='completed'?'The new source completed its configured stages. Normal continuous deployment now uses its separate checkout.':native?.status==='active'?'The new source is admitted. The workflow above shows its actual build and release progress.':native?.status==='preparing'?'The original runner is preparing a separate source checkout.':retained?.state==='uncertain'?'The request outcome is uncertain. Refresh to inspect the saved intent; it will not be replayed automatically.':request?'Waiting for the original runner to admit this distinct source.':'Start a distinct build at the displayed master commit. The held occurrence and its saved artifact remain unchanged; existing progression settings apply.';
-    const card=stageCard(pipelineLabel(queue)+' · New build',!fresh(queue)?'Unknown':native?.status==='completed'?'First cycle completed':native?.status==='active'?'Active':native?.status==='preparing'?'Preparing':native?.status==='blocked'?'Held':request?'Pending':canBuild?'Available':'Unavailable',text,fresh(queue)&&native?.status==='preparing');
+    const text=!fresh(queue)?'Refresh for current new-build status.':native?.status==='blocked'?reasons[native.reason!]:native?.status==='active'?'The new source is admitted. The workflow above shows its actual build and release progress.':native?.status==='preparing'?'The original runner is preparing a separate source checkout.':retained?.state==='uncertain'?'The request outcome is uncertain. Refresh to inspect the saved intent; it will not be replayed automatically.':request?'Waiting for the original runner to admit this distinct source.':'Start a distinct build at the displayed master commit. The held occurrence and its saved artifact remain unchanged; existing progression settings apply.';
+    const card=stageCard(pipelineLabel(queue)+' · New build',!fresh(queue)?'Unknown':native?.status==='active'?'Active':native?.status==='preparing'?'Preparing':native?.status==='blocked'?'Held':request?'Pending':canBuild?'Available':'Unavailable',text,fresh(queue)&&native?.status==='preparing');
     card.setAttribute('role','status');
     append(card,element('small','Source '+short(native?.sourceCommit||request?.buildSourceCommit||source?.sourceCommit),'muted'));
     if(!native){
@@ -434,7 +595,7 @@ export function pipelineBrowser(pageRoutes: PipelinePageRoute[], management: typ
     return card;
   }
   function pipelineState(selected: PipelinePageRoute) {
-    const views = pipelines.filter(view => view.definition.packageName === selected.packageName), blockers: string[] = [];
+    const views = pipelines.filter(view => selected.pipelineId ? view.definition.id === selected.pipelineId : view.definition.packageName === selected.packageName), blockers: string[] = [];
     const targets = views.flatMap(view => view.target ? [{ ...view.target, owner: view }] : []);
     let setup = !views.length, failed = false;
     if (!readAvailable) blockers.push('Current pipeline status is unavailable.');
@@ -442,12 +603,14 @@ export function pipelineBrowser(pageRoutes: PipelinePageRoute[], management: typ
     for (const view of views) {
       const name = view.definition.name;
       if (!reportCurrent(view)) { blockers.push(name + ': current run progress is unknown.'); continue; }
+      if (view.configurationError) { setup = true; blockers.push(name + ': ' + view.configurationError); continue; }
       if (!view.available) { setup = true; blockers.push(name + ': pipeline configuration is missing on the original runner.'); continue; }
       if (!view.definition.steps.length) { setup = true; blockers.push(name + ': step configuration is unavailable.'); }
       if (view.status === 'blocked' || view.definition.steps.some(step => attemptStatus(latestAttempt(view, step.id)) === 'Blocked')) { failed = true; blockers.push(name + ': a command is blocked.'); }
       if (view.status === 'unknown') blockers.push(name + ': current run progress is unknown.');
       if (!view.run) blockers.push(name + ': native run identity has not been reported.');
-      for (const step of view.definition.steps) {
+      if (view.management) for (const step of view.definition.steps) if (view.management.gates[step.id] === false) blockers.push(name + ': ' + stepName(step) + ' progression is disabled.');
+      for (const step of view.controlMode === 'configuration' ? [] : view.definition.steps) {
         const gate = view.gates.find(value => value.targetId === view.targetId && value.stage === step.id);
         if (!gate?.available || !gate.value) blockers.push(name + ': ' + (step.name || step.id) + ' progression is unavailable.');
         else if (!gate.value.enabled) blockers.push(name + ': ' + (step.name || step.id) + ' progression is disabled.');
@@ -456,6 +619,7 @@ export function pipelineBrowser(pageRoutes: PipelinePageRoute[], management: typ
     return { views, targets, blockers, label: blockers.length ? failed ? 'Blocked' : setup ? 'Setup needed' : 'Blocked' : 'Continuous deployment', style: blockers.length ? 'blocked' : 'good' };
   }
   function cdBadge(selected: PipelinePageRoute) { const state = pipelineState(selected), badge = element('span', state.label, 'status cd-badge ' + state.style); badge.title = state.blockers.join(' ') || 'All configured command progressions are enabled.'; return badge; }
+  const openHistoryPages = new Set<string>();
   function render() {
     const selected = page(); list.hidden = Boolean(selected); detail.hidden = !selected;
     title.textContent = selected?.name || 'Pipelines'; back.hidden = !selected; separator.hidden = !selected;
@@ -470,16 +634,21 @@ export function pipelineBrowser(pageRoutes: PipelinePageRoute[], management: typ
     if (blockers.length) { const reasons = element('ul', undefined, 'muted'); reasons.setAttribute('aria-label', 'Continuous deployment blockers'); for (const reason of blockers) append(reasons, element('li', reason)); append(detail, reasons); }
     if (selected.name === 'public-api' && views.length === 1) append(detail, renderHostedPipeline(views[0]));
     else {
-      const flow = element('section', undefined, views.length > 1 ? 'platform-flow' : 'source');
-      const commits = [...new Set(views.map(view => view.run?.sourceCommit || view.target?.sourceCommit).filter(Boolean))];
-      append(flow, stageCard('Source', views.length && views.every(view => fresh(view) && (view.run?.sourceCommit || view.target?.sourceCommit)) ? 'Ready' : 'Unknown', commits.length === 1 ? short(commits[0]) : 'Source identities are reported separately for each pipeline.'));
+      const flow = element('section', undefined, views.length > 1 ? 'platform-flow' : 'release-workflow');
+      const commits = [...new Set(views.map(view => view.run?.sourceCommit || view.target?.sourceCommit || view.definition.config?.sourceCommit).filter(Boolean))];
+      append(flow, stageCard('Source', views.length && views.every(view => fresh(view) && (view.run?.sourceCommit || view.target?.sourceCommit || view.definition.config?.sourceCommit)) ? 'Ready' : 'Unknown', commits.length === 1 ? short(commits[0]) : 'Source identities are reported separately for each pipeline.'));
       const branches = element('div', undefined, views.length > 1 ? 'platform-branches' : 'release-workflow');
       for (const view of views) { append(detail, element('p', view.definition.name + ' · ' + (view.reportedAt ? (fresh(view) ? 'Reported ' : 'Last reported · current progress unknown · ') + date(view.reportedAt) : 'Current run status has not been reported.'), 'muted')); append(branches, renderSteps(view)); }
       append(flow, branches); append(detail, flow);
     }
+    for (const view of views) if (view.management) append(detail, renderDeviceControls(view));
     for (const target of targets) { const recovery = renderRecovery(target); if (recovery) append(detail, recovery); const build = renderNewBuild(target); if (build) append(detail, build); }
-    for (const view of views) append(detail, renderHistory(view));
-    if (selected.packageName) append(detail, renderArchivedHistory(selected.packageName));
+    const history = element('details', undefined, 'pipeline-history'); history.open = openHistoryPages.has(selected.name);
+    history.ontoggle = () => { if (history.open) openHistoryPages.add(selected.name); else openHistoryPages.delete(selected.name); };
+    append(history, element('summary', 'History'));
+    for (const view of views) append(history, renderHistory(view));
+    if (selected.packageName && !selected.pipelineId) append(history, renderArchivedHistory(selected.packageName));
+    append(detail, history);
   }
   function schedule() { clearTimeout(timer); if (visible() && !needsSignIn) timer = setTimeout(() => { void refresh(); }, 15000); }
   async function refresh() {
@@ -489,13 +658,31 @@ export function pipelineBrowser(pageRoutes: PipelinePageRoute[], management: typ
       const value = await api('pipelines') as ReadModel;
       if (!visible()) return;
       if (!value || !Array.isArray(value.pipelines)) throw Error('Pipeline response is unavailable.');
-      pipelines = value.pipelines.map(view => ({ ...view, key: view.reportKey, gates: view.gates.map(gate => observedGate(view.reportKey, gate)) })); gateReadAt = Date.parse(value.readAt); readAvailable = true;
+      const discovered = remote()?.pageRoutes?.();
+      if (discovered) {
+        const legacy = legacyPageRoutes.filter(route => value.pipelines.some(view => view.reportKey.startsWith('package-cd:') && view.definition.packageName === route.packageName));
+        pageRoutes.splice(0, pageRoutes.length, ...legacy, ...discovered);
+      }
+      pipelines = value.pipelines.map(view => ({ ...view, key: view.reportKey, gates: view.gates.map(gate => observedGate(view.reportKey, gate)) })); gateReadAt = Number.isFinite(Date.parse(value.readAt)) ? Date.now() : undefined; readAvailable = true;
       message.textContent = ''; sync.textContent = 'Updated ' + new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }); render();
     } catch (error) { if (visible()) { readAvailable = false; message.textContent = error instanceof Error ? error.message : 'Pipelines unavailable.'; sync.textContent = 'Current status unavailable'; render(); } }
     finally { pending = false; refreshButton.disabled = false; schedule(); }
   }
   function navigate() { stopReads(); canonicalize(); render(); void refresh(); }
   refreshButton.onclick = () => { histories.clear(); runDetails.clear(); archives.clear(); logs.clear(); void refresh(); };
+  window.addEventListener('aglit:pipeline-access-revoked', () => {
+    accessRevision++; stopReads();
+    histories.clear(); runDetails.clear(); archives.clear(); logs.clear();
+    openLogs.clear(); openResults.clear(); openSteps.clear(); openHistory.clear(); openRuns.clear();
+    openArchives.clear(); openHistoryPages.clear();
+    requested.clear(); buildSubmissions.clear(); retrySubmissions.clear();
+    pipelines = []; pageRoutes.splice(0, pageRoutes.length);
+    gateReadAt = undefined; readAvailable = false;
+    message.textContent = 'Employee access changed. Refresh to read current pipelines.';
+    sync.textContent = 'Current status unavailable'; render();
+    if (!pending) void refresh();
+  });
+  window.addEventListener('aglit:pipelines-changed', () => { void refresh(); });
   window.addEventListener('hashchange', navigate); window.addEventListener('popstate', navigate);
   document.addEventListener('visibilitychange', () => { if (visible()) void refresh(); else stopReads(); });
   window.addEventListener('pagehide', () => { active = false; stopReads(); });

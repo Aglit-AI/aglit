@@ -69,7 +69,35 @@ function legacySourceIdentity(config, source, sha) {
   if(!require('./pipeline-source-owner.cjs').sourceOwnerMatches(config,source,owner)||git(source,['rev-parse','HEAD'])!==sha)throw Error('Exact legacy host source owner changed');
   return {source:stamp(sourceStat),git:stamp(gitStat),owner:crypto.createHash('sha256').update(fs.readFileSync(file)).digest('hex')};
 }
-async function checkout(config, source, sha, run, { hostApp = false, modelProxy = false, preservedHostSource, mobilePreparation, publicWorker = false, desktopHistory = false } = {}) {
+
+// Versioned in the requested Git source. Only original listener tooling opts in;
+// build/package target lanes keep their existing source and dependency profiles.
+function toolingSourceProfile(config, sha) {
+  if (!/^[a-f0-9]{40}$/.test(sha)) throw Error('Exact tooling source revision required');
+  const relative = 'scripts/deploy/pipeline-tooling-source-profile.json';
+  const rows = git(config.repo, ['ls-tree', '--name-only', sha, '--', relative]);
+  if (!rows) return undefined; // Frozen sources before this explicit protocol.
+  if (rows !== relative) throw Error('Unknown tooling source profile path');
+  const value = JSON.parse(git(config.repo, ['show', sha + ':' + relative]));
+  const expected = {"version":1,"kind":"aglit-release-tooling-only-source-v1","packageSources":["/packages/public-api/src/worker/","/packages/public-api/infra/scripts/","/packages/pipeline-app/scripts/","/packages/pipeline-app/src/","/packages/pipeline-app/data/","/packages/pipeline-app/workspaces/aglit/src/workspace-config.ts","/packages/pipeline-app/workspaces/aglit/src/workspace.json","/packages/types/src/","/packages/types/schema/","/packages/desktop-app/scripts/","/packages/desktop-app/api/src/services/deploy/","/packages/host-app/scripts/","/packages/host-setup-shared/","/packages/chrome-extension/managed-unpacked.cjs"],"generatedInputFiles":[]};
+  if (JSON.stringify(value) !== JSON.stringify(expected)) throw Error('Unknown tooling source profile');
+  return { ...value, sha, sha256:crypto.createHash('sha256').update(JSON.stringify(value)).digest('hex') };
+}
+function assertToolingSourceProfile(source, profile) {
+  const actual = toolingSourceProfile({ repo:source }, profile.sha);
+  if (JSON.stringify(actual) !== JSON.stringify(profile) || git(source,['rev-parse','HEAD']) !== profile.sha) throw Error('Original tooling source profile changed');
+  const relative='scripts/deploy/pipeline-tooling-source-profile.json';
+  if (!fs.readFileSync(path.join(source,relative)).equals(execFileSync('git',['--no-optional-locks','-C',source,'show',profile.sha+':'+relative]))) throw Error('Materialized tooling profile changed');
+  const rootProfile=JSON.parse(git(source,['show',profile.sha+':scripts/dev/task-worktree-profile.json']));
+  const patterns=[...rootProfile.rootFiles.map(p=>'/'+p),...rootProfile.workspaceManifests.map(p=>'/'+p),...profile.packageSources,'/scripts/','/patches/','/skills/aglit-computer-cleanup/',...rootProfile.alwaysExcludes.map(p=>'!'+p),...rootProfile.mediaExcludes.map(p=>'!/'+p+'/')].join('\n')+'\n';
+  const sparse=path.join(source,'.git/info/sparse-checkout');
+  if (fs.readFileSync(sparse,'utf8') !== patterns || git(source,['config','--bool','core.sparseCheckout']) !== 'true' || git(source,['config','--bool','core.sparseCheckoutCone']) !== 'false') throw Error('Materialized tooling sparse profile changed');
+  for (const relative of ['packages/root-workspace/src/tools/custom_web_google_sheets/action-schemas.generated.json','packages/root-workspace/src/tools/custom_web_google_docs/action-schemas.generated.json','packages/root-workspace/src/tools/custom_web_google_slides/action-schemas.generated.json','packages/root-workspace/src/tools/custom_web_google_sheets/spec.openapi.json','packages/root-workspace/src/tools/custom_web_google_docs/spec.openapi.json','packages/root-workspace/src/tools/custom_web_google_slides/spec.openapi.json','packages/root-workspace/src/tools/generated/action-tool-types.ts']) {
+    try { fs.lstatSync(path.join(source,relative)); throw Error('Tooling-only source unexpectedly materialized generated workspace input'); } catch(error) { if(error.code!=='ENOENT') throw error; }
+  }
+  return {kind:profile.kind,version:profile.version,sha256:profile.sha256,requiredGeneratedInputs:0};
+}
+async function checkout(config, source, sha, run, { hostApp = false, modelProxy = false, preservedHostSource, mobilePreparation, publicWorker = false, desktopHistory = false, toolingProfile } = {}) {
   if (!/^[a-f0-9]{40}$/.test(sha)) throw Error('Invalid Pipeline source revision');
   const marker = path.join(path.dirname(source), 'source-owner.json');
   const repository = fs.realpathSync(config.repo);
@@ -164,7 +192,8 @@ async function checkout(config, source, sha, run, { hostApp = false, modelProxy 
   const pipelineManifests = git(source, ['ls-tree', '--name-only', sha, 'packages/pipeline-app/package.json', 'packages/pipeline/package.json']).split('\n').filter(Boolean);
   if (pipelineManifests.length !== 1) throw Error('One frozen Pipeline package required');
   const pipelineSourcePackage = path.posix.dirname(pipelineManifests[0]);
-  const packageSources = hostApp ? [
+  if(toolingProfile && (hostApp||modelProxy||publicWorker||desktopHistory||JSON.stringify(toolingSourceProfile({repo:source},sha))!==JSON.stringify(toolingProfile))) throw Error('Original tooling-only checkout contract required');
+  const packageSources = toolingProfile ? toolingProfile.packageSources : hostApp ? [
     '/packages/host-app/', '/packages/host-setup-shared/',
     '/packages/types/src/', '/packages/types/schema/',
     '/packages/chrome-extension/',
@@ -352,4 +381,4 @@ async function installDependencies({ lane, job, run, log = console.log, runtime 
   } finally { close(); }
   log(JSON.stringify({ pipelineDependencies: { jobId: job.id, cacheHit: false, elapsedMs: Date.now() - started } }));
 }
-module.exports = { pipelineRoot, lanePaths, resolveLanePaths, acquireLane, installDependencies, checkout };
+module.exports = {toolingSourceProfile,assertToolingSourceProfile, pipelineRoot, lanePaths, resolveLanePaths, acquireLane, installDependencies, checkout };

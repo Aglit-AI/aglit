@@ -21,6 +21,7 @@ const dispatch = require('./package-cd-dispatcher.cjs');
 const {dispatchReservation,supportsDispatchReservation} = require('./package-cd-dispatch-reservation.cjs');
 const {runCapacityStatus,readCapacityOwnership}=require('./package-cd-capacity-status.cjs');
 const controller=require('./package-cd-controller.cjs');
+const {targetPipeline}=require('./package-pipeline-config.cjs');
 const {reportingMobileReleaseCapability}=require('./package-cd-mobile.cjs');
 const {readMobileCandidate}=require('./package-cd-mobile-candidate.cjs');
 const {storeObservations}=require('./package-cd-store-observations.cjs');
@@ -48,10 +49,11 @@ function configAt(file) {
   if (config.targets.length > 32) throw Error('At most 32 package targets');
   const ids = new Set(), directories = new Set();
   for (const target of config.targets) {
-    object(target, ['id', 'directory', 'package', 'stages', 'platform', 'inputs', 'buildScript', 'rootScriptScope', 'nativeBuildInput'], 'CD target');
+    object(target, ['id', 'directory', 'package', 'stages', 'platform', 'inputs', 'buildScript', 'rootScriptScope', 'nativeBuildInput', 'pipelineBranch'], 'CD target');
     if (!/^[a-z0-9][a-z0-9-]{0,63}$/.test(target.id || '') || ids.has(target.id)) throw Error('Target IDs must be unique lowercase names');
     if (!path.isAbsolute(target.directory || '') || directories.has(path.resolve(target.directory))) throw Error('Each target needs its own absolute source directory');
     if (!/^packages\/[a-z0-9-]+(?:\/[a-z0-9-]+)?$/.test(target.package || '')) throw Error('Invalid package directory');
+    if(target.pipelineBranch!==undefined&&(typeof target.pipelineBranch!=='string'||target.pipelineBranch.length>512||!/^(?:[a-z0-9][a-z0-9-]*)(?:\/[a-z0-9][a-z0-9-]*)*$|^$/.test(target.pipelineBranch)))throw Error('Invalid package pipeline branch');
     if (target.buildScript !== undefined && (typeof target.buildScript !== 'string' || !/^[a-z0-9][a-z0-9:-]*$/.test(target.buildScript))) throw Error('buildScript must name one package script');
     if (target.rootScriptScope !== undefined && !['all', 'inputs'].includes(target.rootScriptScope)) throw Error('rootScriptScope must be all or inputs');
     if (target.platform && !['darwin', 'win32', 'linux'].includes(target.platform)) throw Error('Invalid target platform');
@@ -87,8 +89,14 @@ async function run(directory, args, sourceCommit, stateDirectory, onCommand, nat
   return recorder?recorder.run(stepId,env,execute):execute();
 }
 
-function stageScript(stage) {
+function stageScript(stage,target) {
+  const step=target?.pipelinePlan?.steps.find(value=>value.id===stage);
+  if(step){if(!step.script)throw Error('Agent workflow requires the device task runtime');return step.script;}
   return stage === 'default' ? 'deploy' : `deploy:${stage}`;
+}
+function applyPackagePipeline(target,directory,sourceCommit,config){
+  const plan=targetPipeline(directory,target,sourceCommit,config.targets.map(value=>value.directory));if(!plan)return;
+  target.pipelinePlan=plan;target.buildScript=plan.steps[0].script;target.stages=plan.steps.slice(1).map(step=>step.id);
 }
 
 function manifest(directory, packagePath, buildScript) {
@@ -112,6 +120,14 @@ function affected(directory, packagePath, previous, current, extraInputs = [], r
   let names;
   try { names = new TextDecoder('utf-8', { fatal: true }).decode(bytes.subarray(0, -1)).split('\0'); }
   catch { return true; } // Unknown path bytes cannot prove that release inputs are unchanged.
+  if (['packages/desktop-app', 'packages/host-app'].includes(packagePath) && ['darwin', 'win32'].includes(process.platform)) {
+    // Native publication rechecks this exact frozen scope. A configured sparse
+    // checkout must not hide producer inputs and strand an unpublishable build.
+    const { releaseInputs, affectsRelease } = require('../../../scripts/deploy/package-release-inputs.cjs');
+    const inputs = releaseInputs(packagePath.slice('packages/'.length), process.platform === 'darwin' ? 'mac' : 'win',
+      relative => JSON.parse(git(directory, ['show', `${previous}:${relative}`])));
+    return names.some(file => affectsRelease(inputs, file) || extraInputs.some(prefix => file === prefix || file.startsWith(`${prefix.replace(/\/$/, '')}/`)));
+  }
   const changed = names.filter(file => file && !releaseDocumentation(file));
   if (!changed.length) return false;
   // Read the compared tree rather than the executing checkout's index/HEAD.
@@ -365,16 +381,17 @@ async function readBuildCurrent(config, target) {
 }
 function releaseSignature(config, target) {
   const buildScript = target.buildScript ?? 'build', rootScriptScope = target.rootScriptScope ?? 'all';
-  return JSON.stringify([target.package, path.resolve(target.directory), config.branch, target.stages, target.inputs || [], ...(buildScript === 'build' ? [] : [buildScript]), ...(rootScriptScope === 'all' ? [] : [{ rootScriptScope }]),...(target.nativeBuildInput===undefined?[]:[{nativeBuildInput:target.nativeBuildInput}])]);
+  return JSON.stringify([target.package, path.resolve(target.directory), config.branch, target.stages, target.inputs || [], ...(buildScript === 'build' ? [] : [buildScript]), ...(rootScriptScope === 'all' ? [] : [{ rootScriptScope }]),...(target.nativeBuildInput===undefined?[]:[{nativeBuildInput:target.nativeBuildInput}]),...(target.pipelinePlan&&target.pipelinePlan.steps.slice(1).some(step=>step.script!==stageScript(step.id))?[{pipelineCommands:target.pipelinePlan.steps}]:[])]);
 }
 async function release(config, target, retry, stopped, recovery = {}) {
+  target={...target}; // Freeze this invocation; later config reads cannot alter it.
   const directory = target.directory;
   const statusFile = recovery.stateFile || path.join(config.stateDirectory, `${target.id}.json`);
   let recorder;
   const save = async () => { recorder?.syncStatus();write(statusFile, state); await publishReport(config); };
   let state = fs.existsSync(statusFile) ? JSON.parse(fs.readFileSync(statusFile, 'utf8')) : {};
-  let recoveredStage = false;
-  const result = () => ({ completed: recoveredStage });
+  let recoveredStage = false, superseded = false;
+  const result = () => ({ completed: recoveredStage, ...(superseded ? {superseded:true} : {}) });
   const onCommand = () => {
     if (recovery.assertAdmission) recovery.assertAdmission();
     if (recovery.onCommand) state.recovery = recovery.onCommand();
@@ -383,10 +400,12 @@ async function release(config, target, retry, stopped, recovery = {}) {
     state.failureCommandClosed = false;
     write(statusFile, state);
   };
-  const buildScript = target.buildScript ?? 'build';
+  const recordedDefinition=Boolean(state.execution&&!state.execution.config&&state.sha===git(directory,['rev-parse','HEAD'])&&['ready','paused','waiting','deploying','attention','build-failed'].includes(state.phase));
+  if(!recordedDefinition)applyPackagePipeline(target,directory,git(directory,['rev-parse','HEAD']),config);
+  let buildScript = target.buildScript ?? 'build';
   const rootScriptScope = target.rootScriptScope ?? 'all';
   // Preserve default build/scope receipts while binding explicit alternatives.
-  const signature = releaseSignature(config, target);
+  let signature = releaseSignature(config, target);
   const commandSuccessor=recovery.commandSuccessor;
   if(commandSuccessor){
     if(commandSuccessor.stateFile!==statusFile||commandSuccessor.signature!==signature||commandSuccessor.nextSource!==recovery.packageSourceCommit)throw Error('Original command successor binding changed');
@@ -435,6 +454,8 @@ async function release(config, target, retry, stopped, recovery = {}) {
     }
   }
   const sha = git(directory, ['rev-parse', 'HEAD']);
+  if(!recordedDefinition||!resuming)applyPackagePipeline(target,directory,sha,config);
+  buildScript=target.buildScript??'build';signature=releaseSignature(config,target);
   if (!resuming && !recovery.sourceCommit && sha !== (recovery.packageSourceCommit||git(directory, ['rev-parse', 'FETCH_HEAD']))) throw Error('Dedicated checkout differs from the admitted integrated source');
   if (resuming && state.sha !== sha) throw Error('Pending deployment source changed; inspect it before retrying');
   commandSuccessor?.assertUnchanged(false);
@@ -442,14 +463,14 @@ async function release(config, target, retry, stopped, recovery = {}) {
   if (!retry && state.observedSha === sha && state.signature === signature && state.phase === 'idle') return result();
   const pkg = manifest(directory, target.package, buildScript);
   state.packageName = pkg.name;
-  for (const stage of target.stages) if (!pkg.scripts[stageScript(stage)]) throw Error(`${target.package} has no deploy command for ${stage}`);
+  for (const stage of target.stages) if (!pkg.scripts[stageScript(stage,target)]) throw Error(`${target.package} has no deploy command for ${stage}`);
   const changed = Boolean(commandSuccessor) || state.signature !== signature || affected(directory, target.package, state.deployedSha, sha, target.inputs, rootScriptScope);
   if (!resuming && !retry && !changed) {
     state = { ...state, observedSha: sha, signature, phase: 'idle', checkedAt: new Date().toISOString() };
     await save(); return result();
   }
   if (!resuming) state = { id: target.id, package: target.package, packageName: pkg.name, sha, signature, deployedSha: state.deployedSha, completedAt: state.completedAt, gateObservations: state.gateObservations, dependencyInstall: state.dependencyInstall, completedStages: [], phase: 'building', startedAt: new Date().toISOString() };
-  try{recorder=executionRecorder({state,target,runnerId:config.report?.runner||'agle',persist:()=>write(statusFile,state),...executionPublisher(config)});}catch{console.error('Package command execution reporting unavailable; command progress is unchanged.');}
+  try{recorder=executionRecorder({state,target,runnerId:config.report?.runner||'agle',persist:()=>{if(!superseded)write(statusFile,state);},...executionPublisher(config)});}catch{console.error('Package command execution reporting unavailable; command progress is unchanged.');}
   await save();
   try {
     if (!resuming || pendingBuild) {
@@ -480,8 +501,45 @@ async function release(config, target, retry, stopped, recovery = {}) {
     for (const stage of target.stages) {
       if (state.completedStages.includes(stage)) continue;
       if (stopped()) return result();
-      // Finish the admitted frozen stage plan before selecting newer source.
+      // Only a completed native command is a release-source boundary. Keep its
+      // checkout and receipts frozen while importing the newest source objects.
       if (git(directory, ['rev-parse', 'HEAD']) !== sha) throw Error('Frozen deployment source changed');
+      let newest;
+      try {
+        storage.assertCapacity(storage.configuration(directory, config.stateDirectory));
+        newest = await latestRemoteHead(directory, config.branch, config.stateDirectory);
+      } catch (error) {
+        if(error.nativeClosureUnconfirmed){state.stage=stage;throw error;}
+        state.phase = 'waiting'; state.stage = stage;
+        state.error = error.capacityReason ? 'Release source check is waiting for storage capacity'
+          : 'Latest release source could not be verified; publication remains pending';
+        await save(); return result();
+      }
+      if (git(directory, ['rev-parse', 'HEAD']) !== sha) throw Error('Frozen deployment source changed during freshness verification');
+      if (stopped()) return result();
+      // Enabled package-owned stages finish the admitted frozen run. An
+      // explicitly paused stage yields at this closed-command boundary so a
+      // newer source can build without changing the publication gate.
+      if (newest !== sha && affected(directory, target.package, sha, newest, target.inputs, rootScriptScope) &&
+          (!target.pipelinePlan || (await readGate(config, target, stage)).enabled === false)) {
+        const supersededAt = new Date().toISOString(), history = path.join(config.stateDirectory, 'superseded');
+        fs.mkdirSync(history, { recursive: true, mode: 0o700 });
+        const archiveName=`${target.id}-${sha}-${randomUUID()}.json`;
+        // Close execution telemetry as superseded without persisting an interim
+        // state before the durable archive/current-state pair is available.
+        superseded=true;state.phase='superseded';await recorder?.close();recorder=undefined;
+        write(path.join(history, archiveName), {
+          ...state, phase:'superseded', pendingStage:stage, supersededBy:newest,
+          supersededAt, commandClosed:true,
+        });
+        state.phase='idle';state.checkedAt=supersededAt;state.supersededRelease=archiveName;
+        delete state.observedSha;delete state.stage;delete state.error;
+        write(statusFile,state);
+        recovery.onSuperseded?.();
+        await publishReport(config);
+        console.log(`${target.id}: completed source ${sha} superseded by affected changes at ${newest}; selecting latest on the next check`);
+        return result();
+      }
       // Read again at the command boundary; observation does not cancel an in-flight command.
       const gate = await readGate(config, target, stage);
       state.gateObservations = [...(state.gateObservations || []).filter(value => value.stage !== stage), gate];
@@ -492,7 +550,7 @@ async function release(config, target, retry, stopped, recovery = {}) {
       state.phase = 'deploying'; state.stage = stage; write(statusFile, state);
       console.log(`${target.id}: deploy ${stage} ${sha}`);
       // Start directly after the fresh gate read; status publication cannot delay admission.
-      const [command] = await Promise.allSettled([run(directory, ['--dir', target.package, 'run', stageScript(stage)], sha, config.stateDirectory, onCommand,target.nativeBuildInput,recorder,stage), publishReport(config)]);
+      const [command] = await Promise.allSettled([run(directory, ['--dir', target.package, 'run', stageScript(stage,target)], sha, config.stateDirectory, onCommand,target.nativeBuildInput,recorder,stage), publishReport(config)]);
       if (command.status === 'rejected') throw command.reason;
       state.completedStages.push(stage); state.phase = 'ready'; await save();
       if (recovery.stage === stage) recoveredStage = true;
@@ -501,6 +559,9 @@ async function release(config, target, retry, stopped, recovery = {}) {
     delete state.error; delete state.stage; await save();
     return result();
   } catch (error) {
+    // Preserve the exact archived state if its journal/report settlement fails;
+    // existing reconciliation binds it before another command is admitted.
+    if(superseded)throw error;
     state.phase = error.nativeClosureUnconfirmed ? 'attention'
       : error.packageCommandStarted === true ? state.stage === 'build' ? 'build-failed' : 'attention'
       : error.capacityReason ? 'waiting' : state.phase === 'deploying' ? 'attention' : 'build-failed';
@@ -555,6 +616,13 @@ async function runPass(config,targets,options,stopped,onSource,packageSourceComm
         try {
           let currentContext=targetContext(config,originalTarget);
           let file=currentContext.stateFile;
+          if(currentContext.record?.status==='blocked'&&currentContext.record.reason==='preparation-failed'&&packageSourceCommit&&
+              (await readGate(config,target,'build')).enabled===true){
+            const advanced=await freshBuild.admitLatestPreparationSuccessor({config,target:originalTarget,journal:buildJournal,
+              signature:releaseSignature(config,originalTarget),recoveryJournal:recoveryJournal??=createRecoveryJournal(config.stateDirectory),packageSourceCommit,
+              publish:()=>publishReport(config),assertClosedPreparationPredecessor:workerAdmission?.assertClosedPreparationPredecessor,shouldStop:stopped});
+            if(advanced){packageWorkAttempted=true;targetWorkAttempted=true;currentContext=targetContext(config,originalTarget);file=currentContext.stateFile;}
+          }
           if (currentContext.record && !freshBuild.continuesQueue(currentContext.record) && !canRequeueBuild(currentContext)) continue;
 
           const readState = () => JSON.parse(fs.readFileSync(file, 'utf8'));
@@ -705,9 +773,9 @@ async function reserveOrReportCapacity({config,configPath,args,reservationId,tar
   return {reserved:false,exitCode:0};
 }
 async function main() {
-  let invocation;
-  try { return await runMain(value=>{invocation=value;}); }
-  finally { invocation?.close(); }
+  let invocation, returned=false;
+  try { const result=await runMain(value=>{invocation=value;}); returned=true; return result; }
+  finally { invocation?.close({returned,exitCode:process.exitCode??0}); }
 }
 async function runMain(setInvocation) {
   const args=process.argv.slice(2).filter(arg=>arg!=='--'), options={};
@@ -724,6 +792,10 @@ async function runMain(setInvocation) {
   if(options['--controller-generation']) {
     invocation=controller.validateInvocation({config,configPath,args,entryScript:__filename});
     setInvocation(invocation);
+    // The immutable parent can create active.json in the SQLite gap. Only this
+    // authenticated new child coordinates with the original native collector,
+    // before any package reservation/worker admission. Unknown holders refuse.
+    await invocation.waitForSourceCollector?.();
     args.splice(0,args.length,...invocation.args);
     delete options['--controller-generation'];
   }else if(process.env.AGLIT_PACKAGE_CD_CONTROLLER_INVOCATION!==undefined)throw Error('Original controller generation invocation required');
@@ -733,13 +805,17 @@ async function runMain(setInvocation) {
   if(workerMode)dispatch.validatePackageOwner(options['--package-worker']);
   const targets=config.targets.filter(target=>(!target.platform||target.platform===process.platform)&&(!options['--target']||target.id===options['--target'])&&(!options['--retry']||target.id===options['--retry'])&&(!workerMode||dispatch.canonicalPackageOwner(target)===options['--package-worker']));
   if(!targets.length)throw Error('No matching targets on this platform');
+  // An explicit finite target retains the same reservation, journal and worker
+  // lane. Its coordinator need not wait for unrelated workflows to drain.
+  const finiteTargetCoordinator=process.platform==='darwin'&&supportsDispatchReservation()&&!workerMode&&!invocation&&
+    typeof options['--target']==='string'&&targets.length===1&&!options['--watch']&&!options['--status']&&!options['--plan'];
   // Keep the canonical four-argument LaunchAgent stable. Its source-only
   // launcher adopts integrated controller changes after admitted work drains.
   if(process.platform==='darwin'&&config.report?.key==='package-cd:agle'&&!invocation&&args.length===2&&args[0]==='--config'&&args[1]===configPath) {
     const result=await controller.runController({config,configPath,args,entryScript:__filename,publishStatus:()=>publishReadOnlyStatus(config,targets)});
     process.exitCode=result.exitCode;return;
   }
-  if(options['--plan']) { console.log(JSON.stringify(targets.map(target=>({...target,commands:[`pnpm run ${target.buildScript??'build'}`,...target.stages.map(stage=>`pnpm run ${stageScript(stage)}`)]})),null,2));return; }
+  if(options['--plan']) { for(const target of targets)applyPackagePipeline(target,target.directory,git(target.directory,['rev-parse','HEAD']),config);console.log(JSON.stringify(targets.map(target=>({...target,commands:[`pnpm run ${target.buildScript??'build'}`,...target.stages.map(stage=>`pnpm run ${stageScript(stage,target)}`)]})),null,2));return; }
   if(options['--status']) {
     const journal=process.platform==='darwin'?freshBuild.createBuildJournal(config.stateDirectory,true):undefined;
     try { for(const target of targets) { const file=freshBuild.context(config,target,journal).stateFile;console.log(fs.existsSync(file)?fs.readFileSync(file,'utf8'):JSON.stringify({id:target.id,phase:'not-run'})); } } finally {journal?.close();}return;
@@ -777,10 +853,20 @@ async function runMain(setInvocation) {
       workerBinding=dispatch.validatedWorkerBinding({stateDirectory:config.stateDirectory,owner:options['--package-worker'],journal:workerJournal});
       workerJournal.attachWorker(workerBinding.owner,workerBinding.attemptId,workerBinding);
     } else {
-      lock=new DatabaseSync(path.join(config.stateDirectory,'runner-lock.sqlite'));
+      const file=path.join(config.stateDirectory,finiteTargetCoordinator?'runner-'+dispatch.canonicalPackageOwner(targets[0])+'-coordinator.sqlite':'runner-lock.sqlite');
+      let original;
+      if(finiteTargetCoordinator){
+        try{fs.closeSync(fs.openSync(file,'wx',0o600));}catch(error){if(error.code!=='EEXIST')throw error;}
+        original=fs.lstatSync(file);
+        if(!original.isFile()||original.isSymbolicLink()||original.nlink!==1||original.uid!==process.getuid()||original.mode&0o077||fs.realpathSync(file)!==file)throw Error('Private package coordinator lease required');
+      }
+      lock=new DatabaseSync(file);
+      if(original){const held=fs.lstatSync(file);if(['dev','ino','uid','mode','nlink'].some(key=>held[key]!==original[key]))throw Error('Package coordinator lease changed');}
       try {lock.exec('BEGIN EXCLUSIVE');serialLockHeld=true;}catch{throw Error('Another package CD runner is active');}
     }
-    if(process.platform==='darwin'&&targets.some(target=>freshBuild.supported(config,target)))buildJournal=freshBuild.createBuildJournal(config.stateDirectory);
+    // The finite coordinator still reports every configured target from its
+    // existing journal; it never reconciles or executes a sibling's state.
+    if(process.platform==='darwin'&&(finiteTargetCoordinator?config.targets:targets).some(target=>freshBuild.supported(config,target)))buildJournal=freshBuild.createBuildJournal(config.stateDirectory);
     if(workerMode) {
       let noted=false;
       const packageSourceCommit=workerJournal.snapshot(workerBinding.owner).active.requested_source;
@@ -788,7 +874,8 @@ async function runMain(setInvocation) {
         workerJournal.noteTargetSource(workerBinding.owner,workerBinding.attemptId,targetId,sha);
         if(!noted){workerJournal.noteSource(workerBinding.owner,sha);noted=true;}
       },packageSourceCommit,
-        {assertClosedCommandPredecessor:(source,targetId,failedAt)=>workerJournal.assertClosedCommandPredecessor(workerBinding.owner,workerBinding.attemptId,source,targetId,failedAt),
+        {assertClosedPreparationPredecessor:(source,targetId,requestedAt)=>workerJournal.assertClosedPreparationPredecessor(workerBinding.owner,workerBinding.attemptId,source,targetId,requestedAt),
+          assertClosedCommandPredecessor:(source,targetId,failedAt)=>workerJournal.assertClosedCommandPredecessor(workerBinding.owner,workerBinding.attemptId,source,targetId,failedAt),
           assertClosedTargetSource:(source,targetId,completedAt)=>workerJournal.assertClosedTargetPredecessor(workerBinding.owner,workerBinding.attemptId,source,targetId,completedAt),
           noteTargetMetadataOnly:targetId=>workerJournal.noteTargetMetadataOnly(workerBinding.owner,workerBinding.attemptId,targetId)});
       // This receipt is written while the package lease is still held and only

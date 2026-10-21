@@ -51,7 +51,7 @@ records are outside this payload retirement scope.
 
 Before each component commit the collector repeats typed reference projection
 and verifies its unchanged controls while holding that output's admission lock.
-Each projection admits at most 2,048 controls within 16 MiB and 30 seconds. The
+Each projection admits at most 4,096 controls within 16 MiB and 30 seconds. The
 authoritative Pipeline current/queued input graph must also be available; an old
 backend or incomplete graph defers collection rather than treating a bounded
 UI snapshot as the complete queue.
@@ -61,6 +61,23 @@ lease and exact maintenance ancestry. It claims only the original component and
 records durable per-member unlink intent and completion. Unknown, legacy or
 unadopted current readers defer retirement. Old audit receipts are provenance;
 current selectors and unresolved operations provide active references.
+
+Exact reviewed legacy reader closures can establish a finite input role for an
+expanded App component. The current invocation or registered future launch route,
+held source bytes, native occurrence, configuration and canonical input routes
+remain mandatory. Unfinished resources keep their custody and exact input paths;
+a disjoint finite role does not declare them closed. These compatibility roles
+do not qualify ZIP or DMG retirement. Unknown source versions, aliases, roles or
+inputs still defer. Ordinary current readers retain their registered-read
+contract across source revisions.
+
+Runtime health updates do not change the input-policy fingerprint. Every read
+still validates the exact durable key and namespace migration, and compares all
+active, rollback, session, live and recovery input selectors, paths and statuses.
+A stored-versus-fallback winner change remains a policy change.
+
+Deferred collection rows include bounded family counts, matches and source
+control digests so an adoption gap is visible in the normal run record.
 
 Each invocation visits up to eight original output capsules. Its private cursor
 wraps and advances across completed, selected and deferred capsules. A separate

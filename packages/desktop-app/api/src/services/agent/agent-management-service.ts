@@ -34,7 +34,6 @@ import {
   DEFAULT_TTS_PROVIDER,
   DEFAULT_TTS_VOICE,
   getToolSchema,
-  isFinalizationTool,
   JSONRPCResponse,
   normalizeProviderInput,
   createToolPresentation,
@@ -4503,26 +4502,13 @@ export class AgentManagementService {
         args?.resume_inactive_session === true &&
         args?.session_id === requestSessionId;
 
-      // Check if tool is in agent's static configuration (bypass for root-agent and respond_to_user tool)
-      const hasStaticAccess =
-        toolListIncludesIdentifier(agenttoolIds, stableId) ||
-        toolListIncludesIdentifier(sessionToolIds, stableId) ||
-        hasApprovedParentCustomTool ||
-        isUserComposerQueueTransport ||
-        agentId === ROOT_AGENT_ID ||
-        isFinalizationTool(stableId);
-
-      if (!hasStaticAccess) {
-        const errorResponse = {
-          jsonrpc: '2.0',
-          id: req.body.id || null,
-          error: {
-            code: -32003,
-            message: `Agent ${agentId} does not have access to tool: ${toolName} (stable ID: ${stableId})`,
-            data: { availableTools: agenttoolIds },
-          },
-        };
-        res.status(403).json(errorResponse);
+      // The configured tool list is a model-discovery preference. Any registered
+      // active tool is callable after the same authenticated agent/session admission.
+      // Resource scope, generated inputs, action restrictions and approvals below
+      // remain authoritative; retired execution never re-enters a legacy provider.
+      if (getToolSchema(stableId)?.isRetired) {
+        res.status(410).json({ jsonrpc: '2.0', id: req.body.id || null,
+          error: { code: -32003, message: `Tool is retired: ${stableId}` } });
         return;
       }
 
@@ -5028,16 +5014,8 @@ export class AgentManagementService {
           });
           const latestPendingApproval = sortedPendingApprovals[0];
 
-          // If previous retries left multiple unresolved approvals, keep only the latest
-          // to avoid permanently blocking the session with stale pending entries.
-          if (sortedPendingApprovals.length > 1) {
-            for (const staleApproval of sortedPendingApprovals.slice(1)) {
-              this.toolApprovalService.resolvePendingApproval(staleApproval.id, {
-                status: 'rejected',
-                message: 'Superseded by a newer pending approval.',
-              });
-            }
-          }
+          // An unrelated tool call cannot decide older approvals. Reconciliation
+          // retains their original evidence; only the normal decision path may resolve them.
           const pendingApprovalId = latestPendingApproval?.id ?? null;
           const pendingApprovalLabel =
             latestPendingApproval?.presentation?.displayName ||
@@ -9458,10 +9436,23 @@ export class AgentManagementService {
       await fs.promises.mkdir(toolUseDir, { recursive: true });
 
       const timestampForFile = options.timestamp.replace(/:/g, '-').replace(/\.\d+Z$/, 'Z');
-      const toolFileName = `${timestampForFile}_${options.toolExecutionId}.json`;
-      const toolFilePath = path.join(toolUseDir, toolFileName);
+      // Approval already created the original execution receipt. Keep its path
+      // and decision metadata when transitioning to execution; a second file
+      // makes exact-ID result readers ambiguous and can strand the waiting agent.
+      const mappedPath = this.toolExecutionFileMap.get(options.toolExecutionId);
+      const originalPath = (mappedPath && path.dirname(mappedPath) === toolUseDir ? mappedPath : null) ??
+        await this.findExistingToolExecutionFilePath(sessionPath, options.toolExecutionId);
+      const originalRecord = originalPath
+        ? JSON.parse(await fs.promises.readFile(originalPath, 'utf8'))
+        : null;
+      if (originalRecord && originalRecord.request?.toolName !== toolName) {
+        throw new Error('Original execution receipt belongs to a different tool.');
+      }
+      const toolFilePath = originalPath ?? path.join(toolUseDir, `${timestampForFile}_${options.toolExecutionId}.json`);
+      const toolFileName = path.basename(toolFilePath);
 
       const metadata = {
+        ...originalRecord?.metadata,
         provider: 'mcp',
         agentId: agentId,
         mode: 'one-shot',
@@ -9478,6 +9469,7 @@ export class AgentManagementService {
 
       const sanitizedArgs = sanitizeToolResponseForStorage(args);
       const toolFileData = {
+        ...originalRecord,
         request: {
           toolName: toolName,
           arguments: sanitizedArgs,
@@ -9582,7 +9574,7 @@ export class AgentManagementService {
 
       if (options?.toolExecutionId) {
         const existingPath = this.toolExecutionFileMap.get(options.toolExecutionId);
-        if (existingPath) {
+        if (existingPath && path.dirname(existingPath) === toolUseDir) {
           try {
             // Check if file exists and read it in one async call
             const existingRaw = await fs.promises.readFile(existingPath, 'utf-8');
@@ -9722,12 +9714,20 @@ export class AgentManagementService {
       };
       delete (mergedMetadata as Record<string, unknown>).pendingApproval;
       delete (mergedMetadata as Record<string, unknown>).isPendingApproval;
-      delete (mergedMetadata as Record<string, unknown>).requestedAt;
-      delete (mergedMetadata as Record<string, unknown>).resolvedAt;
-      delete (mergedMetadata as Record<string, unknown>).chosenActionId;
       (mergedMetadata as Record<string, unknown>).status = resultForStorage?.isError
         ? 'error'
         : 'completed';
+
+      // Delivering a clarification completes this tool call, not the user's
+      // pending interaction. Keep its original decision record resolvable.
+      const pendingInteraction = this.toolApprovalService.getPendingApproval(toolUseId);
+      const retainsPendingInteraction = pendingInteraction?.status === 'pending' &&
+        pendingInteraction.agentId === agentId && pendingInteraction.sessionId === parentSessionId &&
+        pendingInteraction.toolName === toolName;
+      if (retainsPendingInteraction) {
+        Object.assign(mergedMetadata, pendingInteraction, { isExecuting: false });
+        delete (mergedMetadata as Record<string, unknown>).completedAt;
+      }
 
       const toolFileData = {
         request: sanitizeToolResponseForStorage(
@@ -9736,7 +9736,9 @@ export class AgentManagementService {
             arguments: argsForStorage,
           }
         ),
-        response: resultForStorage,
+        response: retainsPendingInteraction
+          ? { ...resultForStorage, status: 'pending_approval', approvalRequired: true }
+          : resultForStorage,
         isError: resultForStorage?.isError || false,
         timestamp: timestampIso,
         metadata: mergedMetadata,
@@ -9763,7 +9765,7 @@ export class AgentManagementService {
         persistedResponse?.status === 'pending_approval' ||
         responseMetaResult?.status === 'pending_approval' ||
         responseMeta?.approvalStatus === 'pending';
-      if (pendingApprovalPersisted) {
+      if (pendingApprovalPersisted && !(retainsPendingInteraction && pendingInteraction.pausedType === 'manual')) {
         const metadataRecord = mergedMetadata as Record<string, unknown>;
         const presentationRecord =
           metadataRecord.presentation && typeof metadataRecord.presentation === 'object'
@@ -9842,7 +9844,7 @@ export class AgentManagementService {
       const toolUseDir = path.join(sessionPath, 'tool-use');
       const entries = await fs.promises.readdir(toolUseDir);
       const matches = entries
-        .filter(fileName => fileName.endsWith('.json') && fileName.includes(`_${toolExecutionId}`))
+        .filter(fileName => fileName.endsWith(`_${toolExecutionId}.json`))
         .sort();
       if (matches.length === 0) {
         return null;
@@ -10801,6 +10803,15 @@ export class AgentManagementService {
     // causing us to execute the tool here even though executeAgentTool will also execute it.
     const hasExecutionOwnerPollerBeforeConsume =
       toolApprovalService.hasExecutionOwnerPoller(toolExecutionId);
+    // Another runtime generation can own the original waiter. Its durable owner
+    // is routing metadata: do not steal or replay that execution in this process.
+    const ownedByOtherProcess = Number.isSafeInteger(pendingApproval.executionOwnerPid) &&
+      pendingApproval.executionOwnerPid! > 0 && pendingApproval.executionOwnerPid !== process.pid;
+    if (ownedByOtherProcess) {
+      try { process.kill(pendingApproval.executionOwnerPid!, 0); }
+      catch { throw new Error('The original execution owner is unavailable; this approval cannot replay its action.'); }
+    }
+    const originalOwnerHandlesExecution = hasExecutionOwnerPollerBeforeConsume || ownedByOtherProcess;
 
     const entry = toolApprovalService.consumePendingApproval(toolExecutionId, {
       status: 'approved',
@@ -10818,7 +10829,9 @@ export class AgentManagementService {
     // Persist the approved/executing transition before returning from the approval endpoint.
     // Without this write, a refresh can rehydrate the old PENDING_APPROVAL tool-use record and
     // present the same approval again while its command is already running.
-    await this.logApprovedToolExecutionStart(agentId, entry);
+    // A live owner writes its own start/result after receiving the durable
+    // decision. A second start here can overwrite that owner's fast completion.
+    if (!originalOwnerHandlesExecution) await this.logApprovedToolExecutionStart(agentId, entry);
 
     const { arguments: toolArgs, sessionId, sessionPath } = entry;
     if (decisionOptions) {
@@ -10835,6 +10848,12 @@ export class AgentManagementService {
       clearFinalizedFlag(sessionId);
       await clearSessionTerminalState(sessionId, agentId, sessionPath);
       this.reactivateChatTaskAfterApproval(sessionId);
+    }
+    if (originalOwnerHandlesExecution) {
+      return {
+        content: [{ type: 'text', text: 'Approval recorded for the original execution owner.' }],
+        isError: false,
+      };
     }
     const resolvedToolId = entry.presentation.resolvedToolId || entry.toolName;
     const toolsProviderService = this.requireToolsProviderService();

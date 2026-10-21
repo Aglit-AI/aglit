@@ -11,6 +11,7 @@ const { reportBundleSize, assertDesktopPackageContents } = require('./report-bun
 const path = require('path');
 const fs = require('fs');
 const { spawnSync } = require('child_process');
+const { assertWindowsClaudePair } = require('./utils/windows-claude-package.cjs');
 
 const SKIP_RUNTIME_INSTALL = process.env.AGLIT_RUN_AFTER_PACK_INSTALL !== '1';
 
@@ -242,8 +243,10 @@ module.exports = async function afterPack(context) {
   }
   if (context.electronPlatformName === 'win32') {
     const unpackedRoot = path.join(resourcesPath, 'app.asar.unpacked');
+    if (context.arch === 1 && (process.env.AGLIT_BUNDLE_RUNTIME_TOOLS || '').trim() !== '0') assertWindowsClaudePair(path.join(unpackedRoot, 'node_modules'));
     const runtimeNode = path.join(unpackedRoot, 'dist-electron', 'runtime', 'node.exe');
     const cloudflared = path.join(unpackedRoot, 'node_modules', 'cloudflared', 'bin', 'cloudflared.exe');
+    if (context.arch === 1) require('./utils/windows-cloudflared-package.cjs').assertWindowsCloudflared(path.join(unpackedRoot, 'node_modules'));
     const sqlite = path.join(unpackedRoot, 'node_modules', 'better-sqlite3');
     for (const filename of [runtimeNode, cloudflared]) {
       if (!fs.existsSync(filename) || !fs.statSync(filename).isFile()) {
@@ -263,6 +266,11 @@ module.exports = async function afterPack(context) {
   }
   if (macAppPath) {
     ensurePackagedMcpRuntime(macAppPath);
+    // The builder's final copy path allocates private data even for shared inputs.
+    // Re-share only this original, unsigned producer stage before signing/sealing.
+    const { sharePackagedMacInputs } = require('./utils/native-packaged-input-sharing.cjs');
+    const shared = sharePackagedMacInputs(context);
+    log(`Native final App input sharing: ${shared.skipped || shared.records.length + ' exact inputs'}`);
   }
 
   // Skip expensive operations during local testing

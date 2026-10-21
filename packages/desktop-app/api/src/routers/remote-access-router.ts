@@ -1,4 +1,7 @@
+import { createNativePipelinesRouter } from './native-pipelines-router';
+import { createRemotePipelinesRouter } from './remote-pipelines-router';
 import { createRemoteAccessBootstrapRouter } from './remote-access-bootstrap-router';
+import { createPrivateSitesRouter } from './private-sites-router';
 import { requireAuthenticatedRemoteChannel } from '../middleware/remote-channel-admission';
 import { getAuthenticatedRemoteChannel } from '../middleware/remote-channel-principal';
 import { NextFunction, Request, RequestHandler, Response, Router } from 'express';
@@ -1016,6 +1019,10 @@ const createSurfaceApiRouter = (): Router => {
   const sharedChatsRouter = lazyMount(() => createChatsRouter());
   const alreadyAuthenticated: RequestHandler = (_req, _res, next) => next();
   router.use(requireAuthenticatedRemoteChannel);
+  router.use('/pipelines/native', lazyMount(createNativePipelinesRouter));
+  router.use('/pipelines', lazyMount(createRemotePipelinesRouter));
+  // Site bytes use the same verified request and sole encrypted response writer.
+  router.use('/private-sites', lazyMount(() => createPrivateSitesRouter()));
   router.post('/notification-recipients', notificationRecipientHandler(
     () => container.resolve<FileStorageManager>('StorageManager')
   ));

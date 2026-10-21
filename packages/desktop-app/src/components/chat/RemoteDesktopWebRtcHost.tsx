@@ -1,4 +1,5 @@
 import { DesktopCaptureRegistry, withOwnedDesktopCaptureTimeout, type SharedDesktopCapture } from './remoteDesktopCaptureOwnership';
+import { acquireDesktopDisplayMedia, isDesktopDisplayMediaAcquisitionPending } from './desktopDisplayMediaAcquisition';
 import { requireDirectWebRtcMedia } from '../../../shared/remote-media-transport-policy';
 import { useCallback, useEffect, useRef } from 'react';
 
@@ -755,6 +756,7 @@ const buildDisplayMediaCaptureConstraints = (
           echoCancellation: false,
           noiseSuppression: false,
           autoGainControl: false,
+          restrictOwnAudio: true,
         } as MediaTrackConstraints)
       : false,
     video: {
@@ -785,91 +787,6 @@ const stopMediaStreamTracks = (stream: MediaStream | null | undefined): void => 
       // Ignore cleanup races.
     }
   }
-};
-
-const VIRTUAL_SYSTEM_AUDIO_DEVICE_PATTERN = /blackhole|loopback|soundflower|virtual|aggregate/i;
-
-const getDeviceLabel = (device: MediaDeviceInfo): string =>
-  [device.label, device.groupId, device.deviceId].filter(Boolean).join(' ');
-
-const summarizeAudioInputDevice = (device: MediaDeviceInfo): Record<string, unknown> => ({
-  kind: device.kind,
-  label: device.label || null,
-  hasDeviceId: Boolean(device.deviceId),
-  hasGroupId: Boolean(device.groupId),
-  isVirtualSystemAudio: VIRTUAL_SYSTEM_AUDIO_DEVICE_PATTERN.test(getDeviceLabel(device)),
-});
-
-const buildMacSystemAudioConstraints = (deviceId?: string | null): MediaStreamConstraints => ({
-  audio: {
-    echoCancellation: false,
-    noiseSuppression: false,
-    autoGainControl: false,
-    ...(deviceId ? { deviceId: { exact: deviceId } } : {}),
-  },
-  video: false,
-});
-
-const findVirtualSystemAudioInput = async (): Promise<MediaDeviceInfo | null> => {
-  if (typeof navigator.mediaDevices.enumerateDevices !== 'function') {
-    return null;
-  }
-
-  const devices = await navigator.mediaDevices.enumerateDevices();
-  const audioInputDevices = devices.filter(device => device.kind === 'audioinput');
-  const virtualInput =
-    audioInputDevices.find(device =>
-      VIRTUAL_SYSTEM_AUDIO_DEVICE_PATTERN.test(getDeviceLabel(device))
-    ) ?? null;
-  if (shouldLogWebRtcHostDebug()) {
-    logWebRtcHostDebug('[RemoteDesktopWebRtcHost] macOS audio input devices for speaker fallback', {
-      inputCount: audioInputDevices.length,
-      selectedVirtualInput: virtualInput ? summarizeAudioInputDevice(virtualInput) : null,
-      inputs: audioInputDevices.map(summarizeAudioInputDevice),
-    });
-  }
-  return virtualInput;
-};
-
-const captureMacVirtualSystemAudio = async (): Promise<MediaStream | null> => {
-  if (!navigator.mediaDevices?.getUserMedia) {
-    return null;
-  }
-
-  let initialVirtualInput: MediaDeviceInfo | null = null;
-  try {
-    initialVirtualInput = await findVirtualSystemAudioInput();
-  } catch (error) {
-    console.warn('[RemoteDesktopWebRtcHost] Failed to enumerate audio input devices', {
-      phase: 'before-permission',
-      error: error instanceof Error ? error.message : String(error),
-    });
-  }
-
-  const provisionalStream = await navigator.mediaDevices.getUserMedia(
-    buildMacSystemAudioConstraints(initialVirtualInput?.deviceId || null)
-  );
-
-  if (initialVirtualInput?.deviceId) {
-    return provisionalStream;
-  }
-
-  try {
-    const virtualInputAfterPermission = await findVirtualSystemAudioInput();
-    if (virtualInputAfterPermission?.deviceId) {
-      stopMediaStreamTracks(provisionalStream);
-      return await navigator.mediaDevices.getUserMedia(
-        buildMacSystemAudioConstraints(virtualInputAfterPermission.deviceId)
-      );
-    }
-  } catch (error) {
-    console.warn('[RemoteDesktopWebRtcHost] Failed to enumerate audio input devices', {
-      phase: 'after-permission',
-      error: error instanceof Error ? error.message : String(error),
-    });
-  }
-
-  return provisionalStream;
 };
 
 const applyDesktopVideoSenderQualityProfile = (peer: RTCPeerConnection): void => {
@@ -1930,11 +1847,23 @@ export function RemoteDesktopWebRtcHostProvider({
                 )) as (payload: typeof sourceLookupPayload) => Promise<DesktopCaptureTargetResult>)
             : null);
         if (setDisplayMediaTarget && typeof navigator.mediaDevices.getDisplayMedia === 'function') {
-          const targetResult = await setDisplayMediaTarget(sourceLookupPayload);
-          if (targetResult?.success) {
-            const resolutionHint = getCaptureResolutionHintFromSource(targetResult);
-            displayStream = await navigator.mediaDevices.getDisplayMedia(
-              buildDisplayMediaCaptureConstraints(false, 'desktop', resolutionHint)
+          let targetResult: DesktopCaptureTargetResult | null = null;
+          let resolutionHint: Required<DesktopCaptureResolutionHint> | null = null;
+          try {
+            displayStream = await acquireDesktopDisplayMedia(
+              async assertActive => {
+                targetResult = await setDisplayMediaTarget(sourceLookupPayload);
+                if (!targetResult?.success) {
+                  throw new Error(targetResult?.error || 'Failed to register warm display media target');
+                }
+                assertActive();
+                resolutionHint = getCaptureResolutionHintFromSource(targetResult);
+                return navigator.mediaDevices.getDisplayMedia(
+                  buildDisplayMediaCaptureConstraints(false, 'desktop', resolutionHint)
+                );
+              },
+              DESKTOP_WEBRTC_DISPLAY_MEDIA_TIMEOUT_MS,
+              `Timed out waiting for warm display media capture after ${DESKTOP_WEBRTC_DISPLAY_MEDIA_TIMEOUT_MS}ms`
             );
             const [warmTrack] = displayStream.getVideoTracks();
             logWebRtcHostInfo('Warm display media capture ready', {
@@ -1943,10 +1872,11 @@ export function RemoteDesktopWebRtcHostProvider({
               targetResult,
               track: summarizeVideoTrackQuality(warmTrack),
             });
-          } else {
-            console.warn('[RemoteDesktopWebRtcHost] Warm display media target failed', {
+          } catch (error) {
+            if (isDesktopDisplayMediaAcquisitionPending()) throw error;
+            console.warn('[RemoteDesktopWebRtcHost] Warm display media failed; falling back to source-id capture', {
               captureKey,
-              error: targetResult?.error ?? 'unknown',
+              error: error instanceof Error ? error.message : String(error),
             });
           }
         }
@@ -2064,6 +1994,7 @@ export function RemoteDesktopWebRtcHostProvider({
       receivedAt?: number
     ) => {
       const queuedAt = Date.now();
+      const heldKeyReceivedAt = receivedAt ?? queuedAt;
       const initialAgeMs = getInputAgeMs(message, queuedAt);
       if (
         connection.inputQueueClosed ||
@@ -2094,6 +2025,10 @@ export function RemoteDesktopWebRtcHostProvider({
             return;
           }
           const dispatchStartedAt = Date.now();
+          if (message.type === 'key' && message.keyEvent === 'down' && message.keyHoldId &&
+              dispatchStartedAt - heldKeyReceivedAt >= 750) {
+            throw new Error('App held-key input expired in the host queue');
+          }
           const inputAgeMs = getInputAgeMs(message, dispatchStartedAt);
           if (inputAgeMs != null && inputAgeMs > getRemoteDesktopInputMaxAgeMs(message.type)) {
             return;
@@ -2518,7 +2453,9 @@ export function RemoteDesktopWebRtcHostProvider({
         if (!electronInvoke) {
           return;
         }
-        hostErrorReported = true;
+        if (payload.code !== 'speaker-audio-unavailable' && payload.code !== 'viewer-microphone-unavailable') {
+          hostErrorReported = true;
+        }
         try {
           const result = (await electronInvoke('remote-desktop:webrtc-report-host-error', {
             sessionId: request.webrtcSessionId,
@@ -2684,22 +2621,26 @@ export function RemoteDesktopWebRtcHostProvider({
             let targetResult: DesktopCaptureTargetResult | null = null;
             let resolutionHint: Required<DesktopCaptureResolutionHint> | null = null;
             try {
-              targetResult = await setDisplayMediaTarget(sourceLookupPayload);
-              if (!targetResult?.success) {
-                throw new Error(
-                  targetResult?.error || 'Failed to register desktop display media target'
-                );
-              }
-              const getDisplayMediaStartedAt = Date.now();
-              resolutionHint = getCaptureResolutionHintFromSource(targetResult);
-              displayStream = await withOwnedDesktopCaptureTimeout(
-                navigator.mediaDevices.getDisplayMedia(
-                  buildDisplayMediaCaptureConstraints(
-                    request.captureSpeakerAudio === true,
-                    request.streamType,
-                    resolutionHint
-                  )
-                ),
+              let getDisplayMediaStartedAt = 0;
+              displayStream = await acquireDesktopDisplayMedia(
+                async assertActive => {
+                  targetResult = await setDisplayMediaTarget(sourceLookupPayload);
+                  if (!targetResult?.success) {
+                    throw new Error(
+                      targetResult?.error || 'Failed to register desktop display media target'
+                    );
+                  }
+                  assertActive();
+                  getDisplayMediaStartedAt = Date.now();
+                  resolutionHint = getCaptureResolutionHintFromSource(targetResult);
+                  return navigator.mediaDevices.getDisplayMedia(
+                    buildDisplayMediaCaptureConstraints(
+                      request.captureSpeakerAudio === true,
+                      request.streamType,
+                      resolutionHint
+                    )
+                  );
+                },
                 DESKTOP_WEBRTC_DISPLAY_MEDIA_TIMEOUT_MS,
                 `Timed out waiting for display media capture after ${DESKTOP_WEBRTC_DISPLAY_MEDIA_TIMEOUT_MS}ms`
               );
@@ -2739,6 +2680,12 @@ export function RemoteDesktopWebRtcHostProvider({
             } catch (error) {
               stopMediaStreamTracks(displayStream);
               displayStream = null;
+              // A deadline does not cancel native startup or its OS consent.
+              // Starting getUserMedia here can block behind the same native
+              // capture, so allow fallback only after the first request settles.
+              if (isDesktopDisplayMediaAcquisitionPending()) {
+                throw new Error('Desktop capture is still starting. Complete any recording permission prompt on the remote computer, then retry.');
+              }
               const nativeMessage = error instanceof Error ? error.message : String(error);
               if (/could not start video source/i.test(nativeMessage)) {
                 const fallbackReady = await tryIpcFrameFallback(
@@ -2831,7 +2778,7 @@ export function RemoteDesktopWebRtcHostProvider({
                 navigator.mediaDevices.getUserMedia(
                   buildDesktopCaptureConstraints(
                     sourceResult.sourceId,
-                    request.captureSpeakerAudio === true,
+                    request.captureSpeakerAudio === true && !/mac/i.test(navigator.platform || ''),
                     request.streamType,
                     resolutionHint
                   )
@@ -2840,46 +2787,7 @@ export function RemoteDesktopWebRtcHostProvider({
                 `Timed out waiting for native desktop capture after ${DESKTOP_WEBRTC_USER_MEDIA_TIMEOUT_MS}ms`
               );
               const [nativeTrack] = displayStream.getVideoTracks();
-              let audioTracks = displayStream.getAudioTracks();
-              if (
-                request.captureSpeakerAudio === true &&
-                audioTracks.length === 0 &&
-                /mac/i.test(navigator.platform || '')
-              ) {
-                try {
-                  const macVirtualAudioStream = await captureMacVirtualSystemAudio();
-                  if (!macVirtualAudioStream) {
-                    throw new Error('No macOS virtual/default audio input stream was available');
-                  }
-                  const [virtualAudioTrack] = macVirtualAudioStream.getAudioTracks();
-                  if (virtualAudioTrack) {
-                    displayStream.addTrack(virtualAudioTrack);
-                    audioTracks = displayStream.getAudioTracks();
-                    logWebRtcHostInfo('Attached macOS virtual system audio track', {
-                      sessionId: currentSessionId,
-                      webrtcSessionId: request.webrtcSessionId,
-                      streamId: request.streamId,
-                      audioTrackCount: audioTracks.length,
-                      settings:
-                        typeof virtualAudioTrack.getSettings === 'function'
-                          ? virtualAudioTrack.getSettings()
-                          : null,
-                    });
-                  } else {
-                    stopMediaStreamTracks(macVirtualAudioStream);
-                  }
-                } catch (error) {
-                  console.warn(
-                    '[RemoteDesktopWebRtcHost] macOS virtual system audio capture failed',
-                    {
-                      sessionId: currentSessionId,
-                      webrtcSessionId: request.webrtcSessionId,
-                      streamId: request.streamId,
-                      error: error instanceof Error ? error.message : String(error),
-                    }
-                  );
-                }
-              }
+              const audioTracks = displayStream.getAudioTracks();
               const nativeProgress = await waitForNativeCaptureProgress(displayStream);
               logWebRtcHostInfo('Native desktop capture ready', {
                 sessionId: currentSessionId,
@@ -2895,20 +2803,6 @@ export function RemoteDesktopWebRtcHostProvider({
                 progress: nativeProgress,
                 track: summarizeVideoTrackQuality(nativeTrack),
               });
-              if (request.captureSpeakerAudio === true && audioTracks.length === 0) {
-                console.warn(
-                  '[RemoteDesktopWebRtcHost] Speaker audio requested but no host audio track is available',
-                  {
-                    sessionId: currentSessionId,
-                    webrtcSessionId: request.webrtcSessionId,
-                    streamId: request.streamId,
-                    streamType: request.streamType,
-                    platform: navigator.platform,
-                    reason:
-                      'The captured MediaStream only contains video tracks, so the viewer speaker button has no remote audio to play.',
-                  }
-                );
-              }
               const nativeTrackLive = nativeTrack?.readyState === 'live';
               const nativeTrackSettings =
                 typeof nativeTrack?.getSettings === 'function' ? nativeTrack.getSettings() : {};
@@ -3010,6 +2904,9 @@ export function RemoteDesktopWebRtcHostProvider({
         if (!displayStream) {
           throw new Error('No native WebRTC capture path available');
         }
+        for (const track of displayStream.getAudioTracks()) {
+          if (track.readyState === 'ended') displayStream.removeTrack(track);
+        }
         const ownedCapture = {mediaStream: displayStream, cleanup: mediaCleanup};
         // Transfer ownership once. A disposed pending acquisition closes these
         // exact resources itself, rather than another viewer's current entry.
@@ -3030,6 +2927,17 @@ export function RemoteDesktopWebRtcHostProvider({
         }, releaseSharedCapture);
         displayStream = captureLease.mediaStream;
         mediaCleanup = captureLease.release;
+        if (request.captureSpeakerAudio === true &&
+            !displayStream.getAudioTracks().some(track => track.readyState === 'live')) {
+          // A concurrent viewer can keep this video-only capture alive. A sound
+          // retry must acquire fresh audio while those viewers retain their leases.
+          captureRegistryRef.current.retire(captureKey, displayStream);
+          await reportHostError({
+            code: 'speaker-audio-unavailable',
+            recoverable: false,
+            message: 'Remote desktop sound is unavailable. Allow system audio recording on the remote computer, then turn sound off and on to retry.',
+          });
+        }
         if (normalizedRequest.fanoutOnly === true) {
           const published = await ensureCloudflareWhipPublisher(
             captureKey,
@@ -3202,6 +3110,19 @@ export function RemoteDesktopWebRtcHostProvider({
         const isCurrentHost = () =>
           activeHostsRef.current.get(request.webrtcSessionId)?.token === hostToken &&
           activeHostsRef.current.get(request.webrtcSessionId)?.peer === peer;
+        for (const track of displayStream.getAudioTracks()) {
+          track.addEventListener('ended', () => {
+            if (isCurrentHost() && request.captureSpeakerAudio === true &&
+                !connection.mediaStream.getAudioTracks().some(audioTrack => audioTrack.readyState === 'live')) {
+              captureRegistryRef.current.retire(captureKey, connection.mediaStream);
+              void reportHostError({
+                code: 'speaker-audio-unavailable',
+                recoverable: false,
+                message: 'Remote desktop sound stopped. Check system audio recording permission, then turn sound off and on to retry.',
+              });
+            }
+          }, { once: true });
+        }
         const stopHostForCurrentRequest = (options?: { markSessionClosed?: boolean }) => {
           if (disconnectedCleanupTimer != null) {
             window.clearTimeout(disconnectedCleanupTimer);
@@ -3725,6 +3646,12 @@ export function RemoteDesktopWebRtcHostProvider({
                 }
               })
               .catch(error => {
+                if (parsed.type === 'key' && parsed.keyHoldId && channel.readyState === 'open') {
+                  // The authenticated direct peer receives only a generic
+                  // revocation, never another viewer's identity or native data.
+                  try { channel.send(JSON.stringify({ type: 'aglit-app-input-unavailable', seq: parsed.seq })); }
+                  catch { /* Native expiry still releases the disconnected owner. */ }
+                }
                 console.warn('[RemoteDesktopWebRtcHost] Failed to dispatch input message', {
                   label: channel.label,
                   type: parsed.type,
@@ -3750,14 +3677,28 @@ export function RemoteDesktopWebRtcHostProvider({
             });
             return;
           }
-          const audio = connection.viewerAudioElement ?? new Audio();
+          if (request.registeredDeviceId && request.registeredDeviceId !== request.primaryLaptopDeviceId) {
+            void reportHostError({
+              code: 'viewer-microphone-unavailable',
+              recoverable: false,
+              message: 'This device stream does not support microphone forwarding.',
+            });
+            return;
+          }
+          stopRemoteAudioPlayback(connection.viewerAudioElement);
+          const audio = new Audio();
           connection.viewerAudioElement = audio;
-          attachRemoteAudioTrack({
+          void attachRemoteAudioTrack({
             audio,
-            streams: event.streams,
+            isCurrent: () => isCurrentHost() && connection.viewerAudioElement === audio,
             track: event.track,
             onPlayError: error => {
-              console.warn('[RemoteDesktopWebRtcHost] Failed to play viewer microphone audio', {
+              void reportHostError({
+                code: 'viewer-microphone-unavailable',
+                recoverable: false,
+                message: error instanceof Error ? error.message : 'Remote microphone routing failed. Check the virtual audio cable on the remote computer.',
+              });
+              console.warn('[RemoteDesktopWebRtcHost] Failed to route viewer microphone audio', {
                 sessionId: currentSessionId,
                 streamId: request.streamId,
                 webrtcSessionId: request.webrtcSessionId,
@@ -3776,6 +3717,8 @@ export function RemoteDesktopWebRtcHostProvider({
           event.track.addEventListener(
             'ended',
             () => {
+              stopRemoteAudioPlayback(audio);
+              if (connection.viewerAudioElement === audio) connection.viewerAudioElement = null;
               logWebRtcHostDebug('[RemoteDesktopWebRtcHost] Viewer audio track ended', {
                 sessionId: currentSessionId,
                 streamId: request.streamId,
@@ -3786,7 +3729,9 @@ export function RemoteDesktopWebRtcHostProvider({
           );
         };
 
-        const hostTracks = displayStream.getTracks();
+        const hostTracks = displayStream.getTracks().filter(track =>
+          track.kind !== 'audio' || request.captureSpeakerAudio === true
+        );
         logWebRtcHostDebug('[RemoteDesktopWebRtcHost] Adding host media tracks to peer', {
           sessionId: currentSessionId,
           streamId: request.streamId,

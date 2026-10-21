@@ -1,0 +1,80 @@
+version: 1
+name: Mobile
+cache:
+  directory: ~/.aglit-ai/pipelines/mobile-app
+inputs:
+  - ../../patches
+  - ../../scripts/deploy/build-stage.cjs
+  - ../../scripts/deploy/clone-controller-app.py
+  - ../../scripts/deploy/cloudflare-deploy-auth.cjs
+  - ../../scripts/deploy/ios-app-store-publication.cjs
+  - ../../scripts/deploy/ios-compiled-resources.cjs
+  - ../../scripts/deploy/ios-release-window.cjs
+  - ../../scripts/deploy/managed-macos-unlock-keychains.py
+  - ../../scripts/deploy/mobile-release-version.cjs
+  - ../../scripts/deploy/native-package-manager.cjs
+  - ../../scripts/deploy/package-release-version.cjs
+  - ../../scripts/deploy/pipeline-disk-budget.cjs
+  - ../../scripts/deploy/pipeline-original-host-capacity.cjs
+  - ../../scripts/deploy/with-heavy-deploy-lease.js
+  - ../../scripts/dev/cpu-work-capacity.js
+  - ../../scripts/dev/low-resource-run.js
+  - ../../scripts/dev/process-owner-watchdog.js
+  - ../../scripts/music/generate-contract.cjs
+  - ../../scripts/sync
+  - ../desktop-app/shared
+stages:
+  - parallel:
+      ios:
+        - id: build
+          name: Build
+          command: build:ios
+          runner:
+            platform: darwin
+          retry: automatic
+        - id: testflight
+          name: TestFlight
+          command: deploy:testflight
+          metadata:
+            - label: TestFlight
+              url: https://appstoreconnect.apple.com/apps/6754395814/testflight
+        - id: production
+          name: App Store
+          command: deploy:production
+          metadata:
+            - label: App Store
+              url: https://apps.apple.com/app/id6754395814
+            - label: Publication
+              text: Publishes after store approval
+          workflows:
+            - id: verify-production
+              name: Store approval and publication
+              command: deploy:verify-production
+              retry: automatic
+      android:
+        - id: build
+          name: Build
+          command: build:android
+          runner:
+            platform: darwin
+          retry: automatic
+        - id: internal
+          name: Internal testing
+          command: deploy:internal
+          metadata:
+            - label: Play Console
+              url: https://play.google.com/console
+        - id: production
+          name: Google Play
+          command: deploy:production
+          metadata:
+            - label: Google Play
+              url: https://play.google.com/store/apps/details?id=ai.aglit.mobile
+            - label: Publication
+              text: Publishes after store approval
+          workflows:
+            - id: verify-production
+              name: Store approval and publication
+              command: deploy:verify-production
+              retry: automatic
+          retry: automatic

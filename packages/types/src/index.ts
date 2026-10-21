@@ -465,3 +465,6 @@ export * from './task-email-template';
 export * from './team-invitation-links';
 
 export { RETIRED_WEBSITE_TOOL_IDS, isRetiredWebsiteTool } from './retired-website-tools';
+
+export { RETIRED_CUSTOM_TOOL_IDS, isRetiredCustomTool } from './retired-custom-tools';
+export * from './private-sites';

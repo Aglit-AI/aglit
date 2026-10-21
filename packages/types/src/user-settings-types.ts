@@ -20,6 +20,7 @@ export interface UpdateUserSettingsRequest {
   isDemoComputer?: boolean;
   demoModeEnabled?: boolean;
   toolApprovalMode?: ToolApprovalMode;
+  /** @deprecated Proactive Autopilot is retired; legacy responses always return false. */
   proactiveAgentModeEnabled?: boolean;
   proactiveUILearningEnabled?: boolean;
   wakeWordSummonEnabled?: boolean;

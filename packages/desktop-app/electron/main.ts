@@ -3036,6 +3036,7 @@ import {
   WindowRecordingService,
 } from '../api/src';
 import { FileStorageManager } from '../api/src/services/core/file-storage-manager';
+import { ensureConfiguredNativeBrowserExtension } from '../api/src/services/core/browser/native-browser-extension-setup';
 
 import { ProviderProcessManagerService } from '../api/src/services/provider/provider-process-manager-service';
 import {
@@ -3628,8 +3629,21 @@ const disableElectronHardwareAcceleration = (): void => {
   );
   const managedRuntime =
     process.env.AGLIT_MANAGED_RUNTIME === '1' ||
+    process.env.AGLIT_MANAGED_DEVICE === '1' ||
     launchedAsManagedRuntime;
-  const disableByDefault = process.platform === 'linux' && managedRuntime;
+  let disableByDefault = process.platform === 'linux' && managedRuntime;
+  if (process.platform === 'darwin' && managedRuntime) {
+    // Prefer software rendering with managed virtual GPUs. The explicit
+    // hardware-acceleration preference below still takes precedence.
+    const virtualization = spawnSync('/usr/sbin/sysctl', ['-n', 'kern.hv_vmm_present'], {
+      encoding: 'utf8',
+      timeout: 1000,
+      maxBuffer: 1024,
+      stdio: ['ignore', 'pipe', 'ignore'],
+    });
+    disableByDefault = virtualization.status === 0 &&
+      typeof virtualization.stdout === 'string' && virtualization.stdout.trim() === '1';
+  }
   if (!parseBoolEnv(process.env.AGLIT_DISABLE_ELECTRON_HARDWARE_ACCELERATION, disableByDefault)) {
     return;
   }
@@ -7392,6 +7406,10 @@ const scheduleActiveRuntimeStartup = (): void => {
 // browser integration. Chrome installation/reload remains the managed deploy's
 // separate browser readiness gate.
 function installManagedChromeExtensionResources(): void {
+  // Run after active-generation admission in both Dev and packaged runtimes.
+  void ensureConfiguredNativeBrowserExtension().catch(() => {
+    console.warn('[NativeBrowserSetup] Automatic browser setup is pending; native browser acceptance remains open.');
+  });
   if (!app?.isPackaged || process.env.AGLIT_MANAGED_DEVICE !== '1') return;
   const resources = path.join(process.resourcesPath, 'chrome-extension');
   const installer = path.join(resources, 'install.cjs');
@@ -7997,6 +8015,12 @@ async function initializeServices() {
         container.registerInstance('AutoUpdaterService', autoUpdaterService);
         // Managed/headless generations never create a product window. Updating
         // belongs to the runtime lifecycle; renderer attachment is independent.
+        const pipelineRuntime = await import('../api/src/services/core/device-pipeline-runtime');
+        autoUpdaterService.setPipelineControllerStandaloneQualification(() =>
+          shouldEnforceSingleInstance && hasSingleInstanceLock && app.isPackaged &&
+          app.isReady() && app.hasSingleInstanceLock());
+        pipelineRuntime.configureDevicePipelineInstalledRuntimeUpdater(autoUpdaterService.createPipelineControllerUpdateAdapter());
+        autoUpdaterService.setPipelineControllerActivationGuard(() => pipelineRuntime.prepareDevicePipelineInstalledPromotion());
         autoUpdaterService.enableAutoUpdater();
         console.log('✅ Auto-updater service initialized');
       }
@@ -8364,6 +8388,24 @@ async function initializeServices() {
       if (customerHostSession) {
         container.registerInstance('CustomerHostSessionService', customerHostSession.service);
       }
+      // Configure canonical parsers before any pipeline runtime startup.
+      if (process.platform === 'win32') {
+        const protocol = await import('../../host-setup-shared/src/contracts/customer-host-pipeline-exchange');
+        (await import('../api/src/services/core/device-pipeline-runtime')).configureDevicePipelineHostProtocol({
+          parseInput: protocol.parseCustomerHostPipelineExchangeInput,
+          parseOwner: protocol.parseCustomerHostPipelineOwner,
+          parseObservation: protocol.parseCustomerHostPipelineObservation,
+        });
+      }
+      const customerHostPipelineRouter = process.platform === 'win32'
+        ? (await import('../api/src/routers/customer-host-pipeline-router')).createCustomerHostPipelineRouter({
+            parseInput: (await import('../../host-setup-shared/src/contracts/customer-host-pipeline-exchange')).parseCustomerHostPipelineExchangeInput,
+          }) : undefined;
+      const customerHostVmControlRouter = process.env.AGLIT_LOCAL_GUEST === '1'
+        ? (await import('../api/src/routers/customer-host-vm-control-router')).createCustomerHostVmControlRouter({
+            storage: storageManager, chats: sessionService, tasks: container.resolve(TaskService),
+            parseInput: (await import('../../host-setup-shared/src/contracts/customer-host-vm-control')).parseCustomerHostVmControlExchangeInput,
+          }) : undefined;
       const customerGuestSessionRouter = process.env.AGLIT_LOCAL_GUEST === '1'
         ? (await import('../api/src/routers/customer-guest-session-router')).createCustomerGuestSessionRouter({
             storage: storageManager, chats: sessionService, tasks: container.resolve(TaskService),
@@ -8937,6 +8979,10 @@ async function initializeServices() {
       validateAndMountRouter('/agents', agentRouter, 'Agents');
       validateAndMountRouter('/api/agents', agentRouter, 'Agents (API compatibility)');
       validateAndMountRouter('/user/settings', userSettingsRouter, 'User Settings');
+      if (customerHostPipelineRouter)
+        validateAndMountRouter('/', customerHostPipelineRouter, 'Original Host Pipeline Exchange');
+      if (customerHostVmControlRouter)
+        validateAndMountRouter('/', customerHostVmControlRouter, 'Original Host VM Control');
       if (customerGuestSessionRouter)
         validateAndMountRouter('/', customerGuestSessionRouter, 'Customer Guest Session Authority');
       if (customerGuestConfigurationRouter)

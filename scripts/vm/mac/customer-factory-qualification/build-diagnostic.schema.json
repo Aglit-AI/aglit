@@ -167,7 +167,9 @@
         "qualification-final-rename",
         "qualification-final-sync",
         "qualification-final-receipt",
-        "qualification-final-receipt-sync"
+        "qualification-final-receipt-sync",
+        "qualification-electron-cache-lock",
+        "qualification-electron-cache-capacity"
       ]
     },
     "errorClass": {
@@ -226,7 +228,20 @@
         "qualificationBeforePack",
         "qualificationAfterPack",
         "qualificationSign",
-        "qualificationAfterSign"
+        "qualificationAfterSign",
+        "cachePaths",
+        "cacheDirectory",
+        "cacheOccurrence",
+        "cacheBoot",
+        "cacheGroupAbsent",
+        "cacheOwner",
+        "cacheLockIdentity",
+        "cacheOriginalClosed",
+        "cacheWriteOwner",
+        "acquireElectronCache",
+        "assertWorkerElectronCache",
+        "electronCache",
+        "cacheVolume"
       ]
     },
     "sourceLine": {

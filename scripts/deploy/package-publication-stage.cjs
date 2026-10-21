@@ -20,7 +20,7 @@ function capture(program, args, maximum = 8 * 1024 ** 2, timeout = 10000) {
 }
 function freeBytes(root) { const s = fs.statfsSync(root, { bigint: true }); return s.bavail * s.bsize; }
 function revision(root) { const value = capture('git', ['-C', root, 'rev-parse', 'HEAD'], 4096).trim(); need(/^[a-f0-9]{40}$/.test(value), 'publication-source-unavailable'); return value; }
-function tooling() { return Object.fromEntries(['package-publication-stage.cjs', 'clone-package-publication-asset.py', 'github-package-release.cjs', 'pipeline-output-volume.py', 'package-receipt-files.cjs', 'package-publication-owner.cjs', 'package-publication-owner.schema.json', 'package-publication-windows-owner.ps1', 'package-native-publication.schema.json'].map(name => [name, files.hash(fs.readFileSync(path.join(__dirname, name)))])); }
+function tooling() { return Object.fromEntries(['package-publication-stage.cjs', 'clone-package-publication-asset.py', 'github-package-release.cjs', 'pipeline-output-volume.py', 'package-receipt-files.cjs', 'package-publication-owner.cjs', 'package-publication-owner.schema.json', 'package-publication-windows-owner.ps1', 'package-native-publication.schema.json', 'package-publication-windows-retirement.cjs', 'package-publication-windows-retirement.schema.json', 'package-publication-windows-retirement.ps1', 'README-package-publication-windows-retirement.md'].map(name => [name, files.hash(fs.readFileSync(path.join(__dirname, name)))])); }
 function processRows() {
   const rows = new Map();
   for (const line of capture('/bin/ps', ['-axo', 'pid=,ppid=,pgid=,uid=,lstart=,command=']).split('\n').filter(Boolean)) {
@@ -36,10 +36,10 @@ function device(root) {
   need(UUID.test(volume) && hardware && UUID.test(hardware.toLowerCase()), 'publication-native-device-unavailable');
   return { volume, hardware: hardware.toUpperCase(), uid: process.getuid() };
 }
-function closed(record) {
+function closed(record, failed = false) {
   const rows = processRows(), owner = rows.get(process.pid);
   need(owner.birth === record.owner.birth && owner.uid === record.owner.uid && record.owner.pid === process.pid, 'publication-owner-changed');
-  need(record.nativeChildren.length > 0 && record.nativeChildren.every(r => r.status === 0 && !r.error && !r.signal && r.isolatedProcessGroup === true && r.groupAbsent === true && Number.isSafeInteger(r.pid) && r.pid > 1 && !rows.has(r.pid) && ![...rows.values()].some(row => row.group === r.pid)), 'publication-native-child-unclosed');
+  need(record.nativeChildren.length > 0 && record.nativeChildren.every(r => (r.status === 0 || failed && Number.isSafeInteger(r.status) && r.status > 0 && r.status <= 255) && !r.error && !r.signal && r.isolatedProcessGroup === true && r.groupAbsent === true && Number.isSafeInteger(r.pid) && r.pid > 1 && !rows.has(r.pid) && ![...rows.values()].some(row => row.group === r.pid)), 'publication-native-child-unclosed');
   for (const row of rows.values()) if (row.pid !== process.pid) need(!row.command.includes(record.workspace), 'publication-native-process-present');
   const output = capture('/usr/sbin/lsof', ['-nP', '-Fpcfn'], 32 * 1024 ** 2, 15000); let pid;
   for (const line of output.split('\n').filter(Boolean)) {
@@ -47,10 +47,59 @@ function closed(record) {
     else if (line[0] === 'n') { need(pid !== undefined, 'publication-native-open-incomplete'); const name = line.slice(1); if (pid !== process.pid) need(name !== record.workspace && !name.startsWith(record.workspace + path.sep), 'publication-native-reference-present'); }
   }
 }
+function pendingWindows(root, names, deadline) {
+  const budget = () => need(Date.now() < deadline, 'publication-stage-accounting-budget');
+  const custody = require('./customer-controller-windows-custody.cjs'), originals = [];
+  const rootIdentity = directoryIdentity(stat(root));
+  const capsules = names.map(id => {
+    budget(); need(UUID.test(id), 'publication-stage-unknown-capsule');
+    const file = path.join(root, id); files.canonical(file); const s = stat(file);
+    need(s.isDirectory() && !s.isSymbolicLink(), 'Original package evidence directory required');
+    return { id, file, identity: directoryIdentity(s) };
+  });
+  for (let offset = 0; offset < capsules.length; offset += 256) {
+    budget(); custody.admitWindowsDirectoryBatch(capsules.slice(offset, offset + 256).map(row => row.file), true); budget();
+  }
+  function read(paths, reason) {
+    const contents = [];
+    for (let offset = 0; offset < paths.length; offset += 256) {
+      budget(); const selected = paths.slice(offset, offset + 256);
+      const rows = selected.map(file => {
+        files.canonical(file); let s;
+        try { s = stat(file); } catch (error) { if (error.code === 'ENOENT') throw Error(reason); throw error; }
+        need(s.isFile() && !s.isSymbolicLink() && s.nlink === 1n && s.size > 0n && s.size <= 65536n, 'Private original package receipt required');
+        return { file, identity: identity(s) };
+      });
+      const bytes = custody.heldPrivateWindowsBatch(selected, 65536); budget();
+      need(bytes.length === rows.length, 'publication-stage-unknown-custody');
+      for (const row of rows) need(same(identity(stat(row.file)), row.identity), 'Package evidence changed');
+      originals.push(...rows); contents.push(...bytes);
+    }
+    return contents;
+  }
+  const operations = read(capsules.map(row => path.join(row.file, 'operation.json')), 'publication-stage-unknown-custody');
+  let count = 0, bytes = 0; const cleaned = [];
+  for (const [index, original] of operations.entries()) {
+    budget(); const capsule = capsules[index], r = JSON.parse(original);
+    need(r.kind === 'aglit-package-publication-stage-v1' && r.version === 1 && r.id === capsule.id && Number.isSafeInteger(r.reservedBytes) && r.reservedBytes > 0 && r.reservedBytes <= 3 * LIMIT.asset + 65536 && ['preparing', 'staging', 'sealed', 'publication-pending', 'published', 'cleanup-deferred', 'cleaned', 'attention'].includes(r.state), 'publication-stage-unknown-custody');
+    if (r.state !== 'cleaned') { count++; bytes += r.reservedBytes; }
+    else cleaned.push({ ...capsule, completionSha256: r.completionSha256 });
+  }
+  const completions = read(cleaned.map(row => path.join(row.file, 'completion.json')), 'publication-stage-completion-unavailable');
+  for (const [index, completed] of completions.entries()) {
+    budget(); need(cleaned[index].completionSha256 && files.hash(completed) === cleaned[index].completionSha256, 'publication-stage-completion-unavailable');
+    const receipt = JSON.parse(completed); need(receipt.kind === 'aglit-package-publication-stage-complete-v1' && receipt.id === cleaned[index].id, 'publication-stage-completion-unavailable');
+  }
+  need(same(directoryIdentity(stat(root)), rootIdentity) && same(fs.readdirSync(root).filter(name => name !== '.admission-lock').sort(), names.slice().sort()), 'publication-stage-census-changed');
+  for (const row of capsules) { files.canonical(row.file); need(same(directoryIdentity(stat(row.file)), row.identity), 'publication-stage-census-changed'); }
+  for (const row of originals) need(same(identity(stat(row.file)), row.identity), 'Package evidence changed');
+  budget(); return { count, bytes };
+}
 function pending(root) {
   const deadline = Date.now() + 30000;
   const names = fs.readdirSync(root).filter(name => name !== '.admission-lock');
   need(names.length < LIMIT.capsules, 'publication-stage-capsule-bound'); let count = 0, bytes = 0;
+  if (process.platform === 'win32') return pendingWindows(root, names, deadline);
   for (const id of names) {
     need(Date.now() < deadline, 'publication-stage-accounting-budget');
     need(UUID.test(id), 'publication-stage-unknown-capsule'); const capsule = path.join(root, id); files.directory(capsule, true);
@@ -71,6 +120,9 @@ async function prepareOriginal({ sourceRoot, directory, packageName, platform, v
   need(['darwin', 'win32'].includes(process.platform) && (process.platform === 'darwin' ? platform === 'mac' : platform === 'win'), 'publication-native-platform-required');
   need(/^[a-f0-9]{40}$/.test(source), 'publication-source-required');
   const names = assetNames(version, platform, packageName); files.directory(sourceRoot); files.directory(directory); files.directory(home);
+  const windowsRetirement = process.platform === 'win32' ? require('./package-publication-windows-retirement.cjs') : null;
+  const retirementToken = windowsRetirement?.preflight({ sourceRoot, directory, packageName, platform, version, source });
+  if (windowsRetirement) need(retirementToken && typeof retirementToken === 'object' && !Array.isArray(retirementToken) && typeof retirementToken.then !== 'function', 'publication-windows-retirement-preflight');
   const inputs = await files.holdAssets(directory, names, LIMIT.asset); let unlock;
   try {
     const reservedBytes = inputs.assets.reduce((n, row) => n + row.size, 65536);
@@ -106,6 +158,11 @@ async function prepareOriginal({ sourceRoot, directory, packageName, platform, v
     }
     files.exclusiveDirectory(workspace); files.exclusiveDirectory(output);
     update({ state: 'staging', workspaceIdentity: directoryIdentity(stat(workspace)), outputIdentity: directoryIdentity(stat(output)) });
+    if (windowsRetirement) {
+      const binding = windowsRetirement.capture(retirementToken, record, evidence);
+      need(binding && typeof binding === 'object' && !Array.isArray(binding) && typeof binding.then !== 'function', 'publication-windows-retirement-capture');
+      update({ windowsRetirement: binding });
+    }
     unlock(); unlock = null;
     for (const name of names) {
       inputs.assertUnchanged();
@@ -116,10 +173,12 @@ async function prepareOriginal({ sourceRoot, directory, packageName, platform, v
       } else fs.copyFileSync(path.join(directory, name), path.join(output, name), fs.constants.COPYFILE_EXCL);
       inputs.assertUnchanged();
     }
+    const copiedFiles = [];
     const copied = await files.holdAssets(output, names, LIMIT.asset);
-    try { need(same(copied.assets, inputs.assets), 'publication-stage-copy-changed'); inputs.assertUnchanged(); } finally { copied.close(); }
+    try { need(same(copied.assets, inputs.assets), 'publication-stage-copy-changed'); inputs.assertUnchanged(); copied.assertUnchanged(); copiedFiles.push(...copied.assets.map(row => ({ ...row, identity: identity(stat(path.join(output, row.name))) }))); copied.assertUnchanged(); } finally { copied.close(); }
     let sealed = false;
-    return {
+    const terminalFailure = Symbol('owned-terminal-publication-failure');
+    const handle = {
       workspace, directory: output, evidence,
       observes(args, options) { return args.some(value => typeof value === 'string' && (value === workspace || value.startsWith(workspace + path.sep))) || options?.cwd === workspace || options?.cwd === output; },
       run,
@@ -134,28 +193,55 @@ async function prepareOriginal({ sourceRoot, directory, packageName, platform, v
         } finally { held.close(); }
       },
       pending() { update({ state: 'publication-pending' }); },
-      async complete(published) {
+      async complete(published, terminal) {
+        const failed = terminal === terminalFailure;
         // Cleanup failure must never turn a proven publication into an upload retry.
         let disposition = 'preserved', reason = 'publication-stage-cleanup-unavailable';
         try {
-          need(sealed && published?.published === true && published.package === packageName && published.platform === platform && published.version === version && published.sourceCommit === source, 'publication-stage-success-unavailable');
-          update({ state: 'published', publication: published, publishedAt: new Date().toISOString() });
+          if (failed) {
+            // A failed verifier has closed just as definitively as a successful
+            // child. Retire only our disposable copies; the original build and
+            // capsule diagnostics remain available for a fresh deployment.
+            need(process.platform === 'darwin' && cleanupEligible, 'publication-failed-stage-custody-unavailable');
+            if (!sealed) {
+              need(same(fs.readdirSync(output).sort(), names.slice().sort()), 'publication-stage-unknown-output');
+              const held = await files.holdAssets(output, names, LIMIT.asset);
+              try {
+                need(same(held.assets, record.originalAssets) && copiedFiles.every(row => same(identity(stat(path.join(output, row.name))), row.identity)), 'publication-stage-copy-changed');
+                held.assertUnchanged();
+                update({ state: 'attention', assets: held.assets, outputFiles: copiedFiles });
+              } finally { held.close(); }
+            } else update({ state: 'attention' });
+          } else {
+            need(sealed && published?.published === true && published.package === packageName && published.platform === platform && published.version === version && published.sourceCommit === source, 'publication-stage-success-unavailable');
+            update({ state: 'published', publication: published, publishedAt: new Date().toISOString() });
+          }
+          if (windowsRetirement) {
+            need(cleanupEligible, 'publication-stage-custody-incomplete');
+            const result = windowsRetirement.complete(retirementToken, record, expected, published);
+            need(result && typeof result === 'object' && !Array.isArray(result) && same(Object.keys(result).sort(), ['completionSha256', 'disposition', 'reason']) && result.disposition === 'removed' && result.reason === 'published-owned-windows-stage-closed' && typeof result.completionSha256 === 'string' && /^[a-f0-9]{64}$/.test(result.completionSha256), 'publication-windows-retirement-incomplete');
+            const completed = files.read(path.join(capsule, 'completion.json'));
+            need(completed?.sha256 === result.completionSha256, 'publication-stage-completion-unavailable');
+            const receipt = JSON.parse(completed.bytes); need(receipt.kind === 'aglit-package-publication-stage-complete-v1' && receipt.id === id, 'publication-stage-completion-unavailable');
+            update({ state: 'cleaned', completionSha256: result.completionSha256 });
+            return { disposition: result.disposition, reason: result.reason, evidence };
+          }
           need(process.platform === 'darwin', 'publication-windows-retirement-unqualified'); need(cleanupEligible, 'publication-stage-custody-incomplete');
           const deadline = Date.now() + 90000;
           const revalidate = remaining => {
             need(Date.now() < deadline, 'publication-stage-cleanup-budget');
             files.unchanged(evidence, expected); files.directory(capsule, true); files.directory(workspace, true); files.directory(output, true);
             need(same(device(release), record.device) && revision(sourceRoot) === record.sourceRevision && same(tooling(), record.tooling) && same(directoryIdentity(stat(sourceRoot)), record.sourceIdentity) && same(directoryIdentity(stat(workspace)), record.workspaceIdentity) && same(directoryIdentity(stat(output)), record.outputIdentity), 'publication-stage-original-identity-changed');
-            need(same(fs.readdirSync(output).sort(), remaining.slice().sort()), 'publication-stage-unknown-output'); closed(record);
+            need(same(fs.readdirSync(output).sort(), remaining.slice().sort()), 'publication-stage-unknown-output'); closed(record, failed);
           };
           revalidate(record.assets.map(row => row.name));
           const freeBytesBefore = freeBytes(release);
           const held = await files.holdAssets(output, record.assets.map(row => row.name), LIMIT.asset);
           try { need(same(held.assets, record.assets) && record.outputFiles.every(row => same(identity(stat(path.join(output, row.name))), row.identity)), 'publication-stage-output-changed'); held.assertUnchanged(); }
           finally { held.close(); }
-          const intent = { kind: 'aglit-package-publication-stage-delete-v1', id, device: record.device, owner: record.owner, sourceRevision: record.sourceRevision, workspaceIdentity: record.workspaceIdentity, outputIdentity: record.outputIdentity, files: record.outputFiles, publicationSha256: files.hash(json(published)) };
+          const intent = { kind: 'aglit-package-publication-stage-delete-v1', id, device: record.device, owner: record.owner, sourceRevision: record.sourceRevision, workspaceIdentity: record.workspaceIdentity, outputIdentity: record.outputIdentity, files: record.outputFiles, publicationSha256: failed ? null : files.hash(json(published)), terminalFailure: failed };
           const intentFile = path.join(capsule, 'delete-intent.json'); files.exclusive(intentFile, json(intent)); const originalIntent = files.read(intentFile);
-          update({ state: 'published', deleteIntentSha256: originalIntent.sha256 });
+          update({ state: failed ? 'attention' : 'published', deleteIntentSha256: originalIntent.sha256 });
           const journal = path.join(capsule, 'deletion.jsonl'); const fd = fs.openSync(journal, fs.constants.O_WRONLY | fs.constants.O_CREAT | fs.constants.O_EXCL | fs.constants.O_NOFOLLOW, 0o600); files.syncDirectory(capsule);
           try {
             for (let index = 0; index < record.outputFiles.length; index++) {
@@ -174,13 +260,19 @@ async function prepareOriginal({ sourceRoot, directory, packageName, platform, v
           revalidate([]); files.unchanged(intentFile, originalIntent);
           need(same(directoryIdentity(stat(output)), record.outputIdentity) && fs.readdirSync(output).length === 0, 'publication-stage-directory-changed'); fs.rmdirSync(output); files.syncDirectory(workspace);
           const freeBytesAfter = freeBytes(release);
-          const completion = json({ kind: 'aglit-package-publication-stage-complete-v1', id, deletedNames: record.assets.map(row => row.name), logicalBytesUnlinked: record.assets.reduce((n, row) => n + row.size, 0), freeBytesBefore: String(freeBytesBefore), freeBytesAfter: String(freeBytesAfter), observedFreeDeltaBytes: String(freeBytesAfter - freeBytesBefore), uniqueReclaimedBytes: null, publicationSha256: files.hash(json(published)), completedAt: new Date().toISOString(), nativeStageReferenceClosureVerified: true, ownedNativeCommandGroupsClosed: true, nativeDescendantClosureVerified: false });
-          files.exclusive(path.join(capsule, 'completion.json'), completion); update({ state: 'cleaned', completionSha256: files.hash(completion) }); disposition = 'removed'; reason = 'published-owned-stage-closed';
+          const completion = json({ kind: 'aglit-package-publication-stage-complete-v1', id, deletedNames: record.assets.map(row => row.name), logicalBytesUnlinked: record.assets.reduce((n, row) => n + row.size, 0), freeBytesBefore: String(freeBytesBefore), freeBytesAfter: String(freeBytesAfter), observedFreeDeltaBytes: String(freeBytesAfter - freeBytesBefore), uniqueReclaimedBytes: null, publicationSha256: failed ? null : files.hash(json(published)), terminalFailure: failed, completedAt: new Date().toISOString(), nativeStageReferenceClosureVerified: true, ownedNativeCommandGroupsClosed: true, nativeDescendantClosureVerified: false });
+          files.exclusive(path.join(capsule, 'completion.json'), completion); update({ state: 'cleaned', completionSha256: files.hash(completion) }); disposition = 'removed'; reason = failed ? 'failed-owned-stage-closed' : 'published-owned-stage-closed';
         } catch (error) { reason = /^[a-z-]{1,80}$/.test(error.message) ? error.message : reason; try { update({ state: 'cleanup-deferred', cleanupReason: reason }); } catch { /* Preserve original custody and payload. */ } }
         return { disposition, reason, evidence };
       },
-      attention() { try { update({ state: 'attention' }); } catch { /* Keep original custody; never remove an uncertain upload. */ } },
+      async attention() {
+        try { update({ state: 'attention' }); }
+        catch { return { disposition: 'preserved', reason: 'publication-stage-custody-incomplete', evidence }; }
+        if (process.platform !== 'darwin') return { disposition: 'preserved', reason: 'publication-failed-stage-unqualified', evidence };
+        return handle.complete(null, terminalFailure);
+      },
     };
+    return handle;
   } finally { inputs.close(); if (unlock) unlock(); }
 }
 async function prepare(options) {

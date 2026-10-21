@@ -1,0 +1,863 @@
+'use strict';
+const {validateRepositoryUrl:repositoryUrl,repositoryIdentity}=require('./device-pipeline-repository.cjs');
+const {sessionCommandEnvironment}=require('../../../scripts/deploy/pipeline-session-environment.cjs');
+const {resolveCommandContext}=require('./device-pipeline-execution-context.cjs');
+const fs = require('node:fs');
+const path = require('node:path');
+const os = require('node:os');
+const crypto = require('node:crypto');
+const {execFile, execFileSync, spawn} = require('node:child_process');
+const {promisify} = require('node:util');
+const {StringDecoder} = require('node:string_decoder');
+const execFileAsync=promisify(execFile);
+const exec=(command,args,options={})=>execFileAsync(command,args,{env:sessionCommandEnvironment({environment:process.env}),...options});
+const {compilePipelineConfig} = require('./pipeline-config.cjs');
+const {validatePipelineResult,redactPipelineResult}=require('./device-pipeline-result.cjs');
+const {pipelineTargetMetadata}=require('./device-pipeline-metadata.cjs');
+const {createPipelineHistoryIndex}=require('./device-pipeline-history-index.cjs');
+const {createPipelineControls}=require('./device-pipeline-controls.cjs');
+const {createLegacyHistoryArchive}=require('./device-pipeline-legacy-history.cjs');
+const {createLegacyCompanionAdoption}=require('./device-pipeline-legacy-companion.cjs');
+const nativeStorage = require('../scripts/package-cd-storage.cjs');
+const {createExternalNodeService}=require('./device-pipeline-external.cjs');
+const {releaseInputs,affectsRelease}=require('../../../scripts/deploy/package-release-inputs.cjs');
+const MAX_REPOSITORIES = 64, MAX_PIPELINES = 512, MAX_HISTORY = 1000;
+const terminal = new Set(['succeeded','failed','interrupted','superseded']);
+const now = () => new Date().toISOString();
+const digest = input => crypto.createHash('sha256').update(input).digest('hex');
+const clone = value => JSON.parse(JSON.stringify(value));
+const safeId = value => typeof value === 'string' && /^[a-z0-9][a-z0-9-]{0,95}$/.test(value);
+const commitId = value => typeof value === 'string' && /^[a-f0-9]{40}$/.test(value);
+// Windows mode bits do not prove custody. Use the original native ACL reader
+// primitives; protect only newly created state owned by this service.
+function windowsPrivate(file,create=false){
+  if(process.platform!=='win32')return;
+  const powershell=path.join(process.env.SystemRoot||'C:\\Windows','System32/WindowsPowerShell/v1.0/powershell.exe');
+  const quoted=file.replace(/'/g,"''");
+  const script="$ErrorActionPreference='Stop';$sid=[Security.Principal.WindowsIdentity]::GetCurrent().User;$p='"+quoted+"';$a=Get-Acl -LiteralPath $p;"+
+    (create?"$a.SetAccessRuleProtection($true,$false);foreach($r in @($a.Access)){[void]$a.RemoveAccessRuleAll($r)};$a.SetOwner($sid);$inherit=if((Get-Item -LiteralPath $p).PSIsContainer){[Security.AccessControl.InheritanceFlags]'ContainerInherit,ObjectInherit'}else{[Security.AccessControl.InheritanceFlags]::None};$rule=New-Object Security.AccessControl.FileSystemAccessRule($sid,'FullControl',$inherit,'None','Allow');$a.AddAccessRule($rule);Set-Acl -LiteralPath $p -AclObject $a;$a=Get-Acl -LiteralPath $p;":"")+
+    "if($a.GetOwner([Security.Principal.SecurityIdentifier]).Value -ne $sid.Value){exit 1};foreach($r in $a.GetAccessRules($true,$true,[Security.Principal.SecurityIdentifier])){if($r.AccessControlType -eq 'Allow' -and $r.IdentityReference.Value -ne $sid.Value){exit 1}}";
+  execFileSync(powershell,['-NoProfile','-NonInteractive','-EncodedCommand',Buffer.from(script,'utf16le').toString('base64')],{stdio:'pipe',timeout:3000,maxBuffer:4096,env:{...sessionCommandEnvironment({environment:process.env}),PSModulePath:path.join(path.dirname(powershell),'Modules')}});
+}
+function privateMkdir(directory){
+  if(fs.existsSync(directory)){privateDirectory(directory);return;}
+  const parent=path.dirname(directory);if(!fs.existsSync(parent))privateMkdir(parent);
+  fs.mkdirSync(directory,{mode:0o700});windowsPrivate(directory,true);privateDirectory(directory);
+}
+function privateDirectory(directory){
+  const entry=fs.lstatSync(directory);windowsPrivate(directory);
+  if(!entry.isDirectory()||entry.isSymbolicLink()||fs.realpathSync(directory)!==path.resolve(directory)||
+    typeof process.getuid==='function'&&(entry.uid!==process.getuid()||(entry.mode&0o077)))throw Error('Private pipeline directory custody required');
+}
+function ownedWorktree(directory){const entry=fs.lstatSync(directory);windowsPrivate(directory);
+  if(!entry.isDirectory()||entry.isSymbolicLink()||fs.realpathSync(directory)!==path.resolve(directory)||
+    typeof process.getuid==='function'&&entry.uid!==process.getuid())throw Error('Pipeline worktree custody unavailable');
+}
+function privateFile(file,maximum=2*1024*1024){
+  const entry=fs.lstatSync(file);windowsPrivate(file);
+  if(!entry.isFile()||entry.isSymbolicLink()||entry.nlink!==1||entry.size>maximum||
+    typeof process.getuid==='function'&&(entry.uid!==process.getuid()||(entry.mode&0o077)))throw Error('Private bounded pipeline record required');
+  return entry;
+}
+function atomic(file, value) {
+  privateMkdir(path.dirname(file));
+  privateDirectory(path.dirname(file));
+  if(fs.existsSync(file))privateFile(file,16*1024*1024);
+  const temp = file + '.' + crypto.randomUUID() + '.tmp';
+  const serialized=JSON.stringify(value);
+  if(Buffer.byteLength(serialized)>16*1024*1024)throw Error('Pipeline record exceeds bounded storage limit');
+  const fd = fs.openSync(temp, 'wx', 0o600);windowsPrivate(temp,true);
+  try { fs.writeFileSync(fd, serialized); fs.fsyncSync(fd); } finally { fs.closeSync(fd); }
+  fs.renameSync(temp, file);
+}
+function read(file, fallback) {
+  try {
+    privateDirectory(path.dirname(file));const named=privateFile(file,16*1024*1024),fd=fs.openSync(file,fs.constants.O_RDONLY|fs.constants.O_NOFOLLOW);
+    try{const held=fs.fstatSync(fd);if(held.ino!==named.ino||held.dev!==named.dev)throw Error('Pipeline record custody changed');return JSON.parse(fs.readFileSync(fd,'utf8'));}finally{fs.closeSync(fd);}
+  } catch (error) { if (error.code === 'ENOENT') return fallback; throw error; }
+}
+function alive(pid) {
+  if (!Number.isInteger(pid) || pid < 1) return false;
+  try { process.kill(pid,0); return true; } catch (error) { return error.code === 'EPERM'; }
+}
+function branchName(value) {
+  if (value === undefined) return undefined;
+  if (typeof value !== 'string' || value.length > 200 || !/^[A-Za-z0-9][A-Za-z0-9._/-]*$/.test(value) || value.includes('..') || value.includes('//') || value.endsWith('/') || value.endsWith('.lock')) throw Error('Invalid repository branch');
+  return value;
+}
+function createDevicePipelineService(options = {}) {
+  const stateRoot = path.resolve(options.stateRoot || path.join(os.homedir(), '.aglit-ai','pipelines','device'));
+  const catalogPath = path.join(stateRoot, 'state.json');
+  const historyIndex = createPipelineHistoryIndex({file:path.join(stateRoot,'history.sqlite'),
+    admitFile:file=>privateFile(file,1024*1024*1024),protectNewFile:file=>windowsPrivate(file,true)});
+  // Source package and bundled Electron/API layouts both ship an exact native
+  // supervisor, never a guessed current checkout or downloaded launcher.
+  function supervisorPath(){
+    const candidates=[path.join(__dirname,'device-pipeline-command.cjs'),path.join(__dirname,'device-pipeline-command.js')];
+    const filename=candidates.find(candidate=>fs.existsSync(candidate));
+    if(!filename)throw Error('Packaged pipeline command supervisor unavailable');
+    const entry=fs.lstatSync(filename);
+    if(!entry.isFile()||entry.isSymbolicLink())throw Error('Pipeline supervisor resource custody unavailable');
+    return filename;
+  }
+  let externalService;
+  let state, lease, serial = Promise.resolve(), closed = false, timer, ticking, mutationsPending=0, controllerTransfer, activationAttached;
+  function initialize() {
+    if (closed) throw Error('Pipeline service closed');
+    if (state) return;
+    privateMkdir(stateRoot);
+    privateDirectory(stateRoot);
+    const file=path.join(stateRoot,'owner.sqlite');
+    try{const fd=fs.openSync(file,'wx',0o600);fs.closeSync(fd);windowsPrivate(file,true);}catch(error){if(error.code!=='EEXIST')throw error;}
+    privateFile(file);
+    const {DatabaseSync}=require('node:sqlite');
+    const candidate=new DatabaseSync(file);
+    try{
+      candidate.exec('PRAGMA busy_timeout=0; BEGIN EXCLUSIVE');
+      // SQLite holds an OS-backed writer lock for this process lifetime. Dead
+      // owners release it automatically; PID guessing never grants custody.
+      lease=candidate;
+      state=read(catalogPath,{version:1,repositories:{},pipelines:{}});
+      if(state.version!==1||!state.repositories||!state.pipelines)throw Error('Unsupported pipeline durable store');
+      // Recover the derived index after a catalog commit or an upgrade. Imported
+      // preparation files absent from the committed catalog cannot become visible.
+      for(const value of Object.values(state.pipelines))for(const id of value.runIds)historyIndex.put(getRunRecord(value.id,id));
+      for(const receipt of [...Object.values(state.legacyAdoptions||{}),...Object.values(state.legacyCompanionAdoptions||{})])historyIndex.commitPlan(receipt.planSha256);
+      for(const archive of Object.values(state.legacyHistoryArchives||{}))for(const target of Object.values(archive.targets))if(target.lastPageSha256)historyIndex.commitPlan(target.lastPageSha256);
+    }catch(error){candidate.close();lease=undefined;state=undefined;throw Error('Pipeline store custody unavailable: '+error.message);}
+  }
+  function exclusive(action) {
+    mutationsPending++;const result = serial.then(async()=>{try{initialize();return await action();}finally{mutationsPending--;}});
+    serial = result.catch(()=>{}); return result;
+  }
+  function readOnly(action){try{initialize();return Promise.resolve(action());}catch(error){return Promise.reject(error);}}
+  const save = () => atomic(catalogPath,state);
+  function repo(id) { if (!safeId(id) || !state.repositories[id]) throw Error('Repository not found'); return state.repositories[id]; }
+  function pipeline(id) { if (!safeId(id) || !state.pipelines[id]) throw Error('Pipeline not found'); return state.pipelines[id]; }
+  function runPath(pipelineId, runId) {
+    if (!safeId(pipelineId) || !safeId(runId)) throw Error('Invalid pipeline run identity');
+    return path.join(stateRoot,'runs',pipelineId,runId + '.json');
+  }
+  function getRunRecord(pipelineId,runId) { const value = read(runPath(pipelineId,runId),null); if (!value || value.pipelineId !== pipelineId) throw Error('Pipeline run not found'); return value; }
+  const saveRun = (run,originPlan) => {atomic(runPath(run.pipelineId,run.id),run);historyIndex.put(run,originPlan);};
+  const repositoryPath = record => path.join(stateRoot,'repositories',record.id + '.git');
+  const preparationFile=(command,args,cwd)=>path.join(stateRoot,'preparations',digest(JSON.stringify({command,args,cwd}))+'.json');
+  function assertPreparationClosed(command,args,cwd){const previous=read(preparationFile(command,args,cwd),null);
+    if(previous&&['running','interrupted'].includes(previous.status))throw Object.assign(Error('Unresolved source preparation preserved; inspect the original admission before retry'),{nativeClosureUnconfirmed:true});return previous;}
+  async function prepareCommand(command,args,{cwd,environment=sessionCommandEnvironment({environment:process.env}),maxBuffer=1024*1024}={}){
+    const id=digest(JSON.stringify({command,args,cwd})),file=preparationFile(command,args,cwd);
+    assertPreparationClosed(command,args,cwd);
+    const receipt={id,status:'running',startedAt:now()};atomic(file,receipt);
+    let stdout='',bytes=0,overflow=false,supervisionStarted=false;const decoder=new StringDecoder('utf8');
+    try{
+      // Keep the same guest/original-host floor, pressure watcher, process-group
+      // custody and closure proof as native package commands. A helper/Git exit
+      // without proven closure cannot silently launch another source mutation.
+      const config=nativeStorage.configuration(cwd,stateRoot);
+      supervisionStarted=true;
+      await nativeStorage.run(command,args,{cwd,env:environment,stdio:'inherit',shell:false,windowsHide:true},config,undefined,
+        (stream,data)=>{if(stream==='stdout'){bytes+=data.length;if(bytes>maxBuffer)overflow=true;else stdout+=decoder.write(data);}},false);
+      if(!overflow)stdout+=decoder.end();
+      atomic(file,{...receipt,status:'succeeded',completedAt:now()});
+      if(overflow)throw Error('Source preparation output exceeds its bounded receipt limit');
+      return {stdout};
+    }catch(error){
+      const closed=!supervisionStarted||error.packageCommandClosed===true||error.packageCommandStarted===false;
+      const status=error.nativeClosureUnconfirmed?'interrupted':closed?'failed':'interrupted';
+      // A completed output-limit failure is still a closed source operation.
+      const current=read(file,null);if(current?.status!=='succeeded')atomic(file,{...receipt,status,completedAt:now()});
+      if(status==='interrupted'&&current?.status!=='succeeded')error.nativeClosureUnconfirmed=true;
+      throw error;
+    }
+  }
+  async function git(record,args, extra = {}) {
+    const command=['-c','core.hooksPath=/dev/null',...(record.directory?['-C',record.directory]:['--git-dir',repositoryPath(record)]),...args];
+    const environment={...sessionCommandEnvironment({environment:process.env}),GIT_TERMINAL_PROMPT:'0',GIT_SSH_COMMAND:'ssh -o BatchMode=yes -o ConnectTimeout=15'};
+    // Blob reads/diffs in a filtered clone may perform lazy fetches too.
+    if(['fetch','worktree','config','show','diff'].includes(args[0]))return (await prepareCommand('git',command,{cwd:record.directory||repositoryPath(record),environment,maxBuffer:extra.maxBuffer||8*1024*1024})).stdout;
+    return (await exec('git',command,{
+      timeout:120000,maxBuffer:8*1024*1024,env:environment,...extra,
+    })).stdout;
+  }
+  async function source(record,file,commit) {
+    return git(record,['show',commit + ':' + file],{maxBuffer:1024*1024});
+  }
+  function yaml(text) {
+    if (options.decodeYaml) return options.decodeYaml(text);
+    // The dependency ships with the API; decoding is kept out of the compiler.
+    const YAML = require('yaml');
+    const document = YAML.parseDocument(text,{uniqueKeys:true,maxAliasCount:0});
+    if (document.errors.length) throw Error('Invalid pipeline YAML: ' + document.errors[0].message);
+    return document.toJS({maxAliasCount:0});
+  }
+  async function discover(record, commit) {
+    const files = (await git(record,['ls-tree','-rz','--name-only',commit])).split('\0').filter(Boolean);
+    if (files.length > 100000) throw Error('Repository exceeds bounded pipeline discovery limit');
+    const configs = files.filter(file => /(^|\/)\.aglit\/pipelines\.yaml$/.test(file));
+    record.aglitSourceProfile=files.includes('scripts/dev/create-task-worktree.py')&&files.includes('scripts/dev/task-worktree-profile.json');
+    if (configs.length > 64) throw Error('Repository exceeds pipeline limit');
+    const manifests = new Map();
+    for (const file of files.filter(file => /(^|\/)package\.json$/.test(file)).slice(0,2048)) {
+      try { const value=JSON.parse(await source(record,file,commit)); if (value.name) manifests.set(value.name,{path:path.posix.dirname(file),value}); } catch { /* unreadable manifests fail script validation at admission */ }
+    }
+    const errors=[], found=[];
+    for (const configPath of configs) {
+      const id = 'pipeline-' + digest(record.id + '\0' + configPath).slice(0,32);
+      try {
+        const raw = await source(record,configPath,commit);
+        const plan = compilePipelineConfig(yaml(raw));
+        const packagePath = path.posix.dirname(path.posix.dirname(configPath));
+        const manifestFile = packagePath === '.' ? 'package.json' : packagePath + '/package.json';
+        const manifest = JSON.parse(await source(record,manifestFile,commit));
+        for (const node of plan.nodes) if (node.command && typeof manifest.scripts?.[node.command] !== 'string') throw Error('Missing package script: ' + node.command);
+        const dependencyPaths = new Set([packagePath]);
+        function includeDependencies(value,seen=new Set()) {
+          for (const name of Object.keys({...value.dependencies,...value.devDependencies,...value.optionalDependencies})) {
+            if (seen.has(name)) continue; seen.add(name);
+            const dependency = manifests.get(name);
+            if (dependency) { dependencyPaths.add(dependency.path); includeDependencies(dependency.value,seen); }
+          }
+        }
+        includeDependencies(manifest);
+        const sourcePaths=new Set([...dependencyPaths]);
+        for(const input of plan.config.inputs||[]){const prefix=path.posix.normalize(path.posix.join(packagePath,input.split(/[?*{]/)[0]));
+          if(prefix==='..'||prefix.startsWith('../'))throw Error('Pipeline input escapes registered repository');
+          const candidate=prefix.replace(/\/$/,'');if(candidate&&files.some(file=>file===candidate||file.startsWith(candidate+'/')))sourcePaths.add(candidate);
+        }
+        // Native publication and freshness must observe the same committed
+        // producer inputs. A sparse plan may not hide a publisher dependency.
+        const publisherInputs=new Set();
+        if(record.aglitSourceProfile&&['packages/desktop-app','packages/host-app'].includes(packagePath)){
+          const byPath=new Map([...manifests.values()].map(item=>[item.path+'/package.json',item.value]));
+          const platforms=[...new Set(plan.nodes.map(node=>node.platform).filter(platform=>['darwin','win32'].includes(platform)))];
+          for(const platform of platforms)for(const input of releaseInputs(packagePath.slice(9),platform==='darwin'?'mac':'win',relative=>byPath.get(relative))){publisherInputs.add(input);if(files.some(file=>file===input||file.startsWith(input+'/')))sourcePaths.add(input);}
+        }
+        // Committed helper scripts are source dependencies of package scripts.
+        if(files.some(file=>file.startsWith('scripts/')))sourcePaths.add('scripts');
+        found.push({id,repositoryId:record.id,name:plan.config.name,packageName:manifest.name || plan.config.name,
+          packagePath,configPath,sourceCommit:commit,configRevision:digest(raw),config:plan.config,nodes:plan.nodes,
+          dependencyPaths:[...dependencyPaths],sourcePaths:[...sourcePaths],publisherInputs:[...publisherInputs],status:'idle',updatedAt:now()});
+      } catch (error) { errors.push({configPath,message:String(error.message || error).slice(0,1000)}); if (state.pipelines[id]) { state.pipelines[id].status='configuration-error'; state.pipelines[id].configurationError=errors.at(-1).message; } }
+    }
+    // A removed or invalid config cannot silently execute a previous definition.
+    for (const old of Object.values(state.pipelines).filter(value=>value.repositoryId===record.id)) {
+      if (!found.some(value=>value.id===old.id)) { old.status='configuration-error'; old.configurationError ||= 'Pipeline configuration removed or invalid'; delete old.pendingSourceCommit; }
+    }
+    record.configurationErrors=errors;
+    return found;
+  }
+  function publicRun(run){return projectRun(run,repo(run.repositoryId).repositoryUrl);}
+  function safePublicPipeline(value) {
+    const {dependencyPaths,sourcePaths,publisherInputs,nodes,runIds,controlReceipts,legacyAdoption,legacyCompanionAdoption,...result}=value;
+    const repository=repo(value.repositoryId);
+    const resultValue={...result,repositoryUrl:repository.repositoryUrl,branch:repository.branch,targetMetadata:pipelineTargetMetadata({config:value.config,repositoryUrl:repository.repositoryUrl,packagePath:value.packagePath,sourceCommit:value.sourceCommit})};
+    const latest=value.activeRunId||value.lastRunId||value.runIds?.[0];
+    if(latest){try{resultValue.currentRun=publicRun(getRunRecord(value.id,latest));for(const command of resultValue.currentRun.commands)command.attempts=command.attempts.slice(-1);}catch{resultValue.currentRunUnavailable=true;}}
+    return clone(resultValue);
+  }
+  async function affected(record, previous, current) {
+    if (!previous || previous.configRevision !== current.configRevision || !commitId(previous.sourceCommit)) return true;
+    if (previous.sourceCommit === current.sourceCommit) return false;
+    const changed=(await git(record,['diff','--name-only','-z',previous.sourceCommit,current.sourceCommit])).split('\0').filter(Boolean);
+    const publisherScope=[...new Set([...(previous.publisherInputs||[]),...(current.publisherInputs||[])])];
+    if(publisherScope.length&&changed.some(file=>affectsRelease(publisherScope,file)))return true;
+    const globalFiles = new Set(['package.json','pnpm-lock.yaml','pnpm-workspace.yaml','tsconfig.base.json','.npmrc']);
+    return changed.some(file => globalFiles.has(file) || file===current.configPath || current.dependencyPaths.some(directory=>directory==='.' || file.startsWith(directory+'/')) ||
+      (current.config.inputs || []).some(input=> {
+        // Resolve package-relative glob roots conservatively; a broader rebuild
+        // is safe, missing a transitive input would reuse the wrong artifact.
+        const prefix=path.posix.normalize(path.posix.join(current.packagePath,input.split(/[?*{]/)[0]));
+        return file===prefix || file.startsWith(prefix.endsWith('/') ? prefix : prefix+'/');
+      }));
+  }
+  async function refresh(record) {
+    const tracked=record.directory?'refs/remotes/origin/'+record.branch:'refs/heads/'+record.branch;
+    await git(record,['fetch','--no-tags','--prune','origin','+refs/heads/'+record.branch+':'+tracked]);
+    const commit=(await git(record,['rev-parse',tracked])).trim();
+    if (!commitId(commit)) throw Error('Invalid repository source commit');
+    if (record.sourceCommit===commit && !record.configurationErrors.length) return;
+    const definitions=await discover(record,commit);
+    for (const current of definitions) {
+      const previous=state.pipelines[current.id];
+      const changed=await affected(record,previous,current);
+      if (!previous && Object.keys(state.pipelines).length>=MAX_PIPELINES) throw Error('Device pipeline limit reached');
+      state.pipelines[current.id]={...previous,...current,
+        ...(previous?.activeRunId ? {activeRunId:previous.activeRunId,status:previous.status==='configuration-error'?'running':previous.status} : {}),
+        ...(current.config.selfUpdate!==false&&(changed||previous?.pendingSourceCommit) ? {pendingSourceCommit:commit} : {}),
+        runIds:previous?.runIds || [],gates:previous?.gates || {}};
+      if(current.config.selfUpdate===false)delete state.pipelines[current.id].pendingSourceCommit;
+      delete state.pipelines[current.id].configurationError;
+    }
+    record.sourceCommit=commit; record.pipelineIds=definitions.map(value=>value.id); record.updatedAt=now(); record.lastError=undefined;
+    save();
+  }
+  async function registerRepository(input) {
+    return exclusive(async()=>{
+      if (!input || Object.keys(input).some(key=>!['repositoryUrl','branch','name','displayName'].includes(key))) throw Error('Invalid repository registration');
+      const url=repositoryUrl(input.repositoryUrl);
+      let requestedBranch=branchName(input.branch);
+      if(!requestedBranch){
+        const head=(await exec('git',['ls-remote','--symref','--',url,'HEAD'],{timeout:60000,maxBuffer:16384,env:{...sessionCommandEnvironment({environment:process.env}),GIT_TERMINAL_PROMPT:'0',GIT_SSH_COMMAND:'ssh -o BatchMode=yes -o ConnectTimeout=15'}})).stdout;
+        requestedBranch=branchName(/^ref: refs\/heads\/([^\t\r\n]+)\tHEAD$/m.exec(head)?.[1]);
+        if(!requestedBranch)throw Error('Repository default branch unavailable; select an explicit branch');
+      }
+      const identity=repositoryIdentity(url);
+      const existing=Object.values(state.repositories).find(record=>record.branch===requestedBranch&&repositoryIdentity(record.repositoryUrl)===identity);
+      if(existing)return clone(existing);
+      const id='repository-'+digest(identity+'\0'+requestedBranch).slice(0,32);
+      if (Object.keys(state.repositories).length>=MAX_REPOSITORIES) throw Error('Device repository limit reached');
+      const name=input.name || input.displayName || url.split(/[/:]/).at(-1).replace(/\.git$/,'');
+      if (typeof name!=='string' || !name.trim() || name.length>160 || /[\x00-\x1f]/.test(name)) throw Error('Invalid repository name');
+      const record={id,repositoryUrl:url,branch:requestedBranch||'',name,createdAt:now(),updatedAt:now(),pipelineIds:[],configurationErrors:[]};
+      const destination=repositoryPath(record);
+      const cloneArgs=['-c','core.hooksPath=/dev/null','clone','--bare','--filter=blob:none','--no-tags',...(requestedBranch?['--single-branch','--branch',requestedBranch]:[]),'--',url,destination];
+      const cloneReceipt=assertPreparationClosed('git',cloneArgs,path.dirname(destination));
+      if(fs.existsSync(destination)&&!cloneReceipt)throw Error('Existing unregistered repository clone custody is unproven; preserve it for inspection');
+      if (!fs.existsSync(destination)) {
+        privateMkdir(path.dirname(destination));
+        await prepareCommand('git',cloneArgs,
+          {cwd:path.dirname(destination),maxBuffer:2*1024*1024,environment:{...sessionCommandEnvironment({environment:process.env}),GIT_TERMINAL_PROMPT:'0',GIT_SSH_COMMAND:'ssh -o BatchMode=yes -o ConnectTimeout=15'}});
+      }
+      if (!record.branch) record.branch=(await git(record,['symbolic-ref','--short','HEAD'])).trim();
+      branchName(record.branch);
+      state.repositories[id]=record; save();
+      try { await refresh(record); } catch (error) { record.lastError=String(error.message||error).slice(0,1000);save();throw error; }
+      return clone(record);
+    });
+  }
+  function cacheRoot(value) {
+    const configured=value.config.cache.directory;
+    const expanded=configured==='~'?os.homedir():configured.startsWith('~/')?path.join(os.homedir(),configured.slice(2)):configured;
+    const base=path.isAbsolute(expanded)?path.resolve(expanded):path.resolve(stateRoot,'cache',expanded);
+    const home=path.resolve(os.homedir());
+    if (base===home || base===path.parse(base).root || !(base.startsWith(home+path.sep)||base.startsWith(stateRoot+path.sep))) throw Error('Pipeline cache directory must be a dedicated path under the device home or pipeline state');
+    // Only an identity-specific child is ever populated; existing user paths
+    // and other pipelines' build directories are never removed or reset.
+    const root=path.join(base,value.id);
+    privateMkdir(root);
+    const real=fs.realpathSync(root);
+    if (!(real.startsWith(home+path.sep)||real.startsWith(fs.realpathSync(stateRoot)+path.sep))) throw Error('Cache directory escapes permitted roots through a symlink');
+    return real;
+  }
+  async function previousCompletedRun(value){
+    for(const id of value.runIds.slice(0,32)){
+      let run;try{run=getRunRecord(value.id,id);}catch{continue;}
+      if(run.imported||run.status!=='succeeded'||run.repositoryId!==value.repositoryId||!run.buildDirectory||!run.cacheDirectory||run.id===value.activeRunId)continue;
+      try{await git(repo(value.repositoryId),['merge-base','--is-ancestor',run.sourceCommit,value.sourceCommit]);return run;}catch{/* Optional donor admission never changes source selection. */}
+    }
+    return null;
+  }
+  function generatedDonor(previous,branch){
+    if(!previous)return null;
+    const root=branch?path.join(previous.cacheDirectory,'branches',branch,'builds',previous.sourceCommit+'-'+previous.configRevision.slice(0,16)):previous.buildDirectory;
+    try{ownedWorktree(root);return {root,sourceCommit:previous.sourceCommit,recordSha256:digest(JSON.stringify(getRunRecord(previous.pipelineId,previous.id))),pipelineId:previous.pipelineId,runId:previous.id};}catch{return null;}
+  }
+  function verifiedGeneratedReuse(result,directory,sourceCommit,donor){
+    if(!result||result.path!==directory||result.base!==sourceCommit||result.excludedFilesVerified!==true||result.dependenciesInstalled!==false)throw Error('Canonical source preparation receipt mismatch');
+    const value=result.generatedInputReuse,keys=['sharedFiles','sharedLogicalBytes','skippedFiles','previousCaptureSharedFiles','previousCaptureSharedLogicalBytes','previousCapture','nativeCloningAvailable'];
+    if(!value||Object.keys(value).sort().join(',')!==keys.sort().join(',')||typeof value.nativeCloningAvailable!=='boolean')throw Error('Canonical generated-input receipt required');
+    for(const key of ['sharedFiles','skippedFiles','previousCaptureSharedFiles'])if(!Number.isSafeInteger(value[key])||value[key]<0||value[key]>21)throw Error('Invalid generated-input count');
+    for(const key of ['sharedLogicalBytes','previousCaptureSharedLogicalBytes'])if(!Number.isSafeInteger(value[key])||value[key]<0||value[key]>21*100*1024**2)throw Error('Invalid generated-input byte count');
+    if(value.sharedFiles+value.skippedFiles>21||value.previousCaptureSharedFiles>value.sharedFiles||value.previousCaptureSharedLogicalBytes>value.sharedLogicalBytes||
+      (value.sharedFiles===0)!==(value.sharedLogicalBytes===0)||(value.previousCaptureSharedFiles===0)!==(value.previousCaptureSharedLogicalBytes===0)||
+      !value.nativeCloningAvailable&&(value.sharedFiles||value.sharedLogicalBytes))throw Error('Generated-input allocation counters differ');
+    const capture=value.previousCapture;
+    if(donor?!capture||Object.keys(capture).sort().join(',')!=='admitted,recordSha256,root,sourceCommit'||capture.root!==donor.root||capture.sourceCommit!==donor.sourceCommit||capture.recordSha256!==donor.recordSha256||typeof capture.admitted!=='boolean':capture!==null)throw Error('Generated-input donor receipt differs');
+    if((!capture?.admitted||!value.nativeCloningAvailable)&&(value.previousCaptureSharedFiles||value.previousCaptureSharedLogicalBytes))throw Error('Unadmitted generated-input sharing');
+    if(donor&&digest(JSON.stringify(getRunRecord(donor.pipelineId,donor.runId)))!==donor.recordSha256)throw Error('Completed donor occurrence changed during preparation');
+    const receipt=clone(value);if(receipt.previousCapture)delete receipt.previousCapture.root;return receipt;
+  }
+  async function createBuildWorktree(record,directory,sourceCommit,sourcePaths,identity,donor){
+    privateMkdir(path.dirname(directory));
+    privateDirectory(path.dirname(directory));
+    const receiptFile=path.join(stateRoot,'source-captures',digest(directory)+'.json'),inputsSha256=digest(JSON.stringify([...sourcePaths].sort()));
+    try{fs.lstatSync(directory);ownedWorktree(directory);const receipt=read(receiptFile,null);
+      if(!receipt||receipt.directory!==directory||receipt.sourceCommit!==sourceCommit||receipt.inputsSha256!==inputsSha256)throw Object.assign(Error('Retained source preparation is unproven; preserve the checkout for inspection'),{nativeClosureUnconfirmed:true});
+      return {retainedWorktree:true,...(receipt.generatedInputReuse?{generatedInputReuse:receipt.generatedInputReuse}:{})};
+    }catch(error){if(error.code!=='ENOENT')throw error;}
+    const helper=[path.resolve(__dirname,'../../../scripts/dev/create-task-worktree.py'),
+      path.join(__dirname,'pipeline-resources','create-task-worktree.py')].find(candidate=>fs.existsSync(candidate));
+    if(record.aglitSourceProfile&&record.directory&&helper){
+      const result=await prepareCommand('python3',[helper,directory,'--repo',record.directory,'--branch','pipeline/'+identity+'-'+sourceCommit.slice(0,12),
+        '--base',sourceCommit,...sourcePaths.flatMap(item=>['--include',item]),
+        ...(donor?['--generated-input-donor-root',donor.root,'--generated-input-donor-source',donor.sourceCommit,'--generated-input-donor-record',donor.recordSha256]:[])],{cwd:record.directory,maxBuffer:1024*1024});
+      ownedWorktree(directory);
+      const generatedInputReuse=verifiedGeneratedReuse(JSON.parse(result.stdout),directory,sourceCommit,donor);
+      atomic(receiptFile,{directory,sourceCommit,inputsSha256,generatedInputReuse,completedAt:now()});
+      return {retainedWorktree:false,generatedInputReuse};
+    }
+    // Generic repositories receive the same order: register an empty worktree,
+    // apply source-only sparse patterns, then materialize the frozen commit.
+    await git(record,['worktree','add','--no-checkout','--detach',directory,sourceCommit]);
+    await prepareCommand('git',['-C',directory,'sparse-checkout','init','--no-cone'],{cwd:directory,maxBuffer:4096});
+    const gitPath=(await exec('git',['-C',directory,'rev-parse','--git-path','info/sparse-checkout'],{timeout:10000,maxBuffer:4096})).stdout.trim();
+    const includes=[];
+    for(const item of sourcePaths){if(item==='.')includes.push('/**');else{const kind=(await git(record,['cat-file','-t',sourceCommit+':'+item])).trim();includes.push('/'+item+(kind==='tree'?'/':''));}}
+    const patterns=['/*','!/*/',...includes,
+      '!/proof/','!/.agents/proofs/','!/release-proof/','!/test-coverage-reports/','!**/coverage/','!**/node_modules/','!**/dist/',
+      '!**/dist-*/','!**/.cache/','!**/.build/','!**/.env','!**/.env.*'];
+    fs.writeFileSync(path.isAbsolute(gitPath)?gitPath:path.resolve(directory,gitPath),patterns.join('\n')+'\n',{mode:0o600});
+    await prepareCommand('git',['-C',directory,'reset','--hard',sourceCommit],{cwd:directory,maxBuffer:1024*1024});
+    ownedWorktree(directory);
+    atomic(receiptFile,{directory,sourceCommit,inputsSha256,completedAt:now()});
+    return {retainedWorktree:false};
+  }
+  async function admit(value) {
+    if(state.controllerDrain)return;
+    if(closed)return;
+    if (!value.pendingSourceCommit || value.activeRunId || value.status==='configuration-error') return;
+    if(value.legacyNotBefore&&Date.now()<value.legacyNotBefore){value.status='waiting';value.waitReason='Preserved original package queue backoff';return;}
+    if(value.preparationHold){value.status='waiting';value.waitReason=value.preparationHold;save();return;}
+    const owner=repo(value.repositoryId);
+    if(owner.admissionHold){value.status='waiting';value.waitReason=owner.admissionHold;return;}
+    if (options.admissionPolicy) {
+      const policy=await options.admissionPolicy(safePublicPipeline(value),value.pendingSourceCommit);
+      if (!policy?.allowed) { value.status='waiting';value.waitReason=policy?.reason || 'Existing pipeline ownership must finish';return; }
+    }
+    const record=repo(value.repositoryId), id=crypto.randomUUID();
+    const cacheDirectory=cacheRoot(value);
+    const buildDirectory=path.join(cacheDirectory,'builds',value.sourceCommit+'-'+value.configRevision.slice(0,16));
+    privateMkdir(path.dirname(buildDirectory));
+    const previous=await previousCompletedRun(value);
+    let sourceReuse;
+    try{sourceReuse=await createBuildWorktree(record,buildDirectory,value.sourceCommit,value.sourcePaths,value.id+'-source-'+value.configRevision.slice(0,8),generatedDonor(previous,''));}
+    catch(error){if(error.nativeClosureUnconfirmed){value.preparationHold='Original source preparation custody is unconfirmed; preserve and reconcile it before admitting another source';save();}throw error;}
+    const actual=(await exec('git',['-C',buildDirectory,'rev-parse','HEAD'],{timeout:10000,maxBuffer:1024})).stdout.trim();
+    if(actual!==value.sourceCommit) throw Error('Retained pipeline worktree source mismatch');
+    const manifestFile=value.packagePath==='.'?'package.json':value.packagePath+'/package.json';
+    const scriptDefinitions=JSON.parse(await source(record,manifestFile,value.sourceCommit)).scripts||{};
+    const run={id,pipelineId:value.id,repositoryId:value.repositoryId,sourceCommit:value.sourceCommit,configRevision:value.configRevision,
+      config:clone(value.config),nodes:clone(value.nodes),sourcePaths:clone(value.sourcePaths),packagePath:value.packagePath,cacheDirectory,buildDirectory,
+      scriptDefinitions,previousRunId:previous?.id,cacheReuse:{source:sourceReuse,branches:{}},status:'running',createdAt:now(),startedAt:now(),commands:value.nodes.map(node=>({id:node.key,key:node.key,status:'pending',attempts:[]}))};
+    saveRun(run);
+    value.runIds=[id,...value.runIds].slice(0,MAX_HISTORY);value.activeRunId=id;delete value.pendingSourceCommit;delete value.waitReason;value.status='running';save();
+  }
+  const attemptDirectory=(run,attempt)=>path.join(stateRoot,'commands',run.pipelineId,run.id,attempt.id);
+  function retainResult(run,attempt,receipt){
+    if(receipt?.closureConfirmed!==true||!['succeeded','failed'].includes(receipt.status)||!receipt.result)return;
+    const admitted=read(path.join(attemptDirectory(run,attempt),'launch.json'),null);
+    try{const result=redactPipelineResult(receipt.result,{...(admitted?resolveCommandContext(admitted.commandContext,admitted.nativeEnvironment).environment:process.env),...admitted?.nativeEnvironment});atomic(path.join(attemptDirectory(run,attempt),'result.json'),result);attempt.resultPreview=result.message.slice(0,500);attempt.resultTruncated=result.truncated||result.message.length>500;}catch{attempt.resultUnavailable=true;}
+  }
+  async function reconcile(run) {
+    // Observe retained uncertain attempts for later positive closure evidence.
+    // Observation never creates a new command or task admission.
+    for (const command of run.commands.filter(value=>value.status==='running'||
+      value.status==='interrupted'&&value.attempts.at(-1)?.closureConfirmed!==true)) {
+      const attempt=command.attempts.at(-1);
+      if (attempt.kind==='agent') {
+        if(!attempt.task){command.status=attempt.status='interrupted';attempt.completedAt=now();attempt.error='Agent admission outcome is uncertain; no task was replayed';continue;}
+        if (!options.agentAdapter) { command.status=attempt.status='interrupted';attempt.error='Agent runtime unavailable; admission will not be replayed';continue; }
+        try {
+          const receipt=await options.agentAdapter.poll(clone(attempt.task));
+          if (!receipt) continue;
+          retainResult(run,attempt,receipt);
+          if(receipt.task)attempt.task=receipt.task;
+          if(receipt.log){const file=path.join(attemptDirectory(run,attempt),'log.json'),snapshot=read(file,{chunks:[],complete:false,truncated:false}),text=String(receipt.log).slice(0,4095);
+            if(snapshot.chunks.at(-1)?.text!==text){snapshot.chunks.push({sequence:(snapshot.chunks.at(-1)?.sequence||0)+1,stream:'stdout',text});if(snapshot.chunks.length>256){snapshot.chunks.shift();snapshot.truncated=true;}}
+            snapshot.complete=terminal.has(receipt.status)||receipt.status==='cancelled';atomic(file,snapshot);}
+          if (['succeeded','failed','cancelled','interrupted'].includes(receipt.status)) {attempt.closureConfirmed=receipt.closureConfirmed===true;command.status=attempt.status=attempt.closureConfirmed?(receipt.status==='cancelled'?'failed':receipt.status):'interrupted';attempt.completedAt=receipt.completedAt||now();if(receipt.error)attempt.error=receipt.error;}
+        } catch(error) {attempt.observationError=String(error.message||error).slice(0,1000);}
+      } else if (attempt.kind==='remote') {
+        if(!attempt.execution){command.status=attempt.status='interrupted';attempt.completedAt=now();attempt.error='Remote admission outcome is uncertain; no command was replayed';continue;}
+        if (!options.executionAdapter) continue;
+        try {
+          const receipt=await options.executionAdapter.poll(clone(attempt.execution));
+          retainResult(run,attempt,receipt);
+          if(typeof receipt?.error==='string')attempt.error=receipt.error.slice(0,1000);
+          if(receipt?.logSnapshot){const snapshot=validateLogSnapshot(receipt.logSnapshot);if(snapshot.available)atomic(path.join(attemptDirectory(run,attempt),'log.json'),snapshot);}
+          if (receipt?.status && terminal.has(receipt.status)) {attempt.closureConfirmed=receipt.closureConfirmed===true;command.status=attempt.status=attempt.closureConfirmed?receipt.status:'interrupted';attempt.completedAt=receipt.completedAt||now();if(Number.isInteger(receipt.exitCode))attempt.exitCode=receipt.exitCode; if(receipt.task)attempt.task=receipt.task;}
+        } catch(error) {attempt.observationError=String(error.message||error).slice(0,1000);}
+      } else {
+        const receipt=read(path.join(attemptDirectory(run,attempt),'receipt.json'),null);
+        if (receipt && receipt.token!==attempt.token) {command.status=attempt.status='interrupted';attempt.error='Command receipt ownership mismatch';continue;}
+        if(receipt?.status==='waiting'&&receipt.closureConfirmed!==true){command.status=attempt.status='interrupted';attempt.error='Native admission closure is unconfirmed';}
+        else if(receipt?.status==='waiting'){command.status='pending';command.attempts.pop();command.waitReason=receipt.error;command.capacityRetryAt=Date.now()+30000;
+          command.capacityWait={observations:(command.capacityWait?.observations||0)+1,lastObservedAt:receipt.completedAt,reason:receipt.capacityReason};}
+        else if (receipt && terminal.has(receipt.status)) {retainResult(run,attempt,receipt);attempt.closureConfirmed=receipt.closureConfirmed===true;command.status=attempt.status=attempt.closureConfirmed?receipt.status:'interrupted';attempt.completedAt=receipt.completedAt;
+          if(Number.isInteger(receipt.exitCode))attempt.exitCode=receipt.exitCode;if(receipt.error)attempt.error=receipt.error;
+        } else if (!alive(receipt?.supervisorPid || attempt.supervisorPid)) {
+          // Uncertain commands are visible and require a deliberate new run.
+          command.status=attempt.status='interrupted';attempt.completedAt=now();attempt.error='Command supervisor missing without an exit receipt; command was not replayed';
+        }
+      }
+    }
+  }
+  async function launch(run,node,command) {
+    if(state.controllerDrain)return;
+    if(closed)return;
+    if(options.admissionPolicy){const decision=await options.admissionPolicy(safePublicPipeline(pipeline(run.pipelineId)),run.sourceCommit);if(!decision?.allowed){command.waitReason=decision?.reason||'Package admission custody is not ready';return;}}
+    if(state.controllerDrain)return;
+    if(node.platform && node.platform!==process.platform && !options.executionAdapter){command.waitReason='Required '+node.platform+' runner unavailable';return;}
+    if(node.agent && !options.agentAdapter){command.waitReason='Agent task runtime unavailable';return;}
+    const attempt={id:crypto.randomUUID(),status:'running',startedAt:now(),kind:node.platform&&node.platform!==process.platform?'remote':node.agent?'agent':'command'};
+    const directory=attemptDirectory(run,attempt);privateMkdir(directory);
+    command.attempts.push(attempt);command.status='running';delete command.waitReason;saveRun(run);
+    let buildDirectory=run.buildDirectory;
+    // Platform branches keep their native outputs and dependencies isolated.
+    // The shared source worktree remains available to common/join stages.
+    if(node.branch && (!node.platform || node.platform===process.platform)){
+      buildDirectory=path.join(run.cacheDirectory,'branches',node.branch,'builds',run.sourceCommit+'-'+run.configRevision.slice(0,16));
+      privateMkdir(path.dirname(buildDirectory));
+      const previous=run.previousRunId?getRunRecord(run.pipelineId,run.previousRunId):null;
+      const reuse=await createBuildWorktree(repo(run.repositoryId),buildDirectory,run.sourceCommit,run.sourcePaths,
+        run.pipelineId+'-'+node.branch.replace(/\//g,'-')+'-'+run.configRevision.slice(0,8),generatedDonor(previous,node.branch));
+      run.cacheReuse||={source:{retainedWorktree:true},branches:{}};
+      if(!run.cacheReuse.branches[node.branch])run.cacheReuse.branches[node.branch]=reuse;
+    }
+    const nodeCache=node.branch?path.join(run.cacheDirectory,'branches',node.branch):run.cacheDirectory;
+    const context={pipelineId:run.pipelineId,runId:run.id,commandId:node.key,sourceCommit:run.sourceCommit,configRevision:run.configRevision,
+      node:clone(node),scriptSha256:node.command?digest(run.scriptDefinitions[node.command]):undefined,instructionSha256:node.agent?digest(node.agent):undefined,cwd:path.resolve(buildDirectory,run.packagePath),cacheDirectory:nodeCache,buildDirectory};
+    let admissionStarted=false;
+    try {
+      if(attempt.kind!=='remote'){
+        const actual=(await exec('git',['-C',buildDirectory,'rev-parse','HEAD'],{timeout:10000,maxBuffer:1024})).stdout.trim();
+        if(actual!==run.sourceCommit)throw Error('Admitted source changed; select the new repository commit in a new run');
+        if(node.command){const manifest=JSON.parse(fs.readFileSync(path.join(context.cwd,'package.json'),'utf8'));
+          if(manifest.scripts?.[node.command]!==run.scriptDefinitions[node.command])throw Error('Admitted package script changed; select the new repository commit in a new run');}
+      }
+      if(state.controllerDrain){command.attempts.pop();command.status='pending';command.waitReason='Pipeline controller is updating';saveRun(run);return;}
+      if (attempt.kind==='agent') {
+        admissionStarted=true;
+        attempt.task=await options.agentAdapter.start({...context,instruction:node.agent,admissionKey:attempt.id});saveRun(run);
+      } else if(attempt.kind==='remote') {
+        admissionStarted=true;
+        attempt.execution=await options.executionAdapter.start({...context,repository:clone(repo(run.repositoryId)),admissionKey:attempt.id});saveRun(run);
+      } else {
+        const nativeEnvironment=options.nodeEnvironment?await options.nodeEnvironment({pipeline:safePublicPipeline(pipeline(run.pipelineId)),run:publicRun(run),node:clone(node)}):{};
+        if(!nativeEnvironment||typeof nativeEnvironment!=='object'||Array.isArray(nativeEnvironment)||Object.entries(nativeEnvironment).some(([key,value])=>
+          !['AGLIT_PACKAGE_CD_SOURCE_COMMIT','AGLIT_PACKAGE_CD_STATE_DIRECTORY','AGLIT_PACKAGE_CD_NATIVE_BUILD_INPUT','AGLIT_DEPLOY_CONFIG_ROOT','AGLIT_PIPELINE_RUNNER_CONFIG'].includes(key)||typeof value!=='string'||value.length>65536||value.includes('\0')))
+          throw Error('Invalid trusted native pipeline execution context');
+        if(nativeEnvironment.AGLIT_PACKAGE_CD_SOURCE_COMMIT&&nativeEnvironment.AGLIT_PACKAGE_CD_SOURCE_COMMIT!==run.sourceCommit)throw Error('Native context must match admitted pipeline source');
+        if(nativeEnvironment.AGLIT_PACKAGE_CD_STATE_DIRECTORY&&!path.isAbsolute(nativeEnvironment.AGLIT_PACKAGE_CD_STATE_DIRECTORY))throw Error('Native state context requires an absolute owning directory');
+        const commandContext=options.commandContext?await options.commandContext({pipeline:safePublicPipeline(pipeline(run.pipelineId)),run:publicRun(run),node:clone(node)}):null;
+        const executionContext=resolveCommandContext(commandContext,nativeEnvironment);
+        if(state.controllerDrain){command.attempts.pop();command.status='pending';command.waitReason='Pipeline controller is updating';saveRun(run);return;}
+        attempt.token=crypto.randomUUID();
+        const launchPath=path.join(directory,'launch.json');
+        atomic(launchPath,{token:attempt.token,script:node.command,cwd:context.cwd,cacheDirectory:context.cacheDirectory,
+          buildDirectory:context.buildDirectory,nativeEnvironment,commandContext:executionContext.context,stateDirectory:stateRoot,runId:run.id,sourceCommit:run.sourceCommit,configRevision:run.configRevision,logPath:path.join(directory,'log.json'),receiptPath:path.join(directory,'receipt.json')});
+        saveRun(run);
+        admissionStarted=true;
+        const child=spawn(executionContext.executable,[supervisorPath(),launchPath],{cwd:buildDirectory,detached:true,stdio:'ignore',windowsHide:true,
+          env:{...executionContext.environment,...(executionContext.context?{}:{ELECTRON_RUN_AS_NODE:'1'})}});
+        await new Promise((resolve,reject)=>{child.once('spawn',resolve);child.once('error',reject);});
+        attempt.supervisorPid=child.pid;child.unref();saveRun(run);
+      }
+    } catch(error) { if(attempt.kind==='remote'&&error.pipelineAdmissionNotStarted===true){command.attempts.pop();command.status='pending';command.waitReason=String(error.message||error).slice(0,1000);saveRun(run);return;}command.status=attempt.status='interrupted';attempt.closureConfirmed=!admissionStarted;attempt.completedAt=now();attempt.error=String(error.message||error).slice(0,1000);saveRun(run); }
+  }
+  async function advance(value) {
+    if(!value.activeRunId)return;
+    const run=getRunRecord(value.id,value.activeRunId);
+    await reconcile(run);
+    if(run.commands.some(command=>command.status==='interrupted'&&command.attempts.some(attempt=>attempt.status==='interrupted'&&attempt.closureConfirmed!==true))){
+      run.status=value.status='waiting';run.waitReason=value.waitReason='Original package task or native command closure is unconfirmed; retained work must be reconciled before another source is admitted';saveRun(run);save();return;
+    }
+    delete run.waitReason;delete value.waitReason;
+    run.status='running';if(value.status!=='configuration-error')value.status='running';
+    for(const node of run.nodes){const command=run.commands.find(item=>item.id===node.key);
+      if(command.status==='failed' && command.attempts.at(-1)?.closureConfirmed===true && node.retry==='automatic' && command.attempts.length<4){
+        const last=command.attempts.at(-1), retryAt=Date.parse(last.completedAt)+Math.min(900000,30000*2**(command.attempts.length-1));
+        command.retryAt=new Date(retryAt).toISOString();
+        if(Date.now()>=retryAt){command.status='pending';delete command.retryAt;}
+      }
+    }
+    let changed=true;
+    while(changed){changed=false;for(const node of run.nodes){const command=run.commands.find(item=>item.id===node.key);if(command.status!=='pending')continue;
+      const predecessors=node.needs.map(key=>run.commands.find(item=>item.id===key));
+      if(predecessors.some(item=>['failed','interrupted','skipped'].includes(item.status)&&!item.retryAt)){command.status='skipped';command.reason='Dependency did not succeed';changed=true;}
+    }}
+    // Save all admission decisions before starting children. Distinct ready
+    // branches may run together; joins wait for every predecessor's outcome.
+    for(const node of run.nodes){const command=run.commands.find(item=>item.id===node.key);if(command.status!=='pending')continue;
+      if(!node.needs.every(key=>run.commands.find(item=>item.id===key).status==='succeeded'))continue;
+      if(command.capacityRetryAt && Date.now()<command.capacityRetryAt)continue;
+      delete command.capacityRetryAt;
+      if(value.gates[node.key]===false){command.waitReason='Stage paused';continue;}
+      await launch(run,node,command);
+    }
+    if(run.commands.every(item=>['succeeded','failed','interrupted','skipped'].includes(item.status)&&!item.retryAt)){
+      run.status=run.commands.every(item=>item.status==='succeeded')?'succeeded':run.commands.some(item=>item.status==='interrupted')?'interrupted':'failed';run.completedAt=now();
+      delete value.activeRunId;value.status=value.status==='configuration-error'?'configuration-error':run.status;value.lastRunId=run.id;
+    }
+    saveRun(run);save();
+  }
+  function nativeSupervisorCustody(){
+    const {nativeProcessIdentity}=require('../scripts/package-cd-dispatcher.cjs'),owners=[];
+    for(const value of Object.values(state.pipelines)){
+      if(!value.activeRunId)continue;const run=getRunRecord(value.id,value.activeRunId);
+      for(const command of run.commands){const attempt=command.attempts.at(-1);if(!attempt||attempt.kind!=='command'||!['running','interrupted'].includes(attempt.status))continue;
+        const directory=attemptDirectory(run,attempt),launchPath=path.join(directory,'launch.json'),launch=read(launchPath,null),receipt=read(path.join(directory,'receipt.json'),null),identity=receipt?.supervisorIdentity;
+        if(!launch||!receipt||receipt.token!==attempt.token||launch.token!==attempt.token||launch.runId!==run.id||launch.sourceCommit!==run.sourceCommit||receipt.closureConfirmed===true||!identity?.birth||identity.pid!==receipt.supervisorPid)continue;
+        const actual=nativeProcessIdentity(identity.pid);if(actual.birth!==identity.birth)continue;
+        if(process.platform!=='darwin')continue;
+        const commandLine=execFileSync('/bin/ps',['-p',String(identity.pid),'-o','command='],{encoding:'utf8',timeout:3000,maxBuffer:8192,stdio:['ignore','pipe','ignore']}).trim();
+        if(!commandLine.includes(supervisorPath())||!commandLine.endsWith(launchPath))continue;
+        owners.push({pid:identity.pid,birth:identity.birth,launchPath,pipelineId:run.pipelineId,runId:run.id,attemptId:attempt.id});
+        if(owners.length>64)throw Error('Bounded native supervisor custody inventory exceeded');
+      }
+    }
+    return owners;
+  }
+  function legacyDefinitions(repositoryId,bindings){
+    const record=repo(repositoryId);if(!bindings||typeof bindings!=='object'||Array.isArray(bindings))throw Error('Explicit native target bindings required');
+    if(Object.keys(bindings).some(id=>!record.pipelineIds.includes(id)))throw Error('Native bindings include an unregistered pipeline');
+    return record.pipelineIds.filter(id=>Array.isArray(bindings[id])&&bindings[id].length).map(id=>{const value=pipeline(id);return {...safePublicPipeline(value),nodes:clone(value.nodes),legacyTargets:clone(bindings[id]||[])};});
+  }
+  function persistEvidence(directory,value){
+    const entries=[];
+    function item(name,body){const file=path.join(directory,name+'.json');atomic(file,body);entries.push({name,sha256:digest(JSON.stringify(body))});}
+    function list(name,values){values.forEach((body,index)=>item(name+'/'+String(index).padStart(6,'0'),body));}
+    const {files,executions,dispatch,recovery,build,...snapshot}=value.snapshot;item('snapshot',snapshot);list('native-files',files);list('native-executions',executions);
+    for(const [group,tables] of Object.entries({dispatch,recovery,build}))if(tables)for(const [table,rows] of Object.entries(tables))list('native-'+group+'/'+table,rows);
+    item('snapshot-structure',{fields:Object.keys(value.snapshot),groups:Object.fromEntries(Object.entries({dispatch,recovery,build}).filter(([,tables])=>tables).map(([name,tables])=>[name,Object.keys(tables)]))});
+    list('definitions',value.definitions);
+    item('configuration',value.configuration);
+    item('configuration-source',{text:value.configurationText,sha256:digest(value.configurationText)});
+    for(const [key,rows] of Object.entries(value.remoteEvidence))list('remote-'+key,rows);
+    const {pipelines,verifiedLogs,...plan}=value.plan;item('plan',plan);list('verified-logs',verifiedLogs);
+    for(const part of pipelines){const {runs,archiveReferences,...metadata}=part;item('pipelines/'+part.pipelineId,metadata);list('runs/'+part.pipelineId,runs);list('archives/'+part.pipelineId,archiveReferences);}
+    atomic(path.join(directory,'manifest.json'),{version:1,planSha256:value.plan.sha256,snapshotSha256:value.snapshot.sha256,entries});
+  }
+  async function applyLegacyAdoption(input){
+    const record=repo(input.repositoryId);
+    if(!/^[a-f0-9]{64}$/.test(input.configurationSha256||'')||typeof input.configurationText!=='string'||Buffer.byteLength(input.configurationText)>1048576||digest(input.configurationText)!==input.configurationSha256||JSON.stringify(JSON.parse(input.configurationText))!==JSON.stringify(input.configuration))throw Error('Original native configuration bytes and digest required');
+    if(!record.admissionHold||record.pipelineIds.some(id=>pipeline(id).activeRunId))throw Error('Legacy adoption requires a held repository without generalized active owners');
+    const definitions=legacyDefinitions(record.id,input.legacyTargetsByPipeline);
+    const {buildLegacyPipelineAdoptionPlan}=require('./legacy-pipeline-adoption.cjs');
+    const plan=buildLegacyPipelineAdoptionPlan({snapshot:input.snapshot,pipelines:definitions,repository:clone(record),remoteEvidence:input.remoteEvidence});
+    if(!plan.ready)throw Object.assign(Error('Legacy adoption evidence remains incomplete'),{adoptionBlockers:[...plan.blockers,...plan.pipelines.flatMap(value=>value.blockers)]});
+    const existing=state.legacyAdoptions?.[record.id];if(existing){if(existing.planSha256!==plan.sha256)throw Error('A different native adoption is already committed');return clone(existing);}
+    const directory=path.join(stateRoot,'legacy-adoptions',plan.sha256);persistEvidence(directory,{plan,snapshot:input.snapshot,remoteEvidence:input.remoteEvidence,definitions,configuration:input.configuration,configurationText:input.configurationText});
+    const next=clone(state);
+    const logs=new Map(plan.verifiedLogs.map(value=>[value.packet.runId+':'+value.packet.stepAttemptId,value.packet]));
+    for(const part of plan.pipelines){
+      const value=next.pipelines[part.pipelineId];
+      for(const run of part.runs){const file=runPath(value.id,run.id),previous=read(file,null);if(previous&&JSON.stringify(previous)!==JSON.stringify(run))throw Error('Existing pipeline history differs from original native occurrence');saveRun(run,plan.sha256);
+        for(const command of run.commands)for(const attempt of command.attempts){const packet=logs.get(run.id+':'+attempt.id);if(packet)atomic(path.join(attemptDirectory(run,attempt),'log.json'),{chunks:packet.chunks,complete:packet.complete,truncated:packet.truncated});}
+      }
+      value.runIds=[...new Set([...[...part.runs].sort((a,b)=>Date.parse(b.createdAt)-Date.parse(a.createdAt)).map(run=>run.id),...value.runIds])].slice(0,MAX_HISTORY);
+      value.gates=clone(part.gates);value.legacyAdoption={planSha256:plan.sha256,evidenceDirectory:directory,sourceQueue:clone(part.sourceQueue),gateEvidence:clone(part.gateEvidence),archiveReferences:clone(part.archiveReferences)};
+      value.migration={planSha256:plan.sha256,historyRuns:part.runs.length,archiveReferences:part.archiveReferences.length,historyArchiveComplete:plan.historyArchiveComplete,historyArchiveHold:plan.historyArchiveHold,gateHolds:clone(part.gateHolds)};
+      for(const queue of part.sourceQueue){if(!Number.isSafeInteger(queue.notBefore)||queue.notBefore<0)throw Error('Native queue backoff is invalid');value.legacyNotBefore=Math.max(value.legacyNotBefore||0,queue.notBefore);
+        if(queue.pending?.source_commit){
+          if(queue.pending.source_commit===value.sourceCommit)value.pendingSourceCommit=value.sourceCommit;
+          else{try{await git(record,['merge-base','--is-ancestor',queue.pending.source_commit,value.sourceCommit]);value.pendingSourceCommit=value.sourceCommit;value.legacyAdoption.latestSourceSelection={previousPending:queue.pending.source_commit,selectedSource:value.sourceCommit,reason:'Current tracked descendant replaces the retained pending observation'};}catch{value.preparationHold='Preserved native pending source requires explicit source/config reconciliation before admission';}}
+        }else if(queue.observed?.source_commit===value.sourceCommit){delete value.pendingSourceCommit;value.legacyObservedBaseline={sourceCommit:value.sourceCommit,observationId:queue.observed.id,reason:'Original observed source retained without replay; no new stage outcome was inferred'};}}
+    }
+    const receipt={version:1,repositoryId:record.id,planSha256:plan.sha256,snapshotSha256:input.snapshot.sha256,remoteEvidenceSha256:plan.remoteEvidenceSha256,configurationSha256:input.configurationSha256,gateEvidenceSha256:digest(JSON.stringify(plan.remoteGateEvidence.map(value=>({key:value.key,rawSha256:value.rawSha256})).sort((a,b)=>a.key.localeCompare(b.key)))),pipelineIds:plan.pipelines.map(value=>value.pipelineId),committedAt:now()};
+    next.legacyAdoptions||={};next.legacyAdoptions[record.id]=receipt;
+    // All immutable evidence and occurrence files precede this one catalog
+    // commit. A failure leaves the original held catalog authoritative.
+    atomic(catalogPath,next);state=next;historyIndex.commitPlan(plan.sha256);return clone(receipt);
+  }
+  const legacyCompanion=createLegacyCompanionAdoption({stateRoot,getState:()=>state,read,atomic,persistEvidence,saveRun,runPath,attemptDirectory,historyIndex,definitions:legacyDefinitions,
+    verify:input=>{if(!options.physicalHostCertificateVerifier)throw Error('Protected original companion certificate verifier unavailable');return options.physicalHostCertificateVerifier(input);},
+    commitState:next=>{atomic(catalogPath,next);state=next;}});
+  const legacyHistory=createLegacyHistoryArchive({stateRoot,getState:()=>state,read,atomic,persistEvidence,saveRun,runPath,attemptDirectory,historyIndex,
+    commitState:next=>{atomic(catalogPath,next);state=next;}});
+  async function externalRepository(grant){
+    const record={id:'external-repository-'+digest(repositoryIdentity(grant.repositoryUrl)+'\0'+grant.branch).slice(0,32),repositoryUrl:grant.repositoryUrl,branch:grant.branch};
+    const directory=repositoryPath(record),args=['-c','core.hooksPath=/dev/null','clone','--bare','--filter=blob:none','--no-tags','--single-branch','--branch',grant.branch,'--',grant.repositoryUrl,directory];
+    privateMkdir(path.dirname(directory));const receipt=assertPreparationClosed('git',args,stateRoot);if(fs.existsSync(directory)&&!receipt)throw Object.assign(Error('Unregistered native clone custody is unproven'),{nativeClosureUnconfirmed:true});
+    if(!fs.existsSync(directory))await prepareCommand('git',args,{cwd:stateRoot,environment:{...sessionCommandEnvironment({environment:process.env}),GIT_TERMINAL_PROMPT:'0',GIT_SSH_COMMAND:'ssh -o BatchMode=yes -o ConnectTimeout=15'},maxBuffer:1024*1024});
+    ownedWorktree(directory);await git(record,['fetch','--no-tags','--no-recurse-submodules','origin','+refs/heads/'+grant.branch+':refs/heads/'+grant.branch]);return record;
+  }
+  function external(){
+    if(!externalService)externalService=createExternalNodeService({stateRoot,read,atomic,privateMkdir,getPipeline:pipeline,repositoryIdentity,validateRepositoryUrl:repositoryUrl,validateBranch:branchName,externalRepository,git,discover,source,cacheRoot,createBuildWorktree,supervisorPath,
+      isDraining:()=>Boolean(state.controllerDrain),readWorktreeHead:async directory=>(await exec('git',['-C',directory,'rev-parse','HEAD'],{timeout:10000,maxBuffer:1024})).stdout},options);
+    return externalService;
+  }
+  async function tick() {
+    if(ticking)return ticking;
+    ticking=(async()=>{
+      // Native target preparation uses an independent bounded record set under
+      // this same process lease. Receipt admission remains synchronous while
+      // slow Git/source work is in flight; it never waits on a network clone.
+      await readOnly(()=>external().tick());
+      return exclusive(async()=>{
+      for(const record of state.controllerDrain?[]:Object.values(state.repositories)){
+        if(closed)break;
+        if(record.lastCheckedAt && Date.now()-Date.parse(record.lastCheckedAt)<30000)continue;
+        record.lastCheckedAt=now();
+        try{await refresh(record);}catch(error){record.lastError=String(error.message||error).slice(0,1000);save();}
+      }
+      for(const value of Object.values(state.pipelines)){
+        if(closed)break;
+        try{await advance(value);await admit(value);await advance(value);}catch(error){value.lastError=String(error.message||error).slice(0,1000);value.status='attention';save();}
+      }
+      return {checkedAt:now(),pipelines:Object.keys(state.pipelines).length};
+      });
+    })();
+    try{return await ticking;}finally{ticking=undefined;}
+  }
+  function controllerOwnerReferences(){
+    const owners=[];for(const value of Object.values(state.pipelines)){
+      if(value.preparationHold)owners.push({pipelineId:value.id,attemptId:value.id+'-source',sourceCommit:value.sourceCommit,configRevision:value.configRevision,kind:'source',reference:{heldUnknown:true,reason:value.preparationHold}});
+      if(!value.activeRunId)continue;const run=getRunRecord(value.id,value.activeRunId);
+      for(const command of run.commands)for(const attempt of command.attempts){
+        if(attempt.closureConfirmed===true||!['running','interrupted'].includes(attempt.status))continue;
+        const base={pipelineId:value.id,runId:run.id,attemptId:attempt.id,sourceCommit:run.sourceCommit,configRevision:run.configRevision,kind:attempt.kind};let reference;
+        if(attempt.kind==='command'){
+          const directory=attemptDirectory(run,attempt),launchPath=path.join(directory,'launch.json'),receiptPath=path.join(directory,'receipt.json'),receipt=read(receiptPath,null);
+          reference={launchPath,receiptPath,token:attempt.token,supervisorPath:supervisorPath(),heldUnknown:attempt.status==='interrupted'};
+        }else if(attempt.kind==='agent')reference=attempt.task?{task:clone(attempt.task)}:{heldUnknown:true,admissionKey:attempt.id};
+        else reference=attempt.execution?{execution:clone(attempt.execution)}:{heldUnknown:true,admissionKey:attempt.id};
+        owners.push({...base,reference});
+      }
+    }
+    owners.push(...external().controllerOwnerReferences());return owners;
+  }
+  async function controllerDrainInspection(){
+    const owners=controllerOwnerReferences(),ownersSha256=digest(JSON.stringify(owners)),operationInFlight=Boolean(ticking)||mutationsPending>0,drainId=state.controllerDrain?.drainId||null,stateSha256=digest(JSON.stringify(state));
+    let proof,transferError;
+    if(drainId&&!operationInFlight){try{
+      if(owners.length>64||Buffer.byteLength(JSON.stringify(owners))>262144)throw Error('Bounded controller owner transfer limit exceeded');
+      proof=owners.length?await options.controllerOwnershipTransfer?.({phase:'prepare',owners:clone(owners),ownersSha256}):{ownersSha256,proofSha256:digest('closed-empty-owner-set')};
+      if(!proof||proof.ownersSha256!==ownersSha256||!/^[a-f0-9]{64}$/.test(proof.proofSha256||''))throw Error('Original owner custody could not be transferred');
+      if(state.controllerDrain?.drainId!==drainId||ticking||mutationsPending||digest(JSON.stringify(state))!==stateSha256||digest(JSON.stringify(controllerOwnerReferences()))!==ownersSha256)throw Error('Controller state changed during owner transfer');
+      controllerTransfer={drainId,stateSha256,ownersSha256,proofSha256:proof.proofSha256,owners};
+    }catch(error){controllerTransfer=undefined;transferError='Original owner references require verified parent custody before controller handoff';}}
+    return {drainId,requestedAt:state.controllerDrain?.requestedAt||null,stateSha256,ownersSha256,transferProofSha256:proof?.proofSha256,ready:Boolean(controllerTransfer&&controllerTransfer.drainId===drainId&&!operationInFlight&&!transferError),operationInFlight,owners:owners.slice(0,64),ownerCount:owners.length,transferError,pendingRuns:Object.values(state.pipelines).filter(value=>value.activeRunId||value.pendingSourceCommit).length};
+  }
+  function beginControllerDrain(){if(!state.controllerDrain){controllerTransfer=undefined;state.controllerDrain={drainId:crypto.randomUUID(),requestedAt:now()};save();}return clone(state.controllerDrain);}
+  function cancelControllerDrain(drainId){if(!/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/.test(drainId||''))throw Error('Exact original drain identifier required');if(state.controllerDrain?.drainId!==drainId||state.controllerDrain.closedAt||read(path.join(stateRoot,'controller-handoffs',drainId+'.json'),null))throw Error('Only an unclosed original controller drain can be cancelled');delete state.controllerDrain;controllerTransfer=undefined;save();return {stateSha256:digest(JSON.stringify(state))};}
+  function validateControllerActivation(input){
+    if(!input||Object.keys(input).sort().join(',')!=='id,manifestSha256,previousStateSha256,version'||input.version!==1||
+      !/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/.test(input.id||'')||
+      !/^[a-f0-9]{64}$/.test(input.manifestSha256||'')||!/^[a-f0-9]{64}$/.test(input.previousStateSha256||''))
+      throw Error('Exact controller activation binding required');
+    return input;
+  }
+  function controllerActivation(input){
+    validateControllerActivation(input);
+    const binding=state.controllerActivation;
+    if(binding?.id!==input.id)return null;
+    if(JSON.stringify(binding)!==JSON.stringify(input))throw Error('Controller activation binding changed');
+    const durable=read(catalogPath,null);
+    if(!durable||JSON.stringify(durable.controllerActivation)!==JSON.stringify(binding))throw Error('Controller activation catalog save remains unconfirmed');
+    return clone(binding);
+  }
+  async function prepareControllerActivation(input){
+    validateControllerActivation(input);
+    if(ticking||mutationsPending||state.controllerDrain)throw Error('Controller activation requires quiescent exact catalog custody');
+    const existing=controllerActivation(input);
+    if(!existing&&digest(JSON.stringify(state))!==input.previousStateSha256)throw Error('Exact preactivation catalog required');
+    if(activationAttached!==input.id){
+        const revision=digest(JSON.stringify(state)),owners=controllerOwnerReferences(),ownersSha256=digest(JSON.stringify(owners));
+        if(owners.length>64||Buffer.byteLength(JSON.stringify(owners))>262144)throw Error('Controller activation owner bound exceeded');
+        if(owners.length){
+          const prepared=await options.controllerOwnershipTransfer?.({phase:'prepare',owners:clone(owners),ownersSha256});
+          if(!prepared||prepared.ownersSha256!==ownersSha256)throw Error('Original controller owners require canonical parent preparation');
+          const proof=await options.controllerOwnershipTransfer?.({phase:'resume',owners:clone(owners),ownersSha256});
+          if(!proof||proof.ownersSha256!==ownersSha256||!/^[a-f0-9]{64}$/.test(proof.proofSha256||'')||
+            digest(JSON.stringify(state))!==revision||digest(JSON.stringify(controllerOwnerReferences()))!==ownersSha256)
+            throw Error('Original controller owners changed during activation recovery');
+          external().reattachControllerCustody(proof.custodyHandles||[]);
+        }
+    }
+    if(!existing){state.controllerActivation=clone(input);save();}
+    activationAttached=input.id;
+    return {stateSha256:digest(JSON.stringify(state)),previousStateSha256:input.previousStateSha256,binding:clone(input)};
+  }
+  async function resumeControllerAfterHandoff(input,activation){
+    if(activation){validateControllerActivation(activation);if(activation.previousStateSha256!==input?.stateSha256)throw Error('Activation and original handoff differ');if(controllerActivation(activation))return prepareControllerActivation(activation);}
+    if(!input||input.version!==1||!/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/.test(input.drainId||'')||!/^[a-f0-9]{64}$/.test(input.stateSha256||'')||typeof input.closedAt!=='string'||!Number.isFinite(Date.parse(input.closedAt))||Object.keys(input).some(key=>!['version','drainId','stateSha256','closedAt'].includes(key)))throw Error('Closed controller handoff receipt required');
+    const stored=read(path.join(stateRoot,'controller-handoffs',input.drainId+'.json'),null);
+    if(!stored||JSON.stringify(input)!==JSON.stringify(stored.receipt)||state.controllerDrain?.drainId!==input.drainId||digest(JSON.stringify(state))!==input.stateSha256)throw Error('Exact private controller handoff receipt and catalog revision required');
+    const owners=controllerOwnerReferences(),ownersSha256=digest(JSON.stringify(owners));if(ownersSha256!==stored.ownersSha256)throw Error('Frozen admitted controller owners changed before reattachment');
+    const proof=owners.length?await options.controllerOwnershipTransfer?.({phase:'resume',owners:clone(owners),ownersSha256}):{ownersSha256,proofSha256:digest('closed-empty-owner-set')};
+    if(!proof||proof.ownersSha256!==ownersSha256||!/^[a-f0-9]{64}$/.test(proof.proofSha256||'')||digest(JSON.stringify(state))!==input.stateSha256||digest(JSON.stringify(controllerOwnerReferences()))!==ownersSha256)throw Error('Original parent owner custody remains unconfirmed');
+    external().reattachControllerCustody(proof.custodyHandles||[]);delete state.controllerDrain;controllerTransfer=undefined;if(activation){state.controllerActivation=clone(activation);activationAttached=activation.id;}save();return {stateSha256:digest(JSON.stringify(state)),previousStateSha256:input.stateSha256};
+  }
+  function closeControllerForHandoff(){
+    const proof=controllerTransfer;if(!proof||!state.controllerDrain||proof.drainId!==state.controllerDrain.drainId||ticking||mutationsPending||digest(JSON.stringify(state))!==proof.stateSha256||digest(JSON.stringify(controllerOwnerReferences()))!==proof.ownersSha256)throw Error('Original controller operations and exact owner transfer must settle before handoff');
+    state.controllerDrain.closedAt=now();save();const receipt={version:1,drainId:state.controllerDrain.drainId,stateSha256:digest(JSON.stringify(state)),closedAt:state.controllerDrain.closedAt};
+    atomic(path.join(stateRoot,'controller-handoffs',receipt.drainId+'.json'),{receipt,owners:proof.owners,ownersSha256:proof.ownersSha256,transferProofSha256:proof.proofSha256});closed=true;clearInterval(timer);externalService?.detachForControllerHandoff();lease.exec('ROLLBACK');lease.close();lease=undefined;return receipt;
+  }
+  const controls=createPipelineControls({pipeline,getRunRecord,reconcile,saveRun,save,safePublicPipeline,publicRun,now});
+  return {
+    registerRepository,tick,
+    beginControllerDrain:()=>readOnly(()=>beginControllerDrain()),
+    cancelControllerDrain:id=>readOnly(()=>cancelControllerDrain(id)),
+    inspectControllerDrain:()=>readOnly(()=>controllerDrainInspection()),
+    getControllerActivation:input=>readOnly(()=>({binding:controllerActivation(input),stateSha256:digest(JSON.stringify(state))})),
+    prepareControllerActivation:input=>readOnly(()=>prepareControllerActivation(input)),
+    getControllerStateRevision:()=>readOnly(()=>({stateSha256:digest(JSON.stringify(state))})),
+    closeControllerForHandoff:()=>readOnly(()=>closeControllerForHandoff()),
+    resumeControllerAfterHandoff:(input,activation)=>readOnly(()=>resumeControllerAfterHandoff(input,activation)),
+    getCommittedPhysicalHostOwner:()=>readOnly(()=>external().getCommittedPhysicalHostOwner()),
+    commitPhysicalHostOwnerCertificate:input=>readOnly(()=>external().commitPhysicalHostOwnerCertificate(input)),
+    exchangeHostPipeline:(input,owner,revalidate)=>readOnly(()=>external().exchangeHostPipeline(input,owner,revalidate)),
+    getNativeSupervisorCustody:()=>readOnly(()=>nativeSupervisorCustody()),
+    getLegacyAdoptionDefinitions:(id,bindings)=>readOnly(()=>legacyDefinitions(id,bindings)),
+    applyLegacyAdoption:input=>exclusive(()=>applyLegacyAdoption(input)),
+    applyLegacyCompanionAdoption:input=>exclusive(()=>legacyCompanion.apply(input)),
+    getLegacyCompanionAdoptionReceipt:id=>readOnly(()=>clone(state.legacyCompanionAdoptions?.[id]||null)),
+    getLegacyAdoptionReceipt:id=>readOnly(()=>clone(state.legacyAdoptions?.[id]||null)),
+    getLegacyHistoryArchiveRequest:id=>readOnly(()=>legacyHistory.request(id)),
+    appendLegacyHistoryPage:input=>exclusive(()=>legacyHistory.append(input)),
+    setNativeBinding:input=>readOnly(()=>external().setNativeBinding(input)),
+    getNativeBinding:(pipelineId,platform)=>readOnly(()=>external().getNativeBinding(pipelineId,platform)),
+    revokeNativeAuthorization:id=>readOnly(()=>external().revokeNativeAuthorization(id)),
+    createNativeAuthorization:input=>readOnly(()=>external().createNativeAuthorization(input)),
+    getNativeAuthorization:id=>readOnly(()=>external().getNativeAuthorization(id)),
+    admitExternalNode:(input,verified)=>readOnly(()=>external().admitExternalNode(input,verified)),
+    getExternalNodeReceipt:(id,verified)=>readOnly(()=>external().getExternalNodeReceipt(id,verified)),
+    getExternalNodeLog:(id,verified)=>readOnly(()=>external().getExternalNodeLog(id,verified)),
+    start:()=>{if(closed)throw Error('Pipeline service closed');if(timer)return;timer=setInterval(()=>{tick().catch(error=>options.onError?.(error));},5000);timer.unref();tick().catch(error=>options.onError?.(error));},
+    // Trusted migration boundary. No remote route accepts these fields or
+    // methods: existing histories/gates are evidence, never deployment intents.
+    adoptRepository:input=>exclusive(async()=>{
+      const url=repositoryUrl(input.repositoryUrl), branch=branchName(input.branch);
+      if(!branch || !path.isAbsolute(input.directory))throw Error('Adoption requires an absolute repository directory and explicit branch');
+      const directory=fs.realpathSync(input.directory);
+      const root=(await exec('git',['-C',directory,'rev-parse','--show-toplevel'],{timeout:10000,maxBuffer:4096})).stdout.trim();
+      if(fs.realpathSync(root)!==directory)throw Error('Adoption directory must be the repository root');
+      const origin=(await exec('git',['-C',directory,'remote','get-url','origin'],{timeout:10000,maxBuffer:4096})).stdout.trim();
+      const identity=repositoryIdentity(url);
+      if(repositoryIdentity(origin)!==identity)throw Error('Adoption repository URL does not match the existing origin');
+      const existing=Object.values(state.repositories).find(record=>record.branch===branch&&repositoryIdentity(record.repositoryUrl)===identity);
+      if(existing)return clone(existing);
+      const id='repository-'+digest(identity+'\0'+branch).slice(0,32);
+      const record={id,repositoryUrl:url,directory,branch,name:input.name||path.basename(directory),createdAt:now(),updatedAt:now(),pipelineIds:[],configurationErrors:[],admissionHold:input.holdReason||'Migration ownership handoff pending'};
+      state.repositories[id]=record;save();await refresh(record);return clone(record);
+    }),
+    setAdmissionHold:(id,reason)=>exclusive(()=>{const record=repo(id);if(reason!==null&&(typeof reason!=='string'||!reason||reason.length>1000))throw Error('Invalid admission hold');if(reason===null)delete record.admissionHold;else record.admissionHold=reason;save();return clone(record);}),
+    seedHistory:input=>exclusive(()=>{const value=pipeline(input.pipelineId);if(value.activeRunId)throw Error('Cannot seed history while a generalized run is active');if(!Array.isArray(input.runs)||input.runs.length>1000)throw Error('Invalid imported history');
+      for(const run of input.runs){if(!safeId(run.id)||run.pipelineId!==value.id||!commitId(run.sourceCommit)||!terminal.has(run.status)||!Array.isArray(run.commands)||run.commands.some(command=>!['succeeded','failed','interrupted','skipped'].includes(command.status)))throw Error('Imported history requires terminal authoritative outcomes');saveRun({...clone(run),imported:true});}
+      value.runIds=[...new Set([...input.runs.map(run=>run.id),...value.runIds])].slice(0,MAX_HISTORY);
+      if(input.completedSourceCommit){if(!commitId(input.completedSourceCommit))throw Error('Invalid adopted completed source');value.completedSourceCommit=input.completedSourceCommit;if(value.pendingSourceCommit===input.completedSourceCommit)delete value.pendingSourceCommit;}
+      if(input.gates){if(Object.entries(input.gates).some(([key,enabled])=>typeof enabled!=='boolean'||!value.nodes.some(node=>node.key===key)))throw Error('Invalid imported stage gates');value.gates={...input.gates};}
+      save();return safePublicPipeline(value);
+    }),
+    listRepositories:()=>readOnly(()=>({repositories:Object.values(state.repositories).map(({directory,...record})=>clone(record))})),
+    listPipelines:()=>readOnly(()=>({pipelines:Object.values(state.pipelines).map(safePublicPipeline)})),
+    getPipeline:id=>readOnly(()=>safePublicPipeline(pipeline(id))),
+    listRuns:(id,{limit=50,before}={})=>readOnly(()=>{pipeline(id);if(!Number.isInteger(limit)||limit<1||limit>100)throw Error('Invalid run limit');const {ids,hasMore}=historyIndex.list(id,{limit,before});return {runs:ids.map(runId=>publicRun(getRunRecord(id,runId))),hasMore,...(ids.length?{nextCursor:ids.at(-1)}:{})};}),
+    getRun:(id,runId)=>readOnly(()=>{pipeline(id);return publicRun(getRunRecord(id,runId));}),
+    getCommandLog:(id,runId,commandId,attemptId)=>readOnly(async()=>{
+      pipeline(id);const run=getRunRecord(id,runId),command=run.commands.find(item=>item.id===commandId);
+      if(!command)throw Error('Pipeline command not found');
+      const attempt=attemptId?command.attempts.find(item=>item.id===attemptId):command.attempts.at(-1);
+      if(attemptId&&!attempt)throw Error('Pipeline attempt not found');
+      if(!attempt)return {available:false,text:'',chunks:[],complete:false,status:command.status,offset:0,totalBytes:0};
+      const storedResult=attempt.closureConfirmed===true?read(path.join(attemptDirectory(run,attempt),'result.json'),null):null,result=storedResult?validatePipelineResult(storedResult):undefined;
+      let snapshot=read(path.join(attemptDirectory(run,attempt),'log.json'),null);
+      if(!snapshot&&attempt.legacyLog&&options.legacyLogReader){const packet=await options.legacyLogReader(clone(attempt.legacyLog));if(packet){const {parsePipelineLogPacket}=require('./package-cd-report.cjs'),verified=parsePipelineLogPacket(JSON.stringify(packet));if(verified.runId!==attempt.legacyLog.runId||verified.stepAttemptId!==attempt.id||verified.targetId!==attempt.legacyLog.targetId||verified.sourceCommit!==run.sourceCommit)throw Error('Legacy log binding differs');snapshot={chunks:verified.chunks,complete:verified.complete,truncated:verified.truncated};}}
+      if(!snapshot)return {...(result?{result}:{}),available:false,text:'',chunks:[],complete:false,status:attempt.status,attemptId:attempt.id,offset:0,totalBytes:0,...(attempt.task?{task:clone(attempt.task)}:{})};
+      const text=snapshot.chunks.map(chunk=>chunk.text).join('');
+      return {...snapshot,...(result?{result}:{}),available:true,text,status:attempt.status,attemptId:attempt.id,offset:0,totalBytes:Buffer.byteLength(text),...(attempt.task?{task:clone(attempt.task)}:{})};
+    }),
+    requestRun:(id,input={})=>exclusive(()=>controls.requestRun(id,input)),
+    setGate:(id,stageId,enabled,expectedRevision)=>exclusive(()=>controls.setGate(id,stageId,enabled,expectedRevision)),
+    retryCommand:(id,runId,commandId,attemptId)=>exclusive(()=>controls.retryCommand(id,runId,commandId,attemptId)),
+    close:async()=>{closed=true;clearInterval(timer);await ticking?.catch(()=>{});await serial;externalService?.close();if(lease){lease.exec('ROLLBACK');lease.close();lease=undefined;}},
+  };
+}
+function validateLogSnapshot(value){
+  if(!value||typeof value.available!=='boolean'||!Array.isArray(value.chunks)||value.chunks.length>256||typeof value.complete!=='boolean'||typeof value.truncated!=='boolean')throw Error('Invalid native command log receipt');
+  let previous=-1;for(const chunk of value.chunks){if(!chunk||!Number.isSafeInteger(chunk.sequence)||chunk.sequence<=previous||!['stdout','stderr'].includes(chunk.stream)||typeof chunk.text!=='string'||chunk.text.length>4096)throw Error('Invalid native command log chunk');previous=chunk.sequence;}
+  if(!value.available&&(value.chunks.length||value.complete))throw Error('Unavailable native logs cannot claim completion');return clone({available:value.available,chunks:value.chunks,complete:value.complete,truncated:value.truncated});
+}
+function projectRun(run,repositoryUrl){const {buildDirectory,cacheDirectory,scriptDefinitions,sourcePaths,...value}=run;const output=clone(value);output.targetMetadata=pipelineTargetMetadata({config:run.config,repositoryUrl,packagePath:run.packagePath,sourceCommit:run.sourceCommit});for(const command of output.commands){for(const attempt of command.attempts){delete attempt.token;delete attempt.supervisorPid;delete attempt.execution;}}return output;}
+module.exports={createDevicePipelineService,validateRepositoryUrl:repositoryUrl,repositoryIdentity};

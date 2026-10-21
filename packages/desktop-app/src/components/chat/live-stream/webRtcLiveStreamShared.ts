@@ -929,6 +929,9 @@ export type WebRtcInputClipboardMessage = WebRtcInputMessageBase & {
 export type WebRtcInputKeyMessage = WebRtcInputMessageBase & {
   type: 'key';
   key: string;
+  keyEvent?: 'press' | 'down' | 'up';
+  keyHoldId?: string;
+  keyHoldRenew?: true;
   modifiers?: WebRtcInputModifiers;
 };
 

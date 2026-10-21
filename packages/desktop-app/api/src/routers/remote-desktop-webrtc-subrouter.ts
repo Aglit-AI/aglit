@@ -29,6 +29,7 @@ import { emitRemoteDesktopWebRtcRequest } from '../services/core/desktop/remote-
 import { StreamStateRepository } from '../services/live-stream/stream-state-repository';
 import { RemoteSessionService } from '../services/remote/remote-session-service';
 import { isAuthorizedRemoteDesktopInputTarget } from './remote-desktop-webrtc-input-target';
+import { getMacWebRtcAppInputCapabilities } from '../services/core/desktop/macos-webrtc-input-worker';
 
 export interface RemoteDesktopWebRtcSubrouterOptions {
   securityMiddleware: RequestHandler | RequestHandler[];
@@ -516,7 +517,26 @@ export const parseWebRtcInputMessage = (body: unknown): WebRtcInputMessage | nul
             ...telemetry,
           }
         : null;
-    case 'key':
+    case 'key': {
+      const held = record.keyEvent === 'down' || record.keyEvent === 'up' || record.keyHoldId !== undefined || record.keyHoldRenew !== undefined;
+      if (held) {
+        const fields = ['type', 'target', 'key', 'keyEvent', 'keyHoldId', 'keyHoldRenew', 'modifiers', 'repeat', 'seq', 'sentAt', 'clientSentAtEpochMs', 'inputDebugId', 'agentId'];
+        const targetFields = ['streamType', 'appId', 'windowId', 'chatSessionId', 'streamId', 'webrtcSessionId', 'deviceId'];
+        if (target.streamType !== 'app' || Object.keys(record).some(field => !fields.includes(field)) ||
+            Object.keys(record.target as object).some(field => !targetFields.includes(field)) ||
+            typeof record.key !== 'string' || !/^[a-z0-9]{1,24}$/i.test(record.key) ||
+            typeof record.keyHoldId !== 'string' || !/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i.test(record.keyHoldId) ||
+            !['down', 'up'].includes(String(record.keyEvent)) || record.repeat !== undefined && record.repeat !== 1 ||
+            record.keyHoldRenew !== undefined && (record.keyHoldRenew !== true || record.keyEvent !== 'down') ||
+            record.modifiers !== undefined && (!record.modifiers || typeof record.modifiers !== 'object' || Array.isArray(record.modifiers) ||
+              Object.entries(record.modifiers).some(([key, value]) => !['shift', 'control', 'option', 'command'].includes(key) || typeof value !== 'boolean')) ||
+            JSON.stringify(record).length > 4096) return null;
+        return { type: 'key', target, key: record.key, keyEvent: record.keyEvent as 'down' | 'up',
+          keyHoldId: record.keyHoldId, ...(record.keyHoldRenew === true ? { keyHoldRenew: true as const } : {}),
+          ...(record.modifiers ? { modifiers: record.modifiers as NonNullable<Extract<WebRtcInputMessage, { type: 'key' }>['modifiers']> } : {}),
+          ...telemetry };
+      }
+      if (record.keyEvent !== undefined && record.keyEvent !== 'press') return null;
       return typeof record.key === 'string' &&
         (record.repeat === undefined ||
           (typeof record.repeat === 'number' &&
@@ -536,6 +556,7 @@ export const parseWebRtcInputMessage = (body: unknown): WebRtcInputMessage | nul
             ...telemetry,
           }
         : null;
+    }
     default:
       return null;
   }
@@ -884,6 +905,13 @@ export function addRemoteDesktopWebRtcRoutes(
           hasEncryptionKey: Boolean(req.encryptionKey),
           iceServers: summarizeRemoteDesktopWebRtcIceServers(iceServers),
         });
+        // Advertise holds only when this packaged native helper confirms expiry
+        // and exact-owner cleanup. Old helpers remain usable for viewing/presses.
+        let appInputCapabilities;
+        if (process.platform === 'darwin' && requestedTarget?.streamType === 'app' && !requestedTarget.registeredDeviceId) {
+          try { appInputCapabilities = await getMacWebRtcAppInputCapabilities(); }
+          catch { console.warn(`[${logPrefix}] Native app held-key capability is unavailable`); }
+        }
         const webrtc = getRemoteDesktopWebRtcService();
         const fanout = getCloudflareStreamFanout(requestedTarget);
         const hostTarget = fanout
@@ -987,6 +1015,7 @@ export function addRemoteDesktopWebRtcRoutes(
           iceServers: sessionIceServers,
           createdAt: session.createdAt,
           hostReady,
+          ...(appInputCapabilities ? { appInputCapabilities } : {}),
           ...(fanout ? { fanout } : {}),
         });
       } catch (error: any) {

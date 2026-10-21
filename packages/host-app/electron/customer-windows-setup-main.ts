@@ -17,7 +17,7 @@ import {installedCustomerWindowsGuestBaseline} from './customer-windows-guest-ba
 import {parseCustomerWindowsConfiguredAgent} from '../../host-setup-shared/src/contracts/customer-windows-configured-agent';
 const acceptanceContract=require('../../host-setup-shared/src/contracts/customer-download-native-acceptance.cjs');
 
-const actions = ['read-resources', 'save-resources', 'stop-for-resources', 'state', 'save', 'detect-accounts', 'prepare-windows', 'install-vm-engine',
+const actions = ['read-vm-control', 'start-vm', 'restart-vm', 'read-resources', 'save-resources', 'stop-for-resources', 'state', 'save', 'detect-accounts', 'prepare-windows', 'install-vm-engine',
   'open-windows-download', 'create-vm', 'open-vm-setup', 'enroll-windows-vm', 'activate-vm', 'stop-vm', 'open-devices', 'check-native-setup'] as const;
 
 /** OS-owned Windows setup, exposed only to the app's fixed first-party main frame. */
@@ -60,6 +60,9 @@ export function mountCustomerWindowsFirstPartySetup(deps: {
   });
   setup = createCustomerWindowsSetup({
     profile: app.getPath('userData'), assertRuntime, protectedStorage: safeStorage, accounts,
+    assertControlActive: () => { assertRuntime(); if (deps.active?.() === false) throw Error('Original Host VM control is inactive'); },
+    connectGuest: async connection => { assertRuntime(); await deps.onGuestReady?.(await connection.openProductUi()); },
+    disconnectGuest: async () => { assertRuntime(); await deps.onGuestDisconnected?.(); },
     prepareGuest: async (connection, signal) => {
       const draft = await choices.readReady();
       assertWindow();
@@ -151,6 +154,12 @@ export function mountCustomerWindowsFirstPartySetup(deps: {
     if (fields.action === 'save') parseCustomerLocalDraft(fields.input);
     if (fields.action === 'save-resources') parseCustomerVmResources(fields.input, customerVmResourceLimits(os.cpus().length, os.totalmem()));
     if (fields.action === 'read-resources') { const state = await setup.readResources(); assertWindow(); return state; }
+    if (fields.action === 'read-vm-control') { const state = await setup.vmControls.state(); assertWindow(); return state; }
+    if (fields.action === 'start-vm' || fields.action === 'restart-vm') {
+      validationEpoch++; nativeValidation = undefined; validationVmId = undefined;
+      await setup.vmControls.execute(fields.action === 'start-vm' ? 'start' : 'restart');
+      assertWindow(); return setup.vmControls.state();
+    }
     if (fields.action === 'save-resources') { const state = await setup.saveResources(fields.input); assertWindow(); return state; }
     if (fields.action === 'stop-for-resources') { const state = await setup.stopForResources(deps.onGuestDisconnected); assertWindow(); return state; }
     if (fields.action === 'state') {
@@ -197,7 +206,13 @@ export function mountCustomerWindowsFirstPartySetup(deps: {
       if(deps.onGuestReady&&['installed','ready'].includes(state.vm.configuration?.state??''))await deps.onGuestReady(await(await setup.getConnection()).openProductUi());
       return result;
     }
-    if (fields.action === 'stop-vm') { validationEpoch++; nativeValidation = undefined; validationVmId = undefined; await deps.onGuestDisconnected?.(); return setup.stopVm(); }
+    if (fields.action === 'stop-vm') {
+      validationEpoch++; nativeValidation = undefined; validationVmId = undefined;
+      const state = await setup.getState();
+      if (state.vm.state === 'enrolled' && ['installed', 'ready'].includes(state.vm.configuration?.state ?? ''))
+        return setup.vmControls.execute('stop');
+      await deps.onGuestDisconnected?.(); return setup.stopVm();
+    }
     throw new Error('Windows setup step unavailable');
   });
   const readDownloadObservation = async (since:number,producerSourceCommit:string,viewer?:object) => {
@@ -215,7 +230,7 @@ export function mountCustomerWindowsFirstPartySetup(deps: {
   };
   const dispose = () => { closed = true; setup.cancel(); ipcMain.removeHandler('customer-first-party-setup'); };
   app.once('will-quit', dispose);
-  return { platform: 'windows' as const, dispose,
+  return { platform: 'windows' as const, vmControls: setup.vmControls, dispose,
     verifyPublicRelease:async(data:{selector:CustomerPublicReleaseCheck;requestId:string;buildFingerprint?:string;observe?:true})=>{
       assertRuntime();assertNoQualificationOwner();const state=await setup.getState(),draft=await choices.read();
       if(state.vm.runtime?.state!=='ready'||!state.vm.configuration?.agentId||!draft)throw Error('Original configured Windows guest required');

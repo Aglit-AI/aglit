@@ -1,0 +1,55 @@
+'use strict';
+const requestId = value => typeof value === 'string' && /^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/.test(value);
+const conflict = message => Object.assign(Error(message), {code:'PIPELINE_CONFLICT'});
+
+// Only the service's serialized mutation boundary calls these controls.
+// A retry keeps the frozen run and never replays an attempt without closure.
+function createPipelineControls({pipeline,getRunRecord,reconcile,saveRun,save,safePublicPipeline,publicRun,now}) {
+  return {
+    requestRun(id,input={}) {
+      if (!input || Object.keys(input).some(key=>!['requestedBy','sourceCommit','requestId','expectedRunId'].includes(key))) throw Error('Invalid pipeline run request');
+      const value=pipeline(id);
+      if (value.status==='configuration-error') throw conflict('Fix the pipeline configuration before requesting a run');
+      if (input.requestId!==undefined && !requestId(input.requestId)) throw Error('Invalid pipeline request identifier');
+      const sourceCommit=input.sourceCommit??value.sourceCommit;
+      const retained=value.controlReceipts?.find(item=>item.requestId===input.requestId);
+      if (retained) {
+        if (retained.sourceCommit!==sourceCommit || retained.expectedRunId!==input.expectedRunId) throw conflict('Pipeline request identifier already has a different binding');
+        return safePublicPipeline(value);
+      }
+      if (sourceCommit!==value.sourceCommit) throw conflict('Pipeline source changed; refresh before requesting a run');
+      if (Object.hasOwn(input,'expectedRunId') && input.expectedRunId!==(value.activeRunId||value.lastRunId||null)) throw conflict('Pipeline run changed; refresh before requesting a run');
+      value.pendingSourceCommit=sourceCommit;value.requestedAt=now();
+      if (input.requestId) {
+        value.lastRequestId=input.requestId;
+        value.controlReceipts=[...(value.controlReceipts||[]),{requestId:input.requestId,sourceCommit,expectedRunId:input.expectedRunId,requestedAt:value.requestedAt}].slice(-16);
+      }
+      save();return safePublicPipeline(value);
+    },
+    setGate(id,stageId,enabled,expectedRevision) {
+      const value=pipeline(id),revision=value.gateRevision??0;
+      if(typeof enabled!=='boolean'||!value.nodes.some(node=>node.key===stageId))throw Error('Invalid pipeline stage gate');
+      if(!Number.isSafeInteger(revision)||revision<0||revision===Number.MAX_SAFE_INTEGER)throw conflict('Pipeline control revision is unavailable');
+      if(expectedRevision!==undefined&&expectedRevision!==revision)throw conflict('Pipeline progression changed; refresh before changing it');
+      value.gates[stageId]=enabled;value.gateRevision=revision+1;save();return safePublicPipeline(value);
+    },
+    async retryCommand(id,runId,commandId,attemptId) {
+      const value=pipeline(id),run=getRunRecord(id,runId);
+      if(run.imported||run.historicalOnly)throw conflict('Historical runs are preserved; start a new build instead');
+      if(value.activeRunId&&value.activeRunId!==runId||!value.activeRunId&&value.lastRunId!==runId)throw conflict('Pipeline run changed; refresh before retrying');
+      await reconcile(run);
+      const command=run.commands.find(item=>item.id===commandId),node=run.nodes.find(item=>item.key===commandId),attempt=command?.attempts.at(-1);
+      if(!node||!attempt||attempt.id!==attemptId)throw conflict('Pipeline attempt changed; refresh before retrying');
+      if(command.status==='pending'&&value.activeRunId===runId)return publicRun(run);
+      if(!['failed','interrupted'].includes(command.status)||attempt.closureConfirmed!==true||attempt.historicalOnly)throw conflict('Original attempt must have confirmed closure before retrying');
+      command.status='pending';
+      for(const key of ['retryAt','reason','waitReason','capacityRetryAt'])delete command[key];
+      const descendants=new Set([node.key]);let changed=true;
+      while(changed){changed=false;for(const item of run.nodes)if(!descendants.has(item.key)&&item.needs.some(key=>descendants.has(key))){descendants.add(item.key);changed=true;}}
+      for(const item of run.commands)if(descendants.has(item.id)&&item.status==='skipped'&&item.reason==='Dependency did not succeed'){item.status='pending';delete item.reason;}
+      run.status='running';delete run.completedAt;value.activeRunId=runId;value.status='running';
+      saveRun(run);save();return publicRun(run);
+    },
+  };
+}
+module.exports={createPipelineControls};

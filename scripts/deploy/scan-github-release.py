@@ -112,6 +112,8 @@ OWNED_SOURCE_PATHS = (
     'packages/types/src/i18n/translations/en.ts',
     'packages/types/src/social-links.ts',
     'packages/public-api/src/worker/team-access-catalog-shared.ts',
+    'packages/pipeline-app/src/pipeline-controller-manifest.cjs',
+    'packages/pipeline-app/src/pipeline-controller-source.cjs',
 ) + public_renderer.SOURCE_PATHS + public_sdk.SOURCE_PATHS + public_dotnet.SOURCE_PATHS
 SDK_SOURCE_PATHS = ('packages/sdk/LICENSE', 'packages/sdk/package.json')
 
@@ -127,6 +129,49 @@ class Rejected(Exception):
 def need(condition, reason):
     if not condition:
         raise Rejected(reason)
+
+
+def annotate_member_rejection(error, name, length):
+    """Best-effort closed metadata on a final leaf failure, never match data."""
+    try:
+        if (hasattr(error, '_member_rejection') or str(error) not in {key for key, _ in RULES} or
+                type(name) is not str or not 0 < len(name) <= 2048 or
+                type(length) is not int or not 0 <= length <= MAX_FILE):
+            return
+        frame, line, walked = error.__traceback__, 0, 0
+        while frame is not None and walked < 64:
+            if frame.tb_frame.f_code.co_filename == __file__ and frame.tb_frame.f_code.co_name != 'need':
+                line = frame.tb_lineno
+            frame, walked = frame.tb_next, walked + 1
+        if frame is not None or not 0 < line <= 1000000:
+            return
+        error._member_rejection = {
+            'kind': 'aglit-release-member-rejection-v1', 'category': str(error),
+            'memberNameSha256': hashlib.sha256(name.encode('utf-8')).hexdigest(),
+            'memberBytes': length, 'sourceFile': 'scan-github-release.py',
+            'line': line, 'offset': None,
+        }
+    except Exception:
+        pass
+
+
+def print_member_rejection(error):
+    try:
+        row = getattr(error, '_member_rejection', None)
+        if (type(row) is not dict or set(row) != {'kind', 'category', 'memberNameSha256',
+                'memberBytes', 'sourceFile', 'line', 'offset'} or
+                row['kind'] != 'aglit-release-member-rejection-v1' or
+                row['category'] != str(error) or row['category'] not in {key for key, _ in RULES} or
+                type(row['memberNameSha256']) is not str or not re.fullmatch('[a-f0-9]{64}', row['memberNameSha256']) or
+                type(row['memberBytes']) is not int or not 0 <= row['memberBytes'] <= MAX_FILE or
+                row['sourceFile'] != 'scan-github-release.py' or
+                type(row['line']) is not int or not 0 < row['line'] <= 1000000 or row['offset'] is not None):
+            return
+        line = 'Release member rejection: ' + json.dumps(row, separators=(',', ':'))
+        if len(line.encode('utf-8')) + 1 <= 1024:
+            print(line, file=sys.stderr)
+    except Exception:
+        pass
 
 
 def release_source_blob(source, relative, maximum):
@@ -782,6 +827,14 @@ def archive_kind(name, prefix, length):
     return kind
 
 def inspect_entry(name, stream, length, depth, asar_context=None):
+    try:
+        return _inspect_entry(name, stream, length, depth, asar_context)
+    except Rejected as error:
+        annotate_member_rejection(error, name, length)
+        raise
+
+
+def _inspect_entry(name, stream, length, depth, asar_context=None):
     public_path(name)
     if TARGET_PLATFORM == 'win' and asar_context is not None and name == 'Aglit AI.exe':
         return asar_context['windows_electron'].capture(stream, length)
@@ -1292,6 +1345,7 @@ if __name__ == '__main__':
     try:
         main()
     except Rejected as error:
+        print_member_rejection(error)
         print('GitHub release rejected: ' + str(error), file=sys.stderr)
         sys.exit(1)
     except Exception:

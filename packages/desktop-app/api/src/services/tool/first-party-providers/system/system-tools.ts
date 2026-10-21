@@ -1,3 +1,4 @@
+import { requestCustomerHostVmControl } from '../../../user/customer-host-vm-control';
 import { replaceJsonFileDurably } from '../../../agent/native-mcp-durable-json';
 import { MAX_DURABLE_JSON_BYTES } from '../../../agent/native-mcp-durable-json-limits';
 ﻿/**
@@ -6,6 +7,7 @@ import { MAX_DURABLE_JSON_BYTES } from '../../../agent/native-mcp-durable-json-l
  */
 
 import { randomUUID } from 'crypto';
+import { isDeepStrictEqual } from 'node:util';
 import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
@@ -640,6 +642,16 @@ export class SystemToolsProvider {
             ? 'respond_to_user'
             : undefined);
         switch (action) {
+          case 'host_vm_control': {
+            try {
+              const result = await requestCustomerHostVmControl({
+                storage: container.resolve<FileStorageManager>('StorageManager'), chats: this.chatHistoryService, tasks: this.taskService,
+              }, args, context);
+              return { content: [{ type: 'text', text: JSON.stringify(result) }], _meta: { result } };
+            } catch {
+              return this.createErrorResult('Original host VM action is unavailable, held, unsupported, or has an unresolved request. Inspect status before taking further action.', { action: 'host_vm_control' });
+            }
+          }
           case 'speak':
             return this.avatarTool.execute(args, context);
           case 'open_windowed_chats':
@@ -7440,12 +7452,12 @@ export class SystemToolsProvider {
     return sections.join('\n\n').trim();
   }
 
-  private registerWaitingUserReply(
+  private async registerWaitingUserReply(
     action: 'request_clarification' | 'respond_to_user',
     args: Record<string, any>,
     context: ToolExecutionContext,
     displayMessage: string
-  ): PendingApprovalEntry {
+  ): Promise<PendingApprovalEntry> {
     const sessionId = context.sessionId?.trim();
     const agentId = context.agentId?.trim();
     if (!sessionId || !agentId) {
@@ -7476,6 +7488,32 @@ export class SystemToolsProvider {
       manualActions: [],
     };
 
+    if (!/^[A-Za-z0-9][A-Za-z0-9_-]{0,255}$/.test(interactionId)) throw new Error('Invalid clarification identity.');
+    const directory = path.join(sessionPath, 'tool-use');
+    await fs.promises.mkdir(directory, { recursive: true });
+    const names = await fs.promises.readdir(directory);
+    if (names.length > 10_000) throw new Error('Clarification audit directory exceeds its bound.');
+    const matches = names.filter(name => name.endsWith(`_${interactionId}.json`));
+    if (matches.length > 1) throw new Error('Clarification execution record is ambiguous.');
+    const filePath = path.join(directory, matches[0] ??
+      `${pendingEntry.requestedAt.replace(/[:.]/g, '-')}_${interactionId}.json`);
+    await fenceToolUseWrite(filePath, async () => {
+      let original: Record<string, any> = {};
+      if (matches.length) {
+        const stat = await fs.promises.lstat(filePath);
+        if (!stat.isFile() || stat.isSymbolicLink() || stat.size > MAX_DURABLE_JSON_BYTES) throw new Error('Invalid clarification execution record.');
+        original = JSON.parse(await fs.promises.readFile(filePath, 'utf8'));
+        if (original.metadata?.agentId !== agentId || original.request?.toolName !== 'p1_system' ||
+            original.metadata?.completedAt != null ||
+            !isDeepStrictEqual(original.request?.arguments, JSON.parse(JSON.stringify(pendingEntry.arguments)))) {
+          throw new Error('Clarification execution ownership changed.');
+        }
+      }
+      await writeSessionConfigFile(filePath, { ...original,
+        request: { toolName: 'p1_system', arguments: pendingEntry.arguments },
+        response: { status: 'pending_approval', approvalRequired: true },
+        isError: false, metadata: { ...original.metadata, ...pendingEntry } });
+    });
     this.toolApprovalService.registerUserInputRequest(pendingEntry);
     return pendingEntry;
   }
@@ -7751,7 +7789,7 @@ export class SystemToolsProvider {
     setSessionHiddenUntilUserMessage(sessionId, false);
     // Register the durable interaction before publishing the prompt through any channel. A fast
     // user reply must always have an authoritative waiter to resolve.
-    this.registerWaitingUserReply(
+    await this.registerWaitingUserReply(
       'request_clarification',
       args,
       context,

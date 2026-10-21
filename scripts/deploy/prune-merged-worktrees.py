@@ -17,6 +17,10 @@ import json
 import math
 import os
 from pathlib import Path
+import pwd
+import re
+import runpy
+import select
 import signal
 import subprocess
 import sys
@@ -561,10 +565,181 @@ def configured_source_disposition(path):
         return 'configured-source-pin-inventory-unavailable'
 
 
-def inspect(repo, path, entry, *, allowed_roots, min_age_seconds, refs):
+def controller_source(path):
+    """Exact managed NEW-role pool only; build-attempt/cache roots are excluded.
+
+    This protection applies even after an interrupted lock claim. No optional
+    --state-file or absence of Git's locked file can turn it into generic source.
+    """
+    pool = Path(pwd.getpwuid(os.getuid()).pw_dir) / '.aglit-ai/package-cd/state/controllers/generations'
+    return path == pool or pool in path.parents
+
+
+class ControllerSourceGuard:
+    """One original role, current SQLite owner and original Git lock custody.
+
+    The process protocol carries paths over stdin, avoiding self-created native
+    argv references to the candidate. Closing this guard never unlocks Git.
+    """
+    def __init__(self, node, path):
+        self.path = path
+        self.proc = None
+        self.mutex = None
+        self.ready = None
+        self.claimed = False
+        if (not controller_source(path) or node is None or path.name != 'source'
+                or path.parent.parent != Path(pwd.getpwuid(os.getuid()).pw_dir) / '.aglit-ai/package-cd/state/controllers/generations'
+                or not re.fullmatch(r'[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}', path.parent.name)):
+            raise RuntimeError('Original controller source guard unavailable')
+        pool = path.parent.parent.parent
+        source_root = Path(__file__).resolve().parents[2]
+        bundles = Path(pwd.getpwuid(os.getuid()).pw_dir) / '.aglit-ai/maintenance/prune-merged-worktrees'
+        if source_root.parent != bundles or not re.fullmatch('[a-f0-9]{64}', source_root.name):
+            raise RuntimeError('Sealed installed controller collector required')
+        if pool.resolve() != pool or pool.is_symlink():
+            raise RuntimeError('Canonical controller source pool required')
+        lock = pool / 'source-collection.lock'
+        fd = os.open(lock, os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW, 0o600)
+        try:
+            info = os.fstat(fd)
+            if (not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid()
+                    or info.st_nlink != 1 or info.st_mode & 0o077):
+                raise RuntimeError('Original private controller collection mutex required')
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            self.mutex = os.fdopen(fd, 'r+')
+            self.mutex_path, self.mutex_identity = lock, (info.st_dev, info.st_ino)
+        except BaseException:
+            os.close(fd)
+            raise
+        try:
+            invocations = path.parent / 'source-retention/invocations'
+            if invocations.resolve() != invocations or not invocations.is_dir():
+                raise RuntimeError('New original source role required; legacy source retained')
+            names = sorted(os.listdir(invocations))
+            if not 0 < len(names) <= 65536:
+                raise RuntimeError('Bounded original controller invocations required')
+            # Unresolved/unknown later invocation custody is not silently skipped.
+            for name in names:
+                capsule = invocations / name
+                if (not re.fullmatch(r'[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}', name)
+                        or capsule.is_symlink() or capsule.resolve() != capsule
+                        or not (capsule / 'admission.json').is_file()
+                        or not (capsule / 'closing.json').is_file()):
+                    raise RuntimeError('Unresolved controller source invocation retained')
+            helper = Path(__file__).resolve().with_name('package-cd-controller-source-collect.cjs')
+            self.proc = subprocess.Popen([str(node), str(helper)], stdin=subprocess.PIPE,
+                                         stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                                         text=True, cwd=helper.parent, start_new_session=True)
+            # This current owner record is meaningful only while THIS original
+            # flock is held. It cannot convert a stale/unlocked record into an
+            # admission. Write and fsync before the Node child can take SQLite.
+            native = runpy.run_path(str(helper.with_name('package-output-native-custody.py')),
+                                   run_name='readonly_original_collector_owner')
+            lease = {'kind': 'aglit-controller-source-collector-lease-v1', 'version': 1,
+                     'owner': native['occurrence'](os.getpid()), 'collector': native['occurrence'](self.proc.pid),
+                     'sourceRoot': str(source_root), 'sourceHashes': {name: hashlib.sha256((source_root / name).read_bytes()).hexdigest()
+                       for name in ('scripts/deploy/prune-merged-worktrees.py',
+                                    'scripts/deploy/package-cd-controller-source-collect.cjs',
+                                    'scripts/deploy/package-cd-controller-source-retention.cjs')}}
+            self.mutex.seek(0)
+            self.mutex.truncate()
+            self.mutex.write(json.dumps(lease, separators=(',', ':')) + '\n')
+            self.mutex.flush()
+            os.fsync(self.mutex.fileno())
+            self.ready = self.rpc({'request': {'configurationPath': str(Path(pwd.getpwuid(os.getuid()).pw_dir) / '.aglit-ai/package-cd/config.json'),
+                                              'generationId': path.parent.name, 'invocationId': names[0]}}, 'ready')
+            if (self.ready['sourceRoot'] != str(path) or self.ready['capsule'] != str(invocations / names[0])
+                    or self.ready['row']['sourceRoot'] != str(path)):
+                raise RuntimeError('Different original controller source guard returned')
+            self.resuming = (invocations / names[0] / 'intent.json').is_file()
+        except BaseException:
+            self.close()
+            raise
+
+    def mutex_current(self):
+        if self.mutex is None:
+            raise RuntimeError('Original controller mutex absent')
+        held = os.fstat(self.mutex.fileno())
+        named = self.mutex_path.lstat()
+        if ((held.st_dev, held.st_ino) != self.mutex_identity
+                or (named.st_dev, named.st_ino) != self.mutex_identity
+                or named.st_uid != os.getuid() or not stat.S_ISREG(named.st_mode)
+                or named.st_nlink != 1 or named.st_mode & 0o077):
+            raise RuntimeError('Original controller mutex changed')
+
+    def rpc(self, value, expected):
+        self.mutex_current()
+        if self.proc is None or self.proc.poll() is not None:
+            raise RuntimeError('Original source guard process closed')
+        self.proc.stdin.write(json.dumps(value, separators=(',', ':')) + '\n')
+        self.proc.stdin.flush()
+        readable, _, _ = select.select([self.proc.stdout], [], [], 40)
+        if not readable:
+            raise RuntimeError('Original source guard timed out')
+        line = self.proc.stdout.readline(1048577)
+        if not line.endswith('\n') or len(line) > 1048576:
+            raise RuntimeError('Bounded original source response required')
+        result = json.loads(line)
+        if not isinstance(result, dict) or result.get('state') != expected:
+            raise RuntimeError('Original controller source guard deferred')
+        self.mutex_current()
+        return result
+
+    def current(self):
+        self.rpc({'assert': True}, 'unchanged')
+
+    def permits(self, path, entry):
+        if path != self.path or self.ready is None:
+            return False
+        # A newly created lock always wins after our original lock was claimed.
+        if self.claimed or self.resuming:
+            return 'locked' not in entry
+        return entry.get('locked') == 'Persistent Package CD controller generation'
+
+    def claim(self):
+        self.current()
+        source = Path(__file__).resolve().parent
+        core = runpy.run_path(str(source / 'package-cd-controller-source-lock.py'),
+                             run_name='original_controller_lock_custody')
+        native = runpy.run_path(str(source / 'package-output-native-custody.py'),
+                               run_name='readonly_original_controller_native')
+        result = core['claim_original_lock'](self.ready['row'], self.ready['capsule'], native, self.current)
+        if result.get('state') != 'claimed' or result.get('sourceRemovalAuthorized') is not False:
+            raise RuntimeError('Original source lock custody unavailable')
+        self.claimed = True
+
+    def hold_removal(self):
+        self.rpc({'holdRemoval': True}, 'removal-window-held')
+
+    def close(self):
+        if self.proc is not None:
+            try:
+                if self.proc.poll() is None:
+                    self.proc.stdin.close()
+                    self.proc.wait(timeout=40)
+            except (OSError, subprocess.TimeoutExpired):
+                # Only our actual Popen child may be stopped; source remains
+                # under the unconditional canonical role protection on refusal.
+                if self.proc.poll() is None:
+                    self.proc.terminate()
+                    self.proc.wait(timeout=5)
+            finally:
+                for stream in (self.proc.stdout, self.proc.stderr):
+                    if stream:
+                        stream.close()
+                self.proc = None
+        if self.mutex is not None:
+            self.mutex.close()
+            self.mutex = None
+
+
+def inspect(repo, path, entry, *, allowed_roots, min_age_seconds, refs, controller_guard=None):
     # min_age_seconds is accepted for older operational callers; age no longer
     # determines eligibility. Fresh merge, content and activity guards do.
     record = {"path": str(path), "action": "keep"}
+    if controller_source(path) and (controller_guard is None or not controller_guard.permits(path, entry)):
+        record["reason"] = "controller-source-original-guard-required"
+        return record
     if path == repo or (path / ".git").is_dir():
         record["reason"] = "main-checkout"
         return record
@@ -575,7 +750,7 @@ def inspect(repo, path, entry, *, allowed_roots, min_age_seconds, refs):
     if configured:
         record["reason"] = configured
         return record
-    if "locked" in entry:
+    if "locked" in entry and not (controller_guard and controller_guard.permits(path, entry)):
         record["reason"] = "locked-worktree"
         return record
     if not path.is_dir() or path.is_symlink() or path.resolve() != path:
@@ -713,6 +888,25 @@ def save_cursor(path, repo, after):
     os.replace(temporary, path)
 
 
+def capture_retention_disposition(value):
+    """Keep expected live inputs; retry incomplete or failed cleanup passes."""
+    if (not isinstance(value, dict)
+            or value.get("kind") != "aglit-package-cd-capture-dependency-retention-v1"
+            or not isinstance(value.get("rows"), list)):
+        raise ValueError("Unknown capture dependency result")
+    deferred = []
+    for row in value["rows"]:
+        if not isinstance(row, dict) or row.get("state") not in (
+                "retired", "partially-retired", "deferred", "preserved"):
+            raise ValueError("Unknown capture dependency outcome")
+        if (row["state"] in ("partially-retired", "deferred")
+                or row["state"] == "preserved" and row.get("reason") not in (
+                    "selected-input", "package-owner-busy")):
+            deferred.append(str(row.get("reason") or row["state"])[:240])
+    return {"state": "deferred" if deferred else "complete",
+            "deferredCount": len(deferred), "reasons": sorted(set(deferred))[:16]}
+
+
 def main():
     # Darwin background-role inheritance can stall process creation itself,
     # before subprocess timeouts begin. Clear this collector's role before
@@ -734,7 +928,15 @@ def main():
     parser.add_argument("--budget-seconds", type=float, default=30)
     parser.add_argument("--install-launch-agent", action="store_true")
     parser.add_argument("--state-file", type=Path, help="Apply-only persistent fair-scan cursor and exclusive lock")
+    parser.add_argument("--controller-node", type=Path, help="Existing native Node for original new controller-source guards")
+    parser.add_argument("--controller-sources-only", action="store_true",
+                        help="Authenticated pre-admission event: inspect only the canonical managed controller source pool")
+    parser.add_argument("--capture-dependencies", action="store_true",
+                        help="Also inspect bounded original CLOSED capture dependency graphs; source/Git/cache stay")
     args = parser.parse_args()
+    if args.controller_node and (not args.controller_node.is_absolute() or args.controller_node.resolve() != args.controller_node
+            or not args.controller_node.is_file() or args.controller_node.is_symlink()):
+        parser.error("--controller-node must be the original canonical native executable")
     maintenance_deadline = float(os.environ.get("AGLIT_WORKTREE_MAINTENANCE_DEADLINE_MS", "0")) / 1000
     if not math.isfinite(maintenance_deadline) or maintenance_deadline < 0:
         parser.error("Invalid maintenance deadline")
@@ -753,13 +955,17 @@ def main():
         parser.error("--repo must be the main repository root")
     allowed_roots = tuple(root.absolute() for root in args.allowed_root) if args.allowed_root else default_allowed_roots(repo)
     if args.install_launch_agent:
-        install_launch_agent(repo, allowed_roots, preserve_roots=args.allowed_root is None)
+        install_launch_agent(repo, allowed_roots, preserve_roots=args.allowed_root is None,
+                             controller_node=args.controller_node)
         return
     # Enumerate all registrations before any mutation. Unknown rows are retained.
     state_lock, after = (acquire_state(args.state_file, repo) if args.state_file else (None, ""))
+    controller_guard = None
+    capture_deferred = False
     try:
         try:
-            entries = rotate_entries(list(worktrees(repo)), after)
+            entries = rotate_entries([entry for entry in worktrees(repo)
+                                      if not args.controller_sources_only or controller_source(Path(entry["worktree"]))], after)
         except (OSError, RuntimeError, subprocess.TimeoutExpired) as error:
             print(json.dumps({"registrationComplete": False, "removed": 0,
                               "deferredDetail": deferred_detail("git-worktree-list", error, 30)}))
@@ -779,6 +985,25 @@ def main():
             blocker = "native-reference-inventory-unavailable"
             blocker_detail = (error.detail if isinstance(error, ReferenceInventoryUnavailable)
                               else {"stage": "native-inventory", "category": "unavailable"})
+        if args.capture_dependencies and args.apply and not blocker:
+            try:
+                if not args.controller_node:
+                    raise RuntimeError("Original native capture collector Node required")
+                command = [str(args.controller_node), str(Path(__file__).with_name("package-cd-capture-dependencies.cjs")),
+                           "--inside", str(Path(pwd.getpwuid(os.getuid()).pw_dir) / ".aglit-ai/package-cd/config.json")]
+                result = subprocess.run(command, capture_output=True, text=True, timeout=240,
+                                        env={**os.environ, "PYTHONDONTWRITEBYTECODE": "1", "NODE_NO_WARNINGS": "1"})
+                if result.returncode or result.stderr or len(result.stdout) > 4 * 1024 * 1024:
+                    raise RuntimeError("Optional capture dependency pass deferred")
+                value = json.loads(result.stdout)
+                disposition = capture_retention_disposition(value)
+                capture_deferred = disposition["state"] == "deferred"
+                print(json.dumps({"captureDependencyRetention": value,
+                                  "captureDependencyDisposition": disposition}))
+            except (OSError, ValueError, RuntimeError, subprocess.TimeoutExpired) as error:
+                capture_deferred = True
+                print(json.dumps({"captureDependencyRetention": {"state": "preserved", "reason": str(error)[:200]},
+                                  "captureDependencyDisposition": {"state": "deferred", "deferredCount": 1}}))
         # The shared fetch/native preflight must not consume the entire scan budget.
         deadline = time.monotonic() + args.budget_seconds
         records = []
@@ -792,13 +1017,18 @@ def main():
                 reason = reason or "inspection-budget-exhausted"
             if removed_count >= args.max_removals:
                 reason = reason or "per-run-removal-limit"
+            if not reason and controller_source(path):
+                try:
+                    controller_guard = ControllerSourceGuard(args.controller_node, path)
+                except (OSError, ValueError, KeyError, RuntimeError, subprocess.TimeoutExpired):
+                    reason = "controller-source-custody-or-reference-deferred"
             if reason:
                 record = {"path": str(path), "action": "keep", "reason": reason}
                 if blocker_detail:
                     record["deferredDetail"] = blocker_detail
             else:
                 record = inspect(repo, path, entry, allowed_roots=allowed_roots,
-                                 min_age_seconds=0, refs=refs)
+                                 min_age_seconds=0, refs=refs, controller_guard=controller_guard)
             if not reason and record.get("reason") == "live-process-or-open-file":
                 record = inspect_idle_watchman(repo, path, entry, allowed_roots, refs, record,
                                                 args.apply, deadline, maintenance_deadline)
@@ -816,7 +1046,7 @@ def main():
                         if "idleWatchman" in record:
                             current_refs = references_after_idle_watch(current_refs, path, record["idleWatchman"])
                         latest = inspect(repo, path, current, allowed_roots=allowed_roots,
-                                         min_age_seconds=0, refs=current_refs)
+                                         min_age_seconds=0, refs=current_refs, controller_guard=controller_guard)
                     if "idleWatchman" in record:
                         latest["idleWatchman"] = record["idleWatchman"]
                     # Reserve the full 600-second native removal window plus
@@ -829,6 +1059,22 @@ def main():
                         configured = configured_source_disposition(path)
                         if configured:
                             raise RuntimeError(configured)
+                        if controller_guard:
+                            # Claim only the original lock. An exclusive rename
+                            # is not inode-CAS: the core preserves raced bytes.
+                            controller_guard.claim()
+                            current = next((item for item in worktrees(repo) if item['worktree'] == str(path)), None)
+                            expected = {key: value for key, value in entry.items() if key != 'locked'}
+                            if current != expected:
+                                raise RuntimeError('Controller registration changed after original claim')
+                            controller_guard.current()
+                            latest = inspect(repo, path, current, allowed_roots=allowed_roots,
+                                             min_age_seconds=0, refs=runtime_references(), controller_guard=controller_guard)
+                            if latest['action'] != 'would-remove' or latest.get('head') != record.get('head'):
+                                raise RuntimeError('Controller source changed after original claim')
+                            # Keep the original SQLite owner alive for the full
+                            # bounded Git operation, including timeout drain.
+                            controller_guard.hold_removal()
                         record['removalIntent'] = removal_intent(repo, path, current, latest)
                         # Large generated dependency trees exceeded 30 seconds,
                         # leaving a dirty half-removed checkout forever protected.
@@ -844,7 +1090,7 @@ def main():
                         record = latest
                         if record["action"] == "would-remove":
                             record.update(action="keep", reason="head-changed")
-                except (OSError, RuntimeError, subprocess.TimeoutExpired) as error:
+                except (OSError, ValueError, KeyError, RuntimeError, subprocess.TimeoutExpired) as error:
                     record.update(action="keep", reason="removal-deferred", detail=str(error)[:240])
                     if isinstance(error, ReferenceInventoryUnavailable):
                         record["deferredDetail"] = error.detail
@@ -855,22 +1101,27 @@ def main():
                     save_cursor(args.state_file, repo, after)
             records.append(record)
             print(json.dumps(record, sort_keys=True), flush=True)
+            if controller_guard:
+                controller_guard.close()
+                controller_guard = None
         # Never prune unrelated missing registrations or delete recovery branch refs.
         print(json.dumps({"observedAt": time.time(), "registeredCount": len(entries),
                           "representedCount": len(records), "registrationComplete": True,
                           "inspectedCount": inspected_count, "nextAfter": after,
                           "summary": {key: sum(item["action"] == key for item in records)
                                       for key in ("removed", "would-remove", "keep")}}, sort_keys=True))
-        if blocker or window_deferred:
+        if blocker or window_deferred or capture_deferred:
             # A failed shared preflight is deferred work, not a successful pass.
             # launchd retries temporary failures without consuming hourly cadence.
             return 75
     finally:
+        if controller_guard:
+            controller_guard.close()
         if state_lock:
             state_lock.close()
 
 
-def install_launch_agent(repo, allowed_roots, *, preserve_roots=False):
+def install_launch_agent(repo, allowed_roots, *, preserve_roots=False, controller_node=None):
     # Replace this process so installation and the native lease share one owned
     # lifetime; a caller interruption must not orphan a maintenance installer.
     installer = Path(__file__).resolve().with_name("install-worktree-retention.py")
@@ -879,6 +1130,8 @@ def install_launch_agent(repo, allowed_roots, *, preserve_roots=False):
         command.extend(("--allowed-root", str(root)))
     if preserve_roots:
         command.append("--preserve-existing-roots")
+    if controller_node:
+        command.extend(("--controller-node", str(controller_node)))
     os.execv(sys.executable, command)
 
 

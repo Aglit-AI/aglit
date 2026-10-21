@@ -4,11 +4,13 @@ import type { NativeCustomerGuestEnrollment } from './customer-mac-guest-authori
 import { customerGuestSshOptions, shellQuote } from './customer-mac-guest-provisioning';
 import { validateLocalMacGuestOptions } from './local-mac-guest';
 import { customerMacCodexRelease, customerNativePublicAssetsSource } from '../../host-setup-shared/src/contracts/customer-native-public-assets';
+import { blackHoleGuestInstallCommand, type GuestBlackHoleReceipt } from '../../host-setup-shared/src/contracts/guest-blackhole-installer.cjs';
 
 export interface CustomerGuestNativeInstalledReceipt {
   state: 'installed';
   chrome: { version: string; installedByBootstrap: boolean };
   codex: { version: string; installedByBootstrap: boolean };
+  microphoneCable: GuestBlackHoleReceipt;
   runtimeHandoff: 'unverified';
   guidedSteps: readonly string[];
 }
@@ -77,9 +79,10 @@ process.stdin.on('end',()=>{try{
  run('/usr/bin/codesign',['--verify','--deep','--strict','-R','=identifier "com.openai.sky.CUAService" and anchor apple generic and certificate leaf[subject.OU] = "2DC432GLL2"',helper]);
  prepareCustomerNativePublicAssets({profile,resources:path.join(codex.app,'Contents/Resources'),vendorVersion:codex.version});
  const current=readOwner();if(JSON.stringify(current)!==JSON.stringify(owner))throw Error('Native guest enrollment changed');
+ const microphoneCable=JSON.parse(run('/bin/sh',['-c',${JSON.stringify(blackHoleGuestInstallCommand('interactive'))}],180000));
  // No account/profile/config transfer. CODEX_HOME handoff remains unverified.
  run('/usr/bin/open',[codex.app]);
- process.stdout.write(JSON.stringify({state:'installed',chrome:{version:chrome.version,installedByBootstrap:chrome.installedByBootstrap},codex:{version:codex.version,installedByBootstrap:codex.installedByBootstrap}}));
+ process.stdout.write(JSON.stringify({state:'installed',chrome:{version:chrome.version,installedByBootstrap:chrome.installedByBootstrap},codex:{version:codex.version,installedByBootstrap:codex.installedByBootstrap},microphoneCable}));
 }catch(error){if(error?.code==='AGLIT_VENDOR_UPDATE_REQUIRED')process.stdout.write('vendor-update-required');process.exitCode=1}finally{cleanup()}});
 `;
 
@@ -118,9 +121,21 @@ export async function bootstrapCustomerGuestNative(deps: {
       typeof p.version === 'string' && p.version.length > 0 && p.version.length <= 128 &&
       typeof p.installedByBootstrap === 'boolean');
   };
-  if (!result || Object.keys(result).sort().join(',') !== 'chrome,codex,state' || result.state !== 'installed' ||
-      !vendor(result.chrome) || !vendor(result.codex)) throw new Error('Invalid native prerequisite receipt');
+  const cable = result?.microphoneCable;
+  if (!result || Object.keys(result).sort().join(',') !== 'chrome,codex,microphoneCable,state' || result.state !== 'installed' ||
+      !vendor(result.chrome) || !vendor(result.codex) || !cable ||
+      Object.keys(cable).sort().join(',') !== 'installedByBootstrap,restartRequired,state,version' ||
+      !['installed', 'awaiting-administrator'].includes(cable.state) || typeof cable.version !== 'string' ||
+      !/^[0-9.]{1,128}$/.test(cable.version) || typeof cable.installedByBootstrap !== 'boolean' ||
+      typeof cable.restartRequired !== 'boolean') throw new Error('Invalid native prerequisite receipt');
   return { ...result, runtimeHandoff: 'unverified', guidedSteps: [
+    ...(cable.state === 'awaiting-administrator' ? [
+      'Finish the BlackHole 2ch installer inside your mini computer and approve its macOS administrator prompt.',
+    ] : []),
+    ...(cable.restartRequired ? [
+      'Save your work, then restart your mini computer to activate its microphone cable.',
+    ] : []),
+    'For remote calls, choose BlackHole 2ch as the microphone inside your mini computer.',
     'Open Codex inside your mini computer and follow its Computer Use setup.',
     'When asked, allow screen recording and computer control inside your mini computer.',
     'Follow the Chrome extension setup in Codex and allow it to connect to your browser.',

@@ -1,6 +1,22 @@
 import type { components } from '@aglit-ai/types/generated/public-api-types';
 
 export interface GeneratedPublicApiRoutes {
+  '/_sites/context': {
+    input: {};
+    output: {
+  "site": {
+  "name": string;
+  "displayName": string;
+  "description": string;
+  "deviceId": string;
+  "agentId": string;
+};
+  "user": {
+  "email": string;
+};
+  "teamId": string;
+};
+  };
   '/companies/email-access': {
     input: {
   "email": string;
@@ -671,6 +687,10 @@ export interface GeneratedPublicApiRoutes {
 } & components['schemas']['RemoteDesktopRealtimeCloseTracksRequest'];
     output: components['schemas']['RemoteDesktopRealtimeTracksResponse'];
   };
+  '/remote-access/api/pipelines': {
+    input: {};
+    output: components['schemas']['RemotePipelineCatalog'];
+  };
 }
 
 export type GeneratedPublicApiRouteSpec = {
@@ -683,6 +703,14 @@ export type GeneratedPublicApiRouteSpec = {
 };
 
 export const GENERATED_PUBLIC_API_ROUTE_SPECS = {
+  '/_sites/context': {
+    pathTemplate: '/_sites/context',
+    method: 'GET',
+    methods: ["GET"],
+    target: 'root',
+    responseKind: 'json',
+    requestBodyKeys: null,
+  },
   '/companies/email-access': {
     pathTemplate: '/companies/email-access',
     method: 'POST',
@@ -1578,5 +1606,13 @@ export const GENERATED_PUBLIC_API_ROUTE_SPECS = {
     target: 'root',
     responseKind: 'json',
     requestBodyKeys: ["sessionDescription","tracks","force"],
+  },
+  '/remote-access/api/pipelines': {
+    pathTemplate: '/remote-access/api/pipelines',
+    method: 'GET',
+    methods: ["GET"],
+    target: 'root',
+    responseKind: 'json',
+    requestBodyKeys: null,
   },
 } as const satisfies Record<keyof GeneratedPublicApiRoutes, GeneratedPublicApiRouteSpec>;

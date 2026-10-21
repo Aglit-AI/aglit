@@ -1,0 +1,66 @@
+version: 1
+name: Desktop
+cache:
+  directory: ~/.aglit-ai/pipelines/desktop-app
+inputs:
+  - ../../assets/icons
+  - ../../patches
+  - ../../scripts
+  - ../host-app/electron
+  - ../model-proxy-service/src
+  - ../pipeline-app/data/managed-device-registry.json
+  - ../public-api/src/worker
+stages:
+  - parallel:
+      mac:
+        - id: build
+          name: Build
+          command: build
+          runner:
+            platform: darwin
+        - id: canary
+          name: Canary
+          command: deploy:canary
+          metadata:
+            - label: Release repository
+              url: https://github.com/Aglit-AI/desktop-app-release-canary
+          workflows:
+            - id: verify-canary
+              name: Canary verification
+              command: deploy:verify-canary
+        - id: default
+          name: Production
+          command: deploy
+          metadata:
+            - label: Release repository
+              url: https://github.com/Aglit-AI/desktop-app-release
+          workflows:
+            - id: verify-production
+              name: Production verification
+              command: deploy:verify-production
+      windows:
+        - id: build
+          name: Build
+          command: build
+          runner:
+            platform: win32
+        - id: canary
+          name: Canary
+          command: deploy:canary
+          metadata:
+            - label: Release repository
+              url: https://github.com/Aglit-AI/desktop-app-release-canary
+          workflows:
+            - id: verify-canary
+              name: Canary verification
+              command: deploy:verify-canary
+        - id: default
+          name: Production
+          command: deploy
+          metadata:
+            - label: Release repository
+              url: https://github.com/Aglit-AI/desktop-app-release
+          workflows:
+            - id: verify-production
+              name: Production verification
+              command: deploy:verify-production

@@ -65,7 +65,8 @@ function publicBuildIdentity(built,receipt){
 }
 function publicMacHostIdentity(built,receipt){
  const {asset,bytes}=readPublicMacZip(built,receipt,'host-app','read-public-release-host-info.py'),info=JSON.parse(bytes.toString('utf8'));
- need(fields(info.entry,require('./customer-controller-entry.schema.json'))&&info.entry.sourceCommit===receipt.sourceCommit&&info.entry.version===receipt.version&&info.version===receipt.version&&['ai.aglit.desktop','ai.aglit.customer-host'].includes(info.bundleId),'Exact public signed Host source/version required');
+ const entrySchema=require(info.entry?.kind==='aglit-customer-controller-entry-v2'?'./customer-controller-entry-v2.schema.json':'./customer-controller-entry.schema.json');
+ need(fields(info.entry,entrySchema)&&info.entry.hostUpdateProtocol===receipt.hostUpdateProtocol&&info.entry.sourceCommit===receipt.sourceCommit&&info.entry.version===receipt.version&&info.version===receipt.version&&['ai.aglit.desktop','ai.aglit.customer-host'].includes(info.bundleId),'Exact public signed Host source/version required');
  const expected=['Contents/MacOS/Aglit AI','Contents/Resources/app.asar','Contents/Resources/customer-host-entry.json','Contents/Info.plist','Contents/_CodeSignature/CodeResources'];
  need(Array.isArray(info.files)&&info.files.length===5&&JSON.stringify(info.files.map(row=>row.path))===JSON.stringify(expected)&&info.files.every(row=>Object.keys(row).sort().join(',')==='bytes,path,sha256'&&Number.isSafeInteger(row.bytes)&&row.bytes>0&&row.bytes<=1024**3&&/^[a-f0-9]{64}$/.test(row.sha256)),'Exact public Host byte manifest required');
  return Object.freeze({kind:'aglit-public-mac-host-build-v1',sourceCommit:receipt.sourceCommit,version:receipt.version,bundleId:info.bundleId,files:info.files,zipName:asset.name,zipBytes:asset.size,zipSha256:asset.sha256});
@@ -139,6 +140,7 @@ function guestCommand(device,connection,program){
 function windowsHostCommand(device,connection,selector){
  const local=connection?.transport==='windows-host-local';
  need(connection&&(local||connection.transport==='windows-host')&&connection.physicalHost===(device.rolloutHostDns||device.dns)&&/^[A-Za-z0-9][A-Za-z0-9.-]{0,253}$/.test(connection.physicalHost)&&typeof connection.physicalHostSshUser==='string'&&/^[A-Za-z_][A-Za-z0-9._-]{0,63}$/.test(connection.physicalHostSshUser),'Existing original Windows physical-host binding required');
+ if(Object.hasOwn(connection,'authentication'))need(!local&&fields(connection,require('./package-windows-password-host-verification.schema.json')),'Closed original Windows password connection required');
  if(local)need(process.platform==='win32'&&fields(connection,require('./package-windows-local-host-verification.schema.json')),'Closed original local Windows connection required');
  const encoded=Buffer.from(JSON.stringify(selector)).toString('base64url');
  const source=String.raw`$ErrorActionPreference='Stop';$ProgressPreference='SilentlyContinue'
@@ -186,7 +188,7 @@ async function main(argv=process.argv.slice(2)){
  for(const device of devices){
   if(built.platform==='win'){
   const selector={kind:'aglit-public-release-check-v1',package:packageName,channel,sourceCommit:built.source,version:built.version,receiptSha256,deviceId:device.deviceId,deviceFingerprint:device.deviceIdentity.publicKeyFingerprint};
-  let result;try{const command=windowsHostInvocation(device,config.devices?.[device.deviceId],selector);result=JSON.parse(execFileSync(command.file,command.args,{encoding:'utf8',timeout:1320000,maxBuffer:1048576,stdio:['ignore','pipe','pipe']}));}catch{throw Error('Required '+device.deviceName+' native Windows verification failed/unavailable/unresolved; preserve the original Host intent and chat');}
+  let result;try{const connection=config.devices?.[device.deviceId],command=windowsHostInvocation(device,connection,selector);result=JSON.parse(connection.authentication==='maintained-password'?await require('./windows-host-password-transport.cjs').verify({device,connection,selector}):execFileSync(command.file,command.args,{encoding:'utf8',timeout:1320000,maxBuffer:1048576,stdio:['ignore','pipe','pipe']}));}catch{throw Error('Required '+device.deviceName+' native Windows verification failed/unavailable/unresolved; preserve the original Host intent and chat');}
   need(result.kind==='aglit-windows-managed-public-release-proof-v1'&&completeManagedPublicReleaseToolsProof(result.guest,'win32')&&JSON.stringify(result.selector)===JSON.stringify(selector)&&result.guest?.deviceId===selector.deviceId&&result.guest?.deviceFingerprint===selector.deviceFingerprint&&result.guest?.runtime&&result.artifact?.receipt&&JSON.stringify(parseReceipt(result.artifact.receipt))===JSON.stringify(receipt)&&result.host?.pid>1&&/^[a-f0-9]{64}$/.test(result.host.birthDigest),'Actual original Windows/public artifact proof differs');
   const zip=receipt.assets.find(asset=>asset.name.endsWith('.zip')),guestBuild=result.guest.publicBuild;
   need(zip&&result.guest.receiptSha256===receiptSha256&&result.guest.package===packageName&&result.guest.channel===channel&&guestBuild?.zipName===zip.name&&guestBuild.zipBytes===zip.size&&guestBuild.zipSha256===zip.sha256,'Managed tools proof differs from the selected public package');

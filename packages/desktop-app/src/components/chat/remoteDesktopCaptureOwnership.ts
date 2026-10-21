@@ -58,12 +58,14 @@ export async function withOwnedDesktopCaptureTimeout(
 export class DesktopCaptureRegistry {
   readonly entries = new Map<string, SharedDesktopCapture>();
   private readonly pending = new Map<string, Promise<SharedDesktopCapture>>();
+  private readonly retired = new Set<SharedDesktopCapture>();
   private epoch = 0;
 
   private destroy(capture: SharedDesktopCapture): void {
     if (capture.closed) return;
     capture.closed = true;
     if (this.entries.get(capture.key) === capture) this.entries.delete(capture.key);
+    this.retired.delete(capture);
     stop(capture);
   }
 
@@ -71,8 +73,19 @@ export class DesktopCaptureRegistry {
     if (capture.refCount === 0) this.destroy(capture);
   }
 
+  /** Retry unavailable audio without interrupting viewers of its live video. */
+  retire(key: string, mediaStream: MediaStream): void {
+    const capture = this.entries.get(key);
+    // An old track event must not retire a replacement for the same target.
+    if (!capture || capture.mediaStream !== mediaStream) return;
+    this.entries.delete(key);
+    if (capture.refCount === 0) this.destroy(capture);
+    else this.retired.add(capture);
+  }
+
   private lease(capture: SharedDesktopCapture, idle: IdleCapture): DesktopCaptureLease {
-    if (capture.closed || this.entries.get(capture.key) !== capture) {
+    if (capture.closed ||
+        (this.entries.get(capture.key) !== capture && !this.retired.has(capture))) {
       throw new Error('Desktop capture acquisition is no longer current');
     }
     capture.refCount += 1;
@@ -135,5 +148,6 @@ export class DesktopCaptureRegistry {
     this.epoch += 1;
     this.pending.clear();
     for (const capture of this.entries.values()) this.destroy(capture);
+    for (const capture of this.retired) this.destroy(capture);
   }
 }

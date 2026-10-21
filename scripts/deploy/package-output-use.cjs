@@ -32,7 +32,7 @@ const CLOSED_V1=Object.freeze({
  'pipeline-controller-app-input':['ad4e06e08d68a5ecb32f4772602710186c9600d28d9c8e932641a28ef9e7ea50'],
 });
 // Future reviewed helper versions may add exact compatible v2 helper digests.
-const CLOSED_V2_HELPERS=Object.freeze(['43b89c08461f2c7823ee88d333bd997bc2fc42232b9fdde8be9fd6e725a30c0b','5b302f9715249d67c68303f8772f9e0ab7fa8f0bf12634f055192cf0add08e49']);
+const CLOSED_V2_HELPERS=Object.freeze(['43b89c08461f2c7823ee88d333bd997bc2fc42232b9fdde8be9fd6e725a30c0b','5b302f9715249d67c68303f8772f9e0ab7fa8f0bf12634f055192cf0add08e49','90a67a075c44f6e8d149a644e989976fcd9f7c1e1805ba729cfaa1edb0c8418b']);
 const gitCache=new Map();let gitCacheBytes=0;
 const equal=(a,b)=>JSON.stringify(a)===JSON.stringify(b);
 function nativeOwner(v){return v&&Object.keys(v).sort().join(',')==='pgid,pid,ppid,startMicroseconds,startSeconds,uid'&&['pid','ppid','pgid','uid'].every(k=>Number.isSafeInteger(v[k]))&&v.pid>1&&v.ppid>=0&&v.pgid>0&&v.uid===process.getuid()&&/^[1-9]\d{0,19}$/.test(v.startSeconds)&&/^\d{1,6}$/.test(v.startMicroseconds)&&Number(v.startMicroseconds)<1000000;}
@@ -59,7 +59,7 @@ function locate(input){
  return null;
 }
 function sameDirectory(a,b){return ['dev','ino','mode','uid','gid','birthtimeNs'].every(k=>a[k]===b[k]);}
-function lock(capsule){
+function createLock(capsule){
  files.directory(capsule,true);need(UUID.test(path.basename(capsule)),'Original package operation identity required');const directory=path.join(capsule,'.output-admission-lock');
  files.exclusiveDirectory(directory);let fd,owner;
  try{
@@ -80,6 +80,60 @@ function lock(capsule){
   // No stale-lock removal. Any partially recorded original lock is protected.
   throw error;
  }
+}
+// Only abandoned admission metadata is moved. Reader-use records and payloads
+// remain untouched, and a missing terminal reader record continues to protect inputs.
+function admissionOwnerAbsent(owner){
+ need(nativeOwner(owner),'Original admission owner occurrence required');
+ const snapshot=lifecycle.nativeSnapshot();
+ // A reused PID is deliberately deferred too; no live numeric actor is touched.
+ if(snapshot.rows.some(row=>row.pid===owner.pid))throw Object.assign(Error('Original admission owner is live or PID is reused'),{code:'EEXIST'});
+ return snapshot.sha256;
+}
+function recoveryGate(capsule){
+ need(process.platform==='darwin','Native admission recovery required');
+ const file=path.join(capsule,'.output-admission-recovery.lock');files.canonical(file);
+ const fd=fs.openSync(file,fs.constants.O_RDWR|fs.constants.O_CREAT|fs.constants.O_NOFOLLOW,0o600);
+ try{
+  const held=fs.fstatSync(fd,{bigint:true});
+  need(held.isFile()&&held.nlink===1n&&held.uid===BigInt(process.getuid())&&!(held.mode&0o077n)&&held.size===0n&&sameDirectory(held,fs.lstatSync(file,{bigint:true})),'Original private admission recovery gate required');
+  // Darwin flock belongs to this shared open-file description. The short child
+  // exits naturally; this parent retains the kernel lock until fd is closed.
+  try{execFileSync('/usr/bin/python3',['-I','-S','-c','import fcntl,os,stat; s=os.fstat(3); assert stat.S_ISREG(s.st_mode) and s.st_uid==os.getuid() and s.st_nlink==1 and not s.st_flags and not s.st_mode&0o077 and s.st_size==0; fcntl.flock(3, fcntl.LOCK_EX | fcntl.LOCK_NB)'],{stdio:['ignore','ignore','pipe',fd],timeout:5000,maxBuffer:4096});}
+  catch{throw Object.assign(Error('Admission recovery serialization unavailable'),{code:'EEXIST'});}
+  need(sameDirectory(held,fs.fstatSync(fd,{bigint:true}))&&sameDirectory(held,fs.lstatSync(file,{bigint:true})),'Admission recovery gate changed');
+  return ()=>fs.closeSync(fd);
+ }catch(error){fs.closeSync(fd);throw error;}
+}
+function recoverAbandonedLock(capsule){
+ const directory=path.join(capsule,'.output-admission-lock');
+ const first=files.read(path.join(directory,'owner.json'));
+ need(first,'Incomplete admission lock remains protected');const initial=JSON.parse(first.bytes);
+ need(initial&&Object.keys(initial).sort().join(',')==='capsule,createdAt,id,kind,owner,version'&&initial.kind==='aglit-normal-package-admission-lock-v1'&&initial.version===1&&initial.id===path.basename(capsule)&&initial.capsule===capsule&&nativeOwner(initial.owner)&&Number.isFinite(Date.parse(initial.createdAt)),'Unknown admission lock remains protected');
+ admissionOwnerAbsent(initial.owner);const closeGate=recoveryGate(capsule);let held;
+ try{
+  files.directory(directory,true);held=fs.openSync(directory,fs.constants.O_RDONLY|fs.constants.O_NOFOLLOW);const original=fs.fstatSync(held,{bigint:true});
+  need(sameDirectory(original,fs.lstatSync(directory,{bigint:true}))&&equal(fs.readdirSync(directory).sort(),['owner.json']),'Admission lock namespace changed');
+  files.unchanged(path.join(directory,'owner.json'),first);const beforeInventorySha256=admissionOwnerAbsent(initial.owner);
+  const history=path.join(capsule,'admission-lock-recoveries');try{files.exclusiveDirectory(history);}catch(error){if(error.code!=='EEXIST')throw error;files.directory(history,true);}
+  const names=fs.readdirSync(history);need(names.length<96&&names.every(name=>/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}(?:[.](?:intent|complete)[.]json)?$/.test(name)),'Admission recovery history bound or schema changed');
+  const id=crypto.randomUUID(),claimed=path.join(history,id),identity=['dev','ino','mode','uid','gid','birthtimeNs'].map(key=>String(original[key]));
+  const intent={kind:'aglit-normal-package-admission-recovery-v1',version:1,id,capsule,originalDirectory:directory,claimedDirectory:claimed,originalDirectoryIdentity:identity,originalOwnerSha256:first.sha256,originalOwner:initial.owner,beforeNativeInventorySha256:beforeInventorySha256,recoverer:lifecycle.occurrence(process.pid),createdAt:new Date().toISOString(),descendantClosureInferred:false};
+  files.exclusive(path.join(history,id+'.intent.json'),JSON.stringify(intent)+'\n');
+  files.unchanged(path.join(directory,'owner.json'),first);need(sameDirectory(original,fs.fstatSync(held,{bigint:true}))&&sameDirectory(original,fs.lstatSync(directory,{bigint:true})),'Original admission directory changed');admissionOwnerAbsent(initial.owner);
+  // The stable kernel gate serializes all recovery implementations. Legacy
+  // clients cannot remove another owner's lock and can only win a fresh mkdir
+  // after this move; the subsequent ordinary createLock preserves that winner.
+  fs.renameSync(directory,claimed);files.syncDirectory(capsule);files.syncDirectory(history);
+  need(sameDirectory(original,fs.fstatSync(held,{bigint:true}))&&sameDirectory(original,fs.lstatSync(claimed,{bigint:true})),'Claimed original admission directory changed');const moved=files.read(path.join(claimed,'owner.json'));need(moved&&moved.stamp===first.stamp&&moved.bytes.equals(first.bytes),'Claimed original owner changed');
+  const afterNativeInventorySha256=admissionOwnerAbsent(initial.owner);files.exclusive(path.join(history,id+'.complete.json'),JSON.stringify({kind:'aglit-normal-package-admission-recovery-complete-v1',version:1,id,capsule,intentSha256:hash(JSON.stringify(intent)+'\n'),afterNativeInventorySha256,completedAt:new Date().toISOString(),descendantClosureInferred:false,payloadsTouched:false})+'\n');
+  return {id,intent:path.join(history,id+'.intent.json'),complete:path.join(history,id+'.complete.json')};
+ }finally{if(held!==undefined)fs.closeSync(held);closeGate();}
+}
+function lock(capsule){
+ try{return createLock(capsule);}catch(error){if(error.code!=='EEXIST')throw error;}
+ const recovery=recoverAbandonedLock(capsule),admission=createLock(capsule);
+ return Object.assign(admission,{abandonedLockRecovery:recovery});
 }
 async function waitLock(capsule,waitMs=10000){
  const deadline=Date.now()+waitMs;

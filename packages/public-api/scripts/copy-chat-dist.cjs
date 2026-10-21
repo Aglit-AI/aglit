@@ -19,6 +19,7 @@ const { spawnSync } = require('child_process');
 const {
   rewriteRootServedRemoteAccessHtml,
 } = require('./remote-access-html-rewrite.cjs');
+const { prepareSiteAssets } = require('./prepare-site-assets.cjs');
 
 const args = new Set(process.argv.slice(2));
 const repoRoot = path.resolve(__dirname, '../../..');
@@ -480,6 +481,8 @@ if (!reuseExistingChatDist) {
 }
 
 const activeOutputDir = reuseExistingChatDist ? targetDir : stagingDir;
+// Always prepare the current trusted browser shell, including reused chat bundles.
+prepareSiteAssets(activeOutputDir);
 // Directly served public assets retain the Worker's response security headers.
 copyFileSync(path.join(__dirname, '../static-asset-headers'), path.join(activeOutputDir, '_headers'));
 copyFileSync(path.join(__dirname, '../static-asset-redirects'), path.join(activeOutputDir, '_redirects'));

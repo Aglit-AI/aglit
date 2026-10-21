@@ -6,7 +6,7 @@ import type { SessionPausedAction, ToolPresentation } from '@aglit-ai/types';
 import { inject, singleton } from 'tsyringe';
 import { setSessionPendingApproval, wasSessionFinalized } from '../chat/chat-orchestrator-service';
 import { resolveSessionPath } from '../chat/session-path-resolver';
-import { findOriginalApprovalRecord } from './original-approval-record';
+import { findOriginalApprovalRecord, isDeliveredClarificationRecord } from './original-approval-record';
 import { readRecentSessionTimelineEntries } from '../chat/session-timeline-log';
 import { FileStorageManager } from '../core/file-storage-manager';
 import { inspectDurableRecoveryApprovals, inspectRecoverySession, type NativeMcpRecoveryGate } from './native-mcp-recovery-gate';
@@ -604,7 +604,12 @@ export class PausedToolService {
       } catch {
         throw new Error('Manager decision requires the original approval execution record.');
       }
-      const original = findOriginalApprovalRecord(entry, canonicalSessionPath);
+      const pending = this.pendingApprovals.get(entry.id);
+      const recoverDeliveredQuestion = pending?.status === 'pending' && pending.pausedType === 'manual' &&
+        pending.agentId === entry.agentId && pending.sessionId === entry.sessionId &&
+        pending.requestedAt === entry.requestedAt && isDeepStrictEqual(pending.arguments, entry.arguments);
+      const original = findOriginalApprovalRecord(entry, canonicalSessionPath) ??
+        (recoverDeliveredQuestion ? findOriginalApprovalRecord(entry, canonicalSessionPath, true) : null);
       if (!original) throw new Error('Manager decision requires the original approval execution record.');
       // Revalidate the original bytes under the existing write fence below. Preserve all
       // existing identity, lifecycle and attribution checks before releasing any waiter.
@@ -653,7 +658,16 @@ export class PausedToolService {
 
     fenceToolUseWriteSync(toolUseFilePath, () => {
     const raw = fs.readFileSync(toolUseFilePath, 'utf8');
-    const parsed = JSON.parse(raw) as Record<string, any>;
+    let parsed = JSON.parse(raw) as Record<string, any>;
+    if (requireRecord && isDeliveredClarificationRecord(entry, parsed)) {
+      // Repair only this delivered manual question under the same write fence
+      // as its real decision. Preserve the original request, result and identity.
+      parsed = { ...parsed, metadata: { ...parsed.metadata, ...entry, status: 'pending' },
+        response: { ...parsed.response, status: 'pending_approval', approvalRequired: true } };
+      delete parsed.metadata.completedAt;
+      delete parsed.metadata.resolvedAt;
+      delete parsed.metadata.decisionActor;
+    }
     if (
       requireRecord &&
       !this.approvalRecordIsPending(entry, parsed)
@@ -1432,6 +1446,11 @@ export class PausedToolService {
         sessionPath,
         requestedAt,
         status: 'pending',
+        // Preserve the original durable waiter across runtime generations. This
+        // prevents an approval reader from replaying its action in a new REPL.
+        ...(metadata && Number.isSafeInteger(metadata.executionOwnerPid) && metadata.executionOwnerPid > 0
+          ? { executionOwnerPid: metadata.executionOwnerPid }
+          : {}),
         ...(typeof metadata?.message === 'string' ? { message: metadata.message } : {}),
         ...(typeof metadata?.approvalRequest === 'string'
           ? { approvalRequest: metadata.approvalRequest }

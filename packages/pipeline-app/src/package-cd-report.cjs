@@ -218,7 +218,7 @@ function parsePipelineRun(value) {
   return value;
 }
 function parsePipelineStepAttempt(value) {
-  requirePipeline(exact(value,['id','runId','stepId','attempt','status','exitCode','signal','startedAt','completedAt','logRef'])&&
+  requirePipeline(closed(value,['id','runId','stepId','attempt','status','exitCode','signal','startedAt','completedAt','logRef','task'])&&['id','runId','stepId','attempt','status','exitCode','signal','startedAt','completedAt','logRef'].every(key=>Object.hasOwn(value,key))&&
     recoveryId.test(value.id||'')&&recoveryId.test(value.runId||'')&&name.test(value.stepId||'')&&Number.isSafeInteger(value.attempt)&&value.attempt>=1&&
     attemptStatuses.includes(value.status)&&(value.exitCode===null||Number.isInteger(value.exitCode)&&value.exitCode>=-2147483648&&value.exitCode<=4294967295)&&
     (value.signal===null||typeof value.signal==='string'&&/^SIG[A-Z0-9]{1,24}$/.test(value.signal))&&pipelineOptionalInstant(value.startedAt)&&pipelineOptionalInstant(value.completedAt)&&
@@ -227,24 +227,48 @@ function parsePipelineStepAttempt(value) {
     !(value.exitCode!==null&&value.signal!==null)&&
     (value.exitCode===null||value.completedAt!==null&&value.status===(value.exitCode===0?'succeeded':'blocked'))&&
     (value.signal===null||value.completedAt!==null&&['blocked','cancelled'].includes(value.status))&&
-    (value.status!=='succeeded'||value.exitCode===0&&value.signal===null&&value.completedAt!==null)&&
+    (value.status!=='succeeded'||(value.task ? value.task.status==='succeeded'&&value.exitCode===null : value.exitCode===0)&&value.signal===null&&value.completedAt!==null)&&
     (!['queued','running','unknown'].includes(value.status)||value.exitCode===null&&value.signal===null)&&
     (value.status!=='running'||value.startedAt!==null&&value.completedAt===null)&&
     (value.status!=='queued'||value.startedAt===null&&value.completedAt===null),'Unverified pipeline command result');
+  if(value.task!==undefined)requirePipeline(exact(value.task,['taskId','runId','sessionId','status'])&&
+    ['taskId','runId','sessionId'].every(key=>typeof value.task[key]==='string'&&/^[A-Za-z0-9_-]{1,128}$/.test(value.task[key]))&&
+    ['queued','running','succeeded','failed','cancelled','unknown'].includes(value.task.status)&&value.exitCode===null&&value.signal===null&&
+    (value.status!=='blocked'||value.task.status==='failed')&&(value.status!=='cancelled'||value.task.status==='cancelled'),'Invalid agent workflow outcome');
   return value;
 }
 function parsePipelineExecution(value) {
-  requirePipeline(exact(value,['run','steps','attempts','attemptsTruncated'])&&typeof value.attemptsTruncated==='boolean'&&Array.isArray(value.steps)&&value.steps.length>=1&&value.steps.length<=17&&
+  requirePipeline(closed(value,['run','steps','attempts','attemptsTruncated','stages','config'])&&['run','steps','attempts','attemptsTruncated'].every(key=>Object.hasOwn(value,key))&&typeof value.attemptsTruncated==='boolean'&&Array.isArray(value.steps)&&value.steps.length>=1&&value.steps.length<=17&&
     Array.isArray(value.attempts)&&value.attempts.length<=128,'Invalid pipeline execution');
   const run=parsePipelineRun(value.run),steps=new Set(),ids=new Set(),numbers=new Set();
   for(const step of value.steps){
-    requirePipeline(closed(step,['id','script','name'])&&Object.hasOwn(step,'id')&&Object.hasOwn(step,'script')&&name.test(step.id||'')&&!steps.has(step.id)&&
-      typeof step.script==='string'&&step.script.length<=4096&&/^[a-z0-9][a-z0-9:-]*$/.test(step.script)&&
+    requirePipeline(closed(step,['id','script','agent','name'])&&Object.hasOwn(step,'id')&&name.test(step.id||'')&&!steps.has(step.id)&&
+      Number(Object.hasOwn(step,'script'))+Number(Object.hasOwn(step,'agent'))===1&&
+      (step.script===undefined||typeof step.script==='string'&&step.script.length<=4096&&/^[a-z0-9][a-z0-9:-]*$/.test(step.script))&&
+      (step.agent===undefined||typeof step.agent==='string'&&step.agent.trim().length>0&&step.agent.length<=16000&&!step.agent.includes('\0'))&&
       (step.name===undefined||typeof step.name==='string'&&step.name.length>=1&&step.name.length<=160),'Invalid pipeline step definition');
     steps.add(step.id);
   }
+  if(value.config!==undefined)requirePipeline(exact(value.config,['file','sourceCommit','sha256','branch'])&&
+    typeof value.config.file==='string'&&value.config.file.length<=1024&&!value.config.file.startsWith('/')&&!value.config.file.split('/').includes('..')&&
+    value.config.file.endsWith('.aglit/pipelines.yaml')&&value.config.sourceCommit===run.sourceCommit&&/^[a-f0-9]{64}$/.test(value.config.sha256||'')&&
+    typeof value.config.branch==='string'&&value.config.branch.length<=512,'Invalid frozen pipeline config');
+  if(value.stages!==undefined){
+    requirePipeline(Array.isArray(value.stages)&&value.stages.length>=1&&value.stages.length<=17,'Invalid persisted pipeline stages');
+    const projected=[];
+    for(const stage of value.stages){
+      requirePipeline(closed(stage,['id','name','command','workflows','url','text'])&&['id','name','command','workflows'].every(key=>Object.hasOwn(stage,key))&&name.test(stage.id||'')&&typeof stage.name==='string'&&stage.name.length>=1&&stage.name.length<=160&&
+        (stage.url===undefined||typeof stage.url==='string'&&stage.url.length<=2048&&/^https:\/\//.test(stage.url))&&(stage.text===undefined||typeof stage.text==='string'&&stage.text.length>=1&&stage.text.length<=2048)&&
+        stage.command?.id===stage.id&&Array.isArray(stage.workflows)&&stage.workflows.length<=16,'Invalid persisted pipeline stage');
+      projected.push(stage.command,...stage.workflows);
+    }
+    requirePipeline(JSON.stringify(projected)===JSON.stringify(value.steps),'Persisted pipeline stage commands differ');
+  }
   for(const item of value.attempts){
     const attempt=parsePipelineStepAttempt(item),number=attempt.stepId+':'+attempt.attempt;
+    const definition=value.steps.find(step=>step.id===attempt.stepId);
+    requirePipeline(definition && (definition.agent===undefined ? attempt.task===undefined :
+      attempt.exitCode===null&&attempt.signal===null&&(!['succeeded','blocked','cancelled'].includes(attempt.status)||attempt.task!==undefined)),'Attempt execution kind differs from its frozen definition');
     requirePipeline(attempt.runId===run.id&&steps.has(attempt.stepId)&&!ids.has(attempt.id)&&!numbers.has(number)&&
       (attempt.startedAt===null||Date.parse(attempt.startedAt)>=Date.parse(run.createdAt)),'Pipeline attempt differs from its run');
     ids.add(attempt.id);numbers.add(number);

@@ -26,7 +26,8 @@ function lifecycleLock(parent) {
   fs.mkdirSync(lock, { mode: 0o700 });
   return () => fs.rmdirSync(lock);
 }
-function registerTooling(config, source = path.resolve(__dirname, '../..'), jobId) {
+function registerTooling(config, source = path.resolve(__dirname, '../..'), jobId, options = {}) {
+  if(!options||typeof options!=='object'||Array.isArray(options)||Object.keys(options).some(k=>!['donor','toolingProfile'].includes(k))||options.donor&&options.toolingProfile||options.donor&&(typeof options.donor.source!=='string'||!path.isAbsolute(options.donor.source)||typeof options.donor.assert!=='function'||!options.donor.audit))throw Error('Original tooling donor binding required');
   const explicitNewSource = arguments.length >= 2 && source !== undefined && source !== path.resolve(__dirname, '../..');
   if (!source.startsWith(path.join(pipelineRoot(config), 'release-tooling') + path.sep)) return () => {};
   const s = snapshot(config, source), unlock = lifecycleLock(s.parent);
@@ -41,9 +42,16 @@ function registerTooling(config, source = path.resolve(__dirname, '../..'), jobI
   // Only original fresh successor preparation owns this unselected checkout.
   // Sharing reads the donor; an installed/retained source is never rewritten.
   if (created && explicitNewSource && jobId && process.platform === 'darwin') {
+    if(options.toolingProfile){
+      const profile=require('./pipeline-build-lane.cjs').assertToolingSourceProfile(source,options.toolingProfile);
+      const file=path.join(s.parent,'fresh-input-sharing.json');
+      fs.writeFileSync(file,JSON.stringify({version:1,state:'not-required',pid:process.pid,source,sha:s.sha,profile,summary:{state:'not-required',expectedFiles:0,inspectedFiles:0,sharedFiles:0,skippedFiles:0,failedFiles:0,uninspectedFiles:0},finishedAt:Date.now()})+'\n',{flag:'wx',mode:0o600});
+    }else{
     const intent = path.join(s.parent, 'fresh-input-sharing.json');
+    options.donor?.assert();
+    if(options.donor){const proof=fs.openSync(path.join(s.parent,'fresh-input-sharing-donor.json'),'wx',0o600);try{fs.writeFileSync(proof,JSON.stringify(options.donor.audit)+'\n');fs.fsyncSync(proof);}finally{fs.closeSync(proof);}}
     const value = { version: 1, state: 'sharing', pid: process.pid, source, sha: s.sha,
-      donor: fs.realpathSync(path.resolve(__dirname, '../..')), lifecycleSha256: crypto.createHash('sha256').update(fs.readFileSync(s.file)).digest('hex'),
+      donor: fs.realpathSync(options.donor?.source||path.resolve(__dirname, '../..')), lifecycleSha256: crypto.createHash('sha256').update(fs.readFileSync(s.file)).digest('hex'),
       sourceInode: fs.statSync(source).ino };
     const fd = fs.openSync(intent, 'wx', 0o600);
     try { fs.writeFileSync(fd, JSON.stringify(value) + '\n'); fs.fsyncSync(fd); } finally { fs.closeSync(fd); }
@@ -51,8 +59,12 @@ function registerTooling(config, source = path.resolve(__dirname, '../..'), jobI
       input: intent + '\n', encoding: 'utf8', timeout: 20000, maxBuffer: 32768,
     });
     if (result.stdout) console.log(result.stdout.trim());
-    write(intent, { ...value, state: result.status === 0 && !result.error ? 'completed' : 'deferred', finishedAt: Date.now() });
-    if (result.error || result.status !== 0) console.error('Fresh tooling input sharing deferred; original source and registration preserved');
+    options.donor?.assert();
+    let summary;try{const v=JSON.parse(result.stdout).freshToolingInputs,keys=['expectedFiles','inspectedFiles','sharedFiles','skippedFiles','failedFiles','uninspectedFiles'];if(v&&Object.keys(v).sort().join(',')===[...keys,'state','sourceBytesPreserved','donorUnmodified'].sort().join(',')&&keys.every(k=>Number.isSafeInteger(v[k])&&v[k]>=0&&v[k]<=7)&&v.expectedFiles===7&&v.inspectedFiles===v.sharedFiles+v.skippedFiles+v.failedFiles&&v.expectedFiles===v.inspectedFiles+v.uninspectedFiles&&v.sourceBytesPreserved===true&&v.donorUnmodified===true&&v.state===(v.sharedFiles===7?'shared':v.sharedFiles?'partial':v.failedFiles||v.uninspectedFiles?'deferred':'skipped'))summary=Object.fromEntries(['state',...keys].map(k=>[k,v[k]]));}catch{}
+    const successfulChild=result.status===0&&!result.error&&!result.signal;
+    write(intent, { ...value, state: successfulChild&&summary?summary.state:'deferred', ...(summary?{summary}:{countsUnknown:true}), finishedAt: Date.now() });
+    if (result.error || result.status !== 0 || !summary || summary.state!=='shared') console.error('Fresh tooling input sharing deferred; original source and registration preserved');
+    }
     snapshot(config, source);
     if (git(source, ['--no-optional-locks', '-c', 'core.fsmonitor=false', 'status', '--porcelain', '--untracked-files=all'])) throw Error('Fresh tooling source changed; preserve it before publication');
   }

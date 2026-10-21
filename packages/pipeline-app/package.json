@@ -10,7 +10,29 @@
     "workspaces.config.json",
     "workspaces",
     "scripts",
-    "dist"
+    "dist",
+    "src/device-pipeline-*.cjs",
+    "src/device-pipeline-*.d.cts",
+    "src/physical-pipeline-*.cjs",
+    "src/physical-pipeline-*.d.cts",
+    "src/pipeline-controller-*.cjs",
+    "src/pipeline-controller-*.d.cts",
+    "src/legacy-pipeline-*.cjs",
+    "src/legacy-pipeline-*.d.cts",
+    "src/original-*-pipeline-*.cjs",
+    "src/original-*-pipeline-*.d.cts",
+    "src/pipeline-config.cjs",
+    "src/pipeline-config.d.cts",
+    "src/package-cd-report.cjs",
+    "src/package-cd-report.d.cts",
+    "src/original-*-launch-context.cjs",
+    "src/original-*-launch-context.d.cts",
+    "src/original-windows-launch-readiness.cjs",
+    "src/original-windows-launch-readiness.d.cts",
+    "src/original-windows-handoff-*.cjs",
+    "src/original-windows-handoff-*.d.cts",
+    "src/original-windows-agle-receipt.cjs",
+    "src/original-windows-agle-receipt.d.cts"
   ],
   "scripts": {
     "build:managed-workspaces": "node scripts/workspaces.cjs build",
@@ -50,7 +72,7 @@
     "workspaces:enterprise:validate:configs": "node --experimental-strip-types workspaces/enterprise/scripts/validate-configs.ts",
     "workspaces:enterprise:reimport:local-dev": "node --experimental-strip-types workspaces/enterprise/scripts/reimport-local-dev.ts",
     "deploy": "node scripts/deploy.cjs",
-    "build:ui": "tsc -p tsconfig.app.json && node -e \"for (const file of ['package-cd-report.cjs', 'package-cd-report.d.cts']) require('node:fs').copyFileSync('src/' + file, 'dist/' + file)\" && node ../../scripts/build/fix-esm-imports.js",
+    "build:ui": "tsc -p tsconfig.app.json && node -e \"for (const file of ['package-cd-report.cjs', 'package-cd-report.d.cts']) require('node:fs').copyFileSync('src/' + file, 'dist/' + file)\" && node scripts/build-remote-browser.cjs && node ../../scripts/build/fix-esm-imports.js",
     "dev:ui": "tsc -p tsconfig.app.json",
     "watch:ui": "tsc -p tsconfig.app.json --watch --preserveWatchOutput",
     "build:assets": "pnpm run build:managed-workspaces && pnpm run build:ui",
@@ -58,7 +80,8 @@
     "cd:watch": "node scripts/package-cd.cjs --watch",
     "cd:plan": "node scripts/package-cd.cjs --plan",
     "cd:status": "node scripts/package-cd.cjs --status",
-    "cd:install": "node scripts/install-package-cd.cjs"
+    "cd:install": "node scripts/install-package-cd.cjs",
+    "pipelines:validate": "node scripts/package-pipeline-config.cjs --validate"
   },
   "exports": {
     "./presets/demo": {
@@ -78,28 +101,144 @@
       "types": "./dist/index.d.ts",
       "import": "./dist/index.js",
       "default": "./dist/index.js"
+    },
+    "./device-service": {
+      "types": "./src/device-pipeline-service.d.cts",
+      "import": "./src/device-pipeline-service.cjs",
+      "require": "./src/device-pipeline-service.cjs"
+    },
+    "./remote-browser": {
+      "types": "./dist/remote-browser-source.d.ts",
+      "import": "./dist/remote-browser-source.js",
+      "default": "./dist/remote-browser-source.js"
+    },
+    "./legacy-custody": {
+      "types": "./src/legacy-pipeline-custody.d.cts",
+      "import": "./src/legacy-pipeline-custody.cjs",
+      "require": "./src/legacy-pipeline-custody.cjs"
+    },
+    "./legacy-remote-evidence": {
+      "types": "./src/legacy-pipeline-remote-evidence.d.cts",
+      "import": "./src/legacy-pipeline-remote-evidence.cjs",
+      "require": "./src/legacy-pipeline-remote-evidence.cjs"
+    },
+    "./controller-supervisor": {
+      "types": "./src/pipeline-controller-supervisor.d.cts",
+      "import": "./src/pipeline-controller-supervisor.cjs",
+      "require": "./src/pipeline-controller-supervisor.cjs"
+    },
+    "./controller-manifest": {
+      "types": "./src/pipeline-controller-manifest.d.cts",
+      "import": "./src/pipeline-controller-manifest.cjs",
+      "require": "./src/pipeline-controller-manifest.cjs"
+    },
+    "./controller-source": {
+      "types": "./src/pipeline-controller-source.d.cts",
+      "import": "./src/pipeline-controller-source.cjs",
+      "require": "./src/pipeline-controller-source.cjs"
+    },
+    "./controller-adoption": {
+      "types": "./src/pipeline-controller-adoption.d.cts",
+      "import": "./src/pipeline-controller-adoption.cjs",
+      "require": "./src/pipeline-controller-adoption.cjs"
+    },
+    "./original-launch-context": {
+      "types": "./src/original-agle-launch-context.d.cts",
+      "import": "./src/original-agle-launch-context.cjs",
+      "require": "./src/original-agle-launch-context.cjs"
+    },
+    "./controller-custody": {
+      "types": "./src/pipeline-controller-custody.d.cts",
+      "import": "./src/pipeline-controller-custody.cjs",
+      "require": "./src/pipeline-controller-custody.cjs"
+    },
+    "./original-windows-readiness": {
+      "types": "./src/original-windows-launch-readiness.d.cts",
+      "import": "./src/original-windows-launch-readiness.cjs",
+      "require": "./src/original-windows-launch-readiness.cjs"
+    },
+    "./original-windows-handoff": {
+      "types": "./src/original-windows-handoff-receipt.d.cts",
+      "import": "./src/original-windows-handoff-receipt.cjs",
+      "require": "./src/original-windows-handoff-receipt.cjs"
+    },
+    "./original-windows-agle-handoff": {
+      "types": "./src/original-windows-agle-receipt.d.cts",
+      "import": "./src/original-windows-agle-receipt.cjs",
+      "require": "./src/original-windows-agle-receipt.cjs"
     }
   },
   "dependencies": {
+    "@aglit-ai/host-setup-shared": "workspace:*",
     "@aglit-ai/root-workspace": "workspace:*",
     "@aglit-ai/types": "workspace:*",
     "@aglit-ai/sdk": "workspace:*",
     "adm-zip": "^0.6.0",
     "fast-xml-parser": "^5.11.2",
     "@aglit-ai/public-api-client": "workspace:*",
-    "@aglit-ai/shared-ui": "workspace:*"
+    "@aglit-ai/shared-ui": "workspace:*",
+    "yaml": "2.8.4"
   },
   "devDependencies": {
     "typescript": "^5.9.3",
     "@types/adm-zip": "^0.5.5",
     "@types/node": "^20.0.0",
-    "chokidar": "^3.5.3"
+    "chokidar": "^3.5.3",
+    "esbuild": "0.28.1"
   },
   "type": "module",
   "typesVersions": {
     "*": {
       "ui": [
         "dist/index.d.ts"
+      ],
+      "presets/demo": [
+        "presets/demo/index.d.ts"
+      ],
+      "workspaces/aglit": [
+        "workspaces/aglit/dist/src/index.d.ts"
+      ],
+      "workspaces/enterprise": [
+        "workspaces/enterprise/dist/src/index.d.ts"
+      ],
+      "device-service": [
+        "src/device-pipeline-service.d.cts"
+      ],
+      "remote-browser": [
+        "dist/remote-browser-source.d.ts"
+      ],
+      "legacy-custody": [
+        "src/legacy-pipeline-custody.d.cts"
+      ],
+      "legacy-remote-evidence": [
+        "src/legacy-pipeline-remote-evidence.d.cts"
+      ],
+      "controller-supervisor": [
+        "src/pipeline-controller-supervisor.d.cts"
+      ],
+      "controller-manifest": [
+        "src/pipeline-controller-manifest.d.cts"
+      ],
+      "controller-source": [
+        "src/pipeline-controller-source.d.cts"
+      ],
+      "controller-adoption": [
+        "src/pipeline-controller-adoption.d.cts"
+      ],
+      "original-launch-context": [
+        "src/original-agle-launch-context.d.cts"
+      ],
+      "controller-custody": [
+        "src/pipeline-controller-custody.d.cts"
+      ],
+      "original-windows-readiness": [
+        "src/original-windows-launch-readiness.d.cts"
+      ],
+      "original-windows-handoff": [
+        "src/original-windows-handoff-receipt.d.cts"
+      ],
+      "original-windows-agle-handoff": [
+        "src/original-windows-agle-receipt.d.cts"
       ]
     }
   },

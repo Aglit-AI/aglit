@@ -238,6 +238,8 @@ for (const pattern of [
   // Published tsd fixture, not the package main (index.js) or type entry (index.d.ts).
   '!**/node_modules/@ffmpeg-installer/ffmpeg/types/index.test-d.ts',
   '!**/node_modules/@aglit-ai/sdk/{model-spi,provider-spi}/typescript/src/**',
+  // Private original-device hosting source is not part of the public SDK/runtime.
+  '!**/node_modules/@aglit-ai/sdk/examples/deliverance-site{,/**}',
   // Build-time generator is published beside runtime scripts, outside src/.
   '!**/node_modules/@aglit-ai/root-workspace/scripts/sync-generated-shared-runtime.ts',
 ]) {
@@ -501,6 +503,48 @@ if (process.platform === 'win32' && process.env.AGLIT_GITHUB_RELEASE === '1' && 
   config.extraResources = resources.extraResources;
   config.beforePack = async context => { resources.verifyInputs(); await before(context); resources.verifyInputs(); };
   config.afterPack = async context => { resources.verifyInputs(); await after(context); resources.verifyCopied(context); resources.verifyInputs(); };
+}
+
+
+// Public ARM64 builds use the same native target closure as the guest archive.
+// These Intel-only inputs are never loaded by the ARM64 runtime. Keep exclusions
+// in the first string set; later file mappings normalize ahead of that set.
+if (process.platform === 'darwin' && process.arch === 'arm64' && process.env.AGLIT_GITHUB_RELEASE === '1' && process.env.AGLIT_GITHUB_RELEASE_PACKAGE === 'desktop-app') {
+  const unusedTargetRoots = [
+    'node_modules/onnxruntime-node/bin/napi-v3/darwin/x64',
+    'node_modules/@qwen-code/qwen-code/vendor/ripgrep/x64-darwin',
+  ];
+  const firstMapping = config.files.findIndex(entry => typeof entry !== 'string');
+  config.files.splice(firstMapping < 0 ? config.files.length : firstMapping, 0,
+    ...unusedTargetRoots.map(root => '!**/' + root + '{,/**}'));
+  // The archive-only config already prepares this exact slice itself.
+  const archiveOnly = /^customer-native-guest-[a-f0-9-]+$/.test(path.basename(config.directories?.output || ''));
+  const fsevents = archiveOnly ? null : require('./scripts/utils/public-mac-arm64-fsevents.cjs').prepare(__dirname);
+  if (fsevents) {
+    const first = config.files.findIndex(entry => typeof entry !== 'string');
+    config.files.splice(first < 0 ? config.files.length : first, 0, '!**/node_modules/fsevents{,/**}');
+    config.files.push(fsevents.mapping);
+    if (config.beforePack !== './scripts/before-pack.js') throw Error('Canonical Mac Desktop input hook required');
+    const before = require('./scripts/before-pack.js');
+    config.beforePack = async context => { fsevents.verify(); await before(context); fsevents.verify(); };
+  }
+  if (config.afterPack !== './scripts/after-pack.js') throw Error('Canonical Mac Desktop packaging hook required');
+  const after = require('./scripts/after-pack.js');
+  config.afterPack = async context => {
+    fsevents?.verify();
+    await after(context);
+    const fs = require('node:fs');
+    const resources = path.join(context.appOutDir, context.packager.appInfo.productFilename + '.app', 'Contents/Resources');
+    const asar = require('@electron/asar');
+    fsevents?.verifyCopied(resources, asar);
+    const entries = asar.listPackage(path.join(resources, 'app.asar'));
+    for (const root of unusedTargetRoots) {
+      if (fs.existsSync(path.join(resources, 'app.asar.unpacked', root)) || entries.some(entry => {
+        const name = entry.replace(/^\/+/, '');
+        return name === root || name.startsWith(root + '/');
+      })) throw Error('Non-target native dependency was packaged');
+    }
+  };
 }
 
 module.exports = config;

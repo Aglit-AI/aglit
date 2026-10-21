@@ -10,21 +10,21 @@ const fail = () => { throw Error('Unproven dependency installation'); };
 const digest = value => createHash('sha256').update(value).digest('hex');
 const ordered = value => Array.isArray(value) ? value.map(ordered) : value && typeof value === 'object' ? Object.fromEntries(Object.keys(value).sort().map(key => [key, ordered(value[key])])) : value;
 const inside = (root, file) => file === root || file.startsWith(root + path.sep);
-function installSnapshot(directory, filter) {
+function installSnapshot(directory, filter, {environment=process.env}={}) {
   try {
     const root = fs.realpathSync(directory), input = createHash('sha256'), metadata = createHash('sha256');
     const json = file => JSON.parse(fs.readFileSync(file, 'utf8'));
     const checked = file => { const resolved = fs.realpathSync(file); if (!inside(root, resolved)) fail(); return resolved; };
     const add = (hash, label, bytes) => hash.update(label + '\0' + bytes.length + '\0').update(bytes);
     const read = (hash, relative) => add(hash, relative, fs.readFileSync(checked(path.join(root, relative))));
-    const execute = (command, args) => execFileSync(command, args, { cwd: root, encoding: 'utf8', timeout: 5000, maxBuffer: 2 * 1024 * 1024, stdio: ['ignore', 'pipe', 'pipe'] }).trim();
-    const pm = nativePackageManager('pnpm'), version = execute(pm.executable, [...pm.args, '--version']);
+    const execute = (command, args) => execFileSync(command, args, { cwd: root, env:environment, encoding: 'utf8', timeout: 5000, maxBuffer: 2 * 1024 * 1024, stdio: ['ignore', 'pipe', 'pipe'] }).trim();
+    const pm = nativePackageManager('pnpm',{env:environment}), version = execute(pm.executable, [...pm.args, '--version']);
     const node = JSON.parse(execute('node', ['-p', 'JSON.stringify({version:process.version,executable:process.execPath,platform:process.platform,arch:process.arch,modules:process.versions.modules})']));
-    const launcher = path.isAbsolute(pm.executable) ? pm.executable : (process.env.PATH || '').split(path.delimiter).map(dir => path.join(dir, pm.executable)).find(file => fs.existsSync(file));
+    const launcher = path.isAbsolute(pm.executable) ? pm.executable : (environment.PATH || '').split(path.delimiter).map(dir => path.join(dir, pm.executable)).find(file => fs.existsSync(file));
     if (!launcher || !/^\d+\.\d+\.\d+$/.test(version) || !node.version || !node.executable || !node.platform || !node.arch || !node.modules) fail();
     const configText = execute(pm.executable, [...pm.args, 'config', 'list', '--json']), config = JSON.parse(configText);
     if (Object.keys(config).some(key => /pnpmfile|hooks/i.test(key))) fail();
-    add(input, 'identity', Buffer.from(JSON.stringify({filter,command:['install','--frozen-lockfile'],platform:process.platform,arch:process.arch,node,runnerNode:process.version,pnpm:version,launcher:fs.realpathSync(launcher),args:pm.args,config:ordered(config),env:Object.fromEntries(Object.entries(process.env).filter(([key]) => /^(npm_config_|PNPM_|AGLIT_)/i.test(key) && key !== 'AGLIT_PACKAGE_CD_SOURCE_COMMIT' || ['CI','NODE_ENV','NODE_OPTIONS'].includes(key)).sort())})));
+    add(input, 'identity', Buffer.from(JSON.stringify({filter,command:['install','--frozen-lockfile'],platform:process.platform,arch:process.arch,node,runnerNode:process.version,pnpm:version,launcher:fs.realpathSync(launcher),args:pm.args,config:ordered(config),env:Object.fromEntries(Object.entries(environment).filter(([key]) => /^(npm_config_|PNPM_|AGLIT_)/i.test(key) && key !== 'AGLIT_PACKAGE_CD_SOURCE_COMMIT' || ['CI','NODE_ENV','NODE_OPTIONS'].includes(key)).sort())})));
     const yaml = createRequire(path.join(root, 'package.json'))('yaml');
     const sourceLock = yaml.parseAllDocuments(fs.readFileSync(path.join(root, 'pnpm-lock.yaml'), 'utf8')).at(-1);
     if (!sourceLock || sourceLock.errors.length) fail();

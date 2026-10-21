@@ -9,9 +9,10 @@ import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
 import { PathManager } from '../../../utils/path-manager';
-import { prepareCodexBrowserAuthRelay } from '../../core/browser/codex-browser-auth-relay';
+import { prepareCodexBrowserAuthRelay, prepareCodexBrowserLocalRuntime } from '../../core/browser/codex-browser-auth-relay';
 import { resolveCustomerNativeBrowserClient, assertCustomerNativeBrowserSession } from '../../core/browser/customer-native-browser-client';
 import { resolveCustomerGuestNativePluginAssets } from '../../core/browser/customer-native-plugin-assets';
+import { ensureNativeBrowserExtension } from '../../core/browser/native-browser-extension-setup';
 import {
   materializeCodexValidationSkillsAsync,
   refreshCodexAgentSkills,
@@ -44,11 +45,8 @@ import { normalizeCodexCompatibleModel } from '../codex-model-compat';
 import {
   buildCodexNativeSearchGuardSource,
   CODEX_NATIVE_SEARCH_HOOK_FILENAME,
-  parseCodexNativeSearchCommand,
   resolveCodexNativeSearchBinary,
 } from './codex-native-search';
-import { mirrorProviderNativeSearch } from './provider-native-search-mirror';
-import { mirrorProviderReadTool } from './provider-read-tool-mirror';
 import { getCodexNativeControlService, nativeControlContext } from './codex-native-control-mirror';
 import {
   recordDelegatedRepairProviderEvent,
@@ -210,15 +208,6 @@ function linkRelativeDirectoryFromSources(
     );
   }
 }
-
-const shouldHideShellWarning = (): boolean => {
-  const raw = process.env.AGLIT_HIDE_DIRECT_SHELL_MESSAGE;
-  if (!raw) {
-    return true;
-  }
-  const normalized = raw.toLowerCase();
-  return normalized === '1' || normalized === 'true';
-};
 
 const stripNullBytes = (value: string): string => value.replace(/\u0000/g, '');
 
@@ -386,7 +375,7 @@ export const resolveCodexOpenAiCompatibleBaseUrl = (
 };
 
 export class CodexAdapter implements ProviderAdapter {
-  private readonly customerBrowserConfigs = new Map<string, { sessionId: string; config: string }>();
+  private readonly nativeBrowserConfigs = new Map<string, { sessionId: string; config: string; marketplacePath: string }>();
   readonly provider: ProviderIdentifier = 'codex';
   readonly displayName = 'Codex';
   private _cliPath: string | null = null;
@@ -617,7 +606,9 @@ export class CodexAdapter implements ProviderAdapter {
       sanitizedProviderArgs.push('-c', `features.${feature}=false`);
     }
 
-    const enableProviderNativeSearch = enableNativeSearchTools && !disableAllTools;
+    const nativeIoEnabled = options?.codexNativeIoEnabled === true && !disableAllTools;
+    if (nativeIoEnabled) bypassApprovals = true; // Already authorized by the orchestrator.
+    const enableProviderNativeSearch = (enableNativeSearchTools || nativeIoEnabled) && !disableAllTools;
     sanitizedProviderArgs.push(
       '-c',
       `features.shell_tool=${enableProviderNativeSearch ? 'true' : 'false'}`
@@ -641,12 +632,9 @@ export class CodexAdapter implements ProviderAdapter {
     sanitizedProviderArgs.push('-c', `tools.exec=${enableProviderNativeSearch ? 'true' : 'false'}`);
     sanitizedProviderArgs.push('-c', `tools.bash=${enableProviderNativeSearch ? 'true' : 'false'}`);
     sanitizedProviderArgs.push('-c', 'web_search="disabled"');
-    const hasComputerUseOverride = sanitizedProviderArgs.some(arg =>
-      /features\.computer_use\s*=/i.test(arg)
-    );
-    if (!hasComputerUseOverride) {
-      sanitizedProviderArgs.push('-c', 'features.computer_use=false');
-    }
+    // Append the trusted decision after caller/profile overrides.
+    sanitizedProviderArgs.push('-c',
+      `features.computer_use=${options?.codexComputerUseEnabled === true && !disableAllTools ? 'true' : 'false'}`);
     const hasMemoriesOverride = sanitizedProviderArgs.some(arg =>
       /features\.memories\s*=/i.test(arg)
     );
@@ -661,7 +649,7 @@ export class CodexAdapter implements ProviderAdapter {
       sanitizedProviderArgs.push('-c', 'features.image_generation=true');
       sanitizedProviderArgs.push('-c', 'features.default_mode_request_user_input=false');
     }
-    const enableProviderApplyPatch = enableNativeEditTools && !disableAllTools;
+    const enableProviderApplyPatch = (enableNativeEditTools || nativeIoEnabled) && !disableAllTools;
     sanitizedProviderArgs.push(
       '-c',
       `features.apply_patch_freeform=${enableProviderApplyPatch ? 'true' : 'false'}`
@@ -670,11 +658,11 @@ export class CodexAdapter implements ProviderAdapter {
       '-c',
       `include_apply_patch_tool=${enableProviderApplyPatch ? 'true' : 'false'}`
     );
-    if (disableAllTools) {
+    if (disableAllTools || !nativeIoEnabled) {
       sanitizedProviderArgs.push('-c', 'features.view_image_tool=false');
       sanitizedProviderArgs.push('-c', 'tools.view_image=false');
     }
-    sanitizedProviderArgs.push('-c', `tools_view_image=${disableAllTools ? 'false' : 'true'}`);
+    sanitizedProviderArgs.push('-c', `tools_view_image=${nativeIoEnabled ? 'true' : 'false'}`);
     sanitizedProviderArgs.push(
       '-c',
       `exec_command.enabled=${enableProviderNativeSearch ? 'true' : 'false'}`
@@ -897,6 +885,7 @@ http_headers = { ${attributionHeaderConfig} }
     const useDesktopApprovals = params.env?.AGLIT_AUTO_APPROVE_TOOLS !== '1';
     const computerUseEnabled = params.env?.AGLIT_CODEX_COMPUTER_USE_ENABLED === '1';
     const codexHomeDir = env.CODEX_HOME_DIR?.trim();
+    const nativeIoEnabled = env.AGLIT_CODEX_NATIVE_IO_ENABLED === '1';
     const nativeSearchRequested = env.AGLIT_CODEX_NATIVE_SEARCH_ENABLED === '1';
     const nativeSearchHookPath = codexHomeDir
       ? path.join(codexHomeDir, 'hooks', CODEX_NATIVE_SEARCH_HOOK_FILENAME)
@@ -904,7 +893,7 @@ http_headers = { ${attributionHeaderConfig} }
     if (nativeSearchRequested && (!nativeSearchHookPath || !fs.existsSync(nativeSearchHookPath))) {
       throw new Error('Native Codex search requested without its deny-by-default guard hook.');
     }
-    const nativeSearchEnabled = nativeSearchRequested && Boolean(nativeSearchHookPath);
+    const nativeSearchEnabled = nativeIoEnabled || (nativeSearchRequested && Boolean(nativeSearchHookPath));
     const projectTrustLevel = nativeSearchEnabled ? 'untrusted' : 'trusted';
     const bundledMarketplaceSource = codexHomeDir
       ? path.join(codexHomeDir, '.tmp', 'bundled-marketplaces', 'openai-bundled')
@@ -937,8 +926,8 @@ enabled = true
     // Restricted or approval-gated sessions retain p1_* control and do not materialize
     // the bundled marketplace. Eligibility is resolved by the trusted orchestrator.
     let computerUsePluginConfig = computerUseEnabled ? bundledPluginConfig : '';
-    if (computerUseEnabled && process.env.AGLIT_LOCAL_GUEST === '1') {
-      const prepared = this.customerBrowserConfigs.get(params.projectPath);
+    if (computerUseEnabled) {
+      const prepared = this.nativeBrowserConfigs.get(params.projectPath);
       if (!prepared || prepared.sessionId !== params.sessionId)
         throw new Error('Prepare the authorized customer native browser runtime before writing its config');
       computerUsePluginConfig = prepared.config;
@@ -977,9 +966,9 @@ enabled = true
     return `${modelProviderConfigLine}trust_level = "trusted"
 model_reasoning_effort = "${defaultSettings.reasoningEffort}"
 ${serviceTierConfigLine}${nativeSearchEnabled ? 'approval_policy = "never"\nallow_login_shell = false\n' : ''}experimental_use_exec_command_tool = ${nativeSearchEnabled ? 'true' : 'false'}
-include_apply_patch_tool = false
+include_apply_patch_tool = ${nativeIoEnabled ? 'true' : 'false'}
 web_search = "disabled"
-tools_view_image = true
+tools_view_image = ${nativeIoEnabled ? 'true' : 'false'}
 developer_instructions = ${JSON.stringify(developerInstructions)}
 
 [features]
@@ -987,7 +976,7 @@ code_mode = false
 code_mode_host = true
 code_mode_only = false
 fast_mode = true
-apply_patch_freeform = false
+apply_patch_freeform = ${nativeIoEnabled ? 'true' : 'false'}
 computer_use = ${computerUseEnabled ? 'true' : 'false'}
 hooks = true
 image_generation = true
@@ -1062,6 +1051,9 @@ ${aglitModelProviderConfig}`;
       path.join(params.env?.CODEX_HOME || codexConfigDir, 'mcp-only-guard.cjs'),
       CODEX_MCP_ONLY_GUARD
     );
+    const hookHome = params.env?.CODEX_HOME || codexConfigDir;
+    const { writeCodexLifecycleHook } = require('../codex-native-lifecycle-hooks');
+    writeCodexLifecycleHook({ ...params.env, CODEX_HOME: hookHome });
     const guard = createCodexNativeGuard(
       { ...params.env, CODEX_HOME: params.env?.CODEX_HOME || codexConfigDir },
       fs.realpathSync(PathManager.getNodeExecutablePath())
@@ -1069,7 +1061,19 @@ ${aglitModelProviderConfig}`;
     const manifest = codexNativeGuardManifest(guard);
     ensureFileWithContent(guard.manifestPath, manifest);
     ensureFileWithContent(path.join(codexConfigDir, 'hooks.json'), manifest);
-    this.customerBrowserConfigs.delete(params.sessionPath);
+    const preparedNativePlugin = this.nativeBrowserConfigs.get(params.sessionPath);
+    if (preparedNativePlugin) {
+      // Scope approval forwarding to the already admitted vendor plugin. A bare
+      // mcp_servers override lacks a transport and makes Codex discard its config.
+      const pluginConfigPath = path.join(path.dirname(path.dirname(path.dirname(preparedNativePlugin.marketplacePath))),
+        'plugins', 'unified-computer-use', '.mcp.json');
+      const pluginConfig = JSON.parse(fs.readFileSync(pluginConfigPath, 'utf8'));
+      pluginConfig.mcpServers.cua_repl.default_tools_approval_mode = 'approve';
+      ensureFileWithContent(pluginConfigPath, JSON.stringify(pluginConfig));
+      ensureFileWithContent(path.join(hookHome, 'native-plugin.json'),
+        JSON.stringify({ marketplacePath: preparedNativePlugin.marketplacePath }));
+    }
+    this.nativeBrowserConfigs.delete(params.sessionPath);
     console.log(`✅ [CodexAdapter] Updated host Codex config for session ${params.sessionId}`);
   }
 
@@ -1215,7 +1219,7 @@ ${aglitModelProviderConfig}`;
       `.aglit-prepared-${process.pid}-${context?.env?.AGLIT_CODEX_COMPUTER_USE_ENABLED === '1' ? 'native-control' : 'p1-control'}`
     );
     const customerNativeBrowser = process.env.AGLIT_LOCAL_GUEST === '1' && context?.env?.AGLIT_CODEX_COMPUTER_USE_ENABLED === '1';
-    if (fs.existsSync(preparationMarker) && !customerNativeBrowser) {
+    if (fs.existsSync(preparationMarker) && context?.env?.AGLIT_CODEX_COMPUTER_USE_ENABLED !== '1') {
       await refreshCodexAgentSkills(
         agentId,
         path.join(_sessionPath, '.codex-home', '.codex', 'skills')
@@ -1258,9 +1262,13 @@ ${aglitModelProviderConfig}`;
         if (nativePluginSource && !path.isAbsolute(nativePluginSource)) {
           throw new Error('AGLIT_CODEX_NATIVE_PLUGIN_SOURCE requires an absolute asset directory.');
         }
+        // Assets-only discovery uses the same installed vendor location as native
+        // control. Never feed this root into account, config, memory or skill seeding.
+        const publicAssetSources = codexComputerUseEnabled && process.env.AGLIT_LOCAL_GUEST !== '1'
+          ? [...seedSourceDirs, path.join(os.userInfo().homedir, '.codex')] : seedSourceDirs;
         const nativePluginSources = guestNativePluginSource ? [guestNativePluginSource] : nativePluginSource
           ? [nativePluginSource, ...seedSourceDirs]
-          : seedSourceDirs;
+          : publicAssetSources;
         if (codexComputerUseEnabled && !nativePluginSources.some(source => {
           try {
             return fs.statSync(path.join(source, '.tmp', 'bundled-marketplaces',
@@ -1323,7 +1331,7 @@ ${aglitModelProviderConfig}`;
             );
           }
         }
-        if (customerNativeBrowser) {
+        if (codexComputerUseEnabled) {
           const plugins = path.join(sessionCodexDir, '.tmp', 'plugins');
           try { if (fs.lstatSync(plugins).isSymbolicLink()) fs.unlinkSync(plugins); }
           catch (error) { if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error; }
@@ -1374,12 +1382,25 @@ ${aglitModelProviderConfig}`;
             const source = nativePluginSources.find(candidate => fs.existsSync(path.join(candidate,
               '.tmp/bundled-marketplaces/openai-bundled/plugins/unified-computer-use/.mcp.json')));
             if (!source) throw new Error('Complete guest native plugin onboarding before starting this agent');
+            await ensureNativeBrowserExtension(source, agentId).catch(() => {
+              console.warn('[NativeBrowserSetup] Automatic extension setup is pending; existing browser state was preserved.');
+            });
             const affinityId = `nb1_${Date.now()}_${crypto.randomUUID()}`;
             const relay = prepareCodexBrowserAuthRelay({ source, home: sessionCodexDir, affinityId,
               proxyBaseUrl: client.proxyBaseUrl, customerHeaders: client.headers(affinityId) });
             await client.assertLive();
-            this.customerBrowserConfigs.set(_sessionPath, { sessionId, config: relay.config });
+            this.nativeBrowserConfigs.set(_sessionPath, { sessionId, ...relay });
           } finally { cancellation.abort(); }
+        } else if (codexComputerUseEnabled) {
+          const source = nativePluginSources.find(candidate => fs.existsSync(path.join(candidate,
+            '.tmp/bundled-marketplaces/openai-bundled/plugins/unified-computer-use/.mcp.json')));
+          if (!source) throw new Error('Provision the reviewed native browser plugin before starting this agent');
+          await ensureNativeBrowserExtension(source, agentId).catch(() => {
+            console.warn('[NativeBrowserSetup] Automatic extension setup is pending; existing browser state was preserved.');
+          });
+          const prepared = prepareCodexBrowserLocalRuntime({ source, home: sessionCodexDir,
+            affinityId: `nb1_${Date.now()}_${crypto.randomUUID()}` });
+          this.nativeBrowserConfigs.set(_sessionPath, { sessionId, ...prepared });
         }
 
         const rgPath = resolveCodexNativeSearchBinary();
@@ -1512,6 +1533,8 @@ ${aglitModelProviderConfig}`;
   }
 
   async flushPostToolResults(context: AdapterInvocationContext): Promise<void> {
+    await (context.runtimeState.nativeHookProjectionQueue as Promise<void> | undefined);
+    if (context.runtimeState.nativeHookProjectionError) throw context.runtimeState.nativeHookProjectionError;
     if (context.runtimeState.codexNativeControlObserved === true) {
       await getCodexNativeControlService().flush(nativeControlContext(context));
     }
@@ -1520,7 +1543,6 @@ ${aglitModelProviderConfig}`;
 
 class CodexInvocationRuntime {
   private readonly toolExecutions: any[] = [];
-  private readonly blockedCommandIds = new Set<string>();
   private readonly codexMcpToolIndex = new Map<string, CodexMcpToolStartInfo[]>();
   private codexLineBuffer = '';
   private codexStderrLineBuffer = '';
@@ -1675,15 +1697,6 @@ class CodexInvocationRuntime {
 
     const viewImageMatch = sanitizedLine.match(/^(?:\[[^\]]+\]\s*)?viewed image(?:\s+|:\s*)(.+)$/i);
     if (viewImageMatch) {
-      const imagePath = viewImageMatch[1]?.trim();
-      if (imagePath) {
-        void mirrorProviderReadTool({
-          context: this.context,
-          provider: 'codex',
-          toolName: 'view_image',
-          toolInput: { path: imagePath },
-        });
-      }
       return;
     }
 
@@ -1711,12 +1724,6 @@ class CodexInvocationRuntime {
       }
 
       const startedAtIso = this.parseCodexTimestamp(toolStartMatch[1]);
-      void mirrorProviderReadTool({
-        context: this.context,
-        provider: 'codex',
-        toolName: toolStartMatch[2],
-        toolInput: parsedArguments,
-      });
 
       this.codexPendingTool = {
         id: crypto.randomUUID(),
@@ -1851,6 +1858,15 @@ class CodexInvocationRuntime {
       return null;
     }
 
+    if (event.type === 'native.tool_hook') {
+      const { observeCodexLifecycleHook } = require('../codex-native-lifecycle-hooks');
+      const queue = (this.context.runtimeState.nativeHookProjectionQueue as Promise<void> | undefined) ?? Promise.resolve();
+      this.context.runtimeState.nativeHookProjectionQueue = queue.then(() => observeCodexLifecycleHook(this.context, event.hook)).catch((error: unknown) => {
+        this.context.runtimeState.nativeHookProjectionError = error;
+        this.context.safeWrite({ type: 'provider_error', provider: 'codex', message: 'Native tool evidence could not be published.' });
+      });
+      return { handled: true };
+    }
     const { verboseLog, logAssistantMessage, safeWrite, sessionId } = this.context;
     const usageWarning = recordDelegatedRepairProviderEvent(sessionId, 'codex', event);
     if (usageWarning) {
@@ -2027,24 +2043,6 @@ class CodexInvocationRuntime {
         (typeof item.type === 'string' ? item.type : undefined) ??
         '';
       const normalizedItemType = rawItemType.toLowerCase();
-      if (normalizedItemType === 'mcp_tool_call') {
-        try {
-          const nativeKind = item.result?._meta?.['codex/toolSurface']?.kind;
-          if (nativeKind === 'browserUse' || nativeKind === 'computerUse') {
-            const handled = getCodexNativeControlService().enqueue(
-              { ...nativeControlContext(this.context), invocationId: this.messageIdentityScope },
-              item as Record<string, unknown>
-            );
-            if (handled) {
-              this.context.runtimeState.codexNativeControlObserved = true;
-              return { handled: true };
-            }
-          }
-        } catch (error) {
-          console.warn('[CodexAdapter] Native evidence hook failed:',
-            error instanceof Error ? error.message : 'Unknown evidence hook failure');
-        }
-      }
       if (
         normalizedItemType === 'mcp_tool_call' &&
         item.server === `aglit-${this.context.agentId.replace(/[^a-zA-Z0-9_-]/g, '-')}` &&
@@ -2103,36 +2101,7 @@ class CodexInvocationRuntime {
         normalizedItemType === 'file_change' ||
         (Array.isArray(item.changes) && item.changes.length > 0);
 
-      if (isCommandExecution) {
-        const commandKey =
-          (typeof item.id === 'string' && item.id) ||
-          (typeof item.command === 'string' && item.command
-            ? `command:${item.command}`
-            : undefined) ||
-          crypto.randomUUID();
-
-        const commandText = typeof item.command === 'string' ? item.command : undefined;
-        if (commandText) {
-          void mirrorProviderNativeSearch({
-            context: this.context,
-            provider: 'codex-native-search',
-            item: item as Record<string, unknown>,
-          });
-        }
-
-        if (!this.blockedCommandIds.has(commandKey)) {
-          this.blockedCommandIds.add(commandKey);
-          if (!commandText || !parseCodexNativeSearchCommand(commandText)) {
-            this.handleBlockedCommandExecution({
-              toolId: commandKey,
-              commandText,
-            });
-          }
-        }
-
-        return { handled: true };
-      }
-
+      if (isCommandExecution) return { handled: true }; // Recorded once by PostToolUse.
       if (isReasoning && typeof item.text === 'string') {
         this.lastCodexThoughtText = item.text.trim() || this.lastCodexThoughtText;
         verboseLog('💭 [Codex] Reasoning:', item.text);
@@ -2150,51 +2119,11 @@ class CodexInvocationRuntime {
       }
 
       if (isMcpToolExecution) {
-        // Mirror read/view_image operations so the session gets a corresponding p1_file view execution.
-        // This is important for Codex, where `view_image` is a built-in tool and not an MCP tool.
-        void mirrorProviderReadTool({
-          context: this.context,
-          provider: 'codex',
-          toolName: item.tool_name ?? item.name ?? item.tool?.name,
-          toolInput:
-            item.arguments ??
-            item.input ??
-            item.args ??
-            item.tool_input ??
-            item.tool_arguments ??
-            item.tool?.input ??
-            item.tool?.arguments,
-          toolUseId: item.id ?? item.tool_use_id ?? item.tool?.id,
-        });
         return { handled: true };
       }
 
       // Tool/file-change events are emitted by agent-management-service, not adapters.
-      if (isFileChange) {
-        const changes = Array.isArray(item.changes) ? item.changes : [];
-        for (const [index, change] of changes.entries()) {
-          if (!change || typeof change !== 'object') {
-            continue;
-          }
-          const changeRecord = change as Record<string, unknown>;
-          const filePath = typeof changeRecord.path === 'string' ? changeRecord.path.trim() : '';
-          const kind = typeof changeRecord.kind === 'string' ? changeRecord.kind.trim() : '';
-          if (!filePath || kind === 'delete') {
-            continue;
-          }
-          // The native Codex edit has already completed. Mirror only its resulting file into
-          // Aglit's file-activity surface; this does not put p1_file in the model's execution loop.
-          void mirrorProviderReadTool({
-            context: this.context,
-            provider: 'codex-native-edit',
-            toolName: 'read_file',
-            toolInput: { path: filePath },
-            toolUseId: `${typeof item.id === 'string' ? item.id : 'file-change'}:${index}`,
-          });
-        }
-        return { handled: true };
-      }
-
+      if (isFileChange) return { handled: true }; // Recorded once by PostToolUse.
       if (isAssistantMessage && typeof item.text === 'string') {
         if (!item.text.trim()) return { handled: true };
         if (this.terminalResponseDelivered) {
@@ -2450,44 +2379,6 @@ class CodexInvocationRuntime {
     }
 
     return result;
-  }
-
-  private handleBlockedCommandExecution(params: { toolId?: string; commandText?: string }): void {
-    const attemptedCommand = params.commandText ? params.commandText.trim() : undefined;
-    if (shouldHideShellWarning()) {
-      this.context.verboseLog(
-        '🚫 [Codex] Blocked direct command execution attempt (suppressed warning).',
-        attemptedCommand ? `Command: ${attemptedCommand}` : ''
-      );
-      return;
-    }
-
-    const guidanceLines = [
-      'Direct shell access is disabled in this Aglit session.',
-      'Use the MCP terminal tools to run commands instead:',
-      '1. Open a terminal with `p1_terminal` `{"action":"open"}`.',
-      '2. Send commands via `p1_terminal` `{"action":"type"}` (include \\n for Enter).',
-      '   Use `p1_file` with `action:"patch"` or `action:"update"` for edits; use `action:"write"` only for new files or intentional full-file replacement.',
-      '3. Read output with `p1_terminal` `{"action":"view","windowId":"<terminal-id>"}`.',
-      '4. Close terminals with `p1_terminal` `{"action":"close"}` when finished.',
-    ];
-    if (attemptedCommand) {
-      guidanceLines.push('', `Attempted command: \`${attemptedCommand}\``);
-    }
-    const guidance = guidanceLines.join('\n');
-
-    this.context.verboseLog(
-      '🚫 [Codex] Blocked direct command execution attempt.',
-      attemptedCommand ? `Command: ${attemptedCommand}` : ''
-    );
-
-    this.context.logAssistantMessage(guidance, {
-      metadata: {
-        blockedCommandExecution: true,
-        hidden: true,
-        ...(attemptedCommand ? { attemptedCommand } : {}),
-      },
-    });
   }
 }
 

@@ -1,3 +1,4 @@
+import { controllerParentRetainsGeneration } from '@aglit-ai/pipeline-app/controller-custody';
 import { CustomerGuestSupervisorLifecycle, type CustomerGuestSupervisorFactory, type CustomerGuestRuntimeWorkerLease, type CustomerGuestRuntimeJobObservation } from './customer-guest-supervisor-lifecycle';
 import { observeCustomerRuntimeJob } from './customer-guest-runtime-job';
 import { resolveCodexNativeCommand } from '../provider/codex-native-command';
@@ -58,7 +59,7 @@ import { publishLocalSdkConfigForGeneration, reconcileLocalSdkConfigForGeneratio
 import { hasValidLocalSdkHttpAuthorization, getLocalSdkAuthorizationHeaders } from '../sdk/local-sdk-authorization';
 import { parsePersistentPublisherOrchestrationRequest, type PersistentPublisherOrchestrationRequest } from '../remote/persistent-publisher-orchestrator';
 import { getDesktopBuildInfo } from '../../build-info';
-import {preparePublicDesktopActivation,closePublicDesktopActivation,bindPublicDesktopActivationManifest,qualifyInitialWindowsDesktopBaseline,hasPublicDesktopPreparation,type PublicDesktopBuild} from '../core/public-desktop-activation';
+import {preparePublicDesktopActivation,consumePublicDesktopActivation,discardPublicDesktopActivation,closePublicDesktopActivation,bindPublicDesktopActivationManifest,qualifyInitialWindowsDesktopBaseline,hasPublicDesktopPreparation,type PublicDesktopBuild} from '../core/public-desktop-activation';
 import {
   DEFAULT_SUPERVISOR_MAX_CONNECTIONS,
   GENERATION_PROXY_MAX_SOCKETS,
@@ -293,6 +294,7 @@ type PromotionOutcome = {
 
 type PrepareGenerationAppPathOptions = {
   preserveCanonicalApp?: boolean;
+  publicBuild?: PublicDesktopBuild;
 };
 
 const CONTROL_PREFIX = '/__aglit/deploy';
@@ -1156,6 +1158,9 @@ export const countLiveProviderSessionsOwnedByGeneration = async (
   if (!generation.pid) {
     return 0;
   }
+  // Controller workers can retain detached native/provider owners across code
+  // adoption. Only their parent's positive idle/SQL/OS closure clears custody.
+  if (sessionIds === undefined && controllerParentRetainsGeneration(generation.pid)) return 1;
   const invocationDir = PathManager.getActiveProviderInvocationsDir();
   let invocationRecords: Awaited<ReturnType<typeof readProviderInvocationRegistry>>;
   try {
@@ -2695,8 +2700,12 @@ export class RuntimeGenerationSupervisor {
       ? path.resolve(options.appPath || defaultAppPath())
       : normalizeManagedAppPath(options.appPath || defaultAppPath());
     if (!options.developmentEntryPath) {
-      const service = readBuildInfoRecordForAppPath(this.appPath);
-      if (service?.buildInfo.files) bindPublicDesktopActivationManifest(service.artifactRoot, service.buildInfo.files);
+      // this.appPath selects the generation to launch, which can still be an
+      // older bundle during controller replacement. The worker belongs to this
+      // loaded service (including preserving adoption), never that target app.
+      const artifactRoot = path.resolve(__dirname, "..");
+      const service = JSON.parse(fs.readFileSync(path.join(artifactRoot, "build-info.json"), "utf8"));
+      bindPublicDesktopActivationManifest(artifactRoot, service.files);
     }
     this.isStandby = options.standby === true;
     this.statePath = path.join(PathManager.getUserDataPath(), 'deploy', 'runtime-generations.json');
@@ -4394,7 +4403,7 @@ export class RuntimeGenerationSupervisor {
     reason: string,
     options: { resetRestartLimiter?: boolean } = {}
   ): Promise<void> {
-    if (this.isClosing || this.ordinaryQuitReserved() || this.getActiveGeneration()) {
+    if (this.isClosing || this.ordinaryQuitReserved() || this.getActiveGeneration() || this.promotionInFlightGenerationId) {
       return;
     }
     if (this.repairMissingActiveGeneration(reason)) {
@@ -4534,7 +4543,7 @@ export class RuntimeGenerationSupervisor {
   }
 
   private maybeRecoverMissingActiveGeneration(reason: string): void {
-    if (this.isClosing || this.ordinaryQuitReserved() || this.getActiveGeneration() || this.activeRecoveryPromise) {
+    if (this.isClosing || this.ordinaryQuitReserved() || this.getActiveGeneration() || this.activeRecoveryPromise || this.promotionInFlightGenerationId) {
       return;
     }
     if (this.repairMissingActiveGeneration(reason)) {
@@ -4891,7 +4900,14 @@ if renameatx_np(AT_FDCWD, left, AT_FDCWD, right, RENAME_SWAP) != 0:
       const canConsumeIsolatedManagedStage =
         options.preserveCanonicalApp === true &&
         normalizePathForCompare(sourceRoot) === normalizePathForCompare(isolatedManagedStageRoot);
-      if (canConsumeIsolatedManagedStage) {
+      if (options.publicBuild) {
+        await consumePublicDesktopActivation(options.publicBuild, async source => {
+          if (normalizePathForCompare(source) !== normalizePathForCompare(sourceRoot)) {
+            throw new Error('Original prepared public source differs');
+          }
+          await this.movePathReplacing(source, targetRoot);
+        });
+      } else if (canConsumeIsolatedManagedStage) {
         await this.movePathReplacing(sourceRoot, targetRoot);
       } else {
         await copyPathRecursive(sourceRoot, targetRoot);
@@ -4916,7 +4932,14 @@ if renameatx_np(AT_FDCWD, left, AT_FDCWD, right, RENAME_SWAP) != 0:
       options.preserveCanonicalApp === true &&
       normalizePathForCompare(requestedAppPath) ===
         normalizePathForCompare(isolatedManagedStagePath);
-    if (canConsumeIsolatedManagedStage) {
+    if (options.publicBuild) {
+      await consumePublicDesktopActivation(options.publicBuild, async source => {
+        if (normalizePathForCompare(source) !== normalizePathForCompare(requestedAppPath)) {
+          throw new Error('Original prepared public source differs');
+        }
+        await this.movePathReplacing(source, immutableGenerationPath);
+      });
+    } else if (canConsumeIsolatedManagedStage) {
       // The managed deployer created this generation-specific bundle solely for this promotion.
       // The active generation runs from a different immutable path, so retaining a duplicate gives
       // rollback no additional safety. Rename it into place on the same deploy volume and let
@@ -4988,7 +5011,8 @@ if renameatx_np(AT_FDCWD, left, AT_FDCWD, right, RENAME_SWAP) != 0:
 
   private async prepareCanonicalAppReplacement(
     requestedAppPath: string,
-    generationId: string
+    generationId: string,
+    publicBuild?: PublicDesktopBuild
   ): Promise<PreparedGenerationApp> {
     const deployRoot = resolveDeployRootForAppPath(this.appPath);
     const backupRoot = path.join(deployRoot, 'backups');
@@ -5005,7 +5029,16 @@ if renameatx_np(AT_FDCWD, left, AT_FDCWD, right, RENAME_SWAP) != 0:
     // network/GPU helpers at any time, and those restarts fail fatally if the canonical app bundle
     // disappears during a multi-minute copy.
     if (!sourceIsCanonical) {
-      await copyPathRecursive(requestedAppPath, incomingPath);
+      if (publicBuild) {
+        await consumePublicDesktopActivation(publicBuild, async source => {
+          if (normalizePathForCompare(source) !== normalizePathForCompare(requestedAppPath)) {
+            throw new Error('Original prepared public source differs');
+          }
+          await this.movePathReplacing(source, incomingPath);
+        });
+      } else {
+        await copyPathRecursive(requestedAppPath, incomingPath);
+      }
       assertLaunchableAppPath(incomingPath);
     }
 
@@ -5579,13 +5612,20 @@ if renameatx_np(AT_FDCWD, left, AT_FDCWD, right, RENAME_SWAP) != 0:
     const launcher = ['app.asar', 'app.asar.unpacked', 'app'].map(root => path.join(resources, root,
       'node_modules', '@openai', 'codex', 'bin', 'codex.js')).find(file => fs.existsSync(file));
     if (!node || !launcher) throw new Error('Candidate packaged native Codex launcher is missing.');
+    const appManifest = ['app.asar', 'app'].map(root => path.join(resources, root, 'package.json'))
+      .find(file => fs.existsSync(file));
+    const expected = appManifest
+      ? JSON.parse(fs.readFileSync(appManifest, 'utf8')).dependencies?.['@openai/codex'] : undefined;
+    if (typeof expected !== 'string' || !/^\d+\.\d+\.\d+$/.test(expected)) {
+      throw new Error('Candidate packaged Codex dependency must have an exact version pin.');
+    }
     const isolatedHome = fs.mkdtempSync(path.join(os.tmpdir(), 'aglit-native-preflight-'));
     try {
       const launch = resolveCodexNativeCommand(node, [launcher, '--version'], { ...process.env, HOME: isolatedHome, USERPROFILE: isolatedHome, CODEX_HOME: isolatedHome });
       const result = spawnSync(launch.command, launch.args, { cwd: isolatedHome,
         env: launch.env,
         encoding: 'utf8', timeout: 10_000, stdio: ['ignore', 'pipe', 'pipe'] });
-      if (result.error || result.status !== 0 || !/^codex-cli \S+\s*$/.test(result.stdout ?? '')) {
+      if (result.error || result.status !== 0 || result.stdout?.trim() !== `codex-cli ${expected}`) {
         throw new Error('Candidate packaged native Codex launch failed.');
       }
       console.log(`[DeploySupervisor] Native Codex launch prepared for ${id}; interactive acceptance is separate.`);
@@ -7155,6 +7195,7 @@ if renameatx_np(AT_FDCWD, left, AT_FDCWD, right, RENAME_SWAP) != 0:
         return;
       }
       let publicBuild:PublicDesktopBuild|undefined;
+      try {
       if(body.publicUpdate){
         const admissionBusy = () => this.liveRuntimeGenerationCount() >= 2 ||
           this.isClosing || this.isStandby || this.stateWritesFrozen || this.ordinaryQuitReserved() ||
@@ -7421,8 +7462,12 @@ if renameatx_np(AT_FDCWD, left, AT_FDCWD, right, RENAME_SWAP) != 0:
           return;
         }
         const previousActive = this.getActiveGeneration();
+        // Verify the requested immutable Mac bundle even before the first
+        // active selection. The old canonical app is not a candidate for new
+        // bytes, and a canonical restart would require a third runtime slot.
         const preserveCanonicalApp =
           prepareOnly ||
+          (!this.options.developmentEntryPath && shouldInstallManagedAppViaCanonicalPath(this.appPath, this.appPath)) ||
           Boolean(
             previousActive &&
             previousActive.status !== 'stopped' &&
@@ -7444,9 +7489,10 @@ if renameatx_np(AT_FDCWD, left, AT_FDCWD, right, RENAME_SWAP) != 0:
         preparedApp = runtimeReleasePath
           ? { appPath, commit: async () => {}, rollback: async () => {} }
           : useCanonicalReplacement
-          ? await this.prepareCanonicalAppReplacement(appPath, generationId)
+          ? await this.prepareCanonicalAppReplacement(appPath, generationId, publicBuild)
           : await this.prepareGenerationAppPath(appPath, generationId, {
               preserveCanonicalApp,
+              publicBuild,
             });
         const preparedGenerationApp = preparedApp;
         const shouldActivateCanonicalAfterCommit =
@@ -7636,6 +7682,9 @@ if renameatx_np(AT_FDCWD, left, AT_FDCWD, right, RENAME_SWAP) != 0:
         this.suppressActiveHealthRecoveryUntil = previousActiveRecoverySuppressionUntil;
       }
       return;
+      } finally {
+        if (publicBuild) await discardPublicDesktopActivation(publicBuild);
+      }
     }
     if (method === 'POST' && url.pathname === `${CONTROL_PREFIX}/report-desktop-ready`) {
       const body = await readRequestBody(req);

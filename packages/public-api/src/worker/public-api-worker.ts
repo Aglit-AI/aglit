@@ -1,3 +1,5 @@
+import { handlePrivateSites, normalizeSitesLoginCookies } from './sites-integration';
+import { isSitesHostname } from './sites-catalog';
 import { teamManagementApp } from './team-management-worker';
 import { isTeamManagementRequest, isTeamManagementPage, authorizeTeamManagementActor } from './team-management-access';
 import { unpackPublicApiHttpConfig } from './public-api-http-config';
@@ -86,6 +88,7 @@ import { authenticateVmRestartRequest } from './vm-restart-auth';
 import { authenticateMusicRequest, createMusicWorker, type MusicEnv } from './music-worker';
 
 interface Env extends DatadogMetricsEnv, DatadogLogsEnv, MusicEnv, PipelineEnv {
+  SITES_STATE?: DurableObjectNamespace;
   VM_RESTART_STATE?: DurableObjectNamespace;
   USER_OPENED_CHATS?: KVNamespace;
   USER_CHAT_STARS?: DurableObjectNamespace;
@@ -515,6 +518,22 @@ const isAllowedCorsOrigin = (origin: string | undefined): origin is string => {
 
 app.use('*', requestKvMiddleware());
 
+// Site authentication precedes CORS, assets, remote fallbacks and all device tunnels.
+app.use('*', async (c, next) => {
+  const url = new URL(c.req.url);
+  if (isSitesHostname(url.hostname)) {
+    if (isStandaloneEmailLoginRequest(url, c.req.method)) {
+      await next();
+      c.res = normalizeSitesLoginCookies(c.res);
+      return;
+    }
+    const response = await handlePrivateSites(c as Context);
+    if (response) return response;
+    return c.json({ error: 'Not found' }, 404);
+  }
+  return next();
+});
+
 // Runner ingress remains private; human routes use verified Allen authentication below.
 app.use('*',async(c,next)=>{
   if(['/api/pipeline/runner','/api/pipeline/runner/connection'].includes(c.req.path)&&!await isPipelineIngress(c.req.raw,c.env)){
@@ -603,6 +622,8 @@ app.use('*', async (c, next) => {
     return result;
   }
   if (isPipelineRequest(url,c.req.path)) {
+    if (url.hostname === 'pipelines.aglit.ai' &&
+        /^\/remote-access\/api\/(?:pipelines(?:\/|$)|auth$)/.test(url.pathname)) return next();
     if (!(url.pathname==='/api/pipeline/runner/connection' && c.req.header('Upgrade')?.toLowerCase()==='websocket')) c.header('Cache-Control', 'private, no-store');
     if (url.pathname === '/pipeline/login' && c.req.method === 'GET') return next();
     // Reuse the existing homepage session handoff; it validates source origin,
@@ -615,7 +636,9 @@ app.use('*', async (c, next) => {
     if (url.pathname.startsWith(packageCdRunnerPrefix)) return authorizePackageCdRunner(c as unknown as Context,next);
     ensureUserManagementAuthServices(c as never);
     const result = await requireAuth(c as never, async () => {
-      const denial = authorizePipelineActor(c as Context);
+      const viewerPage = isPipelinePageRequest(url) || c.req.path === '/pipeline' ||
+        c.req.path === '/pipeline/remote-client.js';
+      const denial = viewerPage ? undefined : authorizePipelineActor(c as Context);
       if (denial) { c.res=denial; return; }
       await next();
     });
@@ -702,6 +725,7 @@ app.all('/remote-access/api/notification-assets/*', async c => {
 app.route('/', teamManagementApp);
 app.route('/', pipelineApp);
 app.use('*', async (c,next) => {
+  if (new URL(c.req.url).hostname === 'pipelines.aglit.ai' && /^\/remote-access\/api\/(?:pipelines(?:\/|$)|auth$)/.test(c.req.path)) return next();
   if (['pipelines.aglit.ai', 'teams.aglit.ai'].includes(new URL(c.req.url).hostname) && !isStandaloneEmailLoginRequest(new URL(c.req.url),c.req.method) && !(c.req.path === '/remote-access/api/session/sync' && c.req.method === 'POST')) return c.json({error:'Not found'},404);
   return next();
 });
@@ -800,6 +824,10 @@ app.route('/api/models', modelsApp);
 validatePublicApiRouteSpecCoverage({
   topLevelRouteKeys: [
     ...PUBLIC_API_ROUTE_SPEC_VALIDATION_CONFIG.topLevelRouteKeys,
+    // Host-scoped routes terminate in the consolidated sites middleware above.
+    'GET /login', 'GET /_sites/auth/start', 'GET /_sites/auth/callback',
+    'POST /_sites/logout', 'GET /_sites/context',
+    'GET /_sites/bootstrap', 'GET /_sites/bootstrap.js', 'GET /_sites/worker.js',
     ...teamManagementApp.routes.filter(route => route.method !== 'ALL').map(route => `${route.method.toUpperCase()} ${route.path}`),
     ...pipelineApp.routes.filter(route => route.method !== 'ALL').map(route => `${route.method.toUpperCase()} ${route.path}`),
   ],
@@ -1251,6 +1279,7 @@ app.onError((err, c) => {
 });
 
 export default app;
+export { SitesState } from './sites-state';
 export { VmRestartState } from './vm-restart-state';
 export { UserChatStarState } from './chat-star-state';
 export { TeamAccessDurableObject as TeamAccessState } from './team-access-durable-object';

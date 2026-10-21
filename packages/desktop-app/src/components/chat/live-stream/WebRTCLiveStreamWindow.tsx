@@ -53,7 +53,10 @@ import {
   useWebRtcLiveStreamInteractions,
 } from './useWebRtcLiveStreamInteractions';
 import { useWebRtcLiveStreamViewer } from './useWebRtcLiveStreamViewer';
-import type { WebRtcInputSessionBinding } from './useWebRtcLiveStreamViewerHelpers';
+import type {
+  WebRtcAudioWarningKind,
+  WebRtcInputSessionBinding,
+} from './useWebRtcLiveStreamViewerHelpers';
 import { useWebRtcViewerState } from './useWebRtcViewerState';
 import { selectFilteredVisualFrames } from './visualFrameFilter';
 import {
@@ -225,6 +228,25 @@ const VisibleWebRTCLiveStreamWindow = memo(function VisibleWebRTCLiveStreamWindo
   const [appControlPickerOpen, setAppControlPickerOpen] = useState(false);
   const [speakerAudioEnabled, setSpeakerAudioEnabled] = useState(false);
   const [viewerMicrophoneEnabled, setViewerMicrophoneEnabled] = useState(false);
+  const [webRtcAudioWarnings, setWebRtcAudioWarnings] = useState<
+    Partial<Record<WebRtcAudioWarningKind, string>>
+  >({});
+  const handleAudioWarning = useCallback((kind: WebRtcAudioWarningKind, message: string | null) => {
+    setWebRtcAudioWarnings(previous => ({ ...previous, [kind]: message ?? undefined }));
+  }, []);
+  const handleViewerMicrophoneCaptureFailed = useCallback(() => {
+    setViewerMicrophoneEnabled(false);
+  }, []);
+  const handleAudioPlaybackBlocked = useCallback(() => {
+    setSpeakerAudioEnabled(false);
+    handleAudioWarning(
+      'speaker',
+      'Audio playback was blocked. Turn speaker audio on to try again.'
+    );
+  }, [handleAudioWarning]);
+  useEffect(() => {
+    setWebRtcAudioWarnings({});
+  }, [deviceId, sessionId, streamId]);
   const [streamRotationEnabled, setStreamRotationEnabled] = useState(false);
   const [keyboardPanelHost, setKeyboardPanelHost] = useState<HTMLDivElement | null>(null);
   const sideHeight = compact ? PREVIEW_HEIGHT_SIDE_COMPACT : PREVIEW_HEIGHT_SIDE;
@@ -576,43 +598,33 @@ const VisibleWebRTCLiveStreamWindow = memo(function VisibleWebRTCLiveStreamWindo
   });
   const takeDesktopInputControlRef = useRef<(() => void) | null>(null);
   const handleToggleSpeakerAudio = useCallback(() => {
-    setSpeakerAudioEnabled(value => {
-      const nextValue = !value;
-      const video = webRtcVideoRef.current;
-      if (nextValue && video) {
-        video.muted = false;
-        video.defaultMuted = false;
-        video.volume = 1;
-        const remoteStream = video.srcObject instanceof MediaStream ? video.srcObject : null;
-        const audioTracks = remoteStream?.getAudioTracks() ?? [];
-        console.log('[WebRTCLiveStreamWindow] Speaker playback enabled', {
-          sessionId,
-          streamId,
-          audioTrackCount: audioTracks.length,
-          audioTracks: audioTracks.map(track => ({
-            enabled: track.enabled,
-            muted: track.muted,
-            readyState: track.readyState,
-            settings: typeof track.getSettings === 'function' ? track.getSettings() : null,
-          })),
-          videoMuted: video.muted,
-          videoVolume: video.volume,
+    const nextValue = !speakerAudioEnabled;
+    handleAudioWarning('speaker', null);
+    const video = webRtcVideoRef.current;
+    if (video) {
+      video.muted = !nextValue;
+      video.defaultMuted = !nextValue;
+      video.volume = nextValue ? 1 : 0;
+    }
+    if (nextValue && video) {
+      // Unlock audible playback while this click still has browser activation.
+      // Capture/transport negotiation continues asynchronously below.
+      try {
+        void video.play().catch(error => {
+          if (!video.muted && error instanceof Error && error.name === 'NotAllowedError') {
+            handleAudioPlaybackBlocked();
+          }
         });
-        if (audioTracks.length === 0) {
-          console.warn(
-            '[WebRTCLiveStreamWindow] Speaker playback enabled but the remote stream has no audio track',
-            {
-              sessionId,
-              streamId,
-              reason:
-                'The viewer media element is unmuted, but the host did not publish speaker audio into the WebRTC stream.',
-            }
-          );
-        }
+      } catch {
+        handleAudioPlaybackBlocked();
       }
-      return nextValue;
-    });
-  }, [sessionId, streamId, webRtcVideoRef]);
+    }
+    setSpeakerAudioEnabled(nextValue);
+  }, [handleAudioPlaybackBlocked, handleAudioWarning, speakerAudioEnabled, webRtcVideoRef]);
+  const handleToggleViewerMicrophone = useCallback(() => {
+    handleAudioWarning('microphone', null);
+    setViewerMicrophoneEnabled(value => !value);
+  }, [handleAudioWarning]);
   useEffect(() => {
     if (!webRtcClientActive || !shouldAttachDedicatedWebRtc || !webRtcStateKey) {
       setWebRtcViewerClaimed(false);
@@ -830,6 +842,8 @@ const VisibleWebRTCLiveStreamWindow = memo(function VisibleWebRTCLiveStreamWindo
     desktopDisplayId,
     speakerAudioEnabled: selectedPeripheral ? false : speakerAudioEnabled,
     viewerMicrophoneEnabled: selectedPeripheral ? false : viewerMicrophoneEnabled,
+    onAudioWarning: handleAudioWarning,
+    onViewerMicrophoneCaptureFailed: handleViewerMicrophoneCaptureFailed,
     webAuthnEnabled: streamType === 'desktop' && !registeredDeviceId && desktopWebAuthn.enabled,
     webAuthnGeneration: desktopWebAuthn.generation,
     attachWebAuthnPeer: desktopWebAuthn.attachPeer,
@@ -1351,7 +1365,7 @@ const VisibleWebRTCLiveStreamWindow = memo(function VisibleWebRTCLiveStreamWindo
         onToggleFullscreen={onToggleFullscreen}
         onToggleStreamRotation={() => setStreamRotationEnabled(value => !value)}
         onToggleMicrophone={
-          selectedPeripheral ? undefined : () => setViewerMicrophoneEnabled(value => !value)
+          selectedPeripheral ? undefined : handleToggleViewerMicrophone
         }
         onToggleSpeaker={selectedPeripheral ? undefined : handleToggleSpeakerAudio}
         onToggleFramesVisible={
@@ -1540,6 +1554,12 @@ const VisibleWebRTCLiveStreamWindow = memo(function VisibleWebRTCLiveStreamWindo
         webRtcConnected={webRtcConnected}
         webRtcRemoteStream={webRtcRemoteStream}
         speakerAudioEnabled={speakerAudioEnabled}
+        onAudioPlaybackBlocked={handleAudioPlaybackBlocked}
+        webRtcAudioWarnings={
+          selectedPeripheral
+            ? undefined
+            : Object.values(webRtcAudioWarnings).filter((message): message is string => Boolean(message))
+        }
         webRtcBootstrapping={webRtcBootstrapping}
         webRtcUnavailableMessage={webRtcUnavailableMessage}
         webRtcVideoRef={webRtcVideoRef}

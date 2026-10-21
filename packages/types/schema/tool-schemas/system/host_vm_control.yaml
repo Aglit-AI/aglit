@@ -1,0 +1,42 @@
+$defs:
+  P1SystemHostVmControlInput:
+    type: object
+    additionalProperties: false
+    required: [action, operation, x_aglit_ai_tool_reason]
+    properties:
+      action:
+        type: string
+        const: host_vm_control
+      operation:
+        type: string
+        enum: [status, stop, restart]
+        description: Observe the original host's recent advertised VM state or request one supported lifecycle action. Only the enclosing enrolled VM is addressable. Status includes this chat's latest request receipt. Accepted means native admission before the action, never completion. An unavailable host or uncertain delivery must not be retried as a new mutation.
+      x_aglit_ai_tool_reason:
+        type: string
+        minLength: 1
+      x_aglit_ai_risk_score:
+        type: integer
+        minimum: 0
+        maximum: 100
+      x_aglit_ai_approval_request:
+        type: string
+      x_aglit_ai_tool_approval_image:
+        type: string
+  P1SystemHostVmControlOutput:
+    type: object
+    additionalProperties: false
+    required: [action, operation, available, state]
+    properties:
+      action: { const: host_vm_control }
+      operation: { type: string, enum: [status, stop, restart] }
+      available: { type: boolean }
+      state: { $ref: '../../runtime-api.openapi.yaml#/components/schemas/CustomerHostVmControlState' }
+      request:
+        type: object
+        additionalProperties: false
+        required: [request_id, operation, status, expires_at]
+        properties:
+          request_id: { type: string, format: uuid }
+          operation: { type: string, enum: [stop, restart] }
+          status: { type: string, enum: [queued, accepted, failed, expired] }
+          expires_at: { type: integer, minimum: 1 }

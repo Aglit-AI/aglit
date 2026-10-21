@@ -14,6 +14,44 @@ preparation. A durable private admission marker binds the unchanged database and
 indexed proof before the controller writes its first record. Standby generations
 never prompt to prepare an absent store.
 
+## Local Mac development
+
+After installing this package's development dependencies, run
+`pnpm --filter @aglit-ai/host-app dev`. This compiles the shipping setup renderer,
+preload and native VM engine into ignored `.dev/` outputs and launches unpackaged
+Electron. Default development uses a persistent private `Aglit Host Development`
+profile and a separate VM. It never adopts the installed Host's managed VM.
+Subsequent runs reuse that development profile and VM rather than downloading a
+new image for each test. The official image currently requires at least 2 CPUs
+and 4 GB RAM; its disk is sparse, not a tiny macOS installation.
+
+Install official Homebrew Tart on this Mac. Supply the genuine signed
+`customer-vendor-bootstrap`, `customer-vendor-bootstrap.json` and
+`customer-restore-image` resources in `.dev/resources/`, or use
+`dev --resources /absolute/helper-directory`. Native helper signatures remain
+checked. Full guest runtime setup additionally requires the real published
+`customer-native-guest.json` baseline descriptor and matching public GitHub
+archive. Missing release inputs are blockers, not simulated readiness.
+
+`pnpm --filter @aglit-ai/host-app dev --managed` explicitly attaches the existing
+managed VM using a separate `Aglit Host Development Managed` viewer profile.
+Closing that viewer detaches its connection; it does not stop the managed VM or
+its existing work. Normal dev owns and stops only its own VM on exit.
+
+```mermaid
+flowchart LR
+  Dev[dev] --> Profile[Private development profile]
+  Profile --> Separate[Separate vendor VM: 2 CPUs / 4 GB minimum]
+  Managed[dev --managed] --> Viewer[Separate viewer profile]
+  Viewer --> Existing[Original managed VM]
+```
+
+Local validation has exercised separate image download, interrupted-download
+resume and headless launch at the minimum resources, plus actual managed desktop
+attachment and cold reopen without restarting the managed VM. Fresh setup still
+fails while waiting for the vendor guest agent. Native bootstrap, Codex inference
+and public-installer acceptance remain outstanding.
+
 Build with `pnpm --filter @aglit-ai/host-app run build` (optionally append an absolute output directory). The entry point selects production compilation and native priority 19; the frozen compiler verifies actual invocation ownership and source. Package Mac releases with `package:mac` through the required signing gates. The packaged application contains only the explicit compiled host closure.
 
 Fresh setup opens the app's bundled copy of the same `CustomerSetupEntry` used by

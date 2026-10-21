@@ -1,0 +1,69 @@
+# Fresh Windows publication copy retirement
+
+This policy applies only to a new stage owned by the original waiting Windows
+publisher. It does not adopt or retire legacy stages, selected build output,
+private candidates, public releases, installed software or managed-device data.
+The eight pending operation and 16 GiB reservation limits remain unchanged.
+
+The source-only helper has no cleanup CLI. A read-only native preflight runs
+before any capsule allocation. Its opaque in-process token binds the original
+live Node owner, SID, executable bytes, source and original build directory,
+physical UUID and volume. It also checks native compilation, process observation
+and Restart Manager availability before the last pending slot can be consumed.
+Preflight probes Restart Manager availability on the original build files;
+read custody held by the waiting package-command parent is expected and does
+not grant permission to retire those files. It still requires successful native
+observation, bounded results and zero reboot reasons. Completion separately
+requires that only the native retiring helper uses the exact copied output.
+Fresh workspace/output identities are captured into the original private
+operation before inspection or publication children start. Retained JSON cannot
+create the in-process token or turn an earlier stage into a new one.
+
+The existing public `--mode verify` command runs the same read-only capability
+preflight before its full local inspection. It requires the actual canonical
+publisher command and returns readiness only, with no publication token. The
+ordinary staging preflight, capture and completion require explicit `--mode deploy`.
+
+Completion requires the same live owner and unchanged source/tooling, exact
+operation, successful instrumented commands, and the normal independently
+verified public result. The source-owned publication verifier and writer run in
+Windows jobs that wait for all owned processes to close before reporting success
+and central closure. Their exact result, input, authority and native child
+occurrences are joined again. Missing or changed evidence preserves the payload.
+
+Before any disposition, one native session holds all five exact payload files
+with read and DELETE access and no sharing, checks full bytes and sealed file
+identities, and retains the original build files under read custody. Canonical
+non-reparse directories, private ACLs and single-link files are required.
+Exclusive directory handles exclude current working-directory/open-directory
+use; the policy does not claim CIM exposes process current directories. File
+share modes and Restart Manager do not exclude every existing data mapping.
+Restart Manager is a supplementary use observation, including a zero reboot-reason
+requirement, before our own exclusive payload handles are acquired. All child
+paths are admitted before exclusive parent handles, whose exact captured native
+identities and ACLs are then rejoined. Each held file is rechecked and retired with non-POSIX extended
+disposition flags DELETE, FORCE_IMAGE_SECTION_CHECK and IGNORE_READONLY_ATTRIBUTE.
+The native kernel must refuse a mapped file at its actual disposition. Read-only
+attributes are never cleared or restored, and no source/build file is disposed.
+A native SID-bearing WTS census adds repeated image/argument
+observations for positively identified original-user processes. All-session WTS
+access denial selects the explicit original-session scope. Total, identified-SID,
+unknown-SID, unavailable-argument and available-native-image counts are recorded
+without claiming global argument visibility. Unavailable CIM arguments are an
+explicit limit of this additional observation; native image identity remains
+required for every identified original-user process. An exited census row is skipped only after a fresh native query proves PID absence (error 87) or an actual process exit time; live, inaccessible or unknown rows still block.
+The supplementary `provenExitedRows` count records these skips without changing WTS totals or scope. A failed native query or
+disposition stops cleanup and retains the remaining files. The private new UUID has no authorized later consumer after its
+owned verification/writer jobs close; this is not a historical genealogy claim.
+
+A private durable intent precedes the first held-identity disposition. A fsynced
+journal records each exact copied file removed. Only the empty payload directory
+is then retired; the workspace, pointer metadata, publication evidence and
+capsule remain. A completion receipt records this specific policy, logical bytes
+and public snapshot. It never claims historical descendant genealogy or unique
+disk reclamation. Failed or partial cleanup remains pending and must never turn
+an already verified publication into an upload retry. There is no automatic
+legacy or partial-cleanup replay. This is not an atomic five-file deletion: a
+mapping on the fifth file may leave the first four retired and the fifth intact.
+That partial outcome has no completion receipt, retains the pending reservation,
+and cannot trigger another upload or reuse a publication token.

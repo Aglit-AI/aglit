@@ -1,4 +1,5 @@
 import { customerVmResourceLimits, parseCustomerVmResources } from '../../host-setup-shared/src/contracts/customer-vm-resources';
+import type { CustomerNativeVmControls } from './customer-host-vm-control';
 import os from 'node:os';
 import { isCustomerHostSetupRequestEntry } from '../../host-setup-shared/src/contracts/customer-host-console';
 import path from 'node:path';
@@ -29,7 +30,7 @@ import { customerLocalProviders, customerLocalProviderConnectionSchema, type Cus
 // Internal first-party IPC contract. The read-only task inspection preload does
 // not expose this channel. No principals, file paths or launch commands are inputs.
 export const customerSetupRequestSchema = {
-  actions: ['read-resources', 'save-resources', 'stop-for-resources', 'state', 'save', 'detect-accounts', 'connect-provider', 'choose-downloaded-factory', 'create-vm', 'open-vm-setup', 'vm-instructions', 'enroll-vm', 'activate-vm', 'stop-vm', 'open-devices', 'check-native-setup'] as const,
+  actions: ['read-vm-control', 'start-vm', 'restart-vm', 'read-resources', 'save-resources', 'stop-for-resources', 'state', 'save', 'detect-accounts', 'connect-provider', 'choose-downloaded-factory', 'create-vm', 'open-vm-setup', 'vm-instructions', 'enroll-vm', 'activate-vm', 'stop-vm', 'open-devices', 'check-native-setup'] as const,
   fields: ['action', 'input'] as const,
   providers: customerLocalProviders,
   providerConnection: customerLocalProviderConnectionSchema,
@@ -111,8 +112,8 @@ export function mountCustomerSetup(deps: {
         privateIp: destination.slice(destination.indexOf('@') + 1), assertLive, signal,
         assertConsent: async () => {
           const decision = await dialog.showMessageBox(window, { type: 'question', title: 'Set up your mini computer',
-            message: 'Install the browser and AI apps inside your mini computer?',
-            detail: 'Aglit downloads verified Google Chrome and OpenAI apps into your mini computer. Any browser extension or computer-access permissions are granted inside it. Your physical computer’s permissions stay unchanged.',
+            message: 'Install the apps and microphone support inside your mini computer?',
+            detail: 'Aglit downloads verified Google Chrome, OpenAI apps and the BlackHole 2ch microphone cable into your mini computer. BlackHole may ask for administrator approval and a restart inside it. Browser extension and computer-access permissions are also granted inside your mini computer. Your physical computer stays unchanged.',
             buttons: ['Cancel', 'Install apps'], defaultId: 0, cancelId: 0, noLink: true });
           await assertLive(); if (decision.response !== 1 || signal.aborted) throw new Error('App setup cancelled');
         } });
@@ -148,6 +149,42 @@ export function mountCustomerSetup(deps: {
     },
   });
   const authority = new NativeCustomerMacGuestAuthority(custody);
+  const vmControls: CustomerNativeVmControls = {
+    async owner() {
+      assertRuntime();
+      const current = await custody.current();
+      if (current.state !== 'enrolled' || !current.vmId) throw Error('Existing enrolled native guest required');
+      const enrollment = await custody.resolve(current.vmId);
+      return { installationId: enrollment.owner.installationId, hostBinding: enrollment.owner.hostBinding,
+        vmId: enrollment.options.vmId, enrollmentRevision: enrollment.revision };
+    },
+    async state() {
+      assertRuntime();
+      const current = await custody.current(), resources = await custody.readResources();
+      const busy = configurationSaving || vmOperationPending || active.size > 0 || hostUpdatePreparing || deps.active?.() === false;
+      const enrolled = current.state === 'enrolled';
+      const runtime = deps.status();
+      const live = runtime.state === 'ready' && runtime.vmId === current.vmId;
+      return { state: busy ? 'starting' : resources.stopped ? 'stopped' : live ? 'running' : 'unavailable',
+        canStart: false,
+        canStop: !busy && enrolled && !resources.stopped && live,
+        // Existing Mac custody explicitly defers native restart recovery. Never bypass it with bare Tart commands.
+        canRestart: false };
+    },
+    async execute(command, expiresAt) {
+      if (command !== 'stop') throw Error('Mac existing-guest start and restart recovery is unavailable');
+      const state = await vmControls.state();
+      if (!state.canStop) throw Error('Original native VM control unavailable');
+      if (configurationSaving || vmOperationPending || active.size || hostUpdatePreparing || deps.active?.() === false)
+        throw Error('Finish the original native operation first');
+      if (expiresAt !== undefined && Date.now() >= expiresAt) throw Error('Native VM control intent expired');
+      vmOperationPending = true;
+      try {
+        await deps.stopGuest();
+        if (!(await custody.readResources()).stopped) throw Error('Original VM shutdown remains unconfirmed');
+      } finally { vmOperationPending = false; }
+    },
+  };
   ipcMain.handle('customer-first-party-setup', async (event, request: unknown) => {
     const window = deps.window();
     const action = request && typeof request === 'object' ? (request as Record<string, unknown>).action : undefined;
@@ -172,7 +209,7 @@ export function mountCustomerSetup(deps: {
         typeof (fields.input as Record<string, unknown>).sshUser !== 'string' ||
         !/^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/.test((fields.input as { sshUser: string }).sshUser)))
       throw new Error('Enter the username created inside your mini computer');
-    if((deps.active?.()===false||hostUpdatePreparing)&&!['state','read-resources'].includes(fields.action as string))throw Error('Original Host update is pending');
+    if((deps.active?.()===false||hostUpdatePreparing)&&!['state','read-resources','read-vm-control'].includes(fields.action as string))throw Error('Original Host update is pending');
     const scope = await principal();
     const assertOwner = async () => {
       if (window.isDestroyed() || window.webContents.isDestroyed() || !isCustomerHostSetupRequestEntry(window.webContents.getURL(), entry, fields.action))
@@ -180,6 +217,12 @@ export function mountCustomerSetup(deps: {
       await assertScope(scope);
     };
     if (fields.action === 'read-resources') { await assertOwner(); return custody.readResources(); }
+    if (fields.action === 'read-vm-control') { await assertOwner(); return vmControls.state(); }
+    if (fields.action === 'start-vm' || fields.action === 'restart-vm') {
+      await assertOwner();
+      await vmControls.execute(fields.action === 'start-vm' ? 'start' : 'restart');
+      await assertOwner(); return vmControls.state();
+    }
     if (fields.action === 'save-resources' || fields.action === 'stop-for-resources') {
       await assertOwner();
       throw new Error('Mac VM resource changes require native restart recovery');
@@ -354,7 +397,7 @@ export function mountCustomerSetup(deps: {
     ipcMain.removeHandler('customer-first-party-setup');
   };
   app.once('will-quit', dispose);
-  return { principal, custody, authority, dispose,
+  return { principal, custody, authority, vmControls, dispose,
     async standbyHostUpdate(requestId:string){const enrollment=await custody.standbyHostUpdate(requestId);await deps.startGuest(enrollment.options);return true;},
     async readWarmHostIdentity(){return custody.readWarmHostIdentity();},
     async prepareWarmHostUpdate(target:import('./customer-tart-lifetime').CustomerTartWarmTarget,assertAdmission:()=>Promise<void>){

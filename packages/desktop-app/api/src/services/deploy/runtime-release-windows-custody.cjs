@@ -11,6 +11,20 @@ function Prove([string]$p,[bool]$directory) {
  $i=Get-Item -LiteralPath $p -Force
  if($i.PSIsContainer -ne $directory -or ($i.Attributes -band [IO.FileAttributes]::ReparsePoint)){throw 'Canonical runtime path required'}
  $a=Get-Acl -LiteralPath $p
+ if($r.publicFiles){
+  $owner=$a.GetOwner([Security.Principal.SecurityIdentifier]).Value
+  $nativeOwners=@($sid.Value,'S-1-5-18','S-1-5-32-544','S-1-5-80-956008885-3418522649-1831038044-1853292631-2271478464')
+  if($p -match '^[A-Za-z]:\\$'){$nativeOwners+= 'S-1-5-80-956008885-3418522649-1831038044-1853292631-2271478464'}
+  if($owner -notin $nativeOwners){throw 'Protected installed code owner required'}
+  $writes=[int64]([Security.AccessControl.FileSystemRights]::Write -bor [Security.AccessControl.FileSystemRights]::Delete -bor [Security.AccessControl.FileSystemRights]::DeleteSubdirectoriesAndFiles -bor [Security.AccessControl.FileSystemRights]::ChangePermissions -bor [Security.AccessControl.FileSystemRights]::TakeOwnership -bor 0x50000000)
+  foreach($rule in $a.GetAccessRules($true,$true,[Security.Principal.SecurityIdentifier])){
+   if(($rule.PropagationFlags -band [Security.AccessControl.PropagationFlags]::InheritOnly) -ne 0){continue}
+   if($rule.AccessControlType -eq 'Allow' -and ([int64]$rule.FileSystemRights -band $writes) -ne 0 -and $rule.IdentityReference.Value -notin $nativeOwners){
+    if(!($p -match '^[A-Za-z]:\\$' -and $rule.IdentityReference.Value -eq 'S-1-5-11' -and [int64]$rule.FileSystemRights -eq 4)){throw 'Writable installed code refused'}
+   }
+  }
+  return
+ }
  if($a.GetOwner([Security.Principal.SecurityIdentifier]).Value -ne $sid.Value){throw 'Original runtime user required'}
  foreach($rule in $a.GetAccessRules($true,$true,[Security.Principal.SecurityIdentifier])){
   if($rule.AccessControlType -eq 'Allow' -and $rule.IdentityReference.Value -notin $allowed){throw 'Private runtime ACL required'}
@@ -50,6 +64,8 @@ using Microsoft.Win32.SafeHandles;
 public static class RuntimeHandles {
  [DllImport("kernel32.dll",CharSet=CharSet.Unicode,SetLastError=true)]
  static extern SafeFileHandle CreateFile(string p,uint a,uint s,IntPtr x,uint c,uint f,IntPtr t);
+ [DllImport("kernel32.dll",CharSet=CharSet.Unicode,SetLastError=true)]
+ static extern uint GetFinalPathNameByHandle(SafeFileHandle h,System.Text.StringBuilder p,uint n,uint flags);
  [DllImport("kernel32.dll",SetLastError=true)]
  static extern bool GetFileInformationByHandle(SafeFileHandle h,out Info i);
  [StructLayout(LayoutKind.Sequential)] struct Info {
@@ -60,13 +76,15 @@ public static class RuntimeHandles {
   var h=CreateFile(p,directory?0u:0x80000000u,directory?3u:1u,IntPtr.Zero,3,0x02200000,IntPtr.Zero);
   Info i;
   if(h.IsInvalid||!GetFileInformationByHandle(h,out i)||(i.Attributes&0x400)!=0||((i.Attributes&0x10)!=0)!=directory||!directory&&i.Links!=1){h.Dispose();throw new InvalidOperationException("Runtime handle custody denied");}
+  var actual=new System.Text.StringBuilder(32768);uint length=GetFinalPathNameByHandle(h,actual,32768,0);
+  if(length<5||length>=32768||!String.Equals(actual.ToString().Substring(4),p,StringComparison.OrdinalIgnoreCase)){h.Dispose();throw new InvalidOperationException("Canonical runtime handle required");}
   return h;
  }
 }
 '@
  $held=New-Object 'Collections.Generic.List[Microsoft.Win32.SafeHandles.SafeFileHandle]'
  try{
-  foreach($item in $r.held){$held.Add([RuntimeHandles]::Open($item.path,[bool]$item.directory))}
+  foreach($item in $r.held){if($r.publicFiles){Prove $item.path ([bool]$item.directory)};$held.Add([RuntimeHandles]::Open($item.path,[bool]$item.directory))}
   [Console]::WriteLine('held');[Console]::Out.Flush()
   $null=[Console]::In.ReadLine()
  }finally{foreach($h in $held){$h.Dispose()}}
@@ -109,4 +127,28 @@ async function hold(root,profile){
   return {assertCurrent(){if(closed||child.exitCode!==null||child.signalCode!==null)throw Error('Native Windows runtime custody changed');process.kill(child.pid,0);},close};
  }catch(error){close();throw error;}
 }
-module.exports={verify,hold};
+async function holdPublicFiles(root,files){
+ if(process.platform!=='win32'||!path.isAbsolute(root)||!Array.isArray(files)||files.length<1||files.length>64||new Set(files.map(file=>file.toLowerCase())).size!==files.length)throw Error('Bounded installed Windows code required');
+ const held=[],directories=new Set();
+ for(const file of files){
+  if(typeof file!=='string'||!path.isAbsolute(file)||/[\\r\\n]/.test(file)||path.relative(root,file).startsWith('..')||path.isAbsolute(path.relative(root,file)))throw Error('Installed code escaped native root');
+  for(let current=path.dirname(file);;current=path.dirname(current)){directories.add(current);if(path.dirname(current)===current)break;}
+ }
+ for(const directory of directories)held.push({path:directory,directory:true});
+ for(const file of files)held.push({path:file,directory:false});
+ const child=spawn(executable(),args(),{windowsHide:true,stdio:['pipe','pipe','ignore']});let closing=false,exited;
+ const exit=new Promise(resolve=>child.once('close',(code,signal)=>{exited={code,signal};resolve(exited);}));
+ child.stdin.on('error',()=>{});
+ try{
+  await new Promise((resolve,reject)=>{
+   const timer=setTimeout(()=>reject(Error('Installed Windows code custody timed out')),20000);let output='';
+   child.once('error',()=>{clearTimeout(timer);reject(Error('Installed Windows code custody unavailable'));});
+   child.once('exit',()=>{clearTimeout(timer);reject(Error('Installed Windows code custody ended'));});
+   child.stdout.on('data',chunk=>{output+=chunk.toString();if(output==='held\n'||output==='held\r\n'){clearTimeout(timer);resolve();}else if(output.length>1024){clearTimeout(timer);reject(Error('Invalid native code custody response'));}});
+   child.stdin.write(JSON.stringify(input(root,root,{hold:true,publicFiles:true,held}))+'\n');
+  });
+  return {assertCurrent(){if(closing||exited||child.exitCode!==null||child.signalCode!==null)throw Error('Installed Windows code custody changed');process.kill(child.pid,0);},
+   async close(){if(closing){await exit;return;}closing=true;child.stdin.end('\n');const result=await exit;if(result.code!==0||result.signal)throw Error('Installed Windows code custody closure unconfirmed');}};
+ }catch(error){child.stdin.end('\n');await exit;throw error;}
+}
+module.exports={verify,hold,holdPublicFiles};

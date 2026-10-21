@@ -1,6 +1,6 @@
 import { getLocalSdkAuthorizationHeaders } from '../sdk/local-sdk-authorization';
 import { PathManager } from '../../utils/path-manager';
-import { tryPublicDesktopZipDelta } from './public-desktop-delta';
+import { reusePublicDesktopZipBaseline, tryPublicDesktopZipDelta } from './public-desktop-delta';
 import { assertDesktopDownloadCapacity } from './public-desktop-download-capacity';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
@@ -23,6 +23,11 @@ const UPDATE_INTERVAL_MS = 5 * 60 * 1000;
 
 type PublicDesktopRelease = Awaited<ReturnType<typeof publicDesktopRelease>>;
 type DesktopReleaseMetadata = PublicDesktopRelease['metadata'];
+export type PipelineControllerInstalledHandoff = {
+  receipt: {version:1;drainId:string;stateSha256:string;closedAt:string};
+  resume():Promise<void>;
+};
+export type PipelineControllerActivationGuard = () => Promise<PipelineControllerInstalledHandoff>;
 export interface UpdateInfo {
   version: string;
   releaseNotes?: string | Array<{ note: string | null }> | null;
@@ -69,6 +74,46 @@ export class AutoUpdaterService extends EventEmitter {
     this.autoUpdaterEnabled = app.isPackaged && process.env.NODE_ENV !== 'development' &&
       !app.getVersion().includes('-local.') && process.env.AGLIT_DISABLE_AUTO_UPDATER !== '1' &&
       (process.platform === 'darwin' && process.arch === 'arm64' || process.platform === 'win32' && process.arch === 'x64');
+  }
+
+  private pipelineControllerStandaloneQualification?:()=>boolean;
+
+  public setPipelineControllerStandaloneQualification(qualify:()=>boolean):void {
+    if(this.pipelineControllerStandaloneQualification)throw new Error('Native app qualification is already installed.');
+    this.pipelineControllerStandaloneQualification=qualify;
+  }
+
+  private pipelineControllerActivationGuard?: PipelineControllerActivationGuard;
+
+  /** Native-main composition only. This grants no renderer or remote operation. */
+  public setPipelineControllerActivationGuard(guard: PipelineControllerActivationGuard): void {
+    if (this.pipelineControllerActivationGuard) throw new Error('Pipeline activation guard is already installed.');
+    this.pipelineControllerActivationGuard = guard;
+  }
+
+  public createPipelineControllerUpdateAdapter() {
+    return {
+      qualify: () => this.qualifyPipelineControllerParent(),
+      current: () => ({version:app.getVersion(),sourceCommit:getDesktopBuildInfo()?.gitCommit}),
+      stage: async () => {
+        if (!this.autoUpdaterEnabled || !this.isSupervisedRuntimeUpdate() || !await this.isServingUpdaterOwner())
+          throw new Error('Original serving native supervisor is required for controller bootstrap adoption.');
+        await this.downloadUpdate();
+        const update = this.managedPublicUpdate;
+        if (!update) return null;
+        return {id:crypto.createHash('sha256').update(JSON.stringify(update.receipt)).digest('hex'),
+          version:update.receipt.version,sourceCommit:update.receipt.sourceCommit};
+      },
+      promote: async (candidate:{id:string;version:string;sourceCommit:string}) => {
+        const update=this.managedPublicUpdate;
+        if (!update || candidate.id!==crypto.createHash('sha256').update(JSON.stringify(update.receipt)).digest('hex') ||
+            candidate.version!==update.receipt.version || candidate.sourceCommit!==update.receipt.sourceCommit)
+          throw new Error('Staged signed controller package changed.');
+        await this.activatePublicUpdate();
+        if (this.managedPublicUpdate) throw new Error('Installed controller activation has not been verified.');
+        return {verified:true as const,version:candidate.version,sourceCommit:candidate.sourceCommit};
+      },
+    };
   }
 
   public setMainWindow(window: BrowserWindow): void { this.mainWindow = window; }
@@ -177,13 +222,16 @@ export class AutoUpdaterService extends EventEmitter {
       if (!asset || !inspected || inspected.size !== asset.size || !url) throw new Error('Exact inspected public ZIP required.');
       this.availableUpdateSizeBytes = inspected.size;
       if (!this.shouldAllowAutoDownload()) { await this.showManualDownloadDialog(); return; }
+      const baseline = this.storageManager ? await this.storageManager.get('deploy', 'public-desktop-zip-baseline').catch(() => null) : null;
+      const reusedZip = await reusePublicDesktopZipBaseline({ baseline, receipt, profileRoot: PathManager.getUserDataPath() });
+      let zipPath = reusedZip;
+      if (!zipPath) {
       assertDesktopDownloadCapacity(PathManager.getUserDataPath(), inspected.size);
       const updateRoot = path.join(PathManager.getUserDataPath(), 'deploy', 'managed-updates',
         `${receipt.version}-${crypto.randomUUID()}`);
       const downloadDir = path.join(updateRoot, 'download');
       fs.mkdirSync(downloadDir, { recursive: true, mode: 0o700 });
-      const zipPath = path.join(downloadDir, inspected.name);
-      const baseline = this.storageManager ? await this.storageManager.get('deploy', 'public-desktop-zip-baseline').catch(() => null) : null;
+      zipPath = path.join(downloadDir, inspected.name);
       const differential = await tryPublicDesktopZipDelta({ baseline, receipt, repository: desktopReleaseRepository(),
         profileRoot: PathManager.getUserDataPath(), destination: zipPath, executor: this.nodeHttpExecutor });
       if (!differential) {
@@ -231,7 +279,9 @@ export class AutoUpdaterService extends EventEmitter {
           }
         }
       }
-      if (this.storageManager) await this.storageManager.put('deploy', 'public-desktop-zip-baseline', { archivePath: zipPath, receipt })
+      }
+      // A read-only cache hit must not overwrite a newer runtime's baseline.
+      if (this.storageManager && !reusedZip) await this.storageManager.put('deploy', 'public-desktop-zip-baseline', { archivePath: zipPath, receipt })
         .catch(() => console.warn('[AutoUpdater] Verified ZIP retained without a persistent delta pointer.'));
       this.managedPublicUpdate = { archivePath: zipPath, receipt };
       this.managedPromotionGenerationId = null; this.managedPromotionSent = false;
@@ -306,6 +356,12 @@ export class AutoUpdaterService extends EventEmitter {
         supervisor.generations?.[supervisor.activeGenerationId]?.pid !== process.pid) {
       throw new Error('Only the qualified serving runtime may initiate its replacement.');
     }
+    const controllerHandoff = await this.pipelineControllerActivationGuard?.();
+    if (controllerHandoff && (controllerHandoff.receipt.version!==1 ||
+        !/^[a-f0-9]{64}$/.test(controllerHandoff.receipt.stateSha256) ||
+        !Number.isFinite(Date.parse(controllerHandoff.receipt.closedAt))))
+      throw new Error('Confirmed pipeline worker closure is required for installed bootstrap activation.');
+    try {
     await record(true); this.managedPromotionSent = true;
     const updaterPolicy = supervisor.capabilities?.warmUpdaterPolicyVersion === 1
       ? { checksEnabled: true, automaticInstall: this.automaticInstallEnabled() } : undefined;
@@ -316,9 +372,15 @@ export class AutoUpdaterService extends EventEmitter {
         expectedActiveGenerationId: supervisor.activeGenerationId, completion: 'serving', publicUpdate: update,
         ...(updaterPolicy ? { updaterPolicy } : {}) }) });
     const body = await response.json();
-    if (response.status === 409 && body.error === 'automatic_update_busy') { await record(false); this.managedPromotionSent = false; return; }
+    if (response.status === 409 && body.error === 'automatic_update_busy') { await record(false); this.managedPromotionSent = false; if (controllerHandoff) { if (!await this.isServingUpdaterOwner()) throw new Error('Original serving parent qualification was lost; pipeline closure remains held.'); await controllerHandoff.resume(); } return; }
     if (!response.ok || body.success !== true) throw new Error('Native activation is unconfirmed; original pending bytes are retained.');
     if (!await observe((await read()).supervisor)) throw new Error('Expected public update is not the active native runtime.');
+    } catch (error) {
+      // Only a positively unsent request may reopen the old worker. An ambiguous
+      // native promotion remains held for its real occurrence to be observed.
+      if (!this.managedPromotionSent) if (controllerHandoff) { if (!await this.isServingUpdaterOwner()) throw new Error('Original serving parent qualification was lost; pipeline closure remains held.'); await controllerHandoff.resume(); }
+      throw error;
+    }
   }
 
   private async tryAutomaticInstall(): Promise<void> {
@@ -370,23 +432,32 @@ export class AutoUpdaterService extends EventEmitter {
   }
 
   private async isServingUpdaterOwner(): Promise<boolean> {
-    if (!this.isSupervisedRuntimeUpdate()) return false;
+    return await this.qualifyPipelineControllerParent() === 'serving';
+  }
+
+  private async qualifyPipelineControllerParent(): Promise<'serving'|'retired'|'unknown'> {
+    if (!this.isSupervisedRuntimeUpdate()) {
+      if (process.env.AGLIT_DEPLOY_GENERATION_ID || process.env.AGLIT_SUPERVISED_GENERATION) return 'unknown';
+      try{return this.pipelineControllerStandaloneQualification?.()===true?'serving':'unknown';}catch{return 'unknown';}
+    }
     const generationId = process.env.AGLIT_DEPLOY_GENERATION_ID;
     const host = process.env.AGLIT_RUNTIME_SUPERVISOR_HOST || '127.0.0.1';
     const port = Number(process.env.AGLIT_RUNTIME_SUPERVISOR_PORT);
     if (!generationId || !['127.0.0.1', 'localhost', '[::1]', '::1'].includes(host) ||
-        !Number.isInteger(port) || port < 1 || port > 65535) return false;
+        !Number.isInteger(port) || port < 1 || port > 65535) return 'unknown';
     try {
-      const response = await fetch(`http://${host === '::1' ? '[::1]' : host}:${port}/__aglit/deploy/status`, {
+      const response = await fetch('http://' + (host === '::1' ? '[::1]' : host) + ':' + port + '/__aglit/deploy/status', {
         headers: getLocalSdkAuthorizationHeaders(), redirect: 'error', signal: AbortSignal.timeout(15000),
       });
-      if (!response.ok) return false;
-      const state = await response.json();
-      return state.success === true && state.supervisor?.activeGenerationId === generationId &&
-        state.supervisor.generations?.[generationId]?.status === 'ready' &&
-        !state.supervisor.generations?.[generationId]?.initialSetup &&
-        state.supervisor.generations?.[generationId]?.pid === process.pid;
-    } catch { return false; }
+      if (!response.ok) return 'unknown';
+      const state = await response.json(), supervisor = state.supervisor;
+      const own = supervisor?.generations?.[generationId], serving = supervisor?.generations?.[supervisor?.activeGenerationId];
+      if (state.success !== true || own?.pid !== process.pid || !serving || serving.status !== 'ready' ||
+          serving.initialSetup || !Number.isSafeInteger(serving.pid) || serving.pid < 1) return 'unknown';
+      if (supervisor.activeGenerationId === generationId)
+        return own.status === 'ready' && !own.initialSetup ? 'serving' : 'unknown';
+      return 'retired';
+    } catch { return 'unknown'; }
   }
 
   private emitUpdateError(error: Error): void {

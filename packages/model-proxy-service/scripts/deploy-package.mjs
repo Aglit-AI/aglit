@@ -5,9 +5,11 @@ import { readFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import auth from '../../../scripts/deploy/cloudflare-deploy-auth.cjs';
+import operator from '../../../scripts/deploy/pipeline-operator-config.cjs';
 import { verifyBuildManifest } from './deployment-bundle.mjs';
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '../../..');
+const operatorRoots=operator.operatorConfigurationRoots({sourceRoot:root,packagePath:'packages/model-proxy-service'});
 const args = process.argv.slice(2);
 const verifyOnly = args.length === 1 && args[0] === '--verify-production';
 if (args.length && !verifyOnly) throw new Error('Usage: deploy-package.mjs [--verify-production]');
@@ -36,8 +38,8 @@ if (verifyOnly && ((env.MODEL_PROXY_MIKE_HOST || 'mike.tailnet.ts.net') !== 'mik
 // Worktrees use the original operator credential file in place, never a copy.
 if (!env.AGLIT_REMOTE_WORKER_IDENTITY_PRIVATE_KEY) {
   const common = git(['rev-parse', '--path-format=absolute', '--git-common-dir']);
-  const file = process.env.MODEL_PROXY_SIGNER_ENV_FILE || join(dirname(common), '.env.production');
-  const line = readFileSync(file, 'utf8').split(/\r?\n/)
+  const file = process.env.MODEL_PROXY_SIGNER_ENV_FILE || join(operatorRoots.bound?operatorRoots.operatorRoot:dirname(common), '.env.production');
+  const line = operator.readOperatorFile(file,{bound:operatorRoots.bound,optional:false}).toString('utf8').split(/\r?\n/)
     .find(line => /^AGLIT_REMOTE_WORKER_IDENTITY_PRIVATE_KEY\s*=/.test(line));
   env.AGLIT_REMOTE_WORKER_IDENTITY_PRIVATE_KEY = line?.slice(line.indexOf('=') + 1).trim().replace(/^(['"])(.*)\1$/, '$2');
 }

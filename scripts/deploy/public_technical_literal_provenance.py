@@ -12,9 +12,9 @@ import json
 import pathlib
 import re
 
-_PACKET_SHA256 = '7e1bae40e4b54079a0374e713f6164929e007c3a518670200ba6e735b2b814d7'
-SOURCE_PATHS = ('packages/desktop-app/api/src/middleware/remote-api-access-security-middleware.ts', 'packages/desktop-app/api/src/remote-access-server.ts', 'packages/desktop-app/api/src/routers/workspaces-router.ts', 'packages/desktop-app/api/src/services/chat/invitation-email-sender.ts', 'packages/desktop-app/api/src/services/core/auto-updater-service.ts', 'packages/desktop-app/api/src/services/core/telemetry-proxy-service.ts', 'packages/desktop-app/api/src/services/provider/model-proxy-token.ts', 'packages/desktop-app/api/src/services/task/task-email-relay-service.ts', 'packages/desktop-app/api/src/services/tool/shared/tool-git.ts', 'packages/desktop-app/electron/main.ts', 'packages/public-api/src/worker/team-access-catalog-shared.ts', 'packages/types/schema/api.openapi.yaml', 'packages/types/src/i18n/translations/en.ts', 'packages/types/src/social-links.ts')
-_ROLES = frozenset(('tool-git-author', 'reserved-websocket-fallback', 'telemetry-template-boundary', 'startup-log-template-boundary', 'schema-sender-email-pattern-example', 'schema-recipient-email-pattern-example', 'checkout-email-placeholder', 'public-support-question', 'public-support-billing', 'public-support-seat-upgrade', 'public-support-subscription-status', 'public-support-plan-change', 'public-tiktok-link', 'inline-message-content-id', 'synthetic-intro-message-id', 'public-github-ssh-host', 'default-local-user-sentinel', 'worker-api-key-identity-sentinel', 'gmail-send-as-endpoint', 'gmail-send-endpoint', 'local-provider-models-get-route', 'local-computer-metrics-get-route', 'legacy-release-api-path-check', 'runtime-manager-alias-template'))
+_PACKET_SHA256 = 'e19e78e42b71bb6250cfb9c68625cdb58c440229a033ffd66edcfdb32691e370'
+SOURCE_PATHS = ('packages/desktop-app/api/src/middleware/remote-api-access-security-middleware.ts', 'packages/desktop-app/api/src/remote-access-server.ts', 'packages/desktop-app/api/src/routers/workspaces-router.ts', 'packages/desktop-app/api/src/services/chat/invitation-email-sender.ts', 'packages/desktop-app/api/src/services/core/auto-updater-service.ts', 'packages/desktop-app/api/src/services/core/telemetry-proxy-service.ts', 'packages/desktop-app/api/src/services/provider/model-proxy-token.ts', 'packages/desktop-app/api/src/services/task/task-email-relay-service.ts', 'packages/desktop-app/api/src/services/tool/shared/tool-git.ts', 'packages/desktop-app/electron/main.ts', 'packages/public-api/src/worker/team-access-catalog-shared.ts', 'packages/types/schema/api.openapi.yaml', 'packages/types/src/i18n/translations/en.ts', 'packages/types/src/social-links.ts', 'packages/pipeline-app/src/pipeline-controller-manifest.cjs', 'packages/pipeline-app/src/pipeline-controller-source.cjs')
+_ROLES = frozenset(('tool-git-author', 'reserved-websocket-fallback', 'telemetry-template-boundary', 'startup-log-template-boundary', 'schema-sender-email-pattern-example', 'schema-recipient-email-pattern-example', 'checkout-email-placeholder', 'public-support-question', 'public-support-billing', 'public-support-seat-upgrade', 'public-support-subscription-status', 'public-support-plan-change', 'public-tiktok-link', 'inline-message-content-id', 'synthetic-intro-message-id', 'public-github-ssh-host', 'default-local-user-sentinel', 'worker-api-key-identity-sentinel', 'gmail-send-as-endpoint', 'gmail-send-endpoint', 'local-provider-models-get-route', 'local-computer-metrics-get-route', 'legacy-release-api-path-check', 'runtime-manager-alias-template', 'pipeline-controller-public-repository', 'pipeline-controller-public-source-repository'))
 _WINDOWS_SCHEMA_SUPPORT_ROLES = frozenset((
     'schema-sender-email-pattern-example', 'schema-recipient-email-pattern-example',
     'checkout-email-placeholder', 'public-support-question', 'public-support-billing',
@@ -26,7 +26,13 @@ _WINDOWS_MEMBER_ROLES = {
     'resources/app.asar.unpacked/dist-electron/desktop-app/electron/customer-mac-model-admission.js': _WINDOWS_SCHEMA_SUPPORT_ROLES,
     'resources/app.asar.unpacked/dist-electron/desktop-app/electron/runtime-supervisor.js': _WINDOWS_SCHEMA_SUPPORT_ROLES,
     'resources/app.asar.unpacked/dist-electron/desktop-app/electron/runtime-generation-supervisor.js':
-        _WINDOWS_SCHEMA_SUPPORT_ROLES | frozenset(('public-tiktok-link',)),
+        _WINDOWS_SCHEMA_SUPPORT_ROLES | frozenset((
+            'public-tiktok-link', 'tool-git-author', 'inline-message-content-id',
+            'synthetic-intro-message-id', 'default-local-user-sentinel',
+            'worker-api-key-identity-sentinel', 'public-github-ssh-host',
+            'runtime-manager-alias-template', 'telemetry-template-boundary',
+            'gmail-send-as-endpoint', 'gmail-send-endpoint',
+        )),
 }
 _MAC_MEMBER_ROLES = {
     'Contents/Resources/app.asar.unpacked/dist-electron/desktop-app/electron/customer-mac-guest-worker.js': _WINDOWS_SCHEMA_SUPPORT_ROLES,
@@ -174,7 +180,15 @@ _MAC_MEMBER_ROLES = {
     'Contents/Resources/app.asar.unpacked/dist-electron/desktop-app/electron/customer-mac-guest-worker.js': _MAC_SCHEMA_SUPPORT_ROLES,
     'Contents/Resources/app.asar.unpacked/dist-electron/desktop-app/electron/runtime-supervisor.js': _MAC_SCHEMA_SUPPORT_ROLES,
     'Contents/Resources/app.asar.unpacked/dist-electron/desktop-app/electron/customer-mac-model-admission.js': _MAC_SCHEMA_SUPPORT_ROLES,
-    'Contents/Resources/app.asar.unpacked/dist-electron/desktop-app/electron/runtime-generation-supervisor.js': _MAC_MCP_ROLES,
+    # This supervisor's bundled API carries these measured authored expressions.
+    # Each still requires its fixed source snippet and complete compiled context.
+    'Contents/Resources/app.asar.unpacked/dist-electron/desktop-app/electron/runtime-generation-supervisor.js':
+        _MAC_MCP_ROLES | frozenset((
+            'tool-git-author', 'inline-message-content-id', 'synthetic-intro-message-id',
+            'default-local-user-sentinel', 'worker-api-key-identity-sentinel',
+            'public-github-ssh-host', 'runtime-manager-alias-template',
+            'telemetry-template-boundary', 'gmail-send-as-endpoint', 'gmail-send-endpoint',
+        )),
 }
 
 
@@ -182,6 +196,15 @@ def _member_matches(source_path, member, platform, role=None):
     if platform not in ('mac', 'win') or type(member) is not str:
         return False
     root = 'Contents/Resources/app.asar.unpacked/' if platform == 'mac' else 'resources/app.asar.unpacked/'
+    if role == 'pipeline-controller-public-source-repository':
+        return source_path == 'packages/pipeline-app/src/pipeline-controller-source.cjs' and member in (
+            root + 'dist-electron/desktop-app/electron/main.js',
+        ) + ((root + 'dist-electron/desktop-app/electron/runtime-generation-supervisor.js',) if platform == 'mac' else ())
+    if role == 'pipeline-controller-public-repository':
+        return source_path == 'packages/pipeline-app/src/pipeline-controller-manifest.cjs' and member in tuple(
+            root + 'dist-electron/desktop-app/electron/' + leaf for leaf in
+            ('main.js', 'pipeline-controller-manifest.json', 'pipeline-controller-worker.js', 'device-pipeline-command.js') +
+            (('runtime-generation-supervisor.js',) if platform == 'mac' else ()))
     # Each measured platform/member gets only its own fixed role set. A module
     # name alone does not confer another platform or customer-module scope.
     if platform == 'win' and member in _WINDOWS_MEMBER_ROLES:

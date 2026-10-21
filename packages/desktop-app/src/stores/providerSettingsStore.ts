@@ -46,8 +46,6 @@ interface ProviderSettingsState {
   // On macOS, hide the Dock icon and all Aglit windows until Escape is pressed 10 times
   demoModeEnabled: boolean;
 
-  // Proactive agent mode (share frontmost app context)
-  proactiveAgentModeEnabled: boolean;
   // Proactive UI learning (capture desktop actions for tool building)
   proactiveUILearningEnabled: boolean;
 
@@ -102,8 +100,6 @@ interface ProviderSettingsState {
   /** Update demo mode setting */
   setDemoModeEnabled: (enabled: boolean) => Promise<void>;
 
-  /** Update proactive agent mode setting */
-  setProactiveAgentModeEnabled: (enabled: boolean) => Promise<void>;
   /** Update proactive UI learning setting */
   setProactiveUILearningEnabled: (enabled: boolean) => Promise<void>;
 
@@ -166,7 +162,6 @@ export const useProviderSettingsStore = create<ProviderSettingsState>()(
       'setDeveloperModeEnabled',
       'setIsDemoComputer',
       'setDemoModeEnabled',
-      'setProactiveAgentModeEnabled',
       'setProactiveUILearningEnabled',
       'setWakeWordSummonEnabled',
       'setInteractiveLearningEnabled',
@@ -214,8 +209,6 @@ export const useProviderSettingsStore = create<ProviderSettingsState>()(
     isDemoComputer: false,
     demoModeEnabled: false,
 
-    // Proactive agent mode - default on
-    proactiveAgentModeEnabled: true,
     // Proactive UI learning - default off
     proactiveUILearningEnabled: false,
 
@@ -283,8 +276,6 @@ export const useProviderSettingsStore = create<ProviderSettingsState>()(
           developerModeEnabled: (settings as any).developerModeEnabled === true,
           isDemoComputer: (settings as any).isDemoComputer === true,
           demoModeEnabled: (settings as any).demoModeEnabled === true,
-          // Proactive agent mode setting
-          proactiveAgentModeEnabled: (settings as any).proactiveAgentModeEnabled ?? true,
           proactiveUILearningEnabled: (settings as any).proactiveUILearningEnabled ?? false,
           // Wake word summon setting
           wakeWordSummonEnabled: (settings as any).wakeWordSummonEnabled ?? false,
@@ -423,29 +414,6 @@ export const useProviderSettingsStore = create<ProviderSettingsState>()(
             );
           }
         }
-      }
-    },
-
-    setProactiveAgentModeEnabled: async (enabled: boolean) => {
-      try {
-        // Update local state immediately for responsiveness
-        set({ proactiveAgentModeEnabled: enabled });
-
-        // Persist to backend
-        const response = await typedApi.put('/system/user-settings', {
-          proactiveAgentModeEnabled: enabled,
-        });
-
-        if (!response.success) {
-          throw new Error('Failed to save proactive agent mode setting');
-        }
-      } catch (err) {
-        console.error(
-          '[ProviderSettingsStore] Failed to update proactive agent mode setting:',
-          err
-        );
-        // Revert on failure
-        set({ proactiveAgentModeEnabled: !enabled });
       }
     },
 

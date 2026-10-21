@@ -3475,6 +3475,9 @@ function ensureStagedCloudflaredBinary({
   stagingNodeModulesRoot,
   targetPlatform = process.platform,
 }) {
+  if (targetPlatform === 'win32' && process.platform === 'win32' && process.arch === 'x64') {
+    return require('./utils/windows-cloudflared-package.cjs').assertWindowsCloudflared(stagingNodeModulesRoot);
+  }
   const cloudflaredRoot = path.join(stagingNodeModulesRoot, 'cloudflared');
   if (!fs.existsSync(cloudflaredRoot)) {
     throw new Error(`cloudflared package missing in runtime tool staging: ${cloudflaredRoot}`);
@@ -8157,6 +8160,9 @@ async function packageInstallers({ noSign = false, version = '', standardArchive
   const signingOnlyGithub = process.env.AGLIT_GITHUB_RELEASE === '1' && process.env.AGLIT_GITHUB_RELEASE_PACKAGE === 'desktop-app';
   // Determine target based on platform
   const platform = process.platform;
+  if (platform === 'win32' && process.arch === 'x64') {
+    await require('./utils/windows-cloudflared-package.cjs').prepareWindowsCloudflared({ projectRoot: REPO_ROOT, packageNodeModules: path.join(DESKTOP_APP_DIR, 'node_modules') });
+  }
   const targets =
     platform === 'darwin' ? ['--mac'] : platform === 'win32' ? ['--win'] : ['--linux'];
   if (standardArchiveOnly) {
@@ -8216,6 +8222,12 @@ async function packageInstallers({ noSign = false, version = '', standardArchive
     // archives inside the notarized .app bundle. Apple scans nested archives,
     // which makes notarization fail on bundled native Python extensions.
     env.AGLIT_BUNDLE_RUNTIME_PYTHON = '0';
+    if (signingOnlyGithub) {
+      // Public prebuild signs native helpers before electron-builder runs. Give
+      // those children the same existing keychain as the final bundle signer.
+      const keychainPath = prepareManagedMacSigningKeychain({ log, warn });
+      if (keychainPath) env.CSC_KEYCHAIN = keychainPath;
+    }
   }
 
   if (platform === 'darwin' && !noSign && !managedVmShell && !signingOnlyGithub) {
@@ -11396,7 +11408,7 @@ async function runManagedRolloutFromCommittedSource({ args, managedBundleMetadat
 
 async function deploySharedInstallerArchive(args) {
   const valueFlags = new Set(['--managed-release-archive', '--managed-release-sha256', '--managed-release-source', '--managed-device', '--os']);
-  const switches = new Set(['--managed-rollout', '--dry-run', '--build-only', '--local-only', '--no-pull', '--managed-release-allow-unsigned-windows','--managed-release-signed-mac-vm']);
+  const switches = new Set(['--managed-rollout', '--dry-run', '--build-only', '--local-only', '--no-pull', '--managed-release-allow-unsigned-windows','--managed-release-signed-mac-vm','--recover-idle-bootstrap']);
   const values = new Map();
   for (let index = 0; index < args.length; index += 1) {
     const flag = args[index];
@@ -11423,6 +11435,7 @@ async function deploySharedInstallerArchive(args) {
   };
   const { validateSharedReleaseOptions, prepareSharedReleasePayload } = require('../../../scripts/deploy/shared-release-payload.cjs');
   validateSharedReleaseOptions(options);
+  if (args.includes('--recover-idle-bootstrap') && (options.platform !== 'mac' || managedDeviceIds.length !== 1)) throw new Error('Idle bootstrap recovery requires one explicit managed Mac guest');
   // This artifact-only path returns before loadEnvFile(). Keep enrolled device
   // identities in the operator checkout, never in the frozen release snapshot.
   if (!normalizeOptionalString(process.env.AGLIT_MANAGED_DEVICES_SECRETS_ROOT)) {
@@ -11458,6 +11471,7 @@ async function deploySharedInstallerArchive(args) {
     await acquireDeployLock();
     prepared = prepareSharedReleasePayload(options);
     const payloadsByPlatform = { [options.platform]: prepared.payload };
+    if (args.includes('--recover-idle-bootstrap')) prepared.payload.extraArgs = [...(prepared.payload.extraArgs || []), '--recover-idle-bootstrap'];
     if (options.platform === 'mac') verifyManagedBundleIsolation(prepared.payload.sourceApp);
     if (validationOnly) {
       success('Shared installer archive and packaged source verified; no device was changed.');
@@ -11485,6 +11499,7 @@ async function main() {
     await deploySharedInstallerArchive(args);
     return;
   }
+  if (args.includes('--recover-idle-bootstrap')) throw new Error('--recover-idle-bootstrap requires the reviewed shared installer archive path');
 
   // Explicit maintenance entrypoint: no source extraction, compilation, signing,
   // publication or managed-device operations may precede this return.

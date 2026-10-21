@@ -7,7 +7,8 @@
     "@aglit-ai/public-api-client",
     "@aglit-ai/pipeline-app",
     "@aglit-ai/shared-ui",
-    "@aglit-ai/team-app"
+    "@aglit-ai/team-app",
+    "@aglit-ai/sdk"
   ],
   "targets": {
     "build-prerequisites": {
@@ -19,7 +20,8 @@
         "{projectRoot}/package.json",
         "{workspaceRoot}/scripts/sync/**/*",
         "{workspaceRoot}/scripts/workspaces/**/*",
-        "{workspaceRoot}/scripts/build/**/*"
+        "{workspaceRoot}/scripts/build/**/*",
+        "{projectRoot}/project.json"
       ],
       "outputs": [
         "{workspaceRoot}/packages/types/dist",
@@ -29,7 +31,8 @@
         "{workspaceRoot}/packages/public-api-client/dist",
         "{workspaceRoot}/packages/shared-ui/dist/management",
         "{workspaceRoot}/packages/pipeline-app/dist",
-        "{workspaceRoot}/packages/team-app/dist"
+        "{workspaceRoot}/packages/team-app/dist",
+        "{workspaceRoot}/packages/sdk/dist"
       ],
       "options": {
         "cwd": "packages/public-api",

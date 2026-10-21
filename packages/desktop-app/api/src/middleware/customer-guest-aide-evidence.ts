@@ -14,9 +14,10 @@ export type CustomerGuestAideEvidence = Readonly<{
   parentTaskId: string;
   sessionId: string;
   runId: string;
+  producerSessionId?: string;
 }>;
 
-/** Called only by consolidated private SDK authorization for task get/get_run.
+/** Called only by consolidated private SDK authorization for scoped task actions.
  * A task's source tag or a caller-selected ID never establishes this authority.
  */
 export async function readCustomerGuestAideEvidence(input: {
@@ -36,28 +37,34 @@ export async function readCustomerGuestAideEvidence(input: {
     kind: string; taskId: string; runId: string; sessionId: string;
     agentId: string; rootRunId: string;
   }>('task-aide-controller', `leaf:${task.id}`);
-  if (!binding || binding.kind !== 'experiment' || binding.taskId !== task.id ||
+  if (!binding || !['experiment', 'review'].includes(binding.kind) || binding.taskId !== task.id ||
       binding.agentId !== agentId || binding.sessionId !== sessionId ||
       !binding.runId || !binding.rootRunId ||
       input.requestedRunId !== undefined && input.requestedRunId !== binding.runId) return null;
   const controller = new AideControllerService(storage);
   const ownsJournal = (journal: AideControllerJournal | null): journal is AideControllerJournal =>
-    !!journal && journal.rootTaskId === task.parentTaskId &&
-    journal.root?.taskId === task.parentTaskId && journal.root.agentId === agentId &&
+    !!journal && journal.root?.taskId === journal.rootTaskId && journal.root.agentId === agentId &&
     journal.root.runId === binding.rootRunId && Array.isArray(journal.records);
   const hasRecordedOccurrence = (journal: AideControllerJournal): boolean =>
-    journal.records.some(record => record.taskId === task.id &&
-      record.runId === binding.runId && record.sessionId === binding.sessionId);
+    binding.kind === 'experiment'
+      ? journal.rootTaskId === task.parentTaskId && journal.records.some(record =>
+          record.taskId === task.id && record.runId === binding.runId && record.sessionId === binding.sessionId)
+      : journal.records.some(record => record.taskId === task.parentTaskId) &&
+        journal.reviewer?.taskId === task.id && journal.reviewer.runId === binding.runId &&
+        journal.reviewer.sessionId === binding.sessionId && journal.reviewer.agentId === agentId;
   const hasPendingIntent = (journal: AideControllerJournal, child: Task): boolean => {
     const intent = journal.intent;
-    if (journal.terminal || journal.hold || !intent || intent.kind !== 'experiment' ||
+    if (journal.terminal || journal.hold || !intent || intent.kind !== binding.kind ||
         intent.taskId !== task.id || intent.runId !== binding.runId ||
         intent.sessionId !== binding.sessionId || intent.agentId !== agentId ||
         !intent.prompt || aideTaskGoal(child) !== intent.prompt ||
         journal.stoppedChild?.runId === binding.runId ||
         journal.failedChild?.runId === binding.runId) return false;
     const records = journal.records.filter(record => record.id === intent.recordId);
-    return records.length === 1 && records[0].taskId === undefined &&
+    if (binding.kind === 'review') return records.length === 1 &&
+      records[0].taskId === child.parentTaskId && Boolean(records[0].runId && records[0].sessionId) &&
+      records[0].review === undefined;
+    return journal.rootTaskId === child.parentTaskId && records.length === 1 && records[0].taskId === undefined &&
       records[0].runId === undefined && records[0].sessionId === undefined &&
       records[0].startedAt === undefined && records[0].review === undefined &&
       records[0].generationError === undefined;
@@ -83,7 +90,7 @@ export async function readCustomerGuestAideEvidence(input: {
       controller.active(journal.rootTaskId),
     ]);
     if (!currentBinding || JSON.stringify(currentBinding) !== JSON.stringify(binding) ||
-        !currentRoot || currentRoot.id !== task.parentTaskId || currentRoot.status !== 'active' ||
+        !currentRoot || currentRoot.id !== journal.rootTaskId || currentRoot.status !== 'active' ||
         currentRoot.source === 'aide-experiment' || !input.canReadRoot(currentRoot) ||
         !currentChild || currentChild.id !== task.id || currentChild.status !== 'active' ||
         currentChild.source !== 'aide-experiment' || currentChild.parentTaskId !== task.parentTaskId ||
@@ -97,6 +104,16 @@ export async function readCustomerGuestAideEvidence(input: {
         (!hasRecordedOccurrence(currentJournal) && !hasPendingIntent(currentJournal, currentChild))) return null;
     journal = currentJournal;
   }
+  if (binding.kind === 'review') {
+    const producer = journal.records.find(record => record.taskId === task.parentTaskId);
+    const parent = await input.readRoot(task.parentTaskId);
+    if (!producer?.sessionId || !parent || parent.source !== 'aide-experiment' ||
+        parent.parentTaskId !== journal.rootTaskId || getTaskDefinitionAgentId(parent) !== agentId ||
+        (parent as unknown as Record<string, unknown>).chatSessionId !== producer.sessionId) return null;
+    assertCanonicalChatScope({ userDataPath: storage.userDataPath, sessionId: producer.sessionId,
+      authorizedAgentId: agentId, authorizedDeviceId: deviceId,
+      requiredTaskId: parent.id, requirePersistedScope: true });
+  }
   for (const scope of [
     { sessionId: journal.root.sessionId, taskId: journal.rootTaskId },
     { sessionId: binding.sessionId, taskId: binding.taskId },
@@ -106,5 +123,6 @@ export async function readCustomerGuestAideEvidence(input: {
       requiredTaskId: scope.taskId, requirePersistedScope: true });
   }
   return { taskId: task.id, parentTaskId: task.parentTaskId,
-    sessionId: binding.sessionId, runId: binding.runId };
+    sessionId: binding.sessionId, runId: binding.runId,
+    ...(binding.kind === 'review' ? { producerSessionId: journal.records.find(record => record.taskId === task.parentTaskId)?.sessionId } : {}) };
 }

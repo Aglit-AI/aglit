@@ -8,6 +8,11 @@ function desktopManagedDataPlugin(packageDir) {
   const srcDir = path.join(packageDir, 'api/src');
   const sharedWorkerRoot = path.resolve(packageDir, '../public-api/src/worker');
   return { name: 'private-managed-data', setup(build) {
+    const publicPipeline = require('./desktop-public-pipeline.cjs').publicPipelineModules(packageDir);
+    build.onLoad({ filter: /(?:legacy-pipeline-custody|legacy-pipeline-remote-evidence|original-agle-launch-context|original-windows-launch-context|pipeline-original-host-capacity)\.cjs$/ }, args => {
+      const contents = publicPipeline.get(path.resolve(args.path));
+      return contents === undefined ? undefined : { contents, loader: 'js', resolveDir: path.dirname(args.path) };
+    });
     const names = { 'managed-device-registry.json': 'managedRuntimeRegistry',
       'generated-enterprise-workspaces.json': 'managedRuntimeWorkspaces',
       'registered-device-catalog.json': 'managedRuntimeCatalog' };

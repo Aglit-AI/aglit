@@ -188,10 +188,26 @@ function validateInvocation(options) {
   const repo = repository(config);
   generation(record, pool, repo);
   delete process.env[invocationEnv];
-  return { args: args.slice(0, 2), shouldStop() {
+  let sourceRetention, sourceCoordination;
+  try {
+    const sourceRole = require('../../../scripts/deploy/package-cd-controller-source-retention.cjs');
+    sourceCoordination = async () => {
+      await sourceRole.waitForCollector(config.stateDirectory);
+      await sourceRetention?.beforeAdmission?.();
+      await sourceRole.waitForCollector(config.stateDirectory);
+    };
+    sourceRetention = sourceRole.admit({ sourceRoot: root, record, pool, configPath,
+      assertOriginal() { assertLauncher(record, pool); generation(record, pool, repo); if (digest(bytes(file)) !== digest(Buffer.from(JSON.stringify(record) + '\n'))) throw Error('Original controller source invocation changed'); },
+      isQuiescent() { return readCapacityOwnership(config.stateDirectory, binding.owners).size === 0; },
+    });
+  } catch { console.error('Optional controller source retention deferred; original lock preserved.'); }
+  return { args: args.slice(0, 2), waitForSourceCollector() { return sourceCoordination?.(); }, shouldStop() {
     try { assertLauncher(record, pool); return digest(bytes(file)) !== digest(Buffer.from(JSON.stringify(record) + '\n')); }
     catch { return true; }
-  }, close() {} };
+  }, close(outcome) {
+    try { sourceRetention?.close(outcome); }
+    catch { console.error('Optional controller source retention deferred; original lock preserved.'); }
+  } };
 }
 function assertNoInheritedLease() {
   if (process.env.AGLIT_HEAVY_DEPLOY_LEASE_OWNER_PID !== undefined || process.env.AGLIT_HEAVY_DEPLOY_RELEASE_SIGNAL_PATH !== undefined ||
@@ -347,7 +363,7 @@ async function runController(options) {
       const secret = randomBytes(32).toString('hex'), record = { ...selected, configPath, configSha256: binding.configSha256,
         launcherPid: process.pid, launcherBirth, node: process.execPath, secretSha256: digest(secret) };
       exclusive(activeFile, record);
-      let child, completed = false, drain = false, code;
+      let child, completed = false, drain = false, updatePending = false, code;
       try {
         child = spawn(process.execPath, [path.join(selected.directory, 'packages/pipeline-app/scripts/package-cd.cjs'), '--config', configPath, '--controller-generation', selected.id],
           { cwd: selected.directory, stdio: 'inherit', shell: false, env: { ...process.env, [invocationEnv]: secret } });
@@ -362,14 +378,19 @@ async function runController(options) {
           let timer;
           try { await Promise.race([closed, new Promise(resolve => { timer = setTimeout(resolve, Math.min(config.intervalSeconds, 60) * 1000); })]); }
           finally { clearTimeout(timer); }
-          if (completed || drain) continue;
+          if (completed || drain || updatePending) continue;
           try {
             const newest = await master(repo);
             if (newest !== selected.sourceCommit) {
-              // No lazy fetch and no reuse of a child's global owner. Missing
-              // objects defer the comparison until this finite pass drains.
+              // Keep the current immutable dispatcher admitting independent
+              // package lanes. A source upgrade is not an operator stop: the
+              // finite pass closes naturally once its package queues settle.
+              // Missing objects defer comparison until that normal closure.
               ancestor(repo, selected.sourceCommit, newest);
-              if (closureHash(repo, newest) !== selected.closureSha256) drainChild();
+              if (closureHash(repo, newest) !== selected.closureSha256 && !updatePending) {
+                updatePending = true;
+                console.log('Package CD controller update pending; independent package lanes continue.');
+              }
             }
           } catch { /* Preserve this selected generation on transport/object failure. */ }
         }
@@ -383,7 +404,7 @@ async function runController(options) {
           fs.unlinkSync(activeFile);
         } finally { singleton.close(); }
       } catch { throw Error('Controller custody remains unresolved; no replacement started'); }
-      if (stopped() || !drain) return { exitCode: code };
+      if (stopped() || !updatePending) return { exitCode: code };
       // Only a positively closed old controller can admit another generation.
     } while (true);
   } catch (error) {

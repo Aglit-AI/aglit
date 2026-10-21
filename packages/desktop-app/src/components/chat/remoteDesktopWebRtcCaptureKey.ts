@@ -27,7 +27,7 @@ export const buildWebRtcCaptureTargetKey = (request: {
   const speakerAudio = request.captureSpeakerAudio ? 'speaker:on' : 'speaker:off';
   const viewerMic = request.sendViewerMicrophoneAudio ? 'viewer-mic:on' : 'viewer-mic:off';
 
-  if (request.registeredDeviceId) {
+  if (request.registeredDeviceId && request.registeredDeviceId !== request.primaryLaptopDeviceId) {
     return JSON.stringify([
       'registered-device',
       request.primaryLaptopDeviceId,

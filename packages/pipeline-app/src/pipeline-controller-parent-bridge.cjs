@@ -1,0 +1,113 @@
+'use strict';
+const fs=require('node:fs'),path=require('node:path'),crypto=require('node:crypto'),{execFileSync}=require('node:child_process');
+const {nativeProcessIdentity}=require('../scripts/package-cd-dispatcher.cjs');
+const hash=value=>crypto.createHash('sha256').update(JSON.stringify(value)).digest('hex');
+function clone(value){return JSON.parse(JSON.stringify(value));}
+function readPrivate(file){
+ const s=fs.lstatSync(file);if(!s.isFile()||s.isSymbolicLink()||s.nlink!==1||s.size>2*1024*1024||typeof process.getuid==='function'&&(s.uid!==process.getuid()||(s.mode&0o077)))throw Error('Private owner record required');
+ return JSON.parse(fs.readFileSync(file,'utf8'));
+}
+/** Lives in the canonical API parent across worker generations. It owns actual
+ * policy leases and TaskService/remote adapters, never grants from child IDs. */
+function createControllerParentBridge(options){
+ const handles=new Map(),contexts=new Map(),references=new Map(),proofs=new Map(),supervisors=new Map();
+ const proofRoot=path.join(path.resolve(options.stateRoot),'controller-parent-transfers');
+ fs.mkdirSync(proofRoot,{recursive:true,mode:0o700});
+ function retainProof(proof){
+  const file=path.join(proofRoot,proof.ownersSha256+'.json'),temporary=file+'.'+crypto.randomUUID()+'.tmp';
+  fs.writeFileSync(temporary,JSON.stringify(proof),{flag:'wx',mode:0o600});fs.renameSync(temporary,file);
+  const records=fs.readdirSync(proofRoot).filter(name=>/^[a-f0-9]{64}\.json$/.test(name));
+  for(const name of records.slice(0,Math.max(0,records.length-32)))if(name!==path.basename(file))fs.unlinkSync(path.join(proofRoot,name));
+ }
+ let operations=0;
+ const invoke=async(callback,...args)=>{operations++;try{return await callback(...args);}finally{operations--;}};
+ const immutableAuthorization=value=>Object.fromEntries(Object.entries(value).filter(([key])=>key!=='revokedAt'));
+ const keyFor=context=>hash({authorization:immutableAuthorization(context.authorization),request:context.request,verified:context.verified,packagePath:context.packagePath,node:context.node});
+ function bind(handle,key){
+  return {...handle,parentCustodyReference:references.get(key),
+   ...(typeof handle.revalidate==='function'?{revalidate:()=>invoke(handle.revalidate)}:{}),
+   close:async()=>{
+    const current=handles.get(key);if(!current)return;
+    // Close the real parent lease before dropping the immutable custody binding.
+    await current.close?.();handles.delete(key);contexts.delete(key);references.delete(key);
+   }};
+ }
+ const workerOptions={...options};
+ if(options.externalAdmissionPolicy)workerOptions.externalAdmissionPolicy=async context=>{
+  const key=keyFor(context),held=handles.get(key);
+  if(held)return bind(held,key);
+  const decision=await invoke(options.externalAdmissionPolicy,context);
+  if(!decision?.allowed)return decision;
+  if(handles.size>=512){await decision.close?.();throw Error('Parent native custody capacity exceeded');}
+  handles.set(key,decision);contexts.set(key,clone(context));references.set(key,crypto.randomUUID());return bind(decision,key);
+ };
+ async function observe(owner){
+  const reference=owner.reference;
+  if(!reference||typeof reference!=='object')throw Error('Frozen controller owner reference required');
+  if(owner.kind==='external'){
+   const opaque=reference.parentCustodyReference;
+   const match=[...references].find(([,id])=>id===opaque);
+   if(!match) return {mode:'held-unknown',binding:hash(reference)};
+   const context=contexts.get(match[0]);
+   if(!context||hash(context.request)!==hash(reference.request)||hash(context.verified)!==hash(reference.verified)||
+      context.request.sourceCommit!==owner.sourceCommit||context.request.configRevision!==owner.configRevision)
+    throw Error('Exact retained parent native context changed');
+   const handle=handles.get(match[0]);
+   if(!handle)throw Error('Parent native custody handle lost');
+   // A revoked grant may prevent new claims while its already accepted lease
+   // remains held. Revalidation failure does not fabricate execution closure.
+   let live=false;try{live=handle.revalidate?await invoke(handle.revalidate):true;}catch{/* Exact accepted lease remains held; an unavailable grant read grants no new admission. */}
+   return {mode:live?'parent-held':'held-unknown',binding:opaque};
+  }
+  if(owner.kind==='agent'||owner.kind==='remote'){
+   const adapter=owner.kind==='agent'?options.agentAdapter:options.executionAdapter;
+   if(!adapter?.poll)return {mode:'held-unknown',binding:hash(reference)};
+   try{const actual=await invoke(adapter.poll.bind(adapter),clone(reference));return {mode:actual?.closureConfirmed?'closed':'retained',binding:hash(reference)};}
+   catch{return {mode:'held-unknown',binding:hash(reference)};}
+  }
+  if(owner.kind==='command'){
+   try{
+    const launch=readPrivate(reference.launchPath),receipt=readPrivate(reference.receiptPath);
+    if(launch.token!==reference.token||receipt.token!==reference.token||launch.runId!==owner.runId||launch.sourceCommit!==owner.sourceCommit||launch.configRevision!==owner.configRevision)throw Error('Native owner binding changed');
+    if(receipt.closureConfirmed===true)return {mode:'closed',binding:hash(reference)};
+    const expected=supervisors.get(reference.supervisorPath);
+    if(!expected||crypto.createHash('sha256').update(fs.readFileSync(reference.supervisorPath)).digest('hex')!==expected)throw Error('Known immutable supervisor required');
+    const identity=reference.supervisorIdentity;
+    if(!identity||nativeProcessIdentity(identity.pid).birth!==identity.birth)throw Error('Actual supervisor birth changed');
+    if(process.platform!=='darwin')return {mode:'held-unknown',binding:hash(reference)};
+    const argv=execFileSync('/bin/ps',['-p',String(identity.pid),'-o','command='],{encoding:'utf8',timeout:3000,maxBuffer:8192,stdio:['ignore','pipe','ignore']}).trim();
+    if(!argv.includes(reference.supervisorPath)||!argv.endsWith(reference.launchPath))throw Error('Actual supervisor argv changed');
+    return {mode:'retained',binding:hash(reference)};
+   }catch{return {mode:'held-unknown',binding:hash(reference)};}
+  }
+  if(owner.kind==='physical-host'||owner.kind==='source')return {mode:'held-unknown',binding:hash(reference)};
+  throw Error('Unknown controller owner kind');
+ }
+ workerOptions.controllerOwnershipTransfer=async input=>{
+  if(!input||!['prepare','resume'].includes(input.phase)||!Array.isArray(input.owners)||input.owners.length>512||hash(input.owners)!==input.ownersSha256)throw Error('Exact bounded ownership transfer required');
+  if(operations)throw Error('Parent execution operations remain in flight');
+  const observations=[];for(const owner of input.owners)observations.push(await observe(owner));
+  if(operations)throw Error('Parent execution observation remains in flight');
+  if(input.phase==='prepare'){
+   const proof={ownersSha256:input.ownersSha256,proofSha256:hash({ownersSha256:input.ownersSha256,observations,nonce:crypto.randomUUID()})};
+   if(proofs.size>=32)proofs.delete(proofs.keys().next().value);
+   proofs.set(input.ownersSha256,proof);retainProof(proof);return proof;
+  }
+  let proof=proofs.get(input.ownersSha256);
+  if(!proof){try{proof=readPrivate(path.join(proofRoot,input.ownersSha256+'.json'));}catch{}}
+  if(!proof||proof.ownersSha256!==input.ownersSha256||!/^[a-f0-9]{64}$/.test(proof.proofSha256))throw Error('Same canonical parent ownership transfer proof unavailable');
+  const custodyHandles=[];
+  for(const owner of input.owners){
+   if(owner.kind!=='external')continue;
+   const reference=owner.reference,match=[...references].find(([,id])=>id===reference.parentCustodyReference);
+   if(!match)continue;
+   const selected=bind(handles.get(match[0]),match[0]);
+   custodyHandles.push({attemptId:owner.attemptId,parentCustodyReference:reference.parentCustodyReference,close:selected.close,...(selected.revalidate?{revalidate:selected.revalidate}:{})});
+  }
+  return {...clone(proof),custodyHandles};
+ };
+ return {options:workerOptions,registerGeneration(verified){
+  for(const file of verified.manifest.files)if(/(?:^|\/)device-pipeline-command\.(?:cjs|js)$/.test(file.path))supervisors.set(path.join(verified.root,file.path),file.sha256);
+ },inspect:()=>({operations,heldExternalHandles:handles.size})};
+}
+module.exports={createControllerParentBridge};

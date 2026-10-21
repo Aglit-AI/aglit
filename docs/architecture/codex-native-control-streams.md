@@ -1,4 +1,108 @@
-# Standalone Codex browser and computer control
+# Codex control: registry wrappers and deferred native hooks
+
+## Current execution path
+
+Codex conversations use `p1_codex_browser` and `p1_codex_computer` through Aglit's
+authenticated registry. File and terminal actions use the existing `p1_file` and
+`p1_terminal` tools. The registry owns approvals, durable execution records and
+original-result stream publication. Native shell, file-edit and computer tools
+are disabled in the model conversation, including the direct-search exception,
+so they cannot bypass this approval boundary. Retired `p1_browser` and
+`p1_desktop` execution remains unavailable.
+
+The wrapper browser runtime retains the credential-free local browser driver,
+official extension checks and scoped missing-extension setup. The shared Dev and
+packaged startup extension setup and exact cross-platform CLI pins are retained.
+An installed extension, a force-install policy, and a successful browser action
+are separate evidence; do not claim fresh unattended installation on every host
+from one existing installed profile.
+
+## Why the approval-hook experiment was not merged
+
+The native-tool experiment is preserved separately on
+`codex/native-approval-hooks-20261020` at `13f24f4c4` and is not part of this path.
+Pre/post observation hooks successfully projected native results, but observation
+alone did not enforce Aglit's existing approval requirements before execution.
+A blocking pre-hook prototype passed live terminal allow/reject/cancel checks,
+but its first live check exposed an intelligent-policy bypass when native calls
+had no risk score. The proposed blanket host-assigned score of 100 was explicitly
+rejected by the user. Do not restore that score or silently approve missing scores.
+
+Codex 0.159.2 exposes experimental Auto-review risk levels, authorization levels,
+rationale and outcomes. These are not a numeric risk score. Auto-review applies
+to eligible approval requests rather than every tool call; Computer Use app
+approvals remain separate. Its completed-review notifications are not a verified
+score-only preflight that waits for Aglit's UI decision. Reviewer latency and an
+end-to-end integration with Aglit's approval policy were not measured or qualified.
+See [Auto-review](https://learn.chatgpt.com/docs/sandboxing/auto-review) and
+[native approval requests](https://learn.chatgpt.com/docs/app-server#approvals).
+
+The wrapper preserves the already established approval and stream integration
+while that native approval design remains unqualified. It still depends on the
+pinned vendor RPC, plugin, permission and result contracts; it is not guaranteed
+compatible with arbitrary future Codex upgrades.
+
+## Previous native conversation experiment
+
+Codex conversations execute the vendor tools directly. The Codex MCP catalog omits
+`p1_codex_browser` and `p1_codex_computer` and rejects explicit calls to them; there
+is no wrapper fallback in those conversations. Existing registry IDs remain only
+for non-Codex callers and saved configurations during their separate migration.
+
+Agent tool IDs select model-visible registration independently of execution access.
+Authenticated agents may invoke any currently registered active tool, including a
+known tool omitted from their initial catalog. Unknown and retired tools remain
+unavailable. The same workspace/session checks, resource profiles, action limits,
+credential ownership and approvals still execute. MCP discovery does not expand
+all tools into every model prompt, and Codex sessions omit the old `p1_codex_*` wrappers.
+
+The trusted orchestrator admits native computer/browser access only for an
+already auto-approved invocation with unrestricted configured tool contexts and
+authoritative browser/desktop profiles. Native shell and file editing additionally
+require unrestricted file and terminal access. A restricted agent receives no
+broader permission through the migration. Runtime enrollment, guest identity,
+session authorization and native sandbox admission remain in place.
+
+```mermaid
+sequenceDiagram
+    participant C as Codex conversation
+    participant T as Vendor native tool
+    participant H as PreToolUse / PostToolUse
+    participant A as Aglit audit and streams
+    C->>H: Before native call (existing guard)
+    C->>T: Native tool arguments
+    T-->>C: Original result
+    C->>H: PostToolUse with original result
+    H->>A: Invocation-scoped observation
+    A-->>A: Persist audit, original frame / terminal output
+```
+
+The runtime writes and trusts only its own generated hook commands. Each launch
+has a separate bounded atomic receipt directory inside its scoped Codex home.
+The provider drains only that directory, requires the actual native thread and
+turn identity, and supplies the authenticated Aglit session context itself.
+Hook payload IDs do not authorize another device, agent or session. Hooks never
+invoke the control tool again, replay shell commands or recapture files.
+
+`PostToolUse` is the common observation boundary for browser/computer results,
+terminal output and file edits. Native browser/app metadata and original images
+flow into the existing projection service, preserving app icons and favicon
+metadata. Terminal output is saved as a session-scoped ANSI frame. This observes
+completed commands; hooks alone do not provide a continuous PTY output transport.
+Actual viewer rendering, connected browser inventory and native controls require
+local product acceptance; source checks are not that acceptance.
+
+Normal native conversations also materialize and install the existing reviewed
+credential-free browser plugin for managed employees. Customer-local guests retain
+their existing private session relay. The adapter does not copy a provider account
+or modify the installed plugin. Known browser-origin and computer-app elicitation
+requests are accepted only for the admitted native runtime and exact current
+thread/turn metadata; unknown requests and additional login requirements fail closed.
+
+The former standalone wrapper architecture and its historical measurements follow.
+They describe those explicit registry callers, not the current Codex execution path.
+
+## Historical standalone Codex browser and computer control
 
 `p1_codex_browser` executes through `CodexBrowserService` and the preinstalled Codex
 browser extension. `p1_codex_computer` executes through `CodexComputerService` and

@@ -6,6 +6,7 @@ import json
 import os
 from pathlib import Path
 import plistlib
+import pwd
 import re
 import shutil
 import signal
@@ -20,6 +21,87 @@ FILES = ('scripts/deploy/prune-merged-worktrees.py',
          'scripts/deploy/with-heavy-deploy-lease.js',
          'scripts/dev/cpu-work-capacity.js',
          'scripts/deploy/heavy-deploy-lease-disk-admission.cjs')
+SOURCE_ROLE_ROOTS = ('packages/pipeline-app/scripts/package-cd-dispatch-reservation.cjs',
+                     'scripts/deploy/pipeline-output-volume.py',
+                     'scripts/deploy/package-cd-capture-dependencies.cjs',
+                     'scripts/deploy/package-cd-capture-dependencies.py',
+                     'scripts/deploy/package-cd-capture-reader-policy.cjs',
+                     'scripts/deploy/pipeline-failed-candidate-retention.py',
+                     'scripts/deploy/package-cd-controller-source-lock.py',
+                     'scripts/deploy/package-cd-controller-source-collect.cjs',
+                     'scripts/deploy/package-cd-controller-source-retention.cjs',
+                     'scripts/deploy/package-output-local-pipeline-inputs.cjs',
+                     'scripts/deploy/package-output-native-custody.py',
+                     'scripts/deploy/package-output-native-occurrence.py')
+# Bytes inspected as contracts, not imported/executed by the collector. Keep
+# actual producer entrypoints for successor coordination and the closed reader
+# inventory for the shared read-only reference projector.
+SOURCE_ROLE_CONTROLS = ('packages/pipeline-app/scripts/package-cd.cjs',
+                        'packages/pipeline-app/scripts/package-cd-controller.cjs',
+                        'scripts/deploy/package-publication-stage.cjs',
+                        'scripts/deploy/github-package-release.cjs',
+                        'scripts/deploy/desktop-release-storage.cjs',
+                        'scripts/deploy/verify-package-release-cohort.cjs',
+                        'scripts/deploy/pipeline-release-archive-copy.cjs',
+                        'scripts/deploy/pipeline-artifacts.cjs',
+                        'scripts/deploy/pipeline-customer-download-release.cjs',
+                        'scripts/deploy/pipeline-host-producer.cjs',
+                        'scripts/deploy/pipeline-host-producer-admission.cjs',
+                        'packages/host-app/scripts/cd-native-inputs.cjs')
+
+
+def bundle_source_names(root):
+    """Finite original literal-import closure; no package install or fallback."""
+    names = set(FILES) | set(SOURCE_ROLE_ROOTS) | set(SOURCE_ROLE_CONTROLS)
+    pending = list(FILES + SOURCE_ROLE_ROOTS)
+    seen = set()
+    while pending:
+        name = pending.pop()
+        if name in seen:
+            continue
+        seen.add(name)
+        if len(names) > 256:
+            raise RuntimeError('Maintenance dependency closure exceeds original bound')
+        file = root / name
+        regular(file)
+        if file.suffix not in ('.js', '.cjs'):
+            continue
+        text = file.read_text()
+        for specifier in re.findall(r"\brequire\(\s*['\"]([^'\"]+)['\"]\s*\)", text):
+            if not specifier.startswith('.'):
+                if name == 'scripts/dev/cpu-work-capacity.js' and specifier == 'systeminformation':
+                    # Existing optional CPU probe already falls back to serial
+                    # capacity when unavailable. Do not install/copy a package.
+                    continue
+                if not specifier.startswith('node:') and specifier.split('/')[0] not in {
+                        'assert', 'async_hooks', 'buffer', 'child_process', 'cluster', 'console', 'constants',
+                        'crypto', 'dgram', 'diagnostics_channel', 'dns', 'domain', 'events', 'fs', 'http',
+                        'http2', 'https', 'inspector', 'module', 'net', 'os', 'path', 'perf_hooks', 'process',
+                        'punycode', 'querystring', 'readline', 'repl', 'stream', 'string_decoder', 'sys',
+                        'timers', 'tls', 'trace_events', 'tty', 'url', 'util', 'v8', 'vm', 'wasi',
+                        'worker_threads', 'zlib'}:
+                    raise RuntimeError('Unsupported external maintenance dependency')
+                continue
+            relative = Path(os.path.normpath(str(Path(name).parent / specifier)))
+            if relative.is_absolute() or '..' in relative.parts:
+                raise RuntimeError('Maintenance dependency escapes original source')
+            if not relative.suffix:
+                # Match Node's regular-file resolution, never search arbitrary
+                # node_modules/package main fields or install a dependency.
+                resolved = next((candidate for candidate in (relative.with_suffix('.js'), relative.with_suffix('.json'))
+                                 if (root / candidate).is_file()), None)
+                if resolved is None:
+                    raise RuntimeError('Original literal maintenance dependency unavailable')
+                relative = resolved
+            if relative.suffix not in ('.js', '.cjs', '.json'):
+                raise RuntimeError('Exact maintenance dependency extension required')
+            selected = str(relative)
+            names.add(selected)
+            pending.append(selected)
+        # These schemas are read, not required, by the typed input projector.
+        for relative in re.findall(r"\bschema\(\s*['\"]((?:scripts|packages)/[^'\"]+\.schema\.json)['\"]", text):
+            names.add(relative)
+    return tuple(sorted(names))
 
 
 def interrupted(signum, _frame):
@@ -35,6 +117,24 @@ def checked(argv, timeout=15):
     if result.returncode:
         raise RuntimeError('Native maintenance installation check failed: ' + str(argv[0]))
     return result.stdout
+
+
+def native_service_paused(output, label):
+    body = re.fullmatch(rb'\s*disabled services\s*=\s*\{([\s\S]*)\}\s*', output)
+    if body is None:
+        raise RuntimeError('Unknown native maintenance pause state')
+    selected = None
+    for line in body[1].splitlines():
+        if not line.strip():
+            continue
+        row = re.fullmatch(rb'\s*"([^"\r\n]{1,512})"\s*=>\s*(true|false|enabled|disabled)\s*', line)
+        if row is None:
+            raise RuntimeError('Unknown native disabled-service state')
+        if row[1] == label.encode():
+            if selected is not None:
+                raise RuntimeError('Ambiguous native maintenance pause state')
+            selected = row[2] in (b'true', b'disabled')
+    return selected is True
 
 
 def regular(path, private=False):
@@ -77,7 +177,7 @@ def original_sources(root):
     if not re.fullmatch('[a-f0-9]{40}', revision):
         raise RuntimeError('Committed maintenance source required')
     files = {}
-    for name in FILES:
+    for name in bundle_source_names(root):
         path = root / name
         regular(path)
         data = path.read_bytes()
@@ -85,6 +185,8 @@ def original_sources(root):
         if data != committed:
             raise RuntimeError('Maintenance source differs from its original commit')
         files[name] = data
+    if sum(map(len, files.values())) > 16 * 1024 * 1024:
+        raise RuntimeError('Maintenance source closure exceeds original byte bound')
     # Reuse an identical helper bundle across unrelated repository revisions.
     manifest = {'version': 1,
                 'files': {name: hashlib.sha256(data).hexdigest() for name, data in files.items()}}
@@ -98,7 +200,9 @@ def validate_bundle(bundle, files, sealed):
     info = bundle.stat()
     if info.st_uid != os.getuid() or info.st_mode & 0o077:
         raise RuntimeError('Private maintenance bundle required')
-    expected = set(files) | {'source-hashes.json', 'scripts', 'scripts/deploy', 'scripts/dev'}
+    expected = set(files) | {'source-hashes.json'}
+    for name in files:
+        expected.update(str(parent) for parent in Path(name).parents if str(parent) != '.')
     actual = set()
     for parent, directories, names in os.walk(bundle, followlinks=False):
         for name in directories + names:
@@ -142,6 +246,8 @@ def main():
     parser.add_argument('--repo', type=Path, required=True)
     parser.add_argument('--allowed-root', type=Path, action='append', required=True)
     parser.add_argument('--preserve-existing-roots', action='store_true')
+    parser.add_argument('--controller-node', type=Path,
+                        help='Existing canonical Node used by the original PackageCD launcher')
     mode = parser.add_mutually_exclusive_group(required=True)
     mode.add_argument('--plan', action='store_true')
     mode.add_argument('--apply', action='store_true')
@@ -160,6 +266,16 @@ def main():
     node = Path(checked(['node', '-p', 'process.execPath']).decode().strip())
     if not node.is_absolute() or not node.is_file():
         raise RuntimeError('Existing native Node executable required')
+    controller_node = args.controller_node or node
+    if (not controller_node.is_absolute() or controller_node.resolve() != controller_node
+            or controller_node.is_symlink() or not controller_node.is_file()):
+        raise RuntimeError('Original canonical controller Node required')
+    active = Path(pwd.getpwuid(os.getuid()).pw_dir) / '.aglit-ai/package-cd/state/controllers/active.json'
+    if active.exists() or active.is_symlink():
+        regular(active, True)
+        current = json.loads(active.read_bytes())
+        if current.get('uid') != os.getuid() or current.get('node') != str(controller_node):
+            raise RuntimeError('Controller Node differs; preserve selection and supply its original --controller-node')
     if args.apply and not os.environ.get('AGLIT_HEAVY_DEPLOY_LEASE_OWNER_PID'):
         command = [node, source / FILES[2], '--disk-mode', 'maintenance', '--label', 'pipeline-merged-worktree-install',
                    '--wait-ms', '0', '--', sys.executable, Path(__file__).resolve(),
@@ -168,6 +284,8 @@ def main():
             command.extend(['--allowed-root', root])
         if args.preserve_existing_roots:
             command.append('--preserve-existing-roots')
+        if args.controller_node:
+            command.extend(['--controller-node', args.controller_node])
         os.execv(str(node), [str(v) for v in command])
     if args.apply:
         owner_path = Path.home() / '.aglit-ai/deploy/aglit-ai/.deploy-locks/build.lease/owner.json'
@@ -203,6 +321,9 @@ def main():
     # schedules and pauses. Upgrade only the old code-owned 2/30 scan limits.
     if args.preserve_existing_roots:
         roots.extend(v for index, v in enumerate(old_args) if index and old_args[index - 1] == '--allowed-root' and v not in roots)
+    controller_root = str(Path(pwd.getpwuid(os.getuid()).pw_dir) / '.aglit-ai/package-cd/state/controllers/generations')
+    if controller_root not in roots:
+        roots.append(controller_root)
     maximum = option(old_args, '--max-removals', '8')
     budget = option(old_args, '--budget-seconds', '90')
     if (maximum, budget) == ('2', '30'):
@@ -212,8 +333,8 @@ def main():
                '--wait-ms', '0', '--', sys.executable, str(bundle / FILES[0]), '--repo', str(repo)]
     for root in roots:
         program.extend(['--allowed-root', root])
-    program.extend(['--apply', '--fetch', '--max-removals', maximum, '--budget-seconds', budget,
-                    '--state-file', cursor])
+    program.extend(['--apply', '--fetch', '--capture-dependencies', '--max-removals', maximum, '--budget-seconds', budget,
+                    '--state-file', cursor, '--controller-node', str(controller_node)])
     defaults = {'Label': LABEL, 'EnvironmentVariables': {'PATH': os.environ.get('PATH', '/usr/bin:/bin:/usr/sbin:/sbin')},
                 'RunAtLoad': True, 'StartInterval': 300, 'ProcessType': 'Standard', 'Nice': 15,
                 'LowPriorityIO': False,
@@ -236,7 +357,8 @@ def main():
     if loaded and re.search(rb'^\s*pid = [1-9]', native.stdout, re.M):
         raise RuntimeError('Existing cleanup is running; defer installation')
     disabled = checked(['/bin/launchctl', 'print-disabled', domain])
-    paused = config.get('Disabled') is True or re.search(rb'"' + LABEL.encode() + rb'"\s*=>\s*true', disabled) is not None
+    native_paused = native_service_paused(disabled, LABEL)
+    paused = config.get('Disabled') is True or native_paused
     # An existing unloaded service may be intentionally stopped. Updating its
     # files must not silently resume it.
     should_load = not paused and (loaded or before is None)
@@ -248,6 +370,7 @@ def main():
                'retryThrottleSeconds': config.get('ThrottleInterval'),
                'preservedPause': paused or before is not None and not loaded,
                'maxRemovals': maximum, 'budgetSeconds': budget, 'checkoutIndependent': True}
+    summary['controllerNode'] = str(controller_node)
     if args.plan:
         print(json.dumps({'action': 'would-install-existing-cleaner', **summary}))
         return
@@ -262,8 +385,7 @@ def main():
                 (temporary / name).parent.mkdir(parents=True, exist_ok=True, mode=0o700)
                 write_new(temporary / name, data)
             validate_bundle(temporary, files, sealed)
-            for parent in [temporary / 'scripts/deploy', temporary / 'scripts/dev',
-                           temporary / 'scripts', temporary]:
+            for parent in sorted((p for p in temporary.rglob('*') if p.is_dir()), key=lambda p: len(p.parts), reverse=True) + [temporary]:
                 sync_directory(parent)
             os.rename(temporary, bundle)
             sync_directory(storage)
@@ -271,9 +393,11 @@ def main():
             if temporary.exists():
                 shutil.rmtree(temporary)
     validate_bundle(bundle, files, sealed)
-    checked([sys.executable, '-c', 'import ast,sys;ast.parse(open(sys.argv[1]).read())', bundle / FILES[0]])
-    for name in FILES[2:]:
-        checked([node, '--check', bundle / name])
+    for name in files:
+        if name.endswith('.py'):
+            checked([sys.executable, '-c', 'import ast,sys;ast.parse(open(sys.argv[1]).read())', bundle / name])
+        elif name.endswith(('.js', '.cjs')):
+            checked([node, '--check', bundle / name])
     current = selector.read_bytes() if selector.exists() else None
     if current != before:
         raise RuntimeError('Maintenance selection changed; preserve its owner')

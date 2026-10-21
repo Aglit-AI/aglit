@@ -278,7 +278,7 @@ export class BrowserProfileTool extends BaseAgentBuilderTool {
   private async nativeContext(profileId: string | undefined, context?: ToolExecutionContext): Promise<ToolExecutionContext> {
     if (!context?.agentId || !context.sessionId) throw new Error('Browser controls require an authenticated chat context.');
     const agent = await container.resolve(AgentManagementService).getAgent(context.agentId);
-    if (!agent?.toolIds?.includes('p1_codex_browser' as any)) throw new Error('Native browser tool access denied.');
+    if (!agent) throw new Error('Authenticated native browser agent required.');
     const security = agent.securityConfig ?? (agent as any).security;
     const actualProfile = security?.browserProfileId ?? DEFAULT_BROWSER_PROFILE_IDS.NO_SANDBOX;
     if (profileId && profileId !== actualProfile) throw new Error('Browser controls use the authoritative agent profile; selecting another profile is unsupported.');

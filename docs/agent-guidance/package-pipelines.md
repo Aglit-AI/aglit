@@ -1,0 +1,187 @@
+# Package-owned pipelines
+
+Each independently deployed package owns one `.aglit/pipelines.yaml`. The version-one JSON Schema is `packages/types/schema/pipeline-config.schema.json`. The public OpenAPI config types are generated from it by `scripts/sync/sync-pipeline-config-schema.cjs`; the dependency-free parser/compiler is `packages/pipeline-app/src/pipeline-config.cjs`.
+
+Self-update defaults to true for every version-one config: omitting `selfUpdate` enables automatic runs when the registered Git branch changes this package or its config. The parser persists the normalized boolean, so no package needs an explicit opt-in. An admitted run keeps its frozen source/config; later observations coalesce to the latest pending source for that package while independent packages continue. Setting it false disables automatic new runs, while the current definition remains visible and an explicit New build can request it. Controller software updates use the trusted Aglit controller source and signed installed-runtime updater; registering another repository never changes that authority.
+
+Lists run in order. A list entry is a command stage or a `parallel` object whose user-named branches each contain another ordered list. The following list entry joins every branch. Branches are execution paths, not deployment metadata. IDs identify commands inside their branch path; display names can change independently.
+
+```yaml
+version: 1
+name: Mobile
+cache:
+  directory: ~/.aglit-ai/pipelines/mobile-app
+stages:
+  - parallel:
+      ios:
+        - id: build
+          runner:
+            platform: darwin
+          command: build:ios
+        - id: testflight
+          command: deploy:testflight
+          workflows:
+            - id: verify
+              command: verify:ios:review
+            - id: acceptance
+              agent: "Open the deployed app and verify sign-in."
+      android:
+        - id: build
+          runner:
+            platform: darwin
+          command: build:android
+        - id: internal
+          command: deploy:internal
+```
+
+A stage's `command` names a script in that package's `package.json`. A workflow has exactly one `command` or `agent` instruction. Workflow lists are sequential and remain attached to their owning stage. Agent workflows use the employee's existing durable task runtime and retain original task/run/session references. Task completion is not a terminal exit code. An uncertain command or task is not successful and must not be replayed merely because its observer restarted.
+
+`runner.platform` selects the required native platform and carries forward within that sequence. It does not grant access to another device or relocate an employee. Agle can own a repository registration while Windows work remains on its original registered Windows machine.
+
+`retry: automatic` opts an individual command into automatic retry of a confirmed failure; the default is `manual`. Existing backoff and native-closure requirements apply. An absent process handle or a timer alone never proves command closure. Submission and publication commands must not be repeated without their actual native/store outcome.
+
+`inputs` entries resolve relative to the owning package and supplement package/workspace dependency inputs. The config itself, lockfiles and package command definitions are build inputs. The cache directory is local to each execution device and is namespaced per pipeline/branch. Source snapshots and run plans remain bound to immutable commits; queue, gate and task history is durable state, not disposable cache. New configs include a visible Dependencies stage using a frozen filtered install and the existing dependency-install reuse proof. Completed source captures can donate generated inputs only through the canonical helper and private run-record bindings. Content stores and platform/architecture/Node-scoped compiler caches persist across source revisions; native artifact and installed dependency-tree reuse retain their original signed job/lane authority.
+
+The repository currently has six independent deployment configs: Public API, Web, Model proxy, Mobile, Desktop and Host. Pipeline and Team are shipped by Public API and remain dependencies of that pipeline rather than independently publishing the same Worker three times.
+
+```mermaid
+flowchart LR
+  Config[Committed package pipeline] --> Compile[Freeze config revision and command graph]
+  Compile --> Queue[Package source admission]
+  Queue --> Split[Parallel native branches]
+  Split --> Command[Package script and bounded command logs]
+  Split --> Agent[Existing durable employee task]
+  Command --> Join[Following ordered stage]
+  Agent --> Join
+```
+
+## Migration and acceptance
+
+The migration must retain old native lane IDs, source custody, active jobs, user gates and historical logs. A new registration begins held while a legacy execution owner still admits that package; active work is not moved or cancelled. Imported historical success requires its original exit/task evidence and source, never a newly fabricated attempt or success for the new config revision.
+
+The launcher originally installed at controller-entry/b6bc9c14f91f0246f826a801338e7df65e6baab5 still requires automatic launcher-source adoption. PR #2204's child-controller policy and PR #2199's UI changes being merged does not establish installation. The separately prepared e114d0422bc93b2a3996a9bc504f89c538156490 refresh helper must not be replayed or run against changed bindings.
+
+Acceptance requires device-authorized New Pipeline registration using the existing encrypted Remote Access transport, the rendered sequence/parallel/workflow UI and working logs, config adoption without altering an active run, native Windows routing on the original host, and migration of the six existing pipelines under Agle. Mobile acceptance uses real native command/store outcomes; unavailable reviewer text remains unavailable. Preserve historical GitHub Actions logs while removing current authored runtime references.
+
+At initial implementation review, live native Public API, Desktop and Host workers were present on Agle. A subsequent read of the original ownership journal still showed Host running. No service/launcher changes had been made by this migration. The device runtime currently keeps this repository held until a controlled migration certifies adoption of original queues, gates and history; stopping the old launcher alone cannot authorize a fresh run. Host/Desktop release completion remains excluded; preserving their work does not.
+
+## Remote viewing and registration
+
+The New Pipeline dialog selects an authorized employee device and a Git repository URL (SSH preferred), with an optional tracked branch. The device uses its existing SSH identity and host verification; the browser does not collect Git credentials.
+
+The dedicated `GET /remote-access/api/pipelines` aggregate endpoint returns only freshly authorized device destinations and the authenticated account. The browser uses the shared scoped Remote Access transport to authenticate each destination, verify its enrolled identity, and decrypt its pipeline catalog. Supplying `deviceId` routes the protected encrypted catalog read to that exact device. Runtime definitions, run records, agent references, and terminal logs never become Worker-readable plaintext. Offline and unreadable devices remain explicitly unavailable.
+
+The consolidated device middleware separately mints a pipeline management capability from the authenticated human and the device's canonical key-bound owner. Device viewing permission alone cannot register repositories, request new runs, or change deployment authority. Legacy Aglit release APIs retain their existing operator policy.
+
+Current pipeline snapshots carry a bounded latest-run projection; history loads only when opened. An active run renders its frozen config rather than a newer config waiting for admission. Account changes and revoked device access invalidate the aggregate's device/run/attempt ownership caches. The shared browser transport keeps account/device identity pins and session repair behavior identical to the other remote surfaces.
+
+```mermaid
+sequenceDiagram
+  participant Viewer as Pipeline browser
+  participant Worker as Authorized remote boundary
+  participant Device as Selected employee runtime
+  Viewer->>Worker: List authorized pipeline destinations
+  Worker-->>Viewer: Account and accessible device catalog
+  Viewer->>Device: Verified signed encrypted scoped request through Worker
+  Device->>Device: Admit device scope and separate owner management capability
+  Device-->>Viewer: Encrypted definitions, runs and logs
+  Viewer->>Viewer: Decrypt and render existing pipeline UI
+```
+
+## Mobile observation checkpoint — 2026-10-21 04:47 UTC
+
+This checkpoint records read-only store and original runner observations, not a new release or completed pipeline migration.
+
+| Platform | Authoritative observation | Limit |
+| --- | --- | --- |
+| iOS | App Store Connect returned version `1.2.13512`, build `393`, `WAITING_FOR_REVIEW`, with `releaseType: AFTER_APPROVAL`. Its retained upload checkpoint binds source `0340f72d1c3102cd0b066014c732a201f54dc31a`. | Automatic publication is configured; approval/publication has not happened for this candidate. No reviewer rejection text was returned. |
+| Android | The already authenticated company Chrome profile showed production `v1.2.13644` (version code `93`) Active in 178 countries/regions. Publishing overview showed managed publishing off, no unpublished changes, and last publication October 20, 2026. | This is the existing live release. The newer retained `1.2.13656` candidate has no saved production-submission checkpoint; publication of that candidate is unverified. |
+
+The original runner's later `6aa7a048cab8f0e6dc51a844d2aab6b2b433366d` mobile executions did not succeed: the iOS build recorded exit `1`; Android recorded `SIGTERM`. Their later store stages were not attempted. Existing deployment/source markers are insufficient to replace these command outcomes.
+
+The existing Google Play read credential returned HTTP `403 PERMISSION_DENIED`. Store verification used the existing signed-in Chrome profile without changing credentials, access, submissions, or publication settings. The optional `observeStore(config, store)` internal reader preserves bounded HTTP/provider status and reason codes for diagnosis; it never returns provider messages, raw response bodies, credentials, or invented reviewer text. Inventory readers retain their existing explicit unknown-state behavior on unavailable observations.
+
+Sources: [App Store Connect review submissions](https://appstoreconnect.apple.com/apps/6754395814/distribution/reviewsubmissions), [Play production](https://play.google.com/console/u/0/developers/6130251203413683381/app/4974019664912457771/tracks/production), original private package-CD state and retained candidate/upload checkpoints. These observations must be refreshed during live acceptance.
+
+## Live migration checkpoint — 2026-10-21
+
+The read-only canonical evidence reader successfully fetched all 20 original Agle gate selectors; five are paused. Native Desktop and Host owners remain active, and the original Eglit `Aglit-Package-CD` scheduled task is running. No launcher/task retirement, native authorization grant, migration activation or deployment has been performed by this work.
+
+The live Public API pipeline still displayed the completed **New build: First cycle completed** card in its main view. The newer History cleanup and New Pipeline UI are therefore not live yet. Original command logs were readable: the iOS build exited 1 with **Existing App Store release must finish before a new mobile build**. This is the existing release-window guard, not an App Store rejection. The Android attempt recorded SIGTERM after real Gradle output; its termination reason has not been established.
+
+The source audit found no tracked `.github/workflows` files and no current authored runtime Actions references in the pipeline/deploy/mobile/host scopes inspected. A fresh repository Actions-permission check returned 404, so the disabled setting has not been independently reconfirmed.
+
+Generalized native dispatch now uses signed encrypted endpoint requests plus a distinct target-owner grant bound to the source key, workspace, repository, branch, config and pipeline. Terminal commands and agent instructions are derived again from the exact committed source at the destination. Queued grants are revalidated immediately before opening execution; uncertain delivery retains the original attempt instead of replaying it.
+
+Original Agle adoption runs only after ordinary owner-authorized repository registration and positive retirement/idle evidence. Dependency-install gates inherit the original build gate; existing commands/workflows map to exact original gate selectors. Unmapped stages stay paused. A committed migration receipt must restore custody across API updates without reimporting or overwriting newer generalized runs, gates or queues. Windows work remains held until its original task, journals and native-input custody are independently transferred.
+
+## Required parity and legacy removal
+
+Allen explicitly requires exact parity and complete removal of the old pipeline implementation **after every pipeline is migrated and working live**. Source completion, merged commits, disabled predecessors, and successful compilation are not acceptance evidence.
+
+| Boundary | Current evidence | Required before cutover |
+| --- | --- | --- |
+| Package-owned definitions | Six real configs compile; ordered lists, named parallel branches, command/agent workflows, cache directories and frozen plans are implemented. | Render and execute those exact definitions through the installed runtime. |
+| Remote Access and New Pipeline | Generated contracts, browser bundle and focused runtime boundary compilation pass. | Actual authorized device/repository registration, encrypted reads, scope revocation and live UI/log verification. |
+| Native build/cache/deploy behavior | Canonical source scopes, native capacity wrappers, install proofs and compiler/content caches remain in the source implementation. | Real command outcomes and signed artifact/dependency reuse on the original execution machines. |
+| Existing control state | All 20 Agle gate selectors were readable; five are paused. The guarded importer retains original queues, revisions, histories and log evidence. | Import and compare every actual queue/gate/history/log, including Eglit's original Windows state. |
+| Windows | Original physical-host identity and running task verified; generic guest execution is explicitly denied for the original repository. | Enrolled host-controller execution, original native input/signing/cache authority, durable receipts and companion state import. |
+| Self-update | New scheduler belongs to the managed API runtime and has custody restoration code. | Safe predecessor retirement, installed managed-runtime adoption and verified independent package progress across updates. |
+| Mobile | Existing iOS review state and Android live release verified; newer blocked builds and unattempted store stages recorded honestly. | Actual migrated command/store outcomes and configured automatic publication behavior; never invent reviewer text. |
+
+After all rows pass, finalize the new durable state as the sole queue, gate, history and log authority. Finalization must remove the runtime dependency on original files, SQLite journals, old gate endpoints and migration readers. Retire old control routes before releasing that dependency so a late pause cannot be silently discarded. Then remove the obsolete launchers/tasks, config, source adapters, old runner/report credentials and compatibility code. Preserve imported historical evidence, original identity, and unrelated active work; historical GitHub Actions logs remain history.
+
+Stage `metadata` rows carry generic labels, HTTPS links and text alongside optional `url`/`text` shorthand. They preserve multiple deployment URLs, release/store links and publication notes in the package config; they are display values, never evidence of release success. Repository links are projected by the backend against the frozen source and package path. The browser renders those values without provider-specific URL inference.
+
+A bounded command comparison found exact original command order for Public API, Web, Model Proxy, Desktop macOS, Host macOS and original Desktop Windows. Mobile retains the same store verification implementation with explicit iOS/Android selectors. Original Host Windows has no predecessor target; it must remain visibly paused until explicitly configured and authorized.
+
+Private configuration is a separate parity boundary. Both original mobile workspaces reference the very same existing production/local/mobile-local environment files as the canonical operator store (`samefile` verification; no secret contents were displayed). Frozen source worktrees must keep that private configuration/signing binding without copying keys or redirecting native source/project paths into the operator checkout.
+
+## Controller integration checkpoint — 2026-10-21 07:03 UTC
+
+All six package configs explicitly set `selfUpdate: true`. A newer tracked source/config becomes the latest pending source while an admitted run retains its frozen graph and commit. Package updates do not authorize replacing privileged controller code with code from an arbitrary registered repository.
+
+The API source now composes the durable service through a separate controller worker and a stable parent facade. The parent retains canonical task/native adapters and execution custody across compatible worker changes. The candidate manifest includes the actual source/script/registry closure; readiness, durable state revision, original SQL closure and actual old process exit precede replacement activation. Reads remain available during bounded drains. Unknown retained work remains held rather than being replayed.
+
+Every device bootstraps from its real packaged worker and native build receipt. Only the installed-key-bound original Agle profile may additionally prepare controller source from the fixed Aglit monorepo `master`, using an isolated helper-created worktree and controller-specific Git ref. The existing signed native updater handles installed parent updates. That stronger transition waits for positive underlying owner closure; a rejected transition must preserve the original custody. These are source changes and focused compilation evidence; installed adoption and cross-package live progress are still unverified.
+
+```mermaid
+sequenceDiagram
+  participant API as Stable device API parent
+  participant Old as Current controller worker
+  participant New as Verified candidate worker
+  participant Native as Existing native updater
+  API->>Old: Drain bounded controller operations
+  Old-->>API: Frozen state and retained execution references
+  API->>Old: Close SQL and acknowledge handoff
+  Old-->>API: Actual process exit
+  API->>New: Initialize exact state revision
+  New-->>API: Readiness receipt
+  API->>New: Commit selection and activate
+  Note over API,Native: Installed parent promotion additionally requires execution owners closed
+  API->>Native: Existing signed promotion after worker closure
+```
+
+Fresh canonical reads corrected the earlier incomplete 20-selector Agle observation: the original runner also reads seven build gates even when the UI adapter omits them. All **27 Agle** and **five Eglit** selectors were read. Five Agle gates and all four Eglit deployment/verification gates are paused; Eglit's build gate is enabled. A later read found the original Windows scheduled task disabled externally, while its latest canonical run still recorded running. Disabled task state alone does not certify command closure or handoff. No service/task retirement was performed by this task.
+
+The actual registered Agle launcher environment was captured under installed RSA identity, native argv and kernel occurrence checks into an immutable private context receipt. Inspection exposed only names and digests. The names are the original OS/session settings plus the explicit memory override, with no API provider variables. The original Node executable remains `/Users/admin/.hermes/node/bin/node`. The receipt alone is not command admission or a completed migration; its exact private binding must be consumed by the trusted execution policy before cutover.
+
+The retained Agle context has now been bound to the private active launch policy after reviewing its exact environment-name digest. This writes only the fixed private context policy; it does not change the original service, grants, queues or jobs. Local native package commands resolve that reference again in the detached supervisor and use the original standalone Node. Generic Git/source preparation receives a bounded session environment. Windows command context uses the original Limited task user's OS environment block with inheritance disabled and the protected task's exact PATH/Node, explicitly a fresh-task baseline rather than a historical process capture; that Windows source still requires actual read-only verification before handoff. Build-cache fingerprints now include bound operator-file provenance, loader/expansion inputs and the actual build runtime.
+
+A subsequent read-only Eglit archive page listed eight canonical index records, eight run packets and seven log packets (previously six/six/five). The page enumeration completed for that read, with all five gates readable. Each parsed index and its digest is now retained as provenance, including alongside an unavailable run packet. This source enumeration is not a completed durable import, proof of native command closure or a migration certificate; the changing count requires fresh native/evidence validation at handoff.
+
+Following the default-policy clarification, the parser now normalizes an omitted `selfUpdate` to `true`, and all six package files use that default without redundant opt-in lines. Only an explicit `selfUpdate: false` disables automatic new runs. Previously captured admitted plans keep their frozen source/config.
+
+The latest read-only physical Windows observation at 07:19 UTC found the original task Running and enabled, with 13 finite/native candidate owners. This supersedes the earlier Disabled observation; those changes were external to this migration. Direct SSH for the original account currently has an elevated token, so the Limited-user environment inspector correctly refuses. No environment names/digests or idle certificate were inferred from that token or the earlier timeout. The existing enrolled Limited host-controller channel must supply the remaining context proof; no impersonation or replacement scheduled task is authorized by that observation.
+
+## Incremental history transfer
+
+The original adoption archive retains the exact private configuration bytes and their original digest, the native snapshot, frozen package definitions and canonical gate/index/run/log records. An internal archive request selects one target and the last committed cursor from those receipts. The API parent performs the bounded canonical read outside the scheduler's mutation lock; the worker rechecks the adoption receipt, request digest and cursor before publishing the page. No Remote Access endpoint accepts history writes or archive paths.
+
+Page projection selects only actual run packets from that target while still validating the full original native snapshot. New occurrences enter the private all-history index under an uncommitted page digest. Immutable packet/index/log evidence precedes the catalog commit, and index visibility follows that commit; initialization repairs a crash between those last two steps. Existing original occurrences must retain their exact source/config/native-definition bindings and are never replaced by a page, nor are newer live runs, gates or source intents changed. Conflicting, unavailable or oversized pages retain the saved cursor for later inspection.
+
+Enumeration completion remains distinct from full projection/log visibility and sole-authority finalization. The implementation deliberately leaves `historyArchiveComplete` false until those requirements are verified. Initial projections with partial evidence may still require enrichment from the retained complete page evidence; that limitation must be resolved before legacy removal. Companion Windows state transfer and authority finalization remain unfinished.
+
+At 07:45 UTC the Android production UI still showed v1.2.13644 (93) Active in 178 countries/regions; managed publishing was off and last publication was October 20. The new App Store tab could not restore its session, and a bounded company-mail search returned no matching Apple/Aglit submission message for October 20–21. This does not establish a current iOS review outcome or a rejection reason. No release/store setting was changed.
+
+The configured Agle LAN SSH route became unresponsive during source checks. The same VM remained Running on its original physical host; accessing its current Tailscale address with the existing SSH host-key alias restored access and the original private-key-derived device fingerprint was verified again. No VM, service, identity, queue, gate or production setting was changed. Interrupted source commands were inspected before continuation, and unconfirmed checks were rerun only after their source state was known.

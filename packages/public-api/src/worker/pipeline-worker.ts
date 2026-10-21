@@ -15,10 +15,11 @@ import { parseControl } from './pipeline-policy';
 import { Hono, type Context } from 'hono';
 import { parsePipelineCommand, strictObject } from './pipeline-contract';
 import { github, type PipelineEnv } from './pipeline-state';
+import { pipelineRemoteBrowserSource } from '@aglit-ai/pipeline-app/remote-browser';
 import { pipelineShell } from './pipeline-shell';
 import { renderStandaloneSignIn } from './standalone-site-login';
 export function isPipelineRequest(url: URL, routedPath: string) { return url.hostname === 'pipelines.aglit.ai' || routedPath === '/pipeline' || routedPath.startsWith('/pipeline/') || routedPath.startsWith('/api/pipeline'); }
-export function isPipelinePageRequest(url:URL){return url.hostname==='pipelines.aglit.ai'&&canonicalPipelinePagePath(url.pathname)!==null;}
+export function isPipelinePageRequest(url:URL){return url.hostname==='pipelines.aglit.ai'&&(canonicalPipelinePagePath(url.pathname)!==null || /^\/p\/[a-zA-Z0-9._:-]{1,200}\/[a-zA-Z0-9._:-]{1,200}$/.test(url.pathname));}
 /** Private Agle bridge only. Forwarded IPs and claimed Tailscale identities never grant access. */
 export async function isPipelineIngress(request: Request, env: PipelineEnv): Promise<boolean> {
   if (!env.PIPELINE_INGRESS_TOKEN) return false;
@@ -55,6 +56,11 @@ function renderPipelinePage(c:Context){
 // The parent has already enforced the same human/operator authentication.
 // These closed page aliases introduce no API or public authorization exception.
 pipelineApp.use('*',async(c,next)=>{const url=new URL(c.req.url);if(c.req.method==='GET'&&url.hostname==='pipelines.aglit.ai'&&url.pathname!=='/pipeline'&&isPipelinePageRequest(url))return renderPipelinePage(c);return next();});
+pipelineApp.get('/pipeline/remote-client.js', c => {
+  c.header('Content-Type', 'text/javascript; charset=utf-8');
+  c.header('X-Content-Type-Options', 'nosniff');
+  return c.body(pipelineRemoteBrowserSource);
+});
 pipelineApp.get('/pipeline/login', c => renderStandaloneSignIn(c,'Pipelines','/'));
 pipelineApp.get('/pipeline',renderPipelinePage);
 function pipelineKv(c: Context) {

@@ -335,3 +335,12 @@ A persisted result outbox recovers delivery after interruption; no duplicate roo
 provider is launched to render a response. Live acceptance still must prove a fresh
 Hello, real audited work, independent review, follow-up amendments, native holds,
 and recovery on each deployed runtime.
+
+## Proactive Autopilot retirement
+
+Proactive Autopilot has been removed from settings and onboarding. Provider requests
+no longer automatically collect frontmost application or screen context. Existing
+saved opt-ins and legacy settings writes cannot reactivate it: the compatibility
+settings field `proactiveAgentModeEnabled` always resolves to `false`. Explicit
+desktop tool actions and the separate Agent Learning setting retain their existing
+authorization and behavior.

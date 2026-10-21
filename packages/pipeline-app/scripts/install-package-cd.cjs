@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 'use strict';
+const {windowsRunner}=require('./package-cd-windows-runner.cjs');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
@@ -171,19 +172,44 @@ if (Test-Path -LiteralPath $log) {
     throw 'Runner log must be a regular file owned by the current user.'
   }
 }
-# No password or access grant: only this existing user's state/log permissions.
+# Persist DACL changes only. Set-Acl can request SACL privileges for a protected
+# DACL; the original nonadmin owner must not need audit or owner privileges.
+function SetPrivateDacl($item, $access, $inheritance) {
+  $item.Refresh()
+  if (-not $item.Exists -or ($item.Attributes -band [IO.FileAttributes]::ReparsePoint) -or
+      $item.GetAccessControl([Security.AccessControl.AccessControlSections]::Owner).GetOwner([Security.Principal.SecurityIdentifier]).Value -ne $identity.User.Value) {
+    throw 'Package CD paths must remain owned by the original user.'
+  }
+  $item.SetAccessControl($access)
+  $item.Refresh()
+  $actual = $item.GetAccessControl([Security.AccessControl.AccessControlSections]::Owner -bor [Security.AccessControl.AccessControlSections]::Access)
+  $rules = @($actual.GetAccessRules($true, $true, [Security.Principal.SecurityIdentifier]))
+  if (-not $item.Exists -or ($item.Attributes -band [IO.FileAttributes]::ReparsePoint) -or
+      $actual.GetOwner([Security.Principal.SecurityIdentifier]).Value -ne $identity.User.Value -or
+      -not $actual.AreAccessRulesProtected -or $rules.Count -ne 2 -or
+      @($rules | Where-Object { $_.IdentityReference.Value -eq $identity.User.Value }).Count -ne 1 -or
+      @($rules | Where-Object { $_.IdentityReference.Value -eq 'S-1-5-18' }).Count -ne 1 -or
+      @($rules | Where-Object {
+        $_.IsInherited -or $_.AccessControlType -ne [Security.AccessControl.AccessControlType]::Allow -or
+        $_.FileSystemRights -ne [Security.AccessControl.FileSystemRights]::FullControl -or
+        $_.InheritanceFlags -ne $inheritance -or
+        $_.PropagationFlags -ne [Security.AccessControl.PropagationFlags]::None
+      }).Count -ne 0) {
+    throw 'Package CD private DACL or owner changed.'
+  }
+}
 [IO.Directory]::CreateDirectory($data.state) | Out-Null
 $acl = New-Object Security.AccessControl.DirectorySecurity
-$acl.SetOwner($identity.User)
 $acl.SetAccessRuleProtection($true, $false)
 $acl.AddAccessRule([Security.AccessControl.FileSystemAccessRule]::new($identity.User, 'FullControl', 'ContainerInherit,ObjectInherit', 'None', 'Allow'))
-Set-Acl -LiteralPath $data.state -AclObject $acl
+$acl.AddAccessRule([Security.AccessControl.FileSystemAccessRule]::new([Security.Principal.SecurityIdentifier]::new('S-1-5-18'), 'FullControl', 'ContainerInherit,ObjectInherit', 'None', 'Allow'))
+SetPrivateDacl ([IO.DirectoryInfo]::new($data.state)) $acl ([Security.AccessControl.InheritanceFlags]::ContainerInherit -bor [Security.AccessControl.InheritanceFlags]::ObjectInherit)
 if (-not (Test-Path -LiteralPath $log)) { [IO.File]::WriteAllText($log, '') }
 $logAcl = New-Object Security.AccessControl.FileSecurity
-$logAcl.SetOwner($identity.User)
 $logAcl.SetAccessRuleProtection($true, $false)
 $logAcl.AddAccessRule([Security.AccessControl.FileSystemAccessRule]::new($identity.User, 'FullControl', 'Allow'))
-Set-Acl -LiteralPath $log -AclObject $logAcl
+$logAcl.AddAccessRule([Security.AccessControl.FileSystemAccessRule]::new([Security.Principal.SecurityIdentifier]::new('S-1-5-18'), 'FullControl', 'Allow'))
+SetPrivateDacl ([IO.FileInfo]::new($log)) $logAcl ([Security.AccessControl.InheritanceFlags]::None)
 $powershell = Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
 $action = New-ScheduledTaskAction -Execute $powershell -WorkingDirectory $data.cwd -Argument ('-NoLogo -NoProfile -NonInteractive -EncodedCommand ' + $data.encodedRunner)
 $trigger = New-ScheduledTaskTrigger -Once -At (Get-Date).AddMinutes(1) -RepetitionInterval ([TimeSpan]::FromSeconds($data.interval))
@@ -192,15 +218,6 @@ $taskPrincipal = New-ScheduledTaskPrincipal -UserId $identity.User.Value -LogonT
 Register-ScheduledTask -TaskName $taskName -TaskPath '\' -Action $action -Trigger $trigger -Settings $settings -Principal $taskPrincipal | Out-Null
 Write-Output ('Installed ' + $taskName + ': poll every ' + $data.interval + 's while this user is signed in. Status: ' + $data.state)
 `;
-function windowsRunner(data) {
-  const encoded = Buffer.from(JSON.stringify(data), 'utf8').toString('base64');
-  return `$data = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('${encoded}')) | ConvertFrom-Json
-$env:PATH = $data.path
-Set-Location -LiteralPath $data.cwd
-& $data.node $data.runner --config $data.config *>> $data.log
-exit $LASTEXITCODE
-`;
-}
 function main() {
 const { configAt } = require('./package-cd.cjs');
 const args = process.argv.slice(2).filter(arg => arg !== '--');

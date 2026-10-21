@@ -216,6 +216,8 @@ function sourceInspectionInput(source,platform) {
     'packages/types/src/i18n/translations/en.ts',
     'packages/types/src/social-links.ts',
     'packages/public-api/src/worker/team-access-catalog-shared.ts',
+    'packages/pipeline-app/src/pipeline-controller-manifest.cjs',
+    'packages/pipeline-app/src/pipeline-controller-source.cjs',
     'packages/desktop-app/src/components/CompanyEmailLoginDialog.tsx',
     'packages/desktop-app/src/components/chat/multi-chat/MiniChatSettingsPopover.tsx',
     'packages/desktop-app/src/components/settings/SettingsDialog.tsx',
@@ -347,7 +349,7 @@ function publishPlatformPointer(repo,receipt,directory,beforePromotion=()=>{}) {
     need(current?.body===previous.release.body && candidateSnapshot(current)===candidateSnapshot(previous.release),'platform-pointer-changed');
   }
   const bytes=JSON.stringify(receipt)+'\n';
-  const file=path.join(fs.mkdtempSync(path.join(directory,'platform-pointer-')),name);
+  const file=path.join(fs.mkdtempSync(path.join(path.dirname(directory),'platform-pointer-')),name);
   fs.writeFileSync(file,bytes,{flag:'wx',mode:0o400});
   if(advancing)beforePromotion();
   if(previous){
@@ -418,7 +420,7 @@ async function stage(packageName, platform, options) {
   const timings=timing.summarize(timingFile);fs.writeFileSync(path.join(workspace,'timing-summary.json'),JSON.stringify({package:packageName,platform,sourceCommit:source,timings},null,2)+'\n',{flag:'wx',mode:0o600});
   console.error('Publication staging: '+JSON.stringify(await staging.complete(published)));
   console.log(JSON.stringify({...published,timings}));
-  } catch(error) { staging.attention(); throw error; }
+  } catch(error) { console.error('Publication staging: '+JSON.stringify(await staging.attention())); throw error; }
   finally { publicationStage = previousStage; }
 }
 function readPublicationInput(file,{parent}={}){
@@ -578,7 +580,7 @@ async function main(argv) {
   const {packageName,platform,options} = parse(argv);
   const mode = options['--mode'] ?? 'deploy';
   if (mode === 'deploy' || mode==='publish') await stage(packageName,platform,options);
-  else if (mode==='verify'){const source=options['--source'],version=options['--version'];sourceAdmission(packageName,version,source);need(path.isAbsolute(options['--release-dir']??''),'absolute-release-directory-required');inspect(options['--release-dir'],packageName,platform,version,source,options['--windows-signing-policy']);}
+  else if (mode==='verify'){const source=options['--source'],version=options['--version'];sourceAdmission(packageName,version,source);need(path.isAbsolute(options['--release-dir']??''),'absolute-release-directory-required');if(platform==='win')require('./package-publication-windows-retirement.cjs').readonlyPreflight({sourceRoot:root,directory:options['--release-dir'],packageName,platform,version,source});inspect(options['--release-dir'],packageName,platform,version,source,options['--windows-signing-policy']);}
   else throw Error('mode');
 }
 function reportFailure(error) {

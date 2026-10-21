@@ -174,7 +174,6 @@ import {
   resolveOsLabel,
 } from '../agent/agent-system-prompt-service';
 import { resolveUserGivenName } from '../agent/user-display-name';
-import { getFrontmostAppsContext } from '../agent/frontmost-window-context-service';
 import type { PausedToolService } from '../agent/paused-tool-service';
 import type { ApiKeyService } from '../auth/api-key-service';
 import { ConversationSearchService } from '../chat/conversation-search-service';
@@ -243,7 +242,6 @@ import type { DesktopService } from '../core/desktop-automation-service';
 import type { FileStorageManager } from '../core/file-storage-manager';
 import type { TerminalService } from '../core/terminal/terminal-automation-service';
 import {
-  formatFrontmostWindowSummary,
   type WindowRecordingService,
 } from '../core/window/window-recording-service';
 import type { BrowserProfileService } from '../profile/browser-profile-service';
@@ -254,7 +252,6 @@ import {
   listPackageReferences,
 } from '../workspace/workspace-service';
 import type { DesktopWindow } from '../tool/first-party-providers/desktop/types';
-import { ScreenVisionService } from '../vision/screen-vision-service';
 import { getTelemetryProxyService } from '../core/telemetry-proxy-service';
 import {
   resolveAglitProviderCandidatesWithPublicModelProxyFirst,
@@ -1901,28 +1898,6 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
         // Ignore errors - user info is optional
       }
 
-      // Frontmost app resolution - only when proactive agent mode is enabled
-      if (allowFrontmostCapture) {
-        try {
-          const proactiveEnabled = systemSettingsService
-            ? await systemSettingsService.isProactiveAgentModeEnabled()
-            : true;
-          if (proactiveEnabled) {
-            const frontMostAppInfo = await resolveFrontmostApp({
-              sessionId: options?.sessionId,
-              allowCapture: true,
-              captureOnce: options?.captureOnce === true,
-            });
-            if (frontMostAppInfo) {
-              userInfo.frontMostApps = frontMostAppInfo.label;
-              userInfo.frontMostAppTitle = frontMostAppInfo.title ?? undefined;
-            }
-          }
-        } catch {
-          // Ignore errors - frontmost app is optional
-        }
-      }
-
       if (allowFrontmostCapture) {
         cachedUserInfo = userInfo;
       } else {
@@ -1938,40 +1913,6 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
     }
 
     return fetchPromise;
-  };
-
-  const resolveFrontmostApp = async (options?: {
-    sessionId?: string;
-    allowCapture?: boolean;
-    captureOnce?: boolean;
-  }): Promise<ReturnType<typeof formatFrontmostWindowSummary>> => {
-    if (!desktopService) {
-      return null;
-    }
-
-    try {
-      try {
-        const screenVisionService = container.resolve(ScreenVisionService);
-        const summary = await getFrontmostAppsContext({
-          desktopService,
-          screenVisionService,
-          maxApps: 10,
-          sessionId: options?.sessionId,
-          allowCapture: options?.allowCapture,
-          captureOnce: options?.captureOnce,
-        });
-        if (summary) {
-          return summary;
-        }
-      } catch {
-        // Vision context is optional; fall back to window summaries.
-      }
-      const windows = await desktopService.getWindows();
-      return formatFrontmostWindowSummary(windows, { maxApps: 10 });
-    } catch (error) {
-      console.warn('âš ï¸ [ProviderRequestHandler] Failed to resolve frontmost app:', error);
-      return null;
-    }
   };
 
   const getPersistedProviderSettings = async (
@@ -2745,8 +2686,8 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
         // message with context so the LLM knows to acknowledge and plan before acting.
         const prefixedQuery =
           `[INSTRUCTIONS]\n` +
-          `1) Screen-first rule: If the user refers to something visible ("this", "that", "on screen", "this page", "this bear", etc.), first use p1_codex_computer action:"execute" with cua.getState to identify the visible app, then capture its exact native binding. ` +
-          `If a browser is frontmost, immediately follow with p1_codex_browser using documented native APIs to read page content. Do NOT ask the user to upload or describe the asset until after you have viewed the screen.\n` +
+          `1) Screen-first rule: If the user refers to something visible ("this", "that", "on screen", "this page", "this bear", etc.), first use the available native computer tool with cua.getState to identify the visible app, then capture its exact native binding. ` +
+          `If a browser is frontmost, immediately follow with the available native browser tool using its documented APIs to read page content. Do NOT ask the user to upload or describe the asset until after you have viewed the screen.\n` +
           `1b) For image-editing or image-to-3D requests, check recommended skills early and prefer the primary web/image workflow before switching to local terminal image processing (ffmpeg/sips/python/imagemagick/etc.). Only switch to local/offline CLI processing when the user explicitly asks for that or the web workflow is unavailable.\n` +
           `1c) When multiple near-identical screenshots/frames exist, use the latest relevant frame from the active stream; do not stall trying to find an exact historical image match.\n` +
           `2) Otherwise, ${buildAutomaticSpokenReplyInstruction()}\n` +
