@@ -171,19 +171,39 @@ if (Test-Path -LiteralPath $log) {
     throw 'Runner log must be a regular file owned by the current user.'
   }
 }
-# No password or access grant: only this existing user's state/log permissions.
+# Persist DACL changes only. Set-Acl can request SACL privileges for a protected
+# DACL; the original nonadmin owner must not need audit or owner privileges.
+function SetPrivateDacl($item, $access, $inheritance) {
+  $item.Refresh()
+  if (-not $item.Exists -or ($item.Attributes -band [IO.FileAttributes]::ReparsePoint) -or
+      $item.GetAccessControl([Security.AccessControl.AccessControlSections]::Owner).GetOwner([Security.Principal.SecurityIdentifier]).Value -ne $identity.User.Value) {
+    throw 'Package CD paths must remain owned by the original user.'
+  }
+  $item.SetAccessControl($access)
+  $item.Refresh()
+  $actual = $item.GetAccessControl([Security.AccessControl.AccessControlSections]::Owner -bor [Security.AccessControl.AccessControlSections]::Access)
+  $rules = @($actual.GetAccessRules($true, $true, [Security.Principal.SecurityIdentifier]))
+  if (-not $item.Exists -or ($item.Attributes -band [IO.FileAttributes]::ReparsePoint) -or
+      $actual.GetOwner([Security.Principal.SecurityIdentifier]).Value -ne $identity.User.Value -or
+      -not $actual.AreAccessRulesProtected -or $rules.Count -ne 1 -or $rules[0].IsInherited -or
+      $rules[0].IdentityReference.Value -ne $identity.User.Value -or
+      $rules[0].AccessControlType -ne [Security.AccessControl.AccessControlType]::Allow -or
+      $rules[0].FileSystemRights -ne [Security.AccessControl.FileSystemRights]::FullControl -or
+      $rules[0].InheritanceFlags -ne $inheritance -or
+      $rules[0].PropagationFlags -ne [Security.AccessControl.PropagationFlags]::None) {
+    throw 'Package CD private DACL or owner changed.'
+  }
+}
 [IO.Directory]::CreateDirectory($data.state) | Out-Null
 $acl = New-Object Security.AccessControl.DirectorySecurity
-$acl.SetOwner($identity.User)
 $acl.SetAccessRuleProtection($true, $false)
 $acl.AddAccessRule([Security.AccessControl.FileSystemAccessRule]::new($identity.User, 'FullControl', 'ContainerInherit,ObjectInherit', 'None', 'Allow'))
-Set-Acl -LiteralPath $data.state -AclObject $acl
+SetPrivateDacl ([IO.DirectoryInfo]::new($data.state)) $acl ([Security.AccessControl.InheritanceFlags]::ContainerInherit -bor [Security.AccessControl.InheritanceFlags]::ObjectInherit)
 if (-not (Test-Path -LiteralPath $log)) { [IO.File]::WriteAllText($log, '') }
 $logAcl = New-Object Security.AccessControl.FileSecurity
-$logAcl.SetOwner($identity.User)
 $logAcl.SetAccessRuleProtection($true, $false)
 $logAcl.AddAccessRule([Security.AccessControl.FileSystemAccessRule]::new($identity.User, 'FullControl', 'Allow'))
-Set-Acl -LiteralPath $log -AclObject $logAcl
+SetPrivateDacl ([IO.FileInfo]::new($log)) $logAcl ([Security.AccessControl.InheritanceFlags]::None)
 $powershell = Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
 $action = New-ScheduledTaskAction -Execute $powershell -WorkingDirectory $data.cwd -Argument ('-NoLogo -NoProfile -NonInteractive -EncodedCommand ' + $data.encodedRunner)
 $trigger = New-ScheduledTaskTrigger -Once -At (Get-Date).AddMinutes(1) -RepetitionInterval ([TimeSpan]::FromSeconds($data.interval))
