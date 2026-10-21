@@ -97,11 +97,13 @@ module.exports={appId:'ai.aglit.desktop',productName:'Aglit AI',copyright:defaul
   sign:async options=>{if(!options||options.platform!=='darwin'||typeof options.app!=='string'||!path.isAbsolute(options.app))throw Error('Complete controller signing options required');
    const root=path.join(fs.realpathSync(options.app),'Contents/Resources');verifyInputs();verifyCopied(root);const inherited=managed?options.ignore:(vendor?vendorBootstrap:factory).signingIgnore(root,options.ignore),fixed=path.join(root,'customer-restore-image');
    const builder=createRequire(controllerRequire.resolve('electron-builder/package.json'));
-   await measure('app-sign',()=>builder('app-builder-lib/out/codeSign/macCodeSign').sign({...options,...(managed?{}:{preEmbedProvisioningProfile:false,ignore:file=>path.resolve(file)===fixed||inherited(file)})}));verifyCopied(root);}},
+   const keychain=require('../../scripts/deploy/macos-signing-keychain.cjs').prepareManagedMacSigningKeychain();
+   await measure('app-sign',()=>builder('app-builder-lib/out/codeSign/macCodeSign').sign({...options,...(keychain?{keychain}:{}),...(managed?{}:{preEmbedProvisioningProfile:false,ignore:file=>path.resolve(file)===fixed||inherited(file)})}));verifyCopied(root);}},
  beforePack:async context=>{if(context.packager.appInfo.version!==entry.version)throw Error('Packaged Host version differs');verifyInputs();},afterPack:async context=>{verifyInputs();const root=resources(context);publicResourceModes(root,true);verifyCopied(root);},
  afterSign:async context=>{const root=resources(context);verifyCopied(root);const profile=process.env.APPLE_NOTARY_PROFILE;
   if(typeof profile!=='string'||! /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/.test(profile))throw Error('Existing public Keychain notary profile required');
   const appPath=path.dirname(path.dirname(root)),notary=controllerRequire('@electron/notarize');if(typeof notary.notarize!=='function')throw Error('Pinned notarization helper unavailable');
+  require('../../scripts/deploy/macos-signing-keychain.cjs').prepareManagedMacSigningKeychain();
   await measure('app-notarize',()=>notary.notarize({appPath,tool:'notarytool',keychainProfile:profile}));command('/usr/bin/xcrun',['stapler','validate',appPath]);command('/usr/sbin/spctl',['--assess','--type','execute',appPath]);verifyCopied(root);},
  extraResources:[...updateResources.map(({from,to})=>({from,to})),...(factory?.resources??[]),...(vendorBootstrap?.resources??[]),...(guestArchive?[{from:guestArchive.file,to:guestArchiveResource}]:[]),...trustResources,{from:entryPath,to:'customer-host-entry.json'},...(!managed?[{from:baselinePath,to:'customer-guest-baseline.json'},
   {from:restorePath,to:'customer-restore-image'},{from:exclusionsPath,to:'customer-fleet-public-keys.json'}]:[]),
