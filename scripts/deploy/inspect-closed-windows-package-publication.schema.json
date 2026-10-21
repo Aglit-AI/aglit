@@ -1,0 +1,47 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Read-only Windows failed publication observation",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["kind", "stageId", "operationSha256", "sid", "hardwareUuid", "volume", "sourceIdentity", "originalIdentity", "workspaceIdentity", "outputIdentity", "ownerOccurrenceClosed", "copiedAssets", "operationNames", "workspaceNames", "observation", "nativePid", "handlesClosed"],
+  "properties": {
+    "kind": {"const": "aglit-windows-failed-publication-observation-v1"},
+    "stageId": {"type": "string", "pattern": "^[a-f0-9-]{36}$"},
+    "operationSha256": {"type": "string", "pattern": "^[a-f0-9]{64}$"},
+    "sid": {"type": "string", "pattern": "^S-1-5-21-(?:[0-9]+-){3}[0-9]+$"},
+    "hardwareUuid": {"type": "string", "pattern": "^[A-Fa-f0-9-]{36}$"},
+    "volume": {"type": "string", "pattern": "^[a-f0-9]{8}$"},
+    "sourceIdentity": {"type": "string", "minLength": 16, "maxLength": 128},
+    "originalIdentity": {"type": "string", "minLength": 16, "maxLength": 128},
+    "workspaceIdentity": {"type": "string", "minLength": 16, "maxLength": 128},
+    "outputIdentity": {"type": "string", "minLength": 16, "maxLength": 128},
+    "ownerOccurrenceClosed": {"const": true},
+    "copiedAssets": {"type": "array", "minItems": 3, "maxItems": 3, "items": {
+      "type": "object", "additionalProperties": false,
+      "required": ["name", "size", "sha256", "originalIdentity", "copiedIdentity"],
+      "properties": {
+        "name": {"type": "string", "minLength": 1, "maxLength": 200},
+        "size": {"type": "integer", "minimum": 1, "maximum": 2147483648},
+        "sha256": {"type": "string", "pattern": "^[a-f0-9]{64}$"},
+        "originalIdentity": {"type": "string", "minLength": 16, "maxLength": 128},
+        "copiedIdentity": {"type": "string", "minLength": 16, "maxLength": 128}
+      }
+    }},
+    "operationNames": {"type": "array", "minItems": 1, "maxItems": 1, "items": {"const": "operation.json"}},
+    "workspaceNames": {"type": "array", "minItems": 1, "maxItems": 1, "items": {"const": "artifacts"}},
+    "observation": {"type": "object", "additionalProperties": false,
+      "required": ["scope", "sidIdentifiedRows", "unknownSidRows", "argvUnavailable", "matchingReferences", "historicalDescendantClosureVerified", "allProcessReferencesExcluded"],
+      "properties": {
+        "scope": {"enum": ["sid-identified-all-sessions", "current-original-session"]},
+        "sidIdentifiedRows": {"type": "integer", "minimum": 1, "maximum": 4096},
+        "unknownSidRows": {"type": "integer", "minimum": 0, "maximum": 4096},
+        "argvUnavailable": {"type": "integer", "minimum": 0, "maximum": 4096},
+        "matchingReferences": {"type": "integer", "minimum": 0, "maximum": 4096},
+        "historicalDescendantClosureVerified": {"const": false},
+        "allProcessReferencesExcluded": {"const": false}
+      }
+    },
+    "nativePid": {"type": "integer", "minimum": 2, "maximum": 2147483647},
+    "handlesClosed": {"const": true}
+  }
+}
