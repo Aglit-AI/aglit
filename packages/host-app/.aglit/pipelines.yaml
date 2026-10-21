@@ -32,7 +32,9 @@ stages:
         - id: canary
           name: Canary
           command: deploy:canary
-          url: https://github.com/Aglit-AI/host-app-release-canary
+          metadata:
+            - label: Release repository
+              url: https://github.com/Aglit-AI/host-app-release-canary
           workflows:
             - id: verify-canary
               name: Canary verification
@@ -40,7 +42,9 @@ stages:
         - id: default
           name: Production
           command: deploy
-          url: https://github.com/Aglit-AI/host-app-release
+          metadata:
+            - label: Release repository
+              url: https://github.com/Aglit-AI/host-app-release
           workflows:
             - id: verify-production
               name: Production verification
@@ -60,7 +64,9 @@ stages:
         - id: canary
           name: Canary
           command: deploy:canary
-          url: https://github.com/Aglit-AI/host-app-release-canary
+          metadata:
+            - label: Release repository
+              url: https://github.com/Aglit-AI/host-app-release-canary
           workflows:
             - id: verify-canary
               name: Canary verification
@@ -68,7 +74,9 @@ stages:
         - id: default
           name: Production
           command: deploy
-          url: https://github.com/Aglit-AI/host-app-release
+          metadata:
+            - label: Release repository
+              url: https://github.com/Aglit-AI/host-app-release
           workflows:
             - id: verify-production
               name: Production verification

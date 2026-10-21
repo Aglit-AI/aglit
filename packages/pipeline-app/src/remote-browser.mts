@@ -100,34 +100,14 @@ async function write<T>(device: Device, suffix: string, body: unknown): Promise<
   return result;
 }
 const id = (device: Device, pipeline: Json) => 'device:' + device.deviceId + ':' + pipeline.id;
-function metadata(config: Json, pipeline: Json) {
-  const values: Json[] = [];
-  const visit = (entries: Json[], scope = '') => {
-    for (const entry of entries) {
-      if (entry.parallel) for (const [branch, children] of Object.entries(entry.parallel))
-        visit(children as Json[], scope ? scope + '/' + branch : branch);
-      else if (entry.url || entry.text) values.push({
-        stageId: (scope ? scope + '/' : '') + entry.id, label: entry.url ? 'Deployment' : 'Details',
-        text: entry.text || entry.url, ...(entry.url ? { url: entry.url } : {}),
-      });
-    }
-  };
-  visit(config.stages);
-  if (pipeline.repositoryUrl) {
-    const value: Json = { stageId: 'source', label: 'Repository', text: pipeline.repositoryUrl };
-    if (/^https:\/\//.test(pipeline.repositoryUrl)) value.url = pipeline.repositoryUrl.replace(/\.git$/, '');
-    else if (/^git@github\.com:/.test(pipeline.repositoryUrl))
-      value.url = pipeline.repositoryUrl.replace(/^git@github\.com:/, 'https://github.com/').replace(/\.git$/, '');
-    values.unshift(value);
-  }
-  return values;
-}
+
 const state = (value: string) => value === 'failed' ? 'blocked' : value === 'interrupted' ? 'unknown' : value === 'pending' ? 'queued' : value === 'skipped' ? 'cancelled' : value;
 function attemptError(attempt: Json): string | undefined {
   // Authored capability errors contain no provider body, key, URL credential or
   // command environment. Unknown errors stay generic; actual command logs retain
   // the existing native redaction path.
   const safe = new Set([
+    'Native destination admission failed before execution.',
     'No native device authorization is installed for this pipeline. The destination owner must authorize this repository pipeline before it can run there.',
     'Native pipeline source registration no longer matches this employee.',
     'Native pipeline endpoint binding is unavailable. Its owner must authorize the current enrolled source.',
@@ -226,7 +206,7 @@ async function aggregate() {
           const projected = project(device, pipeline, latest, aggregateEpoch);
           views.set(key, { definition: { id: key, name: pipeline.name, description: device.name + ' · ' + pipeline.packagePath,
             packageName: pipeline.packagePath, steps: projected.steps, stages: projected.stages, layout: (latest?.config || pipeline.config).stages,
-            targetMetadata: metadata(latest?.config || pipeline.config, pipeline) }, runnerId: device.deviceId, targetId: pipeline.id,
+            targetMetadata: latest?.targetMetadata || pipeline.targetMetadata || [] }, runnerId: device.deviceId, targetId: pipeline.id,
             reportKey: 'device-pipeline:' + device.deviceId, status: pipeline.currentRunUnavailable ? 'unknown' : projected.run?.status || 'queued',
             available: !pipeline.currentRunUnavailable, reportedAt: pipeline.currentRunUnavailable ? null : new Date().toISOString(), intervalSeconds: 15,
             run: projected.run, attempts: projected.attempts, attemptsTruncated: false,

@@ -41,11 +41,17 @@ stages:
         - id: testflight
           name: TestFlight
           command: deploy:testflight
-          url: https://appstoreconnect.apple.com/apps/6754395814/testflight
+          metadata:
+            - label: TestFlight
+              url: https://appstoreconnect.apple.com/apps/6754395814/testflight
         - id: production
           name: App Store
           command: deploy:production
-          url: https://apps.apple.com/app/id6754395814
+          metadata:
+            - label: App Store
+              url: https://apps.apple.com/app/id6754395814
+            - label: Publication
+              text: Publishes after store approval
           workflows:
             - id: verify-production
               name: Store approval and publication
@@ -67,11 +73,17 @@ stages:
         - id: internal
           name: Internal testing
           command: deploy:internal
-          url: https://play.google.com/console
+          metadata:
+            - label: Play Console
+              url: https://play.google.com/console
         - id: production
           name: Google Play
           command: deploy:production
-          url: https://play.google.com/store/apps/details?id=ai.aglit.mobile
+          metadata:
+            - label: Google Play
+              url: https://play.google.com/store/apps/details?id=ai.aglit.mobile
+            - label: Publication
+              text: Publishes after store approval
           workflows:
             - id: verify-production
               name: Store approval and publication

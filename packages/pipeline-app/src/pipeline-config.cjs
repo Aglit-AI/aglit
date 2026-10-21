@@ -21,7 +21,7 @@ function parsePipelineConfig(value) {
   let commands = 0, branches = 0;
   const keys = new Set();
   function command(item, workflow, scope) {
-    object(item, workflow ? ['id','name','command','agent','retry'] : ['id','name','command','runner','url','text','workflows','retry'], workflow ? 'workflow' : 'stage');
+    object(item, workflow ? ['id','name','command','agent','retry'] : ['id','name','command','runner','url','text','metadata','workflows','retry'], workflow ? 'workflow' : 'stage');
     if (!id.test(item.id || '') || (workflow ? Number(Object.hasOwn(item,'command')) + Number(Object.hasOwn(item,'agent')) !== 1 : !Object.hasOwn(item,'command'))) throw Error('Pipeline commands require an id and exactly one execution kind');
     if (item.command !== undefined && !script.test(item.command)) throw Error('Invalid pipeline package script');
     if (item.agent !== undefined && (typeof item.agent !== 'string' || !item.agent.trim() || item.agent.length > 16000 || item.agent.includes('\0'))) throw Error('Invalid pipeline agent instruction');
@@ -35,6 +35,20 @@ function parsePipelineConfig(value) {
       text(item.url, 2048, 'stage URL');
       const url = new URL(item.url);
       if (url.protocol !== 'https:' || url.username || url.password) throw Error('Pipeline stage URLs require HTTPS without credentials');
+    }
+    if (item.metadata !== undefined) {
+      if (!Array.isArray(item.metadata) || item.metadata.length > 16) throw Error('Invalid pipeline stage metadata');
+      for (const detail of item.metadata) {
+        object(detail, ['label','text','url'], 'stage metadata');
+        text(detail.label, 160, 'metadata label');
+        if (detail.text === undefined && detail.url === undefined) throw Error('Pipeline metadata requires text or a URL');
+        if (detail.text !== undefined) text(detail.text, 2048, 'metadata text');
+        if (detail.url !== undefined) {
+          text(detail.url, 2048, 'metadata URL');
+          const url = new URL(detail.url);
+          if (url.protocol !== 'https:' || url.username || url.password) throw Error('Pipeline metadata URLs require HTTPS without credentials');
+        }
+      }
     }
     if (item.runner !== undefined) {
       object(item.runner, ['platform'], 'runner');

@@ -27,7 +27,11 @@ stages:
   - id: default
     name: Production
     command: deploy
-    url: https://console.aglit.ai
+    metadata:
+      - label: Public API
+        url: https://console.aglit.ai
+      - label: Pipelines
+        url: https://pipelines.aglit.ai
     workflows:
       - id: verify-production
         name: Production verification

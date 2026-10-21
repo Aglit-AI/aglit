@@ -23,7 +23,9 @@ stages:
   - id: default
     name: Production
     command: deploy
-    url: https://models.aglit.ai
+    metadata:
+      - label: Model endpoint
+        url: https://models.aglit.ai
     workflows:
       - id: verify-production
         name: Production verification
