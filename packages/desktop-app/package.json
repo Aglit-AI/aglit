@@ -120,7 +120,6 @@
   },
   "dependencies": {
     "@aglit-ai/crypto": "workspace:*",
-    "@aglit-ai/pipeline-app": "workspace:*",
     "@aglit-ai/public-api-client": "workspace:*",
     "@aglit-ai/sdk": "workspace:*",
     "@aglit-ai/shared-ui": "workspace:*",
