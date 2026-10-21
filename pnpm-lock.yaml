@@ -1422,6 +1422,12 @@ importers:
 
   packages/sdk:
     dependencies:
+      '@aglit-ai/crypto':
+        specifier: workspace:*
+        version: link:../crypto
+      '@aglit-ai/public-api-client':
+        specifier: workspace:*
+        version: link:../public-api-client
       '@aglit-ai/types':
         specifier: workspace:*
         version: link:../types

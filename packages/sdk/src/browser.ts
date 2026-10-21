@@ -2,6 +2,7 @@
 export { createDesktopClient, type DesktopClient } from './desktop-client';
 export type { FetchLike } from './http';
 export { createDirectRemoteStreamTransport, type DirectRemoteStreamOptions } from './direct-remote-stream';
+export { createAuthenticatedSiteRuntimeFetch, type SiteRuntimeFetchOptions } from './site-runtime-fetch';
 export {
   mountRemoteStream,
   mountAppStream,

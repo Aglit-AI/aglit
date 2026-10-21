@@ -23,12 +23,20 @@ OpenAPI-generated signaling routes and direct ICE/TURN media, with the same
 `aglit-input-reliable` and `aglit-input-volatile` input channels as Aglit.
 
 ```ts
-import { createDirectRemoteStreamTransport, mountAppStream } from '@aglit-ai/sdk/browser';
+import { createAuthenticatedSiteRuntimeFetch, createDirectRemoteStreamTransport, mountAppStream } from '@aglit-ai/sdk/browser';
 
-// Both values come from your existing authorized Aglit runtime integration:
+// binding comes from your authorized backend's exact persisted game chat/window:
 // binding: { agentId, deviceId, sessionId, streamId,
 //   target: { streamType: 'app', appId, windowId } }
-// encryptedRuntimeFetch: authenticated runtime request encryption + response decryption.
+const response = await fetch('/_sites/context', { credentials: 'same-origin', cache: 'no-store' });
+if (!response.ok) throw new Error('Sign in to this site’s team');
+const context = await response.json();
+if (context.site.deviceId !== binding.deviceId) throw new Error('Game device changed');
+const encryptedRuntimeFetch = await createAuthenticatedSiteRuntimeFetch({
+  deviceId: context.site.deviceId,
+  authenticatedEmail: context.user.email,
+  runtimeSessionId: binding.sessionId,
+});
 const surface = mountAppStream(document.querySelector('#game')!, {
   title: "slurp's up!",
   interactive: true,
@@ -49,13 +57,28 @@ session, the original registered device, and an exact enumerated app window or
 display authorized by the backend. IDs select a target; they never grant access.
 The primitive does not launch apps or create account, team, or device grants.
 
-The caller must supply the existing **authenticated, encrypted runtime fetch**.
-It receives the unchanged generated `/remote-access/api/...` URLs on the site
+`createAuthenticatedSiteRuntimeFetch` enrolls this browser through the existing
+runtime auth/key flow. Obtain its account and device from authenticated
+`/_sites/context`, never a URL claim. It reuses canonical nonextractable browser
+keys, device identity verification and existing managed pins or fingerprint
+confirmation UI. A configured computer verification code is requested through
+a real code dialog; denied access and API-key requirements remain failures.
+The separate site cookie stays HttpOnly. No cookie or device key is copied into
+application JavaScript. The optional `runtimeSessionId` is an existing task/chat
+used to select the serving runtime generation; the auth flow allocates its own
+separate crypto session.
+
+The resulting **authenticated, encrypted runtime fetch** receives the unchanged
+generated `/remote-access/api/...` URLs on the site
 origin. The site gateway preserves their exact paths and queries, including
 URL-bound encryption proofs; it never rewrites them behind another API prefix.
 Passing ordinary `fetch` with a site cookie does not establish that runtime
 session. No broad local SDK token, browser cookie export, or provider-terminated
 media fallback is introduced.
+
+The adapter signs exact encrypted bytes and URLs with the canonical v2 proof,
+then accepts only authenticated nonce-bound successful responses. It has one
+account/device scope per page; reload after account, device or credential changes.
 
 Input is off by default. With `interactive: true`, the user explicitly selects
 **Take control** after the authorized direct input channel opens. Pointer input
