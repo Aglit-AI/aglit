@@ -22,6 +22,7 @@ export async function mountSiteGame(
   const surface = mountAppStream(container, {
     title: "slurp's up!",
     interactive: true,
+    keyboardMode: 'hold',
     transport: createDirectRemoteStreamTransport(binding, {
       baseUrl: window.location.origin,
       runtimeFetch: encryptedRuntimeFetch,

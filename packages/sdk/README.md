@@ -148,18 +148,38 @@ account/device scope per page; reload after account, device or credential change
 
 App input is off by default. With `interactive: true`, the user explicitly selects
 **Take control** after the authorized direct input channel opens. Pointer input
-is mapped to the contained video rather than its letterbox. This first SDK
-version sends the canonical complete `keyEvent: press` gestures, including
+is mapped to the contained video rather than its letterbox. The default mode
+sends the canonical complete `keyEvent: press` gestures, including
 browser keyboard repeats, and complete clicks or left-button drags on pointer
 release. Interrupted pointer gestures are cancelled locally. It never leaves a
 native key or button waiting for a later release from a vanished viewer.
-Continuous key holds, live button-held dragging, and standalone modifier keys
-are unsupported; games that require those controls need native input ownership
-and release on exact viewer disconnect before this primitive can support them.
+
+For games that need continuous movement, explicitly set `keyboardMode: 'hold'`.
+Connection then requires the actual packaged native helper's advertised app
+held-key capability. It sends existing `down`/`up` events with one `keyHoldId`
+per physical hold; `keyHoldRenew: true` renewals preserve that identity and never repeat key-down
+callbacks. Simultaneous keys remain down together. Renewal runs every 250 ms
+only while the video has focus, the page is visible, and this surface has control.
+Blur, hidden pages, key-up and teardown stop renewal before sending releases.
+Queued down/renew packets expire before native admission; a renewal cannot
+create a hold. Native down/renew also requires the captured window to remain
+the app's exact focused window, without focusing or changing that window.
+
+The native helper holds one exclusive keyboard/input owner per app process,
+bound to its process birth and admitted exact window. Another viewer cannot
+release or interrupt those keys. A missing renewal expires its two-second native
+lease, checked every 100 ms; helper EOF/orderly shutdown also releases them. Cleanup uses the
+captured process identity and never focuses or resolves a replacement app.
+Expired/released hold IDs cannot be renewed into a new hold. Older runtimes
+reject held mode; they continue to support viewing and complete presses.
+Native activation and real game acceptance still require the new signed helper.
+An abrupt helper crash, SIGKILL or a suspended native process cannot run cleanup;
+the expiry guarantee requires the native helper to remain scheduled and healthy.
+Live button-held dragging and standalone modifier holds remain unsupported.
 Audio starts muted to respect browser playback requirements; a site can expose
 its own sound control using `surface.video.muted`. All viewers currently share
-the same running app; this does not provision an independent game per player or
-add exclusive multi-viewer control arbitration.
+the same running app and player state. Native held mode admits one input owner while
+keys are held; the Take control button itself grants no additional authority.
 
 Call `surface.destroy()` on unmount to abort signaling, cancel pending input, and
 delete only this exact viewer session. An auth/signaling failure closes the

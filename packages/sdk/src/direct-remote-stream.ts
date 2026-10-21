@@ -51,6 +51,9 @@ export function createDirectRemoteStreamTransport(
       let closed = false;
       let control = false;
       let sequence = 0;
+      let heldKeyCapability: RemoteStreamConnection['heldKeys'];
+      const heldKeys = new Map<string, Extract<import('./remote-stream').RemoteStreamInput, { type: 'key' }>>();
+      let transmitInput: NonNullable<RemoteStreamConnection['sendInput']> = () => { throw new Error('Remote input is unavailable'); };
       let closePromise: Promise<void> | null = null;
       let since = 0;
       let handshakeTimer: ReturnType<typeof setTimeout> | null = null;
@@ -108,6 +111,19 @@ export function createDirectRemoteStreamTransport(
       const sessionInput = () => ({ sessionId: chatSessionId, webrtcSessionId: webrtcSessionId!, agentId });
       const close = (): Promise<void> => {
         if (closePromise) return closePromise;
+        let resolveClose: () => void = () => undefined;
+        let rejectClose: (error: unknown) => void = () => undefined;
+        // Publish cleanup ownership before callbacks can destroy this surface
+        // and re-enter close from the same native disconnect notification.
+        closePromise = new Promise<void>((resolve, reject) => { resolveClose = resolve; rejectClose = reject; });
+        // Stop every recorded native hold before revoking local control or
+        // deleting its signaling lease. Native expiry covers a vanished peer.
+        for (const input of [...heldKeys.values()]) {
+          if (input.keyEvent === 'down') {
+            try { transmitInput({ type: 'key', key: input.key, keyEvent: 'up', keyHoldId: input.keyHoldId, modifiers: input.modifiers }); } catch { /* Exact native lease expires independently. */ }
+          }
+        }
+        heldKeys.clear();
         closed = true;
         rejectConnected(new DOMException('Stream closed', 'AbortError'));
         if (handshakeTimer != null) clearTimeout(handshakeTimer);
@@ -118,7 +134,7 @@ export function createDirectRemoteStreamTransport(
         handlers.onControlChange({ hasControl: false });
         handlers.onStream(null);
         handlers.onStateChange('closed');
-        closePromise = (async () => {
+        void (async () => {
           // Let complete gestures already queued on SCTP leave before destroying
           // the peer. No gesture relies on a later viewer release packet.
           if (reliable && reliable.readyState !== 'closed') {
@@ -139,7 +155,7 @@ export function createDirectRemoteStreamTransport(
           if (webrtcSessionId) await request(
             RuntimeApiEndpoint.DELETE_REMOTE_DESKTOP_WEB_RTC_SESSION, sessionInput(), true
           );
-        })();
+        })().then(resolveClose, rejectClose);
         return closePromise;
       };
       const onAbort = () => { void close().catch(handlers.onError); };
@@ -174,6 +190,11 @@ export function createDirectRemoteStreamTransport(
           throw new DOMException('Stream cancelled', 'AbortError');
         }
         if (created.fanout != null || created.fanoutOnly === true) throw new Error('Authenticated direct WebRTC media is required');
+        const held = record(record(created.appInputCapabilities).heldKeys);
+        if (binding.target.streamType === 'app' && held.version === 1 && held.leaseTimeoutMs === 2000 &&
+            held.renewIntervalMs === 250 && held.exclusiveViewer === true) {
+          heldKeyCapability = { leaseTimeoutMs: 2000, renewIntervalMs: 250 };
+        }
         if (!Array.isArray(created.iceServers)) throw new Error('Remote stream returned no ICE configuration');
         peer = new RTCPeerConnection({
           bundlePolicy: 'max-bundle',
@@ -189,6 +210,12 @@ export function createDirectRemoteStreamTransport(
           handlers.onControlChange({ hasControl: false });
         };
         reliable.onerror = fail;
+        reliable.onmessage = event => {
+          if (typeof event.data !== 'string' || event.data.length > 1024) return;
+          try {
+            if (record(JSON.parse(event.data)).type === 'aglit-app-input-unavailable') fail(new Error('Remote app input ownership is unavailable'));
+          } catch { /* Unknown host messages cannot grant control. */ }
+        };
         const media = new MediaStream();
         let streamReady = false;
         const checkReady = () => {
@@ -288,6 +315,7 @@ export function createDirectRemoteStreamTransport(
         };
         void poll().catch(fail);
         const connection: RemoteStreamConnection = {
+          ...(heldKeyCapability ? { heldKeys: heldKeyCapability } : {}),
           requestControl() {
             if (binding.target.streamType === 'desktop') throw new Error('Desktop streams are view-only');
             if (closed || reliable?.readyState !== 'open') return;
@@ -299,12 +327,27 @@ export function createDirectRemoteStreamTransport(
           sendInput(input) {
             if (binding.target.streamType === 'desktop') throw new Error('Desktop streams are view-only');
             if (closed || !control || reliable?.readyState !== 'open') throw new Error('Remote input is unavailable');
-            const fields = input.type === 'key' ? ['type', 'key', 'keyEvent', 'modifiers']
+            const fields = input.type === 'key' ? ['type', 'key', 'keyEvent', 'keyHoldId', 'keyHoldRenew', 'modifiers']
               : input.type === 'drag' ? ['type', 'fromX', 'fromY', 'toX', 'toY', 'coordinateSystem']
                 : ['type', 'x', 'y', 'coordinateSystem', 'clickType'];
             if (Object.keys(input).some(key => !fields.includes(key))) throw new Error('Unknown remote input field');
             if (input.type === 'key') {
-              if (!input.key?.trim() || input.keyEvent !== 'press') throw new Error('Only complete remote key presses are supported');
+              if (!input.key?.trim()) throw new Error('A remote key is required');
+              if (input.keyEvent === 'press') {
+                if (input.keyHoldId !== undefined || input.keyHoldRenew !== undefined) throw new Error('Complete key presses cannot carry a hold identity');
+              } else {
+                if (!heldKeyCapability || !['down', 'up'].includes(input.keyEvent) ||
+                    !/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i.test(input.keyHoldId) || !/^[a-z0-9]{1,24}$/i.test(input.key)) {
+                  throw new Error('This runtime does not support this exact app key hold');
+                }
+                const previous = heldKeys.get(input.keyHoldId);
+                if (input.keyEvent === 'up' && !previous) return;
+                if (input.keyHoldRenew !== undefined && (input.keyEvent !== 'down' || input.keyHoldRenew !== true || !previous)) {
+                  throw new Error('An app key renewal requires an existing hold');
+                }
+                if (previous && previous.key !== input.key) throw new Error('App key hold identity changed');
+                if (!previous && heldKeys.size >= 32) throw new Error('Too many simultaneous app keys');
+              }
             } else {
               if (input.coordinateSystem !== 'window') throw new Error('Remote input coordinate scope changed');
               const points = input.type === 'drag' ? [input.fromX, input.fromY, input.toX, input.toY] : [input.x, input.y];
@@ -325,9 +368,14 @@ export function createDirectRemoteStreamTransport(
                 streamId: binding.streamId, webrtcSessionId,
               },
             }));
+            if (input.type === 'key' && input.keyEvent !== 'press') {
+              if (input.keyEvent === 'up') heldKeys.delete(input.keyHoldId);
+              else if (!input.keyHoldRenew) heldKeys.set(input.keyHoldId, input);
+            }
           },
           close,
         };
+        transmitInput = connection.sendInput!;
         await connected;
         return connection;
       } catch (error) {
