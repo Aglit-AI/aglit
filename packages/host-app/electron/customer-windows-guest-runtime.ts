@@ -1,3 +1,4 @@
+import { windowsRecordStorage, type CustomerWindowsStorage } from './customer-windows-record-storage';
 import {parseCustomerWindowsPublicReleaseToolsProof,type CustomerPublicReleaseCheck} from '../../host-setup-shared/src/contracts/customer-public-release-check';
 import {windowsReleaseGuestProgram,WINDOWS_RELEASE_GUEST_NATIVE} from './customer-windows-release-guest';
 import {managedWindowsReleaseGuestProgram} from './customer-windows-managed-release-guest';
@@ -30,9 +31,6 @@ import {parseManagedWindowsDesktopReleaseChannel,parseManagedWindowsEmployeeRest
 import {parseCustomerWindowsActivation,parseCustomerWindowsApplicationBootstrap,
  type CustomerWindowsActivationCheckpoint,type CustomerWindowsApplicationBootstrap} from '../../host-setup-shared/src/contracts/customer-local-setup-contract';
 
-export interface CustomerWindowsProtectedStorage {
-  isEncryptionAvailable():boolean;encryptString(value:string):Buffer;decryptString(value:Buffer):string;
-}
 type ActivationCheckpoint=CustomerWindowsActivationCheckpoint;
 type SecretRecord={kind:'customer-windows-provisioning-v1';sid:string;hostBinding:string;installationId:string;vmId:string;
   user:CustomerWindowsGuestUser;password:string;credentialPolicy?:'shared-admin-v1';state:'prepared'|'enrolled';enrollment?:CustomerWindowsGuestLocalOwner;signInMode?:'automatic'|'password';pendingPassword?:string;activationTracking?:1;activation?:ActivationCheckpoint};
@@ -144,14 +142,15 @@ $response=$request.GetResponse();try{
 
 /** Private guestcontrol authority; the factory exposes no password or arbitrary command IPC. */
 export class CustomerWindowsGuestRuntime {
- constructor(private readonly deps:{custody:CustomerWindowsGuestCustody;storage:CustomerWindowsProtectedStorage;assertRuntime():void}){}
- private async location(){this.deps.assertRuntime();if(!this.deps.storage.isEncryptionAvailable())throw new Error('Windows protected guest storage unavailable');return this.deps.custody.ownedPaths();}
+ private readonly storage: ReturnType<typeof windowsRecordStorage>;
+ constructor(private readonly deps:{custody:CustomerWindowsGuestCustody;storage:CustomerWindowsStorage;assertRuntime():void}){this.storage=windowsRecordStorage(deps.storage);}
+ private async location(){this.deps.assertRuntime();if(!this.storage.isAvailable())throw new Error('Windows protected guest storage unavailable');return this.deps.custody.ownedPaths();}
  private async load():Promise<SecretRecord|null>{
   const paths=await this.location();const file=path.win32.join(paths.root,'guest-provisioning.dpapi');
   let stat:fs.Stats;try{stat=await fs.promises.lstat(file)}catch(error){if((error as NodeJS.ErrnoException).code==='ENOENT')return null;throw error;}
   if(!stat.isFile()||stat.isSymbolicLink()||stat.nlink!==1||stat.size>16384||(await fs.promises.realpath(file)).toLowerCase()!==file.toLowerCase())throw new Error('Private guest provisioning record required');
   const encrypted=await fs.promises.readFile(file);try{
-   const v=JSON.parse(this.deps.storage.decryptString(encrypted)) as SecretRecord;const owner=await this.deps.custody.ownerRecord();
+   const v=JSON.parse(this.storage.decodeString(encrypted)) as SecretRecord;const owner=await this.deps.custody.ownerRecord();
    if(!v||v.kind!=='customer-windows-provisioning-v1'||v.sid!==owner.sid||v.hostBinding!==owner.hostBinding||v.installationId!==owner.installationId||v.vmId!==owner.vmId||!validCustomerWindowsGuestCredential(v)||!['prepared','enrolled'].includes(v.state))throw new Error('Original protected guest provisioning required');
    const allowed=new Set(['kind','sid','hostBinding','installationId','vmId','user','password','credentialPolicy','state','enrollment','signInMode','pendingPassword','activationTracking','activation']);
    if(Object.keys(v).some(key=>!allowed.has(key))||(v.signInMode!==undefined&&!['automatic','password'].includes(v.signInMode))||(v.pendingPassword!==undefined&&!validGuestPassword(v.pendingPassword)))throw new Error('Closed private provisioning record required');
@@ -162,7 +161,7 @@ export class CustomerWindowsGuestRuntime {
    return v;
   }finally{encrypted.fill(0);}
  }
- private async save(v:SecretRecord){const paths=await this.location();const encrypted=this.deps.storage.encryptString(JSON.stringify(v));const temp=path.win32.join(paths.root,randomUUID()+'.dpapi.tmp');try{await fs.promises.writeFile(temp,encrypted,{flag:'wx'});await fs.promises.rename(temp,path.win32.join(paths.root,'guest-provisioning.dpapi'));}finally{encrypted.fill(0);}}
+ private async save(v:SecretRecord){const paths=await this.location();const encrypted=this.storage.encodeString(JSON.stringify(v));const temp=path.win32.join(paths.root,randomUUID()+'.dpapi.tmp');try{await fs.promises.writeFile(temp,encrypted,{flag:'wx'});await fs.promises.rename(temp,path.win32.join(paths.root,'guest-provisioning.dpapi'));}finally{encrypted.fill(0);}}
  private async admitManagedVBox(binding:CustomerManagedWindowsVBoxBinding){
   await assertCustomerManagedWindowsVBoxBinding(binding);
   const e=binding.enrollment,owner=await this.deps.custody.ownerRecord(),paths=await this.location();

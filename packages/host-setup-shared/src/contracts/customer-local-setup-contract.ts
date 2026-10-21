@@ -119,7 +119,6 @@ export function parseCustomerWindowsApplicationBootstrap(value: unknown, sourceC
 }
 export interface CustomerLocalSetupState {
   localSetupAvailable: true;
-  setupBlocker?: 'native-encryption-unavailable';
   configurationAvailable: boolean;
   /** A historical draft is displayed as Codex recovery choices until explicitly saved. */
   requiresConfigurationSave?: boolean;
@@ -132,7 +131,7 @@ export interface CustomerLocalSetupState {
   draft: CustomerLocalDraft | null;
   signedInAccount?: { email: string };
   vm: {
-    state: 'new' | 'creating' | 'setup' | 'enrolled' | 'unavailable';
+    state: 'new' | 'creating' | 'setup' | 'enrolled';
     vmId?: string;
     phase?: string;
     downloadedBytes?: number;

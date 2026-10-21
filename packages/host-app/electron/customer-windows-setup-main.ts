@@ -1,6 +1,6 @@
 import type {CustomerPublicReleaseCheck} from '../../host-setup-shared/src/contracts/customer-public-release-check';
 import { parseComputerSetupInput, computerSetupTermUrl } from '../../host-setup-shared/src/contracts/customer-computer-setup';
-import { inspectCustomerHostPlatform } from './customer-host-platform';
+import { createCustomerWindowsRecordStorage } from './customer-windows-record-storage';
 import { recordComputerSetupTerms } from './customer-computer-setup-terms';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -48,21 +48,22 @@ export function mountCustomerWindowsFirstPartySetup(deps: {
       throw new Error('Open local setup to continue');
     return window;
   };
-  const choices = createCustomerWindowsSetupStorage({ profile: app.getPath('userData'), assertRuntime, protectedStorage: safeStorage });
+  const localStorage = createCustomerWindowsRecordStorage({ profile: app.getPath('userData'), assertRuntime, encryption: safeStorage });
+  const choices = createCustomerWindowsSetupStorage({ profile: app.getPath('userData'), assertRuntime, protectedStorage: localStorage });
   let setup: ReturnType<typeof createCustomerWindowsSetup>;
   const accounts = createCustomerWindowsAccounts({ profile: app.getPath('userData'), home: app.getPath('home'),
-    assertRuntime, protectedStorage: safeStorage,
+    assertRuntime, protectedStorage: localStorage,
     assertEnrolledVm: vmId => setup.assertEnrolledVm(vmId),
     assertImportConsent: async (providers, vmId) => {
       const result = await dialog.showMessageBox(assertWindow(), { type: 'question', title: 'Use your AI accounts?',
         message: 'Copy your selected AI accounts to this mini computer?',
-        detail: `Copy ${providers.join(', ')} to ${vmId} over its verified private guest connection. Aglit reads only the standard login files for this Windows user, stores an encrypted local copy, and preserves the original logins. Credentials never appear here.`,
+        detail: `Copy ${providers.join(', ')} to ${vmId} over its verified private guest connection. Aglit reads only the standard login files for this Windows user, stores a local copy in this mini computer's private Windows profile, and preserves the original logins. Credentials never appear here.`,
         buttons: ['Cancel', 'Copy accounts'], defaultId: 0, cancelId: 0, noLink: true });
       assertWindow(); if (result.response !== 1) throw new Error('Account copy cancelled');
     },
   });
   setup = createCustomerWindowsSetup({
-    profile: app.getPath('userData'), assertRuntime, protectedStorage: safeStorage, accounts,
+    profile: app.getPath('userData'), assertRuntime, protectedStorage: localStorage, accounts,
     assertControlActive: () => { assertRuntime(); if (deps.active?.() === false) throw Error('Original Host VM control is inactive'); },
     connectGuest: async connection => { assertRuntime(); await deps.onGuestReady?.(await connection.openProductUi()); },
     disconnectGuest: async () => { assertRuntime(); await deps.onGuestDisconnected?.(); },
@@ -168,12 +169,6 @@ export function mountCustomerWindowsFirstPartySetup(deps: {
     if (fields.action === 'save-resources') { const state = await setup.saveResources(fields.input); assertWindow(); return state; }
     if (fields.action === 'stop-for-resources') { const state = await setup.stopForResources(deps.onGuestDisconnected); assertWindow(); return state; }
     if (fields.action === 'state') {
-      if (!safeStorage.isEncryptionAvailable()) {
-        const platform = await inspectCustomerHostPlatform(); assertWindow();
-        return { localSetupAvailable: true, configurationAvailable: false, providerChoicesEditable: false,
-          setupBlocker: 'native-encryption-unavailable', platform, detectedAccounts: [], draft: null,
-          vm: { state: 'unavailable', selectionLocked: true } };
-      }
       let state = await setup.getState();
       const saved = await choices.readStatus();
       const draft = saved?.draft ?? null;
@@ -207,7 +202,7 @@ export function mountCustomerWindowsFirstPartySetup(deps: {
     if (fields.action === 'prepare-windows') return setup.prepareWindows();
     if (fields.action === 'install-vm-engine') return setup.installEngine();
     if (fields.action === 'open-windows-download') return setup.openWindowsDownload();
-    if (fields.action === 'create-vm') { if (!safeStorage.isEncryptionAvailable()) throw Error('Windows protected guest storage unavailable'); const accepted = recordComputerSetupTerms(app.getPath('userData'), fields.input, 'windows', assertRuntime); validationEpoch++; nativeValidation = undefined; validationVmId = undefined; return setup.createVm(accepted.media); }
+    if (fields.action === 'create-vm') { const accepted = recordComputerSetupTerms(app.getPath('userData'), fields.input, 'windows', assertRuntime); validationEpoch++; nativeValidation = undefined; validationVmId = undefined; return setup.createVm(accepted.media); }
     if (fields.action === 'open-vm-setup') return setup.openVm();
     if (fields.action === 'enroll-windows-vm') { validationEpoch++; nativeValidation = undefined; validationVmId = undefined; return setup.enrollVm(); }
     if (fields.action === 'activate-vm') {

@@ -4,7 +4,8 @@ import { execFile } from 'node:child_process';
 import { inspectCustomerHostPlatform, type CustomerHostPlatform } from './customer-host-platform';
 import { CustomerWindowsGuestCustody, runCustomerWindowsVerification } from './customer-windows-guest-custody';
 import { readCustomerWindowsNativeFacts, openCustomerWindowsFeatures } from './customer-windows-native';
-import {CustomerWindowsGuestRuntime,type CustomerWindowsProtectedStorage} from './customer-windows-guest-runtime';
+import {CustomerWindowsGuestRuntime} from './customer-windows-guest-runtime';
+import type {CustomerWindowsStorage} from './customer-windows-record-storage';
 import {createCustomerWindowsAccounts} from './customer-windows-accounts';
 import { acquireCustomerWindowsEngine, CUSTOMER_WINDOWS_DOWNLOAD_URL, CUSTOMER_WINDOWS_ISO_SHA256, CUSTOMER_VBOX_WINDOWS } from './customer-windows-acquisition';
 import {customerLocalProviders, type CustomerLocalDraft} from '../../host-setup-shared/src/contracts/customer-local-setup-contract';
@@ -21,7 +22,7 @@ export interface CustomerWindowsSetupState {
 }
 export interface CustomerWindowsSetupDependencies {
   profile: string;
-  protectedStorage:CustomerWindowsProtectedStorage;
+  protectedStorage:CustomerWindowsStorage;
   prepareGuest?:(connection:Awaited<ReturnType<CustomerWindowsGuestRuntime['getConnection']>>,signal:AbortSignal)=>Promise<void>;
   configureGuest?:(connection:Awaited<ReturnType<CustomerWindowsGuestRuntime['getConnection']>>,signal:AbortSignal)=>Promise<{agentId?:string;preservedRoot?:true}>;
   accounts?:ReturnType<typeof createCustomerWindowsAccounts>;

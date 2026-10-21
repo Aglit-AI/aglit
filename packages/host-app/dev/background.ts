@@ -21,15 +21,23 @@ export function boundBackgroundDevelopment(window: BrowserWindow, profile: strin
   if (process.argv.includes('--capture-setup')) {
     // Read-only capture of this hidden local setup renderer. Never activate the
     // window, synthesize input or capture a connected guest/account page.
-    const capture = setTimeout(() => {
+    const captureDeadline = Date.now() + duration - 5000;
+    let capture: ReturnType<typeof setTimeout>;
+    const captureSetup = async () => {
       if (window.isDestroyed() || window.webContents.getURL() !== entry) return;
-      void window.webContents.capturePage().then(image => {
+      // Native custody probes can outlast initial rendering. Wait for this
+      // setup page's controls or its error, without clicking or focusing it.
+      const ready = await window.webContents.executeJavaScript("Boolean(document.querySelector('section[aria-label=\"Mini computer setup\"] input, section[aria-label=\"Mini computer setup\"] button, [role=\"alert\"]'))").catch(() => false);
+      if (!ready && Date.now() < captureDeadline) { capture = setTimeout(() => { void captureSetup(); }, 2000); return; }
+      if (window.isDestroyed() || window.webContents.getURL() !== entry) return;
+      await window.webContents.capturePage().then(image => {
         if (window.isDestroyed() || window.webContents.getURL() !== entry) return;
         const file = path.join(profile, 'development-setup-' + Date.now() + '.png');
         fs.writeFileSync(file, image.toPNG(), { flag: 'wx', mode: 0o600 });
         console.log('Background local setup capture saved');
       }).catch(() => console.warn('Background setup capture unavailable'));
-    }, Math.min(15000, duration - 5000));
+    };
+    capture = setTimeout(() => { void captureSetup(); }, Math.min(15000, duration - 5000));
     app.once('will-quit', () => clearTimeout(capture));
   }
   app.once('will-quit', () => clearTimeout(expiry));

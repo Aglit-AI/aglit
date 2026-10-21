@@ -57,12 +57,17 @@ powershell.exe -NoLogo -NoProfile -NonInteractive -WindowStyle Hidden -File pack
 
 It reports whether a fresh user-scoped DPAPI encryption/decryption round trip
 succeeds. It never reads stored credentials or key bytes, prints ciphertext, or
-changes the user's key store. A nonzero exit means setup remains blocked.
-Correlated Windows events are diagnostic only. Machine-scoped encryption passing
-does not admit account storage, and reopening Electron alone cannot establish
-that Windows user encryption has recovered. Preserve keys and existing account
-files; any sign-in recovery must be performed by the user, followed by a fresh
-native round trip and Host check.
+changes the user's key store. A nonzero exit reports encryption unavailable;
+ordinary customer setup can continue using its private Windows profile.
+
+New ordinary customer setup records use an explicit versioned envelope. DPAPI is
+used when available; otherwise the data is stored unencrypted under the private
+Windows user/SYSTEM directory ACL. This applies to choices, VM provisioning
+credentials and explicitly imported AI accounts. The native host/user checks,
+VM enrollment and account-copy consent still apply. Existing encrypted records
+are never treated as plaintext or overwritten when decryption fails. Historical
+`.dpapi` filenames remain for compatibility; the envelope identifies the actual
+encoding. Administrative restore/factory callers retain their DPAPI-only policy.
 
 ## Local Mac development
 

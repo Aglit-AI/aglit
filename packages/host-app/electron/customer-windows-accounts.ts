@@ -6,6 +6,7 @@ import {ensureCustomerWindowsPrivateDirectory,runCustomerWindowsVerification} fr
 import {isPrivateCustomerProfile} from './customer-host-package';
 import {normalizeCustomerGeminiCredential} from './customer-codex-login';
 import {customerLocalProviders} from '../../host-setup-shared/src/contracts/customer-local-setup-contract';
+import {windowsRecordStorage,type CustomerWindowsStorage} from './customer-windows-record-storage';
 
 type Provider='codex'|'claude'|'grok'|'gemini';
 const providers:readonly Provider[]=['codex','claude','grok','gemini'];
@@ -13,7 +14,7 @@ const uuid=/^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}
 export interface CustomerWindowsAccountReference {provider:Provider;accountId:string;vmId:string}
 export interface CustomerWindowsAccountDependencies {
   profile:string;home:string;assertRuntime():void;
-  protectedStorage:{isEncryptionAvailable():boolean;encryptString(value:string):Buffer;decryptString(value:Buffer):string};
+  protectedStorage:CustomerWindowsStorage;
   /** Actual native guest custody proof; a renderer-supplied VM ID is insufficient. */
   assertEnrolledVm(vmId:string):Promise<void>;
   assertImportConsent(providers:readonly Provider[],vmId:string):Promise<void>;
@@ -64,14 +65,15 @@ function normalize(provider:Provider,input:Buffer):Buffer {
     (client!==undefined&&(typeof client!=='string'||!/^[A-Za-z0-9._-]{1,128}$/.test(client))))throw new Error('Provider account unavailable');
   return Buffer.from(JSON.stringify({'https://auth.x.ai':{key:access,refresh_token:refresh,...(expires?{expires_at:expires}:{}),...(client?{oidc_client_id:client}:{})}}));
 }
-/** Native Windows-only DPAPI custody. No protected HTTP account API is changed. */
+/** Native Windows-only private-profile custody. No HTTP account API is changed. */
 export function createCustomerWindowsAccounts(deps:CustomerWindowsAccountDependencies){
+  const storage=windowsRecordStorage(deps.protectedStorage);
   let adopted:{sid:string;hostBinding:string}|undefined;
   let importing=false;
   const directory=path.win32.join(deps.profile,'customer-windows-accounts-v1');
   const live=async()=>{
     deps.assertRuntime();
-    if(process.platform!=='win32'||!isPrivateCustomerProfile(deps.profile)||!deps.protectedStorage.isEncryptionAvailable())throw new Error('Windows protected accounts unavailable');
+    if(process.platform!=='win32'||!isPrivateCustomerProfile(deps.profile)||!storage.isAvailable())throw new Error('Windows protected accounts unavailable');
     const facts=await readCustomerWindowsNativeFacts();
     if(adopted&&(adopted.sid!==facts.sid||adopted.hostBinding!==facts.hostBinding))throw new Error('Native account owner changed');
     adopted??={sid:facts.sid,hostBinding:facts.hostBinding};
@@ -95,12 +97,12 @@ export function createCustomerWindowsAccounts(deps:CustomerWindowsAccountDepende
     if(!st.isFile()||st.isSymbolicLink()||st.nlink!==1||st.size>32768||(await fs.promises.realpath(target)).toLowerCase()!==target.toLowerCase())throw new Error('Private fixed account index required');
     const fd=await fs.promises.open(target,'r');let bytes:Buffer|undefined;
     try{const before=await fd.stat();if(before.ino!==st.ino||before.dev!==st.dev||before.size!==st.size)throw Error();bytes=Buffer.alloc(before.size);let offset=0;while(offset<bytes.length){const read=await fd.read(bytes,offset,bytes.length-offset,offset);if(!read.bytesRead)throw Error();offset+=read.bytesRead;}const after=await fd.stat();const current=await fs.promises.lstat(target);if(after.size!==before.size||after.mtimeMs!==before.mtimeMs||after.ctimeMs!==before.ctimeMs||current.ino!==before.ino||current.dev!==before.dev)throw Error();
-     const value=JSON.parse(deps.protectedStorage.decryptString(bytes));if(!value||Object.keys(value).sort().join(',')!=='accounts,hostBinding,kind,sid,vmId'||value.kind!==empty.kind||value.sid!==owner.sid||value.hostBinding!==owner.hostBinding||value.vmId!==vmId||!value.accounts||typeof value.accounts!=='object'||Array.isArray(value.accounts)||Object.entries(value.accounts).some(([provider,id])=>!providers.includes(provider as Provider)||typeof id!=='string'||!uuid.test(id)))throw Error();return value;
+     const value=JSON.parse(storage.decodeString(bytes));if(!value||Object.keys(value).sort().join(',')!=='accounts,hostBinding,kind,sid,vmId'||value.kind!==empty.kind||value.sid!==owner.sid||value.hostBinding!==owner.hostBinding||value.vmId!==vmId||!value.accounts||typeof value.accounts!=='object'||Array.isArray(value.accounts)||Object.entries(value.accounts).some(([provider,id])=>!providers.includes(provider as Provider)||typeof id!=='string'||!uuid.test(id)))throw Error();return value;
     }catch{throw new Error('Original native account index required');}finally{bytes?.fill(0);await fd.close();}
   };
   const writeIndex=async(index:AccountIndex)=>{
     const owner=await live();await deps.assertEnrolledVm(index.vmId);if(index.sid!==owner.sid||index.hostBinding!==owner.hostBinding)throw new Error('Original native account index required');
-    const target=path.win32.join(directory,'index-'+index.vmId+'.dpapi');const temp=path.win32.join(directory,'index-'+randomUUID()+'.tmp');const bytes=deps.protectedStorage.encryptString(JSON.stringify(index));
+    const target=path.win32.join(directory,'index-'+index.vmId+'.dpapi');const temp=path.win32.join(directory,'index-'+randomUUID()+'.tmp');const bytes=storage.encodeString(JSON.stringify(index));
     try{await fs.promises.writeFile(temp,bytes,{flag:'wx'});await fs.promises.rename(temp,target);}finally{bytes.fill(0);const st=await fs.promises.lstat(temp).catch(()=>null);if(st?.isFile()&&!st.isSymbolicLink()&&st.nlink===1)await fs.promises.unlink(temp);}
   };
   const api={
@@ -133,7 +135,7 @@ export function createCustomerWindowsAccounts(deps:CustomerWindowsAccountDepende
           normalized=normalize(provider,input);const owner=await live();await deps.assertEnrolledVm(vmId);
           if(signal?.aborted)throw new Error('Provider import cancelled');
           const accountId=randomUUID();
-          const encrypted=deps.protectedStorage.encryptString(JSON.stringify({kind:'customer-windows-account-v1',...owner,provider,accountId,vmId,credential:normalized.toString('base64')}));
+          const encrypted=storage.encodeString(JSON.stringify({kind:'customer-windows-account-v1',...owner,provider,accountId,vmId,credential:normalized.toString('base64')}));
           try{await fs.promises.writeFile(path.win32.join(directory,accountId+'.dpapi'),encrypted,{flag:'wx'});}finally{encrypted.fill(0);}
           index.accounts[provider]=accountId;await writeIndex(index);result.push({provider,accountId,vmId});
         }finally{input?.fill(0);normalized?.fill(0);await handle.close();}
@@ -156,7 +158,7 @@ export function createCustomerWindowsAccounts(deps:CustomerWindowsAccountDepende
         while(offset<encrypted.length){const read=await handle.read(encrypted,offset,encrypted.length-offset,offset);if(!read.bytesRead)throw new Error('Protected account changed');offset+=read.bytesRead;}
         const after=await handle.stat();const current=await fs.promises.lstat(target);
         if(after.size!==before.size||after.mtimeMs!==before.mtimeMs||after.ctimeMs!==before.ctimeMs||current.ino!==before.ino||current.dev!==before.dev)throw new Error('Protected account changed');
-        const v=JSON.parse(deps.protectedStorage.decryptString(encrypted));
+        const v=JSON.parse(storage.decodeString(encrypted));
         if(!v||Object.keys(v).sort().join(',')!=='accountId,credential,hostBinding,kind,provider,sid,vmId'||v.kind!=='customer-windows-account-v1'||v.sid!==owner.sid||v.hostBinding!==owner.hostBinding||v.vmId!==reference.vmId||v.accountId!==reference.accountId||v.provider!==reference.provider||typeof v.credential!=='string'||!/^[A-Za-z0-9+/]+={0,2}$/.test(v.credential))throw new Error('Native protected account scope changed');
         original=Buffer.from(v.credential,'base64');await live();await deps.assertEnrolledVm(reference.vmId);return normalize(reference.provider,original);
       }finally{encrypted?.fill(0);original?.fill(0);await handle.close();}

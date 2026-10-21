@@ -60,7 +60,6 @@ export function CustomerLocalSetupPage({ embedded = false }: { embedded?: boolea
       if (cancelled) return;
       setInitializing(false);
       if (current.draft) setDraft(current.draft);
-      if (current.setupBlocker) return;
       await bridge.detectAccounts();
       const detected = await readState(() => !cancelled && live.current);
       if (cancelled || detected.draft) return;
@@ -166,20 +165,19 @@ export function CustomerLocalSetupPage({ embedded = false }: { embedded?: boolea
 
       <section hidden={embedded || step !== 0} className="space-y-4" aria-label="Mini computer setup">
         <h2 className={embedded ? "text-lg font-semibold" : "sr-only"}>Set up your mini computer</h2>
-        {state?.setupBlocker === 'native-encryption-unavailable' && <p role="alert" className="text-sm text-red-700">Windows cannot protect data for your account in this session. Save your work, lock and unlock Windows using your normal sign-in, then reopen Aglit. If the problem continues, your Windows sign-in or secure storage needs repair. Setup stays blocked until Windows can protect your accounts; existing mini computers are preserved.</p>}
         {state && !state.platform.supported && <p role="alert">Mini computer setup is unavailable on this computer. Use an Apple silicon Mac or a supported Windows 11 computer.</p>}
         {state?.platform.supported && state.platform.os === 'windows' && state.platform.preparation !== 'ready' && <div className="space-y-3">
           <p>{state.platform.preparation === 'enable-virtualization' ? 'Turn on virtualization in your computer’s startup settings, then reopen Aglit.' : state.platform.preparation === 'restart-windows' ? 'Restart Windows to finish preparing your mini computer, then reopen Aglit.' : 'Turn on Windows Hypervisor Platform in Windows Features. Windows may ask you to restart afterward.'}</p>
           {state.platform.preparation === 'enable-windows-feature' && <button className={button} disabled={busy} onClick={() => bridge && void run('Opening Windows settings…', () => bridge.prepareWindows())}>Open Windows settings</button>}
         </div>}
-        {state?.platform.supported && !state.setupBlocker && state.platform.os === 'windows' && state.platform.preparation === 'ready' && state.engine !== 'ready' && <div className="space-y-3">
+        {state?.platform.supported && state.platform.os === 'windows' && state.platform.preparation === 'ready' && state.engine !== 'ready' && <div className="space-y-3">
           <p>Install the free mini computer engine. Windows will guide you through its installation.</p>
           <button className={primaryButton} disabled={busy} onClick={() => bridge && void run('Downloading mini computer engine…', () => bridge.installVmEngine())}>Install mini computer engine</button>
         </div>}
         {state?.platform.supported && state.platform.os === 'windows' && state.vm.state === 'new' && <div className="space-y-3">
           <p>Aglit downloads the Windows installer from Microsoft when needed and verifies it before use. You’ll need a valid Windows license for each mini computer.</p>
         </div>}
-        {(state?.vm.state === 'new' || state?.vm.state === 'unavailable' || vendorSetup && state?.vm.state === 'setup') && <div className="space-y-3">
+        {(state?.vm.state === 'new' || vendorSetup && state?.vm.state === 'setup') && <div className="space-y-3">
           <div className="space-y-2 rounded-xl border border-neutral-200 p-4 text-sm text-neutral-600">
             <p>Review the software terms before setting up this mini computer:</p>
             <ul className="list-disc space-y-1 pl-5">{terms.documents.map(document => <li key={document.id}>
@@ -191,13 +189,13 @@ export function CustomerLocalSetupPage({ embedded = false }: { embedded?: boolea
               <span>I have reviewed and accept these software license terms for this mini computer.</span></label>
           </div>
           <button className={primaryButton}
-            disabled={Boolean(state?.setupBlocker) || !termsAccepted || !bridge || busy || !state?.platform.supported || (state.platform.os === 'windows' && (state.platform.preparation !== 'ready' || state.engine !== 'ready'))}
+            disabled={!termsAccepted || !bridge || busy || !state?.platform.supported || (state.platform.os === 'windows' && (state.platform.preparation !== 'ready' || state.engine !== 'ready'))}
             onClick={() => bridge && void run('Preparing your mini computer…', () => bridge.createVm({ accepted: true, termsVersion: terms.version, media: 'automatic' }))}>
             {vendorSetup && state?.vm.state === 'setup' ? 'Retry setup' : 'Set up mini computer'}</button>
           {state?.platform.os === 'windows' && <div className="space-y-2 text-sm text-neutral-600">
             <p>If Microsoft requires a browser download, download the ISO there and select it here.</p>
             <button className={button} disabled={busy || !bridge} onClick={() => bridge && void run('Opening Microsoft’s Windows download…', () => bridge.openWindowsDownload())}>Open Microsoft download</button>{' '}
-            <button className={button} disabled={Boolean(state.setupBlocker) || busy || !termsAccepted || !bridge || !state.platform.supported || state.engine !== 'ready' || state.platform.preparation !== 'ready'} onClick={() => bridge && void run('Checking your Windows download…', () => bridge.createVm({ accepted: true, termsVersion: terms.version, media: 'downloaded' }))}>Use downloaded Windows</button>
+            <button className={button} disabled={busy || !termsAccepted || !bridge || !state.platform.supported || state.engine !== 'ready' || state.platform.preparation !== 'ready'} onClick={() => bridge && void run('Checking your Windows download…', () => bridge.createVm({ accepted: true, termsVersion: terms.version, media: 'downloaded' }))}>Use downloaded Windows</button>
           </div>}
         </div>}
         {state?.platform.supported && state.platform.os === 'mac' && !vendorSetup && state.vm.state === 'new' && bridge?.chooseDownloadedFactory && <div className="space-y-2 text-sm text-neutral-600">

@@ -18,9 +18,9 @@ Builds and deploys require Allen’s explicit request in the current conversatio
 For Windows installer acquisition, qualify the official Microsoft connector's
 response shape against its current first-party download renderer: x64 media uses
 `DownloadType` 1 or `IsoX64`. A Sentinel rejection is a browser-download fallback,
-not permission to bypass vendor controls. Native Electron secure storage must
-pass in the exact development session before VM enrollment; profile admission
-alone does not prove encryption or end-to-end guest readiness. Use hidden,
+not permission to bypass vendor controls. Ordinary Windows customer setup permits
+OS-private unencrypted records when DPAPI is unavailable, as explicitly requested
+by Allen. This does not prove encryption or end-to-end guest readiness. Use hidden,
 bounded local renderer captures when the user requires background validation.
 When Electron reports encryption unavailable, use the same-user native DPAPI
 diagnostic before attributing the failure to Electron or its launch context.
@@ -29,8 +29,8 @@ failure. A machine-scoped round trip is a diagnostic comparison only; never use
 it as an account-storage fallback. A Crypto-DPAPI event must be correlated with
 the exact probe before treating its master-key error as the probe's cause.
 Do not reset keys, alter credential policy, or interrupt the user's Windows
-session as an unattended repair. Require a fresh user-scoped round trip after
-the user performs any normal sign-in recovery.
+session as an unattended repair. A recovered-encryption claim requires a fresh
+user-scoped round trip; ordinary customer setup does not depend on that recovery.
 
 Include `packages/chrome-extension` when creating a desktop packaging worktree.
 Electron-builder can silently omit an extra resource absent from a sparse checkout;

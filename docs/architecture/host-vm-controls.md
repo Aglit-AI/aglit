@@ -58,8 +58,11 @@ sequenceDiagram
 Local development uses task-local `.dev/profiles` rather than the installed
 customer or administrative employee profiles. Windows development reuses the
 canonical Windows setup and guest custody through a development-only runtime
-adapter; production compilation excludes that adapter. A native profile,
-encryption, media or guest-app admission failure remains a blocker, not readiness.
+adapter; production compilation excludes that adapter. Ordinary Windows customer
+setup does not require encryption: new records use DPAPI when available or an
+explicit unencrypted encoding in the native private profile when it is not.
+Legacy encrypted records still require successful decryption before replacement.
+Native profile, media and guest-app admission failures remain blockers, not readiness.
 
 The installed Host app owns VM lifecycle operations. Its local setup window can
 create, start, stop and restart its enrolled mini computer, and configure resources
