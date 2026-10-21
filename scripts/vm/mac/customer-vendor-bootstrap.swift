@@ -149,9 +149,9 @@ func privateSsh(_ hostPublicKey: String) throws -> (String, String) {
         umask(0o077)
         do {
             try signedSelf(); phase = "machine-identity"; let identity = try machineIdentity()
-            phase = "input"; var data = try privateInput(); defer { data.resetBytes(in: data.startIndex..<data.endIndex) }
-            var input = try request(data); defer { input["password"] = nil }
-            try require(identity.mac == input["expectedMac"] && identity.serial == input["expectedSerial"])
+            phase = "private-input"; var data = try privateInput(); defer { data.resetBytes(in: data.startIndex..<data.endIndex) }
+            phase = "input"; var input = try request(data); defer { input["password"] = nil }
+            phase = "input-identity"; try require(identity.mac == input["expectedMac"] && identity.serial == input["expectedSerial"])
             phase = "existing-admin"; let (record, guid) = try admin(); try record.verifyPassword("admin"); try volumeOwner(guid)
             phase = "keychain-preflight"; let changePassword = try KeychainPasswordCapability(); let login = try loginKeychain()
             phase = "autologin-preflight"; let autoLoginBefore = try nativeAutoLogin()
