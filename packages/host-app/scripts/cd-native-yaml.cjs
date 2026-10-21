@@ -42,6 +42,19 @@ function parserEnvironment(environment){
  for(const [key,value]of Object.entries(environment))if(names.has(key)||/^(?:AGLIT_HEAVY_DEPLOY_|AGLIT_LOW_RESOURCE_|AGLIT_DEPLOY_SOURCE_)/.test(key))env[key]=value;
  return env;
 }
+function frozenSeedLock(sourceLock,seedLock,packageManager){
+ // pnpm 12 freezes its own manager graph in the first YAML document. Reuse
+ // those exact committed bytes before the separately frozen parser graph.
+ const text=sourceLock.toString('utf8'),seed=seedLock.toString('utf8');
+ const split=text.indexOf('\n---\n',4),managerVersion=packageManager.replace(/^pnpm@/,'');
+ if(!Buffer.from(text).equals(sourceLock)||!Buffer.from(seed).equals(seedLock)||
+  !/^pnpm@\d+\.\d+\.\d+$/.test(packageManager)||!text.startsWith('---\n')||split<0||
+  text.indexOf('\n---\n',split+1)!==-1||!seed.startsWith("lockfileVersion: '9.0'\n")||/^---\s*$/m.test(seed))fail();
+ const manager=sourceLock.subarray(0,Buffer.byteLength(text.slice(0,split+1)));
+ const prefix="---\nlockfileVersion: '9.0'\n\nimporters:\n\n  .:\n    configDependencies: {}\n    packageManagerDependencies:\n      pnpm:\n        specifier: "+managerVersion+'\n        version: '+managerVersion+'\n\npackages:\n';
+ if(!manager.toString('utf8').startsWith(prefix))fail();
+ return Buffer.concat([manager,Buffer.from('---\n'),seedLock]);
+}
 async function provision({source,revision,tools,environment,queued,packageManager}){
  if(process.platform!=='darwin'||process.arch!=='arm64'||!path.isAbsolute(source)||fs.realpathSync(source)!==source||!/^[a-f0-9]{40}$/.test(revision)||typeof queued!=='function')fail();
  directory(tools);
@@ -53,10 +66,11 @@ async function provision({source,revision,tools,environment,queued,packageManage
  const bootstrap=JSON.parse(packageBytes);
  if(manifest.devDependencies?.yaml!==version||bootstrap.name!=='aglit-package-cd-host-yaml'||bootstrap.private!==true||bootstrap.packageManager!==manifest.packageManager||
   Object.keys(bootstrap).sort().join(',')!=='dependencies,name,packageManager,private,version'||JSON.stringify(bootstrap.dependencies)!==JSON.stringify({yaml:version}))fail();
- const inputs={version:1,kind:'package-cd-host-yaml-v1',source,revision,bootstrapRevision,sourcePackageSha256:digest(sourcePackage),sourceLockSha256:digest(sourceLock),
-  packageSha256:digest(packageBytes),lockSha256:digest(lockBytes)};
+ const projectLock=frozenSeedLock(sourceLock,lockBytes,manifest.packageManager);
+ const inputs={version:2,kind:'package-cd-host-yaml-v2',source,revision,bootstrapRevision,sourcePackageSha256:digest(sourcePackage),sourceLockSha256:digest(sourceLock),
+  packageSha256:digest(packageBytes),lockSha256:digest(lockBytes),projectLockSha256:digest(projectLock)};
  const owner=Buffer.from(JSON.stringify(inputs)+'\n'),project=path.join(tools,'yaml-'+digest(owner));
- const files=new Map([['.inputs.json',owner],['package.json',packageBytes],['pnpm-lock.yaml',lockBytes],
+ const files=new Map([['.inputs.json',owner],['package.json',packageBytes],['pnpm-lock.yaml',projectLock],
   ['.npmrc',Buffer.from('registry=https://registry.npmjs.org/\nnode-linker=isolated\nenable-pre-post-scripts=false\nignore-scripts=true\nignore-pnpmfile=true\nmanage-package-manager-versions=false\n')]]);
  let created=false;
  try{fs.mkdirSync(project,{mode:0o700});created=true;}catch(error){if(error.code!=='EEXIST')throw error;}
