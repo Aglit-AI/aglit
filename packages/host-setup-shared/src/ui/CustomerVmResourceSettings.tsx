@@ -54,8 +54,8 @@ export function CustomerVmResourceSettings() {
           onClick={() => void run(() => bridge!.stopVmForResources!())}>Stop VM to edit</button>}
         <button type="button" disabled={busy || !state.editable} className="rounded-lg bg-neutral-950 px-3 py-2 text-sm text-white disabled:opacity-50"
           onClick={() => void run(() => bridge!.saveVmResources!(draft))}>Save resources</button>
-        {state.stopped && <button type="button" disabled={busy || !state.editable} className="rounded-lg border px-3 py-2 text-sm disabled:opacity-50"
-          onClick={() => void run(async () => { await bridge!.openVmSetup(); await bridge!.activateVm(); })}>Start VM</button>}
+        {state.stopped && <button type="button" disabled={busy || !state.editable || !bridge?.startVm} className="rounded-lg border px-3 py-2 text-sm disabled:opacity-50"
+          onClick={() => { const start = bridge?.startVm; if (start) void run(() => start()); }}>Start VM</button>}
       </div>}
     </> : !error && <p role="status" className="text-sm text-neutral-600">Reading the VM’s current resources…</p>}
     {error && <p role="alert" className="text-sm text-red-700">{error}</p>}

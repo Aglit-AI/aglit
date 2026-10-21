@@ -1,3 +1,4 @@
+import type { CustomerHostVmControlState } from '../contracts/customer-host-vm-control';
 import type { CustomerVmResources, CustomerVmResourceState } from '../contracts/customer-vm-resources';
 import type { components } from '@aglit-ai/types';
 import type { UnmanagedProviderAccount } from '../../../shared-ui/src/components/UnmanagedEmployeeSetup';
@@ -18,6 +19,9 @@ export type CustomerSetupState = {
 };
 
 export type CustomerSetupBridge = {
+  getVmControlState?(): Promise<CustomerHostVmControlState>;
+  startVm?(): Promise<unknown>;
+  restartVm?(): Promise<unknown>;
   getState(): Promise<CustomerSetupState>;
   saveConfiguration(input: components['schemas']['LocalGuestSetupInput']): Promise<unknown>;
   connectProvider(input: { provider: 'codex' | 'grok' | 'gemini' | 'claude'; source?: 'new-login' | 'existing-login' }): Promise<unknown>;
@@ -44,6 +48,9 @@ import type { CustomerLocalDraft, CustomerLocalSetupState, CustomerLocalProvider
 export type { CustomerLocalDraft, CustomerLocalSetupState, CustomerLocalDetection, CustomerLocalProvider } from '../contracts/customer-local-setup-contract';
 
 export type CustomerLocalSetupBridge = {
+  getVmControlState?(): Promise<CustomerHostVmControlState>;
+  startVm?(): Promise<unknown>;
+  restartVm?(): Promise<unknown>;
   getVmResources?(): Promise<CustomerVmResourceState>;
   saveVmResources?(input: CustomerVmResources): Promise<CustomerVmResourceState>;
   stopVmForResources?(): Promise<unknown>;

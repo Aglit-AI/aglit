@@ -2,13 +2,20 @@
 // Packaging must verify every authoritative input SHA below before compiling.
 export const MANAGED_VIEWER_POLICY_INPUT_SHA256 = {
   "packages/types/schema/api.openapi.yaml": "7c4dd9b7a5454e24d83dbfbd29a0a7141b68eb4fbf2139ae5bbed77400d7e081",
-  "packages/types/schema/runtime-api.openapi.yaml": "b0e7583874894f2ac0e86ac8ca4d8cc28fac8af0a07664ebf3ad9e11158c9328",
+  "packages/types/schema/runtime-api.openapi.yaml": "ceffaa12f21be13f4066dfa9901f51ec3f48d994b6bcb5a1675294459dd882c0",
   "packages/types/schema/remote-api.openapi.yaml": "9050ca168a08a266250f379e771b7a5d5590bc9093a795fba729a741372912a3",
   "scripts/sync/sync-runtime-api.js": "cbb782258e6c10efd1f7ad1f45aeeb9d5c50200e21240e7f54ed1dda420281ac",
   "scripts/sync/boolean-schema-type.js": "f43974b52d1808f50f437dbd032373775a995450867d7d875778684334d0791d",
   "scripts/sync/write-file-if-changed.js": "db31eb1df974425970e21a7ceec3ae21e2ad948d558dcccff5ed515104f9c430"
 } as const;
 const routes = [
+  {
+    "operationId": "exchangeCustomerHostVmControl",
+    "method": "POST",
+    "expressPath": "/customer-guest/host-vm-control",
+    "params": [],
+    "sdkSecured": true
+  },
   {
     "operationId": "configureCustomerGuest",
     "method": "POST",
@@ -974,6 +981,13 @@ export function customerHostOperation(operationId: string, params: Record<string
   let target:string=route.expressPath;
   for(const key of route.params){const value=params[key];if(typeof value!=='string'||!value||value==='.'||value==='..'||value.length>4096||/[\u0000-\u001f\u007f]/.test(value))throw new Error('Invalid operation parameter');target=target.replace(':'+key,encodeURIComponent(value));}
   return {method:route.method,path:target};
+}
+
+/** Fixed main-only mailbox route from OpenAPI; it remains excluded from renderer product requests. */
+export function customerHostVmControlOperation(): {method:'POST';path:string} {
+  const route=routes.find(item=>item.operationId==='exchangeCustomerHostVmControl');
+  if(!route||!route.sdkSecured||route.method!=='POST'||route.params.length)throw new Error('Native VM control operation unavailable');
+  return {method:'POST',path:route.expressPath};
 }
 
 /** Canonical matchRoute order/Express matching; remote credentials never enter this bridge. */

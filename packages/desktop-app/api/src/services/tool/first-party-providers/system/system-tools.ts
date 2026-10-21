@@ -1,3 +1,4 @@
+import { requestCustomerHostVmControl } from '../../../user/customer-host-vm-control';
 import { replaceJsonFileDurably } from '../../../agent/native-mcp-durable-json';
 import { MAX_DURABLE_JSON_BYTES } from '../../../agent/native-mcp-durable-json-limits';
 ﻿/**
@@ -640,6 +641,16 @@ export class SystemToolsProvider {
             ? 'respond_to_user'
             : undefined);
         switch (action) {
+          case 'host_vm_control': {
+            try {
+              const result = await requestCustomerHostVmControl({
+                storage: container.resolve<FileStorageManager>('StorageManager'), chats: this.chatHistoryService, tasks: this.taskService,
+              }, args, context);
+              return { content: [{ type: 'text', text: JSON.stringify(result) }], _meta: { result } };
+            } catch {
+              return this.createErrorResult('Original host VM action is unavailable, held, unsupported, or has an unresolved request. Inspect status before taking further action.', { action: 'host_vm_control' });
+            }
+          }
           case 'speak':
             return this.avatarTool.execute(args, context);
           case 'open_windowed_chats':

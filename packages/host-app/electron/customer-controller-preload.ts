@@ -35,6 +35,9 @@ contextBridge.exposeInMainWorld('electronAPI', Object.freeze({
     },
   }),
   customerSetup: Object.freeze({
+    getVmControlState: () => request('read-vm-control'),
+    startVm: () => request('start-vm'),
+    restartVm: () => request('restart-vm'),
     getVmResources: () => request('read-resources'),
     saveVmResources: (input: unknown) => request('save-resources', input),
     stopVmForResources: () => request('stop-for-resources'),

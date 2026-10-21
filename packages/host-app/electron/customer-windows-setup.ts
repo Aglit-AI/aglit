@@ -9,6 +9,7 @@ import { acquireCustomerWindowsEngine, CUSTOMER_WINDOWS_DOWNLOAD_URL, CUSTOMER_W
 import {customerLocalProviders, type CustomerLocalDraft} from '../../host-setup-shared/src/contracts/customer-local-setup-contract';
 import {parseCustomerLocalDraft} from './customer-local-setup-storage';
 import {isCustomerWindowsConfiguredAgentId,customerWindowsPreservedRootAgentId} from '../../host-setup-shared/src/contracts/customer-windows-configured-agent';
+import type { CustomerNativeVmControls } from './customer-host-vm-control';
 
 export interface CustomerWindowsSetupState {
   platform: CustomerHostPlatform;
@@ -31,6 +32,9 @@ export interface CustomerWindowsSetupDependencies {
   /** Native shell.openExternal, only this factory's fixed Microsoft HTTPS page. */
   openExternal(url:string):Promise<void>;
   onDownloadProgress?(downloadedBytes:number):void;
+  connectGuest?:(connection:Awaited<ReturnType<CustomerWindowsGuestRuntime['getConnection']>>)=>Promise<void>;
+  disconnectGuest?:()=>Promise<unknown>;
+  assertControlActive?():void;
 }
 const engineInspectionScript = String.raw`
 $ErrorActionPreference='Stop'
@@ -45,6 +49,7 @@ if ($sig.Status -ne 'Valid' -or !$sig.SignerCertificate -or $sig.SignerCertifica
 export function createCustomerWindowsSetup(deps:CustomerWindowsSetupDependencies) {
   let owner: {sid:string;hostBinding:string}|undefined;
   let operation:AbortController|undefined;
+  let nativeVmControl = false;
   const live = async () => {
     deps.assertRuntime();
     const facts = await readCustomerWindowsNativeFacts();
@@ -52,14 +57,17 @@ export function createCustomerWindowsSetup(deps:CustomerWindowsSetupDependencies
     owner ??= {sid:facts.sid,hostBinding:facts.hostBinding};
     return facts;
   };
-  const custody = new CustomerWindowsGuestCustody({profile:deps.profile,assertRuntime:() => {deps.assertRuntime();if(operation?.signal.aborted)throw new Error('Mini computer setup cancelled');},
-    assertConsent:(action,vmId) => deps.assertConsent(action,vmId),
+  const custody = new CustomerWindowsGuestCustody({profile:deps.profile,assertRuntime:() => {deps.assertRuntime();if(nativeVmControl)deps.assertControlActive?.();if(operation?.signal.aborted)throw new Error('Mini computer setup cancelled');},
+    assertConsent:async (action,vmId) => {
+      if (nativeVmControl && (action === 'open-mini-computer' || action === 'stop-mini-computer')) { await live(); return; }
+      await deps.assertConsent(action,vmId);
+    },
     selectWindowsImage: async () => {
       await live();
       const file = await deps.selectWindowsIso();
       return file ? {path:file,sha256:CUSTOMER_WINDOWS_ISO_SHA256} : null;
     }});
-  const runtime=new CustomerWindowsGuestRuntime({custody,storage:deps.protectedStorage,assertRuntime:() => {deps.assertRuntime();if(operation?.signal.aborted)throw new Error('Mini computer setup cancelled');}});
+  const runtime=new CustomerWindowsGuestRuntime({custody,storage:deps.protectedStorage,assertRuntime:() => {deps.assertRuntime();if(nativeVmControl)deps.assertControlActive?.();if(operation?.signal.aborted)throw new Error('Mini computer setup cancelled');}});
   let configuration:CustomerWindowsSetupState['vm']['configuration'];
   const engineState = async ():Promise<CustomerWindowsSetupState['engine']> => {
     try {
@@ -79,7 +87,63 @@ export function createCustomerWindowsSetup(deps:CustomerWindowsSetupDependencies
     try { await live(); return await action(current.signal); }
     finally { if (operation === current) operation = undefined; }
   };
+  const configured = async () => {
+    const checkpoint = await runtime.activationCheckpoint();
+    return Boolean(checkpoint?.agentId && ['installed', 'ready'].includes(checkpoint.state) && await runtime.signInConfigured());
+  };
+  const stopOriginal = async (signal: AbortSignal, disconnect?: () => Promise<unknown>) => {
+    await custody.stop(disconnect);
+    const deadline = Date.now() + 75000;
+    for (;;) {
+      if (signal.aborted) throw Error('Original VM stop cancelled');
+      if ((await custody.readResources()).stopped) return;
+      if (Date.now() >= deadline) throw Error('Original graceful VM stop remains unconfirmed');
+      await new Promise(resolve => setTimeout(resolve, 1000));
+    }
+  };
+  const vmControls: CustomerNativeVmControls = {
+    async owner() {
+      await live();
+      const enrollment = await runtime.readHostControlOwner();
+      return { installationId: enrollment.installationId, hostBinding: enrollment.hostBinding,
+        vmId: enrollment.vmId, enrollmentRevision: enrollment.enrollmentRevision };
+    },
+    async state() {
+      await live();
+      const power = await custody.readControlState();
+      const ready = await configured();
+      return { state: operation ? 'starting' : power,
+        canStart: !operation && power === 'stopped' && ready,
+        canStop: !operation && power === 'running' && ready,
+        canRestart: !operation && power === 'running' && ready };
+    },
+    execute: (command, expiresAt) => exclusive(async signal => {
+      deps.assertControlActive?.();
+      if (!await configured()) throw Error('Existing configured native guest required');
+      if (expiresAt !== undefined && Date.now() >= expiresAt) throw Error('Native VM control intent expired');
+      nativeVmControl = true;
+      try {
+        if (command !== 'start') await stopOriginal(signal, deps.disconnectGuest);
+        if (command !== 'stop') {
+          await custody.open();
+          // Reconnect only; do not repeat account import, app install or configuration.
+          const deadline = Date.now() + 60000;
+          for (;;) {
+            deps.assertControlActive?.();
+            if (signal.aborted) throw Error('Original VM start cancelled');
+            try {
+              const connection = await runtime.getConnection();
+              await deps.connectGuest?.(connection); return;
+            }
+            catch { if (Date.now() >= deadline) throw Error('Original guest connection remains unavailable'); }
+            await new Promise(resolve => setTimeout(resolve, 1000));
+          }
+        }
+      } finally { nativeVmControl = false; }
+    }),
+  };
   return {
+    vmControls,
     async getState():Promise<CustomerWindowsSetupState> {
       await live();
       const platform = await inspectCustomerHostPlatform();

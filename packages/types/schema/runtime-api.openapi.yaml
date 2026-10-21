@@ -93,6 +93,75 @@ components:
         to widen the terminal profile.
 
   schemas:
+    CustomerHostVmControlState:
+      type: object
+      additionalProperties: false
+      required: [state, canStart, canStop, canRestart]
+      properties:
+        state: { type: string, enum: [running, stopped, starting, unavailable] }
+        canStart: { type: boolean }
+        canStop: { type: boolean }
+        canRestart: { type: boolean }
+    CustomerHostVmControlOwner:
+      type: object
+      additionalProperties: false
+      required: [installationId, hostBinding, vmId, enrollmentRevision]
+      properties:
+        installationId: { type: string, format: uuid }
+        hostBinding: { type: string, pattern: '^customer-(mac|windows):[a-f0-9]{64}$' }
+        vmId: { type: string, pattern: '^aglit-[a-f0-9-]{36}$' }
+        enrollmentRevision: { type: string, format: uuid }
+    CustomerHostVmControlRequest:
+      type: object
+      additionalProperties: false
+      required: [request_id, operation, expires_at]
+      properties:
+        request_id: { type: string, format: uuid }
+        operation: { type: string, enum: [stop, restart] }
+        expires_at: { type: integer, minimum: 1, description: Epoch milliseconds; expired or uncertain delivery is never replayed. }
+    CustomerHostVmControlExchangeInput:
+      oneOf:
+        - type: object
+          additionalProperties: false
+          required: [version, action, owner, lease_id, state]
+          properties:
+            version: { const: 1 }
+            action: { const: poll }
+            owner: { $ref: '#/components/schemas/CustomerHostVmControlOwner' }
+            lease_id: { type: string, format: uuid }
+            state: { $ref: '#/components/schemas/CustomerHostVmControlState' }
+        - type: object
+          additionalProperties: false
+          required: [version, action, owner, lease_id, request_id, outcome]
+          properties:
+            version: { const: 1 }
+            action: { const: ack }
+            owner: { $ref: '#/components/schemas/CustomerHostVmControlOwner' }
+            lease_id: { type: string, format: uuid }
+            request_id: { type: string, format: uuid }
+            outcome: { type: string, enum: [accepted, failed] }
+    CustomerHostVmControlExchangeResult:
+      oneOf:
+        - type: object
+          additionalProperties: false
+          required: [version, action, lease_id, request]
+          properties:
+            version: { const: 1 }
+            action: { const: poll }
+            lease_id: { type: string, format: uuid }
+            request:
+              oneOf:
+                - { $ref: '#/components/schemas/CustomerHostVmControlRequest' }
+                - { type: 'null' }
+        - type: object
+          additionalProperties: false
+          required: [version, action, lease_id, request_id, outcome]
+          properties:
+            version: { const: 1 }
+            action: { const: ack }
+            lease_id: { type: string, format: uuid }
+            request_id: { type: string, format: uuid }
+            outcome: { type: string, enum: [accepted, failed] }
     ChatMessageAcceptanceReceipt: {"type":"object","additionalProperties":false,"required":["requestId","agentId","sessionId","action","completionMode"],"properties":{"requestId":{"type":"string","format":"uuid"},"agentId":{"type":"string","minLength":1,"maxLength":128},"sessionId":{"type":"string","format":"uuid"},"action":{"enum":["queue_message","send_message"]},"completionMode":{"enum":["queued","finalized"]},"provider":{"type":"string","maxLength":100},"finalMessage":{"type":"string","maxLength":65536},"finalMessageSource":{"type":"string","maxLength":100},"awaitFinalMessage":{"type":"boolean"},"awaitFinalMessageTimedOut":{"type":"boolean"},"awaitFinalMessageBlockedByUnresolvedTodos":{"type":"boolean"},"aideController":{"type":"boolean"},"taskId":{"type":"string","format":"uuid"},"runId":{"type":"string","format":"uuid"},"status":{"enum":["pending","admitted","accepted"]}}}
     LocalSdkIpcHandshakeSuccess:
       type: object
@@ -1641,6 +1710,37 @@ components:
 # =============================================================================
 
 paths:
+  /customer-guest/host-vm-control:
+    post:
+      operationId: exchangeCustomerHostVmControl
+      tags: [Auth]
+      summary: Exchange original native host lifecycle intents with its enrolled local guest
+      description: >-
+        Private loopback SDK transport only; no enqueue HTTP action exists. The native host
+        polls using its current original enrollment and process lease, advertises closed
+        capabilities, and acknowledges each delivered request before any disruptive action.
+        The guest independently matches its sealed OS owner and exact configured agent receipt.
+        Each intent is delivered at most once; uncertain delivery expires without replay.
+        Accepted acknowledges admission, never completed shutdown or restart. Host identity,
+        VM selectors, arbitrary commands and new access grants are not accepted.
+      security: [{ localSdk: [] }]
+      x-aglit-reject-unknown-query: true
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/CustomerHostVmControlExchangeInput' }
+      responses:
+        '200':
+          description: Closed original host lease exchange
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/CustomerHostVmControlExchangeResult' }
+        '400': { description: Invalid or unknown exchange input }
+        '401': { description: Missing private SDK authorization }
+        '403': { description: Original enrolled guest and host scope required }
+        '409': { description: Original active lease or delivered intent conflict }
+        '503': { description: Original host lifecycle exchange unavailable }
   /customer-guest/configuration:
     post:
       operationId: configureCustomerGuest
