@@ -32,6 +32,13 @@ function releaseInputs(packageName,platform,readManifest){
   for(const relative of ['packages/host-setup-shared','packages/types','scripts/deploy','scripts/vm/'+(platform==='mac'?'mac':'windows'),'scripts/sync','scripts/dev','scripts/install','packages/desktop-app/scripts/utils/build-info-fingerprint.js'])paths.add(relative);
   if(platform==='win'){
    paths.add('packages/desktop-app/native');
+   // Public fleet exclusions derive from this registry; full setup copies this signer.
+   paths.add('packages/pipeline-app/data/managed-device-registry.json');
+   paths.add('scripts/tools/aglit-codex-signed-proxy.js');
+   // Windows checks the mirrored vendor contracts and may use the existing GCP signer.
+   paths.add('scripts/vm/mac/customer-vendor-bootstrap.schema.json');
+   paths.add('scripts/vm/mac/customer-vendor-consumer.schema.json');
+   paths.add('packages/desktop-app/scripts/gcp-sign-windows.js');
    // Exact physical Pipeline inputs bundled/pinned by host-app/scripts/compile.cjs.
    // Other Pipeline UI/controller source does not enter the Windows Host artifact.
    for(const relative of [

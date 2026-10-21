@@ -35,6 +35,11 @@ executor/worker closure, artifact builder and package manifest pinned by the Hos
 compiler. Normal CD observation and native latest-source admission use that same
 shared scope. Changes to those inputs require a normal new Host build; unrelated
 Pipeline UI source does not. Earlier artifacts retain their original source.
+The scope also includes the fixed registry used to derive the shipped public RSA
+fleet exclusions and the exact signer source copied into full Customer setup.
+This does not ship the registry or admit its private metadata as public content.
+The two Mac-named vendor schemas checked by the Windows compiler and the existing
+conditional GCP signing helper are also exact Windows Host inputs.
 
 The producer normalizes unrecognized operation labels to `unknown`. Existing saved
 diagnostics and logs remain unchanged; reporting does not reinterpret or rewrite them.
