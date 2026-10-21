@@ -78,6 +78,31 @@ function privateStateBytes(file) {
   } finally {fs.closeSync(fd);}
 }
 const originalBytes = (config,target) => privateStateBytes(originalFile(config,target));
+
+// A warm capture may advance after its first execution. Only the original
+// closed-command archive can bind that later HEAD as the previous donor.
+// This admits read-only sharing of fixed committed inputs, not source disposal.
+function closedGeneratedInputSource(stateDirectory,targetId,request,event,nextSource) {
+  const f=event.failedOccurrence,sha=value=>/^[a-f0-9]{64}$/.test(value||''),commit=value=>/^[a-f0-9]{40}$/.test(value||'');
+  const requireBound=(value)=>{if(!value)throw Error('Original closed generated-input source unavailable');};
+  const control=file=>{
+    const before=fs.lstatSync(file,{bigint:true}),bytes=privateStateBytes(file),after=fs.lstatSync(file,{bigint:true});
+    const identity=s=>['dev','ino','mode','uid','gid','nlink','size','birthtimeNs','mtimeNs','ctimeNs'].map(k=>String(s[k]));
+    requireBound(JSON.stringify(identity(before))===JSON.stringify(identity(after)));
+    return {bytes,sha256:digest(bytes),identity:identity(before)};
+  };
+  requireBound(f&&commit(f.sourceCommit)&&commit(f.nextSource)&&f.nextSource===nextSource&&sha(f.stateSha256)&&f.archiveSha256===f.stateSha256&&sha(f.admissionSha256));
+  requireBound(f.stateFile===path.join(stateDirectory,'build-attempts',targetId,request.requestId,'state.json'));
+  const fingerprint=digest(Buffer.from(JSON.stringify([targetId,f.sourceCommit,f.stage,f.failedAt,f.stateSha256,f.signature]))),root=path.join(stateDirectory,'recovery','closed-commands',targetId,fingerprint);
+  requireBound(f.archiveFile===path.join(root,'failed-state.json')&&f.admissionFile===path.join(root,f.nextSource+'.'+f.admissionSha256+'.json'));
+  const stateControl=control(f.archiveFile),admissionControl=control(f.admissionFile),state=JSON.parse(stateControl.bytes),native=f.nativeClosure;
+  requireBound(stateControl.sha256===f.archiveSha256&&admissionControl.sha256===f.admissionSha256&&state.id===targetId&&state.sha===f.sourceCommit&&state.signature===f.previousSignature&&state.stage===f.stage&&state.failedAt===f.failedAt&&state.failureCommandClosed===true&&['attention','build-failed','waiting'].includes(state.phase));
+  requireBound(native?.kind==='package-dispatch-closed-v1'&&native.targetId===targetId&&native.sourceCommit===f.sourceCommit&&native.owner===path.posix.basename(state.package||'')&&Number.isSafeInteger(native.worker?.pid)&&native.worker.pid>1&&typeof native.worker.birth==='string'&&native.worker.birth.length>0&&Number.isFinite(Date.parse(native.createdAt))&&Date.parse(native.createdAt)<=Date.parse(f.failedAt)&&Date.parse(f.failedAt)<=Date.parse(native.finishedAt)&&Number.isSafeInteger(native.closedPredecessors?.count)&&native.closedPredecessors.count>=0&&sha(native.closedPredecessors.sha256));
+  const expected={kind:'aglit-closed-command-successor-v1',targetId,package:state.package,sourceCommit:f.sourceCommit,stage:f.stage,failedAt:f.failedAt,previousSignature:f.previousSignature,signature:f.signature,stateFile:f.stateFile,stateSha256:f.stateSha256,nextSource:f.nextSource,integration:'requires-normal-exact-fetch-and-fast-forward',predecessor:native};
+  requireBound(admissionControl.bytes.equals(Buffer.from(JSON.stringify(expected)+'\n')));
+  return {sourceCommit:f.sourceCommit,sourceProofSha256:digest(Buffer.from(JSON.stringify([stateControl.sha256,stateControl.identity,admissionControl.sha256,admissionControl.identity])))};
+}
+
 function retainedFiles(target) {
   const names=[target.package+'/package.json',...(target.package === 'packages/desktop-app' ? ['.deploy-state/desktop-app-package.json'] : []),
     ...(target.package === 'packages/web-app' ? ['dist/index.html','dist/release.json','dist-app/index.html','dist-app/release.json'].map(name=>target.package+'/'+name) : [])];
@@ -147,7 +172,12 @@ function createBuildJournal(stateDirectory, readOnly = false) {
       if(event.kind!=='new-desired-source-after-closed-command-v1' || !request || request.targetId!==targetId ||
           previous.target_id!==targetId || previous.request_id!==request.requestId || !['active','completed','superseded'].includes(previous.status) ||
           !original || original.target_id!==targetId || original.source_commit!==event.executionSource || !/^[a-f0-9]{40}$/.test(event.executionSource||''))throw Error('Original previous generated-input capture unavailable');
-      return {request,sourceCommit:event.executionSource,recordSha256:digest(Buffer.from(JSON.stringify(previous))),eventSha256:digest(Buffer.from(row.record_bytes))};
+      const predecessor={request,sourceCommit:event.executionSource,recordSha256:digest(Buffer.from(JSON.stringify(previous))),eventSha256:digest(Buffer.from(row.record_bytes))};
+      if(event.failedOccurrence?.sourceCommit!==undefined&&event.failedOccurrence.sourceCommit!==event.executionSource){
+        try{return {...predecessor,...closedGeneratedInputSource(stateDirectory,targetId,request,event,parsePackageCdBuildRequest(selected.request_bytes)?.buildSourceCommit),generationSourceCommit:event.executionSource};}
+        catch{return undefined;} // Unknown archived provenance disables only this optional donor.
+      }
+      return predecessor;
     },
     claim(request, signature, bytes, files, failure) {
       return transaction(()=>{
@@ -338,7 +368,10 @@ async function prepareClaimedBuild({config,target,request,journal,bytes,files,ob
     args.push('--generated-input-reuse-result',reuseFile);
     await storage.run('/usr/bin/python3',args,{cwd:repository.directory,stdio:'ignore',shell:false},capacity,assertClaim);
     assertClaim();
-    if(donor && journal.generatedInputPredecessor(target.id,request.requestId)?.eventSha256!==donor.eventSha256)throw Error('Original previous capture journal changed');
+    if(donor){
+      const fresh=journal.generatedInputPredecessor(target.id,request.requestId);
+      if(fresh?.eventSha256!==donor.eventSha256||(fresh?.sourceProofSha256??null)!==(donor.sourceProofSha256??null))throw Error('Original previous capture journal or archive changed');
+    }
     generatedInputReuseResult(reuseFile,attempt.directory,executionSource,donor);
     if (git(attempt.directory,['rev-parse','HEAD']) !== executionSource || digest(originalBytes(config,target)) !== digest(bytes) || retainedFiles(target) !== files || git(target.directory,['rev-parse','HEAD']) !== request.sourceCommit || readState().sha !== request.sourceCommit) throw Error('Original occurrence changed during source preparation');
     writeExclusive(attempt.stateFile,{});
@@ -358,6 +391,7 @@ function previousGeneratedInputCapture(config,target,request,journal,repository)
       {encoding:'utf8',timeout:10000,maxBuffer:1024*1024,stdio:['ignore','pipe','pipe'],env:{...process.env,GIT_OPTIONAL_LOCKS:'0',GIT_NO_LAZY_FETCH:'1',GIT_NO_REPLACE_OBJECTS:'1',GIT_TERMINAL_PROMPT:'0'}}).trim();
     if(local(['rev-parse','--show-toplevel'])!==previous.directory || local(['rev-parse','--path-format=absolute','--git-common-dir'])!==path.join(repository.directory,'.git') ||
         local(['rev-parse','HEAD'])!==original.sourceCommit || local(['status','--porcelain','--untracked-files=no']))return undefined;
+    if(original.generationSourceCommit)local(['merge-base','--is-ancestor',original.generationSourceCommit,original.sourceCommit]);
     return {...original,root:previous.directory};
   } catch { return undefined; } // Optional donor admission never changes the product build contract.
 }
