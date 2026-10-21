@@ -27,6 +27,7 @@ import {
 } from '@aglit-ai/types';
 
 import { Footer } from '../components/Footer';
+import { HomeOperationsSections } from './HomeOperationsSections';
 import { CustomerDownloadButton } from '../components/CustomerDownloadButton';
 import {
   APP_CHAT_BASE_URL,
@@ -2707,6 +2708,10 @@ function MarketingHomePage() {
                 {customerDownloadCaption(customerDownload)}
               </div>
             )}
+            <nav className="home-operations-nav" aria-label="Explore Aglit">
+              <a href="#pipelines">Code pipelines</a>
+              <a href="#teams">Teams</a>
+            </nav>
           </div>
 
           <div className="hero-scene-wrap aglit-entry-wrap w-full">
@@ -2902,6 +2907,7 @@ function MarketingHomePage() {
             )}
           </div>
         </section>
+        <HomeOperationsSections />
       </main>
 
       {isLoginDialogOpen && (
