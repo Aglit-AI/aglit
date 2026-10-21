@@ -20,7 +20,7 @@ param(
 )
 $ErrorActionPreference='Stop';$ProgressPreference='SilentlyContinue'
 Set-StrictMode -Version Latest
-if(@($args).Count){throw 'Unknown Windows preparation staging input'}
+if(@($MyInvocation.UnboundArguments).Count){throw 'Unknown Windows preparation staging input'}
 $hasLicenseAcknowledgment=$PSBoundParameters.ContainsKey('WindowsLicenseAcknowledgmentPath')
 if($hasLicenseAcknowledgment -ne $PSBoundParameters.ContainsKey('WindowsLicenseAcknowledgmentSha256') -or ($hasLicenseAcknowledgment -and ([string]::IsNullOrWhiteSpace($WindowsLicenseAcknowledgmentPath) -or $WindowsLicenseAcknowledgmentSha256 -cnotmatch '^[a-f0-9]{64}$'))){throw 'Paired existing Windows license acknowledgment path and SHA256 required'}
 $env:PSModulePath=Join-Path ([Environment]::SystemDirectory) 'WindowsPowerShell\v1.0\Modules'
