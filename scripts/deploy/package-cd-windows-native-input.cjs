@@ -10,7 +10,7 @@ function parse(raw){
  const text=raw.toString('utf8'),stack=[],tokens=text.match(/"(?:[^"\\]|\\.)*"|[{}\[\]:,]/g)||[];if(!Buffer.from(text).equals(raw))fail();
  for(let i=0;i<tokens.length;i++){const t=tokens[i];if(t==='{')stack.push(new Set());else if(t==='[')stack.push(null);else if(t==='}'||t===']')stack.pop();else if(t.startsWith('"')&&tokens[i+1]===':'){const key=JSON.parse(t),keys=stack[stack.length-1];if(!keys||keys.has(key))fail();keys.add(key);}}
  const v=JSON.parse(text);object(v,schema.required,Object.keys(schema.properties));
- if(v.kind!==schema.properties.kind.const||!schema.properties.package.enum.includes(v.package)||!schema.properties.windowsSigningPolicy.enum.includes(v.windowsSigningPolicy)||typeof v.sourceCommit!=='string'||!/^[a-f0-9]{40}$/.test(v.sourceCommit))fail();
+ if(v.kind!==schema.properties.kind.const||!schema.properties.package.enum.includes(v.package)||!schema.properties.windowsSigningPolicy.enum.includes(v.windowsSigningPolicy))fail();
  const required=['AGLIT_CUSTOMER_FLEET_PUBLIC_KEYS',...(v.package==='host-app'?['AGLIT_CUSTOMER_WINDOWS_GUEST_BASELINE_MANIFEST','AGLIT_CUSTOMER_WINDOWS_GUEST_ARCHIVE']:[])];
  object(v.inputs,required);const seen=new Set();
  for(const pin of Object.values(v.inputs)){object(pin,['path','sha256']);if(typeof pin.path!=='string'||pin.path.length>4096||!/^[A-Za-z]:\\/.test(pin.path)||/[\x00-\x1f\x7f]/.test(pin.path)||path.win32.resolve(pin.path).toLowerCase()!==pin.path.toLowerCase()||typeof pin.sha256!=='string'||!/^[a-f0-9]{64}$/.test(pin.sha256)||seen.has(pin.path.toLowerCase()))fail();seen.add(pin.path.toLowerCase());}
@@ -28,7 +28,7 @@ function environment(base,admission){
 async function admit({sourceRoot,source,packageName,selector=process.env.AGLIT_PACKAGE_CD_NATIVE_BUILD_INPUT}){
  if(process.platform!=='win32'||process.arch!=='x64'||!['desktop-app','host-app'].includes(packageName)||typeof selector!=='string'||!path.isAbsolute(selector)||path.resolve(selector)!==selector)fail();
  const original=files.read(selector);if(!original)fail();const value=parse(original.bytes);
- if(value.package!==packageName||value.sourceCommit!==source)fail();
+ if(value.package!==packageName||typeof source!=='string'||!/^[a-f0-9]{40}$/.test(source)||require('./package-build-receipt.cjs').sourceHead(sourceRoot)!==source||process.env.AGLIT_PACKAGE_CD_SOURCE_COMMIT!==undefined&&process.env.AGLIT_PACKAGE_CD_SOURCE_COMMIT!==source)fail();
  const custody=require('./customer-controller-windows-custody.cjs');
  const inputs=Object.entries(value.inputs),proofs=custody.admitWindowsArtifactFiles(inputs.map(([,pin])=>pin.path));
  for(let i=0;i<inputs.length;i++)if(proofs[i].sha256!==inputs[i][1].sha256)fail();

@@ -93,4 +93,4 @@ async function begin(options) {
     },
   };
 }
-module.exports = { begin, assets, validateBuild, plannedOutputs, assertBuildReservation };
+module.exports = { begin, assets, validateBuild, plannedOutputs, assertBuildReservation, sourceHead };

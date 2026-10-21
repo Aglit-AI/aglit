@@ -6,7 +6,6 @@
   "required": [
     "kind",
     "package",
-    "sourceCommit",
     "windowsSigningPolicy",
     "inputs"
   ],
@@ -19,10 +18,6 @@
         "desktop-app",
         "host-app"
       ]
-    },
-    "sourceCommit": {
-      "type": "string",
-      "pattern": "^[a-f0-9]{40}$"
     },
     "windowsSigningPolicy": {
       "enum": [
