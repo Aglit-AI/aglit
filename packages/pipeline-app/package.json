@@ -19,6 +19,7 @@
     "src/pipeline-controller-*.d.cts",
     "src/legacy-pipeline-*.cjs",
     "src/legacy-pipeline-*.d.cts",
+    "src/legacy-pipeline-execution-version.schema.json",
     "src/original-*-pipeline-*.cjs",
     "src/original-*-pipeline-*.d.cts",
     "src/pipeline-config.cjs",
