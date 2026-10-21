@@ -1,4 +1,48 @@
-# Native Codex tools and lifecycle projection
+# Codex control: registry wrappers and deferred native hooks
+
+## Current execution path
+
+Codex conversations use `p1_codex_browser` and `p1_codex_computer` through Aglit's
+authenticated registry. File and terminal actions use the existing `p1_file` and
+`p1_terminal` tools. The registry owns approvals, durable execution records and
+original-result stream publication. Native shell, file-edit and computer tools
+are disabled in the model conversation, including the direct-search exception,
+so they cannot bypass this approval boundary. Retired `p1_browser` and
+`p1_desktop` execution remains unavailable.
+
+The wrapper browser runtime retains the credential-free local browser driver,
+official extension checks and scoped missing-extension setup. The shared Dev and
+packaged startup extension setup and exact cross-platform CLI pins are retained.
+An installed extension, a force-install policy, and a successful browser action
+are separate evidence; do not claim fresh unattended installation on every host
+from one existing installed profile.
+
+## Why the approval-hook experiment was not merged
+
+The native-tool experiment is preserved separately on
+`codex/native-approval-hooks-20261020` at `13f24f4c4` and is not part of this path.
+Pre/post observation hooks successfully projected native results, but observation
+alone did not enforce Aglit's existing approval requirements before execution.
+A blocking pre-hook prototype passed live terminal allow/reject/cancel checks,
+but its first live check exposed an intelligent-policy bypass when native calls
+had no risk score. The proposed blanket host-assigned score of 100 was explicitly
+rejected by the user. Do not restore that score or silently approve missing scores.
+
+Codex 0.159.2 exposes experimental Auto-review risk levels, authorization levels,
+rationale and outcomes. These are not a numeric risk score. Auto-review applies
+to eligible approval requests rather than every tool call; Computer Use app
+approvals remain separate. Its completed-review notifications are not a verified
+score-only preflight that waits for Aglit's UI decision. Reviewer latency and an
+end-to-end integration with Aglit's approval policy were not measured or qualified.
+See [Auto-review](https://learn.chatgpt.com/docs/sandboxing/auto-review) and
+[native approval requests](https://learn.chatgpt.com/docs/app-server#approvals).
+
+The wrapper preserves the already established approval and stream integration
+while that native approval design remains unqualified. It still depends on the
+pinned vendor RPC, plugin, permission and result contracts; it is not guaranteed
+compatible with arbitrary future Codex upgrades.
+
+## Previous native conversation experiment
 
 Codex conversations execute the vendor tools directly. The Codex MCP catalog omits
 `p1_codex_browser` and `p1_codex_computer` and rejects explicit calls to them; there
