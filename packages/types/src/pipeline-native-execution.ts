@@ -8,7 +8,7 @@ const text = (value: unknown, maximum: number): value is string =>
   typeof value === 'string' && Boolean(value) && value.length <= maximum && !/[\x00-\x1f\x7f]/.test(value);
 function exact(value: unknown, keys: string[]): asserts value is Record<string, unknown> {
   if (!value || typeof value !== 'object' || Array.isArray(value) ||
-      Object.keys(value).length !== keys.length || keys.some(key => !Object.hasOwn(value, key) || typeof (value as Record<string, unknown>)[key] !== 'string'))
+      Object.keys(value).length !== keys.length || keys.some(key => !Object.prototype.hasOwnProperty.call(value, key) || typeof (value as Record<string, unknown>)[key] !== 'string'))
     throw Error('Invalid native pipeline input');
 }
 export function parsePipelineNativeAdmission(value: unknown): PipelineNativeAdmission {
