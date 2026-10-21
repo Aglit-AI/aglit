@@ -30,8 +30,8 @@ async function supervise(file) {
     !path.isAbsolute(plan.buildDirectory) || !(plan.cwd===plan.buildDirectory||plan.cwd.startsWith(plan.buildDirectory+path.sep))) throw Error('Invalid admitted command');
   const receipt = {token:plan.token, supervisorPid:process.pid, supervisorIdentity:nativeProcessIdentity(), startedAt:new Date().toISOString(), status:'running'};
   atomic(plan.receiptPath, receipt);
-  const inherited={...process.env};
-  for(const key of ['AGLIT_PACKAGE_CD_SOURCE_COMMIT','AGLIT_PACKAGE_CD_STATE_DIRECTORY','AGLIT_PACKAGE_CD_NATIVE_BUILD_INPUT'])delete inherited[key];
+  const inherited={...process.env};delete inherited.ELECTRON_RUN_AS_NODE;
+  for(const key of ['AGLIT_PACKAGE_CD_SOURCE_COMMIT','AGLIT_PACKAGE_CD_STATE_DIRECTORY','AGLIT_PACKAGE_CD_NATIVE_BUILD_INPUT','AGLIT_DEPLOY_CONFIG_ROOT','AGLIT_PIPELINE_RUNNER_CONFIG'])delete inherited[key];
   const toolCache=path.join(plan.cacheDirectory,'tool-cache'),outputs=path.join(plan.cacheDirectory,'outputs');
   cacheDirectory(outputs);
   const compilerEnvironment=buildCacheEnvironment(toolCache,plan.buildDirectory,outputs);

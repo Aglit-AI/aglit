@@ -516,7 +516,7 @@ function createDevicePipelineService(options = {}) {
       } else {
         const nativeEnvironment=options.nodeEnvironment?await options.nodeEnvironment({pipeline:safePublicPipeline(pipeline(run.pipelineId)),run:publicRun(run),node:clone(node)}):{};
         if(!nativeEnvironment||typeof nativeEnvironment!=='object'||Array.isArray(nativeEnvironment)||Object.entries(nativeEnvironment).some(([key,value])=>
-          !['AGLIT_PACKAGE_CD_SOURCE_COMMIT','AGLIT_PACKAGE_CD_STATE_DIRECTORY','AGLIT_PACKAGE_CD_NATIVE_BUILD_INPUT'].includes(key)||typeof value!=='string'||value.length>65536||value.includes('\0')))
+          !['AGLIT_PACKAGE_CD_SOURCE_COMMIT','AGLIT_PACKAGE_CD_STATE_DIRECTORY','AGLIT_PACKAGE_CD_NATIVE_BUILD_INPUT','AGLIT_DEPLOY_CONFIG_ROOT','AGLIT_PIPELINE_RUNNER_CONFIG'].includes(key)||typeof value!=='string'||value.length>65536||value.includes('\0')))
           throw Error('Invalid trusted native pipeline execution context');
         if(nativeEnvironment.AGLIT_PACKAGE_CD_SOURCE_COMMIT&&nativeEnvironment.AGLIT_PACKAGE_CD_SOURCE_COMMIT!==run.sourceCommit)throw Error('Native context must match admitted pipeline source');
         if(nativeEnvironment.AGLIT_PACKAGE_CD_STATE_DIRECTORY&&!path.isAbsolute(nativeEnvironment.AGLIT_PACKAGE_CD_STATE_DIRECTORY))throw Error('Native state context requires an absolute owning directory');
