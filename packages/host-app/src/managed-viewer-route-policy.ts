@@ -2,7 +2,7 @@
 // Packaging must verify every authoritative input SHA below before compiling.
 export const MANAGED_VIEWER_POLICY_INPUT_SHA256 = {
   "packages/types/schema/api.openapi.yaml": "cd805500b74c44028ecd1f0903e9a2ba52fb790aea56721ef7f1e2a6dd320736",
-  "packages/types/schema/runtime-api.openapi.yaml": "41e64caf9b78153c8a6ccaf98b26eadc531fac9a66fa58274f84ced2715be79a",
+  "packages/types/schema/runtime-api.openapi.yaml": "b67f75e21c260097eb200ba386739de4b32761cfe046f5a7d34c140b84431b6d",
   "packages/types/schema/remote-api.openapi.yaml": "a9df8aa8382eb01aa1b988599621f90ac87206e1c061a98e67cbdcec609680e3",
   "scripts/sync/sync-runtime-api.js": "0cb5668aa1bf30989ff8c318f9ab2c58c34ef3fac30668f01d53d803e6055067",
   "scripts/sync/boolean-schema-type.js": "f43974b52d1808f50f437dbd032373775a995450867d7d875778684334d0791d",

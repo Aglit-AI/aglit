@@ -153,13 +153,19 @@ function project(device: Device, pipeline: Json, run?: Json, expectedEpoch = epo
       .map((child: Json) => steps.find((step: Json) => step.id === child.key)),
   }));
   const frozen = run ? { id: run.id, pipelineId: id(device, pipeline), sourceCommit: run.sourceCommit,
-    status: state(run.status), createdAt: run.createdAt, startedAt: run.startedAt || null,
+    status: run.historicalOnly && run.legacyHistoryComplete !== true ? 'unknown' : state(run.status),
+    ...(run.historicalOnly ? {historicalOnly: true, legacyHistoryComplete: run.legacyHistoryComplete === true,
+      ...(typeof run.nativeRecordedStatus === 'string' ? {nativeRecordedStatus: run.nativeRecordedStatus.slice(0,128)} : {})} : {}),
+    createdAt: run.createdAt, startedAt: run.startedAt || null,
     completedAt: run.completedAt || null } : null;
   const savedAttempts = (run?.commands || []).flatMap((command: Json) =>
     command.attempts.map((attempt: Json, index: number) => {
       attempts.set(attempt.id, { device, pipeline, run: run!, command });
       return { id: attempt.id, runId: run!.id, stepId: command.key, attempt: index + 1,
-        status: state(attempt.status), exitCode: attempt.exitCode ?? null, signal: null,
+        status: attempt.historicalOnly && attempt.closureConfirmed !== true ? 'unknown' : state(attempt.status),
+        ...(attempt.historicalOnly ? {historicalOnly: true, closureConfirmed: attempt.closureConfirmed === true,
+          ...(typeof attempt.nativeRecordedStatus === 'string' ? {nativeRecordedStatus: attempt.nativeRecordedStatus.slice(0,128)} : {})} : {}),
+        exitCode: attempt.exitCode ?? null, signal: attempt.signal ?? null,
         startedAt: attempt.startedAt || null, completedAt: attempt.completedAt || null,
         logRef: attempt.id,
         ...(typeof attempt.resultPreview === 'string' && attempt.resultPreview.length <= 500

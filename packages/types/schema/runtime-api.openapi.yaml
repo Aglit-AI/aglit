@@ -188,6 +188,9 @@ components:
       type: object
       required: [id, pipelineId, sourceCommit, configRevision, status, createdAt, commands]
       properties:
+        historicalOnly: { type: boolean }
+        nativeRecordedStatus: { type: string, maxLength: 128 }
+        legacyHistoryComplete: { type: boolean }
         targetMetadata: {"type":"array","maxItems":32,"items":{"type":"object","additionalProperties":false,"required":["stageId","label","text"],"properties":{"stageId":{"type":"string","maxLength":512},"label":{"type":"string","maxLength":160},"text":{"type":"string","maxLength":2048},"url":{"type":"string","format":"uri","maxLength":2048}}}}
         id: { type: string }
         pipelineId: { type: string }
@@ -213,7 +216,7 @@ components:
                 items:
                   type: object
                   additionalProperties: true
-                  properties: {resultPreview: {type: string, maxLength: 500}, resultTruncated: {type: boolean}}
+                  properties: {historicalOnly: {type: boolean}, nativeRecordedStatus: {type: string, maxLength: 128}, closureConfirmed: {type: boolean}, legacyLogs: {type: object, additionalProperties: false, required: [available, complete, truncated], properties: {available: {type: boolean}, complete: {type: boolean}, truncated: {type: boolean}}}, resultPreview: {type: string, maxLength: 500}, resultTruncated: {type: boolean}}
     CustomerHostVmControlState:
       type: object
       additionalProperties: false

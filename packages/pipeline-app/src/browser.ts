@@ -132,6 +132,7 @@ export function pipelineBrowser(pageRoutes: PipelinePageRoute[], management: typ
   const latestAttempt = (view: View, stepId: string) => view.attempts.filter(attempt => attempt.runId === view.run?.id && attempt.stepId === stepId).sort((a, b) => b.attempt - a.attempt)[0];
   function attemptStatus(attempt?: Attempt) {
     if (!attempt) return 'Not recorded';
+    if (attempt.historicalOnly && attempt.closureConfirmed !== true) return 'Unknown';
     // The task runtime can report terminal state while its provider owner still
     // runs. Only the pipeline attempt's confirmed observation closes this step.
     if (attempt.task) return ({queued:'Waiting',running:'Running',succeeded:'Succeeded',blocked:'Blocked',cancelled:'Cancelled',unknown:'Unknown'} as const)[attempt.status];
@@ -143,6 +144,9 @@ export function pipelineBrowser(pageRoutes: PipelinePageRoute[], management: typ
   const logs = new Map<string, LogState>(), openLogs = new Set<string>(), openResults = new Set<string>(); let panelId = 0;
   function renderLogs(attempt: Attempt, deviceId?: string) {
     const key = attempt.runId + ':' + attempt.id, panel = element('div', undefined, 'step-logs');
+    if (attempt.historicalOnly) append(panel, element('small',
+      'Imported history' + (attempt.nativeRecordedStatus ? ' · Native recorded status: ' + attempt.nativeRecordedStatus : '') +
+      (attempt.closureConfirmed === true ? ' · Completion evidence retained.' : ' · Completion could not be confirmed.'), 'muted'));
     if (attempt.error) append(panel, element('small', attempt.error, 'muted'));
     if (attempt.task) {
       const nativeStatus = attempt.task.nativeStatus ?? attempt.task.status;
@@ -185,7 +189,7 @@ export function pipelineBrowser(pageRoutes: PipelinePageRoute[], management: typ
       resultStatus.textContent = selected.pending ? 'Reading saved message…' : selected.error ||
         (selected.result?.truncated ? 'Showing a bounded saved message.' : selected.resultRead && !selected.result ? 'The full saved message is unavailable.' : '');
       const open = openLogs.has(key); content.hidden = !open; toggle.textContent = open ? 'Hide logs' : 'View logs'; toggle.setAttribute('aria-expanded', String(open));
-      status.textContent = selected.error || (selected.pending ? 'Reading logs…' : selected.available === false ? 'Logs are unavailable for this attempt.' : selected.truncated ? 'Showing a bounded log excerpt.' : selected.complete ? 'End of logs.' : selected.available ? 'More output may be available.' : '');
+      status.textContent = selected.error || (selected.pending ? 'Reading logs…' : selected.available === false ? 'Logs are unavailable for this attempt.' : attempt.historicalOnly && selected.available && !selected.complete ? 'Saved logs are incomplete; execution closure is unknown.' : selected.truncated ? 'Showing a bounded log excerpt.' : selected.complete ? 'End of logs.' : selected.available ? 'More output may be available.' : '');
       output.textContent = selected.chunks.map(chunk => chunk.text).join('');
       more.textContent = selected.next !== null ? 'Load more logs' : 'Refresh logs'; more.disabled = selected.pending || selected.complete;
       toggle.disabled = selected.pending;
@@ -351,6 +355,9 @@ export function pipelineBrowser(pageRoutes: PipelinePageRoute[], management: typ
       more.disabled = selected.pending; more.hidden = selected.loaded && selected.next === null; more.textContent = selected.loaded ? 'Load more runs' : 'Load run history'; rows.replaceChildren();
       for (const run of selected.runs) {
         const row = element('details'), summary = element('summary', short(run.sourceCommit) + ' · ' + run.status + ' · ' + date(run.startedAt || run.createdAt)); row.open = openRuns.has(run.id); row.ontoggle = () => { if (row.open) openRuns.add(run.id); else openRuns.delete(run.id); }; append(row, summary);
+        if (run.historicalOnly) append(row, element('small',
+          'Imported history' + (run.nativeRecordedStatus ? ' · Native recorded status: ' + run.nativeRecordedStatus : '') +
+          (run.legacyHistoryComplete === true ? ' · Saved execution evidence retained.' : ' · History is incomplete; outcome is unknown.'), 'muted'));
         const content = element('div'), read = element('button', 'View step attempts'); append(row, content, read); append(rows, row);
         const show = (value: RunDetail) => {
           content.replaceChildren();
