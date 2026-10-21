@@ -1,24 +1,11 @@
 'use strict';
+const {parse}=require('./package-cd-windows-native-input-contract.cjs');
 // Private build inputs select actual public bytes, never publication authority.
 const fs=require('node:fs'),path=require('node:path'),crypto=require('node:crypto');
 const schema=require('./package-cd-windows-native-input.schema.json');
 const files=require('./package-receipt-files.cjs');
 const fail=()=>{throw Error('Frozen Windows package inputs or local build policy changed');};
 const hash=bytes=>crypto.createHash('sha256').update(bytes).digest('hex');
-function object(value,required,allowed=required){if(!value||typeof value!=='object'||Array.isArray(value)||required.some(k=>!Object.hasOwn(value,k))||Object.keys(value).some(k=>!allowed.includes(k)))fail();}
-function parse(raw){
- const text=raw.toString('utf8'),stack=[],tokens=text.match(/"(?:[^"\\]|\\.)*"|[{}\[\]:,]/g)||[];if(!Buffer.from(text).equals(raw))fail();
- for(let i=0;i<tokens.length;i++){const t=tokens[i];if(t==='{')stack.push(new Set());else if(t==='[')stack.push(null);else if(t==='}'||t===']')stack.pop();else if(t.startsWith('"')&&tokens[i+1]===':'){const key=JSON.parse(t),keys=stack[stack.length-1];if(!keys||keys.has(key))fail();keys.add(key);}}
- const v=JSON.parse(text);object(v,schema.required,Object.keys(schema.properties));
- if(v.kind!==schema.properties.kind.const||!schema.properties.package.enum.includes(v.package)||!schema.properties.windowsSigningPolicy.enum.includes(v.windowsSigningPolicy))fail();
- const required=['AGLIT_CUSTOMER_FLEET_PUBLIC_KEYS',...(v.package==='host-app'?['AGLIT_CUSTOMER_WINDOWS_GUEST_BASELINE_MANIFEST','AGLIT_CUSTOMER_WINDOWS_GUEST_ARCHIVE']:[])];
- object(v.inputs,required);const seen=new Set();
- for(const pin of Object.values(v.inputs)){object(pin,['path','sha256']);if(typeof pin.path!=='string'||pin.path.length>4096||!/^[A-Za-z]:\\/.test(pin.path)||/[\x00-\x1f\x7f]/.test(pin.path)||path.win32.resolve(pin.path).toLowerCase()!==pin.path.toLowerCase()||typeof pin.sha256!=='string'||!/^[a-f0-9]{64}$/.test(pin.sha256)||seen.has(pin.path.toLowerCase()))fail();seen.add(pin.path.toLowerCase());}
- if(v.windowsSigningPolicy==='signed')require('./customer-windows-signature.cjs').parseWindowsPublisher(v.publisher);
- else if(Object.hasOwn(v,'publisher'))fail();
- return v;
-}
-const signerNames=['CSC_LINK','WIN_CSC_LINK','CSC_KEY_PASSWORD','WIN_CSC_KEY_PASSWORD','GCP_KMS_KEY_URI','GCP_SIGNING_CERT_PATH','WIN_CERT_SUBJECT','WIN_CERT_SHA1','WIN_CERTIFICATE_SUBJECT','WIN_CERTIFICATE_SHA1','AGLIT_WIN_CERT_SUBJECT','AGLIT_WIN_CERT_SHA1','AGLIT_CUSTOMER_WINDOWS_PUBLISHER_SUBJECT','AGLIT_CUSTOMER_WINDOWS_CERTIFICATE_THUMBPRINT'];
 function environment(base,admission){
  if(admission.policy==='unsigned-build-only'&&signerNames.some(k=>Boolean(base[k])))fail();
  if(['AGLIT_CUSTOMER_WINDOWS_ALLOW_UNSIGNED_MANAGED','AGLIT_MANAGED_PLAIN_FILES','AGLIT_DESKTOP_DIST_SOURCE','SKIP_CODE_SIGNING'].some(k=>Boolean(base[k])))fail();

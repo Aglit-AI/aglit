@@ -5,7 +5,7 @@ const fs=require('node:fs'),path=require('node:path'),os=require('node:os');
 const {createHash,randomUUID}=require('node:crypto');
 const {execFileSync,spawn}=require('node:child_process');
 const {compilePipelineConfig}=require('./pipeline-config.cjs');
-const {repositoryIdentity}=require('./device-pipeline-service.cjs');
+const {repositoryIdentity}=require('./device-pipeline-repository.cjs');
 const files=require('../../../scripts/deploy/package-receipt-files.cjs');
 const windows=require('../../../scripts/deploy/pipeline-windows-private.cjs');
 const storage=require('../scripts/package-cd-storage.cjs');
