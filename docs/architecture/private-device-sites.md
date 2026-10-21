@@ -100,8 +100,11 @@ to establish fresh endpoint credentials and child-client custody.
 `mountRemoteStream`, `mountAppStream` and `mountDesktopStream`. Media uses the active
 direct ICE/TURN transport and the existing input protocol. The caller binds a
 real persisted chat, exact source stream and app/window or display. Input is
-explicit and defaults to disabled. Destroying the viewer releases held keys and
-buttons and closes only its own viewer lease. Native game viewers share one app
+explicit and defaults to disabled. Destroying the viewer cancels pending local
+gestures and closes only its own viewer lease. Input uses complete key presses,
+clicks and left-button drags; continuous holds and live held dragging are not
+supported. Desktop streams are view-only until verified logical display mapping
+is available. Native game viewers share one app
 instance; independent simultaneous games are not provided.
 
 Seb's installed game is the native LÖVE application

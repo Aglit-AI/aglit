@@ -14,7 +14,8 @@ export function deviceHostedSiteHost(site: DeviceHostedSite): string {
 }
 
 export function findDeviceHostedSite(name: string, deviceId: string): DeviceHostedSite | undefined {
-  return DEVICE_HOSTED_SITES.find(site => site.name === name && site.deviceId === deviceId);
+  const matches = DEVICE_HOSTED_SITES.filter(site => site.name === name && site.deviceId === deviceId);
+  return matches.length === 1 ? matches[0] : undefined;
 }
 
 export type PrivateSiteRequest = PrivateSiteHttpRequest;
