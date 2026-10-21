@@ -191,6 +191,54 @@
     "*": {
       "ui": [
         "dist/index.d.ts"
+      ],
+      "presets/demo": [
+        "presets/demo/index.d.ts"
+      ],
+      "workspaces/aglit": [
+        "workspaces/aglit/dist/src/index.d.ts"
+      ],
+      "workspaces/enterprise": [
+        "workspaces/enterprise/dist/src/index.d.ts"
+      ],
+      "device-service": [
+        "src/device-pipeline-service.d.cts"
+      ],
+      "remote-browser": [
+        "dist/remote-browser-source.d.ts"
+      ],
+      "legacy-custody": [
+        "src/legacy-pipeline-custody.d.cts"
+      ],
+      "legacy-remote-evidence": [
+        "src/legacy-pipeline-remote-evidence.d.cts"
+      ],
+      "controller-supervisor": [
+        "src/pipeline-controller-supervisor.d.cts"
+      ],
+      "controller-manifest": [
+        "src/pipeline-controller-manifest.d.cts"
+      ],
+      "controller-source": [
+        "src/pipeline-controller-source.d.cts"
+      ],
+      "controller-adoption": [
+        "src/pipeline-controller-adoption.d.cts"
+      ],
+      "original-launch-context": [
+        "src/original-agle-launch-context.d.cts"
+      ],
+      "controller-custody": [
+        "src/pipeline-controller-custody.d.cts"
+      ],
+      "original-windows-readiness": [
+        "src/original-windows-launch-readiness.d.cts"
+      ],
+      "original-windows-handoff": [
+        "src/original-windows-handoff-receipt.d.cts"
+      ],
+      "original-windows-agle-handoff": [
+        "src/original-windows-agle-receipt.d.cts"
       ]
     }
   },
