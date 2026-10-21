@@ -10,6 +10,9 @@
   "type": "commonjs",
   "files": [
     "dist",
+    "browser.js",
+    "browser.d.ts",
+    "site-worker.js",
     "README.md",
     "LICENSE",
     "examples"
@@ -27,6 +30,8 @@
     "publish:go": "node scripts/publish-go.js"
   },
   "dependencies": {
+    "@aglit-ai/crypto": "workspace:*",
+    "@aglit-ai/public-api-client": "workspace:*",
     "@aglit-ai/types": "workspace:*",
     "undici": "7.29.0"
   },

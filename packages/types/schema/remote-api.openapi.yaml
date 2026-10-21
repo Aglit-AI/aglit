@@ -1757,6 +1757,13 @@ paths:
                 encryptionPublicKey:
                   type: string
                   description: Base64-encoded ECDH P-256 public key for E2E encryption
+                clientInstanceId:
+                  type: string
+                  minLength: 1
+                  description: Existing browser instance bound to the enrolled request-signing key
+                encryptionKeyAlgorithm:
+                  type: string
+                  enum: [ECDH-P256]
       responses:
         '200':
           description: Authentication result
@@ -1785,6 +1792,15 @@ paths:
                   keyHint:
                     type: string
                     description: Hint for the encryption key (when crypto is enabled)
+                  authenticatedEmail:
+                    type: string
+                  serverEncryptionPublicKey:
+                    type: string
+                  deviceIdentityProof:
+                    type: object
+                    additionalProperties: true
+                  authSessionId:
+                    type: string
   /desktop-sessions: {}
   /desktop-sessions/capture-window: {}
   /desktop-sessions/running-applications: {}
