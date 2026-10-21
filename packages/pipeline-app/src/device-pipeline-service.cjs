@@ -110,7 +110,7 @@ function createDevicePipelineService(options = {}) {
     return filename;
   }
   let externalService;
-  let state, lease, serial = Promise.resolve(), closed = false, timer, ticking;
+  let state, lease, serial = Promise.resolve(), closed = false, timer, ticking, mutationsPending=0;
   function initialize() {
     if (closed) throw Error('Pipeline service closed');
     if (state) return;
@@ -131,7 +131,7 @@ function createDevicePipelineService(options = {}) {
     }catch(error){candidate.close();lease=undefined;state=undefined;throw Error('Pipeline store custody unavailable: '+error.message);}
   }
   function exclusive(action) {
-    const result = serial.then(async()=>{ initialize(); return action(); });
+    mutationsPending++;const result = serial.then(async()=>{try{initialize();return await action();}finally{mutationsPending--;}});
     serial = result.catch(()=>{}); return result;
   }
   function readOnly(action){try{initialize();return Promise.resolve(action());}catch(error){return Promise.reject(error);}}
@@ -406,6 +406,7 @@ function createDevicePipelineService(options = {}) {
     return {retainedWorktree:false};
   }
   async function admit(value) {
+    if(state.controllerDrain)return;
     if(closed)return;
     if (!value.pendingSourceCommit || value.activeRunId || value.status==='configuration-error') return;
     if(value.legacyNotBefore&&Date.now()<value.legacyNotBefore){value.status='waiting';value.waitReason='Preserved original package queue backoff';return;}
@@ -485,8 +486,10 @@ function createDevicePipelineService(options = {}) {
     }
   }
   async function launch(run,node,command) {
+    if(state.controllerDrain)return;
     if(closed)return;
     if(options.admissionPolicy){const decision=await options.admissionPolicy(safePublicPipeline(pipeline(run.pipelineId)),run.sourceCommit);if(!decision?.allowed){command.waitReason=decision?.reason||'Package admission custody is not ready';return;}}
+    if(state.controllerDrain)return;
     if(node.platform && node.platform!==process.platform && !options.executionAdapter){command.waitReason='Required '+node.platform+' runner unavailable';return;}
     if(node.agent && !options.agentAdapter){command.waitReason='Agent task runtime unavailable';return;}
     const attempt={id:crypto.randomUUID(),status:'running',startedAt:now(),kind:node.platform&&node.platform!==process.platform?'remote':node.agent?'agent':'command'};
@@ -515,6 +518,7 @@ function createDevicePipelineService(options = {}) {
         if(node.command){const manifest=JSON.parse(fs.readFileSync(path.join(context.cwd,'package.json'),'utf8'));
           if(manifest.scripts?.[node.command]!==run.scriptDefinitions[node.command])throw Error('Admitted package script changed; select the new repository commit in a new run');}
       }
+      if(state.controllerDrain){command.attempts.pop();command.status='pending';command.waitReason='Pipeline controller is updating';saveRun(run);return;}
       if (attempt.kind==='agent') {
         admissionStarted=true;
         attempt.task=await options.agentAdapter.start({...context,instruction:node.agent,admissionKey:attempt.id});saveRun(run);
@@ -528,6 +532,7 @@ function createDevicePipelineService(options = {}) {
           throw Error('Invalid trusted native pipeline execution context');
         if(nativeEnvironment.AGLIT_PACKAGE_CD_SOURCE_COMMIT&&nativeEnvironment.AGLIT_PACKAGE_CD_SOURCE_COMMIT!==run.sourceCommit)throw Error('Native context must match admitted pipeline source');
         if(nativeEnvironment.AGLIT_PACKAGE_CD_STATE_DIRECTORY&&!path.isAbsolute(nativeEnvironment.AGLIT_PACKAGE_CD_STATE_DIRECTORY))throw Error('Native state context requires an absolute owning directory');
+        if(state.controllerDrain){command.attempts.pop();command.status='pending';command.waitReason='Pipeline controller is updating';saveRun(run);return;}
         attempt.token=crypto.randomUUID();
         const launchPath=path.join(directory,'launch.json');
         atomic(launchPath,{token:attempt.token,script:node.command,cwd:context.cwd,cacheDirectory:context.cacheDirectory,
@@ -651,7 +656,7 @@ function createDevicePipelineService(options = {}) {
   }
   function external(){
     if(!externalService)externalService=createExternalNodeService({stateRoot,read,atomic,privateMkdir,getPipeline:pipeline,repositoryIdentity,validateRepositoryUrl:repositoryUrl,validateBranch:branchName,externalRepository,git,discover,source,cacheRoot,createBuildWorktree,supervisorPath,
-      readWorktreeHead:async directory=>(await exec('git',['-C',directory,'rev-parse','HEAD'],{timeout:10000,maxBuffer:1024})).stdout},options);
+      isDraining:()=>Boolean(state.controllerDrain),readWorktreeHead:async directory=>(await exec('git',['-C',directory,'rev-parse','HEAD'],{timeout:10000,maxBuffer:1024})).stdout},options);
     return externalService;
   }
   async function tick() {
@@ -662,7 +667,7 @@ function createDevicePipelineService(options = {}) {
       // slow Git/source work is in flight; it never waits on a network clone.
       await readOnly(()=>external().tick());
       return exclusive(async()=>{
-      for(const record of Object.values(state.repositories)){
+      for(const record of state.controllerDrain?[]:Object.values(state.repositories)){
         if(closed)break;
         if(record.lastCheckedAt && Date.now()-Date.parse(record.lastCheckedAt)<30000)continue;
         record.lastCheckedAt=now();
@@ -677,8 +682,34 @@ function createDevicePipelineService(options = {}) {
     })();
     try{return await ticking;}finally{ticking=undefined;}
   }
+  function controllerDrainInspection(){
+    const owners=[];for(const value of Object.values(state.pipelines)){
+      if(value.preparationHold)owners.push({pipelineId:value.id,kind:'source',reason:value.preparationHold});
+      if(!value.activeRunId)continue;const run=getRunRecord(value.id,value.activeRunId);
+      for(const command of run.commands)for(const attempt of command.attempts)if(attempt.closureConfirmed!==true&&['running','interrupted'].includes(attempt.status))owners.push({pipelineId:value.id,runId:run.id,attemptId:attempt.id,kind:attempt.kind,reason:'Original admitted owner lacks a positive closure receipt'});
+    }
+    owners.push(...external().inspectControllerOwners());
+    const operationInFlight=Boolean(ticking)||mutationsPending>0;
+    return {drainId:state.controllerDrain?.drainId||null,requestedAt:state.controllerDrain?.requestedAt||null,stateSha256:digest(JSON.stringify(state)),ready:Boolean(state.controllerDrain)&&!operationInFlight&&!owners.length,operationInFlight,owners,pendingRuns:Object.values(state.pipelines).filter(value=>value.activeRunId||value.pendingSourceCommit).length};
+  }
+  function beginControllerDrain(){if(!state.controllerDrain){state.controllerDrain={drainId:crypto.randomUUID(),requestedAt:now()};save();}return clone(state.controllerDrain);}
+  function resumeControllerAfterHandoff(input){
+    if(!input||input.version!==1||!/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/.test(input.drainId||'')||!/^[a-f0-9]{64}$/.test(input.stateSha256||'')||typeof input.closedAt!=='string'||!Number.isFinite(Date.parse(input.closedAt))||Object.keys(input).some(key=>!['version','drainId','stateSha256','closedAt'].includes(key)))throw Error('Closed controller handoff receipt required');
+    const expected=read(path.join(stateRoot,'controller-handoffs',input.drainId+'.json'),null);
+    if(!expected||JSON.stringify(input)!==JSON.stringify(expected)||state.controllerDrain?.drainId!==input.drainId||digest(JSON.stringify(state))!==input.stateSha256)throw Error('Exact private controller handoff receipt and catalog revision required');
+    delete state.controllerDrain;save();return {stateSha256:digest(JSON.stringify(state)),previousStateSha256:input.stateSha256};
+  }
+  function closeControllerForHandoff(){const inspection=controllerDrainInspection();if(!inspection.ready)throw Error('Original controller work must positively drain before handoff');
+    state.controllerDrain.closedAt=now();save();const receipt={version:1,drainId:state.controllerDrain.drainId,stateSha256:digest(JSON.stringify(state)),closedAt:state.controllerDrain.closedAt};
+    atomic(path.join(stateRoot,'controller-handoffs',receipt.drainId+'.json'),receipt);closed=true;clearInterval(timer);externalService?.close();lease.exec('ROLLBACK');lease.close();lease=undefined;return receipt;
+  }
   return {
     registerRepository,tick,
+    beginControllerDrain:()=>readOnly(()=>beginControllerDrain()),
+    inspectControllerDrain:()=>readOnly(()=>controllerDrainInspection()),
+    getControllerStateRevision:()=>readOnly(()=>({stateSha256:digest(JSON.stringify(state))})),
+    closeControllerForHandoff:()=>readOnly(()=>closeControllerForHandoff()),
+    resumeControllerAfterHandoff:input=>readOnly(()=>resumeControllerAfterHandoff(input)),
     getCommittedPhysicalHostOwner:()=>readOnly(()=>external().getCommittedPhysicalHostOwner()),
     commitPhysicalHostOwnerCertificate:input=>readOnly(()=>external().commitPhysicalHostOwnerCertificate(input)),
     exchangeHostPipeline:(input,owner,revalidate)=>readOnly(()=>external().exchangeHostPipeline(input,owner,revalidate)),

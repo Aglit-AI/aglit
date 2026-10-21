@@ -29,7 +29,7 @@ function createExternalNodeService(deps,options){
     if(Object.values(value).some(item=>typeof item!=='string'||item.length>65536||item.includes('\0'))||value.AGLIT_PACKAGE_CD_SOURCE_COMMIT&&value.AGLIT_PACKAGE_CD_SOURCE_COMMIT!==sourceCommit||value.AGLIT_PACKAGE_CD_STATE_DIRECTORY&&!path.isAbsolute(value.AGLIT_PACKAGE_CD_STATE_DIRECTORY))throw Error('Native target execution context differs');return value;
   }
   function retainResult(row,receipt){if(receipt?.closureConfirmed!==true||!['succeeded','failed'].includes(receipt.status)||!receipt.result)return;const admitted=row.attemptDirectory?deps.read(path.join(row.attemptDirectory,'launch.json'),null):null;row.result=redactPipelineResult(receipt.result,{...process.env,...admitted?.nativeEnvironment});}
-  const hostQueue=createHostPipelineQueue({retainResult,getCertificate:()=>{init();return index.physicalHostCertificate||null;},setCertificate:value=>{index.physicalHostCertificate=value;save();},authorization,saveRow,readRow,active:()=>{init();return [...index.active];},finish:id=>{index.active=index.active.filter(value=>value!==id);save();}},options);
+  const hostQueue=createHostPipelineQueue({isDraining:deps.isDraining,retainResult,getCertificate:()=>{init();return index.physicalHostCertificate||null;},setCertificate:value=>{index.physicalHostCertificate=value;save();},authorization,saveRow,readRow,active:()=>{init();return [...index.active];},finish:id=>{index.active=index.active.filter(value=>value!==id);save();}},options);
   async function observe(row){
     if(row.hostExecution)return;
     if(!['running','interrupted'].includes(row.status)||!row.attemptDirectory)return;
@@ -91,6 +91,7 @@ function createExternalNodeService(deps,options){
   async function admitExternalNode(input,verified){return publicReceipt(bindRequest(input,verified));}
   async function prepare(row){
     const input=row.request,verified=row.verified;let grant;try{grant=authorization(row.authorizationId);verify(grant,verified);}catch(error){row.status='failed';row.closureConfirmed=true;row.reason='Native authorization unavailable before admission';row.completedAt=instant();saveRow(row);index.active=index.active.filter(id=>id!==row.id);save();return publicReceipt(row);}
+    if(deps.isDraining())return publicReceipt(row);
     let admissionStarted=false,handle;
     try{
       for(const id of index.active){if(id===row.id)continue;const active=readRow(id);if((active.status!=='waiting'||index.active.indexOf(id)<index.active.indexOf(row.id))&&active.packagePath===row.packagePath&&deps.repositoryIdentity(authorization(active.authorizationId,true).repositoryUrl)===deps.repositoryIdentity(grant.repositoryUrl)){
@@ -125,7 +126,7 @@ function createExternalNodeService(deps,options){
       if(row.admissions>32)throw Error('Native capacity admissions require operator reconciliation');
       row.attemptDirectory=path.join(root,'commands',row.id,crypto.randomUUID());deps.privateMkdir(row.attemptDirectory);
       row.status='running';row.startedAt=instant();row.closureConfirmed=false;saveRow(row);
-      try{verify(authorization(row.authorizationId),verified);if(handle.revalidate&&await handle.revalidate()!==true)throw Error('Native peer or owner scope changed');verify(authorization(row.authorizationId),verified);}catch(error){throw Object.assign(error,{pipelineNativeExecutionNotStarted:true});}
+      try{verify(authorization(row.authorizationId),verified);if(handle.revalidate&&await handle.revalidate()!==true)throw Error('Native peer or owner scope changed');verify(authorization(row.authorizationId),verified);if(deps.isDraining())throw Object.assign(Error('Pipeline controller is draining before native execution'),{pipelineControllerDraining:true});}catch(error){throw Object.assign(error,{pipelineNativeExecutionNotStarted:true});}
       row.executionStarted=true;saveRow(row);
       if(input.kind==='agent'){row.task=await options.agentAdapter.start({pipelineId:input.pipelineId,runId:input.runId,commandId:node.key,sourceCommit:input.sourceCommit,configRevision:input.configRevision,node:copy(node),cwd,cacheDirectory,buildDirectory,instruction:node.agent,admissionKey:row.id});saveRow(row);return publicReceipt(row);}
       const launch=path.join(row.attemptDirectory,'launch.json');
@@ -135,6 +136,7 @@ function createExternalNodeService(deps,options){
       await new Promise((resolve,reject)=>{child.once('spawn',resolve);child.once('error',reject);});child.unref();
       return publicReceipt(row);
     }catch(error){
+      if(error.pipelineControllerDraining===true){row.status='waiting';row.executionStarted=false;row.closureConfirmed=true;row.reason='Pipeline controller is updating before native execution';row.notBefore=Date.now()+5000;saveRow(row);handle?.close();held.delete(row.id);return publicReceipt(row);}
       const closed=error.pipelineNativeExecutionNotStarted===true||!admissionStarted&&!error.nativeClosureUnconfirmed;
       row.status=closed?'failed':'interrupted';row.reason=String(error.message||error).slice(0,1000);row.closureConfirmed=closed;row.completedAt=instant();saveRow(row);
       if(closed){handle?.close();held.delete(row.id);index.active=index.active.filter(id=>id!==row.id);save();}
@@ -145,15 +147,16 @@ function createExternalNodeService(deps,options){
   async function getExternalNodeLog(id,verified){const receipt=await getExternalNodeReceipt(id,verified),row=readRow(id),snapshot=row.hostLog||(row.attemptDirectory?deps.read(path.join(row.attemptDirectory,'log.json'),null):null);
     return snapshot?{...snapshot,available:true}:{available:false,chunks:[],complete:false,truncated:false};}
   async function tick(){init();for(const id of [...index.active]){const row=readRow(id);await observe(row);
-    if(row.status==='preparing'&&!row.preparationStartedAt||row.status==='waiting'&&row.closureConfirmed===true&&(!row.notBefore||Date.now()>=row.notBefore)){
+    if(!deps.isDraining()&&(row.status==='preparing'&&!row.preparationStartedAt||row.status==='waiting'&&row.closureConfirmed===true&&(!row.notBefore||Date.now()>=row.notBefore))){
       // Persist before slow source work. A generation lost mid-preparation must
       // hold this immutable attempt rather than replay an uncertain mutation.
       row.status='preparing';row.preparationStartedAt=instant();saveRow(row);await prepare(row);
-    }else if(row.status==='preparing'){row.status='interrupted';row.reason='Native preparation generation ended without a positive closure receipt';row.closureConfirmed=false;saveRow(row);}
+    }else if(row.status==='preparing'&&row.preparationStartedAt){row.status='interrupted';row.reason='Native preparation generation ended without a positive closure receipt';row.closureConfirmed=false;saveRow(row);}
   }}
   function close(){// Native commands and uncertain rows survive an API generation.
     for(const [id,handle] of held){const row=readRow(id);if(row.closureConfirmed===true){handle.close();held.delete(id);}}
   }
-  return {...hostQueue,setNativeBinding,getNativeBinding,createNativeAuthorization,revokeNativeAuthorization,getNativeAuthorization:id=>copy(authorization(id,true)),admitExternalNode,getExternalNodeReceipt,getExternalNodeLog,tick,close};
+  function inspectControllerOwners(){init();return index.active.map(readRow).filter(row=>row.closureConfirmed!==true&&(row.hostExecution||row.executionStarted||row.preparationStartedAt)).map(row=>({attemptId:row.id,kind:row.hostExecution?'physical-host':'external',reason:'Accepted native work requires positive original closure before controller handoff'}));}
+  return {...hostQueue,inspectControllerOwners,setNativeBinding,getNativeBinding,createNativeAuthorization,revokeNativeAuthorization,getNativeAuthorization:id=>copy(authorization(id,true)),admitExternalNode,getExternalNodeReceipt,getExternalNodeLog,tick,close};
 }
 module.exports={createExternalNodeService};

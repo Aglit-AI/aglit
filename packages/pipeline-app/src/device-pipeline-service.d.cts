@@ -38,7 +38,14 @@ export type DevicePipelineServiceOptions = {
   agentAdapter?:{start(input:PipelineNodeContext & {instruction:string;admissionKey:string}):Promise<PipelineTaskReference>;poll(reference:PipelineTaskReference):Promise<{status:string;closureConfirmed?:boolean;task?:PipelineTaskReference;completedAt?:string;log?:string;error?:string;result?:PipelineResult}>};
   executionAdapter?:{start(input:PipelineNodeContext & {repository:DevicePipelineRepository;admissionKey:string}):Promise<unknown>;poll(reference:unknown):Promise<{status:string;closureConfirmed?:boolean;completedAt?:string;exitCode?:number;task?:PipelineTaskReference;error?:string;logSnapshot?:PipelineLogSnapshot;result?:PipelineResult}>};
 };
+export type PipelineControllerHandoff={version:1;drainId:string;stateSha256:string;closedAt:string};
 export interface DevicePipelineService {
+  beginControllerDrain():Promise<{drainId:string;requestedAt:string;closedAt?:string}>;
+  inspectControllerDrain():Promise<{drainId:string|null;requestedAt:string|null;stateSha256:string;ready:boolean;operationInFlight:boolean;owners:{pipelineId?:string;runId?:string;attemptId?:string;kind:string;reason:string}[];pendingRuns:number}>;
+  getControllerStateRevision():Promise<{stateSha256:string}>;
+  closeControllerForHandoff():Promise<PipelineControllerHandoff>;
+  resumeControllerAfterHandoff(receipt:PipelineControllerHandoff):Promise<{stateSha256:string;previousStateSha256:string}>;
+
   getCommittedPhysicalHostOwner():Promise<PhysicalHostPipelineOwner|null>;
   /** Internal guarded handoff only. No owner or machine remote route admits this. */
   commitPhysicalHostOwnerCertificate(input:unknown):Promise<PhysicalHostPipelineCertificate>;

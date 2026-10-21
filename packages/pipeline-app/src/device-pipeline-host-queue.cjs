@@ -39,6 +39,7 @@ function createHostPipelineQueue(deps,options){
   if(!h||!same(h.owner,verified)||h.certificateSha256!==certificate().certificateSha256||h.admissionSha256!==input.admissionSha256)throw Error('Immutable physical command binding differs');
   const result={...base,receiptId:row.id,admissionSha256:h.admissionSha256};
   if(input.action==='claim'){
+   if(deps.isDraining())return {...result,accepted:false};
    if(row.closureConfirmed===true||h.leaseId&&h.leaseId!==input.leaseId)return {...result,accepted:false};
    deps.authorization(row.authorizationId); // fresh durable revocation check after async peer validation
    bound(input,verified);h.leaseId=input.leaseId;h.claimedAt||=new Date().toISOString();row.reason='Original physical host retained immutable command custody';deps.saveRow(row);
