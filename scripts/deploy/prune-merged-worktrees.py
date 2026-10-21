@@ -888,6 +888,25 @@ def save_cursor(path, repo, after):
     os.replace(temporary, path)
 
 
+def capture_retention_disposition(value):
+    """Keep expected live inputs; retry incomplete or failed cleanup passes."""
+    if (not isinstance(value, dict)
+            or value.get("kind") != "aglit-package-cd-capture-dependency-retention-v1"
+            or not isinstance(value.get("rows"), list)):
+        raise ValueError("Unknown capture dependency result")
+    deferred = []
+    for row in value["rows"]:
+        if not isinstance(row, dict) or row.get("state") not in (
+                "retired", "partially-retired", "deferred", "preserved"):
+            raise ValueError("Unknown capture dependency outcome")
+        if (row["state"] in ("partially-retired", "deferred")
+                or row["state"] == "preserved" and row.get("reason") not in (
+                    "selected-input", "package-owner-busy")):
+            deferred.append(str(row.get("reason") or row["state"])[:240])
+    return {"state": "deferred" if deferred else "complete",
+            "deferredCount": len(deferred), "reasons": sorted(set(deferred))[:16]}
+
+
 def main():
     # Darwin background-role inheritance can stall process creation itself,
     # before subprocess timeouts begin. Clear this collector's role before
@@ -942,6 +961,7 @@ def main():
     # Enumerate all registrations before any mutation. Unknown rows are retained.
     state_lock, after = (acquire_state(args.state_file, repo) if args.state_file else (None, ""))
     controller_guard = None
+    capture_deferred = False
     try:
         try:
             entries = rotate_entries([entry for entry in worktrees(repo)
@@ -976,11 +996,14 @@ def main():
                 if result.returncode or result.stderr or len(result.stdout) > 4 * 1024 * 1024:
                     raise RuntimeError("Optional capture dependency pass deferred")
                 value = json.loads(result.stdout)
-                if value.get("kind") != "aglit-package-cd-capture-dependency-retention-v1":
-                    raise RuntimeError("Unknown capture dependency result")
-                print(json.dumps({"captureDependencyRetention": value}))
+                disposition = capture_retention_disposition(value)
+                capture_deferred = disposition["state"] == "deferred"
+                print(json.dumps({"captureDependencyRetention": value,
+                                  "captureDependencyDisposition": disposition}))
             except (OSError, ValueError, RuntimeError, subprocess.TimeoutExpired) as error:
-                print(json.dumps({"captureDependencyRetention": {"state": "preserved", "reason": str(error)[:200]}}))
+                capture_deferred = True
+                print(json.dumps({"captureDependencyRetention": {"state": "preserved", "reason": str(error)[:200]},
+                                  "captureDependencyDisposition": {"state": "deferred", "deferredCount": 1}}))
         # The shared fetch/native preflight must not consume the entire scan budget.
         deadline = time.monotonic() + args.budget_seconds
         records = []
@@ -1087,7 +1110,7 @@ def main():
                           "inspectedCount": inspected_count, "nextAfter": after,
                           "summary": {key: sum(item["action"] == key for item in records)
                                       for key in ("removed", "would-remove", "keep")}}, sort_keys=True))
-        if blocker or window_deferred:
+        if blocker or window_deferred or capture_deferred:
             # A failed shared preflight is deferred work, not a successful pass.
             # launchd retries temporary failures without consuming hourly cadence.
             return 75
