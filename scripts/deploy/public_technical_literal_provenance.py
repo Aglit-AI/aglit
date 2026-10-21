@@ -174,7 +174,15 @@ _MAC_MEMBER_ROLES = {
     'Contents/Resources/app.asar.unpacked/dist-electron/desktop-app/electron/customer-mac-guest-worker.js': _MAC_SCHEMA_SUPPORT_ROLES,
     'Contents/Resources/app.asar.unpacked/dist-electron/desktop-app/electron/runtime-supervisor.js': _MAC_SCHEMA_SUPPORT_ROLES,
     'Contents/Resources/app.asar.unpacked/dist-electron/desktop-app/electron/customer-mac-model-admission.js': _MAC_SCHEMA_SUPPORT_ROLES,
-    'Contents/Resources/app.asar.unpacked/dist-electron/desktop-app/electron/runtime-generation-supervisor.js': _MAC_MCP_ROLES,
+    # This supervisor's bundled API carries these measured authored expressions.
+    # Each still requires its fixed source snippet and complete compiled context.
+    'Contents/Resources/app.asar.unpacked/dist-electron/desktop-app/electron/runtime-generation-supervisor.js':
+        _MAC_MCP_ROLES | frozenset((
+            'tool-git-author', 'inline-message-content-id', 'synthetic-intro-message-id',
+            'default-local-user-sentinel', 'worker-api-key-identity-sentinel',
+            'public-github-ssh-host', 'runtime-manager-alias-template',
+            'telemetry-template-boundary', 'gmail-send-as-endpoint', 'gmail-send-endpoint',
+        )),
 }
 
 
