@@ -226,6 +226,10 @@ This mode consumes the genuine completed normal package and its already publishe
 GitHub release. It reruns the normal full privacy/native inspection, matches every
 saved asset hash, verifies published release metadata, and derives the existing
 archive-v2 baseline from that exact signed ZIP and source/version/fingerprint.
+It admits both legacy release directories and the original source-bound central
+package allocation. Central outputs retain their native output admission lock
+through public readback and descriptor writes, after ordinary inspection closes
+its separate input scope. Unknown or changed allocations remain rejected.
 It does not rebuild, copy, republish, install or relabel the guest. The descriptor
 uses the canonical public Desktop release URL. This archive path has no obsolete
 compiled Git feed or embedded fleet requirement; Host keeps its independent fleet

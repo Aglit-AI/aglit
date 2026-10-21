@@ -30,7 +30,7 @@ function parsePackage(value){
 function parseInput(value){return value?.kind===packageSchema.properties.kind.const?parsePackage(value):parse(value);}
 async function packageReleaseArchive(input){
  native.original();const value=parsePackage(input);native.frozen(value.toolingSourceCommit);admitCanonicalQueues(native.repo);
- const saved=native.held(value.buildReceipt,32768);let archive;
+ const saved=native.held(value.buildReceipt,32768);let archive,outputLock;
  try{
   const built=JSON.parse(saved.bytes),producer=path.dirname(path.dirname(value.buildReceipt));
   need(path.basename(value.buildReceipt)==='desktop-app-package.json'&&path.basename(path.dirname(value.buildReceipt))==='.deploy-state');
@@ -41,8 +41,10 @@ async function packageReleaseArchive(input){
   const assertProducer=()=>need(producerGit('rev-parse','HEAD')===built.source&&!producerGit('status','--porcelain','--untracked-files=no'));
   assertProducer();native.command('/usr/bin/git',['-C',native.repo,'merge-base','--is-ancestor',built.source,value.toolingSourceCommit]);
   need(built.version===require('./package-release-version.cjs').packageVersion(producer,'desktop-app',built.source,built.continuous));
-  need(typeof built.directory==='string'&&path.isAbsolute(built.directory)&&path.resolve(built.directory)===built.directory
-   &&/^release\/github-build-[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}\/artifacts$/.test(path.relative(producer,built.directory)));
+  need(typeof built.directory==='string'&&path.isAbsolute(built.directory)&&path.resolve(built.directory)===built.directory);
+  const legacyOutput=/^release\/github-build-[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}\/artifacts$/.test(path.relative(producer,built.directory));
+  const allocated=legacyOutput?null:require('./package-output-allocation.cjs').releasedDirectory(built.directory,producer,built.source);
+  if(allocated)need(allocated.allocation.packageName==='desktop-app');
   native.directory(built.directory);
   const release=require('./github-package-release.cjs'),names=release.assetNames(built.version,'mac','desktop-app');
   need(Array.isArray(built.assets)&&built.assets.length===names.length&&built.assets.every((row,index)=>row&&Object.keys(row).sort().join(',')==='name,sha256,size'&&row.name===names[index]&&Number.isSafeInteger(row.size)&&row.size>0&&/^[a-f0-9]{64}$/.test(row.sha256??'')));
@@ -53,6 +55,14 @@ async function packageReleaseArchive(input){
   // No copying/rebuilding or caller-provided inspection receipt. The normal
   // publisher rechecks source, every archive member, native signature and DMG/ZIP equality.
   const inspected=release.inspect(built.directory,'desktop-app','mac',built.version,built.source,'signed');
+  if(allocated){
+   // Inspection owns its own input scope. After it closes, retain the original
+   // output admission lock through public readback and descriptor production.
+   outputLock=require('./package-output-use.cjs').lock(allocated.allocation.capsule);
+   outputLock.assertHeld();
+   const current=require('./package-output-allocation.cjs').releasedDirectory(built.directory,producer,built.source);
+   need(current.allocation.id===allocated.allocation.id&&current.allocation.packageName==='desktop-app');
+  }
   need(JSON.stringify(built.assets)===JSON.stringify(inspected.assets.map(({name,size,sha256})=>({name,size,sha256}))));
   const publication=release.publication(gh('repos/'+repository+'/releases/tags/'+release.releaseTag('desktop-app',built.version)),inspected);
   need(publication.published===true);
@@ -65,15 +75,15 @@ async function packageReleaseArchive(input){
   need(info.gitCommit===built.source&&info.dirty===false&&!Object.hasOwn(info,'runtimeReleaseFeedUrl')&&info.version===built.version&&info.fingerprint===identity.fingerprint&&info.buildId===identity.buildId);
   const descriptor={kind:'aglit-customer-native-guest-archive-v2',platform:'darwin',arch:'arm64',sourceCommit:built.source,version:built.version,url:'https://github.com/'+repository+'/releases/download/'+release.releaseTag('desktop-app',built.version)+'/'+asset.name,bytes:archive.bytes,sha256:archive.sha256,publisherTeamId:'8DVJD3J343',bundleId:'ai.aglit.desktop',baselineFingerprint:info.fingerprint};
   require('./package-customer-mac.cjs').validate(require('./customer-guest-archive.schema.json'),descriptor);
-  saved.assertCurrent();archive.assertCurrent();assertProducer();native.frozen(value.toolingSourceCommit);
+  saved.assertCurrent();archive.assertCurrent();assertProducer();outputLock?.assertHeld();native.frozen(value.toolingSourceCommit);
   const central=path.join(os.userInfo().homedir,'.aglit-ai/purgeable-artifacts');native.directory(central);
   const output=path.join(central,'customer-package-guest-archive-'+value.outputId);need(!fs.existsSync(output));fs.mkdirSync(output,{mode:0o700});
   writeJson(output,'inspection-receipt.json',inspected);writeJson(output,'customer-guest-baseline.json',descriptor);
   writeJson(output,'artifact-receipt.json',{kind:'aglit-customer-mac-package-guest-archive-receipt-v1',sourceCommit:built.source,toolingSourceCommit:value.toolingSourceCommit,buildReceipt:value.buildReceipt,buildReceiptSha256:crypto.createHash('sha256').update(saved.bytes).digest('hex'),archive:file,sha256:archive.sha256,bytes:archive.bytes,baselineFingerprint:info.fingerprint,publicationUrl:publication.url,rebuilt:false,publishedByThisOperation:false,installationVerified:false});
-  saved.assertCurrent();archive.assertCurrent();assertProducer();native.frozen(value.toolingSourceCommit);
+  saved.assertCurrent();archive.assertCurrent();assertProducer();outputLock?.assertHeld();native.frozen(value.toolingSourceCommit);
   const directory=fs.openSync(output,'r');try{fs.fsyncSync(directory);}finally{fs.closeSync(directory);}
   return{output,sha256:archive.sha256,bytes:archive.bytes,baselineFingerprint:info.fingerprint,rebuilt:false,publishedByThisOperation:false};
- }finally{archive?.close();saved.close();}
+ }finally{try{archive?.close();}finally{try{outputLock?.close();}finally{saved.close();}}}
 }
 async function packageArchive(input){
  if(input?.kind===packageSchema.properties.kind.const)return packageReleaseArchive(input);
