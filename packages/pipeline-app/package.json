@@ -58,7 +58,8 @@
     "cd:watch": "node scripts/package-cd.cjs --watch",
     "cd:plan": "node scripts/package-cd.cjs --plan",
     "cd:status": "node scripts/package-cd.cjs --status",
-    "cd:install": "node scripts/install-package-cd.cjs"
+    "cd:install": "node scripts/install-package-cd.cjs",
+    "pipelines:validate": "node scripts/package-pipeline-config.cjs --validate"
   },
   "exports": {
     "./presets/demo": {
@@ -87,7 +88,8 @@
     "adm-zip": "^0.6.0",
     "fast-xml-parser": "^5.11.2",
     "@aglit-ai/public-api-client": "workspace:*",
-    "@aglit-ai/shared-ui": "workspace:*"
+    "@aglit-ai/shared-ui": "workspace:*",
+    "yaml": "2.8.4"
   },
   "devDependencies": {
     "typescript": "^5.9.3",

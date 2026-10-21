@@ -6,10 +6,16 @@ const {parsePipelineExecution,parsePipelineRunPacket,parsePipelineLogPacket}=req
 // This observer never admits, retries, or changes the outcome of a command.
 function executionRecorder({state,target,runnerId,persist,publishRun,publishLog}) {
   const now=()=>new Date().toISOString();
-  const steps=[{id:'build',script:target.buildScript??'build'},...target.stages.map(id=>({id,script:id==='default'?'deploy':'deploy:'+id}))];
+  const steps=target.pipelinePlan?.steps ?? [{id:'build',script:target.buildScript??'build'},...target.stages.map(id=>({id,script:id==='default'?'deploy':'deploy:'+id}))];
   let execution=state.execution;
   try {parsePipelineExecution(execution);if(execution.run.sourceCommit!==state.sha||execution.run.pipelineId!==runnerId+':'+target.id||JSON.stringify(execution.steps)!==JSON.stringify(steps))execution=undefined;}catch{execution=undefined;}
   if(!execution)execution={run:{id:randomUUID(),pipelineId:runnerId+':'+target.id,sourceCommit:state.sha,status:'queued',createdAt:now(),startedAt:null,completedAt:null},steps,attempts:[],attemptsTruncated:false};
+  if(target.pipelinePlan){
+    const plan=target.pipelinePlan, byId=new Map(steps.map(step=>[step.id,step]));
+    execution.stages=plan.stages.map(stage=>({id:stage.id,name:stage.name??stage.id,command:byId.get(stage.id),...(stage.url?{url:stage.url}:{}),...(stage.text?{text:stage.text}:{}),workflows:(stage.workflows??[]).map(workflow=>byId.get(workflow.id))}));
+    execution.config={file:plan.file,sourceCommit:plan.sourceCommit,sha256:plan.sha256,branch:plan.branch};
+    parsePipelineExecution(execution);
+  }
   for(const attempt of execution.attempts)if(attempt.status==='running')attempt.status='unknown';
   state.execution=execution;
   let pending,timer,dirty=true,activeLog,activeAttempt,disabled=false,lastPublication=0;

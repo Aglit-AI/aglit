@@ -18,12 +18,6 @@ inputs:
 stages:
   - parallel:
       mac:
-        - id: dependencies
-          name: Dependencies
-          command: pipeline:install
-          runner:
-            platform: darwin
-          retry: automatic
         - id: build
           name: Build
           command: build
@@ -50,12 +44,6 @@ stages:
               name: Production verification
               command: deploy:verify-production
       windows:
-        - id: dependencies
-          name: Dependencies
-          command: pipeline:install
-          runner:
-            platform: win32
-          retry: automatic
         - id: build
           name: Build
           command: build
