@@ -8515,25 +8515,8 @@ if renameatx_np(AT_FDCWD, left, AT_FDCWD, right, RENAME_SWAP) != 0:
         generation.status = 'stopped';
         generation.stoppedAt = now();
         generation.requiresReplacementWebRtcPeer = false;
-        if (
-          generation.developmentEntryPath &&
-          this.options.developmentEntryPath &&
-          generation.developmentEntryPath !== this.options.developmentEntryPath &&
-          generation.developmentEntryPath !== this.options.developmentControllerEntryPath
-        ) {
-          const buildRoot = path.resolve(
-            path.dirname(this.options.developmentEntryPath),
-            '../../..'
-          );
-          const generationRoot = path.resolve(
-            path.dirname(generation.developmentEntryPath),
-            '../..'
-          );
-          const relativeRoot = path.relative(buildRoot, generationRoot);
-          if (relativeRoot && !relativeRoot.startsWith('..') && !path.isAbsolute(relativeRoot)) {
-            await removePathRecursive(generationRoot);
-          }
-        }
+        // The resource-aware Dev pruner owns compiler output collection. A retired
+        // process's build can still supply the active runtime's emulation resources.
         for (const [key, generationId] of Object.entries(this.state.sessionPins)) {
           if (generationId === generation.id) {
             delete this.state.sessionPins[key];
