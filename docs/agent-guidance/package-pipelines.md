@@ -112,3 +112,19 @@ The source audit found no tracked `.github/workflows` files and no current autho
 Generalized native dispatch now uses signed encrypted endpoint requests plus a distinct target-owner grant bound to the source key, workspace, repository, branch, config and pipeline. Terminal commands and agent instructions are derived again from the exact committed source at the destination. Queued grants are revalidated immediately before opening execution; uncertain delivery retains the original attempt instead of replaying it.
 
 Original Agle adoption runs only after ordinary owner-authorized repository registration and positive retirement/idle evidence. Dependency-install gates inherit the original build gate; existing commands/workflows map to exact original gate selectors. Unmapped stages stay paused. A committed migration receipt must restore custody across API updates without reimporting or overwriting newer generalized runs, gates or queues. Windows work remains held until its original task, journals and native-input custody are independently transferred.
+
+## Required parity and legacy removal
+
+Allen explicitly requires exact parity and complete removal of the old pipeline implementation **after every pipeline is migrated and working live**. Source completion, merged commits, disabled predecessors, and successful compilation are not acceptance evidence.
+
+| Boundary | Current evidence | Required before cutover |
+| --- | --- | --- |
+| Package-owned definitions | Six real configs compile; ordered lists, named parallel branches, command/agent workflows, cache directories and frozen plans are implemented. | Render and execute those exact definitions through the installed runtime. |
+| Remote Access and New Pipeline | Generated contracts, browser bundle and focused runtime boundary compilation pass. | Actual authorized device/repository registration, encrypted reads, scope revocation and live UI/log verification. |
+| Native build/cache/deploy behavior | Canonical source scopes, native capacity wrappers, install proofs and compiler/content caches remain in the source implementation. | Real command outcomes and signed artifact/dependency reuse on the original execution machines. |
+| Existing control state | All 20 Agle gate selectors were readable; five are paused. The guarded importer retains original queues, revisions, histories and log evidence. | Import and compare every actual queue/gate/history/log, including Eglit's original Windows state. |
+| Windows | Original physical-host identity and running task verified; generic guest execution is explicitly denied for the original repository. | Enrolled host-controller execution, original native input/signing/cache authority, durable receipts and companion state import. |
+| Self-update | New scheduler belongs to the managed API runtime and has custody restoration code. | Safe predecessor retirement, installed managed-runtime adoption and verified independent package progress across updates. |
+| Mobile | Existing iOS review state and Android live release verified; newer blocked builds and unattempted store stages recorded honestly. | Actual migrated command/store outcomes and configured automatic publication behavior; never invent reviewer text. |
+
+After all rows pass, finalize the new durable state as the sole queue, gate, history and log authority. Finalization must remove the runtime dependency on original files, SQLite journals, old gate endpoints and migration readers. Retire old control routes before releasing that dependency so a late pause cannot be silently discarded. Then remove the obsolete launchers/tasks, config, source adapters, old runner/report credentials and compatibility code. Preserve imported historical evidence, original identity, and unrelated active work; historical GitHub Actions logs remain history.
