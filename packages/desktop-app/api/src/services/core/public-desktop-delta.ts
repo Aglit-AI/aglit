@@ -23,6 +23,45 @@ async function hashFile(fd:number,asset:ReleaseReceipt['assets'][number]):Promis
   if(size!==asset.size||!same(before,fs.fstatSync(fd))||sha256.digest('hex')!==asset.sha256||sha512.digest('base64')!==asset.sha512)throw Error('Delta file differs from its receipt');
 }
 
+/** Reuse only the exact freshly offered public receipt, without creating a ZIP.
+ * A missing, changed or incompatible cache stays a normal full-download miss.
+ * This reader never retires a baseline held by another runtime or pending update. */
+export async function reusePublicDesktopZipBaseline(input:{baseline:unknown;receipt:ReleaseReceipt;profileRoot:string}):Promise<string|null> {
+  let fd:number|undefined;
+  try {
+    const platform=process.platform==='darwin'&&process.arch==='arm64'?'mac':process.platform==='win32'&&process.arch==='x64'?'win':null;
+    if(!platform||!input||Object.keys(input).sort().join(',')!=='baseline,profileRoot,receipt'||typeof input.profileRoot!=='string'||!path.isAbsolute(input.profileRoot)||
+        !input.baseline||typeof input.baseline!=='object'||Array.isArray(input.baseline))return null;
+    const baseline=input.baseline as PublicDesktopDeltaBaseline;
+    if(Object.keys(baseline).sort().join(',')!=='archivePath,receipt'||typeof baseline.archivePath!=='string'||!path.isAbsolute(baseline.archivePath))return null;
+    const old=parseReceipt(baseline.receipt),next=parseReceipt(input.receipt);
+    const ordered=(value:unknown):unknown=>Array.isArray(value)?value.map(ordered):value&&typeof value==='object'?Object.fromEntries(Object.entries(value).sort(([a],[b])=>a<b?-1:a>b?1:0).map(([key,field])=>[key,ordered(field)])):value;
+    if(next.package!=='desktop-app'||next.platform!==platform||JSON.stringify(ordered(old))!==JSON.stringify(ordered(next)))return null;
+    const canonical=(value:string)=>platform==='win'?value.toLowerCase():value;
+    const profile=path.resolve(input.profileRoot),root=path.join(profile,'deploy','managed-updates'),archive=path.resolve(baseline.archivePath),asset=next.assets[platform==='mac'?1:2];
+    if(canonical(fs.realpathSync(profile))!==canonical(profile)||canonical(fs.realpathSync(root))!==canonical(root)||
+        !canonical(archive).startsWith(canonical(root)+path.sep)||path.basename(archive)!==asset.name||canonical(fs.realpathSync(archive))!==canonical(archive))return null;
+    const stamp=(s:fs.BigIntStats)=>[s.dev,s.ino,s.uid,s.gid,s.mode,s.nlink,s.size,s.birthtimeNs,s.mtimeNs,s.ctimeNs].join(':');
+    const named=fs.lstatSync(archive,{bigint:true});
+    if(!named.isFile()||named.isSymbolicLink()||named.nlink!==1n||named.size!==BigInt(asset.size))return null;
+    fd=fs.openSync(archive,fs.constants.O_RDONLY|(fs.constants.O_NOFOLLOW||0));
+    const held=fs.fstatSync(fd,{bigint:true});if(stamp(held)!==stamp(named))return null;
+    const sha256=crypto.createHash('sha256'),sha512=crypto.createHash('sha512'),buffer=Buffer.alloc(64*1024),deadline=Date.now()+120000;let size=0;
+    for(;;){
+      if(Date.now()>deadline)return null;
+      const count=await new Promise<number>((resolve,reject)=>fs.read(fd!,buffer,0,buffer.length,size,(error,read)=>error?reject(error):resolve(read)));
+      if(Date.now()>deadline)return null;
+      if(!count)break;
+      size+=count;if(size>asset.size)throw Error('Warm public ZIP exceeded its receipt');
+      sha256.update(buffer.subarray(0,count));sha512.update(buffer.subarray(0,count));
+    }
+    if(size!==asset.size||sha256.digest('hex')!==asset.sha256||sha512.digest('base64')!==asset.sha512||
+        stamp(fs.fstatSync(fd,{bigint:true}))!==stamp(held)||stamp(fs.lstatSync(archive,{bigint:true}))!==stamp(held))return null;
+    return archive;
+  }catch{return null;}
+  finally{if(fd!==undefined)fs.closeSync(fd);}
+}
+
 async function blockmap(repository:string,receipt:ReleaseReceipt,signal:AbortSignal) {
   const asset=receipt.assets[2];
   if(asset.size>MAP_LIMIT||!asset.name.endsWith('.zip.blockmap'))throw Error('Bounded Mac ZIP blockmap required');
