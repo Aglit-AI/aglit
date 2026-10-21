@@ -21,12 +21,12 @@ function nativeEnvironment(value,source){
  return {...result,AGLIT_PACKAGE_CD_SOURCE_COMMIT:source};
 }
 function resource(name){
- const candidates=[path.join(__dirname,'pipeline-resources',name),path.resolve(__dirname,'../../../scripts/dev',name)];
- if(name==='device-pipeline-command-entry.cjs')candidates.splice(1,0,path.join(__dirname,name));
+ const candidates=name==='device-pipeline-command.cjs' ? [path.join(__dirname,'physical-pipeline-resources','device-pipeline-command.js'),path.join(__dirname,'device-pipeline-command.js'),path.join(__dirname,'device-pipeline-command.cjs')]
+  : [path.join(__dirname,'physical-pipeline-resources',name),path.join(__dirname,'pipeline-resources',name),path.resolve(__dirname,'../../../scripts/dev',name)];
  const file=candidates.find(candidate=>fs.existsSync(candidate));
- if(!file)throw Error('Shipped physical pipeline source resource unavailable');
+ if(!file)throw Error('Shipped standalone physical pipeline resource unavailable');
  const stat=fs.lstatSync(file);
- if(!stat.isFile()||stat.isSymbolicLink()||stat.nlink!==1||stat.size<1||stat.size>1024*1024||fs.realpathSync(file).toLowerCase()!==file.toLowerCase())throw Error('Physical pipeline resource custody unavailable');
+ if(!stat.isFile()||stat.isSymbolicLink()||stat.nlink!==1||stat.size<1||stat.size>4*1024*1024||fs.realpathSync(file).toLowerCase()!==file.toLowerCase())throw Error('Physical pipeline resource custody unavailable');
  return file;
 }
 async function createPhysicalPipelineExecutor({stateRoot,assertOwner,certificatePath,onError}){
@@ -35,8 +35,8 @@ async function createPhysicalPipelineExecutor({stateRoot,assertOwner,certificate
  // original native queue ownership and frozen native inputs. No allow callback.
  const {createOriginalWindowsPipelineCustody}=require('./original-windows-pipeline-custody.cjs');
  const custody=await createOriginalWindowsPipelineCustody({certificatePath});
- const ledger=await require('./physical-pipeline-executor.cjs').createPhysicalPipelineLedger({stateRoot,assertOwner});
- const certificate=files.read(certificatePath);if(!certificate){await ledger.close();throw Error('Original protected physical handoff certificate unavailable');}
+ const certificate=files.read(certificatePath);if(!certificate)throw Error('Original protected physical handoff certificate unavailable');
+ const ledger=await require('./physical-pipeline-executor.cjs').createPhysicalPipelineLedger({stateRoot,assertOwner,ownerSha256:certificate.sha256});
  const root=path.join(stateRoot,'physical-pipeline-executions-v1');
  await windows.ensurePrivateDirectory(root,assertOwner);
  const pending=new Map(),handles=new Map(),advancing=new Map();let closing=false,closed=false;
@@ -159,6 +159,7 @@ async function createPhysicalPipelineExecutor({stateRoot,assertOwner,certificate
   if(native.status==='succeeded'&&(native.exitCode!==0||native.closureConfirmed!==true||!native.completedAt))throw Error('Unproven physical supervisor success');
   const a=command.admission,receipt={id:command.receiptId,...copy(a),sourceDeviceId:command.authorization.sourceDeviceId,targetDeviceId:command.authorization.targetDeviceId,status:native.status,createdAt:record.createdAt,startedAt:native.startedAt,
    ...(native.completedAt?{completedAt:native.completedAt}:{}),...(Number.isInteger(native.exitCode)?{exitCode:native.exitCode}:{}),...(typeof native.closureConfirmed==='boolean'?{closureConfirmed:native.closureConfirmed}:{}),executionStarted:native.status!=='waiting',...(native.error?{reason:String(native.error).slice(0,2000)}:{})};
+  if(native.result!==undefined&&native.closureConfirmed===true&&['succeeded','failed'].includes(native.status))receipt.result=require('./device-pipeline-result.cjs').validatePipelineResult(native.result);
   if(log&&(!Array.isArray(log.chunks)||log.chunks.length>256||typeof log.complete!=='boolean'||typeof log.truncated!=='boolean'))throw Error('Original physical command logs unavailable');
   if(log){let sequence=0;for(const chunk of log.chunks){if(!chunk||Object.keys(chunk).sort().join(',')!=='sequence,stream,text'||!Number.isSafeInteger(chunk.sequence)||chunk.sequence<=sequence||!log.truncated&&chunk.sequence!==sequence+1||!['stdout','stderr'].includes(chunk.stream)||typeof chunk.text!=='string'||chunk.text.length>4096)throw Error('Original physical command log chunk differs');sequence=chunk.sequence;}}
   if(native.completedAt!==undefined&&(!Number.isFinite(Date.parse(native.completedAt))||Date.parse(native.completedAt)<Date.parse(native.startedAt))||native.closureConfirmed!==undefined&&typeof native.closureConfirmed!=='boolean')throw Error('Original physical supervisor closure evidence differs');
@@ -187,7 +188,7 @@ async function createPhysicalPipelineExecutor({stateRoot,assertOwner,certificate
    if(record.phase!=='prepared'||!handles.has(command.receiptId))return null;
    const handle=handles.get(command.receiptId);await revalidate(handle);
    if(git(record.buildDirectory,['rev-parse','HEAD'],4096)!==command.admission.sourceCommit||hash(JSON.parse(fs.readFileSync(path.join(record.cwd,'package.json'),'utf8')).scripts?.[command.admission.command]||'')!==command.admission.scriptSha256)throw Error('Physical source changed at command boundary');
-   const native=nativeEnvironment(handle.environment,command.admission.sourceCommit),entry=resource('device-pipeline-command-entry.cjs');
+   const native=nativeEnvironment(handle.environment,command.admission.sourceCommit),entry=resource('device-pipeline-command.cjs');
    const launch=path.join(directory,'launch.json');record.token=randomUUID();
    save(launch,{token:record.token,script:command.admission.command,cwd:record.cwd,buildDirectory:record.buildDirectory,cacheDirectory:record.cacheDirectory,stateDirectory:stateRoot,runId:command.admission.runId,sourceCommit:command.admission.sourceCommit,configRevision:command.admission.configRevision,nativeEnvironment:native,logPath:path.join(directory,'log.json'),receiptPath:path.join(directory,'receipt.json')});
    await revalidate(handle);await checkpoint();await revalidate(handle);

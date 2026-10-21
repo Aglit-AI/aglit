@@ -7,7 +7,7 @@ export interface PhysicalPipelineLedgerRecord {
  readonly retainedAt:string;
 }
 /** Private metadata ledger only. Neither a retained delivery nor its digest is an execution grant. */
-export function createPhysicalPipelineLedger(input:{stateRoot:string;assertOwner():Promise<void>}):Promise<{
+export function createPhysicalPipelineLedger(input:{stateRoot:string;assertOwner():Promise<void>;ownerSha256:string}):Promise<{
  leaseId:string;
  retainCommand(command:CustomerHostPipelineCommand,context:{ownerSha256:string}):Promise<PhysicalPipelineLedgerRecord>;
  getCommand(receiptId:string):Promise<PhysicalPipelineLedgerRecord|null>;

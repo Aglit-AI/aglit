@@ -1,0 +1,1 @@
+export function buildPhysicalPipelineArtifacts(input:{sourceRoot:string;outputDirectory:string;esbuild:{build(options:Record<string,unknown>):Promise<any>};nodePaths?:string[]}):Promise<{version:1;kind:'aglit-physical-pipeline-artifacts-v1';files:Array<{path:string;bytes:number;sha256:string}>}>;

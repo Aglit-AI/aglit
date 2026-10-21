@@ -26,8 +26,8 @@ function commandBytes(command){
 function immutable(value){if(value&&typeof value==='object'){for(const child of Object.values(value))immutable(child);Object.freeze(value);}return value;}
 /** assertOwner must independently check current enrolled physical hardware,
  * SID/profile and original owner. Its existence is not an execution grant. */
-async function createPhysicalPipelineLedger({stateRoot,assertOwner}){
- if(process.platform!=='win32'||process.arch!=='x64'||typeof stateRoot!=='string'||!path.isAbsolute(stateRoot)||path.resolve(stateRoot)!==stateRoot||typeof assertOwner!=='function')throw Error('Original private physical Windows ledger context required');
+async function createPhysicalPipelineLedger({stateRoot,assertOwner,ownerSha256}){
+ if(process.platform!=='win32'||process.arch!=='x64'||typeof stateRoot!=='string'||!path.isAbsolute(stateRoot)||path.resolve(stateRoot)!==stateRoot||typeof assertOwner!=='function'||!sha256.test(ownerSha256||''))throw Error('Original private physical Windows ledger context required');
  await assertOwner();
  privateWindows.admitPrivateDirectory(stateRoot);
  const root=path.join(stateRoot,'physical-pipeline-ledger-v1');
@@ -65,8 +65,10 @@ async function createPhysicalPipelineLedger({stateRoot,assertOwner}){
  }
  try{
   lease=open('lease.sqlite',(db,created)=>{
-   if(created)db.exec('CREATE TABLE custody (version INTEGER PRIMARY KEY CHECK(version=1)); INSERT INTO custody VALUES (1)');
-   if(db.prepare('SELECT version FROM custody').all().map(row=>row.version).join(',')!=='1')throw Error('Physical ledger lease schema differs');
+   if(created){db.exec('CREATE TABLE custody (version INTEGER PRIMARY KEY CHECK(version=2),lease_id TEXT NOT NULL,owner_sha256 TEXT NOT NULL)');db.prepare('INSERT INTO custody VALUES (2,?,?)').run(randomUUID(),ownerSha256);}
+   if(db.prepare('PRAGMA table_info(custody)').all().map(row=>row.name).join(' ')!=='version lease_id owner_sha256')throw Error('Physical ledger lease schema differs');
+   const rows=db.prepare('SELECT * FROM custody').all();
+   if(rows.length!==1||rows[0].version!==2||!uuid.test(rows[0].lease_id)||rows[0].owner_sha256!==ownerSha256)throw Error('Physical ledger retained lease owner binding differs');
    db.exec('BEGIN EXCLUSIVE');
   });
   database=open('commands.sqlite',(db,created)=>{
@@ -78,7 +80,7 @@ async function createPhysicalPipelineLedger({stateRoot,assertOwner}){
   });
   await custody();
  }catch(error){try{database?.close();}finally{lease?.close();for(const record of held)fs.closeSync(record.fd);}throw error;}
- const leaseId=randomUUID();
+ const leaseId=lease.prepare('SELECT lease_id FROM custody WHERE version=2').get().lease_id;
  function decode(row){
   if(!row)return null;
   if(!sha256.test(row.owner_sha256)||hash(row.command_bytes)!==row.command_sha256)throw Error('Physical ledger retained bytes differ');
