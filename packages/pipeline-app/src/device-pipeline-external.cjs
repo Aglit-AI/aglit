@@ -113,7 +113,7 @@ function createExternalNodeService(deps,options){
       if(row.admissions>32)throw Error('Native capacity admissions require operator reconciliation');
       row.attemptDirectory=path.join(root,'commands',row.id,crypto.randomUUID());deps.privateMkdir(row.attemptDirectory);
       row.status='running';row.startedAt=instant();row.closureConfirmed=false;saveRow(row);
-      try{verify(authorization(row.authorizationId),verified);if(handle.revalidate&&await handle.revalidate()!==true)throw Error('Native peer or owner scope changed');}catch(error){throw Object.assign(error,{pipelineNativeExecutionNotStarted:true});}
+      try{verify(authorization(row.authorizationId),verified);if(handle.revalidate&&await handle.revalidate()!==true)throw Error('Native peer or owner scope changed');verify(authorization(row.authorizationId),verified);}catch(error){throw Object.assign(error,{pipelineNativeExecutionNotStarted:true});}
       row.executionStarted=true;saveRow(row);
       if(input.kind==='agent'){row.task=await options.agentAdapter.start({pipelineId:input.pipelineId,runId:input.runId,commandId:node.key,sourceCommit:input.sourceCommit,configRevision:input.configRevision,node:copy(node),cwd,cacheDirectory,buildDirectory,instruction:node.agent,admissionKey:row.id});saveRow(row);return publicReceipt(row);}
       const launch=path.join(row.attemptDirectory,'launch.json');

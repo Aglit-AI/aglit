@@ -10,6 +10,7 @@ const exec = promisify(execFile);
 const {compilePipelineConfig} = require('./pipeline-config.cjs');
 const nativeStorage = require('../scripts/package-cd-storage.cjs');
 const {createExternalNodeService}=require('./device-pipeline-external.cjs');
+const {releaseInputs,affectsRelease}=require('../../../scripts/deploy/package-release-inputs.cjs');
 const MAX_REPOSITORIES = 64, MAX_PIPELINES = 512, MAX_HISTORY = 1000;
 const terminal = new Set(['succeeded','failed','interrupted','superseded']);
 const now = () => new Date().toISOString();
@@ -225,11 +226,19 @@ function createDevicePipelineService(options = {}) {
           if(prefix==='..'||prefix.startsWith('../'))throw Error('Pipeline input escapes registered repository');
           const candidate=prefix.replace(/\/$/,'');if(candidate&&files.some(file=>file===candidate||file.startsWith(candidate+'/')))sourcePaths.add(candidate);
         }
+        // Native publication and freshness must observe the same committed
+        // producer inputs. A sparse plan may not hide a publisher dependency.
+        const publisherInputs=new Set();
+        if(record.aglitSourceProfile&&['packages/desktop-app','packages/host-app'].includes(packagePath)){
+          const byPath=new Map([...manifests.values()].map(item=>[item.path+'/package.json',item.value]));
+          const platforms=[...new Set(plan.nodes.map(node=>node.platform).filter(platform=>['darwin','win32'].includes(platform)))];
+          for(const platform of platforms)for(const input of releaseInputs(packagePath.slice(9),platform==='darwin'?'mac':'win',relative=>byPath.get(relative))){publisherInputs.add(input);if(files.some(file=>file===input||file.startsWith(input+'/')))sourcePaths.add(input);}
+        }
         // Committed helper scripts are source dependencies of package scripts.
         if(files.some(file=>file.startsWith('scripts/')))sourcePaths.add('scripts');
         found.push({id,repositoryId:record.id,name:plan.config.name,packageName:manifest.name || plan.config.name,
           packagePath,configPath,sourceCommit:commit,configRevision:digest(raw),config:plan.config,nodes:plan.nodes,
-          dependencyPaths:[...dependencyPaths],sourcePaths:[...sourcePaths],status:'idle',updatedAt:now()});
+          dependencyPaths:[...dependencyPaths],sourcePaths:[...sourcePaths],publisherInputs:[...publisherInputs],status:'idle',updatedAt:now()});
       } catch (error) { errors.push({configPath,message:String(error.message || error).slice(0,1000)}); if (state.pipelines[id]) { state.pipelines[id].status='configuration-error'; state.pipelines[id].configurationError=errors.at(-1).message; } }
     }
     // A removed or invalid config cannot silently execute a previous definition.
@@ -240,7 +249,7 @@ function createDevicePipelineService(options = {}) {
     return found;
   }
   function safePublicPipeline(value) {
-    const {dependencyPaths,sourcePaths,nodes,runIds,legacyAdoption,...result}=value;
+    const {dependencyPaths,sourcePaths,publisherInputs,nodes,runIds,legacyAdoption,...result}=value;
     const repository=repo(value.repositoryId);
     const resultValue={...result,repositoryUrl:repository.repositoryUrl,branch:repository.branch};
     const latest=value.activeRunId||value.lastRunId||value.runIds?.[0];
@@ -251,6 +260,8 @@ function createDevicePipelineService(options = {}) {
     if (!previous || previous.configRevision !== current.configRevision || !commitId(previous.sourceCommit)) return true;
     if (previous.sourceCommit === current.sourceCommit) return false;
     const changed=(await git(record,['diff','--name-only','-z',previous.sourceCommit,current.sourceCommit])).split('\0').filter(Boolean);
+    const publisherScope=[...new Set([...(previous.publisherInputs||[]),...(current.publisherInputs||[])])];
+    if(publisherScope.length&&changed.some(file=>affectsRelease(publisherScope,file)))return true;
     const globalFiles = new Set(['package.json','pnpm-lock.yaml','pnpm-workspace.yaml','tsconfig.base.json','.npmrc']);
     return changed.some(file => globalFiles.has(file) || file===current.configPath || current.dependencyPaths.some(directory=>directory==='.' || file.startsWith(directory+'/')) ||
       (current.config.inputs || []).some(input=> {
