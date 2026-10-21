@@ -10,6 +10,11 @@ before any capsule allocation. Its opaque in-process token binds the original
 live Node owner, SID, executable bytes, source and original build directory,
 physical UUID and volume. It also checks native compilation, process observation
 and Restart Manager availability before the last pending slot can be consumed.
+Preflight probes Restart Manager availability on the original build files;
+read custody held by the waiting package-command parent is expected and does
+not grant permission to retire those files. It still requires successful native
+observation, bounded results and zero reboot reasons. Completion separately
+requires that only the native retiring helper uses the exact copied output.
 Fresh workspace/output identities are captured into the original private
 operation before inspection or publication children start. Retained JSON cannot
 create the in-process token or turn an earlier stage into a new one.
