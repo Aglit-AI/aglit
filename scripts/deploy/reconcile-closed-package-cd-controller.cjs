@@ -100,10 +100,18 @@ function observe(action) {
       selection.id === record.id && selection.sourceCommit === record.sourceCommit, 'original-controller-selection-required');
     originalProcessClosed(record.launcherPid, record.launcherBirth);
     directory(path.dirname(record.directory)); directory(record.directory, false);
+    const publicApi = value.targets.find(t => t.package === 'packages/public-api' && (!t.platform || t.platform === 'darwin'));
+    need(publicApi && path.isAbsolute(publicApi.directory || ''), 'original-controller-repository-required');
+    const common = git(publicApi.directory, ['rev-parse', '--path-format=absolute', '--git-common-dir']);
+    need(path.basename(common) === '.git' && record.common === common && record.repository === path.dirname(common),
+      'original-controller-repository-required');
+    directory(record.repository, false); directory(common, false);
+    need(git(record.repository, ['rev-parse', '--show-toplevel']) === record.repository &&
+      ['https://github.com/Aglit-AI/monorepo.git', 'git@github.com:Aglit-AI/monorepo.git', 'ssh://git@github.com/Aglit-AI/monorepo.git']
+        .includes(git(record.repository, ['remote', 'get-url', 'origin'])), 'original-controller-repository-required');
     need(git(record.directory, ['rev-parse', 'HEAD']) === record.sourceCommit &&
       !git(record.directory, ['status', '--porcelain', '--untracked-files=normal']) &&
-      git(record.directory, ['rev-parse', '--path-format=absolute', '--git-common-dir']) === record.common &&
-      record.repository === value.targets.find(t => t.package === 'packages/public-api').directory,
+      git(record.directory, ['rev-parse', '--path-format=absolute', '--git-common-dir']) === common,
       'retained-controller-source-changed');
     const processes = execFileSync('/bin/ps', ['-axo', 'command='], {encoding:'utf8', timeout:5000, maxBuffer:4 * 1024**2, stdio:['ignore','pipe','pipe']});
     need(!processes.split('\n').some(line => line.includes(path.join(record.directory, 'packages/pipeline-app/scripts/package-cd.cjs'))), 'selected-controller-process-live');
