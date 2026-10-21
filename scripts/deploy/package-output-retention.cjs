@@ -100,6 +100,34 @@ function cursorOrder(ids,lastId){
  const sorted=ids.slice().sort(),next=lastId===null?0:sorted.findIndex(id=>id>lastId);
  const offset=next<0?0:next;return [...sorted.slice(offset),...sorted.slice(0,offset)].slice(0,MAX_VISITS);
 }
+// Scheduling hints never authorize retirement. Reserve half the bounded visit
+// budget for pending expanded Apps; retain an independent fair sweep for every
+// capsule, including unknown custody and interrupted/completed journals.
+function visitSchedule(ids,lastId,pendingIds){
+ const order=cursorOrder(ids,lastId),fair=order.slice(0,MAX_VISITS/2);
+ need(Array.isArray(pendingIds)&&pendingIds.length<=MAX_CAPSULES&&pendingIds.every(id=>UUID.test(id)&&ids.includes(id))&&new Set(pendingIds).size===pendingIds.length,'Bounded original pending output hints required');
+ const pending=cursorOrder(pendingIds,lastId).filter(id=>!fair.includes(id));
+ const visited=[...fair,...pending.slice(0,MAX_VISITS-fair.length)];
+ for(const id of order)if(visited.length<MAX_VISITS&&!visited.includes(id))visited.push(id);
+ return {visited,lastId:fair.at(-1)||null};
+}
+function pendingExpandedApp(candidate,budget){
+ // Inspect immutable witness metadata only, never old payload paths. Large or
+ // changed evidence falls back to the normal fair sweep and all native guards.
+ const role='artifacts/mac-arm64',componentId=hash(role),capsule=candidate.allocation.capsule;
+ if(fs.existsSync(path.join(capsule,'native-output-retirement',componentId,'complete.json')))return false;
+ const file=path.join(capsule,'native-output-custody.json');let fd;
+ try{
+  files.canonical(file);const s=fs.lstatSync(file,{bigint:true});
+  need(s.isFile()&&!s.isSymbolicLink()&&s.nlink===1n&&s.uid===BigInt(process.getuid())&&!(s.mode&0o077n)&&s.size>0n&&s.size<=8388608n&&Number(s.size)<=budget.bytes,'Bounded original pending witness required');
+  budget.bytes-=Number(s.size);fd=fs.openSync(file,fs.constants.O_RDONLY|fs.constants.O_NOFOLLOW);
+  const stamp=v=>[v.dev,v.ino,v.size,v.mode,v.uid,v.gid,v.nlink,v.mtimeNs,v.ctimeNs].map(String).join(':');
+  need(stamp(fs.fstatSync(fd,{bigint:true}))===stamp(s),'Pending witness changed');
+  const bytes=fs.readFileSync(fd);need(bytes.length===Number(s.size)&&stamp(fs.fstatSync(fd,{bigint:true}))===stamp(s)&&stamp(fs.lstatSync(file,{bigint:true}))===stamp(s),'Pending witness changed');
+  const witness=JSON.parse(bytes);need(witness.kind==='aglit-normal-package-native-custody-v1'&&witness.version===1&&Array.isArray(witness.components)&&witness.components.length>0&&witness.components.length<=MAX_COMPONENTS,'Original pending witness required');
+  return witness.components.some(v=>v.id===componentId&&v.role===role&&v.kind==='directory'&&v.path===path.join(candidate.allocation.outputs.outputDirectory,'mac-arm64'));
+ }catch{return false;}finally{if(fd!==undefined)fs.closeSync(fd);}
+}
 // Persist a small actionable summary; full immutable source snapshots remain
 // in-memory policy evidence and are never copied once per component.
 function referenceDeferralSummary(snapshot){
@@ -119,7 +147,12 @@ async function collect(capsule,allocationSha256){
  candidates.sort((a,b)=>String(b.original.value.createdAt).localeCompare(String(a.original.value.createdAt)));
  const cursorPath=path.join(trigger.allocation.parent,'.collection-cursor-'+trigger.allocation.packageName+'.json');files.directory(trigger.allocation.parent,true);const cursorOriginal=files.read(cursorPath);let lastId=null;
  if(cursorOriginal){const c=JSON.parse(cursorOriginal.bytes);need(keys(c,['kind','version','packageName','artifactRoot','operationRoot','lastId','visited','updatedAt'])&&c.kind==='aglit-normal-package-output-cursor-v1'&&c.version===1&&c.packageName===trigger.allocation.packageName&&c.artifactRoot===trigger.allocation.artifactRoot&&c.operationRoot===operationRoot&&UUID.test(c.lastId)&&Array.isArray(c.visited)&&c.visited.length<=MAX_VISITS&&c.visited.every(v=>UUID.test(v))&&Number.isFinite(Date.parse(c.updatedAt)),'Original package cursor changed');lastId=c.lastId;}
- const visitIds=cursorOrder(poolIds,lastId),byId=new Map(candidates.map(v=>[v.allocation.id,v]));
+ const byId=new Map(candidates.map(v=>[v.allocation.id,v])),hintBudget={bytes:67108864},pendingIds=[];
+ // Rotate hint discovery with the same fair position; immutable history cannot
+ // keep every fresh expanded App behind an ever-growing archive-only backlog.
+ const rotated=poolIds.slice().sort(),offset=lastId===null?0:rotated.findIndex(id=>id>lastId),ordered=[...rotated.slice(offset<0?0:offset),...rotated.slice(0,offset<0?0:offset)];
+ for(const id of ordered){const candidate=byId.get(id);if(candidate&&pendingExpandedApp(candidate,hintBudget))pendingIds.push(id);if(pendingIds.length>=MAX_VISITS||hintBudget.bytes===0)break;}
+ const schedule=visitSchedule(poolIds,lastId,pendingIds),visitIds=schedule.visited;
  let newest;
  for(const v of candidates){if(v.current.value.state!=='built')continue;try{groupClosure(v);if(await usable(v)){newest=v;break;}}catch{deferred.push({id:v.allocation.id,reason:'newest-usable-unconfirmed'});}}
  const logs=path.join(capsule,'collection-runs');try{files.exclusiveDirectory(logs);}catch(error){if(error.code!=='EEXIST')throw error;files.directory(logs,true);}
@@ -140,7 +173,7 @@ async function collect(capsule,allocationSha256){
   }catch(error){deferred.push({id:candidate.allocation.id,reason:'native-custody-or-admission-unavailable',...(error.custodyDeferral?{custodyDeferral:error.custodyDeferral}:{})});}finally{if(lock)try{lock.close();}catch{deferred.push({id:candidate.allocation.id,reason:'original-admission-close-unconfirmed'});}}
  }
  const result={kind:'aglit-normal-package-output-collection-v1',version:1,id:runId,triggerId:trigger.allocation.id,newestUsableId:newest?.allocation.id||null,rows,deferred,visited:visitIds,legacyOrOtherPoolMetadata:legacyOrOtherPool,metadataEntries:names.length,nativeDescendantClosureVerified:false,finishedAt:new Date().toISOString()};files.exclusive(recordPath,json(result));
- if(visitIds.length)files.replace(cursorPath,json({kind:'aglit-normal-package-output-cursor-v1',version:1,packageName:trigger.allocation.packageName,artifactRoot:trigger.allocation.artifactRoot,operationRoot,lastId:visitIds.at(-1),visited:visitIds,updatedAt:new Date().toISOString()}),cursorOriginal);
+ if(visitIds.length)files.replace(cursorPath,json({kind:'aglit-normal-package-output-cursor-v1',version:1,packageName:trigger.allocation.packageName,artifactRoot:trigger.allocation.artifactRoot,operationRoot,lastId:schedule.lastId,visited:visitIds,updatedAt:new Date().toISOString()}),cursorOriginal);
  return {disposition:rows.some(v=>v.disposition==='retired')?'retired':'preserved',evidence:recordPath};
 }
 async function afterBuild(capsule){
@@ -160,4 +193,4 @@ async function afterBuild(capsule){
  catch{files.exclusive(path.join(invocation,'deferred.json'),json({kind:'aglit-normal-package-collection-invocation-deferred-v1',id,operationId:candidate.allocation.id,reason:'original-maintenance-close-or-capacity-unavailable',recordedAt:new Date().toISOString()}));return {disposition:'preserved',evidence:path.join(invocation,'deferred.json')};}
 }
 if(require.main===module){const argv=process.argv.slice(2);if(argv.length!==3||argv[0]!=='--inside'){console.error('Original package-output collection arguments required');process.exitCode=2;}else collect(argv[1],argv[2]).then(value=>console.log(json(value).trim())).catch(()=>{console.error('Package outputs preserved; original maintenance custody/reference admission deferred.');process.exitCode=1;});}
-module.exports={afterBuild,collect,original,groupClosure,sealFrame,cursorOrder};
+module.exports={afterBuild,collect,original,groupClosure,sealFrame,cursorOrder,visitSchedule};
