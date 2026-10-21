@@ -99,6 +99,18 @@ export function pipelineBrowser(pageRoutes: PipelinePageRoute[], management: typ
     return card;
   }
   type Step = View['definition']['steps'][number];
+  function renderTargetMetadata(view: Queue, stageId: string) {
+    const rows = element('dl', undefined, 'target-metadata');
+    for (const item of view.definition.targetMetadata ?? []) {
+      if (item.stageId !== stageId) continue;
+      const value = element('dd'); let url: URL | undefined;
+      try { if (item.url) { const parsed = new URL(item.url); if (parsed.protocol === 'https:' && !parsed.username && !parsed.password) url = parsed; } } catch { /* Invalid links remain plain text. */ }
+      if (url) { const link = element('a', item.text); link.href = url.href; link.target = '_blank'; link.rel = 'noopener noreferrer'; append(value, link); }
+      else value.textContent = item.text;
+      append(rows, element('dt', item.label), value);
+    }
+    return rows;
+  }
   function stepName(step: Pick<Step, 'id' | 'name'>) {
     if (page()?.name !== 'public-api' || step.name && step.name !== step.id) return step.name || step.id;
     return ({ build: 'Build', default: 'Production', 'verify-production': 'Production verification' } as Record<string, string>)[step.id] || step.id.replace(/[-_]+/g, ' ').replace(/^./, value => value.toUpperCase());
@@ -168,6 +180,7 @@ export function pipelineBrowser(pageRoutes: PipelinePageRoute[], management: typ
     const outcome = attempt ? 'Attempt ' + attempt.attempt + (attempt.exitCode === null ? '' : ' · Exit ' + attempt.exitCode) : '';
     const text = compact ? outcome : 'Script: ' + step.script + (attempt ? ' · Attempt ' + attempt.attempt + ' · ' + (attempt.exitCode === null ? 'Exit not recorded' : 'Exit ' + attempt.exitCode) : ' · Step attempts have not been reported.');
     const card = stageCard(name, status, text, current && attempt?.status === 'running');
+    append(card, renderTargetMetadata(view, step.id));
     if (attempt) append(card, renderLogs(attempt)); else if (!compact) append(card, element('small', 'Logs are unavailable until a command attempt is recorded.', 'muted'));
     const earlier = view.attempts.filter(value => value.runId === view.run?.id && value.stepId === step.id && value.id !== attempt?.id).sort((a, b) => b.attempt - a.attempt);
     if (earlier.length) {
@@ -188,13 +201,13 @@ export function pipelineBrowser(pageRoutes: PipelinePageRoute[], management: typ
     return stages;
   }
   function renderHostedPipeline(view: Queue) {
-    const stages = element('section', undefined, 'stages'), source = element('section', undefined, 'source'), sourceSteps = element('div', undefined, 'release-workflow');
+    const stages = element('section', undefined, 'stages');
     const target = view.target ? { ...view.target, owner: view } : undefined;
     const commit = view.run?.sourceCommit || view.target?.sourceCommit;
-    append(sourceSteps, stageCard('Source', fresh(view) && commit ? 'Ready' : 'Unknown', short(commit)));
-    append(source, sourceSteps); append(stages, source);
+    const source = stageCard('Source', fresh(view) && commit ? 'Ready' : 'Unknown', short(commit));
+    append(source, renderTargetMetadata(view, 'source')); append(stages, source);
     for (const stage of stageCommands(view.definition.steps)) {
-      append(stage.command.id === 'build' ? sourceSteps : stages, renderArrow(target, stage.command.id), renderStep(view, stage.command, true, stage.name));
+      append(stages, renderArrow(target, stage.command.id), renderStep(view, stage.command, true, stage.name));
       if (!stage.workflows.length) continue;
       const box = element('section', undefined, 'workflows production'), heading = element('div', undefined, 'workflow-heading'), rows = element('div', undefined, 'release-workflow');
       box.setAttribute('aria-label', stage.name + ' workflows'); append(heading, element('h3', 'Workflows')); append(box, heading, rows);
@@ -208,6 +221,7 @@ export function pipelineBrowser(pageRoutes: PipelinePageRoute[], management: typ
     const target = view.target ? { ...view.target, owner: view } : undefined, lane = element('section', undefined, 'platform-lane');
     lane.setAttribute('aria-label', view.definition.name + ' pipeline'); append(lane, element('h2', view.definition.name, 'platform-name'));
     append(lane, element('small', 'Source ' + short(view.run?.sourceCommit || view.target?.sourceCommit), 'muted'));
+    append(lane, renderTargetMetadata(view, 'source'));
     if (view.attemptsTruncated) append(lane, element('small', 'Older command attempts are unavailable in this bounded run record.', 'muted'));
     if (reportCurrent(view) && !view.available) append(lane, element('p', 'This pipeline is not configured on the original runner.', 'muted'));
     if (!view.definition.steps.length) {
@@ -470,7 +484,7 @@ export function pipelineBrowser(pageRoutes: PipelinePageRoute[], management: typ
     if (blockers.length) { const reasons = element('ul', undefined, 'muted'); reasons.setAttribute('aria-label', 'Continuous deployment blockers'); for (const reason of blockers) append(reasons, element('li', reason)); append(detail, reasons); }
     if (selected.name === 'public-api' && views.length === 1) append(detail, renderHostedPipeline(views[0]));
     else {
-      const flow = element('section', undefined, views.length > 1 ? 'platform-flow' : 'source');
+      const flow = element('section', undefined, views.length > 1 ? 'platform-flow' : 'release-workflow');
       const commits = [...new Set(views.map(view => view.run?.sourceCommit || view.target?.sourceCommit).filter(Boolean))];
       append(flow, stageCard('Source', views.length && views.every(view => fresh(view) && (view.run?.sourceCommit || view.target?.sourceCommit)) ? 'Ready' : 'Unknown', commits.length === 1 ? short(commits[0]) : 'Source identities are reported separately for each pipeline.'));
       const branches = element('div', undefined, views.length > 1 ? 'platform-branches' : 'release-workflow');

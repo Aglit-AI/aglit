@@ -7,6 +7,7 @@ import {
   pipelineCurrentKey, pipelineRunKey, pipelineRunIndexKey, pipelineLogKey,
 } from '../../../pipeline-app/src/package-cd-report.cjs';
 import { pipelinePageRoutes } from './pipeline-catalog';
+import { pipelineTargetMetadata } from './pipeline-target-metadata';
 import { readPackageCdRecoveries } from './pipeline-package-cd-recovery';
 import { readPackageCdBuilds } from './pipeline-package-cd-build';
 
@@ -78,7 +79,7 @@ export async function readPipelineModel(kv: KVNamespace): Promise<Schemas['Pipel
         catch { return {targetId, stage, available: false}; }
       }));
       const page = pipelinePageRoutes.find(value => value.packageName === packageName);
-      return {definition: {id, name: targetId, description: page?.description ?? '', packageName, steps: packet?.execution.steps ?? []},
+      return {definition: {id, name: targetId, description: page?.description ?? '', packageName, steps: packet?.execution.steps ?? [], targetMetadata: pipelineTargetMetadata(packageName, targetId, packet?.execution.run.sourceCommit ?? target?.sourceCommit)},
         runnerId, targetId, reportKey: source.key, available: Boolean(target), reportedAt: report?.reportedAt ?? null, intervalSeconds: report?.intervalSeconds ?? null,
         status: fresh ? packet?.execution.run.status ?? phaseStatus(target) : 'unknown', run: packet?.execution.run ?? null, attempts: packet?.execution.attempts ?? [], attemptsTruncated: packet?.execution.attemptsTruncated ?? false, target: target ?? null,
         gates, recoveries: recoveries.filter(value => value.targetId === targetId), builds: builds.filter(value => value.targetId === targetId)};
