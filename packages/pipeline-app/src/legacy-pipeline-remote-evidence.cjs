@@ -73,7 +73,7 @@ function createLegacyPipelineRemoteEvidenceReader(){
   if(historyPage&&(!configured.some(target=>target.id===historyPage.targetId)||
     Object.keys(historyPage).some(key=>!['targetId','cursor','limit'].includes(key))||
     historyPage.cursor!==undefined&&(typeof historyPage.cursor!=='string'||!historyPage.cursor.length||historyPage.cursor.length>4096||/[\0\r\n]/.test(historyPage.cursor))||
-    historyPage.limit!==undefined&&(!Number.isInteger(historyPage.limit)||historyPage.limit<1||historyPage.limit>100)))throw Error('Invalid original history page');
+    historyPage.limit!==undefined&&(!Number.isInteger(historyPage.limit)||historyPage.limit<10||historyPage.limit>100)))throw Error('Invalid original history page');
   const selected=new Map(),indexes=new Map(),currents=new Map();let indexCount=0;
   function select(target,id){pipelineRunKey(id);const old=selected.get(id);if(old&&old.id!==target.id)throw Error('Remote history identity conflict');selected.set(id,target);if(selected.size>1000)throw Error('Remote history run bound exceeded');}
   for(const item of snapshot?.executions||[]){const run=item.execution?.run,target=configured.find(target=>run?.pipelineId===runnerId+':'+target.id);if(!target)throw Error('Native snapshot target escaped configured evidence');if(!historyPage||target.id===historyPage.targetId)select(target,run.id);}
