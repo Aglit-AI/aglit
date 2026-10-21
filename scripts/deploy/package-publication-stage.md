@@ -27,6 +27,14 @@ existing three-asset contract and 2 GiB per-asset ceiling. Unknown records, an
 abandoned admission lock or exhausted capacity stop allocation for original-owner
 inspection; no record is pruned and no stale lock is guessed away.
 
+The accounting census has a 30-second deadline. On Windows it uses fresh native
+directory and held private-file proofs in batches of at most 256 exact paths,
+rather than starting the native custody compiler for each capsule and receipt.
+Every capsule, receipt and cleaned-completion hash remains admitted; the census
+also rechecks its complete names and original directory/file identities before
+returning. Batching changes neither reservations nor retention, and provides no
+deadline or capacity override. Old attention records remain pending.
+
 On macOS each asset uses Darwin `copyfile(COPYFILE_CLONE_FORCE)` with no full-copy
 fallback. Original and destination identities, owner, metadata and full hashes
 must agree; the clone has a separate inode. Different volumes or an unsupported
