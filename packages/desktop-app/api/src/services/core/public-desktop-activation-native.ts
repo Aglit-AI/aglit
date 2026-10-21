@@ -36,9 +36,37 @@ export async function preparePublicDesktopActivationNative(input:PublicDesktopUp
   const asset=receipt.assets[platform==='mac'?1:2];
   const stat=fs.lstatSync(archive);if(!stat.isFile()||stat.isSymbolicLink()||stat.nlink!==1||stat.size!==asset.size)throw Error('Actual public ZIP required');
   const directory=fs.mkdtempSync(path.join(admitted,'native-activation-')),zip=path.join(directory,'release.zip'),extracted=path.join(directory,'app');
-  assertRunning();fs.copyFileSync(archive,zip,fs.constants.COPYFILE_EXCL);assertRunning();
-  const fd=fs.openSync(zip,fs.constants.O_RDONLY|(fs.constants.O_NOFOLLOW||0)),sha256=crypto.createHash('sha256'),sha512=crypto.createHash('sha512');
-  try{const s=fs.fstatSync(fd);if(!s.isFile()||s.nlink!==1||s.size!==asset.size)throw Error('Exact public ZIP size required');const buffer=Buffer.alloc(128*1024);let count,total=0;while((count=fs.readSync(fd,buffer,0,buffer.length,null))){assertRunning();total+=count;if(total>asset.size)throw Error('Public ZIP exceeded inspected bytes');sha256.update(buffer.subarray(0,count));sha512.update(buffer.subarray(0,count));}if(total!==asset.size||sha256.digest('hex')!==asset.sha256||sha512.digest('base64')!==asset.sha512)throw Error('Public ZIP digest differs');}finally{fs.closeSync(fd);}
+  const identity=(s:fs.Stats)=>[s.dev,s.ino,s.uid,s.gid,s.mode,s.nlink,s.size,s.birthtimeMs,s.mtimeMs,s.ctimeMs].join(':');
+  const parentIdentity=(s:fs.Stats)=>[s.dev,s.ino,s.uid,s.gid,s.mode,s.birthtimeMs].join(':');
+  const ownedDirectory=fs.lstatSync(directory);
+  let fd:number|undefined,copiedZip:fs.Stats|undefined;
+  try {
+    assertRunning();
+    // Establish custody before copying, including partial writes on a full disk.
+    fd=fs.openSync(zip,fs.constants.O_RDWR|fs.constants.O_CREAT|fs.constants.O_EXCL|(fs.constants.O_NOFOLLOW||0),0o600);
+    copiedZip=fs.fstatSync(fd);
+    if(!copiedZip.isFile()||copiedZip.nlink!==1||copiedZip.size!==0)throw Error('Fresh copied public ZIP required');
+    const input=fs.openSync(archive,fs.constants.O_RDONLY|(fs.constants.O_NOFOLLOW||0));
+    try {
+      if(identity(fs.fstatSync(input))!==identity(stat))throw Error('Public ZIP changed before copying');
+      const buffer=Buffer.alloc(128*1024);let count,total=0;
+      while((count=fs.readSync(input,buffer,0,buffer.length,null))){
+        assertRunning();total+=count;if(total>asset.size)throw Error('Public ZIP exceeded inspected bytes');
+        let written=0;
+        while(written<count){
+          const size=fs.writeSync(fd,buffer,written,count-written,null);
+          if(size<=0)throw Error('Public ZIP copy did not advance');
+          written+=size;const updated=fs.fstatSync(fd);
+          if(updated.size!==total-count+written||updated.nlink!==1||parentIdentity(updated)!==parentIdentity(copiedZip))throw Error('Copied public ZIP changed');
+          copiedZip=updated;
+        }
+      }
+      if(total!==asset.size||identity(fs.fstatSync(input))!==identity(stat))throw Error('Public ZIP changed while copying');
+      fs.fsyncSync(fd);if(identity(fs.fstatSync(fd))!==identity(copiedZip))throw Error('Copied public ZIP changed after sync');
+    } finally { fs.closeSync(input); }
+    const sha256=crypto.createHash('sha256'),sha512=crypto.createHash('sha512'),buffer=Buffer.alloc(128*1024);let count,total=0;
+    while((count=fs.readSync(fd,buffer,0,buffer.length,total))){assertRunning();total+=count;if(total>asset.size)throw Error('Public ZIP exceeded inspected bytes');sha256.update(buffer.subarray(0,count));sha512.update(buffer.subarray(0,count));}
+    if(total!==asset.size||sha256.digest('hex')!==asset.sha256||sha512.digest('base64')!==asset.sha512||identity(fs.fstatSync(fd))!==identity(copiedZip))throw Error('Public ZIP digest differs');
   fs.mkdirSync(extracted,{mode:0o700});
   let appPath:string;
   if(platform==='mac'){
@@ -62,6 +90,27 @@ export async function preparePublicDesktopActivationNative(input:PublicDesktopUp
   assertRunning();const info=JSON.parse(fs.readFileSync(path.join(appPath,...(platform==='mac'?['Contents','Resources']:['resources']),'app.asar.unpacked','dist-electron','desktop-app','build-info.json'),'utf8'));
   if(info.gitCommit!==receipt.sourceCommit||info.version!==receipt.version||info.dirty!==false||!/^[a-f0-9]{64}$/.test(info.fingerprint))throw Error('Exact public staged build identity required');
   return{appPath:platform==='win'?path.join(appPath,'Aglit AI.exe'):appPath,sourceCommit:info.gitCommit,version:info.version,fingerprint:info.fingerprint,archiveSha256:asset.sha256};
+  } finally {
+    // The original verified ZIP stays available as the delta baseline. Retire
+    // only this worker's redundant copy after its extraction children close.
+    if(fd!==undefined){
+      try {
+        const held=fs.fstatSync(fd),named=fs.lstatSync(zip),parent=fs.lstatSync(directory);
+        if(!copiedZip||!nativePreparationChildrenClosed()||!held.isFile()||held.nlink!==1||
+            identity(held)!==identity(copiedZip)||identity(named)!==identity(copiedZip)||
+            !parent.isDirectory()||parent.isSymbolicLink()||parentIdentity(parent)!==parentIdentity(ownedDirectory)||
+            canonical(fs.realpathSync(directory))!==canonical(directory))throw Error('Copied public ZIP custody changed');
+        fs.unlinkSync(zip);
+        if(fs.fstatSync(fd).nlink!==0)throw Error('Copied public ZIP removal unconfirmed');
+      } catch {
+        // Unknown/replaced copies stay retained; cleanup never changes a known
+        // successful native preparation into an uncertain activation retry.
+        console.warn('[AutoUpdater] Temporary copied ZIP cleanup deferred.');
+      } finally {
+        try { fs.closeSync(fd); } catch { console.warn('[AutoUpdater] Temporary copied ZIP close deferred.'); }
+      }
+    }
+  }
 }
 
 // Native closure is the ownership boundary, including after cancellation.
