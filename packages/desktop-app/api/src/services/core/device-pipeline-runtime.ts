@@ -1,7 +1,10 @@
 import { createDevicePipelineService } from '@aglit-ai/pipeline-app/device-service';
-import { createLegacyPipelineCustody } from '@aglit-ai/pipeline-app/legacy-custody';
+import { createLegacyPipelineCustody, isOriginalRepository } from '@aglit-ai/pipeline-app/legacy-custody';
 import { getLocalSessionDeviceId } from '../chat/session-config-utils';
 import { createDevicePipelineAgentAdapter } from './device-pipeline-agent-adapter';
+import { createNativePipelineExecutionAdapter } from './native-pipeline-execution-adapter';
+import { createLegacyPipelineRemoteEvidenceReader } from '@aglit-ai/pipeline-app/legacy-remote-evidence';
+import { revalidateNativePipelineAuthorization } from '../../middleware/native-pipeline-channel-auth';
 
 type Service = ReturnType<typeof createDevicePipelineService>;
 let runtime: Service | undefined;
@@ -9,6 +12,95 @@ let custody: ReturnType<typeof createLegacyPipelineCustody> | undefined;
 let closing: Promise<void> | undefined;
 let stopped = false;
 let startRetry: ReturnType<typeof setTimeout> | undefined;
+let adoptionRetry: ReturnType<typeof setTimeout> | undefined;
+let adopting: Promise<void> | undefined;
+let adoptionReady = false;
+
+const originalTargetBranches: Readonly<Record<string, string>> = {
+  'public-api': '', 'web-app': '', 'model-proxy': '',
+  'mobile-ios': 'ios', 'mobile-android': 'android',
+  'desktop-mac': 'mac', 'host-mac': 'mac',
+};
+
+/** Registration uses the ordinary owner-authorized repository API. Adoption
+ * remains held until the old launcher has been deliberately retired and every
+ * original owner is positively idle. Each new API generation restores custody
+ * from the committed receipt without replacing newer runs or gates.
+ */
+async function reconcileLegacyAdoption(service: Service): Promise<void> {
+  if (stopped || adoptionReady || !custody || getLocalSessionDeviceId() !== '6274c588cc041450') return;
+  const fence = custody;
+  const repositories = (await service.listRepositories()).repositories.filter(
+    value => value.branch === 'master' && isOriginalRepository(value.repositoryUrl)
+  );
+  if (repositories.length !== 1 || stopped) return;
+  const repository = repositories[0];
+  if (await service.getLegacyAdoptionReceipt(repository.id)) {
+    await fence.restoreAdoption(service, { repositoryId: repository.id });
+    adoptionReady = true;
+    return;
+  }
+  if (!repository.admissionHold)
+    await service.setAdmissionHold(repository.id, 'Waiting for verified adoption of original queues, gates and history');
+  const prepared = fence.prepareAdoption();
+  const configuration = prepared.configuration as { targets: {
+    id: string; package: string; stages: string[];
+  }[] };
+  const registered = (await service.listPipelines()).pipelines.filter(value => value.repositoryId === repository.id);
+  const bindings: Parameters<Service['getLegacyAdoptionDefinitions']>[1] = {};
+  for (const pipeline of registered) {
+    bindings[pipeline.id] = configuration.targets.filter(target => target.package === pipeline.packagePath).map(target => {
+      const branch = originalTargetBranches[target.id];
+      if (branch === undefined) throw Error('Original target branch has no reviewed migration binding');
+      return { targetId: target.id, branch };
+    });
+  }
+  const definitions = await service.getLegacyAdoptionDefinitions(repository.id, bindings);
+  const expectedPackages = new Set([
+    'packages/public-api', 'packages/web-app', 'packages/model-proxy-service',
+    'packages/mobile-app', 'packages/desktop-app', 'packages/host-app',
+  ]);
+  if (definitions.length !== expectedPackages.size ||
+      definitions.some(value => !expectedPackages.delete(value.packagePath)) || expectedPackages.size)
+    throw Error('All six original package pipeline definitions are required for adoption');
+  for (const definition of definitions) {
+    bindings[definition.id] = configuration.targets.filter(target => target.package === definition.packagePath).map(target => {
+      const branch = originalTargetBranches[target.id];
+      if (branch === undefined) throw Error('Original target branch has no reviewed migration binding');
+      const gateStages: Record<string, string> = {};
+      const available = new Set(['build', ...target.stages]);
+      for (const node of definition.nodes.filter(value => value.branch === branch)) {
+        // Dependency installation was part of the original build gate.
+        const stage = node.command === 'pipeline:install' ? 'build' :
+          node.workflow ? node.key.split('/').at(-1)! : node.stageId;
+        if (available.has(stage)) gateStages[node.key] = stage;
+      }
+      return { targetId: target.id, branch, gateStages };
+    });
+  }
+  if (stopped) return;
+  await fence.commitAdoption(service, { repositoryId: repository.id, legacyTargetsByPipeline: bindings });
+  adoptionReady = true;
+}
+
+function scheduleLegacyAdoption(): void {
+  if (stopped || adopting || adoptionRetry || adoptionReady || getLocalSessionDeviceId() !== '6274c588cc041450') return;
+  const service = runtime;
+  if (!service) return;
+  adopting = reconcileLegacyAdoption(service).catch(() => {
+    // The durable pipeline wait reason remains visible. Waiting for positive
+    // legacy custody must never stop unrelated packages or the API.
+  }).finally(() => {
+    adopting = undefined;
+    if (!stopped && !adoptionReady) {
+      adoptionRetry = setTimeout(() => {
+        adoptionRetry = undefined;
+        scheduleLegacyAdoption();
+      }, 30000);
+      adoptionRetry.unref();
+    }
+  });
+}
 
 /** The API runtime, rather than a viewer request, owns one durable scheduler.
  * Existing native package work retains custody until deliberate migration.
@@ -16,12 +108,29 @@ let startRetry: ReturnType<typeof setTimeout> | undefined;
 export function getDevicePipelineRuntime(): Service {
   if (closing || stopped) throw new Error('Pipeline runtime is shutting down');
   if (runtime) return runtime;
-  const fence = createLegacyPipelineCustody({ deviceId: getLocalSessionDeviceId() });
+  const evidence = createLegacyPipelineRemoteEvidenceReader();
+  const fence = createLegacyPipelineCustody({
+    deviceId: getLocalSessionDeviceId(),
+    readRemoteEvidence: input => evidence.read(input),
+  });
   let agent: ReturnType<typeof createDevicePipelineAgentAdapter> | undefined;
   const agentRuntime = () => agent ??= createDevicePipelineAgentAdapter();
   runtime = createDevicePipelineService({
     admissionPolicy: pipeline => fence.policy(pipeline),
+    executionAdapter: createNativePipelineExecutionAdapter(),
+    legacyLogReader: reference => evidence.readLog(reference, fence.inspect().config),
+    externalAdmissionPolicy: async context => {
+      await revalidateNativePipelineAuthorization(context.authorization);
+      if (isOriginalRepository(context.authorization.repositoryUrl))
+        return { allowed: false, reason: 'Original native work is waiting for its certified physical-host controller handoff' };
+      return { allowed: true, close: () => {}, revalidate: async () => {
+        const grant = await runtime!.getNativeAuthorization(context.authorization.id);
+        await revalidateNativePipelineAuthorization(grant);
+        return !isOriginalRepository(grant.repositoryUrl);
+      }};
+    },
     nodeEnvironment: ({ pipeline, run, node }) => fence.nativeEnvironment({
+      id: pipeline.id, repositoryId: pipeline.repositoryId,
       repositoryUrl: pipeline.repositoryUrl, packagePath: run.packagePath,
       sourceCommit: run.sourceCommit, node,
     }),
@@ -40,6 +149,7 @@ export function startDevicePipelineRuntime(): void {
   stopped = false;
   try {
     getDevicePipelineRuntime().start();
+    scheduleLegacyAdoption();
   } catch {
     // A previous API generation may still hold the durable scheduler lease.
     // Its pipeline ownership must not prevent the rest of the API from starting.
@@ -57,15 +167,19 @@ export async function closeDevicePipelineRuntime(): Promise<void> {
   stopped = true;
   clearTimeout(startRetry);
   startRetry = undefined;
+  clearTimeout(adoptionRetry);
+  adoptionRetry = undefined;
   const service = runtime;
   const owner = custody;
   closing = (async () => {
     try {
+      await adopting;
       if (service) await service.close();
     } finally {
       owner?.close();
       runtime = undefined;
       custody = undefined;
+      adoptionReady = false;
     }
   })();
   try { await closing; } finally { closing = undefined; }

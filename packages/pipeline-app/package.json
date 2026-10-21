@@ -11,12 +11,14 @@
     "workspaces",
     "scripts",
     "dist",
-    "src/device-pipeline-service.cjs",
-    "src/device-pipeline-service.d.cts",
-    "src/device-pipeline-command.cjs",
+    "src/device-pipeline-*.cjs",
+    "src/device-pipeline-*.d.cts",
+    "src/legacy-pipeline-*.cjs",
+    "src/legacy-pipeline-*.d.cts",
     "src/pipeline-config.cjs",
-    "src/legacy-pipeline-custody.cjs",
-    "src/legacy-pipeline-custody.d.cts"
+    "src/pipeline-config.d.cts",
+    "src/package-cd-report.cjs",
+    "src/package-cd-report.d.cts"
   ],
   "scripts": {
     "build:managed-workspaces": "node scripts/workspaces.cjs build",
@@ -100,6 +102,11 @@
       "types": "./src/legacy-pipeline-custody.d.cts",
       "import": "./src/legacy-pipeline-custody.cjs",
       "require": "./src/legacy-pipeline-custody.cjs"
+    },
+    "./legacy-remote-evidence": {
+      "types": "./src/legacy-pipeline-remote-evidence.d.cts",
+      "import": "./src/legacy-pipeline-remote-evidence.cjs",
+      "require": "./src/legacy-pipeline-remote-evidence.cjs"
     }
   },
   "dependencies": {
