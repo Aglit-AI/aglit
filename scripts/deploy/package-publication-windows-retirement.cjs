@@ -72,7 +72,7 @@ function complete(token,record,expectedOperation,published){
  const proofs=[];const evidenceJson=leaf=>{const file=path.join(p.workspace,leaf),proof=heldJson(file);proofs.push({file,proof});return proof;};
  const input=evidenceJson('publication-input.json'),i=input.value;closed(i,inputSchema.required);
  need(i.kind==='aglit-native-package-publication-v1'&&i.operationId===record.id&&i.sourceRoot===ROOT&&i.directory===p.output&&i.package===record.packageName&&i.platform==='win'&&i.source===record.requestedSource&&i.version===record.releaseVersion&&i.channel===s.role.channel&&i.stageEvidence===p.evidence);
- const receipt=parseReceipt(i.receipt);need(files.hash(json(receipt))===i.receiptSha256&&receipt.package===i.package&&receipt.platform==='win'&&receipt.sourceCommit===i.source&&receipt.version===i.version&&receipt.signingPolicy===s.role.signingPolicy);
+ const receipt=parseReceipt(i.receipt);need(files.hash(json(receipt))===i.receiptSha256&&receipt.package===i.package&&receipt.platform==='win'&&receipt.sourceCommit===i.source&&receipt.version===i.version&&(receipt.windowsSigningPolicy??'signed')===s.role.signingPolicy);
  const repository='Aglit-AI/'+i.package+'-release'+(i.channel==='canary'?'-canary':'');need(published.repository===repository&&published.url==='https://github.com/'+repository+'/releases/tag/v'+i.version);
  const authority=evidenceJson('publication-authority.json'),a=authority.value;closed(a,ownerSchema.required);closed(a.owner,['pid','birth']);
  const binding={packageName:i.package,channel:i.channel,platform:i.platform,source:i.source,version:i.version,receiptSha256:i.receiptSha256,operationId:i.operationId};
