@@ -40,6 +40,8 @@ function publicPipelineModules(packageDir) {
     [path.resolve(packageDir,'../../scripts/deploy/pipeline-original-host-capacity.cjs'),capacity],
     [path.join(root,'legacy-pipeline-remote-evidence.cjs'),unavailable +
       'module.exports={createLegacyPipelineRemoteEvidenceReader:()=>({read:unavailable,readLog:unavailable})};'],
+    [path.join(root,'original-windows-launch-context.cjs'),unavailable +
+      'module.exports={inspectOriginalWindowsTaskContext:unavailable,captureOriginalWindowsTaskContext:unavailable,readOriginalWindowsTaskContext:unavailable,assertOriginalWindowsLimitedHost:unavailable};'],
     [path.join(root,'original-agle-launch-context.cjs'),unavailable +
       'module.exports={inspectOriginalAgleLaunchContext:unavailable,captureOriginalAgleLaunchContext:unavailable,readOriginalAgleLaunchContext:unavailable,readOriginalAgleLaunchContextPolicy:()=>null,bindOriginalAgleLaunchContextPolicy:unavailable};'],
   ]);

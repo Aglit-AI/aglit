@@ -113,6 +113,7 @@ OWNED_SOURCE_PATHS = (
     'packages/types/src/social-links.ts',
     'packages/public-api/src/worker/team-access-catalog-shared.ts',
     'packages/pipeline-app/src/pipeline-controller-manifest.cjs',
+    'packages/pipeline-app/src/pipeline-controller-source.cjs',
 ) + public_renderer.SOURCE_PATHS + public_sdk.SOURCE_PATHS + public_dotnet.SOURCE_PATHS
 SDK_SOURCE_PATHS = ('packages/sdk/LICENSE', 'packages/sdk/package.json')
 
