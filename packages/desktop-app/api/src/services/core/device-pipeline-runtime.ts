@@ -1,7 +1,7 @@
 import path from 'node:path';
 import os from 'node:os';
 import type { createDevicePipelineService } from '@aglit-ai/pipeline-app/device-service';
-import { createLegacyPipelineCustody, isOriginalRepository, originalControllerSourceDirectory } from '@aglit-ai/pipeline-app/legacy-custody';
+import { createLegacyPipelineCustody, isOriginalRepository, originalControllerSourceDirectory, requiresPrivateSourceParent } from '@aglit-ai/pipeline-app/legacy-custody';
 import { getLocalSessionDeviceId } from '../chat/session-config-utils';
 import { createDevicePipelineAgentAdapter } from './device-pipeline-agent-adapter';
 import { createNativePipelineExecutionAdapter } from './native-pipeline-execution-adapter';
@@ -244,7 +244,7 @@ export function getDevicePipelineRuntime(): Service {
       const repositoryDirectory = originalControllerSourceDirectory();
       sourcePreparer ??= createControllerSourcePreparer({ repositoryDirectory, stateRoot });
       const candidate = await sourcePreparer.prepare(previousSourceCommit);
-      if (!privateParent) {
+      if (requiresPrivateSourceParent && !privateParent) {
         if (!(await qualifyNewAdmission()).allowed || stopped || closing)
           throw Error('Serving native parent required for private controller custody');
         const prepared = await loadPrivatePipelineParent(candidate, stateRoot, getLocalSessionDeviceId());

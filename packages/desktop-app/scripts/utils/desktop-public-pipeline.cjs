@@ -22,7 +22,7 @@ function publicPipelineModules(packageDir) {
       };
     }
     const {originalControllerSourceDirectory}=require('./pipeline-controller-source-owner.cjs');
-    module.exports={createLegacyPipelineCustody,isOriginalRepository,originalControllerSourceDirectory};
+    module.exports={createLegacyPipelineCustody,isOriginalRepository,originalControllerSourceDirectory,requiresPrivateSourceParent:true};
   `;
   const capacity = unavailable + `
     function inspect(config){
