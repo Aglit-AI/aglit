@@ -11,7 +11,7 @@ import { ChatHistoryService } from '../chat/chat-history-service';
 import { hasProviderInvocationOwnerForSession } from '../chat/chat-orchestrator-service';
 import { readTaskRunActivity } from '../task/task-run-activity';
 
-type PipelineAgentTask = { taskId: string; runId: string; sessionId?: string; status?: string; agentId?: string; workspaceId?: string; deviceId?: string };
+type PipelineAgentTask = { taskId: string; runId: string; sessionId?: string; status?: string; nativeStatus?: string; agentId?: string; workspaceId?: string; deviceId?: string };
 type PipelineAgentAdmission = {
   instruction: string; admissionKey: string; pipelineId: string; runId: string;
   commandId: string; sourceCommit: string; configRevision: string; cwd: string;
@@ -70,7 +70,7 @@ export function createDevicePipelineAgentAdapter(dependencies: DependencyContain
         priority: 'p2', resourceKey: `pipeline:${input.pipelineId}:${input.commandId}`,
       });
       return { taskId: task.id, runId: result.run.id,
-        ...(result.run.sessionId ? { sessionId: result.run.sessionId } : {}), status: result.run.state,
+        ...(result.run.sessionId ? { sessionId: result.run.sessionId } : {}), status: result.run.state,nativeStatus:result.run.state,
         agentId:owner.agentId,workspaceId:owner.workspaceId,deviceId };
     },
     async poll(reference: PipelineAgentTask) {
@@ -83,7 +83,7 @@ export function createDevicePipelineAgentAdapter(dependencies: DependencyContain
         return { status: 'interrupted', completedAt: new Date().toISOString(), error: 'Admitted agent task run is unavailable; workflow was not replayed' };
       }
       const task:PipelineAgentTask = { taskId: run.taskId, runId: run.id,
-        ...(run.sessionId ? { sessionId: run.sessionId } : {}), status: run.state,
+        ...(run.sessionId ? { sessionId: run.sessionId } : {}), status: run.state,nativeStatus:run.state,
         agentId:reference.agentId,workspaceId:reference.workspaceId,deviceId:reference.deviceId };
       let status:string=run.state;
       if(['succeeded','failed','cancelled'].includes(run.state)){

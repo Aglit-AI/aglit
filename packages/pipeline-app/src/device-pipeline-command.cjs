@@ -7,10 +7,21 @@ const crypto = require('node:crypto');
 const {nativePackageManager} = require('../../../scripts/deploy/native-package-manager.cjs');
 const storage = require('../scripts/package-cd-storage.cjs');
 const {commandLog} = require('../scripts/package-cd-command-log.cjs');
+const {buildCacheEnvironment} = require('../../../scripts/deploy/pipeline-build-cache.cjs');
 function atomic(file, value) {
   const temporary = file + '.' + crypto.randomUUID() + '.tmp';
   fs.writeFileSync(temporary, JSON.stringify(value), {mode:0o600});
   fs.renameSync(temporary, file);
+}
+function cacheDirectory(directory){
+  for(let current=directory;;current=path.dirname(current)){
+    try{const entry=fs.lstatSync(current);if(!entry.isDirectory()||entry.isSymbolicLink())throw Error('Unsafe pipeline compiler cache path');}
+    catch(error){if(error.code!=='ENOENT')throw error;}
+    if(current===path.parse(current).root)break;
+  }
+  fs.mkdirSync(directory,{recursive:true,mode:0o700});
+  const entry=fs.lstatSync(directory);
+  if(typeof process.getuid==='function'&&(entry.uid!==process.getuid()||entry.mode&0o077))throw Error('Private pipeline compiler cache custody required');
 }
 async function supervise(file) {
   const plan = JSON.parse(fs.readFileSync(file, 'utf8'));
@@ -20,10 +31,17 @@ async function supervise(file) {
   atomic(plan.receiptPath, receipt);
   const inherited={...process.env};
   for(const key of ['AGLIT_PACKAGE_CD_SOURCE_COMMIT','AGLIT_PACKAGE_CD_STATE_DIRECTORY','AGLIT_PACKAGE_CD_NATIVE_BUILD_INPUT'])delete inherited[key];
-  const environment={...inherited,...plan.nativeEnvironment, AGLIT_PIPELINE_RUN_ID:plan.runId,
+  const toolCache=path.join(plan.cacheDirectory,'tool-cache'),outputs=path.join(plan.cacheDirectory,'outputs');
+  cacheDirectory(outputs);
+  const compilerEnvironment=buildCacheEnvironment(toolCache,plan.buildDirectory,outputs);
+  const runtimeCache=path.join(toolCache,'runtime-v1',`${process.platform}-${process.arch}-node${process.versions.node.split('.')[0]}`);
+  for(const name of ['nx','nx-workspace','node'])cacheDirectory(path.join(runtimeCache,name));
+  const environment={...inherited,...plan.nativeEnvironment,...compilerEnvironment, AGLIT_PIPELINE_RUN_ID:plan.runId,
     AGLIT_PIPELINE_SOURCE_COMMIT:plan.sourceCommit, AGLIT_PIPELINE_CONFIG_REVISION:plan.configRevision,
     AGLIT_PIPELINE_CACHE_DIRECTORY:plan.cacheDirectory, NX_DAEMON:'false',
-    npm_config_store_dir:path.join(plan.cacheDirectory,'pnpm-store')};
+    npm_config_store_dir:path.join(plan.cacheDirectory,'pnpm-store'),
+    NX_CACHE_DIRECTORY:path.join(runtimeCache,'nx'),NX_WORKSPACE_DATA_DIRECTORY:path.join(runtimeCache,'nx-workspace'),
+    NODE_COMPILE_CACHE:path.join(runtimeCache,'node'),NX_SKIP_NX_CACHE:'false'};
   let flush;
   const logger=commandLog({environment,onChange:()=>{
     if(!flush){flush=setTimeout(()=>{flush=undefined;atomic(plan.logPath,logger.snapshot());},250);flush.unref();}
