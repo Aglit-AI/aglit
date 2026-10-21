@@ -21,7 +21,7 @@ import { shouldLogInfo } from '../core/info-logging';
 import { buildDeterministicDeviceApiOrigin } from './remote-access/device-registry';
 import managedDevices from '../../../pipeline-app/data/managed-device-registry.json';
 import { normalizeManagedDeviceRegistry } from './managed-device-registry-types';
-import { deviceHostedSiteHost } from '../../../types/src/private-sites';
+import { deviceHostedSiteHost } from '@aglit-ai/types';
 import { PRIVATE_SITES } from './sites-catalog';
 
 // Import Cloudflare Workers types
