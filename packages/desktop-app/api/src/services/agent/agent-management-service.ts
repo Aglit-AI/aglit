@@ -9751,7 +9751,7 @@ export class AgentManagementService {
         persistedResponse?.status === 'pending_approval' ||
         responseMetaResult?.status === 'pending_approval' ||
         responseMeta?.approvalStatus === 'pending';
-      if (pendingApprovalPersisted) {
+      if (pendingApprovalPersisted && !(retainsPendingInteraction && pendingInteraction.pausedType === 'manual')) {
         const metadataRecord = mergedMetadata as Record<string, unknown>;
         const presentationRecord =
           metadataRecord.presentation && typeof metadataRecord.presentation === 'object'
