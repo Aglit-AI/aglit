@@ -93,6 +93,26 @@ components:
         to widen the terminal profile.
 
   schemas:
+    RemotePipelineDeviceCatalog:
+      type: object
+      additionalProperties: false
+      required: [authenticatedEmail, transport, devices]
+      properties:
+        authenticatedEmail: { type: string }
+        transport: { const: device-encrypted }
+        devices:
+          type: array
+          items:
+            type: object
+            additionalProperties: false
+            required: [deviceId, name, enabled, apiPath]
+            properties:
+              deviceId: { type: string }
+              name: { type: string }
+              platform: { type: string }
+              lastSeen: { type: string }
+              enabled: { type: boolean }
+              apiPath: { type: string }
     DevicePipelineRepository:
       type: object
       required: [id, repositoryUrl, branch, pipelineIds, configurationErrors]
@@ -119,6 +139,14 @@ components:
         status: { type: string }
         activeRunId: { type: string }
         pendingSourceCommit: { type: string }
+        repositoryUrl: { type: string }
+        branch: { type: string }
+        packageName: { type: string }
+        currentRun: { $ref: '#/components/schemas/DevicePipelineRun' }
+        currentRunUnavailable: { type: boolean }
+        configurationError: { type: string }
+        lastError: { type: string }
+        waitReason: { type: string }
         config: { type: object, additionalProperties: true }
     DevicePipelineCatalog:
       type: object

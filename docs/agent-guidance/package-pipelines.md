@@ -62,3 +62,26 @@ The launcher originally installed at controller-entry/b6bc9c14f91f0246f826a80133
 Acceptance requires device-authorized New Pipeline registration using the existing encrypted Remote Access transport, the rendered sequence/parallel/workflow UI and working logs, config adoption without altering an active run, native Windows routing on the original host, and migration of the six existing pipelines under Agle. Mobile acceptance uses real native command/store outcomes; unavailable reviewer text remains unavailable. Preserve historical GitHub Actions logs while removing current authored runtime references.
 
 At initial implementation review, live native Public API, Desktop and Host workers were present on Agle. No service/launcher changes had been made by this migration. Host/Desktop release completion remains excluded; preserving their work does not.
+
+## Remote viewing and registration
+
+The New Pipeline dialog selects an authorized employee device and a Git repository URL (SSH preferred), with an optional tracked branch. The device uses its existing SSH identity and host verification; the browser does not collect Git credentials.
+
+The dedicated `GET /remote-access/api/pipelines` aggregate endpoint returns only freshly authorized device destinations and the authenticated account. The browser uses the shared scoped Remote Access transport to authenticate each destination, verify its enrolled identity, and decrypt its pipeline catalog. Supplying `deviceId` routes the protected encrypted catalog read to that exact device. Runtime definitions, run records, agent references, and terminal logs never become Worker-readable plaintext. Offline and unreadable devices remain explicitly unavailable.
+
+The consolidated device middleware separately mints a pipeline management capability from the authenticated human and the device's canonical key-bound owner. Device viewing permission alone cannot register repositories, request new runs, or change deployment authority. Legacy Aglit release APIs retain their existing operator policy.
+
+Current pipeline snapshots carry a bounded latest-run projection; history loads only when opened. An active run renders its frozen config rather than a newer config waiting for admission. Account changes and revoked device access invalidate the aggregate's device/run/attempt ownership caches. The shared browser transport keeps account/device identity pins and session repair behavior identical to the other remote surfaces.
+
+```mermaid
+sequenceDiagram
+  participant Viewer as Pipeline browser
+  participant Worker as Authorized remote boundary
+  participant Device as Selected employee runtime
+  Viewer->>Worker: List authorized pipeline destinations
+  Worker-->>Viewer: Account and accessible device catalog
+  Viewer->>Device: Verified signed encrypted scoped request through Worker
+  Device->>Device: Admit device scope and separate owner management capability
+  Device-->>Viewer: Encrypted definitions, runs and logs
+  Viewer->>Viewer: Decrypt and render existing pipeline UI
+```

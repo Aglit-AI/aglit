@@ -27,10 +27,10 @@ export type ScopedRemoteTransportDependencies = {
   getRemoteUserEmail(): string | null;
   getRemotePublicApiAuthHeaders(): Record<string, string>;
   getScopeEpoch(): number;
-  rememberWarmChatRead: typeof import('../utils/warmChatRead').rememberWarmChatRead;
-  warmChatReadInvalidation: typeof import('../utils/warmChatRead').warmChatReadInvalidation;
-  clearWarmChatReads: typeof import('../utils/warmChatRead').clearWarmChatReads;
-  revokeWarmChatRead: typeof import('../utils/warmChatRead').revokeWarmChatRead;
+  rememberWarmChatRead(account: string, device: string, conversation: SessionConversation, current: () => boolean): void;
+  warmChatReadInvalidation(account: string | null, device?: string | null, session?: string | null): string;
+  clearWarmChatReads(): void;
+  revokeWarmChatRead(account: string | null, device: string, session: string): void;
 };
 
 /** The existing verified E2E transport, shared by desktop and standalone device tools.

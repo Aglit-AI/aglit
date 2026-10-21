@@ -20,9 +20,15 @@ const transport = createScopedRemoteTransport({
   getRemotePublicApiAuthHeaders: () => ({ ...(csrf() ? { 'X-Aglit-CSRF': decodeURIComponent(csrf()!) } : {}) }),
   getScopeEpoch: () => epoch,
   // Standalone pipelines do not hydrate chats or maintain a chat warm-read cache.
-  rememberWarmChatRead: () => undefined, warmChatReadInvalidation: () => 0,
+  rememberWarmChatRead: () => undefined, warmChatReadInvalidation: () => '0',
   clearWarmChatReads: () => undefined, revokeWarmChatRead: () => undefined,
 });
+function forgetDevice(deviceId: string) {
+  for (const [key, value] of owners) if (value.device.deviceId === deviceId) { owners.delete(key); views.delete(key); }
+  for (const [key, value] of runs) if (value.device.deviceId === deviceId) runs.delete(key);
+  for (const [key, value] of attempts) if (value.device.deviceId === deviceId) attempts.delete(key);
+  window.dispatchEvent(new CustomEvent('aglit:pipeline-access-revoked', { detail: { deviceId } }));
+}
 async function discover(): Promise<Catalog> {
   const response = await fetch('/remote-access/api/pipelines', {
     credentials: 'same-origin', cache: 'no-store', signal: AbortSignal.timeout(15000),
@@ -39,11 +45,39 @@ async function discover(): Promise<Catalog> {
 function path(device: Device, suffix = '') {
   return '/remote-access/api/pipelines' + suffix + '?deviceId=' + encodeURIComponent(device.deviceId);
 }
-const read = <T,>(device: Device, suffix = '', query = '') =>
-  transport.requestScopedRemoteJson<T>({ deviceId: device.deviceId }, path(device, suffix) + query, 'GET', undefined, { timeoutMs: 30000 });
+async function read<T>(device: Device, suffix = '', query = ''): Promise<T> {
+  try {
+    return await transport.requestScopedRemoteJson<T>({ deviceId: device.deviceId }, path(device, suffix) + query, 'GET', undefined, { timeoutMs: 30000 });
+  } catch (error) {
+    if ((error as { status?: number })?.status === 403) forgetDevice(device.deviceId);
+    throw error;
+  }
+}
 const write = <T,>(device: Device, suffix: string, body: unknown) =>
   transport.requestScopedRemoteJson<T>({ deviceId: device.deviceId }, path(device, suffix), 'POST', body, { timeoutMs: 120000 });
 const id = (device: Device, pipeline: Json) => 'device:' + device.deviceId + ':' + pipeline.id;
+function metadata(config: Json, pipeline: Json) {
+  const values: Json[] = [];
+  const visit = (entries: Json[], scope = '') => {
+    for (const entry of entries) {
+      if (entry.parallel) for (const [branch, children] of Object.entries(entry.parallel))
+        visit(children as Json[], scope ? scope + '/' + branch : branch);
+      else if (entry.url || entry.text) values.push({
+        stageId: (scope ? scope + '/' : '') + entry.id, label: entry.url ? 'Deployment' : 'Details',
+        text: entry.text || entry.url, ...(entry.url ? { url: entry.url } : {}),
+      });
+    }
+  };
+  visit(config.stages);
+  if (pipeline.repositoryUrl) {
+    const value: Json = { stageId: 'source', label: 'Repository', text: pipeline.repositoryUrl };
+    if (/^https:\/\//.test(pipeline.repositoryUrl)) value.url = pipeline.repositoryUrl.replace(/\.git$/, '');
+    else if (/^git@github\.com:/.test(pipeline.repositoryUrl))
+      value.url = pipeline.repositoryUrl.replace(/^git@github\.com:/, 'https://github.com/').replace(/\.git$/, '');
+    values.unshift(value);
+  }
+  return values;
+}
 const state = (value: string) => value === 'failed' ? 'blocked' : value === 'interrupted' ? 'unknown' : value === 'pending' ? 'queued' : value === 'skipped' ? 'cancelled' : value;
 function project(device: Device, pipeline: Json, run?: Json) {
   const config = run?.config || pipeline.config;
@@ -51,7 +85,7 @@ function project(device: Device, pipeline: Json, run?: Json) {
   const steps = nodes.map((node: Json) => ({ id: node.key, name: node.name,
     ...(node.agent ? { agent: node.agent } : { script: node.command }) }));
   const stages = nodes.filter((node: Json) => !node.workflow).map((node: Json) => ({
-    id: node.key, name: node.name, branch: node.branch, needs: node.needs,
+    id: node.key, name: node.name, branch: node.branch,
     command: steps.find((step: Json) => step.id === node.key),
     workflows: nodes.filter((child: Json) => child.workflow && child.stageId === node.stageId && child.branch === node.branch)
       .map((child: Json) => steps.find((step: Json) => step.id === child.key)),
@@ -70,7 +104,7 @@ function project(device: Device, pipeline: Json, run?: Json) {
   if (run) runs.set(run.id, { device, pipeline, run });
   return { run: frozen, steps, stages, attempts: savedAttempts, attemptsTruncated: false,
     config: { file: pipeline.configPath, sourceCommit: run?.sourceCommit || pipeline.sourceCommit,
-      sha256: run?.configRevision || pipeline.configRevision, branch: '' } };
+      sha256: run?.configRevision || pipeline.configRevision, branch: pipeline.branch || '' } };
 }
 async function legacy(name: string, query = ''): Promise<Json | null> {
   const route = host.pipelineRoutes[name];
@@ -84,38 +118,49 @@ async function legacy(name: string, query = ''): Promise<Json | null> {
 async function aggregate() {
   const current = await discover();
   const authorized = new Set(current.devices.map(device => device.deviceId));
-  for (const [key, value] of owners) if (!authorized.has(value.device.deviceId)) { owners.delete(key); views.delete(key); }
+  for (const value of owners.values()) if (!authorized.has(value.device.deviceId)) forgetDevice(value.device.deviceId);
   const failures: string[] = [];
-  const queue = [...current.devices];
+  const queue = [...current.devices], deadline = Date.now() + 20000;
   await Promise.all(Array.from({ length: Math.min(3, queue.length) }, async () => {
     while (queue.length) {
       const device = queue.shift()!;
+      if (Date.now() >= deadline) {
+        failures.push(device.name + ': Not checked within this refresh budget.');
+        for (const [key, owner] of owners) if (owner.device.deviceId === device.deviceId) {
+          const previous = views.get(key); if (previous) views.set(key, { ...previous, available: false, status: 'unknown', reportedAt: null });
+        }
+        continue;
+      }
       try {
         const result = await read<Json>(device);
         if (result.deviceId !== device.deviceId || !Array.isArray(result.pipelines)) throw Error('Pipeline device identity mismatch.');
         const present = new Set<string>();
         for (const pipeline of result.pipelines) {
           const key = id(device, pipeline); present.add(key); owners.set(key, { device, pipeline });
-          const history = await read<Json>(device, '/' + encodeURIComponent(pipeline.id) + '/runs');
-          const latest = history.runs?.[0];
+          const latest = pipeline.currentRun;
           const projected = project(device, pipeline, latest);
           views.set(key, { definition: { id: key, name: pipeline.name, description: device.name + ' · ' + pipeline.packagePath,
-            packageName: pipeline.packagePath, steps: projected.steps, stages: projected.stages, layout: pipeline.config.stages,
-            targetMetadata: [] }, runnerId: device.deviceId, targetId: pipeline.id,
-            reportKey: 'device-pipeline:' + device.deviceId, status: projected.run?.status || 'queued',
-            available: true, reportedAt: new Date().toISOString(), intervalSeconds: 15,
+            packageName: pipeline.packagePath, steps: projected.steps, stages: projected.stages, layout: (latest?.config || pipeline.config).stages,
+            targetMetadata: metadata(latest?.config || pipeline.config, pipeline) }, runnerId: device.deviceId, targetId: pipeline.id,
+            reportKey: 'device-pipeline:' + device.deviceId, status: pipeline.currentRunUnavailable ? 'unknown' : projected.run?.status || 'queued',
+            available: !pipeline.currentRunUnavailable, reportedAt: pipeline.currentRunUnavailable ? null : new Date().toISOString(), intervalSeconds: 15,
             run: projected.run, attempts: projected.attempts, attemptsTruncated: false,
             controlMode: 'configuration', target: null, gates: [], recoveries: [], builds: [] });
         }
         for (const [key, owner] of owners) if (owner.device.deviceId === device.deviceId && !present.has(key)) { owners.delete(key); views.delete(key); }
       } catch (error) {
         failures.push(device.name + ': ' + (error instanceof Error ? error.message : 'Unavailable'));
+        if ((error as { status?: number })?.status === 403) { forgetDevice(device.deviceId); continue; }
         for (const [key, owner] of owners) if (owner.device.deviceId === device.deviceId) {
-          const previous = views.get(key); if (previous) views.set(key, { ...previous, available: false });
+          const previous = views.get(key); if (previous) views.set(key, { ...previous, available: false, status: 'unknown', reportedAt: null });
         }
       }
     }
   }));
+  for (const [key, value] of runs) if (!owners.has(id(value.device, value.pipeline))) runs.delete(key);
+  for (const [key, value] of attempts) if (!owners.has(id(value.device, value.pipeline))) attempts.delete(key);
+  while (runs.size > 256) runs.delete(runs.keys().next().value!);
+  while (attempts.size > 2048) attempts.delete(attempts.keys().next().value!);
   const status = document.getElementById('pipeline-device-status');
   if (status) status.textContent = failures.join(' · ');
   let prior: Json | null = null;
@@ -140,7 +185,7 @@ async function api(name: string, _body?: unknown, query = '', parameters: Record
     const history = await read<Json>(owner.device, '/' + encodeURIComponent(owner.pipeline.id) + '/runs',
       selection.get('cursor') ? '&before=' + encodeURIComponent(selection.get('cursor')!) : '');
     return { handled: true, value: { pipelineId: id(owner.device, owner.pipeline),
-      runs: history.runs.map((run: Json) => project(owner.device, owner.pipeline, run).run), nextCursor: history.nextCursor || null } };
+      runs: history.runs.map((run: Json) => project(owner.device, owner.pipeline, run).run), nextCursor: history.hasMore ? history.nextCursor || null : null } };
   }
   const saved = runs.get(parameters.runId);
   if ((name === 'run' || name === 'logs') && saved) {
@@ -150,10 +195,10 @@ async function api(name: string, _body?: unknown, query = '', parameters: Record
     }
     const attempt = attempts.get(parameters.attemptId);
     if (!attempt || attempt.run.id !== parameters.runId) throw Error('Attempt owner could not be confirmed.');
-    const log = await transport.requestScopedRemoteJson<Json>({ deviceId: saved.device.deviceId },
-      path(saved.device, '/' + encodeURIComponent(saved.pipeline.id) + '/runs/' + encodeURIComponent(parameters.runId) +
-        '/commands/' + encodeURIComponent(attempt.command.key) + '/logs') + '&attemptId=' + encodeURIComponent(parameters.attemptId),
-      'GET', undefined, { timeoutMs: 30000 });
+    const log = await read<Json>(saved.device,
+      '/' + encodeURIComponent(saved.pipeline.id) + '/runs/' + encodeURIComponent(parameters.runId) +
+        '/commands/' + encodeURIComponent(attempt.command.key) + '/logs',
+      '&attemptId=' + encodeURIComponent(parameters.attemptId));
     const after = Number(selection.get('after') || 0);
     const chunks = (log.chunks || []).filter((chunk: Json) => chunk.sequence > after).slice(0, 256);
     const complete = Boolean(log.complete);
