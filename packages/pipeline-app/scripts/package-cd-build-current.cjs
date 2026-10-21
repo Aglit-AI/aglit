@@ -131,6 +131,20 @@ function createBuildJournal(stateDirectory, readOnly = false) {
   };
   return {
     get: record,
+    generatedInputPredecessor(targetId, requestId) {
+      const selected=record(targetId);
+      if(!selected || selected.request_id!==requestId || selected.status!=='preparing')throw Error('Original preparing generated-input owner required');
+      const row=database.prepare("SELECT record_bytes FROM attempt_events WHERE target_id=? AND kind='closed-command-successor' ORDER BY sequence DESC LIMIT 1").get(targetId);
+      if(!row)return undefined;
+      const event=JSON.parse(row.record_bytes);
+      if(event.successorRequestId!==requestId)return undefined;
+      const previous=event.record, request=parsePackageCdBuildRequest(previous?.request_bytes);
+      const original=generation?.get(previous?.request_id);
+      if(event.kind!=='new-desired-source-after-closed-command-v1' || !request || request.targetId!==targetId ||
+          previous.target_id!==targetId || previous.request_id!==request.requestId || !['active','completed','superseded'].includes(previous.status) ||
+          !original || original.target_id!==targetId || original.source_commit!==event.executionSource || !/^[a-f0-9]{40}$/.test(event.executionSource||''))throw Error('Original previous generated-input capture unavailable');
+      return {request,sourceCommit:event.executionSource,recordSha256:digest(Buffer.from(JSON.stringify(previous))),eventSha256:digest(Buffer.from(row.record_bytes))};
+    },
     claim(request, signature, bytes, files, failure) {
       return transaction(()=>{
         database.prepare('INSERT INTO attempts VALUES (?, ?, ?, ?, ?, ?, ?, ?, NULL)').run(request.targetId,request.requestId,JSON.stringify(request),signature,digest(bytes),files,JSON.stringify(failure),'preparing');
@@ -304,8 +318,14 @@ async function prepareClaimedBuild({config,target,request,journal,bytes,files,ob
     const helper = path.resolve(__dirname,'../../../scripts/dev/create-task-worktree.py');
     const args = [helper,attempt.directory,'--repo',repository.directory,'--branch','codex/package-cd-'+target.id+'-'+request.requestId,'--base',executionSource];
     for (const include of includes(repository.directory,executionSource,target)) args.push('--include',include);
+    const donor=previousGeneratedInputCapture(config,target,request,journal,repository);
+    if(donor)args.push('--generated-input-donor-root',donor.root,'--generated-input-donor-source',donor.sourceCommit,'--generated-input-donor-record',donor.recordSha256);
+    const reuseFile=path.join(attempt.root,'generated-input-reuse.json');
+    args.push('--generated-input-reuse-result',reuseFile);
     await storage.run('/usr/bin/python3',args,{cwd:repository.directory,stdio:'ignore',shell:false},capacity,assertClaim);
     assertClaim();
+    if(donor && journal.generatedInputPredecessor(target.id,request.requestId)?.eventSha256!==donor.eventSha256)throw Error('Original previous capture journal changed');
+    generatedInputReuseResult(reuseFile,attempt.directory,executionSource,donor);
     if (git(attempt.directory,['rev-parse','HEAD']) !== executionSource || digest(originalBytes(config,target)) !== digest(bytes) || retainedFiles(target) !== files || git(target.directory,['rev-parse','HEAD']) !== request.sourceCommit || readState().sha !== request.sourceCommit) throw Error('Original occurrence changed during source preparation');
     writeExclusive(attempt.stateFile,{});
     journal.finish(target.id,'active',undefined,request.requestId);
@@ -313,6 +333,32 @@ async function prepareClaimedBuild({config,target,request,journal,bytes,files,ob
     journal.finish(target.id,'blocked',error.nativeClosureUnconfirmed ? 'interrupted' : error.buildReason === 'source-changed' ? 'source-changed' : 'preparation-failed',request.requestId);
     if(error.nativeClosureUnconfirmed)throw error;
   }
+}
+function previousGeneratedInputCapture(config,target,request,journal,repository) {
+  const original=journal.generatedInputPredecessor(target.id,request.requestId);
+  if(!original)return undefined;
+  const previous=paths(config,target,original.request);
+  try {
+    privateDirectory(previous.root);ownedRepository(previous.directory);
+    const local=args=>execFileSync('git',['--no-optional-locks','-c','core.fsmonitor=false','-c','diff.autoRefreshIndex=false','-C',previous.directory,...args],
+      {encoding:'utf8',timeout:10000,maxBuffer:1024*1024,stdio:['ignore','pipe','pipe'],env:{...process.env,GIT_OPTIONAL_LOCKS:'0',GIT_NO_LAZY_FETCH:'1',GIT_NO_REPLACE_OBJECTS:'1',GIT_TERMINAL_PROMPT:'0'}}).trim();
+    if(local(['rev-parse','--show-toplevel'])!==previous.directory || local(['rev-parse','--path-format=absolute','--git-common-dir'])!==path.join(repository.directory,'.git') ||
+        local(['rev-parse','HEAD'])!==original.sourceCommit || local(['status','--porcelain','--untracked-files=no']))return undefined;
+    return {...original,root:previous.directory};
+  } catch { return undefined; } // Optional donor admission never changes the product build contract.
+}
+function generatedInputReuseResult(file,destination,base,donor) {
+  const value=JSON.parse(privateStateBytes(file)), keys=['kind','version','destination','base','sharedFiles','sharedLogicalBytes','skippedFiles','previousCaptureSharedFiles','previousCaptureSharedLogicalBytes','previousCapture','nativeCloningAvailable'];
+  if(!value||Object.keys(value).sort().join(',')!==keys.sort().join(',')||value.kind!=='aglit-task-worktree-generated-input-reuse-v1'||value.version!==1||value.destination!==destination||value.base!==base||typeof value.nativeCloningAvailable!=='boolean')throw Error('Original generated-input result required');
+  for(const key of ['sharedFiles','skippedFiles','previousCaptureSharedFiles'])if(!Number.isSafeInteger(value[key])||value[key]<0||value[key]>21)throw Error('Bounded generated-input result required');
+  for(const key of ['sharedLogicalBytes','previousCaptureSharedLogicalBytes'])if(!Number.isSafeInteger(value[key])||value[key]<0||value[key]>21*100*1024**2)throw Error('Bounded generated-input bytes required');
+  if(value.previousCaptureSharedFiles>value.sharedFiles||value.previousCaptureSharedLogicalBytes>value.sharedLogicalBytes||value.sharedFiles+value.skippedFiles>21)throw Error('Generated-input counters differ');
+  if((value.sharedFiles===0)!==(value.sharedLogicalBytes===0)||(value.previousCaptureSharedFiles===0)!==(value.previousCaptureSharedLogicalBytes===0)||
+      !value.nativeCloningAvailable&&(value.sharedFiles||value.sharedLogicalBytes))throw Error('Generated-input native allocation counters differ');
+  const previous=value.previousCapture;
+  if(donor ? !previous || Object.keys(previous).sort().join(',')!=='admitted,recordSha256,root,sourceCommit'||previous.root!==donor.root||previous.sourceCommit!==donor.sourceCommit||previous.recordSha256!==donor.recordSha256||typeof previous.admitted!=='boolean' : previous!==null)throw Error('Original generated-input donor differs');
+  if((!previous?.admitted || !value.nativeCloningAvailable) && (value.previousCaptureSharedFiles||value.previousCaptureSharedLogicalBytes))throw Error('Unadmitted previous input sharing');
+  return value;
 }
 /** A newer affected integrated source is a NEW occurrence, never Retry or
  * success of a failed command. The caller supplies fresh gates, capacity,

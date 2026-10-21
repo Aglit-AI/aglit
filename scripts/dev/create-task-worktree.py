@@ -45,9 +45,11 @@ def write_failure_diagnostic(file, error, started):
         finally: os.close(directory)
 
 
-def reuse_fresh_generated_inputs(repo, destination, head):
+def reuse_fresh_generated_inputs(repo, destination, head, donor=None):
     """The creator owns this fresh checkout; only its fixed committed inputs change extents."""
-    result = {"sharedFiles": 0, "sharedLogicalBytes": 0, "skippedFiles": 0}
+    result = {"sharedFiles": 0, "sharedLogicalBytes": 0, "skippedFiles": 0,
+              "previousCaptureSharedFiles": 0, "previousCaptureSharedLogicalBytes": 0,
+              "previousCapture": {**donor, "admitted": False} if donor else None}
     if sys.platform != "darwin":
         return {**result, "nativeCloningAvailable": False}
     clone = ctypes.CDLL(None, use_errno=True).clonefile
@@ -84,6 +86,42 @@ def reuse_fresh_generated_inputs(repo, destination, head):
                               check=True, timeout=5).stdout
     index = Path(local_git("rev-parse", "--path-format=absolute", "--git-path", "index"))
     index_id = stamp(index)
+    previous = None
+    def donor_git(*args):
+        p = subprocess.run(["git", "--no-optional-locks", "-c", "core.fsmonitor=false",
+                            "-c", "diff.autoRefreshIndex=false", "-C", str(previous), *args],
+                           capture_output=True, text=True, timeout=5,
+                           env={**os.environ, "GIT_NO_LAZY_FETCH": "1", "GIT_NO_REPLACE_OBJECTS": "1",
+                                "GIT_TERMINAL_PROMPT": "0", "GIT_OPTIONAL_LOCKS": "0"})
+        if p.returncode: raise ValueError("Previous capture source unavailable")
+        return p.stdout.strip()
+    def directory_id(file):
+        s = file.lstat()
+        if file.resolve() != file or not stat.S_ISDIR(s.st_mode) or s.st_uid != os.getuid() or s.st_mode & 0o022:
+            raise ValueError("Canonical owned previous capture required")
+        return (s.st_dev, s.st_ino, s.st_mode, s.st_uid, s.st_gid, s.st_ctime_ns)
+    def assert_donor():
+        if (directory_id(previous) != previous_id or stamp(previous_index) != previous_index_id
+                or previous_index.with_name("index.lock").exists()
+                or donor_git("rev-parse", "HEAD") != donor["sourceCommit"]):
+            raise ValueError("Previous capture changed")
+    if donor:
+        try:
+            previous = Path(donor["root"])
+            previous_id = directory_id(previous)
+            if previous in (repo, destination) or previous in destination.parents or destination in previous.parents:
+                raise ValueError("Separate previous capture required")
+            if (donor_git("rev-parse", "--show-toplevel") != str(previous)
+                    or donor_git("rev-parse", "--path-format=absolute", "--git-common-dir") !=
+                       local_git("rev-parse", "--path-format=absolute", "--git-common-dir")
+                    or donor_git("status", "--porcelain", "--untracked-files=no")):
+                raise ValueError("Clean original previous capture required")
+            previous_index = Path(donor_git("rev-parse", "--path-format=absolute", "--git-path", "index"))
+            previous_index_id = stamp(previous_index)
+            assert_donor()
+            result["previousCapture"]["admitted"] = True
+        except (ValueError, OSError, subprocess.SubprocessError):
+            previous = None  # Optional sharing never prevents an otherwise valid source capture.
     for prefix in prefixes:
         for suffix in suffixes:
             name = "packages/" + prefix + "/src/tools/" + suffix
@@ -100,11 +138,14 @@ def reuse_fresh_generated_inputs(repo, destination, head):
                 if entry[1] != expected or blob(target) != expected:
                     raise ValueError("Fresh input differs from committed source")
                 source = None
-                for donor_prefix in prefixes:
-                    candidate = repo / "packages" / donor_prefix / "src/tools" / suffix
-                    if (candidate.is_file() and stamp(candidate)[0] == before[0]
-                            and stamp(candidate)[2] == before[2] and blob(candidate) == expected):
-                        source = candidate; break
+                for donor_root in ([previous] if previous else []) + [repo]:
+                    if donor_root == previous: assert_donor()
+                    for donor_prefix in prefixes:
+                        candidate = donor_root / "packages" / donor_prefix / "src/tools" / suffix
+                        if (candidate.is_file() and stamp(candidate)[0] == before[0]
+                                and stamp(candidate)[2] == before[2] and blob(candidate) == expected):
+                            source = candidate; break
+                    if source is not None: break
                 if source is None: raise ValueError("No identical local generated input")
                 source_id = stamp(source); metadata = target.stat(); original_attrs = attrs(target)
                 if attrs(source) != original_attrs: raise ValueError("Native input attributes differ")
@@ -121,6 +162,8 @@ def reuse_fresh_generated_inputs(repo, destination, head):
                     or stamp(source) != source_id or stamp(target) != before or stamp(index) != index_id
                     or index.with_name("index.lock").exists() or local_git("rev-parse", "HEAD") != head):
                     raise ValueError("Fresh input/source/index changed before sharing")
+                from_previous = previous is not None and previous in source.parents
+                if from_previous: assert_donor()
                 with temporary.open("rb") as f: os.fsync(f.fileno())
                 os.replace(temporary, target)
                 fd = os.open(target.parent, os.O_RDONLY)
@@ -128,6 +171,9 @@ def reuse_fresh_generated_inputs(repo, destination, head):
                 finally: os.close(fd)
                 if blob(target, enforce_budget=False) != expected: raise RuntimeError("Fresh shared input readback failed")
                 result["sharedFiles"] += 1; result["sharedLogicalBytes"] += before[2]
+                if from_previous:
+                    result["previousCaptureSharedFiles"] += 1
+                    result["previousCaptureSharedLogicalBytes"] += before[2]
             except (ValueError, OSError, subprocess.SubprocessError):
                 result["skippedFiles"] += 1
             finally:
@@ -256,6 +302,13 @@ def create(args):
     roots = [relative_path(p) for p in profile["rootFiles"]]
     if any(excluded(p, profile, args.with_proof_media) for p in includes):
         raise ValueError("Requested path is excluded by the profile; proof media requires --with-proof-media")
+    donor_roots = getattr(args, "generated_input_donor_root", [])
+    sources = getattr(args, "generated_input_donor_source", [])
+    records = getattr(args, "generated_input_donor_record", [])
+    if any((donor_roots, sources, records)) and (len(donor_roots) != 1 or len(sources) != 1 or len(records) != 1
+            or not re.fullmatch(r"[a-f0-9]{40}", sources[0]) or not re.fullmatch(r"[a-f0-9]{64}", records[0])):
+        raise ValueError("One exact original previous-capture donor required")
+    donor = {"root": str(Path(donor_roots[0])), "sourceCommit": sources[0], "recordSha256": records[0]} if donor_roots else None
     repo = Path(git(Path(args.repo).expanduser(), "rev-parse", "--show-toplevel"))
     common = git(repo, "rev-parse", "--path-format=absolute", "--git-common-dir")
     common = str(Path(common).resolve(strict=True))
@@ -316,7 +369,7 @@ def create(args):
             raise RuntimeError("Excluded files were materialized: " + ", ".join(leaked[:5]))
         if os.path.lexists(destination / "node_modules"):
             raise RuntimeError("Unexpected dependency tree in a new worktree")
-        shared_inputs = reuse_fresh_generated_inputs(repo, destination, head)
+        shared_inputs = reuse_fresh_generated_inputs(repo, destination, head, donor)
         return {"path": str(destination), "branch": args.branch, "base": head,
                 "includes": includes, "proofMediaAllowed": args.with_proof_media,
                 "excludedFilesVerified": True, "dependenciesInstalled": False,
@@ -339,10 +392,32 @@ def main():
     parser.add_argument("--with-proof-media", action="store_true", help="Explicit opt-in for tasks that need proof/media paths")
     parser.add_argument("--min-free-gib", type=float, default=10)
     parser.add_argument("--diagnostics-file", help="Exclusive private fixed-field failure diagnostic; no Git output")
+    parser.add_argument("--generated-input-donor-root", action="append", default=[], help="One original previous capture; read-only generated-input sharing")
+    parser.add_argument("--generated-input-donor-source", action="append", default=[], help="Exact original previous-capture commit")
+    parser.add_argument("--generated-input-donor-record", action="append", default=[], help="SHA256 of original archived journal row")
+    parser.add_argument("--generated-input-reuse-result", help="Exclusive private generated-input-reuse.json beside the new source")
     args = parser.parse_args()
     started = time.monotonic()
     try:
-        print(json.dumps(create(args), indent=2))
+        result = create(args)
+        if args.generated_input_reuse_result:
+            target = Path(args.generated_input_reuse_result)
+            destination = Path(result["path"])
+            if target != destination.parent / "generated-input-reuse.json":
+                raise ValueError("Exact source-adjacent reuse result required")
+            parent = target.parent.lstat()
+            if (target.parent.resolve() != target.parent or not stat.S_ISDIR(parent.st_mode)
+                    or parent.st_uid != os.getuid() or parent.st_mode & 0o077):
+                raise ValueError("Private original reuse-result parent required")
+            fd = os.open(target, os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0), 0o600)
+            with os.fdopen(fd, "w") as stream:
+                json.dump({"kind": "aglit-task-worktree-generated-input-reuse-v1", "version": 1,
+                           "destination": result["path"], "base": result["base"], **result["generatedInputReuse"]}, stream)
+                stream.write("\n"); stream.flush(); os.fsync(stream.fileno())
+            fd = os.open(target.parent, os.O_RDONLY)
+            try: os.fsync(fd)
+            finally: os.close(fd)
+        print(json.dumps(result, indent=2))
     except (ValueError, RuntimeError, OSError, subprocess.SubprocessError) as error:
         try: write_failure_diagnostic(args.diagnostics_file, error, started)
         except (ValueError, OSError): pass  # Preserve the original failure and any existing diagnostic.
