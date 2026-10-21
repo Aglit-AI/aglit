@@ -76,3 +76,16 @@ adoption by itself. Host descriptor, configured producer and stored admission
 readers keep an explicit deferral until original output read admission spans
 descriptor/base reads through durable reference publication. Windows keeps its
 existing output lifecycle.
+
+
+New original Mac package builds observe the canonical ten GB reserve once per
+second across cwd/home/tmp and their original artifact/capsule volumes. A low or
+unavailable inventory stops only the retained heavy-wrapper ChildProcess through
+its existing shutdown path. The aglit-package-build-wrapper-capacity-v1 frame
+reports wrapperStarted:true; package compilation may not have started while the
+wrapper was waiting for its lease. Original native group records retain that
+execution evidence. This frame is distinct from a before-start waiting outcome.
+
+The observation closes before native completion recording, receipt publication,
+first sealing and retention. Windows and older immutable reservations retain their
+existing admission behavior. Original physical-host guards remain separate.
