@@ -1,12 +1,13 @@
 'use strict';
 // Read-only selector projection for new normal Mac package components.
 // A partial authority inventory is a deferral, never absence-of-use evidence.
-// Inspection stops at 2,048 controls, 16 MiB or 30 seconds. Any bound defers.
+// Inspection stops at 4,096 controls, 16 MiB or 30 seconds. Any bound defers.
 const fs=require('node:fs'),path=require('node:path');
 const files=require('./package-receipt-files.cjs');
 const allocations=require('./package-output-allocation.cjs');
 const receipts=require('./package-build-receipt.cjs');
 const uses=require('./package-output-use.cjs');
+const readerPolicy=require('./package-output-reader-policy.cjs');
 const lifecycle=require('./package-output-lifecycle.cjs');
 const {spawnSync}=require('node:child_process');
 const {need,hash}=files;
@@ -152,6 +153,9 @@ def invocation_role(script,args):
  tail=args[i+1:]
  if script.endswith('/packages/pipeline-app/scripts/package-cd.cjs')and len(tail)==2 and tail[0]=='--config'and tail[1].startswith('/'):return {'kind':'package-cd-bootstrap','configPath':tail[1]}
  if script.endswith('/scripts/deploy/pipeline-resource-inspector.cjs')and not tail:return {'kind':'resource-inspector'}
+ if script.endswith('/scripts/deploy/pipeline-runner.cjs')and tail in [[],['listen-builds'],['watch']]:return {'kind':'pipeline-runner','mode':tail[0]if tail else'commands'}
+ if script.endswith('/scripts/deploy/pipeline-private-proxy.cjs')and not tail:return {'kind':'pipeline-private-proxy'}
+ if script.endswith('/scripts/deploy/pipeline-device-service.cjs')and not tail:return {'kind':'pipeline-device-service'}
  return None
 def st(s):return [str(getattr(s,'st_'+k))for k in ['dev','ino','mode','uid','gid','nlink','size','mtime_ns','ctime_ns']]
 for name in ['ai.aglit.pipeline.build.plist','ai.aglit.pipeline.commands.plist','ai.aglit.pipeline.inventory.plist','ai.aglit.pipeline.proxy.plist','ai.aglit.pipeline.resources.plist','ai.aglit.pipeline.service.plist','ai.aglit.package-cd.plist']:
@@ -166,7 +170,16 @@ for name in ['ai.aglit.pipeline.build.plist','ai.aglit.pipeline.commands.plist',
  v=plistlib.loads(b);a=v.get('ProgramArguments',[]);assert isinstance(a,list)and len(a)<=64 and all(isinstance(x,str)and len(x)<=4096 for x in a);rows.append({'path':str(p),'sha256':hashlib.sha256(b).hexdigest(),'native':st(s)})
  selected=[x for x in a if selected_script(x)]
  if len(selected)!=1:unknown.append({'family':'configured-reader-source','reason':'Selected LaunchAgent entrypoint is unknown or ambiguous','controlPath':str(p)})
- else:selectedScripts.append({'source':selected[0],'selectedBy':str(p),'basename':Path(selected[0]).name,'invocationRole':invocation_role(selected[0],a)})
+ else:
+  role=invocation_role(selected[0],a);row={'source':selected[0],'selectedBy':str(p),'basename':Path(selected[0]).name,'invocationRole':role}
+  if role and role['kind']=='pipeline-private-proxy':
+   env=v.get('EnvironmentVariables',{});row['environmentSelectors']={k:env.get(k)for k in ['AGLIT_RELEASE_DIR','AGLIT_DEPLOY_WORK_DIR','AGLIT_PIPELINE_NATIVE_RECOVERY_SOURCE','AGLIT_REMOTE_ACCESS_SOURCE_DIST_DIR','AGLIT_REMOTE_ACCESS_DIST_DIR','AGLIT_PIPELINE_RUNNER_CONFIG']};assert all(x is None or isinstance(x,str)and len(x)<=4096 and not re.search(r'[\x00-\x1f\x7f]',x)for x in row['environmentSelectors'].values())
+  if role and role['kind']in ['pipeline-runner','pipeline-private-proxy','pipeline-device-service']:
+   label=v.get('Label');assert isinstance(label,str)and re.fullmatch(r'ai\.aglit\.pipeline\.(?:build|commands|inventory|proxy|service)',label)
+   registeredJob=subprocess.run(['/bin/launchctl','print','gui/'+str(os.getuid())+'/'+label],capture_output=True,text=True,timeout=3);assert len(registeredJob.stdout)<262144
+   state=re.search(r'^\s*state = ([a-zA-Z ]+)\s*$',registeredJob.stdout,re.M);pid=re.search(r'^\s*pid = (\d+)\s*$',registeredJob.stdout,re.M)
+   row['selectedRegistration']={'label':label,'registered':registeredJob.returncode==0,'state':state.group(1).strip()if state else None,'pid':int(pid.group(1))if pid else None};rows.append({'path':str(p),'sha256':hashlib.sha256(b).hexdigest(),'selectedRegistration':row['selectedRegistration']})
+  selectedScripts.append(row)
  values=[x.split('=',1)[1]for x in a if x.startswith('--config=')]
  if '--config'in a:
   assert a.count('--config')==1 and a.index('--config')+1<len(a);values.append(a[a.index('--config')+1])
@@ -191,21 +204,39 @@ def native_args(pid):
   end=raw.find(b'\0',at)
   if end<at:return None
   args.append(raw[at:end].decode('utf-8','strict'));at=end+1
- return args
+ selectors=None
+ if any(x.endswith('/scripts/deploy/pipeline-private-proxy.cjs')for x in args):
+  # Decode only these reviewed nonsecret path selectors. Other environment
+  # bytes are never decoded, retained, hashed or emitted.
+  allowed=[b'AGLIT_RELEASE_DIR',b'AGLIT_DEPLOY_WORK_DIR',b'AGLIT_PIPELINE_NATIVE_RECOVERY_SOURCE',b'AGLIT_REMOTE_ACCESS_SOURCE_DIST_DIR',b'AGLIT_REMOTE_ACCESS_DIST_DIR',b'AGLIT_PIPELINE_RUNNER_CONFIG'];selectors={k.decode():None for k in allowed};seen=set()
+  for field in raw[at:].split(b'\0'):
+   for key in allowed:
+    if field.startswith(key+b'='):
+     assert key not in seen;seen.add(key);value=field[len(key)+1:].decode('utf-8','strict');assert len(value)<=4096 and not re.search(r'[\x00-\x1f\x7f]',value);selectors[key.decode()]=value
+ return {'args':args,'selectors':selectors}
 ps=subprocess.run(['/bin/ps','-axo','pid=,ppid=,command=','-ww'],capture_output=True,text=True,timeout=5);assert ps.returncode==0 and not ps.stderr and len(ps.stdout)<8*1024**2
 for line in ps.stdout.splitlines():
  parts=line.strip().split(None,2)
  if len(parts)!=3:continue
  p,pp,a=parts
  if int(p)==os.getpid():continue
- if not any(n in a for n in suffixes)and str(R)+'/'not in a:continue
+ if not any(Path(n).name in a for n in suffixes)and str(R)+'/'not in a:continue
  try:before=occurrence(int(p))
  except Exception:before=None
- argv=native_args(int(p))
+ inspected=native_args(int(p));argv=inspected['args']if inspected else None
  if argv is None:
-  if any(n in a for n in suffixes):unknown.append({'family':'native-selected-reader','reason':'Actual native argument vector unavailable for potential package reader','pid':int(p)})
+  if any(Path(n).name in a for n in suffixes):unknown.append({'family':'native-selected-reader','reason':'Actual native argument vector unavailable for potential package reader','pid':int(p)})
   continue
  executable=Path(argv[0]).name
+ # Relative entrypoints are joined only to the same occurrence's native cwd,
+ # never to the inspection process or selected LaunchAgent's assumed cwd.
+ if executable in ['node','node24','node26','python3','python','bash','zsh','sh']and len(argv)>1 and not argv[1].startswith('/')and any(argv[1].endswith(Path(n).name)for n in suffixes):
+  def cwd():
+   r=subprocess.run(['/usr/sbin/lsof','-n','-P','-a','-p',p,'-d','cwd','-Fn'],capture_output=True,text=True,timeout=3);assert r.returncode==0 and not r.stderr;ns=[x[1:]for x in r.stdout.splitlines()if x.startswith('n')];assert len(ns)==1 and ns[0].startswith('/');return ns[0]
+  try:
+   origin=cwd();resolved=str(Path(origin)/argv[1]);assert Path(resolved).resolve()==Path(resolved);assert cwd()==origin;argv=list(argv);argv[1]=resolved
+  except Exception:
+   unknown.append({'family':'native-selected-reader','reason':'Relative native entrypoint/cwd unavailable or changed','pid':int(p)});continue
  if executable not in ['node','node24','node26','python3','python','bash','zsh','sh']and not selected_script(argv[0]):continue
  entryargs=[]if any(v in ['-e','--eval','-p','--print','-c']for v in argv[1:2])else argv[1:]if executable in ['node','node24','node26','python3','python','bash','zsh','sh']else argv
  frozen=[v for v in entryargs if v.startswith(str(R)+'/')and re.search(r'\.(?:py|cjs|js|sh)$',v)]
@@ -228,11 +259,19 @@ for line in ps.stdout.splitlines():
    if len(c)>1:unknown.append({'family':'native-selected-config','reason':'Actual current config path is ambiguous','pid':int(p)})
    else:configs.append({'path':c[0]if c else str(H/'.aglit-ai/package-cd/config.json'),'kind':'package-cd-config','selectedBy':script,'pid':int(p)})
   role=invocation_role(script,argv)
-  bound=[x.get('configPath')for x in selectedScripts if x['source']==script and x.get('configPath')]
-  scripts.append({'pid':int(p),'ppid':int(pp),'source':script,'basename':name,'invocationRole':role,'nativeCommandSha256':hashlib.sha256(a.encode()).hexdigest(),'nativeOccurrence':after,**({'configPath':bound[0]}if len(set(bound))==1 else{})})
+  bound=[x.get('configPath')for x in selectedScripts if x['source']==script and x.get('configPath')];registrations=[x.get('selectedRegistration')for x in selectedScripts if x['source']==script and x.get('selectedRegistration')]
+  scripts.append({'pid':int(p),'ppid':int(pp),'source':script,'basename':name,'invocationRole':role,'nativeScriptTokenIndex':argv.index(script),'nativeCommandSha256':hashlib.sha256(a.encode()).hexdigest(),'nativeArgvSha256':hashlib.sha256(json.dumps(inspected['args'],separators=(',',':'),ensure_ascii=False).encode()).hexdigest(),'nativeOccurrence':after,**({'selectedRegistration':registrations[0]}if len(registrations)==1 else{}),**({'environmentSelectors':inspected['selectors']}if inspected['selectors']is not None else{}),**({'configPath':bound[0]}if len(set(bound))==1 else{})})
+rows.append({'path':str(H/'Library/LaunchAgents'),'selectedNativeInventory':{'completeAllUserPsEnumeration':True,'potentialScriptNames':sorted(set(Path(n).name for n in suffixes)),'relativeEntryResolution':'original-native-cwd','unknownNativeRows':sum(1 for r in unknown if r['family'].startswith('native-'))}})
 print(json.dumps({'controls':rows,'configs':configs,'nativeReaderScripts':scripts,'selectedSourceScripts':selectedScripts,'nativeFrozenScripts':frozenScripts,'unknownReaders':unknown}))`;
  const r=spawnSync('/usr/bin/python3',['-c',script,home,artifactRoot,path.join(__dirname,'package-output-native-occurrence.py')],{encoding:'utf8',timeout:10000,maxBuffer:1048576,stdio:['ignore','pipe','pipe']});
  need(!r.error&&!r.signal&&r.status===0&&!r.stderr,'Original configured/native selector discovery unavailable');return JSON.parse(r.stdout);
+}
+// Runtime health is written frequently. Fingerprint its complete typed input
+// authority, while each read still validates the original key and DB identity.
+function runtimeInputDigest(value){
+ if(value===null)return null;const projected=projectKnownAuthority('runtime-generations',value);need(projected.complete,'Unknown runtime input authority');
+ const row=g=>({id:g.id,status:g.status,...Object.fromEntries(['appPath','runtimeReleasePath','developmentEntryPath'].filter(k=>g[k]!==undefined&&g[k]!==null).map(k=>[k,g[k]]))});
+ const semantic={activeGenerationId:value.activeGenerationId??null,rollbackGenerationId:value.rollbackGenerationId??null,sessionPins:value.sessionPins??{},generations:Object.values(value.generations).map(row).sort((a,b)=>a.id<b.id?-1:a.id>b.id?1:0),lastPromotedGeneration:value.lastPromotedGeneration?row(value.lastPromotedGeneration):null,references:projected.references};return hash(canonicalValue(semantic));
 }
 function runtimeStoredKey(directory,controls){
  const file=path.join(directory,'storage-v2.sqlite');files.canonical(file);
@@ -258,14 +297,16 @@ try:
  after=p.lstat();held=os.fstat(f);assert(s.st_dev,s.st_ino,s.st_uid,s.st_mode)==(after.st_dev,after.st_ino,after.st_uid,after.st_mode)==(held.st_dev,held.st_ino,held.st_uid,held.st_mode)
  print(json.dumps({'value':value,'selectedValueSha256':hashlib.sha256(row[0].encode()).hexdigest()if row else None,'namespaceMigration':list(migration),'native':[str(s.st_dev),str(s.st_ino),str(s.st_uid),str(s.st_mode),str(s.st_birthtime)]}))
 finally:os.close(f)`;
- const r=spawnSync('/usr/bin/python3',['-c',script,file],{encoding:'utf8',timeout:5000,maxBuffer:2*1024**2,stdio:['ignore','pipe','pipe']});need(!r.error&&!r.signal&&r.status===0&&!r.stderr,'Exact read-only durable runtime key unavailable');const v=JSON.parse(r.stdout);controls.push({path:file,selectedNamespace:'deploy',selectedKey:'runtime-generations',...Object.fromEntries(Object.entries(v).filter(([k])=>k!=='value'))});return v.value||null;
+ const r=spawnSync('/usr/bin/python3',['-c',script,file],{encoding:'utf8',timeout:5000,maxBuffer:2*1024**2,stdio:['ignore','pipe','pipe']});need(!r.error&&!r.signal&&r.status===0&&!r.stderr,'Exact read-only durable runtime key unavailable');const v=JSON.parse(r.stdout);controls.push({path:file,selectedNamespace:'deploy',selectedKey:'runtime-generations',...Object.fromEntries(Object.entries(v).filter(([k])=>!['value','selectedValueSha256'].includes(k))),selectedInputAuthoritySha256:runtimeInputDigest(v.value||null)});return v.value||null;
 }
 function validRevision(v){return Number.isSafeInteger(v?.revision)&&v.revision>=0?v.revision:0;}
 function selectDurableRuntimeState(stored,fallback){need((stored===null||object(stored))&&(fallback===null||object(fallback)),'Original runtime selector objects required');return stored&&fallback&&validRevision(fallback)>validRevision(stored)?fallback:stored||fallback;}
-const HOST_ADMISSION_POLICY=Object.freeze({'scripts/deploy/pipeline-host-producer-admission.cjs':'07a3527a251c8d050fcdf4070db3e0bf4f56731ba279c44d3372734c1d5bde71','scripts/deploy/pipeline-host-producer-admission.schema.json':'0ffb34d72289ff5f01781bda8b91447735563f7528d946b0137810a2b108418e','scripts/deploy/pipeline-host-producer-recipe.schema.json':'eb25e648ff12a796578947e51e67228d8ae09c637727ea947ea2cb1229f14464','scripts/deploy/pipeline-host-recipe-policy-index.schema.json':'707e9151d1e253ee33b2744aca7bab42710343157057fef3b880282c46a81124'});
+// The frozen collector's own pure parsers/schemas define its typed projection.
+// Legacy executable reader compatibility is checked separately, by actual role.
+const HOST_ADMISSION_FILES=Object.freeze(["scripts/deploy/pipeline-host-producer-admission.cjs", "scripts/deploy/pipeline-host-producer-admission.schema.json", "scripts/deploy/pipeline-host-producer-recipe.schema.json", "scripts/deploy/pipeline-host-recipe-policy-index.schema.json"]);
 function storedHostAdmissions(config,control,controls,references,unknownReaders,queue,contracts,readerSourceRoots=[]){
  try{
-  for(const [relative,expected]of Object.entries(HOST_ADMISSION_POLICY)){const c=inputSourceContract(relative,controls,contracts);need(c.control.sha256===expected,'Unreviewed Host admission materialize/catalog/revocation source');for(const readerSourceRoot of readerSourceRoots)inputSourceContract(relative,controls,contracts,{readerSourceRoot});}
+  for(const relative of HOST_ADMISSION_FILES)inputSourceContract(relative,controls,contracts);
   const revoked=config.revokedHostProducerRecipeDigests??[];need(Array.isArray(revoked)&&revoked.length<=100&&new Set(revoked).size===revoked.length&&revoked.every(v=>SHA.test(v)),'Unknown configured Host recipe revocations');controls.push({path:control.path,selectedHostRecipeRevocations:revoked.slice().sort()});
   const root=path.join(exactPath(config.stateDirectory),'host-producer-admissions'),checks=[];let records=0;const seenDigests=new Set(),refKeys=new Set(),pendingKeys=new Set();
   const directory=(p,maximum,optional=false)=>{files.canonical(p);let before;try{before=fs.lstatSync(p,{bigint:true});}catch(error){if(optional&&error.code==='ENOENT'){controls.push({path:p,absentDirectory:true});return null;}throw error;}need(before.isDirectory()&&before.uid===BigInt(process.getuid())&&!(before.mode&0o077n),'Private original Host admission catalog required');const fd=fs.openSync(p,fs.constants.O_RDONLY|fs.constants.O_NOFOLLOW|fs.constants.O_DIRECTORY);try{need(equal(stamp(before),stamp(fs.fstatSync(fd,{bigint:true}))),'Host catalog changed opening');const names=fs.readdirSync(p).sort();need(names.length<=maximum&&equal(stamp(before),stamp(fs.fstatSync(fd,{bigint:true})))&&equal(stamp(before),stamp(fs.lstatSync(p,{bigint:true}))),'Bounded stable Host admission catalog required');controls.push({path:p,hostAdmissionCatalogEntries:names,native:stamp(before)});checks.push(()=>need(equal(stamp(before),stamp(fs.lstatSync(p,{bigint:true})))&&equal(names,fs.readdirSync(p).sort()),'Host admission catalog changed during projection'));return names;}finally{fs.closeSync(fd);}};
@@ -274,7 +315,7 @@ function storedHostAdmissions(config,control,controls,references,unknownReaders,
   for(const n of legacy)readRecord(path.join(root,n));
   const index=readControl(path.join(root,'recipe-policy-v2.json'),controls,{optional:true,maximum:2*1024**2});if(index){need(index.control.native[3]===String(process.getuid())&&!(BigInt(index.control.native[2])&0o077n),'Private original Host policy index required');const v=index.value;strictKeys(v,['kind','legacyCount','legacyNamesSha256','policies']);need(v.kind==='aglit-pipeline-host-recipe-policy-index-v1'&&v.legacyCount===legacy.length&&v.legacyNamesSha256===hash(canonicalValue(legacy))&&Array.isArray(v.policies)&&v.policies.length<=256,'Original Host policy index/catalog binding differs');const ids=new Set(),api=require('./pipeline-host-producer-admission.cjs');for(const item of v.policies){strictKeys(item,['recipe','recipeSha256']);const recipe=api.parseRecipe(item.recipe);need(!ids.has(recipe.recipeId)&&item.recipeSha256===hash(canonicalValue(recipe)),'Original Host policy high-water differs');ids.add(recipe.recipeId);}}
   const modern=path.join(root,'records-v2'),shards=directory(modern,256,true);if(shards){need(index!==null,'Unindexed modern Host admissions require original reconciliation');for(const shard of shards){need(/^[a-f0-9]{2}$/.test(shard),'Unknown Host admission shard');const dir=path.join(modern,shard),entries=directory(dir,1024);for(const n of entries){need(new RegExp('^'+shard+'[a-f0-9]{62}\\.json$').test(n),'Unknown sharded Host admission filename');readRecord(path.join(dir,n));}}}
-  for(const check of checks)check();controls.push({path:root,reusableHostAdmissionRecords:records,declaredInputs:refKeys.size});if(refKeys.size||records&&readerSourceRoots.length)unknown(unknownReaders,'unregistered-host-native-base-reader','Reusable Host admission inputs lack original output read admission before payload reads and through reference publication',control);
+  for(const check of checks)check();controls.push({path:root,reusableHostAdmissionRecords:records,declaredInputs:refKeys.size});if(refKeys.size)unknown(unknownReaders,'unregistered-host-native-base-reader','Reusable Host admission inputs lack original output read admission before payload reads and through reference publication',control);
  }catch(error){unknown(unknownReaders,'reusable-host-admission-catalog',String(error.message).slice(0,300),control);}
 }
 const PIPELINE_JOB_ID=/^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/;
@@ -311,6 +352,25 @@ function pipelineInputGraph(config,control,controls,unknownReaders,localContext)
   const r=spawnSync(process.execPath,['-e',script],{input:JSON.stringify({endpoint,auth,gate}),encoding:'utf8',timeout:21000,maxBuffer:16*1024**2+65536,stdio:['pipe','pipe','pipe']});need(!r.error&&!r.signal&&r.status===0&&!r.stderr,'Authoritative current/queued Pipeline input graph unavailable; preserve output until readonly retention-inputs backend is adopted');const graph=parsePipelineInputs(JSON.parse(r.stdout));controls.push({path:control.path,selectedPipelineInputsRevision:graph.namespaceRevision,selectedPipelineInputs:graph.semantic});need(graph.complete,'Authoritative Pipeline input graph incomplete: '+graph.reason);return graph;
  }catch(error){unknown(unknownReaders,'pipeline-current-and-queued-inputs',String(error.message).slice(0,300),control);return null;}
 }
+function pipelinePlanningAppScope(job,config,control,controls,references,context){
+ // This contract is intentionally component-specific. It does not declare an
+ // unfinished publisher closed or allow archive/ZIP retirement.
+ if(!context?.allocation||!expandedAppComponent(context.allocation,context.component))return false;
+ const mode=['build','resource-release'].includes(job.action)?'listen-builds':['canary','promote','reconcile'].includes(job.action)?'commands':null;
+ if(!mode||job.resourceId!==undefined&&!PIPELINE_RESOURCES.includes(job.resourceId))return false;
+ const qualified=controls.find(c=>c.verifiedFiniteReaderRole==='pipeline-runner'&&c.mode===mode&&c.entrypointSha256==='d7a753b9e949522b55764968e0da819f47d467757247bb641ebcfacbd339f270'&&c.configurationPath===control.path&&c.configurationSha256===control.sha256&&c.candidateInputScopeDisjoint===true);
+ if(!qualified)return false;
+ // The reviewed e4 fresh workers hard-set build outputs/work-dir to their
+ // canonical lane; resource resume resolves its typed graph owner in jobs.
+ // Generic reconcile only observes metadata/remote inventory. Rollback is
+ // deliberately absent from this action table.
+ const {artifactRoot}=require('./pipeline-build-workspace.cjs'),pool=artifactRoot(config),state=exactPath(config.stateDirectory),scopes=[...finitePipelineScopes(config,context.home,sourceRoot(qualified.path)),path.join(pool,'cache')];
+ if(config.operatorConfigRoot!==undefined)scopes.push(exactPath(config.operatorConfigRoot));
+ admitFiniteScopeRoutes(scopes,controls);const disjoint=fixedScope(scopes,context.component,{...control,authorityKind:'verified-pipeline-action-input-envelope'},references);
+ controls.push({path:control.path,pipelineActionScope:{jobId:job.id,action:job.action,resourceId:job.resourceId??null,sourceSha:job.sha??null,sourceEntrypointSha256:qualified.entrypointSha256,sourceClosureSha256:qualified.sourceClosureSha256,expandedAppOnly:true,custodyClosureClaim:false,candidateInputScopeDisjoint:disjoint}});
+ return disjoint;
+}
+
 function pipelineJobs(config,control,controls,references,unknownReaders,readerRoots=new Set(),localContext){
  const {artifactRoot,buildWorkspace}=require('./pipeline-build-workspace.cjs'),root=artifactRoot(config),jobs=path.join(root,'jobs');files.canonical(jobs);
  if(control.absentConfiguration===true&&!fs.existsSync(jobs)){controls.push({path:jobs,absentUnconfiguredNamespace:true});return;}
@@ -318,22 +378,22 @@ function pipelineJobs(config,control,controls,references,unknownReaders,readerRo
  if(!fs.existsSync(jobs)){controls.push({path:jobs,absentDirectory:true});if(selected?.size)unknown(unknownReaders,'pipeline-selected-job','Authoritative selected jobs have no original local namespace',control);return;}
  files.directory(jobs);const names=fs.readdirSync(jobs).sort();need(names.length<=2048,'Bounded Pipeline job projection required');controls.push({path:jobs,selectedEntries:names});let latest=null;const remaining=new Set(selected?.keys()||[]);
  for(const id of names){
-  need(/^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/.test(id)&&id!=='.'&&id!=='..','Unknown Pipeline job namespace');const workspace=buildWorkspace(config,id);files.directory(workspace.root);const selectedJob=selected?.get(id),selectedNode=Boolean(selectedJob),current=selectedNode&&['queued','dispatching','running','uncertain'].includes(selectedJob.state);remaining.delete(id);
+  need(/^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/.test(id)&&id!=='.'&&id!=='..','Unknown Pipeline job namespace');const workspace=buildWorkspace(config,id);files.directory(workspace.root);const selectedJob=selected?.get(id),selectedNode=Boolean(selectedJob),current=selectedNode&&['queued','dispatching','running','uncertain'].includes(selectedJob.state);remaining.delete(id);const scoped=current&&pipelinePlanningAppScope(selectedJob,config,control,controls,references,localContext);
   const readJobControl=(filename,options)=>{try{return readControl(filename,controls,options);}catch(error){need(!controls.budget||Date.now()<controls.budget.deadline&&controls.length<controls.budget.maximumControls&&controls.budget.bytes<=controls.budget.maximumBytes,'Reference control inspection bound reached');if(current)unknown(unknownReaders,'pipeline-selected-job-control',String(error.message).slice(0,200),{path:filename,sha256:'0'.repeat(64)});let native=null;try{native=stamp(fs.lstatSync(filename,{bigint:true}));}catch{}controls.push({path:filename,historicalControlUnparsed:true,native});return null;}};
   if(selectedNode)ref(references,{...control,authorityKind:'pipeline-input-graph'},'selected-pipeline-output-scope',workspace.outputs,{jobId:id,...(selectedJob.sha?{sourceSha:selectedJob.sha}:{})});
   const protectPlan=(v,c)=>{if(v.hostOutputPlan!==undefined){const p=v.hostOutputPlan;if(object(p)&&Array.isArray(p.paths)&&p.paths.length<=8)for(const input of p.paths)try{ref(references,{...c,authorityKind:'pipeline-job'},'declared-pipeline-host-output',input,SOURCE.test(p.source||'')?{sourceSha:p.source}:{});}catch{}strictKeys(p,['version','jobId','source','sourceRoot','createdAt','paths']);exactPath(p.sourceRoot);need(p.version===1&&p.jobId===id&&p.source===v.source&&SOURCE.test(p.source)&&Array.isArray(p.paths)&&equal(p.paths,[path.join(p.sourceRoot,'packages/host-app/.build/customer-controller-'+id),path.join(p.sourceRoot,'release/customer-'+id)]),'Unknown original host output scope');}};
   const entry=readJobControl(workspace.manifest,{optional:true,maximum:65536});if(!entry){
-   const resource=readJobControl(path.join(workspace.root,'resource-lifecycle.json'),{optional:true,maximum:262144});if(!resource){if(current)unknown(unknownReaders,'pipeline-selected-job','Selected job lacks original build or resource manifest',{path:workspace.manifest,sha256:'0'.repeat(64)});continue;}
+   const resource=readJobControl(path.join(workspace.root,'resource-lifecycle.json'),{optional:true,maximum:262144});if(!resource){if(current&&!scoped)unknown(unknownReaders,'pipeline-selected-job','Selected job lacks original build or resource manifest',{path:workspace.manifest,sha256:'0'.repeat(64)});continue;}
    const p=projectKnownAuthority('pipeline-resource-lifecycle',resource.value,{...resource.control,jobId:id,outputs:workspace.outputs,currentResourceSelected:selectedNode,authoritativeUnselected:graph!==null&&!selectedNode});
    if(selectedNode){need(!selectedJob.sha||resource.value.source===selectedJob.sha,'Selected Pipeline resource source differs');need(!selectedJob.resourceId||resource.value.resourceId===selectedJob.resourceId,'Selected Pipeline resource kind differs');}
-   references.push(...p.references);if(current)unknownReaders.push(...p.unknownReaders);if(current&&typeof resource.value.sourceRoot==='string')readerRoots.add(exactPath(resource.value.sourceRoot));for(const d of p.discover){const c=readControl(d.path,controls,{optional:true,maximum:4*1024**2});if(c){const q=projectKnownAuthority(d.kind,c.value,{...c.control,...d});references.push(...q.references);if(current)unknownReaders.push(...q.unknownReaders);}else{controls.push({path:d.path,resourceIntentAbsent:true,currentResourceSelected:d.currentResourceSelected});if(current&&['customer-download-mac','customer-download-win'].includes(resource.value.resourceId))unknown(unknownReaders,'selected-customer-download-intent','Selected publication has no original retained input intent',resource.control);}}continue;
+   references.push(...p.references);if(current)unknownReaders.push(...p.unknownReaders.filter(u=>!scoped||u.family!=='unresolved-resource-producer'));if(current&&scoped&&!resource.value.finished)controls.push({path:resource.control.path,unresolvedResourceCustodyPreserved:true,expandedAppCandidateDisjoint:true,producerClosedClaim:false});if(current&&typeof resource.value.sourceRoot==='string'){ref(references,{...resource.control,authorityKind:'pipeline-resource-material-source'},'selected-resource-material-source',resource.value.sourceRoot,{jobId:id,sourceSha:resource.value.source});controls.push({path:resource.value.sourceRoot,resourceMaterialSource:true,jobId:id,futureExecutionRequiresSelectedActionPolicy:true});}for(const d of p.discover){const c=readControl(d.path,controls,{optional:true,maximum:4*1024**2});if(c){const q=projectKnownAuthority(d.kind,c.value,{...c.control,...d});references.push(...q.references);if(current)unknownReaders.push(...q.unknownReaders);}else{controls.push({path:d.path,resourceIntentAbsent:true,currentResourceSelected:d.currentResourceSelected});if(current&&['customer-download-mac','customer-download-win'].includes(resource.value.resourceId))unknown(unknownReaders,'selected-customer-download-intent','Selected publication has no original retained input intent',resource.control);}}continue;
   }
   const v=entry.value;try{protectPlan(v,entry.control);}catch(error){if(current)unknown(unknownReaders,'pipeline-selected-host-output-plan',String(error.message).slice(0,200),entry.control);}let valid=true;
   try{strictKeys(v,['version','jobId','source','state','buildMode','outputs','createdAt','ownerPid','children','finished'],['retainedCandidate','admittedAt','receiptDigest','hostOutputPlan','hostOwnedOutputs','hostOutputsClosedAt','emergencyBuildCapacityOverride']);need(v.version===2&&v.jobId===id&&v.outputs===workspace.outputs&&SOURCE.test(v.source||'')&&['preparing','admitted','failed'].includes(v.state)&&typeof v.finished==='boolean'&&Number.isSafeInteger(v.ownerPid)&&v.ownerPid>0&&Array.isArray(v.children)&&v.children.every(p=>Number.isSafeInteger(p)&&p>0),'Unknown original job schema');}catch{valid=false;if(current)unknown(unknownReaders,'pipeline-selected-job','Selected original build input schema is unknown',entry.control);}
-  if(selectedNode){need(!selectedJob.sha||v.source===selectedJob.sha,'Selected Pipeline build source differs');ref(references,{...entry.control,authorityKind:'pipeline-job'},'selected-pipeline-output',workspace.outputs,{sourceSha:v.source});if(current&&valid&&!v.finished)unknown(unknownReaders,'active-legacy-pipeline-job','Selected unresolved Pipeline job requires its original bounded reader contract',entry.control);}
+  if(selectedNode){need(!selectedJob.sha||v.source===selectedJob.sha,'Selected Pipeline build source differs');ref(references,{...entry.control,authorityKind:'pipeline-job'},'selected-pipeline-output',workspace.outputs,{sourceSha:v.source});if(current&&valid&&!v.finished&&!scoped)unknown(unknownReaders,'active-legacy-pipeline-job','Selected unresolved Pipeline job requires its original bounded reader contract',entry.control);}
   if(valid&&v.state==='admitted'&&Number.isSafeInteger(v.admittedAt)&&(!latest||latest.value.admittedAt<v.admittedAt))latest=entry;
  }
- for(const id of remaining){const row=selected.get(id),workspace=buildWorkspace(config,id);if(['queued','dispatching','running','uncertain'].includes(row.state))unknown(unknownReaders,'queued-pipeline-reader-contract','Authoritative unmaterialized pending reader requires a verified source-bound local planning contract',{path:workspace.manifest,sha256:'0'.repeat(64)});else for(const exact of [workspace.outputs,path.join(root,'candidates',id,'payload')])ref(references,{...control,authorityKind:'pipeline-input-graph'},'selected-terminal-pipeline-base',exact,{jobId:id,sourceSha:row.sha});}
+ for(const id of remaining){const row=selected.get(id),workspace=buildWorkspace(config,id);if(['queued','dispatching','running','uncertain'].includes(row.state)){if(!pipelinePlanningAppScope(row,config,control,controls,references,localContext))unknown(unknownReaders,'queued-pipeline-reader-contract','Authoritative unmaterialized pending reader requires a verified source-bound local planning contract',{path:workspace.manifest,sha256:'0'.repeat(64)});}else for(const exact of [workspace.outputs,path.join(root,'candidates',id,'payload')])ref(references,{...control,authorityKind:'pipeline-input-graph'},'selected-terminal-pipeline-base',exact,{jobId:id,sourceSha:row.sha});}
  const candidates=new Set(latest?[latest.value.jobId]:[]);for(const r of graph?.references||[])if(['current','latest','release','baseline','resume','archive-owner','reconciliation'].includes(r.referenceKind))candidates.add(r.referenceJobId);
  for(const id of candidates){const file=path.join(root,'candidates',id,'payload/receipt.json'),candidate=readControl(file,controls,{optional:true});if(candidate){const p=projectKnownAuthority('archive-candidate-receipt',candidate.value,candidate.control);references.push(...p.references);unknownReaders.push(...p.unknownReaders);}}
  const directory=path.join(root,'uses');files.canonical(directory);
@@ -426,7 +486,9 @@ function nativeInvocationUnchanged(row,owner){
  need(SHA.test(row.nativeCommandSha256||''),'Original selected invocation digest required');const r=spawnSync('/bin/ps',['-p',String(row.pid),'-o','command=','-ww'],{encoding:'utf8',timeout:3000,maxBuffer:65536,stdio:['ignore','pipe','pipe']});need(!r.error&&!r.signal&&r.status===0&&!r.stderr&&hash(r.stdout.trim())===row.nativeCommandSha256,'Selected native invocation changed');need(lifecycle.sameOccurrence(owner,lifecycle.occurrence(row.pid)),'Selected native invocation occurrence changed');
 }
 function nonPayloadRole(row,home,component,controls,references,owners=[]){
- const role=row.invocationRole,profile=role&&NONPAYLOAD_ROLES[role.kind];if(!profile)return false;
+ const role=row.invocationRole;let profile=role&&NONPAYLOAD_ROLES[role.kind];if(!profile)return false;
+ // Select a reviewed metadata-only closure by exact entrypoint bytes.
+ if(role.kind==='package-cd-bootstrap'){try{const entry=readControl(row.source,controls,{json:false,maximum:2*1024**2});profile=[profile,...readerPolicy.bootstrap].find(p=>p.files['packages/pipeline-app/scripts/package-cd.cjs']===entry.control.sha256);if(!profile)return false;}catch{return false;}}
  try{
   const root=sourceRoot(row.source),configPath=role.configPath||row.configPath;let owner;if(row.pid!==undefined){owner=owners.find(o=>o.pid===row.pid);need(owner&&owner.ppid===row.ppid,'Original selected role occurrence required');nativeInvocationUnchanged(row,owner);}exactPath(configPath);const c=readControl(configPath,controls);const v=c.value;let scopes;
   if(role.kind==='package-cd-bootstrap'){
@@ -439,6 +501,95 @@ function nonPayloadRole(row,home,component,controls,references,owners=[]){
   if(owner)nativeInvocationUnchanged(row,owner);const disjoint=fixedScope(scopes.map(exactPath),component,{...c.control,authorityKind:'verified-nonpayload-orchestration-role'},references);controls.push({path:row.source,reviewedInvocationRole:role.kind,sourceClosureSha256:hash(JSON.stringify(profile)),candidateInputScopeDisjoint:disjoint});return disjoint;
  }catch{return false;}
 }
+function expandedAppComponent(allocation,component){
+ return allocation.outputs&&component.path===path.join(allocation.outputs.outputDirectory,'mac-arm64')&&component.id===hash('artifacts/mac-arm64');
+}
+function finitePipelineScopes(config,home,root){
+ const {artifactRoot}=require('./pipeline-build-workspace.cjs'),pool=artifactRoot(config),state=exactPath(config.stateDirectory),pipeline=exactPath(config.releasePipelineDirectory||path.join(home,'Projects/aglit-ai-release-pipeline'));
+ const scopes=[root,state,exactPath(config.repo),pipeline,path.join(pool,'jobs'),path.join(pool,'candidates'),path.join(state,'candidates'),path.join(path.dirname(state),'pipeline-sources'),path.join(path.dirname(state),'builds/pipeline/jobs')];
+ // These are source/compiler/data-tool roots in the reviewed action envelope.
+ for(const k of ['runnerDependencyRoot','compilerDependencyRoot','modelProxyCompilerRoot'])if(config[k]!==undefined)scopes.push(exactPath(config[k]));
+ return [...new Set(scopes)];
+}
+function admitFiniteScopeRoutes(scopes,controls){
+ for(const scope of scopes){files.canonical(scope);const resolved=resolveReference(scope,controls,controls.budget?.deadline??Date.now()+30000);need(resolved===scope,'Finite input scope alias protected');}
+}
+function verifyFiniteSource(root,profile,controls,owners){
+ for(const [relative,expected]of Object.entries(profile.files)){
+  const c=sourceDigest(path.join(root,relative),expected,controls);
+  need(owners.every(owner=>sourcePredatesOccurrence(c.control,owner)),'Finite reader source changed after native start');
+ }
+ for(const relative of profile.absent||[])need(readControl(path.join(root,relative),controls,{optional:true,json:false})===null,'Finite reader absent source changed');
+}
+function projectNativeRecoveryRole(root,profile,config,controls,references,base){
+ const directory=path.join(exactPath(config.stateDirectory),'native-recovery');files.canonical(directory);
+ let before;try{before=fs.lstatSync(directory,{bigint:true});}catch(error){if(error.code==='ENOENT'){controls.push({path:directory,absentRecoveryNamespace:true,verifiedFutureSource:profile.sourceCommit});return;}throw error;}
+ need(before.isDirectory()&&before.uid===BigInt(process.getuid())&&!(before.mode&0o077n),'Private original recovery namespace required');
+ const fd=fs.openSync(directory,fs.constants.O_RDONLY|fs.constants.O_NOFOLLOW|fs.constants.O_DIRECTORY);
+ try{
+  need(equal(stamp(before),stamp(fs.fstatSync(fd,{bigint:true}))),'Recovery namespace changed opening');const names=fs.readdirSync(directory).sort();need(names.length<=1024&&!names.includes('claim.lock'),'Recovery namespace busy or unbounded');const jobs=names.filter(n=>UUID.test(n.slice(0,-5))&&n.endsWith('.json'));need(jobs.length<=100,'Recovery original job bound exceeded');
+  const schema=readControl(path.join(root,profile.jobSchema),controls).value;
+  for(const name of jobs){const c=readControl(path.join(directory,name),controls,{maximum:65536});need(!(BigInt(c.control.native[2])&0o077n),'Private original recovery job required');validateInputSchema(c.value,schema,schema);need(c.value.id===name.slice(0,-5),'Original recovery job namespace differs');
+   // verifyJob() rejects any source tuple other than the installed source
+   // before worker/listener dispatch. Historical records still retain paths.
+   exactPath(c.value.sourceRoot);ref(references,{...c.control,authorityKind:'native-recovery-original-job'},'declared-native-recovery-source',c.value.sourceRoot,{sourceSha:c.value.source});
+   if(c.value.source===profile.sourceCommit)need(c.value.sourceRoot===root,'Original recovery source owner differs');
+   controls.push({path:c.control.path,nativeRecoveryJob:{id:c.value.id,state:c.value.state,source:c.value.source,sourceRoot:c.value.sourceRoot,executableByInstalledSource:c.value.source===profile.sourceCommit,installedSource:profile.sourceCommit,workerClosedClaim:false}});
+  }
+  need(equal(names,fs.readdirSync(directory).sort())&&equal(stamp(before),stamp(fs.fstatSync(fd,{bigint:true})))&&equal(stamp(before),stamp(fs.lstatSync(directory,{bigint:true}))),'Recovery namespace changed during projection');controls.push({path:directory,native:stamp(before),nativeRecoveryEntries:names,originalJobs:jobs.length,sourceBoundBeforeSpawnClaim:true});
+ }finally{fs.closeSync(fd);}
+}
+function finiteProxyRole(row,home,component,allocation,controls,references,owners=[]){
+ if(!expandedAppComponent(allocation,component)||row.invocationRole?.kind!=='pipeline-private-proxy')return false;
+ try{
+  const root=sourceRoot(row.source),entry=readControl(row.source,controls,{json:false,maximum:2*1024**2}),profile=readerPolicy.proxy.find(p=>p.files[path.relative(root,row.source)]===entry.control.sha256);need(profile,'Unknown native proxy source role');let owner;
+  if(row.pid!==undefined){owner=owners.find(o=>o.pid===row.pid);need(owner&&owner.ppid===row.ppid,'Original native proxy occurrence required');nativeInvocationUnchanged(row,owner);}
+  const c=readControl(exactPath(row.configPath),controls),config=c.value,selectors=row.environmentSelectors;strictKeys(selectors,['AGLIT_RELEASE_DIR','AGLIT_DEPLOY_WORK_DIR','AGLIT_PIPELINE_NATIVE_RECOVERY_SOURCE','AGLIT_REMOTE_ACCESS_SOURCE_DIST_DIR','AGLIT_REMOTE_ACCESS_DIST_DIR','AGLIT_PIPELINE_RUNNER_CONFIG']);need(Object.values(selectors).every(v=>v===null||typeof v==='string'&&v.length<=4096&&!/[\x00-\x1f\x7f]/.test(v)),'Unknown native proxy path selector');
+  need((selectors.AGLIT_PIPELINE_RUNNER_CONFIG||path.join(home,'.aglit-ai/pipeline/config.json'))===row.configPath,'Actual proxy config selector differs from original registration');const registration=row.selectedRegistration;need(registration&&registration.label==='ai.aglit.pipeline.proxy'&&typeof registration.registered==='boolean','Original proxy registration required');if(registration.pid!==null)need(owners.some(o=>o.pid===registration.pid&&lifecycle.sameOccurrence(o,lifecycle.occurrence(o.pid))),'Original proxy registration/owner differs');verifyFiniteSource(root,profile,controls,owners);const scopes=finitePipelineScopes(config,home,root);for(const key of ['AGLIT_RELEASE_DIR','AGLIT_DEPLOY_WORK_DIR','AGLIT_REMOTE_ACCESS_SOURCE_DIST_DIR','AGLIT_REMOTE_ACCESS_DIST_DIR','AGLIT_PIPELINE_RUNNER_CONFIG']){const value=selectors[key],useTrim=key.startsWith('AGLIT_REMOTE_ACCESS_');if(value!==null&&(useTrim?value.trim():value)!=='')scopes.push(exactPath(useTrim?value.trim():value));}
+  const recovery=selectors.AGLIT_PIPELINE_NATIVE_RECOVERY_SOURCE;need(recovery===null||recovery===''||recovery===root,'Unreviewed dynamically selected native recovery source');if(recovery===root)projectNativeRecoveryRole(root,profile,config,controls,references,c.control);
+  admitFiniteScopeRoutes(scopes,controls);const disjoint=fixedScope(scopes,component,{...c.control,authorityKind:'verified-native-proxy-public-api-input-role'},references);if(owner)nativeInvocationUnchanged(row,owner);
+  controls.push({path:row.source,verifiedFiniteReaderRole:'pipeline-private-proxy',sourceClosureSha256:hash(JSON.stringify(profile)),entrypointSha256:entry.control.sha256,configurationPath:row.configPath,configurationSha256:c.control.sha256,environmentSelectors:selectors,actualOccurrences:owners,loadedCurrentConfigClaim:false,originalRecoveryJobSourceGuard:recovery===root,expandedAppCandidateOnly:true,candidateInputScopeDisjoint:disjoint});return disjoint;
+ }catch(error){controls.push({path:row.source,finiteReaderRoleUnqualified:true,role:'pipeline-private-proxy',reason:String(error.message).slice(0,180)});return false;}
+}
+
+function refreshFiniteRunner(row,home,allocation,controls){
+ need(row.invocationRole?.kind==='pipeline-runner','Only original runner observation may refresh');const root=sourceRoot(row.source),original=row.nativeOccurrence;
+ if(original){const now=lifecycle.nativeSnapshot();if(now.rows.some(p=>p.pid===original.pid))need(!lifecycle.sameOccurrence(original,lifecycle.occurrence(original.pid,now)),'Original runner is still present; observation cannot be replaced');}
+ const count=controls.budget.runnerRefreshes??0;need(count<2,'Bounded runner observation refresh exhausted');controls.budget.runnerRefreshes=count+1;
+ const fresh=selectedContexts(home,allocation.artifactRoot);need(!fresh.unknownReaders.length&&fresh.controls.some(c=>c.selectedNativeInventory?.completeAllUserPsEnumeration===true&&c.selectedNativeInventory.unknownNativeRows===0),'Fresh complete runner argument inventory required');
+ const configured=fresh.selectedSourceScripts.filter(r=>r.source===row.source&&r.invocationRole?.kind==='pipeline-runner'&&r.invocationRole.mode===row.invocationRole.mode&&r.configPath===row.configPath);need(configured.length===1,'Original future runner route changed');const selected=configured[0],oldControl=controls.find(c=>c.path===selected.selectedBy&&c.native&&c.sha256),newControl=fresh.controls.find(c=>c.path===selected.selectedBy&&c.native&&c.sha256);need(oldControl&&newControl&&equal(oldControl,newControl),'Original runner LaunchAgent bytes/native identity changed');
+ const current=fresh.nativeReaderScripts.filter(r=>sourceRoot(r.source)===root),owners=[];for(const r of current){need(r.source===row.source&&r.invocationRole?.kind==='pipeline-runner'&&['commands','listen-builds','watch'].includes(r.invocationRole.mode)&&r.configPath===row.configPath,'Unqualified current runner child/role');const actual=lifecycle.occurrence(r.pid);need(lifecycle.sameOccurrence(actual,r.nativeOccurrence),'Replacement runner occurrence changed');owners.push(actual);}
+ const registered=selected.selectedRegistration;need(registered&&registered.registered===true,'Original runner registration unavailable');if(registered.pid!==null)need(owners.some(o=>o.pid===registered.pid),'Original runner registered PID lacks fresh argument/occurrence proof');else if(!owners.length)need(['spawn scheduled','not running'].includes(registered.state),'Original installed future runner spawn state unavailable');
+ if(row.pid!==undefined&&original)need(!owners.some(o=>lifecycle.sameOccurrence(o,original)),'Original occurrence was not naturally replaced');
+ controls.push(...fresh.controls.filter(c=>c.path===selected.selectedBy||c.selectedNativeInventory));controls.push({path:row.source,runnerObserverRefresh:{originalOccurrence:original??null,currentOccurrences:owners,selectedRegistration:registered,futureOnly:owners.length===0,sourceRouteChanged:false,processClosureInferred:false}});
+ return {row:selected,owners};
+}
+
+function finiteReaderRole(row,home,component,allocation,controls,references,owners=[]){
+ if(!expandedAppComponent(allocation,component)||!['pipeline-runner','pipeline-device-service'].includes(row.invocationRole?.kind))return false;
+ let role=row.invocationRole;
+ try{
+  if(role.kind==='pipeline-runner'&&(row.pid!==undefined&&!owners.some(o=>o.pid===row.pid)||row.pid===undefined&&row.selectedRegistration?.pid!==null&&!owners.some(o=>o.pid===row.selectedRegistration?.pid))){const refreshed=refreshFiniteRunner(row,home,allocation,controls);row=refreshed.row;owners=refreshed.owners;role=row.invocationRole;}
+  const root=sourceRoot(row.source),entry=readControl(row.source,controls,{json:false,maximum:2*1024**2}),relative=path.relative(root,row.source),profiles=role.kind==='pipeline-runner'?readerPolicy.runner:readerPolicy.service;
+  const profile=profiles.find(p=>p.files[relative]===entry.control.sha256&&(!p.modes||p.modes.includes(role.mode)));need(profile,'Unreviewed finite reader source/mode');
+  let owner;if(row.pid!==undefined){owner=owners.find(o=>o.pid===row.pid);need(owner&&owner.ppid===row.ppid,'Original finite reader occurrence required');nativeInvocationUnchanged(row,owner);}if(role.kind==='pipeline-runner'&&row.pid===undefined){const registration=row.selectedRegistration;need(registration&&registration.registered===true&&controls.some(c=>c.selectedNativeInventory?.completeAllUserPsEnumeration===true&&c.selectedNativeInventory.unknownNativeRows===0),'Complete original future-runner native/registration inspection required');if(registration.pid!==null)need(owners.some(o=>o.pid===registration.pid&&lifecycle.sameOccurrence(o,lifecycle.occurrence(o.pid))),'Registered runner owner not bound to current occurrence');else if(!owners.length)need(['spawn scheduled','not running'].includes(registration.state),'Original installed future runner idle state unavailable');}
+  const config=readControl(exactPath(row.configPath),controls),v=config.value;need(typeof v.repo==='string'&&typeof v.stateDirectory==='string','Original finite reader config required');
+  verifyFiniteSource(root,profile,controls,owners);
+  if(role.kind==='pipeline-device-service'){
+   const binding=controls.find(c=>c.originalLocalPipelineBinding?.entrypoint===row.source)?.originalLocalPipelineBinding;
+   need(binding&&binding.entrypointSha256===entry.control.sha256&&binding.engineSource===profile.engineSource&&binding.engineSha256===profile.engineSha256&&binding.installedSource===profile.engineSource&&binding.engineRoot===root&&binding.configurationPath===row.configPath,'Original service/active engine finite role not established');
+   need(owners.some(current=>lifecycle.sameOccurrence(current,binding.owner))&&lifecycle.sameOccurrence(binding.owner,lifecycle.occurrence(binding.owner.pid)),'Actual selected service occurrence differs');
+  }
+  const scopes=finitePipelineScopes(v,home,root);admitFiniteScopeRoutes(scopes,controls);const disjoint=fixedScope(scopes,component,{...config.control,authorityKind:'verified-finite-pipeline-reader'},references);
+  if(owner)nativeInvocationUnchanged(row,owner);
+  controls.push({path:row.source,verifiedFiniteReaderRole:role.kind,mode:role.mode??null,sourceClosureSha256:hash(JSON.stringify(profile)),entrypointSha256:entry.control.sha256,configurationPath:row.configPath,configurationSha256:config.control.sha256,actualOccurrences:owners,configuredFutureSourceOnly:owners.length===0,selectedRegistration:row.selectedRegistration??null,loadedCurrentConfigClaim:false,freshPayloadChildrenReloadConfig:role.kind==='pipeline-runner',expandedAppCandidateOnly:true,candidateInputScopeDisjoint:disjoint});
+  return disjoint;
+ }catch(error){
+  if(role.kind==='pipeline-runner'&&/occurrence|required|Registered runner owner|Selected native invocation/.test(String(error.message))&&(controls.budget.runnerRefreshes??0)<2){try{const refreshed=refreshFiniteRunner(row,home,allocation,controls);return finiteReaderRole(refreshed.row,home,component,allocation,controls,references,refreshed.owners);}catch{}}
+  controls.push({path:row.source,finiteReaderRoleUnqualified:true,role:role.kind,reason:String(error.message).slice(0,180)});return false;}
+
+}
+
 function inspectSourceReaders(root,adoption,controls,unknownReaders,owners=[]){
  exactPath(root);
  for(const expected of adoption){const filename=expected.relative?path.join(root,expected.relative):path.join(root,'scripts/deploy',path.basename(expected.file));
@@ -447,6 +598,16 @@ function inspectSourceReaders(root,adoption,controls,unknownReaders,owners=[]){
  }
 }
 
+function nativeInputReaderCoverage(root,consumer,inventory,controls,owners=[]){
+ try{
+  exactPath(root);const expected=inventory.find(row=>row.consumer===consumer);need(expected?.adopted===true&&SHA.test(expected.sourceSha256||''),'Current native-input consumer is not adopted');
+  const ownRoot=path.resolve(__dirname,'../..'),relative=path.relative(ownRoot,expected.file);need(!relative.startsWith('..')&&!path.isAbsolute(relative),'Closed native-input consumer source required');
+  const consumerSource=readControl(path.join(root,relative),controls,{json:false,maximum:2*1024**2}),ownHelper=readControl(path.join(__dirname,'package-output-use.cjs'),controls,{json:false,maximum:2*1024**2}),helper=readControl(path.join(root,'scripts/deploy/package-output-use.cjs'),controls,{json:false,maximum:2*1024**2});
+  need(consumerSource.control.sha256===expected.sourceSha256&&helper.control.sha256===ownHelper.control.sha256,'Native-input reader differs from the reviewed first-byte contract');
+  for(const owner of owners){need(sourcePredatesOccurrence(consumerSource.control,owner)&&sourcePredatesOccurrence(helper.control,owner),'Native-input source changed after current occurrence began');need(lifecycle.sameOccurrence(owner,lifecycle.occurrence(owner.pid)),'Native-input reader occurrence changed');}
+  controls.push({path:consumerSource.control.path,qualifiedNativeInputReader:consumer,helperSha256:helper.control.sha256,currentOccurrences:owners,configuredFutureReaderSourceOnly:owners.length===0});return true;
+ }catch(error){controls.push({path:root,nativeInputReaderCoverage:false,consumer,reasonCode:'source-or-native-occurrence-unqualified'});return false;}
+}
 function validateInputSchema(value,rule,root=rule){
  if(rule.$ref){need(rule.$ref.startsWith('#/'),'Unknown native input schema reference');rule=rule.$ref.slice(2).split('/').reduce((v,k)=>v?.[k],root);need(rule,'Missing native input schema definition');}
  const type=value===null?'null':Array.isArray(value)?'array':Number.isSafeInteger(value)?'integer':typeof value;
@@ -488,7 +649,7 @@ function snapshot({allocation:a,component,operationRoot}){
  need(object(a)&&object(component)&&SHA.test(component.id||''),'Original sealed component identity required');exactPath(component.path);exactPath(operationRoot);
  need(a.kind==='aglit-normal-package-output-allocation-v1'&&a.version===1&&UUID.test(a.id)&&a.platform==='mac'&&['desktop-app','host-app'].includes(a.packageName)&&a.capsule===path.join(operationRoot,a.id)&&path.basename(operationRoot)==='.package-operations-'+a.packageName&&overlaps(a.payloadRoot,component.path)&&component.path!==a.payloadRoot&&component.path.startsWith(a.payloadRoot+path.sep),'Only exact new-format Mac component allowed');
  const request={allocation:JSON.parse(JSON.stringify(a)),component:{id:component.id,path:component.path},operationRoot};
- const controls=[],references=[],unknownReaders=[],queue=[],seen=new Set(),readerRoots=new Set(),inputContracts=new Map(),nativeOwners=new Map(),frozenOwners=new Map(),selectedFrozenRoots=new Set();let bytes=0;const deadline=Date.now()+30000;Object.defineProperty(controls,'budget',{value:{deadline,maximumControls:2048,maximumBytes:16*1024**2,bytes:0}});
+ const controls=[],references=[],unknownReaders=[],queue=[],seen=new Set(),readerRoots=new Set(),inputContracts=new Map(),nativeOwners=new Map(),frozenOwners=new Map(),selectedFrozenRoots=new Set();let bytes=0;const deadline=Date.now()+30000;Object.defineProperty(controls,'budget',{value:{deadline,maximumControls:4096,maximumBytes:16*1024**2,bytes:0}});
  const enqueue=(kind,p,extra={})=>queue.push({kind,path:exactPath(p),...extra});
  const cdContexts=(v,c)=>{
   // Missing captured-source dependencies defer collection explicitly; no foreign source fallback.
@@ -511,18 +672,18 @@ function snapshot({allocation:a,component,operationRoot}){
   // Only actual selected/native sources are reader authority; allocation.sourceRoot
   // remains immutable terminal provenance and is not a permanent live reader.
   configuredCodeRoots(selected.selectedSourceScripts||[],a.artifactRoot,selectedFrozenRoots);
-  const processSnapshot=selected.nativeReaderScripts.length||(selected.nativeFrozenScripts||[]).length?lifecycle.nativeSnapshot():null;for(const source of selected.nativeFrozenScripts||[]){selectedFrozenRoots.add(source.directory);try{const owner=lifecycle.occurrence(source.pid,processSnapshot);need(owner.ppid===source.ppid&&lifecycle.sameOccurrence(owner,source.nativeOccurrence),'Selected frozen native occurrence changed');const c=readControl(source.source,controls,{json:false,maximum:2*1024**2});need(sourcePredatesOccurrence(c.control,owner),'Frozen entrypoint changed after native reader start');const list=frozenOwners.get(source.directory)||[];list.push(owner);frozenOwners.set(source.directory,list);controls.push({path:source.source,selectedNativeOccurrence:owner});}catch(error){unknown(unknownReaders,'selected-frozen-native-source',String(error.message).slice(0,200),{path:source.source,sha256:'0'.repeat(64)});}}for(const source of selected.nativeReaderScripts){try{const owner=lifecycle.occurrence(source.pid,processSnapshot);need(owner.ppid===source.ppid&&lifecycle.sameOccurrence(owner,source.nativeOccurrence),'Selected native reader occurrence changed');const root=sourceRoot(source.source),entry=readControl(source.source,controls,{maximum:2*1024**2,json:false});need(sourcePredatesOccurrence(entry.control,owner),'Actual entrypoint changed after native reader start');const list=nativeOwners.get(root)||[];list.push(owner);nativeOwners.set(root,list);controls.push({path:source.source,selectedNativeOccurrence:owner});}catch(error){unknown(unknownReaders,'source-loaded-provenance',String(error.message).slice(0,200),{path:source.source,sha256:'0'.repeat(64)});}}
-  const selectedRoleRows=(selected.selectedSourceScripts||[]).filter(row=>!selected.nativeReaderScripts.some(native=>native.source===row.source&&equal(native.invocationRole,row.invocationRole)&&native.configPath===row.configPath));const roleResults=new Map();for(const row of [...selectedRoleRows,...selected.nativeReaderScripts]){const key=JSON.stringify({source:row.source,role:row.invocationRole,configPath:row.configPath,pid:row.pid??null}),root=sourceRoot(row.source);if(!roleResults.has(key))roleResults.set(key,nonPayloadRole(row,a.home,component,controls,references,nativeOwners.get(root)||[]));if(!roleResults.get(key))readerRoots.add(root);}
-  const adoption=uses.adoptedConsumers();const expectedConsumers=['github-publication-input','github-existing-publication-input','r2-customer-input','public-cohort-zip-input','pipeline-controller-archive-input','pipeline-controller-app-input','pipeline-customer-download-input'];need(Array.isArray(adoption)&&equal(adoption.map(v=>v.consumer).sort(),expectedConsumers.slice().sort()),'Closed original seven-reader inventory required');
+  const processSnapshot=selected.nativeReaderScripts.length||(selected.nativeFrozenScripts||[]).length?lifecycle.nativeSnapshot():null;for(const source of selected.nativeFrozenScripts||[]){selectedFrozenRoots.add(source.directory);try{const owner=lifecycle.occurrence(source.pid,processSnapshot);need(owner.ppid===source.ppid&&lifecycle.sameOccurrence(owner,source.nativeOccurrence),'Selected frozen native occurrence changed');const c=readControl(source.source,controls,{json:false,maximum:2*1024**2});need(sourcePredatesOccurrence(c.control,owner),'Frozen entrypoint changed after native reader start');const list=frozenOwners.get(source.directory)||[];list.push(owner);frozenOwners.set(source.directory,list);controls.push({path:source.source,selectedNativeOccurrence:owner});}catch(error){unknown(unknownReaders,'selected-frozen-native-source',String(error.message).slice(0,200),{path:source.source,sha256:'0'.repeat(64)});}}for(const source of selected.nativeReaderScripts){try{const owner=lifecycle.occurrence(source.pid,processSnapshot);need(owner.ppid===source.ppid&&lifecycle.sameOccurrence(owner,source.nativeOccurrence),'Selected native reader occurrence changed');const root=sourceRoot(source.source),entry=readControl(source.source,controls,{maximum:2*1024**2,json:false});need(sourcePredatesOccurrence(entry.control,owner),'Actual entrypoint changed after native reader start');const list=nativeOwners.get(root)||[];list.push(owner);nativeOwners.set(root,list);controls.push({path:source.source,selectedNativeOccurrence:owner});}catch(error){const inventory=source.basename==='pipeline-runner.cjs'?lifecycle.nativeSnapshot():null;if(inventory&&!inventory.rows.some(p=>p.pid===source.pid)){controls.push({path:source.source,naturallyExitedObservedRunner:source.nativeOccurrence,descendantClosureInferred:false});}else unknown(unknownReaders,'source-loaded-provenance',String(error.message).slice(0,200),{path:source.source,sha256:'0'.repeat(64)});}}
+  const selectedRoleRows=(selected.selectedSourceScripts||[]).filter(row=>!selected.nativeReaderScripts.some(native=>native.source===row.source&&equal(native.invocationRole,row.invocationRole)&&native.configPath===row.configPath));const roleResults=new Map();for(const row of [...selectedRoleRows,...selected.nativeReaderScripts]){const key=JSON.stringify({source:row.source,role:row.invocationRole,configPath:row.configPath,pid:row.pid??null}),root=sourceRoot(row.source);if(!roleResults.has(key))roleResults.set(key,nonPayloadRole(row,a.home,component,controls,references,nativeOwners.get(root)||[])||row.invocationRole?.kind==='pipeline-runner'&&finiteReaderRole(row,a.home,component,a,controls,references,nativeOwners.get(root)||[]));if(!roleResults.get(key))readerRoots.add(root);}
+  const nativeInputInventory=uses.adoptedConsumers({includeNativeInputReaders:true});const adoption=uses.adoptedConsumers();const expectedConsumers=['github-publication-input','github-existing-publication-input','r2-customer-input','public-cohort-zip-input','pipeline-controller-archive-input','pipeline-controller-app-input','pipeline-customer-download-input'];need(Array.isArray(adoption)&&equal(adoption.map(v=>v.consumer).sort(),expectedConsumers.slice().sort()),'Closed original seven-reader inventory required');need(Array.isArray(nativeInputInventory)&&equal(nativeInputInventory.map(v=>v.consumer).sort(),[...expectedConsumers,'pipeline-host-native-input','pipeline-host-admission-publication-input','host-cd-native-input'].sort()),'Closed native-input reader inventory required');
   for(const row of adoption){need(object(row)&&typeof row.consumer==='string'&&SHA.test(row.sourceSha256),'Unknown adopted reader inventory');controls.push({path:row.file,sha256:row.sourceSha256,consumer:row.consumer,adopted:row.adopted===true});if(row.adopted!==true)unknown(unknownReaders,row.consumer,'Selected consumer entrypoint is unadopted');}
   for(const source of selected.nativeReaderScripts){const expected=adoption.find(x=>path.basename(x.file)===source.basename);if(!expected)continue;try{const c=readControl(source.source,controls,{maximum:2*1024**2,json:false});if(!expected||expected.adopted!==true||c.control.sha256!==expected.sourceSha256)unknown(unknownReaders,'current-unadopted-reader-source','Actual current reader source has no reviewed compatible registration',{path:source.source,sha256:c.control.sha256});}catch(error){unknown(unknownReaders,'current-unadopted-reader-source',String(error.message).slice(0,200),{path:source.source,sha256:'0'.repeat(64)});}}
   const readers=uses.inspectUses(a.capsule);need(readers&&typeof readers.complete==='boolean'&&Array.isArray(readers.uses)&&Array.isArray(readers.controls)&&Array.isArray(readers.unknownReaders),'Original reader-use inspection unavailable');controls.push(...readers.controls);unknownReaders.push(...readers.unknownReaders);if(!readers.complete&&!readers.unknownReaders.length)unknown(unknownReaders,'registered-reader-inspection','Original reader-use inspection is incomplete');
   for(const u of readers.uses)if(!u.closed)for(const p of u.inputPaths)ref(references,{authorityKind:'registered-reader-use',path:path.join(a.capsule,'reader-uses',u.id,'use.json'),sha256:readers.controls.find(c=>c.path===path.join(a.capsule,'reader-uses',u.id,'use.json'))?.sha256||readers.sha256},'active-reader-input',p,{consumer:u.consumer,owner:u.owner});
   while(queue.length){need(Date.now()<deadline&&seen.size<128,'Bounded selected-authority inventory exceeded');const q=queue.shift(),key=JSON.stringify([q.path,q.kind,q.inputName??null,q.expectedSha256??null,q.readerSourceRoot??null]);if(seen.has(key))continue;seen.add(key);try{if(q.kind==='pinned-host-native-input'){expandPinnedNativeInput(q,controls,references,inputContracts);continue;}const v=readControl(q.path,controls,{optional:q.optional===true});if(!v)continue;bytes+=fs.statSync(q.path).size;need(bytes<=8*1024**2,'Selected-authority byte budget exceeded');
-   if(q.kind==='host-native-build-input'){unknown(unknownReaders,'unregistered-host-native-base-reader','PackageCD native input admission lacks original output read registration before descriptor/base reads and through reference publication',v.control);for(const relative of ['packages/host-app/scripts/cd-native-inputs.cjs','packages/host-app/scripts/cd-native-inputs.schema.json','packages/host-app/scripts/cd-native-inputs-v2.schema.json'])inputSourceContract(relative,controls,inputContracts,{readerSourceRoot:q.readerSourceRoot});apply(q.kind,v.value,v.control,q);}else if(q.kind==='package-cd-config'){const p=projectKnownAuthority(q.kind,v.value,{...v.control,...q,cdCapturedProjected:true});references.push(...p.references);unknownReaders.push(...p.unknownReaders);queue.push(...p.discover);cdContexts(v.value,v.control);}else if(q.kind==='pipeline-config-provenance')apply('pipeline-config',v.value,v.control,{...q,configuredJobsProjected:true});else if(q.kind==='pipeline-config'){apply(q.kind,v.value,v.control,{...q,configuredJobsProjected:true});if([...(v.value.hostControllerProducers||[]),...(v.value.hostControllerProducerRecipes||[])].some(p=>p.platform==='mac'&&Object.keys(p.inputs||{}).length))unknown(unknownReaders,'unregistered-host-native-base-reader','Configured Host producer inputs lack original output read admission before base reads and through reference publication',v.control);storedHostAdmissions(v.value,v.control,controls,references,unknownReaders,queue,inputContracts,admissionReaderRoots);pipelineJobs(v.value,v.control,controls,references,unknownReaders,readerRoots,{home:a.home,device:a.device});}else apply(q.kind,v.value,v.control,q);
+   if(q.kind==='host-native-build-input'){if(!nativeInputReaderCoverage(q.readerSourceRoot,'host-cd-native-input',nativeInputInventory,controls,nativeOwners.get(q.readerSourceRoot)||[]))unknown(unknownReaders,'unregistered-host-native-base-reader','PackageCD native input admission lacks a verified first-byte registration source/native occurrence before descriptor/base reads and through reference publication',v.control);for(const relative of ['packages/host-app/scripts/cd-native-inputs.cjs','packages/host-app/scripts/cd-native-inputs.schema.json','packages/host-app/scripts/cd-native-inputs-v2.schema.json'])inputSourceContract(relative,controls,inputContracts,{readerSourceRoot:q.readerSourceRoot});apply(q.kind,v.value,v.control,q);}else if(q.kind==='package-cd-config'){const p=projectKnownAuthority(q.kind,v.value,{...v.control,...q,cdCapturedProjected:true});references.push(...p.references);unknownReaders.push(...p.unknownReaders);queue.push(...p.discover);cdContexts(v.value,v.control);}else if(q.kind==='pipeline-config-provenance')apply('pipeline-config',v.value,v.control,{...q,configuredJobsProjected:true});else if(q.kind==='pipeline-config'){apply(q.kind,v.value,v.control,{...q,configuredJobsProjected:true});if([...(v.value.hostControllerProducers||[]),...(v.value.hostControllerProducerRecipes||[])].some(p=>p.platform==='mac'&&Object.keys(p.inputs||{}).length))unknown(unknownReaders,'unregistered-host-native-base-reader','Configured Host producer inputs lack original output read admission before base reads and through reference publication',v.control);storedHostAdmissions(v.value,v.control,controls,references,unknownReaders,queue,inputContracts,admissionReaderRoots);pipelineJobs(v.value,v.control,controls,references,unknownReaders,readerRoots,{home:a.home,device:a.device,allocation:a,component});}else apply(q.kind,v.value,v.control,q);
    }catch(error){unknown(unknownReaders,'selected-authority-inspection',q.kind+': '+String(error.message).slice(0,250),{path:q.path,sha256:'0'.repeat(64)});}
   }
-  for(const root of [...readerRoots].sort())inspectSourceReaders(root,[...adoption,...[...inputContracts.values()].filter(c=>c.readerSourceRoots.includes(root))],controls,unknownReaders,nativeOwners.get(root)||[]);
+  for(const root of [...readerRoots].sort()){const rows=[...(selected.selectedSourceScripts||[]),...selected.nativeReaderScripts].filter(r=>sourceRoot(r.source)===root);if(rows.length&&rows.every(row=>finiteReaderRole(row,a.home,component,a,controls,references,nativeOwners.get(root)||[])||finiteProxyRole(row,a.home,component,a,controls,references,nativeOwners.get(root)||[])))continue;inspectSourceReaders(root,[...adoption,...[...inputContracts.values()].filter(c=>c.readerSourceRoots.includes(root))],controls,unknownReaders,nativeOwners.get(root)||[]);}
   for(const profile of ['Aglit AI','Aglit AI (Dev)','Aglit AI (Dev Runtime)']){
    const root=path.join(a.home,'Library/Application Support',profile);files.canonical(root);if(!fs.existsSync(root)){controls.push({path:root,absentDirectory:true});continue;}
    const legacy=readControl(path.join(root,'deploy.json'),controls,{optional:true});let stored=null;try{stored=runtimeStoredKey(root,controls);}catch(error){unknown(unknownReaders,'runtime-namespace-migration',String(error.message).slice(0,300));}
@@ -530,7 +691,7 @@ function snapshot({allocation:a,component,operationRoot}){
    // Match supervisor loadState once SQLite's deploy namespace is authoritative:
    // durable plaintext wins only with a higher valid revision. No SQL mutation/import.
    const current=selectDurableRuntimeState(stored,fallback?.value||null);
-   if(current)apply('runtime-generations',current,{path:stored&&current===stored?path.join(root,'storage-v2.sqlite'):path.join(root,'deploy/runtime-generations.json'),sha256:hash(JSON.stringify(current))});
+   if(current){const selectedPath=stored&&current===stored?path.join(root,'storage-v2.sqlite'):path.join(root,'deploy/runtime-generations.json'),digest=runtimeInputDigest(current);controls.push({path:root,selectedRuntimeAuthority:{controlPath:selectedPath,inputAuthoritySha256:digest,storedPresent:stored!==null,fallbackPresent:Boolean(fallback)}});apply('runtime-generations',current,{path:selectedPath,sha256:digest});}
    const alternate=legacy?.value['runtime-generations'];if(alternate!==undefined&&alternate!==null){need(object(alternate),'Unknown legacy deploy key');apply('runtime-generations',alternate,{path:path.join(root,'deploy.json'),sha256:legacy.control.sha256});const alternateWinner=selectDurableRuntimeState(alternate,fallback?.value||null);if(alternateWinner&&alternateWinner!==alternate&&alternateWinner!==current)apply('runtime-generations',alternateWinner,fallback.control);controls.push({path:path.join(root,'deploy.json'),possibleBackendUnion:true});}
   }
   frozenInputs(a.artifactRoot,controls,references,unknownReaders,component,selectedFrozenRoots,frozenOwners);
