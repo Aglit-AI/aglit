@@ -741,7 +741,18 @@ function reviewedMacInputAdmissionCompatible(expected,actualSha256,platform,help
  const profile=REVIEWED_LEGACY_MAC_INPUT_ADMISSIONS[expected?.consumer];
  return platform==='mac'&&expected?.adopted===true&&profile!==undefined&&expected.sourceSha256===profile.expected&&actualSha256===profile.foreign&&helperSha256===REVIEWED_LEGACY_SEVEN_READER_HELPER&&REVIEWED_ADMISSION_HELPERS.includes(ownHelperSha256);
 }
+// Private exact stage-copy incident compatibility: Root's reviewed failure cleanup adds no input selector.
+const FAILED_STAGE_INPUT_COMPAT=Object.freeze({
+ 'github-existing-publication-input':Object.freeze(['266901c460a8f6ec1d2ded986c9ca8d0c0c070174f7d3c4d0ab76d692c896d04','b022dd915bfef4b473129a7ddc4fa6814e68b22d8a2309c8c43240405c3d1c95']),
+ 'github-publication-input':Object.freeze(['1827392e44fcaa1f8ad1abd8c72b18f0e07e9c3e857ec9f9b74f02ce67eaa1cc','7e6a7f375590469cc12e800eeea0fd6adf5cd43c4b546b81155e8e40cfe347b2'])
+});
+function failedStageInputCompatible(expected,actualSha256,platform,helperSha256,ownHelperSha256){const p=FAILED_STAGE_INPUT_COMPAT[expected?.consumer];return platform==='mac'&&expected?.adopted===true&&Boolean(p)&&p.includes(expected.sourceSha256)&&p.includes(actualSha256)&&REVIEWED_ADMISSION_HELPERS.includes(helperSha256)&&sameInputAdmissionHelper(helperSha256,ownHelperSha256);}
 function compatibleSourceReader(root,expected,control,controls,platform,owners=[]){
+ if(platform==='mac'&&expected?.adopted===true&&FAILED_STAGE_INPUT_COMPAT[expected.consumer]?.includes(expected.sourceSha256)&&FAILED_STAGE_INPUT_COMPAT[expected.consumer].includes(control.sha256)){
+  const helper=readControl(path.join(root,'scripts/deploy/package-output-use.cjs'),controls,{json:false,maximum:2*1024**2}),ownHelper=readControl(path.join(__dirname,'package-output-use.cjs'),controls,{json:false,maximum:2*1024**2});
+  if(!failedStageInputCompatible(expected,control.sha256,platform,helper.control.sha256,ownHelper.control.sha256)||owners.some(owner=>!sourcePredatesOccurrence(helper.control,owner)||!lifecycle.sameOccurrence(owner,lifecycle.occurrence(owner.pid))))return false;
+  controls.push({path:control.path,reviewedFailedStageInputCompatibility:{consumer:expected.consumer,expectedSourceSha256:expected.sourceSha256,actualSourceSha256:control.sha256,helperSha256:helper.control.sha256,platform:'mac',inputScopeOnly:true,publicationSuccessClaim:false,currentOccurrences:owners}});return true;
+ }
  if(expected.adopted===true&&control.sha256===expected.sourceSha256)return true;
  const legacy=REVIEWED_LEGACY_MAC_INPUT_ADMISSIONS[expected.consumer];
  const legacyCandidate=platform==='mac'&&expected.adopted===true&&legacy!==undefined&&expected.sourceSha256===legacy.expected&&control.sha256===legacy.foreign;
@@ -1055,7 +1066,7 @@ function capturePublisherMode(row,home,context,component,controls,references,own
  try{
   const role=row.invocationRole,root=sourceRoot(row.source),owner=owners.find(v=>v.pid===row.pid);strictKeys(role,['kind','mode'],['packageName','directory','source','version','channel','input','authority']);need(owner&&owner.ppid===row.ppid&&row.basename==='github-package-release.cjs'&&row.nativeScriptTokenIndex===1,'Original native publisher owner required');nativeInvocationUnchanged(row,owner);
   const policy=require('./package-cd-capture-reader-policy.cjs'),held=readControl(path.join(__dirname,'package-cd-capture-reader-policy.cjs'),controls,{json:false,maximum:65536});need(held.source==="'use strict';\n// Dependency-only current-main metadata/worker input envelope.\nmodule.exports=Object.freeze("+JSON.stringify(policy)+");\n"&&object(policy.publisherFiles),'Original fixed publisher profile required');
-  for(const [relative,digest]of Object.entries(policy.publisherFiles)){need(/^scripts\/deploy\/[A-Za-z0-9._-]+\.(?:js|cjs|py|json)$/.test(relative)&&SHA.test(digest),'Closed publisher source closure required');const c=sourceDigest(path.join(root,relative),digest,controls);need(sourcePredatesOccurrence(c.control,owner),'Publisher source changed after native start');}
+  for(const [relative,digest]of Object.entries(policy.publisherFiles)){const digests=Array.isArray(digest)?digest:[digest];need(/^scripts\/deploy\/[A-Za-z0-9._-]+\.(?:js|cjs|py|json)$/.test(relative)&&digests.length>=1&&digests.length<=2&&digests.every(x=>SHA.test(x)),'Closed publisher source closure required');if(Array.isArray(digest))need(equal(digests,relative==='scripts/deploy/github-package-release.cjs'?FAILED_STAGE_INPUT_COMPAT['github-existing-publication-input']:relative==='scripts/deploy/package-publication-stage.cjs'?FAILED_STAGE_INPUT_COMPAT['github-publication-input']:null),'Only exact two reviewed failure-cleanup sources may vary');const c=readControl(path.join(root,relative),controls,{json:false,maximum:2*1024**2});need(digests.includes(c.control.sha256)&&sourcePredatesOccurrence(c.control,owner),'Publisher source changed after native start');}
   const selectors=captureReaderEnvironment(owner,controls,{publisher:true}),scopes=[root,path.join(root,'release'),path.join(home,'.aglit-ai/release-artifacts/.package-publication-staging')];
   // The inspector deliberately passes this path but no build/recovery source
   // override to its native compiler. An override remains an explicit pin and
