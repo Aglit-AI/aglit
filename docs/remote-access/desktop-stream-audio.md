@@ -33,11 +33,29 @@ cable. WebRTC itself does not create a recording device:
   Hidden device labels, denied output permission, an absent cable, or unsupported
   `setSinkId` produce a microphone warning. Retry after making the route available.
 
-Aglit does not install drivers or change the computer's default audio devices. Keep the
-microphone cable separate from system speaker output. Speaker capture never
+Normal Mac guest setup installs the verified official BlackHole 2ch package inside the
+remote guest; see [fresh OS setup](../agent-guidance/fresh-os-bootstrap.md). Streaming
+keeps the computer's default audio devices unchanged. Keep the microphone cable separate
+from system speaker output. Speaker capture never
 falls back to an audio input: an installed cable may carry another viewer's microphone,
 so neither its name nor the default input establishes that it contains system sound.
 Unsupported or denied native loopback produces a warning while video remains available.
+
+### Local macOS development identity
+
+For certificate-free local development, prepare the Dev bundle with `CSC_NAME=-` and
+`SKIP_CODE_SIGNING=0` (or unset `SKIP_CODE_SIGNING`). This explicit Dev-only mode seals the
+renamed app and its helpers after bundle changes, checks the expected app identifier and
+recursive signature validity, and reuses an unchanged valid seal. `SKIP_CODE_SIGNING=1`
+still skips signing. Packaged release signing is unchanged; a live Dev bundle is preserved
+until its owned processes stop.
+
+After changing a Dev signature, macOS can retain a recording permission tied to its old
+code requirement. Quit that exact Dev app and remove/re-add it through **Privacy & Security
+→ Screen & System Audio Recording**, then relaunch it. Also approve **System Audio Recording
+Only** when requested. A visible old enabled row does not establish access for the new
+signature. Keep the granted bundle unchanged during the audio check; future changed ad-hoc
+builds may need the same normal regrant.
 
 ```mermaid
 sequenceDiagram

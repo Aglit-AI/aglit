@@ -27,21 +27,34 @@ const getMacExecutablePath = appName =>
 const getFrameworksPath = appName => path.join(getAppBundlePath(appName), 'Contents', 'Frameworks');
 
 function signDevAppIfAvailable(appName, bundleId) {
-  if (process.env.SKIP_CODE_SIGNING === '1' || (process.env.CSC_NAME || '').trim() === '-') {
+  if (process.env.SKIP_CODE_SIGNING === '1') {
     return;
   }
   const appPath = getAppBundlePath(appName);
+  const adHoc = (process.env.CSC_NAME || '').trim() === '-';
+  const requirement = `=identifier ${JSON.stringify(bundleId)}${adHoc ? '' : ' and anchor apple generic'}`;
+  const verify = () => execFileSync(
+    '/usr/bin/codesign',
+    ['--verify', '--deep', '--strict', '-R', requirement, appPath],
+    { stdio: 'ignore' }
+  );
   try {
-    const details = execFileSync('codesign', ['-d', '-r-', appPath], {
-      encoding: 'utf8',
-      stdio: ['ignore', 'pipe', 'pipe'],
-    });
-    if (details.includes(`identifier "${bundleId}"`) && details.includes('anchor apple generic')) {
-      execFileSync('codesign', ['--verify', '--strict', appPath], { stdio: 'ignore' });
-      return;
-    }
+    verify();
+    return;
   } catch {
     // Renaming Electron and changing its plist invalidates its original identity.
+  }
+  if (adHoc) {
+    // This explicit development mode needs no certificate or Keychain access.
+    // Derive each nested helper's identifier from its own plist; passing the
+    // outer --identifier with --deep would assign it to every helper as well.
+    execFileSync(
+      '/usr/bin/codesign',
+      ['--force', '--deep', '--timestamp=none', '--sign', '-', appPath],
+      { stdio: 'inherit' }
+    );
+    verify();
+    return;
   }
   const identity = resolveLocalMacSigningIdentity();
   if (!identity) return;
@@ -60,6 +73,7 @@ function signDevAppIfAvailable(appName, bundleId) {
     ],
     { stdio: 'inherit' }
   );
+  verify();
 }
 
 function ensureDirectory(dirPath) {
