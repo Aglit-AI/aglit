@@ -263,11 +263,19 @@ function originalMaintenanceSelection({root,record}) {
     need(manifest.version===1&&Object.keys(manifest).sort().join(',')==='files,version'&&manifest.files&&Object.keys(manifest.files).length<=256,'Original cleanup manifest required');
     let total=0;for(const [relative,digest]of Object.entries(manifest.files)){
       need(/^(?:scripts|packages)\/[A-Za-z0-9._/-]+$/.test(relative)&&!relative.split('/').includes('..')&&/^[a-f0-9]{64}$/.test(digest),'Unknown sealed cleanup source');
-      const pair=[];try{const bundled=hold(path.join(bundle,relative),pair),current=hold(path.join(root,relative),pair);total+=fs.fstatSync(bundled.fd).size;
-      need(total<=16*1024*1024&&heldHash(bundled)===digest&&heldHash(current)===digest,'Selected child has not adopted the sealed cleanup closure');}
+      const pair=[];try{const bundled=hold(path.join(bundle,relative),pair);total+=fs.fstatSync(bundled.fd).size;
+      need(total<=16*1024*1024&&heldHash(bundled)===digest,'Sealed cleanup source changed');}
       finally{for(const row of pair)fs.closeSync(row.fd);}
     }
-    for(const relative of coordinationFiles)need(manifest.files[relative],'Cleanup coordination source missing');
+    // The immutable parent materializes the controller coordination subset,
+    // while the installed collector owns its independently sealed full closure.
+    // Require identical child protocols and native observer, not unrelated
+    // product helpers which that creator never includes in controller sources.
+    for(const relative of [...coordinationFiles,'scripts/deploy/package-output-native-custody.py']){
+      need(manifest.files[relative],'Cleanup coordination source missing');
+      const pair=[];try{const current=hold(path.join(root,relative),pair);need(heldHash(current)===manifest.files[relative],'Selected child has not adopted the sealed cleanup coordination');}
+      finally{for(const row of pair)fs.closeSync(row.fd);}
+    }
     const flags=argv.slice(split+3),options=new Map();for(let i=0;i<flags.length;i++){
       const k=flags[i];need(['--repo','--allowed-root','--apply','--fetch','--max-removals','--budget-seconds','--state-file','--controller-node'].includes(k),'Unknown original cleanup option');
       const v=['--apply','--fetch'].includes(k)?true:flags[++i];need(v!==undefined&&(k==='--allowed-root'||!options.has(k)),'Ambiguous cleanup option');options.set(k,k==='--allowed-root'?[...(options.get(k)||[]),v]:v);
