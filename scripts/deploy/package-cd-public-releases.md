@@ -185,6 +185,18 @@ required command stops the remaining stages. After inspection, a retry resumes
 that failed stage on the same artifact without rebuilding or replaying completed
 publications.
 
+Desktop and Host opt into automatic retry only for `deploy:verify-canary` and
+`deploy:verify-production`. A positively closed failed command may retry after
+at least one minute, doubling to a one-hour cap and respecting the runner interval.
+The controller retains the same source, saved artifact and completed stages, and
+rechecks the current gate and native closure before the retry. This can recover a
+transient offline failure before a native verification intent was created, or
+re-observe a completed proof. An interrupted tool/provider intent remains held;
+retry never resets it or repeats an uncertain mutation. Build and publication
+commands are not opted in. These manifest entries apply to both Mac and Windows
+verification; they neither enable gates nor authorize a Mac release. Existing
+source-successor policy remains separate from retrying the original artifact.
+
 Every device matching the built OS is required: canary Mac is Agle, Mike and Miki;
 canary Windows is Eglit; production Mac is Milly and Brian; production Windows is
 Iris. Unknown/offline members, missing native provenance, incomplete update

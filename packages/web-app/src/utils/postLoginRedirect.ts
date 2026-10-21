@@ -55,20 +55,30 @@ const normalizeRedirectUrl = (
   const normalizedAllowedLocalDevHostnames = new Set(
     allowedLocalDevHostnames.map(normalizeHostname).filter(Boolean)
   );
-  // Pipeline has its own operator session bridge. Keep this one fixed return
-  // destination rather than treating it as a workspace vanity hostname.
+  // Management sites have their own sessions. Preserve only their closed page
+  // routes rather than treating them as workspace vanity hostnames.
   if (normalized === 'teams.aglit.ai') {
     return parsed.protocol === 'https:' && parsed.port === '' &&
       ['/', '/team', '/access'].includes(parsed.pathname) && parsed.search === '' && parsed.hash === ''
-      ? 'https://teams.aglit.ai/' : null;
+      ? new URL(parsed.pathname === '/team' ? '/' : parsed.pathname, parsed.origin).href : null;
   }
   if (normalized === 'pipelines.aglit.ai') {
     return parsed.protocol === 'https:' && parsed.port === '' &&
       (parsed.pathname === '/' || parsed.pathname === '/pipeline' ||
-        PIPELINE_CLEAN_PAGE_PATHS.has(parsed.pathname.replace(/\/$/, ''))) &&
-      parsed.search === ''
-      ? 'https://pipelines.aglit.ai/pipeline'
+        PIPELINE_CLEAN_PAGE_PATHS.has(parsed.pathname.replace(/\/$/, '')) ||
+        /^\/p\/[A-Za-z0-9_-]{1,128}\/[A-Za-z0-9_-]{1,128}$/.test(parsed.pathname.replace(/\/$/, ''))) &&
+      parsed.search === '' && parsed.hash === ''
+      ? new URL(parsed.pathname === '/pipeline' ? '/' : parsed.pathname, parsed.origin).href
       : null;
+  }
+  // Sites authenticates with a separate host-only cookie and challenge flow.
+  // Its gateway validates these inputs; never rewrite it to the console.
+  if (normalized === 'sites.aglit.ai') {
+    return parsed.protocol === 'https:' && parsed.port === '' &&
+      ['/', '/login'].includes(parsed.pathname) && parsed.hash === '' && parsed.href.length <= 8192 &&
+      [...parsed.searchParams.keys()].every(key =>
+        parsed.pathname === '/login' && ['target', 'challenge', 'return_to'].includes(key) && parsed.searchParams.getAll(key).length === 1)
+      ? parsed.href : null;
   }
   if (
     LOCAL_DEV_HOSTNAMES.has(normalized) ||
