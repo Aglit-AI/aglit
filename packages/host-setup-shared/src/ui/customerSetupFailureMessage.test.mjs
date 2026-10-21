@@ -15,3 +15,8 @@ test('recognizes the official Codex requirement through the IPC wrapper',()=>{
 test('does not disclose unexpected native diagnostics',()=>{
  assert.equal(customerSetupFailureMessage(new Error('Native read failed: secret-token=do-not-display')),'This setup step could not finish. Check the native window and try again.');
 });
+
+test('keeps the recovery action from an interrupted native download', () => {
+  const message = 'The macOS download was interrupted. Retry setup to resume.';
+  assert.equal(customerSetupFailureMessage(new Error("Error invoking remote method 'customer-first-party-setup': Error: " + message)), message);
+});
