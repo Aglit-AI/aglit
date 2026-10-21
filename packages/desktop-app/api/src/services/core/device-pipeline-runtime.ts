@@ -7,13 +7,14 @@ type Service = ReturnType<typeof createDevicePipelineService>;
 let runtime: Service | undefined;
 let custody: ReturnType<typeof createLegacyPipelineCustody> | undefined;
 let closing: Promise<void> | undefined;
+let stopped = false;
 let startRetry: ReturnType<typeof setTimeout> | undefined;
 
 /** The API runtime, rather than a viewer request, owns one durable scheduler.
  * Existing native package work retains custody until deliberate migration.
  */
 export function getDevicePipelineRuntime(): Service {
-  if (closing) throw new Error('Pipeline runtime is shutting down');
+  if (closing || stopped) throw new Error('Pipeline runtime is shutting down');
   if (runtime) return runtime;
   const fence = createLegacyPipelineCustody({ deviceId: getLocalSessionDeviceId() });
   let agent: ReturnType<typeof createDevicePipelineAgentAdapter> | undefined;
@@ -36,6 +37,7 @@ export function getDevicePipelineRuntime(): Service {
 
 export function startDevicePipelineRuntime(): void {
   if (closing || startRetry) return;
+  stopped = false;
   try {
     getDevicePipelineRuntime().start();
   } catch {
@@ -52,6 +54,7 @@ export function startDevicePipelineRuntime(): void {
 /** Called by controlled runtime shutdown; native commands retain their own supervisors. */
 export async function closeDevicePipelineRuntime(): Promise<void> {
   if (closing) return closing;
+  stopped = true;
   clearTimeout(startRetry);
   startRetry = undefined;
   const service = runtime;
