@@ -402,3 +402,6 @@ packages/pipeline-app/secrets/
 packages/pipeline/secrets/
 packages/pipeline-app/workspaces/*/dist/
 packages/pipeline-app/workspaces/*/dist-dev/
+
+# Nested task checkouts duplicate source and are managed independently by Git.
+/task-worktrees/
