@@ -398,3 +398,27 @@ the original modules. The fixed Pipeline manifest repository SSH expression is
 classified only from its exact immutable source expression, complete quoted URL
 and named packaged members; employee addresses and private hostnames remain
 rejected. Native packaging and full release inspection must still run.
+
+## Mac Remote Access connector
+
+Mac Desktop explicitly copies `cloudflared` to its unpacked executable path;
+the dependency collector can otherwise leave only the package directory. The
+ARM64 build hook and copied-resource check require the exact pinned official
+2025.8.1 executable before signing. Independent release inspection rejects a
+missing or non-executable connector before the expensive content scan.
+
+`public-cloudflared-macos-provenance.json` binds the official GitHub asset
+(`284833688`, 19,377,433 compressed bytes, SHA-256 `2802da687e731e35bbf0edc86645ae6618135f0334c488dd7e0366c7f59ab1ed`)
+and its sole `cloudflared` member (39,528,688 bytes, SHA-256
+`8d8a7a2c0114ae357919aeaf6f937244059202590d4f5e5f2c98bc10750c9344`).
+The release-note checksum describes the executable; the asset API digest describes
+the compressed tarball. These were independently compared with the downloaded
+[official release](https://github.com/cloudflare/cloudflared/releases/tag/2025.8.1).
+
+Only this exact member/path receives vendor-byte admission. A changed signed
+executable must retain its independently reproduced Mach-O code prefix; final
+signature bytes remain scanned. When original signature padding is needed, its
+download is bounded and both the entire official tarball and member are verified
+before using it. Windows' closed inspector does not load these Mac-only inputs.
+This does not grant original-runner custody or waive managed admission, signing,
+controller handoff, gates, or encrypted device acceptance.
