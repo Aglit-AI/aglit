@@ -11,6 +11,7 @@ const { reportBundleSize, assertDesktopPackageContents } = require('./report-bun
 const path = require('path');
 const fs = require('fs');
 const { spawnSync } = require('child_process');
+const { assertWindowsClaudePair } = require('./utils/windows-claude-package.cjs');
 
 const SKIP_RUNTIME_INSTALL = process.env.AGLIT_RUN_AFTER_PACK_INSTALL !== '1';
 
@@ -242,6 +243,7 @@ module.exports = async function afterPack(context) {
   }
   if (context.electronPlatformName === 'win32') {
     const unpackedRoot = path.join(resourcesPath, 'app.asar.unpacked');
+    if (context.arch === 1 && (process.env.AGLIT_BUNDLE_RUNTIME_TOOLS || '').trim() !== '0') assertWindowsClaudePair(path.join(unpackedRoot, 'node_modules'));
     const runtimeNode = path.join(unpackedRoot, 'dist-electron', 'runtime', 'node.exe');
     const cloudflared = path.join(unpackedRoot, 'node_modules', 'cloudflared', 'bin', 'cloudflared.exe');
     const sqlite = path.join(unpackedRoot, 'node_modules', 'better-sqlite3');
