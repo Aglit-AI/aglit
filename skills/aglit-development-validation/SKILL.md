@@ -33,6 +33,21 @@ session as an unattended repair. A recovered-encryption claim requires a fresh
 user-scoped round trip; ordinary customer setup does not depend on that recovery.
 
 Include `packages/chrome-extension` when creating a desktop packaging worktree.
+When validating Windows Host mini computers, use one collection-owned VirtualBox
+registry: its Windows COM server is shared by the native user, so per-VM
+`VBOX_USER_HOME` values can select inconsistent registries after idle restart.
+Keep each VM's custody, disk, enrollment and credentials separate, and verify
+the exact UUID/configuration before control. Create and protect the empty VM
+directory before `createvm`; vendor-created directories inherit an unprotected
+ACL. Native Windows PowerShell must choose its own module paths rather than
+inherit PowerShell 7's `PSModulePath`. VirtualBox generates an uppercase `.CMD`
+answer file; inventory its real bytes and include it in cleanup instead of
+rejecting its extension or rewriting it. An interrupted, unbooted preparation
+may finish its actual media inventory, but must preserve changed metadata.
+Quitting a Host with a new, interrupted or already stopped VM needs no ACPI
+request. A running process or EFI log does not prove Windows installation;
+require an actual guest screen, integration and native enrollment.
+
 Electron-builder can silently omit an extra resource absent from a sparse checkout;
 require the packaged Chrome manifest and SQLite worker dependency closure before
 signing. Use the same deterministic extension version in all released installers.

@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
+import { customerWindowsPowerShellEnvironment } from './customer-windows-native';
 import { customerMiniComputerArgument } from '../../host-setup-shared/src/contracts/customer-mini-computers';
 import { customerMiniComputers } from './customer-mini-computers';
 
@@ -61,7 +62,7 @@ foreach($rule in $actual.GetAccessRules($true,$true,[Security.Principal.Security
 [Console]::Write('private')
 `;
   const result=execFileSync(path.win32.join(process.env.SystemRoot,'System32','WindowsPowerShell','v1.0','powershell.exe'),
-    ['-NoLogo','-NoProfile','-NonInteractive','-Command',source],{encoding:'utf8',input:JSON.stringify({path:profile}),timeout:15000,maxBuffer:1024,windowsHide:true}).trim();
+    ['-NoLogo','-NoProfile','-NonInteractive','-Command',source],{encoding:'utf8',input:JSON.stringify({path:profile}),timeout:15000,maxBuffer:1024,windowsHide:true,env:customerWindowsPowerShellEnvironment(),stdio:['pipe','pipe','ignore']}).trim();
   if(result!=='private'||!isPrivateCustomerProfile(profile))throw new Error('Private native Windows customer profile required');
 }
 export function isPrivateCustomerProfile(profile: string): boolean {
@@ -255,7 +256,7 @@ foreach ($rule in $acl.GetAccessRules($true,$true,[Security.Principal.SecurityId
 [Console]::Write('private')
 `;
     return execFileSync(path.win32.join(process.env.SystemRoot,'System32','WindowsPowerShell','v1.0','powershell.exe'),
-      ['-NoLogo','-NoProfile','-NonInteractive','-Command',script], { encoding:'utf8',input:JSON.stringify({path:profile,created}),timeout:10000,maxBuffer:1024,windowsHide:true }).trim() === 'private';
+      ['-NoLogo','-NoProfile','-NonInteractive','-Command',script], { encoding:'utf8',input:JSON.stringify({path:profile,created}),timeout:10000,maxBuffer:1024,windowsHide:true,env:customerWindowsPowerShellEnvironment(),stdio:['pipe','pipe','ignore'] }).trim() === 'private';
   } catch { return false; }
 }
 

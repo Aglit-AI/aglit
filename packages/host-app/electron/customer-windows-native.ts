@@ -38,11 +38,18 @@ export function customerWindowsPowerShell(): string {
     throw new Error('Native Windows runtime required');
   return path.win32.join(systemRoot, 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe');
 }
+/** PowerShell 7's inherited module paths are incompatible with the fixed native
+ * Windows PowerShell runtime. Let that runtime select its own default modules. */
+export function customerWindowsPowerShellEnvironment(): NodeJS.ProcessEnv {
+  const env = { ...process.env };
+  for (const key of Object.keys(env)) if (key.toLowerCase() === 'psmodulepath') delete env[key];
+  return env;
+}
 /** Fixed OS query, no renderer inputs, elevation, feature changes, or account claims. */
 export async function readCustomerWindowsNativeFacts(): Promise<CustomerWindowsNativeFacts> {
   const raw = await new Promise<string>((resolve, reject) => {
     execFile(customerWindowsPowerShell(), ['-NoLogo', '-NoProfile', '-NonInteractive', '-Command', customerWindowsNativeProbe],
-      { timeout: 10000, maxBuffer: 4096, windowsHide: true }, (error, stdout) => error
+      { timeout: 10000, maxBuffer: 4096, windowsHide: true, env: customerWindowsPowerShellEnvironment() }, (error, stdout) => error
         ? reject(new Error('Windows capability verification unavailable')) : resolve(String(stdout)));
   });
   const v = JSON.parse(raw) as CustomerWindowsNativeFacts;

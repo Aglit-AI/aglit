@@ -51,7 +51,7 @@ async function verified(file: string, signal: AbortSignal) {
   const before = await regular(file);
   if (before.size < media.minimumBytes) throw Error('Complete Windows installer required');
   const hash = createHash('sha256');
-  for await (const chunk of fs.createReadStream(file, { signal })) hash.update(chunk);
+  for await (const chunk of fs.createReadStream(file, { signal, highWaterMark: 4 * 1024 ** 2 })) hash.update(chunk);
   const after = await regular(file);
   if (before.dev !== after.dev || before.ino !== after.ino || before.size !== after.size || before.mtimeMs !== after.mtimeMs ||
       hash.digest('hex') !== media.sha256) throw Error('Windows installation media changed');

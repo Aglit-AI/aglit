@@ -276,7 +276,10 @@ export function createCustomerWindowsSetup(deps:CustomerWindowsSetupDependencies
       operation?.abort(); await operationSettled;
       await live();
       const saved = await custody.savedState();
-      if (saved.state !== 'new') await exclusive(signal => stopOriginal(signal, deps.disconnectGuest));
+      // Creation cannot boot until custody reaches setup. A new, interrupted,
+      // or already stopped VM needs no ACPI request during ordinary app quit.
+      if (saved.state === 'setup' && (await custody.inspect()).runtime === 'running')
+        await exclusive(signal => stopOriginal(signal, deps.disconnectGuest));
     },
     cancel:() => { operation?.abort(); },
   };
