@@ -14,8 +14,9 @@ export type RemoteStreamBinding = {
 export type RemoteStreamState = 'idle' | 'connecting' | 'connected' | 'reconnecting' | 'closed';
 
 export type RemoteStreamInput =
-  | { type: 'move' | 'mouseDown' | 'mouseDrag' | 'mouseUp'; x: number; y: number; coordinateSystem: 'display' | 'window'; clickType?: 'left' | 'right' }
-  | { type: 'key'; key: string; keyEvent: 'down' | 'up'; modifiers: { shift: boolean; control: boolean; option: boolean; command: boolean } };
+  | { type: 'move' | 'click'; x: number; y: number; coordinateSystem: 'display' | 'window'; clickType?: 'left' | 'right' }
+  | { type: 'drag'; fromX: number; fromY: number; toX: number; toY: number; coordinateSystem: 'display' | 'window' }
+  | { type: 'key'; key: string; keyEvent: 'press'; modifiers: { shift: boolean; control: boolean; option: boolean; command: boolean } };
 
 export type RemoteStreamHandlers = {
   onStream(stream: MediaStream | null): void;
@@ -100,11 +101,10 @@ export function mountRemoteStream(container: HTMLElement, options: RemoteStreamO
   let inputReady = false;
   let hasControl = false;
   let connecting: Promise<void> | null = null;
-  let pendingPointer: { x: number; y: number; buttons: number } | null = null;
+  let pendingPointer: { x: number; y: number } | null = null;
   let pointerTimer: ReturnType<typeof setTimeout> | null = null;
   let activePointer: number | null = null;
   let pressedAt: { x: number; y: number; clickType: 'left' | 'right' } | null = null;
-  const pressedKeys = new Map<string, Extract<RemoteStreamInput, { type: 'key' }>>();
   const removers: Array<() => void> = [];
   const reportError = (error: unknown) => {
     if (destroyed) return;
@@ -132,7 +132,7 @@ export function mountRemoteStream(container: HTMLElement, options: RemoteStreamO
     onInputStateChange: ready => {
       if (destroyed) return;
       inputReady = ready;
-      if (!ready) { hasControl = false; pressedKeys.clear(); }
+      if (!ready) { hasControl = false; releasePointer(); }
       control.disabled = !ready;
     },
     onControlChange: state => {
@@ -169,14 +169,9 @@ export function mountRemoteStream(container: HTMLElement, options: RemoteStreamO
     if (pointerTimer != null) clearTimeout(pointerTimer);
     pointerTimer = null;
     pendingPointer = null;
-    if (pressedAt) send({ type: 'mouseUp', ...pressedAt, coordinateSystem });
     pressedAt = null;
     if (activePointer != null && video.hasPointerCapture(activePointer)) video.releasePointerCapture(activePointer);
     activePointer = null;
-  };
-  const releaseKeys = () => {
-    for (const packet of pressedKeys.values()) send({ ...packet, keyEvent: 'up' });
-    pressedKeys.clear();
   };
   listen(control, 'click', () => { if (!destroyed && options.interactive) connection?.requestControl?.(); });
   listen(video, 'click', () => { void video.play().catch(reportError); });
@@ -188,52 +183,57 @@ export function mountRemoteStream(container: HTMLElement, options: RemoteStreamO
       if (!point) return;
       event.preventDefault();
       video.focus();
+      if (pointerTimer != null) clearTimeout(pointerTimer);
+      pointerTimer = null;
+      pendingPointer = null;
       activePointer = event.pointerId;
       video.setPointerCapture(event.pointerId);
       pressedAt = { ...point, clickType: event.button === 2 ? 'right' : 'left' };
-      send({ type: 'mouseDown', ...pressedAt, coordinateSystem });
     });
     listen(video, 'pointermove', event => {
       if (!canInput() || (activePointer != null && activePointer !== event.pointerId)) return;
       const point = coordinates(event);
       if (!point) return;
-      pendingPointer = { ...point, buttons: event.buttons };
-      if (pressedAt) pressedAt = { ...pressedAt, ...point };
+      // Complete drags are emitted on pointerup. Do not leave a native button
+      // down if the page or connection disappears in the middle of a gesture.
+      if (activePointer != null) return;
+      pendingPointer = point;
       if (pointerTimer == null) pointerTimer = setTimeout(() => {
         pointerTimer = null;
         const point = pendingPointer;
         pendingPointer = null;
-        if (point) send({ type: point.buttons ? 'mouseDrag' : 'move', x: point.x, y: point.y, coordinateSystem });
+        if (point) send({ type: 'move', ...point, coordinateSystem });
       }, 16);
     });
     listen(video, 'pointerup', event => {
       if (event.pointerId !== activePointer) return;
       const point = coordinates(event);
-      if (pressedAt && point) pressedAt = { ...pressedAt, ...point };
+      if (pressedAt && point && canInput()) {
+        if (pressedAt.clickType === 'left' && Math.hypot(point.x - pressedAt.x, point.y - pressedAt.y) > 4) {
+          send({ type: 'drag', fromX: pressedAt.x, fromY: pressedAt.y, toX: point.x, toY: point.y, coordinateSystem });
+        } else {
+          send({ type: 'click', ...point, clickType: pressedAt.clickType, coordinateSystem });
+        }
+      }
       releasePointer();
     });
     listen(video, 'pointercancel', releasePointer);
     listen(video, 'lostpointercapture', releasePointer);
     listen(video, 'blur', releasePointer);
-    listen(video, 'blur', releaseKeys);
     listen(video, 'keydown', event => {
       if (!canInput() || event.isComposing || ['Shift', 'Control', 'Alt', 'Meta'].includes(event.key)) return;
       event.preventDefault();
-      if (pressedKeys.has(event.code)) return;
       const key = ({ ArrowLeft: 'left', ArrowRight: 'right', ArrowUp: 'up', ArrowDown: 'down', ' ': 'space' } as Record<string, string>)[event.key]
         ?? event.key.toLowerCase();
-      const packet: Extract<RemoteStreamInput, { type: 'key' }> = { type: 'key', key, keyEvent: 'down', modifiers: {
+      // Native execution owns both halves of every press. Browser key repeat
+      // sends more complete presses without retaining native held-key state.
+      const packet: Extract<RemoteStreamInput, { type: 'key' }> = { type: 'key', key, keyEvent: 'press', modifiers: {
         shift: event.shiftKey, control: event.ctrlKey, option: event.altKey, command: event.metaKey,
       } };
-      pressedKeys.set(event.code, packet);
       send(packet);
     });
     listen(video, 'keyup', event => {
-      const packet = pressedKeys.get(event.code);
-      if (!packet) return;
-      event.preventDefault();
-      pressedKeys.delete(event.code);
-      send({ ...packet, keyEvent: 'up' });
+      if (canInput()) event.preventDefault();
     });
   }
   return {
@@ -255,7 +255,6 @@ export function mountRemoteStream(container: HTMLElement, options: RemoteStreamO
     requestControl() { if (!destroyed && options.interactive) connection?.requestControl?.(); },
     async destroy() {
       if (destroyed) return;
-      releaseKeys();
       releasePointer();
       destroyed = true;
       if (pointerTimer != null) clearTimeout(pointerTimer);
