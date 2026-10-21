@@ -26,7 +26,9 @@ function privateDirectory(directory) {
 }
 function ownedRepository(directory) {
   const stat = fs.lstatSync(directory);
-  if (!stat.isDirectory() || stat.isSymbolicLink() || fs.realpathSync(directory) !== path.resolve(directory) || stat.uid !== process.getuid() || stat.mode & 0o022) throw Error('Original source repository custody unavailable');
+  if (!stat.isDirectory() || stat.isSymbolicLink() || fs.realpathSync(directory) !== path.resolve(directory)) throw Error('Original source repository custody unavailable');
+  if (process.platform === 'win32') require('../../../scripts/deploy/customer-controller-windows-custody.cjs').admitWindowsDirectory(directory, false);
+  else if (stat.uid !== process.getuid() || stat.mode & 0o022) throw Error('Original source repository custody unavailable');
 }
 function durableRepository(target) {
   const common = path.resolve(git(target.directory, ['rev-parse','--path-format=absolute','--git-common-dir']));
