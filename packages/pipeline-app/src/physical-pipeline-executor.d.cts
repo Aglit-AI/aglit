@@ -14,5 +14,9 @@ export function createPhysicalPipelineLedger(input:{stateRoot:string;assertOwner
  listCommands(options?:{after?:number;limit?:number}):Promise<{records:PhysicalPipelineLedgerRecord[];hasMore:boolean;nextCursor:number|null}>;
  close():Promise<void>;
 }>;
-/** Always rejects with PHYSICAL_PIPELINE_HANDOFF_UNSUPPORTED. No process starts, claims, receipts or owner certificates are synthesized. */
-export function createPhysicalPipelineExecutor(input:{stateRoot:string;assertOwner():Promise<void>;nativeAdmissionPolicy?:unknown;operatorContext?:unknown;onError?:(error:unknown)=>void}):Promise<never>;
+/** Concrete original Windows custody module is mandatory; this accepts no allow callback. */
+export function createPhysicalPipelineExecutor(input:{stateRoot:string;assertOwner():Promise<void>;certificatePath:string;onError?:(error:unknown)=>void}):Promise<{
+ leaseId:string;
+ advance(command:CustomerHostPipelineCommand,checkpoint:()=>Promise<void>):Promise<{receipt:import('../../types/src/generated/runtime-api-types').PipelineNativeReceipt;log:import('../../types/src/generated/runtime-api-types').PipelineNativeLog}|null>;
+ close():Promise<void>;
+}>;

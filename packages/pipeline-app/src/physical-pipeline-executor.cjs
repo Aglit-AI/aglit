@@ -112,7 +112,5 @@ async function createPhysicalPipelineLedger({stateRoot,assertOwner}){
   close(){if(closingPromise)return closingPromise;closing=true;closingPromise=(async()=>{await pending;closedLedger=true;try{database.close();}finally{try{lease.close();}finally{for(const record of held)fs.closeSync(record.fd);}}})();return closingPromise;},
  };
 }
-async function createPhysicalPipelineExecutor(){
- throw Object.assign(Error('Original physical native handoff unsupported: task/input/queue custody, exact source preparation, fresh grant revalidation and restart-safe supervisor admission must be implemented before execution'),{code:'PHYSICAL_PIPELINE_HANDOFF_UNSUPPORTED'});
-}
+async function createPhysicalPipelineExecutor(input){return require('./physical-pipeline-command-executor.cjs').createPhysicalPipelineExecutor(input);}
 module.exports={createPhysicalPipelineLedger,createPhysicalPipelineExecutor};
