@@ -66,3 +66,11 @@ Before retiring original Windows CD, import and certify at least:
 The evidence reader and adoption planner now explicitly support the original Eglit serial snapshot and its sole Desktop Windows target. This source support is not an installed import or a verified handoff. The companion import, protected certificate transport to Agle, and final sole-authority transition still require completion and live verification; substituting Agle IDs is invalid.
 
 Live proof must cover physical admission and actual closure, independent package progress, gate preservation, source supersession, cache reuse, historical log/task links, and the real New Pipeline/UI path. Keep all old evidence until the user-requested parity is demonstrated.
+
+## Current source checkpoint
+
+Original Windows companion import now requires a protected verifier to bind the exact certificate, native snapshot and raw configuration digests. It applies only the existing Desktop Windows branch gates, preserves Mac gates and Agle source queues, archives serial source observations, and retains imported historical records and logs. Canonical archive paging covers Agle first and then the separately certified Windows companion. Enrichment is restricted to unchanged imported historical execution definitions; conflicting bytes are rejected and truncated logs remain incomplete. These are source capabilities, not installed parity evidence.
+
+The one-time `transfer-windows-pipeline-handoff-to-agle.cjs` operator command requires a reviewed standalone exporter and its SHA. It runs only the existing pinned SSH peer on the original Windows physical host, waits for actual successful export closure, and writes a private fixed Agle receipt. It accepts neither a posted transport-verification flag nor caller-selected host/identity/certificate paths. It has not been invoked. No retirement, native extension installation, source-owner grant or live admission has occurred through this path.
+
+The latest read-only Agle retirement check still refused with `Original package owner remains active or unresolved`. Keep the original launcher, admitted work and all legacy state until guarded custody permits handoff.

@@ -71,6 +71,7 @@ function createLegacyPipelineCustody(identity){
  }
  function prepareAdoption({supervisedOwners=[]}={}){acquire(supervisedOwners);if(hash(privateFile(configPath))!==configSha256)throw Error('Original native configuration changed');const snapshot=readLegacyPipelineSnapshot({config:binding,...journals});if(snapshot.blockers.length)throw Error('Original native queue/work custody remains unresolved');return {snapshot,configuration:binding,ownerProof};}
  async function commitAdoption(service,input){
+  if(input.preserveAdmissionHold!==undefined&&typeof input.preserveAdmissionHold!=='boolean')throw Error('Explicit original admission hold policy required');
   if(await service.getLegacyAdoptionReceipt(input.repositoryId))return restoreAdoption(service,{repositoryId:input.repositoryId});
   const prepared=prepareAdoption();if(typeof identity.readRemoteEvidence!=='function')throw Error('Canonical original gate/history reader is required for adoption');
   const remoteEvidence=await identity.readRemoteEvidence({configuration:binding,includeHistory:true,snapshot:prepared.snapshot});if(input.remoteEvidence&&hash(input.remoteEvidence)!==hash(remoteEvidence))throw Error('Supplied evidence differs from fresh canonical native state');
@@ -84,7 +85,7 @@ function createLegacyPipelineCustody(identity){
   const receipt=await service.applyLegacyAdoption({repositoryId:input.repositoryId,legacyTargetsByPipeline:input.legacyTargetsByPipeline,snapshot:prepared.snapshot,remoteEvidence,configuration:binding,configurationText:privateFile(configPath).toString('utf8'),configurationSha256:configSha256});
   if(receipt.planSha256!==plan.sha256||receipt.snapshotSha256!==prepared.snapshot.sha256)throw Error('Committed adoption certificate differs');
   certificate={...receipt,configSha256,gateSha256:gateDigest(remoteEvidence.gates),pipelineIds:plan.pipelines.map(value=>value.pipelineId),ownerProof};
-  await service.setAdmissionHold(input.repositoryId,null);return {...receipt,ownerProof:ownerProof.map(value=>({...value}))};
+  if(!input.preserveAdmissionHold)await service.setAdmissionHold(input.repositoryId,null);return {...receipt,ownerProof:ownerProof.map(value=>({...value}))};
  }
  async function restoreAdoption(service,{repositoryId}){
   const receipt=await service.getLegacyAdoptionReceipt(repositoryId);if(!receipt)throw Error('Committed original pipeline adoption is unavailable');
