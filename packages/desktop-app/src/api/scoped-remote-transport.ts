@@ -1,0 +1,407 @@
+import type { SessionConversation } from '@aglit-ai/types';
+import { decodeRemoteHttpResponse } from '@aglit-ai/crypto/remote-http-channel';
+import { isNativeRemoteSessionContext } from '@aglit-ai/public-api-client/browser-native-bootstrap';
+import { verifyRemoteBootstrapIdentity } from './verified-device-identity';
+import { buildRuntimeApiPath, RuntimeApiEndpoint, privateAssetRequest } from '@aglit-ai/types';
+import { generateEncryptionKeyPair } from '@aglit-ai/crypto/browser-remote-session-encryption';
+import { generateKeyPair, signRequestWithKey } from '@aglit-ai/crypto/request-signing';
+import {
+  decryptRemoteSessionPayload,
+  encryptRemoteSessionPayload,
+  isRemoteSessionEncryptedPayload,
+} from '@aglit-ai/crypto/remote-session-crypto';
+import { buildRemoteSessionHeaders } from '@aglit-ai/crypto/remote-session';
+import {
+  connectionCacheId,
+  deriveScopedConnectionAesKey,
+  readScopedConnectionCache,
+  persistScopedConnectionCache,
+  deleteScopedConnectionCache,
+  type ScopedConnection,
+} from './scoped-remote-connection-cache';
+
+import { remoteRequestPriority, scheduleRemoteAssetRead } from './remote-request-scheduling';
+import { withRemoteReadBackoff } from './remote-read-backoff';
+
+export type ScopedRemoteTransportDependencies = {
+  getRemoteUserEmail(): string | null;
+  getRemotePublicApiAuthHeaders(): Record<string, string>;
+  getScopeEpoch(): number;
+  /** Optional authorization revision, distinct from desktop presentation/cache epochs. */
+  getAuthorizationEpoch?(): number;
+  rememberWarmChatRead(account: string, device: string, conversation: SessionConversation, current: () => boolean): void;
+  warmChatReadInvalidation(account: string | null, device?: string | null, session?: string | null): string;
+  clearWarmChatReads(): void;
+  revokeWarmChatRead(account: string | null, device: string, session: string): void;
+};
+
+/** The existing verified E2E transport, shared by desktop and standalone device tools.
+ * Hosts provide their authenticated account/epoch and optional chat-cache integration.
+ * Device/session keys and identity verification remain owned by this canonical transport.
+ */
+export function createScopedRemoteTransport(dependencies: ScopedRemoteTransportDependencies) {
+  const getAuthorizationEpoch = dependencies.getAuthorizationEpoch ?? (() => 0);
+  const { getRemoteUserEmail, getRemotePublicApiAuthHeaders, getScopeEpoch,
+    rememberWarmChatRead, warmChatReadInvalidation, clearWarmChatReads, revokeWarmChatRead } = dependencies;
+type Scope = { deviceId: string };
+type Session = ScopedConnection;
+
+// Explicit request scopes cannot borrow the selected page's mutable credentials.
+// Keep handshakes per account/device/runtime chat; never commit them to page bootstrap state.
+const sessions = new Map<string, Promise<Session>>();
+let sessionAccount: string | null = null;
+
+function isScopedChannelHeader(key: string): boolean {
+  return key.startsWith('x-aglit-request-') || [
+    'x-aglit-remote-session',
+    'x-aglit-client-instance',
+    'x-aglit-runtime-session-id',
+    'x-aglit-encrypted',
+    'content-type',
+  ].includes(key);
+}
+
+function publicHeaders(metadata?: Record<string, string>): Record<string, string> {
+  const headers = new Headers(metadata);
+  // Caller metadata may come from another device or an earlier credential generation.
+  // Keep asset-owner capabilities, but reconstruct account and channel credentials here.
+  for (const key of [...headers.keys()]) {
+    if (isScopedChannelHeader(key) || [
+      'authorization',
+      'x-aglit-authorization',
+      'x-aglit-user-email',
+      'x-aglit-public-chat-session',
+      'x-aglit-auth-mode',
+      'x-aglit-csrf',
+    ].includes(key)) headers.delete(key);
+  }
+  for (const [key, value] of Object.entries(getRemotePublicApiAuthHeaders())) {
+    if (!isScopedChannelHeader(key.toLowerCase())) headers.set(key, value);
+  }
+  return Object.fromEntries(headers.entries());
+}
+
+async function responsePayload(response: Response, aesKey?: Uint8Array): Promise<any> {
+  if (response.status === 204) return undefined;
+  const body = await response.json().catch(() => null);
+  if (!response.ok) {
+    const failure =
+      aesKey && isRemoteSessionEncryptedPayload(body)
+        ? decryptRemoteSessionPayload(aesKey, body)
+        : body;
+    throw Object.assign(
+      new Error(failure?.message || failure?.error || `Request failed (${response.status})`),
+      {
+        status: response.status,
+        body: failure,
+      }
+    );
+  }
+  return body;
+}
+
+async function authenticate(scope: Scope, account: string, runtimeSessionId?: string): Promise<Session> {
+  if (isNativeRemoteSessionContext()) throw new Error('Switch to this verified device in the native app before connecting.');
+  const authorizationEpoch = getAuthorizationEpoch();
+  const assertAccount = () => {
+    if (getRemoteUserEmail()?.trim().toLowerCase() !== account) throw new Error('Remote authentication account changed');
+    if (getAuthorizationEpoch() !== authorizationEpoch) throw new Error('Remote authorization changed; refresh to retry.');
+  };
+  assertAccount();
+  const [encryption, signing] = await Promise.all([generateEncryptionKeyPair(), generateKeyPair()]);
+  const clientInstanceId = crypto.randomUUID();
+  const url = new URL(
+    buildRuntimeApiPath(RuntimeApiEndpoint.AUTHENTICATE, {}, 'remote'),
+    window.location.origin
+  );
+  url.searchParams.set('deviceId', scope.deviceId);
+  const response = await fetch(url, {
+    method: 'POST',
+    ...remoteRequestPriority(url.pathname),
+    credentials: 'include',
+    signal: AbortSignal.timeout(30_000),
+    headers: {
+      ...publicHeaders(),
+      'Content-Type': 'application/json',
+      'X-Aglit-Client-Instance': clientInstanceId,
+      ...(runtimeSessionId ? { 'X-Aglit-Runtime-Session-Id': runtimeSessionId } : {}),
+      'X-Aglit-Remote-Session': '',
+      'X-Requested-With': 'XMLHttpRequest',
+    },
+    body: JSON.stringify({
+      clientInstanceId,
+      deviceId: scope.deviceId,
+      signingPublicKey: signing.publicKeyBase64,
+      signingKeyAlgorithm: signing.algorithm,
+      encryptionPublicKey: encryption.publicKeyBase64,
+      encryptionKeyAlgorithm: 'ECDH-P256',
+    }),
+  });
+  const payload = await responsePayload(response);
+  assertAccount();
+  if (
+    payload.authenticated !== true ||
+    payload.authenticatedEmail?.trim().toLowerCase() !== account ||
+    !payload.sessionToken ||
+    !payload.serverEncryptionPublicKey
+  ) {
+    throw Object.assign(new Error(payload.message || 'Remote scope authentication required'), {
+      status: 401,
+    });
+  }
+  const identity = await verifyRemoteBootstrapIdentity(payload, {
+    identityScope: JSON.stringify([account, scope.deviceId]),
+    deviceId: scope.deviceId, authenticatedEmail: account, sessionId: payload.remoteSessionId || payload.sessionId,
+    sessionToken: payload.sessionToken, clientEncryptionPublicKey: encryption.publicKeyBase64,
+    clientSigningPublicKey: signing.publicKeyBase64,
+    serverEncryptionPublicKey: payload.serverEncryptionPublicKey,
+  });
+  const aesKey = await deriveScopedConnectionAesKey(
+    encryption.privateKey,
+    payload.serverEncryptionPublicKey
+  );
+  assertAccount();
+  return {
+    identityScope: JSON.stringify([account, scope.deviceId]),
+    token: payload.sessionToken,
+    deviceId: scope.deviceId,
+    verifiedIdentityFingerprint: identity.verifiedIdentityFingerprint,
+    clientInstanceId,
+    signingKey: signing.privateKey,
+    aesKey,
+    cacheMaterial: {
+      encryptionKey: encryption.privateKey,
+      serverPublicKey: payload.serverEncryptionPublicKey,
+    },
+  };
+}
+
+async function waitForSession<T>(pending: Promise<T>, signal?: AbortSignal): Promise<T> {
+  if (!signal) return pending;
+  if (signal.aborted) throw signal.reason ?? new DOMException('Request cancelled', 'AbortError');
+  let abort!: () => void;
+  try {
+    return await Promise.race([
+      pending,
+      new Promise<never>((_, reject) => {
+        abort = () => reject(signal.reason ?? new DOMException('Request cancelled', 'AbortError'));
+        signal.addEventListener('abort', abort, { once: true });
+      }),
+    ]);
+  } finally {
+    signal.removeEventListener('abort', abort);
+  }
+}
+
+async function requestScopedRemote<T>(
+  scope: Scope,
+  path: string,
+  method: string,
+  body: unknown,
+  options?: {
+    signal?: AbortSignal;
+    timeoutMs?: number;
+    headers?: Record<string, string>;
+    sessionId?: string;
+    cache?: RequestCache;
+    rawResponse?: boolean;
+    protectedChatRead?: { sessionId: string; agentId: string | null };
+  },
+  authRecoveryAttempted = false
+): Promise<T> {
+  // One budget includes cached credentials, shared handshake, GET and auth recovery.
+  options = {
+    ...options,
+    signal:
+      options?.signal ?? (options?.timeoutMs ? AbortSignal.timeout(options.timeoutMs) : undefined),
+  };
+  ({ method, path, body } = privateAssetRequest(method, path, body));
+  const requestUrl = new URL(path, window.location.origin);
+  requestUrl.searchParams.delete('workspaceId');
+  path = /^https?:/i.test(path)
+    ? requestUrl.toString()
+    : requestUrl.pathname + requestUrl.search + requestUrl.hash;
+  if (isNativeRemoteSessionContext()) throw new Error('Switch to this verified device in the native app before connecting.');
+  const account = getRemoteUserEmail()?.trim().toLowerCase();
+  if (!account) throw new Error('Authenticated account is required for a scoped remote connection');
+  const authorizationEpoch = getAuthorizationEpoch();
+  const assertAccount = () => {
+    if (getRemoteUserEmail()?.trim().toLowerCase() !== account) throw new Error('Remote request account changed');
+    if (getAuthorizationEpoch() !== authorizationEpoch) throw new Error('Remote authorization changed; refresh to inspect the saved outcome.');
+  };
+  if (account !== sessionAccount) {
+    sessions.clear();
+    if (sessionAccount !== null) clearWarmChatReads();
+    sessionAccount = account;
+  }
+  // The supervisor can keep a running chat on an older generation during a swap.
+  // Authenticate on the same generation as its protected requests, including cold starts.
+  const runtimeSessionId = options?.sessionId?.trim() || undefined;
+  const key = JSON.stringify([scope.deviceId, runtimeSessionId ?? null]);
+  const diskId = account ? connectionCacheId(account, scope.deviceId, runtimeSessionId) : null;
+  let pending = sessions.get(key);
+  if (!pending) {
+    pending = (async () => {
+      const cached =
+        diskId && !authRecoveryAttempted ? await readScopedConnectionCache(diskId) : null;
+      if (cached) return cached;
+      // The handshake is shared by all readers in this scope. Each reader waits
+      // within its own budget below; a short reader must not cancel the connection
+      // that another reader or foreground retry is still waiting for.
+      const session = await authenticate(scope, account, runtimeSessionId);
+      if (diskId) void persistScopedConnectionCache(diskId, session);
+      return session;
+    })();
+    sessions.set(key, pending);
+    const ownPending = pending;
+    void pending.catch(() => {
+      if (sessions.get(key) === ownPending) sessions.delete(key);
+    });
+  }
+  const requestEpoch = getScopeEpoch();
+  const readGeneration = warmChatReadInvalidation(`email:${account}`, scope.deviceId, options?.protectedChatRead?.sessionId);
+  const session = await waitForSession(pending, options?.signal);
+  assertAccount();
+  const hasBody = method !== 'GET' && method !== 'HEAD';
+  const payload = hasBody
+    ? encryptRemoteSessionPayload(body ?? {}, session.aesKey, length =>
+        crypto.getRandomValues(new Uint8Array(length))
+      )
+    : undefined;
+  const agentId =
+    (body as { context?: { agentId?: string }; agentId?: string } | undefined)?.context?.agentId ||
+    (body as { agentId?: string } | undefined)?.agentId;
+  if (payload && agentId) Object.assign(payload, { agentId });
+  const nonce = crypto.randomUUID();
+  const timestamp = String(Date.now());
+  const headers = buildRemoteSessionHeaders({
+    headers: {
+      ...publicHeaders(options?.headers),
+      'Content-Type': 'application/json',
+      'X-Aglit-Client-Instance': session.clientInstanceId,
+      ...(options?.sessionId ? { 'X-Aglit-Runtime-Session-Id': options.sessionId } : {}),
+    },
+    remoteSessionToken: session.token,
+    signingHeaders: {
+      'x-aglit-request-version': '2',
+      'x-aglit-request-timestamp': timestamp,
+      'x-aglit-request-nonce': nonce,
+      'x-aglit-request-signature': await signRequestWithKey(
+        session.signingKey,
+        payload ?? {},
+        nonce,
+        { version: '2', timestamp, method, path, sessionToken: session.token }
+      ),
+    },
+    payload,
+  });
+  assertAccount();
+  const response = await fetch(path, {
+    method,
+    ...remoteRequestPriority(path),
+    headers,
+    credentials: 'include',
+    signal: options?.signal,
+    cache: options?.cache,
+    ...(hasBody ? { body: JSON.stringify(payload) } : {}),
+  });
+  assertAccount();
+  if (response.ok && response.status !== 204 && !response.headers.get('content-type')?.includes('json') && !response.headers.get('content-type')?.includes('text/event-stream')) {
+    throw new Error('Unencrypted remote response refused');
+  }
+  if (response.status === 401) {
+    if (sessions.get(key) === pending) {
+      sessions.delete(key);
+      if (runtimeSessionId) revokeWarmChatRead(`email:${account}`, scope.deviceId, runtimeSessionId);
+    }
+    if (diskId) void deleteScopedConnectionCache(diskId);
+    if (!authRecoveryAttempted) {
+      if (options?.signal?.aborted) {
+        throw options.signal.reason ?? new DOMException('Request cancelled', 'AbortError');
+      }
+      await response.body?.cancel().catch(() => undefined);
+      // A rejected credential means this request was not accepted. Repair it and retry
+      // the same body once, preserving the caller's durable message/idempotency ID.
+      return requestScopedRemote<T>(scope, path, method, body, options, true);
+    }
+  }
+  if (response.status === 403 && diskId) {
+    if (sessions.get(key) === pending) {
+      sessions.delete(key);
+      if (runtimeSessionId) revokeWarmChatRead(`email:${account}`, scope.deviceId, runtimeSessionId);
+    }
+    void deleteScopedConnectionCache(diskId);
+  }
+  const decoded = await decodeRemoteHttpResponse(response, {
+    requestNonce: nonce,
+    binaryRepresentation: options?.rawResponse ? 'body' : 'json',
+    isEnvelope: isRemoteSessionEncryptedPayload,
+    decrypt: envelope => { assertAccount(); return decryptRemoteSessionPayload(session.aesKey, envelope); },
+  });
+  assertAccount();
+  if (options?.rawResponse) return decoded as T;
+  const result = await decoded.json();
+  assertAccount();
+  if (!decoded.ok) throw Object.assign(new Error(result?.message || result?.error || `Request failed (${decoded.status})`), { status: decoded.status, body: result });
+  const chatRead = options?.protectedChatRead;
+  const conversation = (result?.conversation ?? result?.chat) as SessionConversation | undefined;
+  const exactChatPath = chatRead && new URL(path, window.location.origin).pathname ===
+    new URL(buildRuntimeApiPath(RuntimeApiEndpoint.GET_CHAT, { sessionId: chatRead.sessionId }, 'remote'), window.location.origin).pathname;
+  if (method === 'GET' && exactChatPath && chatRead && result?.success !== false && conversation &&
+      conversation.id === chatRead.sessionId &&
+      (!chatRead.agentId || conversation.agentId === chatRead.agentId)) {
+    rememberWarmChatRead(account, scope.deviceId, conversation, () =>
+      sessions.get(key) === pending && sessionAccount === account &&
+      getRemoteUserEmail()?.trim().toLowerCase() === account &&
+      getScopeEpoch() === requestEpoch &&
+      warmChatReadInvalidation(`email:${account}`, scope.deviceId, chatRead.sessionId) === readGeneration
+    );
+  } else if (chatRead) {
+    revokeWarmChatRead(`email:${account}`, scope.deviceId, chatRead.sessionId);
+  }
+  return result as T;
+
+}
+
+type ScopedRequestOptions = NonNullable<Parameters<typeof requestScopedRemote>[4]>;
+const requestScopedRemoteJson = <T>(
+  scope: Scope,
+  path: string,
+  method: string,
+  body: unknown,
+  options?: ScopedRequestOptions
+): Promise<T> => {
+  ({ method, path, body } = privateAssetRequest(method, path, body));
+  const finiteRead = (!options?.rawResponse && (method === 'GET' || method === 'HEAD')) ||
+    path.split('?')[0].endsWith('/assets/read');
+  const timeoutMs = options?.timeoutMs ?? (finiteRead ? 12_000 : undefined);
+  const timeout = timeoutMs ? AbortSignal.timeout(timeoutMs) : undefined;
+  const signal = options?.signal && timeout
+    ? AbortSignal.any([options.signal, timeout])
+    : options?.signal ?? timeout;
+  const deviceKey = JSON.stringify([getRemoteUserEmail(), scope.deviceId]);
+  const readKey = JSON.stringify([deviceKey, options?.sessionId ?? null]);
+  const operation = () => requestScopedRemote<T>(scope, path, method, body, { ...options, signal });
+  return waitForSession(scheduleRemoteAssetRead(
+    path,
+    () => finiteRead ? withRemoteReadBackoff(readKey, operation) : operation(),
+    signal,
+    deviceKey
+  ), signal);
+};
+
+/** Authenticate and decrypt media with the target device's credentials, never the open page's. */
+const requestScopedRemoteRaw = (
+  scope: Scope,
+  path: string,
+  options?: ScopedRequestOptions & { method?: string; body?: unknown }
+): Promise<Response> => {
+  const { method = 'GET', body, ...requestOptions } = options ?? {};
+  return requestScopedRemoteJson<Response>(scope, path, method, body, {
+    ...requestOptions,
+    rawResponse: true,
+  });
+};
+
+return { requestScopedRemoteJson, requestScopedRemoteRaw };
+}

@@ -1,3 +1,4 @@
+import {mountCustomerHostPipelineLifecycle} from './customer-host-pipeline-lifecycle';
 import {vendorWarmCanonical} from './customer-vendor-host-warm';
 import {customerPublicReleaseCheckArgument} from '../../host-setup-shared/src/contracts/customer-public-release-check';
 import {prepareWindowsReleaseCheckClient,mountWindowsReleaseCheck} from './customer-windows-release-check';
@@ -251,6 +252,9 @@ async function startController() {
       try{return{deviceId:current.enrollment.deviceId,deviceFingerprint:current.enrollment.publicKeyFingerprint,
         vmId:current.enrollment.vmId,hostBinding:current.enrollment.hostBinding,enrollmentSha256:createHash('sha256').update(bytes).digest('hex')};}finally{bytes.fill(0);}
     };
+  const physicalPipelines=process.platform==='win32'&&!managedVBox&&managedWindows?.enrollment.deviceId==='ecc0ab8810cb1ebf'
+    ?mountCustomerHostPipelineLifecycle({profile:app.getPath('userData'),assertOwner:assertHostOwner,identity:chatIdentity,connection:()=>product??null,
+      active:()=>!updating&&!closing&&!quitting&&!window.isDestroyed()&&(!standby||standby.active())}):undefined;
   const generationIdentity=async()=>{
     await assertHostOwner();if(!product?.isLive?.())throw Error('Original live guest connection required');
     if(!adopted&&process.platform==='darwin'&&setup&&'readWarmHostIdentity' in setup)return generationHash(isCustomerVendorPackage(process.resourcesPath)?vendorWarmCanonical(await setup.readWarmHostIdentity()):JSON.stringify(await setup.readWarmHostIdentity()));
@@ -379,6 +383,7 @@ async function startController() {
     if (failure) throw failure;
   };
   const cleanup = () => closing ??= (async () => {
+    await physicalPipelines?.dispose();
     await vmControl.dispose();
     releaseUpdates?.dispose();
     await releaseCheck?.dispose();

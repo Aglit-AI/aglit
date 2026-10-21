@@ -21,7 +21,7 @@ function resolveViteWorktreeConfig(packageRoot, surface, env, defaultPort) {
   const root = path.resolve(packageRoot);
   return {
     root,
-    envDir: root,
+    envDir: env.AGLIT_PIPELINE_SOURCE_COMMIT===undefined ? root : false,
     cacheDir: path.join(root, '.cache', 'vite', surface),
     server: { port: Number(candidate), strictPort: true },
   };

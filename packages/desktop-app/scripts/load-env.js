@@ -8,11 +8,13 @@
 const fs = require('fs');
 const path = require('path');
 const { execSync } = require('child_process');
+const {operatorConfigurationRoots,readOperatorFile}=require('../../../scripts/deploy/pipeline-operator-config.cjs');
+const operatorRoots=operatorConfigurationRoots({sourceRoot:path.resolve(__dirname,'../../..'),packagePath:'packages/desktop-app'});
 
 function parseEnvFile(filePath) {
   const vars = {};
   if (fs.existsSync(filePath)) {
-    const content = fs.readFileSync(filePath, 'utf8');
+    const content = readOperatorFile(filePath,{bound:operatorRoots.bound}).toString('utf8');
     content.split('\n').forEach(line => {
       const match = line.match(/^([^=:#]+)=(.*)$/);
       if (match) {
@@ -42,7 +44,7 @@ function applyAppleSigningFallbackFromDevelopment({ envVars, loadedFiles, inferr
     return;
   }
 
-  const devEnvPath = path.join(__dirname, '..', '..', '..', '.env.development');
+  const devEnvPath = path.join(operatorRoots.operatorRoot, '.env.development');
   if (!fs.existsSync(devEnvPath)) {
     return;
   }
@@ -93,7 +95,7 @@ function loadEnvFile() {
   const loadedFiles = [];
 
   // 1. Load .env.shared first (contains APPLE_TEAM_ID, CSC_NAME, etc.)
-  const sharedPath = path.join(__dirname, '..', '..', '..', '.env.shared');
+  const sharedPath = path.join(operatorRoots.operatorRoot, '.env.shared');
   if (fs.existsSync(sharedPath)) {
     Object.assign(envVars, parseEnvFile(sharedPath));
     loadedFiles.push('.env.shared');
@@ -102,7 +104,7 @@ function loadEnvFile() {
   // 2. Load root env file (contains APPLE_ID, APPLE_APP_SPECIFIC_PASSWORD).
   // Do NOT fall back between dev/prod implicitly; production packaging should not read dev creds.
   const rootEnvName = inferredPreset === 'development' ? '.env.development' : '.env.production';
-  const rootEnvPath = path.join(__dirname, '..', '..', '..', rootEnvName);
+  const rootEnvPath = path.join(operatorRoots.operatorRoot, rootEnvName);
   if (fs.existsSync(rootEnvPath)) {
     Object.assign(envVars, parseEnvFile(rootEnvPath));
     loadedFiles.push(`root ${rootEnvName}`);
@@ -114,7 +116,7 @@ function loadEnvFile() {
 
   // 3. Load local env file (overrides)
   const localEnvName = inferredPreset === 'development' ? '.env.development' : '.env.production';
-  const localEnvPath = path.join(__dirname, '..', localEnvName);
+  const localEnvPath = path.join(operatorRoots.operatorPackageRoot, localEnvName);
   if (fs.existsSync(localEnvPath)) {
     Object.assign(envVars, parseEnvFile(localEnvPath));
     loadedFiles.push(`local ${localEnvName}`);

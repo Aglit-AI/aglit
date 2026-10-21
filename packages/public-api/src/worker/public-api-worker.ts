@@ -636,7 +636,9 @@ app.use('*', async (c, next) => {
     if (url.pathname.startsWith(packageCdRunnerPrefix)) return authorizePackageCdRunner(c as unknown as Context,next);
     ensureUserManagementAuthServices(c as never);
     const result = await requireAuth(c as never, async () => {
-      const denial = authorizePipelineActor(c as Context);
+      const viewerPage = isPipelinePageRequest(url) || c.req.path === '/pipeline' ||
+        c.req.path === '/pipeline/remote-client.js';
+      const denial = viewerPage ? undefined : authorizePipelineActor(c as Context);
       if (denial) { c.res=denial; return; }
       await next();
     });

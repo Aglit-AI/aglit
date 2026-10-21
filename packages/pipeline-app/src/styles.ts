@@ -15,3 +15,15 @@ export const stageActivityStyle = `
 .step-logs{grid-column:1/-1;min-width:0}.step-logs>small{display:block}.step-logs pre{max-height:320px;overflow:auto;white-space:pre-wrap;background:#f5f5f5;border:1px solid var(--line);padding:10px;border-radius:6px}.step-logs [role=status]{display:block;margin:6px 0}
 .stage-activity{display:inline-flex;align-items:center;gap:6px;font-weight:600}.stage-activity:before{content:"";width:7px;height:7px;border-radius:50%;background:currentColor;animation:stage-pulse 1.2s ease-in-out infinite}.release-stage.is-running:after{content:"";position:absolute;bottom:0;left:0;width:36%;height:2px;background:#333;animation:stage-sweep 1.6s ease-in-out infinite alternate}@keyframes stage-pulse{50%{opacity:.35;transform:scale(1.35)}}@keyframes stage-sweep{from{transform:translateX(-100%)}to{transform:translateX(280%)}}@media(prefers-reduced-motion:reduce){.release-stage.is-running:after,.stage-activity:before{animation:none}}
 `;
+
+export const pipelineRegistrationStyle = `
+.pipeline-registration{width:min(520px,calc(100% - 32px));border:1px solid #d1d5db;border-radius:12px;padding:24px;color:inherit;background:var(--surface,#fff)}
+.pipeline-registration::backdrop{background:rgb(0 0 0 / .35)}
+.pipeline-registration form{display:flex;flex-wrap:wrap;gap:12px}
+.pipeline-registration h2,.pipeline-registration p,.pipeline-registration label{width:100%;margin:0}
+.pipeline-registration label{display:flex;flex-direction:column;gap:6px}
+.pipeline-registration input,.pipeline-registration select{font:inherit;padding:10px;border:1px solid #d1d5db;border-radius:6px;min-width:0;background:inherit;color:inherit}
+.pipeline-registration button{margin-top:8px}
+#pipeline-device-status:empty{display:none}
+#pipeline-device-status{font-size:13px;color:#925c00;overflow-wrap:anywhere}
+`;

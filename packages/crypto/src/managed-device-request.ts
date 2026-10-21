@@ -87,6 +87,7 @@ export const signedManagedDeviceRequest = async (options: {
   baseUrl: string;
   targetPublicKey?: string;
   targetDeviceId?: string;
+  targetAgentId?: string;
   body?: Record<string, unknown>;
   deviceId: string;
   fetchImpl?: typeof fetch;
@@ -98,11 +99,12 @@ export const signedManagedDeviceRequest = async (options: {
   const targetUrl = new URL(options.path, `${options.baseUrl.replace(/\/+$/, '')}/`);
   const signedPath = targetUrl.pathname;
   const employeeRoute = /^\/remote-access\/api\/agents\/([^/]+)\/tools\/execute$/.exec(signedPath);
-  if (employeeRoute && (options.method !== 'POST' || !options.targetPublicKey || !options.targetDeviceId || targetUrl.search))
+  const pipelineRoute = /^\/remote-access\/api\/pipelines\/native\/(?:admissions|receipts|logs)$/.test(signedPath);
+  if ((employeeRoute || pipelineRoute) && (options.method !== 'POST' || !options.targetPublicKey || !options.targetDeviceId || targetUrl.search || (pipelineRoute && !/^[A-Za-z0-9_-]{1,128}$/.test(options.targetAgentId ?? ''))))
     throw new Error('Employee requests require an enrolled destination encryption key');
-  const sealed = employeeRoute ? sealManagedDeviceEnvelope(options.body ?? {}, options.targetPublicKey!, {
+  const sealed = employeeRoute || pipelineRoute ? sealManagedDeviceEnvelope(options.body ?? {}, options.targetPublicKey!, {
     sourceDeviceId: options.deviceId, targetDeviceId: options.targetDeviceId!,
-    agentId: decodeURIComponent(employeeRoute[1]), method: 'POST', path: signedPath,
+    agentId: employeeRoute ? decodeURIComponent(employeeRoute[1]) : options.targetAgentId!, method: 'POST', path: signedPath,
   }) : null;
   const bodyText = options.method === 'GET' ? '' : JSON.stringify(sealed?.envelope ?? options.body ?? {});
   const signatureHeaders = createManagedDeviceRequestHeaders({

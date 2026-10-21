@@ -2,13 +2,21 @@
 // Packaging must verify every authoritative input SHA below before compiling.
 export const MANAGED_VIEWER_POLICY_INPUT_SHA256 = {
   "packages/types/schema/api.openapi.yaml": "cd805500b74c44028ecd1f0903e9a2ba52fb790aea56721ef7f1e2a6dd320736",
-  "packages/types/schema/runtime-api.openapi.yaml": "22a86db1185af518eb9681fed0e4e9233b745084a3e33e8292632035db67312a",
-  "packages/types/schema/remote-api.openapi.yaml": "d3246d8fca434f1a0f81f8bb74f32fda1a973da5b27dcac8c7684a3a5281ec62",
-  "scripts/sync/sync-runtime-api.js": "cbb782258e6c10efd1f7ad1f45aeeb9d5c50200e21240e7f54ed1dda420281ac",
+  "packages/types/schema/runtime-api.openapi.yaml": "72101dd641fe4770877195a7571273fbd04f7e79b0e7a7d7f770b43b84cf0da0",
+  "packages/types/schema/remote-api.openapi.yaml": "cd9de87f2fb69130ce76415ac4cc0640963265f638caf410e7c3486b39770e86",
+  "scripts/sync/sync-runtime-api.js": "0cb5668aa1bf30989ff8c318f9ab2c58c34ef3fac30668f01d53d803e6055067",
   "scripts/sync/boolean-schema-type.js": "f43974b52d1808f50f437dbd032373775a995450867d7d875778684334d0791d",
   "scripts/sync/write-file-if-changed.js": "db31eb1df974425970e21a7ceec3ae21e2ad948d558dcccff5ed515104f9c430"
 } as const;
 const routes = [
+  {
+    "operationId": "exchangeCustomerHostPipelines",
+    "method": "POST",
+    "expressPath": "/customer-guest/pipelines/exchange",
+    "params": [],
+    "nativeMainOnly": true,
+    "sdkSecured": true
+  },
   {
     "operationId": "proxyPrivateSiteRequest",
     "method": "POST",
@@ -16,6 +24,7 @@ const routes = [
     "params": [
       "site_name"
     ],
+    "nativeMainOnly": false,
     "sdkSecured": false
   },
   {
@@ -23,6 +32,7 @@ const routes = [
     "method": "POST",
     "expressPath": "/customer-guest/host-vm-control",
     "params": [],
+    "nativeMainOnly": false,
     "sdkSecured": true
   },
   {
@@ -30,6 +40,7 @@ const routes = [
     "method": "POST",
     "expressPath": "/customer-guest/configuration",
     "params": [],
+    "nativeMainOnly": false,
     "sdkSecured": true
   },
   {
@@ -37,6 +48,7 @@ const routes = [
     "method": "POST",
     "expressPath": "/customer-guest/session-job-state",
     "params": [],
+    "nativeMainOnly": false,
     "sdkSecured": true
   },
   {
@@ -44,6 +56,7 @@ const routes = [
     "method": "POST",
     "expressPath": "/customer-guest/session-authority",
     "params": [],
+    "nativeMainOnly": false,
     "sdkSecured": true
   },
   {
@@ -51,6 +64,7 @@ const routes = [
     "method": "GET",
     "expressPath": "/oauth/google/workspace-token",
     "params": [],
+    "nativeMainOnly": false,
     "sdkSecured": true
   },
   {
@@ -58,6 +72,7 @@ const routes = [
     "method": "POST",
     "expressPath": "/setup/terminal",
     "params": [],
+    "nativeMainOnly": false,
     "sdkSecured": true
   },
   {
@@ -65,6 +80,7 @@ const routes = [
     "method": "POST",
     "expressPath": "/setup/dependencies/bootstrap",
     "params": [],
+    "nativeMainOnly": false,
     "sdkSecured": true
   },
   {
@@ -74,6 +90,7 @@ const routes = [
     "params": [
       "providerId"
     ],
+    "nativeMainOnly": false,
     "sdkSecured": true
   },
   {
@@ -83,6 +100,7 @@ const routes = [
     "params": [
       "windowId"
     ],
+    "nativeMainOnly": false,
     "sdkSecured": true
   },
   {
@@ -92,6 +110,7 @@ const routes = [
     "params": [
       "windowId"
     ],
+    "nativeMainOnly": false,
     "sdkSecured": true
   },
   {
@@ -101,6 +120,7 @@ const routes = [
     "params": [
       "windowId"
     ],
+    "nativeMainOnly": false,
     "sdkSecured": true
   },
   {
@@ -110,6 +130,7 @@ const routes = [
     "params": [
       "windowId"
     ],
+    "nativeMainOnly": false,
     "sdkSecured": true
   },
   {
@@ -117,6 +138,7 @@ const routes = [
     "method": "POST",
     "expressPath": "/system/setup/terminal",
     "params": [],
+    "nativeMainOnly": false,
     "sdkSecured": true
   },
   {
@@ -124,6 +146,7 @@ const routes = [
     "method": "POST",
     "expressPath": "/system/setup/dependencies/bootstrap",
     "params": [],
+    "nativeMainOnly": false,
     "sdkSecured": true
   },
   {
@@ -133,6 +156,7 @@ const routes = [
     "params": [
       "providerId"
     ],
+    "nativeMainOnly": false,
     "sdkSecured": true
   },
   {
@@ -142,6 +166,7 @@ const routes = [
     "params": [
       "windowId"
     ],
+    "nativeMainOnly": false,
     "sdkSecured": true
   },
   {
@@ -151,6 +176,7 @@ const routes = [
     "params": [
       "windowId"
     ],
+    "nativeMainOnly": false,
     "sdkSecured": true
   },
   {
@@ -160,6 +186,7 @@ const routes = [
     "params": [
       "windowId"
     ],
+    "nativeMainOnly": false,
     "sdkSecured": true
   },
   {
@@ -169,6 +196,7 @@ const routes = [
     "params": [
       "windowId"
     ],
+    "nativeMainOnly": false,
     "sdkSecured": true
   },
   {
@@ -176,6 +204,7 @@ const routes = [
     "method": "POST",
     "expressPath": "/local-host-session",
     "params": [],
+    "nativeMainOnly": false,
     "sdkSecured": true
   },
   {
@@ -183,6 +212,7 @@ const routes = [
     "method": "POST",
     "expressPath": "/local-host-shell/target",
     "params": [],
+    "nativeMainOnly": false,
     "sdkSecured": true
   },
   {
@@ -190,6 +220,7 @@ const routes = [
     "method": "GET",
     "expressPath": "/oauth/google/callback",
     "params": [],
+    "nativeMainOnly": false,
     "sdkSecured": false
   },
   {
@@ -197,6 +228,7 @@ const routes = [
     "method": "GET",
     "expressPath": "/local-host-shell/metadata",
     "params": [],
+    "nativeMainOnly": false,
     "sdkSecured": true
   },
   {
@@ -204,6 +236,7 @@ const routes = [
     "method": "GET",
     "expressPath": "/local-model-accounts",
     "params": [],
+    "nativeMainOnly": false,
     "sdkSecured": true
   },
   {
@@ -211,6 +244,7 @@ const routes = [
     "method": "POST",
     "expressPath": "/local-model-accounts",
     "params": [],
+    "nativeMainOnly": false,
     "sdkSecured": true
   },
   {
@@ -220,6 +254,7 @@ const routes = [
     "params": [
       "sessionId"
     ],
+    "nativeMainOnly": false,
     "sdkSecured": false
   },
   {
@@ -229,6 +264,7 @@ const routes = [
     "params": [
       "sessionId"
     ],
+    "nativeMainOnly": false,
     "sdkSecured": false
   },
   {
@@ -236,6 +272,7 @@ const routes = [
     "method": "GET",
     "expressPath": "/system/deploy/drain-status",
     "params": [],
+    "nativeMainOnly": false,
     "sdkSecured": true
   },
   {
@@ -243,6 +280,7 @@ const routes = [
     "method": "PUT",
     "expressPath": "/system/remote-desktop/realtime/publisher/presence",
     "params": [],
+    "nativeMainOnly": false,
     "sdkSecured": false
   },
   {
@@ -250,6 +288,7 @@ const routes = [
     "method": "GET",
     "expressPath": "/system/remote-desktop/realtime/publisher/presence",
     "params": [],
+    "nativeMainOnly": false,
     "sdkSecured": false
   },
   {
@@ -257,6 +296,7 @@ const routes = [
     "method": "POST",
     "expressPath": "/system/remote-desktop/realtime/publisher/orchestrate",
     "params": [],
+    "nativeMainOnly": false,
     "sdkSecured": false
   },
   {
@@ -266,6 +306,7 @@ const routes = [
     "params": [
       "sessionId"
     ],
+    "nativeMainOnly": false,
     "sdkSecured": false
   },
   {
@@ -275,6 +316,7 @@ const routes = [
     "params": [
       "sessionId"
     ],
+    "nativeMainOnly": false,
     "sdkSecured": false
   },
   {
@@ -282,6 +324,7 @@ const routes = [
     "method": "POST",
     "expressPath": "/chats/init",
     "params": [],
+    "nativeMainOnly": false,
     "sdkSecured": true
   },
   {
@@ -289,6 +332,7 @@ const routes = [
     "method": "POST",
     "expressPath": "/chats/proactive-example-phrases",
     "params": [],
+    "nativeMainOnly": false,
     "sdkSecured": false
   },
   {
@@ -298,6 +342,7 @@ const routes = [
     "params": [
       "workspaceId"
     ],
+    "nativeMainOnly": false,
     "sdkSecured": false
   },
   {
@@ -307,6 +352,7 @@ const routes = [
     "params": [
       "sessionId"
     ],
+    "nativeMainOnly": false,
     "sdkSecured": true
   },
   {
@@ -316,6 +362,7 @@ const routes = [
     "params": [
       "sessionId"
     ],
+    "nativeMainOnly": false,
     "sdkSecured": true
   },
   {
@@ -325,6 +372,7 @@ const routes = [
     "params": [
       "sessionId"
     ],
+    "nativeMainOnly": false,
     "sdkSecured": true
   },
   {
@@ -334,6 +382,7 @@ const routes = [
     "params": [
       "sessionId"
     ],
+    "nativeMainOnly": false,
     "sdkSecured": true
   },
   {
@@ -343,6 +392,7 @@ const routes = [
     "params": [
       "sessionId"
     ],
+    "nativeMainOnly": false,
     "sdkSecured": true
   },
   {
@@ -352,6 +402,7 @@ const routes = [
     "params": [
       "sessionId"
     ],
+    "nativeMainOnly": false,
     "sdkSecured": true
   },
   {
@@ -361,6 +412,7 @@ const routes = [
     "params": [
       "sessionId"
     ],
+    "nativeMainOnly": false,
     "sdkSecured": true
   },
   {
@@ -370,6 +422,7 @@ const routes = [
     "params": [
       "sessionId"
     ],
+    "nativeMainOnly": false,
     "sdkSecured": false
   },
   {
@@ -379,6 +432,7 @@ const routes = [
     "params": [
       "sessionId"
     ],
+    "nativeMainOnly": false,
     "sdkSecured": false
   },
   {
@@ -388,6 +442,7 @@ const routes = [
     "params": [
       "sessionId"
     ],
+    "nativeMainOnly": false,
     "sdkSecured": false
   },
   {
@@ -397,6 +452,7 @@ const routes = [
     "params": [
       "sessionId"
     ],
+    "nativeMainOnly": false,
     "sdkSecured": false
   },
   {
@@ -406,6 +462,7 @@ const routes = [
     "params": [
       "sessionId"
     ],
+    "nativeMainOnly": false,
     "sdkSecured": true
   },
   {
@@ -415,6 +472,7 @@ const routes = [
     "params": [
       "agentId"
     ],
+    "nativeMainOnly": false,
     "sdkSecured": true
   },
   {
@@ -424,6 +482,7 @@ const routes = [
     "params": [
       "agentId"
     ],
+    "nativeMainOnly": false,
     "sdkSecured": true
   },
   {
@@ -431,6 +490,7 @@ const routes = [
     "method": "GET",
     "expressPath": "/auth",
     "params": [],
+    "nativeMainOnly": false,
     "sdkSecured": false
   },
   {
@@ -438,6 +498,7 @@ const routes = [
     "method": "POST",
     "expressPath": "/auth",
     "params": [],
+    "nativeMainOnly": false,
     "sdkSecured": false
   },
   {
@@ -447,6 +508,7 @@ const routes = [
     "params": [
       "sessionId"
     ],
+    "nativeMainOnly": false,
     "sdkSecured": true
   },
   {
@@ -456,6 +518,7 @@ const routes = [
     "params": [
       "sessionId"
     ],
+    "nativeMainOnly": false,
     "sdkSecured": true
   },
   {
@@ -465,6 +528,7 @@ const routes = [
     "params": [
       "sessionId"
     ],
+    "nativeMainOnly": false,
     "sdkSecured": true
   },
   {
@@ -474,6 +538,7 @@ const routes = [
     "params": [
       "sessionId"
     ],
+    "nativeMainOnly": false,
     "sdkSecured": false
   },
   {
@@ -483,6 +548,7 @@ const routes = [
     "params": [
       "sessionId"
     ],
+    "nativeMainOnly": false,
     "sdkSecured": true
   },
   {
@@ -492,6 +558,7 @@ const routes = [
     "params": [
       "sessionId"
     ],
+    "nativeMainOnly": false,
     "sdkSecured": true
   },
   {
@@ -499,6 +566,7 @@ const routes = [
     "method": "GET",
     "expressPath": "/chats/remote-desktop/webrtc/host",
     "params": [],
+    "nativeMainOnly": false,
     "sdkSecured": false
   },
   {
@@ -506,6 +574,7 @@ const routes = [
     "method": "GET",
     "expressPath": "/chats/remote-desktop/webrtc/sessions",
     "params": [],
+    "nativeMainOnly": false,
     "sdkSecured": false
   },
   {
@@ -513,6 +582,7 @@ const routes = [
     "method": "POST",
     "expressPath": "/chats/remote-desktop/webrtc/connect",
     "params": [],
+    "nativeMainOnly": false,
     "sdkSecured": true
   },
   {
@@ -522,6 +592,7 @@ const routes = [
     "params": [
       "sessionId"
     ],
+    "nativeMainOnly": false,
     "sdkSecured": true
   },
   {
@@ -531,6 +602,7 @@ const routes = [
     "params": [
       "sessionId"
     ],
+    "nativeMainOnly": false,
     "sdkSecured": false
   },
   {
@@ -541,6 +613,7 @@ const routes = [
       "sessionId",
       "webrtcSessionId"
     ],
+    "nativeMainOnly": false,
     "sdkSecured": true
   },
   {
@@ -551,6 +624,7 @@ const routes = [
       "sessionId",
       "webrtcSessionId"
     ],
+    "nativeMainOnly": false,
     "sdkSecured": true
   },
   {
@@ -560,6 +634,7 @@ const routes = [
     "params": [
       "sessionId"
     ],
+    "nativeMainOnly": false,
     "sdkSecured": true
   },
   {
@@ -569,6 +644,7 @@ const routes = [
     "params": [
       "sessionId"
     ],
+    "nativeMainOnly": false,
     "sdkSecured": true
   },
   {
@@ -579,6 +655,7 @@ const routes = [
       "sessionId",
       "webrtcSessionId"
     ],
+    "nativeMainOnly": false,
     "sdkSecured": true
   },
   {
@@ -589,6 +666,7 @@ const routes = [
       "sessionId",
       "webrtcSessionId"
     ],
+    "nativeMainOnly": false,
     "sdkSecured": true
   },
   {
@@ -599,6 +677,7 @@ const routes = [
       "sessionId",
       "webrtcSessionId"
     ],
+    "nativeMainOnly": false,
     "sdkSecured": true
   },
   {
@@ -609,6 +688,7 @@ const routes = [
       "sessionId",
       "webrtcSessionId"
     ],
+    "nativeMainOnly": false,
     "sdkSecured": true
   },
   {
@@ -619,6 +699,7 @@ const routes = [
       "sessionId",
       "webrtcSessionId"
     ],
+    "nativeMainOnly": false,
     "sdkSecured": true
   },
   {
@@ -629,6 +710,7 @@ const routes = [
       "sessionId",
       "webrtcSessionId"
     ],
+    "nativeMainOnly": false,
     "sdkSecured": true
   },
   {
@@ -636,6 +718,7 @@ const routes = [
     "method": "POST",
     "expressPath": "/assets/read",
     "params": [],
+    "nativeMainOnly": false,
     "sdkSecured": false
   },
   {
@@ -645,6 +728,7 @@ const routes = [
     "params": [
       "sessionId"
     ],
+    "nativeMainOnly": false,
     "sdkSecured": true
   },
   {
@@ -656,6 +740,7 @@ const routes = [
       "sessionId",
       "assetPath"
     ],
+    "nativeMainOnly": false,
     "sdkSecured": true
   },
   {
@@ -667,6 +752,7 @@ const routes = [
       "sessionId",
       "assetPath"
     ],
+    "nativeMainOnly": false,
     "sdkSecured": false
   },
   {
@@ -677,6 +763,7 @@ const routes = [
       "sessionId",
       "assetPath"
     ],
+    "nativeMainOnly": false,
     "sdkSecured": true
   },
   {
@@ -686,6 +773,7 @@ const routes = [
     "params": [
       "windowId"
     ],
+    "nativeMainOnly": false,
     "sdkSecured": true
   },
   {
@@ -695,6 +783,7 @@ const routes = [
     "params": [
       "windowId"
     ],
+    "nativeMainOnly": false,
     "sdkSecured": true
   },
   {
@@ -704,6 +793,7 @@ const routes = [
     "params": [
       "windowId"
     ],
+    "nativeMainOnly": false,
     "sdkSecured": true
   },
   {
@@ -713,6 +803,7 @@ const routes = [
     "params": [
       "windowId"
     ],
+    "nativeMainOnly": false,
     "sdkSecured": true
   },
   {
@@ -720,6 +811,7 @@ const routes = [
     "method": "GET",
     "expressPath": "/voice/ws",
     "params": [],
+    "nativeMainOnly": false,
     "sdkSecured": true
   },
   {
@@ -727,6 +819,7 @@ const routes = [
     "method": "POST",
     "expressPath": "/voice/start",
     "params": [],
+    "nativeMainOnly": false,
     "sdkSecured": false
   },
   {
@@ -736,6 +829,7 @@ const routes = [
     "params": [
       "voiceSessionId"
     ],
+    "nativeMainOnly": false,
     "sdkSecured": false
   },
   {
@@ -745,6 +839,7 @@ const routes = [
     "params": [
       "voiceSessionId"
     ],
+    "nativeMainOnly": false,
     "sdkSecured": false
   },
   {
@@ -754,6 +849,7 @@ const routes = [
     "params": [
       "voiceSessionId"
     ],
+    "nativeMainOnly": false,
     "sdkSecured": false
   },
   {
@@ -761,6 +857,7 @@ const routes = [
     "method": "POST",
     "expressPath": "/notification-actions",
     "params": [],
+    "nativeMainOnly": false,
     "sdkSecured": false
   },
   {
@@ -768,6 +865,7 @@ const routes = [
     "method": "POST",
     "expressPath": "/system/emergency-kill-switch",
     "params": [],
+    "nativeMainOnly": false,
     "sdkSecured": false
   },
   {
@@ -775,6 +873,7 @@ const routes = [
     "method": "GET",
     "expressPath": "/agents",
     "params": [],
+    "nativeMainOnly": false,
     "sdkSecured": true
   },
   {
@@ -784,6 +883,7 @@ const routes = [
     "params": [
       "agentId"
     ],
+    "nativeMainOnly": false,
     "sdkSecured": true
   },
   {
@@ -791,6 +891,7 @@ const routes = [
     "method": "POST",
     "expressPath": "/chats/stream",
     "params": [],
+    "nativeMainOnly": false,
     "sdkSecured": true
   },
   {
@@ -798,6 +899,7 @@ const routes = [
     "method": "GET",
     "expressPath": "/chats",
     "params": [],
+    "nativeMainOnly": false,
     "sdkSecured": true
   },
   {
@@ -805,6 +907,7 @@ const routes = [
     "method": "GET",
     "expressPath": "/chats/active",
     "params": [],
+    "nativeMainOnly": false,
     "sdkSecured": true
   },
   {
@@ -814,6 +917,7 @@ const routes = [
     "params": [
       "sessionId"
     ],
+    "nativeMainOnly": false,
     "sdkSecured": true
   },
   {
@@ -823,6 +927,7 @@ const routes = [
     "params": [
       "toolExecutionId"
     ],
+    "nativeMainOnly": false,
     "sdkSecured": true
   },
   {
@@ -832,6 +937,7 @@ const routes = [
     "params": [
       "toolExecutionId"
     ],
+    "nativeMainOnly": false,
     "sdkSecured": true
   },
   {
@@ -841,13 +947,140 @@ const routes = [
     "params": [
       "sessionId"
     ],
+    "nativeMainOnly": false,
     "sdkSecured": true
+  },
+  {
+    "operationId": "setPipelineNativeBinding",
+    "method": "POST",
+    "expressPath": "/pipelines/native/bindings",
+    "params": [],
+    "nativeMainOnly": false,
+    "sdkSecured": false
+  },
+  {
+    "operationId": "revokePipelineNativeAuthorization",
+    "method": "POST",
+    "expressPath": "/pipelines/native/authorizations/revoke",
+    "params": [],
+    "nativeMainOnly": false,
+    "sdkSecured": false
+  },
+  {
+    "operationId": "createPipelineNativeAuthorization",
+    "method": "POST",
+    "expressPath": "/pipelines/native/authorizations",
+    "params": [],
+    "nativeMainOnly": false,
+    "sdkSecured": false
+  },
+  {
+    "operationId": "admitPipelineNativeNode",
+    "method": "POST",
+    "expressPath": "/pipelines/native/admissions",
+    "params": [],
+    "nativeMainOnly": false,
+    "sdkSecured": false
+  },
+  {
+    "operationId": "readPipelineNativeReceipt",
+    "method": "POST",
+    "expressPath": "/pipelines/native/receipts",
+    "params": [],
+    "nativeMainOnly": false,
+    "sdkSecured": false
+  },
+  {
+    "operationId": "readPipelineNativeLog",
+    "method": "POST",
+    "expressPath": "/pipelines/native/logs",
+    "params": [],
+    "nativeMainOnly": false,
+    "sdkSecured": false
+  },
+  {
+    "operationId": "listDevicePipelines",
+    "method": "GET",
+    "expressPath": "/pipelines",
+    "params": [],
+    "nativeMainOnly": false,
+    "sdkSecured": false
+  },
+  {
+    "operationId": "listPipelineRepositories",
+    "method": "GET",
+    "expressPath": "/pipelines/repositories",
+    "params": [],
+    "nativeMainOnly": false,
+    "sdkSecured": false
+  },
+  {
+    "operationId": "registerPipelineRepository",
+    "method": "POST",
+    "expressPath": "/pipelines/repositories",
+    "params": [],
+    "nativeMainOnly": false,
+    "sdkSecured": false
+  },
+  {
+    "operationId": "getDevicePipeline",
+    "method": "GET",
+    "expressPath": "/pipelines/:pipelineId",
+    "params": [
+      "pipelineId"
+    ],
+    "nativeMainOnly": false,
+    "sdkSecured": false
+  },
+  {
+    "operationId": "listDevicePipelineRuns",
+    "method": "GET",
+    "expressPath": "/pipelines/:pipelineId/runs",
+    "params": [
+      "pipelineId"
+    ],
+    "nativeMainOnly": false,
+    "sdkSecured": false
+  },
+  {
+    "operationId": "requestDevicePipelineRun",
+    "method": "POST",
+    "expressPath": "/pipelines/:pipelineId/runs",
+    "params": [
+      "pipelineId"
+    ],
+    "nativeMainOnly": false,
+    "sdkSecured": false
+  },
+  {
+    "operationId": "getDevicePipelineRun",
+    "method": "GET",
+    "expressPath": "/pipelines/:pipelineId/runs/:runId",
+    "params": [
+      "pipelineId",
+      "runId"
+    ],
+    "nativeMainOnly": false,
+    "sdkSecured": false
+  },
+  {
+    "operationId": "getDevicePipelineCommandLog",
+    "method": "GET",
+    "expressPath": "/pipelines/:pipelineId/runs/:runId/commands/:commandId/logs",
+    "params": [
+      "pipelineId",
+      "runId",
+      "commandId"
+    ],
+    "nativeMainOnly": false,
+    "sdkSecured": false
   },
   {
     "operationId": "updateNotificationRecipient",
     "method": "POST",
     "expressPath": "/notification-recipients",
     "params": [],
+    "nativeMainOnly": false,
     "sdkSecured": false
   },
   {
@@ -855,6 +1088,7 @@ const routes = [
     "method": "POST",
     "expressPath": "/invitation-conversations",
     "params": [],
+    "nativeMainOnly": false,
     "sdkSecured": false
   },
   {
@@ -864,6 +1098,7 @@ const routes = [
     "params": [
       "assetId"
     ],
+    "nativeMainOnly": false,
     "sdkSecured": false
   },
   {
@@ -873,6 +1108,7 @@ const routes = [
     "params": [
       "sessionId"
     ],
+    "nativeMainOnly": false,
     "sdkSecured": false
   },
   {
@@ -880,6 +1116,7 @@ const routes = [
     "method": "POST",
     "expressPath": "/chats/send",
     "params": [],
+    "nativeMainOnly": false,
     "sdkSecured": false
   },
   {
@@ -887,6 +1124,7 @@ const routes = [
     "method": "POST",
     "expressPath": "/tools/approval/approve-all",
     "params": [],
+    "nativeMainOnly": false,
     "sdkSecured": false
   },
   {
@@ -894,6 +1132,7 @@ const routes = [
     "method": "GET",
     "expressPath": "/chat-config",
     "params": [],
+    "nativeMainOnly": false,
     "sdkSecured": false
   },
   {
@@ -901,6 +1140,7 @@ const routes = [
     "method": "GET",
     "expressPath": "/workspaces",
     "params": [],
+    "nativeMainOnly": false,
     "sdkSecured": false
   },
   {
@@ -910,6 +1150,7 @@ const routes = [
     "params": [
       "agentId"
     ],
+    "nativeMainOnly": false,
     "sdkSecured": false
   },
   {
@@ -917,6 +1158,7 @@ const routes = [
     "method": "POST",
     "expressPath": "/tools/execute",
     "params": [],
+    "nativeMainOnly": false,
     "sdkSecured": false
   },
   {
@@ -924,6 +1166,7 @@ const routes = [
     "method": "GET",
     "expressPath": "/desktop-app-profiles",
     "params": [],
+    "nativeMainOnly": false,
     "sdkSecured": false
   },
   {
@@ -933,6 +1176,7 @@ const routes = [
     "params": [
       "profileId"
     ],
+    "nativeMainOnly": false,
     "sdkSecured": false
   },
   {
@@ -942,6 +1186,7 @@ const routes = [
     "params": [
       "sessionId"
     ],
+    "nativeMainOnly": false,
     "sdkSecured": false
   },
   {
@@ -949,6 +1194,7 @@ const routes = [
     "method": "POST",
     "expressPath": "/workspaces/sync-server",
     "params": [],
+    "nativeMainOnly": false,
     "sdkSecured": false
   },
   {
@@ -958,6 +1204,7 @@ const routes = [
     "params": [
       "workspaceId"
     ],
+    "nativeMainOnly": false,
     "sdkSecured": false
   },
   {
@@ -968,6 +1215,7 @@ const routes = [
       "workspaceId",
       "assetPath"
     ],
+    "nativeMainOnly": false,
     "sdkSecured": false
   },
   {
@@ -977,6 +1225,7 @@ const routes = [
     "params": [
       "workspaceId"
     ],
+    "nativeMainOnly": false,
     "sdkSecured": false
   }
 ] as const;
@@ -984,7 +1233,7 @@ const routes = [
 /** Closed native product facade. Account/bootstrap/OAuth authority is never a UI capability. */
 export function customerHostOperation(operationId: string, params: Record<string,string>): {method:string;path:string} {
   const route=routes.find(item=>item.operationId===operationId);
-  if(!route||!route.sdkSecured||/^\/(?:remote-access|customer-guest|oauth|auth|local-model-accounts)(?:\/|$)/.test(route.expressPath))throw new Error('Native product operation unavailable');
+  if(!route||!route.sdkSecured||route.nativeMainOnly||/^\/(?:remote-access|customer-guest|oauth|auth|local-model-accounts)(?:\/|$)/.test(route.expressPath))throw new Error('Native product operation unavailable');
   const keys=Object.keys(params).sort();
   if(keys.join(',')!==[...route.params].sort().join(','))throw new Error('Exact operation parameters required');
   let target:string=route.expressPath;
@@ -999,6 +1248,13 @@ export function customerHostVmControlOperation(): {method:'POST';path:string} {
   return {method:'POST',path:route.expressPath};
 }
 
+/** Fixed main-process relay operation. Ordinary renderer proxy traffic gets no SDK injection. */
+export function customerHostPipelineOperation(): {method:'POST';path:string} {
+  const route=routes.find(item=>item.operationId==='exchangeCustomerHostPipelines');
+  if(!route||!route.sdkSecured||!route.nativeMainOnly||route.method!=='POST'||route.params.length)throw new Error('Native pipeline relay operation unavailable');
+  return {method:'POST',path:route.expressPath};
+}
+
 /** Canonical matchRoute order/Express matching; remote credentials never enter this bridge. */
 export function managedViewerSdkSecured(method: string, target: string): boolean {
   if (target.startsWith('/remote-access/')) return false;
@@ -1009,7 +1265,7 @@ export function managedViewerSdkSecured(method: string, target: string): boolean
     if (!match) continue;
     try { route.params.forEach((_param, index) => decodeURIComponent(match[index + 1])); }
     catch { return false; }
-    return route.sdkSecured;
+    return route.sdkSecured&&!route.nativeMainOnly;
   }
   return false;
 }

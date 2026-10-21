@@ -1,3 +1,4 @@
+import { controllerParentRetainsGeneration } from '@aglit-ai/pipeline-app/controller-custody';
 import { CustomerGuestSupervisorLifecycle, type CustomerGuestSupervisorFactory, type CustomerGuestRuntimeWorkerLease, type CustomerGuestRuntimeJobObservation } from './customer-guest-supervisor-lifecycle';
 import { observeCustomerRuntimeJob } from './customer-guest-runtime-job';
 import { resolveCodexNativeCommand } from '../provider/codex-native-command';
@@ -1156,6 +1157,9 @@ export const countLiveProviderSessionsOwnedByGeneration = async (
   if (!generation.pid) {
     return 0;
   }
+  // Controller workers can retain detached native/provider owners across code
+  // adoption. Only their parent's positive idle/SQL/OS closure clears custody.
+  if (sessionIds === undefined && controllerParentRetainsGeneration(generation.pid)) return 1;
   const invocationDir = PathManager.getActiveProviderInvocationsDir();
   let invocationRecords: Awaited<ReturnType<typeof readProviderInvocationRegistry>>;
   try {

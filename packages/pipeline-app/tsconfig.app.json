@@ -25,5 +25,8 @@
   },
   "include": [
     "src/**/*.ts"
+  ],
+  "exclude": [
+    "src/pipeline-controller-worker.ts"
   ]
 }

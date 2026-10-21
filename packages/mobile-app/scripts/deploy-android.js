@@ -24,11 +24,13 @@ const path = require('path');
 const { ensureJavaHome } = require('./resolve-java');
 const { scanZip: scanReleaseZip } = require('./security-scan-release');
 
+const {operatorConfigurationRoots,readOperatorFile}=require('../../../scripts/deploy/pipeline-operator-config.cjs');
+const operatorRoots=operatorConfigurationRoots({sourceRoot:path.resolve(__dirname,'../../..'),packagePath:'packages/mobile-app'});
 // Load environment variables from env files
 function loadEnvFile(envPath, options = {}) {
   const { override = false } = options;
   if (fs.existsSync(envPath)) {
-    const envContent = fs.readFileSync(envPath, 'utf8');
+    const envContent = readOperatorFile(envPath,{bound:operatorRoots.bound}).toString('utf8');
     envContent.split(/\r?\n/).forEach(line => {
       const trimmedLine = line.trim();
       if (!trimmedLine || trimmedLine.startsWith('#')) {
@@ -55,11 +57,11 @@ const envPreset =
   // Deploy scripts should default to production creds.
   (process.env.NODE_ENV === 'development' ? 'development' : 'production');
 const repoRoot = path.join(__dirname, '..', '..', '..');
-loadEnvFile(path.join(repoRoot, '.env.shared'));
+loadEnvFile(path.join(operatorRoots.operatorRoot, '.env.shared'));
 loadEnvFile(
-  path.join(repoRoot, envPreset === 'development' ? '.env.development' : '.env.production')
+  path.join(operatorRoots.operatorRoot, envPreset === 'development' ? '.env.development' : '.env.production')
 );
-loadEnvFile(path.join(__dirname, '..', '.env.local'), { override: true });
+loadEnvFile(path.join(operatorRoots.operatorPackageRoot, '.env.local'), { override: true });
 
 // Configuration
 const PACKAGE_JSON_PATH = path.join(__dirname, '..', 'package.json');
@@ -67,7 +69,12 @@ const APP_JSON_PATH = path.join(__dirname, '..', 'app.json');
 const ANDROID_PROJECT_PATH = path.join(__dirname, '..', 'android');
 const BUILD_GRADLE_PATH = path.join(ANDROID_PROJECT_PATH, 'app', 'build.gradle');
 const GOOGLE_SERVICES_JSON_PATH = path.join(ANDROID_PROJECT_PATH, 'app', 'google-services.json');
-const RELEASE_KEYSTORE_PATH = path.join(ANDROID_PROJECT_PATH, 'app', 'release.keystore');
+const RELEASE_KEYSTORE_PATH = operatorRoots.bound ? path.join(operatorRoots.operatorPackageRoot,'android/app/release.keystore') : path.join(ANDROID_PROJECT_PATH, 'app', 'release.keystore');
+if(operatorRoots.bound){
+  readOperatorFile(RELEASE_KEYSTORE_PATH,{bound:true,optional:false,maximumBytes:1048576});
+  process.env.ANDROID_RELEASE_KEYSTORE_PATH=RELEASE_KEYSTORE_PATH;
+  process.env.AGLIT_PIPELINE_REQUIRE_RELEASE_SIGNER='1';
+}
 const PLAY_CONSOLE_REVIEW_SCRIPT = path.join(__dirname, 'google-play-console-review.js');
 const REPO_ROOT = path.join(__dirname, '..', '..', '..');
 const LOCAL_GRADLE_HOME = path.join(REPO_ROOT, '.gradle-local');
@@ -627,7 +634,7 @@ function ensureReleaseKeystore() {
     return true;
   }
 
-  if (process.env.AGLIT_PIPELINE_RESOURCE_JOB_ID || process.env.AGLIT_PIPELINE_RELEASE_AUTHORIZATION || rawArgs.includes('--fresh-version-code')) {
+  if (operatorRoots.bound || process.env.AGLIT_PIPELINE_RESOURCE_JOB_ID || process.env.AGLIT_PIPELINE_RELEASE_AUTHORIZATION || rawArgs.includes('--fresh-version-code')) {
     throw new Error('Release build requires the existing Android release signer; key generation is forbidden');
   }
 
@@ -821,8 +828,8 @@ function resolveServiceAccountKeyPath() {
   if (fromEnvPath) {
     const candidate = path.isAbsolute(fromEnvPath)
       ? fromEnvPath
-      : path.resolve(__dirname, '..', fromEnvPath);
-    if (fs.existsSync(candidate) && fs.statSync(candidate).size > 0) return candidate;
+      : path.resolve(operatorRoots.operatorPackageRoot, fromEnvPath);
+    if (fs.existsSync(candidate) && fs.statSync(candidate).size > 0) { readOperatorFile(candidate,{bound:operatorRoots.bound,optional:false,maximumBytes:1048576}); return candidate; }
   }
 
   const fromEnvJson = process.env.GOOGLE_PLAY_SERVICE_ACCOUNT_KEY_JSON;
@@ -858,9 +865,21 @@ function resolveServiceAccountKeyPath() {
 
 async function resolveGooglePlayAccessToken() {
   let accessToken = process.env.GOOGLE_PLAY_ACCESS_TOKEN || null;
-  const keyPath = resolveServiceAccountKeyPath();
-  if (keyPath) {
-    const serviceAccount = JSON.parse(fs.readFileSync(keyPath, 'utf8'));
+  let operatorAccount;
+  if(operatorRoots.bound){
+    const configuredPath=process.env.GOOGLE_PLAY_SERVICE_ACCOUNT_KEY_PATH;
+    const inline=process.env.GOOGLE_PLAY_SERVICE_ACCOUNT_KEY_JSON;
+    if(configuredPath)operatorAccount=JSON.parse(readOperatorFile(path.isAbsolute(configuredPath)?configuredPath:path.resolve(operatorRoots.operatorPackageRoot,configuredPath),{bound:true,optional:false,maximumBytes:1048576}).toString('utf8'));
+    else if(inline){if(Buffer.byteLength(inline)>1048576)throw Error('Bounded Google Play account required');operatorAccount=JSON.parse(inline);}
+    else if(!accessToken){
+      const secretName=process.env.GOOGLE_PLAY_KEY_SECRET_NAME||(envPreset==='development'?'aglit-google-play-service-account-key-development':'aglit-google-play-service-account-key-production');
+      const projectId=process.env.GCP_PROJECT_ID||'peak-tide-473203-f4';
+      try{operatorAccount=JSON.parse(execFileSync('gcloud',['secrets','versions','access','latest','--secret='+secretName,'--project='+projectId],{encoding:'utf8',stdio:['ignore','pipe','ignore'],timeout:15000,maxBuffer:1048576}));}catch{throw Error('Existing Google Play service account unavailable; credential contents withheld');}
+    }
+  }
+  const keyPath = operatorRoots.bound ? null : resolveServiceAccountKeyPath();
+  if (keyPath || operatorAccount) {
+    const serviceAccount = operatorAccount || JSON.parse(fs.readFileSync(keyPath, 'utf8'));
     if (!serviceAccount.client_email || !serviceAccount.private_key) {
       throw new Error('Google Play signing account is invalid');
     }

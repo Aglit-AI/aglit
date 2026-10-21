@@ -1,0 +1,136 @@
+import { randomUUID } from 'node:crypto';
+import { sanitizeToolResponseForStorage } from '../../utils/sanitize-tool-response';
+import { container, type DependencyContainer } from 'tsyringe';
+import { TaskService } from '../task/task-service';
+import { TaskRunEnqueueService } from '../task/task-run-enqueue-service';
+import { DurableTaskRuntimeStore } from '../task/durable-task-runtime-store';
+import { FileStorageManager } from './file-storage-manager';
+import { resolveKeyBoundEmployeeScope } from '../devices/employee-device-scope';
+import { getManagedWorkspaceAgent } from '../workspace/workspace-service';
+import { getLocalSessionDeviceId } from '../chat/session-config-utils';
+import { ChatHistoryService } from '../chat/chat-history-service';
+import { hasProviderInvocationOwnerForSession } from '../chat/chat-orchestrator-service';
+import { readTaskRunActivity } from '../task/task-run-activity';
+
+type PipelineAgentTask = { taskId: string; runId: string; sessionId?: string; status?: string; nativeStatus?: string; agentId?: string; workspaceId?: string; deviceId?: string };
+type PipelineAgentAdmission = {
+  instruction: string; admissionKey: string; pipelineId: string; runId: string;
+  commandId: string; sourceCommit: string; configRevision: string; cwd: string;
+};
+
+/** Agent workflows use the same durable admission and outcomes as local tasks.
+ * Creating a task is not a successful pipeline step: only a terminal task run
+ * can complete it. Missing evidence is surfaced, never converted to exit 0. */
+export function createDevicePipelineAgentAdapter(dependencies: DependencyContainer = container) {
+  const tasks = dependencies.resolve(TaskService);
+  const storage = dependencies.resolve<FileStorageManager>('StorageManager');
+  const runtime = new DurableTaskRuntimeStore(storage);
+  const enqueue = new TaskRunEnqueueService(runtime);
+  const history = dependencies.resolve(ChatHistoryService);
+  return {
+    async start(input: PipelineAgentAdmission): Promise<PipelineAgentTask> {
+      const deviceId=getLocalSessionDeviceId();
+      const owner=await resolveKeyBoundEmployeeScope(storage,deviceId);
+      if(!owner)throw new Error('Unique enrolled device pipeline owner unavailable');
+      const agent=await getManagedWorkspaceAgent(storage,owner.workspaceId,owner.agentId);
+      if(!agent)throw new Error('Registered pipeline employee agent unavailable');
+      const message = [
+        input.instruction,
+        '',
+        `This is pipeline ${input.pipelineId}, run ${input.runId}, workflow ${input.commandId}.`,
+        `Work in the admitted Git worktree package directory: ${input.cwd}`,
+        `The selected source commit is ${input.sourceCommit}; configuration revision is ${input.configRevision}.`,
+        'Preserve other active work, task identity, credentials, and deployment gates.',
+        'Collect actual command or store evidence. Report unavailable evidence precisely; do not invent outcomes.',
+      ].join('\n');
+      const task = await tasks.createTask({
+        name: `Pipeline: ${input.commandId}`,
+        workspaceId: owner.workspaceId,
+        description: message,
+        status: 'active',
+        // Pipeline admission, rather than a second time-based scheduler, owns
+        // this task's deterministic durable trigger.
+        trigger: [],
+        sequence: {
+          tool: {
+            id: randomUUID(), type: 'call-tool', label: 'Run pipeline workflow',
+            config: {
+              toolId: 'p1_chat', agentId: owner.agentId,
+              arguments: { action: 'send_message', message, create_session_id: '{{workflow.sessionId}}' },
+              metadata: { taskExecution: { autoApproveTools: false } },
+            },
+          },
+        },
+      });
+      const result = await enqueue.enqueue({
+        taskId: task.id,
+        trigger: { kind: 'manual', key: `pipeline:${input.admissionKey}`, payload: {
+          pipelineId: input.pipelineId, pipelineRunId: input.runId, commandId: input.commandId,
+          sourceCommit: input.sourceCommit, configRevision: input.configRevision, cwd: input.cwd,
+        } },
+        priority: 'p2', resourceKey: `pipeline:${input.pipelineId}:${input.commandId}`,
+      });
+      return { taskId: task.id, runId: result.run.id,
+        ...(result.run.sessionId ? { sessionId: result.run.sessionId } : {}), status: result.run.state,nativeStatus:result.run.state,
+        agentId:owner.agentId,workspaceId:owner.workspaceId,deviceId };
+    },
+    async poll(reference: PipelineAgentTask) {
+      const deviceId=getLocalSessionDeviceId(),owner=await resolveKeyBoundEmployeeScope(storage,deviceId);
+      if(!owner||reference.deviceId!==deviceId||reference.workspaceId!==owner.workspaceId||reference.agentId!==owner.agentId){
+        return {status:'interrupted',completedAt:new Date().toISOString(),error:'Original registered agent workflow ownership is unavailable; task was preserved and not replayed'};
+      }
+      const run = await runtime.get(reference.runId);
+      if (!run || run.taskId !== reference.taskId) {
+        return { status: 'interrupted', completedAt: new Date().toISOString(), error: 'Admitted agent task run is unavailable; workflow was not replayed' };
+      }
+      const task:PipelineAgentTask = { taskId: run.taskId, runId: run.id,
+        ...(run.sessionId ? { sessionId: run.sessionId } : {}), status: run.state,nativeStatus:run.state,
+        agentId:reference.agentId,workspaceId:reference.workspaceId,deviceId:reference.deviceId };
+      let status:string=run.state;
+      let result: { message: string; truncated: boolean } | undefined;
+      if(['succeeded','failed','cancelled'].includes(run.state)){
+        const detail=await tasks.getTaskRunDetail(reference.taskId,reference.runId);
+        if(!run.finishedAt||!detail||detail.run.id!==reference.runId||detail.run.taskId!==reference.taskId||!reference.agentId||!detail.run.finishedAt){status='running';}
+        else{
+          const activity=await readTaskRunActivity({taskId:reference.taskId,agentId:reference.agentId,
+            sessionId:typeof detail.run.chatSessionId==='string'?detail.run.chatSessionId:undefined,startedAt:detail.run.startedAt,finishedAt:detail.run.finishedAt,
+            history,hasProviderOwner:hasProviderInvocationOwnerForSession});
+          if(activity.status!=='available'||activity.provider_owner_present!==false){status='running';}
+          else if(detail.run.status!==run.state){status='running';}
+          else if (typeof detail.run.chatSessionId === 'string') {
+            // Read only this run's persisted session after its provider has closed.
+            // The activity projection is deliberately short; retain the actual reply
+            // separately so expanding a pipeline result does not fabricate a summary.
+            try {
+              const conversation = await history.getConversationById(detail.run.chatSessionId, reference.agentId, {
+                includeMessages: true, includeToolExecutions: false, includeFullToolData: false,
+                messageLimit: 30, messageOffset: 0,
+              });
+              if (conversation?.id === detail.run.chatSessionId && conversation.agentId === reference.agentId &&
+                  conversation.sessionContext.taskId === reference.taskId) {
+                const start = Date.parse(detail.run.startedAt), end = Date.parse(detail.run.finishedAt);
+                const reply = conversation.messages.filter(message => {
+                  const at = new Date(message.timestamp).getTime();
+                  return !message.hidden && message.role === 'assistant' &&
+                    (!message.sessionId || message.sessionId === conversation.id) &&
+                    Number.isFinite(at) && at >= start && at <= end && typeof message.content === 'string';
+                }).sort((a, b) => new Date(a.timestamp).getTime() - new Date(b.timestamp).getTime()).at(-1);
+                if (reply && typeof reply.content === 'string') {
+                  const message = sanitizeToolResponseForStorage(reply.content);
+                  result = { message: message.slice(0, 32768), truncated: message.length > 32768 };
+                }
+              }
+            } catch { /* Missing history is unavailable output, never a successful invented reply. */ }
+          }
+        }
+      }
+      task.status=status;
+      const completedAt = run.finishedAt ? new Date(run.finishedAt).toISOString() : undefined;
+      return {
+        status, task, ...(result ? { result } : {}), closureConfirmed:['succeeded','failed','cancelled'].includes(status), ...(completedAt && status!=='running' ? { completedAt } : {}),
+        log: `Agent task: ${task.taskId}\nRun: ${task.runId}\n${task.sessionId ? `Session: ${task.sessionId}\n` : ''}Workflow status: ${status}\nDurable run status: ${run.state}\n${status!==run.state?'Waiting for canonical task outcome and provider closure evidence.\n':''}${run.waitReason ? `Waiting: ${run.waitReason}\n` : ''}`,
+        ...(run.state === 'failed' || run.state === 'cancelled' ? { error: `Agent task run ${run.state}` } : {}),
+      };
+    },
+  };
+}

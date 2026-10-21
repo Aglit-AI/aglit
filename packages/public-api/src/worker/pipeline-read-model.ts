@@ -103,7 +103,7 @@ export async function readPipelineRuns(kv: KVNamespace, pipelineId: string, curs
 }
 export async function readPipelineRun(kv: KVNamespace, runId: string): Promise<Schemas['PipelineRunDetail'] | null> {
   const packet = await packetFor(kv, runId);
-  return packet ? {run: packet.execution.run, steps: packet.execution.steps, attempts: packet.execution.attempts, attemptsTruncated: packet.execution.attemptsTruncated} : null;
+  return packet ? {run: packet.execution.run, steps: packet.execution.steps, ...(packet.execution.stages ? {stages: packet.execution.stages} : {}), ...(packet.execution.config ? {config: packet.execution.config} : {}), attempts: packet.execution.attempts, attemptsTruncated: packet.execution.attemptsTruncated} : null;
 }
 export async function readPipelineLogs(kv: KVNamespace, runId: string, attemptId: string, after: number): Promise<Schemas['PipelineLogRead']> {
   const unavailable: Schemas['PipelineLogRead'] = {available: false, after, nextCursor: null, complete: false, truncated: false, chunks: []};

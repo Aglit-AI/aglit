@@ -5,10 +5,12 @@ const {snapshotRemoteUi,verifyRemoteUi}=require('./verify-remote-ui.cjs');
 const {verifyReleaseSource}=require('../../../../scripts/deploy/verify-public-api-release-source.cjs');
 const {beginPublication}=require('./production-receipt.cjs');
 const {read}=require('./production-evidence.cjs');
+const {operatorConfigurationRoots,readOperatorFile}=require('../../../../scripts/deploy/pipeline-operator-config.cjs');
+const operatorRoots=operatorConfigurationRoots({sourceRoot:path.resolve(__dirname,'../../../..'),packagePath:'packages/public-api'});
 
 function loadEnvFile(name){
-  const file=path.resolve(__dirname,'../..',name);if(!fs.existsSync(file))return false;
-  for(const line of read(file,262144).toString('utf8').split(/\r?\n/)){
+  const file=path.join(operatorRoots.operatorPackageRoot,name);if(!fs.existsSync(file))return false;
+  for(const line of (operatorRoots.bound?readOperatorFile(file,{bound:true,optional:false}):read(file,262144)).toString('utf8').split(/\r?\n/)){
     const trimmed=line.trim();if(!trimmed||trimmed.startsWith('#'))continue;
     const index=trimmed.indexOf('=');if(index===-1)continue;
     const key=trimmed.slice(0,index).trim();if(!key||process.env[key])continue;

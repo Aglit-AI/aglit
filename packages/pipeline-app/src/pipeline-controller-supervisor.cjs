@@ -1,0 +1,238 @@
+'use strict';
+const fs=require('node:fs'),path=require('node:path'),{fork}=require('node:child_process');
+const {nativeProcessIdentity}=require('../scripts/package-cd-dispatcher.cjs');
+const {createControllerPeer}=require('./pipeline-controller-peer.cjs');
+const {createControllerParentBridge}=require('./pipeline-controller-parent-bridge.cjs');
+const {verifyManifest}=require('./pipeline-controller-manifest.cjs');
+const {createControllerParentRetention}=require('./pipeline-controller-custody.cjs');
+const {createControllerSelection}=require('./pipeline-controller-selection.cjs');
+const {methods,callbacks,randomUUID}=require('./pipeline-controller-protocol.cjs');
+function createControllerSupervisor({stateRoot,selectionFile,options={},holdGenerationFiles,onError=()=>{}}){
+ stateRoot=path.resolve(stateRoot);selectionFile=path.resolve(selectionFile);
+ const retention=createControllerParentRetention();
+ const bridge=createControllerParentBridge({...options,stateRoot});
+ let active,resident,transition=Promise.resolve(),stopped=false,phase='idle',inFlight=0,pendingClose,parentDrain,pendingRetirement,retainedOwners=false;
+ const error=()=>Error('Pipeline controller unavailable during verified handoff; inspect durable execution evidence');
+ const selection=createControllerSelection(selectionFile);
+ const persist=value=>selection.write(value);
+
+ async function open(candidate,handoff,activation){
+  const custody=holdGenerationFiles?await holdGenerationFiles(candidate):undefined;
+  let verified;
+  try{verified=verifyManifest(candidate.root,candidate.manifest,{nativeCustody:custody});bridge.registerGeneration(verified);}
+  catch(error){await custody?.close();throw Object.assign(error,{controllerCandidateClosed:true});}
+  if(!verified.entry.endsWith('.js')&&!verified.entry.endsWith('.cjs')){await custody?.close();throw Object.assign(Error('Compiled standalone controller worker required'),{controllerCandidateClosed:true});}
+  try{await retention.retain();retainedOwners=true;}catch(cause){await custody?.close();throw Object.assign(Error('Controller parent retention could not be committed'),{controllerCandidateClosed:true,cause});}
+  const channel=randomUUID();let child;
+  try{child=fork(verified.entry,[],{execPath:process.execPath,execArgv:[],env:{...process.env,ELECTRON_RUN_AS_NODE:'1',AGLIT_PIPELINE_CONTROLLER_CHANNEL:channel},stdio:['ignore','ignore','ignore','ipc'],serialization:'json',cwd:verified.root});}
+  catch(cause){await custody?.close();if(!handoff){await retention.close();retainedOwners=false;}throw Object.assign(Error('Controller candidate process was not created'),{controllerCandidateClosed:true,cause});}
+  let exited=false;const exit=new Promise(resolve=>child.once('close',(code,signal)=>{exited=true;resolve({code,signal});}));
+  resident={child,exit,hasExited:()=>exited};
+  const peer=createControllerPeer({endpoint:child,channel,dispatch:async()=>{throw Error('Unissued controller callback refused');}});
+  child.once('error',()=>{peer.close();onError(error());});
+  const allowedOptions={stateRoot};for(const key of callbacks)if(bridge.options[key]!==undefined)allowedOptions[key]=bridge.options[key];
+  try{
+   await retention.retain({pid:child.pid,entry:verified.entry,manifestSha256:verified.manifestSha256});
+   const revision=await peer.call('initialize',[allowedOptions]);
+   if(!revision||!/^[a-f0-9]{64}$/.test(revision.stateSha256)||revision.occurrence?.pid!==child.pid||revision.occurrence.birth!==nativeProcessIdentity(child.pid).birth)throw Error('Actual worker occurrence readiness proof required');
+   if(handoff&&revision.stateSha256!==handoff.stateSha256){
+    if(!activation)throw Error('Controller readiness state revision mismatch');
+    const actual=await peer.call('activationStatus',[activation]);
+    if(JSON.stringify(actual?.binding)!==JSON.stringify(activation))throw Error('Prepared activation has no exact durable catalog binding');
+   }
+   custody?.assertCurrent();
+   const selected={child,peer,exit,custody,hasExited:()=>exited,verified,revision,handoff};resident=selected;return selected;
+  }catch(error){
+   // No activate frame has been sent from open(). Only this positively unstarted
+   // child can acknowledge SQL closure without draining underlying package work.
+   if(!exited){
+    const aborted=await peer.call('abortUnactivated');
+    if(aborted?.neverActivated!==true||aborted.leaseClosed!==true)throw Error('Candidate abort custody is unconfirmed');
+    await peer.call('shutdown');await exit;
+   }
+   peer.close();await custody?.close();resident=undefined;
+   if(!handoff){await retention.close();retainedOwners=false;}
+   throw Object.assign(Error('Unactivated controller candidate closed without admission'),{controllerCandidateClosed:true,cause:error});
+  }
+ }
+ async function activateConfirmed(candidate,next,receipt,existing){
+  const binding=existing||{version:1,id:randomUUID(),manifestSha256:next.verified.manifestSha256,previousStateSha256:next.revision.stateSha256};
+  if(binding.manifestSha256!==next.verified.manifestSha256)throw Error('Activation belongs to another immutable generation');
+  try{await persist({version:1,phase:'prepared',candidate,handoff:receipt||null,activation:binding,stateSha256:binding.previousStateSha256});}
+  catch(cause){
+   if(!existing){
+    const aborted=await next.peer.call('abortUnactivated');
+    if(aborted?.neverActivated!==true||aborted.leaseClosed!==true)throw Error('Unsent activation candidate closure remains unconfirmed');
+    await next.peer.call('shutdown');await next.exit;next.peer.close();await next.custody?.close();resident=undefined;
+    if(!receipt){await retention.close();retainedOwners=false;}
+    phase='idle';
+   }
+   throw cause;
+  }
+  phase='activating';
+  const actual=await next.peer.call('activate',[{binding,receipt:receipt||null}]);
+  if(!actual||!/^[a-f0-9]{64}$/.test(actual.stateSha256)||actual.previousStateSha256!==binding.previousStateSha256||
+   JSON.stringify(actual.binding)!==JSON.stringify(binding)||actual.occurrence?.pid!==next.child.pid||
+   actual.occurrence.birth!==nativeProcessIdentity(next.child.pid).birth)
+   throw Error('Exact durable activation, catalog and actual worker occurrence required');
+  next.revision={stateSha256:actual.stateSha256};
+  await persist({version:1,phase:'ready',candidate,activation:binding,stateSha256:actual.stateSha256,occurrence:actual.occurrence});
+  return next.revision;
+ }
+ async function reconcilePrepared(selected){
+  const binding=selected.activation;
+  if(!binding||binding.version!==1||binding.previousStateSha256!==selected.stateSha256)throw Error('Prepared activation binding unavailable');
+  let next;
+  if(resident&&!resident.hasExited()){
+   if(!resident.peer||resident.verified?.manifestSha256!==binding.manifestSha256)throw Error('Actual prepared worker occurrence remains unknown');
+   next=resident;
+   const status=await next.peer.call('activationStatus',[binding]);
+   if(status.binding&&JSON.stringify(status.binding)!==JSON.stringify(binding)||!status.binding&&status.stateSha256!==binding.previousStateSha256)
+    throw Error('Prepared worker catalog binding differs');
+  }else{
+   // SQL custody and the atomic catalog activation receipt classify resume.
+   // Process absence itself never proves underlying execution closed.
+   next=await open(selected.candidate,selected.handoff||undefined,binding);
+  }
+  const revision=await activateConfirmed(selected.candidate,next,selected.handoff||undefined,binding);
+  active=next;phase='active';return revision;
+ }
+
+ function serialize(operation){const next=transition.then(operation);transition=next.catch(()=>{});return next;}
+ async function adopt(candidate){
+  return serialize(async()=>{
+   if(stopped)throw error();
+   if(!active&&selection.exists()){const selected=readSelection();if(selected.phase==='prepared')return reconcilePrepared(selected);}
+   if(resident&&!active&&!resident.hasExited())throw error();
+   const candidateManifest=require('./pipeline-controller-manifest.cjs').validateManifest(candidate.manifest);
+   const candidateSha=require('node:crypto').createHash('sha256').update(JSON.stringify(candidateManifest)).digest('hex');
+   if(active?.verified.manifestSha256===candidateSha)return active.revision;
+   let receipt,previous;
+   if(!active&&fs.existsSync(selectionFile)){const selected=readSelection();if(selected.phase==='prepared')return reconcilePrepared(selected);if(['closed','installing'].includes(selected.phase)){receipt=selected.handoff;previous=selected.previous||selected.candidate;}}
+   if(active){
+    if(inFlight)throw Error('Waiting for bounded API operations to settle');
+    phase='draining';
+    let requested;
+    try{requested=await active.peer.call('beginControllerDrain');}catch(cause){phase='active';throw cause;}
+    let drain;
+    try{drain=await active.peer.call('inspectControllerDrain');}
+    catch(error){await active.peer.call('cancelControllerDrain',[requested.drainId]);phase='active';throw error;}
+    if(!drain?.ready||drain.operationInFlight||!Array.isArray(drain.owners)){await active.peer.call('cancelControllerDrain',[requested.drainId]);phase='active';throw Error('Waiting for positively retained execution owners');}
+    receipt=await active.peer.call('closeControllerForHandoff');
+    if(!receipt||receipt.version!==1||!/^[a-f0-9]{64}$/.test(receipt.stateSha256)||typeof receipt.drainId!=='string')throw Error('Controller handoff receipt unavailable');
+    const old=active;previous={root:old.verified.root,manifest:old.verified.manifest};active=undefined;
+    await persist({version:1,phase:'closed',previous:{root:old.verified.root,manifest:old.verified.manifest},candidate,handoff:receipt});
+    await old.peer.call('shutdown');
+    await old.exit;old.peer.close();await old.custody?.close();resident=undefined;
+   }
+   // Never start a replacement before the old OS process has actually exited.
+   let next;
+   try{next=await open(candidate,receipt);}
+   catch(error){
+    if(error.controllerCandidateClosed&&previous&&receipt){
+     const fallback=await open(previous,receipt);
+     await activateConfirmed(previous,fallback,receipt);active=fallback;phase='active';
+    }
+    throw error;
+   }
+   const resumed=await activateConfirmed(candidate,next,receipt);
+   active=next;phase='active';return resumed;
+  });
+ }
+
+ const readSelection=()=>selection.read();
+
+ async function restore(){
+  return serialize(async()=>{
+   if(stopped||active)throw error();
+   const selected=readSelection();if(selected.phase==='prepared')return reconcilePrepared(selected);
+   if(resident&&!resident.hasExited())throw error();
+   const receipt=selected.phase==='closed'||selected.phase==='installing'?selected.handoff:undefined;
+   const next=await open(selected.candidate,receipt);
+   const actual=await activateConfirmed(selected.candidate,next,receipt);active=next;phase='active';return actual;
+  });
+ }
+ async function prepareInstalledPromotion(){
+  return serialize(async()=>{
+   if(!active||stopped||phase!=='active')throw error();
+   phase='draining';
+   if(inFlight){phase='active';throw Error('Waiting for bounded pipeline operations before installed activation');}
+   let requested;try{requested=await active.peer.call('beginControllerDrain');}catch(cause){phase='active';throw cause;}
+   let proof;
+   try{proof=await active.peer.call('inspectControllerDrain');}
+   catch(error){await active.peer.call('cancelControllerDrain',[requested.drainId]);phase='active';throw error;}
+   // Unlike a worker-only update, a new API parent cannot inherit JS-held
+   // native leases. Wait for positive closure; retry without pausing packages.
+   if(!proof?.ready||proof.operationInFlight||!Array.isArray(proof.owners)||proof.owners.length){
+    await active.peer.call('cancelControllerDrain',[requested.drainId]);phase='active';
+    throw Error('Installed bootstrap update is waiting for pipeline owners to close');
+   }
+   const receipt=await active.peer.call('closeControllerForHandoff'),old=active;active=undefined;
+   await persist({version:1,phase:'installing',candidate:{root:old.verified.root,manifest:old.verified.manifest},handoff:receipt});
+   await old.peer.call('shutdown');await old.exit;old.peer.close();await old.custody?.close();resident=undefined;await retention.close();retainedOwners=false;phase='installing';
+   return {receipt,resume:async()=>{await restore();}};
+  });
+ }
+ async function qualifyParent(qualification){
+  if(!['serving','retired','unknown'].includes(qualification))throw Error('Canonical parent qualification required');
+  return serialize(async()=>{
+   if(stopped)return;
+   if(pendingRetirement){
+    const old=pendingRetirement;
+    if(!old.hasExited())await old.peer.call('shutdown');
+    await old.exit;old.peer.close();await old.custody?.close();
+    active=undefined;resident=undefined;parentDrain=undefined;pendingRetirement=undefined;await retention.close();retainedOwners=false;phase='retired';
+   }
+   if(qualification==='serving'){
+    if(parentDrain&&active){await active.peer.call('cancelControllerDrain',[parentDrain.drainId]);parentDrain=undefined;phase='active';}
+    if(phase==='retired')phase='idle';
+    return;
+   }
+   if(!active)return;
+   if(inFlight)throw Error('Waiting for bounded API operations before parent qualification hold');
+   if(!parentDrain)parentDrain=await active.peer.call('beginControllerDrain');
+   phase='parent-held';
+   // Existing owner polling continues under the durable admission hold.
+   if(qualification!=='retired')return;
+   const proof=await active.peer.call('inspectControllerDrain');
+   if(!proof?.ready||proof.operationInFlight||!Array.isArray(proof.owners)||proof.owners.length)return;
+   const old=active,receipt=await old.peer.call('closeControllerForHandoff');
+   await persist({version:1,phase:'closed',candidate:{root:old.verified.root,manifest:old.verified.manifest},handoff:receipt});
+   pendingRetirement=old;active=undefined;
+   await old.peer.call('shutdown');await old.exit;old.peer.close();await old.custody?.close();
+   resident=undefined;parentDrain=undefined;pendingRetirement=undefined;await retention.close();retainedOwners=false;phase='retired';
+  });
+ }
+ const readMethods=new Set(['listRepositories','listPipelines','getPipeline','listRuns','getRun','getCommandLog','getNativeAuthorization','getNativeBinding','getExternalNodeReceipt','getExternalNodeLog','getCommittedPhysicalHostOwner','getLegacyAdoptionReceipt','getNativeSupervisorCustody']);
+ const facade={};
+ for(const method of methods)facade[method]=(...args)=>{if(!active||stopped||phase!=='active'&&!(['draining','parent-held'].includes(phase)&&readMethods.has(method)))return Promise.reject(error());inFlight++;return active.peer.call(method,args).finally(()=>{inFlight--;});};
+ // The API's existing synchronous lifecycle start is intentionally passive: the
+ // selected immutable worker begins only through readiness-checked adopt().
+ facade.start=()=>{};
+ facade.close=()=>serialize(async()=>{
+  if(stopped)return;
+  if(pendingClose){const {old,receipt}=pendingClose;if(!old.hasExited())await old.peer.call('shutdown');await old.exit;old.peer.close();await old.custody?.close();active=undefined;resident=undefined;pendingClose=undefined;await retention.close();retainedOwners=false;stopped=true;phase='closed';return receipt;}
+  if(!active){if(resident&&!resident.hasExited()||retainedOwners)throw error();await retention.close();retainedOwners=false;stopped=true;phase='closed';return;}
+  if(inFlight)throw Error('Waiting for bounded pipeline operations before closure');
+  const old=active;phase='draining';let requested,closed=false;
+  try{
+   requested=await old.peer.call('beginControllerDrain');
+   const proof=await old.peer.call('inspectControllerDrain');
+   if(!proof?.ready||proof.operationInFlight||!Array.isArray(proof.owners)||proof.owners.length)
+    throw Error('Pipeline controller still owns execution');
+   const receipt=await old.peer.call('closeControllerForHandoff');closed=true;
+   await persist({version:1,phase:'closed',candidate:{root:old.verified.root,manifest:old.verified.manifest},handoff:receipt});
+   pendingClose={old,receipt};
+   await old.peer.call('shutdown');await old.exit;old.peer.close();await old.custody?.close();
+   active=undefined;resident=undefined;pendingClose=undefined;await retention.close();retainedOwners=false;stopped=true;phase='closed';return receipt;
+  }catch(cause){
+   // Before SQL closure, cancel the exact drain and continue admissions. After
+   // closure, preserve the resident and durable receipt until actual OS exit.
+   if(!closed){if(requested)await old.peer.call('cancelControllerDrain',[requested.drainId]);phase='active';}
+   else phase='closing';
+   throw cause;
+  }
+ });
+ return {service:facade,adopt,restore,qualifyParent,prepareInstalledPromotion,inspect:()=>({ready:Boolean(active)&&!stopped&&phase==='active',phase,sourceCommit:active?.verified.manifest.sourceCommit,manifestSha256:active?.verified.manifestSha256}),hasSelection:()=>fs.existsSync(selectionFile),selectionFile};
+}
+module.exports={createControllerSupervisor};

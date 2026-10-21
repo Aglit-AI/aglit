@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 'use strict';
+const {windowsRunner}=require('./package-cd-windows-runner.cjs');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
@@ -217,15 +218,6 @@ $taskPrincipal = New-ScheduledTaskPrincipal -UserId $identity.User.Value -LogonT
 Register-ScheduledTask -TaskName $taskName -TaskPath '\' -Action $action -Trigger $trigger -Settings $settings -Principal $taskPrincipal | Out-Null
 Write-Output ('Installed ' + $taskName + ': poll every ' + $data.interval + 's while this user is signed in. Status: ' + $data.state)
 `;
-function windowsRunner(data) {
-  const encoded = Buffer.from(JSON.stringify(data), 'utf8').toString('base64');
-  return `$data = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('${encoded}')) | ConvertFrom-Json
-$env:PATH = $data.path
-Set-Location -LiteralPath $data.cwd
-& $data.node $data.runner --config $data.config *>> $data.log
-exit $LASTEXITCODE
-`;
-}
 function main() {
 const { configAt } = require('./package-cd.cjs');
 const args = process.argv.slice(2).filter(arg => arg !== '--');
