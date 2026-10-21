@@ -40,7 +40,7 @@ const config = {
   },
 };
 
-const unsignedGithubWindows = process.env.AGLIT_GITHUB_WINDOWS_SIGNING_POLICY === 'unsigned-user-accepted';
+const unsignedGithubWindows = ['unsigned-user-accepted', 'unsigned-build-only'].includes(process.env.AGLIT_GITHUB_WINDOWS_SIGNING_POLICY);
 if (process.env.AGLIT_GITHUB_WINDOWS_SIGNING_POLICY) {
   const signerNames = ['CSC_LINK', 'WIN_CSC_LINK', 'CSC_KEY_PASSWORD', 'WIN_CSC_KEY_PASSWORD',
     'GCP_KMS_KEY_URI', 'GCP_SIGNING_CERT_PATH', 'WIN_CERT_SUBJECT', 'WIN_CERT_SHA1',
