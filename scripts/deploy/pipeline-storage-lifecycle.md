@@ -566,3 +566,5 @@ Fresh sharing receipts report shared, skipped, failed and uninspected counts. A 
 child that shared no inputs is recorded as skipped/deferred, and partial sharing remains
 partial; process exit zero no longer implies all seven inputs shared. Existing historical
 receipts remain evidence of their original attempt and are never replayed or rewritten.
+
+Tooling-only successors whose requested Git revision includes `pipeline-tooling-source-profile.json` use its versioned positive package closure at original checkout creation. This is limited to `prepareListenerSource`; package target lanes retain their existing profiles, dependency stores and delta inputs. The new source materializes no root-workspace generated Google inputs and records `not-required` with zero required sharing files. Older source revisions still require the existing materialized donor and seven-file accounting. Source inspection and a tiny Git sparse fixture qualify the current runner/engine closure; they do not represent a new native build or production adoption.
