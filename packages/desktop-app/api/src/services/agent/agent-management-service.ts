@@ -10791,9 +10791,13 @@ export class AgentManagementService {
       toolApprovalService.hasExecutionOwnerPoller(toolExecutionId);
     // Another runtime generation can own the original waiter. Its durable owner
     // is routing metadata: do not steal or replay that execution in this process.
-    const originalOwnerHandlesExecution = hasExecutionOwnerPollerBeforeConsume ||
-      (Number.isInteger(pendingApproval.executionOwnerPid) && pendingApproval.executionOwnerPid! > 0 &&
-        pendingApproval.executionOwnerPid !== process.pid);
+    const ownedByOtherProcess = Number.isSafeInteger(pendingApproval.executionOwnerPid) &&
+      pendingApproval.executionOwnerPid! > 0 && pendingApproval.executionOwnerPid !== process.pid;
+    if (ownedByOtherProcess) {
+      try { process.kill(pendingApproval.executionOwnerPid!, 0); }
+      catch { throw new Error('The original execution owner is unavailable; this approval cannot replay its action.'); }
+    }
+    const originalOwnerHandlesExecution = hasExecutionOwnerPollerBeforeConsume || ownedByOtherProcess;
 
     const entry = toolApprovalService.consumePendingApproval(toolExecutionId, {
       status: 'approved',
