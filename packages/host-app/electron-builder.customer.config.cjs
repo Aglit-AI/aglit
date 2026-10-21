@@ -53,7 +53,7 @@ function prefix(bytes){if(bytes.length<32||bytes.readUInt32LE(0)!==0xfeedfacf||b
   if(cmd===0x1d){if(signature!==undefined||size!==16)throw Error('Unique restore signature required');signature=bytes.readUInt32LE(cursor+8);const n=bytes.readUInt32LE(cursor+12);if(signature<32+length||signature+n!==bytes.length||n<12)throw Error('Restore signature boundary invalid');normalized.writeUInt32LE(0,cursor+12);}
   if(cmd===0x19&&bytes.subarray(cursor+8,cursor+24).equals(Buffer.from('__LINKEDIT\0\0\0\0\0\0'))){if(linkedit||size!==72)throw Error('Unique restore linkedit required');linkedit=true;normalized.writeBigUInt64LE(0n,cursor+32);normalized.writeBigUInt64LE(0n,cursor+48);}cursor+=size;}
  if(cursor!==32+length||signature===undefined||!linkedit||hash(normalized.subarray(0,signature))!==restore.codePrefixSha256)throw Error('Original compiled restore code differs');}
-const command=(program,args)=>{try{return execFileSync(program,args,{encoding:'utf8',stdio:['ignore','pipe','pipe'],timeout:30000,maxBuffer:262144});}catch{throw Error('Controller native signature admission failed');}};
+const command=(program,args,timeout=30000)=>{try{return execFileSync(program,args,{encoding:'utf8',stdio:['ignore','pipe','pipe'],timeout,maxBuffer:262144});}catch{throw Error('Controller native signature admission failed');}};
 function verifyRestore(file){const bytes=read(file,1048576);if(bytes.length!==restore.bytes||hash(bytes)!==restore.sha256)throw Error('Actual signed restore bytes differ');prefix(bytes);
  command('/usr/bin/codesign',['--verify','--strict','--all-architectures','-R',customerMacPublisherRequirement,file]);
  // codesign display writes stderr even on success; use spawnSync without exposing it.
@@ -104,7 +104,7 @@ module.exports={appId:'ai.aglit.desktop',productName:'Aglit AI',copyright:defaul
   if(typeof profile!=='string'||! /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/.test(profile))throw Error('Existing public Keychain notary profile required');
   const appPath=path.dirname(path.dirname(root)),notary=controllerRequire('@electron/notarize');if(typeof notary.notarize!=='function')throw Error('Pinned notarization helper unavailable');
   require('../../scripts/deploy/macos-signing-keychain.cjs').prepareManagedMacSigningKeychain();
-  await measure('app-notarize',()=>notary.notarize({appPath,tool:'notarytool',keychainProfile:profile}));command('/usr/bin/xcrun',['stapler','validate',appPath]);command('/usr/sbin/spctl',['--assess','--type','execute',appPath]);verifyCopied(root);},
+  await measure('app-notarize',()=>notary.notarize({appPath,tool:'notarytool',keychainProfile:profile}));command('/usr/bin/xcrun',['stapler','validate',appPath]);command('/usr/sbin/spctl',['--assess','--type','execute',appPath],120000);verifyCopied(root);},
  extraResources:[...updateResources.map(({from,to})=>({from,to})),...(factory?.resources??[]),...(vendorBootstrap?.resources??[]),...(guestArchive?[{from:guestArchive.file,to:guestArchiveResource}]:[]),...trustResources,{from:entryPath,to:'customer-host-entry.json'},...(!managed?[{from:baselinePath,to:'customer-guest-baseline.json'},
   {from:restorePath,to:'customer-restore-image'},{from:exclusionsPath,to:'customer-fleet-public-keys.json'}]:[]),
   {from:path.join(__dirname,'resources/PrivacyInfo.xcprivacy'),to:'PrivacyInfo.xcprivacy'}]};
