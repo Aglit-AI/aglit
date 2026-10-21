@@ -10,12 +10,26 @@ export const customerMacCodexRelease = {
  browserClient: '78f5a38ab02f23b68e4650e3bfe9ec2f269c5e004f30a1f59eee927a221a2e2f',
 } as const;
 
+/** Actual official MSIX: native Store publisher, manifest and public assets verified. */
+export const customerWindowsCodexRelease = {
+ "version": "26.1016.6573.0",
+ "url": "https://persistent.oaistatic.com/codex-app-prod/ChatGPT-x64.msix",
+ "sha256": "ace6a186a30c7b8a399c8498ee33238f2e30a54f9e12665ad7998a9f9d20f5b0",
+ "bytes": 976180016,
+ "plugin": "26.1016.51333",
+ "browser": "3b3fdb19a1f4642898e2bf974f8ff98767d453fd4500cf2e89415720b1e36ad4",
+ "host": "ba807edbcc83ecea5be1f66c65d44675ea3a64ad4a92508b54173c0d0c93e23c",
+ "installManifest": "f46dba950bc8f0fe6502d49914370e37b359829a0933343050a2da7d22e03fab",
+ "browserClient": "21de226fd4b51f20100a8aa86df0c383c2befc3031f818faabd54d2458fc8965"
+} as const;
+
 /** Fixed public-resource program, executed only after enrolled guest/vendor admission.
  * Never receives accounts, configuration files, permission grants or readiness claims.
  * Both platform bootstraps use the same code; no managed deployment helper is run. */
 export const customerNativePublicAssetsSource = String.raw`
 function prepareCustomerNativePublicAssets(input) {
  const currentMacRelease = ${JSON.stringify(customerMacCodexRelease)};
+ const currentWindowsRelease = ${JSON.stringify(customerWindowsCodexRelease)};
  const fs=require('node:fs'),os=require('node:os'),path=require('node:path'),cp=require('node:child_process'),crypto=require('node:crypto');
  const fail=()=>{throw Error('Reviewed private guest native assets required')};
  if(!input||Object.keys(input).sort().join(',')!=='profile,resources,vendorVersion'||!['darwin','win32'].includes(process.platform)||
@@ -34,7 +48,7 @@ function prepareCustomerNativePublicAssets(input) {
  if(!same(input.profile,native.profile)||!same(input.resources,native.resources)||input.vendorVersion!==native.version||!path.isAbsolute(input.resources))fail();
  const profile=native.profile,resources=native.resources,app=path.dirname(path.dirname(resources));
  if(!windows&&!/^VirtualMac[0-9,]+$/.test(run('/usr/sbin/sysctl',['-n','hw.model'])))fail();
- const versions=windows?{'26.1007.9446.0':{plugin:'26.1007.71326',browser:'be80dd92f34c1c912f2061bcedbc366fd422190f80077e90a7b63c873f6ff3f3',host:'b76503e9ff42c84edb09c4ebfdda125c136ff43dc853b7950b4e39e46ca448a3'}}:
+ const versions=windows?{'26.1007.9446.0':{plugin:'26.1007.71326',browser:'be80dd92f34c1c912f2061bcedbc366fd422190f80077e90a7b63c873f6ff3f3',host:'b76503e9ff42c84edb09c4ebfdda125c136ff43dc853b7950b4e39e46ca448a3'},[currentWindowsRelease.version]:currentWindowsRelease}:
   {'26.1007.30912':{plugin:'26.1007.30912',browser:'8c83e93bdca10cdffa9f7af80db7775ddf1d993186dbf4b8b3d32d11e9bd9666',host:'13336650cc08004a974a4478ea90897f16ae19ff9053e2939b06d9b6e7c93772'},
    '26.1007.71326':{plugin:'26.1007.71326',browser:'be80dd92f34c1c912f2061bcedbc366fd422190f80077e90a7b63c873f6ff3f3',host:'cc43d9b512e43965eb70e8cdcf304b48b4c413516e9fc176c3e3f8de22bf827c'},
    [currentMacRelease.version]:currentMacRelease};

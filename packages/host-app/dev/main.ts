@@ -85,16 +85,16 @@ const server=http.createServer((request,response)=>{
  response.writeHead(200,{'content-type':asset[1],'cache-control':'no-store'});fs.createReadStream(path.join(__dirname,asset[0])).pipe(response);
 });
 async function control(){const record=await consumer.current();if(!record||record.state!=='enrolled')return{state:'unavailable',canStart:false,canStop:false,canRestart:false};const state=await consumer.readResources();return{state:state.stopped?'stopped':'running',canStart:state.stopped,canStop:!state.stopped,canRestart:!state.stopped};}
-let creationInput:unknown,creationResult:unknown,continuation:AbortController|undefined;
+let creationInput:unknown,creationResult:unknown,creationController:AbortController|undefined,continuation:AbortController|undefined;
 const invokeNative=async(action:string,input?:any):Promise<any>=>{
  assertDevelopment();if(!window||window.isDestroyed()||managed)throw Error('Original development setup required');
  if(action==='open-setup-terms'){await shell.openExternal(computerSetupTermUrl(input,'mac'));return{opened:true};}
  if(action==='state'){const record=await consumer.current(),native=await guestRuntime!.state();return{localSetupAvailable:true,configurationAvailable:true,platform:await inspectCustomerHostPlatform(),detectedAccounts,draft:await configuration.read(),vm:{state:busy?'creating':!record?'new':record.state==='enrolled'?'enrolled':'setup',setupMethod:'vendor',...(record?{vmId:record.vmId}:{}),...(record?.state==='interrupted'?{phase:'Setup was interrupted. Your mini computer is preserved.'}:phase?{phase}:{}),...native,runtime:controller.getStatus()}};}
  if(action==='read-vm-control')return await control();
- if(action==='create-vm'){if(creationInput!==undefined)throw Error('Creation is already active');creationInput=input;try{await platformSetup.adapter.createComputer(cancellation.signal);return creationResult;}finally{creationInput=undefined;creationResult=undefined;}}
+ if(action==='create-vm'){if(creationInput!==undefined)throw Error('Creation is already active');creationController=new AbortController();creationInput=input;try{await platformSetup.adapter.createComputer(AbortSignal.any([cancellation.signal,creationController.signal]));return creationResult;}finally{creationController=undefined;creationInput=undefined;creationResult=undefined;}}
  if(action==='activate-vm'){if(continuation)throw Error('Setup is already active');continuation=new AbortController();try{return await platformSetup.finish(AbortSignal.any([continuation.signal,cancellation.signal]));}finally{continuation=undefined;}}
- if(action==='stop-vm')continuation?.abort();
- if(action==='stop-vm'&&busy){await consumer.cancelOwnedSetup();return{stopped:true};}
+ if(action==='stop-vm'){creationController?.abort();continuation?.abort();return platformSetup.adapter.cancelSetup(platformSetup.currentId());}
+ if(action==='stop-native'&&busy){await consumer.cancelOwnedSetup();await controller.stop(undefined,'user-stop');return{stopped:true};}
  if(busy)throw Error('Finish the current setup operation first');busy=true;
  try{
   if(action==='detect-accounts'){const principal=await owner();detectedAccounts=await detectCustomerAccounts({principal,assertLive:assertOwner,signal:cancellation.signal});return{success:true};}
@@ -112,7 +112,7 @@ const invokeNative=async(action:string,input?:any):Promise<any>=>{
   if(action==='open-vm-setup')return await consumer.openSetup();
   if(action==='activate-native'){await configuration.readReady();await consumer.activate(await owner());const active=await controller.start(consumer.options(record));publish(active);return{started:record.vmId};}
   if(action==='start-vm'||action==='restart-vm'){if(action==='restart-vm')await consumer.stopOriginal(record);await consumer.activate(await owner());return{started:record.vmId};}
-  if(action==='stop-vm'){await controller.stop();await consumer.stopOriginal(record);return{stopped:record.vmId};}
+  if(action==='stop-native'){await controller.stop();await consumer.stopOriginal(record);return{stopped:record.vmId};}
   if(action==='read-resources')return await consumer.readResources();
   throw Error('This local development step has not been connected yet');
  }finally{busy=false;}
@@ -128,10 +128,10 @@ const platformSetup=customerProfilePlatformAdapter({profile,platform:'mac',asser
    if(!detected.some(account=>account.provider==='codex'&&account.status==='available'))await invokeNative('connect-provider',{provider:'codex',source:'new-login'});
    else await accounts.enrollLocalProvider(principal,'codex',signal,assertOwner);
   }
-  await invokeNative('activate-native');
+  signal.throwIfAborted();await invokeNative('activate-native');
  },
  select:async()=>{if(!window||!product?.isLive?.())throw Error('Original development product connection required');await window.loadURL(CUSTOMER_HOST_CONSOLE_ORIGIN+'/');},
- cancel:async()=>{await invokeNative('stop-vm');},
+ cancel:async()=>{await invokeNative('stop-native');},
 });
 ipcMain.handle('customer-first-party-setup',async(event,request)=>{
  if(!window||event.sender!==window.webContents||event.senderFrame!==window.webContents.mainFrame||event.senderFrame.url!==url||!request||typeof request!=='object'||Object.keys(request).some(key=>!['action','input'].includes(key)))throw Error('Owned development window required');
@@ -146,7 +146,7 @@ ipcMain.handle('customer-first-party-setup',async(event,request)=>{
  return result;
 });
 app.on('before-quit',event=>{
- if(quitting)return;event.preventDefault();quitting=true;continuation?.abort();platformSetup.adapter.dispose();
+ if(quitting)return;event.preventDefault();quitting=true;creationController?.abort();continuation?.abort();platformSetup.adapter.dispose();
  void(async()=>{try{nativeSdk?.dispose();if(managed)await managedRecovery?.stop();else{await controller.stop();await guestRuntime?.dispose();const record=await consumer.current();if(record?.plistSha256){await consumer.readResources();await consumer.stopOriginal(record);}}await consumer.dispose();}catch(error){console.error('Development shutdown could not finish:',error instanceof Error?error.message:'Cleanup unavailable');}finally{accounts.dispose();server.close();cancellation.abort();app.quit();}})();
 });
 void app.whenReady().then(async()=>{

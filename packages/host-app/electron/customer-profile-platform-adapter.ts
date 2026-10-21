@@ -21,6 +21,8 @@ export function customerProfilePlatformAdapter(deps: {
   cancel(): Promise<void>;
 }) {
   let closed = false;
+  let cancelling: Promise<void> | undefined;
+  const cancelOwned = () => cancelling ??= deps.cancel().finally(() => { cancelling = undefined; });
   const resolve = () => {
     deps.assertOwner();
     if (closed) throw Error('Original native computer required');
@@ -31,7 +33,7 @@ export function customerProfilePlatformAdapter(deps: {
     signal.throwIfAborted();
     if (resolve().id !== id) throw Error('Original native computer required');
     let cancellation: Promise<void> | undefined;
-    const abort = () => { cancellation ??= deps.cancel(); void cancellation.catch(() => {}); };
+    const abort = () => { cancellation ??= cancelOwned(); void cancellation.catch(() => {}); };
     signal.addEventListener('abort', abort, { once: true });
     try {
       signal.throwIfAborted();
@@ -64,6 +66,7 @@ export function customerProfilePlatformAdapter(deps: {
       const id = resolve().id;
       return run(id, signal, async () => {
         if ((await read()).vm.state !== 'new') throw Error('Allocate a separate native profile for a new employee');
+        signal.throwIfAborted();
         await deps.create(signal);
         if ((await read()).vm.state === 'new') throw Error('Native computer creation did not finish');
         return computer();
@@ -75,6 +78,7 @@ export function customerProfilePlatformAdapter(deps: {
     signInCodex: (id, signal) => run(id, signal, () => deps.signInCodex(signal)),
     bootstrapComputer: (id, signal) => run(id, signal, async () => {
       const setup = await read();
+      signal.throwIfAborted();
       // Waiting for native onboarding is resumable; never import accounts or
       // reinstall configured apps merely to poll browser validation.
       if (!setup.vm.configuration?.agentId || !['installed', 'ready'].includes(setup.vm.configuration.state))
@@ -84,11 +88,12 @@ export function customerProfilePlatformAdapter(deps: {
       const setup = await read();
       if (setup.vm.configuration?.state !== 'ready' || setup.vm.runtime?.state !== 'ready' ||
           setup.vm.nativeValidation?.state !== 'validated') throw Error('Original native setup is not ready');
+      signal.throwIfAborted();
       await deps.select(signal);
     }),
     startComputer: (id, signal) => run(id, signal, () => deps.controls.execute('start')),
     shutdownComputer: (id, signal) => run(id, signal, () => deps.controls.execute('stop')),
-    async cancelSetup(id) { if (resolve().id !== id) throw Error('Original native computer required'); await deps.cancel(); },
+    async cancelSetup(id) { if (resolve().id !== id) throw Error('Original native computer required'); await cancelOwned(); },
     dispose() { closed = true; },
   };
   return { adapter, currentId: () => resolve().id,

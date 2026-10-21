@@ -271,7 +271,7 @@ export class CustomerWindowsGuestRuntime {
  async waitForEnrollment(signal:AbortSignal):Promise<Readonly<CustomerWindowsGuestLocalOwner>>{
   signal.throwIfAborted();const existing=await this.load();
   if(existing?.state==='enrolled'&&existing.enrollment){await this.assertEnrolledVm(existing.vmId);return Object.freeze({...existing.enrollment});}
-  const deadline=Date.now()+30*60*1000;
+  const deadline=Date.now()+60*60*1000;
   for(;;){
    signal.throwIfAborted();
    try{return await this.enroll(signal);}

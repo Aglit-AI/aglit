@@ -154,6 +154,16 @@ export function createCustomerWindowsSetup(deps:CustomerWindowsSetupDependencies
       } finally { nativeVmControl = false; }
     }),
   };
+  let stopping: Promise<void> | undefined;
+  const cancelAndStop = (): Promise<void> => stopping ??= (async () => {
+      operation?.abort(); await operationSettled;
+      await live();
+      const saved = await custody.savedState();
+      // Creation cannot boot until custody reaches setup. A new, interrupted,
+      // or already stopped VM needs no ACPI request during ordinary app quit.
+      if (saved.state === 'setup' && (await custody.inspect()).runtime === 'running')
+        await exclusive(signal => stopOriginal(signal, deps.disconnectGuest));
+  })().finally(() => { stopping = undefined; });
   return {
     vmControls,
     async getState():Promise<CustomerWindowsSetupState> {
@@ -282,15 +292,7 @@ export function createCustomerWindowsSetup(deps:CustomerWindowsSetupDependencies
     }),
     openVm:() => exclusive(async () => custody.open(deps.backgroundVm?'headless':'separate')),
     stopVm:() => exclusive(async () => custody.stop()),
-    async cancelAndStop() {
-      operation?.abort(); await operationSettled;
-      await live();
-      const saved = await custody.savedState();
-      // Creation cannot boot until custody reaches setup. A new, interrupted,
-      // or already stopped VM needs no ACPI request during ordinary app quit.
-      if (saved.state === 'setup' && (await custody.inspect()).runtime === 'running')
-        await exclusive(signal => stopOriginal(signal, deps.disconnectGuest));
-    },
+    cancelAndStop,
     cancel:() => { operation?.abort(); },
   };
 }

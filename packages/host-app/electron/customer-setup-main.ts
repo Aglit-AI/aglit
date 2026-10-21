@@ -190,6 +190,7 @@ export function mountCustomerSetup(deps: {
     },
   };
   let continuation: AbortController | undefined;
+  let creationController: AbortController | undefined;
   let creationInput: unknown;
   let creationResult: unknown;
   const invokeNative = async (fields: { action: string; input?: unknown }) => {
@@ -199,7 +200,7 @@ export function mountCustomerSetup(deps: {
     if ((deps.active?.() === false || hostUpdatePreparing) && !['state', 'read-resources', 'read-vm-control'].includes(fields.action)) throw Error('Original Host update is pending');
     const scope = await principal();
     const assertOwner = async () => {
-      if (window.isDestroyed() || window.webContents.isDestroyed() || !isCustomerHostSetupRequestEntry(window.webContents.getURL(), entry, fields.action === 'activate-native' ? 'activate-vm' : fields.action === 'create-vm-native' ? 'create-vm' : fields.action))
+      if (window.isDestroyed() || window.webContents.isDestroyed() || !isCustomerHostSetupRequestEntry(window.webContents.getURL(), entry, fields.action === 'activate-native' ? 'activate-vm' : fields.action === 'create-vm-native' ? 'create-vm' : fields.action === 'stop-native' ? 'stop-vm' : fields.action))
         throw new Error('Customer setup window closed');
       await assertScope(scope);
     };
@@ -302,9 +303,10 @@ export function mountCustomerSetup(deps: {
     }
     if (fields.action === 'create-vm') {
       if (creationInput !== undefined) throw Error('Mini computer creation is already active');
-      creationInput = fields.input;
-      try { await platformSetup.adapter.createComputer(new AbortController().signal); return creationResult; }
-      finally { creationInput = undefined; creationResult = undefined; }
+      const controller = new AbortController(); creationController = controller; creationInput = fields.input;
+      const abort = () => controller.abort(); window.webContents.once('destroyed', abort);
+      try { await platformSetup.adapter.createComputer(controller.signal); return creationResult; }
+      finally { window.webContents.removeListener('destroyed', abort); creationController = undefined; creationInput = undefined; creationResult = undefined; }
     }
     if (fields.action === 'create-vm-native') {
       if (configurationSaving || vmOperationPending || deps.status().state !== 'stopped')
@@ -365,7 +367,10 @@ export function mountCustomerSetup(deps: {
       finally { vmOperationPending = false; }
     }
     if (fields.action === 'stop-vm') {
-      continuation?.abort();
+      creationController?.abort(); continuation?.abort();
+      return platformSetup.adapter.cancelSetup(platformSetup.currentId());
+    }
+    if (fields.action === 'stop-native') {
       for (const controller of active) controller.abort();
       let factoryStopped = false; let factoryFailed = false; let failure: unknown; let stopped: unknown;
       try { factoryStopped = await custody.cancelFactorySetup(); } catch (error) { factoryFailed = true; failure = error; }
@@ -401,11 +406,12 @@ export function mountCustomerSetup(deps: {
       if (await codexCopy.state(owner, current.vmId) !== 'ready' &&
           !deps.accounts.listExisting(owner.installationId).some(account => account.provider === 'codex') &&
           !(await detectCustomerAccounts({ principal: owner, assertLive: assertScope, signal })).some(account => account.provider === 'codex' && account.status === 'available'))
-        await invokeNative({ action: 'connect-provider', input: { provider: 'codex', source: 'new-login' } });
+        { signal.throwIfAborted(); await invokeNative({ action: 'connect-provider', input: { provider: 'codex', source: 'new-login' } }); }
+      signal.throwIfAborted();
       await invokeNative({ action: 'activate-native' });
     },
     select: async () => { assertRuntime(); await deps.selectGuest?.(); },
-    cancel: async () => { await invokeNative({ action: 'stop-vm' }); },
+    cancel: async () => { await invokeNative({ action: 'stop-native' }); },
   });
   ipcMain.handle('customer-first-party-setup', async (event, request: unknown) => {
     const window = deps.window();
@@ -440,7 +446,7 @@ export function mountCustomerSetup(deps: {
     assertRuntime();if(configurationSaving||vmOperationPending||active.size||hostUpdatePreparing&&!ownPrepare)throw Error('Finish the current setup step before updating Host');
   };
   const dispose = () => {
-    continuation?.abort(); platformSetup.adapter.dispose();
+    creationController?.abort(); continuation?.abort(); platformSetup.adapter.dispose();
     closed = true;
     for (const controller of active) controller.abort();
     active.clear();

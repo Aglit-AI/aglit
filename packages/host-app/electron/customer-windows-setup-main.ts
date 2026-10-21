@@ -162,6 +162,7 @@ export function mountCustomerWindowsFirstPartySetup(deps: {
     } finally { window.webContents.removeListener('destroyed', abort); }
   };
   let continuation: AbortController | undefined;
+  let creationController: AbortController | undefined;
   let creationInput: unknown;
   let creationResult: unknown;
   const invokeNative = async (fields: { action: string; input?: unknown }) => {
@@ -216,9 +217,10 @@ export function mountCustomerWindowsFirstPartySetup(deps: {
     if (fields.action === 'open-windows-download') return setup.openWindowsDownload();
     if (fields.action === 'create-vm') {
       if (creationInput !== undefined) throw Error('Mini computer creation is already active');
-      creationInput = fields.input;
-      try { await platformSetup.adapter.createComputer(new AbortController().signal); return creationResult; }
-      finally { creationInput = undefined; creationResult = undefined; }
+      const controller = new AbortController(); creationController = controller; creationInput = fields.input;
+      const abort = () => controller.abort(); window.webContents.once('destroyed', abort);
+      try { await platformSetup.adapter.createComputer(controller.signal); return creationResult; }
+      finally { window.webContents.removeListener('destroyed', abort); creationController = undefined; creationInput = undefined; creationResult = undefined; }
     }
     if (fields.action === 'create-vm-native') {
       const accepted = recordComputerSetupTerms(app.getPath('userData'), fields.input, 'windows', assertRuntime);
@@ -243,7 +245,7 @@ export function mountCustomerWindowsFirstPartySetup(deps: {
       const result = await setup.activateVm(); assertWindow(); return result;
     }
     if (fields.action === 'stop-vm') {
-      continuation?.abort();
+      creationController?.abort(); continuation?.abort();
       validationEpoch++; nativeValidation = undefined; validationVmId = undefined;
       return setup.cancelAndStop();
     }
@@ -289,7 +291,7 @@ export function mountCustomerWindowsFirstPartySetup(deps: {
     const {rootDirectory}=require('../../host-setup-shared/src/native/customer-download-maintenance.cjs');
     if(fs.existsSync(path.join(rootDirectory(),'active.json')))throw new Error('Original native qualification still owns this host');
   };
-  const dispose = () => { continuation?.abort(); platformSetup.adapter.dispose(); closed = true; setup.cancel(); ipcMain.removeHandler('customer-first-party-setup'); };
+  const dispose = () => { creationController?.abort(); continuation?.abort(); platformSetup.adapter.dispose(); closed = true; setup.cancel(); ipcMain.removeHandler('customer-first-party-setup'); };
   app.once('will-quit', dispose);
   return { platform: 'windows' as const, platformAdapter: platformSetup.adapter, vmControls: setup.vmControls, dispose, stopOriginalVm: () => setup.cancelAndStop(),
     verifyPublicRelease:async(data:{selector:CustomerPublicReleaseCheck;requestId:string;buildFingerprint?:string;observe?:true})=>{
