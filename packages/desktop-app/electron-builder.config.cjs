@@ -517,13 +517,27 @@ if (process.platform === 'darwin' && process.arch === 'arm64' && process.env.AGL
   const firstMapping = config.files.findIndex(entry => typeof entry !== 'string');
   config.files.splice(firstMapping < 0 ? config.files.length : firstMapping, 0,
     ...unusedTargetRoots.map(root => '!**/' + root + '{,/**}'));
+  // The archive-only config already prepares this exact slice itself.
+  const archiveOnly = /^customer-native-guest-[a-f0-9-]+$/.test(path.basename(config.directories?.output || ''));
+  const fsevents = archiveOnly ? null : require('./scripts/utils/public-mac-arm64-fsevents.cjs').prepare(__dirname);
+  if (fsevents) {
+    const first = config.files.findIndex(entry => typeof entry !== 'string');
+    config.files.splice(first < 0 ? config.files.length : first, 0, '!**/node_modules/fsevents{,/**}');
+    config.files.push(fsevents.mapping);
+    if (config.beforePack !== './scripts/before-pack.js') throw Error('Canonical Mac Desktop input hook required');
+    const before = require('./scripts/before-pack.js');
+    config.beforePack = async context => { fsevents.verify(); await before(context); fsevents.verify(); };
+  }
   if (config.afterPack !== './scripts/after-pack.js') throw Error('Canonical Mac Desktop packaging hook required');
   const after = require('./scripts/after-pack.js');
   config.afterPack = async context => {
+    fsevents?.verify();
     await after(context);
     const fs = require('node:fs');
     const resources = path.join(context.appOutDir, context.packager.appInfo.productFilename + '.app', 'Contents/Resources');
-    const entries = require('@electron/asar').listPackage(path.join(resources, 'app.asar'));
+    const asar = require('@electron/asar');
+    fsevents?.verifyCopied(resources, asar);
+    const entries = asar.listPackage(path.join(resources, 'app.asar'));
     for (const root of unusedTargetRoots) {
       if (fs.existsSync(path.join(resources, 'app.asar.unpacked', root)) || entries.some(entry => {
         const name = entry.replace(/^\/+/, '');
