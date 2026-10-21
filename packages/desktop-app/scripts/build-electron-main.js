@@ -15,6 +15,9 @@ const outDir = path.join(distDir, 'desktop-app', 'electron');
 
 const controlPlaneOnly = process.argv.includes('--control-plane-only');
 const entryPoints = {
+  // Native pipeline commands must outlive an API controller reload. Bundle the
+  // supervisor's canonical disk/log/native-package-manager closure separately.
+  'device-pipeline-command': path.resolve(packageDir, '../pipeline-app/src/device-pipeline-command-entry.cjs'),
   'codex-native-preflight': path.join(electronDir, 'codex-native-preflight.ts'),
   'customer-mac-factory-package-admission': path.join(electronDir, 'customer-mac-factory-package-admission.ts'),
   'customer-mac-model-admission': path.join(electronDir, 'customer-mac-model-selection-contract.ts'),
@@ -103,6 +106,14 @@ function stageMainRuntimeResources(outputDir) {
     const source = path.resolve(packageDir, '..', 'root-workspace', relativePath);
     const target = path.join(outputDir, relativePath);
     fs.mkdirSync(path.dirname(target), { recursive: true });
+    fs.copyFileSync(source, target);
+  }
+  // The canonical Python helper applies source-only sparse rules before any
+  // checkout. A packaged runtime cannot assume a source checkout around main.js.
+  for (const filename of ['create-task-worktree.py', 'task-worktree-profile.json']) {
+    const source = path.resolve(packageDir, '../../scripts/dev', filename);
+    const target = path.join(outputDir, 'pipeline-resources', filename);
+    fs.mkdirSync(path.dirname(target), {recursive:true});
     fs.copyFileSync(source, target);
   }
 }

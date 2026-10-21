@@ -17,7 +17,9 @@ async function supervise(file) {
   if (!/^[a-z0-9][a-z0-9:-]{0,127}$/.test(plan.script) || !path.isAbsolute(plan.cwd) || !path.isAbsolute(plan.logPath)) throw Error('Invalid admitted command');
   const receipt = {token:plan.token, supervisorPid:process.pid, startedAt:new Date().toISOString(), status:'running'};
   atomic(plan.receiptPath, receipt);
-  const environment={...process.env, AGLIT_PIPELINE_RUN_ID:plan.runId,
+  const inherited={...process.env};
+  for(const key of ['AGLIT_PACKAGE_CD_SOURCE_COMMIT','AGLIT_PACKAGE_CD_STATE_DIRECTORY','AGLIT_PACKAGE_CD_NATIVE_BUILD_INPUT'])delete inherited[key];
+  const environment={...inherited,...plan.nativeEnvironment, AGLIT_PIPELINE_RUN_ID:plan.runId,
     AGLIT_PIPELINE_SOURCE_COMMIT:plan.sourceCommit, AGLIT_PIPELINE_CONFIG_REVISION:plan.configRevision,
     AGLIT_PIPELINE_CACHE_DIRECTORY:plan.cacheDirectory, NX_DAEMON:'false',
     npm_config_store_dir:path.join(plan.cacheDirectory,'pnpm-store')};

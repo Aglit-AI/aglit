@@ -67,6 +67,16 @@ function branchName(value) {
 function createDevicePipelineService(options = {}) {
   const stateRoot = path.resolve(options.stateRoot || path.join(os.homedir(), '.aglit-ai','pipelines','device'));
   const catalogPath = path.join(stateRoot, 'state.json');
+  // Source package and bundled Electron/API layouts both ship an exact native
+  // supervisor, never a guessed current checkout or downloaded launcher.
+  function supervisorPath(){
+    const candidates=[path.join(__dirname,'device-pipeline-command.cjs'),path.join(__dirname,'device-pipeline-command.js')];
+    const filename=candidates.find(candidate=>fs.existsSync(candidate));
+    if(!filename)throw Error('Packaged pipeline command supervisor unavailable');
+    const entry=fs.lstatSync(filename);
+    if(!entry.isFile()||entry.isSymbolicLink())throw Error('Pipeline supervisor resource custody unavailable');
+    return filename;
+  }
   let state, lease, serial = Promise.resolve(), closed = false, timer, ticking;
   function initialize() {
     if (closed) throw Error('Pipeline service closed');
@@ -254,8 +264,9 @@ function createDevicePipelineService(options = {}) {
     fs.mkdirSync(path.dirname(directory),{recursive:true,mode:0o700});
     privateDirectory(path.dirname(directory));
     try{fs.lstatSync(directory);ownedWorktree(directory);return;}catch(error){if(error.code!=='ENOENT')throw error;}
-    const helper=path.resolve(__dirname,'../../../scripts/dev/create-task-worktree.py');
-    if(record.aglitSourceProfile&&record.directory&&fs.existsSync(helper)){
+    const helper=[path.resolve(__dirname,'../../../scripts/dev/create-task-worktree.py'),
+      path.join(__dirname,'pipeline-resources','create-task-worktree.py')].find(candidate=>fs.existsSync(candidate));
+    if(record.aglitSourceProfile&&record.directory&&helper){
       await exec('python3',[helper,directory,'--repo',record.directory,'--branch','pipeline/'+identity+'-'+sourceCommit.slice(0,12),
         '--base',sourceCommit,...sourcePaths.flatMap(item=>['--include',item])],{timeout:120000,maxBuffer:1024*1024});
       ownedWorktree(directory);
@@ -281,7 +292,7 @@ function createDevicePipelineService(options = {}) {
     const owner=repo(value.repositoryId);
     if(owner.admissionHold){value.status='waiting';value.waitReason=owner.admissionHold;return;}
     if (options.admissionPolicy) {
-      const policy=await options.admissionPolicy(clone(value),value.pendingSourceCommit);
+      const policy=await options.admissionPolicy(safePublicPipeline(value),value.pendingSourceCommit);
       if (!policy?.allowed) { value.status='waiting';value.waitReason=policy?.reason || 'Existing pipeline ownership must finish';return; }
     }
     const record=repo(value.repositoryId), id=crypto.randomUUID();
@@ -367,12 +378,19 @@ function createDevicePipelineService(options = {}) {
       } else if(attempt.kind==='remote') {
         attempt.execution=await options.executionAdapter.start({...context,repository:clone(repo(run.repositoryId)),admissionKey:attempt.id});saveRun(run);
       } else {
+        const nativeEnvironment=options.nodeEnvironment?await options.nodeEnvironment({pipeline:safePublicPipeline(pipeline(run.pipelineId)),run:publicRun(run),node:clone(node)}):{};
+        if(!nativeEnvironment||typeof nativeEnvironment!=='object'||Array.isArray(nativeEnvironment)||Object.entries(nativeEnvironment).some(([key,value])=>
+          !['AGLIT_PACKAGE_CD_SOURCE_COMMIT','AGLIT_PACKAGE_CD_STATE_DIRECTORY','AGLIT_PACKAGE_CD_NATIVE_BUILD_INPUT'].includes(key)||typeof value!=='string'||value.length>65536||value.includes('\0')))
+          throw Error('Invalid trusted native pipeline execution context');
+        if(nativeEnvironment.AGLIT_PACKAGE_CD_SOURCE_COMMIT&&nativeEnvironment.AGLIT_PACKAGE_CD_SOURCE_COMMIT!==run.sourceCommit)throw Error('Native context must match admitted pipeline source');
+        if(nativeEnvironment.AGLIT_PACKAGE_CD_STATE_DIRECTORY&&!path.isAbsolute(nativeEnvironment.AGLIT_PACKAGE_CD_STATE_DIRECTORY))throw Error('Native state context requires an absolute owning directory');
         attempt.token=crypto.randomUUID();
         const launchPath=path.join(directory,'launch.json');
         atomic(launchPath,{token:attempt.token,script:node.command,cwd:context.cwd,cacheDirectory:context.cacheDirectory,
-          stateDirectory:stateRoot,runId:run.id,sourceCommit:run.sourceCommit,configRevision:run.configRevision,logPath:path.join(directory,'log.json'),receiptPath:path.join(directory,'receipt.json')});
+          nativeEnvironment,stateDirectory:stateRoot,runId:run.id,sourceCommit:run.sourceCommit,configRevision:run.configRevision,logPath:path.join(directory,'log.json'),receiptPath:path.join(directory,'receipt.json')});
         saveRun(run);
-        const child=spawn(process.execPath,[path.join(__dirname,'device-pipeline-command.cjs'),launchPath],{cwd:buildDirectory,detached:true,stdio:'ignore',windowsHide:true});
+        const child=spawn(process.execPath,[supervisorPath(),launchPath],{cwd:buildDirectory,detached:true,stdio:'ignore',windowsHide:true,
+          env:{...process.env,ELECTRON_RUN_AS_NODE:'1'}});
         await new Promise((resolve,reject)=>{child.once('spawn',resolve);child.once('error',reject);});
         attempt.supervisorPid=child.pid;child.unref();saveRun(run);
       }
