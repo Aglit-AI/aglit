@@ -74,17 +74,21 @@ export function createDevicePipelineAgentAdapter(dependencies: DependencyContain
         agentId:owner.agentId,workspaceId:owner.workspaceId,deviceId };
     },
     async poll(reference: PipelineAgentTask) {
+      const deviceId=getLocalSessionDeviceId(),owner=await resolveKeyBoundEmployeeScope(storage,deviceId);
+      if(!owner||reference.deviceId!==deviceId||reference.workspaceId!==owner.workspaceId||reference.agentId!==owner.agentId){
+        return {status:'interrupted',completedAt:new Date().toISOString(),error:'Original registered agent workflow ownership is unavailable; task was preserved and not replayed'};
+      }
       const run = await runtime.get(reference.runId);
       if (!run || run.taskId !== reference.taskId) {
         return { status: 'interrupted', completedAt: new Date().toISOString(), error: 'Admitted agent task run is unavailable; workflow was not replayed' };
       }
-      const task = { taskId: run.taskId, runId: run.id,
+      const task:PipelineAgentTask = { taskId: run.taskId, runId: run.id,
         ...(run.sessionId ? { sessionId: run.sessionId } : {}), status: run.state,
         agentId:reference.agentId,workspaceId:reference.workspaceId,deviceId:reference.deviceId };
       let status:string=run.state;
       if(['succeeded','failed','cancelled'].includes(run.state)){
         const detail=await tasks.getTaskRunDetail(reference.taskId,reference.runId);
-        if(!detail||!reference.agentId||!detail.run.finishedAt){status='running';}
+        if(!detail||detail.run.id!==reference.runId||detail.run.taskId!==reference.taskId||!reference.agentId||!detail.run.finishedAt){status='running';}
         else{
           const activity=await readTaskRunActivity({taskId:reference.taskId,agentId:reference.agentId,
             sessionId:typeof detail.run.chatSessionId==='string'?detail.run.chatSessionId:undefined,startedAt:detail.run.startedAt,finishedAt:detail.run.finishedAt,
@@ -93,10 +97,11 @@ export function createDevicePipelineAgentAdapter(dependencies: DependencyContain
           else if(detail.run.status!==run.state){status='running';}
         }
       }
+      task.status=status;
       const completedAt = run.finishedAt ? new Date(run.finishedAt).toISOString() : undefined;
       return {
         status, task, ...(completedAt && status!=='running' ? { completedAt } : {}),
-        log: `Agent task: ${task.taskId}\nRun: ${task.runId}\n${task.sessionId ? `Session: ${task.sessionId}\n` : ''}Status: ${run.state}\n${run.waitReason ? `Waiting: ${run.waitReason}\n` : ''}`,
+        log: `Agent task: ${task.taskId}\nRun: ${task.runId}\n${task.sessionId ? `Session: ${task.sessionId}\n` : ''}Workflow status: ${status}\nDurable run status: ${run.state}\n${status!==run.state?'Waiting for canonical task outcome and provider closure evidence.\n':''}${run.waitReason ? `Waiting: ${run.waitReason}\n` : ''}`,
         ...(run.state === 'failed' || run.state === 'cancelled' ? { error: `Agent task run ${run.state}` } : {}),
       };
     },
