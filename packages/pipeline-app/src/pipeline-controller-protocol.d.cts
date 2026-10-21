@@ -1,0 +1,10 @@
+export const VERSION:1;
+export const MAX_BYTES:number;
+export const MAX_PENDING_BYTES:number;
+export const MAX_PENDING:number;
+export const methods:readonly string[];
+export const controls:readonly string[];
+export const callbacks:readonly string[];
+export type ControllerDrainReceipt={version:1;drainId:string;stateSha256:string;closedAt:string};
+export type ControllerGenerationManifest={version:1;abi:1;repositoryUrl:'git@github.com:Aglit-AI/aglit-ai.git';branch:'master';sourceCommit:string;entry:string;files:{path:string;sha256:string;size:number}[];createdAt:string};
+export function parseMessage(input:unknown,channel:string):{version:1;channel:string;id:string;type:'call'|'return';method?:string;args?:unknown[];value?:unknown;error?:string;admissionNotStarted?:true};

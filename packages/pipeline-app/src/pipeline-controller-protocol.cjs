@@ -1,0 +1,17 @@
+'use strict';
+const {randomUUID}=require('node:crypto');
+const VERSION=1,MAX_BYTES=72*1024*1024,MAX_PENDING_BYTES=96*1024*1024,MAX_PENDING=32;
+const methods=Object.freeze(['getCommittedPhysicalHostOwner','commitPhysicalHostOwnerCertificate','exchangeHostPipeline','setNativeBinding','getNativeBinding','revokeNativeAuthorization','createNativeAuthorization','getNativeAuthorization','admitExternalNode','getExternalNodeReceipt','getExternalNodeLog','registerRepository','listRepositories','listPipelines','getPipeline','listRuns','getRun','getCommandLog','requestRun','setGate','tick','getNativeSupervisorCustody','getLegacyAdoptionDefinitions','applyLegacyAdoption','getLegacyAdoptionReceipt','adoptRepository','setAdmissionHold','seedHistory','beginControllerDrain','cancelControllerDrain','inspectControllerDrain','closeControllerForHandoff','resumeControllerAfterHandoff','getControllerStateRevision']);
+const controls=Object.freeze(['initialize','activate','shutdown']);
+const callbacks=Object.freeze(['admissionPolicy','externalAdmissionPolicy','legacyLogReader','nodeEnvironment','physicalHostCertificateVerifier','agentAdapter','executionAdapter','controllerOwnershipTransfer','onError']);
+const uuid=/^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/;
+function parseMessage(input,channel){
+ if(!input||typeof input!=='object'||Array.isArray(input)||input.version!==VERSION||input.channel!==channel||!uuid.test(input.id||'')||!['call','return'].includes(input.type))throw Error('Invalid controller IPC frame');
+ const keys=Object.keys(input),allowed=input.type==='call'?['version','channel','id','type','method','args']:['version','channel','id','type','value','error','admissionNotStarted'];
+ if(keys.some(k=>!allowed.includes(k))||Buffer.byteLength(JSON.stringify(input))>MAX_BYTES)throw Error('Controller IPC frame exceeds contract');
+ if(input.type==='call'&&(typeof input.method!=='string'||input.method.length>128||!Array.isArray(input.args)))throw Error('Invalid controller IPC call');
+ if(input.admissionNotStarted!==undefined&&(input.type!=='return'||input.admissionNotStarted!==true||typeof input.error!=='string'))throw Error('Invalid controller admission proof');
+ if(input.type==='return'&&(Object.hasOwn(input,'value')===Object.hasOwn(input,'error')||input.error!==undefined&&(typeof input.error!=='string'||input.error.length>512)))throw Error('Invalid controller IPC response');
+ return input;
+}
+module.exports={VERSION,MAX_BYTES,MAX_PENDING_BYTES,MAX_PENDING,methods,controls,callbacks,parseMessage,randomUUID};

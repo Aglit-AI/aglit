@@ -1,0 +1,56 @@
+'use strict';
+const contract=require('./pipeline-controller-protocol.cjs');
+/** Private inherited IPC only. Function references are capabilities of this one
+ * parent/child connection, never names resolved from caller-controlled globals. */
+function createControllerPeer({endpoint,channel,dispatch,timeoutMs=180000}){
+ const pending=new Map(),functions=new Map();let stopped=false,bytesPending=0,active=0;
+ const encode=(value,depth=0,issued,group,isClose=false)=>{
+  if(depth>64)throw Error('Controller IPC value nesting exceeded');
+  if(typeof value==='function'){if(functions.size>=4096)throw Error('Controller callback capacity exceeded');const id=contract.randomUUID();functions.set(id,{value,group,isClose});group?.push(id);issued?.push(id);return {$controllerCapability:id};}
+  if(value===undefined)return {$controllerUndefined:true};
+  if(value===null||typeof value==='string'||typeof value==='boolean'||typeof value==='number'&&Number.isFinite(value))return value;
+  if(Array.isArray(value))return value.map(v=>encode(v,depth+1,issued,group));
+  if(typeof value!=='object'||Object.getPrototypeOf(value)!==Object.prototype)throw Error('Controller IPC accepts plain bounded data only');
+  const scoped=typeof value.close==='function'?[]:group;
+  const out={};for(const [key,item]of Object.entries(value)){if(['__proto__','constructor','prototype','$controllerCapability','$controllerUndefined'].includes(key))throw Error('Reserved controller IPC key');out[key]=encode(item,depth+1,issued,scoped,key==='close');}return out;
+ };
+ const decode=(value,depth=0)=>{
+  if(depth>64)throw Error('Controller IPC value nesting exceeded');
+  if(Array.isArray(value))return value.map(v=>decode(v,depth+1));
+  if(value&&typeof value==='object'){
+   if(Object.keys(value).length===1&&typeof value.$controllerCapability==='string'&&/^[a-f0-9-]{36}$/.test(value.$controllerCapability)){const id=value.$controllerCapability;return(...args)=>call('callback:'+id,args);}
+   if(Object.keys(value).length===1&&value.$controllerUndefined===true)return undefined;
+   const out={};for(const [key,item]of Object.entries(value)){if(['__proto__','constructor','prototype'].includes(key))throw Error('Reserved controller IPC key');out[key]=decode(item,depth+1);}return out;
+  }return value;
+ };
+ function send(message){if(stopped||!endpoint.connected)throw Error('Controller IPC disconnected');const size=Buffer.byteLength(JSON.stringify(message));if(size>contract.MAX_BYTES)throw Error('Controller IPC payload exceeds bound');endpoint.send(message,error=>{if(error)stop();});}
+ function call(method,args=[]){
+  if(stopped||pending.size>=contract.MAX_PENDING)return Promise.reject(Error('Controller IPC unavailable or busy'));
+  const id=contract.randomUUID(),issued=[];let frame,size;
+  try{frame={version:1,channel,id,type:'call',method,args:encode(args,0,issued)};size=Buffer.byteLength(JSON.stringify(frame));if(size>contract.MAX_BYTES||bytesPending+size>contract.MAX_PENDING_BYTES)throw Error('Controller IPC pending payload exceeds bound');}catch(error){return Promise.reject(error);}
+  return new Promise((resolve,reject)=>{const timer=setTimeout(()=>{pending.delete(id);bytesPending-=size;if(method!=='initialize')for(const ref of issued)functions.delete(ref);reject(Error('Controller IPC outcome is unknown; do not replay admission'));},timeoutMs);timer.unref?.();pending.set(id,{resolve,reject,timer,size,issued:method==='initialize'?[]:issued});bytesPending+=size;try{send(frame);}catch(error){clearTimeout(timer);pending.delete(id);bytesPending-=size;reject(error);}});
+ }
+ async function receive(raw){
+  let frame;try{frame=contract.parseMessage(raw,channel);}catch{stop();return;}
+  if(frame.type==='return'){
+   const selected=pending.get(frame.id);if(!selected)return;
+   pending.delete(frame.id);clearTimeout(selected.timer);bytesPending-=selected.size;for(const ref of selected.issued)functions.delete(ref);
+   if(frame.error){const error=Error(frame.error);if(frame.admissionNotStarted===true)error.pipelineAdmissionNotStarted=true;selected.reject(error);}else{try{selected.resolve(decode(frame.value));}catch(error){selected.reject(error);}}return;
+  }
+  if(active>=contract.MAX_PENDING){try{send({version:1,channel,id:frame.id,type:'return',error:'Controller IPC operation capacity exceeded'});}catch{}return;}
+  active++;
+  try{
+   const args=decode(frame.args);
+   const callback=frame.method.startsWith('callback:')?functions.get(frame.method.slice(9)):undefined;
+   if(frame.method.startsWith('callback:')&&!callback)throw Error('Controller callback capability unavailable');
+   const value=await(callback?callback.value(...args):dispatch(frame.method,args));
+   if(callback?.isClose)for(const id of callback.group||[])functions.delete(id);
+   send({version:1,channel,id:frame.id,type:'return',value:encode(value)});
+  }catch(error){try{send({version:1,channel,id:frame.id,type:'return',error:'Controller operation could not be confirmed; inspect saved execution evidence',...(error?.pipelineAdmissionNotStarted===true?{admissionNotStarted:true}:{})});}catch{}}
+  finally{active--;}
+ }
+ function stop(){if(stopped)return;stopped=true;endpoint.off('message',receive);endpoint.off('disconnect',stop);for(const item of pending.values()){clearTimeout(item.timer);item.reject(Error('Controller IPC disconnected; outcome unknown'));}pending.clear();functions.clear();bytesPending=0;}
+ endpoint.on('message',receive);endpoint.on('disconnect',stop);
+ return {call,close:stop,inspect:()=>({pending:pending.size,active,connected:!stopped&&endpoint.connected})};
+}
+module.exports={createControllerPeer};
