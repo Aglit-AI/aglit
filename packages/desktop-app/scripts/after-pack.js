@@ -246,6 +246,7 @@ module.exports = async function afterPack(context) {
     if (context.arch === 1 && (process.env.AGLIT_BUNDLE_RUNTIME_TOOLS || '').trim() !== '0') assertWindowsClaudePair(path.join(unpackedRoot, 'node_modules'));
     const runtimeNode = path.join(unpackedRoot, 'dist-electron', 'runtime', 'node.exe');
     const cloudflared = path.join(unpackedRoot, 'node_modules', 'cloudflared', 'bin', 'cloudflared.exe');
+    if (context.arch === 1) require('./utils/windows-cloudflared-package.cjs').assertWindowsCloudflared(path.join(unpackedRoot, 'node_modules'));
     const sqlite = path.join(unpackedRoot, 'node_modules', 'better-sqlite3');
     for (const filename of [runtimeNode, cloudflared]) {
       if (!fs.existsSync(filename) || !fs.statSync(filename).isFile()) {
