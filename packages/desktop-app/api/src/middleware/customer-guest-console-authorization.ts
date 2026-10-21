@@ -374,6 +374,7 @@ export async function admitCustomerGuestConsole(req:Request,res:Response,operati
       const bound=isDecisionRequest?decisionScopes.get(id):undefined;
       if(pending){
         if(pending.agentId!==receipt.agentId||typeof pending.sessionId!=='string'||typeof pending.requestedAt!=='string')throw Error('Original pending approval required');
+        if(!bound&&pending.status!=='pending')throw Error('Original pending approval required');
         if(bound&&(bound.sessionId!==pending.sessionId||bound.requestedAt!==pending.requestedAt))throw Error('Original approval changed');
       }else if(!bound)throw Error('Original pending approval required');
       const sessionId=pending?.sessionId??bound!.sessionId;
