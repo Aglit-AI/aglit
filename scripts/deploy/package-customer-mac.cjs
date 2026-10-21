@@ -229,12 +229,14 @@ async function packageCustomerMac(options) {
       ],
       600000,
     );
+    const keychain = require('./macos-signing-keychain.cjs').prepareManagedMacSigningKeychain();
     command(
       "codesign",
-      ["--sign", options.identity, "--timestamp", dmg],
+      ["--sign", options.identity, ...(keychain ? ["--keychain", keychain] : []), "--timestamp", dmg],
       120000,
     );
     command("codesign", ["--verify", "--strict", dmg]);
+    require('./macos-signing-keychain.cjs').prepareManagedMacSigningKeychain();
     command(
       "xcrun",
       [
