@@ -19,7 +19,7 @@ export function renderStandaloneSignIn(c: Context, title: 'Pipelines' | 'Teams' 
   };
   // Reuse the registered Google callback and validated management session handoff.
   // The destination is fixed application code, never a caller-supplied redirect.
-  const googleSignIn = new URL('https://aglit.ai/');
+  const googleSignIn = new URL('https://console.aglit.ai/');
   googleSignIn.search = new URLSearchParams({login:'1',provider:'google',redirectTo:title==='Pipelines'?'https://pipelines.aglit.ai/pipeline':'https://teams.aglit.ai/'}).toString();
   return c.html(managementSignInDocument(nonce,{title,returnPath:target.pathname+target.search, favicon: title === 'Pipelines' ? 'pipelines' : 'teams',
     ...(title==='Sites'?{}:{googleSignInUrl:googleSignIn.href}),requestCodePath:route('/auth/email/request-code'),verifyCodePath:route('/auth/email/verify-code')}),200);
