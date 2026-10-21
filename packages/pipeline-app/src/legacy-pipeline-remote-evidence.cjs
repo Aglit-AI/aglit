@@ -84,9 +84,9 @@ function createLegacyPipelineRemoteEvidenceReader(){
     const current=parsePipelineCurrent(JSON.parse(text));if(current.runnerId!==runnerId||current.targetId!==target.id)throw Error('Current evidence target differs');
     select(target,current.runId);currents.set(current.runId,current);reference(target,{kind:'canonical-current',key,available:true,sha256:hash(text),record:current});
    }
-   const prefix='pipeline-run-index:'+runnerId+':'+target.id+':';let cursor=historyPage?.cursor;
+   const prefix='pipeline-run-index:'+runnerId+':'+target.id+':';let cursor=historyPage?.cursor;const startCursor=cursor??null;
    do{
-    if(indexCount>=1000){reference(target,{kind:'canonical-history',prefix,complete:false,...(cursor?{cursor}:{}),reason:'Bounded history limit reached'});break;}
+    if(indexCount>=1000){reference(target,{kind:'canonical-history',prefix,startCursor,complete:false,...(cursor?{cursor}:{}),reason:'Bounded history limit reached'});break;}
     const query=new URLSearchParams({prefix,limit:String(Math.min(historyPage?.limit||100,1000-indexCount)),...(cursor?{cursor}:{})});
     const raw=await io.get('/keys?'+query.toString(),1024*1024),page=JSON.parse(raw);
     if(page.success!==true||!Array.isArray(page.result)||page.result.length>100||typeof page.result_info?.cursor!=='string')throw Error('Canonical history listing unavailable');
@@ -99,18 +99,19 @@ function createLegacyPipelineRemoteEvidenceReader(){
      const expected=prefix+String(9999999999999-Date.parse(index.createdAt)).padStart(13,'0')+':'+index.runId;
      if(index.pipelineId!==runnerId+':'+target.id||row.name!==expected)throw Error('History index binding differs');
      select(target,index.runId);indexes.set(index.runId,index);
+     reference(target,{kind:'canonical-history-index',key:row.name,available:true,sha256:hash(rawIndex),record:index});
     }
     const next=page.result_info.cursor;
-    if(!next){reference(target,{kind:'canonical-history',prefix,complete:true,listed:indexCount});break;}
+    if(!next){reference(target,{kind:'canonical-history',prefix,startCursor,complete:true,listed:indexCount});break;}
     if(next===cursor)throw Error('Canonical history cursor failed to advance');cursor=next;
-    if(historyPage){reference(target,{kind:'canonical-history',prefix,complete:false,cursor,listed:indexCount,reason:'Additional bounded history page remains'});break;}
+    if(historyPage){reference(target,{kind:'canonical-history',prefix,startCursor,complete:false,cursor,listed:indexCount,reason:'Additional bounded history page remains'});break;}
    }while(true);
   }
   let logCount=0;
   const packets=await mapFour([...selected],async([id,target])=>{
    const references=[],reference=body=>references.push({packagePath:target.package,targetId:target.id,...body});
    const key=pipelineRunKey(id),text=await io.read(key);
-   if(text===null){reference({kind:'canonical-run',key,runId:id,available:false});return {references,logs:[]};}
+   if(text===null){reference({kind:'canonical-run',key,runId:id,available:false,...(indexes.has(id)?{index: indexes.get(id)}:{})});return {references,logs:[]};}
    const packet=parsePipelineRunPacket(text),run=packet.execution.run,index=indexes.get(id),current=currents.get(id);
    if(packet.runnerId!==runnerId||packet.targetId!==target.id||run.id!==id||index&&(run.sourceCommit!==index.sourceCommit||run.createdAt!==index.createdAt)||current&&(run.createdAt!==current.createdAt||packet.updatedAt!==current.updatedAt))throw Error('Canonical run source binding differs');
    if(packet.execution.attemptsTruncated)reference({kind:'canonical-run',key,runId:id,available:true,sha256:hash(text),attemptsComplete:false});
@@ -127,7 +128,7 @@ function createLegacyPipelineRemoteEvidenceReader(){
    return {packet,references,logs:observations.flatMap(value=>value.log?[value.log]:[])};
   });
   for(const value of packets){if(value.packet)runs.push(value.packet);logs.push(...value.logs);archiveReferences.push(...value.references);}
-  if(archiveReferences.length>1000)throw Error('Remote evidence provenance bound exceeded');
+  if(archiveReferences.length>8000)throw Error('Remote evidence provenance bound exceeded');
   return {gates,runs,logs,archiveReferences};
  }
  async function readLog(selector,configuration){

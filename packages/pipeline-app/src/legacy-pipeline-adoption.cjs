@@ -20,7 +20,7 @@ function buildLegacyPipelineAdoptionPlan({snapshot,pipelines,repository,remoteEv
  if (!Array.isArray(pipelines) || pipelines.length < 1 || pipelines.length > 32 || !remoteEvidence || !Array.isArray(remoteEvidence.gates)) throw Error('Bounded explicit native adoption inputs required');
  for (const key of Object.keys(remoteEvidence)) if (!['gates','runs','logs','archiveReferences'].includes(key)) throw Error('Unknown remote evidence field');
  const runs = remoteEvidence.runs || [], logs = remoteEvidence.logs || [], archives = remoteEvidence.archiveReferences || [];
- if (remoteEvidence.gates.length > 512 || runs.length > 1000 || logs.length > 4096 || archives.length > 1000 || Buffer.byteLength(JSON.stringify({snapshot,remoteEvidence,pipelines})) > 64*1024*1024) throw Error('Adoption evidence limit exceeded');
+ if (remoteEvidence.gates.length > 512 || runs.length > 1000 || logs.length > 4096 || archives.length > 8000 || Buffer.byteLength(JSON.stringify({snapshot,remoteEvidence,pipelines})) > 64*1024*1024) throw Error('Adoption evidence limit exceeded');
  const blockers = copy(snapshot.blockers), targetBindings = new Map(), ids = new Set();
  const packets = new Map(), logPackets = new Map(), remoteGateEvidence = [], gateByKey = new Map();
  function packet(value, provenance) {
@@ -150,7 +150,7 @@ function buildLegacyPipelineAdoptionPlan({snapshot,pipelines,repository,remoteEv
   }
   for (const file of snapshot.files) if (file.value?.package === pipeline.packagePath) output.archiveReferences.push({kind:'native-private-state',path:file.path,sha256:file.sha256,bytes:file.bytes,provenance:file.provenance});
   for (const reference of archives) if (reference.packagePath === pipeline.packagePath) output.archiveReferences.push(copy(reference));
-  if (output.runs.length > 1000 || output.archiveReferences.length > 2000) throw Error('Pipeline adoption history limit exceeded');
+  if (output.runs.length > 1000 || output.archiveReferences.length > 8000) throw Error('Pipeline adoption history limit exceeded');
  }
  const result = {version:1,runnerId,sourceDeviceId:runnerId==='agle'?'6274c588cc041450':'ecc0ab8810cb1ebf',historyArchiveComplete:false,historyArchiveHold:'Incremental archive completeness and visibility require verification before legacy deletion',snapshotSha256,repositoryId:repository.id,remoteEvidenceSha256:hash(remoteEvidence),remoteGateEvidence,verifiedLogs:[...logPackets.values()].map(log => ({sha256:hash(log),packet:copy(log)})),pipelines:prepared,blockers};
  result.ready = blockers.length === 0 && prepared.every(pipeline => pipeline.blockers.length === 0);
