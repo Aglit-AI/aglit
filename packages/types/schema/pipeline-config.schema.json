@@ -55,48 +55,69 @@
   },
   "$defs": {
     "workflow": {
-      "type": "object",
-      "additionalProperties": false,
-      "required": [
-        "id"
-      ],
-      "properties": {
-        "id": {
-          "type": "string",
-          "pattern": "^[a-z0-9][a-z0-9-]{0,63}$"
-        },
-        "name": {
-          "type": "string",
-          "minLength": 1,
-          "maxLength": 160
-        },
-        "command": {
-          "type": "string",
-          "pattern": "^[a-z0-9][a-z0-9:-]{0,127}$"
-        },
-        "agent": {
-          "type": "string",
-          "minLength": 1,
-          "maxLength": 16000
-        },
-        "retry": {
-          "enum": [
-            "manual",
-            "automatic"
-          ],
-          "default": "manual"
-        }
-      },
       "oneOf": [
         {
+          "type": "object",
+          "additionalProperties": false,
           "required": [
+            "id",
             "command"
-          ]
+          ],
+          "properties": {
+            "id": {
+              "type": "string",
+              "pattern": "^[a-z0-9][a-z0-9-]{0,63}$"
+            },
+            "name": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 160
+            },
+            "command": {
+              "type": "string",
+              "pattern": "^[a-z0-9][a-z0-9:-]{0,127}$"
+            },
+            "agent": false,
+            "retry": {
+              "enum": [
+                "manual",
+                "automatic"
+              ],
+              "default": "manual"
+            }
+          }
         },
         {
+          "type": "object",
+          "additionalProperties": false,
           "required": [
+            "id",
             "agent"
-          ]
+          ],
+          "properties": {
+            "id": {
+              "type": "string",
+              "pattern": "^[a-z0-9][a-z0-9-]{0,63}$"
+            },
+            "name": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 160
+            },
+            "command": false,
+            "agent": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 16000
+            },
+            "retry": {
+              "enum": [
+                "manual",
+                "automatic"
+              ],
+              "default": "manual"
+            }
+          }
         }
       ]
     },
