@@ -9439,7 +9439,8 @@ export class AgentManagementService {
       // Approval already created the original execution receipt. Keep its path
       // and decision metadata when transitioning to execution; a second file
       // makes exact-ID result readers ambiguous and can strand the waiting agent.
-      const originalPath = this.toolExecutionFileMap.get(options.toolExecutionId) ??
+      const mappedPath = this.toolExecutionFileMap.get(options.toolExecutionId);
+      const originalPath = (mappedPath && path.dirname(mappedPath) === toolUseDir ? mappedPath : null) ??
         await this.findExistingToolExecutionFilePath(sessionPath, options.toolExecutionId);
       const originalRecord = originalPath
         ? JSON.parse(await fs.promises.readFile(originalPath, 'utf8'))
@@ -9573,7 +9574,7 @@ export class AgentManagementService {
 
       if (options?.toolExecutionId) {
         const existingPath = this.toolExecutionFileMap.get(options.toolExecutionId);
-        if (existingPath) {
+        if (existingPath && path.dirname(existingPath) === toolUseDir) {
           try {
             // Check if file exists and read it in one async call
             const existingRaw = await fs.promises.readFile(existingPath, 'utf-8');
@@ -9843,7 +9844,7 @@ export class AgentManagementService {
       const toolUseDir = path.join(sessionPath, 'tool-use');
       const entries = await fs.promises.readdir(toolUseDir);
       const matches = entries
-        .filter(fileName => fileName.endsWith('.json') && fileName.includes(`_${toolExecutionId}`))
+        .filter(fileName => fileName.endsWith(`_${toolExecutionId}.json`))
         .sort();
       if (matches.length === 0) {
         return null;
