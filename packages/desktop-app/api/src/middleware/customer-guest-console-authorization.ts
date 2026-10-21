@@ -285,6 +285,11 @@ export async function admitCustomerGuestConsole(req:Request,res:Response,operati
   if(operationId==='activeChatsStream' && req.query.tasksOnly!==undefined)throw Error('Task stream requires separate canonical task scope');
   if(['listChats','providerStreamPublic'].includes(operationId) && !sources.some(source=>source.agentId===receipt.agentId))throw Error('Configured guest agent required');
   if(operationId==='initSession' && !sources.some(source=>source.agentId===receipt.agentId))throw Error('Configured guest agent required');
+  // Request-local binding established only from an admitted original pending
+  // record. Consuming that business record does not revoke this request's scope.
+  // A new request has no binding and must still find the original pending record.
+  const decisionScopes=new Map<string,{sessionId:string;requestedAt:string}>();
+  const isDecisionRequest=operationId==='approveToolPublic'||operationId==='rejectToolPublic';
   const check=async()=>{
     if(!hasValidLocalSdkHttpAuthorization(req.headers)||getLocalSessionDeviceId()!==deviceId)throw Error('Guest SDK custody changed');
     if(fs.realpathSync(storage.userDataPath)!==storageRoot||harnessPaths.some(binding=>!binding.allowed.includes(fs.realpathSync(binding.value))))throw Error('Harness session path custody changed');
@@ -366,9 +371,16 @@ export async function admitCustomerGuestConsole(req:Request,res:Response,operati
         await service.rehydratePendingApprovalsForSession(sessionId,receipt.agentId);
       }
       const pending=service.getPendingApproval(id);
-      if(!pending||pending.agentId!==receipt.agentId||typeof pending.sessionId!=='string')throw Error('Original pending approval required');
-      assertCanonicalChatScope({userDataPath:storage.userDataPath,sessionId:pending.sessionId,authorizedAgentId:receipt.agentId,requirePersistedScope:true,authorizedDeviceId:deviceId});
-      if(sessions.size && !sessions.has(pending.sessionId))throw Error('Original approval chat required');
+      const bound=isDecisionRequest?decisionScopes.get(id):undefined;
+      if(pending){
+        if(pending.agentId!==receipt.agentId||typeof pending.sessionId!=='string'||typeof pending.requestedAt!=='string')throw Error('Original pending approval required');
+        if(!bound&&pending.status!=='pending')throw Error('Original pending approval required');
+        if(bound&&(bound.sessionId!==pending.sessionId||bound.requestedAt!==pending.requestedAt))throw Error('Original approval changed');
+      }else if(!bound)throw Error('Original pending approval required');
+      const sessionId=pending?.sessionId??bound!.sessionId;
+      assertCanonicalChatScope({userDataPath:storage.userDataPath,sessionId,authorizedAgentId:receipt.agentId,requirePersistedScope:true,authorizedDeviceId:deviceId});
+      if(sessions.size && !sessions.has(sessionId))throw Error('Original approval chat required');
+      if(isDecisionRequest&&pending&&!bound)decisionScopes.set(id,{sessionId,requestedAt:pending.requestedAt});
     }
     if(selectedRtcId!==undefined){
       if(typeof selectedRtcId!=='string'||!params.sessionId)throw Error('Original signaling session required');
