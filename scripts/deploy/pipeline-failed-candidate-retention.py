@@ -452,7 +452,7 @@ def bootstrap_historical_pnpm_files(source):
             for suffix, digest in ((".jsonl", header), (".published", hashlib.sha256(b"").hexdigest()))}
 
 
-def manual_pnpm_task_state(source, manager):
+def manual_pnpm_task_state(source, manager, closed_capture_at=None):
     relative = ".pnpm-task-run-state-v1"
     root = source / "node_modules" / relative
     if not os.path.lexists(root):
@@ -464,11 +464,27 @@ def manual_pnpm_task_state(source, manager):
     names = sorted(p.name for p in root.iterdir())
     require(2 <= len(names) <= 66 and "latest.json" in names, "manual-unknown-pnpm-task-state")
     historical = bootstrap_historical_pnpm_files(source)
+    interrupted, interrupted_headers = {}, {}
+    if closed_capture_at is not None:
+        require(manager == 'pnpm@12.6.0', 'capture-unknown-pnpm-task-producer')
+        for name in names:
+            match = re.fullmatch(r'([a-f0-9]{64})\.([A-Za-z0-9_-]{1,128})\.jsonl', name)
+            if match:
+                stem = name[:-6]
+                require(stem+'.published' in names and stem+'.finished' not in names,
+                        'capture-interrupted-task-pair-required')
+                raw, control = capture_pnpm_control(root/name, closed_capture_at, 1024)
+                header = json.loads(raw)
+                require(raw == (json.dumps({'version':1,'invocation':match[1],'run':match[2]},separators=(',',':'))+'\n').encode(),
+                        'capture-original-interrupted-task-header-required')
+                interrupted_headers[stem] = header
+                interrupted[name] = control['sha256']; interrupted[stem+'.published'] = hashlib.sha256(b'').hexdigest()
+        require(len(interrupted) <= 2, 'capture-unknown-interrupted-task-history')
     require(set(historical) <= set(names), "manual-original-bootstrap-task-history-required")
     latest_stamp = (root / "latest.json").lstat()
     metadata, latest = {}, None
     for name in names:
-        require(name == "latest.json" or name in historical
+        require(name == "latest.json" or name in historical or name in interrupted
                 or re.fullmatch(r"[a-f0-9]{64}\.[A-Za-z0-9_-]{1,128}\.finished", name),
                 "manual-unknown-pnpm-task-entry")
         path = root / name
@@ -476,6 +492,7 @@ def manual_pnpm_task_state(source, manager):
         require(stat.S_ISREG(st.st_mode) and not path.is_symlink() and st.st_nlink == 1
                 and st.st_uid == os.getuid() and not st.st_mode & 0o077
                 and (0 < st.st_size <= 1024 if name == "latest.json"
+                     else 0 < st.st_size <= 1024 if name in interrupted and name.endswith(".jsonl")
                      else st.st_size == 123 if name in historical and name.endswith(".jsonl")
                      else st.st_size == 0),
                 "manual-pnpm-task-record-protected")
@@ -484,6 +501,11 @@ def manual_pnpm_task_state(source, manager):
         require((st.st_dev, st.st_ino, st.st_size, st.st_mtime_ns, st.st_ctime_ns)
                 == (after.st_dev, after.st_ino, after.st_size, after.st_mtime_ns, after.st_ctime_ns),
                 "manual-pnpm-task-record-changed")
+        if closed_capture_at is not None:
+            require(st.st_mtime_ns <= closed_capture_at*1000000 and st.st_ctime_ns <= closed_capture_at*1000000,
+                    'capture-task-state-changed-after-original-closure')
+        if name in interrupted:
+            require(hashlib.sha256(raw).hexdigest() == interrupted[name], 'capture-interrupted-task-state-changed')
         if name in historical:
             require(hashlib.sha256(raw).hexdigest() == historical[name]
                     and st.st_mtime_ns < latest_stamp.st_mtime_ns,
@@ -501,8 +523,15 @@ def manual_pnpm_task_state(source, manager):
             and type(latest["version"]) is int and latest["version"] == 1
             and isinstance(latest["invocation"], str) and re.fullmatch(r"[a-f0-9]{64}", latest["invocation"])
             and isinstance(latest["run"], str) and re.fullmatch(r"[A-Za-z0-9_-]{1,128}", latest["run"])
-            and latest["invocation"] + "." + latest["run"] + ".finished" in names,
+            and (latest["invocation"] + "." + latest["run"] + ".finished" in names
+                 or closed_capture_at is not None and latest["invocation"] + "." + latest["run"] + ".jsonl" in interrupted
+                 and latest["invocation"] + "." + latest["run"] + ".published" in interrupted
+                 and interrupted_headers.get(latest["invocation"] + "." + latest["run"]) == latest),
             "manual-pnpm-task-not-finished")
+    if interrupted:
+        stem = latest['invocation']+'.'+latest['run']
+        require(set(interrupted) == {stem+'.jsonl',stem+'.published'} and stem+'.finished' not in names,
+                'capture-only-original-latest-interrupted-task-admitted')
     after = root.lstat()
     require((original.st_dev, original.st_ino, original.st_mtime_ns, original.st_ctime_ns)
             == (after.st_dev, after.st_ino, after.st_mtime_ns, after.st_ctime_ns)
@@ -630,8 +659,156 @@ def recheck_manual_native_sharing_target(selection, source, sha, target):
             == expected, "manual-native-sharing-custody-changed-before-retirement")
 
 
-def manual_inspect(repo, state, source, sha, source_identity=manual_source_identity, closed_at=None):
+def closed_capture_pnpm_contract(source, sha, closed_at, authority):
+    # This only selects PNPM grammar. The caller still owns the original
+    # journal/native/lease/current/donor admission and every destructive gate.
+    require(isinstance(authority, dict)
+            and authority.get('kind') == 'aglit-package-cd-capture-dependency-authority-v1'
+            and authority.get('version') == 1 and authority.get('sourceRoot') == str(source)
+            and authority.get('sourceCommit') == sha and authority.get('closedAt') == closed_at
+            and authority.get('targetId') in ('public-api', 'desktop-mac', 'web-app')
+            and isinstance(authority.get('requestId'), str)
+            and re.fullmatch(r'[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}', authority['requestId'])
+            and source == Path.home()/'.aglit-ai/package-cd/state/build-attempts'/authority['targetId']/authority['requestId']/'source'
+            and type(closed_at) is int and 0 < closed_at <= int(time.time()*1000),
+            'capture-original-closed-pnpm-grammar-contract-required')
+    return {'sourceRoot': str(source), 'sourceCommit': sha, 'closedAt': closed_at}
+
+
+def capture_pnpm_control(path, closed_at, maximum=1024**2):
+    path = Path(path); initial = path.lstat()
+    require(path.resolve() == path and stat.S_ISREG(initial.st_mode)
+            and initial.st_uid == os.getuid() and initial.st_nlink == 1
+            and not initial.st_mode & 0o022 and not initial.st_flags
+            and 0 < initial.st_size <= maximum
+            and initial.st_mtime_ns <= closed_at*1000000 and initial.st_ctime_ns <= closed_at*1000000,
+            'capture-original-pnpm-control-protected')
+    fd = os.open(path, os.O_RDONLY|os.O_NOFOLLOW|os.O_NONBLOCK)
+    try:
+        before = os.fstat(fd); raw = b''
+        while len(raw) < before.st_size:
+            piece = os.read(fd, min(65536, before.st_size-len(raw)))
+            require(piece, 'capture-pnpm-control-short-read'); raw += piece
+        identity = lambda s: [s.st_dev, s.st_ino, s.st_mode, s.st_uid, s.st_gid,
+                              s.st_nlink, s.st_size, s.st_mtime_ns, s.st_ctime_ns]
+        require(identity(initial) == identity(before) == identity(os.fstat(fd)) == identity(path.lstat()),
+                'capture-original-pnpm-control-changed')
+        return raw, {'path':str(path), 'native':identity(before),
+                     'sha256':hashlib.sha256(raw).hexdigest()}
+    finally: os.close(fd)
+
+
+def capture_ignored_workspace(entry, source, sha, projects, closed_at, locations=None):
+    # Admit a renamed package only against an original producer input, never
+    # by the .ignored_ spelling alone. Workspace copies match committed bytes;
+    # registry copies match the exact package/version in hoistedLocations.
+    if not entry.name.startswith('.ignored_'): return None
+    name = entry.name[len('.ignored_'):]
+    require(re.fullmatch(r'[a-z0-9][a-z0-9._-]{0,127}', name), 'capture-unknown-ignored-package-name')
+    expected = entry.parent.name+'/'+name if entry.parent.name.startswith('@') else name
+    directory(entry); before = entry.lstat()
+    require(before.st_uid == os.getuid() and not before.st_mode & 0o022 and not before.st_flags
+            and before.st_mtime_ns <= closed_at*1000000 and before.st_ctime_ns <= closed_at*1000000,
+            'capture-ignored-package-directory-protected')
+    raw, manifest = capture_pnpm_control(entry/'package.json', closed_at)
+    package = json.loads(raw)
+    require(package.get('name') == expected and isinstance(package.get('version'),str),
+            'capture-ignored-package-manifest-identity-required')
+    matches = [p for p, value in projects.items() if value == expected and p != source]
+    if matches:
+        require(len(matches) == 1 and matches[0].parent == source/'packages',
+                'capture-ignored-package-is-not-original-workspace')
+        project = matches[0]; current, producer = capture_pnpm_control(project/'package.json', closed_at)
+        frozen = guards.git(source, 'show', sha+':'+str((project/'package.json').relative_to(source)), timeout=10).stdout.encode()
+        require(raw == current == frozen, 'capture-ignored-package-manifest-is-not-original-committed-workspace')
+        binding = {'kind':'committed-workspace-package', 'logicalDirectory':str(project),
+                   'resolvedDirectory':str(project), 'native':sharing_stamp(project.lstat()),
+                   'link':None, 'manifest':producer}
+    else:
+        key = expected+'@'+package['version']; candidates = (locations or {}).get(key)
+        require(isinstance(candidates,list) and 0 < len(candidates) <= 128,
+                'capture-ignored-package-not-in-original-pnpm-locations')
+        binding = None
+        for relative in candidates:
+            require(isinstance(relative,str) and not Path(relative).is_absolute()
+                    and '..' not in Path(relative).parts, 'capture-ignored-producer-location-escape')
+            logical = source/relative
+            require(logical != entry and 'node_modules' in logical.relative_to(source).parts,
+                    'capture-ignored-producer-location-required')
+            try: original = logical.lstat()
+            except FileNotFoundError: continue
+            require(stat.S_ISDIR(original.st_mode) or stat.S_ISLNK(original.st_mode),
+                    'capture-ignored-producer-directory-protected')
+            link = os.readlink(logical) if logical.is_symlink() else None
+            resolved = logical.resolve(strict=True)
+            require(source in resolved.parents, 'capture-ignored-producer-alias-outside-source')
+            current, producer = capture_pnpm_control(resolved/'package.json', closed_at)
+            require(sharing_stamp(logical.lstat()) == sharing_stamp(original)
+                    and (os.readlink(logical) if logical.is_symlink() else None) == link,
+                    'capture-ignored-producer-route-changed')
+            if current == raw:
+                binding = {'kind':'pnpm-hoisted-package','packageId':key,
+                           'logicalDirectory':str(logical),'resolvedDirectory':str(resolved),
+                           'native':sharing_stamp(original),'link':link,'manifest':producer}
+                break
+        require(binding is not None, 'capture-ignored-package-not-identical-to-declared-producer-input')
+    require(sharing_stamp(entry.lstat()) == sharing_stamp(before), 'capture-ignored-package-directory-changed')
+    return {'path':str(entry),'native':sharing_stamp(before),'packageName':expected,
+            'manifest':manifest,'producer':binding}
+
+
+def recheck_capture_pnpm_entries(selection, source, target, retired_roots=(), retired_parent_controls=()):
+    original = selection.get('closedCapturePnpm')
+    if original is None: return
+    require(isinstance(original,dict) and set(original) == {'sourceRoot','sourceCommit','closedAt','ignoredWorkspacePackages'}
+            and original['sourceRoot'] == str(source), 'capture-original-pnpm-selection-required')
+    root = Path(target['path']); planned = [Path(t['path']) for t in selection['targets']]
+    # Only this native run supplies roots AFTER durable remove-complete and
+    # held-original-inode emptiness. A replacement or unexplained absence fails.
+    require(all(Path(p) in planned and not os.path.lexists(p) for p in retired_roots),
+            'capture-original-retired-producer-root-replaced')
+    for item in original['ignoredWorkspacePackages']:
+        entry = Path(item['path'])
+        if root not in entry.parents: continue
+        directory(entry)
+        require(sharing_stamp(entry.lstat()) == item['native'], 'capture-ignored-package-changed-before-claim')
+        _, control = capture_pnpm_control(Path(item['manifest']['path']), original['closedAt'])
+        require(control == item['manifest'], 'capture-ignored-manifest-changed-before-claim')
+        producer = item['producer']; logical = Path(producer['logicalDirectory'])
+        expected_parent = producer['native']
+        for parent in retired_parent_controls:
+            require(isinstance(parent,dict) and set(parent) == {'root','path','original','native'}
+                    and parent['root'] in retired_roots and Path(parent['root']) in planned
+                    and Path(parent['path']) == Path(parent['root']).parent,
+                    'capture-original-retired-parent-control-required')
+            if str(logical) == parent['path']:
+                require(parent['original'] == producer['native']
+                        and all(parent['native'][k] == producer['native'][k] for k in ('dev','ino')),
+                        'capture-original-producer-parent-identity-changed')
+                expected_parent = parent['native']
+        if not any(Path(p) in logical.parents for p in retired_roots):
+            require(sharing_stamp(logical.lstat()) == expected_parent
+                    and (os.readlink(logical) if logical.is_symlink() else None) == producer['link']
+                    and str(logical.resolve(strict=True)) == producer['resolvedDirectory'],
+                    'capture-ignored-producer-route-changed-before-claim')
+            _, control = capture_pnpm_control(Path(producer['manifest']['path']), original['closedAt'])
+            require(control == producer['manifest'], 'capture-ignored-producer-manifest-changed-before-claim')
+    if root == source/'node_modules':
+        for name in ('.modules.yaml','.pnpm-workspace-state-v1.json'):
+            raw, control = capture_pnpm_control(root/name, original['closedAt'], 4*1024**2)
+            expected = selection['metadata'][name]; native = control['native']
+            require(control['sha256'] == expected['sha256'] and [native[i] for i in (0,1,7,8)]
+                    == [expected[k] for k in ('dev','ino','mtimeNs','ctimeNs')],
+                    'capture-original-pnpm-metadata-changed-before-claim')
+            if name == '.modules.yaml': modules = json.loads(raw)
+        fresh = manual_pnpm_task_state(source, modules['packageManager'], original['closedAt'])
+        expected = {k:v for k,v in selection['metadata'].items() if k.startswith('.pnpm-task-run-state-v1')}
+        require(fresh == expected, 'capture-original-task-state-changed-before-claim')
+
+
+def manual_inspect(repo, state, source, sha, source_identity=manual_source_identity, closed_at=None, closed_capture=None):
     branch = source_identity(repo, source, sha)
+    capture = closed_capture_pnpm_contract(source, sha, closed_at, closed_capture) if closed_capture is not None else None
     snapshot = dependency_snapshot(source, sha, closed_at if closed_at is not None else int(time.time() * 1000))
     modules = json.loads((source / "node_modules/.modules.yaml").read_text())
     if source == BOOTSTRAP_SOURCE:
@@ -653,11 +830,12 @@ def manual_inspect(repo, state, source, sha, source_identity=manual_source_ident
             "manual-pnpm-producer-or-layout-changed")
     native_state = manual_native_sharing_state(source, sha, snapshot["targets"],
                                                snapshot["metadata"][".modules.yaml"]["sha256"])
-    task_state = manual_pnpm_task_state(source, modules["packageManager"])
+    task_state = manual_pnpm_task_state(source, modules["packageManager"], closed_at if capture else None)
     snapshot["metadata"].update(task_state)
     projects = json.loads((source / "node_modules/.pnpm-workspace-state-v1.json").read_text())["projects"]
     workspace_projects = {Path(project): identity["name"] for project, identity in projects.items()}
     sparse_workspace_links = []
+    ignored_workspace_packages = []
 
     def original_workspace_link(entry):
         if not entry.is_symlink():
@@ -708,6 +886,12 @@ def manual_inspect(repo, state, source, sha, source_identity=manual_source_ident
                                            "ctimeNs": st.st_ctime_ns,
                                            "packageSha256": hashlib.sha256(frozen.stdout.encode()).hexdigest()})
             return True
+    def original_capture_backup(entry):
+        if not capture or not entry.name.startswith('.ignored_'): return False
+        row = capture_ignored_workspace(entry, source, sha, workspace_projects, closed_at, locations)
+        require(row is not None, 'capture-original-workspace-backup-required')
+        require(len(ignored_workspace_packages) < 128, 'capture-ignored-package-inventory-bound')
+        ignored_workspace_packages.append(row); return True
     # Only top-level entries named by the original pnpm producer are disposable.
     # Unknown additions defer the entire exact plan; scoped packages are checked too.
     for target in snapshot["targets"]:
@@ -731,15 +915,16 @@ def manual_inspect(repo, state, source, sha, source_identity=manual_source_ident
         for child in root.iterdir():
             if child.name.startswith("@") and child.is_dir() and not child.is_symlink():
                 members = list(child.iterdir())
-                require(members and all(child.name + "/" + member.name in known or original_workspace_link(member)
+                require(members and all(child.name + "/" + member.name in known or original_workspace_link(member) or original_capture_backup(member)
                                         for member in members),
                         "manual-unknown-scoped-dependency-entry")
             else:
-                require(child.name in fixed or child.name in known or original_workspace_link(child),
+                require(child.name in fixed or child.name in known or original_workspace_link(child) or original_capture_backup(child),
                         "manual-unknown-dependency-entry")
     return {"path": str(source), "head": sha, "branch": branch, **snapshot,
             "sparseWorkspaceLinks": sorted(sparse_workspace_links, key=lambda row: row["path"]),
-            **({"nativeSharingState": native_state} if native_state else {})}
+            **({"nativeSharingState": native_state} if native_state else {}),
+            **({"closedCapturePnpm":{**capture,"ignoredWorkspacePackages":sorted(ignored_workspace_packages,key=lambda row:row["path"])}} if capture else {})}
 
 
 def private_manual_record(path):

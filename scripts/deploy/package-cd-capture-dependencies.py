@@ -67,6 +67,33 @@ def sync(directory):
     try: os.fsync(fd)
     finally: os.close(fd)
 
+def retirement_order(selection, source):
+    # Keep install provenance until every package has finished. Backups can
+    # depend on a different package's hoisted manifest, so consumers go first.
+    targets = {t['path']: t for t in selection['targets']}
+    root = str(source/'node_modules')
+    need(root in targets, 'capture-original-root-provenance-required')
+    edges = {p: set() for p in targets}
+    for p in targets:
+        if p != root: edges[p].add(root)
+    for item in selection.get('closedCapturePnpm', {}).get('ignoredWorkspacePackages', []):
+        consumers = [p for p in targets if Path(p) in Path(item['path']).parents]
+        need(len(consumers) == 1, 'capture-backup-consumer-root-required')
+        for key in ('logicalDirectory', 'resolvedDirectory'):
+            producer = Path(item['producer'][key])
+            for p in targets:
+                if p != consumers[0] and (producer == Path(p) or Path(p) in producer.parents):
+                    edges[consumers[0]].add(p)
+    ordered = []
+    while edges:
+        incoming = set().union(*edges.values())
+        ready = sorted(set(edges)-incoming)
+        need(ready, 'capture-cyclic-producer-controls-protected')
+        p = ready[0]; ordered.append(targets[p]); del edges[p]
+        for outgoing in edges.values(): outgoing.discard(p)
+    return ordered
+
+
 class Capture:
     def __init__(self, authority_file):
         self.authority_file = Path(authority_file)
@@ -188,7 +215,7 @@ class Capture:
 
     def inspect(self):
         self.guard();core.scoped_manual_references(self.source)
-        return core.manual_inspect(self.repo,self.pipeline_state,self.source,self.value['sourceCommit'], self.source_identity, self.value['closedAt'])
+        return core.manual_inspect(self.repo,self.pipeline_state,self.source,self.value['sourceCommit'], self.source_identity, self.value['closedAt'], closed_capture=self.value)
 
     def run(self, apply=False, hook=None):
         selection = self.inspect(); capsule = self.authority_file.parent
@@ -203,19 +230,26 @@ class Capture:
                 full_write(fd,(json.dumps({'kind':kind,'at':time.time_ns(),**fields},sort_keys=True)+'\n').encode());os.fsync(fd)
             finally: os.close(fd)
             sync(capsule)
-        retired=[]
-        for index,target in enumerate(selection['targets']):
+        retired=[];retired_parent_controls=[]
+        ordered = retirement_order(selection, self.source)
+        for index,target in enumerate(ordered):
             source = Path(target['path']); claim = capsule/('dependency-'+str(index)); token = str(uuid.uuid4())
             need(not os.path.lexists(claim),'capture-unknown-claim-protected')
             print(json.dumps({'state':'ready','index':index,'path':str(source),'planSha256':plan_sha,'token':token}),flush=True)
-            need(select.select([sys.stdin],[],[],75)[0], 'capture-input-recheck-timeout')
+            need(select.select([sys.stdin],[],[],105)[0], 'capture-input-recheck-timeout')
             line = sys.stdin.buffer.readline(4097);need(len(line) <= 4096 and line.endswith(b'\n'), 'capture-bounded-commit-required')
-            need(json.loads(line) == {'index':index,'planSha256':plan_sha,'token':token}, 'capture-original-one-use-commit-required')
+            command = json.loads(line)
+            if isinstance(command, dict) and command.get('stop') is True and command == {'index':index,'planSha256':plan_sha,'token':token,'stop':True}:
+                break
+            need(command == {'index':index,'planSha256':plan_sha,'token':token}, 'capture-original-one-use-commit-required')
             self.guard();core.scoped_manual_references(self.source);core.recheck_manual_native_sharing_target(selection,self.source,self.value['sourceCommit'],target)
+            for planned in (selection['targets'] if index == 0 else [target]):
+                core.recheck_capture_pnpm_entries(selection,self.source,planned,retired,retired_parent_controls)
             parent = os.open(source.parent,os.O_RDONLY|os.O_DIRECTORY|os.O_NOFOLLOW)
             dest = os.open(capsule,os.O_RDONLY|os.O_DIRECTORY|os.O_NOFOLLOW)
             held = os.open(source.name,os.O_RDONLY|os.O_DIRECTORY|os.O_NOFOLLOW,dir_fd=parent)
             try:
+                original_parent = core.sharing_stamp(os.fstat(parent))
                 before = os.fstat(held)
                 need(before.st_dev == os.fstat(dest).st_dev and before.st_dev == target['dev']
                      and before.st_ino == target['ino'] and before.st_mtime_ns == target['mtimeNs']
@@ -239,12 +273,28 @@ class Capture:
                 os.fsync(dest);need(not os.path.lexists(claim) and os.listdir(held) == []
                                      and (os.fstat(held).st_dev,os.fstat(held).st_ino) == (before.st_dev,before.st_ino),
                                      'capture-held-original-root-entry-retirement-unconfirmed')
-                event('remove-complete',index=index,heldInode=str(before.st_ino),heldNlink=os.fstat(held).st_nlink)
-                retired.append(str(source))
+                # This own child removal changes its preserved package parent's
+                # directory times. Bind only that exact held original parent,
+                # never a general permission to accept changed producer routes.
+                self.source_identity(self.repo,self.source,self.value['sourceCommit'])
+                core.manual_source_unchanged(self.source,selection)
+                fresh_parent = os.fstat(parent)
+                need(source.parent.resolve() == source.parent
+                     and stamp(fresh_parent) == stamp(source.parent.lstat())
+                     and (fresh_parent.st_dev,fresh_parent.st_ino) == (original_parent['dev'],original_parent['ino']),
+                     'capture-original-held-parent-route-changed')
+                parent_control = {'root':str(source),'path':str(source.parent),
+                                  'original':original_parent,'native':core.sharing_stamp(fresh_parent)}
+                event('remove-complete',index=index,heldInode=str(before.st_ino),heldNlink=os.fstat(held).st_nlink,
+                      parentControl=parent_control)
+                retired.append(str(source));retired_parent_controls.append(parent_control)
             finally:
                 os.close(held);os.close(dest);os.close(parent)
         self.guard();core.manual_source_unchanged(self.source,selection)
-        result={'state':'retired','planSha256':plan_sha,'retired':retired,'sourceAndGitLockPreserved':True}
+        remaining = len(ordered)-len(retired)
+        state = 'retired' if remaining == 0 else 'partially-retired' if retired else 'deferred'
+        result={'state':state,'planSha256':plan_sha,'retired':retired,
+                'remaining':remaining,'sourceAndGitLockPreserved':True}
         save(capsule/'complete.json',result);return result
 
 def main():
