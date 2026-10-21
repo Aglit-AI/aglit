@@ -5,6 +5,7 @@ const {createHash} = require('node:crypto');
 const {compilePipelineConfig} = require('./pipeline-config.cjs');
 const {repositoryIdentity} = require('./device-pipeline-repository.cjs');
 const {parsePipelineRunPacket,parsePipelineLogPacket,parsePackageCdGate,packageCdGateKey} = require('./package-cd-report.cjs');
+const {mergeRecordedExecutions}=require('./legacy-pipeline-execution-version.cjs');
 const hash = value => createHash('sha256').update(typeof value === 'string' ? value : JSON.stringify(value)).digest('hex');
 const copy = value => JSON.parse(JSON.stringify(value));
 const sha = /^[a-f0-9]{40}$/, digest = /^[a-f0-9]{64}$/;
@@ -29,8 +30,10 @@ function buildLegacyPipelineAdoptionPlan({snapshot,pipelines,repository,remoteEv
   const parsed = parsePipelineRunPacket(typeof value === 'string' ? value : JSON.stringify(value));
   if (parsed.runnerId !== runnerId || !snapshot.targets.some(target => target.id === parsed.targetId)) throw Error('Remote run escaped original targets');
   const key = parsed.execution.run.id, existing = packets.get(key);
-  if (existing && JSON.stringify(existing.execution) !== JSON.stringify(parsed.execution)) {
-   blockers.push({kind:'execution-versions',targetId:parsed.targetId,runId:key});
+  if (existing) {
+   const selected=mergeRecordedExecutions(existing,{execution:parsed.execution,provenance});
+   if(!selected){blockers.push({kind:'execution-versions',targetId:parsed.targetId,runId:key});return;}
+   packets.set(key,{targetId:parsed.targetId,...selected});
    return;
   }
   packets.set(key,{targetId:parsed.targetId,execution:parsed.execution,provenance});
