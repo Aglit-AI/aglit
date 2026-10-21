@@ -8,6 +8,7 @@ import { createNativePipelineExecutionAdapter } from './native-pipeline-executio
 import { createLegacyPipelineRemoteEvidenceReader } from '@aglit-ai/pipeline-app/legacy-remote-evidence';
 import { revalidateNativePipelineAuthorization } from '../../middleware/native-pipeline-channel-auth';
 
+import { readOriginalAgleLaunchContextPolicy } from '@aglit-ai/pipeline-app/original-launch-context';
 import { createControllerSupervisor } from '@aglit-ai/pipeline-app/controller-supervisor';
 import { createControllerSourcePreparer } from '@aglit-ai/pipeline-app/controller-source';
 import { createAutomaticControllerAdoption, type InstalledControllerUpdater } from '@aglit-ai/pipeline-app/controller-adoption';
@@ -156,6 +157,12 @@ export function getDevicePipelineRuntime(): Service {
     options: {
     hostProtocol,
     admissionPolicy: pipeline => fence.policy(pipeline),
+    commandContext: ({ pipeline }) => {
+      if (!isOriginalRepository(pipeline.repositoryUrl)) return null;
+      const context = readOriginalAgleLaunchContextPolicy();
+      if (!context) throw new Error('Original native command context has not been certified');
+      return context;
+    },
     executionAdapter: createNativePipelineExecutionAdapter(),
     legacyLogReader: reference => evidence.readLog(reference, fence.inspect().config),
     externalAdmissionPolicy: async context => {

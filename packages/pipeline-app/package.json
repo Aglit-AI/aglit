@@ -24,7 +24,9 @@
     "src/pipeline-config.cjs",
     "src/pipeline-config.d.cts",
     "src/package-cd-report.cjs",
-    "src/package-cd-report.d.cts"
+    "src/package-cd-report.d.cts",
+    "src/original-*-launch-context.cjs",
+    "src/original-*-launch-context.d.cts"
   ],
   "scripts": {
     "build:managed-workspaces": "node scripts/workspaces.cjs build",
@@ -133,6 +135,11 @@
       "types": "./src/pipeline-controller-adoption.d.cts",
       "import": "./src/pipeline-controller-adoption.cjs",
       "require": "./src/pipeline-controller-adoption.cjs"
+    },
+    "./original-launch-context": {
+      "types": "./src/original-agle-launch-context.d.cts",
+      "import": "./src/original-agle-launch-context.cjs",
+      "require": "./src/original-agle-launch-context.cjs"
     }
   },
   "dependencies": {
