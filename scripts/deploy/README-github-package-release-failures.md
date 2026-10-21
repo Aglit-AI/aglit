@@ -34,6 +34,14 @@ custody recheck failure is distinguishable from a Python exception. Unknown
 classes become "Other"; messages, traces, filenames, paths and artifact data are
 never emitted. These records diagnose a failure and supply no inspection receipt.
 
+Official npm proof acquisition permits at most three attempts to open the same
+fixed registry request, with one- and two-second backoff, only for exact reset,
+aborted-connection or timeout exceptions (directly or as a URL error's reason).
+Every attempt consumes the existing fetch cap, and its timeout/backoff must fit
+the original deadline. HTTP, certificate, DNS, response-body, SRI and archive
+failures are not retried. A successful inventory is still cached only after its
+complete integrity and member proof; no failed bytes acquire proof or fallback.
+
 The diagnostic is best-effort and never replaces the original exception, return,
 exit failure or closed `Release check:` category. It does not authorize a retry,
 alternate credentials, uploads, promotion or any bypass of source, asset,
