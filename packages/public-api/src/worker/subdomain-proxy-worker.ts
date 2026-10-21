@@ -21,6 +21,7 @@ import { shouldLogInfo } from '../core/info-logging';
 import { buildDeterministicDeviceApiOrigin } from './remote-access/device-registry';
 import managedDevices from '../../../pipeline-app/data/managed-device-registry.json';
 import { normalizeManagedDeviceRegistry } from './managed-device-registry-types';
+import { DEVICE_HOSTED_SITES, deviceHostedSiteHost } from '../../../types/src/private-sites';
 
 // Import Cloudflare Workers types
 import type { AnalyticsEngineDataset, KVNamespace } from '@cloudflare/workers-types';
@@ -317,6 +318,25 @@ function logEvent(c: any, eventType: string, data: any) {
 
 // Create Hono app with type safety
 const app = new Hono<{ Bindings: Env; Variables: Variables }>();
+
+// Sites use this existing wildcard route, with Public API Custom Domains as
+// their origin. Preserve the real URL and encrypted bytes for its auth boundary.
+app.use('*', async (c, next) => {
+  const url = new URL(c.req.url);
+  if (url.hostname !== 'sites.aglit.ai' && !url.hostname.endsWith('.sites.aglit.ai')) {
+    return next();
+  }
+  const knownHost = url.hostname === 'sites.aglit.ai' ||
+    DEVICE_HOSTED_SITES.filter(site => deviceHostedSiteHost(site) === url.hostname).length === 1;
+  if (!knownHost || url.protocol !== 'https:' || url.port) {
+    return c.json({ error: 'Not Found' }, 404, { 'Cache-Control': 'no-store' });
+  }
+  try {
+    return await fetch(new Request(c.req.raw, { redirect: 'manual' }));
+  } catch {
+    return c.json({ error: 'Sites unavailable' }, 503, { 'Cache-Control': 'no-store' });
+  }
+});
 
 // Retired management hosts cannot fall through to wildcard device routing.
 app.use('*', async (c, next) => {
