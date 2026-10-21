@@ -2,6 +2,7 @@ import fs from 'fs';
 import path from 'path';
 import { createHash, randomUUID } from 'crypto';
 import { execFile, spawnSync } from 'child_process';
+import { MAX_DURABLE_JSON_BYTES } from './native-mcp-durable-json-limits';
 
 // Only this bounded bridge performs Windows replacement. No delete/in-place fallback.
 // All callers must already own the session mutation fence.
@@ -60,12 +61,12 @@ public static class AglitDurableReplacement {
     ValidateDirectoryChain(source);
     if (!String.IsNullOrEmpty(beforeSource)) ValidateDirectoryChain(beforeSource);
     var next = Convert.FromBase64String(payload);
-    if (next.Length > 8 * 1024 * 1024) throw new IOException("Oversize metadata");
+    if (next.Length > ${MAX_DURABLE_JSON_BYTES}) throw new IOException("Oversize metadata");
     byte[] prior = null; FileSecurity security = null;
     if (File.Exists(target)) {
       if ((File.GetAttributes(target) & FileAttributes.ReparsePoint) != 0) throw new IOException("Reparse replacement refused");
       using (var original = new FileStream(target, FileMode.Open, FileAccess.Read, FileShare.Read)) {
-        if (original.Length > 8 * 1024 * 1024) throw new IOException("Oversize prior metadata");
+        if (original.Length > ${MAX_DURABLE_JSON_BYTES}) throw new IOException("Oversize prior metadata");
         using (var memory = new MemoryStream()) { original.CopyTo(memory); prior = memory.ToArray(); }
       }
       string hash;
@@ -109,7 +110,6 @@ public static class AglitDurableReplacement {
 } catch { [Console]::Error.WriteLine($_.Exception.ToString()); exit 1 }
 `;
 
-const LIMIT = 8 * 1024 * 1024;
 const sha = (bytes: Buffer | string) => createHash('sha256').update(bytes).digest('hex');
 type Plan = { source: string; target: string; beforeSource?: string; beforeTarget?: string; nonce: string; priorHash?: string; payload?: string };
 function plan(target: string): Plan {
@@ -132,25 +132,25 @@ function plan(target: string): Plan {
 }
 function bytes(payload: string): Buffer {
   const value = Buffer.from(payload, 'utf8');
-  if (value.length > LIMIT) throw new Error('Replacement exceeds bounded metadata size');
+  if (value.length > MAX_DURABLE_JSON_BYTES) throw new Error('Replacement exceeds bounded metadata size');
   return value;
 }
 function priorSync(p: Plan): Buffer | undefined {
   let stat: fs.Stats;
   try { stat = fs.lstatSync(p.target); }
   catch (error) { if ((error as NodeJS.ErrnoException).code === 'ENOENT') return; throw error; }
-  if (!stat.isFile() || stat.isSymbolicLink() || stat.size > LIMIT) throw new Error('Unknown prior replacement evidence');
+  if (!stat.isFile() || stat.isSymbolicLink() || stat.size > MAX_DURABLE_JSON_BYTES) throw new Error('Unknown prior replacement evidence');
   const value = fs.readFileSync(p.target);
-  if (value.length > LIMIT) throw new Error('Unknown prior replacement evidence');
+  if (value.length > MAX_DURABLE_JSON_BYTES) throw new Error('Unknown prior replacement evidence');
   return value;
 }
 async function priorAsync(p: Plan): Promise<Buffer | undefined> {
   let stat: fs.Stats;
   try { stat = await fs.promises.lstat(p.target); }
   catch (error) { if ((error as NodeJS.ErrnoException).code === 'ENOENT') return; throw error; }
-  if (!stat.isFile() || stat.isSymbolicLink() || stat.size > LIMIT) throw new Error('Unknown prior replacement evidence');
+  if (!stat.isFile() || stat.isSymbolicLink() || stat.size > MAX_DURABLE_JSON_BYTES) throw new Error('Unknown prior replacement evidence');
   const value = await fs.promises.readFile(p.target);
-  if (value.length > LIMIT) throw new Error('Unknown prior replacement evidence');
+  if (value.length > MAX_DURABLE_JSON_BYTES) throw new Error('Unknown prior replacement evidence');
   return value;
 }
 function stageSync(file: string, value: Buffer): void {
