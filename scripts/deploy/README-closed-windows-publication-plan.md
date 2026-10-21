@@ -55,16 +55,18 @@ accounting; this plan changes no state, count, cap, file, ACL or reservation.
 
 ## Explicit count-only retention record
 
-After separate operator approval, the original machine can run the distinct
-resource-accounting command from a clean reviewed checkout:
+For an explicitly authorized resource-accounting action, the original machine
+can run the distinct command from a clean reviewed checkout:
 
 ```powershell
-& $nativeNode $absoluteReviewedRecordScript $exactStageId --record
+& $nativeNode $absoluteReviewedRecordScript $exactStageId --record --operation-sha256 $reviewedOperationSha256
 ```
 
 `$absoluteReviewedRecordScript` names
 `scripts/deploy/record-inactive-windows-package-publication.cjs`. This is not the
-retirement command's `--apply`. Before using the one available operation slot,
+retirement command's `--apply`. The required operation SHA-256 comes from the
+reviewed read-only plan and is matched before native effects and to the actual
+native parent arguments. Before using the one available operation slot,
 adopt the reviewed merged tooling through normal package-CD source selection and
 verify the intended latest native build has actually completed at its source and
 version. A retention record is not permission to publish an obsolete build.

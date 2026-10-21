@@ -25,7 +25,9 @@ try {
  $parentRow=Get-CimInstance Win32_Process -Filter ('ProcessId='+$r.requesterPid) -OperationTimeoutSec 5
  $tokens=[AglitPublicationRetirement]::Arguments($parentRow.CommandLine)
  $scriptLeaf=if($r.mode-ceq'inspect'){'retire-closed-package-publication.cjs'}else{'record-inactive-windows-package-publication.cjs'};$argument=if($r.mode-ceq'inspect'){'--inspect'}else{'--record'}
- Check ($tokens.Length-eq4-and($tokens[0]-ieq$r.node-or$tokens[0]-cin@('node','node.exe'))-and[IO.Path]::GetFullPath($tokens[1])-ieq(Join-Path $r.toolingRoot ('scripts\deploy\'+$scriptLeaf))-and$tokens[2]-ceq$r.stageId-and$tokens[3]-ceq$argument)
+ $length=if($r.mode-ceq'inspect'){4}else{6}
+ Check ($tokens.Length-eq$length-and($tokens[0]-ieq$r.node-or$tokens[0]-cin@('node','node.exe'))-and[IO.Path]::GetFullPath($tokens[1])-ieq(Join-Path $r.toolingRoot ('scripts\deploy\'+$scriptLeaf))-and$tokens[2]-ceq$r.stageId-and$tokens[3]-ceq$argument)
+ if($r.mode-ceq'retain-inactive'){Check ($tokens[4]-ceq'--operation-sha256'-and$tokens[5]-ceq$r.operationSha256)}
  $phase='operation';$capsule=Join-Path ([Environment]::GetFolderPath('UserProfile')) ('.aglit-ai\release-artifacts\.package-publication-staging\'+$r.stageId)
  Check ($r.operation-ieq(Join-Path $capsule 'operation.json'))
  $capsuleHeld=Hold $capsule $true $true

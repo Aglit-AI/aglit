@@ -1,5 +1,6 @@
 'use strict';
-// Observation only. This module cannot release a reservation or retire a file.
+// Read-only observation by default. The separate explicit record action appends
+// count-only retention evidence; neither route retires assets or releases bytes.
 const fs=require('node:fs'),path=require('node:path'),os=require('node:os');
 const {spawnSync}=require('node:child_process');
 const files=require('./package-receipt-files.cjs');
@@ -44,8 +45,9 @@ function remote(packageName,version){
   return{channel,repository,endpoint,status,observation:assets.length?'assets-present':'empty-at-observation',releaseId:v.id,draft:v.draft,prerelease:v.prerelease,target:v.target_commitish,assets};
  });
 }
-async function observe(id,record){
+async function observe(id,record,expectedOperationSha256){
  need(process.platform==='win32'&&process.arch==='x64'&&UUID.test(id));
+ if(record)need(typeof expectedOperationSha256==='string'&&HEX.test(expectedOperationSha256),'windows-inactive-publication-exact-operation-required');
  const revision=git(ROOT,['rev-parse','HEAD']).trim();need(COMMIT.test(revision)&&!git(ROOT,['status','--porcelain','--untracked-files=normal']).trim(),'windows-failed-publication-inspection-source-changed');
  const held=[],proofs=[];const stamp=s=>[s.dev,s.ino,s.size,s.mode,s.nlink,s.birthtimeNs,s.mtimeNs,s.ctimeNs].map(String).join(':');
  function source(file,expected){canonical(file);const before=fs.lstatSync(file,{bigint:true});need(before.isFile()&&!before.isSymbolicLink()&&before.nlink===1n&&before.size>0n&&before.size<=2097152n);const fd=fs.openSync(file,fs.constants.O_RDONLY);held.push({fd,file,stamp:stamp(before)});const bytes=fs.readFileSync(fd);need(bytes.length===Number(before.size)&&(!expected||files.hash(bytes)===expected));proofs.push({path:file,sha256:files.hash(bytes)});return bytes;}
@@ -53,6 +55,7 @@ async function observe(id,record){
  try{
   const programs={};for(const leaf of OWN){const bytes=source(path.join(__dirname,leaf));need(bytes.equals(Buffer.from(git(ROOT,['show',revision+':scripts/deploy/'+leaf]))));programs[leaf]=bytes;}
   const operation=path.join(os.homedir(),'.aglit-ai','release-artifacts','.package-publication-staging',id,'operation.json'),original=files.read(operation);need(original);
+  if(record)need(original.sha256===expectedOperationSha256,'windows-inactive-publication-operation-changed');
   const r=JSON.parse(original.bytes);need(json(r).equals(original.bytes));const names=admitRecord(r,id);
   if(record)need(retention.preseal(r),'windows-inactive-publication-source-policy-unavailable');
   const retentionFile=path.join(path.dirname(operation),retention.LEAF);
@@ -83,5 +86,5 @@ async function observe(id,record){
   return{kind:'aglit-windows-failed-publication-plan-v1',stageId:id,observedAt:new Date().toISOString(),inspectionSource:revision,originalSource:r.sourceRevision,currentProducerSource:{before:sourceHeadBefore,after:sourceHeadAfter},originalOperationSha256:original.sha256,state:r.state,reservedBytes:r.reservedBytes,copiedBytes:r.originalAssets.reduce((n,v)=>n+v.size,0),originalOwner:{pid:r.windowsRetirement.profile.ownerPid,birth:r.windowsRetirement.profile.ownerBirth,sid:native.sid,hardwareUuid:native.hardwareUuid},native,remote:{stableAcrossObservation:remoteStable,releases:afterRemote},gates:{originalNativeBindingAndSourceBlobsVerified:true,originalProducerSourceStillSelected:sourceHeadBefore===r.sourceRevision&&sourceHeadAfter===r.sourceRevision,originalOwnerOccurrenceClosed:true,originalAndCopiedFullHashesVerified:true,originalCopyCreationIdentityAvailable:false,instrumentedChildrenRecorded:0,historicalDescendantClosureVerified:false,allCurrentReferencesExcluded:false,publicationAuthoritySidecarsObservedAbsent:true,remoteOutcomeReconciled:false,terminalCommandReceiptAvailable:false},eventualScope:{copies:r.originalAssets.map(v=>path.join(r.output,v.name)),emptyOutputDirectory:r.output,retain:[r.originalDirectory,r.workspace,path.dirname(operation),operation],logicalCopiedBytes:r.originalAssets.reduce((n,v)=>n+v.size,0)},disposition:'preserved-readonly-plan',applySupported:false,reservationChanged:false,publicationClaimed:false};
  }finally{for(const q of held)fs.closeSync(q.fd);}
 }
-const inspect=id=>observe(id,false),recordInactive=id=>observe(id,true);
+const inspect=id=>observe(id,false,null),recordInactive=(id,sha256)=>observe(id,true,sha256);
 module.exports={inspect,recordInactive,admitRecord};
