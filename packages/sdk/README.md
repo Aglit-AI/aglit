@@ -9,6 +9,71 @@ MIT-licensed SDK for building against the Aglit AI desktop API and tool runtime.
 
 > You must have the Aglit AI desktop app/API running locally (localhost). Set `SERVER_PORT`/`PORT`/`AGLIT_DESKTOP_BASE_URL` as needed.
 
+## Private-site app and desktop streams
+
+Browser applications can import `@aglit-ai/sdk/browser` without loading local
+credential-file or IPC helpers. The default SDK entrypoint remains for local
+desktop/server integration.
+
+`createDirectRemoteStreamTransport(binding, { baseUrl, runtimeFetch })` connects
+to the existing authenticated direct WebRTC runtime. `mountAppStream`,
+`mountDesktopStream`, and `mountRemoteStream` provide framework-neutral video,
+connection status, and optional pointer/keyboard controls. They use the existing
+OpenAPI-generated signaling routes and direct ICE/TURN media, with the same
+`aglit-input-reliable` and `aglit-input-volatile` input channels as Aglit.
+
+```ts
+import { createDirectRemoteStreamTransport, mountAppStream } from '@aglit-ai/sdk/browser';
+
+// Both values come from your existing authorized Aglit runtime integration:
+// binding: { agentId, deviceId, sessionId, streamId,
+//   target: { streamType: 'app', appId, windowId } }
+// encryptedRuntimeFetch: authenticated runtime request encryption + response decryption.
+const surface = mountAppStream(document.querySelector('#game')!, {
+  title: "slurp's up!",
+  interactive: true,
+  transport: createDirectRemoteStreamTransport(binding, {
+    baseUrl: window.location.origin,
+    runtimeFetch: encryptedRuntimeFetch,
+    captureSpeakerAudio: true,
+  }),
+});
+await surface.connect();
+// During component/page cleanup:
+await surface.destroy();
+```
+
+For a desktop, use `mountDesktopStream` with
+`target: { streamType: 'desktop', displayId }`. Supply a real persisted chat
+session, the original registered device, and an exact enumerated app window or
+display authorized by the backend. IDs select a target; they never grant access.
+The primitive does not launch apps or create account, team, or device grants.
+
+The caller must supply the existing **authenticated, encrypted runtime fetch**.
+It receives the unchanged generated `/remote-access/api/...` URLs on the site
+origin. The site gateway preserves their exact paths and queries, including
+URL-bound encryption proofs; it never rewrites them behind another API prefix.
+Passing ordinary `fetch` with a site cookie does not establish that runtime
+session. No broad local SDK token, browser cookie export, or provider-terminated
+media fallback is introduced.
+
+Input is off by default. With `interactive: true`, the user explicitly selects
+**Take control** after the authorized direct input channel opens. Pointer input
+is mapped to the contained video rather than its letterbox. Held game keys use
+the existing `keyEvent: down/up` protocol and send releases on blur and destroy.
+Native held-key support depends on the device runtime; macOS supports it, while
+the current Windows desktop handler synthesizes complete presses.
+Audio starts muted to respect browser playback requirements; a site can expose
+its own sound control using `surface.video.muted`. All viewers currently share
+the same running app; this does not provision an independent game per player or
+add exclusive multi-viewer control arbitration.
+
+Call `surface.destroy()` on unmount to abort signaling, release held input, and
+delete only this exact viewer session. An auth/signaling failure closes the
+peer; create a new surface after restoring the authorized runtime session.
+
+See `examples/site-game.ts` for the minimal game wrapper.
+
 ## Install
 
 ```bash
