@@ -3629,6 +3629,7 @@ const disableElectronHardwareAcceleration = (): void => {
   );
   const managedRuntime =
     process.env.AGLIT_MANAGED_RUNTIME === '1' ||
+    process.env.AGLIT_MANAGED_DEVICE === '1' ||
     launchedAsManagedRuntime;
   let disableByDefault = process.platform === 'linux' && managedRuntime;
   if (process.platform === 'darwin' && managedRuntime) {
