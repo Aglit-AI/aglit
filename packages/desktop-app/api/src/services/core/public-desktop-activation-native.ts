@@ -39,7 +39,7 @@ export async function preparePublicDesktopActivationNative(input:PublicDesktopUp
   const identity=(s:fs.Stats)=>[s.dev,s.ino,s.uid,s.gid,s.mode,s.nlink,s.size,s.birthtimeMs,s.mtimeMs,s.ctimeMs].join(':');
   const parentIdentity=(s:fs.Stats)=>[s.dev,s.ino,s.uid,s.gid,s.mode,s.birthtimeMs].join(':');
   const ownedDirectory=fs.lstatSync(directory);
-  let fd:number|undefined,copiedZip:fs.Stats|undefined;
+  let fd:number|undefined,copiedZip:fs.Stats|undefined,returnedApp=false,cleanupDeferred=false;
   try {
     assertRunning();
     // Establish custody before copying, including partial writes on a full disk.
@@ -89,7 +89,8 @@ export async function preparePublicDesktopActivationNative(input:PublicDesktopUp
   }
   assertRunning();const info=JSON.parse(fs.readFileSync(path.join(appPath,...(platform==='mac'?['Contents','Resources']:['resources']),'app.asar.unpacked','dist-electron','desktop-app','build-info.json'),'utf8'));
   if(info.gitCommit!==receipt.sourceCommit||info.version!==receipt.version||info.dirty!==false||!/^[a-f0-9]{64}$/.test(info.fingerprint))throw Error('Exact public staged build identity required');
-  return{appPath:platform==='win'?path.join(appPath,'Aglit AI.exe'):appPath,sourceCommit:info.gitCommit,version:info.version,fingerprint:info.fingerprint,archiveSha256:asset.sha256};
+  const result={appPath:platform==='win'?path.join(appPath,'Aglit AI.exe'):appPath,sourceCommit:info.gitCommit,version:info.version,fingerprint:info.fingerprint,archiveSha256:asset.sha256};
+  returnedApp=true;return result;
   } finally {
     // The original verified ZIP stays available as the delta baseline. Retire
     // only this worker's redundant copy after its extraction children close.
@@ -103,12 +104,26 @@ export async function preparePublicDesktopActivationNative(input:PublicDesktopUp
         fs.unlinkSync(zip);
         if(fs.fstatSync(fd).nlink!==0)throw Error('Copied public ZIP removal unconfirmed');
       } catch {
+        cleanupDeferred=true;
         // Unknown/replaced copies stay retained; cleanup never changes a known
         // successful native preparation into an uncertain activation retry.
         console.warn('[AutoUpdater] Temporary copied ZIP cleanup deferred.');
       } finally {
         try { fs.closeSync(fd); } catch { console.warn('[AutoUpdater] Temporary copied ZIP close deferred.'); }
       }
+    }
+    if(!returnedApp&&!cleanupDeferred){
+      try {
+        const parent=fs.lstatSync(directory);
+        if(!nativePreparationChildrenClosed()||!parent.isDirectory()||parent.isSymbolicLink()||
+            parentIdentity(parent)!==parentIdentity(ownedDirectory)||canonical(fs.realpathSync(directory))!==canonical(directory))throw Error('Unpublished public preparation custody changed');
+        // This fresh private operation has not returned an App to the supervisor.
+        // Native extraction/signature children are closed, so its failed partial
+        // extraction cannot be a generation or a pending native activation input.
+        const diskFs:typeof fs=process.versions.electron?require('original-fs'):fs;
+        if(fd===undefined)diskFs.rmdirSync(directory);
+        else diskFs.rmSync(directory,{recursive:true,force:false});
+      } catch { console.warn('[AutoUpdater] Unpublished native preparation cleanup deferred.'); }
     }
   }
 }
