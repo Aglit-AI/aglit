@@ -28,6 +28,7 @@ function runDevElectronWatcher(env, { strict = false } = {}) {
       env: runEnv,
       stdio: ipc ? ['inherit', 'inherit', 'inherit', 'ipc'] : 'inherit',
       detached: process.platform !== 'win32',
+      windowsHide: true,
     });
   const awaitSupervisor = (child, request) =>
     new Promise((resolve, reject) => {
@@ -72,7 +73,7 @@ function runDevElectronWatcher(env, { strict = false } = {}) {
       if (!child?.pid || child.exitCode !== null || child.signalCode !== null) return resolve();
       const killTree = signal => {
         if (process.platform === 'win32') {
-          execFile('taskkill', ['/PID', String(child.pid), '/T', '/F'], () => {});
+          execFile('taskkill', ['/PID', String(child.pid), '/T', '/F'], { windowsHide: true }, () => {});
         } else {
           try {
             process.kill(-child.pid, signal);
