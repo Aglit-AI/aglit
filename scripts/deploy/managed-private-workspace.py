@@ -257,6 +257,9 @@ class WorkspacePreservation:
             require(len(records) <= 512, 'Native provider ownership exceeds inspection limit')
             for path in records:
                 record = json.loads(read(path, 65536))
+                # Terminal history cannot claim a later reuse of its PID.
+                if record.get('status') in ('released', 'stopped', 'ended'):
+                    continue
                 pid = record.get('pid')
                 require(isinstance(pid, int) and not isinstance(pid, bool) and pid > 0,
                         'Native provider ownership is unknown')

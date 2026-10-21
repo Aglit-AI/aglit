@@ -6185,6 +6185,10 @@ if registry.exists():
             raise RuntimeError('Provider ownership exceeds the bounded idle check')
     for record in records:
         payload = json.loads(record.read_text())
+        # Match native provider ownership: terminal history does not own a
+        # later, unrelated process that reuses the recorded PID.
+        if payload.get('status') in ('released', 'stopped', 'ended'):
+            continue
         if alive(payload.get('pid')):
             raise RuntimeError('A provider is still live; defer cold recovery')
 print('cold recovery idle check passed')
@@ -11464,6 +11468,10 @@ if registry.exists():
             raise RuntimeError('Provider ownership exceeds the bounded idle check')
     for record in records:
         payload = json.loads(record.read_text())
+        # Match native provider ownership: terminal history does not own a
+        # later, unrelated process that reuses the recorded PID.
+        if payload.get('status') in ('released', 'stopped', 'ended'):
+            continue
         if alive(payload.get('pid')):
             raise RuntimeError('A provider is still live; defer cold recovery')
 print('cold recovery idle check passed')
