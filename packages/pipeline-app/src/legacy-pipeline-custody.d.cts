@@ -16,3 +16,5 @@ export function createLegacyPipelineCustody(identity:LegacyPipelineIdentity):{
 
 /** Installed-key-bound original Agle source only; never a registered user repo. */
 export function originalControllerSourceDirectory():string;
+/** True only for the closed public installer implementation. */
+export const requiresPrivateSourceParent:boolean;

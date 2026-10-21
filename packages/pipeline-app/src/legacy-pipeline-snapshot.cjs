@@ -1,4 +1,5 @@
 'use strict';
+const {mergeRecordedExecutions}=require('./legacy-pipeline-execution-version.cjs');
 // Read only after the caller has fenced native admission and holds these exact
 // existing journals. This module never opens a database or changes native work.
 const fs = require('node:fs');
@@ -107,8 +108,10 @@ function readLegacyPipelineSnapshot({config, dispatchDatabase, recoveryDatabase,
    const latest = times.sort((a,b) => Date.parse(a)-Date.parse(b)).at(-1);
    const packet = parsePipelineRunPacket(JSON.stringify({version:1,runnerId:'agle',targetId,execution,updatedAt:latest}));
    const prior = executions.get(execution.run.id);
-   if (prior && JSON.stringify(prior.execution) !== JSON.stringify(execution)) blockers.push({kind:'execution-versions', targetId, runId:execution.run.id});
-   else if (!prior) executions.set(execution.run.id,{execution:packet.execution, provenance:{path:relative, sha256:hash(content)}});
+   const recorded={execution:packet.execution,provenance:{path:relative,sha256:hash(content)}};
+   const selected=prior?mergeRecordedExecutions(prior,recorded):recorded;
+   if(!selected)blockers.push({kind:'execution-versions',targetId,runId:execution.run.id});
+   else executions.set(execution.run.id,selected);
   }
   files.push({path:relative, sha256:hash(content), bytes:content.length, provenance, value});
  }

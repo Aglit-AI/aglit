@@ -20,7 +20,7 @@ function capture(program, args, maximum = 8 * 1024 ** 2, timeout = 10000) {
 }
 function freeBytes(root) { const s = fs.statfsSync(root, { bigint: true }); return s.bavail * s.bsize; }
 function revision(root) { const value = capture('git', ['-C', root, 'rev-parse', 'HEAD'], 4096).trim(); need(/^[a-f0-9]{40}$/.test(value), 'publication-source-unavailable'); return value; }
-function tooling() { return Object.fromEntries(['package-publication-stage.cjs', 'clone-package-publication-asset.py', 'github-package-release.cjs', 'pipeline-output-volume.py', 'package-receipt-files.cjs', 'package-publication-owner.cjs', 'package-publication-owner.schema.json', 'package-publication-windows-owner.ps1', 'package-native-publication.schema.json', 'package-publication-windows-retirement.cjs', 'package-publication-windows-retirement.schema.json', 'package-publication-windows-retirement.ps1', 'README-package-publication-windows-retirement.md'].map(name => [name, files.hash(fs.readFileSync(path.join(__dirname, name)))])); }
+function tooling() { return Object.fromEntries(['package-publication-stage.cjs', 'clone-package-publication-asset.py', 'github-package-release.cjs', 'pipeline-output-volume.py', 'package-receipt-files.cjs', 'package-publication-owner.cjs', 'package-publication-owner.schema.json', 'package-publication-windows-owner.ps1', 'package-native-publication.schema.json', 'package-publication-windows-retirement.cjs', 'package-publication-windows-retirement.schema.json', 'package-publication-windows-retirement.ps1', 'README-package-publication-windows-retirement.md'].concat(process.platform === 'win32' ? ['windows-inactive-publication-retention.cjs', 'windows-inactive-publication-retention.schema.json'] : []).map(name => [name, files.hash(fs.readFileSync(path.join(__dirname, name)))])); }
 function processRows() {
   const rows = new Map();
   for (const line of capture('/bin/ps', ['-axo', 'pid=,ppid=,pgid=,uid=,lstart=,command=']).split('\n').filter(Boolean)) {
@@ -78,12 +78,23 @@ function pendingWindows(root, names, deadline) {
     return contents;
   }
   const operations = read(capsules.map(row => path.join(row.file, 'operation.json')), 'publication-stage-unknown-custody');
-  let count = 0, bytes = 0; const cleaned = [];
+  let count = 0, bytes = 0; const cleaned = [], retained = [];
+  const retention = require('./windows-inactive-publication-retention.cjs');
   for (const [index, original] of operations.entries()) {
     budget(); const capsule = capsules[index], r = JSON.parse(original);
     need(r.kind === 'aglit-package-publication-stage-v1' && r.version === 1 && r.id === capsule.id && Number.isSafeInteger(r.reservedBytes) && r.reservedBytes > 0 && r.reservedBytes <= 3 * LIMIT.asset + 65536 && ['preparing', 'staging', 'sealed', 'publication-pending', 'published', 'cleanup-deferred', 'cleaned', 'attention'].includes(r.state), 'publication-stage-unknown-custody');
-    if (r.state !== 'cleaned') { count++; bytes += r.reservedBytes; }
+    if (r.state !== 'cleaned') {
+      // Retention never frees byte reservations or grants continuation authority.
+      count++; bytes += r.reservedBytes;
+      const proof = path.join(capsule.file, retention.LEAF);
+      if (fs.existsSync(proof)) retained.push({ proof, original, id: capsule.id });
+    }
     else cleaned.push({ ...capsule, completionSha256: r.completionSha256 });
+  }
+  const retentionProofs = read(retained.map(row => row.proof), 'publication-stage-retention-unavailable');
+  for (const [index, proof] of retentionProofs.entries()) {
+    budget(); const row = retained[index];
+    if (retention.qualified(proof, row.original, row.id)) count--;
   }
   const completions = read(cleaned.map(row => path.join(row.file, 'completion.json')), 'publication-stage-completion-unavailable');
   for (const [index, completed] of completions.entries()) {

@@ -84,3 +84,10 @@ from the admitted commit (`packages/pipeline-app/scripts/package-cd-build-curren
 The publisher and its sibling helpers must be adopted together through a new
 normal source selection after merge. Never overlay helpers into an admitted or
 running source. Source integration alone does not prove a live worker used them.
+
+Windows may separately qualify an inactive original preseal operation under the
+closed [count-only retention policy](README-closed-windows-publication-plan.md).
+Its append-only private proof leaves the original operation, every payload and
+the full reserved byte budget intact. Only the active-operation count can be
+exempted; the eight-count and 16 GiB caps are unchanged. This is neither cleanup
+nor publication authority, and the Mac accounting path is unchanged.

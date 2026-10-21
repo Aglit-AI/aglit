@@ -22,6 +22,15 @@ public_windows_runtime = importlib.util.module_from_spec(_windows_runtime_spec)
 _windows_runtime_spec.loader.exec_module(public_windows_runtime)
 
 
+@lru_cache(maxsize=1)
+def cloudflared_macos():
+    # Windows' closed inspector capsule does not load Mac-only source inputs.
+    spec = importlib.util.spec_from_file_location('release_public_cloudflared', Path(__file__).with_name('public_cloudflared_macos_provenance.py'))
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
 class VendorChanged(Exception):
     pass
 
@@ -202,6 +211,12 @@ def original_signature(row):
             result = public_node.signature()
             _signatures[key] = result
             return result
+        if row.get('sourceVendor') == 'cloudflare':
+            public_cloudflared = cloudflared_macos()
+            require(row == public_cloudflared.records().get(row['paths'][0]))
+            result = public_cloudflared.signature()
+            _signatures[key] = result
+            return result
         source = manifest('mac')['source']
         url = urlsplit(source['url'])
         require(url.scheme == 'https' and url.hostname == 'github.com' and
@@ -348,9 +363,10 @@ def records(platform):
             require(name not in result)
             result[name] = row
     else:
-        for name, row in public_node.records().items():
-            require(name not in result)
-            result[name] = row
+        for vendor in (public_node, cloudflared_macos()):
+            for name, row in vendor.records().items():
+                require(name not in result)
+                result[name] = row
     return result
 
 
