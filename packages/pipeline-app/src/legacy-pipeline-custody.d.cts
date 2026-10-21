@@ -1,8 +1,14 @@
-export type LegacyPipelineIdentity={deviceId:string;configPath?:string;migrationReady?:(pipeline:{repositoryUrl?:string})=>boolean};
+import type {DevicePipelineService,LegacyAdoptionReceipt} from './device-pipeline-service.cjs';
+import type {LegacyRemoteEvidence} from './legacy-pipeline-adoption.cjs';
+import type {LegacyPipelineSnapshot} from './legacy-pipeline-snapshot.cjs';
+export type LegacyPipelineIdentity={deviceId:string;configPath?:string;readRemoteEvidence?:(input:{configuration:unknown;includeHistory:boolean})=>Promise<LegacyRemoteEvidence>};
+export type LegacyOwnerProof={scope:string;sha256:string;observedAt:string};
 export function isOriginalRepository(url:unknown):boolean;
 export function createLegacyPipelineCustody(identity:LegacyPipelineIdentity):{
- policy(pipeline:{repositoryUrl?:string}):{allowed:boolean;reason?:string};
- nativeEnvironment(input:{repositoryUrl?:string;packagePath:string;sourceCommit:string;node:{platform?:string;branch:string}}):Record<string,string>;
+ policy(pipeline:{id:string;repositoryUrl?:string}):Promise<{allowed:boolean;reason?:string}>;
+ nativeEnvironment(input:{id:string;repositoryUrl?:string;packagePath:string;sourceCommit:string;node:{platform?:string;branch:string}}):Promise<Record<string,string>>;
+ prepareAdoption():{snapshot:LegacyPipelineSnapshot;configuration:unknown;ownerProof:LegacyOwnerProof[]};
+ commitAdoption(service:DevicePipelineService,input:{repositoryId:string;legacyTargetsByPipeline:Record<string,{targetId:string;branch:string;gateStages?:Record<string,string>}[]>;remoteEvidence?:LegacyRemoteEvidence}):Promise<LegacyAdoptionReceipt & {ownerProof:LegacyOwnerProof[]}>;
  close():void;
- inspect():{deviceId:string;physicalHost:string;config:unknown;handoffHeld:boolean};
+ inspect():{deviceId:string;physicalHost:string;config:unknown;handoffHeld:boolean;certified:boolean};
 };

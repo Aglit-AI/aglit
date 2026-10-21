@@ -10,15 +10,17 @@ export type DevicePipelineRun = {id:string;pipelineId:string;repositoryId:string
 export type PipelineNodeContext = {pipelineId:string;runId:string;commandId:string;sourceCommit:string;configRevision:string;node:PipelineNode;scriptSha256?:string;instructionSha256?:string;cwd:string;cacheDirectory:string;buildDirectory:string};
 export type PipelineLogSnapshot={available:boolean;chunks:{sequence:number;stream:'stdout'|'stderr';text:string}[];complete:boolean;truncated:boolean};
 export type NativePipelineAuthorizationInput={sourceDeviceId:string;sourcePipelineId:string;repositoryUrl:string;branch:string;configPath:string;workspaceId:string;actorEmail:string;sourceKeyFingerprint:string;targetDeviceId:string};
-export type NativePipelineAuthorization=NativePipelineAuthorizationInput & {id:string;createdAt:string};
+export type NativePipelineAuthorization=NativePipelineAuthorizationInput & {id:string;createdAt:string;revokedAt?:string};
 export type NativePipelineBinding={sourcePipelineId:string;platform:'darwin'|'win32'|'linux';targetDeviceId:string;workspaceId:string;authorizationId:string;sourceDeviceId:string;sourceKeyFingerprint:string;actorEmail:string;createdAt?:string};
 export type NativePipelinePeer={sourceDeviceId:string;targetDeviceId:string;workspaceId:string;sourceKeyFingerprint:string};
 export type NativePipelineRequest={authorizationId:string;pipelineId:string;runId:string;sourceAttemptId:string;nodeKey:string;sourceCommit:string;configRevision:string;kind:'command'|'agent';command?:string;scriptSha256?:string;instructionSha256?:string};
 export type NativePipelineReceipt=NativePipelineRequest & {id:string;sourceDeviceId:string;targetDeviceId:string;status:'preparing'|'running'|'waiting'|'succeeded'|'failed'|'interrupted';createdAt:string;startedAt?:string;completedAt?:string;exitCode?:number;closureConfirmed?:boolean;reason?:string;task?:PipelineTaskReference};
 export type NativePipelineAdmissionContext={authorization:NativePipelineAuthorization;request:NativePipelineRequest;verified:NativePipelinePeer;packagePath:string;node:PipelineNode};
+export type LegacyAdoptionReceipt={version:1;repositoryId:string;planSha256:string;snapshotSha256:string;remoteEvidenceSha256:string;gateEvidenceSha256:string;pipelineIds:string[];committedAt:string};
 export type DevicePipelineServiceOptions = {
   stateRoot?:string;
-  externalAdmissionPolicy?:(context:NativePipelineAdmissionContext)=>Promise<{allowed:boolean;reason?:string;close?:()=>void;nativeEnvironment?:Record<string,string>}>|{allowed:boolean;reason?:string;close?:()=>void;nativeEnvironment?:Record<string,string>};
+  externalAdmissionPolicy?:(context:NativePipelineAdmissionContext)=>Promise<{allowed:boolean;reason?:string;close?:()=>void;revalidate?:()=>Promise<boolean>|boolean;nativeEnvironment?:Record<string,string>}>|{allowed:boolean;reason?:string;close?:()=>void;revalidate?:()=>Promise<boolean>|boolean;nativeEnvironment?:Record<string,string>};
+  legacyLogReader?:(reference:{pipelineId:string;runId:string;attemptId:string;targetId:string})=>Promise<unknown|null>;
   onError?:(error:unknown)=>void;
   nodeEnvironment?:(input:{pipeline:DevicePipeline;run:DevicePipelineRun;node:PipelineNode})=>Promise<Partial<Record<'AGLIT_PACKAGE_CD_SOURCE_COMMIT'|'AGLIT_PACKAGE_CD_STATE_DIRECTORY'|'AGLIT_PACKAGE_CD_NATIVE_BUILD_INPUT',string>>>|Partial<Record<'AGLIT_PACKAGE_CD_SOURCE_COMMIT'|'AGLIT_PACKAGE_CD_STATE_DIRECTORY'|'AGLIT_PACKAGE_CD_NATIVE_BUILD_INPUT',string>>;
   decodeYaml?:(text:string)=>unknown;
@@ -29,6 +31,7 @@ export type DevicePipelineServiceOptions = {
 export interface DevicePipelineService {
   setNativeBinding(input:NativePipelineBinding):Promise<NativePipelineBinding>;
   getNativeBinding(sourcePipelineId:string,platform:'darwin'|'win32'|'linux'):Promise<NativePipelineBinding|null>;
+  revokeNativeAuthorization(id:string):Promise<NativePipelineAuthorization>;
   createNativeAuthorization(input:NativePipelineAuthorizationInput):Promise<NativePipelineAuthorization>;
   getNativeAuthorization(id:string):Promise<NativePipelineAuthorization>;
   admitExternalNode(input:NativePipelineRequest,verified:NativePipelinePeer):Promise<NativePipelineReceipt>;
@@ -46,6 +49,9 @@ export interface DevicePipelineService {
   tick():Promise<{checkedAt:string;pipelines:number}>;
   start():void;
   close():Promise<void>;
+  getLegacyAdoptionDefinitions(id:string,bindings:Record<string,{targetId:string;branch:string;gateStages?:Record<string,string>}[]>):Promise<(DevicePipeline & {nodes:PipelineNode[];legacyTargets:{targetId:string;branch:string;gateStages?:Record<string,string>}[]})[]>;
+  applyLegacyAdoption(input:{repositoryId:string;legacyTargetsByPipeline:Record<string,{targetId:string;branch:string;gateStages?:Record<string,string>}[]>;snapshot:import('./legacy-pipeline-snapshot.cjs').LegacyPipelineSnapshot;remoteEvidence:import('./legacy-pipeline-adoption.cjs').LegacyRemoteEvidence}):Promise<LegacyAdoptionReceipt>;
+  getLegacyAdoptionReceipt(id:string):Promise<LegacyAdoptionReceipt|null>;
   adoptRepository(input:{directory:string;repositoryUrl:string;branch:string;name?:string;holdReason?:string}):Promise<DevicePipelineRepository>;
   setAdmissionHold(id:string,reason:string|null):Promise<DevicePipelineRepository>;
   seedHistory(input:{pipelineId:string;runs:DevicePipelineRun[];completedSourceCommit?:string;gates?:Record<string,boolean>}):Promise<DevicePipeline>;

@@ -240,7 +240,7 @@ function createDevicePipelineService(options = {}) {
     return found;
   }
   function safePublicPipeline(value) {
-    const {dependencyPaths,sourcePaths,nodes,runIds,...result}=value;
+    const {dependencyPaths,sourcePaths,nodes,runIds,legacyAdoption,...result}=value;
     const repository=repo(value.repositoryId);
     const resultValue={...result,repositoryUrl:repository.repositoryUrl,branch:repository.branch};
     const latest=value.activeRunId||value.lastRunId||value.runIds?.[0];
@@ -394,6 +394,7 @@ function createDevicePipelineService(options = {}) {
   async function admit(value) {
     if(closed)return;
     if (!value.pendingSourceCommit || value.activeRunId || value.status==='configuration-error') return;
+    if(value.legacyNotBefore&&Date.now()<value.legacyNotBefore){value.status='waiting';value.waitReason='Preserved original package queue backoff';return;}
     if(value.preparationHold){value.status='waiting';value.waitReason=value.preparationHold;save();return;}
     const owner=repo(value.repositoryId);
     if(owner.admissionHold){value.status='waiting';value.waitReason=owner.admissionHold;return;}
@@ -515,7 +516,7 @@ function createDevicePipelineService(options = {}) {
         await new Promise((resolve,reject)=>{child.once('spawn',resolve);child.once('error',reject);});
         attempt.supervisorPid=child.pid;child.unref();saveRun(run);
       }
-    } catch(error) { command.status=attempt.status='interrupted';attempt.closureConfirmed=!admissionStarted;attempt.completedAt=now();attempt.error=String(error.message||error).slice(0,1000);saveRun(run); }
+    } catch(error) { if(attempt.kind==='remote'&&error.pipelineAdmissionNotStarted===true){command.attempts.pop();command.status='pending';command.waitReason=String(error.message||error).slice(0,1000);saveRun(run);return;}command.status=attempt.status='interrupted';attempt.closureConfirmed=!admissionStarted;attempt.completedAt=now();attempt.error=String(error.message||error).slice(0,1000);saveRun(run); }
   }
   async function advance(value) {
     if(!value.activeRunId)return;
@@ -552,6 +553,49 @@ function createDevicePipelineService(options = {}) {
       delete value.activeRunId;value.status=value.status==='configuration-error'?'configuration-error':run.status;value.lastRunId=run.id;
     }
     saveRun(run);save();
+  }
+  function legacyDefinitions(repositoryId,bindings){
+    const record=repo(repositoryId);if(!bindings||typeof bindings!=='object'||Array.isArray(bindings))throw Error('Explicit native target bindings required');
+    return record.pipelineIds.map(id=>{const value=pipeline(id);return {...safePublicPipeline(value),nodes:clone(value.nodes),legacyTargets:clone(bindings[id]||[])};});
+  }
+  function persistEvidence(directory,value){
+    const entries=[];
+    function item(name,body){const file=path.join(directory,name+'.json');atomic(file,body);entries.push({name,sha256:digest(JSON.stringify(body))});}
+    function list(name,values){values.forEach((body,index)=>item(name+'/'+String(index).padStart(6,'0'),body));}
+    const {files,executions,dispatch,recovery,build,...snapshot}=value.snapshot;item('snapshot',snapshot);list('native-files',files);list('native-executions',executions);
+    for(const [group,tables] of Object.entries({dispatch,recovery,build}))for(const [table,rows] of Object.entries(tables))list('native-'+group+'/'+table,rows);
+    for(const [key,rows] of Object.entries(value.remoteEvidence))list('remote-'+key,rows);
+    const {pipelines,verifiedLogs,...plan}=value.plan;item('plan',plan);list('verified-logs',verifiedLogs);
+    for(const part of pipelines){const {runs,archiveReferences,...metadata}=part;item('pipelines/'+part.pipelineId,metadata);list('runs/'+part.pipelineId,runs);list('archives/'+part.pipelineId,archiveReferences);}
+    atomic(path.join(directory,'manifest.json'),{version:1,planSha256:value.plan.sha256,snapshotSha256:value.snapshot.sha256,entries});
+  }
+  async function applyLegacyAdoption(input){
+    const record=repo(input.repositoryId);
+    if(!record.admissionHold||record.pipelineIds.some(id=>pipeline(id).activeRunId))throw Error('Legacy adoption requires a held repository without generalized active owners');
+    const definitions=legacyDefinitions(record.id,input.legacyTargetsByPipeline);
+    const {buildLegacyPipelineAdoptionPlan}=require('./legacy-pipeline-adoption.cjs');
+    const plan=buildLegacyPipelineAdoptionPlan({snapshot:input.snapshot,pipelines:definitions,repository:clone(record),remoteEvidence:input.remoteEvidence});
+    if(!plan.ready)throw Object.assign(Error('Legacy adoption evidence remains incomplete'),{adoptionBlockers:[...plan.blockers,...plan.pipelines.flatMap(value=>value.blockers)]});
+    const existing=state.legacyAdoptions?.[record.id];if(existing){if(existing.planSha256!==plan.sha256)throw Error('A different native adoption is already committed');return clone(existing);}
+    const directory=path.join(stateRoot,'legacy-adoptions',plan.sha256);persistEvidence(directory,{plan,snapshot:input.snapshot,remoteEvidence:input.remoteEvidence});
+    const next=clone(state);
+    const logs=new Map(plan.verifiedLogs.map(value=>[value.packet.runId+':'+value.packet.stepAttemptId,value.packet]));
+    for(const part of plan.pipelines){
+      const value=next.pipelines[part.pipelineId];
+      for(const run of part.runs){const file=runPath(value.id,run.id),previous=read(file,null);if(previous&&JSON.stringify(previous)!==JSON.stringify(run))throw Error('Existing pipeline history differs from original native occurrence');saveRun(run);
+        for(const command of run.commands)for(const attempt of command.attempts){const packet=logs.get(run.id+':'+attempt.id);if(packet)atomic(path.join(attemptDirectory(run,attempt),'log.json'),{chunks:packet.chunks,complete:packet.complete,truncated:packet.truncated});}
+      }
+      value.runIds=[...new Set([...[...part.runs].sort((a,b)=>Date.parse(b.createdAt)-Date.parse(a.createdAt)).map(run=>run.id),...value.runIds])].slice(0,MAX_HISTORY);
+      value.gates=clone(part.gates);value.legacyAdoption={planSha256:plan.sha256,evidenceDirectory:directory,sourceQueue:clone(part.sourceQueue),gateEvidence:clone(part.gateEvidence),archiveReferences:clone(part.archiveReferences)};
+      value.migration={planSha256:plan.sha256,historyRuns:part.runs.length,archiveReferences:part.archiveReferences.length,gateHolds:clone(part.gateHolds)};
+      for(const queue of part.sourceQueue){if(!Number.isSafeInteger(queue.notBefore)||queue.notBefore<0)throw Error('Native queue backoff is invalid');value.legacyNotBefore=Math.max(value.legacyNotBefore||0,queue.notBefore);
+        if(queue.pending?.source_commit){if(queue.pending.source_commit!==value.sourceCommit)value.preparationHold='Preserved native pending source requires explicit source/config reconciliation before admission';else value.pendingSourceCommit=queue.pending.source_commit;}}
+    }
+    const receipt={version:1,repositoryId:record.id,planSha256:plan.sha256,snapshotSha256:input.snapshot.sha256,remoteEvidenceSha256:plan.remoteEvidenceSha256,gateEvidenceSha256:digest(JSON.stringify(plan.remoteGateEvidence)),pipelineIds:plan.pipelines.map(value=>value.pipelineId),committedAt:now()};
+    next.legacyAdoptions||={};next.legacyAdoptions[record.id]=receipt;
+    // All immutable evidence and occurrence files precede this one catalog
+    // commit. A failure leaves the original held catalog authoritative.
+    atomic(catalogPath,next);state=next;return clone(receipt);
   }
   async function externalRepository(grant){
     const record={id:'external-repository-'+digest(repositoryIdentity(grant.repositoryUrl)+'\0'+grant.branch).slice(0,32),repositoryUrl:grant.repositoryUrl,branch:grant.branch};
@@ -590,8 +634,12 @@ function createDevicePipelineService(options = {}) {
   }
   return {
     registerRepository,tick,
+    getLegacyAdoptionDefinitions:(id,bindings)=>readOnly(()=>legacyDefinitions(id,bindings)),
+    applyLegacyAdoption:input=>exclusive(()=>applyLegacyAdoption(input)),
+    getLegacyAdoptionReceipt:id=>readOnly(()=>clone(state.legacyAdoptions?.[id]||null)),
     setNativeBinding:input=>readOnly(()=>external().setNativeBinding(input)),
     getNativeBinding:(pipelineId,platform)=>readOnly(()=>external().getNativeBinding(pipelineId,platform)),
+    revokeNativeAuthorization:id=>readOnly(()=>external().revokeNativeAuthorization(id)),
     createNativeAuthorization:input=>readOnly(()=>external().createNativeAuthorization(input)),
     getNativeAuthorization:id=>readOnly(()=>external().getNativeAuthorization(id)),
     admitExternalNode:(input,verified)=>readOnly(()=>external().admitExternalNode(input,verified)),
@@ -628,13 +676,14 @@ function createDevicePipelineService(options = {}) {
     getPipeline:id=>readOnly(()=>safePublicPipeline(pipeline(id))),
     listRuns:(id,{limit=50,before}={})=>readOnly(()=>{const value=pipeline(id);if(!Number.isInteger(limit)||limit<1||limit>100)throw Error('Invalid run limit');const start=before?value.runIds.indexOf(before)+1:0;if(before&&start===0)throw Error('Unknown history cursor');const ids=value.runIds.slice(start,start+limit);return {runs:ids.map(runId=>publicRun(getRunRecord(id,runId))),hasMore:start+limit<value.runIds.length,...(ids.length?{nextCursor:ids.at(-1)}:{})};}),
     getRun:(id,runId)=>readOnly(()=>{pipeline(id);return publicRun(getRunRecord(id,runId));}),
-    getCommandLog:(id,runId,commandId,attemptId)=>readOnly(()=>{
+    getCommandLog:(id,runId,commandId,attemptId)=>readOnly(async()=>{
       pipeline(id);const run=getRunRecord(id,runId),command=run.commands.find(item=>item.id===commandId);
       if(!command)throw Error('Pipeline command not found');
       const attempt=attemptId?command.attempts.find(item=>item.id===attemptId):command.attempts.at(-1);
       if(attemptId&&!attempt)throw Error('Pipeline attempt not found');
       if(!attempt)return {available:false,text:'',chunks:[],complete:false,status:command.status,offset:0,totalBytes:0};
-      const snapshot=read(path.join(attemptDirectory(run,attempt),'log.json'),null);
+      let snapshot=read(path.join(attemptDirectory(run,attempt),'log.json'),null);
+      if(!snapshot&&attempt.legacyLog&&options.legacyLogReader){const packet=await options.legacyLogReader(clone(attempt.legacyLog));if(packet){const {parsePipelineLogPacket}=require('./package-cd-report.cjs'),verified=parsePipelineLogPacket(JSON.stringify(packet));if(verified.runId!==attempt.legacyLog.runId||verified.stepAttemptId!==attempt.id||verified.targetId!==attempt.legacyLog.targetId||verified.sourceCommit!==run.sourceCommit)throw Error('Legacy log binding differs');snapshot={chunks:verified.chunks,complete:verified.complete,truncated:verified.truncated};}}
       if(!snapshot)return {available:false,text:'',chunks:[],complete:false,status:attempt.status,attemptId:attempt.id,offset:0,totalBytes:0,...(attempt.task?{task:clone(attempt.task)}:{})};
       const text=snapshot.chunks.map(chunk=>chunk.text).join('');
       return {...snapshot,available:true,text,status:attempt.status,attemptId:attempt.id,offset:0,totalBytes:Buffer.byteLength(text),...(attempt.task?{task:clone(attempt.task)}:{})};
@@ -646,7 +695,7 @@ function createDevicePipelineService(options = {}) {
 }
 function validateLogSnapshot(value){
   if(!value||typeof value.available!=='boolean'||!Array.isArray(value.chunks)||value.chunks.length>256||typeof value.complete!=='boolean'||typeof value.truncated!=='boolean')throw Error('Invalid native command log receipt');
-  let previous=-1;for(const chunk of value.chunks){if(!chunk||!Number.isSafeInteger(chunk.sequence)||chunk.sequence<=previous||!['stdout','stderr'].includes(chunk.stream)||typeof chunk.text!=='string'||Buffer.byteLength(chunk.text)>4096)throw Error('Invalid native command log chunk');previous=chunk.sequence;}
+  let previous=-1;for(const chunk of value.chunks){if(!chunk||!Number.isSafeInteger(chunk.sequence)||chunk.sequence<=previous||!['stdout','stderr'].includes(chunk.stream)||typeof chunk.text!=='string'||chunk.text.length>4096)throw Error('Invalid native command log chunk');previous=chunk.sequence;}
   if(!value.available&&(value.chunks.length||value.complete))throw Error('Unavailable native logs cannot claim completion');return clone({available:value.available,chunks:value.chunks,complete:value.complete,truncated:value.truncated});
 }
 function publicRun(run){const {buildDirectory,cacheDirectory,scriptDefinitions,sourcePaths,...value}=run;const output=clone(value);for(const command of output.commands){for(const attempt of command.attempts){delete attempt.token;delete attempt.supervisorPid;delete attempt.execution;}}return output;}

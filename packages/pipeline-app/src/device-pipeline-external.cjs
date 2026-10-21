@@ -14,7 +14,7 @@ function createExternalNodeService(deps,options){
   let index;const held=new Map();
   function init(){if(!index){index=deps.read(indexFile,{version:1,authorizations:{},requests:{},active:[]});if(index.version!==1)throw Error('Unsupported native pipeline state');index.bindings||={};}}
   const save=()=>deps.atomic(indexFile,index);
-  function authorization(id){init();if(!uuid.test(id||'')||!index.authorizations[id])throw Error('Native pipeline authorization unavailable');return index.authorizations[id];}
+  function authorization(id,includeRevoked=false){init();if(!uuid.test(id||'')||!index.authorizations[id])throw Error('Native pipeline authorization unavailable');const value=index.authorizations[id];if(value.revokedAt&&!includeRevoked)throw Error('Native pipeline authorization revoked');return value;}
   function rowFile(id){if(!uuid.test(id||''))throw Error('Invalid native receipt');return path.join(root,'receipts',id+'.json');}
   function readRow(id){const value=deps.read(rowFile(id),null);if(!value||value.id!==id)throw Error('Native pipeline receipt unavailable');return value;}
   const saveRow=value=>deps.atomic(rowFile(value.id),value);
@@ -53,12 +53,13 @@ function createExternalNodeService(deps,options){
     if(!device.test(input.sourceDeviceId||'')||!device.test(input.targetDeviceId||'')||input.sourceDeviceId===input.targetDeviceId||!hex.test(input.sourceKeyFingerprint||'')||
       !/^[a-z0-9][a-z0-9-]{0,127}$/.test(input.sourcePipelineId||'')||!/^[A-Za-z0-9_-]{1,256}$/.test(input.workspaceId||'')||
       typeof input.actorEmail!=='string'||input.actorEmail!==input.actorEmail.toLowerCase()||input.actorEmail.length>254||!/^[^\s@]+@[^\s@]+$/.test(input.actorEmail))throw Error('Native authorization requires its canonical installed owner');
-    deps.validateRepositoryUrl(input.repositoryUrl);deps.validateBranch(input.branch);
+    deps.validateRepositoryUrl(input.repositoryUrl);if(!deps.validateBranch(input.branch))throw Error('Explicit native repository branch required');
     if(typeof input.configPath!=='string'||input.configPath.length>1024||!/(^|\/)\.aglit\/pipelines\.yaml$/.test(input.configPath)||input.configPath.startsWith('/')||input.configPath.split('/').some(part=>!part||part==='.'||part==='..')||!/^[A-Za-z0-9._/-]+$/.test(input.configPath))throw Error('Native authorization config path is invalid');
-    const same=Object.values(index.authorizations).find(value=>Object.keys(input).every(key=>key==='repositoryUrl'?deps.repositoryIdentity(value[key])===deps.repositoryIdentity(input[key]):value[key]===input[key]));if(same)return copy(same);
+    const same=Object.values(index.authorizations).find(value=>!value.revokedAt&&Object.keys(input).every(key=>key==='repositoryUrl'?deps.repositoryIdentity(value[key])===deps.repositoryIdentity(input[key]):value[key]===input[key]));if(same)return copy(same);
     if(Object.keys(index.authorizations).length>=64)throw Error('Native authorization limit reached');
     const result={...copy(input),id:crypto.randomUUID(),createdAt:instant()};index.authorizations[result.id]=result;save();return copy(result);
   }
+  function revokeNativeAuthorization(id){const value=authorization(id,true);value.revokedAt||=instant();save();return copy(value);}
   function setNativeBinding(input){
     closed(input,['sourcePipelineId','platform','targetDeviceId','workspaceId','authorizationId','sourceDeviceId','sourceKeyFingerprint','actorEmail']);init();
     if(!/^[a-z0-9][a-z0-9-]{0,127}$/.test(input.sourcePipelineId||'')||!['darwin','win32','linux'].includes(input.platform)||!device.test(input.sourceDeviceId||'')||!device.test(input.targetDeviceId||'')||input.sourceDeviceId===input.targetDeviceId||!hex.test(input.sourceKeyFingerprint||'')||!uuid.test(input.authorizationId||'')||!/^[A-Za-z0-9_-]{1,256}$/.test(input.workspaceId||'')||typeof input.actorEmail!=='string'||input.actorEmail!==input.actorEmail.toLowerCase()||input.actorEmail.length>254||!/^[^\s@]+@[^\s@]+$/.test(input.actorEmail))throw Error('Invalid native pipeline source binding');
@@ -82,10 +83,10 @@ function createExternalNodeService(deps,options){
   }
   async function admitExternalNode(input,verified){return publicReceipt(bindRequest(input,verified));}
   async function prepare(row){
-    const input=row.request,verified=row.verified,grant=authorization(row.authorizationId);verify(grant,verified);
+    const input=row.request,verified=row.verified;let grant;try{grant=authorization(row.authorizationId);verify(grant,verified);}catch(error){row.status='failed';row.closureConfirmed=true;row.reason='Native authorization unavailable before admission';row.completedAt=instant();saveRow(row);index.active=index.active.filter(id=>id!==row.id);save();return publicReceipt(row);}
     let admissionStarted=false,handle;
     try{
-      for(const id of index.active){if(id===row.id)continue;const active=readRow(id);if((active.status!=='waiting'||index.active.indexOf(id)<index.active.indexOf(row.id))&&active.packagePath===row.packagePath&&deps.repositoryIdentity(authorization(active.authorizationId).repositoryUrl)===deps.repositoryIdentity(grant.repositoryUrl)){
+      for(const id of index.active){if(id===row.id)continue;const active=readRow(id);if((active.status!=='waiting'||index.active.indexOf(id)<index.active.indexOf(row.id))&&active.packagePath===row.packagePath&&deps.repositoryIdentity(authorization(active.authorizationId,true).repositoryUrl)===deps.repositoryIdentity(grant.repositoryUrl)){
         row.status='waiting';row.reason='Original target package work retains custody';row.closureConfirmed=true;row.notBefore=Date.now()+30000;saveRow(row);return publicReceipt(row);
       }}
       const repository=await deps.externalRepository(grant);
@@ -112,6 +113,7 @@ function createExternalNodeService(deps,options){
       if(row.admissions>32)throw Error('Native capacity admissions require operator reconciliation');
       row.attemptDirectory=path.join(root,'commands',row.id,crypto.randomUUID());deps.privateMkdir(row.attemptDirectory);
       row.status='running';row.startedAt=instant();row.closureConfirmed=false;saveRow(row);
+      try{verify(authorization(row.authorizationId),verified);if(handle.revalidate&&await handle.revalidate()!==true)throw Error('Native peer or owner scope changed');}catch(error){throw Object.assign(error,{pipelineNativeExecutionNotStarted:true});}
       if(input.kind==='agent'){row.task=await options.agentAdapter.start({pipelineId:input.pipelineId,runId:input.runId,commandId:node.key,sourceCommit:input.sourceCommit,configRevision:input.configRevision,node:copy(node),cwd,cacheDirectory,buildDirectory,instruction:node.agent,admissionKey:row.id});saveRow(row);return publicReceipt(row);}
       const launch=path.join(row.attemptDirectory,'launch.json');
       deps.atomic(launch,{token:row.token,script:node.command,cwd,buildDirectory,cacheDirectory,stateDirectory:deps.stateRoot,runId:input.runId,sourceCommit:input.sourceCommit,configRevision:input.configRevision,
@@ -120,13 +122,13 @@ function createExternalNodeService(deps,options){
       await new Promise((resolve,reject)=>{child.once('spawn',resolve);child.once('error',reject);});child.unref();
       return publicReceipt(row);
     }catch(error){
-      const closed=!admissionStarted&&!error.nativeClosureUnconfirmed;
+      const closed=error.pipelineNativeExecutionNotStarted===true||!admissionStarted&&!error.nativeClosureUnconfirmed;
       row.status=closed?'failed':'interrupted';row.reason=String(error.message||error).slice(0,1000);row.closureConfirmed=closed;row.completedAt=instant();saveRow(row);
       if(closed){handle?.close();held.delete(row.id);index.active=index.active.filter(id=>id!==row.id);save();}
       return publicReceipt(row);
     }
   }
-  async function getExternalNodeReceipt(id,verified){const row=readRow(id),grant=authorization(row.authorizationId);if(!verified?.authorizationId)throw Error('Exact native authorization selector required');verify(grant,verified,verified.authorizationId);await observe(row);return publicReceipt(row);}
+  async function getExternalNodeReceipt(id,verified){const row=readRow(id),grant=authorization(row.authorizationId,true);if(!verified?.authorizationId)throw Error('Exact native authorization selector required');verify(grant,verified,verified.authorizationId);await observe(row);return publicReceipt(row);}
   async function getExternalNodeLog(id,verified){const receipt=await getExternalNodeReceipt(id,verified),row=readRow(id),snapshot=row.attemptDirectory?deps.read(path.join(row.attemptDirectory,'log.json'),null):null;
     return snapshot?{...snapshot,available:true}:{available:false,chunks:[],complete:false,truncated:false};}
   async function tick(){init();for(const id of [...index.active]){const row=readRow(id);await observe(row);
@@ -139,6 +141,6 @@ function createExternalNodeService(deps,options){
   function close(){// Native commands and uncertain rows survive an API generation.
     for(const [id,handle] of held){const row=readRow(id);if(row.closureConfirmed===true){handle.close();held.delete(id);}}
   }
-  return {setNativeBinding,getNativeBinding,createNativeAuthorization,getNativeAuthorization:id=>copy(authorization(id)),admitExternalNode,getExternalNodeReceipt,getExternalNodeLog,tick,close};
+  return {setNativeBinding,getNativeBinding,createNativeAuthorization,revokeNativeAuthorization,getNativeAuthorization:id=>copy(authorization(id,true)),admitExternalNode,getExternalNodeReceipt,getExternalNodeLog,tick,close};
 }
 module.exports={createExternalNodeService};
