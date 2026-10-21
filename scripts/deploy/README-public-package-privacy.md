@@ -193,6 +193,12 @@ hash. An unrelated edit elsewhere in the source file does not disable the same
 unchanged expression; changing the expression does. This permits ordinary CD
 without approving an entire source file or compiled member.
 
+The exact Windows `runtime-generation-supervisor.js` member also carries the two
+existing Pipeline controller repository roles. The retained 5.0.14180 rejection
+matched their unchanged authored expressions and complete frozen compiled
+contexts. The proof keeps its original token intervals, including the 14-byte
+token inside a 16-byte finding; it adds no literal, domain or broader member rule.
+
 The source envelope carries fifteen named source blobs and the lock. Only each
 original proven finding interval is masked; the complete original member is
 still hashed and every remaining ASCII, encoded and ASAR view is inspected.
