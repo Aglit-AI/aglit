@@ -61,9 +61,30 @@ function createLegacyHistoryArchive({stateRoot,getState,read,atomic,persistEvide
   for(const row of evidence.runs||[])if(row.runnerId!==value.runnerId||row.targetId!==target.id)throw Error('Archive run escaped original target');
   for(const row of evidence.logs||[])if(row.runnerId!==value.runnerId||row.targetId!==target.id)throw Error('Archive log escaped original target');
   for(const row of evidence.archiveReferences||[])if(row.targetId!==target.id||row.packagePath!==target.package)throw Error('Archive reference escaped original target');
+  // A completed cursor proves enumeration only when every listed index and
+  // its run packet (or explicit unavailable record) survive the transfer.
+  const indexes=(evidence.archiveReferences||[]).filter(row=>row.kind==='canonical-history-index');
+  if(indexes.length!==page.listed||new Set(indexes.map(row=>row.key)).size!==indexes.length)throw Error('Canonical archive page lost or duplicated an index');
+  const packets=new Map();
+  for(const packet of evidence.runs||[]){
+   const id=packet.execution?.run?.id;
+   if(typeof id!=='string'||packets.has(id))throw Error('Canonical archive page run identity differs');
+   packets.set(id,packet);
+  }
+  for(const index of indexes){
+   if(typeof index.key!=='string'||!index.key.startsWith(prefix)||typeof index.available!=='boolean')throw Error('Canonical archive index provenance differs');
+   if(!index.available)continue;
+   const id=index.record?.runId,packet=packets.get(id);
+   const missing=(evidence.archiveReferences||[]).filter(row=>row.kind==='canonical-run'&&row.runId===id&&row.available===false);
+   if(packet?missing.length!==0:missing.length!==1)throw Error('Canonical archive index has no exact run or unavailable receipt');
+   if(packet&&(packet.execution.run.sourceCommit!==index.record.sourceCommit||packet.execution.run.createdAt!==index.record.createdAt))throw Error('Canonical archive index and run differ');
+   if(!packet&&JSON.stringify(missing[0].index)!==JSON.stringify(index.record))throw Error('Unavailable canonical run lost its original index');
+  }
   const {buildLegacyPipelineAdoptionPlan}=require('./legacy-pipeline-adoption.cjs');
   const plan=buildLegacyPipelineAdoptionPlan({snapshot:value.original.snapshot,pipelines:value.original.definitions,repository:copy(value.repository),remoteEvidence:evidence,archivePageTargetId:target.id});
   if(!plan.ready)throw Error('Original archive page has conflicting or incomplete native bindings');
+  const projected=plan.pipelines.flatMap(part=>part.runs);
+  if(projected.length!==packets.size||projected.some(run=>!packets.has(run.id)))throw Error('Canonical archive run was not projected into pipeline history');
   const pageSha256=hash({version:1,requestSha256:current.requestSha256,remoteEvidenceSha256:plan.remoteEvidenceSha256});
   const directory=path.join(stateRoot,'legacy-history-pages',pageSha256);
   // Retain actual packet/index/log provenance before publishing any occurrence.
