@@ -1,0 +1,31 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "aglit:package-windows-publication-acceptance-v1",
+  "title": "Separate native-owner acceptance of exact unsigned Windows package bytes",
+  "description": "A private operator-created policy record. It grants no identity, GitHub authority, inspection result or deployment permission and never changes the original build receipt.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["kind", "package", "platform", "sourceCommit", "version", "channel", "buildReceiptSha256", "assets", "windowsSigningPolicy"],
+  "properties": {
+    "kind": {"const": "aglit-windows-publication-acceptance-v1"},
+    "package": {"enum": ["host-app", "desktop-app"]},
+    "platform": {"const": "win"},
+    "sourceCommit": {"type": "string", "pattern": "^[a-f0-9]{40}$"},
+    "version": {"type": "string", "maxLength": 64, "pattern": "^[0-9]+\\.[0-9]+\\.[0-9]+$"},
+    "channel": {"enum": ["canary", "stable"]},
+    "buildReceiptSha256": {"type": "string", "pattern": "^[a-f0-9]{64}$"},
+    "assets": {
+      "type": "array", "minItems": 3, "maxItems": 3,
+      "items": {
+        "type": "object", "additionalProperties": false,
+        "required": ["name", "size", "sha256"],
+        "properties": {
+          "name": {"type": "string", "maxLength": 255, "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]*$"},
+          "size": {"type": "integer", "minimum": 1, "maximum": 34359738368},
+          "sha256": {"type": "string", "pattern": "^[a-f0-9]{64}$"}
+        }
+      }
+    },
+    "windowsSigningPolicy": {"const": "unsigned-user-accepted"}
+  }
+}

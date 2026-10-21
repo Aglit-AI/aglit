@@ -10,11 +10,11 @@ const runningCapacity=require('./package-output-build-capacity.cjs');
 const root=path.resolve(__dirname,'../..');
 function need(value){if(!value)throw Error('Native GitHub package prerequisites are incomplete');}
 function signingPolicy(packageName,platform,policy='signed'){
- need(['signed','unsigned-user-accepted'].includes(policy)&&
+ need(['signed','unsigned-user-accepted','unsigned-build-only'].includes(policy)&&
   (policy==='signed'||platform==='win'));return policy;
 }
 function buildInside(packageName,platform,policy='signed',reservation){
- policy=signingPolicy(packageName,platform,policy);const unsigned=policy==='unsigned-user-accepted';
+ policy=signingPolicy(packageName,platform,policy);const unsigned=policy!=='signed';
  need(['desktop-app','host-app'].includes(packageName)&&platform===(process.platform==='darwin'&&process.arch==='arm64'?'mac':process.platform==='win32'&&process.arch==='x64'?'win':null));
  const git=args=>execFileSync('git',args,{cwd:root,encoding:'utf8',stdio:['ignore','pipe','pipe']}).trim();
  // Match build-info's full dirty check before creating the release workspace.
