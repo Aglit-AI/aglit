@@ -21,6 +21,7 @@ const dispatch = require('./package-cd-dispatcher.cjs');
 const {dispatchReservation,supportsDispatchReservation} = require('./package-cd-dispatch-reservation.cjs');
 const {runCapacityStatus,readCapacityOwnership}=require('./package-cd-capacity-status.cjs');
 const controller=require('./package-cd-controller.cjs');
+const {targetPipeline}=require('./package-pipeline-config.cjs');
 const {reportingMobileReleaseCapability}=require('./package-cd-mobile.cjs');
 const {readMobileCandidate}=require('./package-cd-mobile-candidate.cjs');
 const {storeObservations}=require('./package-cd-store-observations.cjs');
@@ -48,10 +49,11 @@ function configAt(file) {
   if (config.targets.length > 32) throw Error('At most 32 package targets');
   const ids = new Set(), directories = new Set();
   for (const target of config.targets) {
-    object(target, ['id', 'directory', 'package', 'stages', 'platform', 'inputs', 'buildScript', 'rootScriptScope', 'nativeBuildInput'], 'CD target');
+    object(target, ['id', 'directory', 'package', 'stages', 'platform', 'inputs', 'buildScript', 'rootScriptScope', 'nativeBuildInput', 'pipelineBranch'], 'CD target');
     if (!/^[a-z0-9][a-z0-9-]{0,63}$/.test(target.id || '') || ids.has(target.id)) throw Error('Target IDs must be unique lowercase names');
     if (!path.isAbsolute(target.directory || '') || directories.has(path.resolve(target.directory))) throw Error('Each target needs its own absolute source directory');
     if (!/^packages\/[a-z0-9-]+(?:\/[a-z0-9-]+)?$/.test(target.package || '')) throw Error('Invalid package directory');
+    if(target.pipelineBranch!==undefined&&(typeof target.pipelineBranch!=='string'||target.pipelineBranch.length>512||!/^(?:[a-z0-9][a-z0-9-]*)(?:\/[a-z0-9][a-z0-9-]*)*$|^$/.test(target.pipelineBranch)))throw Error('Invalid package pipeline branch');
     if (target.buildScript !== undefined && (typeof target.buildScript !== 'string' || !/^[a-z0-9][a-z0-9:-]*$/.test(target.buildScript))) throw Error('buildScript must name one package script');
     if (target.rootScriptScope !== undefined && !['all', 'inputs'].includes(target.rootScriptScope)) throw Error('rootScriptScope must be all or inputs');
     if (target.platform && !['darwin', 'win32', 'linux'].includes(target.platform)) throw Error('Invalid target platform');
@@ -87,8 +89,14 @@ async function run(directory, args, sourceCommit, stateDirectory, onCommand, nat
   return recorder?recorder.run(stepId,env,execute):execute();
 }
 
-function stageScript(stage) {
+function stageScript(stage,target) {
+  const step=target?.pipelinePlan?.steps.find(value=>value.id===stage);
+  if(step){if(!step.script)throw Error('Agent workflow requires the device task runtime');return step.script;}
   return stage === 'default' ? 'deploy' : `deploy:${stage}`;
+}
+function applyPackagePipeline(target,directory,sourceCommit,config){
+  const plan=targetPipeline(directory,target,sourceCommit,config.targets.map(value=>value.directory));if(!plan)return;
+  target.pipelinePlan=plan;target.buildScript=plan.steps[0].script;target.stages=plan.steps.slice(1).map(step=>step.id);
 }
 
 function manifest(directory, packagePath, buildScript) {
@@ -373,9 +381,10 @@ async function readBuildCurrent(config, target) {
 }
 function releaseSignature(config, target) {
   const buildScript = target.buildScript ?? 'build', rootScriptScope = target.rootScriptScope ?? 'all';
-  return JSON.stringify([target.package, path.resolve(target.directory), config.branch, target.stages, target.inputs || [], ...(buildScript === 'build' ? [] : [buildScript]), ...(rootScriptScope === 'all' ? [] : [{ rootScriptScope }]),...(target.nativeBuildInput===undefined?[]:[{nativeBuildInput:target.nativeBuildInput}])]);
+  return JSON.stringify([target.package, path.resolve(target.directory), config.branch, target.stages, target.inputs || [], ...(buildScript === 'build' ? [] : [buildScript]), ...(rootScriptScope === 'all' ? [] : [{ rootScriptScope }]),...(target.nativeBuildInput===undefined?[]:[{nativeBuildInput:target.nativeBuildInput}]),...(target.pipelinePlan&&target.pipelinePlan.steps.slice(1).some(step=>step.script!==stageScript(step.id))?[{pipelineCommands:target.pipelinePlan.steps}]:[])]);
 }
 async function release(config, target, retry, stopped, recovery = {}) {
+  target={...target}; // Freeze this invocation; later config reads cannot alter it.
   const directory = target.directory;
   const statusFile = recovery.stateFile || path.join(config.stateDirectory, `${target.id}.json`);
   let recorder;
@@ -391,10 +400,12 @@ async function release(config, target, retry, stopped, recovery = {}) {
     state.failureCommandClosed = false;
     write(statusFile, state);
   };
-  const buildScript = target.buildScript ?? 'build';
+  const recordedDefinition=Boolean(state.execution&&!state.execution.config&&state.sha===git(directory,['rev-parse','HEAD'])&&['ready','paused','waiting','deploying','attention','build-failed'].includes(state.phase));
+  if(!recordedDefinition)applyPackagePipeline(target,directory,git(directory,['rev-parse','HEAD']),config);
+  let buildScript = target.buildScript ?? 'build';
   const rootScriptScope = target.rootScriptScope ?? 'all';
   // Preserve default build/scope receipts while binding explicit alternatives.
-  const signature = releaseSignature(config, target);
+  let signature = releaseSignature(config, target);
   const commandSuccessor=recovery.commandSuccessor;
   if(commandSuccessor){
     if(commandSuccessor.stateFile!==statusFile||commandSuccessor.signature!==signature||commandSuccessor.nextSource!==recovery.packageSourceCommit)throw Error('Original command successor binding changed');
@@ -443,6 +454,8 @@ async function release(config, target, retry, stopped, recovery = {}) {
     }
   }
   const sha = git(directory, ['rev-parse', 'HEAD']);
+  if(!recordedDefinition||!resuming)applyPackagePipeline(target,directory,sha,config);
+  buildScript=target.buildScript??'build';signature=releaseSignature(config,target);
   if (!resuming && !recovery.sourceCommit && sha !== (recovery.packageSourceCommit||git(directory, ['rev-parse', 'FETCH_HEAD']))) throw Error('Dedicated checkout differs from the admitted integrated source');
   if (resuming && state.sha !== sha) throw Error('Pending deployment source changed; inspect it before retrying');
   commandSuccessor?.assertUnchanged(false);
@@ -450,7 +463,7 @@ async function release(config, target, retry, stopped, recovery = {}) {
   if (!retry && state.observedSha === sha && state.signature === signature && state.phase === 'idle') return result();
   const pkg = manifest(directory, target.package, buildScript);
   state.packageName = pkg.name;
-  for (const stage of target.stages) if (!pkg.scripts[stageScript(stage)]) throw Error(`${target.package} has no deploy command for ${stage}`);
+  for (const stage of target.stages) if (!pkg.scripts[stageScript(stage,target)]) throw Error(`${target.package} has no deploy command for ${stage}`);
   const changed = Boolean(commandSuccessor) || state.signature !== signature || affected(directory, target.package, state.deployedSha, sha, target.inputs, rootScriptScope);
   if (!resuming && !retry && !changed) {
     state = { ...state, observedSha: sha, signature, phase: 'idle', checkedAt: new Date().toISOString() };
@@ -533,7 +546,7 @@ async function release(config, target, retry, stopped, recovery = {}) {
       state.phase = 'deploying'; state.stage = stage; write(statusFile, state);
       console.log(`${target.id}: deploy ${stage} ${sha}`);
       // Start directly after the fresh gate read; status publication cannot delay admission.
-      const [command] = await Promise.allSettled([run(directory, ['--dir', target.package, 'run', stageScript(stage)], sha, config.stateDirectory, onCommand,target.nativeBuildInput,recorder,stage), publishReport(config)]);
+      const [command] = await Promise.allSettled([run(directory, ['--dir', target.package, 'run', stageScript(stage,target)], sha, config.stateDirectory, onCommand,target.nativeBuildInput,recorder,stage), publishReport(config)]);
       if (command.status === 'rejected') throw command.reason;
       state.completedStages.push(stage); state.phase = 'ready'; await save();
       if (recovery.stage === stage) recoveredStage = true;
@@ -787,7 +800,7 @@ async function runMain(setInvocation) {
     const result=await controller.runController({config,configPath,args,entryScript:__filename,publishStatus:()=>publishReadOnlyStatus(config,targets)});
     process.exitCode=result.exitCode;return;
   }
-  if(options['--plan']) { console.log(JSON.stringify(targets.map(target=>({...target,commands:[`pnpm run ${target.buildScript??'build'}`,...target.stages.map(stage=>`pnpm run ${stageScript(stage)}`)]})),null,2));return; }
+  if(options['--plan']) { for(const target of targets)applyPackagePipeline(target,target.directory,git(target.directory,['rev-parse','HEAD']),config);console.log(JSON.stringify(targets.map(target=>({...target,commands:[`pnpm run ${target.buildScript??'build'}`,...target.stages.map(stage=>`pnpm run ${stageScript(stage,target)}`)]})),null,2));return; }
   if(options['--status']) {
     const journal=process.platform==='darwin'?freshBuild.createBuildJournal(config.stateDirectory,true):undefined;
     try { for(const target of targets) { const file=freshBuild.context(config,target,journal).stateFile;console.log(fs.existsSync(file)?fs.readFileSync(file,'utf8'):JSON.stringify({id:target.id,phase:'not-run'})); } } finally {journal?.close();}return;

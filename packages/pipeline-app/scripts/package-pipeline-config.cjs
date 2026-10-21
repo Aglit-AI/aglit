@@ -1,0 +1,71 @@
+'use strict';
+const fs = require('node:fs');
+const path = require('node:path');
+const os = require('node:os');
+const {createHash} = require('node:crypto');
+const {execFileSync} = require('node:child_process');
+const {createRequire}=require('node:module');
+const {compilePipelineConfig} = require('../src/pipeline-config.cjs');
+const root = path.resolve(__dirname, '../../..');
+function yaml(directories=[]){
+  for(const load of [require,...directories.map(directory=>createRequire(path.join(directory,'package.json')))]){try{if(load('yaml/package.json').version==='2.8.4')return load('yaml');}catch(error){if(error.code!=='MODULE_NOT_FOUND')throw error;}}
+  throw Error('Install the declared yaml 2.8.4 pipeline dependency');
+}
+function decodePipelineYaml(bytes,parserDirectories=[]) {
+  if (Buffer.byteLength(bytes) > 65536) throw Error('Pipeline config exceeds 64 KiB');
+  const documents = yaml(parserDirectories).parseAllDocuments(bytes, {uniqueKeys:true, strict:true, version:'1.2'});
+  if (documents.length !== 1 || documents[0].errors.length) throw Error('One valid pipeline YAML document required');
+  return compilePipelineConfig(documents[0].toJS({maxAliasCount:0}));
+}
+function git(directory, args, trim=true) {
+  const output=execFileSync('git', ['--no-optional-locks', ...args], {cwd:directory, encoding:'utf8',
+    timeout:15000, maxBuffer:1024*1024, env:{...process.env,GIT_NO_LAZY_FETCH:'1',GIT_TERMINAL_PROMPT:'0'}});return trim?output.trim():output;
+}
+function packageConfig(directory, packagePath, sourceCommit,parserDirectories=[]) {
+  if (!/^[a-f0-9]{40}$/.test(sourceCommit)) throw Error('Immutable pipeline config source required');
+  const file = path.posix.join(packagePath, '.aglit/pipelines.yaml');
+  const entry = git(directory, ['ls-tree', sourceCommit, '--', file]);
+  if (!entry) return null; // Only pre-migration source has no package config.
+  if (!/^100644 blob [a-f0-9]{40}\t/.test(entry)) throw Error('Pipeline config must be a regular committed file');
+  const bytes = git(directory, ['show', sourceCommit + ':' + file],false);
+  return {...decodePipelineYaml(bytes,parserDirectories), file, sourceCommit,
+    sha256:createHash('sha256').update(bytes).digest('hex')};
+}
+function cacheDirectory(config, branch = '') {
+  let directory = config.cache.directory;
+  if (directory === '~' || directory.startsWith('~/')) directory = path.join(os.homedir(), directory.slice(2));
+  if (!path.isAbsolute(directory)) throw Error('Pipeline cache directory must be absolute or home-relative');
+  return path.resolve(directory, ...(branch ? branch.split('/') : []));
+}
+module.exports = {decodePipelineYaml, packageConfig, cacheDirectory};
+if(require.main===module){
+  try{
+    const args=process.argv.slice(2);
+    if(args.length!==2||args[0]!=='--validate')throw Error('Usage: package-pipeline-config.cjs --validate <pipeline.yaml>');
+    const plan=decodePipelineYaml(fs.readFileSync(path.resolve(args[1]),'utf8'));
+    console.log(JSON.stringify({name:plan.config.name,commands:plan.nodes.length,branches:[...new Set(plan.nodes.map(node=>node.branch))],nodes:plan.nodes},null,2));
+  }catch(error){console.error(error.message);process.exitCode=1;}
+}
+
+/** Adapt package-owned definitions to the installed runner's existing target
+ * identity and storage. No queues, source directories, gates or receipts move. */
+function targetPipeline(directory,target,sourceCommit,parserDirectories=[]){
+  const plan=packageConfig(directory,target.package,sourceCommit,parserDirectories);
+  if(!plan)return null; // Existing admitted pre-migration source stays runnable.
+  const platform=target.platform||process.platform;
+  const branches=[...new Set(plan.nodes.filter(node=>!node.platform||node.platform===platform).map(node=>node.branch))];
+  let branch=target.pipelineBranch;
+  if(branch===undefined){
+    const names=branches.filter(name=>name&&target.id.endsWith('-'+name));
+    branch=names.length===1?names[0]:branches.length===1?branches[0]:undefined;
+  }
+  if(branch===undefined||!branches.includes(branch))throw Error('Select an explicit pipelineBranch for '+target.id);
+  const nodes=plan.nodes.filter(node=>node.branch===branch);
+  if(!nodes.length||nodes[0].workflow||nodes[0].stageId!=='build')throw Error('The installed package runner requires a leading build stage');
+  const steps=nodes.map(node=>({id:node.key.split('/').at(-1),name:node.name,...(node.command?{script:node.command}:{agent:node.agent})}));
+  const stages=[];
+  function sequence(items,scope){for(const item of items){if(item.parallel){for(const [name,children]of Object.entries(item.parallel))sequence(children,scope?scope+'/'+name:name);}else if(scope===branch)stages.push({...item,workflows:item.workflows||[]});}}
+  sequence(plan.config.stages,'');
+  return {file:plan.file,sourceCommit,sha256:plan.sha256,branch,cache:plan.config.cache,selfUpdate:plan.config.selfUpdate,steps,stages};
+}
+module.exports.targetPipeline=targetPipeline;

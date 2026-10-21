@@ -1,0 +1,27 @@
+version: 1
+name: Web
+cache:
+  directory: ~/.aglit-ai/pipelines/web-app
+inputs:
+  - ../../patches
+  - ../../scripts
+  - ../host-setup-shared
+stages:
+  - id: build
+    name: Build
+    command: build
+    runner:
+      platform: darwin
+  - id: default
+    name: Production
+    command: deploy
+    metadata:
+      - label: Website
+        url: https://aglit.ai
+      - label: Web app
+        url: https://app.aglit.ai
+    workflows:
+      - id: verify-production
+        name: Production verification
+        command: deploy:verify-production
+        retry: automatic

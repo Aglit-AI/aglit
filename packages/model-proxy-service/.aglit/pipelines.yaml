@@ -1,0 +1,27 @@
+version: 1
+name: Model proxy
+cache:
+  directory: ~/.aglit-ai/pipelines/model-proxy-service
+inputs:
+  - ../../patches
+  - ../../scripts/deploy/cloudflare-deploy-auth.cjs
+  - ../../scripts/tools/codex-cloudflare-glm.mjs
+  - ../../scripts/tools/codex_cloudflare_glm_auth.py
+  - ../pipeline-app/data/managed-device-registry.json
+stages:
+  - id: build
+    name: Build
+    command: build
+    runner:
+      platform: darwin
+  - id: default
+    name: Production
+    command: deploy
+    metadata:
+      - label: Model endpoint
+        url: https://models.aglit.ai
+    workflows:
+      - id: verify-production
+        name: Production verification
+        command: deploy:verify-production
+        retry: automatic
