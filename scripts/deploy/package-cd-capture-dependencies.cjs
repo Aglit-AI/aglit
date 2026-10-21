@@ -65,7 +65,7 @@ async function nativeSelection({authorityFile,apply,beforeCommit,remainingMs=180
   }).catch(error=>{failure??=error;child.stdin.end();});}
  });
  const outcome=await new Promise(resolve=>{child.once('error',error=>{failure??=error;});child.once('close',(code,signal)=>{closed=true;resolve({code,signal});});});
- clearTimeout(deadline);await pending;need(!failure&&!outcome.signal&&outcome.code===0&&!stderr&&stdout===''&&final&&['planned','retired'].includes(final.state),'Capture dependencies preserved: '+String(failure?.message||stderr||final?.reason||'native closure unavailable').slice(0,240));return {...final,readyTimings,nativeChildClosedAt:Date.now()};
+ clearTimeout(deadline);await pending;need(!failure&&!outcome.signal&&outcome.code===0&&!stderr&&stdout===''&&final&&['planned','retired','partially-retired','deferred'].includes(final.state),'Capture dependencies preserved: '+String(failure?.message||stderr||final?.reason||'native closure unavailable').slice(0,240));return {...final,readyTimings,nativeChildClosedAt:Date.now()};
 }
 async function collect({pipelineConfig,assertMaintenance,apply=true,targetId,requestId,maximum=4}){
  need(process.platform==='darwin'&&typeof assertMaintenance==='function'&&Number.isInteger(maximum)&&maximum>=1&&maximum<=4,'Original bounded Mac maintenance required');

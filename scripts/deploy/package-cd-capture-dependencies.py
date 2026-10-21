@@ -291,8 +291,10 @@ class Capture:
             finally:
                 os.close(held);os.close(dest);os.close(parent)
         self.guard();core.manual_source_unchanged(self.source,selection)
-        result={'state':'retired','planSha256':plan_sha,'retired':retired,
-                'remaining':len(ordered)-len(retired),'sourceAndGitLockPreserved':True}
+        remaining = len(ordered)-len(retired)
+        state = 'retired' if remaining == 0 else 'partially-retired' if retired else 'deferred'
+        result={'state':state,'planSha256':plan_sha,'retired':retired,
+                'remaining':remaining,'sourceAndGitLockPreserved':True}
         save(capsule/'complete.json',result);return result
 
 def main():
