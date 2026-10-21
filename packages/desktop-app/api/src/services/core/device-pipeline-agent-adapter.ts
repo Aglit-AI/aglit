@@ -22,9 +22,9 @@ type PipelineAgentAdmission = {
  * can complete it. Missing evidence is surfaced, never converted to exit 0. */
 export function createDevicePipelineAgentAdapter(dependencies: DependencyContainer = container) {
   const tasks = dependencies.resolve(TaskService);
-  const enqueue = dependencies.resolve(TaskRunEnqueueService);
-  const runtime = dependencies.resolve(DurableTaskRuntimeStore);
-  const storage = dependencies.resolve(FileStorageManager);
+  const storage = dependencies.resolve<FileStorageManager>('StorageManager');
+  const runtime = new DurableTaskRuntimeStore(storage);
+  const enqueue = new TaskRunEnqueueService(runtime);
   const history = dependencies.resolve(ChatHistoryService);
   return {
     async start(input: PipelineAgentAdmission): Promise<PipelineAgentTask> {
@@ -87,7 +87,7 @@ export function createDevicePipelineAgentAdapter(dependencies: DependencyContain
         if(!detail||!reference.agentId||!detail.run.finishedAt){status='running';}
         else{
           const activity=await readTaskRunActivity({taskId:reference.taskId,agentId:reference.agentId,
-            sessionId:detail.run.chatSessionId,startedAt:detail.run.startedAt,finishedAt:detail.run.finishedAt,
+            sessionId:typeof detail.run.chatSessionId==='string'?detail.run.chatSessionId:undefined,startedAt:detail.run.startedAt,finishedAt:detail.run.finishedAt,
             history,hasProviderOwner:hasProviderInvocationOwnerForSession});
           if(activity.status!=='available'||activity.provider_owner_present!==false){status='running';}
           else if(detail.run.status!==run.state){status='running';}

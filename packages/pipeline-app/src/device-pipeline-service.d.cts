@@ -23,7 +23,7 @@ export interface DevicePipelineService {
   getPipeline(id:string):Promise<DevicePipeline>;
   listRuns(id:string,options?:{limit?:number;before?:string}):Promise<{runs:DevicePipelineRun[];hasMore:boolean;nextCursor?:string}>;
   getRun(id:string,runId:string):Promise<DevicePipelineRun>;
-  getCommandLog(id:string,runId:string,commandId:string,attemptId?:string):Promise<{text:string;chunks:{sequence:number;stream:string;text:string}[];complete:boolean;status:string;offset:number;totalBytes:number;attemptId?:string;truncated?:boolean;task?:PipelineTaskReference}>;
+  getCommandLog(id:string,runId:string,commandId:string,attemptId?:string):Promise<{available:boolean;text:string;chunks:{sequence:number;stream:string;text:string}[];complete:boolean;status:string;offset:number;totalBytes:number;attemptId?:string;truncated?:boolean;task?:PipelineTaskReference}>;
   requestRun(id:string,input?:{requestedBy?:string;sourceCommit?:string}):Promise<DevicePipeline>;
   setGate(id:string,stageId:string,enabled:boolean):Promise<DevicePipeline>;
   tick():Promise<{checkedAt:string;pipelines:number}>;

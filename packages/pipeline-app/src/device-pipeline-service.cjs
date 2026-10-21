@@ -480,10 +480,11 @@ function createDevicePipelineService(options = {}) {
       if(!command)throw Error('Pipeline command not found');
       const attempt=attemptId?command.attempts.find(item=>item.id===attemptId):command.attempts.at(-1);
       if(attemptId&&!attempt)throw Error('Pipeline attempt not found');
-      if(!attempt)return {text:'',chunks:[],complete:false,status:command.status,offset:0,totalBytes:0};
-      const snapshot=read(path.join(attemptDirectory(run,attempt),'log.json'),{chunks:[],complete:terminal.has(attempt.status),truncated:false});
+      if(!attempt)return {available:false,text:'',chunks:[],complete:false,status:command.status,offset:0,totalBytes:0};
+      const snapshot=read(path.join(attemptDirectory(run,attempt),'log.json'),null);
+      if(!snapshot)return {available:false,text:'',chunks:[],complete:false,status:attempt.status,attemptId:attempt.id,offset:0,totalBytes:0,...(attempt.task?{task:clone(attempt.task)}:{})};
       const text=snapshot.chunks.map(chunk=>chunk.text).join('');
-      return {...snapshot,text,status:attempt.status,attemptId:attempt.id,offset:0,totalBytes:Buffer.byteLength(text),...(attempt.task?{task:clone(attempt.task)}:{})};
+      return {...snapshot,available:true,text,status:attempt.status,attemptId:attempt.id,offset:0,totalBytes:Buffer.byteLength(text),...(attempt.task?{task:clone(attempt.task)}:{})};
     }),
     requestRun:(id,input={})=>exclusive(()=>{if(Object.keys(input).some(key=>!['requestedBy','sourceCommit'].includes(key)))throw Error('Invalid pipeline run request');const value=pipeline(id);if(value.status==='configuration-error')throw Error('Fix the pipeline configuration before requesting a run');if(input.sourceCommit&&input.sourceCommit!==value.sourceCommit)throw Error('Run requests must select the current tracked source');value.pendingSourceCommit=value.sourceCommit;value.requestedAt=now();save();return safePublicPipeline(value);}),
     setGate:(id,stageId,enabled)=>exclusive(()=>{const value=pipeline(id);if(typeof enabled!=='boolean'||!value.nodes.some(node=>node.key===stageId))throw Error('Invalid pipeline stage gate');value.gates[stageId]=enabled;save();return safePublicPipeline(value);}),
