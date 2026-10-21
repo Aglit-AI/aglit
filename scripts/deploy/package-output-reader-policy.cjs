@@ -46,7 +46,8 @@ module.exports=freeze({
       "relayFiles": {
         "scripts/deploy/with-heavy-deploy-lease.js": "57f73f6fc64b441b6d494314fa5256a59b56393bb2c694b847d5cf14a93fefc2",
         "scripts/deploy/heavy-deploy-lease-disk-admission.cjs": "b1c7c0f3779ea091fdbd084b1c9729c845d8a0dd8b45d3f26f61a1cf40a6c3c3"
-      }
+      },
+      "archiveInputScope": "canonical-and-explicit-inputs-v1"
     }
   ],
   "bootstrap": [
@@ -237,7 +238,8 @@ module.exports=freeze({
         "scripts/deploy/verify-public-api-release-source.cjs": "07f86838f7d08b840f9fa060f65aca831b16e7713aea0e9ce52f842af444c9da"
       },
       "jobSchema": "packages/types/schema/pipeline-native-recovery-job.schema.json",
-      "sourceCommit": "4f5067afa7af8c15fd8feb9096253babd9eb7312"
+      "sourceCommit": "4f5067afa7af8c15fd8feb9096253babd9eb7312",
+      "archiveInputScope": "canonical-and-explicit-inputs-v1"
     }
   ],
   "runner": [
@@ -359,7 +361,8 @@ module.exports=freeze({
       "modes": [
         "commands",
         "listen-builds"
-      ]
+      ],
+      "archiveInputScope": "canonical-and-explicit-inputs-v1"
     },
     {
       "absent": [],
@@ -462,7 +465,8 @@ module.exports=freeze({
       },
       "modes": [
         "watch"
-      ]
+      ],
+      "archiveInputScope": "canonical-and-explicit-inputs-v1"
     }
   ],
   "service": [
@@ -516,7 +520,8 @@ module.exports=freeze({
         "scripts/deploy/pipeline-tooling-retention.cjs": "9b54df46a6dfa1c4ef759c86753bea2e2f7d14bd78552e698c3c8a9f87c94eb2",
         "scripts/deploy/pipeline-web-retained-preparation.cjs": "2e8b14588aa52b40864c89f99af878208ba8e73af180f364a62ff4f97389f787",
         "scripts/deploy/pipeline-windows-private.cjs": "04dffce7f3cb10aa04c19c65da10b5018e7caf012e426e3896471144ceecf313"
-      }
+      },
+      "archiveInputScope": "canonical-and-explicit-inputs-v1"
     }
   ]
 }
