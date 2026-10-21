@@ -45,7 +45,7 @@ function branchName(value) {
 function createDevicePipelineService(options = {}) {
   const stateRoot = path.resolve(options.stateRoot || path.join(os.homedir(), '.aglit-ai','pipelines','device'));
   const catalogPath = path.join(stateRoot, 'state.json');
-  let state, lockToken, serial = Promise.resolve(), closed = false;
+  let state, lockToken, serial = Promise.resolve(), closed = false, timer, ticking;
   function initialize() {
     if (closed) throw Error('Pipeline service closed');
     if (state) return;
@@ -64,6 +64,7 @@ function createDevicePipelineService(options = {}) {
     const result = serial.then(async()=>{ initialize(); return action(); });
     serial = result.catch(()=>{}); return result;
   }
+  function readOnly(action){try{initialize();return Promise.resolve(action());}catch(error){return Promise.reject(error);}}
   const save = () => atomic(catalogPath,state);
   function repo(id) { if (!safeId(id) || !state.repositories[id]) throw Error('Repository not found'); return state.repositories[id]; }
   function pipeline(id) { if (!safeId(id) || !state.pipelines[id]) throw Error('Pipeline not found'); return state.pipelines[id]; }
@@ -132,7 +133,8 @@ function createDevicePipelineService(options = {}) {
   }
   function safePublicPipeline(value) {
     const {dependencyPaths,nodes,runIds,...result}=value;
-    return clone(result);
+    const repository=repo(value.repositoryId);
+    return clone({...result,repositoryUrl:repository.repositoryUrl,branch:repository.branch});
   }
   async function affected(record, previous, current) {
     if (!previous || previous.configRevision !== current.configRevision || !commitId(previous.sourceCommit)) return true;
@@ -211,6 +213,7 @@ function createDevicePipelineService(options = {}) {
     return real;
   }
   async function admit(value) {
+    if(closed)return;
     if (!value.pendingSourceCommit || value.activeRunId || value.status==='configuration-error') return;
     const owner=repo(value.repositoryId);
     if(owner.admissionHold){value.status='waiting';value.waitReason=owner.admissionHold;return;}
@@ -270,6 +273,7 @@ function createDevicePipelineService(options = {}) {
     }
   }
   async function launch(run,node,command) {
+    if(closed)return;
     if(node.platform && node.platform!==process.platform && !options.executionAdapter){command.waitReason='Required '+node.platform+' runner unavailable';return;}
     if(node.agent && !options.agentAdapter){command.waitReason='Agent task runtime unavailable';return;}
     const attempt={id:crypto.randomUUID(),status:'running',startedAt:now(),kind:node.platform&&node.platform!==process.platform?'remote':node.agent?'agent':'command'};
@@ -341,20 +345,25 @@ function createDevicePipelineService(options = {}) {
     saveRun(run);save();
   }
   async function tick() {
-    return exclusive(async()=>{
+    if(ticking)return ticking;
+    ticking=exclusive(async()=>{
       for(const record of Object.values(state.repositories)){
+        if(closed)break;
         if(record.lastCheckedAt && Date.now()-Date.parse(record.lastCheckedAt)<30000)continue;
         record.lastCheckedAt=now();
         try{await refresh(record);}catch(error){record.lastError=String(error.message||error).slice(0,1000);save();}
       }
       for(const value of Object.values(state.pipelines)){
+        if(closed)break;
         try{await advance(value);await admit(value);await advance(value);}catch(error){value.lastError=String(error.message||error).slice(0,1000);value.status='attention';save();}
       }
       return {checkedAt:now(),pipelines:Object.keys(state.pipelines).length};
     });
+    try{return await ticking;}finally{ticking=undefined;}
   }
   return {
     registerRepository,tick,
+    start:()=>{if(closed)throw Error('Pipeline service closed');if(timer)return;timer=setInterval(()=>{tick().catch(error=>options.onError?.(error));},5000);timer.unref();tick().catch(error=>options.onError?.(error));},
     // Trusted migration boundary. No remote route accepts these fields or
     // methods: existing histories/gates are evidence, never deployment intents.
     adoptRepository:input=>exclusive(async()=>{
@@ -378,12 +387,12 @@ function createDevicePipelineService(options = {}) {
       if(input.gates){if(Object.entries(input.gates).some(([key,enabled])=>typeof enabled!=='boolean'||!value.nodes.some(node=>node.key===key)))throw Error('Invalid imported stage gates');value.gates={...input.gates};}
       save();return safePublicPipeline(value);
     }),
-    listRepositories:()=>exclusive(()=>({repositories:clone(Object.values(state.repositories))})),
-    listPipelines:()=>exclusive(()=>({pipelines:Object.values(state.pipelines).map(safePublicPipeline)})),
-    getPipeline:id=>exclusive(()=>safePublicPipeline(pipeline(id))),
-    listRuns:(id,{limit=50,before}={})=>exclusive(()=>{const value=pipeline(id);if(!Number.isInteger(limit)||limit<1||limit>100)throw Error('Invalid run limit');const start=before?value.runIds.indexOf(before)+1:0;if(before&&start===0)throw Error('Unknown history cursor');const ids=value.runIds.slice(start,start+limit);return {runs:ids.map(runId=>publicRun(getRunRecord(id,runId))),hasMore:start+limit<value.runIds.length,...(ids.length?{nextCursor:ids.at(-1)}:{})};}),
-    getRun:(id,runId)=>exclusive(()=>{pipeline(id);return publicRun(getRunRecord(id,runId));}),
-    getCommandLog:(id,runId,commandId,attemptId)=>exclusive(()=>{
+    listRepositories:()=>readOnly(()=>({repositories:Object.values(state.repositories).map(({directory,...record})=>clone(record))})),
+    listPipelines:()=>readOnly(()=>({pipelines:Object.values(state.pipelines).map(safePublicPipeline)})),
+    getPipeline:id=>readOnly(()=>safePublicPipeline(pipeline(id))),
+    listRuns:(id,{limit=50,before}={})=>readOnly(()=>{const value=pipeline(id);if(!Number.isInteger(limit)||limit<1||limit>100)throw Error('Invalid run limit');const start=before?value.runIds.indexOf(before)+1:0;if(before&&start===0)throw Error('Unknown history cursor');const ids=value.runIds.slice(start,start+limit);return {runs:ids.map(runId=>publicRun(getRunRecord(id,runId))),hasMore:start+limit<value.runIds.length,...(ids.length?{nextCursor:ids.at(-1)}:{})};}),
+    getRun:(id,runId)=>readOnly(()=>{pipeline(id);return publicRun(getRunRecord(id,runId));}),
+    getCommandLog:(id,runId,commandId,attemptId)=>readOnly(()=>{
       pipeline(id);const run=getRunRecord(id,runId),command=run.commands.find(item=>item.id===commandId);
       if(!command)throw Error('Pipeline command not found');
       const attempt=attemptId?command.attempts.find(item=>item.id===attemptId):command.attempts.at(-1);
@@ -395,7 +404,7 @@ function createDevicePipelineService(options = {}) {
     }),
     requestRun:(id,input={})=>exclusive(()=>{if(Object.keys(input).some(key=>!['requestedBy','sourceCommit'].includes(key)))throw Error('Invalid pipeline run request');const value=pipeline(id);if(value.status==='configuration-error')throw Error('Fix the pipeline configuration before requesting a run');if(input.sourceCommit&&input.sourceCommit!==value.sourceCommit)throw Error('Run requests must select the current tracked source');value.pendingSourceCommit=value.sourceCommit;value.requestedAt=now();save();return safePublicPipeline(value);}),
     setGate:(id,stageId,enabled)=>exclusive(()=>{const value=pipeline(id);if(typeof enabled!=='boolean'||!value.nodes.some(node=>node.key===stageId))throw Error('Invalid pipeline stage gate');value.gates[stageId]=enabled;save();return safePublicPipeline(value);}),
-    close:()=>{closed=true;if(lockToken){const file=path.join(stateRoot,'owner.json');if(read(file,null)?.token===lockToken)fs.unlinkSync(file);}},
+    close:async()=>{closed=true;clearInterval(timer);await serial;if(lockToken){const file=path.join(stateRoot,'owner.json');if(read(file,null)?.token===lockToken)fs.unlinkSync(file);}},
   };
 }
 function publicRun(run){const {buildDirectory,cacheDirectory,scriptDefinitions,...value}=run;const output=clone(value);for(const command of output.commands){for(const attempt of command.attempts){delete attempt.token;delete attempt.supervisorPid;delete attempt.execution;}}return output;}
