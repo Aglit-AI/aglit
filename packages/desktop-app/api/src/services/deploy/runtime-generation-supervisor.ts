@@ -4399,7 +4399,7 @@ export class RuntimeGenerationSupervisor {
     reason: string,
     options: { resetRestartLimiter?: boolean } = {}
   ): Promise<void> {
-    if (this.isClosing || this.ordinaryQuitReserved() || this.getActiveGeneration()) {
+    if (this.isClosing || this.ordinaryQuitReserved() || this.getActiveGeneration() || this.promotionInFlightGenerationId) {
       return;
     }
     if (this.repairMissingActiveGeneration(reason)) {
