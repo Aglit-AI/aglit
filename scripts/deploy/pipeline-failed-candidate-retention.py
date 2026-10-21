@@ -630,9 +630,9 @@ def recheck_manual_native_sharing_target(selection, source, sha, target):
             == expected, "manual-native-sharing-custody-changed-before-retirement")
 
 
-def manual_inspect(repo, state, source, sha):
-    branch = manual_source_identity(repo, source, sha)
-    snapshot = dependency_snapshot(source, sha, int(time.time() * 1000))
+def manual_inspect(repo, state, source, sha, source_identity=manual_source_identity, closed_at=None):
+    branch = source_identity(repo, source, sha)
+    snapshot = dependency_snapshot(source, sha, closed_at if closed_at is not None else int(time.time() * 1000))
     modules = json.loads((source / "node_modules/.modules.yaml").read_text())
     if source == BOOTSTRAP_SOURCE:
         store = Path("/Users/admin/Library/pnpm/store/v11")

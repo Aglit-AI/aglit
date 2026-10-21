@@ -53,12 +53,14 @@ function originalSource(a,closing){
   const control=a.controls[name];need(control?.path===path.join(a.sourceRoot,relative)&&hash(git(a.repository,'show',a.sourceCommit+':'+relative))===control.sha256,'Original committed controller contract differs');const observed=read(control.path);need(observed.sha256===control.sha256,'Original source contract bytes changed');
  }
  // The exact first v1 producer has the same authenticated admission/closing
- // protocol. It only over-required unrelated child files before cleanup.
+ // protocol. The first over-required unrelated child files; the second
+ // accepts its actual six coordination files. Both explicit CLOSED contracts
+ // remain usable after this optional dependency-pass flag is introduced.
  // Its original committed bytes and explicit closing are still mandatory;
  // unknown contracts and historical locks without admissions stay protected.
  const firstV1Producer='1532c44e756b773f3d4cce2aa2f033f2cb36af468d6e7d3e455875a33dee3a9c';
  const currentProducer=a.controls.contract.sha256===read(path.join(__dirname,'package-cd-controller-source-retention.cjs')).sha256;
- const firstV1Closed=a.controls.contract.sha256===firstV1Producer&&closing&&equal(Object.keys(closing).sort(),['kind','version','id','generationId','admissionSha256','state','child','returned','exitCode','packageOwnersEmpty','nativeClosureVerified','observedAt'].sort())&&closing.kind==='aglit-controller-source-closing-v1'&&closing.version===1&&closing.id===a.id&&closing.generationId===a.generationId&&closing.admissionSha256===hash(Buffer.from(JSON.stringify(a)+'\n'))&&closing.state==='closing'&&closing.returned===true&&Number.isInteger(closing.exitCode)&&closing.exitCode>=0&&closing.exitCode<=255&&closing.packageOwnersEmpty===true&&closing.nativeClosureVerified===false&&equal(closing.child,a.child);
+ const firstV1Closed=[firstV1Producer,'0c5112af155671c2889d5d180c38f4c18c3d3e0cd2524b0a4b3499ca9b730734'].includes(a.controls.contract.sha256)&&closing&&equal(Object.keys(closing).sort(),['kind','version','id','generationId','admissionSha256','state','child','returned','exitCode','packageOwnersEmpty','nativeClosureVerified','observedAt'].sort())&&closing.kind==='aglit-controller-source-closing-v1'&&closing.version===1&&closing.id===a.id&&closing.generationId===a.generationId&&closing.admissionSha256===hash(Buffer.from(JSON.stringify(a)+'\n'))&&closing.state==='closing'&&closing.returned===true&&Number.isInteger(closing.exitCode)&&closing.exitCode>=0&&closing.exitCode<=255&&closing.packageOwnersEmpty===true&&closing.nativeClosureVerified===false&&equal(closing.child,a.child);
  need((currentProducer||firstV1Closed)&&a.controls.nativeObserver.sha256===read(native).sha256,'Unknown original source producer contract');
 }
 

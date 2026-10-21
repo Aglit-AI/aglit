@@ -21,7 +21,12 @@ FILES = ('scripts/deploy/prune-merged-worktrees.py',
          'scripts/deploy/with-heavy-deploy-lease.js',
          'scripts/dev/cpu-work-capacity.js',
          'scripts/deploy/heavy-deploy-lease-disk-admission.cjs')
-SOURCE_ROLE_ROOTS = ('scripts/deploy/package-cd-controller-source-lock.py',
+SOURCE_ROLE_ROOTS = ('scripts/deploy/pipeline-output-volume.py',
+                     'scripts/deploy/package-cd-capture-dependencies.cjs',
+                     'scripts/deploy/package-cd-capture-dependencies.py',
+                     'scripts/deploy/package-cd-capture-reader-policy.cjs',
+                     'scripts/deploy/pipeline-failed-candidate-retention.py',
+                     'scripts/deploy/package-cd-controller-source-lock.py',
                      'scripts/deploy/package-cd-controller-source-collect.cjs',
                      'scripts/deploy/package-cd-controller-source-retention.cjs',
                      'scripts/deploy/package-output-local-pipeline-inputs.cjs',
@@ -327,7 +332,7 @@ def main():
                '--wait-ms', '0', '--', sys.executable, str(bundle / FILES[0]), '--repo', str(repo)]
     for root in roots:
         program.extend(['--allowed-root', root])
-    program.extend(['--apply', '--fetch', '--max-removals', maximum, '--budget-seconds', budget,
+    program.extend(['--apply', '--fetch', '--capture-dependencies', '--max-removals', maximum, '--budget-seconds', budget,
                     '--state-file', cursor, '--controller-node', str(controller_node)])
     defaults = {'Label': LABEL, 'EnvironmentVariables': {'PATH': os.environ.get('PATH', '/usr/bin:/bin:/usr/sbin:/sbin')},
                 'RunAtLoad': True, 'StartInterval': 300, 'ProcessType': 'Standard', 'Nice': 15,
