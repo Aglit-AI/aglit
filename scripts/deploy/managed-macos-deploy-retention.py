@@ -742,6 +742,168 @@ def recovery_receipt(root, candidate):
     return original
 
 
+MAINTENANCE_ID = re.compile(r'[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$')
+
+
+def receipt_object(raw):
+    def unique(items):
+        value = {}
+        for key, item in items:
+            if key in value:
+                raise RuntimeError('Duplicate maintenance control key')
+            value[key] = item
+        return value
+    return json.loads(raw, object_pairs_hook=unique)
+
+
+def controller_maintenance_receipt(root, app, *, verify=signed_bundle_identity):
+    """Only the original producer's completed continuity can release previous.app."""
+    operation = app.parent
+    if (operation.parent != root / 'controller-maintenance'
+            or not MAINTENANCE_ID.fullmatch(operation.name)
+            or operation.resolve() != operation or operation.is_symlink()
+            or operation.stat().st_uid != os.getuid() or operation.stat().st_mode & 0o077
+            or app.name != 'previous.app' or app.resolve() != app
+            or not app.is_dir() or app.is_symlink()):
+        raise RuntimeError('Unknown original maintenance custody')
+    names = sorted(p.name for p in operation.iterdir())
+    if (len(names) > 64 or not {'previous.app', 'maintenance-receipt.json'}.issubset(names)
+            or any(name not in {'previous.app', 'maintenance-receipt.json'}
+                   and not re.fullmatch(r'adoption-attempt-[a-f0-9-]{36}\.json', name)
+                   for name in names)):
+        raise RuntimeError('Uncompleted or unknown maintenance payloads remain')
+    controls = {operation / name: marker_snapshot(operation / name)
+                for name in names if name != 'previous.app'}
+    if any(value is None for value in controls.values()):
+        raise RuntimeError('Original maintenance control missing')
+    saved = receipt_object(controls[operation / 'maintenance-receipt.json'][1])
+    required = {'success', 'mode', 'operationId', 'deviceId', 'ownerPid',
+                'activeGenerationId', 'controllerRevision', 'receiptSha256',
+                'controllerServiceSha256', 'ownerFingerprint', 'operationState',
+                'runtimeContinuity', 'completedAt'}
+    if (not isinstance(saved, dict) or set(saved) != required
+            or saved['success'] is not True or saved['runtimeContinuity'] is not True
+            or saved['operationId'] != operation.name or saved['mode'] not in ('install', 'resume')
+            or saved['operationState'] not in ('idle', 'active')
+            or isinstance(saved['ownerPid'], bool) or not isinstance(saved['ownerPid'], int)
+            or saved['ownerPid'] <= 1
+            or not isinstance(saved['deviceId'], str) or not re.fullmatch(r'[a-f0-9]{16}', saved['deviceId'])
+            or not isinstance(saved['activeGenerationId'], str)
+            or not re.fullmatch(r'[A-Za-z0-9_-]{1,256}', saved['activeGenerationId'])
+            or not isinstance(saved['completedAt'], str)
+            or not re.fullmatch(r'\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z', saved['completedAt'])
+            or not isinstance(saved['controllerRevision'], str)
+            or not re.fullmatch(r'[a-f0-9]{40}', saved['controllerRevision'])
+            or any(not isinstance(saved[key], str) or not re.fullmatch(r'[a-f0-9]{64}', saved[key])
+                   for key in ('receiptSha256', 'controllerServiceSha256', 'ownerFingerprint'))):
+        raise RuntimeError('Original successful maintenance receipt invalid')
+    attempts = []
+    attempt_keys = {'operationId', 'mode', 'deviceId', 'ownerPid', 'activeGenerationId',
+                    'receiptSha256', 'startedAt', 'state', 'success', 'returnedAt'}
+    for name, original in controls.items():
+        if name.name == 'maintenance-receipt.json':
+            continue
+        # Older failed attempts are retained audit bytes, not perpetual input ownership.
+        try:
+            attempt = receipt_object(original[1])
+        except (ValueError, RuntimeError):
+            continue
+        if (isinstance(attempt, dict) and set(attempt) == attempt_keys
+                and attempt.get('state') == 'native-returned' and attempt.get('success') is True
+                and all(attempt.get(key) == saved[key] for key in
+                        ('operationId', 'mode', 'deviceId', 'ownerPid', 'activeGenerationId', 'receiptSha256'))
+                and all(not isinstance(attempt[key], bool) and isinstance(attempt[key], int)
+                        and attempt[key] > 0 for key in ('startedAt', 'returnedAt'))
+                and attempt['startedAt'] <= attempt['returnedAt']):
+            attempts.append(attempt)
+    if len(attempts) != 1:
+        raise RuntimeError('Original native-returned maintenance outcome missing or ambiguous')
+    roots = [app / 'Contents/Resources' / name / 'dist-electron/desktop-app'
+             for name in ('app.asar.unpacked', 'app')]
+    manifests = [p / 'build-info.json' for p in roots if (p / 'build-info.json').is_file()]
+    if len(manifests) != 1:
+        raise RuntimeError('Retained original baseline manifest ambiguous')
+    raw = clone_source_bytes(manifests[0], 16 * 1024**2)
+    build = receipt_object(raw)
+    if (build.get('fingerprint') != saved['ownerFingerprint'] or build.get('dirty') is not False
+            or not re.fullmatch(r'[a-f0-9]{40}', str(build.get('gitCommit', '')))):
+        raise RuntimeError('Retained previous app differs from original loaded baseline')
+    original_app = app.lstat()
+    stamp = lambda value: (value.st_dev, value.st_ino, value.st_mode, value.st_uid,
+                           value.st_gid, value.st_nlink, value.st_size, value.st_mtime_ns,
+                           value.st_ctime_ns, value.st_flags)
+    identity = verify(app)
+    if stamp(app.lstat()) != stamp(original_app):
+        raise RuntimeError('Original maintenance app changed while verifying')
+    for file, original in controls.items():
+        assert_marker_snapshot(file, original)
+    if names != sorted(p.name for p in operation.iterdir()):
+        raise RuntimeError('Original maintenance operation changed')
+    return {'controls': controls, 'identity': identity, 'manifestSha256': hashlib.sha256(raw).hexdigest(),
+            'appIdentity': stamp(original_app)}
+
+
+def controller_maintenance_candidates(root):
+    directory = root / 'controller-maintenance'
+    if not directory.exists() and not directory.is_symlink():
+        return []
+    if (directory.resolve() != directory or directory.is_symlink() or not directory.is_dir()
+            or directory.stat().st_uid != os.getuid() or directory.stat().st_mode & 0o022):
+        raise RuntimeError('Unknown maintenance storage protected')
+    operations = list(directory.iterdir())
+    if len(operations) > 1024:
+        raise RuntimeError('Maintenance namespace inspection bound exceeded')
+    result = []
+    for operation in operations:
+        if (operation.is_symlink() or not operation.is_dir()
+                or not MAINTENANCE_ID.fullmatch(operation.name)):
+            raise RuntimeError('Unknown maintenance namespace entry protected')
+        for name in ('previous.app', 'Aglit AI.app', 'candidate.app'):
+            app = operation / name
+            if app.exists() or app.is_symlink():
+                result.append(app)
+    return result
+
+
+def closed_maintenance_native_scope(app):
+    """Close inode aliases as well as names before retiring this terminal copy."""
+    identities, pending = set(), [app]
+    device = app.stat().st_dev
+    while pending:
+        entry = pending.pop()
+        info = entry.lstat()
+        if (info.st_dev != device or info.st_uid != os.getuid() or info.st_flags
+                or not (stat.S_ISDIR(info.st_mode) or stat.S_ISREG(info.st_mode) or stat.S_ISLNK(info.st_mode))
+                or not stat.S_ISDIR(info.st_mode) and info.st_nlink != 1):
+            raise RuntimeError('Unknown native maintenance member protected')
+        identities.add((info.st_dev, info.st_ino))
+        if len(identities) > 50000:
+            raise RuntimeError('Maintenance native inventory bound exceeded')
+        if stat.S_ISDIR(info.st_mode):
+            pending.extend(entry.iterdir())
+    files = subprocess.run(['/usr/bin/sudo', '-n', '/usr/sbin/lsof', '-nP', '-FpfnDi'],
+                           capture_output=True, check=True, timeout=60)
+    if files.stderr or len(files.stdout) >= 64 * 1024**2:
+        raise RuntimeError('Complete all-user native maintenance inventory unavailable')
+    record = {}
+    def check():
+        if ((record.get('device'), record.get('inode')) in identities
+                or any(name == str(app) or name.startswith(str(app) + '/')
+                       for name in record.get('names', []))):
+            raise RuntimeError('Live native maintenance inode/path protected')
+    for line in files.stdout.decode('utf8', 'strict').splitlines():
+        if line.startswith(('p', 'f')):
+            check()
+            record = {'names': []}
+        elif line.startswith('D'):
+            record['device'] = int(line[1:], 16)
+        elif line.startswith('i'):
+            record['inode'] = int(line[1:])
+        elif line.startswith('n'):
+            record.setdefault('names', []).append(line[1:])
+    check()
+
+
 def verified_serving_current(root, status, *, verify=controller_bundle_identity):
     """Bind completed process retirement to the actual signed serving build."""
     import math
@@ -859,13 +1021,15 @@ def finalize_completed_current_markers(root, *, get_status, verify=controller_bu
 
 def prune(root, *, apply=False, keep=0, min_age_seconds=3600, homes=None,
           get_references=runtime_references, now=None, source_audit=None,
-          during_deploy=False, include_retired_artifacts=False):
+          during_deploy=False, include_retired_artifacts=False, maintenance_only=False):
     root = Path(root).absolute()
     generations = root / "generations"
     if root.is_symlink() or generations.is_symlink() or root.resolve() != root:
         raise RuntimeError("Deploy root and generations must not be symlinks")
     if isinstance(keep, bool) or not isinstance(keep, int) or keep < 0 or min_age_seconds < 60:
         raise ValueError("Keep must be a nonnegative integer; minimum age is 60 seconds")
+    if maintenance_only and (keep != 0 or not include_retired_artifacts or source_audit is not None):
+        raise ValueError('Maintenance-only collection requires zero retention and retired-artifact mode')
     now = time.time() if now is None else now
     # Default: wait until the guest deploy lock is gone so we cannot collect a
     # generation that promotion is still writing. Pre-stage reclaim passes
@@ -876,7 +1040,7 @@ def prune(root, *, apply=False, keep=0, min_age_seconds=3600, homes=None,
     markers = current_references(root)
     references = get_references()
     links = session_links(session_homes(Path.home()) if homes is None else homes,
-                          root=root, preserve=apply)
+                          root=root, preserve=apply and not maintenance_only)
     candidates = sorted(
         (p for p in generations.iterdir()
          if not p.is_symlink() and p.is_dir() and GENERATION.fullmatch(p.name)),
@@ -912,10 +1076,17 @@ def prune(root, *, apply=False, keep=0, min_age_seconds=3600, homes=None,
             candidates.extend(p for p in recovery.iterdir()
                               if p.is_dir() and not p.is_symlink() and GENERATION.fullmatch(p.name)
                               and (p / 'Aglit AI.app').exists())
+    maintenance = controller_maintenance_candidates(root) if include_retired_artifacts else []
+    diagnostics = list(root.glob('.stage-deploy-*-diagnostics')) if include_retired_artifacts else []
+    if len(diagnostics) > 1024:
+        raise RuntimeError('Diagnostic staging inspection bound exceeded')
+    candidates = maintenance if maintenance_only else candidates + maintenance + diagnostics
     results = []
     for candidate in candidates:
         reason = None
-        direct_app = candidate.parent == root / 'backups'
+        maintenance_app = candidate in maintenance
+        diagnostic_stage = candidate in diagnostics
+        direct_app = candidate.parent == root / 'backups' or maintenance_app
         recovery_app = candidate.parent == root / 'recovery'
         app = candidate if direct_app else candidate / 'Aglit AI.app'
         if source_audit is not None:
@@ -945,6 +1116,8 @@ def prune(root, *, apply=False, keep=0, min_age_seconds=3600, homes=None,
             reason = "live-process-or-open-file"
         elif references_path(links, candidate):
             reason = "persistent-session-symlink"
+        elif diagnostic_stage:
+            reason = 'legacy-diagnostic-stage-needs-original-retirement-proof'
         elif not direct_app and not recovery_app and set(p.name for p in candidate.iterdir()) != {"Aglit AI.app"}:
             reason = "unexpected-generation-content"
         elif app.is_symlink():
@@ -953,6 +1126,17 @@ def prune(root, *, apply=False, keep=0, min_age_seconds=3600, homes=None,
             reason = "release-artifacts-need-preservation"
         elif contains_session_data(candidate):
             reason = "embedded-session-data-needs-migration"
+        original_maintenance_receipt = None
+        if reason is None and maintenance_app:
+            try:
+                original_maintenance_receipt = controller_maintenance_receipt(root, app)
+            except Exception:
+                reason = 'uncompleted-or-changed-maintenance-custody'
+            if reason is None:
+                try:
+                    closed_maintenance_native_scope(app)
+                except Exception:
+                    reason = 'native-inode-reference-or-inspection-unavailable'
         original_recovery_receipt = None
         if reason is None and recovery_app:
             try:
@@ -969,7 +1153,17 @@ def prune(root, *, apply=False, keep=0, min_age_seconds=3600, homes=None,
             elif references_path(get_references(), candidate):
                 reason = "live-reference-recheck"
             else:
-                if recovery_app:
+                if maintenance_app:
+                    if controller_maintenance_receipt(root, app) != original_maintenance_receipt:
+                        raise RuntimeError('Original maintenance control or payload changed')
+                    closed_maintenance_native_scope(app)
+                    if references_path(current_references(root), app):
+                        reason = 'current-marker-recheck'
+                    elif references_path(get_references(), app):
+                        reason = 'live-reference-recheck'
+                    else:
+                        shutil.rmtree(app)
+                elif recovery_app:
                     if recovery_receipt(root, candidate) != original_recovery_receipt:
                         raise RuntimeError('Recovery receipt changed before app cleanup')
                     if references_path(current_references(root), candidate):
@@ -984,6 +1178,11 @@ def prune(root, *, apply=False, keep=0, min_age_seconds=3600, homes=None,
                   "action": "keep" if reason else ("removed" if apply else "would-remove")}
         if reason:
             record["reason"] = reason
+        if maintenance_app:
+            record['artifactKind'] = 'controller-maintenance-previous-app'
+            record['receiptPreserved'] = True
+        if diagnostic_stage:
+            record['artifactKind'] = 'legacy-diagnostic-stage'
         if recovery_app:
             record['artifactKind'] = 'recovery-app'
             record['receiptPreserved'] = True
@@ -1102,6 +1301,8 @@ def main():
     parser.add_argument("--keep", type=int, default=0)
     parser.add_argument("--min-age-seconds", type=int, default=3600)
     parser.add_argument("--demo-source-audit-base64")
+    parser.add_argument("--maintenance-only", action="store_true",
+                        help="Collect only original completed controller-maintenance previous apps")
     parser.add_argument("--include-retired-artifacts", action="store_true",
                         help="Also collect known retired backups and stage bundles with the same safety checks")
     parser.add_argument("--install-schedule-source-base64",
@@ -1116,6 +1317,13 @@ def main():
         help="Allow collection while the guest deploy lock is held (pre-stage reclaim only)",
     )
     args = parser.parse_args()
+    if args.maintenance_only and (not args.include_retired_artifacts or args.keep != 0
+            or args.scheduled or args.record_current_app or args.record_routed_app
+            or args.reconcile_missing_legacy_markers or args.prepare_controller_app
+            or args.repair_missing_rollback or args.recover_stale_markers
+            or args.install_schedule_source_base64 or args.bundle_source_base64
+            or args.demo_source_audit_base64 or args.during_deploy):
+        parser.error('--maintenance-only requires keep0 retired-artifact collection only')
     if args.bundle_source_base64:
         if len(sys.argv) != 2:
             parser.error('Source bundling cannot perform device operations')
@@ -1231,12 +1439,13 @@ def main():
             namespace = {'__name__': 'managed_demo_isolation'}
             exec(compile(base64.b64decode(args.demo_source_audit_base64), '<demo-audit>', 'exec'), namespace)
             source_audit = namespace['audit_bundle']
-        if args.apply and not args.during_deploy:
+        if args.apply and not args.during_deploy and not args.maintenance_only:
             print(json.dumps({'currentMarkerFinalization': finalize_completed_current_markers(
                 root, get_status=lambda: read_supervisor_status(args.supervisor_port))}), flush=True)
         results = prune(root, apply=args.apply, keep=args.keep, min_age_seconds=args.min_age_seconds,
                         source_audit=source_audit, during_deploy=args.during_deploy,
-                        include_retired_artifacts=args.include_retired_artifacts)
+                        include_retired_artifacts=args.include_retired_artifacts,
+                        maintenance_only=args.maintenance_only)
         if source_audit is not None and any(record['action'] != 'removed' for record in results):
             raise SystemExit('Demo isolation pending: retained source bundle still has protected references or is too recent')
 
