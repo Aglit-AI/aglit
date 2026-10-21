@@ -23,6 +23,9 @@ async function compilePhysicalPipelineArtifacts({repo,plugins=[],readResource,es
   const result=await compiler.build({absWorkingDir:repo,entryPoints:[path.join(repo,'packages/pipeline-app/src',entry)],
    outfile:path.join(repo,'.physical-pipeline-artifacts',output),bundle:true,write:false,metafile:true,
    platform:'node',target:'node22',format:'cjs',nodePaths,plugins:[...plugins],
+   // The registry-only Host toolchain has no workspace node_modules links.
+   // Bind this already allowlisted contract to the same frozen source bytes.
+   alias:{'@aglit-ai/host-setup-shared/pipeline-command':path.join(repo,'packages/host-setup-shared/src/contracts/customer-host-pipeline-command.cjs')},
    define:{__AGLIT_PHYSICAL_WINDOWS_ARTIFACT__:'true'},logLevel:'silent'});
   for(const record of Object.values(result.metafile.outputs))for(const dependency of record.imports)if(dependency.external&&!builtin.has(dependency.path)&&!isBuiltin(dependency.path))throw Error('Physical artifact has an unresolved runtime dependency');
   if(result.outputFiles.length!==1)throw Error('One standalone physical artifact required');
