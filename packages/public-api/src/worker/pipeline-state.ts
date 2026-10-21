@@ -11,6 +11,7 @@ import {nativeCommandDeviceIds,nativeLocalWindowsCommandSupported,nativePendingQ
 import {parseWindowsDesktopProfile,sameWindowsDesktopProfile,nativeDesktopAdmissionMatches,originalNativeListenerPlatform,validNativeListenerPredecessor,recordNativeListenerPredecessor,nativeCommandScopeMatches,windowsDesktopDevice,windowsDesktopHost,type NativeDesktopQualification} from './pipeline-desktop-qualification';
 import { installPipelineJobIndexes } from './pipeline-job-indexes';
 import { readRetentionPins } from './pipeline-retention-pins';
+import { readPipelineRetentionInputs } from './pipeline-retention-inputs';
 import { latestCdJob } from './pipeline-cd-job-query';
 import {verifyDelegationEvidence} from './pipeline-feature-delegation-evidence';
 import {parseModelProxyStatus} from './pipeline-model-proxy';
@@ -1447,6 +1448,11 @@ export class PipelineState {
       }
       const retentionAction = body !== null && typeof body === 'object'
         ? (body as Record<string, unknown>).action : undefined;
+      if (retentionAction === 'retention-inputs') {
+        if (operation !== 'build-runner') throw new Conflict('Retention requires the build credential');
+        strictObject(body, ['action']);
+        return Response.json(await readPipelineRetentionInputs(this.ctx.storage, pipelineTargets().flatMap(team => team.devices.map(device => device.deviceId))));
+      }
       if (retentionAction === 'retention-candidates' || retentionAction === 'retention-authorize') {
         if (operation !== 'build-runner') throw new Conflict('Retention requires the build credential');
         strictObject(body, retentionAction === 'retention-candidates' ? ['action','scope'] : ['action','jobId','expectedUpdatedAt','scope']);

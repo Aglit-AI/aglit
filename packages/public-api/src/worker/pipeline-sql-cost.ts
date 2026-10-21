@@ -9,7 +9,7 @@ const actions = new Set(['source', 'cd-cursor', 'cd-report', 'observe', 'claim',
   'claim-resource-inspection', 'heartbeat', 'authorize', 'complete', 'maintenance-pending',
   'maintenance-observe', 'feature-pending', 'feature-claim', 'feature-attempt', 'feature-observe',
   'feature-block', 'host-feature-pending', 'host-feature-claim', 'host-feature-observe',
-  'host-feature-block', 'retention-candidates', 'retention-authorize', 'listener-prepare',
+  'host-feature-block', 'retention-candidates', 'retention-authorize', 'retention-inputs', 'listener-prepare',
   'listener-attempt', 'listener-status', 'listener-ready']);
 
 /** Static SQL fingerprint only: never log bindings, result rows, IDs or request data. */

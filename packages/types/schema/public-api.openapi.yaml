@@ -666,8 +666,14 @@ paths:
           content:
             application/json:
               schema:
-                type: object
-                additionalProperties: true
+                anyOf:
+                  - $ref: '#/components/schemas/PipelineRetentionInputs'
+                  - type: object
+                    additionalProperties: true
+                    not:
+                      required: [kind]
+                      properties:
+                        kind: { const: aglit-pipeline-retention-inputs-v1 }
         "400":
           description: Unknown or invalid inputs
         "401":
@@ -4511,6 +4517,11 @@ components:
             serverCheckedAt: { type: integer, minimum: 1 }
     PipelineRunnerRequest:
       oneOf:
+        - type: object
+          additionalProperties: false
+          required: [action]
+          properties:
+            action: { type: string, const: retention-inputs, description: Read-only complete bounded input graph; build credential only. }
         - {"type":"object","additionalProperties":false,"required":["action","jobId","lease","planDigest","oldPid","listenerKind"],"properties":{"action":{"const":"listener-prepare"},"jobId":{"type":"string","pattern":"^[A-Za-z0-9._-]{1,128}$"},"lease":{"type":"string","pattern":"^[A-Za-z0-9._-]{1,128}$"},"planDigest":{"type":"string","pattern":"^[a-f0-9]{64}$"},"oldPid":{"type":["integer","null"],"minimum":1},"listenerKind":{"enum":["build","commands"]},"profile":{"$ref":"#/components/schemas/PipelineWindowsDesktopProfile"},"initialCommandListener":{"const":true}},"allOf":[{"if":{"required":["initialCommandListener"]},"then":{"required":["profile"],"properties":{"listenerKind":{"const":"commands"},"oldPid":{"const":null}}},"else":{"properties":{"oldPid":{"type":"integer","minimum":1}}}}]}
         - {"type":"object","additionalProperties":false,"required":["action","jobId","lease","ticket","planDigest","listenerKind"],"properties":{"action":{"const":"listener-attempt"},"jobId":{"type":"string","pattern":"^[A-Za-z0-9._-]{1,128}$"},"lease":{"type":"string","pattern":"^[A-Za-z0-9._-]{1,128}$"},"ticket":{"type":"string","pattern":"^[a-f0-9-]{36}$"},"planDigest":{"type":"string","pattern":"^[a-f0-9]{64}$"},"listenerKind":{"enum":["build","commands"]}}}
         - {"type":"object","additionalProperties":false,"required":["action","jobId","lease","ticket","planDigest","listenerKind"],"properties":{"action":{"const":"listener-status"},"jobId":{"type":"string","pattern":"^[A-Za-z0-9._-]{1,128}$"},"lease":{"type":"string","pattern":"^[A-Za-z0-9._-]{1,128}$"},"ticket":{"type":"string","pattern":"^[a-f0-9-]{36}$"},"planDigest":{"type":"string","pattern":"^[a-f0-9]{64}$"},"listenerKind":{"enum":["build","commands"]}}}
@@ -5201,6 +5212,49 @@ components:
         receiptDigest: { type: string, pattern: '^[a-f0-9]{64}$' }
         verifiedAt: { type: integer, minimum: 1 }
         evidence: { type: string, minLength: 1, maxLength: 500 }
+    PipelineRetentionInputJob:
+      type: object
+      additionalProperties: false
+      required: [id, state, action, updatedAt]
+      properties:
+        id: { type: string, pattern: '^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$' }
+        state: { type: string, enum: [queued, dispatching, running, uncertain, succeeded, failed, cancelled] }
+        action: { type: string, enum: [build, canary, promote, inventory, sanity, maintenance, permission-reset, rollback, resource-release, cancel, reconcile] }
+        updatedAt: { type: integer, minimum: 0 }
+        sha: { type: string, pattern: '^[a-f0-9]{40}$' }
+        resourceId: { type: string, enum: [public-worker, testflight, google-play, website, web-app, model-proxy, customer-download-mac, customer-download-win] }
+    PipelineRetentionInputReference:
+      type: object
+      additionalProperties: false
+      required: [jobId, referenceKind, referenceJobId]
+      properties:
+        jobId: { type: string, pattern: '^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$' }
+        referenceKind: { type: string, enum: [active, queued, current, latest, release, baseline, resume, archive-owner, reconciliation] }
+        referenceJobId: { type: string, pattern: '^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$' }
+    PipelineRetentionInputs:
+      description: Read-only bounded semantic input graph, never deletion authority. Missing or incomplete graphs preserve local artifacts. namespaceRevision is SHA256 of canonical sorted semantic jobs (without updatedAt), references and completeness; lease heartbeats do not change input identity.
+      oneOf:
+        - type: object
+          additionalProperties: false
+          required: [kind, version, complete, namespaceRevision, jobs, references]
+          properties:
+            kind: { type: string, const: aglit-pipeline-retention-inputs-v1 }
+            version: { type: integer, const: 1 }
+            complete: { type: boolean, const: true }
+            namespaceRevision: { type: string, pattern: '^[a-f0-9]{64}$' }
+            jobs: { type: array, maxItems: 1024, items: { $ref: '#/components/schemas/PipelineRetentionInputJob' } }
+            references: { type: array, maxItems: 4096, items: { $ref: '#/components/schemas/PipelineRetentionInputReference' } }
+        - type: object
+          additionalProperties: false
+          required: [kind, version, complete, namespaceRevision, jobs, references, reason]
+          properties:
+            kind: { type: string, const: aglit-pipeline-retention-inputs-v1 }
+            version: { type: integer, const: 1 }
+            complete: { type: boolean, const: false }
+            namespaceRevision: { type: string, pattern: '^[a-f0-9]{64}$' }
+            jobs: { type: array, maxItems: 0 }
+            references: { type: array, maxItems: 0 }
+            reason: { type: string, enum: [row-bound, reference-bound, schema, missing-reference] }
     PipelineResourceResume:
       type: object
       additionalProperties: false
