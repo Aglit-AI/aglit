@@ -108,7 +108,12 @@ await surface.destroy();
 ```
 
 For a desktop, use `mountDesktopStream` with
-`target: { streamType: 'desktop', displayId }`. Supply a real persisted chat
+`target: { streamType: 'desktop', displayId }` and omit `interactive`.
+Desktop streams are view-only in this version: interactive desktop mounting is
+rejected, and the direct transport rejects desktop control/input. Display video
+pixels can differ from logical native coordinates on Retina or scaled captures;
+desktop control requires the canonical verified logical display-bounds mapping.
+Supply a real persisted chat
 session, the original registered device, and an exact enumerated app window or
 display authorized by the backend. IDs select a target; they never grant access.
 The primitive does not launch apps or create account, team, or device grants.
@@ -136,7 +141,7 @@ The adapter signs exact encrypted bytes and URLs with the canonical v2 proof,
 then accepts only authenticated nonce-bound successful responses. It has one
 account/device scope per page; reload after account, device or credential changes.
 
-Input is off by default. With `interactive: true`, the user explicitly selects
+App input is off by default. With `interactive: true`, the user explicitly selects
 **Take control** after the authorized direct input channel opens. Pointer input
 is mapped to the contained video rather than its letterbox. This first SDK
 version sends the canonical complete `keyEvent: press` gestures, including

@@ -46,7 +46,7 @@ export type RemoteStreamTransport = {
 export type RemoteStreamOptions = {
   transport: RemoteStreamTransport;
   title?: string;
-  /** Read-only by default. Input also requires the host's existing control grant. */
+  /** App streams only; read-only by default. Desktop input is unsupported. */
   interactive?: boolean;
   onStateChange?: (state: RemoteStreamState) => void;
   onControlChange?: (state: { hasControl: boolean }) => void;
@@ -75,6 +75,9 @@ export function mountRemoteStream(container: HTMLElement, options: RemoteStreamO
     if (!target.appId.trim() || !target.windowId.trim()) throw new Error('An exact app/window target is required');
   } else if (target.streamType !== 'desktop' || !Number.isSafeInteger(target.displayId) || target.displayId < 1) {
     throw new Error('An exact desktop display target is required');
+  }
+  if (target.streamType === 'desktop' && options.interactive) {
+    throw new Error('Desktop streams are view-only until verified logical display bounds are available');
   }
   const doc = container.ownerDocument;
   const root = doc.createElement('div');
