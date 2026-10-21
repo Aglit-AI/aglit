@@ -1,0 +1,135 @@
+'use strict';
+// A target-owned authorization admits one frozen source attempt. This module
+// never registers an autonomous repository or interprets a remote shell string.
+const fs=require('node:fs'),path=require('node:path'),crypto=require('node:crypto');
+const {spawn}=require('node:child_process');
+const uuid=/^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/;
+const hex=/^[a-f0-9]{64}$/,device=/^[a-f0-9]{16}$/;
+const sha=value=>crypto.createHash('sha256').update(value).digest('hex');
+const copy=value=>JSON.parse(JSON.stringify(value));
+const instant=()=>new Date().toISOString();
+function closed(value,keys){if(!value||typeof value!=='object'||Array.isArray(value)||Object.keys(value).some(key=>!keys.includes(key)))throw Error('Invalid native pipeline input');}
+function createExternalNodeService(deps,options){
+  const root=path.join(deps.stateRoot,'external'),indexFile=path.join(root,'index.json');
+  let index;const held=new Map();
+  function init(){if(!index){index=deps.read(indexFile,{version:1,authorizations:{},requests:{},active:[]});if(index.version!==1)throw Error('Unsupported native pipeline state');index.bindings||={};}}
+  const save=()=>deps.atomic(indexFile,index);
+  function authorization(id){init();if(!uuid.test(id||'')||!index.authorizations[id])throw Error('Native pipeline authorization unavailable');return index.authorizations[id];}
+  function rowFile(id){if(!uuid.test(id||''))throw Error('Invalid native receipt');return path.join(root,'receipts',id+'.json');}
+  function readRow(id){const value=deps.read(rowFile(id),null);if(!value||value.id!==id)throw Error('Native pipeline receipt unavailable');return value;}
+  const saveRow=value=>deps.atomic(rowFile(value.id),value);
+  function verify(grant,verified,authorizationId){
+    if(!verified||['sourceDeviceId','targetDeviceId','workspaceId','sourceKeyFingerprint'].some(key=>verified[key]!==grant[key])||authorizationId&&authorizationId!==grant.id)throw Error('Native pipeline authorization binding differs');
+  }
+  function publicReceipt(row){const keys=['id','authorizationId','sourceDeviceId','targetDeviceId','pipelineId','runId','sourceAttemptId','nodeKey','sourceCommit','configRevision','command','scriptSha256','status','createdAt','startedAt','completedAt','exitCode','closureConfirmed','reason'];return Object.fromEntries(keys.filter(key=>row[key]!==undefined).map(key=>[key,row[key]]));}
+  function nativeEnvironment(value,sourceCommit){
+    value=value||{};closed(value,['AGLIT_PACKAGE_CD_SOURCE_COMMIT','AGLIT_PACKAGE_CD_STATE_DIRECTORY','AGLIT_PACKAGE_CD_NATIVE_BUILD_INPUT']);
+    if(Object.values(value).some(item=>typeof item!=='string'||item.length>65536||item.includes('\0'))||value.AGLIT_PACKAGE_CD_SOURCE_COMMIT&&value.AGLIT_PACKAGE_CD_SOURCE_COMMIT!==sourceCommit||value.AGLIT_PACKAGE_CD_STATE_DIRECTORY&&!path.isAbsolute(value.AGLIT_PACKAGE_CD_STATE_DIRECTORY))throw Error('Native target execution context differs');return value;
+  }
+  async function observe(row){
+    if(!['running','interrupted'].includes(row.status)||!row.attemptDirectory)return;
+    const receipt=deps.read(path.join(row.attemptDirectory,'receipt.json'),null);
+    if(!receipt){row.status='interrupted';row.reason='Native command receipt is unavailable; original command closure remains unconfirmed';saveRow(row);return;}
+    if(receipt.token!==row.token){row.status='interrupted';row.reason='Native receipt ownership differs';saveRow(row);return;}
+    if(['succeeded','failed','waiting','interrupted'].includes(receipt.status)){
+      row.closureConfirmed=receipt.closureConfirmed===true;
+      row.status=row.closureConfirmed?receipt.status:'interrupted';
+      row.completedAt=receipt.completedAt;
+      if(Number.isInteger(receipt.exitCode))row.exitCode=receipt.exitCode;
+      if(receipt.error)row.reason=receipt.error;
+      if(row.closureConfirmed){held.get(row.id)?.close();held.delete(row.id);if(row.status==='waiting')row.notBefore=Date.now()+30000;else index.active=index.active.filter(id=>id!==row.id);save();}
+      saveRow(row);
+    }
+  }
+  async function createNativeAuthorization(input){
+    closed(input,['sourceDeviceId','sourcePipelineId','repositoryUrl','branch','configPath','workspaceId','actorEmail','sourceKeyFingerprint','targetDeviceId']);init();
+    if(!device.test(input.sourceDeviceId||'')||!device.test(input.targetDeviceId||'')||input.sourceDeviceId===input.targetDeviceId||!hex.test(input.sourceKeyFingerprint||'')||
+      !/^[a-z0-9][a-z0-9-]{0,127}$/.test(input.sourcePipelineId||'')||!/^[A-Za-z0-9_-]{1,256}$/.test(input.workspaceId||'')||
+      typeof input.actorEmail!=='string'||input.actorEmail!==input.actorEmail.toLowerCase()||input.actorEmail.length>254||!/^[^\s@]+@[^\s@]+$/.test(input.actorEmail))throw Error('Native authorization requires its canonical installed owner');
+    deps.validateRepositoryUrl(input.repositoryUrl);deps.validateBranch(input.branch);
+    if(typeof input.configPath!=='string'||input.configPath.length>1024||!/(^|\/)\.aglit\/pipelines\.yaml$/.test(input.configPath)||input.configPath.startsWith('/')||input.configPath.split('/').some(part=>!part||part==='.'||part==='..')||!/^[A-Za-z0-9._/-]+$/.test(input.configPath))throw Error('Native authorization config path is invalid');
+    const same=Object.values(index.authorizations).find(value=>Object.keys(input).every(key=>key==='repositoryUrl'?deps.repositoryIdentity(value[key])===deps.repositoryIdentity(input[key]):value[key]===input[key]));if(same)return copy(same);
+    if(Object.keys(index.authorizations).length>=64)throw Error('Native authorization limit reached');
+    const result={...copy(input),id:crypto.randomUUID(),createdAt:instant()};index.authorizations[result.id]=result;save();return copy(result);
+  }
+  function setNativeBinding(input){
+    closed(input,['sourcePipelineId','platform','targetDeviceId','workspaceId','authorizationId','sourceDeviceId','sourceKeyFingerprint','actorEmail']);init();
+    if(!/^[a-z0-9][a-z0-9-]{0,127}$/.test(input.sourcePipelineId||'')||!['darwin','win32','linux'].includes(input.platform)||!device.test(input.sourceDeviceId||'')||!device.test(input.targetDeviceId||'')||input.sourceDeviceId===input.targetDeviceId||!hex.test(input.sourceKeyFingerprint||'')||!uuid.test(input.authorizationId||'')||!/^[A-Za-z0-9_-]{1,256}$/.test(input.workspaceId||'')||typeof input.actorEmail!=='string'||input.actorEmail!==input.actorEmail.toLowerCase()||input.actorEmail.length>254||!/^[^\s@]+@[^\s@]+$/.test(input.actorEmail))throw Error('Invalid native pipeline source binding');
+    deps.getPipeline(input.sourcePipelineId);
+    const key=input.sourcePipelineId+':'+input.platform;
+    if(!index.bindings[key]&&Object.keys(index.bindings).length>=512)throw Error('Native source binding limit reached');
+    const value={...copy(input),createdAt:instant()};index.bindings[key]=value;save();return copy(value);
+  }
+  function getNativeBinding(pipelineId,platform){init();deps.getPipeline(pipelineId);if(!['darwin','win32','linux'].includes(platform))throw Error('Invalid native pipeline platform');return copy(index.bindings[pipelineId+':'+platform]||null);}
+  function bindRequest(input,verified){
+    closed(input,['authorizationId','pipelineId','runId','sourceAttemptId','nodeKey','sourceCommit','configRevision','command','scriptSha256']);
+    const grant=authorization(input.authorizationId);verify(grant,verified);
+    if(input.pipelineId!==grant.sourcePipelineId||!uuid.test(input.runId||'')||!uuid.test(input.sourceAttemptId||'')||!/^[a-f0-9]{40}$/.test(input.sourceCommit||'')||!hex.test(input.configRevision||'')||!hex.test(input.scriptSha256||'')||
+      !/^[a-z0-9][a-z0-9:-]{0,127}$/.test(input.command||'')||!/^([a-z0-9][a-z0-9-]{0,63}\/)*[a-z0-9][a-z0-9-]{0,63}$/.test(input.nodeKey||''))throw Error('Native node identity differs');
+    const requestKey=sha(JSON.stringify([grant.id,input.runId,input.nodeKey,input.sourceAttemptId])),requestSha256=sha(JSON.stringify(input));
+    const previous=index.requests[requestKey]?readRow(index.requests[requestKey]):null;
+    if(previous){if(previous.requestSha256!==requestSha256)throw Error('Native source attempt was already bound to a different plan');return previous;}
+    if(Object.keys(index.requests).length>=1000||index.active.length>=64)throw Error('Native receipt limit reached');
+    const row={...copy(input),id:crypto.randomUUID(),request:copy(input),verified:copy(verified),requestSha256,sourceDeviceId:grant.sourceDeviceId,targetDeviceId:grant.targetDeviceId,status:'preparing',createdAt:instant(),packagePath:path.posix.dirname(path.posix.dirname(grant.configPath))};
+    index.requests[requestKey]=row.id;index.active.push(row.id);saveRow(row);save();return row;
+  }
+  async function admitExternalNode(input,verified){return publicReceipt(bindRequest(input,verified));}
+  async function prepare(row){
+    const input=row.request,verified=row.verified,grant=authorization(row.authorizationId);verify(grant,verified);
+    let admissionStarted=false,handle;
+    try{
+      for(const id of index.active){if(id===row.id)continue;const active=readRow(id);if((active.status!=='waiting'||index.active.indexOf(id)<index.active.indexOf(row.id))&&active.packagePath===row.packagePath&&deps.repositoryIdentity(authorization(active.authorizationId).repositoryUrl)===deps.repositoryIdentity(grant.repositoryUrl)){
+        row.status='waiting';row.reason='Original target package work retains custody';row.closureConfirmed=true;row.notBefore=Date.now()+30000;saveRow(row);return publicReceipt(row);
+      }}
+      const repository=await deps.externalRepository(grant);
+      const head=(await deps.git(repository,['rev-parse','refs/heads/'+grant.branch])).trim();
+      await deps.git(repository,['merge-base','--is-ancestor',input.sourceCommit,head]);
+      const definitions=await deps.discover(repository,input.sourceCommit),definition=definitions.find(item=>item.configPath===grant.configPath);
+      if(!definition||definition.configRevision!==input.configRevision)throw Error('Frozen native configuration differs from the selected repository commit');
+      const node=definition.nodes.find(item=>item.key===input.nodeKey);
+      if(!node||node.agent||node.command!==input.command||node.platform&&node.platform!==process.platform)throw Error('Frozen native command/platform differs');
+      const manifest=JSON.parse(await deps.source(repository,(definition.packagePath==='.'?'':definition.packagePath+'/')+'package.json',input.sourceCommit));
+      if(typeof manifest.scripts?.[node.command]!=='string'||sha(manifest.scripts[node.command])!==input.scriptSha256)throw Error('Frozen native package script differs');
+      handle=options.externalAdmissionPolicy?await options.externalAdmissionPolicy({authorization:copy(grant),request:copy(input),verified:copy(verified),packagePath:definition.packagePath,node:copy(node)}):null;
+      if(!handle?.allowed||typeof handle.close!=='function'){row.status='waiting';row.reason=handle?.reason||'Original target native custody has not been transferred';row.closureConfirmed=true;row.notBefore=Date.now()+30000;saveRow(row);return publicReceipt(row);}
+      held.set(row.id,handle);
+      const cache=deps.cacheRoot({id:'external-'+sha(grant.id).slice(0,32),config:definition.config});
+      const cacheDirectory=node.branch?path.join(cache,'branches',node.branch):cache;
+      const buildDirectory=path.join(cacheDirectory,'builds',input.sourceCommit+'-'+input.configRevision.slice(0,16));
+      row.status='preparing';saveRow(row);save();admissionStarted=true;
+      await deps.createBuildWorktree(repository,buildDirectory,input.sourceCommit,definition.sourcePaths,'external-'+row.id);
+      const cwd=path.resolve(buildDirectory,definition.packagePath),actual=(await deps.readWorktreeHead(buildDirectory)).trim();
+      if(actual!==input.sourceCommit||sha(JSON.parse(fs.readFileSync(path.join(cwd,'package.json'),'utf8')).scripts?.[node.command]||'')!==input.scriptSha256)throw Error('Prepared native source/script changed');
+      row.token=crypto.randomUUID();row.admissions=(row.admissions||0)+1;
+      if(row.admissions>32)throw Error('Native capacity admissions require operator reconciliation');
+      row.attemptDirectory=path.join(root,'commands',row.id,crypto.randomUUID());deps.privateMkdir(row.attemptDirectory);
+      row.status='running';row.startedAt=instant();row.closureConfirmed=false;saveRow(row);
+      const launch=path.join(row.attemptDirectory,'launch.json');
+      deps.atomic(launch,{token:row.token,script:node.command,cwd,buildDirectory,cacheDirectory,stateDirectory:deps.stateRoot,runId:input.runId,sourceCommit:input.sourceCommit,configRevision:input.configRevision,
+        nativeEnvironment:nativeEnvironment(handle.nativeEnvironment,input.sourceCommit),logPath:path.join(row.attemptDirectory,'log.json'),receiptPath:path.join(row.attemptDirectory,'receipt.json')});
+      const child=spawn(process.execPath,[deps.supervisorPath(),launch],{cwd:buildDirectory,detached:true,stdio:'ignore',windowsHide:true,env:{...process.env,ELECTRON_RUN_AS_NODE:'1'}});
+      await new Promise((resolve,reject)=>{child.once('spawn',resolve);child.once('error',reject);});child.unref();
+      return publicReceipt(row);
+    }catch(error){
+      const closed=!admissionStarted&&!error.nativeClosureUnconfirmed;
+      row.status=closed?'failed':'interrupted';row.reason=String(error.message||error).slice(0,1000);row.closureConfirmed=closed;row.completedAt=instant();saveRow(row);
+      if(closed){handle?.close();held.delete(row.id);index.active=index.active.filter(id=>id!==row.id);save();}
+      return publicReceipt(row);
+    }
+  }
+  async function getExternalNodeReceipt(id,verified){const row=readRow(id),grant=authorization(row.authorizationId);if(!verified?.authorizationId)throw Error('Exact native authorization selector required');verify(grant,verified,verified.authorizationId);await observe(row);return publicReceipt(row);}
+  async function getExternalNodeLog(id,verified){const receipt=await getExternalNodeReceipt(id,verified),row=readRow(id),snapshot=row.attemptDirectory?deps.read(path.join(row.attemptDirectory,'log.json'),null):null;
+    return snapshot?{...snapshot,available:true}:{available:false,chunks:[],complete:false,truncated:false};}
+  async function tick(){init();for(const id of [...index.active]){const row=readRow(id);await observe(row);
+    if(row.status==='preparing'&&!row.preparationStartedAt||row.status==='waiting'&&row.closureConfirmed===true&&(!row.notBefore||Date.now()>=row.notBefore)){
+      // Persist before slow source work. A generation lost mid-preparation must
+      // hold this immutable attempt rather than replay an uncertain mutation.
+      row.status='preparing';row.preparationStartedAt=instant();saveRow(row);await prepare(row);
+    }else if(row.status==='preparing'){row.status='interrupted';row.reason='Native preparation generation ended without a positive closure receipt';row.closureConfirmed=false;saveRow(row);}
+  }}
+  function close(){// Native commands and uncertain rows survive an API generation.
+    for(const [id,handle] of held){const row=readRow(id);if(row.closureConfirmed===true){handle.close();held.delete(id);}}
+  }
+  return {setNativeBinding,getNativeBinding,createNativeAuthorization,getNativeAuthorization:id=>copy(authorization(id)),admitExternalNode,getExternalNodeReceipt,getExternalNodeLog,tick,close};
+}
+module.exports={createExternalNodeService};

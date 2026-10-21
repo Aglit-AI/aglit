@@ -3,12 +3,13 @@ const fs = require('node:fs');
 const path = require('node:path');
 const os = require('node:os');
 const crypto = require('node:crypto');
-const {execFile, spawn} = require('node:child_process');
+const {execFile, execFileSync, spawn} = require('node:child_process');
 const {promisify} = require('node:util');
 const {StringDecoder} = require('node:string_decoder');
 const exec = promisify(execFile);
 const {compilePipelineConfig} = require('./pipeline-config.cjs');
 const nativeStorage = require('../scripts/package-cd-storage.cjs');
+const {createExternalNodeService}=require('./device-pipeline-external.cjs');
 const MAX_REPOSITORIES = 64, MAX_PIPELINES = 512, MAX_HISTORY = 1000;
 const terminal = new Set(['succeeded','failed','interrupted','superseded']);
 const now = () => new Date().toISOString();
@@ -16,29 +17,45 @@ const digest = input => crypto.createHash('sha256').update(input).digest('hex');
 const clone = value => JSON.parse(JSON.stringify(value));
 const safeId = value => typeof value === 'string' && /^[a-z0-9][a-z0-9-]{0,95}$/.test(value);
 const commitId = value => typeof value === 'string' && /^[a-f0-9]{40}$/.test(value);
+// Windows mode bits do not prove custody. Use the original native ACL reader
+// primitives; protect only newly created state owned by this service.
+function windowsPrivate(file,create=false){
+  if(process.platform!=='win32')return;
+  const powershell=path.join(process.env.SystemRoot||'C:\\Windows','System32/WindowsPowerShell/v1.0/powershell.exe');
+  const quoted=file.replace(/'/g,"''");
+  const script="$ErrorActionPreference='Stop';$sid=[Security.Principal.WindowsIdentity]::GetCurrent().User;$p='"+quoted+"';$a=Get-Acl -LiteralPath $p;"+
+    (create?"$a.SetAccessRuleProtection($true,$false);foreach($r in @($a.Access)){[void]$a.RemoveAccessRuleAll($r)};$a.SetOwner($sid);$inherit=if((Get-Item -LiteralPath $p).PSIsContainer){[Security.AccessControl.InheritanceFlags]'ContainerInherit,ObjectInherit'}else{[Security.AccessControl.InheritanceFlags]::None};$rule=New-Object Security.AccessControl.FileSystemAccessRule($sid,'FullControl',$inherit,'None','Allow');$a.AddAccessRule($rule);Set-Acl -LiteralPath $p -AclObject $a;$a=Get-Acl -LiteralPath $p;":"")+
+    "if($a.GetOwner([Security.Principal.SecurityIdentifier]).Value -ne $sid.Value){exit 1};foreach($r in $a.GetAccessRules($true,$true,[Security.Principal.SecurityIdentifier])){if($r.AccessControlType -eq 'Allow' -and $r.IdentityReference.Value -ne $sid.Value){exit 1}}";
+  execFileSync(powershell,['-NoProfile','-NonInteractive','-EncodedCommand',Buffer.from(script,'utf16le').toString('base64')],{stdio:'pipe',timeout:3000,maxBuffer:4096,env:{...process.env,PSModulePath:path.join(path.dirname(powershell),'Modules')}});
+}
+function privateMkdir(directory){
+  if(fs.existsSync(directory)){privateDirectory(directory);return;}
+  const parent=path.dirname(directory);if(!fs.existsSync(parent))privateMkdir(parent);
+  fs.mkdirSync(directory,{mode:0o700});windowsPrivate(directory,true);privateDirectory(directory);
+}
 function privateDirectory(directory){
-  const entry=fs.lstatSync(directory);
+  const entry=fs.lstatSync(directory);windowsPrivate(directory);
   if(!entry.isDirectory()||entry.isSymbolicLink()||fs.realpathSync(directory)!==path.resolve(directory)||
     typeof process.getuid==='function'&&(entry.uid!==process.getuid()||(entry.mode&0o077)))throw Error('Private pipeline directory custody required');
 }
-function ownedWorktree(directory){const entry=fs.lstatSync(directory);
+function ownedWorktree(directory){const entry=fs.lstatSync(directory);windowsPrivate(directory);
   if(!entry.isDirectory()||entry.isSymbolicLink()||fs.realpathSync(directory)!==path.resolve(directory)||
     typeof process.getuid==='function'&&entry.uid!==process.getuid())throw Error('Pipeline worktree custody unavailable');
 }
 function privateFile(file,maximum=2*1024*1024){
-  const entry=fs.lstatSync(file);
+  const entry=fs.lstatSync(file);windowsPrivate(file);
   if(!entry.isFile()||entry.isSymbolicLink()||entry.nlink!==1||entry.size>maximum||
     typeof process.getuid==='function'&&(entry.uid!==process.getuid()||(entry.mode&0o077)))throw Error('Private bounded pipeline record required');
   return entry;
 }
 function atomic(file, value) {
-  fs.mkdirSync(path.dirname(file), {recursive:true, mode:0o700});
+  privateMkdir(path.dirname(file));
   privateDirectory(path.dirname(file));
   if(fs.existsSync(file))privateFile(file,16*1024*1024);
   const temp = file + '.' + crypto.randomUUID() + '.tmp';
   const serialized=JSON.stringify(value);
   if(Buffer.byteLength(serialized)>16*1024*1024)throw Error('Pipeline record exceeds bounded storage limit');
-  const fd = fs.openSync(temp, 'wx', 0o600);
+  const fd = fs.openSync(temp, 'wx', 0o600);windowsPrivate(temp,true);
   try { fs.writeFileSync(fd, serialized); fs.fsyncSync(fd); } finally { fs.closeSync(fd); }
   fs.renameSync(temp, file);
 }
@@ -89,14 +106,15 @@ function createDevicePipelineService(options = {}) {
     if(!entry.isFile()||entry.isSymbolicLink())throw Error('Pipeline supervisor resource custody unavailable');
     return filename;
   }
+  let externalService;
   let state, lease, serial = Promise.resolve(), closed = false, timer, ticking;
   function initialize() {
     if (closed) throw Error('Pipeline service closed');
     if (state) return;
-    fs.mkdirSync(stateRoot,{recursive:true,mode:0o700});
+    privateMkdir(stateRoot);
     privateDirectory(stateRoot);
     const file=path.join(stateRoot,'owner.sqlite');
-    try{const fd=fs.openSync(file,'wx',0o600);fs.closeSync(fd);}catch(error){if(error.code!=='EEXIST')throw error;}
+    try{const fd=fs.openSync(file,'wx',0o600);fs.closeSync(fd);windowsPrivate(file,true);}catch(error){if(error.code!=='EEXIST')throw error;}
     privateFile(file);
     const {DatabaseSync}=require('node:sqlite');
     const candidate=new DatabaseSync(file);
@@ -285,7 +303,7 @@ function createDevicePipelineService(options = {}) {
       const cloneReceipt=assertPreparationClosed('git',cloneArgs,path.dirname(destination));
       if(fs.existsSync(destination)&&!cloneReceipt)throw Error('Existing unregistered repository clone custody is unproven; preserve it for inspection');
       if (!fs.existsSync(destination)) {
-        fs.mkdirSync(path.dirname(destination),{recursive:true,mode:0o700});
+        privateMkdir(path.dirname(destination));
         await prepareCommand('git',cloneArgs,
           {cwd:path.dirname(destination),maxBuffer:2*1024*1024,environment:{...process.env,GIT_TERMINAL_PROMPT:'0',GIT_SSH_COMMAND:'ssh -o BatchMode=yes -o ConnectTimeout=15'}});
       }
@@ -305,7 +323,7 @@ function createDevicePipelineService(options = {}) {
     // Only an identity-specific child is ever populated; existing user paths
     // and other pipelines' build directories are never removed or reset.
     const root=path.join(base,value.id);
-    fs.mkdirSync(root,{recursive:true,mode:0o700});
+    privateMkdir(root);
     const real=fs.realpathSync(root);
     if (!(real.startsWith(home+path.sep)||real.startsWith(fs.realpathSync(stateRoot)+path.sep))) throw Error('Cache directory escapes permitted roots through a symlink');
     return real;
@@ -339,7 +357,7 @@ function createDevicePipelineService(options = {}) {
     const receipt=clone(value);if(receipt.previousCapture)delete receipt.previousCapture.root;return receipt;
   }
   async function createBuildWorktree(record,directory,sourceCommit,sourcePaths,identity,donor){
-    fs.mkdirSync(path.dirname(directory),{recursive:true,mode:0o700});
+    privateMkdir(path.dirname(directory));
     privateDirectory(path.dirname(directory));
     const receiptFile=path.join(stateRoot,'source-captures',digest(directory)+'.json'),inputsSha256=digest(JSON.stringify([...sourcePaths].sort()));
     try{fs.lstatSync(directory);ownedWorktree(directory);const receipt=read(receiptFile,null);
@@ -386,7 +404,7 @@ function createDevicePipelineService(options = {}) {
     const record=repo(value.repositoryId), id=crypto.randomUUID();
     const cacheDirectory=cacheRoot(value);
     const buildDirectory=path.join(cacheDirectory,'builds',value.sourceCommit+'-'+value.configRevision.slice(0,16));
-    fs.mkdirSync(path.dirname(buildDirectory),{recursive:true,mode:0o700});
+    privateMkdir(path.dirname(buildDirectory));
     const previous=await previousCompletedRun(value);
     let sourceReuse;
     try{sourceReuse=await createBuildWorktree(record,buildDirectory,value.sourceCommit,value.sourcePaths,value.id+'-source-'+value.configRevision.slice(0,8),generatedDonor(previous,''));}
@@ -425,6 +443,7 @@ function createDevicePipelineService(options = {}) {
         if (!options.executionAdapter) continue;
         try {
           const receipt=await options.executionAdapter.poll(clone(attempt.execution));
+          if(receipt?.logSnapshot){const snapshot=validateLogSnapshot(receipt.logSnapshot);if(snapshot.available)atomic(path.join(attemptDirectory(run,attempt),'log.json'),snapshot);}
           if (receipt?.status && terminal.has(receipt.status)) {attempt.closureConfirmed=receipt.closureConfirmed===true;command.status=attempt.status=attempt.closureConfirmed?receipt.status:'interrupted';attempt.completedAt=receipt.completedAt||now();if(Number.isInteger(receipt.exitCode))attempt.exitCode=receipt.exitCode; if(receipt.task)attempt.task=receipt.task;}
         } catch(error) {attempt.observationError=String(error.message||error).slice(0,1000);}
       } else {
@@ -447,14 +466,14 @@ function createDevicePipelineService(options = {}) {
     if(node.platform && node.platform!==process.platform && !options.executionAdapter){command.waitReason='Required '+node.platform+' runner unavailable';return;}
     if(node.agent && !options.agentAdapter){command.waitReason='Agent task runtime unavailable';return;}
     const attempt={id:crypto.randomUUID(),status:'running',startedAt:now(),kind:node.platform&&node.platform!==process.platform?'remote':node.agent?'agent':'command'};
-    const directory=attemptDirectory(run,attempt);fs.mkdirSync(directory,{recursive:true,mode:0o700});
+    const directory=attemptDirectory(run,attempt);privateMkdir(directory);
     command.attempts.push(attempt);command.status='running';delete command.waitReason;saveRun(run);
     let buildDirectory=run.buildDirectory;
     // Platform branches keep their native outputs and dependencies isolated.
     // The shared source worktree remains available to common/join stages.
     if(node.branch && (!node.platform || node.platform===process.platform)){
       buildDirectory=path.join(run.cacheDirectory,'branches',node.branch,'builds',run.sourceCommit+'-'+run.configRevision.slice(0,16));
-      fs.mkdirSync(path.dirname(buildDirectory),{recursive:true,mode:0o700});
+      privateMkdir(path.dirname(buildDirectory));
       const previous=run.previousRunId?getRunRecord(run.pipelineId,run.previousRunId):null;
       const reuse=await createBuildWorktree(repo(run.repositoryId),buildDirectory,run.sourceCommit,run.sourcePaths,
         run.pipelineId+'-'+node.branch.replace(/\//g,'-')+'-'+run.configRevision.slice(0,8),generatedDonor(previous,node.branch));
@@ -463,7 +482,7 @@ function createDevicePipelineService(options = {}) {
     }
     const nodeCache=node.branch?path.join(run.cacheDirectory,'branches',node.branch):run.cacheDirectory;
     const context={pipelineId:run.pipelineId,runId:run.id,commandId:node.key,sourceCommit:run.sourceCommit,configRevision:run.configRevision,
-      node:clone(node),cwd:path.resolve(buildDirectory,run.packagePath),cacheDirectory:nodeCache,buildDirectory};
+      node:clone(node),scriptSha256:node.command?digest(run.scriptDefinitions[node.command]):undefined,cwd:path.resolve(buildDirectory,run.packagePath),cacheDirectory:nodeCache,buildDirectory};
     let admissionStarted=false;
     try {
       if(attempt.kind!=='remote'){
@@ -534,9 +553,26 @@ function createDevicePipelineService(options = {}) {
     }
     saveRun(run);save();
   }
+  async function externalRepository(grant){
+    const record={id:'external-repository-'+digest(repositoryIdentity(grant.repositoryUrl)+'\0'+grant.branch).slice(0,32),repositoryUrl:grant.repositoryUrl,branch:grant.branch};
+    const directory=repositoryPath(record),args=['-c','core.hooksPath=/dev/null','clone','--bare','--filter=blob:none','--no-tags','--single-branch','--branch',grant.branch,'--',grant.repositoryUrl,directory];
+    privateMkdir(path.dirname(directory));const receipt=assertPreparationClosed('git',args,stateRoot);if(fs.existsSync(directory)&&!receipt)throw Object.assign(Error('Unregistered native clone custody is unproven'),{nativeClosureUnconfirmed:true});
+    if(!fs.existsSync(directory))await prepareCommand('git',args,{cwd:stateRoot,environment:{...process.env,GIT_TERMINAL_PROMPT:'0',GIT_SSH_COMMAND:'ssh -o BatchMode=yes -o ConnectTimeout=15'},maxBuffer:1024*1024});
+    ownedWorktree(directory);await git(record,['fetch','--no-tags','--no-recurse-submodules','origin','+refs/heads/'+grant.branch+':refs/heads/'+grant.branch]);return record;
+  }
+  function external(){
+    if(!externalService)externalService=createExternalNodeService({stateRoot,read,atomic,privateMkdir,getPipeline:pipeline,repositoryIdentity,validateRepositoryUrl:repositoryUrl,validateBranch:branchName,externalRepository,git,discover,source,cacheRoot,createBuildWorktree,supervisorPath,
+      readWorktreeHead:async directory=>(await exec('git',['-C',directory,'rev-parse','HEAD'],{timeout:10000,maxBuffer:1024})).stdout},options);
+    return externalService;
+  }
   async function tick() {
     if(ticking)return ticking;
-    ticking=exclusive(async()=>{
+    ticking=(async()=>{
+      // Native target preparation uses an independent bounded record set under
+      // this same process lease. Receipt admission remains synchronous while
+      // slow Git/source work is in flight; it never waits on a network clone.
+      await readOnly(()=>external().tick());
+      return exclusive(async()=>{
       for(const record of Object.values(state.repositories)){
         if(closed)break;
         if(record.lastCheckedAt && Date.now()-Date.parse(record.lastCheckedAt)<30000)continue;
@@ -548,11 +584,19 @@ function createDevicePipelineService(options = {}) {
         try{await advance(value);await admit(value);await advance(value);}catch(error){value.lastError=String(error.message||error).slice(0,1000);value.status='attention';save();}
       }
       return {checkedAt:now(),pipelines:Object.keys(state.pipelines).length};
-    });
+      });
+    })();
     try{return await ticking;}finally{ticking=undefined;}
   }
   return {
     registerRepository,tick,
+    setNativeBinding:input=>readOnly(()=>external().setNativeBinding(input)),
+    getNativeBinding:(pipelineId,platform)=>readOnly(()=>external().getNativeBinding(pipelineId,platform)),
+    createNativeAuthorization:input=>readOnly(()=>external().createNativeAuthorization(input)),
+    getNativeAuthorization:id=>readOnly(()=>external().getNativeAuthorization(id)),
+    admitExternalNode:(input,verified)=>readOnly(()=>external().admitExternalNode(input,verified)),
+    getExternalNodeReceipt:(id,verified)=>readOnly(()=>external().getExternalNodeReceipt(id,verified)),
+    getExternalNodeLog:(id,verified)=>readOnly(()=>external().getExternalNodeLog(id,verified)),
     start:()=>{if(closed)throw Error('Pipeline service closed');if(timer)return;timer=setInterval(()=>{tick().catch(error=>options.onError?.(error));},5000);timer.unref();tick().catch(error=>options.onError?.(error));},
     // Trusted migration boundary. No remote route accepts these fields or
     // methods: existing histories/gates are evidence, never deployment intents.
@@ -597,8 +641,13 @@ function createDevicePipelineService(options = {}) {
     }),
     requestRun:(id,input={})=>exclusive(()=>{if(Object.keys(input).some(key=>!['requestedBy','sourceCommit'].includes(key)))throw Error('Invalid pipeline run request');const value=pipeline(id);if(value.status==='configuration-error')throw Error('Fix the pipeline configuration before requesting a run');if(input.sourceCommit&&input.sourceCommit!==value.sourceCommit)throw Error('Run requests must select the current tracked source');value.pendingSourceCommit=value.sourceCommit;value.requestedAt=now();save();return safePublicPipeline(value);}),
     setGate:(id,stageId,enabled)=>exclusive(()=>{const value=pipeline(id);if(typeof enabled!=='boolean'||!value.nodes.some(node=>node.key===stageId))throw Error('Invalid pipeline stage gate');value.gates[stageId]=enabled;save();return safePublicPipeline(value);}),
-    close:async()=>{closed=true;clearInterval(timer);await serial;if(lease){lease.exec('ROLLBACK');lease.close();lease=undefined;}},
+    close:async()=>{closed=true;clearInterval(timer);await ticking?.catch(()=>{});await serial;externalService?.close();if(lease){lease.exec('ROLLBACK');lease.close();lease=undefined;}},
   };
+}
+function validateLogSnapshot(value){
+  if(!value||typeof value.available!=='boolean'||!Array.isArray(value.chunks)||value.chunks.length>256||typeof value.complete!=='boolean'||typeof value.truncated!=='boolean')throw Error('Invalid native command log receipt');
+  let previous=-1;for(const chunk of value.chunks){if(!chunk||!Number.isSafeInteger(chunk.sequence)||chunk.sequence<=previous||!['stdout','stderr'].includes(chunk.stream)||typeof chunk.text!=='string'||Buffer.byteLength(chunk.text)>4096)throw Error('Invalid native command log chunk');previous=chunk.sequence;}
+  if(!value.available&&(value.chunks.length||value.complete))throw Error('Unavailable native logs cannot claim completion');return clone({available:value.available,chunks:value.chunks,complete:value.complete,truncated:value.truncated});
 }
 function publicRun(run){const {buildDirectory,cacheDirectory,scriptDefinitions,sourcePaths,...value}=run;const output=clone(value);for(const command of output.commands){for(const attempt of command.attempts){delete attempt.token;delete attempt.supervisorPid;delete attempt.execution;}}return output;}
 module.exports={createDevicePipelineService,validateRepositoryUrl:repositoryUrl,repositoryIdentity};
