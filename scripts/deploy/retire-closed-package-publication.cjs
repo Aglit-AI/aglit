@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 'use strict';
-// Reconcile only a sealed, terminal failed Mac publication copy. Original build
+// Reconcile a terminal failed Mac publication copy. Original build
 // bytes, source, public releases, and all publication/recovery records survive.
 const fs=require('node:fs'),path=require('node:path'),os=require('node:os');
 const {execFileSync}=require('node:child_process');
@@ -21,8 +21,10 @@ async function retire(id,apply=false){
  need(r.kind==='aglit-package-publication-stage-v1'&&r.version===1&&r.id===id&&r.platform==='mac'&&['attention','cleanup-deferred'].includes(r.state)&&!r.deleteIntentSha256&&!r.completionSha256,'Unmodified terminal stage required');
  need(['desktop-app','host-app'].includes(r.packageName)&&/^[a-f0-9]{40}$/.test(r.requestedSource)&&r.sourceRevision===r.requestedSource,'Original source binding required');
  need(r.workspace===path.join(r.sourceRoot,'release','github-stage-'+id)&&r.output===path.join(r.workspace,'artifacts')&&r.originalDirectory!==r.output,'Original private copy required');
- const expected=contract.releaseAssetNames(r.releaseVersion,'mac',r.packageName);
- need(Array.isArray(r.assets)&&same(r.assets.map(a=>a.name),expected)&&Array.isArray(r.outputFiles)&&same(r.outputFiles.map(a=>a.name),expected)&&r.outputFiles.every((v,i)=>v.size===r.assets[i].size&&v.sha256===r.assets[i].sha256&&Array.isArray(v.identity)),'Original sealed file custody required');
+ const unsealed=r.assets===undefined&&r.outputFiles===undefined;
+ const expected=unsealed?contract.assetNames(r.releaseVersion,'mac',r.packageName):contract.releaseAssetNames(r.releaseVersion,'mac',r.packageName);
+ if(unsealed)need(Array.isArray(r.originalAssets)&&same(r.originalAssets.map(a=>a.name),expected),'Original copied input custody required');
+ else need(Array.isArray(r.assets)&&same(r.assets.map(a=>a.name),expected)&&Array.isArray(r.outputFiles)&&same(r.outputFiles.map(a=>a.name),expected)&&r.outputFiles.every((v,i)=>v.size===r.assets[i].size&&v.sha256===r.assets[i].sha256&&Array.isArray(v.identity)),'Original sealed file custody required');
  need(r.nativeChildren.length>0&&r.nativeChildren.length<=32&&r.nativeChildren.every(c=>Number.isSafeInteger(c.pid)&&c.pid>1&&Number.isSafeInteger(c.status)&&c.status>=0&&c.status<=255&&!c.signal&&!c.error&&c.isolatedProcessGroup===true&&c.groupAbsent===true)&&r.nativeChildren.some(c=>c.status>0),'Original failed native closure required');
  const stateFile=path.join(path.dirname(r.sourceRoot),'state.json'),stateOriginal=files.read(stateFile);need(stateOriginal,'Original Package CD closure required');const state=JSON.parse(stateOriginal.bytes);
  need(state.sha===r.requestedSource&&state.phase==='attention'&&state.failureCommandClosed===true&&state.execution?.attempts?.some(a=>a.stepId==='canary'&&a.status==='blocked'&&a.exitCode>0&&a.signal===null&&Date.parse(a.startedAt)<=Date.parse(r.createdAt)&&Date.parse(a.completedAt)>=Date.parse(r.createdAt)),'Actual original failed command required');
@@ -44,8 +46,11 @@ async function retire(id,apply=false){
  recheck(expected);
  const held=await files.holdAssets(r.output,expected,2147483648);
  try{
-  need(same(held.assets,r.assets)&&r.outputFiles.every(v=>same(identity(stat(path.join(r.output,v.name))),v.identity)),'Original copied bytes or metadata changed');held.assertUnchanged();recheck(expected);
-  const result={kind:'aglit-closed-failed-publication-reconciliation-v1',id,originalOperationSha256:original.sha256,originalCommandSha256:stateOriginal.sha256,assets:r.assets,historicalDescendantClosureVerified:false,publicPublicationClaimed:false};
+  const assets=unsealed?r.originalAssets:r.assets;
+  need(same(held.assets,assets),'Original copied bytes changed');
+  const outputFiles=unsealed?held.assets.map(v=>({...v,identity:identity(stat(path.join(r.output,v.name)))})):r.outputFiles;
+  need(outputFiles.every(v=>same(identity(stat(path.join(r.output,v.name))),v.identity)),'Original copied metadata changed');held.assertUnchanged();recheck(expected);
+  const result={kind:'aglit-closed-failed-publication-reconciliation-v1',id,originalOperationSha256:original.sha256,originalCommandSha256:stateOriginal.sha256,assets,unsealedCopy:unsealed,historicalDescendantClosureVerified:false,publicPublicationClaimed:false};
   if(!apply)return {...result,disposition:'eligible'};
   const lock=path.join(root,'.admission-lock');files.exclusiveDirectory(lock);let locked=true;
   const ownerFile=path.join(lock,'owner.json');files.exclusive(ownerFile,json({kind:'aglit-publication-admission-v1',pid:process.pid}));const owner=files.read(ownerFile);
@@ -55,14 +60,14 @@ async function retire(id,apply=false){
    const journal=path.join(capsule,'closed-failure-retirement.jsonl'),fd=fs.openSync(journal,fs.constants.O_WRONLY|fs.constants.O_CREAT|fs.constants.O_EXCL|fs.constants.O_NOFOLLOW,0o600);
    try{for(let i=0;i<expected.length;i++){
     recheck(expected.slice(i));files.unchanged(intentFile,intent);
-    const row=r.outputFiles[i],p=path.join(r.output,row.name);need(same(identity(stat(p)),row.identity),'Copied file changed');
+    const row=outputFiles[i],p=path.join(r.output,row.name);need(same(identity(stat(p)),row.identity),'Copied file changed');
     fs.writeSync(fd,json({name:row.name,event:'unlink-intent',identity:row.identity,sha256:row.sha256}));fs.fsyncSync(fd);
     // Previously removed members cannot be re-admitted through holdAssets.
     need(same(identity(stat(p)),row.identity),'Copied file replaced');fs.unlinkSync(p);files.syncDirectory(r.output);
     fs.writeSync(fd,json({name:row.name,event:'unlinked'}));fs.fsyncSync(fd);
    }}finally{fs.closeSync(fd);}
    recheck([]);fs.rmdirSync(r.output);files.syncDirectory(r.workspace);
-   const completed={kind:'aglit-package-publication-stage-complete-v1',id,terminalFailure:true,deletedNames:expected,logicalBytesUnlinked:r.assets.reduce((n,a)=>n+a.size,0),uniqueReclaimedBytes:null,originalOperationSha256:original.sha256,retirementIntentSha256:intent.sha256,nativeStageReferenceClosureVerified:true,ownedNativeCommandGroupsClosed:true,nativeDescendantClosureVerified:false,completedAt:new Date().toISOString()};
+   const completed={kind:'aglit-package-publication-stage-complete-v1',id,terminalFailure:true,deletedNames:expected,logicalBytesUnlinked:assets.reduce((n,a)=>n+a.size,0),uniqueReclaimedBytes:null,originalOperationSha256:original.sha256,retirementIntentSha256:intent.sha256,nativeStageReferenceClosureVerified:true,ownedNativeCommandGroupsClosed:true,nativeDescendantClosureVerified:false,completedAt:new Date().toISOString()};
    const bytes=json(completed);files.exclusive(path.join(capsule,'completion.json'),bytes);files.replace(file,json({...r,state:'cleaned',completionSha256:files.hash(bytes)}),original);return {...result,disposition:'removed'};
   }finally{if(locked){files.unchanged(ownerFile,owner);need(fs.readdirSync(lock).join(',')==='owner.json','Changed admission lock');fs.unlinkSync(ownerFile);fs.rmdirSync(lock);files.syncDirectory(root);locked=false;}}
  }finally{held.close();}
