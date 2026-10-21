@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import { sanitizeToolResponseForStorage } from '../../utils/sanitize-tool-response';
 import { container, type DependencyContainer } from 'tsyringe';
 import { TaskService } from '../task/task-service';
 import { TaskRunEnqueueService } from '../task/task-run-enqueue-service';
@@ -86,6 +87,7 @@ export function createDevicePipelineAgentAdapter(dependencies: DependencyContain
         ...(run.sessionId ? { sessionId: run.sessionId } : {}), status: run.state,nativeStatus:run.state,
         agentId:reference.agentId,workspaceId:reference.workspaceId,deviceId:reference.deviceId };
       let status:string=run.state;
+      let result: { message: string; truncated: boolean } | undefined;
       if(['succeeded','failed','cancelled'].includes(run.state)){
         const detail=await tasks.getTaskRunDetail(reference.taskId,reference.runId);
         if(!run.finishedAt||!detail||detail.run.id!==reference.runId||detail.run.taskId!==reference.taskId||!reference.agentId||!detail.run.finishedAt){status='running';}
@@ -95,12 +97,37 @@ export function createDevicePipelineAgentAdapter(dependencies: DependencyContain
             history,hasProviderOwner:hasProviderInvocationOwnerForSession});
           if(activity.status!=='available'||activity.provider_owner_present!==false){status='running';}
           else if(detail.run.status!==run.state){status='running';}
+          else if (detail.run.chatSessionId) {
+            // Read only this run's persisted session after its provider has closed.
+            // The activity projection is deliberately short; retain the actual reply
+            // separately so expanding a pipeline result does not fabricate a summary.
+            try {
+              const conversation = await history.getConversationById(detail.run.chatSessionId, reference.agentId, {
+                includeMessages: true, includeToolExecutions: false, includeFullToolData: false,
+                messageLimit: 30, messageOffset: 0,
+              });
+              if (conversation?.id === detail.run.chatSessionId && conversation.agentId === reference.agentId &&
+                  conversation.sessionContext.taskId === reference.taskId) {
+                const start = Date.parse(detail.run.startedAt), end = Date.parse(detail.run.finishedAt);
+                const reply = conversation.messages.filter(message => {
+                  const at = new Date(message.timestamp).getTime();
+                  return !message.hidden && message.role === 'assistant' &&
+                    (!message.sessionId || message.sessionId === conversation.id) &&
+                    Number.isFinite(at) && at >= start && at <= end && typeof message.content === 'string';
+                }).sort((a, b) => new Date(a.timestamp).getTime() - new Date(b.timestamp).getTime()).at(-1);
+                if (reply && typeof reply.content === 'string') {
+                  const message = sanitizeToolResponseForStorage(reply.content);
+                  result = { message: message.slice(0, 32768), truncated: message.length > 32768 };
+                }
+              }
+            } catch { /* Missing history is unavailable output, never a successful invented reply. */ }
+          }
         }
       }
       task.status=status;
       const completedAt = run.finishedAt ? new Date(run.finishedAt).toISOString() : undefined;
       return {
-        status, task,closureConfirmed:['succeeded','failed','cancelled'].includes(status), ...(completedAt && status!=='running' ? { completedAt } : {}),
+        status, task, ...(result ? { result } : {}), closureConfirmed:['succeeded','failed','cancelled'].includes(status), ...(completedAt && status!=='running' ? { completedAt } : {}),
         log: `Agent task: ${task.taskId}\nRun: ${task.runId}\n${task.sessionId ? `Session: ${task.sessionId}\n` : ''}Workflow status: ${status}\nDurable run status: ${run.state}\n${status!==run.state?'Waiting for canonical task outcome and provider closure evidence.\n':''}${run.waitReason ? `Waiting: ${run.waitReason}\n` : ''}`,
         ...(run.state === 'failed' || run.state === 'cancelled' ? { error: `Agent task run ${run.state}` } : {}),
       };

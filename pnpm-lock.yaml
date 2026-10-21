@@ -1080,6 +1080,9 @@ importers:
       '@aglit-ai/shared-ui':
         injected: false
     dependencies:
+      '@aglit-ai/host-setup-shared':
+        specifier: workspace:*
+        version: link:../host-setup-shared
       '@aglit-ai/public-api-client':
         specifier: workspace:*
         version: link:../public-api-client

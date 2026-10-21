@@ -110,6 +110,7 @@
     }
   },
   "dependencies": {
+    "@aglit-ai/host-setup-shared": "workspace:*",
     "@aglit-ai/root-workspace": "workspace:*",
     "@aglit-ai/types": "workspace:*",
     "@aglit-ai/sdk": "workspace:*",
