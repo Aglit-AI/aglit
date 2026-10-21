@@ -121,14 +121,15 @@ export function createNativePipelineExecutionAdapter(options: {
       const logSnapshot = { available: rawLog.available, complete: rawLog.complete, truncated: rawLog.truncated,
         chunks: rawLog.chunks as {sequence:number;stream:'stdout'|'stderr';text:string}[] };
       const terminal = receipt.status === 'succeeded' || receipt.status === 'failed';
-      const closed = receipt.closureConfirmed === true && (receipt.kind === 'agent' ? Boolean(receipt.task?.taskId && receipt.task?.runId) : Number.isInteger(receipt.exitCode)) &&
+      const unstartedFailure = receipt.status === 'failed' && receipt.executionStarted === false;
+      const closed = receipt.closureConfirmed === true && (unstartedFailure || (receipt.kind === 'agent' ? Boolean(receipt.task?.taskId && receipt.task?.runId) : Number.isInteger(receipt.exitCode))) &&
         typeof receipt.completedAt === 'string' && Number.isFinite(Date.parse(receipt.completedAt));
       if (closed && receipt.kind === 'command' && (receipt.status === 'succeeded' && receipt.exitCode !== 0 || receipt.status === 'failed' && receipt.exitCode === 0))
         throw Error('Native pipeline terminal receipt contradicts its actual exit outcome.');
       const status = receipt.status === 'interrupted' ? 'interrupted' :
         terminal && closed ? receipt.status : 'running';
       return { status, closureConfirmed: closed,
-        ...(closed && receipt.kind === 'command' ? { exitCode: receipt.exitCode } : {}),
+        ...(closed && receipt.kind === 'command' && Number.isInteger(receipt.exitCode) ? { exitCode: receipt.exitCode } : {}),
         ...(receipt.task ? { task: receipt.task } : {}),
         ...(closed && receipt.completedAt ? { completedAt: receipt.completedAt } : {}),
         logSnapshot,
