@@ -197,11 +197,14 @@ def _member_matches(source_path, member, platform, role=None):
         return False
     root = 'Contents/Resources/app.asar.unpacked/' if platform == 'mac' else 'resources/app.asar.unpacked/'
     if role == 'pipeline-controller-public-source-repository':
-        return source_path == 'packages/pipeline-app/src/pipeline-controller-source.cjs' and member == root + 'dist-electron/desktop-app/electron/main.js'
+        return source_path == 'packages/pipeline-app/src/pipeline-controller-source.cjs' and member in (
+            root + 'dist-electron/desktop-app/electron/main.js',
+        ) + ((root + 'dist-electron/desktop-app/electron/runtime-generation-supervisor.js',) if platform == 'mac' else ())
     if role == 'pipeline-controller-public-repository':
         return source_path == 'packages/pipeline-app/src/pipeline-controller-manifest.cjs' and member in tuple(
             root + 'dist-electron/desktop-app/electron/' + leaf for leaf in
-            ('main.js', 'pipeline-controller-manifest.json', 'pipeline-controller-worker.js', 'device-pipeline-command.js'))
+            ('main.js', 'pipeline-controller-manifest.json', 'pipeline-controller-worker.js', 'device-pipeline-command.js') +
+            (('runtime-generation-supervisor.js',) if platform == 'mac' else ()))
     # Each measured platform/member gets only its own fixed role set. A module
     # name alone does not confer another platform or customer-module scope.
     if platform == 'win' and member in _WINDOWS_MEMBER_ROLES:
