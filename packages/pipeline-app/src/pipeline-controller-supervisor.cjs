@@ -9,7 +9,7 @@ function createControllerSupervisor({stateRoot,selectionFile,options={},holdGene
  stateRoot=path.resolve(stateRoot);selectionFile=path.resolve(selectionFile);
  const retention=createControllerParentRetention();
  const bridge=createControllerParentBridge({...options,stateRoot});
- let active,resident,transition=Promise.resolve(),stopped=false,phase='idle',inFlight=0,pendingClose,parentDrain,pendingRetirement;
+ let active,resident,transition=Promise.resolve(),stopped=false,phase='idle',inFlight=0,pendingClose,parentDrain,pendingRetirement,retainedOwners=false;
  const error=()=>Error('Pipeline controller unavailable during verified handoff; inspect durable execution evidence');
  function persist(value){
   fs.mkdirSync(path.dirname(selectionFile),{recursive:true,mode:0o700});
@@ -23,7 +23,7 @@ function createControllerSupervisor({stateRoot,selectionFile,options={},holdGene
   try{verified=verifyManifest(candidate.root,candidate.manifest,{nativeCustody:custody});bridge.registerGeneration(verified);}
   catch(error){await custody?.close();throw Object.assign(error,{controllerCandidateClosed:true});}
   if(!verified.entry.endsWith('.js')&&!verified.entry.endsWith('.cjs')){await custody?.close();throw Object.assign(Error('Compiled standalone controller worker required'),{controllerCandidateClosed:true});}
-  try{await retention.retain();}catch(cause){await custody?.close();throw Object.assign(Error('Controller parent retention could not be committed'),{controllerCandidateClosed:true,cause});}
+  try{await retention.retain();retainedOwners=true;}catch(cause){await custody?.close();throw Object.assign(Error('Controller parent retention could not be committed'),{controllerCandidateClosed:true,cause});}
   const channel=randomUUID();let child;
   try{child=fork(verified.entry,[],{execPath:process.execPath,execArgv:[],env:{...process.env,ELECTRON_RUN_AS_NODE:'1',AGLIT_PIPELINE_CONTROLLER_CHANNEL:channel},stdio:['ignore','ignore','ignore','ipc'],serialization:'json',cwd:verified.root});}
   catch(cause){await custody?.close();throw Object.assign(Error('Controller candidate process was not created'),{controllerCandidateClosed:true,cause});}
@@ -47,6 +47,7 @@ function createControllerSupervisor({stateRoot,selectionFile,options={},holdGene
     await peer.call('shutdown');await exit;
    }
    peer.close();await custody?.close();resident=undefined;
+   if(!handoff){await retention.close();retainedOwners=false;}
    throw Object.assign(Error('Unactivated controller candidate closed without admission'),{controllerCandidateClosed:true,cause:error});
   }
  }
@@ -129,7 +130,7 @@ function createControllerSupervisor({stateRoot,selectionFile,options={},holdGene
    }
    const receipt=await active.peer.call('closeControllerForHandoff'),old=active;active=undefined;
    persist({version:1,phase:'installing',candidate:{root:old.verified.root,manifest:old.verified.manifest},handoff:receipt});
-   await old.peer.call('shutdown');await old.exit;old.peer.close();await old.custody?.close();resident=undefined;await retention.close();phase='installing';
+   await old.peer.call('shutdown');await old.exit;old.peer.close();await old.custody?.close();resident=undefined;await retention.close();retainedOwners=false;phase='installing';
    return {receipt,resume:async()=>{await restore();}};
   });
  }
@@ -141,7 +142,7 @@ function createControllerSupervisor({stateRoot,selectionFile,options={},holdGene
     const old=pendingRetirement;
     if(!old.hasExited())await old.peer.call('shutdown');
     await old.exit;old.peer.close();await old.custody?.close();
-    active=undefined;resident=undefined;parentDrain=undefined;pendingRetirement=undefined;await retention.close();phase='retired';
+    active=undefined;resident=undefined;parentDrain=undefined;pendingRetirement=undefined;await retention.close();retainedOwners=false;phase='retired';
    }
    if(qualification==='serving'){
     if(parentDrain&&active){await active.peer.call('cancelControllerDrain',[parentDrain.drainId]);parentDrain=undefined;phase='active';}
@@ -160,7 +161,7 @@ function createControllerSupervisor({stateRoot,selectionFile,options={},holdGene
    persist({version:1,phase:'closed',candidate:{root:old.verified.root,manifest:old.verified.manifest},handoff:receipt});
    pendingRetirement=old;active=undefined;
    await old.peer.call('shutdown');await old.exit;old.peer.close();await old.custody?.close();
-   resident=undefined;parentDrain=undefined;pendingRetirement=undefined;await retention.close();phase='retired';
+   resident=undefined;parentDrain=undefined;pendingRetirement=undefined;await retention.close();retainedOwners=false;phase='retired';
   });
  }
  const readMethods=new Set(['listRepositories','listPipelines','getPipeline','listRuns','getRun','getCommandLog','getNativeAuthorization','getNativeBinding','getExternalNodeReceipt','getExternalNodeLog','getCommittedPhysicalHostOwner','getLegacyAdoptionReceipt','getNativeSupervisorCustody']);
@@ -171,8 +172,8 @@ function createControllerSupervisor({stateRoot,selectionFile,options={},holdGene
  facade.start=()=>{};
  facade.close=()=>serialize(async()=>{
   if(stopped)return;
-  if(pendingClose){const {old,receipt}=pendingClose;if(!old.hasExited())await old.peer.call('shutdown');await old.exit;old.peer.close();await old.custody?.close();active=undefined;resident=undefined;pendingClose=undefined;await retention.close();stopped=true;phase='closed';return receipt;}
-  if(!active){if(resident&&!resident.hasExited())throw error();await retention.close();stopped=true;phase='closed';return;}
+  if(pendingClose){const {old,receipt}=pendingClose;if(!old.hasExited())await old.peer.call('shutdown');await old.exit;old.peer.close();await old.custody?.close();active=undefined;resident=undefined;pendingClose=undefined;await retention.close();retainedOwners=false;stopped=true;phase='closed';return receipt;}
+  if(!active){if(resident&&!resident.hasExited()||retainedOwners)throw error();await retention.close();retainedOwners=false;stopped=true;phase='closed';return;}
   if(inFlight)throw Error('Waiting for bounded pipeline operations before closure');
   const old=active;phase='draining';let requested,closed=false;
   try{
@@ -184,7 +185,7 @@ function createControllerSupervisor({stateRoot,selectionFile,options={},holdGene
    persist({version:1,phase:'closed',candidate:{root:old.verified.root,manifest:old.verified.manifest},handoff:receipt});
    pendingClose={old,receipt};
    await old.peer.call('shutdown');await old.exit;old.peer.close();await old.custody?.close();
-   active=undefined;resident=undefined;pendingClose=undefined;await retention.close();stopped=true;phase='closed';return receipt;
+   active=undefined;resident=undefined;pendingClose=undefined;await retention.close();retainedOwners=false;stopped=true;phase='closed';return receipt;
   }catch(cause){
    // Before SQL closure, cancel the exact drain and continue admissions. After
    // closure, preserve the resident and durable receipt until actual OS exit.
