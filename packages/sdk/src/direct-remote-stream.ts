@@ -182,7 +182,7 @@ export function createDirectRemoteStreamTransport(
         const currentPeer = peer;
         reliable = peer.createDataChannel('aglit-input-reliable', { ordered: true });
         volatile = peer.createDataChannel('aglit-input-volatile', { ordered: false, maxRetransmits: 0 });
-        reliable.onopen = () => handlers.onInputStateChange(true);
+        reliable.onopen = () => handlers.onInputStateChange(binding.target.streamType === 'app');
         reliable.onclose = () => {
           control = false;
           handlers.onInputStateChange(false);
@@ -289,6 +289,7 @@ export function createDirectRemoteStreamTransport(
         void poll().catch(fail);
         const connection: RemoteStreamConnection = {
           requestControl() {
+            if (binding.target.streamType === 'desktop') throw new Error('Desktop streams are view-only');
             if (closed || reliable?.readyState !== 'open') return;
             // The direct peer is already admitted by runtime authorization. This
             // explicit gesture enables this surface's input; it grants no new access.
@@ -296,6 +297,7 @@ export function createDirectRemoteStreamTransport(
             handlers.onControlChange({ hasControl: true });
           },
           sendInput(input) {
+            if (binding.target.streamType === 'desktop') throw new Error('Desktop streams are view-only');
             if (closed || !control || reliable?.readyState !== 'open') throw new Error('Remote input is unavailable');
             const fields = input.type === 'key' ? ['type', 'key', 'keyEvent', 'modifiers']
               : input.type === 'drag' ? ['type', 'fromX', 'fromY', 'toX', 'toY', 'coordinateSystem']
@@ -304,7 +306,7 @@ export function createDirectRemoteStreamTransport(
             if (input.type === 'key') {
               if (!input.key?.trim() || input.keyEvent !== 'press') throw new Error('Only complete remote key presses are supported');
             } else {
-              if (input.coordinateSystem !== (binding.target.streamType === 'app' ? 'window' : 'display')) throw new Error('Remote input coordinate scope changed');
+              if (input.coordinateSystem !== 'window') throw new Error('Remote input coordinate scope changed');
               const points = input.type === 'drag' ? [input.fromX, input.fromY, input.toX, input.toY] : [input.x, input.y];
               if (!['move', 'click', 'drag'].includes(input.type) || points.some(point => !Number.isFinite(point) || point < 0)) {
                 throw new Error('Only complete remote pointer gestures are supported');
