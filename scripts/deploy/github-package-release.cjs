@@ -19,6 +19,7 @@ let nativeWriteAdmission = null;
 let failurePhase = 'arguments';
 const failureContexts = new WeakMap();
 const failurePhases = new Set(['arguments','source-admission','repository-admission','staging','candidate-read','candidate-download','candidate-metadata','inspection-source','inspection','publication','platform-pointer']);
+// Keep historical failure-operation values stable for diagnostic compatibility.
 const failureOperations = new Set(['unknown','git-status','git-revision','git-source','git-other','github-compare','github-contents','github-blob','github-ref','github-graphql','github-release-lookup','github-api','github-download','github-release-view','github-release-create','github-release-edit','github-release-upload','github-workflow','github-other','inspector','json-api','json-manifest','json-history','json-release','json-receipt','json-pointer']);
 const failureCodes = new Set(['ENOENT','EACCES','EPERM','ETIMEDOUT','ENOBUFS','ENOMEM','ECONNRESET','ECONNREFUSED','EAI_AGAIN','ENOTFOUND','EPIPE','ERR_CHILD_PROCESS_STDIO_MAXBUFFER','ABORT_ERR']);
 const failureSignals = new Set(['SIGTERM','SIGKILL','SIGABRT','SIGINT','SIGHUP','SIGPIPE']);
@@ -33,7 +34,7 @@ function commandOperation(program,args) {
     return 'github-api';
   }
   if(args[0]==='release')return new Map([['download','github-download'],['view','github-release-view'],['create','github-release-create'],['edit','github-release-edit'],['upload','github-release-upload']]).get(args[1])??'github-other';
-  return args[0]==='workflow'?'github-workflow':'github-other';
+  return 'github-other';
   } catch { return 'unknown'; }
 }
 function failureDetails(error,operation,details=error) {

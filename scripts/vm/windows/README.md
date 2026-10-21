@@ -127,7 +127,7 @@ verification.
    desktop app stores artifacts) for CI evidence.
 
 This mirrors the Linux helper scripts and finally gives us a reproducible way to
-validate Windows builds locally or in CI (e.g., GitHub Actions/macstadium hosts).
+validate Windows builds on the original authorized native Pipeline.
 
 ---
 
