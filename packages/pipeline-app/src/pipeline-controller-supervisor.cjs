@@ -23,17 +23,17 @@ function createControllerSupervisor({stateRoot,selectionFile,options={},holdGene
   try{verified=verifyManifest(candidate.root,candidate.manifest,{nativeCustody:custody});bridge.registerGeneration(verified);}
   catch(error){await custody?.close();throw Object.assign(error,{controllerCandidateClosed:true});}
   if(!verified.entry.endsWith('.js')&&!verified.entry.endsWith('.cjs')){await custody?.close();throw Object.assign(Error('Compiled standalone controller worker required'),{controllerCandidateClosed:true});}
-  await retention.retain();
+  try{await retention.retain();}catch(cause){await custody?.close();throw Object.assign(Error('Controller parent retention could not be committed'),{controllerCandidateClosed:true,cause});}
   const channel=randomUUID();let child;
   try{child=fork(verified.entry,[],{execPath:process.execPath,execArgv:[],env:{...process.env,ELECTRON_RUN_AS_NODE:'1',AGLIT_PIPELINE_CONTROLLER_CHANNEL:channel},stdio:['ignore','ignore','ignore','ipc'],serialization:'json',cwd:verified.root});}
   catch(cause){await custody?.close();throw Object.assign(Error('Controller candidate process was not created'),{controllerCandidateClosed:true,cause});}
-  await retention.retain({pid:child.pid,entry:verified.entry,manifestSha256:verified.manifestSha256});
   let exited=false;const exit=new Promise(resolve=>child.once('close',(code,signal)=>{exited=true;resolve({code,signal});}));
   resident={child,exit,hasExited:()=>exited};
   const peer=createControllerPeer({endpoint:child,channel,dispatch:async()=>{throw Error('Unissued controller callback refused');}});
   child.once('error',()=>{peer.close();onError(error());});
   const allowedOptions={stateRoot};for(const key of callbacks)if(bridge.options[key]!==undefined)allowedOptions[key]=bridge.options[key];
   try{
+   await retention.retain({pid:child.pid,entry:verified.entry,manifestSha256:verified.manifestSha256});
    const revision=await peer.call('initialize',[allowedOptions]);
    if(!revision||!/^[a-f0-9]{64}$/.test(revision.stateSha256)||handoff&&revision.stateSha256!==handoff.stateSha256)throw Error('Controller readiness state revision mismatch');
    custody?.assertCurrent();
