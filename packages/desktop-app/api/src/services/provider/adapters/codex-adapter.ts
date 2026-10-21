@@ -658,11 +658,11 @@ export class CodexAdapter implements ProviderAdapter {
       '-c',
       `include_apply_patch_tool=${enableProviderApplyPatch ? 'true' : 'false'}`
     );
-    if (disableAllTools) {
+    if (disableAllTools || !nativeIoEnabled) {
       sanitizedProviderArgs.push('-c', 'features.view_image_tool=false');
       sanitizedProviderArgs.push('-c', 'tools.view_image=false');
     }
-    sanitizedProviderArgs.push('-c', `tools_view_image=${disableAllTools ? 'false' : 'true'}`);
+    sanitizedProviderArgs.push('-c', `tools_view_image=${nativeIoEnabled ? 'true' : 'false'}`);
     sanitizedProviderArgs.push(
       '-c',
       `exec_command.enabled=${enableProviderNativeSearch ? 'true' : 'false'}`
@@ -968,7 +968,7 @@ model_reasoning_effort = "${defaultSettings.reasoningEffort}"
 ${serviceTierConfigLine}${nativeSearchEnabled ? 'approval_policy = "never"\nallow_login_shell = false\n' : ''}experimental_use_exec_command_tool = ${nativeSearchEnabled ? 'true' : 'false'}
 include_apply_patch_tool = ${nativeIoEnabled ? 'true' : 'false'}
 web_search = "disabled"
-tools_view_image = true
+tools_view_image = ${nativeIoEnabled ? 'true' : 'false'}
 developer_instructions = ${JSON.stringify(developerInstructions)}
 
 [features]
