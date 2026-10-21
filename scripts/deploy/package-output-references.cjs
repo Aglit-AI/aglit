@@ -642,17 +642,37 @@ const REVIEWED_MAC_COHORT_HELPER='90a67a075c44f6e8d149a644e989976fcd9f7c1e1805ba
 function reviewedMacCohortInputCompatible(expected,actualSha256,platform,helperSha256){
  return platform==='mac'&&expected?.adopted===true&&expected.consumer==='public-cohort-zip-input'&&REVIEWED_MAC_COHORT_SOURCES.includes(expected.sourceSha256)&&REVIEWED_MAC_COHORT_SOURCES.includes(actualSha256)&&helperSha256===REVIEWED_MAC_COHORT_HELPER;
 }
-function compatibleSourceReader(root,expected,control,controls,platform){
+// Exact old seven-reader registrations retain the same first-byte admission
+// boundary. This does not equate publication/Host validation or adopt the three
+// later native-input readers in that old helper.
+const REVIEWED_LEGACY_MAC_INPUT_ADMISSIONS=Object.freeze({
+ 'github-existing-publication-input':Object.freeze({expected:'bd221c4dbba6adb33a046d8856ea3faafcb6f96d51a47fb19e4166d5a5635537',foreign:'bbbd93afb09e0119992a9e4becdf07b47c8ab98dba5867af7476769e8524680f'}),
+ 'github-publication-input':Object.freeze({expected:'1827392e44fcaa1f8ad1abd8c72b18f0e07e9c3e857ec9f9b74f02ce67eaa1cc',foreign:'fc7a11eef633326dec45c0d8a5f0b08ddf26d314e8195d00f824330f8e285256'}),
+ 'public-cohort-zip-input':Object.freeze({expected:'e56649a4bf65fa313168b219deaefddce525daa2326044e2e9ab8649236d838b',foreign:'af2c3346e2f731abc1c319af52d442f16c6b0fd4bd3be10737e271ea4722a6f2'}),
+});
+const REVIEWED_LEGACY_SEVEN_READER_HELPER='5b302f9715249d67c68303f8772f9e0ab7fa8f0bf12634f055192cf0add08e49';
+function reviewedMacInputAdmissionCompatible(expected,actualSha256,platform,helperSha256,ownHelperSha256){
+ const profile=REVIEWED_LEGACY_MAC_INPUT_ADMISSIONS[expected?.consumer];
+ return platform==='mac'&&expected?.adopted===true&&profile!==undefined&&expected.sourceSha256===profile.expected&&actualSha256===profile.foreign&&helperSha256===REVIEWED_LEGACY_SEVEN_READER_HELPER&&ownHelperSha256===REVIEWED_MAC_COHORT_HELPER;
+}
+function compatibleSourceReader(root,expected,control,controls,platform,owners=[]){
  if(expected.adopted===true&&control.sha256===expected.sourceSha256)return true;
- if(platform!=='mac'||expected.consumer!=='public-cohort-zip-input'||!REVIEWED_MAC_COHORT_SOURCES.includes(control.sha256)||!REVIEWED_MAC_COHORT_SOURCES.includes(expected.sourceSha256))return false;
+ const legacy=REVIEWED_LEGACY_MAC_INPUT_ADMISSIONS[expected.consumer];
+ const legacyCandidate=platform==='mac'&&expected.adopted===true&&legacy!==undefined&&expected.sourceSha256===legacy.expected&&control.sha256===legacy.foreign;
+ const cohortCandidate=platform==='mac'&&expected.consumer==='public-cohort-zip-input'&&REVIEWED_MAC_COHORT_SOURCES.includes(control.sha256)&&REVIEWED_MAC_COHORT_SOURCES.includes(expected.sourceSha256);
+ if(!legacyCandidate&&!cohortCandidate)return false;
  const helper=readControl(path.join(root,'scripts/deploy/package-output-use.cjs'),controls,{json:false,maximum:2*1024**2}),ownHelper=readControl(path.join(__dirname,'package-output-use.cjs'),controls,{json:false,maximum:2*1024**2});
+ if(legacyCandidate){
+  if(!reviewedMacInputAdmissionCompatible(expected,control.sha256,platform,helper.control.sha256,ownHelper.control.sha256)||owners.some(owner=>!sourcePredatesOccurrence(helper.control,owner)||!lifecycle.sameOccurrence(owner,lifecycle.occurrence(owner.pid))))return false;
+  controls.push({path:control.path,reviewedMacInputAdmissionCompatibility:{consumer:expected.consumer,expectedSourceSha256:expected.sourceSha256,actualSourceSha256:control.sha256,helperSha256:helper.control.sha256,ownHelperSha256:ownHelper.control.sha256,platform:'mac',inputAdmissionScopeOnly:true,validationEquivalenceClaim:false,legacyNativeInputReadersAdopted:false,currentOccurrences:owners,configuredFutureSourceOnly:owners.length===0}});return true;
+ }
  if(!reviewedMacCohortInputCompatible(expected,control.sha256,platform,helper.control.sha256)||ownHelper.control.sha256!==helper.control.sha256)return false;
  controls.push({path:control.path,reviewedMacCohortInputCompatibility:{consumer:expected.consumer,expectedSourceSha256:expected.sourceSha256,actualSourceSha256:control.sha256,helperSha256:helper.control.sha256,platform:'mac',windowsCompatibilityClaim:false}});return true;
 }
 function inspectSourceReaders(root,adoption,controls,unknownReaders,owners=[],platform){
  exactPath(root);
  for(const expected of adoption){const filename=expected.relative?path.join(root,expected.relative):path.join(root,'scripts/deploy',path.basename(expected.file));
-  try{const c=readControl(filename,controls,{maximum:2*1024**2,json:false});if(owners.some(owner=>!sourcePredatesOccurrence(c.control,owner)))unknown(unknownReaders,'source-loaded-provenance','Reader source changed after this native occurrence started; current bytes cannot establish loaded code',c.control);if(!compatibleSourceReader(root,expected,c.control,controls,platform))unknown(unknownReaders,'selected-unadopted-reader-source','Selected source imports unreviewed reader code',c.control);}
+  try{const c=readControl(filename,controls,{maximum:2*1024**2,json:false});if(owners.some(owner=>!sourcePredatesOccurrence(c.control,owner)))unknown(unknownReaders,'source-loaded-provenance','Reader source changed after this native occurrence started; current bytes cannot establish loaded code',c.control);if(!compatibleSourceReader(root,expected,c.control,controls,platform,owners))unknown(unknownReaders,'selected-unadopted-reader-source','Selected source imports unreviewed reader code',c.control);}
   catch(error){unknown(unknownReaders,'selected-unadopted-reader-source',String(error.message).slice(0,200),{path:filename,sha256:'0'.repeat(64)});}
  }
 }
