@@ -6564,6 +6564,9 @@ export class ChatOrchestratorService {
         ? [...baseProviderArgs, '--model', requestedModel]
         : baseProviderArgs;
 
+    // Keep execution inside the registry's existing approval/audit boundary.
+    // Direct native tools stay disabled until their approval integration is qualified.
+    const codexRegistryControlEnabled = true;
     const codexFileWriteEnabled =
       provider === 'codex' &&
       this.hasWritableP1FileAccess(effectiveAgentConfig, request.disableTools === true);
@@ -6584,7 +6587,7 @@ export class ChatOrchestratorService {
     }
     const codexNativeSearchEnabled = canEnableCodexNativeSearchForTest({
       provider,
-      featureEnabled: process.env.AGLIT_ENABLE_CODEX_NATIVE_SEARCH_TOOLS !== '0',
+      featureEnabled: !codexRegistryControlEnabled && process.env.AGLIT_ENABLE_CODEX_NATIVE_SEARCH_TOOLS !== '0',
       workspacePath: codexNativeSearchWorkspacePath,
       hasSearchAccess: this.hasP1FileSearchAccess(
         effectiveAgentConfig,
@@ -6604,21 +6607,22 @@ export class ChatOrchestratorService {
       );
     }
     const codexComputerUseEnabled =
+      !codexRegistryControlEnabled &&
       provider === 'codex' &&
       process.env.AGLIT_ENABLE_CODEX_CUA !== '0' &&
       autoApproveToolsEnabled &&
       this.hasUnrestrictedNativeControlAccess(effectiveAgentConfig, request.disableTools === true) &&
       this.hasUnrestrictedNativeToolContext(effectiveAgentConfig, 'p1_terminal') &&
       await this.hasNativeControlProfiles(effectiveAgentConfig);
-    // Native plugins execute inside the authorized provider conversation. Hooks only
-    // project results; restricted or approval-gated agents never gain native access.
+    // Registry wrappers retain the existing approval and original-result stream path.
     baseEnv.AGLIT_CODEX_COMPUTER_USE_ENABLED = codexComputerUseEnabled ? '1' : '0';
-    const codexNativeIoEnabled = provider === 'codex' && autoApproveToolsEnabled &&
+    const codexNativeIoEnabled = !codexRegistryControlEnabled && provider === 'codex' && autoApproveToolsEnabled &&
       request.disableTools !== true && ['p1_terminal', 'p1_file'].every(
       id => this.hasToolAccess(effectiveAgentConfig, id, request.disableTools === true) &&
         this.hasUnrestrictedNativeToolContext(effectiveAgentConfig, id));
     baseEnv.AGLIT_CODEX_NATIVE_IO_ENABLED = codexNativeIoEnabled ? '1' : '0';
-    baseEnv.AGLIT_CODEX_NATIVE_LIFECYCLE = provider === 'codex' ? '1' : '0';
+    baseEnv.AGLIT_CODEX_NATIVE_LIFECYCLE = '0';
+    baseEnv.AGLIT_CODEX_NATIVE_SEARCH_ENABLED = '0';
     baseEnv.AGLIT_CODEX_HOOK_GENERATION = randomUUID();
     let providerArgs = this.computeProviderArgs(provider, normalizedProviderArgs, {
       codexSandboxMode: codexFileWriteEnabled ? 'workspace-write' : 'read-only',
@@ -6629,7 +6633,7 @@ export class ChatOrchestratorService {
     if (provider === 'codex') {
       providerArgs = providerArgs.filter(arg => arg !== '--aglit-enable-native-edit-tools');
       providerArgs = providerArgs.filter(arg => arg !== '--aglit-enable-native-search-tools');
-      if (codexFileWriteEnabled && process.env.AGLIT_ENABLE_CODEX_NATIVE_EDIT_TOOLS !== '0') {
+      if (!codexRegistryControlEnabled && codexFileWriteEnabled && process.env.AGLIT_ENABLE_CODEX_NATIVE_EDIT_TOOLS !== '0') {
         providerArgs.push('--aglit-enable-native-edit-tools');
       }
       if (codexNativeSearchEnabled) {
@@ -6913,7 +6917,7 @@ export class ChatOrchestratorService {
     }
     if (provider === 'codex') {
       configEnv.AGLIT_CODEX_NATIVE_IO_ENABLED = baseEnv.AGLIT_CODEX_NATIVE_IO_ENABLED!;
-      configEnv.AGLIT_CODEX_NATIVE_LIFECYCLE = '1';
+      configEnv.AGLIT_CODEX_NATIVE_LIFECYCLE = baseEnv.AGLIT_CODEX_NATIVE_LIFECYCLE!;
       configEnv.AGLIT_CODEX_HOOK_GENERATION = baseEnv.AGLIT_CODEX_HOOK_GENERATION!;
       configEnv.AGLIT_CODEX_COMPUTER_USE_ENABLED = codexComputerUseEnabled ? '1' : '0';
       configEnv.AGLIT_CODEX_NATIVE_SEARCH_ENABLED = codexNativeSearchEnabled ? '1' : '0';
