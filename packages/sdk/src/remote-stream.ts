@@ -1,0 +1,283 @@
+/** The transport must bind this target through the existing authorized direct peer. */
+export type RemoteStreamTarget =
+  | { streamType: 'app'; appId: string; windowId: string }
+  | { streamType: 'desktop'; displayId: number };
+
+export type RemoteStreamBinding = {
+  agentId: string;
+  deviceId: string;
+  sessionId: string;
+  streamId: string;
+  target: RemoteStreamTarget;
+};
+
+export type RemoteStreamState = 'idle' | 'connecting' | 'connected' | 'reconnecting' | 'closed';
+
+export type RemoteStreamInput =
+  | { type: 'move' | 'mouseDown' | 'mouseDrag' | 'mouseUp'; x: number; y: number; coordinateSystem: 'display' | 'window'; clickType?: 'left' | 'right' }
+  | { type: 'key'; key: string; keyEvent: 'down' | 'up'; modifiers: { shift: boolean; control: boolean; option: boolean; command: boolean } };
+
+export type RemoteStreamHandlers = {
+  onStream(stream: MediaStream | null): void;
+  onStateChange(state: RemoteStreamState): void;
+  onInputStateChange(ready: boolean): void;
+  onControlChange(state: { hasControl: boolean }): void;
+  onError(error: unknown): void;
+};
+
+export type RemoteStreamConnection = {
+  /** Already scoped to binding; this UI never supplies or overrides routing fields. */
+  sendInput?(input: RemoteStreamInput): void;
+  requestControl?(): void;
+  /** Release this viewer and its input lease, never the device publisher. */
+  close(): Promise<void>;
+};
+
+/**
+ * Supply the existing authenticated, encrypted direct ICE/TURN integration.
+ * A site cookie is not a device credential or a substitute for runtime authorization.
+ */
+export type RemoteStreamTransport = {
+  readonly binding: Readonly<RemoteStreamBinding>;
+  connect(handlers: RemoteStreamHandlers, signal: AbortSignal): Promise<RemoteStreamConnection>;
+};
+
+export type RemoteStreamOptions = {
+  transport: RemoteStreamTransport;
+  title?: string;
+  /** Read-only by default. Input also requires the host's existing control grant. */
+  interactive?: boolean;
+  onStateChange?: (state: RemoteStreamState) => void;
+  onControlChange?: (state: { hasControl: boolean }) => void;
+  onError?: (error: unknown) => void;
+};
+
+export type RemoteStreamSurface = {
+  element: HTMLDivElement;
+  video: HTMLVideoElement;
+  connect(): Promise<void>;
+  requestControl(): void;
+  /** Closes this viewer, never the device publisher or another viewer. */
+  destroy(): Promise<void>;
+};
+
+/**
+ * Framework-neutral app/desktop viewer using the same realtime transport as Aglit.
+ * No app launch, capture start, credentials or account grants are created here.
+ */
+export function mountRemoteStream(container: HTMLElement, options: RemoteStreamOptions): RemoteStreamSurface {
+  for (const value of [options.transport.binding.agentId, options.transport.binding.deviceId, options.transport.binding.sessionId, options.transport.binding.streamId]) {
+    if (typeof value !== 'string' || !value.trim()) throw new Error('An exact authorized stream scope is required');
+  }
+  const target = Object.freeze({ ...options.transport.binding.target });
+  if (target.streamType === 'app') {
+    if (!target.appId.trim() || !target.windowId.trim()) throw new Error('An exact app/window target is required');
+  } else if (target.streamType !== 'desktop' || !Number.isSafeInteger(target.displayId) || target.displayId < 1) {
+    throw new Error('An exact desktop display target is required');
+  }
+  const doc = container.ownerDocument;
+  const root = doc.createElement('div');
+  root.setAttribute('role', 'group');
+  root.setAttribute('aria-label', options.title ?? (target.streamType === 'app' ? 'Remote app' : 'Remote desktop'));
+  const video = doc.createElement('video');
+  video.autoplay = true;
+  video.playsInline = true;
+  video.muted = true;
+  video.tabIndex = options.interactive ? 0 : -1;
+  video.style.cssText = 'display:block;width:100%;height:100%;object-fit:contain;background:#000';
+  if (options.interactive) video.style.touchAction = 'none';
+  const status = doc.createElement('div');
+  status.setAttribute('role', 'status');
+  status.textContent = 'Ready to connect';
+  const control = doc.createElement('button');
+  control.type = 'button';
+  control.textContent = 'Take control';
+  control.hidden = options.interactive !== true;
+  control.disabled = true;
+  root.append(video, status, control);
+  container.append(root);
+  let destroyed = false;
+  let inputReady = false;
+  let hasControl = false;
+  let connecting: Promise<void> | null = null;
+  let pendingPointer: { x: number; y: number; buttons: number } | null = null;
+  let pointerTimer: ReturnType<typeof setTimeout> | null = null;
+  let activePointer: number | null = null;
+  let pressedAt: { x: number; y: number; clickType: 'left' | 'right' } | null = null;
+  const pressedKeys = new Map<string, Extract<RemoteStreamInput, { type: 'key' }>>();
+  const removers: Array<() => void> = [];
+  const reportError = (error: unknown) => {
+    if (destroyed) return;
+    status.textContent = 'Stream unavailable';
+    options.onError?.(error);
+  };
+  let connection: RemoteStreamConnection | null = null;
+  const abort = new AbortController();
+  const handlers: RemoteStreamHandlers = {
+    onStream: stream => {
+      if (destroyed) return;
+      video.srcObject = stream;
+      if (stream) void video.play().catch(error => {
+        if (!destroyed) {
+          status.textContent = 'Select the video to play';
+          options.onError?.(error);
+        }
+      });
+    },
+    onStateChange: state => {
+      if (destroyed) return;
+      status.textContent = state === 'connected' ? 'Connected' : state;
+      options.onStateChange?.(state);
+    },
+    onInputStateChange: ready => {
+      if (destroyed) return;
+      inputReady = ready;
+      if (!ready) { hasControl = false; pressedKeys.clear(); }
+      control.disabled = !ready;
+    },
+    onControlChange: state => {
+      if (destroyed) return;
+      hasControl = state.hasControl;
+      control.textContent = hasControl ? 'You have control' : 'Take control';
+      options.onControlChange?.(state);
+    },
+    onError: reportError,
+  };
+  const canInput = () => !destroyed && options.interactive === true && inputReady && hasControl && !!connection?.sendInput;
+  const send = (packet: RemoteStreamInput) => {
+    if (!canInput()) return;
+    try { connection?.sendInput?.(packet); } catch (error) { reportError(error); }
+  };
+  const coordinates = (event: PointerEvent) => {
+    const rect = video.getBoundingClientRect();
+    if (!video.videoWidth || !video.videoHeight || !rect.width || !rect.height) return null;
+    const scale = Math.min(rect.width / video.videoWidth, rect.height / video.videoHeight);
+    const x = (event.clientX - rect.left - (rect.width - video.videoWidth * scale) / 2) / scale;
+    const y = (event.clientY - rect.top - (rect.height - video.videoHeight * scale) / 2) / scale;
+    if (x < 0 || y < 0 || x >= video.videoWidth || y >= video.videoHeight) return null;
+    return {
+      x: Math.min(video.videoWidth - 1, Math.round(x)),
+      y: Math.min(video.videoHeight - 1, Math.round(y)),
+    };
+  };
+  const coordinateSystem = target.streamType === 'desktop' ? 'display' : 'window';
+  const listen = <K extends keyof HTMLElementEventMap>(element: HTMLElement, event: K, handler: (event: HTMLElementEventMap[K]) => void) => {
+    element.addEventListener(event, handler);
+    removers.push(() => element.removeEventListener(event, handler));
+  };
+  const releasePointer = () => {
+    if (pointerTimer != null) clearTimeout(pointerTimer);
+    pointerTimer = null;
+    pendingPointer = null;
+    if (pressedAt) send({ type: 'mouseUp', ...pressedAt, coordinateSystem });
+    pressedAt = null;
+    if (activePointer != null && video.hasPointerCapture(activePointer)) video.releasePointerCapture(activePointer);
+    activePointer = null;
+  };
+  const releaseKeys = () => {
+    for (const packet of pressedKeys.values()) send({ ...packet, keyEvent: 'up' });
+    pressedKeys.clear();
+  };
+  listen(control, 'click', () => { if (!destroyed && options.interactive) connection?.requestControl?.(); });
+  listen(video, 'click', () => { void video.play().catch(reportError); });
+  if (options.interactive) {
+    listen(video, 'contextmenu', event => { if (canInput()) event.preventDefault(); });
+    listen(video, 'pointerdown', event => {
+      if (!canInput() || activePointer != null || (event.button !== 0 && event.button !== 2)) return;
+      const point = coordinates(event);
+      if (!point) return;
+      event.preventDefault();
+      video.focus();
+      activePointer = event.pointerId;
+      video.setPointerCapture(event.pointerId);
+      pressedAt = { ...point, clickType: event.button === 2 ? 'right' : 'left' };
+      send({ type: 'mouseDown', ...pressedAt, coordinateSystem });
+    });
+    listen(video, 'pointermove', event => {
+      if (!canInput() || (activePointer != null && activePointer !== event.pointerId)) return;
+      const point = coordinates(event);
+      if (!point) return;
+      pendingPointer = { ...point, buttons: event.buttons };
+      if (pressedAt) pressedAt = { ...pressedAt, ...point };
+      if (pointerTimer == null) pointerTimer = setTimeout(() => {
+        pointerTimer = null;
+        const point = pendingPointer;
+        pendingPointer = null;
+        if (point) send({ type: point.buttons ? 'mouseDrag' : 'move', x: point.x, y: point.y, coordinateSystem });
+      }, 16);
+    });
+    listen(video, 'pointerup', event => {
+      if (event.pointerId !== activePointer) return;
+      const point = coordinates(event);
+      if (pressedAt && point) pressedAt = { ...pressedAt, ...point };
+      releasePointer();
+    });
+    listen(video, 'pointercancel', releasePointer);
+    listen(video, 'lostpointercapture', releasePointer);
+    listen(video, 'blur', releasePointer);
+    listen(video, 'blur', releaseKeys);
+    listen(video, 'keydown', event => {
+      if (!canInput() || event.isComposing || ['Shift', 'Control', 'Alt', 'Meta'].includes(event.key)) return;
+      event.preventDefault();
+      if (pressedKeys.has(event.code)) return;
+      const key = ({ ArrowLeft: 'left', ArrowRight: 'right', ArrowUp: 'up', ArrowDown: 'down', ' ': 'space' } as Record<string, string>)[event.key]
+        ?? event.key.toLowerCase();
+      const packet: Extract<RemoteStreamInput, { type: 'key' }> = { type: 'key', key, keyEvent: 'down', modifiers: {
+        shift: event.shiftKey, control: event.ctrlKey, option: event.altKey, command: event.metaKey,
+      } };
+      pressedKeys.set(event.code, packet);
+      send(packet);
+    });
+    listen(video, 'keyup', event => {
+      const packet = pressedKeys.get(event.code);
+      if (!packet) return;
+      event.preventDefault();
+      pressedKeys.delete(event.code);
+      send({ ...packet, keyEvent: 'up' });
+    });
+  }
+  return {
+    element: root,
+    video,
+    async connect() {
+      if (destroyed) throw new Error('Remote stream surface was destroyed');
+      if (connection) return;
+      if (!connecting) connecting = options.transport.connect(handlers, abort.signal).then(async next => {
+        if (destroyed) { await next.close(); return; }
+        connection = next;
+        if (!options.interactive) control.hidden = true;
+      }).catch(error => {
+        reportError(error);
+        throw error;
+      }).finally(() => { connecting = null; });
+      await connecting;
+    },
+    requestControl() { if (!destroyed && options.interactive) connection?.requestControl?.(); },
+    async destroy() {
+      if (destroyed) return;
+      releaseKeys();
+      releasePointer();
+      destroyed = true;
+      if (pointerTimer != null) clearTimeout(pointerTimer);
+      for (const remove of removers) remove();
+      video.pause();
+      video.srcObject = null;
+      root.remove();
+      abort.abort();
+      // connect() owns cleanup if a connection arrives after this surface is removed.
+      const current = connection;
+      connection = null;
+      if (current) await current.close();
+    },
+  };
+}
+
+export function mountAppStream(container: HTMLElement, options: RemoteStreamOptions): RemoteStreamSurface {
+  if (options.transport.binding.target.streamType !== 'app') throw new Error('An app stream binding is required');
+  return mountRemoteStream(container, options);
+}
+
+export function mountDesktopStream(container: HTMLElement, options: RemoteStreamOptions): RemoteStreamSurface {
+  if (options.transport.binding.target.streamType !== 'desktop') throw new Error('A desktop stream binding is required');
+  return mountRemoteStream(container, options);
+}
