@@ -199,7 +199,12 @@ export function pipelineBrowser(pageRoutes: PipelinePageRoute[], management: typ
     if (text) append(card, element('small', text, 'workflow-detail'));
     return card;
   }
-  function stageLabel(stage: string, target?: Target) { return target?.owner.definition.steps.find(step => step.id === stage)?.name || stage; }
+  type Step = View['definition']['steps'][number];
+  function stepName(step: Pick<Step, 'id' | 'name'>) {
+    if (page()?.name !== 'public-api' || step.name && step.name !== step.id) return step.name || step.id;
+    return ({ build: 'Build', default: 'Production', 'verify-production': 'Production verification' } as Record<string, string>)[step.id] || step.id.replace(/[-_]+/g, ' ').replace(/^./, value => value.toUpperCase());
+  }
+  function stageLabel(stage: string, target?: Target) { const step = target?.owner.definition.steps.find(step => step.id === stage); return stepName(step || { id: stage, name: stage }); }
   const latestAttempt = (view: View, stepId: string) => view.attempts.filter(attempt => attempt.runId === view.run?.id && attempt.stepId === stepId).sort((a, b) => b.attempt - a.attempt)[0];
   function attemptStatus(attempt?: Attempt) {
     if (!attempt) return 'Not recorded';
@@ -257,6 +262,49 @@ export function pipelineBrowser(pageRoutes: PipelinePageRoute[], management: typ
     return panel;
   }
   const openSteps = new Set<string>();
+  function renderStep(view: Queue, step: Step, compact = false, name = stepName(step)) {
+    const attempt = latestAttempt(view, step.id), current = fresh(view);
+    const waiting = compact && !attempt && !view.attemptsTruncated && view.run && ['queued', 'running'].includes(view.run.status);
+    const status = !current ? 'Unknown' : waiting ? 'Waiting' : attemptStatus(attempt);
+    const outcome = attempt ? 'Attempt ' + attempt.attempt + (attempt.exitCode === null ? '' : ' · Exit ' + attempt.exitCode) : '';
+    const text = compact ? outcome : 'Script: ' + step.script + (attempt ? ' · Attempt ' + attempt.attempt + ' · ' + (attempt.exitCode === null ? 'Exit not recorded' : 'Exit ' + attempt.exitCode) : ' · Step attempts have not been reported.');
+    const card = stageCard(name, status, text, current && attempt?.status === 'running');
+    if (attempt) append(card, renderLogs(attempt)); else if (!compact) append(card, element('small', 'Logs are unavailable until a command attempt is recorded.', 'muted'));
+    const earlier = view.attempts.filter(value => value.runId === view.run?.id && value.stepId === step.id && value.id !== attempt?.id).sort((a, b) => b.attempt - a.attempt);
+    if (earlier.length) {
+      const key = view.run!.id + ':' + step.id, saved = element('details', undefined, 'workflow-detail'); saved.open = openSteps.has(key); saved.ontoggle = () => { if (saved.open) openSteps.add(key); else openSteps.delete(key); }; append(saved, element('summary', 'Earlier attempts (' + earlier.length + ')'));
+      for (const previous of earlier) { const row = stageCard('Attempt ' + previous.attempt, attemptStatus(previous), previous.exitCode === null ? 'Exit not recorded' : 'Exit ' + previous.exitCode); append(row, renderLogs(previous)); append(saved, row); }
+      append(card, saved);
+    }
+    return card;
+  }
+  type Stage = { name: string; command: Step; workflows: Step[] };
+  function stageCommands(steps: Step[]): Stage[] {
+    const stages: Stage[] = [];
+    for (const step of steps) {
+      const stage = stages.at(-1);
+      if (stage && step.id.startsWith('verify-')) stage.workflows.push(step);
+      else stages.push({ name: stepName(step), command: step, workflows: [] });
+    }
+    return stages;
+  }
+  function renderHostedPipeline(view: Queue) {
+    const stages = element('section', undefined, 'stages'), source = element('section', undefined, 'source'), sourceSteps = element('div', undefined, 'release-workflow');
+    const target = view.target ? { ...view.target, owner: view } : undefined;
+    const commit = view.run?.sourceCommit || view.target?.sourceCommit;
+    append(sourceSteps, stageCard('Source', fresh(view) && commit ? 'Ready' : 'Unknown', short(commit)));
+    append(source, sourceSteps); append(stages, source);
+    for (const stage of stageCommands(view.definition.steps)) {
+      append(stage.command.id === 'build' ? sourceSteps : stages, renderArrow(target, stage.command.id), renderStep(view, stage.command, true, stage.name));
+      if (!stage.workflows.length) continue;
+      const box = element('section', undefined, 'workflows production'), heading = element('div', undefined, 'workflow-heading'), rows = element('div', undefined, 'release-workflow');
+      box.setAttribute('aria-label', stage.name + ' workflows'); append(heading, element('h3', 'Workflows')); append(box, heading, rows);
+      for (const workflow of stage.workflows) append(rows, renderArrow(target, workflow.id), renderStep(view, workflow, true));
+      append(stages, box);
+    }
+    if (!view.definition.steps.length) append(stages, element('p', 'Command progress is not available yet.', 'muted'));
+    return stages;
+  }
   function renderSteps(view: Queue) {
     const target = view.target ? { ...view.target, owner: view } : undefined, lane = element('section', undefined, 'platform-lane');
     lane.setAttribute('aria-label', view.definition.name + ' pipeline'); append(lane, element('h2', view.definition.name, 'platform-name'));
@@ -272,17 +320,8 @@ export function pipelineBrowser(pageRoutes: PipelinePageRoute[], management: typ
       }
     }
     for (const step of view.definition.steps) {
-      const attempt = latestAttempt(view, step.id), current = fresh(view), status = !current ? 'Unknown' : attemptStatus(attempt);
       append(lane, renderArrow(target, step.id));
-      const card = stageCard(step.name || step.id, status, 'Script: ' + step.script + (attempt ? ' · Attempt ' + attempt.attempt + ' · ' + (attempt.exitCode === null ? 'Exit not recorded' : 'Exit ' + attempt.exitCode) : ' · Step attempts have not been reported.'), current && attempt?.status === 'running');
-      if (attempt) append(card, renderLogs(attempt)); else append(card, element('small', 'Logs are unavailable until a command attempt is recorded.', 'muted'));
-      const earlier = view.attempts.filter(value => value.runId === view.run?.id && value.stepId === step.id && value.id !== attempt?.id).sort((a, b) => b.attempt - a.attempt);
-      if (earlier.length) {
-        const key = view.run!.id + ':' + step.id, saved = element('details', undefined, 'workflow-detail'); saved.open = openSteps.has(key); saved.ontoggle = () => { if (saved.open) openSteps.add(key); else openSteps.delete(key); }; append(saved, element('summary', 'Earlier attempts (' + earlier.length + ')'));
-        for (const previous of earlier) { const row = stageCard('Attempt ' + previous.attempt, attemptStatus(previous), previous.exitCode === null ? 'Exit not recorded' : 'Exit ' + previous.exitCode); append(row, renderLogs(previous)); append(saved, row); }
-        append(card, saved);
-      }
-      append(lane, card);
+      append(lane, renderStep(view, step));
     }
     return lane;
   }
@@ -304,9 +343,9 @@ export function pipelineBrowser(pageRoutes: PipelinePageRoute[], management: typ
           if (value.attemptsTruncated) append(content, element('p', 'Older command attempts are unavailable in this bounded run record.', 'muted'));
           for (const step of value.steps) {
             const attempts = value.attempts.filter(attempt => attempt.stepId === step.id).sort((a, b) => a.attempt - b.attempt);
-            if (!attempts.length) append(content, stageCard(step.name || step.id, 'Not recorded', 'Script: ' + step.script + ' · No command attempt was recorded.'));
+            if (!attempts.length) append(content, stageCard(stepName(step), 'Not recorded', 'Script: ' + step.script + ' · No command attempt was recorded.'));
             for (const attempt of attempts) {
-              const card = stageCard(step.name || step.id, attemptStatus(attempt), 'Script: ' + step.script + ' · Attempt ' + attempt.attempt + ' · ' + (attempt.exitCode === null ? 'Exit not recorded' : 'Exit ' + attempt.exitCode));
+              const card = stageCard(stepName(step), attemptStatus(attempt), 'Script: ' + step.script + ' · Attempt ' + attempt.attempt + ' · ' + (attempt.exitCode === null ? 'Exit not recorded' : 'Exit ' + attempt.exitCode));
               append(card, renderLogs(attempt)); append(content, card);
             }
           }
@@ -526,12 +565,15 @@ export function pipelineBrowser(pageRoutes: PipelinePageRoute[], management: typ
     const { views, targets, blockers, label, style } = pipelineState(selected); badge.textContent = label; badge.title = blockers.join(' '); badge.className = 'status cd-badge ' + style;
     if (windowsBuildPage()) append(detail, renderWindowsBuild());
     if (blockers.length) { const reasons = element('ul', undefined, 'muted'); reasons.setAttribute('aria-label', 'Continuous deployment blockers'); for (const reason of blockers) append(reasons, element('li', reason)); append(detail, reasons); }
-    const flow = element('section', undefined, views.length > 1 ? 'platform-flow' : 'source');
-    const commits = [...new Set(views.map(view => view.run?.sourceCommit || view.target?.sourceCommit).filter(Boolean))];
-    append(flow, stageCard('Source', views.length && views.every(view => fresh(view) && (view.run?.sourceCommit || view.target?.sourceCommit)) ? 'Ready' : 'Unknown', commits.length === 1 ? short(commits[0]) : 'Source identities are reported separately for each pipeline.'));
-    const branches = element('div', undefined, views.length > 1 ? 'platform-branches' : 'release-workflow');
-    for (const view of views) { append(detail, element('p', view.definition.name + ' · ' + (view.reportedAt ? (fresh(view) ? 'Reported ' : 'Last reported · current progress unknown · ') + date(view.reportedAt) : 'Current run status has not been reported.'), 'muted')); append(branches, renderSteps(view)); }
-    append(flow, branches); append(detail, flow);
+    if (selected.name === 'public-api' && views.length === 1) append(detail, renderHostedPipeline(views[0]));
+    else {
+      const flow = element('section', undefined, views.length > 1 ? 'platform-flow' : 'source');
+      const commits = [...new Set(views.map(view => view.run?.sourceCommit || view.target?.sourceCommit).filter(Boolean))];
+      append(flow, stageCard('Source', views.length && views.every(view => fresh(view) && (view.run?.sourceCommit || view.target?.sourceCommit)) ? 'Ready' : 'Unknown', commits.length === 1 ? short(commits[0]) : 'Source identities are reported separately for each pipeline.'));
+      const branches = element('div', undefined, views.length > 1 ? 'platform-branches' : 'release-workflow');
+      for (const view of views) { append(detail, element('p', view.definition.name + ' · ' + (view.reportedAt ? (fresh(view) ? 'Reported ' : 'Last reported · current progress unknown · ') + date(view.reportedAt) : 'Current run status has not been reported.'), 'muted')); append(branches, renderSteps(view)); }
+      append(flow, branches); append(detail, flow);
+    }
     for (const target of targets) { const recovery = renderRecovery(target); if (recovery) append(detail, recovery); const build = renderNewBuild(target); if (build) append(detail, build); }
     for (const view of views) append(detail, renderHistory(view));
     if (selected.packageName) append(detail, renderArchivedHistory(selected.packageName));
