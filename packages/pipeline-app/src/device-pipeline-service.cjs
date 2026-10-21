@@ -19,6 +19,10 @@ function privateDirectory(directory){
   if(!entry.isDirectory()||entry.isSymbolicLink()||fs.realpathSync(directory)!==path.resolve(directory)||
     typeof process.getuid==='function'&&(entry.uid!==process.getuid()||(entry.mode&0o077)))throw Error('Private pipeline directory custody required');
 }
+function ownedWorktree(directory){const entry=fs.lstatSync(directory);
+  if(!entry.isDirectory()||entry.isSymbolicLink()||fs.realpathSync(directory)!==path.resolve(directory)||
+    typeof process.getuid==='function'&&entry.uid!==process.getuid())throw Error('Pipeline worktree custody unavailable');
+}
 function privateFile(file,maximum=2*1024*1024){
   const entry=fs.lstatSync(file);
   if(!entry.isFile()||entry.isSymbolicLink()||entry.nlink!==1||entry.size>maximum||
@@ -248,11 +252,13 @@ function createDevicePipelineService(options = {}) {
   }
   async function createBuildWorktree(record,directory,sourceCommit,sourcePaths,identity){
     fs.mkdirSync(path.dirname(directory),{recursive:true,mode:0o700});
-    if(fs.existsSync(directory))return;
+    privateDirectory(path.dirname(directory));
+    try{fs.lstatSync(directory);ownedWorktree(directory);return;}catch(error){if(error.code!=='ENOENT')throw error;}
     const helper=path.resolve(__dirname,'../../../scripts/dev/create-task-worktree.py');
     if(record.aglitSourceProfile&&record.directory&&fs.existsSync(helper)){
       await exec('python3',[helper,directory,'--repo',record.directory,'--branch','pipeline/'+identity+'-'+sourceCommit.slice(0,12),
         '--base',sourceCommit,...sourcePaths.flatMap(item=>['--include',item])],{timeout:120000,maxBuffer:1024*1024});
+      ownedWorktree(directory);
       return;
     }
     // Generic repositories receive the same order: register an empty worktree,
@@ -267,6 +273,7 @@ function createDevicePipelineService(options = {}) {
       '!**/dist-*/','!**/.cache/','!**/.build/','!**/.env','!**/.env.*'];
     fs.writeFileSync(path.isAbsolute(gitPath)?gitPath:path.resolve(directory,gitPath),patterns.join('\n')+'\n',{mode:0o600});
     await exec('git',['-C',directory,'reset','--hard',sourceCommit],{timeout:120000,maxBuffer:1024*1024});
+    ownedWorktree(directory);
   }
   async function admit(value) {
     if(closed)return;
