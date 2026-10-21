@@ -13,6 +13,7 @@ function buildLegacyPipelineAdoptionPlan({snapshot,pipelines,repository,remoteEv
  const {sha256:snapshotSha256,...snapshotBody} = snapshot;
  if (hash(snapshotBody) !== snapshotSha256) throw Error('Native snapshot digest differs');
  const runnerId=snapshot.runnerId??'agle',reportKey='package-cd:'+runnerId;
+ if(runnerId==='eglit'&&snapshot.kind!=='aglit-original-windows-pipeline-snapshot-v1')throw Error('Original serial Windows snapshot required');
  if(!['agle','eglit'].includes(runnerId)||runnerId==='agle'&&snapshot.sourceDeviceId!==undefined&&snapshot.sourceDeviceId!=='6274c588cc041450'||
    runnerId==='eglit'&&(snapshot.sourceDeviceId!=='ecc0ab8810cb1ebf'||snapshot.targets.length!==1||snapshot.targets[0].id!=='desktop-app-win'||snapshot.targets[0].package!=='packages/desktop-app'))throw Error('Original native snapshot source differs');
  if (!repository || typeof repository.id !== 'string' || repository.branch !== 'master' || repositoryIdentity(repository.repositoryUrl) !== 'github.com/aglit-ai/monorepo') throw Error('Original repository binding required');
@@ -62,12 +63,24 @@ function buildLegacyPipelineAdoptionPlan({snapshot,pipelines,repository,remoteEv
    if (!binding || Object.keys(binding).some(key => !['targetId','branch','gateStages'].includes(key)) || !target || target.package !== pipeline.packagePath || targetBindings.has(binding.targetId) || typeof binding.branch !== 'string' || !plan.nodes.some(node => node.branch === binding.branch)) throw Error('Exact original package/branch binding required');
    targetBindings.set(binding.targetId,{pipeline,binding});
   }
-  return {pipelineId:pipeline.id,configRevision:pipeline.configRevision,sourceCommit:pipeline.sourceCommit,runs:[],gates:Object.fromEntries(plan.nodes.map(node => [node.key,false])),gateEvidence:[],gateHolds:[],sourceQueue:[],archiveReferences:[],blockers:[]};
+  return {pipelineId:pipeline.id,configRevision:pipeline.configRevision,sourceCommit:pipeline.sourceCommit,runs:[],gates:Object.fromEntries(plan.nodes.map(node => [node.key,false])),gateEvidence:[],gateHolds:[],sourceQueue:[],serialSourceObservations:[],archiveReferences:[],blockers:[]};
  });
  for (const target of snapshot.targets) if (!targetBindings.has(target.id)) blockers.push({kind:'unmapped-native-target',targetId:target.id});
  for (const pipeline of pipelines) {
   const output = prepared.find(item => item.pipelineId === pipeline.id), bindings = pipeline.legacyTargets;
-  const owner = pipeline.packagePath.slice('packages/'.length), ownerRow = snapshot.dispatch.owners.find(row => row.owner === owner);
+  const owner = pipeline.packagePath.slice('packages/'.length), ownerRow = runnerId==='agle'?snapshot.dispatch.owners.find(row => row.owner === owner):undefined;
+  if(runnerId==='eglit'){
+   // The original Windows controller was a finite serial task. Its target state
+   // is an observation, not evidence of a nonexistent Darwin queue or backoff.
+   for(const file of snapshot.files.filter(file=>file.value?.package===pipeline.packagePath)){
+    const native=file.value;
+    if(!sha.test(native.sha||'')||!pipeline.legacyTargets.some(binding=>binding.targetId===native.id))throw Error('Original serial target source differs');
+    output.serialSourceObservations.push({kind:'original-windows-serial-source',targetId:native.id,sourceCommit:native.sha,
+     ...(typeof native.phase==='string'?{phase:native.phase}:{}),
+     ...(native.execution?.run?{runId:native.execution.run.id,nativeRecordedStatus:native.execution.run.status}:{}),
+     provenance:{path:file.path,sha256:file.sha256}});
+   }
+  }
   if (ownerRow) {
    const observation = id => id === null ? null : snapshot.dispatch.observations.find(row => row.id === id && row.owner === owner);
    output.sourceQueue.push({owner,observed:copy(observation(ownerRow.observed_id)),pending:copy(observation(ownerRow.pending_id)),notBefore:ownerRow.not_before});
@@ -139,7 +152,7 @@ function buildLegacyPipelineAdoptionPlan({snapshot,pipelines,repository,remoteEv
   for (const reference of archives) if (reference.packagePath === pipeline.packagePath) output.archiveReferences.push(copy(reference));
   if (output.runs.length > 1000 || output.archiveReferences.length > 2000) throw Error('Pipeline adoption history limit exceeded');
  }
- const result = {version:1,historyArchiveComplete:false,historyArchiveHold:'Incremental archive completeness and visibility require verification before legacy deletion',snapshotSha256,repositoryId:repository.id,remoteEvidenceSha256:hash(remoteEvidence),remoteGateEvidence,verifiedLogs:[...logPackets.values()].map(log => ({sha256:hash(log),packet:copy(log)})),pipelines:prepared,blockers};
+ const result = {version:1,runnerId,sourceDeviceId:runnerId==='agle'?'6274c588cc041450':'ecc0ab8810cb1ebf',historyArchiveComplete:false,historyArchiveHold:'Incremental archive completeness and visibility require verification before legacy deletion',snapshotSha256,repositoryId:repository.id,remoteEvidenceSha256:hash(remoteEvidence),remoteGateEvidence,verifiedLogs:[...logPackets.values()].map(log => ({sha256:hash(log),packet:copy(log)})),pipelines:prepared,blockers};
  result.ready = blockers.length === 0 && prepared.every(pipeline => pipeline.blockers.length === 0);
  if (Buffer.byteLength(JSON.stringify(result)) > 64*1024*1024) throw Error('Adoption plan byte limit exceeded');
  result.sha256 = hash(result);

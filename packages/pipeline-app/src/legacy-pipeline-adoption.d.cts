@@ -1,4 +1,5 @@
 import type {LegacyPipelineSnapshot} from './legacy-pipeline-snapshot.cjs';
+import type {OriginalWindowsPipelineSnapshot} from './original-windows-pipeline-snapshot.cjs';
 import type {DevicePipeline,DevicePipelineRepository,DevicePipelineRun,PipelineNode} from './device-pipeline-service.cjs';
 export interface LegacyRemoteEvidence {
  gates: Array<{reportKey:'package-cd:agle'|'package-cd:eglit';targetId:string;stage:string;value:string|null}>;
@@ -14,12 +15,15 @@ export interface LegacyAdoptionPipeline {
  gates:Record<string,boolean>;
  gateHolds:Array<{nodeKey:string;targetId?:string;reason:string}>;
  gateEvidence: Array<{key:string;targetId:string;stage:string;nodeKey:string;value:{revision:number;enabled:boolean;updatedAt?:string};rawSha256:string}>;
+ serialSourceObservations:Array<Record<string,unknown>>;
  sourceQueue:Array<{owner:string;observed:unknown;pending:unknown;notBefore:number}>;
  archiveReferences:unknown[];
  blockers:Array<Record<string,unknown>>;
 }
 export interface LegacyPipelineAdoptionPlan {
  readonly version:1;
+ readonly runnerId:'agle'|'eglit';
+ readonly sourceDeviceId:'6274c588cc041450'|'ecc0ab8810cb1ebf';
  readonly historyArchiveComplete:false;
  readonly historyArchiveHold:string;
  readonly snapshotSha256:string;
@@ -37,7 +41,7 @@ export interface LegacyPipelineAdoptionPlan {
  * of all history, source pointers, gates/revisions, logs and archive references.
  * The caller must retain the snapshot/remote evidence used to certify it. */
 export function buildLegacyPipelineAdoptionPlan(input:{
- snapshot:LegacyPipelineSnapshot;
+ snapshot:LegacyPipelineSnapshot|OriginalWindowsPipelineSnapshot;
  pipelines:Array<DevicePipeline & {nodes:PipelineNode[];legacyTargets:Array<{targetId:string;branch:string;gateStages?:Record<string,string>}>}>;
  repository:DevicePipelineRepository;
  remoteEvidence:LegacyRemoteEvidence;
