@@ -56,7 +56,7 @@ function createControllerParentBridge(options){
    if(!handle)throw Error('Parent native custody handle lost');
    // A revoked grant may prevent new claims while its already accepted lease
    // remains held. Revalidation failure does not fabricate execution closure.
-   const live=handle.revalidate?await invoke(handle.revalidate):true;
+   let live=false;try{live=handle.revalidate?await invoke(handle.revalidate):true;}catch{/* Exact accepted lease remains held; an unavailable grant read grants no new admission. */}
    return {mode:live?'parent-held':'held-unknown',binding:opaque};
   }
   if(owner.kind==='agent'||owner.kind==='remote'){

@@ -126,8 +126,9 @@ function createControllerSupervisor({stateRoot,selectionFile,options={},holdGene
    return {receipt,resume:async()=>{await restore();}};
   });
  }
+ const readMethods=new Set(['listRepositories','listPipelines','getPipeline','listRuns','getRun','getCommandLog','getNativeAuthorization','getNativeBinding','getExternalNodeReceipt','getExternalNodeLog','getCommittedPhysicalHostOwner','getLegacyAdoptionReceipt','getNativeSupervisorCustody']);
  const facade={};
- for(const method of methods)facade[method]=(...args)=>{if(!active||stopped||phase!=='active')return Promise.reject(error());inFlight++;return active.peer.call(method,args).finally(()=>{inFlight--;});};
+ for(const method of methods)facade[method]=(...args)=>{if(!active||stopped||phase!=='active'&&!(phase==='draining'&&readMethods.has(method)))return Promise.reject(error());inFlight++;return active.peer.call(method,args).finally(()=>{inFlight--;});};
  // The API's existing synchronous lifecycle start is intentionally passive: the
  // selected immutable worker begins only through readiness-checked adopt().
  facade.start=()=>{};
