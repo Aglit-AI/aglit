@@ -142,7 +142,13 @@ func machineIdentity() throws -> (mac: String, serial: String, uuid: String) {
         return result
     }
     let serial = try value("IOPlatformSerialNumber"), uuid = try value("IOPlatformUUID").lowercased()
-    let mac = try command("/usr/sbin/networksetup", ["-getmacaddress", "en0"]).1.split(separator: " ").last.map(String.init)?.lowercased() ?? ""
+    let address = try command("/usr/sbin/networksetup", ["-getmacaddress", "en0"]).1
+    let pattern = #"^Ethernet Address: ([0-9A-Fa-f]{2}(?::[0-9A-Fa-f]{2}){5})(?: \(Device: en0\))?$"#
+    let expression = try NSRegularExpression(pattern: pattern)
+    let range = NSRange(address.startIndex..., in: address)
+    guard let match = expression.firstMatch(in: address, range: range),
+          let captured = Range(match.range(at: 1), in: address) else { throw EnrollmentRejected.guardFailed }
+    let mac = String(address[captured]).lowercased()
     try require(matches(serial, "^[A-Za-z0-9]{8,32}$") && matches(uuid, "^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$") &&
         matches(mac, "^[0-9a-f]{2}(:[0-9a-f]{2}){5}$") && UInt8(mac.prefix(2), radix: 16)! & 3 == 2)
     return (mac, serial, uuid)

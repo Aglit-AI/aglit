@@ -148,7 +148,7 @@ func privateSsh(_ hostPublicKey: String) throws -> (String, String) {
     static func main() {
         umask(0o077)
         do {
-            try signedSelf(); let identity = try machineIdentity()
+            try signedSelf(); phase = "machine-identity"; let identity = try machineIdentity()
             phase = "input"; var data = try privateInput(); defer { data.resetBytes(in: data.startIndex..<data.endIndex) }
             var input = try request(data); defer { input["password"] = nil }
             try require(identity.mac == input["expectedMac"] && identity.serial == input["expectedSerial"])
