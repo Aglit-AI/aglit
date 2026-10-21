@@ -3036,6 +3036,7 @@ import {
   WindowRecordingService,
 } from '../api/src';
 import { FileStorageManager } from '../api/src/services/core/file-storage-manager';
+import { ensureConfiguredNativeBrowserExtension } from '../api/src/services/core/browser/native-browser-extension-setup';
 
 import { ProviderProcessManagerService } from '../api/src/services/provider/provider-process-manager-service';
 import {
@@ -7392,6 +7393,10 @@ const scheduleActiveRuntimeStartup = (): void => {
 // browser integration. Chrome installation/reload remains the managed deploy's
 // separate browser readiness gate.
 function installManagedChromeExtensionResources(): void {
+  // Run after active-generation admission in both Dev and packaged runtimes.
+  void ensureConfiguredNativeBrowserExtension().catch(() => {
+    console.warn('[NativeBrowserSetup] Automatic browser setup is pending; native browser acceptance remains open.');
+  });
   if (!app?.isPackaged || process.env.AGLIT_MANAGED_DEVICE !== '1') return;
   const resources = path.join(process.resourcesPath, 'chrome-extension');
   const installer = path.join(resources, 'install.cjs');

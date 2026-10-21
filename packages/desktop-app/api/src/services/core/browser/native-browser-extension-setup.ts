@@ -12,6 +12,21 @@ import { readCustomerGuestLocalOwner, matchesCustomerGuestLocalConfigurationRece
 const EXTENSION = 'hehggadaopoacecdllhhajmbjkdcmajg';
 const UPDATE_URL = 'https://clients2.google.com/service/update2/crx';
 
+/** Active guest startup, shared by local Dev and installed production. Physical
+ * host windows without this runtime's enrolled guest owner do no installation. */
+export async function ensureConfiguredNativeBrowserExtension(): Promise<void> {
+  const storage = container.resolve(FileStorageManager);
+  const managed = await resolveKeyBoundEmployeeScope(storage, getLocalSessionDeviceId());
+  const owner = readCustomerGuestLocalOwner();
+  const configuration = owner ? await storage.get<{ agentId?: string }>('customer-local-guest-configuration-v1', 'agent') : null;
+  const agentId = managed?.agentId ?? (owner && matchesCustomerGuestLocalConfigurationReceipt(configuration, owner) ? configuration?.agentId : undefined);
+  if (!agentId) return;
+  const source = [PathManager.getCodexConfigDir(), path.join(os.userInfo().homedir, '.codex')]
+    .find(candidate => fs.existsSync(path.join(candidate, '.tmp/bundled-marketplaces/openai-bundled/plugins/chrome/scripts/check-extension-installed.js')));
+  if (!source) throw new Error('Native browser installation assets are not provisioned.');
+  await ensureNativeBrowserExtension(source, agentId);
+}
+
 // The same device-local dependency setup is used in Dev and packaged production.
 // Invoked only after native-control eligibility, never by an MCP tool input.
 export async function ensureNativeBrowserExtension(source: string, agentId: string): Promise<void> {
