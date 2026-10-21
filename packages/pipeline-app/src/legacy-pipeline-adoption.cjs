@@ -8,7 +8,7 @@ const {parsePipelineRunPacket,parsePipelineLogPacket,parsePackageCdGate,packageC
 const hash = value => createHash('sha256').update(typeof value === 'string' ? value : JSON.stringify(value)).digest('hex');
 const copy = value => JSON.parse(JSON.stringify(value));
 const sha = /^[a-f0-9]{40}$/, digest = /^[a-f0-9]{64}$/;
-function buildLegacyPipelineAdoptionPlan({snapshot,pipelines,repository,remoteEvidence}) {
+function buildLegacyPipelineAdoptionPlan({snapshot,pipelines,repository,remoteEvidence,archivePageTargetId}) {
  if (!snapshot || snapshot.version !== 1 || !digest.test(snapshot.sha256 || '') || !Array.isArray(snapshot.targets) || !Array.isArray(snapshot.executions) || !Array.isArray(snapshot.files) || !Array.isArray(snapshot.blockers)) throw Error('Native snapshot required');
  const {sha256:snapshotSha256,...snapshotBody} = snapshot;
  if (hash(snapshotBody) !== snapshotSha256) throw Error('Native snapshot digest differs');
@@ -21,6 +21,8 @@ function buildLegacyPipelineAdoptionPlan({snapshot,pipelines,repository,remoteEv
  for (const key of Object.keys(remoteEvidence)) if (!['gates','runs','logs','archiveReferences'].includes(key)) throw Error('Unknown remote evidence field');
  const runs = remoteEvidence.runs || [], logs = remoteEvidence.logs || [], archives = remoteEvidence.archiveReferences || [];
  if (remoteEvidence.gates.length > 512 || runs.length > 1000 || logs.length > 4096 || archives.length > 8000 || Buffer.byteLength(JSON.stringify({snapshot,remoteEvidence,pipelines})) > 64*1024*1024) throw Error('Adoption evidence limit exceeded');
+ if(archivePageTargetId!==undefined&&(!snapshot.targets.some(target=>target.id===archivePageTargetId)||runs.some(value=>value.targetId!==archivePageTargetId)||logs.some(value=>value.targetId!==archivePageTargetId)))throw Error('History page must stay within one original target');
+ const pageRunIds=archivePageTargetId===undefined?null:new Set(runs.map(value=>value.execution?.run?.id));
  const blockers = copy(snapshot.blockers), targetBindings = new Map(), ids = new Set();
  const packets = new Map(), logPackets = new Map(), remoteGateEvidence = [], gateByKey = new Map();
  function packet(value, provenance) {
@@ -34,6 +36,7 @@ function buildLegacyPipelineAdoptionPlan({snapshot,pipelines,repository,remoteEv
   packets.set(key,{targetId:parsed.targetId,execution:parsed.execution,provenance});
  }
  for (const item of snapshot.executions) {
+  if(pageRunIds&&!pageRunIds.has(item.execution?.run?.id))continue;
   const execution = item.execution, parts = execution?.run?.pipelineId?.split(':');
   const times = [execution?.run?.createdAt,execution?.run?.startedAt,execution?.run?.completedAt,...(execution?.attempts || []).flatMap(attempt => [attempt.startedAt,attempt.completedAt])].filter(Boolean);
   packet({version:1,runnerId:parts?.[0],targetId:parts?.[1],execution,updatedAt:times.sort((a,b) => Date.parse(a)-Date.parse(b)).at(-1)},copy(item.provenance));
@@ -152,7 +155,7 @@ function buildLegacyPipelineAdoptionPlan({snapshot,pipelines,repository,remoteEv
   for (const reference of archives) if (reference.packagePath === pipeline.packagePath) output.archiveReferences.push(copy(reference));
   if (output.runs.length > 1000 || output.archiveReferences.length > 8000) throw Error('Pipeline adoption history limit exceeded');
  }
- const result = {version:1,runnerId,sourceDeviceId:runnerId==='agle'?'6274c588cc041450':'ecc0ab8810cb1ebf',historyArchiveComplete:false,historyArchiveHold:'Incremental archive completeness and visibility require verification before legacy deletion',snapshotSha256,repositoryId:repository.id,remoteEvidenceSha256:hash(remoteEvidence),remoteGateEvidence,verifiedLogs:[...logPackets.values()].map(log => ({sha256:hash(log),packet:copy(log)})),pipelines:prepared,blockers};
+ const result = {version:1,...(archivePageTargetId?{archivePageTargetId}:{}),runnerId,sourceDeviceId:runnerId==='agle'?'6274c588cc041450':'ecc0ab8810cb1ebf',historyArchiveComplete:false,historyArchiveHold:'Incremental archive completeness and visibility require verification before legacy deletion',snapshotSha256,repositoryId:repository.id,remoteEvidenceSha256:hash(remoteEvidence),remoteGateEvidence,verifiedLogs:[...logPackets.values()].map(log => ({sha256:hash(log),packet:copy(log)})),pipelines:prepared,blockers};
  result.ready = blockers.length === 0 && prepared.every(pipeline => pipeline.blockers.length === 0);
  if (Buffer.byteLength(JSON.stringify(result)) > 64*1024*1024) throw Error('Adoption plan byte limit exceeded');
  result.sha256 = hash(result);

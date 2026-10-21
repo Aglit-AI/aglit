@@ -81,7 +81,7 @@ function createLegacyPipelineCustody(identity){
   // Re-read process custody after remote I/O and immediately before the atomic
   // generalized catalog commit. Held original SQL leases prevent admissions.
   ownerProof=[processInventory(false),processInventory(true)];if(readLegacyPipelineSnapshot({config:binding,...journals}).sha256!==prepared.snapshot.sha256)throw Error('Original native evidence changed before adoption commit');
-  const receipt=await service.applyLegacyAdoption({repositoryId:input.repositoryId,legacyTargetsByPipeline:input.legacyTargetsByPipeline,snapshot:prepared.snapshot,remoteEvidence,configurationSha256:configSha256});
+  const receipt=await service.applyLegacyAdoption({repositoryId:input.repositoryId,legacyTargetsByPipeline:input.legacyTargetsByPipeline,snapshot:prepared.snapshot,remoteEvidence,configuration:binding,configurationText:privateFile(configPath).toString('utf8'),configurationSha256:configSha256});
   if(receipt.planSha256!==plan.sha256||receipt.snapshotSha256!==prepared.snapshot.sha256)throw Error('Committed adoption certificate differs');
   certificate={...receipt,configSha256,gateSha256:gateDigest(remoteEvidence.gates),pipelineIds:plan.pipelines.map(value=>value.pipelineId),ownerProof};
   await service.setAdmissionHold(input.repositoryId,null);return {...receipt,ownerProof:ownerProof.map(value=>({...value}))};

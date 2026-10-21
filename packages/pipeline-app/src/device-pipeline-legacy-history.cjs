@@ -1,0 +1,92 @@
+'use strict';
+// Internal archive projection only. No queue, gate, source intent or live run is
+// imported by these methods. The parent fetches one canonical page outside the
+// service's serialized mutation lock, then commits against its exact cursor.
+const path=require('node:path'),crypto=require('node:crypto');
+const {readLegacyPipelineEvidence}=require('./legacy-pipeline-evidence.cjs');
+const hash=value=>crypto.createHash('sha256').update(JSON.stringify(value)).digest('hex');
+const copy=value=>JSON.parse(JSON.stringify(value));
+function createLegacyHistoryArchive({stateRoot,getState,read,atomic,persistEvidence,saveRun,runPath,attemptDirectory,historyIndex,commitState}){
+ function context(repositoryId){
+  const state=getState(),receipt=state.legacyAdoptions?.[repositoryId],repository=state.repositories[repositoryId];
+  if(!receipt||!repository)throw Error('Committed original adoption required for history paging');
+  const directory=path.join(stateRoot,'legacy-adoptions',receipt.planSha256);
+  const original=readLegacyPipelineEvidence({directory,planSha256:receipt.planSha256,snapshotSha256:receipt.snapshotSha256,configurationSha256:receipt.configurationSha256,readRecord:file=>read(file,null)});
+  const runnerId=original.snapshot.runnerId||'agle';
+  if(!original.configuration||original.configuration.branch!=='master'||!Array.isArray(original.configuration.targets))throw Error('Committed original configuration unavailable; preserve legacy state');
+  const configurationTargets=original.configuration.targets;
+  if(configurationTargets.length!==original.snapshot.targets.length||configurationTargets.some(target=>!original.snapshot.targets.some(value=>value.id===target.id&&value.package===target.package)))throw Error('Archived target configuration differs');
+  const progress=state.legacyHistoryArchives?.[receipt.planSha256]||{
+   version:1,adoptionPlanSha256:receipt.planSha256,targets:Object.fromEntries(original.snapshot.targets.map(target=>{
+    const prefix='pipeline-run-index:'+runnerId+':'+target.id+':';
+    const values=original.remoteEvidence.archiveReferences?.filter(value=>value.kind==='canonical-history'&&value.targetId===target.id&&value.packagePath===target.package&&value.prefix===prefix)||[];
+    if(values.length!==1||typeof values[0].complete!=='boolean')throw Error('Original canonical history enumeration evidence unavailable');
+    const value=values[0];
+    if(value.complete&&value.cursor||!value.complete&&value.cursor!==undefined&&(typeof value.cursor!=='string'||!value.cursor||value.cursor.length>4096))throw Error('Original archive cursor differs');
+    return [target.id,{complete:value.complete,cursor:value.cursor||null,pages:0}];
+   }))};
+  if(progress.version!==1||progress.adoptionPlanSha256!==receipt.planSha256||Object.keys(progress.targets).length!==original.snapshot.targets.length)throw Error('Committed archive progress differs');
+  for(const target of Object.values(progress.targets))if(target.lastPageSha256)historyIndex.commitPlan(target.lastPageSha256);
+  return {state,receipt,repository,original,runnerId,progress};
+ }
+ function request(repositoryId){
+  const value=context(repositoryId);
+  for(const target of value.original.snapshot.targets){
+   const progress=value.progress.targets[target.id];
+   if(!progress||typeof progress.complete!=='boolean')throw Error('Original archive target progress unavailable');
+   if(progress.complete)continue;
+   const request={version:1,repositoryId,adoptionPlanSha256:value.receipt.planSha256,targetId:target.id,startCursor:progress.cursor,progressSha256:hash(value.progress)};
+   return {...request,requestSha256:hash(request),configuration:copy(value.original.configuration)};
+  }
+  return null;
+ }
+ function append(input){
+  if(!input||Object.keys(input).sort().join(',')!=='remoteEvidence,request')throw Error('Exact internal archive append required');
+  const current=request(input.request?.repositoryId);
+  if(!current||JSON.stringify(current)!==JSON.stringify(input.request))throw Error('Archive cursor or adoption changed; refetch the canonical page');
+  const value=context(current.repositoryId),evidence=input.remoteEvidence;
+  const target=value.original.snapshot.targets.find(target=>target.id===current.targetId);
+  const enumeration=evidence?.archiveReferences?.filter(row=>row.kind==='canonical-history');
+  if(enumeration?.length!==1)throw Error('One bound canonical archive page required');
+  const page=enumeration[0],prefix='pipeline-run-index:'+value.runnerId+':'+target.id+':';
+  if(page.targetId!==target.id||page.packagePath!==target.package||page.prefix!==prefix||page.startCursor!==current.startCursor||typeof page.complete!=='boolean'||
+    !Number.isSafeInteger(page.listed)||page.listed<0||page.listed>100||page.complete&&page.cursor||
+    !page.complete&&(typeof page.cursor!=='string'||!page.cursor||page.cursor===current.startCursor||page.cursor.length>4096))throw Error('Canonical archive page cursor binding differs');
+  for(const row of evidence.runs||[])if(row.runnerId!==value.runnerId||row.targetId!==target.id)throw Error('Archive run escaped original target');
+  for(const row of evidence.logs||[])if(row.runnerId!==value.runnerId||row.targetId!==target.id)throw Error('Archive log escaped original target');
+  for(const row of evidence.archiveReferences||[])if(row.targetId!==target.id||row.packagePath!==target.package)throw Error('Archive reference escaped original target');
+  const {buildLegacyPipelineAdoptionPlan}=require('./legacy-pipeline-adoption.cjs');
+  const plan=buildLegacyPipelineAdoptionPlan({snapshot:value.original.snapshot,pipelines:value.original.definitions,repository:copy(value.repository),remoteEvidence:evidence,archivePageTargetId:target.id});
+  if(!plan.ready)throw Error('Original archive page has conflicting or incomplete native bindings');
+  const pageSha256=hash({version:1,requestSha256:current.requestSha256,remoteEvidenceSha256:plan.remoteEvidenceSha256});
+  const directory=path.join(stateRoot,'legacy-history-pages',pageSha256);
+  // Retain actual packet/index/log provenance before publishing any occurrence.
+  persistEvidence(directory,{plan,snapshot:value.original.snapshot,remoteEvidence:evidence,definitions:value.original.definitions,configuration:value.original.configuration,configurationText:value.original.configurationText});
+  atomic(path.join(directory,'page.json'),{version:1,pageSha256,request:current,planSha256:plan.sha256,complete:page.complete,nextCursor:page.cursor||null});
+  const next=copy(value.state),logs=new Map(plan.verifiedLogs.map(item=>[item.packet.runId+':'+item.packet.stepAttemptId,item.packet]));
+  let imported=0;
+  for(const part of plan.pipelines){
+   const pipeline=next.pipelines[part.pipelineId];if(!pipeline)throw Error('Original history pipeline must remain visible');
+   for(const run of part.runs.filter(run=>run.legacyDefinition?.run?.pipelineId===value.runnerId+':'+target.id)){
+    const previous=read(runPath(pipeline.id,run.id),null);
+    if(previous){
+     if(previous.imported!==true||previous.historicalOnly!==true||previous.sourceCommit!==run.sourceCommit||previous.configRevision!==run.configRevision||JSON.stringify(previous.legacyDefinition)!==JSON.stringify(run.legacyDefinition))throw Error('Existing occurrence conflicts with original history; never overwrite live work');
+     // A page may repeat the native/current run. Its first projection remains
+     // authoritative; the complete new evidence is retained in the page archive.
+     continue;
+    }
+    saveRun(run,pageSha256);imported++;
+    for(const command of run.commands)for(const attempt of command.attempts){const log=logs.get(run.id+':'+attempt.id);if(log)atomic(path.join(attemptDirectory(run,attempt),'log.json'),{chunks:log.chunks,complete:log.complete,truncated:log.truncated});}
+   }
+  }
+  next.legacyHistoryArchives||={};
+  const progress=copy(value.progress);progress.targets[target.id]={complete:page.complete,cursor:page.cursor||null,pages:progress.targets[target.id].pages+1,lastPageSha256:pageSha256,importedRuns:(progress.targets[target.id].importedRuns||0)+imported};
+  progress.enumerationComplete=Object.values(progress.targets).every(target=>target.complete);
+  next.legacyHistoryArchives[value.receipt.planSha256]=progress;
+  for(const id of value.receipt.pipelineIds){const pipeline=next.pipelines[id];if(pipeline?.migration){pipeline.migration.historyEnumerationComplete=progress.enumerationComplete;pipeline.migration.historyArchiveComplete=false;pipeline.migration.historyArchiveHold='Full history projection, log visibility and sole-authority finalization still require verification';}}
+  commitState(next);historyIndex.commitPlan(pageSha256);
+  return {pageSha256,importedRuns:imported,enumerationComplete:progress.enumerationComplete};
+ }
+ return {request,append};
+}
+module.exports={createLegacyHistoryArchive};

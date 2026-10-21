@@ -53,6 +53,38 @@ let startRetry: ReturnType<typeof setTimeout> | undefined;
 let adoptionRetry: ReturnType<typeof setTimeout> | undefined;
 let adopting: Promise<void> | undefined;
 let adoptionReady = false;
+let historyRetry: ReturnType<typeof setTimeout> | undefined;
+let archiving: Promise<void> | undefined;
+let historyEnumerationComplete = false;
+let legacyEvidence: ReturnType<typeof createLegacyPipelineRemoteEvidenceReader> | undefined;
+
+function scheduleLegacyHistoryArchive(): void {
+  if (stopped || !adoptionReady || historyEnumerationComplete || archiving || historyRetry || !runtime || !legacyEvidence) return;
+  const service = runtime, evidence = legacyEvidence;
+  archiving = (async () => {
+    const repositories = (await service.listRepositories()).repositories.filter(value =>
+      value.branch === 'master' && isOriginalRepository(value.repositoryUrl));
+    if (repositories.length !== 1) return;
+    const request = await service.getLegacyHistoryArchiveRequest(repositories[0].id);
+    if (!request) { historyEnumerationComplete = true; return; }
+    // Canonical network I/O stays outside the worker's serialized mutation lock.
+    // The append rechecks the committed receipt and exact cursor after the read.
+    const remoteEvidence = await evidence.read({
+      configuration: request.configuration, includeHistory: true,
+      historyPage: { targetId: request.targetId, ...(request.startCursor ? { cursor: request.startCursor } : {}), limit: 25 },
+    });
+    if (!stopped) await service.appendLegacyHistoryPage({ request, remoteEvidence });
+  })().catch(() => {
+    // Keep original evidence and the last committed cursor on any unavailable or
+    // conflicting page. An archive read cannot start or retry package work.
+  }).finally(() => {
+    archiving = undefined;
+    if (!stopped && !historyEnumerationComplete) {
+      historyRetry = setTimeout(() => { historyRetry = undefined; scheduleLegacyHistoryArchive(); }, 30000);
+      historyRetry.unref();
+    }
+  });
+}
 
 const originalTargetBranches: Readonly<Record<string, string>> = {
   'public-api': '', 'web-app': '', 'model-proxy': '',
@@ -130,6 +162,7 @@ function scheduleLegacyAdoption(): void {
     // legacy custody must never stop unrelated packages or the API.
   }).finally(() => {
     adopting = undefined;
+    if (!stopped && adoptionReady) scheduleLegacyHistoryArchive();
     if (!stopped && !adoptionReady) {
       adoptionRetry = setTimeout(() => {
         adoptionRetry = undefined;
@@ -147,6 +180,7 @@ export function getDevicePipelineRuntime(): Service {
   if (closing || stopped) throw new Error('Pipeline runtime is shutting down');
   if (runtime) return runtime;
   const evidence = createLegacyPipelineRemoteEvidenceReader();
+  legacyEvidence = evidence;
   const fence = createLegacyPipelineCustody({
     deviceId: getLocalSessionDeviceId(),
     readRemoteEvidence: input => evidence.read(input),
@@ -246,11 +280,14 @@ export async function closeDevicePipelineRuntime(): Promise<void> {
   startRetry = undefined;
   clearTimeout(adoptionRetry);
   adoptionRetry = undefined;
+  clearTimeout(historyRetry);
+  historyRetry = undefined;
   const service = runtime;
   const owner = custody;
   closing = (async () => {
     await controllerAdoption?.close();
     await adopting;
+    await archiving;
     if (service) await service.close();
     // A failed close retains the singleton and its real parent custody. It is
     // never evidence that the worker, native handles or SQL owner have closed.
@@ -260,6 +297,8 @@ export async function closeDevicePipelineRuntime(): Promise<void> {
     controllerAdoption = undefined;
     custody = undefined;
     adoptionReady = false;
+    historyEnumerationComplete = false;
+    legacyEvidence = undefined;
   })();
   try { await closing; } finally { closing = undefined; }
 }

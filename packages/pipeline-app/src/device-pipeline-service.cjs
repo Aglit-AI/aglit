@@ -14,6 +14,7 @@ const {compilePipelineConfig} = require('./pipeline-config.cjs');
 const {validatePipelineResult,redactPipelineResult}=require('./device-pipeline-result.cjs');
 const {pipelineTargetMetadata}=require('./device-pipeline-metadata.cjs');
 const {createPipelineHistoryIndex}=require('./device-pipeline-history-index.cjs');
+const {createLegacyHistoryArchive}=require('./device-pipeline-legacy-history.cjs');
 const nativeStorage = require('../scripts/package-cd-storage.cjs');
 const {createExternalNodeService}=require('./device-pipeline-external.cjs');
 const {releaseInputs,affectsRelease}=require('../../../scripts/deploy/package-release-inputs.cjs');
@@ -138,6 +139,7 @@ function createDevicePipelineService(options = {}) {
       // preparation files absent from the committed catalog cannot become visible.
       for(const value of Object.values(state.pipelines))for(const id of value.runIds)historyIndex.put(getRunRecord(value.id,id));
       for(const receipt of Object.values(state.legacyAdoptions||{}))historyIndex.commitPlan(receipt.planSha256);
+      for(const archive of Object.values(state.legacyHistoryArchives||{}))for(const target of Object.values(archive.targets))if(target.lastPageSha256)historyIndex.commitPlan(target.lastPageSha256);
     }catch(error){candidate.close();lease=undefined;state=undefined;throw Error('Pipeline store custody unavailable: '+error.message);}
   }
   function exclusive(action) {
@@ -625,6 +627,8 @@ function createDevicePipelineService(options = {}) {
     for(const [group,tables] of Object.entries({dispatch,recovery,build}))if(tables)for(const [table,rows] of Object.entries(tables))list('native-'+group+'/'+table,rows);
     item('snapshot-structure',{fields:Object.keys(value.snapshot),groups:Object.fromEntries(Object.entries({dispatch,recovery,build}).filter(([,tables])=>tables).map(([name,tables])=>[name,Object.keys(tables)]))});
     list('definitions',value.definitions);
+    item('configuration',value.configuration);
+    item('configuration-source',{text:value.configurationText,sha256:digest(value.configurationText)});
     for(const [key,rows] of Object.entries(value.remoteEvidence))list('remote-'+key,rows);
     const {pipelines,verifiedLogs,...plan}=value.plan;item('plan',plan);list('verified-logs',verifiedLogs);
     for(const part of pipelines){const {runs,archiveReferences,...metadata}=part;item('pipelines/'+part.pipelineId,metadata);list('runs/'+part.pipelineId,runs);list('archives/'+part.pipelineId,archiveReferences);}
@@ -632,14 +636,14 @@ function createDevicePipelineService(options = {}) {
   }
   async function applyLegacyAdoption(input){
     const record=repo(input.repositoryId);
-    if(!/^[a-f0-9]{64}$/.test(input.configurationSha256||''))throw Error('Original native configuration digest required');
+    if(!/^[a-f0-9]{64}$/.test(input.configurationSha256||'')||typeof input.configurationText!=='string'||Buffer.byteLength(input.configurationText)>1048576||digest(input.configurationText)!==input.configurationSha256||JSON.stringify(JSON.parse(input.configurationText))!==JSON.stringify(input.configuration))throw Error('Original native configuration bytes and digest required');
     if(!record.admissionHold||record.pipelineIds.some(id=>pipeline(id).activeRunId))throw Error('Legacy adoption requires a held repository without generalized active owners');
     const definitions=legacyDefinitions(record.id,input.legacyTargetsByPipeline);
     const {buildLegacyPipelineAdoptionPlan}=require('./legacy-pipeline-adoption.cjs');
     const plan=buildLegacyPipelineAdoptionPlan({snapshot:input.snapshot,pipelines:definitions,repository:clone(record),remoteEvidence:input.remoteEvidence});
     if(!plan.ready)throw Object.assign(Error('Legacy adoption evidence remains incomplete'),{adoptionBlockers:[...plan.blockers,...plan.pipelines.flatMap(value=>value.blockers)]});
     const existing=state.legacyAdoptions?.[record.id];if(existing){if(existing.planSha256!==plan.sha256)throw Error('A different native adoption is already committed');return clone(existing);}
-    const directory=path.join(stateRoot,'legacy-adoptions',plan.sha256);persistEvidence(directory,{plan,snapshot:input.snapshot,remoteEvidence:input.remoteEvidence,definitions});
+    const directory=path.join(stateRoot,'legacy-adoptions',plan.sha256);persistEvidence(directory,{plan,snapshot:input.snapshot,remoteEvidence:input.remoteEvidence,definitions,configuration:input.configuration,configurationText:input.configurationText});
     const next=clone(state);
     const logs=new Map(plan.verifiedLogs.map(value=>[value.packet.runId+':'+value.packet.stepAttemptId,value.packet]));
     for(const part of plan.pipelines){
@@ -662,6 +666,8 @@ function createDevicePipelineService(options = {}) {
     // commit. A failure leaves the original held catalog authoritative.
     atomic(catalogPath,next);state=next;historyIndex.commitPlan(plan.sha256);return clone(receipt);
   }
+  const legacyHistory=createLegacyHistoryArchive({stateRoot,getState:()=>state,read,atomic,persistEvidence,saveRun,runPath,attemptDirectory,historyIndex,
+    commitState:next=>{atomic(catalogPath,next);state=next;}});
   async function externalRepository(grant){
     const record={id:'external-repository-'+digest(repositoryIdentity(grant.repositoryUrl)+'\0'+grant.branch).slice(0,32),repositoryUrl:grant.repositoryUrl,branch:grant.branch};
     const directory=repositoryPath(record),args=['-c','core.hooksPath=/dev/null','clone','--bare','--filter=blob:none','--no-tags','--single-branch','--branch',grant.branch,'--',grant.repositoryUrl,directory];
@@ -757,6 +763,8 @@ function createDevicePipelineService(options = {}) {
     getLegacyAdoptionDefinitions:(id,bindings)=>readOnly(()=>legacyDefinitions(id,bindings)),
     applyLegacyAdoption:input=>exclusive(()=>applyLegacyAdoption(input)),
     getLegacyAdoptionReceipt:id=>readOnly(()=>clone(state.legacyAdoptions?.[id]||null)),
+    getLegacyHistoryArchiveRequest:id=>readOnly(()=>legacyHistory.request(id)),
+    appendLegacyHistoryPage:input=>exclusive(()=>legacyHistory.append(input)),
     setNativeBinding:input=>readOnly(()=>external().setNativeBinding(input)),
     getNativeBinding:(pipelineId,platform)=>readOnly(()=>external().getNativeBinding(pipelineId,platform)),
     revokeNativeAuthorization:id=>readOnly(()=>external().revokeNativeAuthorization(id)),

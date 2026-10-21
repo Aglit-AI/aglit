@@ -22,6 +22,7 @@ export interface LegacyAdoptionPipeline {
 }
 export interface LegacyPipelineAdoptionPlan {
  readonly version:1;
+ readonly archivePageTargetId?:string;
  readonly runnerId:'agle'|'eglit';
  readonly sourceDeviceId:'6274c588cc041450'|'ecc0ab8810cb1ebf';
  readonly historyArchiveComplete:false;
@@ -41,6 +42,7 @@ export interface LegacyPipelineAdoptionPlan {
  * of all history, source pointers, gates/revisions, logs and archive references.
  * The caller must retain the snapshot/remote evidence used to certify it. */
 export function buildLegacyPipelineAdoptionPlan(input:{
+ archivePageTargetId?:string;
  snapshot:LegacyPipelineSnapshot|OriginalWindowsPipelineSnapshot;
  pipelines:Array<DevicePipeline & {nodes:PipelineNode[];legacyTargets:Array<{targetId:string;branch:string;gateStages?:Record<string,string>}>}>;
  repository:DevicePipelineRepository;

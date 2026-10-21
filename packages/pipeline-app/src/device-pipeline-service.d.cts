@@ -20,6 +20,7 @@ export type NativePipelinePeer={sourceDeviceId:string;targetDeviceId:string;work
 export type NativePipelineRequest={authorizationId:string;pipelineId:string;runId:string;sourceAttemptId:string;nodeKey:string;sourceCommit:string;configRevision:string;kind:'command'|'agent';command?:string;scriptSha256?:string;instructionSha256?:string};
 export type NativePipelineReceipt=NativePipelineRequest & {result?:PipelineResult;id:string;sourceDeviceId:string;targetDeviceId:string;status:'preparing'|'running'|'waiting'|'succeeded'|'failed'|'interrupted';createdAt:string;startedAt?:string;completedAt?:string;exitCode?:number;closureConfirmed?:boolean;executionStarted?:boolean;reason?:string;task?:PipelineTaskReference};
 export type NativePipelineAdmissionContext={authorization:NativePipelineAuthorization;request:NativePipelineRequest;verified:NativePipelinePeer;packagePath:string;node:PipelineNode};
+export type LegacyHistoryArchiveRequest={version:1;repositoryId:string;adoptionPlanSha256:string;targetId:string;startCursor:string|null;progressSha256:string;requestSha256:string;configuration:unknown};
 export type LegacyAdoptionReceipt={version:1;repositoryId:string;planSha256:string;snapshotSha256:string;remoteEvidenceSha256:string;configurationSha256:string;gateEvidenceSha256:string;pipelineIds:string[];committedAt:string};
 export type PhysicalHostPipelineOwner={deviceId:string;hostBinding:string;vmId:string;runtimeSid:string;publicKeyFingerprint:string;enrollmentSha256:string};
 export type PhysicalHostPipelineCommand={receiptId:string;admissionSha256:string;authorization:NativePipelineAuthorization;admission:NativePipelineRequest & {kind:'command';command:string;scriptSha256:string}};
@@ -80,8 +81,10 @@ export interface DevicePipelineService {
   close():Promise<void>;
   getNativeSupervisorCustody():Promise<{pid:number;birth:string;launchPath:string;pipelineId:string;runId:string;attemptId:string}[]>;
   getLegacyAdoptionDefinitions(id:string,bindings:Record<string,{targetId:string;branch:string;gateStages?:Record<string,string>}[]>):Promise<(DevicePipeline & {nodes:PipelineNode[];legacyTargets:{targetId:string;branch:string;gateStages?:Record<string,string>}[]})[]>;
-  applyLegacyAdoption(input:{repositoryId:string;legacyTargetsByPipeline:Record<string,{targetId:string;branch:string;gateStages?:Record<string,string>}[]>;configurationSha256:string;snapshot:import('./legacy-pipeline-snapshot.cjs').LegacyPipelineSnapshot;remoteEvidence:import('./legacy-pipeline-adoption.cjs').LegacyRemoteEvidence}):Promise<LegacyAdoptionReceipt>;
+  applyLegacyAdoption(input:{repositoryId:string;legacyTargetsByPipeline:Record<string,{targetId:string;branch:string;gateStages?:Record<string,string>}[]>;configurationSha256:string;configuration:unknown;configurationText:string;snapshot:import('./legacy-pipeline-snapshot.cjs').LegacyPipelineSnapshot;remoteEvidence:import('./legacy-pipeline-adoption.cjs').LegacyRemoteEvidence}):Promise<LegacyAdoptionReceipt>;
   getLegacyAdoptionReceipt(id:string):Promise<LegacyAdoptionReceipt|null>;
+  getLegacyHistoryArchiveRequest(id:string):Promise<LegacyHistoryArchiveRequest|null>;
+  appendLegacyHistoryPage(input:{request:LegacyHistoryArchiveRequest;remoteEvidence:import('./legacy-pipeline-adoption.cjs').LegacyRemoteEvidence}):Promise<{pageSha256:string;importedRuns:number;enumerationComplete:boolean}>;
   adoptRepository(input:{directory:string;repositoryUrl:string;branch:string;name?:string;holdReason?:string}):Promise<DevicePipelineRepository>;
   setAdmissionHold(id:string,reason:string|null):Promise<DevicePipelineRepository>;
   seedHistory(input:{pipelineId:string;runs:DevicePipelineRun[];completedSourceCommit?:string;gates?:Record<string,boolean>}):Promise<DevicePipeline>;
