@@ -6,6 +6,12 @@
   "private": true,
   "main": "electron-bootstrap.js",
   "type": "commonjs",
+  "aglitPipeline": {
+    "retryScripts": [
+      "deploy:verify-canary",
+      "deploy:verify-production"
+    ]
+  },
   "scripts": {
     "install:sharp": "node scripts/fix-sharp.js",
     "open:chat-session": "node scripts/open-chat-session.js",
