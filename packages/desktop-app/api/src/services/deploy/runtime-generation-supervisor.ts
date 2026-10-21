@@ -1681,7 +1681,7 @@ const runProcess = async (
   options: { timeoutMs?: number; successExitCodes?: number[] } = {}
 ): Promise<void> =>
   new Promise<void>((resolve, reject) => {
-    const child = spawn(command, args, { stdio: ['ignore', 'pipe', 'pipe'] });
+    const child = spawn(command, args, { stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true });
     const stderrChunks: Buffer[] = [];
     const stdoutChunks: Buffer[] = [];
     let settled = false;
@@ -4020,6 +4020,7 @@ export class RuntimeGenerationSupervisor {
         });
       }
       child = spawn(launchCommand.command, launchCommand.args, {
+      windowsHide: true,
       cwd: path.dirname(executablePath),
       env: {
         ...generationEnvironment,
@@ -5864,6 +5865,7 @@ if renameatx_np(AT_FDCWD, left, AT_FDCWD, right, RENAME_SWAP) != 0:
               .join(path.delimiter),
           },
           stdio: ['pipe', 'pipe', 'pipe'],
+          windowsHide: true,
         }
       );
       const pending = new Map<

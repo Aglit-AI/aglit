@@ -93,6 +93,7 @@ function main() {
     cwd: root,
     stdio: 'inherit',
     shell: false,
+    windowsHide: true,
   });
 
   child.on('exit', code => {
