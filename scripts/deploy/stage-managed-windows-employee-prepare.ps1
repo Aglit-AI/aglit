@@ -1,5 +1,5 @@
 # Original-host administrative staging only. No VM, application, enrollment,
-# qualification checkpoint, licensing acknowledgment or readiness is created.
+# qualification checkpoint, license consent or readiness is created.
 # After canonical retirement, run as the same runtime user elevated to x64 PS:
 #   .\stage-managed-windows-employee-prepare.ps1 -PlanPath <closed-plan.json> `
 #     -PlanSha256 <exact-sha256> -RegistryPath <reviewed-registry.json> `
@@ -7,16 +7,22 @@
 # Partial CREATE_NEW output is retained and blocks a replay. Inspect it; never
 # delete/recreate it to manufacture completion. A real human's Windows license
 # acknowledgment is a separate prerequisite before the installed Host prepares.
+# Optionally copy its existing exact bytes with the paired acknowledgment path
+# and SHA256 arguments; this never manufactures or changes human consent.
 [CmdletBinding(PositionalBinding=$false)]
 param(
  [Parameter(Mandatory=$true)][string]$PlanPath,
  [Parameter(Mandatory=$true)][ValidatePattern('^[a-f0-9]{64}$')][string]$PlanSha256,
  [Parameter(Mandatory=$true)][string]$RegistryPath,
- [Parameter(Mandatory=$true)][string]$WindowsIsoPath
+ [Parameter(Mandatory=$true)][string]$WindowsIsoPath,
+ [string]$WindowsLicenseAcknowledgmentPath,
+ [ValidatePattern('^[a-f0-9]{64}$')][string]$WindowsLicenseAcknowledgmentSha256
 )
 $ErrorActionPreference='Stop';$ProgressPreference='SilentlyContinue'
 Set-StrictMode -Version Latest
 if(@($args).Count){throw 'Unknown Windows preparation staging input'}
+$hasLicenseAcknowledgment=$PSBoundParameters.ContainsKey('WindowsLicenseAcknowledgmentPath')
+if($hasLicenseAcknowledgment -ne $PSBoundParameters.ContainsKey('WindowsLicenseAcknowledgmentSha256') -or ($hasLicenseAcknowledgment -and ([string]::IsNullOrWhiteSpace($WindowsLicenseAcknowledgmentPath) -or $WindowsLicenseAcknowledgmentSha256 -cnotmatch '^[a-f0-9]{64}$'))){throw 'Paired existing Windows license acknowledgment path and SHA256 required'}
 $env:PSModulePath=Join-Path ([Environment]::SystemDirectory) 'WindowsPowerShell\v1.0\Modules'
 $identity=[Security.Principal.WindowsIdentity]::GetCurrent()
 $principal=[Security.Principal.WindowsPrincipal]::new($identity)
@@ -58,7 +64,7 @@ $extension=@'
   public void Absent(){Current();Need(Missing(Path.Combine(ManagedRoot,"host-vm-enrollment.json"))&&Missing(Path.Combine(MaintenanceRoot,"active.json")));}
   public void Lock(){Need(locked==null);Absent();locked=Keep(Path.Combine(MaintenanceRoot,"maintenance.lock"),false,3,true);Need(Length(locked.Before)==1&&locked.Stream.ReadByte()==1&&locked.Stream.ReadByte()==-1);Current();Absent();}
   public string Begin(string operationId){Need(locked!=null&&operation==null&&System.Text.RegularExpressions.Regex.IsMatch(operationId,@"^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$"));Absent();string parent=Path.Combine(ManagedRoot,"employee-prepares");if(Missing(parent))NewAdminDirectory(parent,sid,true);Keep(parent,true,3);string target=Path.Combine(parent,operationId);Need(Missing(target));NewAdminDirectory(target,sid,true);Keep(target,true,3);operation=target;Current();return target;}
-  public void Copy(int source,string leaf,long bytes,string expected){Need(locked!=null&&operation!=null&&(leaf=="plan.json"||leaf=="registry.json"||leaf=="windows11.iso")&&System.Text.RegularExpressions.Regex.IsMatch(expected,@"^[a-f0-9]{64}$"));Current();Held input=sources[source];Need(Length(input.Before)==bytes);string p=Path.Combine(operation,leaf);Need(Missing(p));IntPtr sd;uint size;Need(ConvertStringSecurityDescriptorToSecurityDescriptor("O:BAG:BAD:P(A;;FA;;;BA)(A;;FA;;;SY)(A;;GR;;;"+sid+")",1,out sd,out size));SafeFileHandle h=null;
+  public void Copy(int source,string leaf,long bytes,string expected){Need(locked!=null&&operation!=null&&(leaf=="plan.json"||leaf=="registry.json"||leaf=="windows11.iso"||leaf=="windows-license-acknowledgment.json")&&System.Text.RegularExpressions.Regex.IsMatch(expected,@"^[a-f0-9]{64}$"));Current();Held input=sources[source];Need(Length(input.Before)==bytes);string p=Path.Combine(operation,leaf);Need(Missing(p));IntPtr sd;uint size;Need(ConvertStringSecurityDescriptorToSecurityDescriptor("O:BAG:BAD:P(A;;FA;;;BA)(A;;FA;;;SY)(A;;GR;;;"+sid+")",1,out sd,out size));SafeFileHandle h=null;
    try{var a=new SecurityAttributes{Length=(uint)Marshal.SizeOf(typeof(SecurityAttributes)),Descriptor=sd,Inherit=false};h=CreateProtectedFile(p,0xC0020000,1,ref a,1,0x08200080,IntPtr.Zero);}finally{LocalFree(sd);}Held output=null;
    try{Info i=Meta(h);Need((i.Attributes&0x10)==0&&Length(i)==0&&String.Equals(Native(h),p,StringComparison.OrdinalIgnoreCase));Access(Security(h),sid,3,false);output=new Held{Handle=h,Stream=new FileStream(h,FileAccess.ReadWrite,1048576,false),Path=p,Before=i,SecurityHash=Hash(Security(h)),Kind=3,Mutable=true};held.Add(output);h=null;
     input.Stream.Position=0;var buffer=new byte[1048576];long copied=0,checkpoint=0;int n;using(var hash=SHA256.Create()){while((n=input.Stream.Read(buffer,0,buffer.Length))>0){copied+=n;Need(copied<=bytes);hash.TransformBlock(buffer,0,n,null,0);output.Stream.Write(buffer,0,n);if(copied-checkpoint>=67108864){Current();checkpoint=copied;}}hash.TransformFinalBlock(new byte[0],0,0);Need(copied==bytes&&BitConverter.ToString(hash.Hash).Replace("-","").ToLowerInvariant()==expected);}output.Stream.Flush(true);Need(output.Stream.Length==bytes);output.Before=Meta(output.Handle);output.Mutable=false;Current();Need(Digest(output.Stream)==expected);Current();
@@ -93,6 +99,17 @@ try{
  Closed $plan.image 'bytes,sha256'
  Need ((Text $plan.image.sha256 '^[a-f0-9]{64}$') -and ($plan.image.bytes -is [int] -or $plan.image.bytes -is [long]) -and $plan.image.bytes -ge 1073741824 -and $plan.image.bytes -le 17179869184)
  Need ($plan.image.sha256 -ceq 'bd4307df32bc8af33b39ccecb1174aeb345386630f89a2b86c7a4e36b55ea650' -and $plan.image.bytes -eq 9047330816)
+ $licenseAcknowledgmentSource=$null
+ if($hasLicenseAcknowledgment){
+  $licenseAcknowledgmentSource=$scope.Source($WindowsLicenseAcknowledgmentPath,16384,0);Need ($scope.SourceSha256($licenseAcknowledgmentSource) -ceq $WindowsLicenseAcknowledgmentSha256)
+  $ack=Json ($scope.SourceBytes($licenseAcknowledgmentSource,16384))
+  Closed $ack 'imageSha256,kind,operationId,version,windowsLicenseConfirmed'
+  Need (($ack.version -is [int] -or $ack.version -is [long]) -and $ack.version -eq 1 -and $ack.kind -is [string] -and $ack.kind -ceq 'aglit-managed-windows-employee-windows-license-acknowledgment-v1' -and $ack.operationId -is [string] -and $ack.operationId -ceq $plan.operationId -and $ack.imageSha256 -is [string] -and $ack.imageSha256 -ceq $plan.image.sha256 -and $ack.windowsLicenseConfirmed -is [bool] -and $ack.windowsLicenseConfirmed)
+ }
+ function Assert-StagingInputs {
+  Need ($scope.SourceSha256($planSource) -ceq $PlanSha256)
+  if($hasLicenseAcknowledgment){Need ($scope.SourceSha256($licenseAcknowledgmentSource) -ceq $WindowsLicenseAcknowledgmentSha256)}
+ }
  $registrySource=$scope.Source($RegistryPath,4194304,0);Need ($scope.SourceSha256($registrySource) -ceq $plan.registrySha256)
  $registry=Json ($scope.SourceBytes($registrySource,4194304));Need ($registry -is [array])
  $matches=@($registry|Where-Object {$_.deviceId -ceq $plan.deviceId});Need ($matches.Count -eq 1);$device=$matches[0]
@@ -127,12 +144,16 @@ try{
  Assert-Original;$scope.Lock();Assert-Original
  $drive=[IO.DriveInfo]::new([IO.Path]::GetPathRoot($scope.ManagedRoot))
  $requiredBytes=[long]$plan.image.bytes+$scope.SourceLength($registrySource)+$scope.SourceLength($planSource)+1073741824L
+ if($hasLicenseAcknowledgment){$requiredBytes+=$scope.SourceLength($licenseAcknowledgmentSource)}
  Need ($drive.IsReady -and $drive.AvailableFreeSpace -ge $requiredBytes)
+ Assert-StagingInputs
  $operationDirectory=$scope.Begin($plan.operationId)
  $scope.Copy($imageSource,'windows11.iso',[long]$plan.image.bytes,$plan.image.sha256);Assert-Original
  $scope.Copy($registrySource,'registry.json',$scope.SourceLength($registrySource),$plan.registrySha256);Assert-Original
- # Publish the exact plan last. No license acknowledgment is produced, so a
- # partial/failed stage cannot authorize the factory or accept Windows terms.
+ if($hasLicenseAcknowledgment){$scope.Copy($licenseAcknowledgmentSource,'windows-license-acknowledgment.json',$scope.SourceLength($licenseAcknowledgmentSource),$WindowsLicenseAcknowledgmentSha256);Assert-Original;Assert-StagingInputs}
+ # Publish the exact plan last, after any supplied existing acknowledgment.
+ # Partial CREATE_NEW output is retained; copying never accepts Windows terms.
  $scope.Copy($planSource,'plan.json',$scope.SourceLength($planSource),$PlanSha256);Assert-Original
- [pscustomobject]@{version=1;kind='aglit-managed-windows-employee-prepare-staged-v1';operationId=$plan.operationId;requestSha256=$PlanSha256;operationDirectory=$operationDirectory;imageSha256=$plan.image.sha256;imageBytes=$plan.image.bytes;licenseAcknowledgmentCreated=$false;vmChanged=$false;ready=$false}|ConvertTo-Json -Compress
+ Assert-StagingInputs
+ [pscustomobject]@{version=1;kind='aglit-managed-windows-employee-prepare-staged-v1';operationId=$plan.operationId;requestSha256=$PlanSha256;operationDirectory=$operationDirectory;imageSha256=$plan.image.sha256;imageBytes=$plan.image.bytes;licenseAcknowledgmentCreated=$hasLicenseAcknowledgment;vmChanged=$false;ready=$false}|ConvertTo-Json -Compress
 }finally{if($scope){$scope.Dispose()}}

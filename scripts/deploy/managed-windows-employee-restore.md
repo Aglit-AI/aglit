@@ -44,6 +44,26 @@ bootstrap reads that acknowledgment; it never manufactures consent or downloads
 media. Native original-host/retirement/image/license and fresh-factory checks
 remain the Host coordinator's authority before VM creation.
 
+Use `stage-managed-windows-employee-prepare.ps1 -PlanPath <existing-plan.json>
+-PlanSha256 <exact-plan-sha256> -RegistryPath <reviewed-registry.json>
+-WindowsIsoPath <verified-Microsoft.iso>` as the original runtime user in elevated
+x64 Windows PowerShell. To stage an already human-confirmed acknowledgment in the
+same operation, supply both `-WindowsLicenseAcknowledgmentPath <existing-ack.json>`
+and `-WindowsLicenseAcknowledgmentSha256 <exact-ack-sha256>`. The helper admits the
+unchanged closed acknowledgment schema and requires the same operation and image
+as the held plan, with `windowsLicenseConfirmed: true`. It copies the exact bytes
+to the fixed acknowledgment leaf using CREATE_NEW and a protected Admins/SYSTEM
+full-control DACL plus original-runtime-SID read access at creation, then publishes
+the plan last. Held plan/source bytes are rechecked before and after copying.
+Missing, mismatched, changed or unknown input rejects; existing/partial operation
+output is preserved, never overwritten or repaired. Supplying neither optional
+argument retains the original three-file staging behavior and reports
+`licenseAcknowledgmentCreated: false`; supplying both reports true only after the
+existing acknowledgment was copied. Neither mode creates consent, launches a Host
+or guest, or establishes readiness. The installed Host is not required for this
+metadata/media staging step; native original-host retirement, source custody,
+inactive qualification and exclusive maintenance-lock checks still apply.
+
 The bootstrap rejects an existing or unobservable installed Host, then holds the
 exact EXE, ASAR, entry, descriptor, signer, plan and acknowledgment against writes
 and deletion through its owned child's lifetime. It passes only the canonical
