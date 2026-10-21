@@ -72,3 +72,13 @@ export async function openCustomerWindowsFeatures(assertConsent: () => Promise<v
     child.once('spawn', () => { child.unref(); resolve(); });
   });
 }
+
+/** Select from actual host capability; never change Windows boot/security settings. */
+export function customerWindowsExecutionEngine(facts: CustomerWindowsNativeFacts): 'hwvirt' | 'native-api' {
+  if (facts.hypervisorPresent) {
+    if (facts.whpState !== 1 || !facts.whpUsable) throw Error('Windows Hypervisor Platform unavailable');
+    return 'native-api';
+  }
+  if (!facts.firmwareVirtualization) throw Error('Enable hardware virtualization in firmware before setup');
+  return 'hwvirt';
+}

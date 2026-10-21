@@ -5,7 +5,7 @@ import path from 'node:path';
 import os from 'node:os';
 import { createHash, randomUUID } from 'node:crypto';
 import { execFile, spawn } from 'node:child_process';
-import { customerWindowsPowerShell, customerWindowsPowerShellEnvironment, readCustomerWindowsNativeFacts, type CustomerWindowsNativeFacts } from './customer-windows-native';
+import { customerWindowsExecutionEngine, customerWindowsPowerShell, customerWindowsPowerShellEnvironment, readCustomerWindowsNativeFacts, type CustomerWindowsNativeFacts } from './customer-windows-native';
 import { customerMiniComputerRoot } from './customer-mini-computers';
 
 const uuid = /^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/;
@@ -99,7 +99,7 @@ $settings.DtdProcessing=[Xml.DtdProcessing]::Prohibit; $settings.XmlResolver=$nu
 $reader=[Xml.XmlReader]::Create($r.config,$settings)
 try { $doc=New-Object Xml.XmlDocument; $doc.XmlResolver=$null; $doc.Load($reader) } finally { $reader.Dispose() }
 $m=$doc.SelectSingleNode('//*[local-name()="Machine"]')
-if (!$m -or $m.uuid.Trim('{}') -ne $r.vmId -or $m.executionEngine -ne 'NativeApi') { throw 'Native enrolled VM required' }
+if (!$m -or $m.uuid.Trim('{}') -ne $r.vmId -or $m.executionEngine -cnotin @('NativeApi','HwVirt')) { throw 'Native enrolled VM required' }
 if ($m.SelectNodes('.//*[local-name()="SharedFolder" or local-name()="HostDrive" or local-name()="DeviceFilter" or local-name()="Forwarding"]').Count -gt 0) { throw 'Host sharing or forwarding not allowed' }
 foreach ($node in $m.SelectNodes('.//*[local-name()="Clipboard" or local-name()="DragAndDrop"]')) {
  if ($node.mode -and $node.mode -ne 'Disabled') { throw 'Host clipboard sharing not allowed' }
@@ -186,7 +186,7 @@ export class CustomerWindowsGuestCustody {
   }
   private async ready(): Promise<CustomerWindowsNativeFacts> {
     const facts = await this.privateProfile();
-    if (facts.whpState !== 1 || !facts.hypervisorPresent || !facts.whpUsable) throw new Error('Enable Windows Hypervisor Platform and restart Windows before setup');
+    customerWindowsExecutionEngine(facts);
     return facts;
   }
   private async run(args: string[], timeout = 30000, input?:Buffer, signal?:AbortSignal): Promise<string> {
@@ -473,7 +473,7 @@ export class CustomerWindowsGuestCustody {
       await this.run(['createvm','--name',name,'--uuid',record.vmId,'--basefolder',path.win32.join(this.root,'machines'),'--ostype','Windows11_64','--register']);
       await this.directory(folder);
       await this.run(['modifyvm',record.vmId,'--memory',memoryMiB,'--cpus',cpuCount,'--hardware-uuid',record.vmId,'--system-uuid-le','on','--firmware','efi','--tpm-type','2.0',
-        '--vm-execution-engine','native-api','--graphicscontroller','vboxsvga','--vram','128','--accelerate-3d','off',
+        '--vm-execution-engine',customerWindowsExecutionEngine(facts),'--graphicscontroller','vboxsvga','--vram','128','--accelerate-3d','off',
         '--nic1','nat','--nic2','none','--clipboard-mode','disabled','--drag-and-drop','disabled','--vrde','off','--usb','off',
         '--boot1','dvd','--boot2','disk','--boot3','none','--boot4','none']);
       await this.run(['modifynvram',record.vmId,'inituefivarstore']);
