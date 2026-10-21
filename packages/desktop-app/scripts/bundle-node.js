@@ -105,7 +105,7 @@ function isValidArchive(archivePath, filename) {
       if (process.platform === 'win32') {
         execSync(
           `powershell -NoProfile -NonInteractive -Command "Add-Type -AssemblyName System.IO.Compression.FileSystem; [IO.Compression.ZipFile]::OpenRead('${archivePath.replace(/'/g, "''")}').Dispose()"`,
-          { stdio: 'ignore' }
+          { stdio: 'ignore', windowsHide: true }
         );
       } else {
         execSync(`unzip -tq "${archivePath}"`, { stdio: 'ignore' });
@@ -202,7 +202,7 @@ function extractAndInstall(archivePath, platformConfig) {
       if (process.platform === 'win32') {
         execSync(
           `powershell -NoProfile -NonInteractive -Command "Expand-Archive -LiteralPath \\"${archivePath}\\" -DestinationPath \\"${extractDir}\\" -Force"`,
-          { stdio: 'inherit' }
+          { stdio: 'inherit', windowsHide: true }
         );
       } else {
         execSync(`unzip -q "${archivePath}" -d "${extractDir}"`, { stdio: 'inherit' });
@@ -271,7 +271,7 @@ async function bundleNodejs() {
   // Check if already installed
   if (fs.existsSync(targetBinary)) {
     try {
-      const version = execSync(`"${targetBinary}" --version`, { encoding: 'utf8' }).trim();
+      const version = execSync(`"${targetBinary}" --version`, { encoding: 'utf8', windowsHide: true }).trim();
       if (version === NODE_VERSION) {
         console.log(`✅ Node.js ${NODE_VERSION} already bundled at: ${targetBinary}`);
         return;
@@ -311,6 +311,7 @@ async function bundleNodejs() {
     const version = execSync(`"${targetBinary}" --version`, {
       encoding: 'utf8',
       timeout: 5000, // 5 second timeout
+      windowsHide: true,
     }).trim();
     console.log(`✅ Successfully bundled Node.js ${version} at: ${targetBinary}`);
   } catch (error) {

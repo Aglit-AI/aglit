@@ -6,16 +6,38 @@ const { spawnSync } = require('child_process');
 
 const projectRoot = path.resolve(__dirname, '..');
 const repoRoot = path.resolve(projectRoot, '..', '..');
+const presets = {
+  default: { AGLIT_DEV_WITH_PUBLIC_API: '1', AGLIT_DEV_WITH_MOBILE: '0' },
+  all: { AGLIT_DEV_WITH_PUBLIC_API: '1' },
+  lean: {
+    AGLIT_DEV_WITH_PUBLIC_API: '0',
+    AGLIT_DEV_WITH_MOBILE: '0',
+    AGLIT_DEV_LEAN: '1',
+  },
+};
+const args = process.argv.slice(2);
+if (args.length) {
+  const preset = args.length === 1 && args[0].startsWith('--preset=')
+    ? args[0].slice('--preset='.length)
+    : '';
+  if (!Object.hasOwn(presets, preset)) {
+    throw new Error('Use one development preset: default, all, or lean.');
+  }
+  Object.assign(process.env, presets[preset]);
+}
+process.env.AGLIT_DEV_BOOT_MOBILE_SIMULATOR = '0';
 const lean = process.env.AGLIT_DEV_LEAN === '1';
 const forceBootstrap = String(process.env.AGLIT_DEV_BOOTSTRAP || '0') === '1';
 const electronExplicitlyDisabled = process.env.AGLIT_DEV_WITH_ELECTRON === '0';
 
-const command = process.platform === 'win32' ? 'pnpm.cmd' : 'pnpm';
+const packageManager = require(path.join(repoRoot, 'scripts/deploy/native-package-manager.cjs'))
+  .nativePackageManager('pnpm');
 
 const run = args => {
-  const result = spawnSync(command, args, {
+  const result = spawnSync(packageManager.executable, [...packageManager.args, ...args], {
     cwd: projectRoot,
     stdio: 'inherit',
+    windowsHide: true,
     env: process.env,
   });
   if ((result.status ?? 1) !== 0) {
@@ -28,6 +50,7 @@ if (!lean && process.env.AGLIT_SKIP_LEAN_VM !== '1') {
   const result = spawnSync(process.execPath, [leanVmPreflight], {
     cwd: repoRoot,
     stdio: 'inherit',
+    windowsHide: true,
     env: process.env,
   });
   if (result.error) {
