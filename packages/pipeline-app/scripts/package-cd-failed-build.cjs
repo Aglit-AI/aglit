@@ -9,7 +9,7 @@ const {parsePackageCdRecoveryStatus}=require('../src/package-cd-report.cjs');
 const commit=/^[a-f0-9]{40}$/;
 const uuid=/^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/;
 const instant=value=>typeof value==='string' && Number.isFinite(Date.parse(value));
-const samePath=(a,b)=>process.platform==='win32'?a.toLowerCase()===b.toLowerCase():a===b;
+const samePath=(a,b)=>process.platform==='win32'?path.resolve(a).toLowerCase()===path.resolve(b).toLowerCase():a===b;
 const git=(directory,args)=>execFileSync('git',['--no-optional-locks','-c','core.fsmonitor=false','-c','core.untrackedCache=false','-c','diff.autoRefreshIndex=false','-c','maintenance.auto=false','-c','gc.auto=0',...args],{
   cwd:directory,encoding:'utf8',timeout:15000,maxBuffer:65536,stdio:['ignore','pipe','pipe'],
   env:{...process.env,GIT_OPTIONAL_LOCKS:'0',GIT_NO_LAZY_FETCH:'1',GIT_TERMINAL_PROMPT:'0',GCM_INTERACTIVE:'never'},
