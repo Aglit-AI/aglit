@@ -6,6 +6,7 @@ import path from 'node:path';
 import http from 'node:http';
 import {execFileSync} from 'node:child_process';
 import {CustomerMacVendorConsumer} from '../electron/customer-mac-vendor-consumer';
+import {installCustomerTartRuntime,customerVendorTartRelease,customerTartRelease} from '../electron/customer-tart-runtime';
 import {createCustomerLocalOsOwner,sameLocalOsSession} from '../electron/customer-local-os-owner';
 import {createCustomerControllerStorage} from '../electron/customer-controller-storage';
 import {customerLocalSetupStorage} from '../electron/customer-local-setup-storage';
@@ -44,17 +45,28 @@ let managedRecovery:ReturnType<typeof createManagedViewerRecovery<Awaited<Return
 const consumer=new CustomerMacVendorConsumer({profile,resources,signal:cancellation.signal,
  storage,owner,
  assertPublisher:async()=>assertDevelopment(),
- tart:async(_vmId,live,signal)=>{
-  await live();if(signal.aborted)throw Error('Development setup cancelled');
-  const wrapper=fs.realpathSync('/opt/homebrew/bin/tart');
-  const version=path.dirname(path.dirname(wrapper));
-  const executable=path.join(version,'libexec/tart.app/Contents/MacOS/tart');
-  const stat=fs.lstatSync(wrapper);
-  if(path.dirname(version)!=='/opt/homebrew/Cellar/tart'||path.basename(path.dirname(wrapper))!=='bin'||
-    !stat.isFile()||![0,process.getuid?.()].includes(stat.uid)||(stat.mode&0o022)||stat.size>512||
-    fs.readFileSync(wrapper,'utf8')!=='#!/bin/bash\nexec "'+executable+'" "$@"\n')throw Error('Existing official Tart installation required');
-  execFileSync('/usr/bin/codesign',['--verify','--strict','-R','=identifier "com.github.cirruslabs.tart" and anchor apple generic and certificate leaf[subject.OU] = "9M2P8L4D89"',executable],{timeout:15000,stdio:'pipe'});
-  return executable;
+ tart:async(vmId,live,signal,existing)=>{
+  const verify=async(file:string,bundle:string|undefined,versions:readonly string[])=>{
+   await live();if(signal.aborted)throw Error('Development setup cancelled');
+   const requirement='=identifier "com.github.cirruslabs.tart" and anchor apple generic and certificate leaf[subject.OU] = "9M2P8L4D89"';
+   const real=fs.realpathSync(file);
+   execFileSync('/usr/bin/codesign',['--verify',...(bundle?['--deep']:[]),'--strict','-R',requirement,bundle??real],{timeout:15000,stdio:'pipe'});
+   execFileSync('/usr/sbin/spctl',['--assess','--type','execute',bundle??real],{timeout:15000,stdio:'pipe'});
+   const version=execFileSync(real,['--version'],{timeout:15000,encoding:'utf8'}).trim();
+   if(!versions.includes(version))throw Error('Reviewed official Tart version required');
+   await live();return real;
+  };
+  if(existing){
+   const bundle=existing.tart.endsWith('/Contents/MacOS/tart')?path.resolve(existing.tart,'../../..'):undefined;
+   return verify(existing.tart,bundle,[customerTartRelease.version,customerVendorTartRelease.version]);
+  }
+  const selected=await storage.get<{appBundle:string}>('development-vm-runtime',customerVendorTartRelease.version);
+  if(selected)try{return await verify(path.join(selected.appBundle,'Contents/MacOS/tart'),selected.appBundle,[customerVendorTartRelease.version]);}catch{await live();}
+  const root=path.join(profile,'vm-runtime');fs.mkdirSync(root,{recursive:true,mode:0o700});
+  const bundle=await installCustomerTartRuntime({root,release:customerVendorTartRelease,signal,assertLive:live,
+   progress:downloadedBytes=>{phase='Downloading the VM engine…';console.log(JSON.stringify({development:true,vmId,phase,downloadedBytes}));},
+   verifyAndSave:async appBundle=>{await verify(path.join(appBundle,'Contents/MacOS/tart'),appBundle,[customerVendorTartRelease.version]);await live();await storage.put('development-vm-runtime',customerVendorTartRelease.version,{appBundle});}});
+  return verify(path.join(bundle,'Contents/MacOS/tart'),bundle,[customerVendorTartRelease.version]);
  },progress:value=>{phase=value.phase;console.log(JSON.stringify({development:true,...value}));}});
 let window:BrowserWindow|undefined,busy=false,quitting=false;
 const guestRuntime=managed?undefined:developmentGuestRuntime({profile,resources,consumer,owner,configuration,accounts,signal:cancellation.signal,assertDevelopment,window:()=>window!});
@@ -80,9 +92,9 @@ ipcMain.handle('customer-first-party-setup',async(event,request)=>{
  if(managed)throw Error('The original managed VM is already enrolled; its existing work is preserved');
  if(!['state','detect-accounts','save','connect-provider','create-vm','open-vm-setup','vm-instructions','enroll-vm','activate-vm','stop-vm','open-devices','check-native-setup','read-vm-control','start-vm','restart-vm','read-resources','save-resources'].includes(action))throw Error('Unknown development action');
  assertDevelopment();
- if(action==='state'){const record=await consumer.current(),native=await guestRuntime!.state();return{localSetupAvailable:true,configurationAvailable:true,platform:await inspectCustomerHostPlatform(),detectedAccounts,draft:await configuration.read(),vm:{state:busy?'creating':!record?'new':record.state==='enrolled'?'enrolled':'setup',setupMethod:'vendor',...(record?{vmId:record.vmId}:{}),...(record?.state==='interrupted'?{phase:'Setup was interrupted. Your mini computer is preserved.'}:phase?{phase}:{}),...native,runtime:controller.getStatus()}};}
+ if(action==='state'){const record=await consumer.current(),native=await guestRuntime!.state();return{localSetupAvailable:true,configurationAvailable:true,platform:await inspectCustomerHostPlatform(),detectedAccounts,draft:await configuration.read(),vm:{state:busy?'creating':!record?'new':record.state==='enrolled'?'enrolled':'setup',setupMethod:'vendor',...(record?{vmId:record.vmId}:{}),...(record?.state==='interrupted'&&!busy?{phase:'Setup was interrupted. Your mini computer is preserved.'}:phase?{phase}:{}),...native,runtime:controller.getStatus()}};}
  if(action==='read-vm-control')return await control();
- if(action==='stop-vm'&&busy){await consumer.cancelOwnedSetup();return{stopped:true};}
+ if(action==='stop-vm'&&busy){const stopped=await consumer.cancelOwnedSetup();if(stopped)phase='Setup stopped. Your mini computer is preserved.';return{stopped};}
  if(busy)throw Error('Finish the current setup operation first');busy=true;
  try{
   if(action==='detect-accounts'){const principal=await owner();detectedAccounts=await detectCustomerAccounts({principal,assertLive:assertOwner,signal:cancellation.signal});return{success:true};}

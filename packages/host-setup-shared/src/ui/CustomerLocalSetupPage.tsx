@@ -1,3 +1,4 @@
+import { CustomerProgressRing } from './CustomerProgressRing';
 import { CustomerVmControls } from './CustomerVmControls';
 import { CustomerVmResourceSettings } from './CustomerVmResourceSettings';
 import { useEffect, useRef, useState } from 'react';
@@ -145,13 +146,15 @@ export function CustomerLocalSetupPage({ embedded = false }: { embedded?: boolea
     ? selectedStep : currentStep;
   const steps = ['Set up your mini computer', 'Connect Codex', 'Finish setup'];
   const descriptions = ['Give your AI its own mini computer, separate from your personal apps and files.', 'Use your ChatGPT account inside your mini computer.', 'Get your AI and browser ready to work.'];
+  const centeredProgress=!embedded&&step===0&&progressing;
+  const progressLabel=stopping?'Stopping setup…':state?.vm.state==='creating'?state.vm.phase||pending||'Preparing your mini computer…':pending||'Preparing your mini computer…';
   return (
     <main className={embedded ? "text-neutral-950" : "flex min-h-screen items-center justify-center bg-white px-6 py-16 text-neutral-950"}>
       <div className={embedded ? "space-y-4" : "w-full max-w-md space-y-6"}>
       {!embedded && <header className="space-y-4 text-center">
-        <span aria-hidden="true" className={`mx-auto block h-3 w-3 rounded-full bg-neutral-950 ${progressing ? 'animate-pulse' : ''}`} />
-        <h1 className="text-2xl font-semibold">{steps[step]}</h1>
-        <p className="text-neutral-600">{descriptions[step]}</p>
+        <CustomerProgressRing active={progressing || initializing} />
+        <h1 className="text-2xl font-semibold">{centeredProgress?'Setting up your mini computer':steps[step]}</h1>
+        <p role={centeredProgress?'status':undefined} className="text-sm leading-6 text-neutral-500">{centeredProgress?progressLabel:descriptions[step]}</p>
       </header>}
       {!state && initializing && <p role="status">Getting setup ready…</p>}
       {!state && !initializing && bridge && <button className={primaryButton}
@@ -174,7 +177,7 @@ export function CustomerLocalSetupPage({ embedded = false }: { embedded?: boolea
           <p>Get Windows from Microsoft for your mini computer, then choose the download here. You’ll need a Windows license for it.</p>
           <button className={button} disabled={busy || !bridge} onClick={() => bridge && void run('Opening Microsoft’s Windows download…', () => bridge.openWindowsDownload())}>Get Windows</button>
         </div>}
-        {(!state || state.vm.state === 'new' || vendorSetup && state.vm.state === 'setup') && <div className="flex justify-center"><button className={primaryButton}
+        {!progressing && (!state || state.vm.state === 'new' || vendorSetup && state.vm.state === 'setup') && <div className="flex justify-center"><button className={primaryButton}
           disabled={!bridge || busy || !state?.platform.supported || (state.platform.os === 'windows' && (state.platform.preparation !== 'ready' || state.engine !== 'ready'))} onClick={() => bridge && void run('Preparing your mini computer…', () => bridge.createVm())}>{vendorSetup && state?.vm.state === 'setup' ? 'Retry setup' : state?.platform.os === 'windows' ? 'Choose downloaded Windows' : 'Set up mini computer'}</button></div>}
         {state?.platform.supported && state.platform.os === 'mac' && !vendorSetup && state.vm.state === 'new' && bridge?.chooseDownloadedFactory && <div className="space-y-2 text-sm text-neutral-600">
           <button className={button} disabled={busy} onClick={() => void run('Checking your download…', async () => {
@@ -183,7 +186,7 @@ export function CustomerLocalSetupPage({ embedded = false }: { embedded?: boolea
           })}>Use downloaded mini computer</button>
           {downloadedFactorySelected && <p role="status">Your download is verified. Choose Set up mini computer to continue.</p>}
         </div>}
-        {state?.vm.state === 'creating' && <p role="status">{state.vm.phase || 'Preparing your mini computer…'}
+        {state?.vm.state === 'creating' && !centeredProgress && <p role="status">{state.vm.phase || 'Preparing your mini computer…'}
           {typeof state.vm.downloadedBytes === 'number' ? ` · ${Math.max(0, Math.floor(state.vm.downloadedBytes / 1024 / 1024))} MB downloaded` : ''}</p>}
         {state?.vm.state === 'setup' && factorySetup && <div className="space-y-3">
           {state.vm.factoryCheckpoint === 'interrupted' ? <p role="alert">Setup stopped before it could finish. Your mini computer has been preserved.</p>
@@ -194,7 +197,7 @@ export function CustomerLocalSetupPage({ embedded = false }: { embedded?: boolea
           {state.vm.factoryCheckpoint === 'account-enrolled' && <button className={button} disabled={busy}
             onClick={() => bridge && void run('Opening your mini computer…', () => bridge.openVmSetup())}>Open mini computer</button>}
         </div>}
-        {state?.vm.state === 'setup' && vendorSetup && <p role="alert">{state.vm.phase || 'Setup was interrupted. Your mini computer is preserved.'}</p>}
+        {state?.vm.state === 'setup' && vendorSetup && !progressing && <p role="alert">{state.vm.phase || 'Setup was interrupted. Your mini computer is preserved.'}</p>}
         {state?.vm.state === 'setup' && !factorySetup && !vendorSetup && <>
           <p>Follow the welcome screens inside your mini computer, then connect it to Aglit.</p>
           {state.platform.os === 'windows' && state.vm.phase === 'installing-windows' && <p role="status">Windows is installing inside your mini computer. Connect it once the desktop is ready.</p>}
@@ -212,8 +215,8 @@ export function CustomerLocalSetupPage({ embedded = false }: { embedded?: boolea
           </div>}
         </>}
         {state?.vm.state === 'enrolled' && <p>Your mini computer is connected. Connect your Codex account next.</p>}
-        {(factorySetup || vendorSetup) && (state?.vm.state === 'creating' || factoryPending) && <button className={button}
-          disabled={stopping} onClick={() => void stop()}>{stopping ? 'Stopping…' : 'Stop setup'}</button>}
+        {(factorySetup || vendorSetup) && (state?.vm.state === 'creating' || factoryPending) && <div className="flex justify-center"><button className={button}
+          disabled={stopping} onClick={() => void stop()}>{stopping ? 'Stopping…' : 'Cancel setup'}</button></div>}
       </section>
       {state?.vm.state === 'enrolled' && <section hidden={step !== 2} className="space-y-4" aria-label="Finish setup">
           <h2 className={embedded ? "text-lg font-semibold" : "sr-only"}>Finish setup</h2>
@@ -316,9 +319,9 @@ export function CustomerLocalSetupPage({ embedded = false }: { embedded?: boolea
         </button>
       </section>}
       {step > 0 && <button type="button" className="text-sm text-neutral-500 hover:text-neutral-950" disabled={busy} onClick={() => setSelectedStep(step - 1)}>Back</button>}
-      {pending && !stopping && <p role="status">{pending}</p>}
+      {pending && !stopping && !centeredProgress && <p role="status">{pending}</p>}
       {pending === 'Signing in to Codex…' && !stopping && <button className={button} onClick={() => void stop()}>Cancel sign-in</button>}
-      {stopping && <p role="status">Stopping setup…</p>}
+      {stopping && !centeredProgress && <p role="status">Stopping setup…</p>}
       {error && <p role="alert" className="text-sm text-red-700">{error}</p>}
       </div>
     </main>

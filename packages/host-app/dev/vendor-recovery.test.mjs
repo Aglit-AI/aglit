@@ -45,3 +45,17 @@ test('an interrupted download cannot replace a VM directory created before its c
  assert.equal(fs.readFileSync(marker,'utf8'),'preserve me');
  await consumer.dispose();
 });
+
+test('retry never replays bootstrap after an enrollment checkpoint exists',async()=>{
+ const {consumer}=fixture({state:'interrupted',configurationSha256:'a'.repeat(64),plistSha256:'b'.repeat(64),knownHostsSha256:'c'.repeat(64),bootstrapStarted:true});
+ await assert.rejects(consumer.create(),/existing mini computer is preserved/);
+ await consumer.dispose();
+});
+
+test('cancel also stops engine preparation before a VM record exists',async()=>{
+ const {consumer}=fixture(undefined);consumer.busy=true;
+ consumer.stopOriginal=async()=>assert.fail('No VM exists to stop');
+ assert.equal(await consumer.cancelOwnedSetup(),true);
+ assert.equal(consumer.signal.aborted,true);
+ consumer.busy=false;await consumer.dispose();
+});
