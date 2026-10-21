@@ -37,9 +37,18 @@ function createAppleReadClient(repo){
 }
 async function json(url,token,options={}){
  const response=await fetch(url,{...options,headers:{...(token?{Authorization:'Bearer '+token}:{}),...options.headers},signal:AbortSignal.timeout(12000)});
- if(!response.ok)throw Error('Store observation unavailable');
  const text=await response.text();if(text.length>1024*1024)throw Error('Store response exceeds bound');
- return JSON.parse(text);
+ let value;try{value=JSON.parse(text);}catch{if(response.ok)throw Error('Store response is invalid');}
+ if(!response.ok){
+  // Retain only bounded provider status/reason codes. Error messages and bodies
+  // can contain account data; neither belongs in pipeline diagnostics.
+  const code=input=>typeof input==='string'&&/^[A-Za-z0-9_.-]{1,96}$/.test(input)?input:null;
+  const reasons=[...(Array.isArray(value?.error?.errors)?value.error.errors.slice(0,8):[]),
+   ...(Array.isArray(value?.error?.details)?value.error.details.slice(0,8):[])].map(item=>code(item?.reason)).filter(Boolean);
+  throw Object.assign(Error('Store observation unavailable'),{httpStatus:response.status,
+   providerStatus:code(value?.error?.status),providerReasons:[...new Set(reasons)]});
+ }
+ return value;
 }
 const empty=store=>({store,checkedAt:Date.now(),state:'unknown',version:null,build:null,rawState:null,reason:null,reasonSource:'unavailable',consoleUrl:urls[store]});
 async function apple(repo,env){
@@ -79,13 +88,22 @@ async function google(repo,env){
  if(!code)throw Error('Missing Play version code');
  return {...empty('google-play'),state:playStates[release.releaseLifecycleState]||'unknown',version:typeof release.releaseName==='string'&&release.releaseName?release.releaseName.slice(0,64):null,build:String(code),rawState:typeof release.releaseLifecycleState==='string'?release.releaseLifecycleState.slice(0,96):null};
 }
+/** Read exactly one store without converting an unavailable observation into an
+ * empty inventory. Errors retain bounded HTTP/provider status and reason codes;
+ * provider messages, response bodies and credentials are never exposed. */
+async function observeStore(config,store){
+ if(!Object.hasOwn(urls,store))throw Error('Known mobile store required');
+ const repo=config?.operatorConfigRoot??config?.repo;
+ if(typeof repo!=='string'||!path.isAbsolute(repo))throw Error('Absolute configured store operator root required');
+ const env=credentials(repo);
+ return store==='app-store'?apple(repo,env):google(repo,env);
+}
 async function observe(config){
  // Release tooling runs from a credential-free frozen source checkout.
  // Store credentials stay in the existing configured operator directory.
- const repo=config.operatorConfigRoot??config.repo;
+ const repo=config?.operatorConfigRoot??config?.repo;
  if(typeof repo!=='string'||!path.isAbsolute(repo))throw Error('Absolute configured store operator root required');
- const env=credentials(repo);
- const results=await Promise.allSettled([apple(repo,env),google(repo,env)]);
+ const results=await Promise.allSettled(['app-store','google-play'].map(store=>observeStore(config,store)));
  return results.map((result,index)=>result.status==='fulfilled'?result.value:empty(index?'google-play':'app-store'));
 }
 /** Package-owned verification reads one exact artifact, never a latest-version
@@ -124,7 +142,7 @@ async function observeCandidate(config,candidate){
   return {...empty('google-play'),state:playStates[rawState]||'unknown',version:typeof release.releaseName==='string'?release.releaseName.slice(0,64):null,build:candidate.build,rawState:typeof rawState==='string'?rawState.slice(0,96):null};
  }catch{throw Error('Exact store candidate status is unavailable; preserve the existing release and check the store console');}
 }
-module.exports={observe,createAppleReadClient,observeCandidate};
+module.exports={observe,observeStore,createAppleReadClient,observeCandidate};
 if(require.main===module){
  const repo=process.argv[2];
  if(!repo||!path.isAbsolute(repo)){console.error('Absolute configured repository required');process.exitCode=1;}

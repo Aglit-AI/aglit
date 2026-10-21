@@ -85,3 +85,18 @@ sequenceDiagram
   Device-->>Viewer: Encrypted definitions, runs and logs
   Viewer->>Viewer: Decrypt and render existing pipeline UI
 ```
+
+## Mobile observation checkpoint — 2026-10-21 04:47 UTC
+
+This checkpoint records read-only store and original runner observations, not a new release or completed pipeline migration.
+
+| Platform | Authoritative observation | Limit |
+| --- | --- | --- |
+| iOS | App Store Connect returned version `1.2.13512`, build `393`, `WAITING_FOR_REVIEW`, with `releaseType: AFTER_APPROVAL`. Its retained upload checkpoint binds source `0340f72d1c3102cd0b066014c732a201f54dc31a`. | Automatic publication is configured; approval/publication has not happened for this candidate. No reviewer rejection text was returned. |
+| Android | The already authenticated company Chrome profile showed production `v1.2.13644` (version code `93`) Active in 178 countries/regions. Publishing overview showed managed publishing off, no unpublished changes, and last publication October 20, 2026. | This is the existing live release. The newer retained `1.2.13656` candidate has no saved production-submission checkpoint; publication of that candidate is unverified. |
+
+The original runner's later `6aa7a048cab8f0e6dc51a844d2aab6b2b433366d` mobile executions did not succeed: the iOS build recorded exit `1`; Android recorded `SIGTERM`. Their later store stages were not attempted. Existing deployment/source markers are insufficient to replace these command outcomes.
+
+The existing Google Play read credential returned HTTP `403 PERMISSION_DENIED`. Store verification used the existing signed-in Chrome profile without changing credentials, access, submissions, or publication settings. The optional `observeStore(config, store)` internal reader preserves bounded HTTP/provider status and reason codes for diagnosis; it never returns provider messages, raw response bodies, credentials, or invented reviewer text. Inventory readers retain their existing explicit unknown-state behavior on unavailable observations.
+
+Sources: [App Store Connect review submissions](https://appstoreconnect.apple.com/apps/6754395814/distribution/reviewsubmissions), [Play production](https://play.google.com/console/u/0/developers/6130251203413683381/app/4974019664912457771/tracks/production), original private package-CD state and retained candidate/upload checkpoints. These observations must be refreshed during live acceptance.
