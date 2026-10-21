@@ -628,7 +628,7 @@ function createDevicePipelineService(options = {}) {
       }
       value.runIds=[...new Set([...[...part.runs].sort((a,b)=>Date.parse(b.createdAt)-Date.parse(a.createdAt)).map(run=>run.id),...value.runIds])].slice(0,MAX_HISTORY);
       value.gates=clone(part.gates);value.legacyAdoption={planSha256:plan.sha256,evidenceDirectory:directory,sourceQueue:clone(part.sourceQueue),gateEvidence:clone(part.gateEvidence),archiveReferences:clone(part.archiveReferences)};
-      value.migration={planSha256:plan.sha256,historyRuns:part.runs.length,archiveReferences:part.archiveReferences.length,gateHolds:clone(part.gateHolds)};
+      value.migration={planSha256:plan.sha256,historyRuns:part.runs.length,archiveReferences:part.archiveReferences.length,historyArchiveComplete:plan.historyArchiveComplete,historyArchiveHold:plan.historyArchiveHold,gateHolds:clone(part.gateHolds)};
       for(const queue of part.sourceQueue){if(!Number.isSafeInteger(queue.notBefore)||queue.notBefore<0)throw Error('Native queue backoff is invalid');value.legacyNotBefore=Math.max(value.legacyNotBefore||0,queue.notBefore);
         if(queue.pending?.source_commit){
           if(queue.pending.source_commit===value.sourceCommit)value.pendingSourceCommit=value.sourceCommit;

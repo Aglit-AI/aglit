@@ -75,15 +75,18 @@ function buildLegacyPipelineAdoptionPlan({snapshot,pipelines,repository,remoteEv
     const execution = item.execution, run = execution.run;
     const reference = {kind:'native-execution',targetId:binding.targetId,pipelineId:run.pipelineId,runId:run.id,sourceCommit:run.sourceCommit,status:run.status,provenance:item.provenance};
     output.archiveReferences.push(reference);
-    if (!['succeeded','blocked','cancelled','superseded'].includes(run.status)) { reference.outcomeAvailable = false;reference.reason = 'Historical native run is unresolved';continue; }
-    if (!run.completedAt || execution.attemptsTruncated || execution.attempts.some(attempt => !['succeeded','blocked','cancelled'].includes(attempt.status) || !attempt.startedAt || !attempt.completedAt)) { reference.outcomeAvailable = false;reference.reason = 'Historical command attempt evidence is incomplete';continue; }
+    const nativeTerminal=['succeeded','blocked','cancelled','superseded'].includes(run.status);
+    reference.outcomeAvailable=nativeTerminal&&Boolean(run.completedAt);
+    if(!reference.outcomeAvailable)reference.reason='Historical native outcome remains unresolved; imported history cannot execute';
+    const attemptsComplete=!execution.attemptsTruncated&&execution.attempts.every(attempt=>['succeeded','blocked','cancelled'].includes(attempt.status)&&attempt.startedAt&&attempt.completedAt);
+    if(!attemptsComplete){reference.outcomeAvailable=false;reference.reason='Historical command evidence is incomplete; original recorded state is preserved';}
     const definitionCommand = step => ({id:step.id,...(step.name?{name:step.name}:{}),...(step.script?{command:step.script}:{agent:step.agent})});
     const historicalStages = execution.stages ? execution.stages.map(stage => ({...definitionCommand(stage.command),name:stage.name,
      ...(stage.url?{url:stage.url}:{}),...(stage.text?{text:stage.text}:{}),...(stage.workflows.length?{workflows:stage.workflows.map(definitionCommand)}:{})})) : [];
     if (!execution.stages) for (const step of execution.steps) {
      if (step.script) historicalStages.push(definitionCommand(step));
      else if (historicalStages.length) (historicalStages.at(-1).workflows ||= []).push(definitionCommand(step));
-     else throw Error('Original agent-only stage grouping unavailable');
+     else historicalStages.push(definitionCommand(step));
     }
     const historicalConfig = {version:1,name:pipeline.name,cache:copy(pipeline.config.cache),stages:historicalStages};
     const historicalPlan = compilePipelineConfig(historicalConfig), mapping = new Map();
@@ -98,22 +101,23 @@ function buildLegacyPipelineAdoptionPlan({snapshot,pipelines,repository,remoteEv
      const attempts = execution.attempts.filter(attempt => attempt.stepId === node.key).map(attempt => {
       const log = logPackets.get(run.id+':'+attempt.id), logRef = {pipelineId:run.pipelineId,runId:run.id,attemptId:attempt.id,targetId:binding.targetId};
       if (log && (log.targetId !== binding.targetId || log.sourceCommit !== run.sourceCommit || attempt.logRef !== attempt.id)) throw Error('Native command log binding differs');
-      const closed = Boolean(log?.complete);
+      const closed = Boolean(log?.complete&&attempt.completedAt&&['succeeded','blocked','cancelled'].includes(attempt.status));
+      const status=closed?(attempt.status==='succeeded'?'succeeded':attempt.status==='cancelled'?'interrupted':'failed'):'interrupted';
       if (!closed) completeLogs = false;
-      return {id:attempt.id,kind:attempt.task?'agent':'command',status:attempt.status === 'succeeded'?'succeeded':attempt.status === 'cancelled'?'interrupted':'failed',startedAt:attempt.startedAt,completedAt:attempt.completedAt,closureConfirmed:closed,
+      return {id:attempt.id,kind:attempt.task?'agent':'command',status,nativeRecordedStatus:attempt.status,historicalOnly:true,...(attempt.startedAt?{startedAt:attempt.startedAt}:{}),...(attempt.completedAt?{completedAt:attempt.completedAt}:{}),closureConfirmed:closed,legacyLogs:{available:Boolean(log),complete:log?.complete===true,truncated:log?.truncated===true},
        ...(attempt.exitCode !== null?{exitCode:attempt.exitCode}:{}),...(attempt.signal !== null?{signal:attempt.signal}:{}),...(attempt.task?{task:copy(attempt.task)}:{}),legacyLog:logRef,...(log?{legacyLogEvidence:{sha256:hash(log),complete:log.complete,truncated:log.truncated}}:{})};
      });
      return {id:node.key,key:node.key,status:attempts.at(-1)?.status || 'skipped',...(attempts.length?{}:{reason:'Unattempted in the authoritative legacy run'}),attempts};
     });
-    if (!completeLogs) { reference.outcomeAvailable = false;reference.logsAvailable = false;reference.reason = 'Complete native command logs unavailable; original outcome remains a historical reference';continue; }
+    if (!completeLogs) { reference.logsAvailable=false;reference.reason='Historical logs are partial or unavailable; original evidence is retained without replay'; }
     const historicalRevision = hash({sourceCommit:run.sourceCommit,steps:execution.steps,stages:execution.stages??null,sourceConfig:execution.config??null});
     const imported = {id:run.id,pipelineId:pipeline.id,repositoryId:repository.id,sourceCommit:run.sourceCommit,configRevision:historicalRevision,
-     config:historicalConfig,nodes:copy(historicalPlan.nodes),packagePath:pipeline.packagePath,status:run.status==='blocked'?'failed':run.status==='cancelled'?'interrupted':run.status,
+     config:historicalConfig,nodes:copy(historicalPlan.nodes),packagePath:pipeline.packagePath,status:reference.outcomeAvailable&&attemptsComplete&&completeLogs?(run.status==='blocked'?'failed':run.status==='cancelled'?'interrupted':run.status):'interrupted',nativeRecordedStatus:run.status,historicalOnly:true,legacyHistoryComplete:attemptsComplete&&completeLogs,
      createdAt:run.createdAt,...(run.startedAt?{startedAt:run.startedAt}:{}),...(run.completedAt?{completedAt:run.completedAt}:{}),imported:true,commands,
      legacyDefinition:copy(execution),legacyProvenance:item.provenance,legacyBranch:binding.branch};
-    if (run.status === 'succeeded' && commands.some(command => command.status !== 'succeeded')) { reference.outcomeAvailable = false;reference.reason = 'Native success lacks complete command evidence';continue; }
+    if(run.status==='succeeded'&&commands.some(command=>command.status!=='succeeded')){imported.status='interrupted';reference.outcomeAvailable=false;reference.reason='Recorded native success lacks complete command evidence';}
     output.runs.push(imported);
-    reference.outcomeAvailable = true;reference.logsAvailable = true;
+    reference.logsAvailable=completeLogs;
    }
    if (binding.gateStages !== undefined && (!binding.gateStages || typeof binding.gateStages !== 'object' || Array.isArray(binding.gateStages))) throw Error('Explicit gate stage mapping required');
    for (const [nodeKey,nativeStage] of Object.entries(binding.gateStages || {})) {
@@ -132,7 +136,7 @@ function buildLegacyPipelineAdoptionPlan({snapshot,pipelines,repository,remoteEv
   for (const reference of archives) if (reference.packagePath === pipeline.packagePath) output.archiveReferences.push(copy(reference));
   if (output.runs.length > 1000 || output.archiveReferences.length > 2000) throw Error('Pipeline adoption history limit exceeded');
  }
- const result = {version:1,snapshotSha256,repositoryId:repository.id,remoteEvidenceSha256:hash(remoteEvidence),remoteGateEvidence,verifiedLogs:[...logPackets.values()].map(log => ({sha256:hash(log),packet:copy(log)})),pipelines:prepared,blockers};
+ const result = {version:1,historyArchiveComplete:false,historyArchiveHold:'Incremental archive completeness and visibility require verification before legacy deletion',snapshotSha256,repositoryId:repository.id,remoteEvidenceSha256:hash(remoteEvidence),remoteGateEvidence,verifiedLogs:[...logPackets.values()].map(log => ({sha256:hash(log),packet:copy(log)})),pipelines:prepared,blockers};
  result.ready = blockers.length === 0 && prepared.every(pipeline => pipeline.blockers.length === 0);
  if (Buffer.byteLength(JSON.stringify(result)) > 64*1024*1024) throw Error('Adoption plan byte limit exceeded');
  result.sha256 = hash(result);

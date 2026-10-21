@@ -20,6 +20,8 @@ export interface LegacyAdoptionPipeline {
 }
 export interface LegacyPipelineAdoptionPlan {
  readonly version:1;
+ readonly historyArchiveComplete:false;
+ readonly historyArchiveHold:string;
  readonly snapshotSha256:string;
  readonly repositoryId:string;
  readonly remoteEvidenceSha256:string;
