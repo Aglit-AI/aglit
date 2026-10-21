@@ -51,6 +51,18 @@ function createControllerSupervisor({stateRoot,selectionFile,options={},holdGene
    throw Object.assign(Error('Unactivated controller candidate closed without admission'),{controllerCandidateClosed:true,cause:error});
   }
  }
+ async function activateConfirmed(candidate,next,receipt){
+  // Selection precedes any admission. A lost activation acknowledgement remains
+  // prepared/held; neither a new child nor an older source may be blindly replayed.
+  persist({version:1,phase:'prepared',candidate,handoff:receipt||null,stateSha256:next.revision.stateSha256});
+  phase='activating';
+  const actual=await next.peer.call('activate',[receipt||null]);
+  if(!actual||!/^[a-f0-9]{64}$/.test(actual.stateSha256)||actual.previousStateSha256!==next.revision.stateSha256)
+   throw Error('Exact pre-resume and post-resume controller readiness proof required');
+  next.revision={stateSha256:actual.stateSha256};
+  persist({version:1,phase:'ready',candidate,stateSha256:actual.stateSha256,previousStateSha256:actual.previousStateSha256});
+  return next.revision;
+ }
  function serialize(operation){const next=transition.then(operation);transition=next.catch(()=>{});return next;}
  async function adopt(candidate){
   return serialize(async()=>{
@@ -59,7 +71,7 @@ function createControllerSupervisor({stateRoot,selectionFile,options={},holdGene
    const candidateSha=require('node:crypto').createHash('sha256').update(JSON.stringify(candidateManifest)).digest('hex');
    if(active?.verified.manifestSha256===candidateSha)return active.revision;
    let receipt,previous;
-   if(!active&&fs.existsSync(selectionFile)){const selected=readSelection();if(['closed','installing'].includes(selected.phase)){receipt=selected.handoff;previous=selected.previous||selected.candidate;}}
+   if(!active&&fs.existsSync(selectionFile)){const selected=readSelection();if(selected.phase==='prepared')throw Error('Controller activation acknowledgement remains unknown; retained occurrence must be reconciled');if(['closed','installing'].includes(selected.phase)){receipt=selected.handoff;previous=selected.previous||selected.candidate;}}
    if(active){
     if(inFlight)throw Error('Waiting for bounded API operations to settle');
     phase='draining';
@@ -82,16 +94,11 @@ function createControllerSupervisor({stateRoot,selectionFile,options={},holdGene
    catch(error){
     if(error.controllerCandidateClosed&&previous&&receipt){
      const fallback=await open(previous,receipt);
-     persist({version:1,phase:'ready',candidate:previous,stateSha256:fallback.revision.stateSha256});
-     await fallback.peer.call('activate',[receipt]);active=fallback;phase='active';
+     await activateConfirmed(previous,fallback,receipt);active=fallback;phase='active';
     }
     throw error;
    }
-   persist({version:1,phase:'ready',candidate,handoff:receipt||null,stateSha256:next.revision.stateSha256});
-   // Durable selection is committed before admissions restart, so a crash cannot
-   // boot an older generation while the new one has already admitted work.
-   const resumed=await next.peer.call('activate',[receipt||null]);
-   if(resumed.stateSha256!==next.revision.stateSha256)throw Error('Controller activation changed saved state unexpectedly');
+   const resumed=await activateConfirmed(candidate,next,receipt);
    active=next;phase='active';return resumed;
   });
  }
@@ -107,10 +114,10 @@ function createControllerSupervisor({stateRoot,selectionFile,options={},holdGene
  async function restore(){
   return serialize(async()=>{
    if(stopped||active||resident&&!resident.hasExited())throw error();
-   const selected=readSelection(),receipt=selected.phase==='closed'||selected.phase==='installing'?selected.handoff:undefined;
+   const selected=readSelection();if(selected.phase==='prepared')throw Error('Controller activation acknowledgement remains unknown; retained occurrence must be reconciled');
+   const receipt=selected.phase==='closed'||selected.phase==='installing'?selected.handoff:undefined;
    const next=await open(selected.candidate,receipt);
-   persist({...selected,phase:'ready',stateSha256:next.revision.stateSha256});
-   await next.peer.call('activate',[receipt||null]);active=next;phase='active';return next.revision;
+   const actual=await activateConfirmed(selected.candidate,next,receipt);active=next;phase='active';return actual;
   });
  }
  async function prepareInstalledPromotion(){

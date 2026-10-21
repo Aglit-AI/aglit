@@ -33,12 +33,15 @@ const peer=createControllerPeer({endpoint:process,channel,dispatch:async(method:
  if(method==='activate'){
   if(!service||!initialized||activated||closed||args.length!==1)throw Error('Controller activation refused');
   const receipt=args[0];
+  let previousStateSha256:string;
   if(receipt){
    const value=receipt as PipelineControllerHandoff;
    if(value.version!==1||typeof value.drainId!=='string'||!/^[a-f0-9]{64}$/.test(value.stateSha256)||!Number.isFinite(Date.parse(value.closedAt)))throw Error('Exact controller handoff receipt required');
-   await service.resumeControllerAfterHandoff(value);
-  }
-  const revision=await service.getControllerStateRevision();activated=true;service.start();return revision;
+   const resumed=await service.resumeControllerAfterHandoff(value);
+   previousStateSha256=resumed.previousStateSha256;
+  }else previousStateSha256=(await service.getControllerStateRevision()).stateSha256;
+  const revision=await service.getControllerStateRevision();activated=true;service.start();
+  return {...revision,previousStateSha256};
  }
  if(method==='shutdown'){
   if(!closed)throw Error('Unclosed controller cannot exit');
