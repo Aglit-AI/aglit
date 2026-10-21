@@ -8,6 +8,7 @@
 
 const fs = require('fs');
 const { copyNativeBuildInput } = require('./utils/native-build-input-copy.cjs');
+const { prepareWindowsClaude, assertWindowsClaudePair } = require('./utils/windows-claude-package.cjs');
 const path = require('path');
 const https = require('https');
 const { execFileSync, spawnSync } = require('child_process');
@@ -217,6 +218,10 @@ module.exports = async function beforePack(context) {
   const projectRoot = path.join(__dirname, '..', '..', '..');
   const packageNodeModules = path.join(__dirname, '..', 'node_modules');
   const targetArch = normalizeElectronBuilderArch(context.arch) || process.arch;
+  const bundleWindowsClaude = context.electronPlatformName === 'win32' && targetArch === 'x64' && (process.env.AGLIT_BUNDLE_RUNTIME_TOOLS || '').trim() !== '0';
+  if (bundleWindowsClaude) {
+    prepareWindowsClaude({ projectRoot, packageNodeModules });
+  }
   pruneNonTargetProviderVariants({
     packageNodeModules,
     targetPlatform: context.electronPlatformName,
@@ -368,6 +373,10 @@ module.exports = async function beforePack(context) {
     });
   }
   endTimer('copy required runtime packages');
+
+  if (bundleWindowsClaude) {
+    assertWindowsClaudePair(packageNodeModules);
+  }
 
   startTimer('validate critical bundled deps');
   validateCriticalBundledDeps({ packageNodeModules, targetPlatform: context.electronPlatformName, targetArch });

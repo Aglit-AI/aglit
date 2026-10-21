@@ -199,11 +199,14 @@ export async function admitCustomerGuestConsole(req:Request,res:Response,operati
         payload.jsonrpc!=='2.0'||typeof payload.id!=='string'||payload.id.length>256||payload.method!=='tools/call'||
         !payload.params||Object.keys(payload.params).some(key=>!['name','arguments'].includes(key))||
         typeof payload.params.name!=='string'||payload.params.name.length>256||
-        (!managed&&!['p1_task','p1_chat','p1_approvals'].includes(payload.params.name))||
+        (!managed&&!['p1_task','p1_chat','p1_approvals','p1_system'].includes(payload.params.name))||
         !payload.params.arguments||typeof payload.params.arguments!=='object'||Array.isArray(payload.params.arguments))throw Error('Closed native product tool input required');
     if(managed&&!Object.prototype.hasOwnProperty.call(TOOL_SCHEMAS,payload.params.name))
       managedCustomTool={id:payload.params.name,args:payload.params.arguments};
     const toolAction=payload.params.arguments.action;
+    if(!managed&&payload.params.name==='p1_system' &&
+       (toolAction!=='host_vm_control'||!validateGeneratedToolInput(payload.params.name,payload.params.arguments).ok))
+      throw Error('Canonical original host VM action required');
     const scopedResultRead=!!managed&&payload.params.name==='p1_system'&&
       (toolAction==='view_tool_result'||toolAction==='wait');
     const scopedCompletionProof=!!managed&&payload.params.name==='p1_todo'&&toolAction==='mark_done';

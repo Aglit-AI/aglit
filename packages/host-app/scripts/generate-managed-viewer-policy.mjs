@@ -61,6 +61,13 @@ export function customerHostOperation(operationId: string, params: Record<string
   return {method:route.method,path:target};
 }
 
+/** Fixed main-only mailbox route from OpenAPI; it remains excluded from renderer product requests. */
+export function customerHostVmControlOperation(): {method:'POST';path:string} {
+  const route=routes.find(item=>item.operationId==='exchangeCustomerHostVmControl');
+  if(!route||!route.sdkSecured||route.method!=='POST'||route.params.length)throw new Error('Native VM control operation unavailable');
+  return {method:'POST',path:route.expressPath};
+}
+
 /** Canonical matchRoute order/Express matching; remote credentials never enter this bridge. */
 export function managedViewerSdkSecured(method: string, target: string): boolean {
   if (target.startsWith('/remote-access/')) return false;

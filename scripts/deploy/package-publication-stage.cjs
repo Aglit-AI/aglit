@@ -47,10 +47,59 @@ function closed(record) {
     else if (line[0] === 'n') { need(pid !== undefined, 'publication-native-open-incomplete'); const name = line.slice(1); if (pid !== process.pid) need(name !== record.workspace && !name.startsWith(record.workspace + path.sep), 'publication-native-reference-present'); }
   }
 }
+function pendingWindows(root, names, deadline) {
+  const budget = () => need(Date.now() < deadline, 'publication-stage-accounting-budget');
+  const custody = require('./customer-controller-windows-custody.cjs'), originals = [];
+  const rootIdentity = directoryIdentity(stat(root));
+  const capsules = names.map(id => {
+    budget(); need(UUID.test(id), 'publication-stage-unknown-capsule');
+    const file = path.join(root, id); files.canonical(file); const s = stat(file);
+    need(s.isDirectory() && !s.isSymbolicLink(), 'Original package evidence directory required');
+    return { id, file, identity: directoryIdentity(s) };
+  });
+  for (let offset = 0; offset < capsules.length; offset += 256) {
+    budget(); custody.admitWindowsDirectoryBatch(capsules.slice(offset, offset + 256).map(row => row.file), true); budget();
+  }
+  function read(paths, reason) {
+    const contents = [];
+    for (let offset = 0; offset < paths.length; offset += 256) {
+      budget(); const selected = paths.slice(offset, offset + 256);
+      const rows = selected.map(file => {
+        files.canonical(file); let s;
+        try { s = stat(file); } catch (error) { if (error.code === 'ENOENT') throw Error(reason); throw error; }
+        need(s.isFile() && !s.isSymbolicLink() && s.nlink === 1n && s.size > 0n && s.size <= 65536n, 'Private original package receipt required');
+        return { file, identity: identity(s) };
+      });
+      const bytes = custody.heldPrivateWindowsBatch(selected, 65536); budget();
+      need(bytes.length === rows.length, 'publication-stage-unknown-custody');
+      for (const row of rows) need(same(identity(stat(row.file)), row.identity), 'Package evidence changed');
+      originals.push(...rows); contents.push(...bytes);
+    }
+    return contents;
+  }
+  const operations = read(capsules.map(row => path.join(row.file, 'operation.json')), 'publication-stage-unknown-custody');
+  let count = 0, bytes = 0; const cleaned = [];
+  for (const [index, original] of operations.entries()) {
+    budget(); const capsule = capsules[index], r = JSON.parse(original);
+    need(r.kind === 'aglit-package-publication-stage-v1' && r.version === 1 && r.id === capsule.id && Number.isSafeInteger(r.reservedBytes) && r.reservedBytes > 0 && r.reservedBytes <= 3 * LIMIT.asset + 65536 && ['preparing', 'staging', 'sealed', 'publication-pending', 'published', 'cleanup-deferred', 'cleaned', 'attention'].includes(r.state), 'publication-stage-unknown-custody');
+    if (r.state !== 'cleaned') { count++; bytes += r.reservedBytes; }
+    else cleaned.push({ ...capsule, completionSha256: r.completionSha256 });
+  }
+  const completions = read(cleaned.map(row => path.join(row.file, 'completion.json')), 'publication-stage-completion-unavailable');
+  for (const [index, completed] of completions.entries()) {
+    budget(); need(cleaned[index].completionSha256 && files.hash(completed) === cleaned[index].completionSha256, 'publication-stage-completion-unavailable');
+    const receipt = JSON.parse(completed); need(receipt.kind === 'aglit-package-publication-stage-complete-v1' && receipt.id === cleaned[index].id, 'publication-stage-completion-unavailable');
+  }
+  need(same(directoryIdentity(stat(root)), rootIdentity) && same(fs.readdirSync(root).filter(name => name !== '.admission-lock').sort(), names.slice().sort()), 'publication-stage-census-changed');
+  for (const row of capsules) { files.canonical(row.file); need(same(directoryIdentity(stat(row.file)), row.identity), 'publication-stage-census-changed'); }
+  for (const row of originals) need(same(identity(stat(row.file)), row.identity), 'Package evidence changed');
+  budget(); return { count, bytes };
+}
 function pending(root) {
   const deadline = Date.now() + 30000;
   const names = fs.readdirSync(root).filter(name => name !== '.admission-lock');
   need(names.length < LIMIT.capsules, 'publication-stage-capsule-bound'); let count = 0, bytes = 0;
+  if (process.platform === 'win32') return pendingWindows(root, names, deadline);
   for (const id of names) {
     need(Date.now() < deadline, 'publication-stage-accounting-budget');
     need(UUID.test(id), 'publication-stage-unknown-capsule'); const capsule = path.join(root, id); files.directory(capsule, true);

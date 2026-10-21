@@ -41,7 +41,13 @@ function select(config,job,registered,platform){
  if(platform==='win'&&!matches[0].windowsPublisher&&config.allowUnsignedWindows!==true)throw Error('Existing explicit unsigned Windows policy required');
  return matches[0];
 }
-async function admitInputs(producer){
+async function beginInputScope(producer){
+ return require('./package-output-use.cjs').beginOwnedPaths(Object.values(producer.inputs).flatMap(input=>[input.path,path.dirname(input.path)]),'pipeline-host-native-input');
+}
+async function admitInputs(producer,{scope}={}){
+ const owned=!scope;if(owned)scope=await beginInputScope(producer);
+ try{
+ await scope.add(Object.values(producer.inputs).flatMap(input=>[input.path,path.dirname(input.path)]));
  for(const [name,input]of Object.entries(producer.inputs)){
   const before=fs.lstatSync(input.path),maximum=name.endsWith('_ARCHIVE')?32*1024**3:3*1024**2;
   if(!before.isFile()||before.isSymbolicLink()||before.nlink!==1||before.size<1||before.size>maximum||fs.realpathSync(input.path)!==input.path||(process.getuid&&(before.uid!==process.getuid()||(before.mode&0o022))))throw Error('Protected regular public producer input required');
@@ -62,12 +68,17 @@ async function admitInputs(producer){
  if(restore){const value=require('./package-customer-mac.cjs').validate(require('./customer-controller-restore.schema.json'),JSON.parse(read(restore.path,16384)));sibling(restore.path,'customer-restore-image',value.sha256,value.bytes);}
  const vendor=producer.inputs.AGLIT_CUSTOMER_VENDOR_BOOTSTRAP_MANIFEST;
  if(vendor)require('./customer-mac-vendor-bootstrap.cjs').admitCustomerMacVendorBootstrap(vendor.path).close();
+ }finally{if(owned)await scope.close();}
 }
-async function produce({producer,job,source,workspace,run,authorize,log,allowUnsignedWindows=false,dependencyRoot}){
+async function produce({producer,job,source,workspace,run,authorize,log,allowUnsignedWindows=false,dependencyRoot,inputScope}){
  parse(producer);
+ // The runner keeps this borrowed scope through native group closure and
+ // publication of the resulting authoritative reference. Direct callers must
+ // keep their own scope until their equivalent terminal boundary.
+ if(!inputScope||typeof inputScope.add!=='function')throw Error('Original Host input read scope required');
  // The protected runner passes this policy separately; producer metadata cannot opt in.
  if(typeof allowUnsignedWindows!=='boolean'||producer.platform==='win'&&!producer.windowsPublisher&&allowUnsignedWindows!==true)throw Error('Existing explicit unsigned Windows policy required');
- await admitInputs(producer);await authorize();
+ await admitInputs(producer,{scope:inputScope});await authorize();
  const git=args=>require('node:child_process').execFileSync('git',['-C',source,...args],{encoding:'utf8',stdio:['ignore','pipe','ignore'],timeout:30000}).trim();
  if(git(['rev-parse','HEAD'])!==job.sha||git(['status','--porcelain','--untracked-files=no']))throw Error('Clean exact host source required before cache admission');
  if([...new Set([...inputs.mac,...vendorMacInputs,...optionalMacInputs,...inputs.win,'AGLIT_CUSTOMER_GUEST_RELEASE_TRUST'])].some(key=>process.env[key]&&!Object.hasOwn(producer.inputs,key))||Object.hasOwn(process.env,'AGLIT_CUSTOMER_SETUP_SOURCE')&&process.env.AGLIT_CUSTOMER_SETUP_SOURCE!==producer.setupSource)throw Error('Unbound inherited host resource input denied');
@@ -78,7 +89,7 @@ async function produce({producer,job,source,workspace,run,authorize,log,allowUns
  const cache=signed?require('./pipeline-host-cache.cjs'):null;
  const recipeSha256=job.hostProducerAdmission?require('./pipeline-host-producer-admission.cjs').parseReference(job.hostProducerAdmission).recipeSha256:undefined;
  const hostIdentity=cache?await cache.identity({source,producer,recipeSha256,dependencyRoot}):null;
- if(cache){const reused=await cache.load({workspace,identity:hostIdentity,producer,job,source});if(reused){await admitInputs(producer);await authorize();if(git(['rev-parse','HEAD'])!==job.sha||git(['status','--porcelain','--untracked-files=no']))throw Error('Frozen host source changed during cache admission');log(JSON.stringify({hostProducerCache:{jobId:job.id,state:'verified-signed-hit',requestedSourceCommit:job.sha,artifactSourceCommit:reused.receipt.artifactSourceCommit,hostInputSha256:hostIdentity.sha256,finishedAt:Date.now()}}));return reused.binding;}}
+ if(cache){const reused=await cache.load({workspace,identity:hostIdentity,producer,job,source});if(reused){await admitInputs(producer,{scope:inputScope});await authorize();if(git(['rev-parse','HEAD'])!==job.sha||git(['status','--porcelain','--untracked-files=no']))throw Error('Frozen host source changed during cache admission');log(JSON.stringify({hostProducerCache:{jobId:job.id,state:'verified-signed-hit',requestedSourceCommit:job.sha,artifactSourceCommit:reused.receipt.artifactSourceCommit,hostInputSha256:hostIdentity.sha256,finishedAt:Date.now()}}));return reused.binding;}}
  const controller=path.join(source,'packages/host-app/.build/customer-controller-'+job.id),output=path.join(source,'release/customer-'+job.id);
  const managed=producer.buildFlavor==='managed-existing-vm';
  const entrySchema=require(managed?'./managed-controller-entry.schema.json':producer.setupSource?'./customer-controller-entry-v2.schema.json':'./customer-controller-entry.schema.json'),version=JSON.parse(fs.readFileSync(path.join(source,'packages/host-app/package.json'))).version;
@@ -96,7 +107,7 @@ async function produce({producer,job,source,workspace,run,authorize,log,allowUns
   await run(process.execPath,['scripts/deploy/with-heavy-deploy-lease.js','--label','pipeline-host-'+job.id,'--wait-ms','7200000','--',process.execPath,'scripts/dev/low-resource-run.js','--',process.execPath,...args],{cwd:source,env});
  };
  await queued(['packages/host-app/scripts/build.cjs',controller]);
- const compiledAt=Date.now();await admitInputs(producer);
+ const compiledAt=Date.now();await admitInputs(producer,{scope:inputScope});
  const own=createRequire(path.join(source,'packages/host-app/package.json'));
  const builder=own.resolve('electron-builder/cli.js');
  // Parallel Windows packages must not share extraction/signing scratch files.
@@ -119,7 +130,7 @@ async function produce({producer,job,source,workspace,run,authorize,log,allowUns
  if(producer.platform==='mac'){
   await queued(['scripts/deploy/package-customer-mac.cjs','--app',path.join(output,'mac-arm64/Aglit AI.app'),'--output',path.join(workspace.outputs,'customer-mac'),'--version',version,'--source',job.sha,'--identity',producer.publisherIdentity,'--notary-profile',producer.notaryProfile]);
  }
- await admitInputs(producer);await authorize();
+ await admitInputs(producer,{scope:inputScope});await authorize();
  const directory=producer.platform==='mac'?path.join(workspace.outputs,'customer-mac'):output;
  const manifestPath=path.join(directory,producer.platform==='mac'?'customer-installer.json':'customer-installer-windows.json'),bytes=fs.readFileSync(manifestPath),manifest=JSON.parse(bytes);
  if(typeof manifest.fileName!=='string'||path.basename(manifest.fileName)!==manifest.fileName||manifest.sourceCommit!==job.sha)throw Error('Ordinary host producer output differs from job');
@@ -128,4 +139,4 @@ async function produce({producer,job,source,workspace,run,authorize,log,allowUns
  if(cache){await authorize();if((await cache.identity({source,producer,recipeSha256,dependencyRoot})).sha256!==hostIdentity.sha256)throw Error('Host inputs changed during production');return (await cache.store({workspace,identity:hostIdentity,producer,job,binding,source,controller})).binding;}
  return binding;
 }
-module.exports={parse,select,admitInputs,produce};
+module.exports={parse,select,beginInputScope,admitInputs,produce};

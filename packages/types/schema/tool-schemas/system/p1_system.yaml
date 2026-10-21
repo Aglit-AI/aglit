@@ -32,6 +32,7 @@ p1_system:
       - $ref: ./preview_agent.yaml#/$defs/P1SystemPreviewAgentInput
       - $ref: ./get_chat_config.yaml#/$defs/P1SystemGetChatConfigInput
       - $ref: ./update_chat_config.yaml#/$defs/P1SystemUpdateChatConfigInput
+      - $ref: ./host_vm_control.yaml#/$defs/P1SystemHostVmControlInput
       - $ref: ./computer_metrics.yaml#/$defs/P1SystemComputerMetricsInput
       - $ref: ./list_deep_links.yaml#/$defs/P1SystemListDeepLinksInput
       - $ref: ./open_windowed_chats.yaml#/$defs/P1SystemOpenWindowedChatsInput
@@ -75,6 +76,7 @@ p1_system:
         preview_agent: ./preview_agent.yaml#/$defs/P1SystemPreviewAgentInput
         get_chat_config: ./get_chat_config.yaml#/$defs/P1SystemGetChatConfigInput
         update_chat_config: ./update_chat_config.yaml#/$defs/P1SystemUpdateChatConfigInput
+        host_vm_control: ./host_vm_control.yaml#/$defs/P1SystemHostVmControlInput
         computer_metrics: ./computer_metrics.yaml#/$defs/P1SystemComputerMetricsInput
         list_deep_links: ./list_deep_links.yaml#/$defs/P1SystemListDeepLinksInput
         open_windowed_chats: ./open_windowed_chats.yaml#/$defs/P1SystemOpenWindowedChatsInput
@@ -117,6 +119,7 @@ p1_system:
       - $ref: ./preview_agent.yaml#/$defs/P1SystemPreviewAgentOutput
       - $ref: ./get_chat_config.yaml#/$defs/P1SystemGetChatConfigOutput
       - $ref: ./update_chat_config.yaml#/$defs/P1SystemUpdateChatConfigOutput
+      - $ref: ./host_vm_control.yaml#/$defs/P1SystemHostVmControlOutput
       - $ref: ./computer_metrics.yaml#/$defs/P1SystemComputerMetricsOutput
       - $ref: ./list_deep_links.yaml#/$defs/P1SystemListDeepLinksOutput
       - $ref: ./open_windowed_chats.yaml#/$defs/P1SystemOpenWindowedChatsOutput

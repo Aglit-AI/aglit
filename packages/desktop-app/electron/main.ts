@@ -8369,6 +8369,11 @@ async function initializeServices() {
       if (customerHostSession) {
         container.registerInstance('CustomerHostSessionService', customerHostSession.service);
       }
+      const customerHostVmControlRouter = process.env.AGLIT_LOCAL_GUEST === '1'
+        ? (await import('../api/src/routers/customer-host-vm-control-router')).createCustomerHostVmControlRouter({
+            storage: storageManager, chats: sessionService, tasks: container.resolve(TaskService),
+            parseInput: (await import('../../host-setup-shared/src/contracts/customer-host-vm-control')).parseCustomerHostVmControlExchangeInput,
+          }) : undefined;
       const customerGuestSessionRouter = process.env.AGLIT_LOCAL_GUEST === '1'
         ? (await import('../api/src/routers/customer-guest-session-router')).createCustomerGuestSessionRouter({
             storage: storageManager, chats: sessionService, tasks: container.resolve(TaskService),
@@ -8942,6 +8947,8 @@ async function initializeServices() {
       validateAndMountRouter('/agents', agentRouter, 'Agents');
       validateAndMountRouter('/api/agents', agentRouter, 'Agents (API compatibility)');
       validateAndMountRouter('/user/settings', userSettingsRouter, 'User Settings');
+      if (customerHostVmControlRouter)
+        validateAndMountRouter('/', customerHostVmControlRouter, 'Original Host VM Control');
       if (customerGuestSessionRouter)
         validateAndMountRouter('/', customerGuestSessionRouter, 'Customer Guest Session Authority');
       if (customerGuestConfigurationRouter)

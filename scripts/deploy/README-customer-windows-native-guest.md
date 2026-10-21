@@ -27,6 +27,17 @@ miss a required schema. Materializing the exact
 tracked `host-generation.schema.json` restored Electron compilation for
 5.0.13626 at source `285e220`; build and release acceptance remain separate.
 
+Windows x64 producer preparation also admits the pinned Claude optional native
+package before compilation. It reproduces the upstream postinstall placement
+without executing lifecycle scripts or accessing the network: only the exact
+known installer placeholder may be replaced, using a verified fresh file and
+atomic rename. Correct existing native entries are reused; unknown bytes fail.
+Root and same-version Desktop-local copies are checked again before packaging,
+and the actual unpacked pair is verified after packaging. This prevents an
+`--ignore-scripts` dependency refresh from shipping the 500-byte error stub.
+Preserve prior failed installers and ZIPs; this correction requires a normal new
+build and does not relax vendor provenance or prove installation/publication.
+
 Before a normal public Windows Desktop build (including native package CD) or
 either baseline invocation, start a fresh operator process outside active queue
 wrappers and prepare its process-local environment:
@@ -125,14 +136,23 @@ blanket filtering, source modification or consumer relaxation occurs.
 
 Prefer the existing normal Desktop release ZIP when producing a new public Host
 release. Build Desktop normally from the reviewed source with the public fleet
-file and its digest above in the native build environment. The existing command
-is `node scripts/deploy/build-github-package.cjs desktop-app win
---windows-signing-policy unsigned-user-accepted`; Pipeline package CD invokes the
-same producer and records `.deploy-state/desktop-app-package.json`. Publish that
+file and its digest above in the native build environment. Use the existing
+source-bound native PackageCD build input and producer, which records the
+original `.deploy-state/desktop-app-package.json`. Publish that
 actual Desktop release through the authorized stable or canary release flow
 before deriving its Host baseline. An older Desktop package without the public
 fleet resource or containing the empty workspace placeholder needs a normal
 future build. Never patch, copy or repack its unpacked App to manufacture admission.
+
+An original `unsigned-build-only` receipt requires the existing private Desktop
+publication acceptance for the selected channel, as described in
+[Windows local builds and explicit public acceptance](README-customer-windows-unsigned-public.md).
+The baseline producer holds and rechecks that exact acceptance, original receipt
+and three asset tuples through inspection and output. Only that admission supplies
+the effective `unsigned-user-accepted` policy; the original receipt stays unchanged.
+Legacy explicitly accepted original receipts retain their existing behavior.
+Missing, changed or wrong-channel acceptance rejects; canary acceptance does not
+authorize a stable baseline.
 
 Create one protected input matching
 `customer-windows-package-guest-archive-input.schema.json`:

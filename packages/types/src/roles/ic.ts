@@ -34,9 +34,10 @@ export const IC_TOOL_ACTIONS: Record<string, string[]> = {
     'set_chat_title',
     'view_tool_result',
     'computer_metrics',
+    'host_vm_control',
   ],
   p1_todo: ['add', 'mark_done', 'view'],
   p1_agent: ['get_skills', 'update_skills'],
   p1_task: ['list', 'get', 'update', 'continue', 'resume', 'pause_until'],
-  p1_employee: ['list', 'get', 'continue'],
+  p1_employee: ['list', 'get', 'continue', 'restart_vm'],
 };

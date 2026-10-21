@@ -38,14 +38,18 @@ function parse(raw){
  for(const pin of Object.values(value.inputs)){closed(pin,['path','sha256']);if(Object.keys(pin).length!==2||typeof pin.path!=='string'||pin.path.length>4096||!path.isAbsolute(pin.path)||path.resolve(pin.path)!==pin.path||/[\x00-\x1f\x7f]/.test(pin.path)||typeof pin.sha256!=='string'||!/^[a-f0-9]{64}$/.test(pin.sha256))fail();}
  return value;
 }
-async function admit(target){
+async function admit(target,borrowedScope){
  setting(target);if(!applicable(target))return null;
  if(process.platform!=='darwin'||process.arch!=='arm64')fail();
+ const scope=borrowedScope??await require('../../../scripts/deploy/package-output-use.cjs').beginOwnedPaths([target.nativeBuildInput,path.dirname(target.nativeBuildInput)],'host-cd-native-input');
+ let complete=false;
+ try{
  if((fs.lstatSync(target.nativeBuildInput).mode&0o777)!==0o600)fail();
  const raw=bytes(target.nativeBuildInput,65536,1,true),value=parse(raw),identity=digest(raw);
+ await scope.add(Object.values(value.inputs).flatMap(pin=>[pin.path,path.dirname(pin.path)]));
  // Reuse the producer's actual descriptor AND sibling resource hashes. No
  // producer job, device ID or metadata claim is used as release authority.
- await require('../../../scripts/deploy/pipeline-host-producer.cjs').admitInputs({inputs:value.inputs});
+ await require('../../../scripts/deploy/pipeline-host-producer.cjs').admitInputs({inputs:value.inputs},{scope});
  const baselineFile=value.inputs.AGLIT_CUSTOMER_GUEST_BASELINE_MANIFEST.path;
  const baseline=JSON.parse(bytes(baselineFile,16384));
  require('../../../scripts/deploy/package-customer-mac.cjs').validate(require('../../../scripts/deploy/customer-guest-archive.schema.json'),baseline);
@@ -55,7 +59,9 @@ async function admit(target){
  const archive=value.inputs.AGLIT_CUSTOMER_MAC_GUEST_ARCHIVE;
  if(archive&&(baseline.bytes>2*1024**3||archive.sha256!==baseline.sha256||fs.lstatSync(archive.path).size!==baseline.bytes))fail();
  if(!bytes(target.nativeBuildInput,65536,1,true).equals(raw))fail();
- return{identity,environment:Object.fromEntries([...Object.entries(value.inputs).map(([key,pin])=>[key,pin.path]),...(value.setupSource?[['AGLIT_CUSTOMER_SETUP_SOURCE',value.setupSource]]:[]),['APPLE_NOTARY_PROFILE',value.notaryProfile],['CSC_NAME','Aglit AI, Inc. (8DVJD3J343)']]),async verify(){const current=await admit(target);if(current.identity!==identity)fail();}};
+ complete=true;
+ return{identity,environment:Object.fromEntries([...Object.entries(value.inputs).map(([key,pin])=>[key,pin.path]),...(value.setupSource?[['AGLIT_CUSTOMER_SETUP_SOURCE',value.setupSource]]:[]),['APPLE_NOTARY_PROFILE',value.notaryProfile],['CSC_NAME','Aglit AI, Inc. (8DVJD3J343)']]),async verify(){const current=await admit(target,scope);if(current.identity!==identity)fail();},close(){return scope.close();}};
+ }finally{if(!complete&&!borrowedScope)await scope.close();}
 }
 function buildEnvironment(base,admission){
  const env={...base};for(const key of Object.keys(env))if(key.startsWith('AGLIT_CUSTOMER_')||['APPLE_NOTARY_PROFILE','CSC_NAME','CSC_LINK','CSC_KEY_PASSWORD','CSC_INSTALLER_LINK','CSC_INSTALLER_KEY_PASSWORD','WIN_CSC_LINK','WIN_CSC_KEY_PASSWORD','NODE_OPTIONS','NODE_PATH'].includes(key))delete env[key];

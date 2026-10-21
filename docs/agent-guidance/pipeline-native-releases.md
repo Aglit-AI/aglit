@@ -137,7 +137,7 @@ installed native manager; verify real file link counts rather than config intent
 
 Guest desktop continuous deployment uses the existing desktop transition policies.
 Enabling automatic Staging delivery admits an exact current-master managed-shell
-native build through the canonical Mac GitHub workflow. Production automatic
+native build through the canonical Mac Pipeline. Production automatic
 delivery promotes that same sealed platform candidate after every original
 Staging device has passed its deployment-bound post-install sanity and native
 feature acceptance. Cleanup, source/signature admission, native approvals, manual

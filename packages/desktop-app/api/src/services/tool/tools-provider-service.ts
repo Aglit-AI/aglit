@@ -1,5 +1,5 @@
 import { isCustomerVmOnlyHost } from '../../middleware/customer-vm-host-boundary';
-import { CallToolResult, getToolSchema } from '@aglit-ai/types';
+import { CallToolResult, getToolSchema, isRetiredCustomTool, isRetiredWebsiteTool } from '@aglit-ai/types';
 import {
   withTaskLifecycleActor,
   resolveTaskLifecycleActor,
@@ -546,6 +546,27 @@ export class ToolsProviderService {
     args: Record<string, any>,
     context?: ToolExecutionContext
   ): Promise<CallToolResult> {
+    // Reject retired installed tools before provider resolution, message consumption or interceptors.
+    let retiredToolId: string | null = isRetiredCustomTool(toolId) ? toolId : null;
+    if (!retiredToolId && toolId === 'p1_custom' && typeof args?.x_aglit_tool_name === 'string') {
+      let target = args.x_aglit_tool_name;
+      if (isRetiredCustomTool(target)) retiredToolId = target;
+      else {
+        // Match local invocation aliases before any outer custom-tool interceptor runs.
+        try {
+          let parsed: ReturnType<typeof parseToolId> | undefined;
+          try { parsed = parseToolId(target); } catch { /* Bare names use local normalization. */ }
+          if (parsed?.prefix !== 'custom') {
+            const [provider, name] = target.includes(':') ? target.split(':', 2) : ['custom', target];
+            if (normalizeProviderId(provider) === 'custom') target = buildToolId('custom', normalizeToolName(name));
+          }
+          if (isRetiredCustomTool(target)) retiredToolId = target;
+        } catch { /* Invalid aliases continue through ordinary input validation. */ }
+      }
+    }
+    if (retiredToolId) return { isError: true, content: [{ type: 'text', text: isRetiredWebsiteTool(retiredToolId)
+      ? 'This website wrapper is retired. Use p1_codex_browser for website interaction.'
+      : 'This legacy VM tool is retired. Use the Host app controls or p1_system host_vm_control.' }] };
     this.ensureDependencyInjection();
     if (getToolSchema(toolId)?.isRetired) {
       return { isError: true, content: [{ type: 'text', text: `Tool ${toolId} is retired. Use p1_codex_browser for Chrome or p1_codex_computer for native apps.` }] };

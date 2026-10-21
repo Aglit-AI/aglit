@@ -488,6 +488,14 @@ export class CustomerWindowsGuestCustody {
     return { values: actual.values, limits: { ...customerVmResourceLimits(os.cpus().length, os.totalmem()), memoryMinMiB: 4096 }, stopped: actual.state === 'poweroff',
       editable: !this.busy && actual.state === 'poweroff' && (!journal || journal.state === 'settled'), revision: journal?.revision ?? 0 };
   }
+  /** Lifecycle presentation preserves saved/paused distinctions; resource editing still requires poweroff. */
+  async readControlState(): Promise<'running' | 'stopped' | 'unavailable'> {
+    const record = await this.ownerRecord();
+    const actual = await this.resourceSnapshot(record), journal = await this.resourceJournal(record);
+    if (journal && (journal.state !== 'settled' || journal.identitySha256 !== actual.identitySha256 ||
+        JSON.stringify(journal.actualValues) !== JSON.stringify(actual.values))) throw Error('Original resource revision changed');
+    return actual.state === 'running' ? 'running' : ['poweroff', 'saved'].includes(actual.state) ? 'stopped' : 'unavailable';
+  }
   /** Main-only update admission; never changes VM state, files or resource journals. */
   async readUpdatePreservation() {
     if (this.busy) throw new Error('Finish the current VM operation before updating');

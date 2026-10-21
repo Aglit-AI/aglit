@@ -11,7 +11,7 @@ Usage:
 
 One-time bootstrap for managed macOS Tart guests. This applies VM sizing,
 starts each guest, expands the guest APFS container, installs guest keep-awake
-policy, and installs a baseline Aglit app for future fast deltas.
+policy and the BlackHole microphone cable, and installs a baseline Aglit app.
 
 Options:
   --host-id <magic-dns-name>      Tailscale MagicDNS host name resolved via the shared registry
@@ -374,6 +374,8 @@ remote_env_cmd="$(
 )"
 remote_env_cmd="HOST_BOOTSTRAP_MODEL_GATEWAY_URL=$(shell_quote "$MODEL_GATEWAY_URL") $remote_env_cmd"
 remote_env_cmd="HOST_BOOTSTRAP_KEYCHAIN_SETUP_SCRIPT_PATH=$(shell_quote "$KEYCHAIN_SETUP_SCRIPT_REMOTE") $remote_env_cmd"
+BLACKHOLE_SETUP_B64="$(node -e 'process.stdout.write(Buffer.from(require(process.argv[1]).blackHoleGuestInstallCommand("automatic"), "utf8").toString("base64"))' "$ROOT_DIR/packages/host-setup-shared/src/contracts/guest-blackhole-installer.cjs")"
+remote_env_cmd="HOST_BOOTSTRAP_BLACKHOLE_SETUP_B64=$(shell_quote "$BLACKHOLE_SETUP_B64") $remote_env_cmd"
 
 ssh "${SSH_TRANSPORT_ARGS[@]}" "$TAILSCALE_HOST" "$remote_env_cmd" <<'PY'
 import base64
@@ -402,6 +404,7 @@ codex_proxy_only = os.environ.get('HOST_BOOTSTRAP_CODEX_PROXY_ONLY') == '1'
 model_gateway_url = os.environ['HOST_BOOTSTRAP_MODEL_GATEWAY_URL']
 chrome_enrollment_only = os.environ.get('HOST_BOOTSTRAP_CHROME_ENROLLMENT_ONLY') == '1'
 chrome_enrollment_token_path = os.environ.get('HOST_BOOTSTRAP_CHROME_ENROLLMENT_TOKEN_PATH', '')
+blackhole_setup_source = base64.b64decode(os.environ['HOST_BOOTSTRAP_BLACKHOLE_SETUP_B64']).decode('utf-8')
 tart_run_extra_args = shlex.split(os.environ.get('AGLIT_TART_RUN_EXTRA_ARGS', '').strip())
 
 if not guest_targets:
@@ -617,6 +620,24 @@ def ensure_guest_chrome(vm_name):
         run(['rsync', '-aE', '-e', ssh_transport, app, f'admin@{ip}:/Applications/'], timeout=300)
     tart_shell(vm_name, 'codesign --verify --deep --strict ' + shlex.quote(app), timeout=60)
     print(f'  Google Chrome installed and signed for {vm_name}')
+
+def ensure_guest_blackhole(vm_name):
+    # Execute only through the already selected guest transport, never on this
+    # bootstrap controller or the physical Tart host. The program also rejects
+    # non-virtual macOS before creating files or invoking an installer.
+    result = tart_shell_input(vm_name, '/bin/sh -s', input_text=blackhole_setup_source, timeout=180)
+    receipt = json.loads(result.stdout.decode('utf-8'))
+    if (not isinstance(receipt, dict)
+            or set(receipt) != {'state', 'version', 'installedByBootstrap', 'restartRequired'}
+            or receipt.get('state') != 'installed'
+            or not isinstance(receipt.get('version'), str)
+            or not re.fullmatch(r'[0-9.]{1,128}', receipt['version'])
+            or not isinstance(receipt.get('installedByBootstrap'), bool)
+            or not isinstance(receipt.get('restartRequired'), bool)):
+        raise RuntimeError('Invalid guest microphone cable setup receipt')
+    print(f'  BlackHole 2ch {receipt["version"]} verified inside {vm_name}')
+    if receipt['restartRequired']:
+        print('  Save guest work and restart it during setup before validating microphone forwarding.')
 
 def ensure_guest_github_cli(vm_name):
     # Use host Python for verified downloads: a fresh guest may not have CLT Python.
@@ -1835,6 +1856,7 @@ for target in guest_targets:
     ensure_vm_running(vm_name)
     ensure_guest_chrome(vm_name)
     ensure_guest_github_cli(vm_name)
+    ensure_guest_blackhole(vm_name)
     if target.get('sourceAccess') == 'demo-only':
         audit_script = target.get('demoIsolationScriptBase64')
         if not audit_script:

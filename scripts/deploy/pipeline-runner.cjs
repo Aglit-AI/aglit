@@ -589,7 +589,7 @@ async function execute(job,supervision=null){
   }finally{heartbeatPending=false;}
  },15000);
  const leaseDeadline=supervision?null:setInterval(()=>{if(Date.now()-lastConfirmedLease>=60000){lostLease=true;stop();}},5000);
- const results=[],maintenance=[];let useMarker,hostControllerReceipts=[];
+ const results=[],maintenance=[];let useMarker,hostControllerReceipts=[],hostInputScope,hostInputPublicationRecorded=false;
  const authorize=async()=>{if(diskPressure)throw diskPressure;if(lostLease||stopping)throw Error('Runner lease lost');return await api({action:'authorize',jobId:job.id,lease:job.lease});};
  try{
   if(['build','resource-release','canary','promote'].includes(job.action)&&!job.listenerUpdateOnly){diskWatchActive=true;if(!supervision?.managesCapacity)closeDiskGuard=diskBudget.watch(config,error=>{diskPressure=error;logger.error(error.message);stop();});}
@@ -712,7 +712,8 @@ async function execute(job,supervision=null){
     const producer=require('./pipeline-host-producer.cjs');
     const admission=recipeJob?require('./pipeline-host-producer-admission.cjs'):null;
     const selected=admission?admission.materialize({config,job,registered,platform:buildPlatform}):producer.select(config,job,registered,buildPlatform);
-    await producer.admitInputs(selected);await authorize();
+    hostInputScope=await producer.beginInputScope(selected);
+    await producer.admitInputs(selected,{scope:hostInputScope});await authorize();
     const workspace=buildWorkspace(config,job.id);fs.mkdirSync(workspace.root,{recursive:true,mode:0o700});
     fs.writeFileSync(workspace.manifest,JSON.stringify({version:2,jobId:job.id,source:job.sha,state:'preparing',buildMode:'host-controller',outputs:workspace.outputs,createdAt:Date.now(),ownerPid:process.pid,children:[],finished:false})+'\n',{flag:'wx',mode:0o600});
     activeBuild=workspace;
@@ -728,7 +729,7 @@ async function execute(job,supervision=null){
      await run('git',['merge-base','--is-ancestor',job.sha,'FETCH_HEAD'],{cwd:source,capture:true});
     }
     await installDependencies({lane:pipelineLane,job,run,authorize,stopped:()=>stopping||lostLease,log:value=>logger.log(value)});
-    binding=host.parseHostControllerUpdate({...await producer.produce({producer:selected,job,source,workspace,run,authorize,log:value=>logger.log(value),allowUnsignedWindows:config.allowUnsignedWindows===true,dependencyRoot:config.runnerDependencyRoot||config.repo}),...(admission?{hostProducerAdmission:job.hostProducerAdmission}:{})});
+    binding=host.parseHostControllerUpdate({...await producer.produce({producer:selected,job,source,workspace,run,authorize,log:value=>logger.log(value),allowUnsignedWindows:config.allowUnsignedWindows===true,dependencyRoot:config.runnerDependencyRoot||config.repo,inputScope:hostInputScope}),...(admission?{hostProducerAdmission:job.hostProducerAdmission}:{})});
    }else{
     await require('./pipeline-host-artifact-import.cjs').importHostControllerRelease({config,job,registered,run,authorize});
     binding=host.selectHostControllerUpdate(config,job,registered,config.stateDirectory);
@@ -931,11 +932,15 @@ async function execute(job,supervision=null){
     catch{finalized.hostOutputRetentionFailure='generated-output-custody-unconfirmed';}
    }
    saveManifest(workspace,finalized);
+   if(hostBuild)hostInputPublicationRecorded=true;
    if(hostBuild){const finished=JSON.parse(fs.readFileSync(workspace.manifest,'utf8'));finishedHostManifest=finished.jobId===job.id&&finished.source===job.sha&&finished.ownerPid===process.pid&&finished.state==='failed'&&finished.finished===true&&Array.isArray(finished.children)&&finished.children.length===0;}
    // Keep retention out of the listener's event loop after the job lease ends.
    try{await run(process.execPath,[path.join(__dirname,'pipeline-artifact-retention.cjs'),configPath],{allowStopping:true,timeout:120000});}catch{logger.error('Artifact retention deferred; next startup/admission retries it');}
   }
   }catch{logger.error('Artifact finalization deferred; preserve unknown owners');}
+  if(hostInputScope&&hostSettled&&hostNativeCustody?.uncertain===false&&hostNativeCustody.closures.size===0&&hostInputPublicationRecorded){
+   try{await hostInputScope.close();}catch{logger.error('Host input reader terminal evidence deferred; original inputs preserved');}
+  }
   // Failed host compilation is terminal only after authenticated backend failure,
   // native ChildProcess close and the original finished manifest all agree.
   // Resource publication, uncertain work and lost leases never use this path.

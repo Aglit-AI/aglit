@@ -96,7 +96,10 @@ export async function handoffHostGeneration(deps:{app:App;profile:string;resourc
   const pending=path.join(deps.profile,'host-generation-pending.json');
   if(fs.existsSync(pending))throw hostGenerationDenied();
   const targetReceipt=await admitGeneration(deps.profile,deps.sourceCommit,deps.receiptSha256,deps.resourcesSha256);
-  if(targetReceipt.hostUpdateProtocol!==(deps.mode==='vendor-customer'?'warm-generation-v2':'warm-generation-v1'))throw hostGenerationDenied();
+  // Adopted guests keep their existing v1 authority handoff even when the
+  // admitted Mac app also supports the vendor-only native v2 transfer.
+  const adoptedMacV2=deps.mode==='adopted'&&process.platform==='darwin'&&targetReceipt.platform==='mac'&&targetReceipt.hostUpdateProtocol==='warm-generation-v2';
+  if(targetReceipt.hostUpdateProtocol!==(deps.mode==='vendor-customer'?'warm-generation-v2':'warm-generation-v1')&&!adoptedMacV2)throw hostGenerationDenied();
   const ticket=parseHostGenerationTicket({kind:deps.mode==='vendor-customer'?'aglit-host-generation-ticket-v2':'aglit-host-generation-ticket-v1',mode:deps.mode,requestId:randomUUID(),capability:randomBytes(32).toString('hex'),sourceCommit:deps.sourceCommit,version:deps.version,receiptSha256:deps.receiptSha256,resourcesSha256:deps.resourcesSha256,previousSource,previousPid:process.pid,previousBirth:await generationProcess(process.pid,previousExecutable),identitySha256:await deps.identity(),...await deps.account()});
   record(pending,ticket);
   await deps.prepareNative?.(ticket);

@@ -25,8 +25,10 @@ const vendorBootstrapSources = ['scripts/vm/mac/customer-vendor-bootstrap-native
 // UI/browser changes do not restart a controller. Its executable source,
 // parser, manifests and native/source-preparation policy do.
 const closure = ['packages/pipeline-app/scripts', 'packages/pipeline-app/src/package-cd-report.cjs', 'packages/pipeline-app/src/package-cd-report.d.cts',
+  'packages/pipeline-app/src/pipeline-retention-inputs.cjs',
   'packages/pipeline-app/package.json', 'scripts/deploy', 'scripts/dev', 'scripts/install', 'package.json', 'pnpm-lock.yaml', 'pnpm-workspace.yaml', '.npmrc', '.nvmrc', ...manifests, ...vendorBootstrapSources];
 const materialize = ['packages/pipeline-app/scripts', 'packages/pipeline-app/src/package-cd-report.cjs', 'packages/pipeline-app/src/package-cd-report.d.cts',
+  'packages/pipeline-app/src/pipeline-retention-inputs.cjs',
   'packages/pipeline-app/package.json', 'scripts/deploy', 'scripts/dev', 'scripts/install', ...manifests, ...vendorBootstrapSources];
 const preparationSteps = new Set(['request-binding','native-lease','git-fetch','integrated-source','source-worktree','source-lock','source-readback']);
 const capacityReasons = new Set(['low-space','guest-reserve','inventory','configuration','stale-frame','future-frame','malformed-frame','disk-identity','trust-pin','ssh-error','ssh-exit','ssh-stderr','route-unavailable']);
@@ -152,8 +154,14 @@ function ancestor(repo, previous, next) {
 // Read-only compatibility for generations prepared by the exact expanded-profile
 // controller. New preparation still writes only closureHash()'s current profile.
 function historicalGenerationClosure(repo, record) {
-  if (git(repo.directory, ['rev-parse', record.sourceCommit + ':packages/pipeline-app/scripts/package-cd-controller.cjs']) !== '9c857e5975e718a1dc961f1778c741b37fb948f4') return false;
-  return digest(git(repo.directory, ['ls-tree', '-r', '--full-tree', record.sourceCommit, '--', ...closure,
+  const controllerBlob = git(repo.directory, ['rev-parse', record.sourceCommit + ':packages/pipeline-app/scripts/package-cd-controller.cjs']);
+  // The original profile omitted the shared local queue reader. Accept only
+  // its exact controller bytes and original digest while draining that owner.
+  const previousClosure = closure.filter(name => name !== 'packages/pipeline-app/src/pipeline-retention-inputs.cjs');
+  if (controllerBlob === '77286dcc1b05c5896aaad8be9fa556ba38513345' &&
+      digest(git(repo.directory, ['ls-tree', '-r', '--full-tree', record.sourceCommit, '--', ...previousClosure])) === record.closureSha256) return true;
+  if (controllerBlob !== '9c857e5975e718a1dc961f1778c741b37fb948f4') return false;
+  return digest(git(repo.directory, ['ls-tree', '-r', '--full-tree', record.sourceCommit, '--', ...previousClosure,
     'packages/pipeline-app/src/package-publication.cjs', 'packages/pipeline-app/src/package-publication.d.cts',
     'packages/pipeline-app/src/package-publication.schema.json'])) === record.closureSha256;
 }
@@ -347,7 +355,7 @@ async function runController(options) {
       const secret = randomBytes(32).toString('hex'), record = { ...selected, configPath, configSha256: binding.configSha256,
         launcherPid: process.pid, launcherBirth, node: process.execPath, secretSha256: digest(secret) };
       exclusive(activeFile, record);
-      let child, completed = false, drain = false, code;
+      let child, completed = false, drain = false, updatePending = false, code;
       try {
         child = spawn(process.execPath, [path.join(selected.directory, 'packages/pipeline-app/scripts/package-cd.cjs'), '--config', configPath, '--controller-generation', selected.id],
           { cwd: selected.directory, stdio: 'inherit', shell: false, env: { ...process.env, [invocationEnv]: secret } });
@@ -362,14 +370,19 @@ async function runController(options) {
           let timer;
           try { await Promise.race([closed, new Promise(resolve => { timer = setTimeout(resolve, Math.min(config.intervalSeconds, 60) * 1000); })]); }
           finally { clearTimeout(timer); }
-          if (completed || drain) continue;
+          if (completed || drain || updatePending) continue;
           try {
             const newest = await master(repo);
             if (newest !== selected.sourceCommit) {
-              // No lazy fetch and no reuse of a child's global owner. Missing
-              // objects defer the comparison until this finite pass drains.
+              // Keep the current immutable dispatcher admitting independent
+              // package lanes. A source upgrade is not an operator stop: the
+              // finite pass closes naturally once its package queues settle.
+              // Missing objects defer comparison until that normal closure.
               ancestor(repo, selected.sourceCommit, newest);
-              if (closureHash(repo, newest) !== selected.closureSha256) drainChild();
+              if (closureHash(repo, newest) !== selected.closureSha256 && !updatePending) {
+                updatePending = true;
+                console.log('Package CD controller update pending; independent package lanes continue.');
+              }
             }
           } catch { /* Preserve this selected generation on transport/object failure. */ }
         }
@@ -383,7 +396,7 @@ async function runController(options) {
           fs.unlinkSync(activeFile);
         } finally { singleton.close(); }
       } catch { throw Error('Controller custody remains unresolved; no replacement started'); }
-      if (stopped() || !drain) return { exitCode: code };
+      if (stopped() || !updatePending) return { exitCode: code };
       // Only a positively closed old controller can admit another generation.
     } while (true);
   } catch (error) {
