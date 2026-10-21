@@ -31,7 +31,7 @@ export function createNativePipelineExecutionAdapter(options: {
     return getDevicePipelineRuntime().getNativeBinding(pipelineId, platform);
   });
   const storage = () => container.resolve<FileStorageManager>('StorageManager');
-  async function request(binding: NativePipelineBinding, operation: 'admissions' | 'receipts' | 'logs', body: unknown) {
+  async function request(binding: NativePipelineBinding, operation: 'admissions' | 'receipts' | 'logs', body: unknown): Promise<Record<string, unknown>> {
     const store = storage(), sourceDeviceId = getLocalSessionDeviceId();
     const scope = await resolveWorkspaceScope(store, {});
     if (scope.workspaceId !== binding.workspaceId || binding.sourceDeviceId !== sourceDeviceId ||
