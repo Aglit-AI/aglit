@@ -237,6 +237,36 @@ export function pipelineBrowser(pageRoutes: PipelinePageRoute[], management: typ
     if (openLogs.has(key) && !selected.attempted) queueMicrotask(() => { if (panel.isConnected) void load(); });
     return panel;
   }
+  const nativeRequests = new Set<string>();
+  async function changeDevicePipeline(view: Queue, name: string, body: unknown, parameters: Record<string,string> = {}) {
+    const key = view.definition.id;
+    if (nativeRequests.has(key)) return;
+    nativeRequests.add(key); render();
+    try {
+      await api(name, body, '', { pipelineId:key, ...parameters });
+      message.textContent = 'Pipeline change saved.';
+    } catch (error) { message.textContent = error instanceof Error ? error.message : 'Pipeline change could not be confirmed. Refresh before retrying.'; }
+    finally { nativeRequests.delete(key); await refresh(); render(); }
+  }
+  function renderDeviceControls(view: Queue) {
+    const controls = element('section', undefined, 'pipeline-controls'), management = view.management!;
+    const disabled = !management.canManage || !fresh(view) || needsSignIn || nativeRequests.has(view.definition.id);
+    const build = actionButton('New build', () => changeDevicePipeline(view, 'deviceRun', {
+      requestId:crypto.randomUUID(), sourceCommit:management.sourceCommit,
+      expectedRunId:management.activeRunId || management.lastRunId || null,
+    }));
+    build.disabled = disabled || Boolean(management.pendingSourceCommit) || Boolean(view.configurationError) || view.run?.status === 'running';
+    append(controls, build);
+    const settings = element('details'); append(settings, element('summary', 'Progression settings'));
+    for (const step of view.definition.steps) {
+      const enabled = management.gates[step.id] !== false, row = element('div', undefined, 'workflow-row');
+      const toggle = actionButton(enabled ? 'Pause' : 'Enable', () => changeDevicePipeline(view, 'deviceGate',
+        { enabled:!enabled, expectedRevision:management.revision }, { commandId:step.id }));
+      toggle.disabled = disabled; toggle.setAttribute('aria-label', (enabled ? 'Pause ' : 'Enable ') + stepName(step));
+      append(row, element('span', stepName(step)), toggle); append(settings, row);
+    }
+    append(controls, settings); return controls;
+  }
   const openSteps = new Set<string>();
   function renderStep(view: Queue, step: Step, compact = false, name = stepName(step)) {
     const attempt = latestAttempt(view, step.id), current = fresh(view);
@@ -246,6 +276,13 @@ export function pipelineBrowser(pageRoutes: PipelinePageRoute[], management: typ
     const text = compact ? outcome : (step.agent ? 'Agent: ' + step.agent : 'Script: ' + step.script) + (attempt ? ' · Attempt ' + attempt.attempt + (step.agent ? '' : ' · ' + (attempt.exitCode === null ? 'Exit not recorded' : 'Exit ' + attempt.exitCode)) : ' · Step attempts have not been reported.');
     const card = stageCard(name, status, text, current && attempt?.status === 'running');
     append(card, renderTargetMetadata(view, step.id));
+    if (view.management?.canManage && view.run && !view.run.historicalOnly && attempt && !attempt.historicalOnly &&
+        attempt.closureConfirmed === true && ['blocked','unknown'].includes(attempt.status)) {
+      const retry = actionButton('Retry ' + ('agent' in step ? 'workflow' : 'step'), () => changeDevicePipeline(view, 'deviceRetry',
+        { attemptId:attempt.id }, { runId:view.run!.id, commandId:step.id }));
+      retry.disabled = !fresh(view) || needsSignIn || nativeRequests.has(view.definition.id);
+      append(card, retry);
+    }
     if (attempt) append(card, renderLogs(attempt, view.runnerId)); else if (!compact) append(card, element('small', 'Logs are unavailable until a command attempt is recorded.', 'muted'));
     const earlier = view.attempts.filter(value => value.runId === view.run?.id && value.stepId === step.id && value.id !== attempt?.id).sort((a, b) => b.attempt - a.attempt);
     if (earlier.length) {
@@ -269,7 +306,7 @@ export function pipelineBrowser(pageRoutes: PipelinePageRoute[], management: typ
   function renderHostedPipeline(view: Queue) {
     const stages = element('section', undefined, 'stages');
     const target = view.target ? { ...view.target, owner: view } : undefined;
-    const commit = view.run?.sourceCommit || view.target?.sourceCommit;
+    const commit = view.run?.sourceCommit || view.target?.sourceCommit || view.definition.config?.sourceCommit;
     const source = stageCard('Source', fresh(view) && commit ? 'Ready' : 'Unknown', short(commit));
     append(source, renderTargetMetadata(view, 'source')); append(stages, source);
     for (const stage of stageCommands(view.definition.steps, view.definition.stages)) {
@@ -319,7 +356,7 @@ export function pipelineBrowser(pageRoutes: PipelinePageRoute[], management: typ
 
     const target = view.target ? { ...view.target, owner: view } : undefined, lane = element('section', undefined, 'platform-lane');
     lane.setAttribute('aria-label', view.definition.name + ' pipeline'); append(lane, element('h2', view.definition.name, 'platform-name'));
-    append(lane, element('small', 'Source ' + short(view.run?.sourceCommit || view.target?.sourceCommit), 'muted'));
+    append(lane, element('small', 'Source ' + short(view.run?.sourceCommit || view.target?.sourceCommit || view.definition.config?.sourceCommit), 'muted'));
     append(lane, renderTargetMetadata(view, 'source'));
     if (view.attemptsTruncated) append(lane, element('small', 'Older command attempts are unavailable in this bounded run record.', 'muted'));
     if (reportCurrent(view) && !view.available) append(lane, element('p', 'This pipeline is not configured on the original runner.', 'muted'));
@@ -566,11 +603,13 @@ export function pipelineBrowser(pageRoutes: PipelinePageRoute[], management: typ
     for (const view of views) {
       const name = view.definition.name;
       if (!reportCurrent(view)) { blockers.push(name + ': current run progress is unknown.'); continue; }
+      if (view.configurationError) { setup = true; blockers.push(name + ': ' + view.configurationError); continue; }
       if (!view.available) { setup = true; blockers.push(name + ': pipeline configuration is missing on the original runner.'); continue; }
       if (!view.definition.steps.length) { setup = true; blockers.push(name + ': step configuration is unavailable.'); }
       if (view.status === 'blocked' || view.definition.steps.some(step => attemptStatus(latestAttempt(view, step.id)) === 'Blocked')) { failed = true; blockers.push(name + ': a command is blocked.'); }
       if (view.status === 'unknown') blockers.push(name + ': current run progress is unknown.');
       if (!view.run) blockers.push(name + ': native run identity has not been reported.');
+      if (view.management) for (const step of view.definition.steps) if (view.management.gates[step.id] === false) blockers.push(name + ': ' + stepName(step) + ' progression is disabled.');
       for (const step of view.controlMode === 'configuration' ? [] : view.definition.steps) {
         const gate = view.gates.find(value => value.targetId === view.targetId && value.stage === step.id);
         if (!gate?.available || !gate.value) blockers.push(name + ': ' + (step.name || step.id) + ' progression is unavailable.');
@@ -596,12 +635,13 @@ export function pipelineBrowser(pageRoutes: PipelinePageRoute[], management: typ
     if (selected.name === 'public-api' && views.length === 1) append(detail, renderHostedPipeline(views[0]));
     else {
       const flow = element('section', undefined, views.length > 1 ? 'platform-flow' : 'release-workflow');
-      const commits = [...new Set(views.map(view => view.run?.sourceCommit || view.target?.sourceCommit).filter(Boolean))];
-      append(flow, stageCard('Source', views.length && views.every(view => fresh(view) && (view.run?.sourceCommit || view.target?.sourceCommit)) ? 'Ready' : 'Unknown', commits.length === 1 ? short(commits[0]) : 'Source identities are reported separately for each pipeline.'));
+      const commits = [...new Set(views.map(view => view.run?.sourceCommit || view.target?.sourceCommit || view.definition.config?.sourceCommit).filter(Boolean))];
+      append(flow, stageCard('Source', views.length && views.every(view => fresh(view) && (view.run?.sourceCommit || view.target?.sourceCommit || view.definition.config?.sourceCommit)) ? 'Ready' : 'Unknown', commits.length === 1 ? short(commits[0]) : 'Source identities are reported separately for each pipeline.'));
       const branches = element('div', undefined, views.length > 1 ? 'platform-branches' : 'release-workflow');
       for (const view of views) { append(detail, element('p', view.definition.name + ' · ' + (view.reportedAt ? (fresh(view) ? 'Reported ' : 'Last reported · current progress unknown · ') + date(view.reportedAt) : 'Current run status has not been reported.'), 'muted')); append(branches, renderSteps(view)); }
       append(flow, branches); append(detail, flow);
     }
+    for (const view of views) if (view.management) append(detail, renderDeviceControls(view));
     for (const target of targets) { const recovery = renderRecovery(target); if (recovery) append(detail, recovery); const build = renderNewBuild(target); if (build) append(detail, build); }
     const history = element('details', undefined, 'pipeline-history'); history.open = openHistoryPages.has(selected.name);
     history.ontoggle = () => { if (history.open) openHistoryPages.add(selected.name); else openHistoryPages.delete(selected.name); };

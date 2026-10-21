@@ -6,7 +6,7 @@ export type PipelineNode = {key:string;branch:string;stageId:string;command?:str
 export type DevicePipelineRepository = {id:string;repositoryUrl:string;branch:string;name:string;createdAt:string;updatedAt:string;sourceCommit?:string;pipelineIds:string[];configurationErrors:{configPath:string;message:string}[];lastError?:string;admissionHold?:string};
 export type PipelineConfiguration = {version:1;name:string;description?:string;cache:{directory:string};inputs?:string[];stages:unknown[]};
 export type PipelineTargetMetadata={stageId:string;label:string;text:string;url?:string};
-export type DevicePipeline = {targetMetadata:PipelineTargetMetadata[];id:string;repositoryId:string;repositoryUrl:string;branch:string;name:string;packageName:string;packagePath:string;configPath:string;sourceCommit:string;configRevision:string;config:PipelineConfiguration;status:string;updatedAt:string;activeRunId?:string;lastRunId?:string;currentRun?:DevicePipelineRun;currentRunUnavailable?:boolean;pendingSourceCommit?:string;gates:Record<string,boolean>;configurationError?:string;lastError?:string;waitReason?:string};
+export type DevicePipeline = {targetMetadata:PipelineTargetMetadata[];id:string;repositoryId:string;repositoryUrl:string;branch:string;name:string;packageName:string;packagePath:string;configPath:string;sourceCommit:string;configRevision:string;config:PipelineConfiguration;status:string;updatedAt:string;activeRunId?:string;lastRunId?:string;currentRun?:DevicePipelineRun;currentRunUnavailable?:boolean;pendingSourceCommit?:string;gates:Record<string,boolean>;gateRevision?:number;lastRequestId?:string;configurationError?:string;lastError?:string;waitReason?:string};
 export type PipelineResult={message:string;truncated:boolean};
 export type PipelineCommandAttempt = {resultPreview?:string;resultTruncated?:boolean;id:string;status:PipelineExecutionStatus;kind:'command'|'agent'|'remote';startedAt?:string;nativeRecordedStatus?:string;historicalOnly?:boolean;legacyLogs?:{available:boolean;complete:boolean;truncated:boolean};completedAt?:string;closureConfirmed?:boolean;exitCode?:number;task?:PipelineTaskReference;error?:string;observationError?:string};
 export type PipelineSourceReuse = {retainedWorktree:boolean;generatedInputReuse?:{sharedFiles:number;sharedLogicalBytes:number;skippedFiles:number;previousCaptureSharedFiles:number;previousCaptureSharedLogicalBytes:number;nativeCloningAvailable:boolean;previousCapture:null|{sourceCommit:string;recordSha256:string;admitted:boolean}}};
@@ -77,8 +77,9 @@ export interface DevicePipelineService {
   listRuns(id:string,options?:{limit?:number;before?:string}):Promise<{runs:DevicePipelineRun[];hasMore:boolean;nextCursor?:string}>;
   getRun(id:string,runId:string):Promise<DevicePipelineRun>;
   getCommandLog(id:string,runId:string,commandId:string,attemptId?:string):Promise<{result?:PipelineResult;available:boolean;text:string;chunks:{sequence:number;stream:string;text:string}[];complete:boolean;status:string;offset:number;totalBytes:number;attemptId?:string;truncated?:boolean;task?:PipelineTaskReference}>;
-  requestRun(id:string,input?:{requestedBy?:string;sourceCommit?:string}):Promise<DevicePipeline>;
-  setGate(id:string,stageId:string,enabled:boolean):Promise<DevicePipeline>;
+  requestRun(id:string,input?:{requestedBy?:string;sourceCommit?:string;requestId?:string;expectedRunId?:string|null}):Promise<DevicePipeline>;
+  setGate(id:string,stageId:string,enabled:boolean,expectedRevision?:number):Promise<DevicePipeline>;
+  retryCommand(id:string,runId:string,commandId:string,attemptId:string):Promise<DevicePipelineRun>;
   tick():Promise<{checkedAt:string;pipelines:number}>;
   start():void;
   close():Promise<void>;

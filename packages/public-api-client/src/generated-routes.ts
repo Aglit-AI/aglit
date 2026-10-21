@@ -687,6 +687,10 @@ export interface GeneratedPublicApiRoutes {
 } & components['schemas']['RemoteDesktopRealtimeCloseTracksRequest'];
     output: components['schemas']['RemoteDesktopRealtimeTracksResponse'];
   };
+  '/remote-access/api/pipelines': {
+    input: {};
+    output: components['schemas']['RemotePipelineCatalog'];
+  };
 }
 
 export type GeneratedPublicApiRouteSpec = {
@@ -1602,5 +1606,13 @@ export const GENERATED_PUBLIC_API_ROUTE_SPECS = {
     target: 'root',
     responseKind: 'json',
     requestBodyKeys: ["sessionDescription","tracks","force"],
+  },
+  '/remote-access/api/pipelines': {
+    pathTemplate: '/remote-access/api/pipelines',
+    method: 'GET',
+    methods: ["GET"],
+    target: 'root',
+    responseKind: 'json',
+    requestBodyKeys: null,
   },
 } as const satisfies Record<keyof GeneratedPublicApiRoutes, GeneratedPublicApiRouteSpec>;

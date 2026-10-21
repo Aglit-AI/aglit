@@ -67,6 +67,7 @@ export const pipelinePageRoutes: PipelinePageRoute[] = pipelineFlows.flatMap(flo
 export function canonicalPipelinePagePath(path:string):string|null {
   if(path==='/'||path==='/pipeline')return '/';
   const normalized=path.endsWith('/')?path.slice(0,-1):path;
+  if (/^\/p\/[A-Za-z0-9_-]{1,128}\/[A-Za-z0-9_-]{1,128}$/.test(normalized)) return normalized;
   return pipelinePageRoutes.find(page=>page.path===normalized||page.aliases.includes(normalized))?.path??null;
 }
 

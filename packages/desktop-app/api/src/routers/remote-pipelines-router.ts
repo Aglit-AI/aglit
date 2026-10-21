@@ -36,6 +36,7 @@ export function createRemotePipelinesRouter(): Router {
   const handle = (action: (req: RemoteAccessRequest, res: Response) => Promise<unknown>) =>
     (req: Request, res: Response, _next: NextFunction) => {
       Promise.resolve(action(req as RemoteAccessRequest, res)).catch(error => {
+        if (error?.code === 'PIPELINE_CONFLICT') return res.status(409).json({ error: error.message });
         if (error?.code === 'ENOENT' || /(?:Pipeline|Repository|run|attempt|command) (?:record )?not found/i.test(error?.message || ''))
           return res.status(404).json({ error: 'Pipeline record not found' });
         if (/^(?:Invalid |Repository must |Unknown history cursor|Unsupported pipeline)/.test(error?.message || ''))
@@ -82,10 +83,28 @@ export function createRemotePipelinesRouter(): Router {
   router.get('/:pipelineId/runs/:runId/commands/:commandId/logs', handle(async (req, res) =>
     res.json(await pipelines().getCommandLog(req.params.pipelineId, req.params.runId, req.params.commandId,
       typeof req.query.attemptId === 'string' ? req.query.attemptId : undefined))));
+  router.post('/:pipelineId/commands/:commandId/gate', handle(async (req, res) => {
+    const body = (req as RemoteAccessRequest & { decryptedBody?: unknown }).decryptedBody ?? req.body;
+    if (!exactBody(body, ['enabled', 'expectedRevision']) || typeof body.enabled !== 'boolean' ||
+        !Number.isSafeInteger(body.expectedRevision) || (body.expectedRevision as number) < 0)
+      return res.status(400).json({ error: 'Expected enabled and the current control revision' });
+    return res.json(await pipelines().setGate(req.params.pipelineId, req.params.commandId, body.enabled, body.expectedRevision as number));
+  }));
+  router.post('/:pipelineId/runs/:runId/commands/:commandId/retry', handle(async (req, res) => {
+    const body = (req as RemoteAccessRequest & { decryptedBody?: unknown }).decryptedBody ?? req.body;
+    if (!exactBody(body, ['attemptId']) || !safeId(body.attemptId))
+      return res.status(400).json({ error: 'Expected the current attempt identifier' });
+    return res.json(await pipelines().retryCommand(req.params.pipelineId, req.params.runId, req.params.commandId, body.attemptId));
+  }));
   router.post('/:pipelineId/runs', handle(async (req, res) => {
-    if (!exactBody((req as RemoteAccessRequest & { decryptedBody?: unknown }).decryptedBody ?? req.body, [])) return res.status(400).json({ error: 'Expected an empty run request' });
+    const body = (req as RemoteAccessRequest & { decryptedBody?: unknown }).decryptedBody ?? req.body;
+    if (!exactBody(body, ['requestId', 'sourceCommit', 'expectedRunId']) ||
+        !safeId(body.requestId) || typeof body.sourceCommit !== 'string' || !/^[a-f0-9]{40}$/.test(body.sourceCommit) ||
+        body.expectedRunId !== null && !safeId(body.expectedRunId))
+      return res.status(400).json({ error: 'Expected request identifier, current source and current run' });
     return res.status(202).json(await pipelines().requestRun(req.params.pipelineId, {
-      requestedBy: req.authorizedPipelineScope!.actorEmail,
+      requestedBy: req.authorizedPipelineScope!.actorEmail, requestId: body.requestId,
+      sourceCommit: body.sourceCommit, expectedRunId: body.expectedRunId as string | null,
     }));
   }));
   return router;

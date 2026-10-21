@@ -15,6 +15,7 @@ const {compilePipelineConfig} = require('./pipeline-config.cjs');
 const {validatePipelineResult,redactPipelineResult}=require('./device-pipeline-result.cjs');
 const {pipelineTargetMetadata}=require('./device-pipeline-metadata.cjs');
 const {createPipelineHistoryIndex}=require('./device-pipeline-history-index.cjs');
+const {createPipelineControls}=require('./device-pipeline-controls.cjs');
 const {createLegacyHistoryArchive}=require('./device-pipeline-legacy-history.cjs');
 const {createLegacyCompanionAdoption}=require('./device-pipeline-legacy-companion.cjs');
 const nativeStorage = require('../scripts/package-cd-storage.cjs');
@@ -247,7 +248,7 @@ function createDevicePipelineService(options = {}) {
   }
   function publicRun(run){return projectRun(run,repo(run.repositoryId).repositoryUrl);}
   function safePublicPipeline(value) {
-    const {dependencyPaths,sourcePaths,publisherInputs,nodes,runIds,legacyAdoption,legacyCompanionAdoption,...result}=value;
+    const {dependencyPaths,sourcePaths,publisherInputs,nodes,runIds,controlReceipts,legacyAdoption,legacyCompanionAdoption,...result}=value;
     const repository=repo(value.repositoryId);
     const resultValue={...result,repositoryUrl:repository.repositoryUrl,branch:repository.branch,targetMetadata:pipelineTargetMetadata({config:value.config,repositoryUrl:repository.repositoryUrl,packagePath:value.packagePath,sourceCommit:value.sourceCommit})};
     const latest=value.activeRunId||value.lastRunId||value.runIds?.[0];
@@ -773,6 +774,7 @@ function createDevicePipelineService(options = {}) {
     state.controllerDrain.closedAt=now();save();const receipt={version:1,drainId:state.controllerDrain.drainId,stateSha256:digest(JSON.stringify(state)),closedAt:state.controllerDrain.closedAt};
     atomic(path.join(stateRoot,'controller-handoffs',receipt.drainId+'.json'),{receipt,owners:proof.owners,ownersSha256:proof.ownersSha256,transferProofSha256:proof.proofSha256});closed=true;clearInterval(timer);externalService?.detachForControllerHandoff();lease.exec('ROLLBACK');lease.close();lease=undefined;return receipt;
   }
+  const controls=createPipelineControls({pipeline,getRunRecord,reconcile,saveRun,save,safePublicPipeline,publicRun,now});
   return {
     registerRepository,tick,
     beginControllerDrain:()=>readOnly(()=>beginControllerDrain()),
@@ -846,8 +848,9 @@ function createDevicePipelineService(options = {}) {
       const text=snapshot.chunks.map(chunk=>chunk.text).join('');
       return {...snapshot,...(result?{result}:{}),available:true,text,status:attempt.status,attemptId:attempt.id,offset:0,totalBytes:Buffer.byteLength(text),...(attempt.task?{task:clone(attempt.task)}:{})};
     }),
-    requestRun:(id,input={})=>exclusive(()=>{if(Object.keys(input).some(key=>!['requestedBy','sourceCommit'].includes(key)))throw Error('Invalid pipeline run request');const value=pipeline(id);if(value.status==='configuration-error')throw Error('Fix the pipeline configuration before requesting a run');if(input.sourceCommit&&input.sourceCommit!==value.sourceCommit)throw Error('Run requests must select the current tracked source');value.pendingSourceCommit=value.sourceCommit;value.requestedAt=now();save();return safePublicPipeline(value);}),
-    setGate:(id,stageId,enabled)=>exclusive(()=>{const value=pipeline(id);if(typeof enabled!=='boolean'||!value.nodes.some(node=>node.key===stageId))throw Error('Invalid pipeline stage gate');value.gates[stageId]=enabled;save();return safePublicPipeline(value);}),
+    requestRun:(id,input={})=>exclusive(()=>controls.requestRun(id,input)),
+    setGate:(id,stageId,enabled,expectedRevision)=>exclusive(()=>controls.setGate(id,stageId,enabled,expectedRevision)),
+    retryCommand:(id,runId,commandId,attemptId)=>exclusive(()=>controls.retryCommand(id,runId,commandId,attemptId)),
     close:async()=>{closed=true;clearInterval(timer);await ticking?.catch(()=>{});await serial;externalService?.close();if(lease){lease.exec('ROLLBACK');lease.close();lease=undefined;}},
   };
 }

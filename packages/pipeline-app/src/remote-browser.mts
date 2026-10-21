@@ -169,7 +169,8 @@ function project(device: Device, pipeline: Json, run?: Json, expectedEpoch = epo
       attempts.set(attempt.id, { device, pipeline, run: run!, command });
       return { id: attempt.id, runId: run!.id, stepId: command.key, attempt: index + 1,
         status: attempt.historicalOnly && attempt.closureConfirmed !== true ? 'unknown' : state(attempt.status),
-        ...(attempt.historicalOnly ? {historicalOnly: true, closureConfirmed: attempt.closureConfirmed === true,
+        closureConfirmed: attempt.closureConfirmed === true,
+        ...(attempt.historicalOnly ? {historicalOnly: true,
           ...(typeof attempt.nativeRecordedStatus === 'string' ? {nativeRecordedStatus: attempt.nativeRecordedStatus.slice(0,128)} : {})} : {}),
         exitCode: attempt.exitCode ?? null, signal: attempt.signal ?? null,
         startedAt: attempt.startedAt || null, completedAt: attempt.completedAt || null,
@@ -220,12 +221,17 @@ async function aggregate() {
           const latest = pipeline.currentRun;
           const projected = project(device, pipeline, latest, aggregateEpoch);
           views.set(key, { definition: { id: key, name: pipeline.name, description: device.name + ' · ' + pipeline.packagePath,
-            packageName: pipeline.packagePath, steps: projected.steps, stages: projected.stages, layout: (latest?.config || pipeline.config).stages,
+            packageName: pipeline.packagePath, steps: projected.steps, stages: projected.stages, config: projected.config, layout: (latest?.config || pipeline.config).stages,
             targetMetadata: latest?.targetMetadata || pipeline.targetMetadata || [] }, runnerId: device.deviceId, targetId: pipeline.id,
             reportKey: 'device-pipeline:' + device.deviceId, status: pipeline.currentRunUnavailable ? 'unknown' : projected.run?.status || 'queued',
-            available: !pipeline.currentRunUnavailable, reportedAt: pipeline.currentRunUnavailable ? null : new Date().toISOString(), intervalSeconds: 15,
+            ...(pipeline.configurationError ? {configurationError:String(pipeline.configurationError).slice(0,2000)} : {}),
+            available: !pipeline.currentRunUnavailable && !pipeline.configurationError, reportedAt: pipeline.currentRunUnavailable ? null : new Date().toISOString(), intervalSeconds: 15,
             run: projected.run, attempts: projected.attempts, attemptsTruncated: false,
-            controlMode: 'configuration', target: null, gates: [], recoveries: [], builds: [] });
+            controlMode: 'configuration', management: { canManage: result.permissions?.manage === true, sourceCommit: pipeline.sourceCommit,
+              gates: pipeline.gates || {}, revision: pipeline.gateRevision || 0,
+              ...(pipeline.activeRunId ? {activeRunId:pipeline.activeRunId} : {}), ...(pipeline.lastRunId ? {lastRunId:pipeline.lastRunId} : {}),
+              ...(pipeline.pendingSourceCommit ? {pendingSourceCommit:pipeline.pendingSourceCommit} : {}), ...(pipeline.lastRequestId ? {lastRequestId:pipeline.lastRequestId} : {}) },
+            target: null, gates: [], recoveries: [], builds: [] });
         }
         for (const [key, owner] of owners) if (owner.device.deviceId === device.deviceId && !present.has(key)) { owners.delete(key); views.delete(key); }
       } catch (error) {
@@ -259,9 +265,21 @@ function pageRoutes() {
     aliases: [], pipelineId: id(device, pipeline),
   }));
 }
-async function api(name: string, _body?: unknown, query = '', parameters: Record<string, string> = {}) {
+async function api(name: string, body?: unknown, query = '', parameters: Record<string, string> = {}) {
   if (name === 'pipelines') return { handled: true, value: await aggregate() };
   const selection = new URLSearchParams(query), requestEpoch = epoch;
+  if (['deviceRun', 'deviceGate', 'deviceRetry'].includes(name)) {
+    const owner = owners.get(parameters.pipelineId);
+    if (!owner) throw Error('Pipeline owner is unavailable. Refresh before changing it.');
+    const prefix = '/' + encodeURIComponent(owner.pipeline.id);
+    const suffix = name === 'deviceRun' ? prefix + '/runs'
+      : name === 'deviceGate' ? prefix + '/commands/' + encodeURIComponent(parameters.commandId) + '/gate'
+      : prefix + '/runs/' + encodeURIComponent(parameters.runId) + '/commands/' + encodeURIComponent(parameters.commandId) + '/retry';
+    const value = await write<Json>(owner.device, suffix, body);
+    assertScope(owner.device.deviceId, requestEpoch);
+    return { handled: true, value };
+  }
+
   if (name === 'runs') {
     const owner = owners.get(selection.get('pipelineId') || '');
     if (!owner) return { handled: false };
