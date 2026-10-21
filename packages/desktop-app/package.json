@@ -228,6 +228,7 @@
     "@img/sharp-win32-x64": "0.35.3"
   },
   "devDependencies": {
+    "@aglit-ai/pipeline-app": "workspace:*",
     "7zip-bin": "^5.2.0",
     "@electron/notarize": "^3.1.1",
     "@electron/rebuild": "^4.2.0",

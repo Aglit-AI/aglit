@@ -579,59 +579,6 @@ importers:
         specifier: ^5.3.3
         version: 5.9.3
 
-  packages/host-app:
-    dependencies:
-      '@aglit-ai/pipeline-app':
-        specifier: workspace:*
-        version: link:../pipeline-app
-      ws:
-        specifier: 8.21.0
-        version: 8.21.0
-    devDependencies:
-      '@electron/asar':
-        specifier: ^4.3.0
-        version: 4.3.0
-      '@electron/notarize':
-        specifier: ^3.1.1
-        version: 3.1.1
-      electron:
-        specifier: ^43.4.1
-        version: 43.4.1
-      electron-builder:
-        specifier: ^26.15.3
-        version: 26.15.3(electron-builder-squirrel-windows@26.15.3)
-      esbuild:
-        specifier: ^0.23.0
-        version: 0.23.1
-      protobufjs:
-        specifier: 7.6.1
-        version: 7.6.1
-      react:
-        specifier: ^19.2.8
-        version: 19.2.8
-      react-dom:
-        specifier: ^19.2.8
-        version: 19.2.8(react@19.2.8)
-      tailwindcss:
-        specifier: ^3.4.10
-        version: 3.4.19(tsx@4.21.0)(yaml@2.8.4)
-      wrangler:
-        specifier: ^4.123.0
-        version: 4.123.0
-
-  packages/host-setup-shared:
-    dependencies:
-      react:
-        specifier: ^19.2.8
-        version: 19.2.8
-    devDependencies:
-      '@types/node':
-        specifier: ^20.0.0
-        version: 20.19.39
-      typescript:
-        specifier: ^5.3.3
-        version: 5.9.3
-
   packages/desktop-app:
     dependencies:
       '@aglit-ai/crypto':
@@ -920,6 +867,9 @@ importers:
       7zip-bin:
         specifier: ^5.2.0
         version: 5.2.0
+      '@aglit-ai/pipeline-app':
+        specifier: workspace:*
+        version: link:../pipeline-app
       '@electron/notarize':
         specifier: ^3.1.1
         version: 3.1.1
@@ -1081,53 +1031,57 @@ importers:
         specifier: 0.35.3
         version: 0.35.3
 
-  packages/pipeline-app:
-    dependenciesMeta:
-      '@aglit-ai/shared-ui':
-        injected: false
+  packages/host-app:
     dependencies:
-      '@aglit-ai/host-setup-shared':
+      '@aglit-ai/pipeline-app':
         specifier: workspace:*
-        version: link:../host-setup-shared
-      '@aglit-ai/public-api-client':
-        specifier: workspace:*
-        version: link:../public-api-client
-      '@aglit-ai/shared-ui':
-        specifier: workspace:*
-        version: link:../shared-ui
-      '@aglit-ai/root-workspace':
-        specifier: workspace:*
-        version: link:../root-workspace
-      '@aglit-ai/sdk':
-        specifier: workspace:*
-        version: link:../sdk
-      '@aglit-ai/types':
-        specifier: workspace:*
-        version: link:../types
-      adm-zip:
-        specifier: ^0.6.0
-        version: 0.6.0
-      fast-xml-parser:
-        specifier: ^5.11.2
-        version: 5.11.2
-      yaml:
-        specifier: 2.8.4
-        version: 2.8.4
+        version: link:../pipeline-app
+      ws:
+        specifier: 8.21.0
+        version: 8.21.0
     devDependencies:
+      '@electron/asar':
+        specifier: ^4.3.0
+        version: 4.3.0
+      '@electron/notarize':
+        specifier: ^3.1.1
+        version: 3.1.1
+      electron:
+        specifier: ^43.4.1
+        version: 43.4.1
+      electron-builder:
+        specifier: ^26.15.3
+        version: 26.15.3(electron-builder-squirrel-windows@26.15.3)
       esbuild:
-        specifier: 0.28.1
-        version: 0.28.1
-      '@types/adm-zip':
-        specifier: ^0.5.5
-        version: 0.5.8
+        specifier: ^0.23.0
+        version: 0.23.1
+      protobufjs:
+        specifier: 7.6.1
+        version: 7.6.1
+      react:
+        specifier: ^19.2.8
+        version: 19.2.8
+      react-dom:
+        specifier: ^19.2.8
+        version: 19.2.8(react@19.2.8)
+      tailwindcss:
+        specifier: ^3.4.10
+        version: 3.4.19(tsx@4.21.0)(yaml@2.8.4)
+      wrangler:
+        specifier: ^4.123.0
+        version: 4.123.0
+
+  packages/host-setup-shared:
+    dependencies:
+      react:
+        specifier: ^19.2.8
+        version: 19.2.8
+    devDependencies:
       '@types/node':
         specifier: ^20.0.0
         version: 20.19.39
-      chokidar:
-        specifier: ^3.5.3
-        version: 3.6.0
       typescript:
-        specifier: ^5.9.3
+        specifier: ^5.3.3
         version: 5.9.3
 
   packages/mobile-app:
@@ -1350,23 +1304,72 @@ importers:
 
   packages/network-router: {}
 
-  packages/public-api:
+  packages/pipeline-app:
     dependencies:
+      '@aglit-ai/host-setup-shared':
+        specifier: workspace:*
+        version: link:../host-setup-shared
+      '@aglit-ai/public-api-client':
+        specifier: workspace:*
+        version: link:../public-api-client
+      '@aglit-ai/root-workspace':
+        specifier: workspace:*
+        version: link:../root-workspace
       '@aglit-ai/sdk':
         specifier: workspace:*
         version: link:../sdk
       '@aglit-ai/shared-ui':
         specifier: workspace:*
         version: link:../shared-ui
+      '@aglit-ai/types':
+        specifier: workspace:*
+        version: link:../types
+      adm-zip:
+        specifier: ^0.6.0
+        version: 0.6.0
+      fast-xml-parser:
+        specifier: ^5.11.2
+        version: 5.11.2
+      yaml:
+        specifier: 2.8.4
+        version: 2.8.4
+    dependenciesMeta:
+      '@aglit-ai/shared-ui':
+        injected: false
+    devDependencies:
+      '@types/adm-zip':
+        specifier: ^0.5.5
+        version: 0.5.8
+      '@types/node':
+        specifier: ^20.0.0
+        version: 20.19.39
+      chokidar:
+        specifier: ^3.5.3
+        version: 3.6.0
+      esbuild:
+        specifier: 0.28.1
+        version: 0.28.1
+      typescript:
+        specifier: ^5.9.3
+        version: 5.9.3
+
+  packages/public-api:
+    dependencies:
       '@aglit-ai/pipeline-app':
         specifier: workspace:*
         version: link:../pipeline-app
-      '@aglit-ai/team-app':
-        specifier: workspace:*
-        version: link:../team-app
       '@aglit-ai/public-api-client':
         specifier: workspace:*
         version: link:../public-api-client
+      '@aglit-ai/sdk':
+        specifier: workspace:*
+        version: link:../sdk
+      '@aglit-ai/shared-ui':
+        specifier: workspace:*
+        version: link:../shared-ui
+      '@aglit-ai/team-app':
+        specifier: workspace:*
+        version: link:../team-app
       '@aglit-ai/types':
         specifier: file:../types
         version: link:../types
@@ -1435,7 +1438,6 @@ importers:
       fast-xml-parser:
         specifier: ^5.11.2
         version: 5.11.2
-
     devDependencies:
       typescript:
         specifier: ^5.9.3
@@ -1510,9 +1512,6 @@ importers:
         version: 5.9.3
 
   packages/team-app:
-    dependenciesMeta:
-      '@aglit-ai/shared-ui':
-        injected: false
     dependencies:
       '@aglit-ai/public-api-client':
         specifier: workspace:*
@@ -1523,6 +1522,9 @@ importers:
       '@aglit-ai/types':
         specifier: workspace:*
         version: link:../types
+    dependenciesMeta:
+      '@aglit-ai/shared-ui':
+        injected: false
     devDependencies:
       typescript:
         specifier: ^5.9.3
@@ -1622,7 +1624,6 @@ importers:
       wrangler:
         specifier: ^4.123.0
         version: 4.123.0
-
 
 packages:
 
