@@ -3,22 +3,26 @@ const {parsePipelineExecution}=require('../src/package-cd-report.cjs');
 const policySchema=require('./package-cd-automatic-retry.schema.json');
 
 /** Package opt-in only selects configured scripts; it cannot add a command. */
-function automaticRetryScripts(pkg) {
+function automaticRetryScripts(pkg,buildScript='build') {
   const value=pkg.aglitPipeline;
   if(value===undefined)return [];
   const list=policySchema.properties.retryScripts,item=list.items;
-  if(!value||typeof value!=='object'||Array.isArray(value)||Object.keys(value).length!==policySchema.required.length||
-    Object.keys(value).some(key=>!Object.hasOwn(policySchema.properties,key))||!Array.isArray(value.retryScripts)||
-    value.retryScripts.length>list.maxItems||new Set(value.retryScripts).size!==value.retryScripts.length||
-    value.retryScripts.some(script=>typeof script!=='string'||script.length>item.maxLength||!new RegExp(item.pattern).test(script)||
-      typeof pkg.scripts?.[script]!=='string'||!pkg.scripts[script].trim()))throw Error('Invalid package pipeline retry policy');
-  return value.retryScripts;
+  const validScript=script=>typeof script==='string'&&script.length<=item.maxLength&&new RegExp(item.pattern).test(script)&&
+    typeof pkg.scripts?.[script]==='string'&&Boolean(pkg.scripts[script].trim());
+  const validList=scripts=>Array.isArray(scripts)&&scripts.length<=list.maxItems&&new Set(scripts).size===scripts.length&&scripts.every(validScript);
+  if(!value||typeof value!=='object'||Array.isArray(value)||policySchema.required.some(key=>!Object.hasOwn(value,key))||
+    Object.keys(value).some(key=>!Object.hasOwn(policySchema.properties,key))||!validList(value.retryScripts))throw Error('Invalid package pipeline retry policy');
+  const mapping=value.retryScriptsByBuild;
+  if(mapping!==undefined&&(!mapping||typeof mapping!=='object'||Array.isArray(mapping)||
+    Object.keys(mapping).length>policySchema.properties.retryScriptsByBuild.maxProperties||
+    Object.entries(mapping).some(([build,scripts])=>!validScript(build)||!validList(scripts))))throw Error('Invalid package pipeline retry policy');
+  return [...new Set([...value.retryScripts,...(mapping&&Object.hasOwn(mapping,buildScript)?mapping[buildScript]:[])])];
 }
 
 /** Read-only decision under the existing package lane. Native admission and
  * fresh gates are still checked by the caller and release command boundary. */
 function automaticRetryDecision({state,target,signature,sourceCommit,intervalSeconds,pkg,runnerId,now=Date.now()}) {
-  const scripts=automaticRetryScripts(pkg),stage=state.stage;
+  const scripts=automaticRetryScripts(pkg,target.buildScript??'build'),stage=state.stage;
   const script=stage==='build'?target.buildScript??'build':stage==='default'?'deploy':'deploy:'+stage;
   if(!scripts.includes(script)||!Number.isInteger(intervalSeconds)||intervalSeconds<15||intervalSeconds>3600||!Number.isFinite(now)||
     !(['attention','build-failed'].includes(state.phase)||state.phase==='waiting'&&state.error)||state.failureCommandClosed!==true||

@@ -10,6 +10,12 @@
       "maxItems": 17,
       "uniqueItems": true,
       "items": { "type": "string", "pattern": "^[a-z0-9][a-z0-9:-]*$", "maxLength": 4096 }
+    },
+    "retryScriptsByBuild": {
+      "type": "object",
+      "maxProperties": 17,
+      "propertyNames": { "type": "string", "pattern": "^[a-z0-9][a-z0-9:-]*$", "maxLength": 4096 },
+      "additionalProperties": { "$ref": "#/properties/retryScripts" }
     }
   }
 }
