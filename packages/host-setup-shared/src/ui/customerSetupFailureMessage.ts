@@ -9,5 +9,5 @@ export function customerSetupFailureMessage(failure: unknown): string {
   if (matches(download)) return download;
   const codex = 'Install the official Codex app in Applications before signing in';
   if (matches(codex)) return codex;
-  return 'This setup step could not finish. Check the native window and try again.';
+  return 'Setup couldn’t finish. Try again.';
 }

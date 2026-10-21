@@ -121,6 +121,13 @@ async function admission(inputFile){
 function groupAbsent(pid){try{process.kill(-pid,0);return false;}catch(error){if(error.code!=='ESRCH')throw error;}
  const rows=execFileSync('/bin/ps',['-axo','pid=,pgid='],{encoding:'utf8',timeout:5000,maxBuffer:4*1024**2,stdio:['ignore','pipe','ignore']});
  for(const line of rows.split('\n').filter(Boolean)){const m=/^\s*(\d+)\s+(\d+)\s*$/.exec(line);need(m);if(Number(m[1])===pid||Number(m[2])===pid)return false;}return true;}
+function nativePublicationFailure(stderr){
+ // The frozen local publisher reports fixed guard categories. Keep only one
+ // bounded publication category; discard all raw tool output and paths.
+ if(typeof stderr!=='string'||Buffer.byteLength(stderr)>131072)return null;
+ const reasons=[...stderr.matchAll(/^Release check: ((?:native|package)-publication-[a-z-]{1,44})$/gm)].map(row=>row[1]);
+ return reasons.length===1?reasons[0]:null;
+}
 async function nativeChild(mode,inputFile,authorityFile){
  need(['verify','write'].includes(mode));
  const windows=process.platform==='win32';need(windows||process.platform==='darwin');
@@ -130,9 +137,9 @@ async function nativeChild(mode,inputFile,authorityFile){
  const env={...process.env};for(const key of ['PIPELINE_RUNNER_TOKEN','PIPELINE_BUILD_TOKEN','PIPELINE_GITHUB_TOKEN','NODE_OPTIONS','NODE_PATH'])delete env[key];
  if(windows)env.PSModulePath=nativeWindowsEnvironment().PSModulePath;
  const child=spawn(command,args,{cwd:ROOT,env,windowsHide:true,detached:!windows,stdio:['pipe','pipe','pipe']});
- let count=0,overflow=false,spawnFailed=false;const chunks=[];
+ let count=0,overflow=false,spawnFailed=false;const chunks=[],errorChunks=[];
  const completed=new Promise(resolve=>{child.once('error',()=>{spawnFailed=true;});child.once('close',(code,signal)=>resolve({code,signal}));});
- for(const stream of [child.stdout,child.stderr]){stream.on('data',bytes=>{count+=bytes.length;if(count>131072)overflow=true;else if(stream===child.stdout)chunks.push(Buffer.from(bytes));bytes.fill(0);});stream.once('error',()=>{overflow=true;});}
+ for(const stream of [child.stdout,child.stderr]){stream.on('data',bytes=>{count+=bytes.length;if(count>131072)overflow=true;else if(stream===child.stdout)chunks.push(Buffer.from(bytes));else errorChunks.push(Buffer.from(bytes));bytes.fill(0);});stream.once('error',()=>{overflow=true;});}
  child.stdin.on('error',()=>{spawnFailed=true;});
  try{
   if(windows)child.stdin.end(JSON.stringify({ownerPid:process.pid,node:process.execPath,script:__filename,input:inputFile,authority:authorityFile??null,mode})+'\n');
@@ -141,7 +148,8 @@ async function nativeChild(mode,inputFile,authorityFile){
  const result=await completed;let nativeClosed=false;
  if(windows){try{const proof=JSON.parse(Buffer.concat(chunks).toString('utf8'));closed(proof,['kind','writerPid','writerBirth','exitCode','nativeOwnerClosed']);const record=JSON.parse(held(path.join(path.dirname(inputFile),mode==='verify'?'publication-verification-child.json':'publication-child.json')).bytes);nativeClosed=proof.kind==='aglit-package-publication-windows-child-v1'&&record.ownerPid===process.pid&&record.nativeOwnerPid===child.pid&&proof.writerPid===record.writerPid&&proof.writerBirth===record.writerBirth&&proof.exitCode===result.code&&proof.nativeOwnerClosed===true;}catch{/* Unknown closure retains central ownership. */}}
  else if(Number.isSafeInteger(child.pid)&&child.pid>1){const deadline=Date.now()+5000;do{try{nativeClosed=groupAbsent(child.pid);}catch{break;}if(nativeClosed)break;await new Promise(resolve=>setTimeout(resolve,100));}while(Date.now()<deadline);}
- return{nativeClosed,success:!spawnFailed&&!overflow&&result.code===0&&!result.signal};
+ const failure=nativePublicationFailure(Buffer.concat(errorChunks).toString('utf8'));for(const bytes of errorChunks)bytes.fill(0);
+ return{nativeClosed,success:!spawnFailed&&!overflow&&result.code===0&&!result.signal,failure};
 }
 async function authorize(authorityFile,inputFile){
  const original=held(authorityFile),owner=parseOwner(JSON.parse(original.bytes));need(authorityFile===path.join(path.dirname(inputFile),'publication-authority.json')&&owner.input===inputFile);assertOwnerAncestor(owner.owner);
@@ -167,7 +175,7 @@ async function own(inputFile){
   input.assertCurrent();
   // Independent native verification precedes the distributed write reservation.
   const verification=await nativeChild('verify',inputFile);
-  need(verification.success&&verification.nativeClosed,'package-publication-verification-held');
+  need(verification.success&&verification.nativeClosed,verification.failure??'package-publication-verification-held');
   const verified=held(path.join(path.dirname(inputFile),'publication-verification-result.json')),proof=JSON.parse(verified.bytes);
   closed(proof,['kind','binding','receiptSha256']);need(proof.kind==='aglit-native-package-publication-verification-v1'&&same(proof.binding,binding(input.input))&&proof.receiptSha256===input.input.receiptSha256);input.assertCurrent();need(!stopping,'package-publication-owner-interrupted');
   const identity=processIdentity(process.pid),configPath=canonical(process.env.AGLIT_PIPELINE_RUNNER_CONFIG||path.join(os.homedir(),'.aglit-ai/pipeline/config.json'));
@@ -185,7 +193,7 @@ async function own(inputFile){
   if(snapshot)settled=await api('package-publication-settle',{outcome:'verified',nativeOwnerClosed:true,publicSnapshotSha256:snapshot});
   else if(result.nativeClosed){try{settled=await api('package-publication-settle',{outcome:'no-write',nativeOwnerClosed:true,publicSnapshotSha256:null});}catch{settled=await api('package-publication-settle',{outcome:'uncertain',nativeOwnerClosed:true,publicSnapshotSha256:null});}}
   else settled=await api('package-publication-settle',{outcome:'uncertain',nativeOwnerClosed:false,publicSnapshotSha256:null});
-  need(snapshot&&settled.state==='closed','package-publication-outcome-held');
+  need(snapshot&&settled.state==='closed',result.failure??'package-publication-outcome-held');
   const repository='Aglit-AI/'+owner.binding.packageName+'-release'+(owner.binding.channel==='canary'?'-canary':'');
   return{published:true,url:'https://github.com/'+repository+'/releases/tag/v'+owner.binding.version,package:owner.binding.packageName,platform:owner.binding.platform,version:owner.binding.version,sourceCommit:owner.binding.source,repository,publicSnapshotSha256:snapshot};
  }catch(error){if(api)try{await api('package-publication-settle',{outcome:'uncertain',nativeOwnerClosed:false,publicSnapshotSha256:null});}catch{/* No expired or uncertain owner is reassigned. */}throw error;}
@@ -203,4 +211,4 @@ async function main(){const a=process.argv.slice(2);
  }throw Error('package-publication-arguments-denied');
 }
 if(require.main===module)main().then(value=>{if(value)process.stdout.write(JSON.stringify(value)+'\n');}).catch(error=>{console.error(/^[a-z0-9-]{1,80}$/.test(error.message)?error.message:'package-publication-owner-held');process.exitCode=1;});
-module.exports={authorizePackagePublication,assertPublicationAncestor,assertPublicationStageRole};
+module.exports={nativePublicationFailure,authorizePackagePublication,assertPublicationAncestor,assertPublicationStageRole};

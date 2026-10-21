@@ -74,13 +74,13 @@ final class KeychainPasswordCapability {
     }
     deinit { dlclose(image) }
 }
-func loginKeychain() throws -> SecKeychain {
+func loginKeychain(_ password: String = "admin") throws -> SecKeychain {
     let path = accountHome + "/Library/Keychains/login.keychain-db"
     _ = try metadata(path, owner: 501, maximum: 64 * 1024 * 1024)
     try keychain(SecKeychainSetUserInteractionAllowed(false))
     var value: SecKeychain?; try keychain(SecKeychainOpen(path, &value)); try require(value != nil)
     try keychain(SecKeychainLock(value!))
-    var old = Data("admin".utf8); defer { old.resetBytes(in: old.startIndex..<old.endIndex) }
+    var old = Data(password.utf8); defer { old.resetBytes(in: old.startIndex..<old.endIndex) }
     try keychain(old.withUnsafeBytes { SecKeychainUnlock(value!, UInt32(old.count), $0.baseAddress, true) })
     return value!
 }
@@ -92,14 +92,14 @@ func decodedAutoLogin(_ data: Data) throws -> Data {
     guard let end = bytes.firstIndex(of: 0) else { throw EnrollmentRejected.guardFailed }
     return Data(bytes.prefix(end))
 }
-func nativeAutoLogin() throws -> Stamp {
+func nativeAutoLogin(_ password: String = "admin") throws -> Stamp {
     let data = try readFile("/Library/Preferences/com.apple.loginwindow.plist")
     let value = try PropertyListSerialization.propertyList(from: data, options: [], format: nil) as? [String: Any]
     try require(value?["autoLoginUser"] as? String == "admin")
     var encoded = try readFile("/private/etc/kcpassword", maximum: 1024)
     defer { encoded.resetBytes(in: encoded.startIndex..<encoded.endIndex) }
     var decoded = try decodedAutoLogin(encoded); defer { decoded.resetBytes(in: decoded.startIndex..<decoded.endIndex) }
-    try require(decoded == Data("admin".utf8))
+    try require(decoded == Data(password.utf8))
     return try metadata("/private/etc/kcpassword", owner: 0, maximum: 1024)
 }
 func rotateAutoLogin(_ password: String, before: Stamp) throws {
@@ -114,20 +114,24 @@ func rotateAutoLogin(_ password: String, before: Stamp) throws {
     var decoded = try decodedAutoLogin(reread); defer { decoded.resetBytes(in: decoded.startIndex..<decoded.endIndex) }
     try require(decoded == Data(password.utf8))
 }
-func privateSsh(_ hostPublicKey: String) throws -> (String, String) {
+func privateSsh(_ hostPublicKey: String, resume: Bool = false) throws -> (String, String) {
     let ssh = accountHome + "/.ssh"; var st = stat()
     if lstat(ssh, &st) != 0 { try require(errno == ENOENT); try createDirectory(ssh, owner: 501) }
     let held = try directory(ssh); defer { close(held) }; try require(fchmod(held, 0o700) == 0)
     let authorized = ssh + "/authorized_keys"; var before: Stamp?
     if lstat(authorized, &st) == 0 { before = try metadata(authorized, owner: 501, maximum: 1048576) }
     else { try require(errno == ENOENT) }
-    try writeFile(authorized, bytes: Data((hostPublicKey + "\n").utf8), owner: 501, replace: before)
+    if resume { try require(try readFile(authorized, owner: 501) == Data((hostPublicKey + "\n").utf8)) }
+    else { try writeFile(authorized, bytes: Data((hostPublicKey + "\n").utf8), owner: 501, replace: before) }
     let key = stateRoot + "/ssh_host_ed25519_key"
-    _ = try command("/usr/bin/ssh-keygen", ["-q", "-t", "ed25519", "-N", "", "-f", key])
+    if !resume { _ = try command("/usr/bin/ssh-keygen", ["-q", "-t", "ed25519", "-N", "", "-f", key]) }
     let keyInfo = try metadata(key, owner: 0, maximum: 16384); try require(keyInfo.mode & 0o777 == 0o600)
     let line = String(decoding: try readFile(key + ".pub"), as: UTF8.self).split(whereSeparator: { $0 == " " || $0 == "\n" })
     try require(line.count >= 2); let publicPart = String(line[0]) + " " + String(line[1]); try publicKey(publicPart)
-    try require(try command("/usr/bin/ssh-keygen", ["-y", "-f", key]).1 == publicPart)
+    // OpenSSH includes the key comment in -y output on current macOS.
+    // Compare the algorithm and encoded key, as with the companion public file.
+    let derived = try command("/usr/bin/ssh-keygen", ["-y", "-f", key]).1.split(whereSeparator: { $0 == " " || $0 == "\n" })
+    try require(derived.count >= 2 && String(derived[0]) + " " + String(derived[1]) == publicPart)
     let configuration = "HostKey " + key + "\nAllowUsers admin\nAuthenticationMethods publickey\nPubkeyAuthentication yes\nPasswordAuthentication no\nKbdInteractiveAuthentication no\nPermitRootLogin no\nPermitUserEnvironment no\nPermitUserRC no\nAllowAgentForwarding no\nX11Forwarding no\nPort 22\nSubsystem sftp /usr/libexec/sftp-server\n"
     let config = stateRoot + "/sshd_config"; try writeFile(config, bytes: Data(configuration.utf8))
     _ = try command("/usr/sbin/sshd", ["-t", "-f", config])
@@ -144,22 +148,105 @@ func privateSsh(_ hostPublicKey: String) throws -> (String, String) {
     return (publicPart, "SHA256:" + Data(SHA256.hash(data: bytes)).base64EncodedString().replacingOccurrences(of: "=", with: ""))
 }
 
+func serviceDisabled(_ report: String, _ label: String) -> Bool {
+    matches(report, "(?m)^\\s*\"" + label.replacingOccurrences(of: ".", with: "\\.") + "\"\\s*=>\\s*(?:true|disabled)\\s*$")
+}
+// A failed security step may resume only the same native pending request.
+// Credentials are checked again under the lock. A completed rotation resumes
+// only its exact pre-SSH checkpoint and never runs credential changes again.
+func verifyPending(_ expected: [String: String], rotated: Bool = false) throws {
+    var st = stat(); try require(lstat(stateRoot, &st) == 0 && st.st_mode & S_IFMT == S_IFDIR &&
+        st.st_uid == 0 && st.st_gid == 0 && st.st_mode & 0o777 == 0o700)
+    let held = try directory(stateRoot); defer { close(held) }
+    let files: Set<String> = rotated ? ["pending.json", "ssh_host_ed25519_key", "ssh_host_ed25519_key.pub"] : ["pending.json"]
+    try require(Set(try FileManager.default.contentsOfDirectory(atPath: stateRoot)) == files)
+    let bytes = try readFile(stateRoot + "/pending.json", maximum: 8192)
+    guard let pending = try JSONSerialization.jsonObject(with: bytes) as? [String: String] else { throw EnrollmentRejected.guardFailed }
+    try require(pending == expected && JSONSerialization.data(withJSONObject: pending, options: [.sortedKeys]) == bytes)
+}
+func lockPending() throws -> Int32 {
+    let file = stateRoot + "/pending.json", before = try metadata(file, owner: 0, maximum: 8192)
+    try require(before.mode & 0o777 == 0o600 && before.gid == 0)
+    let parent = try directory(stateRoot); defer { close(parent) }
+    let fd = openat(parent, "pending.json", O_RDONLY | O_NOFOLLOW | O_CLOEXEC); try require(fd >= 0)
+    do {
+        var st = stat(); try require(fstat(fd, &st) == 0 && Stamp(st) == before && flock(fd, LOCK_EX | LOCK_NB) == 0)
+        try require(metadata(file, owner: 0, maximum: 8192) == before)
+        return fd
+    } catch { close(fd); throw error }
+}
+
+// Complete an interrupted SSH setup only after verifying the already rotated
+// account, keychain and auto-login credential. Never rotate them a second time.
+func verifyRotatedCredentials(_ record: ODRecord, _ hostPublicKey: String) throws {
+    var encoded = try readFile("/private/etc/kcpassword", maximum: 1024)
+    defer { encoded.resetBytes(in: encoded.startIndex..<encoded.endIndex) }
+    var decoded = try decodedAutoLogin(encoded)
+    defer { decoded.resetBytes(in: decoded.startIndex..<decoded.endIndex) }
+    guard let password = String(data: decoded, encoding: .utf8) else { throw EnrollmentRejected.guardFailed }
+    try require(matches(password, "^[A-Za-z0-9_-]{43}$"))
+    try record.verifyPassword(password); try record.authenticationAllowed()
+    _ = try loginKeychain(password); _ = try nativeAutoLogin(password)
+    try require(try readFile(accountHome + "/.ssh/authorized_keys", owner: 501) == Data((hostPublicKey + "\n").utf8))
+    try require(try command("/usr/sbin/spctl", ["--status"]).1 == "assessments enabled")
+    let disabled = try command("/bin/launchctl", ["print-disabled", "system"]).1
+    for label in ["com.apple.screensharing", "com.openssh.sshd"] {
+        try require(serviceDisabled(disabled, label))
+        try require(try command("/bin/launchctl", ["print", "system/" + label], allowFailure: true).0 != 0)
+    }
+}
+
+func publishReceipt(_ pending: [String: String], _ identity: (mac: String, serial: String, uuid: String), _ guid: String, _ trust: (String, String)) throws {
+    try require(try machineIdentity() == identity)
+    phase = "receipt"
+    var receipt: [String: Any] = pending
+    receipt["kind"] = "aglit-customer-vendor-bootstrap-receipt-v1"; receipt["state"] = "enrolled"
+    receipt["actualMac"] = identity.mac; receipt["actualSerial"] = identity.serial; receipt["actualGuestUuid"] = identity.uuid
+    receipt["guestUser"] = "admin"; receipt["guestUid"] = 501; receipt["guestGeneratedUid"] = guid
+    receipt["sshHostPublicKey"] = trust.0; receipt["sshHostFingerprint"] = trust.1
+    for field in ["adminPasswordRotated", "adminPasswordVerified", "adminVolumeOwnerVerified", "loginKeychainPasswordRotated", "autoLoginCredentialRotated", "sshHostKeyRegenerated", "sshPasswordAuthenticationDisabled", "gatekeeperEnabled", "screenSharingDisabled"] { receipt[field] = true }
+    for field in ["runtimeReady", "modelAccountsCopied", "nativePermissionsVerified"] { receipt[field] = false }
+    let output = try JSONSerialization.data(withJSONObject: receipt, options: [.sortedKeys]); try require(output.count <= 8192)
+    try writeFile(stateRoot + "/receipt.json", bytes: output)
+    FileHandle.standardOutput.write(output); FileHandle.standardOutput.write(Data([10]))
+}
+
 @main struct VendorBootstrap {
     static func main() {
         umask(0o077)
         do {
-            try signedSelf(); let identity = try machineIdentity()
-            phase = "input"; var data = try privateInput(); defer { data.resetBytes(in: data.startIndex..<data.endIndex) }
-            var input = try request(data); defer { input["password"] = nil }
-            try require(identity.mac == input["expectedMac"] && identity.serial == input["expectedSerial"])
-            phase = "existing-admin"; let (record, guid) = try admin(); try record.verifyPassword("admin"); try volumeOwner(guid)
-            phase = "keychain-preflight"; let changePassword = try KeychainPasswordCapability(); let login = try loginKeychain()
-            phase = "autologin-preflight"; let autoLoginBefore = try nativeAutoLogin()
+            try signedSelf(); phase = "machine-identity"; let identity = try machineIdentity()
+            phase = "private-input"; var data = try privateInput(); defer { data.resetBytes(in: data.startIndex..<data.endIndex) }
+            phase = "input"; var input = try request(data); defer { input["password"] = nil }
+            phase = "input-identity"; try require(identity.mac == input["expectedMac"] && identity.serial == input["expectedSerial"])
+            phase = "existing-admin"; let (record, guid) = try admin(); try volumeOwner(guid)
             try absent(accountHome + "/Library/Application Support/Aglit Customer Guest")
-            try absent("/private/var/db/aglit-customer-factory"); try absent(stateRoot)
-            phase = "pending"; try createDirectory(stateRoot)
+            try absent("/private/var/db/aglit-customer-factory")
             let pending = input.filter { $0.key != "password" }
-            try writeFile(stateRoot + "/pending.json", bytes: JSONSerialization.data(withJSONObject: pending, options: [.sortedKeys]))
+            var keyState = stat()
+            let rotated = lstat(stateRoot + "/ssh_host_ed25519_key", &keyState) == 0
+            if rotated {
+                phase = "resume-preflight"
+                let held = try lockPending(); defer { close(held) }
+                try verifyPending(pending, rotated: true)
+                try verifyRotatedCredentials(record, input["hostPublicKey"]!)
+                phase = "ssh-trust"; let trust = try privateSsh(input["hostPublicKey"]!, resume: true)
+                try publishReceipt(pending, identity, guid, trust)
+                return
+            }
+            try record.verifyPassword("admin")
+            phase = "keychain-preflight"; let changePassword = try KeychainPasswordCapability(); var login = try loginKeychain()
+            phase = "autologin-preflight"; var autoLoginBefore = try nativeAutoLogin()
+            phase = "pending"
+            var existing = stat()
+            if lstat(stateRoot, &existing) != 0 {
+                try require(errno == ENOENT); try createDirectory(stateRoot)
+                try writeFile(stateRoot + "/pending.json", bytes: JSONSerialization.data(withJSONObject: pending, options: [.sortedKeys]))
+            }
+            let pendingLock = try lockPending(); defer { close(pendingLock) }
+            try verifyPending(pending)
+            phase = "resume-preflight"
+            try record.verifyPassword("admin"); login = try loginKeychain(); autoLoginBefore = try nativeAutoLogin()
             // These commands affect only this freshly downloaded private guest.
             // Native vendor defaults are measured and restored before app install.
             phase = "guest-security"
@@ -171,7 +258,7 @@ func privateSsh(_ hostPublicKey: String) throws -> (String, String) {
                 try require(try command("/bin/launchctl", ["print", "system/" + label], allowFailure: true).0 != 0)
             }
             let disabled = try command("/bin/launchctl", ["print-disabled", "system"]).1
-            for label in ["com.apple.screensharing", "com.openssh.sshd"] { try require(matches(disabled, "(?m)^\\s*\"" + label.replacingOccurrences(of: ".", with: "\\.") + "\"\\s*=>\\s*true\\s*$")) }
+            for label in ["com.apple.screensharing", "com.openssh.sshd"] { try require(serviceDisabled(disabled, label)) }
             phase = "credential-rotation"
             let password = input["password"]!
             var old = Data("admin".utf8), fresh = Data(password.utf8)
@@ -186,18 +273,7 @@ func privateSsh(_ hostPublicKey: String) throws -> (String, String) {
             try rotateAutoLogin(password, before: autoLoginBefore)
             let (afterRecord, afterGuid) = try admin(); try require(afterGuid == guid); try afterRecord.verifyPassword(password); try volumeOwner(guid)
             phase = "ssh-trust"; let (hostKey, fingerprint) = try privateSsh(input["hostPublicKey"]!)
-            try require(try machineIdentity() == identity)
-            phase = "receipt"
-            var receipt: [String: Any] = pending
-            receipt["kind"] = "aglit-customer-vendor-bootstrap-receipt-v1"; receipt["state"] = "enrolled"
-            receipt["actualMac"] = identity.mac; receipt["actualSerial"] = identity.serial; receipt["actualGuestUuid"] = identity.uuid
-            receipt["guestUser"] = "admin"; receipt["guestUid"] = 501; receipt["guestGeneratedUid"] = guid
-            receipt["sshHostPublicKey"] = hostKey; receipt["sshHostFingerprint"] = fingerprint
-            for field in ["adminPasswordRotated", "adminPasswordVerified", "adminVolumeOwnerVerified", "loginKeychainPasswordRotated", "autoLoginCredentialRotated", "sshHostKeyRegenerated", "sshPasswordAuthenticationDisabled", "gatekeeperEnabled", "screenSharingDisabled"] { receipt[field] = true }
-            for field in ["runtimeReady", "modelAccountsCopied", "nativePermissionsVerified"] { receipt[field] = false }
-            let output = try JSONSerialization.data(withJSONObject: receipt, options: [.sortedKeys]); try require(output.count <= 8192)
-            try writeFile(stateRoot + "/receipt.json", bytes: output)
-            FileHandle.standardOutput.write(output); FileHandle.standardOutput.write(Data([10]))
+            try publishReceipt(pending, identity, guid, (hostKey, fingerprint))
         } catch {
             let fixed: [String: Any] = ["kind": "aglit-customer-vendor-bootstrap-failed-v1", "phase": phase,
                 "nativeStatus": nativeStatus.map { $0 as Any } ?? NSNull(), "runtimeReady": false]
