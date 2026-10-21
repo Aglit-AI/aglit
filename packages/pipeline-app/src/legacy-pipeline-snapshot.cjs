@@ -63,7 +63,12 @@ function readLegacyPipelineSnapshot({config, dispatchDatabase, recoveryDatabase,
   if (!request || request.requestId !== row.request_id || request.targetId !== row.target_id || !targets.has(row.target_id)) throw Error('Native recovery request binding differs');
   if (row.status === 'running' || row.status === 'deferred' || row.status === 'blocked' && row.reason === 'interrupted') blockers.push({kind:'recovery-unresolved', targetId:row.target_id, requestId:row.request_id, status:row.status, reason:row.reason});
  }
- for (const claim of recovery.claims) if (!/^[a-f0-9]{64}$/.test(claim.failure_key || '') || !recovery.requests.some(row => row.request_id === claim.request_id)) throw Error('Native recovery claim binding differs');
+ for (const claim of recovery.claims) {
+  const row = recovery.requests.find(row => row.request_id === claim.request_id), request = row && parsePackageCdRecoveryRequest(row.request_bytes);
+  const failureKey = request && hash(JSON.stringify([request.targetId,request.sourceCommit,request.stage,request.failedAt]));
+  if (claim.failure_key !== failureKey) throw Error('Native recovery claim binding differs');
+ }
+ for (const row of build.execution_sources) if (!shaPattern.test(row.source_commit || '')) throw Error('Native execution source invalid');
  for (const owner of dispatch.owners) {
   for (const key of ['observed_id','pending_id']) if (owner[key] !== null && !dispatch.observations.some(row => row.id === owner[key] && row.owner === owner.owner)) throw Error('Native source pointer binding differs');
   if (owner.active_id !== null) {
@@ -92,7 +97,9 @@ function readLegacyPipelineSnapshot({config, dispatchDatabase, recoveryDatabase,
    if (content.length > MAX_FILE || content.length !== held.size || ['dev','ino','size','mtimeMs','ctimeMs'].some(key => before[key] !== held[key] || held[key] !== after[key] || held[key] !== end[key])) throw Error('Native evidence changed during snapshot');
   } finally { fs.closeSync(fd); }
   budget(content.toString('utf8'));
-  const value = JSON.parse(content.toString('utf8'));
+  const text = content.toString('utf8');
+  if (!Buffer.from(text).equals(content)) throw Error('Native evidence UTF-8 encoding invalid');
+  const value = JSON.parse(text);
   if (!value || typeof value !== 'object' || Array.isArray(value)) throw Error('Native evidence object required');
   if (value.execution !== undefined) {
    if (!targets.has(targetId) || value.id !== targetId || value.package !== targets.get(targetId).package || value.execution.run?.sourceCommit !== value.sha) throw Error('Native execution target binding differs');
