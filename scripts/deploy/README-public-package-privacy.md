@@ -6,6 +6,16 @@ downloads the exact draft assets and runs the same native inspection again.
 Publication requires installer/update-ZIP payload equality, source binding,
 checksums and updater equality in addition to privacy admission.
 
+Final per-entry privacy rejections may include one closed diagnostic record with
+the existing category, member-name SHA256, member size and fixed scanner source
+basename/internal line. It contains no raw name/path, matched text, matched-value
+hash, exception message or traceback. The offset is null because existing final
+rejections do not retain an exact byte offset. Provisional private matches that
+later pass existing public-source proof emit nothing. The guardian accepts only
+the exact bounded canonical record paired with the same final privacy category;
+malformed, extra or mismatched stderr remains rejected. This record grants no
+admission, waiver or release receipt and preserves the original closed failure.
+
 Before reading logical outer ZIP members, `public_zip_envelope.py` requires
 closed local/central/end records, supported metadata and complete compressed
 stream consumption with matching sizes and CRCs. Unreferenced records, gaps,
