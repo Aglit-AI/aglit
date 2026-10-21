@@ -1,5 +1,6 @@
 import fs from 'fs';
 import path from 'path';
+import { isDeepStrictEqual } from 'node:util';
 
 type ApprovalIdentity = {
   id: string;
@@ -8,13 +9,31 @@ type ApprovalIdentity = {
   sessionPath?: string;
   requestedAt: string;
   toolName: string;
+  pausedType?: string;
+  arguments?: Record<string, unknown>;
 };
+
+/** The old logger marked delivery of a question completed while its durable
+ * manual interaction remained pending. This is never a native/tool approval. */
+export function isDeliveredClarificationRecord(entry: ApprovalIdentity, record: Record<string, any>): boolean {
+  return entry.pausedType === 'manual' && entry.toolName === 'p1_system' &&
+    entry.arguments?.action === 'request_clarification' && record.request?.toolName === 'p1_system' &&
+    isDeepStrictEqual(record.request?.arguments, JSON.parse(JSON.stringify(entry.arguments))) &&
+    record.metadata?.agentId === entry.agentId && record.metadata?.status === 'completed' &&
+    record.metadata?.isExecuting === false && typeof record.metadata?.completedAt === 'string' &&
+    record.metadata?.approvalStatus == null && record.metadata?.resolvedAt == null &&
+    record.metadata?.approvalDecisionActor == null && record.isError === false &&
+    record.response?.isError === false && record.response?._meta?.action === 'request_clarification' &&
+    record.response?._meta?.success === true && record.response?._meta?.executionId === entry.id &&
+    Date.parse(record.metadata.completedAt) >= Date.parse(entry.requestedAt);
+}
 
 /** Resolve existing evidence only. A saved path can outlive a session migration; neither
  * the pending entry nor a filename is sufficient authority to create or decide a record. */
 export function findOriginalApprovalRecord(
   entry: ApprovalIdentity,
-  canonicalSessionPath: string | null
+  canonicalSessionPath: string | null,
+  allowDeliveredClarification = false
 ): { filePath: string; record: Record<string, any> } | null {
   if (!/^[a-zA-Z0-9-]+$/.test(entry.id) || !entry.agentId || !entry.sessionId) return null;
   const roots = new Set(
@@ -41,6 +60,12 @@ export function findOriginalApprovalRecord(
         const record = JSON.parse(fs.readFileSync(filePath, 'utf8'));
         if (!record || typeof record !== 'object' || Array.isArray(record)) return null;
         const metadata = record.metadata;
+        if (allowDeliveredClarification && canonicalSessionPath && root === path.resolve(canonicalSessionPath) &&
+            metadata?.toolUseFileName === name && metadata?.toolUseFilePath === filePath &&
+            isDeliveredClarificationRecord(entry, record)) {
+          matches.set(fs.realpathSync(filePath), { filePath, record });
+          continue;
+        }
         if (metadata?.id !== entry.id || metadata?.agentId !== entry.agentId ||
             metadata?.sessionId !== entry.sessionId ||
             (metadata?.requestedAt ?? record.timestamp) !== entry.requestedAt ||

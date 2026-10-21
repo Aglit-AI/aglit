@@ -14,6 +14,7 @@ export type CustomerGuestAideEvidence = Readonly<{
   parentTaskId: string;
   sessionId: string;
   runId: string;
+  producerSessionId?: string;
 }>;
 
 /** Called only by consolidated private SDK authorization for scoped task actions.
@@ -122,5 +123,6 @@ export async function readCustomerGuestAideEvidence(input: {
       requiredTaskId: scope.taskId, requirePersistedScope: true });
   }
   return { taskId: task.id, parentTaskId: task.parentTaskId,
-    sessionId: binding.sessionId, runId: binding.runId };
+    sessionId: binding.sessionId, runId: binding.runId,
+    ...(binding.kind === 'review' ? { producerSessionId: journal.records.find(record => record.taskId === task.parentTaskId)?.sessionId } : {}) };
 }
