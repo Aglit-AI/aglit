@@ -7,12 +7,14 @@
 const crypto = require('crypto');
 const fs = require('fs');
 const path = require('path');
+const {operatorConfigurationRoots,readOperatorFile}=require('../../../scripts/deploy/pipeline-operator-config.cjs');
+const operatorRoots=operatorConfigurationRoots({sourceRoot:path.resolve(__dirname,'../../..'),packagePath:'packages/mobile-app'});
 
 const APP_JSON_PATH = path.join(__dirname, '..', 'app.json');
 
 function loadEnvFile(envPath) {
   if (fs.existsSync(envPath)) {
-    const envContent = fs.readFileSync(envPath, 'utf8');
+    const envContent = readOperatorFile(envPath,{bound:operatorRoots.bound}).toString('utf8');
     envContent.split('\n').forEach(line => {
       const match = line.match(/^([^=:#]+)=(.*)$/);
       if (match) {
@@ -27,8 +29,8 @@ function loadEnvFile(envPath) {
 }
 
 // Load env from root .env.development then mobile .env.local
-loadEnvFile(path.join(__dirname, '..', '..', '..', '.env.development'));
-loadEnvFile(path.join(__dirname, '..', '.env.local'));
+loadEnvFile(path.join(operatorRoots.operatorRoot, '.env.development'));
+loadEnvFile(path.join(operatorRoots.operatorPackageRoot, '.env.local'));
 
 function log(message) {
   console.log(`[ASC Status] ${message}`);
@@ -83,7 +85,7 @@ function parseArgs() {
 }
 
 function readPrivateKey(keyPath) {
-  const raw = fs.readFileSync(keyPath, 'utf8');
+  const raw = readOperatorFile(keyPath,{bound:operatorRoots.bound,optional:false}).toString('utf8');
   return raw.trim();
 }
 
@@ -202,7 +204,7 @@ async function main() {
     process.exit(1);
   }
 
-  const keyPath = path.resolve(__dirname, '..', keyPathRaw);
+  const keyPath = path.resolve(operatorRoots.operatorPackageRoot, keyPathRaw);
   if (!fs.existsSync(keyPath)) {
     error(`App Store Connect key not found at: ${keyPath}`);
     process.exit(1);

@@ -27,6 +27,8 @@ function sourceAllowed(relative){
  if(relative.startsWith('packages/host-app/electron/'))return /^(customer-|local-mac-guest|local-account-key-store)/.test(path.basename(relative))&&!/(?:inference|gemini-worker|host-session|model-transport|guest-claude\.ts|mac-guest-models|windows-guest-models)/.test(relative);
  return false;
 }
+const physicalInputs=new Set(["packages/host-setup-shared/src/contracts/customer-host-pipeline-command.cjs","packages/pipeline-app/scripts/package-cd-command-log.cjs","packages/pipeline-app/scripts/package-cd-dispatcher.cjs","packages/pipeline-app/scripts/package-cd-storage.cjs","packages/pipeline-app/scripts/package-cd-windows-runner.cjs","packages/pipeline-app/src/device-pipeline-command-entry.cjs","packages/pipeline-app/src/device-pipeline-command.cjs","packages/pipeline-app/src/device-pipeline-execution-context.cjs","packages/pipeline-app/src/device-pipeline-repository.cjs","packages/pipeline-app/src/device-pipeline-result.cjs","packages/pipeline-app/src/original-windows-handoff-install-entry.cjs","packages/pipeline-app/src/original-windows-handoff-receipt.cjs","packages/pipeline-app/src/original-windows-launch-context.cjs","packages/pipeline-app/src/original-windows-launch-readiness.cjs","packages/pipeline-app/src/original-windows-pipeline-custody.cjs","packages/pipeline-app/src/original-windows-pipeline-snapshot.cjs","packages/pipeline-app/src/package-cd-report.cjs","packages/pipeline-app/src/physical-pipeline-command-executor.cjs","packages/pipeline-app/src/physical-pipeline-executor.cjs","packages/pipeline-app/src/physical-pipeline-host-worker-entry.cjs","packages/pipeline-app/src/physical-pipeline-host-worker.cjs","packages/pipeline-app/src/pipeline-config.cjs","scripts/deploy/customer-controller-windows-custody.cjs","scripts/deploy/customer-controller-windows-custody.schema.json","scripts/deploy/customer-windows-guest-baseline.schema.json","scripts/deploy/heavy-deploy-lease-disk-admission.cjs","scripts/deploy/native-package-manager.cjs","scripts/deploy/package-cd-windows-native-input-contract.cjs","scripts/deploy/package-cd-windows-native-input.schema.json","scripts/deploy/package-receipt-files.cjs","scripts/deploy/pipeline-build-cache.cjs","scripts/deploy/pipeline-disk-budget.cjs","scripts/deploy/pipeline-local-windows-guest.cjs","scripts/deploy/pipeline-original-host-capacity.cjs","scripts/deploy/pipeline-session-environment.cjs","scripts/deploy/pipeline-windows-private.cjs","scripts/deploy/pipeline-windows-runtime-publisher.cjs","scripts/deploy/pipeline-windows-runtime-publisher.schema.json","scripts/dev/create-task-worktree.py","scripts/dev/task-worktree-profile.json"]);
+function physicalSourceAllowed(relative){return physicalInputs.has(relative)||relative.includes('node_modules/')&&sourceAllowed(relative);}
 function browserSourceAllowed(relative){
  if(['packages/host-app/src/setup-renderer.tsx','packages/types/src/provider-types.ts','packages/types/src/realtime-voice-selection.ts'].includes(relative))return true;
  if(['CustomerSetupEntry.tsx','CustomerLocalSetupPage.tsx','CustomerVmResourceSettings.tsx','CustomerVmControls.tsx','customerSetupBridge.ts'].some(name=>relative==='packages/host-setup-shared/src/ui/'+name))return true;
@@ -89,8 +91,8 @@ async function build(output){
  for(const name of ['protobufjs','ws']){own(name);alias[name]=path.dirname(fs.realpathSync(require.resolve(name+'/package.json',{paths:[controller]})));}
  const results=[], snapshots=new Map(), snapshotLoads=new Map();
  const compilerCustody=windows?windows.createWindowsCompilerSnapshotSession():null;let created=false,totalInput=0;
- const snapshotPlugin=allowed=>({name:'frozen-controller-inputs',setup(build){build.onLoad({filter:/\.(?:[cm]?js|tsx?|json)$/},async args=>{
-  const real=fs.realpathSync(args.path),relative=path.relative(repo,real).split(path.sep).join('/');
+ const readSnapshot=async(file,allowed)=>{
+  const real=fs.realpathSync(file),relative=path.relative(repo,real).split(path.sep).join('/');
   if(!relative||relative==='..'||relative.startsWith('../')||path.isAbsolute(relative)||!allowed(relative)||relative.includes('/.env'))throw Error('Thin controller source denied');
   let snapshot=snapshots.get(real);if(!snapshot){let loading=snapshotLoads.get(real);if(!loading){loading=(async()=>{const fd=fs.openSync(real,fs.constants.O_RDONLY|fs.constants.O_NOFOLLOW),st=fs.fstatSync(fd);
    if(!st.isFile()||st.nlink!==1||(!windows&&(st.uid!==process.getuid?.()||(st.mode&0o022)))||st.size>33554432){fs.closeSync(fd);throw Error('Canonical compiler input required');}
@@ -100,12 +102,22 @@ async function build(output){
     const loaded={fd,st,bytes,relative};snapshots.set(real,loaded);return loaded;
    } catch(error) { fs.closeSync(fd);throw error; }
   })();snapshotLoads.set(real,loading);}snapshot=await loading;}
-  return{contents:snapshot.bytes.toString('utf8'),resolveDir:path.dirname(real),loader:real.endsWith('.json')?'json':real.endsWith('.tsx')?'tsx':real.endsWith('.ts')?'ts':'js'};
- });}});
+  return snapshot;
+ };
+ const snapshotPlugin=allowed=>({name:'frozen-controller-inputs',setup(build){build.onLoad({filter:/\.(?:[cm]?js|tsx?|json)$/},async args=>{const snapshot=await readSnapshot(args.path,allowed),real=fs.realpathSync(args.path);return{contents:snapshot.bytes.toString('utf8'),resolveDir:path.dirname(real),loader:real.endsWith('.json')?'json':real.endsWith('.tsx')?'tsx':real.endsWith('.ts')?'ts':'js'};});}});
  const inputStamp=st=>[st.dev,st.ino,st.size,st.mtimeMs,st.ctimeMs,st.mode,st.uid,st.nlink].join(':');
  try{
+ let physical;
+ if(windows){
+  compileStage='physical-source-bundle';
+  physical=await require('../../pipeline-app/src/physical-pipeline-artifacts.cjs').compilePhysicalPipelineArtifacts({repo,esbuild,plugins:[snapshotPlugin(physicalSourceAllowed)],readResource:async relative=>{const file=path.join(repo,relative),real=fs.realpathSync(file);if((windows?real.toLowerCase():real)!==(windows?file.toLowerCase():file))throw Error('Exact canonical physical resource required');return(await readSnapshot(file,physicalSourceAllowed)).bytes;}});
+  // Original-only native code remains a PRIVATE operator extension. Only its
+  // exact source-bound digests enter the public signed Host artifact.
+  assertPublicHostBytes(Buffer.from(JSON.stringify(physical.files.map(({path,bytes,sha256})=>({path,bytes:bytes.length,sha256})))));
+ }
  compileStage='node-bundle';
   results.push(await esbuild.build({entryPoints:{main:path.join(controller,'src/main.ts'),'setup-preload':path.join(controller,'src/preload.ts'),'factory-admission':path.join(controller,'src/factory-admission.ts'),'baseline-admission':path.join(controller,'src/baseline-admission.ts')},
+   define:{__AGLIT_PHYSICAL_PIPELINE_RESOURCES__:physical?JSON.stringify({version:1,files:physical.files.map(({path,bytes,sha256})=>({path,bytes:bytes.length,sha256}))}):'undefined'},
    outdir:path.join(output,'app/controller'),outExtension:{'.js':'.cjs'},alias,bundle:true,write:false,metafile:true,platform:'node',target:'node20',format:'cjs',minify:true,sourcemap:false,logLevel:'silent',plugins:[snapshotPlugin(sourceAllowed)],external:['electron','original-fs']}));
  compileStage='browser-bundle';
   for(const name of ['react','react-dom']){own(name);}
@@ -121,6 +133,13 @@ async function build(output){
    for(const name of Object.keys(result.metafile.inputs)){const real=fs.realpathSync(path.resolve(name)),relative=path.relative(repo,real).split(path.sep).join('/');
     if(!relative||relative==='..'||relative.startsWith('../')||path.isAbsolute(relative)||!allowed(relative)||relative.includes('/.env')||/\.(node|map|swift|c|dylib|exe)$/.test(relative))throw Error('Thin controller contains guest/runtime source');
     const snapshot=snapshots.get(real);if(!snapshot||inputStamp(fs.fstatSync(snapshot.fd))!==inputStamp(snapshot.st)||inputStamp(fs.lstatSync(real))!==inputStamp(snapshot.st))throw Error('Actual held compiler input changed');if(compilerCustody){await compilerCustody.admit(real,snapshot.bytes);if(inputStamp(fs.fstatSync(snapshot.fd))!==inputStamp(snapshot.st)||inputStamp(fs.lstatSync(real))!==inputStamp(snapshot.st))throw Error('Actual held compiler input changed');}inputs.set(relative,hash(snapshot.bytes));}}
+  if(physical){
+   for(const name of physical.inputs){const real=fs.realpathSync(path.resolve(repo,name)),relative=path.relative(repo,real).split(path.sep).join('/'),snapshot=snapshots.get(real);
+    if(!physicalSourceAllowed(relative)||!snapshot||inputStamp(fs.fstatSync(snapshot.fd))!==inputStamp(snapshot.st)||inputStamp(fs.lstatSync(real))!==inputStamp(snapshot.st))throw Error('Frozen physical compiler input changed');
+    if(compilerCustody)await compilerCustody.admit(real,snapshot.bytes);inputs.set(relative,hash(snapshot.bytes));
+   }
+   for(const name of ['packages/pipeline-app/src/physical-pipeline-artifacts.cjs','packages/pipeline-app/package.json'])inputs.set(name,hash(execFileSync('git',['-C',repo,'show',source+':'+name],{stdio:['ignore','pipe','ignore'],maxBuffer:33554432})));
+  }
   for(const name of ['packages/host-app/scripts/compile.cjs','packages/host-app/scripts/build.cjs','scripts/deploy/customer-controller-package.cjs','scripts/deploy/host-release-privacy.cjs','scripts/deploy/release-timings.cjs','scripts/deploy/customer-controller-package.schema.json','pnpm-lock.yaml','packages/host-app/package.json','packages/host-setup-shared/package.json',...(windows?['scripts/deploy/customer-controller-windows-custody.cjs','scripts/deploy/customer-controller-windows-custody.schema.json']:[])])inputs.set(name,hash(execFileSync('git',['-C',repo,'show',source+':'+name],{stdio:['ignore','pipe','ignore'],maxBuffer:33554432})));
   const consoleSource=snapshots.get(path.join(repo,'packages/host-setup-shared/src/contracts/customer-host-console.ts'))?.bytes.toString('utf8');
   const publicOrigin=/export const CUSTOMER_HOST_CONSOLE_ORIGIN = '(https:\/\/[a-z0-9.-]+)' as const;/.exec(consoleSource??'')?.[1];
@@ -158,4 +177,4 @@ async function build(output){
   return {manifest:path.join(output,'customer-controller-build.json'),sourceCommit:source,files:manifest.files.length,bytes:manifest.files.reduce((n,r)=>n+r.bytes,0),signed:false};
  }catch(error){if(created)throw Error('Controller build did not finish; exact task output retained for inspection');throw error;}finally{try{await Promise.allSettled(snapshotLoads.values());if(compilerCustody)await compilerCustody.close();}finally{for(const snapshot of snapshots.values())fs.closeSync(snapshot.fd);esbuild.stop();}}
 }
-module.exports={build,sourceAllowed,browserSourceAllowed,managedViewerPolicyInputs};if(require.main===module)void measure('compile',()=>build(process.argv[2])).then(value=>console.log(JSON.stringify(value))).catch(error=>{console.error(JSON.stringify(compilationDiagnostic(error)));console.error('Thin controller compilation denied');process.exitCode=1;});
+module.exports={build,sourceAllowed,physicalSourceAllowed,browserSourceAllowed,managedViewerPolicyInputs};if(require.main===module)void measure('compile',()=>build(process.argv[2])).then(value=>console.log(JSON.stringify(value))).catch(error=>{console.error(JSON.stringify(compilationDiagnostic(error)));console.error('Thin controller compilation denied');process.exitCode=1;});

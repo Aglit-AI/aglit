@@ -8002,6 +8002,12 @@ async function initializeServices() {
         container.registerInstance('AutoUpdaterService', autoUpdaterService);
         // Managed/headless generations never create a product window. Updating
         // belongs to the runtime lifecycle; renderer attachment is independent.
+        const pipelineRuntime = await import('../api/src/services/core/device-pipeline-runtime');
+        autoUpdaterService.setPipelineControllerStandaloneQualification(() =>
+          shouldEnforceSingleInstance && hasSingleInstanceLock && app.isPackaged &&
+          app.isReady() && app.hasSingleInstanceLock());
+        pipelineRuntime.configureDevicePipelineInstalledRuntimeUpdater(autoUpdaterService.createPipelineControllerUpdateAdapter());
+        autoUpdaterService.setPipelineControllerActivationGuard(() => pipelineRuntime.prepareDevicePipelineInstalledPromotion());
         autoUpdaterService.enableAutoUpdater();
         console.log('✅ Auto-updater service initialized');
       }
@@ -8369,6 +8375,19 @@ async function initializeServices() {
       if (customerHostSession) {
         container.registerInstance('CustomerHostSessionService', customerHostSession.service);
       }
+      // Configure canonical parsers before any pipeline runtime startup.
+      if (process.platform === 'win32') {
+        const protocol = await import('../../host-setup-shared/src/contracts/customer-host-pipeline-exchange');
+        (await import('../api/src/services/core/device-pipeline-runtime')).configureDevicePipelineHostProtocol({
+          parseInput: protocol.parseCustomerHostPipelineExchangeInput,
+          parseOwner: protocol.parseCustomerHostPipelineOwner,
+          parseObservation: protocol.parseCustomerHostPipelineObservation,
+        });
+      }
+      const customerHostPipelineRouter = process.platform === 'win32'
+        ? (await import('../api/src/routers/customer-host-pipeline-router')).createCustomerHostPipelineRouter({
+            parseInput: (await import('../../host-setup-shared/src/contracts/customer-host-pipeline-exchange')).parseCustomerHostPipelineExchangeInput,
+          }) : undefined;
       const customerHostVmControlRouter = process.env.AGLIT_LOCAL_GUEST === '1'
         ? (await import('../api/src/routers/customer-host-vm-control-router')).createCustomerHostVmControlRouter({
             storage: storageManager, chats: sessionService, tasks: container.resolve(TaskService),
@@ -8947,6 +8966,8 @@ async function initializeServices() {
       validateAndMountRouter('/agents', agentRouter, 'Agents');
       validateAndMountRouter('/api/agents', agentRouter, 'Agents (API compatibility)');
       validateAndMountRouter('/user/settings', userSettingsRouter, 'User Settings');
+      if (customerHostPipelineRouter)
+        validateAndMountRouter('/', customerHostPipelineRouter, 'Original Host Pipeline Exchange');
       if (customerHostVmControlRouter)
         validateAndMountRouter('/', customerHostVmControlRouter, 'Original Host VM Control');
       if (customerGuestSessionRouter)

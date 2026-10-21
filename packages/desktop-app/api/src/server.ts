@@ -48,6 +48,7 @@ import { createSessionAssetsRouter } from './routers/session-assets-router';
 import { createSessionLiveStreamRouter } from './routers/session-live-stream-router';
 import { createTerminalSessionsRouter } from './routers/terminal-sessions-router';
 import { shutdownNativeIoBackend } from './services/provider/codex-native-io-service';
+import { closeDevicePipelineRuntime } from './services/core/device-pipeline-runtime';
 import { createPerformanceMetricsRouter } from './routers/performance-metrics-router';
 import { createSkillsRouter } from './routers/skills-router';
 import {
@@ -777,6 +778,7 @@ export async function startServer(options: ServerOptions = {}): Promise<ServerIn
     stopPackageReferencesAutoRefresh();
     stopActionToolsAutoUpdate();
     stopLocalSdkServer(localSdkServer);
+    await closeDevicePipelineRuntime();
     await shutdownNativeIoBackend();
     await terminalService.shutdown();
 

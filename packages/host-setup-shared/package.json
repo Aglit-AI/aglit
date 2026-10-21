@@ -16,10 +16,18 @@
     "./native/local-account-vault": {
       "types": "./dist/native/local-account-vault.d.ts",
       "default": "./dist/native/local-account-vault.js"
+    },
+    "./pipeline-command": {
+      "types": "./src/contracts/customer-host-pipeline-command.d.cts",
+      "default": "./src/contracts/customer-host-pipeline-command.cjs"
     }
   },
   "devDependencies": {
     "@types/node": "^20.0.0",
     "typescript": "^5.3.3"
-  }
+  },
+  "files": [
+    "src",
+    "dist"
+  ]
 }

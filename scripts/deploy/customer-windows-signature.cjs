@@ -1,14 +1,9 @@
 'use strict';
+const {parseWindowsPublisher}=require('./package-cd-windows-native-input-contract.cjs');
 // Public publisher pins are release inputs, never signing credentials or grants.
 const fs=require('node:fs'),path=require('node:path');
 const {execFileSync}=require('node:child_process');
 const schema=require('./customer-installer-windows-manifest.schema.json');
-function parseWindowsPublisher(value){
- if(!value||typeof value!=='object'||Array.isArray(value)||Object.keys(value).sort().join(',')!=='certificateThumbprint,subject'||
-   typeof value.subject!=='string'||value.subject.length>1024||!/(?:^|,\s*)CN=Aglit AI(?:,|$)/.test(value.subject)||/[\r\n\0]/.test(value.subject)||
-   typeof value.certificateThumbprint!=='string'||!/^[A-F0-9]{40}$/.test(value.certificateThumbprint))throw Error('Exact public Windows publisher pin required');
- return value;
-}
 function parseWindowsInstallerManifest(value,managedExisting=false){
  if(typeof managedExisting!=='boolean')throw Error('Explicit Windows artifact flavor required');
  require('./package-customer-mac.cjs').validate(managedExisting?require('./managed-host-windows-installer-manifest.schema.json'):schema,value);

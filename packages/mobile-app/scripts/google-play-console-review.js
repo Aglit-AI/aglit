@@ -13,6 +13,8 @@ const fs = require('fs');
 const { randomUUID } = require('crypto');
 const os = require('os');
 const path = require('path');
+const {operatorConfigurationRoots,readOperatorFile}=require('../../../scripts/deploy/pipeline-operator-config.cjs');
+const operatorRoots=operatorConfigurationRoots({sourceRoot:path.resolve(__dirname,'../../..'),packagePath:'packages/mobile-app'});
 
 const DEFAULT_DEVELOPER_ID = '6130251203413683381';
 const DEFAULT_CONSOLE_APP_ID = '4974019664912457771';
@@ -30,7 +32,7 @@ const TRACK_PATHS = {
 function loadEnvFile(envPath, options = {}) {
   const { override = false } = options;
   if (!fs.existsSync(envPath)) return;
-  const envContent = fs.readFileSync(envPath, 'utf8');
+  const envContent = readOperatorFile(envPath,{bound:operatorRoots.bound}).toString('utf8');
   envContent.split(/\r?\n/).forEach(line => {
     const trimmedLine = line.trim();
     if (!trimmedLine || trimmedLine.startsWith('#')) return;
@@ -45,9 +47,9 @@ function loadEnvFile(envPath, options = {}) {
 }
 
 const repoRoot = path.join(__dirname, '..', '..', '..');
-loadEnvFile(path.join(repoRoot, '.env.shared'));
-loadEnvFile(path.join(repoRoot, '.env.production'));
-loadEnvFile(path.join(__dirname, '..', '.env.local'), { override: true });
+loadEnvFile(path.join(operatorRoots.operatorRoot, '.env.shared'));
+loadEnvFile(path.join(operatorRoots.operatorRoot, '.env.production'));
+loadEnvFile(path.join(operatorRoots.operatorPackageRoot, '.env.local'), { override: true });
 
 function log(message) {
   console.log(`[Play Console Review] ${message}`);

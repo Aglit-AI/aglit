@@ -4,7 +4,7 @@ const esbuild = require('esbuild');
 const path = require('path');
 const fs = require('fs');
 const { desktopManagedDataPlugin, assertNoPrivateManagedData } = require('./utils/desktop-managed-data.cjs');
-const { execSync } = require('child_process');
+const { execSync, execFileSync } = require('child_process');
 const { resolveElectronDistDir } = require('./utils/electron-dist-paths');
 const { rootSkillRuntimeResources } = require('./utils/root-skill-runtime-resources.cjs');
 
@@ -15,6 +15,10 @@ const outDir = path.join(distDir, 'desktop-app', 'electron');
 
 const controlPlaneOnly = process.argv.includes('--control-plane-only');
 const entryPoints = {
+  'pipeline-controller-worker': path.resolve(packageDir, '../pipeline-app/src/pipeline-controller-worker.ts'),
+  // Native pipeline commands must outlive an API controller reload. Bundle the
+  // supervisor's canonical disk/log/native-package-manager closure separately.
+  'device-pipeline-command': path.resolve(packageDir, '../pipeline-app/src/device-pipeline-command-entry.cjs'),
   'codex-native-preflight': path.join(electronDir, 'codex-native-preflight.ts'),
   'customer-mac-factory-package-admission': path.join(electronDir, 'customer-mac-factory-package-admission.ts'),
   'customer-mac-model-admission': path.join(electronDir, 'customer-mac-model-selection-contract.ts'),
@@ -48,6 +52,7 @@ const entryPoints = {
   ),
 };
 if (controlPlaneOnly) {
+  delete entryPoints['pipeline-controller-worker'];
   for (const name of Object.keys(entryPoints)) {
     if (!['runtime-supervisor', 'runtime-generation-supervisor', 'public-desktop-activation-worker'].includes(name)) {
       delete entryPoints[name];
@@ -105,6 +110,30 @@ function stageMainRuntimeResources(outputDir) {
     fs.mkdirSync(path.dirname(target), { recursive: true });
     fs.copyFileSync(source, target);
   }
+  // Original managed Agle environment capture uses this exact packaged helper;
+  // bundled __dirname cannot resolve a repository scripts/ directory.
+  const contextTarget=path.join(outputDir,'pipeline-resources','original-launch-context.py');
+  fs.mkdirSync(path.dirname(contextTarget),{recursive:true});
+  fs.copyFileSync(path.resolve(packageDir,'../../scripts/deploy/original-launch-context.py'),contextTarget);
+  // The canonical Python helper applies source-only sparse rules before any
+  // checkout. A packaged runtime cannot assume a source checkout around main.js.
+  for (const filename of ['create-task-worktree.py', 'task-worktree-profile.json']) {
+    const source = path.resolve(packageDir, '../../scripts/dev', filename);
+    const target = path.join(outputDir, 'pipeline-resources', filename);
+    fs.mkdirSync(path.dirname(target), {recursive:true});
+    fs.copyFileSync(source, target);
+  }
+}
+
+function stagePipelineControllerManifest(outputDir) {
+  const {createManifest}=require(path.resolve(packageDir,'../pipeline-app/src/pipeline-controller-manifest.cjs'));
+  const sourceCommit=execFileSync('git',['rev-parse','HEAD'],{cwd:packageDir,encoding:'utf8',timeout:5000}).trim();
+  const manifest=createManifest({root:outputDir,sourceCommit,entry:'pipeline-controller-worker.js',files:[
+    'pipeline-controller-worker.js','device-pipeline-command.js',
+    'pipeline-resources/create-task-worktree.py','pipeline-resources/task-worktree-profile.json',
+    'pipeline-resources/original-launch-context.py',
+  ]});
+  fs.writeFileSync(path.join(outputDir,'pipeline-controller-manifest.json'),JSON.stringify(manifest),{mode:0o600});
 }
 
 async function build() {
@@ -260,6 +289,7 @@ async function build() {
     fs.copyFileSync(publisherHtmlEntry, path.join(tempOutDir, 'persistent-desktop-publisher.html'));
 
     stageMainRuntimeResources(tempOutDir);
+    stagePipelineControllerManifest(tempOutDir);
 
     // Replace old output atomically
     if (fs.existsSync(outDir)) {

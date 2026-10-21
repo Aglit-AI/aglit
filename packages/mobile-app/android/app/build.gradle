@@ -105,7 +105,15 @@ android {
             keyPassword 'android'
         }
         release {
-            def releaseKeystoreFile = file('release.keystore')
+            def pipelineSignerRequired = System.getenv('AGLIT_PIPELINE_SOURCE_COMMIT') != null || System.getenv('AGLIT_PIPELINE_REQUIRE_RELEASE_SIGNER') == '1'
+            def operatorKeystore = pipelineSignerRequired ? System.getenv('ANDROID_RELEASE_KEYSTORE_PATH') : null
+            if (pipelineSignerRequired && (!operatorKeystore || !new File(operatorKeystore).isAbsolute())) {
+                throw new GradleException('Existing pipeline release signer path required')
+            }
+            def releaseKeystoreFile = operatorKeystore ? new File(operatorKeystore) : file('release.keystore')
+            if (pipelineSignerRequired && !releaseKeystoreFile.isFile()) {
+                throw new GradleException('Existing pipeline release signer unavailable; debug signing is forbidden')
+            }
             if (releaseKeystoreFile.exists()) {
                 storeFile releaseKeystoreFile
                 // Our release keystore is generated as PKCS12. Without setting this, Gradle/JKS

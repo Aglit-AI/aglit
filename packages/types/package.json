@@ -40,6 +40,11 @@
       "types": "./dist/task-email-template.d.ts",
       "import": "./dist/task-email-template.js",
       "require": "./dist/task-email-template.js"
+    },
+    "./pipeline-native-execution": {
+      "types": "./dist/pipeline-native-execution.d.ts",
+      "import": "./dist/pipeline-native-execution.js",
+      "require": "./dist/pipeline-native-execution.js"
     }
   },
   "scripts": {
