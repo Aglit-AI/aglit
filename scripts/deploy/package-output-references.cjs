@@ -56,6 +56,34 @@ function ref(rows,control,referenceKind,exact,extra={}){
 function unknown(rows,family,reason,control){rows.push({family,reason,...(control?{controlPath:control.path,controlSHA:control.sha256}:{} )});}
 /** Pure typed projectors. Callers must supply ORIGINAL selected controls;
  * historical audit records are provenance, not permanently selected inputs. */
+const supersededCaptureOperations=new WeakSet();
+// Only a closed, superseded automatic capture can retire its private receipt
+// selector. Current config receipts, explicit bases and registered readers are
+// projected independently. Unknown journals keep the saved selector live.
+function closedSupersededCaptureOperation(operation,home,controls){
+ if(!['built','build-attention'].includes(operation.state))return false;
+ let journal;
+ try{
+  const config=readControl(path.join(home,'.aglit-ai/package-cd/config.json'),controls),v=config.value;
+  need(typeof v.stateDirectory==='string'&&Array.isArray(v.targets),'Original PackageCD configuration required');
+  const pool=path.join(exactPath(v.stateDirectory),'build-attempts'),relative=path.relative(pool,exactPath(operation.sourceRoot)),parts=relative.split(path.sep);
+  need(parts.length===3&&parts[2]==='source'&&/^[a-z0-9][a-z0-9-]{0,63}$/.test(parts[0])&&UUID.test(parts[1])&&path.join(pool,...parts)===operation.sourceRoot,'Exact captured operation source required');
+  const [targetId,requestId]=parts,targets=v.targets.filter(t=>t.id===targetId&&t.package==='packages/'+operation.packageName&&(!t.platform||t.platform==='darwin'));
+  need(targets.length===1&&operation.stateFile===path.join(operation.sourceRoot,'.deploy-state',operation.packageName+'-package.json'),'Exact captured package selector required');
+  const api=require('../../packages/pipeline-app/scripts/package-cd-build-current.cjs');journal=api.createBuildJournal(v.stateDirectory,true);
+  need(journal&&typeof journal.closedDependencyCaptures==='function','Original closed capture lookup unavailable');
+  const result=journal.closedDependencyCaptures(targetId,{requestId});
+  need(result?.kind==='aglit-package-cd-closed-dependency-captures-v1'&&result.version===1&&result.targetId===targetId&&result.currentRequestId!==requestId&&result.donorRequestId!==requestId&&result.chain.length===1,'Current/donor/unknown capture selector remains protected');
+  const closed=result.chain[0],f=closed.event?.failedOccurrence;
+  need(closed.requestId===requestId&&closed.directory===operation.sourceRoot&&!closed.unstarted&&f&&f.stateFile===path.join(pool,targetId,requestId,'state.json')&&SOURCE.test(closed.sourceCommit)&&SHA.test(closed.sourceProofSha256)&&SHA.test(closed.eventSha256),'Original closed capture source required');
+  const git=(args)=>{const r=spawnSync('/usr/bin/git',['--no-optional-locks','-c','core.fsmonitor=false','-C',operation.sourceRoot,...args],{encoding:'utf8',timeout:3000,maxBuffer:8192,env:{...process.env,GIT_NO_LAZY_FETCH:'1',GIT_OPTIONAL_LOCKS:'0',GIT_TERMINAL_PROMPT:'0',GIT_NO_REPLACE_OBJECTS:'1'}});need(!r.error&&!r.signal&&r.status===0&&!r.stderr,'Original closed capture Git source changed');return r.stdout.trim();};
+  need(git(['rev-parse','HEAD'])===closed.sourceCommit,'Closed capture advanced again');git(['merge-base','--is-ancestor',operation.source,closed.sourceCommit]);
+  for(const [file,digest]of [[f.archiveFile,f.archiveSha256],[f.admissionFile,f.admissionSha256]]){const c=readControl(exactPath(file),controls,{maximum:1048576,json:false});need(c.control.sha256===digest,'Original closed capture archive changed');}
+  controls.push({path:path.join(v.stateDirectory,'build-current.sqlite'),supersededCaptureSelector:{targetId,requestId,currentRequestId:result.currentRequestId,donorRequestId:result.donorRequestId,currentRecordSha256:result.currentRecordSha256,eventSha256:closed.eventSha256,sourceProofSha256:closed.sourceProofSha256,sourceCommit:closed.sourceCommit,selectorPath:operation.stateFile,receiptFileRetired:false}});
+  return true;
+ }catch(error){controls.push({path:operation.stateFile,captureSelectorPreserved:true,reason:'original-closed-successor-unavailable-or-current'});return false;}
+ finally{journal?.close();}
+}
 function projectKnownAuthority(kind,value,provenance={}){
  need(object(value)&&object(provenance),'Typed original authority required');
  const control={authorityKind:kind,path:provenance.path||'/unselected-typed-fixture',sha256:provenance.sha256||'0'.repeat(64)};
@@ -71,7 +99,7 @@ function projectKnownAuthority(kind,value,provenance={}){
    // Only unresolved producers/selectors pin planned output. A completed
    // historical built receipt or previous receipt does not pin itself forever.
    if(provenance.nativeProducerClosed!==true||['building','selecting'].includes(value.state)){for(const [role,p]of Object.entries(value.plannedOutputs))if(p!==null)ref(references,control,'unresolved-package-'+role,p,{operationId:value.id,sourceSha:value.source,state:value.state});unknown(unknownReaders,'native-package-producer','Producer/native custody or input handoff remains unresolved',control);}else if(value.state==='selecting')unknown(unknownReaders,'native-package-selector','Receipt selection remained interrupted after producer closure',control);
-   exactPath(value.stateFile);discover.push({kind:'package-build-receipt',path:value.stateFile,packageName:value.packageName,optional:true});
+   exactPath(value.stateFile);if(!supersededCaptureOperations.has(value))discover.push({kind:'package-build-receipt',path:value.stateFile,packageName:value.packageName,optional:true});
    if(value.outputLifecycleVersion!==1||!SHA.test(value.allocationSha256||''))unknown(unknownReaders,'legacy-package-operation','Original output lacks adopted lifecycle/read admission',control);
   }else if(kind==='pipeline-config'){
    need(typeof value.stateDirectory==='string','Configured Pipeline state directory required');exactPath(value.stateDirectory);
@@ -897,7 +925,7 @@ function referenceSnapshot(request){
   else{
   files.directory(operationRoot,true);files.directory(a.capsule,true);const allocation=readControl(path.join(a.capsule,'allocation.json'),controls,{canonicalJson:true});need(equal(allocation.value,a),'Original allocation bytes differ');allocations.original(a.capsule,allocation.control.sha256);
   const original=readControl(path.join(a.capsule,'original-operation.json'),controls,{canonicalJson:true});need(original.value.id===a.id&&original.value.sourceRoot===a.sourceRoot&&original.value.outputLifecycleVersion===1&&original.value.allocationSha256===allocation.control.sha256,'Original operation/allocation changed');
-  const current=readControl(path.join(a.capsule,'operation.json'),controls,{canonicalJson:true});need(current.value.id===a.id&&current.value.allocationSha256===allocation.control.sha256,'Original current operation changed');let nativeProducerClosed=false;try{const c=lifecycle.frozenContext(a.capsule,a.sourceRoot),v=readControl(path.join(c.execution,'root.json'),controls);nativeProducerClosed=v.value.state==='closed'&&v.value.nativeRecordedProcessGroupsClosedVerified===true&&v.value.nativeDescendantClosureVerified===false&&lifecycle.inspectGroups(c).closed;controls.push({path:path.join(c.execution,'groups'),selectedNativeGroupsClosed:nativeProducerClosed});}catch(error){unknown(unknownReaders,'native-package-producer',String(error.message).slice(0,200));}apply('normal-package-operation',current.value,current.control,{nativeProducerClosed});
+  const current=readControl(path.join(a.capsule,'operation.json'),controls,{canonicalJson:true});need(current.value.id===a.id&&current.value.allocationSha256===allocation.control.sha256,'Original current operation changed');let nativeProducerClosed=false;try{const c=lifecycle.frozenContext(a.capsule,a.sourceRoot),v=readControl(path.join(c.execution,'root.json'),controls);nativeProducerClosed=v.value.state==='closed'&&v.value.nativeRecordedProcessGroupsClosedVerified===true&&v.value.nativeDescendantClosureVerified===false&&lifecycle.inspectGroups(c).closed;controls.push({path:path.join(c.execution,'groups'),selectedNativeGroupsClosed:nativeProducerClosed});}catch(error){unknown(unknownReaders,'native-package-producer',String(error.message).slice(0,200));}if(nativeProducerClosed&&closedSupersededCaptureOperation(current.value,a.home,controls))supersededCaptureOperations.add(current.value);apply('normal-package-operation',current.value,current.control,{nativeProducerClosed});
   }
   // Previous/built audit receipts are provenance only; current stateFile and
   // explicit registered read scopes protect actual inputs. Never self-pin history.

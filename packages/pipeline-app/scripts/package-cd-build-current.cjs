@@ -179,6 +179,33 @@ function createBuildJournal(stateDirectory, readOnly = false) {
       }
       return predecessor;
     },
+    // Original closed successors authorize dependency-only consideration. The
+    // current and newest closed predecessor stay protected. Indexed pages and
+    // exact-request lookup do not turn retained audit history into a quota.
+    closedDependencyCaptures(targetId,{requestId,beforeSequence}={}) {
+      const selected=record(targetId);
+      if(!selected)return undefined;
+      const currentRequest=parsePackageCdBuildRequest(selected.request_bytes);
+      if(!currentRequest||currentRequest.targetId!==targetId||currentRequest.requestId!==selected.request_id)throw Error('Original capture current binding required');
+      if(requestId!==undefined&&!/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/.test(requestId))throw Error('Exact capture request required');
+      if(beforeSequence!==undefined&&(!Number.isSafeInteger(beforeSequence)||beforeSequence<1))throw Error('Original bounded capture cursor required');
+      const newest=database.prepare("SELECT sequence,record_bytes FROM attempt_events WHERE target_id=? AND kind='closed-command-successor' ORDER BY sequence DESC LIMIT 1").get(targetId);
+      const readEntry=row=>{
+        const e=JSON.parse(row.record_bytes),previous=e.record,request=parsePackageCdBuildRequest(previous?.request_bytes),original=generation?.get(previous?.request_id);
+        if(e.kind!=='new-desired-source-after-closed-command-v1'||!request||request.targetId!==targetId||previous.target_id!==targetId||request.requestId!==previous.request_id||!['active','completed','superseded'].includes(previous.status)||!original||original.target_id!==targetId||e.executionSource!==original.source_commit||!/^[a-f0-9]{40}$/.test(e.executionSource||''))throw Error('Unknown closed capture successor');
+        const closed=closedGeneratedInputSource(stateDirectory,targetId,request,e,e.failedOccurrence?.nextSource);
+        return {sequence:row.sequence,requestId:request.requestId,directory:path.join(stateDirectory,'build-attempts',targetId,request.requestId,'source'),generationSourceCommit:e.executionSource,...closed,eventSha256:digest(Buffer.from(row.record_bytes)),event:e};
+      };
+      const donor=newest?readEntry(newest):undefined;
+      const rows=requestId===undefined?
+        database.prepare("SELECT sequence,record_bytes FROM attempt_events WHERE target_id=? AND kind='closed-command-successor' AND sequence<? ORDER BY sequence DESC LIMIT 65").all(targetId,beforeSequence??Number.MAX_SAFE_INTEGER):
+        database.prepare("SELECT sequence,record_bytes FROM attempt_events WHERE target_id=? AND kind='closed-command-successor' AND CASE WHEN json_valid(record_bytes) THEN json_extract(record_bytes,'$.record.request_id') ELSE NULL END=? LIMIT 2").all(targetId,requestId);
+      if(requestId!==undefined&&rows.length>1)throw Error('Duplicate original capture successor');
+      const chain=rows.slice(0,64).map(readEntry);
+      if(new Set(chain.map(c=>c.requestId)).size!==chain.length||requestId!==undefined&&chain.some(c=>c.requestId!==requestId))throw Error('Original closed capture identity changed');
+      if(JSON.stringify(record(targetId))!==JSON.stringify(selected))throw Error('Capture selection changed while reading original successors');
+      return {kind:'aglit-package-cd-closed-dependency-captures-v1',version:1,targetId,currentRequestId:currentRequest.requestId,donorRequestId:donor?.requestId??null,currentRecordSha256:digest(Buffer.from(JSON.stringify(selected))),hasMore:rows.length>64,nextBeforeSequence:chain.at(-1)?.sequence??null,chain};
+    },
     claim(request, signature, bytes, files, failure) {
       return transaction(()=>{
         database.prepare('INSERT INTO attempts VALUES (?, ?, ?, ?, ?, ?, ?, ?, NULL)').run(request.targetId,request.requestId,JSON.stringify(request),signature,digest(bytes),files,JSON.stringify(failure),'preparing');
