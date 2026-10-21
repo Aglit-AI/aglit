@@ -21,7 +21,8 @@ import { shouldLogInfo } from '../core/info-logging';
 import { buildDeterministicDeviceApiOrigin } from './remote-access/device-registry';
 import managedDevices from '../../../pipeline-app/data/managed-device-registry.json';
 import { normalizeManagedDeviceRegistry } from './managed-device-registry-types';
-import { DEVICE_HOSTED_SITES, deviceHostedSiteHost } from '../../../types/src/private-sites';
+import { deviceHostedSiteHost } from '../../../types/src/private-sites';
+import { PRIVATE_SITES } from './sites-catalog';
 
 // Import Cloudflare Workers types
 import type { AnalyticsEngineDataset, KVNamespace } from '@cloudflare/workers-types';
@@ -328,7 +329,7 @@ app.use('*', async (c, next) => {
     return next();
   }
   const knownHost = url.hostname === 'sites.aglit.ai' ||
-    DEVICE_HOSTED_SITES.filter(site => deviceHostedSiteHost(site) === url.hostname).length === 1;
+    PRIVATE_SITES.filter(site => deviceHostedSiteHost(site) === url.hostname).length === 1;
   if (!knownHost || url.protocol !== 'https:' || url.port) {
     return c.json({ error: 'Not Found' }, 404, { 'Cache-Control': 'no-store' });
   }

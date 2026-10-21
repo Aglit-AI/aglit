@@ -1,0 +1,26 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "PrivateSitesRuntimeConfig",
+  "description": "Owner-installed original-device loopback allowlist. IDs route requests and never grant access. Maximum serialized size: 32768 UTF-8 bytes; duplicate JSON keys and site names are rejected.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["kind", "version", "deviceId", "sites"],
+  "properties": {
+    "kind": { "const": "aglit-private-sites-runtime-v1" },
+    "version": { "const": 1 },
+    "deviceId": { "type": "string", "minLength": 1, "maxLength": 256 },
+    "sites": {
+      "type": "array",
+      "maxItems": 32,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["name", "port"],
+        "properties": {
+          "name": { "type": "string", "pattern": "^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$" },
+          "port": { "type": "integer", "minimum": 1024, "maximum": 65535 }
+        }
+      }
+    }
+  }
+}
