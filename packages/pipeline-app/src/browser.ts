@@ -206,7 +206,7 @@ export function pipelineBrowser(pageRoutes: PipelinePageRoute[], management: typ
     const commit = view.run?.sourceCommit || view.target?.sourceCommit;
     const source = stageCard('Source', fresh(view) && commit ? 'Ready' : 'Unknown', short(commit));
     append(source, renderTargetMetadata(view, 'source')); append(stages, source);
-    for (const stage of stageCommands(view.definition.steps)) {
+    for (const stage of view.definition.stages ?? stageCommands(view.definition.steps)) {
       append(stages, renderArrow(target, stage.command.id), renderStep(view, stage.command, true, stage.name));
       if (!stage.workflows.length) continue;
       const box = element('section', undefined, 'workflows production'), heading = element('div', undefined, 'workflow-heading'), rows = element('div', undefined, 'release-workflow');
