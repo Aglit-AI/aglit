@@ -5115,7 +5115,15 @@ if renameatx_np(AT_FDCWD, left, AT_FDCWD, right, RENAME_SWAP) != 0:
           timeoutMs
         ),
         (async () => {
-          const headers = getLocalSdkAuthorizationHeaders();
+          let headers: Record<string, string>;
+          try {
+            headers = getLocalSdkAuthorizationHeaders();
+          } catch {
+            // The first generation may still be minting its private credential.
+            // Remain unready without sending an unauthenticated probe; the
+            // existing bounded readiness loop can retry after canonical startup.
+            return { ok: false, generationId: null, error: 'Local SDK authorization is unavailable' };
+          }
           const identity = await fetchGenerationIdentity(
             [`http://127.0.0.1:${generation.remotePort}/__aglit/runtime/identity`],
             generation.id, timeoutMs, headers

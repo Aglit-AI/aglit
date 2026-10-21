@@ -1,13 +1,14 @@
 import { spawnSync, type ChildProcess } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
+import { readLocalSdkAuthorizationToken } from '../sdk/local-sdk-authorization';
 
 /** A canary must never inherit the active generation's endpoint or HTTP fallbacks. */
 export function createMcpCanarySdkConfig(sourcePath: string, port: number) {
   if (!Number.isInteger(port) || port < 1 || port > 65535)
     throw new Error('Invalid MCP canary port');
-  const source = JSON.parse(fs.readFileSync(sourcePath, 'utf8'));
-  if (typeof source.token !== 'string' || !source.token.trim()) {
+  const token = readLocalSdkAuthorizationToken(sourcePath);
+  if (!token) {
     throw new Error('MCP canary requires the existing localhost SDK credential');
   }
   const directory = fs.mkdtempSync(path.join(path.dirname(sourcePath), 'mcp-canary-'));
@@ -18,7 +19,7 @@ export function createMcpCanarySdkConfig(sourcePath: string, port: number) {
     fs.writeFileSync(
       configPath,
       JSON.stringify({
-        ...source,
+        token,
         httpBaseUrl: `http://127.0.0.1:${port}`,
         httpFallbackDisabled: true,
       }),
