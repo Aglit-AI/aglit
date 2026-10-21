@@ -153,17 +153,18 @@ async function createPhysicalPipelineExecutor({stateRoot,assertOwner,certificate
  }
  function observation(command,record,directory){
   if(record.phase==='preparation-failed'&&record.preparationClosureConfirmed===true){return {receipt:{id:command.receiptId,...copy(command.admission),sourceDeviceId:command.authorization.sourceDeviceId,targetDeviceId:command.authorization.targetDeviceId,status:'failed',createdAt:record.createdAt,completedAt:record.completedAt,closureConfirmed:true,executionStarted:false,reason:record.reason},log:{available:false,chunks:[],complete:false,truncated:false}};}
-  const native=read(path.join(directory,'receipt.json')),log=read(path.join(directory,'log.json'),2*1024*1024);
+  const evidenceDirectory=record.activeDirectory||directory;
+  const native=read(path.join(evidenceDirectory,'receipt.json')),log=read(path.join(evidenceDirectory,'log.json'),2*1024*1024);
   if(!native)return null;
   if(native.token!==record.token||!['running','waiting','succeeded','failed','interrupted'].includes(native.status)||typeof native.startedAt!=='string'||!Number.isFinite(Date.parse(native.startedAt))||native.exitCode!==undefined&&!Number.isInteger(native.exitCode))throw Error('Original physical supervisor receipt differs');
   if(native.status==='succeeded'&&(native.exitCode!==0||native.closureConfirmed!==true||!native.completedAt))throw Error('Unproven physical supervisor success');
   const a=command.admission,receipt={id:command.receiptId,...copy(a),sourceDeviceId:command.authorization.sourceDeviceId,targetDeviceId:command.authorization.targetDeviceId,status:native.status,createdAt:record.createdAt,startedAt:native.startedAt,
-   ...(native.completedAt?{completedAt:native.completedAt}:{}),...(Number.isInteger(native.exitCode)?{exitCode:native.exitCode}:{}),...(typeof native.closureConfirmed==='boolean'?{closureConfirmed:native.closureConfirmed}:{}),executionStarted:native.status!=='waiting',...(native.error?{reason:String(native.error).slice(0,2000)}:{})};
+   ...(native.completedAt?{completedAt:native.completedAt}:{}),...(Number.isInteger(native.exitCode)?{exitCode:native.exitCode}:{}),...(typeof native.closureConfirmed==='boolean'?{closureConfirmed:native.closureConfirmed}:{}),...(typeof native.executionStarted==='boolean'?{executionStarted:native.executionStarted}:{}),...(native.error?{reason:String(native.error).slice(0,2000)}:{})};
   if(native.result!==undefined&&native.closureConfirmed===true&&['succeeded','failed'].includes(native.status))receipt.result=require('./device-pipeline-result.cjs').validatePipelineResult(native.result);
   if(log&&(!Array.isArray(log.chunks)||log.chunks.length>256||typeof log.complete!=='boolean'||typeof log.truncated!=='boolean'))throw Error('Original physical command logs unavailable');
   if(log){let sequence=0;for(const chunk of log.chunks){if(!chunk||Object.keys(chunk).sort().join(',')!=='sequence,stream,text'||!Number.isSafeInteger(chunk.sequence)||chunk.sequence<=sequence||!log.truncated&&chunk.sequence!==sequence+1||!['stdout','stderr'].includes(chunk.stream)||typeof chunk.text!=='string'||chunk.text.length>4096)throw Error('Original physical command log chunk differs');sequence=chunk.sequence;}}
   if(native.completedAt!==undefined&&(!Number.isFinite(Date.parse(native.completedAt))||Date.parse(native.completedAt)<Date.parse(native.startedAt))||native.closureConfirmed!==undefined&&typeof native.closureConfirmed!=='boolean')throw Error('Original physical supervisor closure evidence differs');
-  return {receipt,log:log?{available:true,chunks:log.chunks,complete:log.complete,truncated:log.truncated}:{available:false,chunks:[],complete:false,truncated:false}};
+  return {receipt,log:log?{available:true,chunks:log.chunks,complete:log.complete&&native.status!=='waiting',truncated:log.truncated}:{available:false,chunks:[],complete:false,truncated:false}};
  }
  return {leaseId:ledger.leaseId,
   async advance(command,checkpoint){
@@ -176,10 +177,27 @@ async function createPhysicalPipelineExecutor({stateRoot,assertOwner,certificate
    const file=path.join(directory,'execution.json');let record=read(file);
    if(record&&(record.commandSha256!==retained.commandSha256||record.admissionSha256!==command.admissionSha256))throw Error('Physical durable execution occurrence differs');
    if(!record){record={version:1,commandSha256:retained.commandSha256,admissionSha256:command.admissionSha256,createdAt:now(),phase:'retained'};save(file,record);}
-   if(['starting','launched','terminal','preparation-failed'].includes(record.phase)){
+   if(['starting','launched','terminal','capacity-waiting','preparation-failed'].includes(record.phase)){
     const result=observation(command,record,directory);
-    if(result?.receipt.closureConfirmed===true&&result.receipt.completedAt){if(record.phase!=='preparation-failed')record.phase='terminal';save(file,record);await release(command.receiptId);}
-    return result;
+    const capacityClosed=result?.receipt.status==='waiting'&&result.receipt.closureConfirmed===true&&result.receipt.executionStarted===false&&result.receipt.completedAt;
+    if(capacityClosed&&(record.admissions||0)<32){
+     // Canonical supervisor waiting is issued only when disk admission failed
+     // before a package child existed. Preserve that receipt; a fresh generation
+     // still needs fresh protected custody AND the guest grant checkpoint.
+     if(!record.nextAdmissionAt){record.phase='capacity-waiting';record.nextAdmissionAt=Date.now()+30000;save(file,record);}
+     if(Date.now()<record.nextAdmissionAt)return result;
+     if(!handles.has(command.receiptId)){
+      await assertNoUnclosedPredecessor(command);
+      const handle=await custody.acquire(command);
+      if(!handle||handle.allowed!==true||typeof handle.revalidate!=='function'||typeof handle.close!=='function')throw Error('Original physical custody unavailable for closed prestart capacity recovery');
+      handles.set(command.receiptId,handle);
+     }
+     await revalidate(handles.get(command.receiptId));
+     record.phase='prepared';delete record.nextAdmissionAt;save(file,record);
+    }else{
+     if(result?.receipt.closureConfirmed===true&&result.receipt.completedAt){if(record.phase!=='preparation-failed')record.phase='terminal';save(file,record);await release(command.receiptId);}
+     return result;
+    }
    }
    if(pending.has(command.receiptId))return null;
    if(record.phase==='retained'){
@@ -189,8 +207,13 @@ async function createPhysicalPipelineExecutor({stateRoot,assertOwner,certificate
    const handle=handles.get(command.receiptId);await revalidate(handle);
    if(git(record.buildDirectory,['rev-parse','HEAD'],4096)!==command.admission.sourceCommit||hash(JSON.parse(fs.readFileSync(path.join(record.cwd,'package.json'),'utf8')).scripts?.[command.admission.command]||'')!==command.admission.scriptSha256)throw Error('Physical source changed at command boundary');
    const native=nativeEnvironment(handle.environment,command.admission.sourceCommit),entry=resource('device-pipeline-command.cjs');
-   const launch=path.join(directory,'launch.json');record.token=randomUUID();
-   save(launch,{token:record.token,script:command.admission.command,cwd:record.cwd,buildDirectory:record.buildDirectory,cacheDirectory:record.cacheDirectory,stateDirectory:stateRoot,runId:command.admission.runId,sourceCommit:command.admission.sourceCommit,configRevision:command.admission.configRevision,nativeEnvironment:native,logPath:path.join(directory,'log.json'),receiptPath:path.join(directory,'receipt.json')});
+   const admissionsDirectory=path.join(directory,'admissions');await windows.ensurePrivateDirectory(admissionsDirectory,()=>revalidate(handle));
+   const generation=(record.admissions||0)+1;
+   if(generation>32)throw Error('Physical capacity recovery budget exhausted; preserve original receipts');
+   const activeDirectory=path.join(admissionsDirectory,String(generation).padStart(2,'0'));
+   windows.createExclusiveDirectory(activeDirectory);
+   const launch=path.join(activeDirectory,'launch.json');record.token=randomUUID();record.admissions=generation;record.activeDirectory=activeDirectory;
+   save(launch,{token:record.token,script:command.admission.command,cwd:record.cwd,buildDirectory:record.buildDirectory,cacheDirectory:record.cacheDirectory,stateDirectory:stateRoot,runId:command.admission.runId,sourceCommit:command.admission.sourceCommit,configRevision:command.admission.configRevision,nativeEnvironment:native,logPath:path.join(activeDirectory,'log.json'),receiptPath:path.join(activeDirectory,'receipt.json')});
    await revalidate(handle);await checkpoint();await revalidate(handle);
    // Persist uncertainty before process creation. A crash here is never replayed.
    record.phase='starting';record.launchIntentAt=now();save(file,record);
@@ -207,7 +230,7 @@ async function createPhysicalPipelineExecutor({stateRoot,assertOwner,certificate
    await Promise.all([...pending.values()]);
    for(const id of [...handles.keys()]){
     const directory=path.join(root,id),record=read(path.join(directory,'execution.json'));
-    const native=read(path.join(directory,'receipt.json'));
+    const native=read(path.join(record?.activeDirectory||directory,'receipt.json'));
     if(record?.phase==='prepared'||native?.token===record?.token&&native?.closureConfirmed===true&&native?.completedAt)await release(id);
    }
    if(handles.size){closing=false;throw Error('Original physical work retains native leases; executor cannot close until positive reconciliation');}
