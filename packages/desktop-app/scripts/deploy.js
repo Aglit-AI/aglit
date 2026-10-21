@@ -11408,7 +11408,7 @@ async function runManagedRolloutFromCommittedSource({ args, managedBundleMetadat
 
 async function deploySharedInstallerArchive(args) {
   const valueFlags = new Set(['--managed-release-archive', '--managed-release-sha256', '--managed-release-source', '--managed-device', '--os']);
-  const switches = new Set(['--managed-rollout', '--dry-run', '--build-only', '--local-only', '--no-pull', '--managed-release-allow-unsigned-windows','--managed-release-signed-mac-vm']);
+  const switches = new Set(['--managed-rollout', '--dry-run', '--build-only', '--local-only', '--no-pull', '--managed-release-allow-unsigned-windows','--managed-release-signed-mac-vm','--recover-idle-bootstrap']);
   const values = new Map();
   for (let index = 0; index < args.length; index += 1) {
     const flag = args[index];
@@ -11435,6 +11435,7 @@ async function deploySharedInstallerArchive(args) {
   };
   const { validateSharedReleaseOptions, prepareSharedReleasePayload } = require('../../../scripts/deploy/shared-release-payload.cjs');
   validateSharedReleaseOptions(options);
+  if (args.includes('--recover-idle-bootstrap') && (options.platform !== 'mac' || managedDeviceIds.length !== 1)) throw new Error('Idle bootstrap recovery requires one explicit managed Mac guest');
   // This artifact-only path returns before loadEnvFile(). Keep enrolled device
   // identities in the operator checkout, never in the frozen release snapshot.
   if (!normalizeOptionalString(process.env.AGLIT_MANAGED_DEVICES_SECRETS_ROOT)) {
@@ -11470,6 +11471,7 @@ async function deploySharedInstallerArchive(args) {
     await acquireDeployLock();
     prepared = prepareSharedReleasePayload(options);
     const payloadsByPlatform = { [options.platform]: prepared.payload };
+    if (args.includes('--recover-idle-bootstrap')) prepared.payload.extraArgs = [...(prepared.payload.extraArgs || []), '--recover-idle-bootstrap'];
     if (options.platform === 'mac') verifyManagedBundleIsolation(prepared.payload.sourceApp);
     if (validationOnly) {
       success('Shared installer archive and packaged source verified; no device was changed.');
@@ -11497,6 +11499,7 @@ async function main() {
     await deploySharedInstallerArchive(args);
     return;
   }
+  if (args.includes('--recover-idle-bootstrap')) throw new Error('--recover-idle-bootstrap requires the reviewed shared installer archive path');
 
   // Explicit maintenance entrypoint: no source extraction, compilation, signing,
   // publication or managed-device operations may precede this return.
