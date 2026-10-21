@@ -631,12 +631,9 @@ export class CodexAdapter implements ProviderAdapter {
     sanitizedProviderArgs.push('-c', `tools.exec=${enableProviderNativeSearch ? 'true' : 'false'}`);
     sanitizedProviderArgs.push('-c', `tools.bash=${enableProviderNativeSearch ? 'true' : 'false'}`);
     sanitizedProviderArgs.push('-c', 'web_search="disabled"');
-    const hasComputerUseOverride = sanitizedProviderArgs.some(arg =>
-      /features\.computer_use\s*=/i.test(arg)
-    );
-    if (!hasComputerUseOverride) {
-      sanitizedProviderArgs.push('-c', 'features.computer_use=false');
-    }
+    // Append the trusted decision after caller/profile overrides.
+    sanitizedProviderArgs.push('-c',
+      `features.computer_use=${options?.codexComputerUseEnabled === true && !disableAllTools ? 'true' : 'false'}`);
     const hasMemoriesOverride = sanitizedProviderArgs.some(arg =>
       /features\.memories\s*=/i.test(arg)
     );

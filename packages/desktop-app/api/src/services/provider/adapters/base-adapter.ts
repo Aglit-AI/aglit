@@ -23,6 +23,7 @@ export interface SanitizedArgs {
 export interface SanitizeArgsOptions {
   /** Code-owned eligibility; never selected by provider CLI arguments. */
   codexNativeIoEnabled?: boolean;
+  codexComputerUseEnabled?: boolean;
   /** Effective request/session/agent setting resolved for this invocation. */
   reasoningEffort?: string;
   useStdinForPrompt?: boolean;

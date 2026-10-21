@@ -6697,6 +6697,7 @@ export class ChatOrchestratorService {
       (provider === 'codex' || process.platform === 'win32');
     let sanitized = adapter.sanitizeArgs(finalProviderArgs, prompt, {
       codexNativeIoEnabled,
+      codexComputerUseEnabled,
       reasoningEffort: request.additionalEnv?.AGLIT_REASONING_EFFORT,
       useStdinForPrompt,
       codexResumeSessionId: provider === 'codex' ? request.codexResumeSessionId : null,
