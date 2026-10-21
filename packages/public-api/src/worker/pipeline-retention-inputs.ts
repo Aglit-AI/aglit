@@ -1,6 +1,6 @@
 import type { DurableObjectStorage } from '@cloudflare/workers-types';
 import type { components } from '@aglit-ai/types/generated/public-api-types';
-import { readPipelineRetentionInputs as readCore } from '../../../pipeline-app/src/pipeline-retention-inputs.cjs';
+import { readPipelineRetentionInputs as readCore } from '../../../../scripts/deploy/package-output-pipeline-inputs.cjs';
 
 type Result = components['schemas']['PipelineRetentionInputs'];
 
