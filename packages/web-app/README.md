@@ -133,3 +133,25 @@ The proxy target can also be selected explicitly with
 ### Shared
 - **Styling**: Tailwind CSS
 - **Deployment**: Cloudflare Pages
+
+
+## Landing-page pipelines and teams guides
+
+`src/pages/HomeOperationsSections.tsx` owns the public `#pipelines` and `#teams`
+sections. The hero links to both sections; product links open the existing
+Pipelines and Teams entry points and retain their normal authentication.
+The sections explain workflows and membership without fetching private device,
+repository, or team data into the marketing page.
+
+The pipeline example follows the package-config migration in progress: a stage
+references a package script, and its workflows choose either a package command
+or a plain-language agent instruction. The landing page explicitly labels
+package configs, agent workflows, and device registration as in development.
+Remove that status only after the device-API migration has deployed and its
+customer flow is verified. The example is illustrative and does not run commands.
+
+Teams guidance describes the existing administrator invitation flow. Pending
+invitations grant no access; accepted membership grants access to the team agents.
+Read access alone does not authorize membership changes. Avoid suggesting that
+team creation, granular per-agent grants, or one-click team provisioning exists
+in this management UI.

@@ -6,14 +6,26 @@ const {spawn,spawnSync,execFileSync}=require('node:child_process');
 const ROOT=path.resolve(__dirname,'../..'),SELF='scripts/deploy/windows-release-inspector.cjs';
 const need=v=>{if(!v)throw Error('Owned Windows release inspection unavailable');};
 const closed=(v,keys)=>need(v&&typeof v==='object'&&!Array.isArray(v)&&Object.keys(v).sort().join(',')===[...keys].sort().join(','));
-// One closed public-source diagnostic, never arbitrary subprocess stderr.
+// One closed source/member diagnostic, never arbitrary subprocess stderr.
+function memberRejectionDiagnostic(line,category){
+ const start='Release member rejection: ';need(line.startsWith(start)&&Buffer.byteLength(line+'\n')<=1024);
+ const raw=line.slice(start.length),row=JSON.parse(raw);
+ closed(row,['kind','category','memberNameSha256','memberBytes','sourceFile','line','offset']);
+ need(JSON.stringify(row)===raw&&row.kind==='aglit-release-member-rejection-v1'&&row.category===category);
+ need(['email-address','private-key','access-token','credential-url','private-network','developer-profile'].includes(category));
+ need(typeof row.memberNameSha256==='string'&&/^[a-f0-9]{64}$/.test(row.memberNameSha256)&&Number.isSafeInteger(row.memberBytes)&&row.memberBytes>=0&&row.memberBytes<=2*1024**3);
+ need(row.sourceFile==='scan-github-release.py'&&Number.isSafeInteger(row.line)&&row.line>0&&row.line<=1000000&&row.offset===null);
+ return start+JSON.stringify({kind:row.kind,category:row.category,memberNameSha256:row.memberNameSha256,memberBytes:row.memberBytes,sourceFile:row.sourceFile,line:row.line,offset:null})+'\n';
+}
 function parseInspectionFailure(stderr,prefix='GitHub release rejected'){
  try{
   need(['GitHub release rejected','Native guest privacy rejected'].includes(prefix));
   const text=Buffer.isBuffer(stderr)?stderr.toString('utf8'):stderr;need(typeof text==='string'&&Buffer.byteLength(text)<=4096);
   const lines=text.trimEnd().split(/\r?\n/),last=lines.pop(),match=new RegExp('^'+prefix+': ([a-z-]{1,64})$').exec(last);need(match&&lines.length<=1);
   const category=match[1];let diagnostic=null;
-  if(lines.length){
+  if(lines.length&&lines[0].startsWith('Release member rejection: ')){
+   diagnostic=memberRejectionDiagnostic(lines[0],category);
+  }else if(lines.length){
    const start='Public npm source failure: ';need(category==='public-npm-proof-unavailable'&&lines[0].startsWith(start));
    const raw=lines[0].slice(start.length);need(Buffer.byteLength(lines[0]+'\n')<=1024);const row=JSON.parse(raw);
    closed(row,['kind','package','version','line','errorClass','causeClass','httpStatus','fetches','fetchedBytes','expandedBytes','entries','deadlineExpired']);
@@ -33,11 +45,16 @@ const sourceNames=[SELF,'scripts/deploy/public-electron-windows-provenance.cjs',
  'scripts/deploy/customer-controller-windows-custody.cjs','scripts/deploy/customer-controller-windows-custody.schema.json',
  'scripts/deploy/pipeline-resource-windows-occurrence.cjs','scripts/deploy/windows-electron-inspection.schema.json',
  'scripts/deploy/windows_electron_inspection.py','scripts/deploy/public_electron_windows_sources.py',
- 'scripts/deploy/scan-github-release.py','scripts/deploy/scan-public-native-guest.py','scripts/deploy/public_vendor_provenance.py','scripts/deploy/public_zip_envelope.py',
+ 'scripts/deploy/scan-github-release.py','scripts/deploy/scan-public-native-guest.py','scripts/deploy/inspect-shared-release-zip.py',
+ 'scripts/deploy/asar-closed-inventory.py','scripts/deploy/public_vendor_provenance.py','scripts/deploy/public_node_provenance.py',
+ 'scripts/deploy/public-vendor-provenance-windows.json','scripts/deploy/public-anthropic-windows-provenance.json','scripts/deploy/public_zip_envelope.py',
  'scripts/deploy/public_windows_runtime_provenance.py','scripts/deploy/public-windows-runtime-provenance.json',
  'scripts/deploy/public_nsis_windows_provenance.py','scripts/deploy/public-nsis-windows-provenance.json',
  'scripts/deploy/public_sdk_source_provenance.py','scripts/deploy/public-sdk-source-provenance.json',
  'scripts/deploy/public_dotnet_component_provenance.py','scripts/deploy/public-dotnet-component-provenance-windows.json',
+ 'scripts/deploy/public_codex_windows_provenance.py','scripts/deploy/public-codex-windows-provenance.json',
+ 'scripts/deploy/public_renderer_literal_provenance.py','scripts/deploy/public_owned_source_occurrences.py','scripts/deploy/public-owned-source-occurrences.json',
+ 'scripts/deploy/native_elicitation_contract.py','scripts/deploy/verify-native-elicitation.cjs',
  'scripts/deploy/public_technical_literal_provenance.py','scripts/deploy/public-technical-literal-provenance.json',
  'scripts/deploy/public_api_route_provenance.py','scripts/deploy/public_npm_provenance.py'];
 function checkedArgs(script,args){

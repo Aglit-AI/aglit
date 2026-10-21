@@ -138,7 +138,7 @@ def clone_from_fd(source, parent, name):
         raise OSError(ctypes.get_errno(), 'Forced native packaged-input clone refused')
 
 
-def share_pair(source, target, deadline):
+def share_pair(source, target, deadline, expected_original_sha512=None, expected_source_sha512=None):
     canonical_directory(source.parent)
     parent_before = canonical_directory(target.parent)
     parent = os.open(target.parent, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
@@ -151,7 +151,9 @@ def share_pair(source, target, deadline):
         ds, ts = os.fstat(donor), os.fstat(old)
         need(all(stat.S_ISREG(s.st_mode) and s.st_uid == os.getuid() and not s.st_flags for s in [ds, ts])
              and ds.st_dev == ts.st_dev == parent_before.st_dev and 0 < ts.st_size <= 2 * 1024 ** 3
-             and ds.st_size == ts.st_size and ts.st_nlink == 1 and ds.st_ino != ts.st_ino,
+             and 0 < ds.st_size <= 2 * 1024 ** 3
+             and (ds.st_size == ts.st_size or expected_original_sha512 is not None)
+             and ts.st_nlink == 1 and ds.st_ino != ts.st_ino,
              'Separate owned same-volume regular final input required')
         initial_donor, initial_target = observed(donor), observed(old)
         stable_target = observed(old, True)
@@ -168,10 +170,13 @@ def share_pair(source, target, deadline):
                  'Fresh packaged target changed')
         original_named()
         digest = full_hash(donor, deadline)
-        need(full_hash(old, deadline) == digest, 'Packaged final input bytes differ')
+        original_digest = full_hash(old, deadline)
+        need((expected_original_sha512 is None and original_digest == digest)
+             or (expected_original_sha512 == original_digest and expected_source_sha512 == digest),
+             'Packaged final input bytes differ')
         original_named()
         before = private(old)
-        if before == 0:
+        if before == 0 and original_digest == digest:
             return {'state': 'already-shared', 'sha512': digest, 'bytes': ts.st_size, 'privateBeforeBytes': 0, 'privateAfterBytes': 0}
         stage = '.aglit-final-input-cow-' + str(uuid.uuid4())
         os.mkdir(stage, 0o700, dir_fd=parent)
@@ -199,7 +204,7 @@ def share_pair(source, target, deadline):
         os.fsync(fresh)
         initial_fresh = observed(fresh, True)
         intent = {'kind': 'aglit-fresh-packaged-input-sharing-v1', 'source': str(source), 'target': str(target),
-                  'sha512': digest, 'donor': initial_donor, 'original': initial_target, 'clone': initial_fresh}
+                  'sha512': digest, 'originalSha512': original_digest, 'donor': initial_donor, 'original': initial_target, 'clone': initial_fresh}
         intent_fd = os.open('intent.json', os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600, dir_fd=stage_fd)
         encoded = (json.dumps(intent, sort_keys=True) + '\n').encode()
         need(os.write(intent_fd, encoded) == len(encoded), 'Producer sharing intent incomplete')
@@ -213,7 +218,7 @@ def share_pair(source, target, deadline):
         os.fsync(stage_fd)
         need(observed(old, True) == stable_target
              and stamp(os.stat('original', dir_fd=stage_fd, follow_symlinks=False), True) == stamp(os.fstat(old), True)
-             and full_hash(old, deadline) == digest, 'Claimed original differs; preserve private stage')
+             and full_hash(old, deadline) == original_digest, 'Claimed original differs; preserve private stage')
         check()
         need(observed(fresh, True) == initial_fresh, 'Held fresh clone changed')
         rename_exclusive(stage_fd, 'clone', parent, target.name)
@@ -234,7 +239,7 @@ def share_pair(source, target, deadline):
         os.rmdir(stage, dir_fd=parent)
         os.fsync(parent)
         stage = None
-        return {'state': 'native-clone', 'sha512': digest, 'bytes': ts.st_size,
+        return {'state': 'native-clone', 'sha512': digest, 'bytes': ds.st_size,
                 'privateBeforeBytes': before, 'privateAfterBytes': private(fresh)}
     finally:
         # After an atomic claim, every interruption preserves original bytes and

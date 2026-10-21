@@ -46,7 +46,8 @@ access denial selects the explicit original-session scope. Total, identified-SID
 unknown-SID, unavailable-argument and available-native-image counts are recorded
 without claiming global argument visibility. Unavailable CIM arguments are an
 explicit limit of this additional observation; native image identity remains
-required for every identified original-user process. A failed native query or
+required for every identified original-user process. An exited census row is skipped only after a fresh native query proves PID absence (error 87) or an actual process exit time; live, inaccessible or unknown rows still block.
+The supplementary `provenExitedRows` count records these skips without changing WTS totals or scope. A failed native query or
 disposition stops cleanup and retains the remaining files. The private new UUID has no authorized later consumer after its
 owned verification/writer jobs close; this is not a historical genealogy claim.
 
