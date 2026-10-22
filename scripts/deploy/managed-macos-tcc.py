@@ -431,7 +431,8 @@ def refresh_native_codex_helpers(grant_epoch):
     """
     bundles = [Path.home() / ".codex/computer-use/Codex Computer Use.app"]
     bundles.extend(app / "Contents/Resources/cua_node/lib/node_modules/@oai/sky/Codex Computer Use.app"
-                   for app in (Path("/Applications/ChatGPT.app"), Path("/Applications/Codex.app")))
+                   for app in (Path("/Applications/ChatGPT.app"), Path("/Applications/Codex.app"),
+                               Path.home() / "Applications/ChatGPT.app", Path.home() / "Applications/Codex.app"))
     executables = set()
     for bundle in bundles:
         if not bundle.is_dir():
@@ -919,12 +920,15 @@ def bootstrap_customer_guest_permissions():
                        capture_output=True, check=False, timeout=10)
         reload_user_tccd()
     verify_permissions(user_db, capture)
+    native_grant_epoch = max(latest_native_grant_epoch(user_db, capture), system.get("nativeGrantEpoch", 0))
+    helper_refresh = refresh_native_codex_helpers(native_grant_epoch)
     source = base64.b64encode(Path(__file__).read_bytes()).decode("ascii")
     installed = install_native_capture_consent_helper(source)
     if owner_file.read_bytes() != owner_bytes:
         raise RuntimeError("Customer enrollment changed during permission bootstrap")
     print(json.dumps({"success": True, "mode": "customer-guest-bootstrap",
-                      "captureHelper": True, "nativeCodex": True, "nativeConsentHelper": installed}))
+                      "captureHelper": True, "nativeCodex": True, "nativeConsentHelper": installed,
+                      "nativeHelperRefresh": helper_refresh}))
 
 
 def main():
