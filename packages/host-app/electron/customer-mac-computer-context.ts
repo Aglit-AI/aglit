@@ -59,6 +59,12 @@ export function openCustomerMacComputerContext(deps: {
       await deps.show(!product?.isLive?.());
     },
     shutdown,
-    async dispose() { await shutdown(); setup.dispose(); },
+    async dispose() {
+      const current=await setup.custody.current();if(current.vmId&&current.state!=='enrolled')throw Error('Finish the original mini computer setup before closing');
+      await setup.custody.suspendVendorGuestExplicitly();
+      await controller.stop(undefined,'host-close');
+      await setup.custody.suspendVendorGuestExplicitly();
+      product=undefined;deps.changed();setup.dispose();
+    },
   };
 }

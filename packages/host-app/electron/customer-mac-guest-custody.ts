@@ -613,17 +613,18 @@ export class CustomerMacGuestCustody implements NativeCustomerGuestCustody {
         await this.digest(saved.artifact.file,true)!==saved.artifact.sha256)throw new Error('Original vendor publisher artifact changed');
   }
   /** Native Stop retains only an occurrence observed during real activation. */
-  async stopVendorGuestExplicitly():Promise<void>{
+  async stopVendorGuestExplicitly(intent:'shutdown'|'suspend'='shutdown'):Promise<void>{
     if(!this.vendor)return;
     const issued=this.vendorIssued,cleanup=this.vendorCleanup??(issued?{record:issued.record,owner:issued.saved.owner}:undefined);
     if(!cleanup)return;
     const owner=await this.owner();if(!sameOwner(owner,cleanup.owner))throw Error('Original native Stop owner required');
     const warm=this.vendorWarm;
     if(warm&&(warm.incumbent||warm.phase!=='active'||!vendorWarmActiveAcknowledged(this.deps.profile,warm.ticket,warm.activeProof)))throw Error('The original warm transfer remains held');
-    await this.vendor.shutdownOriginal(cleanup.record);
+    if(intent==='suspend')await this.vendor.suspendOriginal(cleanup.record);else await this.vendor.shutdownOriginal(cleanup.record);
     if(issued){this.revokeVm(issued.saved.options.vmId);this.configurationStates.delete(issued.saved.revision);}
     this.vendorIssued=undefined;this.vendorCleanup=undefined;this.vendorReopened=undefined;this.vendorWarm=undefined;
   }
+  async suspendVendorGuestExplicitly():Promise<void>{await this.stopVendorGuestExplicitly('suspend');}
   async readVendorDownloadBootstrap(enrollment:NativeCustomerGuestEnrollment):Promise<string>{
     await this.assertLive(enrollment);
     if(!enrollment.vendorProvenance||!this.vendorIssued?.record.bootstrapReceipt)throw new Error('Original vendor bootstrap receipt required');
@@ -779,7 +780,8 @@ export class CustomerMacGuestCustody implements NativeCustomerGuestCustody {
       await this.assertLive(enrollment);const issued=this.vendorIssued!,vendor=this.vendor!;
       return Object.freeze({privateAddress:async(signal:AbortSignal)=>{await this.assertLive(enrollment);return vendor.privateAddress(issued.record,signal);},
         stopOriginal:async()=>{if(!this.isPreservedHostUpdate(enrollment))await vendor.stopOriginal(issued.record);},
-        shutdownOriginal:async()=>{if(!this.isPreservedHostUpdate(enrollment))await vendor.shutdownOriginal(issued.record);}});
+        shutdownOriginal:async()=>{if(!this.isPreservedHostUpdate(enrollment))await vendor.shutdownOriginal(issued.record);},
+        suspendOriginal:async()=>{if(!this.isPreservedHostUpdate(enrollment))await vendor.suspendOriginal(issued.record);}});
     }
     if (enrollment.factoryProvenance === undefined) return undefined;
     await this.assertLive(enrollment); const issued = this.factoryIssued;

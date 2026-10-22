@@ -76,7 +76,7 @@ let window:BrowserWindow|undefined,busy=false,quitting=false;
 let checkingMemory=false,lowMemorySamples=0,memoryPaused=false;
 let memoryPause:Promise<void>|undefined;
 // Source development shares the physical Mac with existing managed guests.
-// Normal app shutdown stops only this profile's original isolated test VM.
+// Normal app close saves only this profile's original isolated test VM.
 const memoryWatch=fresh&&!process.argv.includes('--no-memory-guard')?setInterval(()=>{
  if(checkingMemory||quitting)return;
  if(memoryPaused||!consumer.hasOwnedVmProcess()){lowMemorySamples=0;return;}checkingMemory=true;
@@ -144,7 +144,7 @@ ipcMain.handle('customer-first-party-setup',async(event,request)=>{
 });
 app.on('before-quit',event=>{
  if(quitting)return;event.preventDefault();quitting=true;clearInterval(memoryWatch);
- void(async()=>{try{nativeSdk?.dispose();if(managed)await managedRecovery?.stop();else{await controller.stop();await guestRuntime?.dispose();const record=await consumer.current();if(record?.plistSha256){await consumer.readResources();if(record.state==='enrolled')await consumer.shutdownOriginal(record);else await consumer.stopOriginal(record);}}await consumer.dispose();accounts.dispose();server.close();cancellation.abort();app.quit();}catch(error){quitting=false;console.error('Development shutdown could not finish:',error instanceof Error?error.message:'Cleanup unavailable');dialog.showErrorBox('Mini computer could not shut down','The running mini computer has been preserved. Keep Aglit open and retry Stop before quitting.');}})();
+ void(async()=>{try{if(managed)await managedRecovery?.stop();else{const record=await consumer.current();if(record){if(record.state!=='enrolled')throw Error('Finish the original mini computer setup before closing');await consumer.readResources();await consumer.suspendOriginal(record);}await controller.stop();await guestRuntime?.dispose();}nativeSdk?.dispose();await consumer.dispose();accounts.dispose();server.close();cancellation.abort();app.quit();}catch(error){quitting=false;console.error('Development shutdown could not finish:',error instanceof Error?error.message:'Cleanup unavailable');dialog.showErrorBox('Mini computer could not save','The mini computer has been preserved. Keep Aglit open and finish setup or retry closing.');}})();
 });
 void app.whenReady().then(async()=>{
  const cpuAt=process.argv.indexOf('--existing-vm-cpus');

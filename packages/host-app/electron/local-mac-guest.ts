@@ -1,3 +1,4 @@
+import type { CustomerHostVmCloseIntent } from '../../host-setup-shared/src/contracts/customer-host-vm-lifecycle';
 import { CUSTOMER_HOST_SOURCE_UI_PREFIX } from '../../host-setup-shared/src/contracts/customer-host-console';
 import {isNativeCustomerFactoryActivation} from './customer-mac-guest-authority';
 import { spawn, spawnSync, type ChildProcess } from 'child_process';
@@ -623,7 +624,7 @@ export class LocalMacGuestController {
     }
   }
 
-  async stop(vmId?: string,intent?:'user-stop'): Promise<LocalMacGuestStatus> {
+  async stop(vmId?: string,intent?:CustomerHostVmCloseIntent): Promise<LocalMacGuestStatus> {
     const activeVmId = this.status.vmId;
     if (vmId !== undefined && vmId !== activeVmId)
       throw new Error('VM does not match the active guest');
@@ -634,7 +635,12 @@ export class LocalMacGuestController {
     finally { if (this.stopping === stopping) this.stopping = null; }
   }
 
-  private async stopActive(activeVmId?: string,intent?:'user-stop'): Promise<LocalMacGuestStatus> {
+  private async stopActive(activeVmId?: string,intent?:CustomerHostVmCloseIntent): Promise<LocalMacGuestStatus> {
+    if(intent==='host-close'){
+      const owned=(this.cleanupActivation??this.activation)?.ownedVm;
+      if(owned){if(!owned.suspendOriginal)throw new Error('Native mini computer suspension is unavailable; running work is preserved');await owned.suspendOriginal();}
+      else if(this.guestProcess)throw new Error('Native owned mini computer suspension is required');
+    }
     if(this.activation)closeManagedViewerAuthorization(this.activation);this.viewerAuthorized=false;
     this.generation += 1;
     this.cancellation?.abort();
@@ -642,7 +648,7 @@ export class LocalMacGuestController {
     if (this.pending) await this.pending.catch(() => undefined);
     let cleanupError: unknown;
     try { await this.cleanup(intent); } catch (error) { cleanupError = error; }
-    if (activeVmId && this.guestProcess) {
+    if (activeVmId && this.guestProcess && intent!=='host-close') {
       try {
         runTart(['stop', activeVmId], this.tartExecutable);
         this.guestProcess = null;
@@ -656,7 +662,7 @@ export class LocalMacGuestController {
     return this.getStatus();
   }
 
-  private async cleanup(intent?:'user-stop'): Promise<void> {
+  private async cleanup(intent?:CustomerHostVmCloseIntent): Promise<void> {
     this.token?.fill(0); this.token = null;
     if (this.authorizationTimer) clearInterval(this.authorizationTimer);
     this.authorizationTimer = null;

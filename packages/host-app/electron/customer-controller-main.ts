@@ -1,3 +1,4 @@
+import type { CustomerHostVmCloseIntent } from '../../host-setup-shared/src/contracts/customer-host-vm-lifecycle';
 import {createPublicReleaseSelection} from '../../../scripts/deploy/public-release-selection.cjs';
 import {mountCustomerHostPipelineLifecycle} from './customer-host-pipeline-lifecycle';
 import {vendorWarmCanonical} from './customer-vendor-host-warm';
@@ -355,7 +356,7 @@ async function startController() {
         sshCategory:typeof value?.sshStderrCategory==='string'&&['host-key','key-load','permission','network','connection-closed','unclassified'].includes(value.sshStderrCategory)?value.sshStderrCategory:null}));
     },
   });
-  const stopGuest=async(intent?:'user-stop')=>{if(managedWindowsRecovery){await managedWindowsRecovery.stop();return controller.getStatus();}if(managedRecovery){await managedRecovery.stop();return controller.getStatus();}nativeSdk.revoke();const old=product;product=undefined;await old?.detach?.();if(managedWindows)return controller.getStatus();const status=await controller.stop(undefined,intent);if(intent==='user-stop'&&setup&&'custody'in setup)await setup.custody.stopVendorGuestExplicitly();return status;};
+  const stopGuest=async(intent?:CustomerHostVmCloseIntent)=>{if(managedWindowsRecovery){await managedWindowsRecovery.stop();return controller.getStatus();}if(managedRecovery){await managedRecovery.stop();return controller.getStatus();}if(intent==='host-close'&&setup&&'custody'in setup)await setup.custody.suspendVendorGuestExplicitly();nativeSdk.revoke();const old=product;product=undefined;await old?.detach?.();if(managedWindows)return controller.getStatus();const status=await controller.stop(undefined,intent);if(setup&&'custody'in setup){if(intent==='user-stop')await setup.custody.stopVendorGuestExplicitly();else if(intent==='host-close')await setup.custody.suspendVendorGuestExplicitly();}return status;};
   const openGuest=async(options:Parameters<LocalMacGuestController['start']>[0])=>{
     if(updating||closing||quitting||window.isDestroyed())throw new Error('Host connection is closing or updating');
     if(managedRecovery){
@@ -421,9 +422,13 @@ async function startController() {
     claim: receipt => vmControlJournal.claim(receipt),
     observe: value => console.info(JSON.stringify({ kind: 'aglit-native-host-vm-control-v1', ...value })),
   });
-  const stopOriginal = async (intent?:'user-stop') => {
+  const stopOriginal = async (intent?:CustomerHostVmCloseIntent) => {
     let failure: unknown;
-    try { if (setup && 'custody' in setup) await setup.custody.cancelFactorySetup(); } catch (error) { failure = error; }
+    try { if (setup && 'custody' in setup) {
+      if(intent==='host-close'){const current=await setup.custody.current();if(current.vmId&&current.state!=='enrolled')throw new Error('Finish the original mini computer setup before closing');}
+      else await setup.custody.cancelFactorySetup();
+    } } catch (error) { failure = error; }
+    if(failure&&intent==='host-close')throw failure;
     try { await stopGuest(intent); } catch (error) { failure = failure ? new AggregateError([failure, error], 'Original VM cleanup did not settle') : error; }
     if (failure) throw failure;
   };
@@ -435,7 +440,7 @@ async function startController() {
     managedRecovery?.cancel();
     managedWindowsRecovery?.cancel();
     await downloadObserver.preflightCleanup();
-    await stopOriginal('user-stop');
+    await stopOriginal('host-close');
     await computers?.dispose();
     ipcMain.removeHandler('customer-first-party-setup');
     ipcMain.removeHandler('customer-host-computers-v1');

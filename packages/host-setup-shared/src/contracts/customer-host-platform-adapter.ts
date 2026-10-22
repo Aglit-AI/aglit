@@ -1,5 +1,6 @@
 import type { CustomerLocalDraft, CustomerLocalSetupState } from './customer-local-setup-contract';
 import type { CustomerHostVmControlState } from './customer-host-vm-control';
+import type { CustomerHostVmLifecycleAdapter } from './customer-host-vm-lifecycle';
 import type { CustomerHostEnvironment } from './customer-host-environment';
 
 export const CUSTOMER_HOST_PLATFORM_CONTRACT_VERSION = 2 as const;
@@ -23,6 +24,7 @@ export interface CustomerHostPlatformAdapter {
   readonly version: typeof CUSTOMER_HOST_PLATFORM_CONTRACT_VERSION;
   readonly platform: CustomerHostPlatform;
   readonly environment: CustomerHostEnvironment;
+  readonly lifecycle?: CustomerHostVmLifecycleAdapter;
   listComputers(): Promise<readonly CustomerHostComputer[]>;
   /** Allocate a separate identity/profile/disk; never reset an existing computer. */
   createComputer(signal: AbortSignal): Promise<CustomerHostComputer>;

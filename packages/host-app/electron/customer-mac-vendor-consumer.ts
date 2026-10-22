@@ -5,6 +5,7 @@ import { isDeepStrictEqual } from 'node:util';
 import { spawn, type ChildProcess } from 'node:child_process';
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import { isIP } from 'node:net';
+import type { CustomerHostVmLifecycleState } from '../../host-setup-shared/src/contracts/customer-host-vm-lifecycle';
 import type { FileStorageManager } from '../../host-setup-shared/src/contracts/customer-host-record-storage';
 import { customerVmResourceLimits, parseCustomerVmResources, type CustomerVmResourceState } from '../../host-setup-shared/src/contracts/customer-vm-resources';
 import { parseCustomerLocalOsPrincipal, sameLocalOsIdentity, sameLocalOsSession, type CustomerLocalOsPrincipal } from './customer-local-os-owner';
@@ -55,6 +56,8 @@ export class CustomerMacVendorConsumer {
   private memorySample?: { at: number; compressed: number; swapped: number };
   private memoryChurnSince?: number;
   private cpuChange?: Promise<VendorRecord>;
+  private suspendModeChange?: Promise<VendorRecord>;
+  private suspending = false;
   private console?: Awaited<ReturnType<typeof openCustomerVendorConsole>>;
   constructor(private readonly deps: CustomerMacVendorDependencies) {
     this.root = path.join(deps.profile, 'customer-mac-vendor-v1');
@@ -178,7 +181,7 @@ export class CustomerMacVendorConsumer {
       validateCustomerMacFactorySourceValue(v.bootstrapReceipt,bootstrapSchema.$defs.receipt); this.provenance(v);
       if(!v.identitySha256||!v.knownHostsSha256||!v.plistSha256)throw Error('Original mini computer enrollment incomplete');
     }
-    return await this.recoverCpuChange(v);
+    return await this.recoverSuspendMode(await this.recoverCpuChange(v));
   }
   /** Resume only an original, stopped VM's native CPU edit. The intent bridges
    * config and controller-record writes without replacing enrollment proofs. */
@@ -202,6 +205,7 @@ export class CustomerMacVendorConsumer {
         cpuMin: original.cpuCountMin, memoryMinMiB: original.memorySizeMin / 1048576 });
       await this.scope(record);
       if (await this.runningPid(record)) throw Error('Shut down this mini computer before changing its CPU');
+      if (await this.savedState(record)) throw Error('Resume the saved mini computer before changing its CPU');
       const rows = JSON.parse((await this.command(record.tart, ['list', '--source', 'local', '--format', 'json'], record)).stdout.toString('utf8'));
       if (rows.filter((v: { Name?: string; Running?: boolean }) => v.Name === record.vmId && v.Running === false).length !== 1)
         throw Error('Original stopped mini computer required');
@@ -239,6 +243,7 @@ export class CustomerMacVendorConsumer {
       const state = await this.readResources();
       parseCustomerVmResources({ ...state.values, cpuCount }, state.limits);
       if (!state.stopped) throw Error('Shut down this mini computer before changing its CPU');
+      if(await this.savedState(record))throw Error('Resume the saved mini computer before changing its CPU');
       if (state.values.cpuCount === cpuCount) return;
       const before = await this.configuration(record);
       await this.deps.storage.put(namespace, 'cpu-change', { kind: 'customer-vendor-cpu-change-v1', vmId: record.vmId,
@@ -265,6 +270,164 @@ export class CustomerMacVendorConsumer {
     if (raw.bavail * raw.bsize < 10000000000n || Number(stdout.toString('ascii')) <
         Math.max(0, customerMacVendorImage.compressedBytes - preparedBytes) + customerMacVendorImage.diskBytes + 10000000000)
       throw Error('More Mac storage is needed to download and prepare this mini computer');
+  }
+  private async launcher(record:VendorRecord) {
+    const bytes=await this.bytes(this.plist(record),16384);
+    if(vendorDigest(bytes)!==record.plistSha256)throw Error('Original mini computer launcher changed');
+    const job=JSON.parse((await this.command('/usr/bin/plutil',['-convert','json','-o','-','-'],undefined,{input:bytes})).stdout.toString('utf8'));
+    return{bytes,job};
+  }
+  private async savedState(record:VendorRecord):Promise<fs.Stats|undefined> {
+    const file=path.join(this.vmDirectory(record),'state.vzvmsave');
+    try{
+      const s=await fs.promises.lstat(file);
+      if(!s.isFile()||s.isSymbolicLink()||s.uid!==uid()||s.nlink!==1||s.size<1||
+          await fs.promises.realpath(file)!==file)throw Error('Original saved mini computer required');
+      return s;
+    }catch(error){if((error as NodeJS.ErrnoException).code==='ENOENT')return;throw error;}
+  }
+  private async verifySavedState(record:VendorRecord) {
+    const saved=await this.savedState(record),receipt=await this.deps.storage.get<{
+      kind:string;vmId:string;configurationSha256:string;stateStamp:string;diskStamp:string;nvramStamp:string;
+    }>(namespace,'saved-state');
+    if(!saved||!receipt||Object.keys(receipt).sort().join(',')!=='configurationSha256,diskStamp,kind,nvramStamp,stateStamp,vmId'||
+        receipt.kind!=='customer-vendor-saved-state-v1'||receipt.vmId!==record.vmId||
+        receipt.configurationSha256!==record.configurationSha256||stamp(saved)!==receipt.stateStamp||
+        stamp(await fs.promises.lstat(path.join(this.vmDirectory(record),'disk.img')))!==receipt.diskStamp||
+        stamp(await fs.promises.lstat(path.join(this.vmDirectory(record),'nvram.bin')))!==receipt.nvramStamp)
+      throw Error('The saved mini computer needs original native verification');
+    await this.configuration(record);
+  }
+  async readLifecycle(record?:VendorRecord):Promise<CustomerHostVmLifecycleState> {
+    record??=await this.current();if(!record)throw Error('Create your mini computer first');
+    await this.scope(record);const {job}=await this.launcher(record);
+    const suspendable=Array.isArray(job.ProgramArguments)&&job.ProgramArguments.includes('--suspendable');
+    const capability={suspend:suspendable?'supported' as const:'requires-stopped-configuration' as const,
+      limitation:suspendable?'virtual-audio-disabled' as const:'suspendable-mode-required' as const};
+    if(await this.runningPid(record))return{state:'running',...capability};
+    if(await this.savedState(record)){
+      try{await this.verifySavedState(record);return{state:'suspended',...capability};}
+      catch{return{state:'unavailable',suspend:'unsupported',limitation:'unverified-saved-state'};}
+    }
+    return{state:'stopped',...capability};
+  }
+  private async recoverSuspendMode(record:VendorRecord):Promise<VendorRecord> {
+    if(this.suspendModeChange)return this.suspendModeChange;
+    const operation=async()=>{
+      const intent=await this.deps.storage.get<{kind:string;vmId:string;recordSha256:string;before:string}>(namespace,'suspend-mode-change');
+      if(!intent)return record;
+      if(Object.keys(intent).sort().join(',')!=='before,kind,recordSha256,vmId'||intent.kind!=='customer-vendor-suspend-mode-change-v1'||
+          intent.vmId!==record.vmId||record.state!=='enrolled'||typeof intent.before!=='string'||intent.before.length>24000)
+        throw Error('Original suspend-mode change required');
+      const before=Buffer.from(intent.before,'base64'),originalHash=vendorDigest(before);
+      if(vendorDigest(JSON.stringify({...record,plistSha256:originalHash}))!==intent.recordSha256)throw Error('Original suspend-mode binding changed');
+      const job=JSON.parse((await this.command('/usr/bin/plutil',['-convert','json','-o','-','-'],undefined,{input:before})).stdout.toString('utf8'));
+      const expected={Label:this.label(record),ProgramArguments:[record.tart,'run',record.vmId,'--no-graphics','--no-clipboard','--vnc-experimental',
+        `--dir=aglit-bootstrap:${path.join(this.directory(record),'bootstrap')}:ro`],WorkingDirectory:this.vmDirectory(record),EnvironmentVariables:this.environment(record),
+        RunAtLoad:true,KeepAlive:false,ProcessType:'Background',Nice:19,StandardOutPath:path.join(this.directory(record),'vm.stdout'),StandardErrorPath:path.join(this.directory(record),'vm.stderr')};
+      if(!isDeepStrictEqual(job,expected))throw Error('Original stopped launcher required');
+      const changed=(await this.command('/usr/bin/plutil',['-convert','xml1','-o','-','-'],undefined,
+        {input:Buffer.from(JSON.stringify({...job,ProgramArguments:[...job.ProgramArguments,'--suspendable']}))})).stdout;
+      const actual=await this.bytes(this.plist(record),16384),actualHash=vendorDigest(actual),nextHash=vendorDigest(changed);
+      if(![originalHash,nextHash].includes(actualHash))throw Error('Concurrent launcher edit preserved');
+      const actualRecord={...record,plistSha256:actualHash};await this.scope(actualRecord);await this.configuration(actualRecord);
+      if(await this.runningPid(actualRecord)||await this.savedState(actualRecord))throw Error('Shut down this mini computer before enabling suspension');
+      const diskOwner=await this.command('/usr/sbin/lsof',['-t','--',path.join(this.vmDirectory(record),'disk.img'),path.join(this.vmDirectory(record),'config.json'),path.join(this.vmDirectory(record),'nvram.bin')],undefined,{allowFailure:true});
+      if(diskOwner.status!==1||diskOwner.stdout.length)throw Error('Wait for the original mini computer disk owner to close');
+      const loaded=await this.command('/bin/launchctl',['print',this.domain(record)],undefined,{allowFailure:true});
+      if(loaded.status===0){
+        if(!loaded.stdout.toString('utf8').includes('path = '+this.plist(record)))throw Error('Original stopped launcher required');
+        await this.command('/bin/launchctl',['bootout',this.domain(record)]);
+      }
+      if(actualHash!==nextHash){
+        const temporary=this.plist(record)+'.'+randomUUID();
+        await fs.promises.writeFile(temporary,changed,{flag:'wx',mode:0o600});
+        if(!actual.equals(await this.bytes(this.plist(record),16384)))throw Error('Concurrent launcher edit preserved');
+        await fs.promises.rename(temporary,this.plist(record));
+      }
+      record.plistSha256=nextHash;await this.save(record);await this.deps.storage.put(namespace,'suspend-mode-change',null);return record;
+    };
+    const pending=operation();this.suspendModeChange=pending;
+    try{return await pending;}finally{if(this.suspendModeChange===pending)this.suspendModeChange=undefined;}
+  }
+  /** Explicit opt-in only. Tart's saveable mode disables virtual audio. This
+   * never stops an existing VM or rewrites its disk/configuration/credentials. */
+  async prepareSuspendMode():Promise<CustomerHostVmLifecycleState> {
+    if(this.busy||this.suspending)throw Error('Mini computer lifecycle operation is in progress');
+    this.busy=true;
+    try{
+      const record=await this.current();if(!record||record.state!=='enrolled')throw Error('Finish original setup first');
+      const state=await this.readLifecycle(record);if(state.suspend==='supported')return state;
+      if(state.state!=='stopped')throw Error('Shut down this mini computer before enabling suspension');
+      const {bytes}=await this.launcher(record);
+      await this.deps.storage.put(namespace,'suspend-mode-change',{kind:'customer-vendor-suspend-mode-change-v1',vmId:record.vmId,
+        recordSha256:vendorDigest(JSON.stringify(record)),before:bytes.toString('base64')});
+      return await this.readLifecycle(await this.recoverSuspendMode(record));
+    }finally{this.busy=false;}
+  }
+  /** Resolves only this owner's admitted Tart occurrence. A successful signal
+   * is not success: require exit zero, saved-state custody and closed disk owner. */
+  async suspendOriginal(record:VendorRecord):Promise<CustomerHostVmLifecycleState> {
+    if(this.busy||this.suspending||this.shutdowns.has(record.restoreId))throw Error('Mini computer lifecycle operation is in progress');
+    if(await this.savedState(record)){await this.verifySavedState(record);return await this.readLifecycle(record);}
+    this.suspending=true;
+    try{
+      await this.assertLive(record,await this.deps.owner());
+      if((await this.readLifecycle(record)).suspend!=='supported')throw Error('Restart in suspendable mode first; virtual audio will be unavailable');
+      if(await this.savedState(record))throw Error('Earlier saved mini computer state is preserved');
+      const pid=await this.runningPid(record),occurrence=this.launches.get(record.restoreId);
+      if(!pid||!occurrence||occurrence.pid!==pid)throw Error('Original running mini computer occurrence required');
+      await this.console?.close();this.console=undefined;
+      const capacity=await fs.promises.statfs(this.vmDirectory(record)),configuration=await this.configuration(record);
+      if(capacity.bavail*capacity.bsize<configuration.value.memorySize+2*1024**3)throw Error('More storage is needed to save the mini computer');
+      this.deps.progress({vmId:record.vmId,phase:'Saving your mini computer…'});
+      await this.command(record.tart,['suspend',record.vmId],record);
+      for(;;){
+        this.signal.throwIfAborted();await this.scope(record);await this.configuration(record);
+        const after=await this.runningPid(record);
+        if(after&&after!==pid)throw Error('Original mini computer occurrence changed');
+        if(!after){
+          const job=await this.command('/bin/launchctl',['print',this.domain(record)],undefined,{allowFailure:true});
+          if(job.status!==0||!/^\s*last exit code = 0\s*$/m.test(job.stdout.toString('utf8')))throw Error('Native mini computer suspension did not complete');
+          const image=await this.command('/bin/ps',['-p',String(pid),'-o','comm='],undefined,{allowFailure:true});
+          const birth=await this.command('/bin/ps',['-p',String(pid),'-o','lstart='],undefined,{allowFailure:true});
+          if(image.status===0||birth.status===0){
+            if(image.status!==0||birth.status!==0||image.stdout.toString('utf8').trim()!==record.tart||birth.stdout.toString('ascii').trim()!==occurrence.birth)throw Error('Original suspension process occurrence changed');
+            await new Promise(resolve=>setTimeout(resolve,250));continue;
+          }
+          const held=await this.command('/usr/sbin/lsof',['-t','--',path.join(this.vmDirectory(record),'disk.img'),path.join(this.vmDirectory(record),'config.json')],undefined,{allowFailure:true});
+          if(held.status===1&&!held.stdout.length)break;
+          if(held.status!==0)throw Error('Mini computer disk ownership is unavailable');
+        }
+        await new Promise(resolve=>setTimeout(resolve,250));
+      }
+      if(!await this.savedState(record))throw Error('Native mini computer saved state is unavailable');
+      const savedFile=path.join(this.vmDirectory(record),'state.vzvmsave'),savedHandle=await fs.promises.open(savedFile,fs.constants.O_RDONLY|fs.constants.O_NOFOLLOW);
+      try{
+        const before=await this.savedState(record);
+        if(!before||stamp(before)!==stamp(await savedHandle.stat()))throw Error('Original saved mini computer changed');
+        await savedHandle.chmod(0o600);
+        if(stamp(await savedHandle.stat())!==stamp((await this.savedState(record))!))throw Error('Original saved mini computer changed');
+      }finally{await savedHandle.close();}
+      const saved=await this.savedState(record);if(!saved)throw Error('Original saved mini computer required');
+      await this.deps.storage.put(namespace,'saved-state',{kind:'customer-vendor-saved-state-v1',vmId:record.vmId,
+        configurationSha256:record.configurationSha256,stateStamp:stamp(saved),
+        diskStamp:stamp(await fs.promises.lstat(path.join(this.vmDirectory(record),'disk.img'))),
+        nvramStamp:stamp(await fs.promises.lstat(path.join(this.vmDirectory(record),'nvram.bin')))});
+      this.launches.delete(record.restoreId);this.pendingLaunches.delete(record.restoreId);
+      const unloaded=await this.command('/bin/launchctl',['bootout',this.domain(record)],undefined,{allowFailure:true});
+      if(unloaded.status!==0)throw Error('Saved mini computer launcher could not unload');
+      return await this.readLifecycle(record);
+    }finally{this.suspending=false;}
+  }
+  async resumeOriginal(record:VendorRecord):Promise<CustomerHostVmLifecycleState> {
+    if(this.busy||this.suspending)throw Error('Mini computer lifecycle operation is in progress');
+    this.busy=true;
+    try{
+      await this.scope(record);
+      if(await this.savedState(record))await this.verifySavedState(record);
+      await this.launch(record);await this.assertLive(record,await this.deps.owner());return await this.readLifecycle(record);
+    }finally{this.busy=false;}
   }
   private async rawCapacity(directory: string) {
     const v = await fs.promises.statfs(directory,{bigint:true});
@@ -402,7 +565,14 @@ socket.once('error',error=>{if(error.code!=='ECONNREFUSED'){done(2);return}try{i
   }
   private async launch(record: VendorRecord) {
     if(this.shutdowns.has(record.restoreId))throw Error('Wait for the original mini computer shutdown');
+    if(this.suspending)throw Error('Mini computer suspension is still settling');
     if (await this.runningPid(record)) return;
+    if(await this.savedState(record))await this.verifySavedState(record);
+    else if(record.state==='enrolled'&&!(await this.launcher(record)).job.ProgramArguments.includes('--suspendable')){
+      const {bytes}=await this.launcher(record);
+      await this.deps.storage.put(namespace,'suspend-mode-change',{kind:'customer-vendor-suspend-mode-change-v1',vmId:record.vmId,recordSha256:vendorDigest(JSON.stringify(record)),before:bytes.toString('base64')});
+      await this.recoverSuspendMode(record);
+    }
     await this.assertMemoryCapacity(record);
     this.launches.delete(record.restoreId);
     const metadata = JSON.parse((await this.command(record.tart,['list','--source','local','--format','json'],record)).stdout.toString('utf8'));
@@ -486,7 +656,7 @@ socket.once('error',error=>{if(error.code!=='ECONNREFUSED'){done(2);return}try{i
       const publicDirectory=path.join(this.directory(record),'bootstrap');await this.privateDirectory(publicDirectory);
       await fs.promises.writeFile(path.join(publicDirectory,'customer-vendor-bootstrap'),material.bytes,{flag:'wx',mode:0o755});
       await this.command('/usr/bin/ssh-keygen',['-q','-t','ed25519','-N','','-C','', '-f',path.join(this.directory(record),'identity')]);
-      const job={Label:this.label(record),ProgramArguments:[tart,'run',vmId,'--no-graphics','--no-clipboard','--vnc-experimental',`--dir=aglit-bootstrap:${publicDirectory}:ro`],
+      const job={Label:this.label(record),ProgramArguments:[tart,'run',vmId,'--suspendable','--no-graphics','--no-clipboard','--vnc-experimental',`--dir=aglit-bootstrap:${publicDirectory}:ro`],
         WorkingDirectory:this.vmDirectory(record),EnvironmentVariables:this.environment(record),RunAtLoad:true,KeepAlive:false,ProcessType:'Background',Nice:19,
         StandardOutPath:path.join(this.directory(record),'vm.stdout'),StandardErrorPath:path.join(this.directory(record),'vm.stderr')};
       for(const leaf of ['vm.stdout','vm.stderr'])await fs.promises.writeFile(path.join(this.directory(record),leaf),'',{flag:'wx',mode:0o600});
@@ -500,7 +670,9 @@ socket.once('error',error=>{if(error.code!=='ECONNREFUSED'){done(2);return}try{i
     const original=await this.bytes(this.plist(record),16384);
     if(vendorDigest(original)!==record.plistSha256)throw Error('Original pre-bootstrap launcher required');
     const job=JSON.parse((await this.command('/usr/bin/plutil',['-convert','json','-o','-','-'],undefined,{input:original})).stdout.toString('utf8'));
-    const expected={Label:this.label(record),ProgramArguments:[record.tart,'run',record.vmId,'--no-graphics','--no-clipboard','--vnc-experimental',`--dir=aglit-bootstrap:${path.join(this.directory(record),'bootstrap')}:ro`],EnvironmentVariables:this.environment(record),RunAtLoad:true,KeepAlive:false,ProcessType:'Background',Nice:19,StandardOutPath:path.join(this.directory(record),'vm.stdout'),StandardErrorPath:path.join(this.directory(record),'vm.stderr')};
+    const legacyArguments=[record.tart,'run',record.vmId,'--no-graphics','--no-clipboard','--vnc-experimental',`--dir=aglit-bootstrap:${path.join(this.directory(record),'bootstrap')}:ro`];
+    const saveArguments=[...legacyArguments.slice(0,3),'--suspendable',...legacyArguments.slice(3)];
+    const expected={Label:this.label(record),ProgramArguments:isDeepStrictEqual(job.ProgramArguments,saveArguments)?saveArguments:legacyArguments,EnvironmentVariables:this.environment(record),RunAtLoad:true,KeepAlive:false,ProcessType:'Background',Nice:19,StandardOutPath:path.join(this.directory(record),'vm.stdout'),StandardErrorPath:path.join(this.directory(record),'vm.stderr')};
     if(job.WorkingDirectory===this.vmDirectory(record)){
       if(!isDeepStrictEqual(job,{...expected,WorkingDirectory:this.vmDirectory(record)}))throw Error('Original pre-bootstrap launcher differs');
       return;
