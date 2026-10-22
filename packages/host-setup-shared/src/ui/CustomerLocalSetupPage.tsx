@@ -8,8 +8,8 @@ import { getCustomerLocalSetupBridge, type CustomerLocalDraft, type CustomerLoca
 import { customerSetupFailureMessage } from './customerSetupFailureMessage';
 
 const providers = customerLocalProviders.map(id => ({ id, label: 'ChatGPT / Codex' }));
-const initialDraft: CustomerLocalDraft = { employeeName: customerDefaultEmployeeName, providers: [],
-  primaryProvider: null, model: null, systemPrompt: '' };
+const initialDraft: CustomerLocalDraft = { employeeName: customerDefaultEmployeeName, providers: [...customerLocalProviders],
+  primaryProvider: 'codex', model: getDefaultModel('codex')?.id ?? null, systemPrompt: '' };
 const buttonLayout = 'rounded-lg border border-neutral-200 px-4 py-2 text-sm font-medium disabled:opacity-50';
 const button = `${buttonLayout} bg-white text-neutral-950 hover:bg-neutral-50`;
 const primaryButton = `${buttonLayout} bg-neutral-950 text-white hover:bg-neutral-800`;
@@ -62,14 +62,8 @@ export function CustomerLocalSetupPage({ embedded = false }: { embedded?: boolea
       if (current.vm.configuration?.state === 'bootstrapping' ||
           ['starting', 'recovering'].includes(current.vm.runtime?.state ?? '')) return;
       await bridge.detectAccounts();
-      const detected = await readState(() => !cancelled && live.current);
-      if (cancelled || detected.draft) return;
-      const available = detected.detectedAccounts.filter(account => account.status === 'available').map(account => account.provider);
-      setDraft(current => {
-        const primaryProvider = current.primaryProvider && available.includes(current.primaryProvider) ? current.primaryProvider : available[0] ?? null;
-        return { ...current, providers: available, primaryProvider,
-          model: primaryProvider ? current.model ?? getDefaultModel(primaryProvider)?.id ?? null : null };
-      });
+      await readState(() => !cancelled && live.current);
+
     })().catch(() => {
       if (!cancelled) setError('We couldn’t check your AI accounts. You can still set up your mini computer and check again later.');
     }).finally(() => { if (!cancelled) setInitializing(false); });
@@ -150,8 +144,6 @@ export function CustomerLocalSetupPage({ embedded = false }: { embedded?: boolea
   const choosingBeforeActivation = state?.platform.os === 'windows' && state.providerChoicesEditable === true;
   const editable = state?.configurationAvailable && (state.vm.runtime?.state === 'stopped' || choosingBeforeActivation) && !busy;
   const aiChoicesEditable = editable && state?.vm.selectionLocked !== true;
-  const selectedAccountsAvailable = draft.providers.every(provider =>
-    state?.detectedAccounts.some(account => account.provider === provider && account.status === 'available'));
   const draftComplete = draft.providers.length === customerLocalProviders.length &&
     draft.primaryProvider !== null && draft.providers.includes(draft.primaryProvider) &&
     PROVIDER_MODELS[draft.primaryProvider].some(model => model.id === draft.model);
@@ -301,14 +293,14 @@ export function CustomerLocalSetupPage({ embedded = false }: { embedded?: boolea
           {providers.map(provider => {
             const detected = state?.detectedAccounts.find(account => account.provider === provider.id);
             return <label key={provider.id} className="flex items-center gap-3 text-sm">
-              <input type="checkbox" checked={draft.providers.includes(provider.id)} disabled={!aiChoicesEditable || (!draft.providers.includes(provider.id) && detected?.status !== 'available')}
+              <input type="checkbox" checked={draft.providers.includes(provider.id)} disabled={!aiChoicesEditable}
                 onChange={event => setDraft(current => {
                   const selected = event.target.checked ? [...current.providers, provider.id] : current.providers.filter(id => id !== provider.id);
                   const primaryProvider = current.primaryProvider && selected.includes(current.primaryProvider) ? current.primaryProvider : selected[0] ?? null;
                   return { ...current, providers: selected, primaryProvider,
                     model: primaryProvider === current.primaryProvider ? current.model : primaryProvider ? getDefaultModel(primaryProvider)?.id ?? null : null };
                 })} />
-              {detected?.status === 'available' ? 'Use your existing Codex login' : detected?.status === 'unavailable' ? 'Codex login unavailable' : 'Sign in to Codex to continue'}
+              {detected?.status === 'available' ? 'Use your existing Codex login' : detected?.status === 'unavailable' ? 'Codex login unavailable' : 'Use Codex (sign in when you continue)'}
             </label>;
           })}
           <label className="block text-sm">Name your AI<input className="mt-1 block w-full rounded-lg border border-neutral-200 px-3 py-2"
@@ -322,8 +314,7 @@ export function CustomerLocalSetupPage({ embedded = false }: { embedded?: boolea
           <label className="block text-sm">Instructions<textarea className="mt-1 block w-full rounded-lg border border-neutral-200 px-3 py-2"
             rows={4} maxLength={16000} value={draft.systemPrompt} onChange={event => setDraft({ ...draft, systemPrompt: event.target.value })} /></label>
           </div></details>
-          {!selectedAccountsAvailable && <p role="alert" className="text-sm text-neutral-600">Your Codex login is no longer available. Sign in or detect Codex again to continue.</p>}
-          <div className="flex justify-center"><button className={primaryButton} disabled={!draftComplete || !selectedAccountsAvailable} onClick={() => bridge && void run('Getting your mini computer ready…', async () => {
+          <div className="flex justify-center"><button className={primaryButton} disabled={!draftComplete} onClick={() => bridge && void run('Getting your mini computer ready…', async () => {
             await bridge.saveConfiguration({ ...draft, employeeName: draft.employeeName.trim() || customerDefaultEmployeeName });
             if (live.current) setSelectedStep(2);
             await bridge.activateVm();

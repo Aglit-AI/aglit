@@ -376,6 +376,7 @@ export function mountCustomerSetup(deps: {
         const assertComputer = async (id: string) => {
           await assertOwner(); controller.signal.throwIfAborted();
           if ((await custody.current()).vmId !== id) throw Error('Original mini computer changed');
+          controller.signal.throwIfAborted();
         };
         return await bootstrapCustomerHostComputer({
           hasCodexLogin: async id => {
@@ -390,11 +391,12 @@ export function mountCustomerSetup(deps: {
             const assertBeforeCopy = async () => {
               await assertComputer(id);
               if (await codexCopy.state(scope, id) !== 'not-copied') throw Error('The mini computer keeps its existing Codex login');
+              controller.signal.throwIfAborted();
             };
             await assertBeforeCopy();
             await deps.accounts.signInCodex(scope, signal, async owner => { await assertScope(owner); await assertBeforeCopy(); });
           },
-          bootstrapComputer: async id => { await assertComputer(id); return deps.startGuest(await custody.options()); },
+          bootstrapComputer: async (id, signal) => { await assertComputer(id); const options = await custody.options(); signal.throwIfAborted(); return deps.startGuest(options); },
         }, current.vmId, controller.signal);
       } finally { window.webContents.removeListener('destroyed', abort); active.delete(controller); vmOperationPending = false; }
     }

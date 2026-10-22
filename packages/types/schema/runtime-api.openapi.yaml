@@ -3616,7 +3616,11 @@ paths:
           the key-bound roster and retain the existing signed employee-task
           authorization before recipient data or execution is accessed.
           Managed action inputs are validated against generated tool schemas;
-          Console-specific action allowlists apply only to customer-local runtimes.
+          Customer-local computer tools, speak acknowledgements and canonical
+          session todo actions require the same live original Codex invocation,
+          private MCP transport and persisted agent/chat scope. Todo completion
+          evidence remains bound to its successful original execution/session.
+          Other Console-specific action allowlists remain unchanged.
         type: object
         additionalProperties: false
         required: [jsonrpc, id, method, params]
@@ -5351,6 +5355,34 @@ paths:
           description: Invalid scope, input, or expired credential
         '401':
           description: Missing or invalid scoped credential
+  /system/user-settings:
+    get:
+      operationId: getUserSettings
+      summary: Read settings of the authenticated original runtime
+      x-aglit-local-sdk-alternative: true
+      x-aglit-reject-unknown-query: true
+      responses:
+        '200':
+          $ref: 'api.openapi.yaml#/paths/~1system~1user-settings/get/responses/200'
+    put:
+      operationId: updateUserSettings
+      summary: Update presentation mode of the authenticated original runtime
+      x-aglit-local-sdk-alternative: true
+      x-aglit-reject-unknown-query: true
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [preferredUIMode]
+              properties:
+                preferredUIMode: { type: string, enum: [text, voice] }
+      responses:
+        '200':
+          $ref: 'api.openapi.yaml#/paths/~1system~1user-settings/put/responses/200'
+
   /system/emergency-kill-switch:
     post:
       operationId: triggerEmergencyKillSwitch

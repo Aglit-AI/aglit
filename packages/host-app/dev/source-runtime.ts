@@ -165,8 +165,13 @@ process.stdin.on('end',async()=>{let phase='source';try{
  };
  for(;;){
   if(JSON.stringify(privateJson(path.join(profile,'native-local-owner.json')))!==JSON.stringify(owner))throw Error();
-  try{const result=await fetch('http://127.0.0.1:49117/health',{signal:AbortSignal.timeout(3000),redirect:'error'});if(result.ok){const health=await result.json();
-    if(health.localGuestSafe===true){process.stdout.write(JSON.stringify({state:'ready',source:manifest.baseCommit,vmId:owner.vmId}));return}}}catch{}
+  let healthy=false;
+  try{const result=await fetch('http://127.0.0.1:49117/health',{signal:AbortSignal.timeout(3000),redirect:'error'});if(result.ok)healthy=(await result.json()).localGuestSafe===true;}catch{}
+  if(healthy){
+   const consent=JSON.parse(cp.execFileSync('/usr/bin/python3',[path.join(source,'scripts/deploy/managed-macos-tcc.py'),'--resolve-customer-capture-prompts-only'],{encoding:'utf8',stdio:['ignore','pipe','pipe'],maxBuffer:16384}));
+   if(consent.success!==true)throw Error('Customer capture consent unavailable');
+   process.stdout.write(JSON.stringify({state:'ready',source:manifest.baseCommit,vmId:owner.vmId}));return;
+  }
   // Keep normal scheduling/retries unbounded; fail only on actual native launcher closure.
   assertLauncher();
   await new Promise(resolve=>setTimeout(resolve,1000));

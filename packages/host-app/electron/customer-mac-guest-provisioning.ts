@@ -34,6 +34,8 @@ export interface CustomerGuestActivation {
 export interface CustomerGuestOwnedVm {
   privateAddress(signal: AbortSignal): Promise<string>;
   stopOriginal(): Promise<void>;
+  /** Authenticated OS shutdown; failure must preserve the running VM. */
+  shutdownOriginal?(): Promise<void>;
 }
 export interface CustomerGuestAuthority {
   resolve(options: Readonly<LocalMacGuestOptions>): Promise<CustomerGuestActivation>;

@@ -29,6 +29,7 @@ import { RUNTIME_API_ROUTE_DEFS, TOOL_SCHEMAS, parseSessionAssetReference, type 
 // Routing values only locate records after the private SDK and OS enrollment checks.
 const operations = new Set([
   'getAgentDevices','attachAgentDevice','listEmployeeStreamDevices',
+  'getUserSettings','updateUserSettings',
   'approveToolPublic','rejectToolPublic','getSessionQueue','executeAgentTool','startRemoteCamera','uploadRemoteCameraFrame','stopRemoteCamera','listChats','activeChatsStream','providerStreamPublic','getSessionLiveStreams','listAgents','getAgent','initSession','getAgentChatConfig','getChat','stopChat',
   'updateAgentMode','updateVoiceMode','getPendingMessage','queuePendingMessage',
   'sessionEventsStream',
@@ -106,6 +107,19 @@ export async function admitCustomerGuestConsole(req:Request,res:Response,operati
     !!phones?.assignments[0].additionalDeviceIds.includes(id);
   const inventoryPartition = managed?.workspaceId ?? phones?.scope.workspaceId;
   if (local && req.body?.deviceId === `agent:${receipt.agentId}`) req.body.deviceId = deviceId;
+  if(operationId==='getUserSettings'||operationId==='updateUserSettings'){
+    if(Object.keys(params).length||Object.keys(req.query).length)throw Error('Closed native settings scope required');
+    if(operationId==='getUserSettings'){
+      if(req.body!==undefined&&(!req.body||typeof req.body!=='object'||Array.isArray(req.body)||Object.keys(req.body).length))throw Error('Closed native settings input required');
+    }else{
+      const schema=RUNTIME_API_ROUTE_DEFS.updateUserSettings.requestBodySchema;
+      const field=(schema?.properties as Record<string,{type?:string;enum?:unknown[]}>|undefined)?.preferredUIMode;
+      if(!schema||schema.additionalProperties!==false||!field||field.type!=='string'||!Array.isArray(field.enum)||
+         !req.body||typeof req.body!=='object'||Array.isArray(req.body)||Object.keys(req.body).sort().join(',')!=='preferredUIMode'||
+         typeof req.body.preferredUIMode!=='string'||!field.enum.includes(req.body.preferredUIMode))throw Error('Closed native settings input required');
+    }
+  }
+
   const desktopSessionId=nativeDesktopSessionId(deviceId,receipt.agentId);
   const nativeConnect=operationId==='connectRemoteDesktopWebRtcHost';
   // Desktop-only presentations have no persisted chat. Derive their exact
@@ -225,17 +239,20 @@ export async function admitCustomerGuestConsole(req:Request,res:Response,operati
         payload.jsonrpc!=='2.0'||typeof payload.id!=='string'||payload.id.length>256||payload.method!=='tools/call'||
         !payload.params||Object.keys(payload.params).some(key=>!['name','arguments'].includes(key))||
         typeof payload.params.name!=='string'||payload.params.name.length>256||
-        (!managed&&!['p1_task','p1_chat','p1_approvals','p1_system','p1_codex_browser','p1_codex_computer'].includes(payload.params.name))||
+        (!managed&&!['p1_task','p1_chat','p1_todo','p1_approvals','p1_system','p1_codex_browser','p1_codex_computer'].includes(payload.params.name))||
         !payload.params.arguments||typeof payload.params.arguments!=='object'||Array.isArray(payload.params.arguments))throw Error('Closed native product tool input required');
     if(managed&&!Object.prototype.hasOwnProperty.call(TOOL_SCHEMAS,payload.params.name))
       managedCustomTool={id:payload.params.name,args:payload.params.arguments};
     const toolAction=payload.params.arguments.action;
     const nativeCustomerControl=!managed && (
-      ['p1_codex_browser','p1_codex_computer'].includes(payload.params.name) ||
-      payload.params.name==='p1_system'&&['wait','view_tool_result'].includes(toolAction));
+      ['p1_codex_browser','p1_codex_computer','p1_todo'].includes(payload.params.name) ||
+      payload.params.name==='p1_system'&&['speak','wait','view_tool_result'].includes(toolAction));
     if(nativeCustomerControl){
       if(params.agentId!==receipt.agentId||!validateGeneratedToolInput(payload.params.name,payload.params.arguments).ok)
         throw Error('Original configured native tool required');
+      if(payload.params.name==='p1_todo'&&!['add','view','mark_done'].includes(toolAction))throw Error('Canonical native session todo action required');
+      if(payload.params.name==='p1_system'&&toolAction==='speak'&&
+         Object.keys(payload.params.arguments).some(key=>!['action','text','proof'].includes(key)))throw Error('Closed native acknowledgement required');
       const sessionId=payload.context?.sessionId;
       if(typeof sessionId!=='string'||payload.context?.agentId!==receipt.agentId||
          payload._meta?.sessionId!==sessionId||payload._meta?.conversationSessionId!==sessionId||
@@ -257,6 +274,15 @@ export async function admitCustomerGuestConsole(req:Request,res:Response,operati
           throw Error('Original native Codex invocation changed');
       };
       await assertNativeCustomerControl();
+      if(payload.params.name==='p1_todo'&&toolAction==='mark_done'){
+        const proof=payload.params.arguments.proof;
+        // Completion may reference this chat's assets or an owned source execution,
+        // never turn a caller-selected raw filesystem path into public evidence.
+        if(proof?.filePath!==undefined)throw Error('Scoped native completion evidence required');
+        const prefix='/session-assets/'+encodeURIComponent(receipt.agentId)+'/'+encodeURIComponent(sessionId)+'/';
+        for(const key of ['assetUri','thumbnailAssetUri'])if(proof?.[key]!==undefined&&
+          (typeof proof[key]!=='string'||!proof[key].startsWith(prefix)))throw Error('Scoped native completion evidence required');
+      }
     }
 
     if(!managed&&!nativeCustomerControl&&payload.params.name==='p1_system' &&
@@ -264,7 +290,7 @@ export async function admitCustomerGuestConsole(req:Request,res:Response,operati
       throw Error('Canonical original host VM action required');
     const scopedResultRead=!!(managed||nativeCustomerControl)&&payload.params.name==='p1_system'&&
       (toolAction==='view_tool_result'||toolAction==='wait');
-    const scopedCompletionProof=!!managed&&payload.params.name==='p1_todo'&&toolAction==='mark_done';
+    const scopedCompletionProof=!!(managed||nativeCustomerControl)&&payload.params.name==='p1_todo'&&toolAction==='mark_done';
     if(scopedResultRead&&!validateGeneratedToolInput(payload.params.name,payload.params.arguments).ok)throw Error('Canonical tool result input required');
     if(scopedCompletionProof&&!validateGeneratedToolInput(payload.params.name,payload.params.arguments).ok)throw Error('Canonical tool result input required');
     aideEvidenceRead=!!managed&&payload.params.name==='p1_task';

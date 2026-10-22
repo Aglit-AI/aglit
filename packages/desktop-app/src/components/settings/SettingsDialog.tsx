@@ -48,6 +48,7 @@ import {
 } from 'lucide-react';
 
 import { typedApi } from '../../api/desktop-api';
+import { isCustomerHostGuestView } from '../../api/customer-host-transport';
 import { getApiUrl } from '../../config/api';
 import {
   DEFAULT_USER_NOTIFICATION_PREFERENCES,
@@ -896,8 +897,9 @@ export const SettingsDialog = memo(function SettingsDialog({
     }
   }, []);
 
-  // Fetch user settings on mount
+  // Host guest settings use the scoped native contract, not full-device settings.
   useEffect(() => {
+    if (isCustomerHostGuestView()) return;
     const runtime = getRemoteRuntime();
     if (runtime.enabled && !runtime.authReady) {
       return;
