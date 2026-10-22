@@ -12,4 +12,11 @@ External Windows monitors must not hold live mutable state or operation journals
 
 The runner does not inspect provider state or pin package command files for this decision. Package-owned commands handle provider identity, idempotency, version checks, and verification, and their exit code determines advancement.
 
+Fresh checkout preparation passes the canonical worktree helper's private
+`--diagnostics-file` beside the retained attempt. Its fixed operation, cause,
+elapsed time, timeout, status and detail frame contains no Git output or argv.
+The runner also reports the failed preparation step and original attempt ID.
+Preparation remains blocked on failure; diagnostics do not authorize replay,
+change native closure requirements or turn a failed capture into a build.
+
 For a new source only, a changed current plan is bound separately from the archived old signature. Both signatures must name the same package, checkout root, and branch. The failed stage and completed prefix are checked against the canonical old plan; the new UUID or ordinary full-cycle reset uses all current configured commands and gates. No old artifact or partial stage completion is resumed under the changed plan.

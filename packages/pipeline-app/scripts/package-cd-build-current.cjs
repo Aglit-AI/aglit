@@ -381,6 +381,7 @@ async function prepareClaimedBuild({config,target,request,journal,bytes,files,ob
     if (current?.request_id!==request.requestId || current.status!=='preparing') throw Error('Original preparing generation required');
     assertAdmission?.();
   };
+  let preparationStep='admission';
   try {
     assertClaim();
     const repository = durableRepository(target);
@@ -388,7 +389,9 @@ async function prepareClaimedBuild({config,target,request,journal,bytes,files,ob
     const capacity=storage.configuration(target.directory,config.stateDirectory);
     const executionSource=sourceCommit||observed.sourceCommit;
     if(!/^[a-f0-9]{40}$/.test(executionSource))throw Error('Complete integrated package source required');
+    preparationStep='source-fetch';
     await storage.run('git',['fetch','--no-tags','--no-auto-maintenance','--no-recurse-submodules','--no-write-fetch-head','origin',request.buildSourceCommit,observed.sourceCommit,executionSource],{cwd:repository.directory,stdio:'ignore',shell:false,env:{...process.env,GIT_TERMINAL_PROMPT:'0'}},capacity,assertClaim);
+    preparationStep='source-ancestry';
     for (const [ancestor,descendant] of [[request.sourceCommit,request.buildSourceCommit],[request.buildSourceCommit,executionSource],[executionSource,observed.sourceCommit],...(predecessorSource?[[predecessorSource,executionSource]]:[])]) {
       try { git(repository.directory,['merge-base','--is-ancestor',ancestor,descendant]); }
       catch { throw Object.assign(Error('Source integration changed'),{buildReason:'source-changed'}); }
@@ -397,28 +400,35 @@ async function prepareClaimedBuild({config,target,request,journal,bytes,files,ob
     assertClaim();
     assertPreparedSource?.(repository.directory,executionSource);
     journal.selectSource(target.id,executionSource,request.requestId);
+    preparationStep='attempt-allocation';
     for (const parent of [path.dirname(path.dirname(attempt.root)),path.dirname(attempt.root),attempt.root]) {
       if (!fs.existsSync(parent)) fs.mkdirSync(parent,{mode:0o700}); privateDirectory(parent);
     }
     const helper = path.resolve(__dirname,'../../../scripts/dev/create-task-worktree.py');
     const args = [helper,attempt.directory,'--repo',repository.directory,'--branch','codex/package-cd-'+target.id+'-'+request.requestId,'--base',executionSource];
+    preparationStep='selected-inputs';
     for (const include of includes(repository.directory,executionSource,target)) args.push('--include',include);
+    preparationStep='generated-input-admission';
     const donor=previousGeneratedInputCapture(config,target,request,journal,repository);
     if(donor)args.push('--generated-input-donor-root',donor.root,'--generated-input-donor-source',donor.sourceCommit,'--generated-input-donor-record',donor.recordSha256);
     const reuseFile=path.join(attempt.root,'generated-input-reuse.json');
-    args.push('--generated-input-reuse-result',reuseFile);
+    args.push('--generated-input-reuse-result',reuseFile,'--diagnostics-file',path.join(attempt.root,'preparation-failure.json'));
+    preparationStep='source-materialization';
     await storage.run('/usr/bin/python3',args,{cwd:repository.directory,stdio:'ignore',shell:false},capacity,assertClaim);
+    preparationStep='generated-input-verification';
     assertClaim();
     if(donor){
       const fresh=journal.generatedInputPredecessor(target.id,request.requestId);
       if(fresh?.eventSha256!==donor.eventSha256||(fresh?.sourceProofSha256??null)!==(donor.sourceProofSha256??null))throw Error('Original previous capture journal or archive changed');
     }
     generatedInputReuseResult(reuseFile,attempt.directory,executionSource,donor);
+    preparationStep='final-source-admission';
     if (git(attempt.directory,['rev-parse','HEAD']) !== executionSource || digest(originalBytes(config,target)) !== digest(bytes) || retainedFiles(target) !== files || git(target.directory,['rev-parse','HEAD']) !== request.sourceCommit || readState().sha !== request.sourceCommit) throw Error('Original occurrence changed during source preparation');
     writeExclusive(attempt.stateFile,{});
     journal.finish(target.id,'active',undefined,request.requestId);
   } catch (error) {
     journal.finish(target.id,'blocked',error.nativeClosureUnconfirmed ? 'interrupted' : error.buildReason === 'source-changed' ? 'source-changed' : 'preparation-failed',request.requestId);
+    console.error(`${target.id}: Source preparation failed at ${preparationStep}; retained attempt ${request.requestId}`);
     if(error.nativeClosureUnconfirmed)throw error;
   }
 }
