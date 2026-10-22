@@ -20,7 +20,7 @@ import sys
 PHASE = 'preflight'
 NATIVE_ERROR_CODE = None
 POLICY_LAYOUT = []
-PHASES = {'preflight', 'enrollment', 'sudo', 'native-read', 'native-authorize', 'native-set', 'readback', 'ax-permission', 'ax-layout', 'ax-needs-auth', 'ax-restore', 'ax-context', 'ax-runtime', 'ax-image', 'ax-signature', 'ax-responsibility', 'ax-db-read', 'ax-db-write', 'ax-grant-check', 'ax-trust', 'ax-open', 'ax-pane-pending', 'ax-scroll', 'ax-select', 'ax-action-uncertain', 'ax-selection-pending', 'ax-auth-observe', 'ax-auth-credential', 'ax-auth-submit'}
+PHASES = {'preflight', 'enrollment', 'sudo', 'native-read', 'native-authorize', 'native-set', 'readback', 'ax-permission', 'ax-layout', 'ax-needs-auth', 'ax-restore', 'ax-context', 'ax-runtime', 'ax-image', 'ax-signature', 'ax-responsibility', 'ax-db-read', 'ax-db-write', 'ax-grant-check', 'ax-trust', 'ax-open', 'ax-pane-pending', 'ax-scroll', 'ax-select', 'ax-action-uncertain', 'ax-selection-pending', 'ax-auth-observe', 'ax-auth-credential', 'ax-auth-submit', 'ax-auth-account-mismatch'}
 
 
 def customer_owner(expected):
@@ -348,7 +348,7 @@ def inspect_standard_policy_controls(core, policy_ready, expected):
     auth_submitted = False
     def authentication_controls():
         nonlocal auth_submitted
-        global PHASE
+        global PHASE, POLICY_LAYOUT
         PHASE = 'ax-auth-observe'
         owners = [pid]
         result = subprocess.run(['/usr/bin/pgrep', '-x', 'SecurityAgent'], capture_output=True, text=True)
@@ -445,11 +445,16 @@ def inspect_standard_policy_controls(core, policy_ready, expected):
                                     origin = True
                                     output.append({'role': role, 'label': phrase, 'value': ''})
                         if role == 'AXButton':
-                            title = text(element, 'AXTitle')
-                            if title in ('OK', 'Unlock', 'Allow', 'Modify Settings') and 'AXPress' in action_names(element):
+                            labels = [text(element, attribute) for attribute in ('AXTitle', 'AXDescription', 'AXValue')]
+                            known = {'ok', 'cancel', 'unlock', 'allow', 'modify settings', 'use password', 'enter password'}
+                            title = next((value for value in labels if normalized(value) in known),
+                                         next((value for value in labels if value), ''))
+                            actions = action_names(element)
+                            if normalized(title) in {'ok', 'unlock', 'allow', 'modify settings'} and 'AXPress' in actions:
                                 buttons.append(element)
-                            if title in ('OK', 'Cancel', 'Unlock', 'Allow', 'Modify Settings', 'Use Password', 'Enter Password'):
-                                output.append({'role': role, 'label': title, 'value': ''})
+                            # Unknown public button labels/actions stay visible
+                            # in bounded diagnostics; never infer their action.
+                            output.append({'role': role, 'label': title, 'value': ','.join(actions)[:80]})
                         children = copy(element, 'AXChildren') if depth < 10 else None
                         if children:
                             try:
@@ -461,6 +466,10 @@ def inspect_standard_policy_controls(core, policy_ready, expected):
                             finally:
                                 core.CFRelease(children)
                     if fields:
+                        if origin and not account_matches:
+                            PHASE = 'ax-auth-account-mismatch'
+                            POLICY_LAYOUT = output[:8]
+                            raise RuntimeError('Original authentication account required')
                         if origin and account_matches and len(fields) == 1 and len(buttons) == 1 and not auth_submitted:
                             # The original credential stays on this guest; no
                             # host transport, command line, new file or log.
