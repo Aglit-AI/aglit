@@ -558,7 +558,7 @@ export class CustomerWindowsGuestRuntime {
   const enrollment=Object.freeze({...v.enrollment});
   return Object.freeze({enrollment,
    verifyPublicRelease:async(data:{selector:CustomerPublicReleaseCheck;requestId:string;buildFingerprint?:string;observe?:true;agentId:string})=>{
-    await this.assertEnrolledVm(v.vmId);const baseline=installedCustomerWindowsGuestBaseline();
+    await this.assertEnrolledVm(v.vmId);const baseline=this.applicationSource().baseline;
     const node=baseline.files.find(file=>file.path==='resources/app.asar.unpacked/dist-electron/runtime/node.exe');
     if(!node)throw Error('Original admitted guest Node required');
     const program=windowsReleaseGuestProgram();
@@ -566,7 +566,7 @@ export class CustomerWindowsGuestRuntime {
     await this.assertEnrolledVm(v.vmId);return parseCustomerWindowsPublicReleaseToolsProof(JSON.parse(output));
    },
    readDownloadObservation:async(data:{provider:string;model:string;employeeName:string;systemPrompt:string;producerSourceCommit:string;since:number;viewer?:object})=>{
-    await this.assertEnrolledVm(v.vmId);const baseline=installedCustomerWindowsGuestBaseline();
+    await this.assertEnrolledVm(v.vmId);const baseline=this.applicationSource().baseline;
     const node=baseline.files.find(file=>file.path==='resources/app.asar.unpacked/dist-electron/runtime/node.exe');
     if(!node)throw Error('Original admitted guest Node required');
     const program=String.raw`const fs=require('fs'),path=require('path');const root=path.join(process.env.LOCALAPPDATA,'Aglit Customer Guest/profile');let raw='';process.stdin.on('data',b=>{raw+=b;if(Buffer.byteLength(raw)>131072)process.exit(1)});process.stdin.on('end',async()=>{try{const data=JSON.parse(raw);`+CUSTOMER_DOWNLOAD_GUEST_OBSERVATION+String.raw`}catch{process.exitCode=1}});`;
@@ -590,7 +590,7 @@ try{if(!$child.Start()){throw 'Original native observation child required'};$chi
    },
    openProductUi:async()=>{
     await this.assertEnrolledVm(v.vmId);
-    const baseline=installedCustomerWindowsGuestBaseline();
+    const baseline=this.applicationSource().baseline;
     const node=baseline.files.find(file=>file.path==='resources/app.asar.unpacked/dist-electron/runtime/node.exe');
     if(!node)throw new Error('Admitted guest UI runtime unavailable');
     const lease=await this.password(v,file=>openCustomerWindowsGuestUiLease({custody:this.deps.custody,owner:enrollment,
