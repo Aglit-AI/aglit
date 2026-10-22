@@ -22,7 +22,7 @@ import { RemoteCameraService } from '../services/core/camera/remote-camera-servi
 import { RemoteDesktopWebRtcService } from '../services/core/desktop/remote-desktop-webrtc-service';
 import { nativeDesktopSessionId } from '../services/core/desktop/remote-desktop-host-service';
 import { getLocalSessionDeviceId } from '../services/chat/session-config-utils';
-import { RUNTIME_API_ROUTE_DEFS, TOOL_SCHEMAS, type Task } from '@aglit-ai/types';
+import { RUNTIME_API_ROUTE_DEFS, TOOL_SCHEMAS, parseSessionAssetReference, type Task } from '@aglit-ai/types';
 
 // These operations are explicitly declared localSdk in runtime-api.openapi.yaml.
 // Routing values only locate records after the private SDK and OS enrollment checks.
@@ -36,7 +36,7 @@ const operations = new Set([
   'submitRemoteDesktopWebRtcInput','getRemoteDesktopWebRtcClipboard','setRemoteDesktopWebRtcOffer',
   'setRemoteDesktopWebRtcAnswer','addRemoteDesktopWebRtcIceCandidate','getRemoteDesktopWebRtcEvents',
   'getRemoteDesktopWebRtcSession','deleteRemoteDesktopWebRtcSession','getLiveStreamState',
-  'getAgentSessionAsset','getSessionAsset',
+  'getAgentSessionAsset','getSessionAsset','readSessionAsset',
 ]);
 const nativeDesktopRtcOperations = new Set([
   'setRemoteDesktopWebRtcOffer','setRemoteDesktopWebRtcAnswer','addRemoteDesktopWebRtcIceCandidate',
@@ -156,6 +156,15 @@ export async function admitCustomerGuestConsole(req:Request,res:Response,operati
   const completionProofReads=new Set<string>();
   let managedCustomTool: { id: string; args: Record<string, unknown> } | undefined;
   const sources:Record<string,unknown>[]=[params,req.query];
+  if(operationId==='readSessionAsset'){
+    // Bind authority to the reference itself, not merely caller-supplied selectors.
+    const asset=parseSessionAssetReference(req.body?.reference);
+    if(asset.agentId!==undefined&&asset.agentId!==receipt.agentId ||
+       req.body.agentId!==undefined&&req.body.agentId!==receipt.agentId ||
+       req.body.sessionId!==undefined&&req.body.sessionId!==asset.sessionId)
+      throw Error('Original guest asset scope required');
+    sources.push({agentId:receipt.agentId,sessionId:asset.sessionId});
+  }
   if(req.body!==undefined){
     if(!req.body||typeof req.body!=='object'||Array.isArray(req.body))throw Error('Closed guest operation body required');
     sources.push(req.body);
@@ -321,7 +330,7 @@ export async function admitCustomerGuestConsole(req:Request,res:Response,operati
   }
   if(operationId==='providerStreamPublic' && req.body && Object.keys(req.body).some(key=>!['agentId','query','message','sessionId','voiceMode','attachments','queuedMessageId'].includes(key)))throw Error('Unknown native chat input');
   if(operationId==='activeChatsStream' && req.query.tasksOnly!==undefined)throw Error('Task stream requires separate canonical task scope');
-  if(['listChats','providerStreamPublic'].includes(operationId) && !sources.some(source=>source.agentId===receipt.agentId))throw Error('Configured guest agent required');
+  if(operationId==='providerStreamPublic' && !sources.some(source=>source.agentId===receipt.agentId))throw Error('Configured guest agent required');
   if(operationId==='initSession' && !sources.some(source=>source.agentId===receipt.agentId))throw Error('Configured guest agent required');
   // Request-local binding established only from an admitted original pending
   // record. Consuming that business record does not revoke this request's scope.

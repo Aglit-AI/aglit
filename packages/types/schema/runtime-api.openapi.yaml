@@ -4700,13 +4700,17 @@ paths:
   /assets/read:
     post:
       x-remote-access: true
+      x-aglit-local-sdk-alternative: true
       operationId: readSessionAsset
+      security: [{ localSdk: [] }]
       summary: Read an authorized asset without putting its filename in the URL
       description: |
         Remote requests and responses require the authenticated E2E session.
         The asset reference and its query options travel inside the encrypted
         request body. Legacy Markdown references are input references only,
-        never remotely fetchable URLs. Identifiers grant no access.
+        never remotely fetchable URLs. Local native requests require the private
+        SDK credential and the original enrolled guest's persisted chat scope.
+        Identifiers grant no access.
       tags: [Session]
       requestBody:
         required: true

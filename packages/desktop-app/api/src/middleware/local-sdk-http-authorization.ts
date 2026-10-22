@@ -49,15 +49,16 @@ export const runtimeApiAuthorization = (req: Request, res: Response, next: NextF
     res.status(400).json({ error: 'malformed_query_parameter' });
     return;
   }
-  // Native Console is an explicit *alternative*, never an added requirement for
-  // existing browsers. The generated security[] flattens OR groups and is shared
-  // across contexts, so it cannot select this branch for an encrypted remote human.
+  // Optional native alternatives preserve existing browser access. An operation
+  // that explicitly declares localSdk still requires it on local HTTP; encrypted
+  // remote callers retain their independently authenticated channel instead.
+  const requiredSchemes = definition.security;
+  const explicitlyRequiresLocalSdk = requiredSchemes.includes('localSdkAuthorization') || requiredSchemes.includes('localSdk');
   if (definition.localSdkAlternative === true &&
-      (context === 'remote' || !Object.prototype.hasOwnProperty.call(req.headers, 'x-aglit-sdk-authorization'))) {
+      (context === 'remote' || !explicitlyRequiresLocalSdk && !Object.prototype.hasOwnProperty.call(req.headers, 'x-aglit-sdk-authorization'))) {
     next();
     return;
   }
-  const requiredSchemes = definition.security;
   if (definition.localSdkAlternative !== true && !requiredSchemes.includes('localSdkAuthorization') && !requiredSchemes.includes('localSdk')) {
     next();
     return;
