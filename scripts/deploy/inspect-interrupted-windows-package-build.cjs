@@ -37,6 +37,18 @@ function requestShape(request){
  const rule=request?.kind===schema.$defs.request.properties.kind.const?schema.$defs.request:request?.kind===schema.$defs.runningRequest.properties.kind.const?schema.$defs.runningRequest:undefined;
  need(rule,'interrupted-windows-build-input-invalid');return shape(request,rule);
 }
+function noConsoleTask(request,launcherBytes,dataBytes){
+ requestShape(request);
+ need(request.kind===schema.$defs.runningRequest.properties.kind.const&&hash(launcherBytes)===request.taskLauncherSha256&&hash(dataBytes)===request.taskDataSha256,'interrupted-windows-build-task-changed');
+ const launch=JSON.parse(dataBytes.toString('utf8')),flags=['-NoLogo','-NoProfile','-NonInteractive','-WindowStyle','Hidden','-EncodedCommand'];
+ need(launch&&Object.keys(launch).sort().join(',')==='arguments,cwd,kind,powershell'&&launch.kind==='aglit-local-package-cd-no-console-v1'&&launch.powershell==='C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe'&&typeof launch.cwd==='string'&&Array.isArray(launch.arguments)&&launch.arguments.length===7&&flags.every((flag,index)=>launch.arguments[index]===flag)&&typeof launch.arguments[6]==='string'&&/^[A-Za-z0-9+/]+=*$/.test(launch.arguments[6]),'interrupted-windows-build-task-changed');
+ const script=Buffer.from(launch.arguments[6],'base64').toString('utf16le');
+ const match=/^\$data = \[Text.Encoding\]::UTF8.GetString\(\[Convert\]::FromBase64String\('([A-Za-z0-9+/]+=*)'\)\) \| ConvertFrom-Json/.exec(script);
+ need(match,'interrupted-windows-build-task-changed');
+ const data=JSON.parse(Buffer.from(match[1],'base64').toString('utf8'));
+ const expected="$data = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('"+match[1]+"')) | ConvertFrom-Json\n$env:PATH = $data.path\nSet-Location -LiteralPath $data.cwd\n& $data.node $data.runner --config $data.config *>> $data.log\nexit $LASTEXITCODE\n";
+ need(data&&Object.keys(data).sort().join(',')==='config,cwd,log,node,path,runner'&&Object.values(data).every(value=>typeof value==='string')&&script===expected&&data.config===request.configPath&&data.cwd===launch.cwd&&data.node.toLowerCase()===process.execPath.toLowerCase()&&data.runner===path.join(data.cwd,'packages','pipeline-app','scripts','package-cd.cjs'),'interrupted-windows-build-task-changed');
+}
 function git(directory,args,maximum=1048576){const r=spawnSync('git',['--no-replace-objects','--no-optional-locks','-c','core.fsmonitor=false','-C',directory,...args],{encoding:null,windowsHide:true,stdio:['ignore','pipe','pipe'],timeout:15000,maxBuffer:maximum,env:{...process.env,GIT_NO_LAZY_FETCH:'1',GIT_NO_REPLACE_OBJECTS:'1',GIT_TERMINAL_PROMPT:'0',GCM_INTERACTIVE:'never'}});need(!r.error&&!r.signal&&r.status===0&&!r.stderr.length,'interrupted-windows-build-source-unavailable');return r.stdout;}
 function inputs(request,config,state,operation,receipt){
  requestShape(request);
@@ -130,6 +142,10 @@ async function inspect(requestFile, expectedRequestSha256, mode = 'inspect') {
       {role: 'operation', path: operationFile, sha256: request.operationSha256},
       {role: 'receipt', path: receiptFile, sha256: request.receiptSha256},
     ];
+    if(request.kind===schema.$defs.runningRequest.properties.kind.const){
+      inputFiles.push({role:'task-launcher',path:path.join(path.dirname(request.configPath),'no-console-launcher.py'),sha256:request.taskLauncherSha256},
+        {role:'task-data',path:path.join(path.dirname(request.configPath),'no-console-launch.json'),sha256:request.taskDataSha256});
+    }
     const admitted = custody.heldPrivateWindowsBatch(inputFiles.map(value => value.path), 65536);
     const bytes = inputFiles.map((value, index) => {
       need(hash(admitted[index]) === value.sha256, 'interrupted-windows-build-input-changed');
@@ -137,8 +153,9 @@ async function inspect(requestFile, expectedRequestSha256, mode = 'inspect') {
       need(captured.equals(admitted[index]), 'interrupted-windows-build-input-changed');
       return captured;
     });
-    const [config, state, operation, receipt] = bytes.slice(1).map(value => JSON.parse(value));
+    const [config, state, operation, receipt] = bytes.slice(1,5).map(value => JSON.parse(value));
     const bound = inputs(request, config, state, operation, receipt);
+    if(request.kind===schema.$defs.runningRequest.properties.kind.const)noConsoleTask(request,bytes[5],bytes[6]);
     inputFiles.push({role: 'native-input', path: bound.target.nativeBuildInput, sha256: request.nativeBuildInputSha256});
     const policyPath = path.join(request.nextSourceRoot, '.deploy-state', 'windows-publication-policy.json');
     inputFiles.push({role: 'new-policy', path: policyPath, sha256: request.newPolicySha256});
@@ -230,4 +247,4 @@ if (require.main === module) main(process.argv.slice(2)).then(value => process.s
   const code = /^interrupted-windows-build-[a-z-]+$/.test(error.message) ? error.message : 'interrupted-windows-build-inspection-unavailable';
   process.stderr.write(code + '\n'); process.exitCode = 1;
 });
-module.exports = {inspect, shape, canonicalJson, inputs, heldFile, freshSource, nextMetadata};
+module.exports = {inspect, shape, canonicalJson, inputs, heldFile, freshSource, nextMetadata, noConsoleTask};

@@ -144,7 +144,9 @@
         "nextSource",
         "nextSourceRoot",
         "nativeBuildInputSha256",
-        "newPolicySha256"
+        "newPolicySha256",
+        "taskLauncherSha256",
+        "taskDataSha256"
       ],
       "properties": {
         "kind": {
@@ -230,6 +232,12 @@
         "newPolicySha256": {
           "type": "string",
           "pattern": "^[a-f0-9]{64}$"
+        },
+        "taskLauncherSha256": {
+          "const": "de0f3f71bcf4bda00ea50059e614208ce05a81d261bda6a5a85962bdd50bc8ec"
+        },
+        "taskDataSha256": {
+          "const": "e346401b02500f5ed61f6879cf695aa934b33e1ca99bbcf7d416c2562220fcc3"
         }
       }
     },
@@ -337,7 +345,9 @@
             "operation",
             "receipt",
             "native-input",
-            "new-policy"
+            "new-policy",
+            "task-launcher",
+            "task-data"
           ]
         },
         "custodyIndex": {

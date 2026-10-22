@@ -18,6 +18,15 @@ explicitly null in the request and retained attempt. Only this variant permits
 the same source commit in the distinct fresh root. Neither variant invents
 terminal metadata or changes the original run, attempt, operation or outputs;
 the old outcome and historical descendant closure remain unknown.
+The running-attempt request also pins `taskLauncherSha256` and `taskDataSha256`
+to the reviewed original `no-console-launcher.py` and `no-console-launch.json`
+in the configuration parent. Only the measured Python wrapper is accepted;
+the native task must use fixed `C:\Python314\pythonw.exe` and that exact quoted
+launcher path. Both private files stay held and rechecked. Closed launch data
+must retain the exact hidden native PowerShell flags and original encoded
+Package CD runner/configuration/Node binding. This admits inspection of the
+existing no-console schedule; it does not run or replace the launcher. The
+terminal-attempt request retains its original direct PowerShell task contract.
 The existing native input must first pass normal `admit` at
 the new source. A separately authorized protected standing publication policy
 must already bind the new root and exact input; no old receipt or build seal is
