@@ -11636,11 +11636,15 @@ if (shouldRunRuntimeSupervisor) {
           const localVoiceTarget = details.resourceType === 'webSocket' &&
             target.protocol === 'ws:' && ['127.0.0.1', 'localhost'].includes(target.hostname) &&
             target.port === String(port) && target.pathname === '/voice/ws';
+          const devApiOrigin = isDev ? new URL(process.env.VITE_DEV_SERVER_URL ||
+            `http://${process.env.VITE_DESKTOP_APP_HOST || '127.0.0.1'}:${process.env.VITE_DESKTOP_APP_PORT || '5174'}`).origin : null;
+          const capturePath = target.pathname.replace(/^\/api\//, '/');
           const registeredCapture = process.env.AGLIT_LOCAL_GUEST === '1' &&
             details.method === 'GET' && target.protocol === 'http:' &&
-            ['127.0.0.1', 'localhost'].includes(target.hostname) && target.port === String(port) &&
+            ['127.0.0.1', 'localhost'].includes(target.hostname) &&
+            (target.port === String(port) || target.origin === devApiOrigin) &&
             ['getRegisteredDeviceWebRtcVideo', 'getRegisteredDeviceWebRtcFrame'].includes(
-              matchTerminalControlRoute('GET', target.pathname)?.operationId ?? '');
+              matchTerminalControlRoute('GET', capturePath)?.operationId ?? '');
           // The guest publisher keeps SDK credentials in main. The backend still
           // checks the enrolled employee, attachment and live signaling tuple.
           if (localVoiceTarget || registeredCapture) {
