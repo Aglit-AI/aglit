@@ -3554,7 +3554,11 @@ paths:
           the key-bound roster and retain the existing signed employee-task
           authorization before recipient data or execution is accessed.
           Managed action inputs are validated against generated tool schemas;
-          Console-specific action allowlists apply only to customer-local runtimes.
+          Customer-local computer tools, speak acknowledgements and canonical
+          session todo actions require the same live original Codex invocation,
+          private MCP transport and persisted agent/chat scope. Todo completion
+          evidence remains bound to its successful original execution/session.
+          Other Console-specific action allowlists remain unchanged.
         type: object
         additionalProperties: false
         required: [jsonrpc, id, method, params]
