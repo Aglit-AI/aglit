@@ -87,7 +87,14 @@ $password=(Get-Content -LiteralPath $r.options.passwordFile -Raw).TrimEnd([char]
 $credential=New-Object Management.Automation.PSCredential($r.options.user,(ConvertTo-SecureString $password -AsPlainText -Force));$password=$null
 $session=$null
 try{
- $session=New-PSSession -VMId $vm.Id -Credential $credential
+ # Match New-GuestPSSessionWithRetry in the managed Windows installer.
+ # PowerShell Direct can briefly reject the correct credential during cold boot.
+ $sessionFailure=$null
+ for($sessionAttempt=1;$sessionAttempt -le 5;$sessionAttempt++){
+  try{$session=New-PSSession -VMId $vm.Id -Credential $credential -ErrorAction Stop;break}
+  catch{$sessionFailure=$_;if($sessionAttempt -ge 5){break};Start-Sleep -Seconds ([Math]::Min(8,$sessionAttempt*2))}
+ }
+ if(!$session){throw $sessionFailure}
  $observed=Invoke-Command -Session $session -ScriptBlock { @{model=(Get-CimInstance Win32_ComputerSystem).Model;manufacturer=(Get-CimInstance Win32_ComputerSystem).Manufacturer;hardware=(Get-CimInstance Win32_ComputerSystemProduct).UUID.ToLowerInvariant()} }
  if($observed.model -cne 'Virtual Machine' -or $observed.manufacturer -cne 'Microsoft Corporation' -or $observed.hardware -cne $owner.vmId){throw 'Actual original Hyper-V guest required'}
  if($r.action -ceq 'copy'){

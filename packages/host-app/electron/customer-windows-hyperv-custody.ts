@@ -155,7 +155,7 @@ export class CustomerWindowsHyperVCustody {
  }
  async runGuestProgram(user:CustomerWindowsGuestUser,passwordFile:string,source:string,data:object,scope:{guestHardwareId:string;guestSid:string|null},timeout:number,signal?:AbortSignal){
   const record=await this.record();if(!record||scope.guestHardwareId!==record.vmId||source.length<1||source.length>131072||JSON.stringify(data).length>4*1024**2)throw Error('Bounded original guest operation required');
-  try{return await this.execute('run',record,{user,passwordFile,source,data,scope,timeoutMs:Math.min(timeout,1500000)},timeout+5000,signal);}catch(error){
+  try{return await this.execute('run',record,{user,passwordFile,source,data,scope,timeoutMs:Math.min(timeout,1500000)},timeout+35000,signal);}catch(error){
    if(process.env.NODE_ENV==='development'){
     const index=Number(error instanceof Error?error.message.match(/:guard(-?[0-9]+)/)?.[1]:NaN);
     const guards=[...source.matchAll(/throw '([A-Za-z0-9 .;:_/-]{1,160})'/g)].map(match=>match[1]);
