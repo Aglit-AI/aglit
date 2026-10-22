@@ -52,6 +52,7 @@ export class CustomerMacVendorConsumer {
   private closed = false;
   private consoleOpening = false;
   private memorySample?: { at: number; compressed: number; swapped: number };
+  private memoryChurnSince?: number;
   private cpuChange?: Promise<VendorRecord>;
   private console?: Awaited<ReturnType<typeof openCustomerVendorConsole>>;
   constructor(private readonly deps: CustomerMacVendorDependencies) {
@@ -365,9 +366,14 @@ socket.once('error',error=>{if(error.code!=='ECONNREFUSED'){done(2);return}try{i
     const seconds = previous ? (sample.at - previous.at) / 1000 : 0;
     // Free percentage alone admitted this VM during >1 GB/s compression and
     // heavy swapping. Measure current churn; old swap occupancy is not pressure.
-    if (previous && seconds >= 1 && seconds <= 30 &&
-        (sample.compressed - previous.compressed) / seconds > 256 * 1024 ** 2 &&
-        (sample.swapped - previous.swapped) / seconds > 8 * 1024 ** 2) return 0;
+    const compressing = previous && seconds >= 1 && seconds <= 30 ? (sample.compressed - previous.compressed) / seconds : 0;
+    const swapping = previous && seconds >= 1 && seconds <= 30 ? (sample.swapped - previous.swapped) / seconds : 0;
+    const churning = compressing > 256 * 1024 ** 2 && swapping > 8 * 1024 ** 2;
+    this.memoryChurnSince = churning ? this.memoryChurnSince ?? sample.at : undefined;
+    const churnMilliseconds = this.memoryChurnSince === undefined ? 0 : sample.at - this.memoryChurnSince;
+    // Boot can briefly page in an existing guest's working set. Low headroom
+    // still fails immediately; rate-based stopping requires sustained churn.
+    if (churnMilliseconds >= 30000) return 0;
     return os.totalmem() * Number(values[0][1]) / 100;
   }
   private memoryReserve() {
