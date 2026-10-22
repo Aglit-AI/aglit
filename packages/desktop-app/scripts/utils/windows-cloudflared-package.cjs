@@ -82,7 +82,19 @@ function previous(file) {
     need(s.size === OLD.bytes); return { current: false, original: binary(file, OLD).stamp };
   } catch (error) { if (error.code === 'ENOENT') return { current: false, original: null }; throw error; }
 }
-function originalScratch(root) {
+function originalScratch(root, localOutputDirectory) {
+  if (localOutputDirectory !== undefined) {
+    // Local development packaging downloads the same pinned public binary,
+    // without inventing a public release or an original-release reservation.
+    need(!process.env.AGLIT_GITHUB_RELEASE && typeof localOutputDirectory === 'string');
+    const cache = directory(path.join(root, 'packages/desktop-app/.cache'));
+    const output = path.resolve(localOutputDirectory);
+    need(path.dirname(output) === cache);
+    if (!fs.existsSync(output)) fs.mkdirSync(output);
+    directory(output);
+    execFileSync('git', ['check-ignore', '--quiet', '--', path.relative(root, output)], { cwd: root, stdio: 'ignore' });
+    return directory(fs.mkdtempSync(path.join(output, 'cloudflared-inputs-')));
+  }
   // Only the normal, already-admitted original build can allocate preparation output.
   need(process.env.AGLIT_GITHUB_RELEASE === '1' && process.env.AGLIT_GITHUB_RELEASE_PACKAGE === 'desktop-app');
   const reference = JSON.parse(process.env.AGLIT_PACKAGE_BUILD_RESERVATION || 'null');
@@ -152,7 +164,8 @@ function place(row, pinned, scratch, index) {
   fs.renameSync(incoming, row.file); binary(row.file);
 }
 async function prepareWindowsCloudflared(options) {
-  need(process.platform === 'win32' && process.arch === 'x64' && options && Object.getPrototypeOf(options) === Object.prototype && Object.keys(options).sort().join(',') === 'packageNodeModules,projectRoot' && typeof options.projectRoot === 'string' && typeof options.packageNodeModules === 'string');
+  need(process.platform === 'win32' && process.arch === 'x64' && options && Object.getPrototypeOf(options) === Object.prototype && ['packageNodeModules,projectRoot','localOutputDirectory,packageNodeModules,projectRoot'].includes(Object.keys(options).sort().join(',')) && typeof options.projectRoot === 'string' && typeof options.packageNodeModules === 'string');
+  if (options.localOutputDirectory !== undefined) need(!process.env.AGLIT_GITHUB_RELEASE && typeof options.localOutputDirectory === 'string');
   const root = fs.realpathSync(options.projectRoot);
   need(root === fs.realpathSync(ROOT) && path.resolve(options.packageNodeModules) === path.join(root, 'packages/desktop-app/node_modules'));
   policy();
@@ -160,7 +173,7 @@ async function prepareWindowsCloudflared(options) {
   if (fs.existsSync(path.join(options.packageNodeModules, 'cloudflared'))) roots.push(options.packageNodeModules);
   const rows = [...new Map(roots.map(nm => { const row = entry(nm, root); return [row.file, { ...row, ...previous(row.file) }]; })).values()];
   if (rows.every(row => row.current)) return;
-  const scratch = originalScratch(root), pinned = path.join(scratch, 'cloudflared-' + VERSION + '.exe');
+  const scratch = originalScratch(root, options.localOutputDirectory), pinned = path.join(scratch, 'cloudflared-' + VERSION + '.exe');
   for (const row of rows) need(fs.statSync(scratch).dev === fs.statSync(fs.existsSync(row.bin) ? directory(row.bin) : directory(path.dirname(row.bin))).dev);
   // Preserve each admitted older input outside every packaged dependency tree.
   for (const [index, row] of rows.entries()) if (row.original) copy(row.file, path.join(scratch, 'previous-' + index + '.exe'), OLD);
