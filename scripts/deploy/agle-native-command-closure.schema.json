@@ -14,7 +14,7 @@
     "workerBirth": {"const": "Wed Oct 21 22:11:52 2026"},
     "workerExitCode": {"const": 1},
     "workerExitSignal": {"const": null},
-    "stateSha256": {"type": "string", "pattern": "^[a-f0-9]{64}$"},
+    "stateSha256": {"type": "string", "pattern": "^[a-f0-9]{64}$", "description": "Exact archived inspected command-state bytes; subsequent typed gate observations do not change the recorded command outcome."},
     "failedAt": {"type": "string", "format": "date-time"},
     "originalArchiveSha256": {"type": "string", "pattern": "^[a-f0-9]{64}$"},
     "configSha256": {"type": "string", "pattern": "^[a-f0-9]{64}$"},
