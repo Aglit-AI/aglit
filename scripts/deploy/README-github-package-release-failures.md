@@ -118,5 +118,11 @@ publication staging, owner and inspector rosters capture this classifier and
 reject uncovered tool entries. Add a genuine new input to the positive scope
 before building; these checks never authorize an artifact or publication.
 
+When narrowing compiler inputs, exercise the actual complete Electron Main and
+Worker builds locally with metafiles and no output writes. Leaf fixtures alone
+missed Main's cross-package Host viewer-policy and credential/generation schema
+imports. Bind the actual authored inputs to the frozen source and check every
+metafile against the scope before treating the narrowed closure as qualified.
+
 The producer normalizes unrecognized operation labels to `unknown`. Existing saved
 diagnostics and logs remain unchanged; reporting does not reinterpret or rewrite them.
