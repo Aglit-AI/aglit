@@ -27,6 +27,7 @@ import { RUNTIME_API_ROUTE_DEFS, TOOL_SCHEMAS, parseSessionAssetReference, type 
 // These operations are explicitly declared localSdk in runtime-api.openapi.yaml.
 // Routing values only locate records after the private SDK and OS enrollment checks.
 const operations = new Set([
+  'getUserSettings','updateUserSettings',
   'approveToolPublic','rejectToolPublic','getSessionQueue','executeAgentTool','startRemoteCamera','uploadRemoteCameraFrame','stopRemoteCamera','listChats','activeChatsStream','providerStreamPublic','getSessionLiveStreams','listAgents','getAgent','initSession','getAgentChatConfig','getChat','stopChat',
   'updateAgentMode','updateVoiceMode','getPendingMessage','queuePendingMessage',
   'sessionEventsStream',
@@ -98,6 +99,19 @@ export async function admitCustomerGuestConsole(req:Request,res:Response,operati
   if(local && (!owner || !matchesCustomerGuestLocalConfigurationReceipt(configuration,owner)))throw Error('Configured guest owner required');
   if(!local && !managed)throw Error('Key-bound managed guest required');
   const receipt=local?configuration as {agentId:string}:managed!;
+  if(operationId==='getUserSettings'||operationId==='updateUserSettings'){
+    if(Object.keys(params).length||Object.keys(req.query).length)throw Error('Closed native settings scope required');
+    if(operationId==='getUserSettings'){
+      if(req.body!==undefined&&(!req.body||typeof req.body!=='object'||Array.isArray(req.body)||Object.keys(req.body).length))throw Error('Closed native settings input required');
+    }else{
+      const schema=RUNTIME_API_ROUTE_DEFS.updateUserSettings.requestBodySchema;
+      const field=(schema?.properties as Record<string,{type?:string;enum?:unknown[]}>|undefined)?.preferredUIMode;
+      if(!schema||schema.additionalProperties!==false||!field||field.type!=='string'||!Array.isArray(field.enum)||
+         !req.body||typeof req.body!=='object'||Array.isArray(req.body)||Object.keys(req.body).sort().join(',')!=='preferredUIMode'||
+         typeof req.body.preferredUIMode!=='string'||!field.enum.includes(req.body.preferredUIMode))throw Error('Closed native settings input required');
+    }
+  }
+
   const desktopSessionId=nativeDesktopSessionId(deviceId,receipt.agentId);
   const nativeConnect=operationId==='connectRemoteDesktopWebRtcHost';
   // Desktop-only presentations have no persisted chat. Derive their exact
