@@ -148,8 +148,18 @@ function createControllerSupervisor({stateRoot,selectionFile,workerExecPath=proc
 
  async function restore(){
   return serialize(async()=>{
-   if(stopped||active)throw error();
+   if(stopped||active&&!active.hasExited())throw error();
+   // Actual child close permits reopening the SAME selected worker, not a
+   // claim that its native commands finished. Activation still reacquires SQL
+   // custody and reattaches every durable owner through the canonical parent.
+   // Preserve unknown drains and in-flight requests rather than replaying them.
+   if(active&&(phase!=='active'||inFlight))throw error();
    const selected=readSelection();if(selected.phase==='prepared')return reconcilePrepared(selected);
+   if(active){
+    if(selected.phase!=='ready'||selected.candidate?.root!==active.verified.root||JSON.stringify(selected.candidate?.manifest)!==JSON.stringify(active.verified.manifest))throw error();
+    const old=active;old.peer.close();await old.custody?.close();
+    active=undefined;resident=undefined;phase='idle';
+   }
    if(resident&&!resident.hasExited())throw error();
    const receipt=selected.phase==='closed'||selected.phase==='installing'?selected.handoff:undefined;
    const next=await open(selected.candidate,receipt);
@@ -237,6 +247,6 @@ function createControllerSupervisor({stateRoot,selectionFile,workerExecPath=proc
    throw cause;
   }
  });
- return {service:facade,adopt,restore,qualifyParent,prepareInstalledPromotion,inspect:()=>({ready:Boolean(active)&&!stopped&&phase==='active',phase,sourceCommit:active?.verified.manifest.sourceCommit,manifestSha256:active?.verified.manifestSha256}),hasSelection:()=>fs.existsSync(selectionFile),selectionFile};
+ return {service:facade,adopt,restore,qualifyParent,prepareInstalledPromotion,inspect:()=>({ready:Boolean(active)&&!active.hasExited()&&!stopped&&phase==='active',phase:active?.hasExited()&&phase==='active'?'interrupted':phase,sourceCommit:active?.verified.manifest.sourceCommit,manifestSha256:active?.verified.manifestSha256}),hasSelection:()=>fs.existsSync(selectionFile),selectionFile};
 }
 module.exports={createControllerSupervisor};
