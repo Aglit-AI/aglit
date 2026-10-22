@@ -434,6 +434,14 @@ async function prepareClaimedBuild({config,target,request,journal,bytes,files,ob
   } catch (error) {
     journal.finish(target.id,'blocked',error.nativeClosureUnconfirmed ? 'interrupted' : error.buildReason === 'source-changed' ? 'source-changed' : 'preparation-failed',request.requestId);
     console.error(`${target.id}: Source preparation failed at ${preparationStep}; retained attempt ${request.requestId}`);
+    // Fixed typed fields identify pre-materialization failures without exposing
+    // Git output, command arguments, credentials or arbitrary exception text.
+    console.error(JSON.stringify({kind:'package-cd-source-preparation-failure-v1',targetId:target.id,requestId:request.requestId,step:preparationStep,
+      capacityReason:['configuration','inventory','low-space','guest-reserve','stale-frame','future-frame','malformed-frame','disk-identity','trust-pin','ssh-error','ssh-exit','ssh-stderr','route-unavailable'].includes(error.capacityReason)?error.capacityReason:null,
+      exitCode:Number.isSafeInteger(error.packageCommandExitCode)?error.packageCommandExitCode:null,
+      commandStarted:typeof error.packageCommandStarted==='boolean'?error.packageCommandStarted:null,
+      commandClosed:typeof error.packageCommandClosed==='boolean'?error.packageCommandClosed:null,
+      nativeClosureUnconfirmed:error.nativeClosureUnconfirmed===true}));
     if(error.nativeClosureUnconfirmed)throw error;
   }
 }
@@ -538,7 +546,12 @@ function validatePreparationCapture(value,record,stateDirectory) {
 /** Read-only snapshot, not native closure proof. The actual package lease owner
  * must still qualify the closed predecessor and the retained operator grant. */
 function snapshotPreparationSource(config,target,current) {
-  const attempt=paths(config,target,current.request);privateDirectory(attempt.root);
+  const attempt=paths(config,target,current.request);
+  // Object fetch precedes attempt allocation. A closed failure there has no
+  // capture to preserve; still require the original private target parent.
+  privateDirectory(path.dirname(attempt.root));
+  try{fs.lstatSync(attempt.root);}catch(error){if(error.code==='ENOENT')return undefined;throw error;}
+  privateDirectory(attempt.root);
   const names=fs.readdirSync(attempt.root).sort();
   if(!names.length)return undefined;
   if(names.some(name=>!['source','preparation-failure.json','generated-input-reuse.json'].includes(name)))throw Error('Unknown preparation inputs preserved');
@@ -573,11 +586,9 @@ async function admitLatestPreparationSuccessor({config,target,journal,signature,
   const current=context(config,target,journal),record=current.record;
   if(record?.status!=='blocked'||record.reason!=='preparation-failed'||current.executionSource===packageSourceCommit)return false;
   if(typeof assertClosedPreparationPredecessor!=='function'||signature!==record.signature||signature!==planSignature(config,target))return false;
-  const attempt=paths(config,target,current.request);
   const sourceCapture=snapshotPreparationSource(config,target,current);
   const unchanged=()=>{
     if(shouldStop?.()||recoveryJournal.unresolved(target.id)||recoveryJournal.deferred(target.id))throw Error('Original preparation recovery remains unresolved');
-    privateDirectory(attempt.root);
     if(JSON.stringify(snapshotPreparationSource(config,target,current))!==JSON.stringify(sourceCapture)||digest(originalBytes(config,target))!==record.original_digest||retainedFiles(target)!==record.retained_files||git(target.directory,['rev-parse','HEAD'])!==current.request.sourceCommit)
       throw Error('Closed preparation or retained source changed');
   };

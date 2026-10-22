@@ -18,6 +18,11 @@ elapsed time, timeout, status and detail frame contains no Git output or argv.
 The runner also reports the failed preparation step and original attempt ID.
 Preparation remains blocked on failure; diagnostics do not authorize replay,
 change native closure requirements or turn a failed capture into a build.
+Failures before materialization also report fixed typed capacity and native
+command outcome fields, without exception text. Fetch happens before attempt
+directory allocation: an absent capture can advance only after its private target
+parent and the same actual closed-worker evidence are admitted. The original
+failed request stays archived; no fetch or preparation is replayed for it.
 
 A failed preparation may leave its own registered partial worktree or private
 helper diagnostic. A newer source can retain that exact capture under a v2
