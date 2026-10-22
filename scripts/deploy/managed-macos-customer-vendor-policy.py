@@ -20,7 +20,7 @@ import sys
 PHASE = 'preflight'
 NATIVE_ERROR_CODE = None
 POLICY_LAYOUT = []
-PHASES = {'preflight', 'enrollment', 'sudo', 'native-read', 'native-authorize', 'native-set', 'readback', 'ax-permission', 'ax-layout', 'ax-needs-auth', 'ax-restore', 'ax-context', 'ax-runtime', 'ax-image', 'ax-signature', 'ax-responsibility', 'ax-db-read', 'ax-db-write', 'ax-grant-check', 'ax-trust', 'ax-open', 'ax-pane-pending', 'ax-scroll', 'ax-select', 'ax-action-uncertain', 'ax-selection-pending', 'ax-auth-observe', 'ax-auth-credential', 'ax-auth-submit', 'ax-auth-account-mismatch'}
+PHASES = {'preflight', 'enrollment', 'sudo', 'native-read', 'native-authorize', 'native-set', 'readback', 'ax-permission', 'ax-layout', 'ax-needs-auth', 'ax-restore', 'ax-context', 'ax-runtime', 'ax-image', 'ax-signature', 'ax-responsibility', 'ax-db-read', 'ax-db-write', 'ax-grant-check', 'ax-trust', 'ax-open', 'ax-pane-pending', 'ax-scroll', 'ax-select', 'ax-action-uncertain', 'ax-selection-pending', 'ax-auth-observe', 'ax-auth-credential', 'ax-auth-submit', 'ax-auth-account-mismatch', 'ax-auth-preferences', 'ax-auth-format', 'ax-auth-directory', 'ax-auth-keychain-metadata', 'ax-auth-keychain', 'ax-auth-enrollment'}
 
 
 def customer_owner(expected):
@@ -102,6 +102,7 @@ def verified_customer_password(core, expected):
             return data
         finally:
             os.close(fd)
+    PHASE = 'ax-auth-preferences'
     login = read_owned('/Library/Preferences/com.apple.loginwindow.plist', 0, 16384)
     if plistlib.loads(login).get('autoLoginUser') != 'admin':
         raise RuntimeError('Original automatic login required')
@@ -110,6 +111,7 @@ def verified_customer_password(core, expected):
     secret = node = record = keychain = None
     references = []
     try:
+        PHASE = 'ax-auth-format'
         if len(encoded) % 12:
             raise RuntimeError('Original automatic login format required')
         mask = bytes.fromhex('7d895223d2bcddeaa3b91f')
@@ -127,6 +129,7 @@ def verified_customer_password(core, expected):
                                                   ctypes.c_void_p.in_dll(core, 'kCFAllocatorNull'))
         if not secret:
             raise RuntimeError('Native customer credential unavailable')
+        PHASE = 'ax-auth-directory'
         directory = ctypes.CDLL('/System/Library/Frameworks/OpenDirectory.framework/OpenDirectory')
         directory.ODNodeCreateWithNodeType.argtypes = [ctypes.c_void_p, ctypes.c_void_p, ctypes.c_uint32, ctypes.POINTER(ctypes.c_void_p)]
         directory.ODNodeCreateWithNodeType.restype = ctypes.c_void_p
@@ -159,19 +162,25 @@ def verified_customer_password(core, expected):
         checked(lambda error: directory.ODRecordAuthenticationAllowed(record, error))
         # Verify the existing keychain with the same credential; never lock,
         # reset, rotate it or alter its access controls.
-        read_owned(keychain_path, account.pw_uid, 64 * 1024 * 1024, private=True, metadata_only=True)
+        PHASE = 'ax-auth-keychain-metadata'
+        read_owned(keychain_path, account.pw_uid, 64 * 1024 * 1024, metadata_only=True)
+        PHASE = 'ax-auth-keychain'
         security = ctypes.CDLL('/System/Library/Frameworks/Security.framework/Security')
         security.SecKeychainOpen.argtypes = [ctypes.c_char_p, ctypes.POINTER(ctypes.c_void_p)]
         security.SecKeychainOpen.restype = ctypes.c_int32
         security.SecKeychainUnlock.argtypes = [ctypes.c_void_p, ctypes.c_uint32, ctypes.c_void_p, ctypes.c_bool]
         security.SecKeychainUnlock.restype = ctypes.c_int32
         security.SecKeychainSetUserInteractionAllowed.argtypes = [ctypes.c_bool]
-        if security.SecKeychainSetUserInteractionAllowed(False):
-            raise RuntimeError('Noninteractive keychain verification required')
+        def keychain_checked(status):
+            global NATIVE_ERROR_CODE
+            if status:
+                NATIVE_ERROR_CODE = status
+                raise RuntimeError('Existing customer keychain verification failed')
+        keychain_checked(security.SecKeychainSetUserInteractionAllowed(False))
         keychain = ctypes.c_void_p()
-        if (security.SecKeychainOpen(os.fsencode(keychain_path), ctypes.byref(keychain)) or
-                security.SecKeychainUnlock(keychain, length, buffer, True)):
-            raise RuntimeError('Existing customer keychain verification failed')
+        keychain_checked(security.SecKeychainOpen(os.fsencode(keychain_path), ctypes.byref(keychain)))
+        keychain_checked(security.SecKeychainUnlock(keychain, length, buffer, True))
+        PHASE = 'ax-auth-enrollment'
         if customer_owner(expected) != owner:
             raise RuntimeError('Customer enrollment changed')
         yield secret
