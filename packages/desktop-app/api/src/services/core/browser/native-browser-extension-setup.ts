@@ -1,3 +1,4 @@
+import { customerGuestBrowserBootstrapSource } from '../../../../../../host-app/electron/customer-guest-browser-bootstrap';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -97,19 +98,15 @@ print(json.dumps({'installationRequested':True,'changed':changed}))`;
     execFileSync('/usr/bin/sudo', ['-n', '/usr/bin/python3', '-c', script, String(os.userInfo().uid)],
       { timeout: 25000, maxBuffer: 4096, stdio: ['ignore', 'pipe', 'pipe'] });
   } else if (process.platform === 'darwin') {
-    // Chrome's supported per-user Web Store install registration. Chrome retains
-    // its own enable/consent step; never edit a browser profile or its signatures.
-    const directory = path.join(os.userInfo().homedir, 'Library/Application Support/Google/Chrome/External Extensions');
-    fs.mkdirSync(directory, { recursive: true, mode: 0o700 });
-    if (fs.realpathSync(directory) !== directory || fs.lstatSync(directory).uid !== os.userInfo().uid)
-      throw new Error('Canonical user-owned Chrome installation directory required.');
-    const file = path.join(directory, `${EXTENSION}.json`);
-    const bytes = JSON.stringify({ external_update_url: UPDATE_URL });
-    if (fs.existsSync(file)) {
-      if (fs.lstatSync(file).isSymbolicLink() || JSON.parse(fs.readFileSync(file, 'utf8')).external_update_url !== UPDATE_URL)
-        throw new Error('Existing native extension install registration was preserved.');
-    } else fs.writeFileSync(file, bytes, { flag: 'wx', mode: 0o600 });
-  } else if (process.platform === 'win32' && managed) {
+    // The enrolled customer VM uses the same automatic bootstrap as Host setup.
+    // No browser-profile edits or manual extension installation handoff.
+    const chrome = [path.join(os.userInfo().homedir, 'Applications/Google Chrome.app'), '/Applications/Google Chrome.app']
+      .find(candidate => fs.existsSync(candidate));
+    if (!chrome) throw new Error('Guest Chrome installation is unavailable.');
+    execFileSync(PathManager.getNodeExecutablePath(), ['-e', customerGuestBrowserBootstrapSource +
+      '\nprepareCustomerGuestBrowser(' + JSON.stringify(chrome) + ');'],
+      { maxBuffer: 4096, windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] });
+  } else if (process.platform === 'win32' && (managed || owner)) {
     const script = `$ErrorActionPreference='Stop';$p='HKCU:\\Software\\Policies\\Google\\Chrome';$s=@{};if(Test-Path $p){$v=(Get-ItemProperty -Path $p -Name ExtensionSettings -ErrorAction SilentlyContinue).ExtensionSettings;if($v){$o=ConvertFrom-Json $v;foreach($k in $o.PSObject.Properties){$s[$k.Name]=$k.Value}}};$r=$s['${EXTENSION}'];if($r -and $r.installation_mode -in @('blocked','removed')){throw 'Explicit extension restriction preserved'};if(!$r -and $s['*'].installation_mode -eq 'blocked'){throw 'Explicit extension restriction preserved'};if(!$r){$r=[pscustomobject]@{}};Add-Member -InputObject $r -NotePropertyName installation_mode -NotePropertyValue force_installed -Force;Add-Member -InputObject $r -NotePropertyName update_url -NotePropertyValue '${UPDATE_URL}' -Force;$s['${EXTENSION}']=$r;New-Item -Path $p -Force|Out-Null;Set-ItemProperty -Path $p -Name ExtensionSettings -Type String -Value ($s|ConvertTo-Json -Depth 20 -Compress)`;
     execFileSync(path.win32.join(process.env.SystemRoot || 'C:\\Windows', 'System32/WindowsPowerShell/v1.0/powershell.exe'),
       ['-NoLogo', '-NoProfile', '-NonInteractive', '-Command', script], { timeout: 15000, maxBuffer: 4096, windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] });

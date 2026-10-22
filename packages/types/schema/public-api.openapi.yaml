@@ -2162,6 +2162,8 @@ paths:
             schema:
               $ref: '#/components/schemas/PublicApiDemoRequest'
       responses:
+        '503':
+          description: The cloud employee request email could not be sent. Retry the request.
         '201':
           description: Success
           content:

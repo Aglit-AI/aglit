@@ -2,7 +2,7 @@ import { spawn } from 'node:child_process';
 import type { NativeCustomerGuestEnrollment } from './customer-mac-guest-authority';
 import { guestProgram } from './customer-guest-configuration';
 
-const source = String.raw`
+export const customerGuestLocalOwnerProgram = String.raw`
 const fs=require('fs'),os=require('os'),path=require('path'),cp=require('child_process'),crypto=require('crypto');
 let input='';process.stdin.on('data',b=>{input+=b;if(input.length>4096)process.exit(1)});
 process.stdin.on('end',()=>{try{
@@ -26,15 +26,13 @@ export async function installCustomerGuestLocalOwner(deps: {
   if (deps.signal.aborted || !/^[A-Za-z0-9][A-Za-z0-9._-]{0,63}@(10\.|192\.168\.)[0-9.]+$/.test(deps.destination))
     throw new Error('Native guest enrollment unavailable');
   await new Promise<void>((resolve, reject) => {
-    const child = spawn('/usr/bin/ssh', ['-F', '/dev/null', ...deps.sshArgs, deps.destination, guestProgram(source)],
+    const child = spawn('/usr/bin/ssh', ['-F', '/dev/null', ...deps.sshArgs, deps.destination, guestProgram(customerGuestLocalOwnerProgram)],
       { stdio: ['pipe', 'pipe', 'ignore'], signal: deps.signal });
     let output = ''; let failed = false;
-    const deadline = setTimeout(() => { failed = true; child.kill('SIGKILL'); }, 12000);
     child.on('error', () => { failed = true; });
     child.stdin.on('error', () => { failed = true; });
     child.stdout.on('data', bytes => { output += bytes; if (output.length > 32) { failed = true; child.kill('SIGKILL'); } });
     child.once('close', code => {
-      clearTimeout(deadline);
       failed || deps.signal.aborted || code !== 0 || output !== 'installed'
         ? reject(new Error('Native guest enrollment unavailable')) : resolve();
     });

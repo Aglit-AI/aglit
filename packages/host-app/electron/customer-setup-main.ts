@@ -37,6 +37,8 @@ export const customerSetupRequestSchema = {
 };
 
 export function mountCustomerSetup(deps: {
+  profile?: string;
+  registerIpc?: boolean;
   storage: Pick<FileStorageManager, 'get' | 'put'>;
   accounts: Pick<ReturnType<typeof mountCustomerControllerAccounts>, 'list' | 'listExisting' | 'credential' | 'enrollLocalProvider' | 'signInCodex'>;
   guestModels: (input: { enrollment: NativeCustomerGuestEnrollment; sshArgs: readonly string[]; destination: string; signal: AbortSignal;
@@ -68,14 +70,16 @@ export function mountCustomerSetup(deps: {
   const assertRuntime = () => {
     if (closed || !isCustomerHostRuntime()) throw new Error('Packaged customer setup required');
   };
-  const principal = createCustomerLocalOsOwner(app.getPath('userData'), assertRuntime);
+  const profile = deps.profile ?? app.getPath('userData');
+  const principal = createCustomerLocalOsOwner(profile, assertRuntime);
   const configuration = customerLocalSetupStorage(deps.storage, principal);
   const codexCopy = customerCodexCopyState(deps.storage);
   const assertScope = async (owner: CustomerLocalOsPrincipal) => {
     if (!sameLocalOsSession(owner, await principal())) throw new Error('Native setup ownership changed');
   };
+  let bootstrapPhase: string | undefined;
   const custody: CustomerMacGuestCustody = new CustomerMacGuestCustody({
-    storage: deps.storage, profile: app.getPath('userData'),
+    storage: deps.storage, profile,
     appBundle: path.resolve(process.resourcesPath, '..', '..'), localPrincipal: principal, assertRuntime,
     startLocalBootstrap: async (enrollment, sshArgs, destination, signal) => {
       const owner = await principal();
@@ -110,6 +114,7 @@ export function mountCustomerSetup(deps: {
       }
       const native = await bootstrapCustomerGuestNative({ enrollment,
         privateIp: destination.slice(destination.indexOf('@') + 1), assertLive, signal,
+        progress: phase => { bootstrapPhase = phase === 'computer-tools' ? 'Connecting computer tools…' : phase === 'microphone' ? 'Preparing audio…' : 'Preparing your apps…'; },
         assertConsent: async () => {
           const decision = await dialog.showMessageBox(window, { type: 'question', title: 'Set up your mini computer',
             message: 'Install the apps and microphone support inside your mini computer?',
@@ -118,6 +123,7 @@ export function mountCustomerSetup(deps: {
           await assertLive(); if (decision.response !== 1 || signal.aborted) throw new Error('App setup cancelled');
         } });
       await assertLive();
+      bootstrapPhase = 'Connecting your AI…';
       if (signal.aborted) throw new Error('Native setup cancelled');
       if (native.guidedSteps.length > 10 || native.guidedSteps.some(step => typeof step !== 'string' || !step.trim() || step.length > 1000))
         throw new Error('Native setup guidance unavailable');
@@ -185,7 +191,7 @@ export function mountCustomerSetup(deps: {
       } finally { vmOperationPending = false; }
     },
   };
-  ipcMain.handle('customer-first-party-setup', async (event, request: unknown) => {
+  const handleRequest = async (event: Electron.IpcMainInvokeEvent, request: unknown) => {
     const window = deps.window();
     const action = request && typeof request === 'object' ? (request as Record<string, unknown>).action : undefined;
     if (!window || window.isDestroyed() || event.sender !== window.webContents ||
@@ -245,6 +251,7 @@ export function mountCustomerSetup(deps: {
           deps.status().vmId !== current.vmId || deps.status().state === 'stopped') validation = undefined;
       if (validation && result) validation.status = result;
       const vm = { ...current, runtime: deps.status(), codexAccountCopy,
+        ...(bootstrapPhase && deps.status().state === 'starting' ? { phase: bootstrapPhase } : {}),
         ...(current.vmId && nativeGuidance.has(current.vmId) ? { guidedSteps: nativeGuidance.get(current.vmId) } : {}),
         ...(validation?.status ? { nativeValidation: validation.status } : {}) };
       return { localSetupAvailable: true, configurationAvailable: true, requiresConfigurationSave: saved?.requiresSave ?? false,
@@ -383,7 +390,8 @@ export function mountCustomerSetup(deps: {
       finally { configurationSaving = false; }
     }
     throw new Error('Unsupported customer setup action');
-  });
+  };
+  if (deps.registerIpc !== false) ipcMain.handle('customer-first-party-setup', handleRequest);
   const assertFactoryUpdateIdle=(ownPrepare=false)=>{
     assertRuntime();if(configurationSaving||vmOperationPending||active.size||hostUpdatePreparing&&!ownPrepare)throw Error('Finish the current setup step before updating Host');
   };
@@ -394,10 +402,14 @@ export function mountCustomerSetup(deps: {
     nativeGuidance.clear();
     nativeValidation.clear();
     custody.dispose();
-    ipcMain.removeHandler('customer-first-party-setup');
+    if (deps.registerIpc !== false) ipcMain.removeHandler('customer-first-party-setup');
   };
   app.once('will-quit', dispose);
-  return { principal, custody, authority, vmControls, dispose,
+  return { principal, custody, authority, vmControls, dispose, handleRequest,
+    async describeComputer() { const current = await custody.current(), draft = await configuration.read();
+      return { name: draft?.employeeName ?? 'New employee', vmId: current.vmId ?? null, controls: current.state === 'enrolled' ? await vmControls.state() :
+        { state: 'unavailable' as const, canStart: false, canStop: false, canRestart: false } }; },
+    assertSelectionIdle() { assertFactoryUpdateIdle(); if (['starting', 'recovering'].includes(deps.status().state)) throw Error('Finish connecting this mini computer first'); },
     async standbyHostUpdate(requestId:string){const enrollment=await custody.standbyHostUpdate(requestId);await deps.startGuest(enrollment.options);return true;},
     async readWarmHostIdentity(){return custody.readWarmHostIdentity();},
     async prepareWarmHostUpdate(target:import('./customer-tart-lifetime').CustomerTartWarmTarget,assertAdmission:()=>Promise<void>){

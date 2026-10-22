@@ -1,3 +1,5 @@
+import { usesCustomerDevelopmentCodexAccount, prepareCustomerDevelopmentCodexAccount, removeDevelopmentCodexProxyEnvironment } from '../provider/customer-development-codex-account';
+import { readCustomerGuestLocalOwner } from '../user/customer-guest-local-owner';
 import { execFile, spawn, type ChildProcessWithoutNullStreams } from 'child_process';
 import { randomUUID } from 'crypto';
 import * as fs from 'fs';
@@ -6,7 +8,7 @@ import * as os from 'os';
 import { PathManager } from '../../utils/path-manager';
 import { resolveCodexNativeCommand } from '../provider/codex-native-command';
 import type { NativeRecord } from './browser/codex-browser-extension-service';
-import { prepareCodexBrowserAuthRelay, prepareCodexBrowserLocalRuntime } from './browser/codex-browser-auth-relay';
+import { prepareCodexBrowserAuthRelay, prepareCodexBrowserLocalRuntime, prepareCustomerDevelopmentBrowserRuntime } from './browser/codex-browser-auth-relay';
 import { ensureNativeBrowserExtension } from './browser/native-browser-extension-setup';
 import { resolveCustomerNativeBrowserClient, assertCustomerNativeBrowserSession } from './browser/customer-native-browser-client';
 import { resolveCustomerGuestNativePluginAssets } from './browser/customer-native-plugin-assets';
@@ -76,7 +78,8 @@ type CaptureConsentWatch = { stop: () => Promise<ManagedCaptureConsent> };
 let managedCaptureConsentQueue: Promise<void> = Promise.resolve();
 
 function watchManagedCaptureConsent(): CaptureConsentWatch | undefined {
-  if (process.platform !== 'darwin' || process.env.AGLIT_MANAGED_DEVICE !== '1') return;
+  if (process.platform !== 'darwin' || !(process.env.AGLIT_MANAGED_DEVICE === '1' ||
+      process.env.AGLIT_LOCAL_GUEST === '1' && readCustomerGuestLocalOwner()?.kind === 'customer-local-guest-owner-v1')) return;
   const helper = '/Library/Application Support/Aglit AI/managed/native-capture-consent.py';
   // Installing this protected helper is the managed bootstrap's explicit opt-in.
   // A caller-controlled environment path or device ID must never enable it.
@@ -324,7 +327,8 @@ export class CodexComputerService {
     fs.mkdirSync(home, { recursive: true, mode: 0o700 });
     // Preserve the customer's private guest/session capability. Other native
     // browser execution uses the upstream local driver without model credentials.
-    const localBrowser = this.browserOnly && process.env.AGLIT_LOCAL_GUEST !== '1';
+    const developmentAccount = usesCustomerDevelopmentCodexAccount();
+    const localBrowser = this.browserOnly && (process.env.AGLIT_LOCAL_GUEST !== '1' || developmentAccount);
     let relayBaseUrl: string | undefined;
     let customerBrowser: Awaited<ReturnType<typeof resolveCustomerNativeBrowserClient>> | undefined;
     let customerCancellation: AbortController | undefined;
@@ -362,18 +366,20 @@ export class CodexComputerService {
     }
     const quoted = JSON.stringify(path.join(home, '.tmp', 'bundled-marketplaces', 'openai-bundled'));
     const affinityId = `nb1_${Date.now()}_${randomUUID()}`;
-    if (localBrowser) await ensureNativeBrowserExtension(source, agentId);
+    if (localBrowser || customerBrowser) await ensureNativeBrowserExtension(source, agentId);
     const browserRuntime = relayBaseUrl
       ? prepareCodexBrowserAuthRelay({ source, home, affinityId, proxyBaseUrl: relayBaseUrl,
           ...(customerBrowser ? { customerHeaders: customerBrowser.headers(affinityId) } : {}) })
-      : localBrowser ? prepareCodexBrowserLocalRuntime({ source, home, affinityId }) : undefined;
+      : localBrowser ? (developmentAccount ? prepareCustomerDevelopmentBrowserRuntime : prepareCodexBrowserLocalRuntime)({ source, home, affinityId }) : undefined;
+    if (developmentAccount && !this.browserOnly) prepareCustomerDevelopmentCodexAccount(path.join(home, 'auth.json'));
     const preparedPlugin = browserRuntime ?? (skyDiagnostics ? prepareCodexSkyDiagnostics(source, home) : undefined);
     const pluginConfig = preparedPlugin?.config ?? '[plugins."unified-computer-use@openai-bundled"]\nenabled=true\n';
     fs.writeFileSync(path.join(home, 'config.toml'),
-      `approval_policy="on-request"\nsandbox_mode="read-only"\ncli_auth_credentials_store="ephemeral"\n[marketplaces.openai-bundled]\nsource_type="local"\nsource=${quoted}\n${pluginConfig}`, { mode: 0o600 });
+      `approval_policy="on-request"\nsandbox_mode="read-only"\ncli_auth_credentials_store="${developmentAccount ? 'file' : 'ephemeral'}"\n[marketplaces.openai-bundled]\nsource_type="local"\nsource=${quoted}\n${pluginConfig}`, { mode: 0o600 });
     const cli = PathManager.getCodexCliPath();
     const args = /\.(c?js|mjs)$/.test(cli) ? [cli, 'app-server', '--stdio'] : ['app-server', '--stdio'];
     const nativeEnv: NodeJS.ProcessEnv = { ...process.env, CODEX_HOME: home };
+    if (developmentAccount) removeDevelopmentCodexProxyEnvironment(nativeEnv);
     for (const key of ['OPENAI_API_KEY', 'CODEX_API_KEY', 'CODEX_ACCESS_TOKEN', 'OPENAI_BASE_URL']) delete nativeEnv[key];
     const command = resolveCodexNativeCommand(/\.(c?js|mjs)$/.test(cli)
       ? PathManager.getNodeExecutablePath() : cli, args, nativeEnv);
