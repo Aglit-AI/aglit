@@ -8,7 +8,7 @@ import { getCustomerLocalSetupBridge, type CustomerLocalDraft, type CustomerLoca
 import { customerSetupFailureMessage } from './customerSetupFailureMessage';
 
 const providers = customerLocalProviders.map(id => ({ id, label: 'ChatGPT / Codex' }));
-const initialDraft: CustomerLocalDraft = { employeeName: 'My AI', providers: [],
+const initialDraft: CustomerLocalDraft = { employeeName: 'Lucas', providers: [],
   primaryProvider: null, model: null, systemPrompt: '' };
 const buttonLayout = 'rounded-lg border border-neutral-200 px-4 py-2 text-sm font-medium disabled:opacity-50';
 const button = `${buttonLayout} bg-white text-neutral-950 hover:bg-neutral-50`;
@@ -31,6 +31,8 @@ export function CustomerLocalSetupPage({ embedded = false }: { embedded?: boolea
   const actionBusy = useRef(false);
   const stopBusy = useRef(false);
   const actionCancelled = useRef(false);
+  const automaticPreparation = useRef(false);
+  const automaticActivation = useRef(false);
   useEffect(() => setSelectedStep(embedded ? 1 : null), [state?.vm.state, embedded]);
 
   async function readState(shouldApply = () => live.current) {
@@ -55,8 +57,9 @@ export function CustomerLocalSetupPage({ embedded = false }: { embedded?: boolea
         return;
       }
       if (cancelled) return;
-      setInitializing(false);
       if (current.draft) setDraft(current.draft);
+      if (current.vm.configuration?.state === 'bootstrapping' ||
+          ['starting', 'recovering'].includes(current.vm.runtime?.state ?? '')) return;
       await bridge.detectAccounts();
       const detected = await readState(() => !cancelled && live.current);
       if (cancelled || detected.draft) return;
@@ -125,7 +128,15 @@ export function CustomerLocalSetupPage({ embedded = false }: { embedded?: boolea
     }
   }
 
-  const busy = Boolean(pending || stopping || initializing);
+  useEffect(() => {
+    if (embedded || initializing || !bridge || automaticPreparation.current || !state?.platform.supported ||
+        state.platform.os !== 'mac' || state.vm.setupMethod !== 'vendor' || state.vm.state !== 'new') return;
+    automaticPreparation.current = true;
+    void run('Preparing your mini computer…', () => bridge.createVm());
+  }, [embedded, initializing, bridge, state]);
+
+  const busy = Boolean(pending || stopping || initializing || state?.vm.configuration?.state === 'bootstrapping' ||
+    ['starting', 'recovering'].includes(state?.vm.runtime?.state ?? ''));
   const waitingForWindowsCodex = state?.platform.os === 'windows' && state.vm.configuration?.state === 'waiting-for-codex-installation';
   const choosingBeforeActivation = state?.platform.os === 'windows' && state.providerChoicesEditable === true;
   const editable = state?.configurationAvailable && (state.vm.runtime?.state === 'stopped' || choosingBeforeActivation) && !busy;
@@ -144,17 +155,24 @@ export function CustomerLocalSetupPage({ embedded = false }: { embedded?: boolea
     ? state.draft || state.vm.configuration ? 2 : 1 : currentStep;
   const step = selectedStep !== null && selectedStep <= lastAvailableStep
     ? selectedStep : currentStep;
-  const steps = ['Set up your mini computer', 'Connect Codex', 'Finish setup'];
-  const descriptions = ['Give your AI its own mini computer, separate from your personal apps and files.', 'Use your ChatGPT account inside your mini computer.', 'Your mini computer is almost ready.'];
-  const centeredProgress=!embedded&&(step===0&&progressing||step===2&&Boolean(pending||stopping));
-  const progressLabel=stopping?'Stopping setup…':state?.vm.state==='creating'?state.vm.phase||pending||'Preparing your mini computer…':pending||'Preparing your mini computer…';
+  useEffect(() => {
+    if (embedded || initializing || !bridge || step !== 2 || busy || error ||
+        !draftComplete || requiresConfigurationSave || automaticActivation.current ||
+        actionBusy.current || actionCancelled.current || state?.vm.runtime?.state === 'ready') return;
+    automaticActivation.current = true;
+    void run('Preparing your mini computer…', () => bridge.activateVm());
+  }, [embedded, initializing, bridge, step, busy, error, draftComplete, requiresConfigurationSave, state]);
+  const steps = ['Set up your mini computer', 'Name your AI', 'Getting your mini computer ready'];
+  const descriptions = ['Give your AI its own mini computer, separate from your personal apps and files.', 'Choose a name for your AI.', ''];
+  const centeredProgress=!embedded&&(progressing||step===2&&!error)&&(step===0||step===2);
+  const progressLabel=stopping?'Stopping setup…':state?.vm.phase||pending||'Preparing your mini computer…';
   return (
     <main className={embedded ? "text-neutral-950" : "flex min-h-screen items-center justify-center bg-white px-6 py-16 text-neutral-950"}>
       <div className={embedded ? "space-y-4" : "w-full max-w-md space-y-6 text-center"}>
       {!embedded && <header className="space-y-4 text-center">
-        {(progressing || initializing) && <CustomerProgressRing />}
+        {(progressing || initializing || centeredProgress) && <CustomerProgressRing />}
         <h1 className="text-2xl font-semibold">{centeredProgress?(step===0?'Setting up your mini computer':'Getting your mini computer ready'):steps[step]}</h1>
-        {(!centeredProgress || step===0) && <p role={centeredProgress?'status':undefined} className="text-sm leading-6 text-neutral-500">{centeredProgress?progressLabel:descriptions[step]}</p>}
+        <p role={centeredProgress?'status':undefined} className="text-sm leading-6 text-neutral-500">{centeredProgress?progressLabel:descriptions[step]}</p>
       </header>}
       {!state && initializing && <p role="status">Getting setup ready…</p>}
       {!state && !initializing && bridge && <button className={primaryButton}
@@ -218,45 +236,22 @@ export function CustomerLocalSetupPage({ embedded = false }: { embedded?: boolea
         {(factorySetup || vendorSetup) && (state?.vm.state === 'creating' || factoryPending) && <div className="flex justify-center"><button className={button}
           disabled={stopping} onClick={() => void stop()}>{stopping ? 'Stopping…' : 'Cancel setup'}</button></div>}
       </section>
-      {state?.vm.state === 'enrolled' && <section hidden={step !== 2} className="space-y-4" aria-label="Finish setup">
-          <h2 className={embedded ? "text-lg font-semibold" : "sr-only"}>Finish setup</h2>
-          {waitingForWindowsCodex ? <div className="space-y-3">
-            <p role="status">Finish installing Codex inside your mini computer.</p>
-            <ol className="list-decimal space-y-2 pl-5 text-sm text-neutral-600">
-              <li>Switch to your mini computer’s window. Open the Microsoft Store there and install Codex.</li>
-              <li>Open Codex, turn on Computer Use, and follow its Chrome setup. Approve the access it requests inside the mini computer.</li>
-              <li>Leave the mini computer open, return here, and choose Retry setup.</li>
-            </ol>
-            {state.vm.runtime?.state === 'stopped' && <button className={button} disabled={busy} onClick={() => bridge && void run('Opening your mini computer…', () => bridge.openVmSetup())}>Open mini computer</button>}
-          </div> : null}
+      {state?.vm.state === 'enrolled' && <section hidden={step !== 2} className="space-y-4" aria-label="Preparing your mini computer">
+          {embedded && progressing && <div className="space-y-3 text-center"><CustomerProgressRing /><p role="status" className="text-sm text-neutral-500">{progressLabel}</p></div>}
+          {waitingForWindowsCodex && <p role="status">Preparing your mini computer…</p>}
           {(!draftComplete || requiresConfigurationSave) && <p role="alert">Review and save your Codex choices in the previous step before finishing setup.</p>}
-          {!busy && <button className={primaryButton} disabled={!draftComplete || requiresConfigurationSave || state.vm.runtime?.state === 'ready'}
-            onClick={() => bridge && void run('Getting your mini computer ready…', () => bridge.activateVm())}>{waitingForWindowsCodex ? 'Retry setup' : 'Finish setup'}</button>}
+          {!busy && (error || waitingForWindowsCodex || state.vm.configuration?.state === 'error' || state.vm.runtime?.state === 'error') &&
+            <button className={primaryButton} disabled={!draftComplete || requiresConfigurationSave || state.vm.runtime?.state === 'ready'}
+              onClick={() => bridge && void run('Preparing your mini computer…', () => bridge.activateVm())}>Try again</button>}
           {(busy || state.vm.runtime?.state !== 'stopped') && <button className={button} disabled={stopping}
             onClick={() => void stop()}>{stopping ? 'Stopping…' : 'Cancel setup'}</button>}
-        {state?.vm.configuration?.state === 'installed' && <div className="space-y-3">
-          <p role="status">Finish browser access inside your mini computer.</p>
-          {state.vm.guidedSteps?.length ? <ol className="list-decimal space-y-2 pl-5 text-sm text-neutral-600">
-            {state.vm.guidedSteps.map((instruction, index) => <li key={index}>{instruction}</li>)}
-          </ol> : <p className="text-sm text-neutral-600">Open your mini computer to review the native app’s remaining setup steps. Permissions apply inside the mini computer.</p>}
-          {state.vm.nativeValidation?.state === 'validated' ? <p role="status">Browser access checked. Your AI opened a page inside your mini computer.</p>
-            : state.vm.nativeValidation?.state === 'validating' ? <p role="status">Your AI is checking browser access. Follow any approval prompts inside your mini computer.</p>
-            : state.vm.nativeValidation?.reason === 'choose-one-chat' ? <p role="status">Keep one AI chat open for this check, then try again.</p>
-            : state.vm.nativeValidation?.reason === 'browser-action-rejected' ? <p role="status">Browser access could not be checked. Finish its setup inside your mini computer, then try again.</p>
-            : <p className="text-sm text-neutral-600">Start a chat with your AI inside your mini computer, then check browser access here.</p>}
-          <button className={button} disabled={busy || state.vm.nativeValidation?.state === 'validating' || !state.vm.configuration?.agentId}
-            onClick={() => bridge && void run('Checking browser access…', () => bridge.checkNativeSetup())}>Check again</button>
-          <p className="text-sm text-neutral-600">{state.platform.os === 'windows' ? 'Install or open Codex from the Microsoft Store inside your mini computer' : 'Open Codex inside your mini computer'}, turn on Computer Use, and follow its Chrome setup. Approve the access it requests inside the mini computer.</p>
-          <button className={button} disabled={busy} onClick={() => bridge && void run('Opening your mini computer…', () => bridge.openVmSetup())}>Open mini computer</button>
-        </div>}
-        {state?.vm.configuration?.state === 'bootstrapping' && <p role="status">Getting your AI and browser ready…</p>}
         {state?.vm.configuration?.state === 'waiting-for-login' && <p role="status">Finish signing in to your AI provider inside your mini computer.</p>}
         {state?.vm.configuration?.state === 'ready' && <p role="status">Your AI settings are saved. Open your mini computer to get started.</p>}
-        {(state?.vm.configuration?.state === 'error' || state?.vm.runtime?.state === 'error') && <p role="alert">
+        {!busy && !error && (state?.vm.configuration?.state === 'error' || state?.vm.runtime?.state === 'error') && <p role="alert">
           {state.vm.runtime?.state === 'stopped' ? 'Setup couldn’t finish. Try again.' : 'Setup couldn’t finish. Stop setup, then try again.'}</p>}
       </section>}
-      <section hidden={step !== 1} className="space-y-4 text-left" aria-label="Connect Codex">
-        <h2 className={embedded ? "text-lg font-semibold" : "sr-only"}>Connect Codex</h2>
+      <section hidden={step !== 1} className="space-y-4 text-left" aria-label="Name your AI">
+        <h2 className={embedded ? "text-lg font-semibold" : "sr-only"}>Name your AI</h2>
         {requiresConfigurationSave && <p role="status" className="text-sm text-neutral-600">Review your Codex account and model, then choose Continue to update your saved setup.</p>}
         {codexDetection?.status !== 'available' && <div className="space-y-2 text-sm text-neutral-600" role="status">
           <p>{codexDetection?.status === 'unavailable' ? 'Aglit couldn’t use the default Codex login on this computer.' : 'No Codex login was detected on this computer.'}</p>
@@ -310,14 +305,7 @@ export function CustomerLocalSetupPage({ embedded = false }: { embedded?: boolea
         {state?.vm.selectionLocked && <p className="text-xs text-neutral-600">Your Codex account and model are saved. Stop setup to edit the name or instructions.</p>}
         {state && !editable && !busy && <p className="text-xs text-neutral-600">Stop setup before changing your Codex account.</p>}
       </section>
-      {(state?.vm.configuration?.state === 'ready' || state?.vm.configuration?.state === 'installed') && <section hidden={step !== 2} className="space-y-3 rounded-xl border border-neutral-200 bg-white p-5">
-        <h2 className="text-lg font-semibold">Use Aglit from anywhere <span className="font-normal text-neutral-500">(optional)</span></h2>
-        <p className="text-sm text-neutral-600">Sign in to see your other devices and set up Anywhere Access. You can keep using this mini computer without an Aglit account.</p>
-        <button className={button} disabled={busy || !bridge} onClick={() => bridge && void run('Opening my devices…', () => bridge.openDevices())}>
-          {state.signedInAccount ? 'Open my devices' : 'Sign in to Aglit / open my devices'}
-        </button>
-      </section>}
-      {step > 0 && !busy && <button type="button" className="text-sm text-neutral-500 hover:text-neutral-950" disabled={busy} onClick={() => setSelectedStep(step - 1)}>Back</button>}
+      {step === 1 && !busy && <button type="button" className="text-sm text-neutral-500 hover:text-neutral-950" disabled={busy} onClick={() => setSelectedStep(step - 1)}>Back</button>}
       {pending && !stopping && !centeredProgress && <p role="status">{pending}</p>}
       {pending === 'Signing in to Codex…' && !stopping && <button className={button} onClick={() => void stop()}>Cancel sign-in</button>}
       {stopping && !centeredProgress && <p role="status">Stopping setup…</p>}

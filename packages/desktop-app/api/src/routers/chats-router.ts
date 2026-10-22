@@ -2345,7 +2345,7 @@ export function createChatsRouter(deps: ChatsRouterDependencies = {}, config?: B
         (req as Request & { agentId?: string }).agentId!.trim().length > 0
           ? (req as Request & { agentId?: string }).agentId!.trim()
           : '';
-      const resolvedAgentId = requestedAgentId || requestScopedAgentId || 'root-agent';
+      const resolvedAgentId = customerGuestConsoleReceipt(req)?.agentId || requestedAgentId || requestScopedAgentId || 'root-agent';
       const displayId =
         typeof req.body?.displayId === 'number' && Number.isFinite(req.body.displayId)
           ? req.body.displayId

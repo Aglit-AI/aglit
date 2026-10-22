@@ -1,3 +1,4 @@
+import { usesCustomerDevelopmentCodexAccount, prepareCustomerDevelopmentCodexAccount } from '../../provider/customer-development-codex-account';
 import { createHash } from 'crypto';
 import * as fs from 'fs';
 import * as path from 'path';
@@ -27,6 +28,13 @@ const SUPPORTED_SERVICES: Record<string, { identity: string; site: string; manag
     identity: 't.fetch("https://chatgpt.com/backend-api/aura/identity",{signal:AbortSignal.timeout(1e4)})',
     site: 'async fetchBlocked(e,r){let n=await sR(e,r.endpoint,{method:"GET"});',
     managedHeaders: 'this.clientInfo.requestHeadersVersion===1&&(o.request_headers=uC(s??[]),',
+  },
+  // Verified official macOS Codex 26.1016.51333. Identity now uses the
+  // vendor's configured backend base; retain its managed-header validation.
+  '3b3fdb19a1f4642898e2bf974f8ff98767d453fd4500cf2e89415720b1e36ad4': {
+    identity: 'e.fetch(`${hp(e)}/aura/identity`,{signal:AbortSignal.timeout(1e4)})',
+    site: 'async fetchBlocked(t,r){let n=await $D(t,r.endpoint,{method:"GET"});',
+    managedHeaders: 'this.clientInfo.requestHeadersVersion===1&&(o.request_headers=HE(s??[]),',
   },
 };
 
@@ -208,7 +216,13 @@ export function prepareCodexBrowserLocalRuntime(options: LocalOptions): { config
   return prepareNativeBrowser(options, true);
 }
 
-function prepareNativeBrowser(options: LocalOptions | RelayOptions, local: boolean): { config: string; marketplacePath: string } {
+export function prepareCustomerDevelopmentBrowserRuntime(options: LocalOptions): { config: string; marketplacePath: string } {
+  if (!usesCustomerDevelopmentCodexAccount()) throw Error('Original customer development account required');
+  prepareCustomerDevelopmentCodexAccount(path.join(options.home, 'auth.json'));
+  return prepareNativeBrowser(options, true, true);
+}
+
+function prepareNativeBrowser(options: LocalOptions | RelayOptions, local: boolean, account = false): { config: string; marketplacePath: string } {
   if (Object.keys(options).some(key => !(local ? ['source', 'home', 'affinityId'] : ['source', 'home', 'affinityId', 'proxyBaseUrl', 'customerHeaders']).includes(key)) ||
     !path.isAbsolute(options.source) || !path.isAbsolute(options.home) ||
     !/^nb1_[0-9]{13}_[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/.test(options.affinityId)) throw new Error('Invalid native browser relay configuration.');
@@ -219,7 +233,7 @@ function prepareNativeBrowser(options: LocalOptions | RelayOptions, local: boole
       relay.customerHeaders['x-aglit-session-id'] !== relay.affinityId ||
       !/^[A-Za-z0-9._-]{1,128}$/.test(relay.customerHeaders['x-aglit-guest-session-id'])))
     throw new Error('Invalid private customer browser authorization');
-  try {
+  if (!account) try {
     fs.lstatSync(path.join(options.home, 'auth.json'));
     throw new Error('Managed browser runtime must not contain native credentials.');
   } catch (error) { if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error; }
@@ -263,7 +277,10 @@ function prepareNativeBrowser(options: LocalOptions | RelayOptions, local: boole
   const supported = SUPPORTED_SERVICES[hash];
   if (!supported) throw new Error('Installed native browser version has not been reviewed for device authentication.');
   let adapted: string;
-  if (local) {
+  if (account) {
+    // Original vendor authentication and site policy use the Host-approved account.
+    adapted = original;
+  } else if (local) {
     const headerPolicy = /async function ([A-Za-z_$][A-Za-z0-9_$]*)\(\)\{if\(([A-Za-z_$][A-Za-z0-9_$]*)==null\)throw new Error\("Browser request-header policy requires caller identity\."\);return await \2,[A-Za-z_$][A-Za-z0-9_$]*\("codex_browser_use_agent_request_header"\)\}/g;
     if (supported.managedHeaders) {
       if (original.split(supported.managedHeaders).length !== 2 ||
@@ -298,7 +315,7 @@ function prepareNativeBrowser(options: LocalOptions | RelayOptions, local: boole
   // source. Keep that asset base while leaving the vendor source untouched.
   if (adapted.split('import.meta.url').length !== 7) throw new Error('Native browser asset contract changed.');
   adapted = adapted.split('import.meta.url').join(JSON.stringify(pathToFileURL(servicePath).href));
-  const directory = ownedDirectory(options.home, local ? 'aglit-native-browser-local' : 'aglit-native-browser-relay');
+  const directory = ownedDirectory(options.home, account ? 'aglit-native-browser-account' : local ? 'aglit-native-browser-local' : 'aglit-native-browser-relay');
   const generatedService = path.join(directory, 'browser-service.mjs');
   writeOwnedFile(generatedService, (local ? '' : relaySource(origin!, options.affinityId, relay?.customerHeaders)) + adapted);
   env.CODEX_HOME = options.home;

@@ -11,6 +11,12 @@ const request = (action: string, input?: unknown) => ipcRenderer.invoke('custome
 // Only the fixed first-party setup API. There is no generic API/auth/inference IPC.
 contextBridge.exposeInMainWorld('electronAPI', Object.freeze({
   platform: process.platform,
+  hostComputers: Object.freeze({
+    list: () => ipcRenderer.invoke('customer-host-computers-v1', { action: 'list' }),
+    create: () => ipcRenderer.invoke('customer-host-computers-v1', { action: 'create' }),
+    select: (computerId: string) => ipcRenderer.invoke('customer-host-computers-v1', { action: 'select', computerId }),
+    shutdown: (computerId: string) => ipcRenderer.invoke('customer-host-computers-v1', { action: 'shutdown', computerId }),
+  }),
   customerHost: Object.freeze({
     supportsChatRead:()=>ipcRenderer.sendSync('customer-host-chat-read:supported')===true,
     chatReadScope:()=>ipcRenderer.sendSync('customer-host-chat-read:scope'),

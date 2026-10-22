@@ -143,6 +143,8 @@ Inspection runs before acquiring the central publication owner, so native builds
 
 The Windows owner admits its selected original runner configuration through native protected-file custody: the file is private even when its existing parent has broader access. It rechecks the same file bytes and identity before and after each central request. Credentials, publication authority, inputs and artifact records retain their private-parent admission; this distinction changes no ACL, path, token or publication permission.
 
+Windows child records use the same CIM creation-time observation as publication ancestry checks. Native `Process.StartTime` has finer precision and can differ for the same process. Record the child's CIM birth only after checking its exact parent PID and Node executable; keep exact birth comparison, SID, ancestry and native job closure checks. Existing authority and child records are never rewritten to normalize a failed attempt.
+
 The first platform creates a public version draft, uploads the exact five-asset inventory, verifies it, then publishes it. The second appends only its disjoint platform assets, with its receipt last. Both paths update only that OS's monotonic update pointer and download/hash every public platform asset and pointer. Exact immutable bytes can be reconciled; changed bytes, incomplete drafts and uncertain writes remain held rather than being overwritten or replayed.
 
 Before reserving a publication stage, a new platform publication must pass the
