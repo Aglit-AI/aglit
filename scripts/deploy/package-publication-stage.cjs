@@ -21,7 +21,7 @@ function capture(program, args, maximum = 8 * 1024 ** 2, timeout = 10000) {
 function freeBytes(root) { const s = fs.statfsSync(root, { bigint: true }); return s.bavail * s.bsize; }
 function revision(root) { const value = capture('git', ['-C', root, 'rev-parse', 'HEAD'], 4096).trim(); need(/^[a-f0-9]{40}$/.test(value), 'publication-source-unavailable'); return value; }
 function tooling() {
- const names=['package-publication-stage.cjs', 'clone-package-publication-asset.py', 'github-package-release.cjs', 'pipeline-output-volume.py', 'package-receipt-files.cjs', 'package-publication-owner.cjs', 'package-publication-owner.schema.json', 'package-publication-windows-owner.ps1', 'package-native-publication.schema.json', 'package-publication-windows-retirement.cjs', 'package-publication-windows-retirement.schema.json', 'package-publication-windows-retirement.ps1', 'README-package-publication-windows-retirement.md'].concat(process.platform === 'win32' ? ['windows-inactive-publication-retention.cjs', 'windows-inactive-publication-retention.schema.json', 'windows-publication-stage-budget.cjs', 'windows-publication-stage-budget.schema.json', 'package-release-inputs.cjs'] : []);
+ const names=['package-publication-stage.cjs', 'clone-package-publication-asset.py', 'github-package-release.cjs', 'pipeline-output-volume.py', 'package-receipt-files.cjs', 'package-publication-owner.cjs', 'package-publication-owner.schema.json', 'package-publication-windows-owner.ps1', 'package-native-publication.schema.json', 'package-publication-windows-retirement.cjs', 'package-publication-windows-retirement.schema.json', 'package-publication-windows-retirement.ps1', 'README-package-publication-windows-retirement.md'].concat(process.platform === 'win32' ? ['windows-inactive-publication-retention.cjs', 'windows-inactive-publication-retention.schema.json', 'windows-publication-stage-budget.cjs', 'windows-publication-stage-budget.schema.json', 'package-release-inputs.cjs', 'retire-closed-package-publication.cjs', 'retire-closed-windows-package-publication.cjs', 'retire-closed-windows-package-publication.ps1', 'retire-closed-windows-package-publication.schema.json'] : []);
  if(process.platform==='win32')require('./package-release-inputs.cjs').assertWindowsToolInputCoverage(names.map(name=>'scripts/deploy/'+name));
  return Object.fromEntries(names.map(name=>[name,files.hash(fs.readFileSync(path.join(__dirname,name)))]));
 }
@@ -51,7 +51,7 @@ function closed(record, failed = false) {
     else if (line[0] === 'n') { need(pid !== undefined, 'publication-native-open-incomplete'); const name = line.slice(1); if (pid !== process.pid) need(name !== record.workspace && !name.startsWith(record.workspace + path.sep), 'publication-native-reference-present'); }
   }
 }
-function pendingWindows(root, names, deadline) {
+function pendingWindows(root, names, deadline, exclusiveCopy) {
   const budget = () => need(Date.now() < deadline, 'publication-stage-accounting-budget');
   const custody = require('./customer-controller-windows-custody.cjs'), originals = [];
   const rootIdentity = directoryIdentity(stat(root));
@@ -82,14 +82,14 @@ function pendingWindows(root, names, deadline) {
     return contents;
   }
   const operations = read(capsules.map(row => path.join(row.file, 'operation.json')), 'publication-stage-unknown-custody');
-  let count = 0, bytes = 0; const cleaned = [], retained = [];
+  let count = 0, bytes = 0, physical = 0; const cleaned = [], retained = [];
   const retention = require('./windows-inactive-publication-retention.cjs');
   for (const [index, original] of operations.entries()) {
     budget(); const capsule = capsules[index], r = JSON.parse(original);
     need(r.kind === 'aglit-package-publication-stage-v1' && r.version === 1 && r.id === capsule.id && Number.isSafeInteger(r.reservedBytes) && r.reservedBytes > 0 && r.reservedBytes <= 3 * LIMIT.asset + 65536 && ['preparing', 'staging', 'sealed', 'publication-pending', 'published', 'cleanup-deferred', 'cleaned', 'attention'].includes(r.state), 'publication-stage-unknown-custody');
     if (r.state !== 'cleaned') {
       // Retention never frees byte reservations or grants continuation authority.
-      count++; bytes += r.reservedBytes;
+      count++; physical++; bytes += r.reservedBytes;
       const proof = path.join(capsule.file, retention.LEAF);
       if (fs.existsSync(proof)) retained.push({ proof, original, id: capsule.id });
     }
@@ -108,13 +108,15 @@ function pendingWindows(root, names, deadline) {
   need(same(directoryIdentity(stat(root)), rootIdentity) && same(fs.readdirSync(root).filter(name => name !== '.admission-lock').sort(), names.slice().sort()), 'publication-stage-census-changed');
   for (const row of capsules) { files.canonical(row.file); need(same(directoryIdentity(stat(row.file)), row.identity), 'publication-stage-census-changed'); }
   for (const row of originals) need(same(identity(stat(row.file)), row.identity), 'Package evidence changed');
+  // Count-only retention never makes an existing physical copy reusable.
+  if (exclusiveCopy) need(physical === 0, 'publication-stage-existing-copy');
   budget(); return { count, bytes };
 }
-function pending(root) {
+function pending(root, exclusiveCopy = false) {
   const deadline = Date.now() + 30000;
   const names = fs.readdirSync(root).filter(name => name !== '.admission-lock');
   need(names.length < LIMIT.capsules, 'publication-stage-capsule-bound'); let count = 0, bytes = 0;
-  if (process.platform === 'win32') return pendingWindows(root, names, deadline);
+  if (process.platform === 'win32') return pendingWindows(root, names, deadline, exclusiveCopy);
   for (const id of names) {
     need(Date.now() < deadline, 'publication-stage-accounting-budget');
     need(UUID.test(id), 'publication-stage-unknown-capsule'); const capsule = path.join(root, id); files.directory(capsule, true);
@@ -147,7 +149,7 @@ async function prepareOriginal({ sourceRoot, directory, packageName, platform, v
     const lock = path.join(root, '.admission-lock'); files.exclusiveDirectory(lock);
     const lockFile = path.join(lock, 'owner.json'); files.exclusive(lockFile, json({ kind: 'aglit-publication-admission-v1', pid: process.pid })); const lockOriginal = files.read(lockFile), lockIdentity = directoryIdentity(stat(lock));
     unlock = () => { files.unchanged(lockFile, lockOriginal); need(same(directoryIdentity(stat(lock)), lockIdentity) && fs.readdirSync(lock).join(',') === 'owner.json', 'publication-stage-lock-changed'); fs.unlinkSync(lockFile); fs.rmdirSync(lock); files.syncDirectory(root); };
-    const usage = pending(root);
+    const usage = pending(root, process.platform === 'win32');
     if (stageBudget) stageBudget.assertCapacity(usage, reservedBytes);
     else need(usage.count < LIMIT.pending && usage.bytes + reservedBytes <= LIMIT.pendingBytes, 'publication-stage-pending-capacity');
     const release = path.join(sourceRoot, 'release'); files.canonical(release); fs.mkdirSync(release, { recursive: true, mode: 0o700 }); files.directory(release);
@@ -287,6 +289,20 @@ async function prepareOriginal({ sourceRoot, directory, packageName, platform, v
       async attention() {
         try { update({ state: 'attention' }); }
         catch { return { disposition: 'preserved', reason: 'publication-stage-custody-incomplete', evidence }; }
+        if (windowsRetirement) {
+          try {
+            need(cleanupEligible, 'publication-stage-custody-incomplete');
+            const result = await windowsRetirement.completeFailure(retirementToken, record, expected);
+            need(result.disposition === 'removed' && /^[a-f0-9]{64}$/.test(result.completionSha256), 'publication-windows-retirement-incomplete');
+            // The native completion and operation CAS were committed together
+            // under the global admission mutex. Do not issue another update.
+            return { disposition: 'removed', reason: 'failed-owned-windows-stage-closed', evidence };
+          } catch (error) {
+            const reason = /^[a-z-]{1,80}$/.test(error.message) ? error.message : 'publication-stage-cleanup-unavailable';
+            try { update({ state: 'cleanup-deferred', cleanupReason: reason }); } catch { /* Preserve partial/native completion evidence. */ }
+            return { disposition: 'preserved', reason, evidence };
+          }
+        }
         if (process.platform !== 'darwin') return { disposition: 'preserved', reason: 'publication-failed-stage-unqualified', evidence };
         return handle.complete(null, terminalFailure);
       },

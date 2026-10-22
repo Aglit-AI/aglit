@@ -67,3 +67,31 @@ legacy or partial-cleanup replay. This is not an atomic five-file deletion: a
 mapping on the fifth file may leave the first four retired and the fifth intact.
 That partial outcome has no completion receipt, retains the pending reservation,
 and cannot trigger another upload or reuse a publication token.
+
+Closed failed Windows copies have a separate explicit retirement entry:
+`node scripts/deploy/retire-closed-package-publication.cjs <stage-uuid> --apply --operation-sha256 <sha256> --config <original-config> --config-sha256 <sha256> --owner-sid <original-sid> --hardware-uuid <original-hardware-uuid>`.
+Use `--inspect` with the same bindings for the complete current-use check without
+deletion. The legacy four-argument Windows inspection remains read-only.
+The original runner must be disabled without stopping its current work; this
+entry acquires that config's real SQLite exclusive queue lease and the global
+stage admission mutex before reading the selected operation. A busy lease denies
+the operation. Host/SID inputs constrain the actual native identity and grant no
+access. Every original build asset is retained and fully compared with its
+copied payload. Existing captured native identities remain binding; missing old
+process birth evidence never becomes a historical closure claim.
+
+The separate policy accepts only complete three-file unsealed or five-file
+sealed copied payload sets, or an actually empty/absent output proven under
+held canonical parents. Partial/unknown payloads, changed originals/copies,
+foreign roots, existing cleanup intent, current holders and kernel mappings
+preserve the remaining bytes and charged reservation. Only exact copied file
+handles and their empty output directory are disposed; source, original build,
+workspace sidecars, operations, audit records and inactive-retention proofs stay.
+Intent and per-file durable journal precede completion and operation CAS. This
+does not claim a historical descendant census or absence of public side effects.
+
+The normal failed fresh publisher uses its existing one-use in-process token
+at the attention boundary and the same native current-use checks. The successful
+published-token path is unchanged. New Windows allocation refuses any remaining
+non-cleaned physical stage, including count-retained records, under the existing
+global admission mutex. Capacity policies cannot authorize a second copy.
