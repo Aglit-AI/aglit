@@ -133,14 +133,10 @@ keep credentials on that builder and preserve its existing signing prerequisites
 
 ---
 
-# Windows Code Signing with the Local Certificate Store
+# Windows Builds
 
-Windows signing uses an existing code signing certificate and its private key in
-the native Windows builder's certificate store. Install the Windows SDK for
-`signtool.exe`, and configure `WIN_CERT_SHA1` or `WIN_CERT_SUBJECT` for Desktop.
-The Host controller requires the certificate thumbprint to match its reviewed
-publisher pin. Keep the existing private key on its authorized Windows builder.
-
-Signed releases still require a valid signer and native Authenticode admission.
-A missing certificate or private key remains a build blocker; do not enable an
-unsigned release policy to bypass it.
+No Windows code-signing identity is configured. Desktop and Host package builds
+default to the existing unsigned Windows policy; macOS builds remain signed.
+Build receipts record the selected policy. Native input descriptors that explicitly
+select a policy remain authoritative, and build-only artifacts still require the
+existing publication acceptance before release.
