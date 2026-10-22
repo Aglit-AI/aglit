@@ -1,5 +1,6 @@
 /// <reference path="./customer-python-source.d.ts" />
 import customerGuestPermissionProgram from '../../../scripts/deploy/managed-macos-tcc.py';
+import customerGuestVendorPolicyProgram from '../../../scripts/deploy/managed-macos-customer-vendor-policy.py';
 import { customerGuestBrowserBootstrapSource } from './customer-guest-browser-bootstrap';
 import { spawn } from 'node:child_process';
 import { isIP } from 'node:net';
@@ -22,7 +23,7 @@ export interface CustomerGuestNativeInstalledReceipt {
 // Public URLs match the official Codex CLI installer and shared Chrome bootstrap.
 function nativeBootstrapProgram(permissions: boolean) { return customerNativePublicAssetsSource + customerGuestBrowserBootstrapSource + String.raw`
 const fs=require('fs'),os=require('os'),path=require('path'),cp=require('child_process'),crypto=require('crypto');
-const run=(exe,args)=>{const r=cp.spawnSync(exe,args,{encoding:'utf8',maxBuffer:1024*1024,env:{HOME:os.homedir(),PATH:'/usr/bin:/bin:/usr/sbin:/sbin'}});if(r.error||r.status!==0){const error=Error('Native prerequisite command failed');error.nativeCommand=path.basename(exe);error.nativeStatus=r.status;error.timedOut=r.error?.code==='ETIMEDOUT';throw error}return r.stdout.trim()};
+const run=(exe,args,input)=>{const r=cp.spawnSync(exe,args,{input,encoding:'utf8',maxBuffer:1024*1024,env:{HOME:os.homedir(),PATH:'/usr/bin:/bin:/usr/sbin:/sbin'}});if(r.error||r.status!==0){const error=Error('Native prerequisite command failed');error.nativeCommand=path.basename(exe);error.nativeStatus=r.status;error.timedOut=r.error?.code==='ETIMEDOUT';throw error}return r.stdout.trim()};
 let stage,mounted,installPhase='admission';
 const progress=phase=>{installPhase=phase;process.stderr.write(JSON.stringify({kind:'aglit-guest-prerequisite-progress-v1',phase})+'\n')};
 const cleanup=()=>{if(mounted){try{run('/usr/bin/hdiutil',['detach',mounted,'-quiet'])}catch{}mounted=undefined}if(stage){fs.rmSync(stage,{recursive:true,force:true});stage=undefined}};
@@ -84,6 +85,10 @@ process.stdin.on('end',()=>{try{
   return{app:destination,version,installedByBootstrap:true};
   }finally{fs.closeSync(fd)}
  };
+ progress('vendor-policy');
+ const vendorPolicy=path.join(stage,'vendor-policy.py');fs.writeFileSync(vendorPolicy,${JSON.stringify(customerGuestVendorPolicyProgram)},{flag:'wx',mode:384});
+ const policy=JSON.parse(run('/usr/bin/python3',[vendorPolicy],JSON.stringify(expected)));
+ if(policy.kind!=='aglit-customer-vendor-policy-v1'||policy.assessmentsEnabled!==true||policy.identifiedDevelopersEnabled!==true||policy.notarizedDevelopersEnabled!==true)throw Error('Guest vendor policy unavailable');
  progress('chrome');
  const chrome=install(['Google Chrome.app'],'com.google.Chrome','EQHXZ8M8AV','https://dl.google.com/chrome/mac/universal/stable/GGRO/googlechrome.dmg',512*1024*1024);
  // Mutable upstream URLs are accepted only for this actual reviewed release.
@@ -113,7 +118,7 @@ export const customerGuestDevelopmentNativeBootstrapProgram = nativeBootstrapPro
 export async function bootstrapCustomerGuestNative(deps: {
   enrollment: NativeCustomerGuestEnrollment; privateIp: string;
   assertLive(): Promise<void>; assertConsent(): Promise<void>; signal: AbortSignal;
-  progress?(phase: 'chrome' | 'codex' | 'computer-tools' | 'microphone'): void;
+  progress?(phase: 'vendor-policy' | 'chrome' | 'codex' | 'computer-tools' | 'microphone'): void;
 }): Promise<CustomerGuestNativeInstalledReceipt> {
   if (isIP(deps.privateIp) !== 4 || !/^(10\.|192\.168\.)/.test(deps.privateIp))
     throw new Error('Enrolled private VM address required');
@@ -136,7 +141,7 @@ export async function bootstrapCustomerGuestNative(deps: {
         const line = diagnostics.slice(0, end); diagnostics = diagnostics.slice(end + 1);
         try { const event = JSON.parse(line);
           if (Object.keys(event).sort().join(',') === 'kind,phase' && event.kind === 'aglit-guest-prerequisite-progress-v1' &&
-              ['chrome','codex','computer-tools','microphone'].includes(event.phase)) deps.progress?.(event.phase);
+              ['vendor-policy','chrome','codex','computer-tools','microphone'].includes(event.phase)) deps.progress?.(event.phase);
         } catch { /* Vendor output and errors never cross into the product. */ }
       }
     });
