@@ -173,6 +173,11 @@ function prepareCustomerNativePublicAssets(input) {
    }
    const matches=entries.filter(entry=>entry.entryId===resource.entryId);
    if(matches.length>1||(matches.length===1&&substantive(matches[0])!==substantive(resource)))fail();
+   if(matches.length){const entry=matches[0];if(typeof entry.updatedAt!=='string'||!entry.updatedAt.trim())fail();
+    if(entry.presence!==undefined){const presence=entry.presence;
+     if(!presence||typeof presence!=='object'||Array.isArray(presence)||Object.keys(presence).sort().join(',')!=='lastSeenAt,pid,startedAt'||
+       !Number.isSafeInteger(presence.pid)||presence.pid<=0||['lastSeenAt','startedAt'].some(key=>typeof presence[key]!=='string'||!presence[key].trim()))fail();}}
+   else if(entries.length>=128)fail();
    // Preserve every other installation's entry byte-for-value. Never retire a
    // running vendor app or select a browser merely because its ID is present.
    const value=matches.length?before:Buffer.from(JSON.stringify({schemaVersion:2,entries:[...entries,resource]},null,2)+'\n');
