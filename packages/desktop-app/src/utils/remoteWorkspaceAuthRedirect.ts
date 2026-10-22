@@ -144,6 +144,12 @@ export const buildRemoteWorkspaceHomepageLoginUrl = (currentUrl: string): string
     : normalizeUserFacingRemoteRedirectTarget(currentUrl);
   homepage.searchParams.set('login', '1');
   homepage.searchParams.set('redirectTo', destination);
+  // Explicit standalone-site links already selected an interactive provider.
+  // Preserve that choice through the console shell's homepage handoff.
+  const provider = current.searchParams.get('provider');
+  if (isLoginEntry && provider && ['google', 'apple', 'facebook', 'x'].includes(provider)) {
+    homepage.searchParams.set('provider', provider);
+  }
   return homepage.toString();
 };
 
