@@ -126,18 +126,20 @@ export function createCustomerWindowsSetup(deps:CustomerWindowsSetupDependencies
       try {
         if (command !== 'start') await stopOriginal(signal, deps.disconnectGuest);
         if (command !== 'stop') {
+          const original=await custody.ownerRecord();
           await custody.startHeadless(signal);
           await custody.waitForGuestDesktop(signal);
           // Reconnect only; do not repeat account import, app install or configuration.
-          const deadline = Date.now() + 60000;
           for (;;) {
             deps.assertControlActive?.();
             if (signal.aborted) throw Error('Original VM start cancelled');
+            if(JSON.stringify(await custody.ownerRecord())!==JSON.stringify(original))throw Error('Original mini computer changed');
+            if(await custody.readControlState()!=='running')throw Error('Original mini computer stopped before reconnecting');
             try {
               const connection = await runtime.getConnection();
               await deps.connectGuest?.(connection); return;
             }
-            catch { if (Date.now() >= deadline) throw Error('Original guest connection remains unavailable'); }
+            catch { signal.throwIfAborted(); }
             await new Promise(resolve => setTimeout(resolve, 1000));
           }
         }
