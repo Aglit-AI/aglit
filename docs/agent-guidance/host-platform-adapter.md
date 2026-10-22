@@ -146,3 +146,16 @@ stream there, and an unflushed small HTTP request can remain unread until more
 traffic fills the buffer. The native input pump must flush without waiting for
 end-of-input. A ready SDK handshake alone does not verify either direction of
 the transport; check an ordinary actual Desktop request after the handshake.
+
+Windows Host source development builds the local Desktop product UI through
+`scripts/prepare-development-console.cjs` before launching `pnpm run dev`. The
+unpackaged window serves those fixed local assets at its normal console origin;
+SDK sender and original guest authorization are unchanged. Compile-only skips
+that UI build. Host active-session streams use the native Host HTTP stream, not
+Desktop-only Electron IPC.
+
+A changed retained development application can refresh its public software in
+the same enrolled test VM. Verify the complete pinned previous reservation and
+original native process owners, close the owned Host relay, preserve the old
+application directory and leave the guest profile/accounts/enrollment in place.
+This development path is not a packaged/public updater or employee reassignment.

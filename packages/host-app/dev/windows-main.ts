@@ -1,3 +1,4 @@
+import {mountWindowsDevelopmentConsole} from './windows-console-ui';
 import {developmentWindowsApplication} from './windows-local-application';
 import { app, BrowserWindow, dialog, Menu, safeStorage } from 'electron';
 import { randomUUID } from 'node:crypto';
@@ -61,6 +62,7 @@ async function start() {
   const origin = `http://127.0.0.1:${address.port}`, entry = origin + '/setup/local-employee';
   const window = new BrowserWindow({ title: 'Aglit Host Development', width: 1000, height: 800, show: !backgroundDevelopment || process.argv.includes('--show-host'),
     webPreferences: { preload: path.join(__dirname, 'preload.cjs'), contextIsolation: true, nodeIntegration: false, sandbox: true } });
+  await mountWindowsDevelopmentConsole(window.webContents,assertOwner);
   window.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
   window.webContents.session.setPermissionRequestHandler((_contents, _permission, callback) => callback(false));
   window.webContents.session.setPermissionCheckHandler(() => false);
@@ -84,7 +86,9 @@ async function start() {
       },
     }:{}),
     ...(operation?.media === 'downloaded' ? { developmentWindowsIso: path.join(resources, 'Windows11-26H2-English-x64.iso') } : {}),
-    onGuestReady: async connection => { assertOwner(); product = connection; await window.loadURL(CUSTOMER_HOST_CONSOLE_ORIGIN + '/'); },
+    onGuestReady: async connection => { assertOwner(); product = await setup.refreshDevelopmentProductUi(connection);
+      void setup.readDevelopmentRuntimeDiagnostics().then(value=>{assertOwner();fs.writeFileSync(path.join(selected.profile,'development-runtime-diagnostic-'+Date.now()+'.json'),JSON.stringify(value),{flag:'wx',mode:0o600});}).catch(()=>{console.error('Development native runtime diagnostic unavailable');});
+      await window.loadURL(CUSTOMER_HOST_CONSOLE_ORIGIN + '/'); },
     onGuestDisconnected: async () => { product = undefined; },
   });
   console.log('Host development: native setup mounted');

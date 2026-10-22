@@ -1,3 +1,4 @@
+import {customerWindowsPrivateFilePrelude} from './customer-windows-private-file';
 import {customerWindowsDevelopmentCopyIdentity,customerWindowsDevelopmentSoftwareRefresh,customerWindowsDevelopmentStartupObservation} from './customer-windows-development-software';
 import {parseCustomerWindowsDevelopmentGuestBaseline,type CustomerWindowsDevelopmentGuestBaseline} from '../../host-setup-shared/src/contracts/customer-windows-guest-baseline-contract';
 import { windowsRecordStorage, type CustomerWindowsStorage } from './customer-windows-record-storage';
@@ -306,6 +307,39 @@ export class CustomerWindowsGuestRuntime {
   try{return await this.password(v,file=>this.deps.custody.guestControl(['run','--exe','C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe','--username',v.user,'--passwordfile',file,'--profile','--wait-stdout','--wait-stderr','--timeout',String(timeout),'--','-NoLogo','-NoProfile','-NonInteractive','-EncodedCommand',Buffer.from(customerWindowsGuestProgram,'utf16le').toString('base64')],input,timeout+5000,signal));}
   finally{input.fill(0);}
  }
+
+ async readDevelopmentRuntimeDiagnostics():Promise<object>{
+  this.deps.assertRuntime();if(!this.deps.developmentApplication||process.env.NODE_ENV!=='development')throw Error('Original development runtime required');
+  const v=await this.load(),checkpoint=await this.activationCheckpoint();if(!v?.enrollment||!checkpoint?.agentId)throw Error('Original configured guest required');
+  await this.assertEnrolledVm(v.vmId);
+  const source=customerWindowsPrivateFilePrelude+String.raw`
+$ErrorActionPreference='Stop';$ProgressPreference='SilentlyContinue'
+$r=[Console]::In.ReadToEnd()|ConvertFrom-Json;$sid=[Security.Principal.WindowsIdentity]::GetCurrent().User.Value
+$root=Join-Path ([Environment]::GetFolderPath('LocalApplicationData')) 'Aglit Customer Guest';$profile=Join-Path $root 'profile';$sdkFile=Join-Path $profile 'ipc\\sdk-ipc.json'
+$directories=@();$private=$true;$slot=0
+foreach($p in @($root,$profile,(Split-Path $sdkFile))){$item=Get-Item -LiteralPath $p -Force;$acl=Get-Acl -LiteralPath $p;$narrow=$true;foreach($rule in $acl.GetAccessRules($true,$true,[Security.Principal.SecurityIdentifier])){if($rule.AccessControlType -ne 'Allow' -or $rule.IdentityReference.Value -notin @($sid,'S-1-5-18')){$narrow=$false}};$admitted=$item.PSIsContainer -and !($item.Attributes -band [IO.FileAttributes]::ReparsePoint) -and $acl.GetOwner([Security.Principal.SecurityIdentifier]).Value -ceq $sid -and $narrow;$private=$private -and $admitted;$directories+=@{slot=$slot;ownerMatches=($acl.GetOwner([Security.Principal.SecurityIdentifier]).Value -ceq $sid);protected=$acl.AreAccessRulesProtected;narrow=$narrow};$slot++}
+if(!$private){@{kind='aglit-development-runtime-diagnostic-v1';directories=$directories;sdkAdmitted=$false}|ConvertTo-Json -Compress -Depth 4;exit 0}
+try{[AglitPrivateGuestFile]::Verify($sdkFile,$sid,$true)}catch{@{kind='aglit-development-runtime-diagnostic-v1';directories=$directories;sdkAdmitted=$false}|ConvertTo-Json -Compress -Depth 4;exit 0}
+$sdk=Get-Content -LiteralPath $sdkFile -Raw|ConvertFrom-Json
+if($sdk.token -isnot [string] -or $sdk.token -cnotmatch '^[A-Za-z0-9._~-]{16,8190}$'){throw 'Original native SDK required'}
+function Probe([string]$method,[string]$route,[string]$body){
+ $started=[Diagnostics.Stopwatch]::StartNew();$request=[Net.HttpWebRequest]::Create('http://127.0.0.1:49117'+$route);$request.Method=$method;$request.Timeout=45000;$request.ReadWriteTimeout=45000;$request.Headers['x-aglit-sdk-authorization']=$sdk.token
+ if($body){$request.ContentType='application/json';$bytes=[Text.Encoding]::UTF8.GetBytes($body);$request.ContentLength=$bytes.Length;$stream=$request.GetRequestStream();try{$stream.Write($bytes,0,$bytes.Length)}finally{$stream.Dispose()}}
+ $response=$null;$failure=$null
+ try{$response=$request.GetResponse()}catch [Net.WebException]{$response=$_.Exception.Response;$failure=[string]$_.Exception.Status}
+ if(!$response){return @{method=$method;status=0;elapsedMs=$started.ElapsedMilliseconds;failure=$failure}}
+ try{$reader=[IO.StreamReader]::new($response.GetResponseStream());$text=$reader.ReadToEnd();$code=$null;try{$parsed=$text|ConvertFrom-Json;if($parsed.error -is [string] -and $parsed.error -cmatch '^[a-z][a-z0-9_]{0,100}$'){$code=$parsed.error}}catch{};return @{method=$method;status=[int]$response.StatusCode;elapsedMs=$started.ElapsedMilliseconds;bytes=$text.Length;code=$code}}finally{$response.Dispose()}
+}
+$before=@(Get-Process node -ErrorAction SilentlyContinue|Select-Object -ExpandProperty Id)
+$get=Probe 'GET' '/agents' ''
+$post=Probe 'POST' '/chats/init' (@{agentId=$r.agentId;userInitiated=$true;focus=$false}|ConvertTo-Json -Compress)
+$log=Join-Path $profile 'desktop-startup.log';$counts=@{}
+if(Test-Path -LiteralPath $log){[AglitPrivateGuestFile]::Verify($log,$sid,$false);$f=[IO.File]::Open($log,[IO.FileMode]::Open,[IO.FileAccess]::Read,([IO.FileShare]::ReadWrite -bor [IO.FileShare]::Delete));try{[void]$f.Seek([Math]::Max(0,$f.Length-2097152),[IO.SeekOrigin]::Begin);$reader=[IO.StreamReader]::new($f);$text=$reader.ReadToEnd();foreach($pattern in @('NativeExecutionAdmission','native_execution_unavailable','EADDRINUSE','ECONNRESET','ECONNREFUSED','heap out of memory','API process exited','UnhandledPromiseRejection')){$counts[$pattern]=[regex]::Matches($text,[regex]::Escape($pattern)).Count}}finally{$f.Dispose()}}
+@{kind='aglit-development-runtime-diagnostic-v1';directories=$directories;sdkAdmitted=$true;get=$get;post=$post;nodeBefore=$before;nodeAfter=@(Get-Process node -ErrorAction SilentlyContinue|Select-Object -ExpandProperty Id);logCounts=$counts}|ConvertTo-Json -Compress -Depth 5
+`;
+  const output=await this.run(source,{agentId:checkpoint.agentId},undefined,140000);await this.assertEnrolledVm(v.vmId);return JSON.parse(output);
+ }
+
  async enroll(signal:AbortSignal):Promise<Readonly<CustomerWindowsGuestLocalOwner>>{
   const v=await this.load();if(!v)throw new Error('Private Windows installation must finish first');
   const result=JSON.parse(await this.run(guestIdentityScript,{hardwareId:v.vmId},signal)) as {guestSid:string;guestHardwareId:string;localAppData:string;home:string};
@@ -401,13 +435,20 @@ export class CustomerWindowsGuestRuntime {
   }
   return {baseline:installedCustomerWindowsGuestBaseline(),archivePath:customerWindowsGuestArchivePath()};
  }
+ async needsDevelopmentApplicationRefresh(signal:AbortSignal):Promise<boolean>{
+  if(!this.deps.developmentApplication||process.env.NODE_ENV!=='development')throw Error('Original development application required');
+  const v=await this.load();if(!v?.enrollment||v.state!=='enrolled')throw Error('Original enrolled development guest required');
+  await this.assertEnrolledVm(v.vmId);const next=this.applicationSource().baseline;
+  const prior=JSON.parse(await this.run(customerWindowsDevelopmentCopyIdentity,{owner:v.enrollment,nextSource:next.sourceCommit},signal));
+  return Boolean(prior&&prior.sourceCommit!==next.sourceCommit);
+ }
  private async stageSharedApplication(signal:AbortSignal){
   const v=await this.load();if(!v?.enrollment||v.state!=='enrolled')throw new Error('Enrolled native Windows guest required');await this.assertEnrolledVm(v.vmId);
   const source=this.applicationSource(),baseline=source.baseline;
   if(baseline.kind==='aglit-development-windows-guest-v1'&&this.deps.developmentApplication?.baselineForSource){
    const prior=JSON.parse(await this.run(customerWindowsDevelopmentCopyIdentity,{owner:v.enrollment,nextSource:baseline.sourceCommit},signal));
    if(prior&&prior.sourceCommit!==baseline.sourceCommit){
-    if(v.activation?.agentId||Object.keys(prior).sort().join(',')!=='manifestSha256,sourceCommit,version'||!/^[a-f0-9]{40}$/.test(prior.sourceCommit))throw Error('Existing configured development application preserved');
+    if(Object.keys(prior).sort().join(',')!=='manifestSha256,sourceCommit,version'||!/^[a-f0-9]{40}$/.test(prior.sourceCommit))throw Error('Existing configured development application preserved');
     const previous=this.deps.developmentApplication.baselineForSource(prior.sourceCommit);if(!previous)throw Error('Retained previous development build required');
     const previousFiles=previous.files.map(row=>({name:row.path.replace(/\//g,'\\'),sha256:row.sha256})).sort((a,b)=>a.name<b.name?-1:a.name>b.name?1:0);
     const manifestSha256=createHash('sha256').update(JSON.stringify(previousFiles)).digest('hex');

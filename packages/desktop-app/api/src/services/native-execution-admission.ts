@@ -200,6 +200,9 @@ export class NativeExecutionAdmission {
     if (process.env.AGLIT_LOCAL_GUEST === '1') {
       const { owner } = this.customerIsolationStamp();
       const receipt = await this.storage.get('customer-local-guest-configuration-v1', 'agent');
+      // Native Windows verification can outlast the settings cache TTL. Refresh
+      // before the final native proof; an unchanged cache expiry is not a policy change.
+      await this.settings.getSettings();
       if (!owner || !matchesCustomerGuestLocalConfigurationReceipt(receipt, owner) ||
           JSON.stringify(this.customerIsolationStamp().owner) !== JSON.stringify(owner)) throw new NativeExecutionAdmissionError();
       signature += JSON.stringify([owner, receipt]);

@@ -5,6 +5,9 @@ import {execFileSync} from 'node:child_process';
 import type { CustomerWindowsGuestLocalOwner } from '../../../../../host-setup-shared/src/contracts/customer-windows-guest-local-owner';
 export type { CustomerWindowsGuestLocalOwner } from '../../../../../host-setup-shared/src/contracts/customer-windows-guest-local-owner';
 const uuid=/^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/;
+// BIOS identity is measured by Windows once per API process. Every call still
+// proves the current native SID, live private ACLs and exact enrollment file.
+let measuredHardware:string|undefined;
 const nativeOwnerScript=String.raw`
 $ErrorActionPreference='Stop'
 $sid=[Security.Principal.WindowsIdentity]::GetCurrent().User.Value
@@ -13,9 +16,17 @@ $parent=Join-Path $guestLocalAppData 'Aglit Customer Guest'
 $profile=Join-Path $parent 'profile'
 $file=Join-Path $profile 'native-local-owner.json'
 if(!(Test-Path -LiteralPath $file)){[Console]::Write('null');exit 0}
-$computer=Get-CimInstance Win32_ComputerSystem
-$hardware=(Get-CimInstance Win32_ComputerSystemProduct).UUID.ToLowerInvariant()
-if($computer.Model -cne 'VirtualBox' -and !($computer.Model -ceq 'Virtual Machine' -and $computer.Manufacturer -ceq 'Microsoft Corporation')){throw 'Local Windows guest required'}
+$native=[Console]::In.ReadToEnd()|ConvertFrom-Json
+$keys=(@($native.PSObject.Properties.Name|Sort-Object)-join ',')
+if($keys -cnotin @('','hardware')){throw 'Closed native hardware observation required'}
+if($keys -ceq 'hardware'){
+ if($native.hardware -isnot [string] -or $native.hardware -cnotmatch '^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$'){throw 'Measured native hardware required'}
+ $hardware=$native.hardware
+}else{
+ $computer=Get-CimInstance Win32_ComputerSystem
+ $hardware=(Get-CimInstance Win32_ComputerSystemProduct).UUID.ToLowerInvariant()
+ if($computer.Model -cne 'VirtualBox' -and !($computer.Model -ceq 'Virtual Machine' -and $computer.Manufacturer -ceq 'Microsoft Corporation')){throw 'Local Windows guest required'}
+}
 foreach($p in @($parent,$profile,$file)){
  $item=Get-Item -LiteralPath $p -Force
  if($item.Attributes -band [IO.FileAttributes]::ReparsePoint){throw 'Canonical native guest profile required'}
@@ -36,7 +47,7 @@ export function readCustomerWindowsGuestLocalOwner(expectedProfile?:string):Read
   let facts:{sid:string;hardware:string;profile:string;file:string}|null;
   try {
     facts=JSON.parse(execFileSync(path.win32.join(systemRoot,'System32','WindowsPowerShell','v1.0','powershell.exe'),
-      ['-NoLogo','-NoProfile','-NonInteractive','-Command',nativeOwnerScript],{encoding:'utf8',timeout:10000,maxBuffer:4096,windowsHide:true}));
+      ['-NoLogo','-NoProfile','-NonInteractive','-WindowStyle','Hidden','-Command',nativeOwnerScript],{encoding:'utf8',input:JSON.stringify(measuredHardware?{hardware:measuredHardware}:{}),timeout:10000,maxBuffer:4096,windowsHide:true}));
   }catch{throw new Error('Private native Windows guest ownership unavailable');}
   if(facts===null)return null;
   if(!facts||Object.keys(facts).sort().join(',')!=='file,hardware,profile,sid'||!/^S-1-5-21-(\d+-){3}\d+$/.test(facts.sid)||
@@ -65,6 +76,7 @@ export function readCustomerWindowsGuestLocalOwner(expectedProfile?:string):Read
       typeof owner.installationId!=='string'||typeof owner.enrollmentRevision!=='string'||typeof owner.hostBinding!=='string'||
       !uuid.test(owner.installationId)||!uuid.test(owner.enrollmentRevision)||owner.vmId!=='aglit-'+facts.hardware||!/^customer-windows:[a-f0-9]{64}$/.test(owner.hostBinding))
       throw new Error('Invalid native Windows guest ownership');
+    measuredHardware=facts.hardware;
     return Object.freeze({...owner});
   }finally{bytes?.fill(0);fs.closeSync(fd);}
 }

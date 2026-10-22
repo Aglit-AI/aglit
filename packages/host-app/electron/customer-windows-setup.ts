@@ -245,6 +245,12 @@ export function createCustomerWindowsSetup(deps:CustomerWindowsSetupDependencies
     enrollVm:() => exclusive(async signal => {await runtime.enroll(signal);return {state:'enrolled' as const};}),
     assertEnrolledVm:(vmId:string) => runtime.assertEnrolledVm(vmId),
     getConnection:() => runtime.getConnection(),
+    readDevelopmentRuntimeDiagnostics:() => runtime.readDevelopmentRuntimeDiagnostics(),
+    refreshDevelopmentApplication:(detach:()=>Promise<void>) => exclusive(async signal=>{
+      if(!await runtime.needsDevelopmentApplicationRefresh(signal))return false;
+      reportActivation('Updating development Desktop…');await detach();
+      await runtime.installSharedApplication(signal);return true;
+    }),
     hasCodexLogin:(signal:AbortSignal) => runtime.hasCodexLogin(signal),
     prepareCodexLogin:() => exclusive(async signal => {
       if (!deps.prepareGuest) throw Error('Native guest account setup unavailable');

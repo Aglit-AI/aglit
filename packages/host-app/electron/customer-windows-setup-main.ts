@@ -383,6 +383,8 @@ export function mountCustomerWindowsFirstPartySetup(deps: {
       assertRuntime();assertNoQualificationOwner();if((await setup.getState()).vm.configuration?.agentId!==result.agentId)throw Error('Original configured agent changed');return result;
     },
     readDownloadObservation,
+    refreshDevelopmentProductUi:async(connection:CustomerHostProductConnection)=>{if(!deps.developmentApplication||app.isPackaged)throw Error('Original development application required');if(!await setup.refreshDevelopmentApplication(()=>connection.detach()))return connection;return (await setup.getConnection()).openProductUi();},
+    readDevelopmentRuntimeDiagnostics:()=>{if(!deps.developmentApplication||app.isPackaged)throw Error('Original development runtime required');return setup.readDevelopmentRuntimeDiagnostics();},
     inspectCurrentCustomerUpdate:() => { assertNoQualificationOwner();return setup.inspectCurrentCustomerUpdate(); },
     readHostUpdateIdentity:async()=>{assertRuntime();assertNoQualificationOwner();const preservation=await setup.inspectCurrentCustomerUpdate();if(preservation.powerState!=='running')throw Error('Original running customer guest required');const connection=await setup.getConnection();return{preservation,guest:connection.enrollment};},
     prepareCurrentCustomerUpdate:(producerSourceCommit:string,detach:() => Promise<void>) => { assertNoQualificationOwner();return setup.prepareCurrentCustomerUpdate(async () => {

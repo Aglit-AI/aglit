@@ -828,7 +828,7 @@ class SSESubscriptionManager {
     this.updateConnectionState(this.retryAttempt > 0 ? 'reconnecting' : 'connecting');
     debugLog('🔌 [SSEManager] Connecting to active sessions stream...');
 
-    if (this.isElectron) {
+    if (this.isElectron && !isCustomerHostGuestView()) {
       this.connectElectron();
     } else {
       this.connectHTTP();

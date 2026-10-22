@@ -24,7 +24,7 @@ export const customerWindowsDevelopmentSoftwareRefresh=customerWindowsPrivateFil
 if((@($r.PSObject.Properties.Name|Sort-Object)-join ',') -cne 'next,owner,previous' -or (@($r.next.PSObject.Properties.Name|Sort-Object)-join ',') -cne 'sourceCommit,version' -or $r.next.sourceCommit -cnotmatch '^[a-f0-9]{40}$' -or $r.next.version -cnotmatch '^\d+\.\d+\.\d+$'){throw 'Closed development software refresh required'}
 $p=$r.previous
 if((@($p.PSObject.Properties.Name|Sort-Object)-join ',') -cne 'files,kind,manifestSha256,sourceCommit,version' -or $p.kind -cne 'aglit-development-windows-guest-v1' -or $p.sourceCommit -cnotmatch '^[a-f0-9]{40}$' -or $p.sourceCommit -ceq $r.next.sourceCommit -or $p.manifestSha256 -cnotmatch '^[a-f0-9]{64}$' -or $p.version -cnotmatch '^\d+\.\d+\.\d+$' -or @($p.files).Count -lt 13 -or @($p.files).Count -gt 20000){throw 'Pinned previous development software required'}
-if(Test-Path -LiteralPath (Join-Path $profile 'ipc\sdk-ipc.json')){throw 'Development refresh requires an unconfigured Desktop'}
+
 $application=Join-Path $parent 'application';$preserved=Join-Path $parent ('application-preserved-'+$p.sourceCommit+'-'+$r.next.sourceCommit)
 $record=Join-Path $profile 'application-copy.json';$oldRecord=Join-Path $profile ('application-copy-preserved-'+$p.sourceCommit+'-'+$r.next.sourceCommit+'.json')
 $parentScope=[IO.Path]::GetFullPath($parent).TrimEnd('\')+'\';$profileScope=[IO.Path]::GetFullPath($profile).TrimEnd('\')+'\'
@@ -44,7 +44,7 @@ function VerifySoftware($root){
 if(Test-Path -LiteralPath $record){VerifyRecord $record}else{VerifyRecord $oldRecord}
 if(!(Test-Path -LiteralPath $preserved)){
  VerifySoftware $application
- if(Test-Path -LiteralPath (Join-Path $profile 'ipc\sdk-ipc.json')){throw 'Development refresh requires an unconfigured Desktop'}
+
  $prefix=$application+'\';$processes=@(Get-CimInstance Win32_Process|Where-Object {$_.ExecutablePath -and $_.ExecutablePath.StartsWith($prefix,[StringComparison]::OrdinalIgnoreCase)})
  foreach($process in $processes){$owned=Invoke-CimMethod -InputObject $process -MethodName GetOwnerSid;if($owned.ReturnValue -ne 0 -or $owned.Sid -cne $sid.Value){throw 'Foreign application process preserved'}}
  foreach($process in $processes){
@@ -59,7 +59,7 @@ if(!(Test-Path -LiteralPath $preserved)){
  }
  $deadline=[DateTime]::UtcNow.AddSeconds(10)
  while(@(Get-CimInstance Win32_Process|Where-Object {$_.ExecutablePath -and $_.ExecutablePath.StartsWith($prefix,[StringComparison]::OrdinalIgnoreCase)}).Count){if([DateTime]::UtcNow -ge $deadline){throw 'Development application shutdown remains unconfirmed'};Start-Sleep -Milliseconds 200}
- if(Test-Path -LiteralPath (Join-Path $profile 'ipc\sdk-ipc.json')){throw 'Development refresh requires an unconfigured Desktop'}
+
  [IO.Directory]::Move($application,$preserved)
 }else{VerifySoftware $preserved}
 if(!(Test-Path -LiteralPath $application)){
