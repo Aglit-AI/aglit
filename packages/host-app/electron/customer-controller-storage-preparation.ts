@@ -6,6 +6,7 @@ import { dialog, type BrowserWindow } from 'electron';
 
 export const customerControllerNamespaces = Object.freeze([
   'customer-host-computers-v1',
+  'development-vm-runtime', 'customer-development-runtime-v1',
   'customer-local-os-setup-v1', 'customer-native-guest-enrollments',
   'customer-local-native-guest-enrollments-v2', 'customer-local-factory-runtime-v1',
   'customer-mac-factory-clones-v1', 'customer-local-native-restores-v2',

@@ -207,6 +207,16 @@ function ensureDevRuntimeLayout(appName) {
   ensureDirectory(appDir);
 
   const unpackedRoot = path.join(resourcesPath, 'app.asar.unpacked');
+  if (process.env.NODE_ENV === 'development' && process.env.AGLIT_LOCAL_GUEST === '1') {
+    const source = path.resolve(PACKAGE_DIR, '../../aglit-development-fleet-exclusions.json');
+    const bytes = fs.readFileSync(source);
+    if (bytes.length > 256 * 1024) throw new Error('Public development exclusions exceeded their bound');
+    const value = JSON.parse(bytes);
+    if (Object.keys(value).sort().join(',') !== 'kind,publicKeys' || value.kind !== 'aglit-fleet-public-key-exclusions-v1' ||
+        !Array.isArray(value.publicKeys) || value.publicKeys.length < 1 || value.publicKeys.length > 100 ||
+        value.publicKeys.some(key => typeof key !== 'string' || key.includes('PRIVATE KEY'))) throw new Error('Actual public exclusions required');
+    fs.writeFileSync(path.join(resourcesPath, 'customer-fleet-public-keys.json'), bytes, { mode: 0o600 });
+  }
   ensureDirectory(unpackedRoot);
 
   // Keep dev runtime paths in a packaged-like location so local dev mirrors prod lookups.

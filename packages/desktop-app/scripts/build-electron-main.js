@@ -127,7 +127,10 @@ function stageMainRuntimeResources(outputDir) {
 
 function stagePipelineControllerManifest(outputDir) {
   const {createManifest}=require(path.resolve(packageDir,'../pipeline-app/src/pipeline-controller-manifest.cjs'));
-  const sourceCommit=execFileSync('git',['rev-parse','HEAD'],{cwd:packageDir,encoding:'utf8',timeout:5000}).trim();
+  const developmentGuest=process.env.NODE_ENV==='development'&&process.env.AGLIT_LOCAL_GUEST==='1';
+  const sourceCommit=developmentGuest
+    ? JSON.parse(fs.readFileSync(path.resolve(packageDir,'../../aglit-development-source.json'),'utf8')).baseCommit
+    : execFileSync('git',['rev-parse','HEAD'],{cwd:packageDir,encoding:'utf8',timeout:5000}).trim();
   const manifest=createManifest({root:outputDir,sourceCommit,entry:'pipeline-controller-worker.js',files:[
     'pipeline-controller-worker.js','device-pipeline-command.js',
     'pipeline-resources/create-task-worktree.py','pipeline-resources/task-worktree-profile.json',
@@ -316,6 +319,26 @@ async function build() {
       }
     }
     fs.renameSync(tempOutDir, outDir);
+    if (process.env.NODE_ENV === 'development' && process.env.AGLIT_LOCAL_GUEST === '1') {
+      const crypto = require('node:crypto');
+      const sourceRoot = path.resolve(packageDir, '../..');
+      const source = JSON.parse(fs.readFileSync(path.join(sourceRoot, 'aglit-development-source.json'), 'utf8'));
+      if (source.kind !== 'aglit-local-development-source-v1' || !/^[a-f0-9]{40}$/.test(source.baseCommit) ||
+          !Array.isArray(source.files) || source.files.length > 10000) throw Error('Actual local development source required');
+      const sourceHash = crypto.createHash('sha256');
+      for (const row of source.files) {
+        if (typeof row.path !== 'string' || row.path.startsWith('/') || row.path.split('/').some(p => !p || p === '..' || p === '.git' || p === '.env'))
+          throw Error('Public development source files required');
+        sourceHash.update(row.path + '\0'); sourceHash.update(fs.readFileSync(path.join(sourceRoot, row.path)));
+      }
+      const files = ['customer-mac-guest-worker.js', 'customer-gemini-worker.js'].map(name => {
+        const bytes = fs.readFileSync(path.join(outDir, name));
+        return { path: 'electron/' + name, bytes: bytes.length, sha256: crypto.createHash('sha256').update(bytes).digest('hex') };
+      });
+      fs.writeFileSync(path.join(path.dirname(outDir), 'customer-development-worker.json'), JSON.stringify({
+        kind: 'aglit-development-customer-worker-v1', source: source.baseCommit, sourceSha256: sourceHash.digest('hex'), files,
+      }), { flag: 'wx', mode: 0o600 });
+    }
 
     // The SQLite worker runs in a separate worker_thread and therefore cannot be bundled into
     // main.js. Keep the dev/runtime copy synchronized on every Electron build; otherwise local

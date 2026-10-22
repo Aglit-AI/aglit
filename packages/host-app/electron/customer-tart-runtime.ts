@@ -43,7 +43,7 @@ export async function installCustomerTartRuntime(deps: {
     throw new Error('Private VM runtime directory required');
   const directory = await fs.promises.mkdtemp(path.join(deps.root, 'tart-runtime-'));
   const archive = path.join(directory, 'tart.tar.gz');
-  const signal = AbortSignal.any([deps.signal, AbortSignal.timeout(180000)]);
+  const signal = deps.signal;
   let installed = false;
   try {
     let url = new URL(release.url);

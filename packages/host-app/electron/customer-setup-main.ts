@@ -77,6 +77,7 @@ export function mountCustomerSetup(deps: {
   const assertScope = async (owner: CustomerLocalOsPrincipal) => {
     if (!sameLocalOsSession(owner, await principal())) throw new Error('Native setup ownership changed');
   };
+  let bootstrapPhase: string | undefined;
   const custody: CustomerMacGuestCustody = new CustomerMacGuestCustody({
     storage: deps.storage, profile,
     appBundle: path.resolve(process.resourcesPath, '..', '..'), localPrincipal: principal, assertRuntime,
@@ -113,6 +114,7 @@ export function mountCustomerSetup(deps: {
       }
       const native = await bootstrapCustomerGuestNative({ enrollment,
         privateIp: destination.slice(destination.indexOf('@') + 1), assertLive, signal,
+        progress: phase => { bootstrapPhase = phase === 'computer-tools' ? 'Connecting computer tools…' : phase === 'microphone' ? 'Preparing audio…' : 'Preparing your apps…'; },
         assertConsent: async () => {
           const decision = await dialog.showMessageBox(window, { type: 'question', title: 'Set up your mini computer',
             message: 'Install the apps and microphone support inside your mini computer?',
@@ -121,6 +123,7 @@ export function mountCustomerSetup(deps: {
           await assertLive(); if (decision.response !== 1 || signal.aborted) throw new Error('App setup cancelled');
         } });
       await assertLive();
+      bootstrapPhase = 'Connecting your AI…';
       if (signal.aborted) throw new Error('Native setup cancelled');
       if (native.guidedSteps.length > 10 || native.guidedSteps.some(step => typeof step !== 'string' || !step.trim() || step.length > 1000))
         throw new Error('Native setup guidance unavailable');
@@ -248,6 +251,7 @@ export function mountCustomerSetup(deps: {
           deps.status().vmId !== current.vmId || deps.status().state === 'stopped') validation = undefined;
       if (validation && result) validation.status = result;
       const vm = { ...current, runtime: deps.status(), codexAccountCopy,
+        ...(bootstrapPhase && deps.status().state === 'starting' ? { phase: bootstrapPhase } : {}),
         ...(current.vmId && nativeGuidance.has(current.vmId) ? { guidedSteps: nativeGuidance.get(current.vmId) } : {}),
         ...(validation?.status ? { nativeValidation: validation.status } : {}) };
       return { localSetupAvailable: true, configurationAvailable: true, requiresConfigurationSave: saved?.requiresSave ?? false,

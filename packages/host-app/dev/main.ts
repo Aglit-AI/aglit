@@ -17,6 +17,7 @@ import {ManagedMacGuestAuthority} from '../electron/customer-managed-mac-adoptio
 import {LocalMacGuestController} from '../electron/local-mac-guest';
 import {mountCustomerHostSdk,type CustomerHostProductConnection} from '../electron/customer-host-sdk';
 import {developmentGuestRuntime} from './guest-runtime';
+import {prepareDevelopmentGuestPrerequisites} from './guest-prerequisites';
 import {createManagedViewerRecovery} from '../electron/customer-managed-viewer-recovery';
 import {CUSTOMER_HOST_CONSOLE_ORIGIN} from '../../host-setup-shared/src/contracts/customer-host-console';
 
@@ -69,7 +70,7 @@ const consumer=new CustomerMacVendorConsumer({profile,resources,signal:cancellat
   return verify(path.join(bundle,'Contents/MacOS/tart'),bundle,[customerVendorTartRelease.version]);
  },progress:value=>{phase=value.phase;console.log(JSON.stringify({development:true,...value}));}});
 let window:BrowserWindow|undefined,busy=false,quitting=false;
-const guestRuntime=managed?undefined:developmentGuestRuntime({profile,resources,consumer,owner,configuration,accounts,signal:cancellation.signal,assertDevelopment,window:()=>window!});
+const guestRuntime=managed?undefined:developmentGuestRuntime({profile,resources,consumer,owner,configuration,signal:cancellation.signal,assertDevelopment});
 const controller=new LocalMacGuestController(status=>{
  for(const listener of invalidations)listener();
  if(managed&&(status.state==='error'||status.state==='recovering'))managedRecovery?.invalidate();
@@ -110,7 +111,7 @@ ipcMain.handle('customer-first-party-setup',async(event,request)=>{
   const record=await consumer.current();
   if(!record)throw Error('Create the development VM first');
   if(action==='open-vm-setup')return await consumer.openSetup();
-  if(action==='activate-vm'){await configuration.readReady();await consumer.activate(await owner());const active=await controller.start(consumer.options(record));publish(active);return{started:record.vmId};}
+  if(action==='activate-vm'){await configuration.readReady();if(!guestRuntime!.hasPrerequisites())guestRuntime!.setPrerequisites(await prepareDevelopmentGuestPrerequisites({consumer,storage,owner,accounts,signal:cancellation.signal,assertDevelopment,progress:value=>{phase=value;console.log(JSON.stringify({development:true,phase:value}));}}));const active=await controller.start(consumer.options(record));publish(active);return{started:record.vmId};}
   if(action==='start-vm'||action==='restart-vm'){if(action==='restart-vm')await consumer.stopOriginal(record);await consumer.activate(await owner());return{started:record.vmId};}
   if(action==='stop-vm'){await controller.stop();await consumer.stopOriginal(record);return{stopped:record.vmId};}
   if(action==='read-resources')return await consumer.readResources();

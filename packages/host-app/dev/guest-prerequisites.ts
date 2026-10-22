@@ -1,0 +1,127 @@
+// Development-only composition. Production bootstrap still uses its signed
+// installed runtime; development provisions an official standalone Node first.
+import { app } from 'electron';
+import { randomUUID } from 'node:crypto';
+import { spawn } from 'node:child_process';
+import type { CustomerMacVendorConsumer } from '../electron/customer-mac-vendor-consumer';
+import { customerGuestSshOptions, shellQuote } from '../electron/customer-mac-guest-provisioning';
+import { customerGuestLocalOwnerProgram } from '../electron/customer-guest-local-owner';
+import { customerGuestNativeBootstrapProgram, parseCustomerGuestNativeInstalledReceipt } from '../electron/customer-guest-native-bootstrap';
+import { customerGuestAccountCopyProgram } from '../electron/customer-guest-account-copy';
+import type { CustomerLocalOsPrincipal } from '../electron/customer-local-os-owner';
+import type { CustomerControllerStorage } from '../electron/customer-controller-storage';
+import type { mountCustomerControllerAccounts } from '../electron/customer-controller-accounts';
+
+const node = '"$HOME/Library/Application Support/Aglit Host Development/runtime/node-v25.6.0-darwin-arm64/bin/node"';
+const prepareNode = String.raw`set -eu
+umask 077
+test "$(/usr/bin/uname -m)" = arm64
+/usr/sbin/sysctl -n hw.model | /usr/bin/grep -Eq '^VirtualMac[0-9,]+$'
+root="$HOME/Library/Application Support/Aglit Host Development"
+runtime="$root/runtime"
+/bin/mkdir -p "$runtime"
+for directory in "$root" "$runtime"; do
+ test ! -L "$directory"
+ test "$(/usr/bin/stat -f %u "$directory")" = "$(/usr/bin/id -u)"
+ test "$(/usr/bin/stat -f %Lp "$directory")" = 700
+done
+target="$runtime/node-v25.6.0-darwin-arm64"
+if test ! -e "$target"; then
+ stage=$(/usr/bin/mktemp -d "$runtime/install.XXXXXX")
+ trap '/bin/rm -rf "$stage"' EXIT
+ /usr/bin/curl --disable --fail --silent --show-error --proto '=https' --max-redirs 0 --max-filesize 80000000 --output "$stage/node.tar.gz" https://nodejs.org/dist/v25.6.0/node-v25.6.0-darwin-arm64.tar.gz
+ test "$(/usr/bin/shasum -a 256 "$stage/node.tar.gz" | /usr/bin/cut -d ' ' -f 1)" = 5bfb537a913368152c5eba6aafe43ec834b23ee0ca4b96e5e18253937fe4103e
+ /usr/bin/tar -xzf "$stage/node.tar.gz" -C "$stage"
+ /bin/mv "$stage/node-v25.6.0-darwin-arm64" "$target"
+fi
+test ! -L "$target"
+test "$(/usr/bin/shasum -a 256 "$target/bin/node" | /usr/bin/cut -d ' ' -f 1)" = b7512d27cbbe6127b514d9993280a628bf7c56f963fd1cf3be8020b888e0dfba
+test "$("$target/bin/node" --version)" = v25.6.0
+/bin/mkdir -p "$HOME/Library/Application Support/Aglit Customer Guest/profile"
+printf ready`;
+
+export async function prepareDevelopmentGuestPrerequisites(deps: {
+  consumer: CustomerMacVendorConsumer; storage: CustomerControllerStorage;
+  owner(): Promise<Readonly<CustomerLocalOsPrincipal>>;
+  accounts: ReturnType<typeof mountCustomerControllerAccounts>;
+  signal: AbortSignal; assertDevelopment(): void; progress(phase: string): void;
+}) {
+  deps.assertDevelopment();
+  if (app.isPackaged || process.env.NODE_ENV !== 'development') throw Error('Unpackaged development guest required');
+  const owner = await deps.owner(), record = await deps.consumer.activate(owner), options = deps.consumer.options(record);
+  const live = async () => { deps.assertDevelopment(); deps.signal.throwIfAborted(); await deps.consumer.assertLive(record, owner); };
+  const destination = options.sshUser + '@' + await deps.consumer.privateAddress(record, deps.signal);
+  const ssh = customerGuestSshOptions(options);
+  async function rpc(command: string, input?: Buffer, requestSignal: AbortSignal = deps.signal): Promise<string> {
+    await live();
+    try { return await new Promise<string>((resolve, reject) => {
+      const child = spawn('/usr/bin/ssh', [...ssh, destination, command], { stdio: ['pipe', 'pipe', 'pipe'], signal: AbortSignal.any([deps.signal,requestSignal]) });
+      let output = '', diagnostics = '', progressBuffer = '', exceeded = false;
+      child.stdout.on('data', bytes => { output += bytes; if (output.length > 16384) { exceeded = true; child.kill('SIGKILL'); } });
+      child.stderr.on('data', bytes => {
+        if (diagnostics.length + bytes.length <= 16384) diagnostics += bytes;
+        progressBuffer += bytes;
+        if (progressBuffer.length > 4096) { progressBuffer = ''; return; }
+        let end: number;
+        while ((end = progressBuffer.indexOf('\n')) >= 0) {
+          const line = progressBuffer.slice(0,end); progressBuffer = progressBuffer.slice(end+1);
+          try { const value = JSON.parse(line);
+            if(Object.keys(value).sort().join(',')==='kind,phase'&&value.kind==='aglit-development-source-progress-v1'&&['dependencies','build','start'].includes(value.phase))
+              deps.progress(value.phase==='dependencies'?'Preparing local development…':value.phase==='build'?'Building local development…':'Connecting your AI…');
+            if (Object.keys(value).sort().join(',') === 'kind,phase' && value.kind === 'aglit-guest-prerequisite-progress-v1' &&
+                ['chrome','codex','computer-tools','microphone'].includes(value.phase))
+              deps.progress(value.phase === 'computer-tools' ? 'Connecting computer tools…' : value.phase === 'microphone' ? 'Preparing audio…' : 'Preparing your apps…');
+          } catch { /* Never expose vendor output. */ }
+        }
+      }); child.stdin.on('error', () => child.kill());
+      child.once('error', () => { reject(Error('Development guest transport unavailable')); });
+      child.once('close', status => {
+        let phase: string | undefined, nativeFailure: object | undefined;
+        for (const line of diagnostics.split('\n')) try { const value = JSON.parse(line);
+          if (Object.keys(value).sort().join(',') === 'kind,phase' && value.kind === 'aglit-development-source-failed-v1' &&
+              ['source', 'dependencies', 'build', 'start'].includes(value.phase)) phase = value.phase;
+          if (Object.keys(value).sort().join(',') === 'command,kind,nativeCode,phase,reason,status,timedOut' && value.kind === 'aglit-guest-prerequisite-failed-v1' &&
+              ['admission','chrome','codex','computer-tools','microphone'].includes(value.phase) &&
+              [null,'curl','hdiutil','codesign','spctl','ditto','xattr','PlistBuddy','sysctl','uname','sh','open'].includes(value.command) &&
+              (value.status === null || Number.isSafeInteger(value.status)) && typeof value.timedOut === 'boolean' &&
+              [null,'Vendor download changed','Invalid vendor version','Vendor destination appeared during installation','Reviewed official vendor installer required'].includes(value.reason) &&
+              [null,'ENOENT','EEXIST','EACCES','ENOSPC'].includes(value.nativeCode)) {
+            phase = value.phase; nativeFailure = value;
+          }
+        } catch { /* Only a closed public phase can leave the guest. */ }
+        diagnostics = '';
+        if (nativeFailure) console.warn(JSON.stringify({ development: true, nativeFailure }));
+        status === 0 && !exceeded ? resolve(output) : reject(Error('Development guest prerequisite failed', { cause: { status, phase } }));
+      });
+      child.stdin.end(input);
+    }); } finally { input?.fill(0); await live(); }
+  }
+  const saved = await deps.storage.get<{ installationId: string; vmId: string; revision: string }>('customer-development-runtime-v1', record.vmId);
+  if (saved && (Object.keys(saved).sort().join(',') !== 'installationId,revision,vmId' || saved.installationId !== owner.installationId ||
+      saved.vmId !== record.vmId || !/^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/.test(saved.revision)))
+    throw Error('Original development guest bootstrap required');
+  const revision = saved?.revision ?? randomUUID();
+  if (!saved) await deps.storage.put('customer-development-runtime-v1', record.vmId, { installationId: owner.installationId, vmId: record.vmId, revision });
+  const identity = { kind: 'customer-local-guest-owner-v1', installationId: owner.installationId, hostBinding: owner.hostBinding, vmId: record.vmId, enrollmentRevision: revision };
+  deps.progress('Preparing the development runtime…');
+  if (await rpc('/bin/sh -c ' + shellQuote(prepareNode), undefined) !== 'ready') throw Error('Official development Node unavailable');
+  if (await rpc(node + ' -e ' + shellQuote(customerGuestLocalOwnerProgram), Buffer.from(JSON.stringify(identity))) !== 'installed')
+    throw Error('Development guest owner unavailable');
+  // Account import uses the existing protected vault and the same guest-side
+  // custody/first-copy program. No credential is printed or persisted in logs.
+  const account = await deps.accounts.enrollLocalProvider(owner, 'codex', deps.signal, async current => {
+    await live(); if (current.installationId !== owner.installationId || current.nativeSessionId !== owner.nativeSessionId) throw Error('Original development owner required');
+  });
+  const credential = deps.accounts.credential(owner.installationId, account.id, 'codex');
+  try {
+    const result = JSON.parse(await rpc(node + ' -e ' + shellQuote(customerGuestAccountCopyProgram), Buffer.from(JSON.stringify({ version: 1,
+      installationId: owner.installationId, hostBinding: owner.hostBinding, vmId: record.vmId,
+      accounts: [{ provider: 'codex', accountId: account.id, credential: credential.toString('base64') }] }))));
+    if (result.receipts?.length !== 1 || result.receipts[0]?.provider !== 'codex' || result.receipts[0]?.accountId !== account.id || result.receipts[0]?.state !== 'ready')
+      throw Error('Development guest account import unavailable');
+  } finally { credential.fill(0); }
+  deps.progress('Preparing your mini computer…');
+  const native = parseCustomerGuestNativeInstalledReceipt(await rpc(node + ' -e ' + shellQuote(customerGuestNativeBootstrapProgram), Buffer.from(JSON.stringify(identity))));
+  deps.progress('Development guest prerequisites are installed.');
+  return { revision, native, accountId: account.id, record, destination, ssh, node, rpc };
+}

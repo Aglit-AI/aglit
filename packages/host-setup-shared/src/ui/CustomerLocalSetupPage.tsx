@@ -57,6 +57,8 @@ export function CustomerLocalSetupPage({ embedded = false }: { embedded?: boolea
       }
       if (cancelled) return;
       if (current.draft) setDraft(current.draft);
+      if (current.vm.configuration?.state === 'bootstrapping' ||
+          ['starting', 'recovering'].includes(current.vm.runtime?.state ?? '')) return;
       await bridge.detectAccounts();
       const detected = await readState(() => !cancelled && live.current);
       if (cancelled || detected.draft) return;
@@ -132,7 +134,8 @@ export function CustomerLocalSetupPage({ embedded = false }: { embedded?: boolea
     void run('Preparing your mini computer…', () => bridge.createVm());
   }, [embedded, initializing, bridge, state]);
 
-  const busy = Boolean(pending || stopping || initializing);
+  const busy = Boolean(pending || stopping || initializing || state?.vm.configuration?.state === 'bootstrapping' ||
+    ['starting', 'recovering'].includes(state?.vm.runtime?.state ?? ''));
   const waitingForWindowsCodex = state?.platform.os === 'windows' && state.vm.configuration?.state === 'waiting-for-codex-installation';
   const choosingBeforeActivation = state?.platform.os === 'windows' && state.providerChoicesEditable === true;
   const editable = state?.configurationAvailable && (state.vm.runtime?.state === 'stopped' || choosingBeforeActivation) && !busy;
@@ -153,15 +156,15 @@ export function CustomerLocalSetupPage({ embedded = false }: { embedded?: boolea
     ? selectedStep : currentStep;
   const steps = ['Set up your mini computer', 'Connect Codex', 'Finish setup'];
   const descriptions = ['Give your AI its own mini computer, separate from your personal apps and files.', 'Use your ChatGPT account inside your mini computer.', 'Your mini computer is almost ready.'];
-  const centeredProgress=!embedded&&(step===0&&progressing||step===2&&Boolean(pending||stopping));
-  const progressLabel=stopping?'Stopping setup…':state?.vm.state==='creating'?state.vm.phase||pending||'Preparing your mini computer…':pending||'Preparing your mini computer…';
+  const centeredProgress=!embedded&&progressing&&(step===0||step===2);
+  const progressLabel=stopping?'Stopping setup…':state?.vm.phase||pending||'Preparing your mini computer…';
   return (
     <main className={embedded ? "text-neutral-950" : "flex min-h-screen items-center justify-center bg-white px-6 py-16 text-neutral-950"}>
       <div className={embedded ? "space-y-4" : "w-full max-w-md space-y-6 text-center"}>
       {!embedded && <header className="space-y-4 text-center">
         {(progressing || initializing) && <CustomerProgressRing />}
         <h1 className="text-2xl font-semibold">{centeredProgress?(step===0?'Setting up your mini computer':'Getting your mini computer ready'):steps[step]}</h1>
-        {(!centeredProgress || step===0) && <p role={centeredProgress?'status':undefined} className="text-sm leading-6 text-neutral-500">{centeredProgress?progressLabel:descriptions[step]}</p>}
+        <p role={centeredProgress?'status':undefined} className="text-sm leading-6 text-neutral-500">{centeredProgress?progressLabel:descriptions[step]}</p>
       </header>}
       {!state && initializing && <p role="status">Getting setup ready…</p>}
       {!state && !initializing && bridge && <button className={primaryButton}
@@ -226,6 +229,7 @@ export function CustomerLocalSetupPage({ embedded = false }: { embedded?: boolea
           disabled={stopping} onClick={() => void stop()}>{stopping ? 'Stopping…' : 'Cancel setup'}</button></div>}
       </section>
       {state?.vm.state === 'enrolled' && <section hidden={step !== 2} className="space-y-4" aria-label="Finish setup">
+          {embedded && progressing && <div className="space-y-3 text-center"><CustomerProgressRing /><p role="status" className="text-sm text-neutral-500">{progressLabel}</p></div>}
           <h2 className={embedded ? "text-lg font-semibold" : "sr-only"}>Finish setup</h2>
           {waitingForWindowsCodex ? <div className="space-y-3">
             <p role="status">Finish installing Codex inside your mini computer.</p>
@@ -256,10 +260,9 @@ export function CustomerLocalSetupPage({ embedded = false }: { embedded?: boolea
           <p className="text-sm text-neutral-600">{state.platform.os === 'windows' ? 'Install or open Codex from the Microsoft Store inside your mini computer' : 'Open Codex inside your mini computer'}, turn on Computer Use, and follow its Chrome setup. Approve the access it requests inside the mini computer.</p>
           <button className={button} disabled={busy} onClick={() => bridge && void run('Opening your mini computer…', () => bridge.openVmSetup())}>Open mini computer</button>
         </div>}
-        {state?.vm.configuration?.state === 'bootstrapping' && <p role="status">Getting your AI and browser ready…</p>}
         {state?.vm.configuration?.state === 'waiting-for-login' && <p role="status">Finish signing in to your AI provider inside your mini computer.</p>}
         {state?.vm.configuration?.state === 'ready' && <p role="status">Your AI settings are saved. Open your mini computer to get started.</p>}
-        {(state?.vm.configuration?.state === 'error' || state?.vm.runtime?.state === 'error') && <p role="alert">
+        {!busy && !error && (state?.vm.configuration?.state === 'error' || state?.vm.runtime?.state === 'error') && <p role="alert">
           {state.vm.runtime?.state === 'stopped' ? 'Setup couldn’t finish. Try again.' : 'Setup couldn’t finish. Stop setup, then try again.'}</p>}
       </section>}
       <section hidden={step !== 1} className="space-y-4 text-left" aria-label="Connect Codex">

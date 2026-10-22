@@ -149,7 +149,7 @@ function runDevElectronWatcher(env, { strict = false } = {}) {
         if (closing) return;
         await buildStep([path.join(__dirname, script)], buildEnv);
       }
-      if (process.platform === 'darwin') {
+      if (process.platform === 'darwin' && buildEnv.AGLIT_API_SDK_USE_XPC !== '0') {
         if (closing) return;
         await buildStep([path.join(__dirname, 'build-sdk-ipc-client.js')], {
           ...buildEnv,

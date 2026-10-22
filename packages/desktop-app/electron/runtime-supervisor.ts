@@ -209,7 +209,7 @@ app
       : undefined;
 
     const developmentEntryPath =
-      process.env.AGLIT_RUNTIME_MODE === 'development' && process.env.NODE_ENV !== 'production'
+      !app.isPackaged && process.env.AGLIT_RUNTIME_MODE === 'development' && process.env.NODE_ENV !== 'production'
         ? path.join(__dirname, 'main.js')
         : undefined;
     // The flag selects composition, not authority. Both native factories require
