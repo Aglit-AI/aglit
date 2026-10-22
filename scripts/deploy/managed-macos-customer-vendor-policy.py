@@ -208,6 +208,11 @@ def inspect_standard_policy_controls(core, policy_ready, expected):
     subprocess.run(['/usr/bin/codesign', '--verify', '--strict', '-R',
                     '=identifier "com.apple.systempreferences" and anchor apple', app],
                    capture_output=True, check=True)
+    previous_settings = subprocess.run(['/usr/bin/pgrep', '-u', '501', '-x', 'System Settings'],
+                                       capture_output=True, text=True)
+    if previous_settings.returncode not in (0, 1):
+        raise RuntimeError('Existing customer Settings ownership unavailable')
+    settings_preexisting = previous_settings.returncode == 0
     subprocess.run(['/usr/bin/sudo', '-n', '-u', 'admin', '/usr/bin/open',
                     'x-apple.systempreferences:com.apple.settings.PrivacySecurity.extension'],
                    capture_output=True, check=True)
@@ -256,7 +261,7 @@ def inspect_standard_policy_controls(core, policy_ready, expected):
     core.CFHash.argtypes = [ctypes.c_void_p]
     core.CFHash.restype = ctypes.c_ulong
     attributes = {}
-    for name in ('AXRole', 'AXTitle', 'AXDescription', 'AXValue', 'AXChildren', 'AXWindows', 'AXIdentifier', 'AXOrientation', 'AXSubrole', 'AXSheets'):
+    for name in ('AXRole', 'AXTitle', 'AXDescription', 'AXValue', 'AXChildren', 'AXWindows', 'AXIdentifier', 'AXOrientation', 'AXSubrole', 'AXSheets', 'AXCloseButton'):
         attributes[name] = core.CFStringCreateWithCString(None, name.encode(), 0x08000100)
 
     def copy(element, name):
@@ -690,6 +695,32 @@ def inspect_standard_policy_controls(core, policy_ready, expected):
                 perform(scrollers[0]['element'], 'AXScrollDownByPage')
                 scroll_rounds += 1
             time.sleep(0.5)
+        if selected and policy_ready() and not settings_preexisting:
+            # Close only the policy window created by this bootstrap. A Settings
+            # process that already existed belongs to the user and is preserved.
+            verify_ui_process(pid, app + '/Contents/MacOS/System Settings')
+            windows = copy(application, 'AXWindows')
+            if windows:
+                try:
+                    if core.CFGetTypeID(windows) == core.CFArrayGetTypeID() and core.CFArrayGetCount(windows) == 1:
+                        window = core.CFArrayGetValueAtIndex(windows, 0)
+                        if normalized(text(window, 'AXTitle')) == 'privacy and security':
+                            sheets = copy(window, 'AXSheets')
+                            try:
+                                no_sheet = not sheets or (core.CFGetTypeID(sheets) == core.CFArrayGetTypeID() and
+                                                         core.CFArrayGetCount(sheets) == 0)
+                                close_button = copy(window, 'AXCloseButton') if no_sheet else None
+                                if close_button:
+                                    try:
+                                        if text(close_button, 'AXRole') == 'AXButton' and 'AXPress' in action_names(close_button):
+                                            perform(close_button, 'AXPress')
+                                    finally:
+                                        core.CFRelease(close_button)
+                            finally:
+                                if sheets:
+                                    core.CFRelease(sheets)
+                finally:
+                    core.CFRelease(windows)
     finally:
         core.CFRelease(application)
         for element in held:
