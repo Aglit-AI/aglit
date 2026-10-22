@@ -287,16 +287,21 @@ function createDispatchJournal(stateDirectory) {
         throw Error('Exact unstarted preparation successor required');
       let before=Date.parse(current.created_at);
       const priorRows=database.prepare('SELECT * FROM attempts WHERE owner=? AND rowid<(SELECT rowid FROM attempts WHERE id=?) ORDER BY rowid DESC LIMIT 512').all(owner,id);
+      const metadataPredecessors=[];
       for(const prior of priorRows){
         const created=Date.parse(prior.created_at),finished=Date.parse(prior.finished_at);
-        if(prior.status!=='closed'||prior.exit_code!==0||prior.exit_signal!==null||!Number.isFinite(created)||!Number.isFinite(finished)||created>finished||finished>before)
+        const metadataOnly=database.prepare("SELECT at FROM events WHERE owner=? AND attempt_id=? AND kind='workflow-metadata-only' AND source_commit IS NULL LIMIT 1").get(owner,prior.id);
+        const closedMetadata=prior.exit_code===1&&prior.source_commit===null&&metadataOnly?.at===prior.finished_at&&
+          !database.prepare("SELECT 1 FROM events WHERE owner=? AND attempt_id=? AND (kind='source-admitted' OR kind LIKE 'target-source-admitted:%') LIMIT 1").get(owner,prior.id);
+        if(prior.status!=='closed'||prior.exit_code!==0&&!closedMetadata||prior.exit_signal!==null||!Number.isFinite(created)||!Number.isFinite(finished)||created>finished||finished>before)
           throw Error('Previous package preparation requires native reconciliation');
+        if(closedMetadata){metadataPredecessors.push(prior.id);before=created;continue;}
         if(created<=requested&&requested<=finished&&prior.requested_source===preparedSource&&prior.source_commit===null){
           if(database.prepare("SELECT 1 FROM events WHERE owner=? AND attempt_id=? AND kind=? LIMIT 1").get(owner,prior.id,'target-source-admitted:'+targetId))
             throw Error('Original preparation already admitted a package command');
           if(!Number.isSafeInteger(prior.worker_pid)||typeof prior.worker_birth!=='string'||nativeProcessIdentity(prior.worker_pid).birth===prior.worker_birth)
             throw Error('Original preparation worker closure is unconfirmed');
-          return {...prior,target_id:targetId,preparation_source:preparedSource,successor_source:current.requested_source};
+          return {...prior,target_id:targetId,preparation_source:preparedSource,successor_source:current.requested_source,metadata_predecessors:metadataPredecessors};
         }
         if(created<requested)break;
         before=created;
