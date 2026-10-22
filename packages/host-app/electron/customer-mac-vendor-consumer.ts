@@ -287,6 +287,15 @@ export class CustomerMacVendorConsumer {
     }catch(error){if((error as NodeJS.ErrnoException).code==='ENOENT')return;throw error;}
   }
   private async verifySavedState(record:VendorRecord) {
+    if(!await this.deps.storage.get(namespace,'saved-state')){
+      const pending=await this.deps.storage.get<{kind:string;recordSha256:string;pid:number;birth:string}>(namespace,'pending-suspension');
+      if(pending){
+        if(Object.keys(pending).sort().join(',')!=='birth,kind,pid,recordSha256'||pending.kind!=='customer-vendor-pending-suspension-v1'||pending.recordSha256!==vendorDigest(JSON.stringify(record))||!Number.isSafeInteger(pending.pid)||pending.pid<1||!pending.birth)throw Error('Original pending suspension required');
+        await this.scope(record,await this.deps.owner());
+        if(record.state!=='enrolled')throw Error('Original enrolled mini computer required');
+        await this.finishSuspension(record,pending.pid,pending.birth);
+      }
+    }
     const saved=await this.savedState(record),receipt=await this.deps.storage.get<{
       kind:string;vmId:string;configurationSha256:string;stateStamp:string;diskStamp:string;nvramStamp:string;
     }>(namespace,'saved-state');
@@ -381,24 +390,32 @@ export class CustomerMacVendorConsumer {
       const capacity=await fs.promises.statfs(this.vmDirectory(record)),configuration=await this.configuration(record);
       if(capacity.bavail*capacity.bsize<configuration.value.memorySize+2*1024**3)throw Error('More storage is needed to save the mini computer');
       this.deps.progress({vmId:record.vmId,phase:'Saving your mini computer…'});
+      await this.deps.storage.put(namespace,'pending-suspension',{kind:'customer-vendor-pending-suspension-v1',recordSha256:vendorDigest(JSON.stringify(record)),pid,birth:occurrence.birth});
       await this.command(record.tart,['suspend',record.vmId],record);
+      await this.finishSuspension(record,pid,occurrence.birth);
+      return await this.readLifecycle(record);
+    }finally{this.suspending=false;}
+  }
+  private async finishSuspension(record:VendorRecord,pid:number,birth:string) {
       for(;;){
-        this.signal.throwIfAborted();await this.scope(record);await this.configuration(record);
-        const after=await this.runningPid(record);
-        if(after&&after!==pid)throw Error('Original mini computer occurrence changed');
-        if(!after){
-          const job=await this.command('/bin/launchctl',['print',this.domain(record)],undefined,{allowFailure:true});
-          if(job.status!==0||!/^\s*last exit code = 0\s*$/m.test(job.stdout.toString('utf8')))throw Error('Native mini computer suspension did not complete');
-          const image=await this.command('/bin/ps',['-p',String(pid),'-o','comm='],undefined,{allowFailure:true});
-          const birth=await this.command('/bin/ps',['-p',String(pid),'-o','lstart='],undefined,{allowFailure:true});
-          if(image.status===0||birth.status===0){
-            if(image.status!==0||birth.status!==0||image.stdout.toString('utf8').trim()!==record.tart||birth.stdout.toString('ascii').trim()!==occurrence.birth)throw Error('Original suspension process occurrence changed');
-            await new Promise(resolve=>setTimeout(resolve,250));continue;
-          }
-          const held=await this.command('/usr/sbin/lsof',['-t','--',path.join(this.vmDirectory(record),'disk.img'),path.join(this.vmDirectory(record),'config.json'),path.join(this.vmDirectory(record),'nvram.bin'),path.join(this.vmDirectory(record),'state.vzvmsave')],undefined,{allowFailure:true});
-          if(held.status===1&&!held.stdout.length)break;
-          if(held.status!==0)throw Error('Mini computer disk ownership is unavailable');
+        this.signal.throwIfAborted();await this.scope(record);await this.configuration(record);await this.launcher(record);
+        const job=await this.command('/bin/launchctl',['print',this.domain(record)],undefined,{allowFailure:true});
+        const text=job.stdout.toString('utf8');
+        if(job.status!==0||!text.includes('path = '+this.plist(record)))throw Error('Original suspension launcher changed');
+        const pids=[...text.matchAll(/^\s*pid = ([1-9][0-9]*)\s*$/gm)];
+        if(pids.length>1||pids.length===1&&Number(pids[0][1])!==pid)throw Error('Original suspension process changed');
+        const process=await this.command('/bin/ps',['-p',String(pid),'-o','lstart=','-o','stat='],undefined,{allowFailure:true});
+        if(process.status===0){
+          const row=process.stdout.toString('ascii').trim();
+          if(!row.startsWith(birth+' ')&&!row.startsWith(birth+'\t'))throw Error('Original suspension process occurrence changed');
+          await new Promise(resolve=>setTimeout(resolve,250));continue;
         }
+        if(process.status!==1||process.stdout.length)throw Error('Original suspension process status unavailable');
+        if(pids.length){await new Promise(resolve=>setTimeout(resolve,250));continue;}
+        if(!/^\s*last exit code = 0\s*$/m.test(text))throw Error('Native mini computer suspension did not complete');
+        const held=await this.command('/usr/sbin/lsof',['-t','--',path.join(this.vmDirectory(record),'disk.img'),path.join(this.vmDirectory(record),'config.json'),path.join(this.vmDirectory(record),'nvram.bin'),path.join(this.vmDirectory(record),'state.vzvmsave')],undefined,{allowFailure:true});
+        if(held.status===1&&!held.stdout.length)break;
+        if(held.status!==0)throw Error('Mini computer disk ownership is unavailable');
         await new Promise(resolve=>setTimeout(resolve,250));
       }
       if(!await this.savedState(record))throw Error('Native mini computer saved state is unavailable');
@@ -417,8 +434,7 @@ export class CustomerMacVendorConsumer {
       this.launches.delete(record.restoreId);this.pendingLaunches.delete(record.restoreId);
       const unloaded=await this.command('/bin/launchctl',['bootout',this.domain(record)],undefined,{allowFailure:true});
       if(unloaded.status!==0)throw Error('Saved mini computer launcher could not unload');
-      return await this.readLifecycle(record);
-    }finally{this.suspending=false;}
+      await this.deps.storage.put(namespace,'pending-suspension',null);
   }
   async resumeOriginal(record:VendorRecord):Promise<CustomerHostVmLifecycleState> {
     if(this.busy||this.suspending)throw Error('Mini computer lifecycle operation is in progress');
