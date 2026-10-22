@@ -11,7 +11,7 @@ const root = path.resolve(__dirname, '../../..');
 const state = path.join(root, '.deploy-state/desktop-app-package.json');
 const git = (...args) => execFileSync('git', args, { cwd: root, encoding: 'utf8' }).trim();
 const platform = process.platform === 'darwin' ? 'mac' : process.platform === 'win32' ? 'win' : null;
-function policy(value = 'signed') {
+function policy(value = platform === 'win' ? 'unsigned-user-accepted' : 'signed') {
   if (!['signed', 'unsigned-user-accepted', 'unsigned-build-only'].includes(value) || value !== 'signed' && platform !== 'win') throw Error('Unsigned policy is supported only for native Windows builds.');
   return value;
 }
@@ -19,7 +19,7 @@ const assets = (directory, version) => receiptCustody.assets(directory, version,
 async function main() {
   const [action, ...args] = process.argv.slice(2).filter(arg => arg !== '--');
   if (args.includes('--help') || action === '--help') {
-    console.log('build: signed native installers once; deploy: publish that exact saved build to public Aglit-AI/desktop-app-release and wait for independent inspection/publication verification. Required stages: deploy:canary, deploy:verify-canary, deploy, deploy:verify-production, without rebuilding. Verify stages require actual cohort/runtime/tool proof. Use deploy --channel canary|stable (default stable). No device rollout. CD uses the shared source-derived numeric version; manual builds retain the committed version. Set AGLIT_GITHUB_WINDOWS_SIGNING_POLICY=unsigned-user-accepted only for approved unsigned Windows builds. Native Mac ARM64 or Windows x64, same persistent clean checkout for build and deploy.');
+    console.log('build: native installers once (unsigned Windows, signed Mac); deploy: publish that exact saved build to public Aglit-AI/desktop-app-release and wait for independent inspection/publication verification. Required stages: deploy:canary, deploy:verify-canary, deploy, deploy:verify-production, without rebuilding. Verify stages require actual cohort/runtime/tool proof. Use deploy --channel canary|stable (default stable). No device rollout. CD uses the shared source-derived numeric version; manual builds retain the committed version. Windows builds default to unsigned-user-accepted; signed Windows builds require an explicit policy and a configured signer. Native Mac ARM64 or Windows x64, same persistent clean checkout for build and deploy.');
     return;
   }
   if (!platform || !['build', 'deploy', 'verify-canary', 'verify-production'].includes(action) || !(args.length===0 || args.length===2 && args[0]==='--channel')) throw Error('Use build, deploy, verify-canary or verify-production with optional --channel canary|stable.');
