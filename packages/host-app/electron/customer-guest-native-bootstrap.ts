@@ -146,6 +146,8 @@ export async function bootstrapCustomerGuestNative(deps: {
     throw new Error('Enrolled private VM address required');
   const options = validateLocalMacGuestOptions(deps.enrollment.options);
   const baseline = parseCustomerGuestBaseline(deps.enrollment.artifact.nativeBaseline);
+  if (baseline.sha256 !== deps.enrollment.artifact.sha256 || baseline.publisherTeamId !== deps.enrollment.publisherTeamId)
+    throw new Error('Original enrolled packaged guest baseline required');
   const nativeBaseline = { sourceCommit: baseline.sourceCommit, version: baseline.version,
     publisherTeamId: baseline.publisherTeamId, bundleId: baseline.bundleId, baselineFingerprint: baseline.baselineFingerprint,
     ...(baseline.kind === 'aglit-customer-native-guest-baseline-v1' ? {
