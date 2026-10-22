@@ -13,9 +13,10 @@ const identity=s=>[s.dev,s.ino,s.mode,s.uid,s.gid,s.nlink,s.size,s.birthtimeNs,s
 const directoryIdentity=s=>[s.dev,s.ino,s.mode,s.uid,s.gid,s.birthtimeNs].map(String);
 const json=x=>Buffer.from(JSON.stringify(x)+'\n');
 function command(p,a,max=33554432){return execFileSync(p,a,{encoding:'utf8',stdio:['ignore','pipe','pipe'],timeout:15000,maxBuffer:max,env:{PATH:process.env.PATH,LC_ALL:'C',LANG:'C',GIT_OPTIONAL_LOCKS:'0',GIT_NO_LAZY_FETCH:'1',GIT_TERMINAL_PROMPT:'0'}});}
-async function retire(id,apply=false){
+async function retire(id,apply=false,windowsOptions){
  if(process.platform==='win32'){
-  need(!apply,'Windows failed publication inspection has no apply authority');
+  if(windowsOptions)return require('./retire-closed-windows-package-publication.cjs').retire({stageId:id,apply,...windowsOptions});
+  need(!apply,'Exact Windows operation, original queue and host bindings required');
   return require('./inspect-closed-windows-package-publication.cjs').inspect(id);
  }
  need(process.platform==='darwin'&&process.arch==='arm64'&&/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/.test(id),'Exact native Mac stage required');
@@ -77,4 +78,12 @@ async function retire(id,apply=false){
  }finally{held.close();}
 }
 module.exports={retire};
-if(require.main===module){const [id,mode]=process.argv.slice(2);if(process.argv.length!==4||!['--inspect','--apply'].includes(mode))throw Error('Exact stage and inspect/apply required');retire(id,mode==='--apply').then(v=>console.log(JSON.stringify(v))).catch(e=>{console.error(e.message);process.exitCode=1;});}
+if(require.main===module){
+ const [id,mode,...rest]=process.argv.slice(2);need(['--inspect','--apply'].includes(mode),'Exact stage and inspect/apply required');let options;
+ if(rest.length){
+  need(process.platform==='win32'&&rest.length===10,'Exact Windows retirement bindings required');const values={};
+  for(let n=0;n<rest.length;n+=2){need(['--operation-sha256','--config','--config-sha256','--owner-sid','--hardware-uuid'].includes(rest[n])&&!Object.hasOwn(values,rest[n]),'Unknown or duplicate retirement input');values[rest[n]]=rest[n+1];}
+  options={operationSha256:values['--operation-sha256'],configPath:values['--config'],configSha256:values['--config-sha256'],expectedHost:{sid:values['--owner-sid'],hardwareUuid:values['--hardware-uuid']}};
+ }
+ retire(id,mode==='--apply',options).then(v=>console.log(JSON.stringify(v))).catch(e=>{console.error(e.message);process.exitCode=1;});
+}
