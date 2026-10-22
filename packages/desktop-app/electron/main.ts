@@ -11649,7 +11649,12 @@ if (shouldRunRuntimeSupervisor) {
             }
             const contents = require('electron').webContents.fromId(details.webContentsId);
             const frame = details.frame;
-            if (details.method === 'GET' && isOwnedLocalProductFrame(contents, frame) &&
+            const captureHost = registeredCapture && [
+              [remoteDesktopHostWindow, remoteDesktopHostDocumentUrl],
+              [managedDesktopHostWindow, managedDesktopHostDocumentUrl],
+            ].some(([host, documentUrl]) => host && !host.isDestroyed() && documentUrl &&
+              contents === host.webContents && frame === contents.mainFrame && frame?.url === documentUrl);
+            if (details.method === 'GET' && (captureHost || isOwnedLocalProductFrame(contents, frame)) &&
                 !target.username && !target.password && !target.hash) {
               Object.assign(details.requestHeaders, getLocalSdkAuthorizationHeaders());
             }
