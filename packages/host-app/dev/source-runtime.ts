@@ -32,11 +32,11 @@ process.stdin.on('end',()=>{let incoming;try{
  const directory=p=>{if(!fs.existsSync(p))fs.mkdirSync(p,{mode:448});const st=fs.lstatSync(p);if(!st.isDirectory()||st.isSymbolicLink()||st.uid!==uid||(st.mode&18)||fs.realpathSync(p)!==p)throw Error();};
  directory(root);root=path.join(root,'sources');directory(root);root=path.join(root,owner.vmId);directory(root);
  incoming=fs.mkdtempSync(path.join(root,'.incoming-'));fs.chmodSync(incoming,448);
- const archive=Buffer.from(data.archive,'base64');if(archive.length>48*1024**2||crypto.createHash('sha256').update(archive).digest('hex')!==data.archiveSha256)throw Error();
- const tar=path.join(incoming,'source.tar.gz');fs.writeFileSync(tar,archive,{flag:'wx',mode:384});
- const listed=cp.execFileSync('/usr/bin/tar',['-tzf',tar],{encoding:'utf8',maxBuffer:4*1024**2}).trim().split('\n').sort();
+ const archive=Buffer.from(data.archive,'base64');if(data.archiveFormat!=='tar.xz'||!archive.subarray(0,6).equals(Buffer.from('fd377a585a00','hex'))||archive.length>48*1024**2||crypto.createHash('sha256').update(archive).digest('hex')!==data.archiveSha256)throw Error();
+ const tar=path.join(incoming,'source.tar.xz');fs.writeFileSync(tar,archive,{flag:'wx',mode:384});
+ const listed=cp.execFileSync('/usr/bin/tar',['-tf',tar],{encoding:'utf8',maxBuffer:4*1024**2}).trim().split('\n').sort();
  if(JSON.stringify(listed)!==JSON.stringify(files.slice().sort()))throw Error();
- const unpacked=path.join(incoming,'unpacked');directory(unpacked);cp.execFileSync('/usr/bin/tar',['-xzf',tar,'-C',unpacked,'--no-same-owner','--no-same-permissions']);
+ const unpacked=path.join(incoming,'unpacked');directory(unpacked);cp.execFileSync('/usr/bin/tar',['-xf',tar,'-C',unpacked,'--no-same-owner','--no-same-permissions']);
  for(const row of manifest.files){const file=path.join(unpacked,row.path),st=fs.lstatSync(file);if(!st.isFile()||st.isSymbolicLink()||st.uid!==uid||st.nlink!==1||st.size!==row.bytes||crypto.createHash('sha256').update(fs.readFileSync(file)).digest('hex')!==row.sha256)throw Error();}
  if(JSON.stringify(JSON.parse(fs.readFileSync(path.join(unpacked,data.compiledRuntime,'source-manifest.json'),'utf8')))!==JSON.stringify(sourceManifest))throw Error('Compiled source manifest differs');
  const sourceHash=crypto.createHash('sha256');
@@ -164,9 +164,11 @@ export async function startDevelopmentSourceRuntime(deps: {
 }) {
   const packet=await captureDevelopmentSource(deps.signal);
   const nativeResources=await captureDevelopmentNativeResources();
-  if(await deps.rpc(deps.node+' -e '+shellQuote(stageSource),Buffer.from(JSON.stringify({
+  const stagedInput=Buffer.from(JSON.stringify({
     ...packet,nativeResources,owner:{...deps.owner,vmId:deps.vmId,enrollmentRevision:deps.revision},
-  })))!=='staged')throw Error('Development guest source preparation failed');
+  }));
+  if(stagedInput.length>64*1024**2)throw Error('Development source and native resources exceed the guest input bound');
+  if(await deps.rpc(deps.node+' -e '+shellQuote(stageSource),stagedInput)!=='staged')throw Error('Development guest source preparation failed');
   const services=await startHostSourceServices({root:path.resolve(__dirname,'../../..'),ssh:deps.ssh,destination:deps.destination,signal:deps.signal,assertLive:deps.assertLive});
   try {
   const result=JSON.parse(await deps.rpc(deps.node+' -e '+shellQuote(startSource),Buffer.from(JSON.stringify({
