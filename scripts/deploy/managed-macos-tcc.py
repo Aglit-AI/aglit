@@ -946,18 +946,7 @@ def bootstrap_customer_guest_permissions():
     else:
         # Source launchd runs the real watcher under this pinned official Node.
         # TCC attributes children to that launcher, not the requested helper.
-        node = Path.home() / "Library/Application Support/Aglit Host Development/runtime/node-v25.6.0-darwin-arm64/bin/node"
-        info = node.lstat()
-        if (not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid() or info.st_mode & 0o022
-                or node.resolve() != node or hashlib.sha256(node.read_bytes()).hexdigest()
-                != "b7512d27cbbe6127b514d9993280a628bf7c56f963fd1cf3be8020b888e0dfba"):
-            raise RuntimeError("Original pinned development launcher required")
-        run(["/usr/bin/codesign", "--verify", "--strict", str(node)])
-        details = run(["/usr/bin/codesign", "-dr", "-", str(node)])
-        designated = next(line.split("designated => ", 1)[1] for line in (details.stdout + details.stderr).splitlines() if "designated => " in line)
-        with tempfile.NamedTemporaryFile() as blob:
-            run(["/usr/bin/csreq", "-r=" + designated, "-b", blob.name])
-            node_requirement = Path(blob.name).read_bytes()
+        node, node_requirement = customer_development_launcher()
         grants += [(service, str(node), node_requirement) for service in (*CAPTURE_SERVICES, *INPUT_CONTROL_SERVICES)]
     grants += native_codex_grants(required=True)
     if owner_file.read_bytes() != owner_bytes:
@@ -982,18 +971,36 @@ def bootstrap_customer_guest_permissions():
                       "nativeHelperRefresh": helper_refresh}))
 
 
+def customer_development_launcher(home=None):
+    node = (home or Path.home()) / "Library/Application Support/Aglit Host Development/runtime/node-v25.6.0-darwin-arm64/bin/node"
+    info = node.lstat()
+    if (not stat.S_ISREG(info.st_mode) or info.st_uid != 501 or info.st_mode & 0o022
+            or node.resolve() != node or hashlib.sha256(node.read_bytes()).hexdigest()
+            != "b7512d27cbbe6127b514d9993280a628bf7c56f963fd1cf3be8020b888e0dfba"):
+        raise RuntimeError("Original pinned development launcher required")
+    run(["/usr/bin/codesign", "--verify", "--strict", str(node)])
+    details = run(["/usr/bin/codesign", "-dr", "-", str(node)])
+    designated = next(line.split("designated => ", 1)[1] for line in (details.stdout + details.stderr).splitlines() if "designated => " in line)
+    with tempfile.NamedTemporaryFile() as blob:
+        run(["/usr/bin/csreq", "-r=" + designated, "-b", blob.name])
+        node_requirement = Path(blob.name).read_bytes()
+    return node, node_requirement
+
+
 @contextmanager
-def customer_vendor_policy_accessibility(assert_owner):
+def customer_vendor_policy_accessibility(assert_owner, progress=lambda phase: None):
     """Temporary, exact-launcher AX permission for the enrolled VM installer.
 
     Uses the same managed TCC grant shape as SYSTEM_GRANT_WRITER. The previous
     row remains in memory and is restored only while our exact row still owns
     the slot. No policy database, AppleEvents or unrelated client is changed.
     """
+    progress('ax-runtime')
     if (os.getuid() != 0 or os.geteuid() != 0 or
             run(['/usr/sbin/sysctl', '-n', 'hw.model']).stdout.strip() != 'VirtualMac2,1'):
         raise RuntimeError('Root customer VM bootstrap required')
     owner = assert_owner()
+    progress('ax-image')
     import ctypes
     process = ctypes.CDLL('/usr/lib/libproc.dylib')
     process.proc_pidpath.argtypes = [ctypes.c_int32, ctypes.c_void_p, ctypes.c_uint32]
@@ -1006,15 +1013,31 @@ def customer_vendor_policy_accessibility(assert_owner):
     if (not stat.S_ISREG(metadata.st_mode) or metadata.st_uid != 0 or
             metadata.st_mode & 0o022 or not str(executable).startswith(('/usr/', '/Library/Developer/CommandLineTools/'))):
         raise RuntimeError('Original Apple Python launcher required')
+    progress('ax-signature')
     run(['/usr/bin/codesign', '--verify', '--strict', '-R', '=anchor apple', str(executable)])
-    details = run(['/usr/bin/codesign', '-dr', '-', str(executable)])
-    requirement = next(line.split('designated => ', 1)[1] for line in
-                       (details.stdout + details.stderr).splitlines() if 'designated => ' in line)
-    with tempfile.NamedTemporaryFile() as blob:
-        run(['/usr/bin/csreq', '-r=' + requirement, '-b', blob.name])
-        csreq = Path(blob.name).read_bytes()
+    progress('ax-responsibility')
+    node, csreq = customer_development_launcher(Path('/Users/admin'))
+    ancestor = os.getpid()
+    matched = False
+    for _ in range(16):
+        process_path = ctypes.create_string_buffer(4096)
+        if process.proc_pidpath(ancestor, process_path, len(process_path)) <= 0:
+            break
+        fields = subprocess.check_output(['/bin/ps', '-p', str(ancestor), '-o', 'ppid=,uid='], text=True).split()
+        if len(fields) != 2:
+            break
+        parent, uid = map(int, fields)
+        if os.fsdecode(process_path.value) == str(node):
+            matched = uid == 501
+            break
+        if parent <= 1 or parent == ancestor:
+            break
+        ancestor = parent
+    if not matched:
+        raise RuntimeError('Original pinned customer bootstrap responsibility required')
     database = '/Library/Application Support/com.apple.TCC/TCC.db'
-    key = ('kTCCServiceAccessibility', str(executable), 1)
+    key = ('kTCCServiceAccessibility', str(node), 1)
+    progress('ax-db-read')
     query = "select * from access where service=? and client=? and client_type=? and indirect_object_identifier='UNUSED'"
     connection = sqlite3.connect(database, timeout=10)
     before = installed = None
@@ -1027,6 +1050,7 @@ def customer_vendor_policy_accessibility(assert_owner):
         for signum in (signal.SIGHUP, signal.SIGTERM, signal.SIGINT):
             handlers[signum] = signal.signal(signum, interrupted)
         columns = [row[1] for row in connection.execute('pragma table_info(access)')]
+        progress('ax-db-write')
         connection.execute('begin immediate')
         before = connection.execute(query, key).fetchone()
         if before is not None and (before[columns.index('auth_value')] == 2 and
@@ -1040,6 +1064,7 @@ def customer_vendor_policy_accessibility(assert_owner):
             connection.commit()
             changed = True
             subprocess.run(['/usr/bin/pkill', '-TERM', '-x', 'tccd'], capture_output=True, check=False)
+        progress('ax-grant-check')
         if assert_owner() != owner:
             raise RuntimeError('Customer enrollment changed')
         yield lifecycle

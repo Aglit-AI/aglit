@@ -18,7 +18,7 @@ import sys
 PHASE = 'preflight'
 NATIVE_ERROR_CODE = None
 POLICY_LAYOUT = []
-PHASES = {'preflight', 'enrollment', 'sudo', 'native-read', 'native-authorize', 'native-set', 'readback', 'ax-permission', 'ax-layout', 'ax-needs-auth', 'ax-restore'}
+PHASES = {'preflight', 'enrollment', 'sudo', 'native-read', 'native-authorize', 'native-set', 'readback', 'ax-permission', 'ax-layout', 'ax-needs-auth', 'ax-restore', 'ax-context', 'ax-runtime', 'ax-image', 'ax-signature', 'ax-responsibility', 'ax-db-read', 'ax-db-write', 'ax-grant-check', 'ax-trust', 'ax-open'}
 
 
 def customer_owner(expected):
@@ -70,12 +70,12 @@ def valid_policy_layout(controls):
 def inspect_standard_policy_controls(core):
     """Read only public policy control metadata; never dump account/sidebar data."""
     global PHASE
-    PHASE = 'ax-permission'
+    PHASE = 'ax-trust'
     ax = ctypes.CDLL('/System/Library/Frameworks/ApplicationServices.framework/ApplicationServices')
     ax.AXIsProcessTrusted.restype = ctypes.c_bool
     if not ax.AXIsProcessTrusted():
         raise RuntimeError('Customer policy Accessibility permission unavailable')
-    PHASE = 'ax-layout'
+    PHASE = 'ax-open'
     app = '/System/Applications/System Settings.app'
     subprocess.run(['/usr/bin/codesign', '--verify', '--strict', '-R',
                     '=identifier "com.apple.systempreferences" and anchor apple', app],
@@ -92,6 +92,7 @@ def inspect_standard_policy_controls(core):
         time.sleep(0.2)
     if pid is None:
         raise RuntimeError('Customer policy Settings unavailable')
+    PHASE = 'ax-layout'
     ax.AXUIElementCreateApplication.argtypes = [ctypes.c_int32]
     ax.AXUIElementCreateApplication.restype = ctypes.c_void_p
     ax.AXUIElementCopyAttributeValue.argtypes = [ctypes.c_void_p, ctypes.c_void_p, ctypes.POINTER(ctypes.c_void_p)]
@@ -217,14 +218,17 @@ def restore_identified_developers(expected):
         raise RuntimeError('Gatekeeper assessments must remain enabled')
     changed = not (control('ui-get-devid', True) and control('ui-get-notarized', True))
     if changed:
-        PHASE = 'ax-permission'
+        PHASE = 'ax-context'
         source = Path(__file__).with_name('managed-permissions.py')
         specification = importlib.util.spec_from_file_location('customer_managed_permissions', source)
         permissions = importlib.util.module_from_spec(specification)
         specification.loader.exec_module(permissions)
         lifecycle = None
+        def mark_phase(value):
+            global PHASE
+            PHASE = value
         try:
-            with permissions.customer_vendor_policy_accessibility(lambda: customer_owner(expected)) as lifecycle:
+            with permissions.customer_vendor_policy_accessibility(lambda: customer_owner(expected), mark_phase) as lifecycle:
                 PHASE = 'ax-layout'
                 POLICY_LAYOUT, needs_auth = inspect_standard_policy_controls(core)
                 PHASE = 'ax-needs-auth' if needs_auth else 'ax-layout'

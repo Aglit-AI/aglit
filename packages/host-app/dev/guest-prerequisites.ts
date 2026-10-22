@@ -88,7 +88,7 @@ export async function prepareDevelopmentGuestPrerequisites(deps: {
               (value.status === null || Number.isSafeInteger(value.status)) && typeof value.timedOut === 'boolean' &&
               [null,'Vendor download changed','Invalid vendor version','Vendor destination appeared during installation','Reviewed official vendor installer required'].includes(value.reason) &&
               [null,'ENOENT','EEXIST','EACCES','ENOSPC'].includes(value.nativeCode) &&
-              [null,'preflight','enrollment','sudo','native-read','native-authorize','native-set','readback','ax-permission','ax-layout','ax-needs-auth','ax-restore'].includes(value.vendorPolicyPhase) &&
+              [null,'preflight','enrollment','sudo','native-read','native-authorize','native-set','readback','ax-permission','ax-layout','ax-needs-auth','ax-restore','ax-context','ax-runtime','ax-image','ax-signature','ax-responsibility','ax-db-read','ax-db-write','ax-grant-check','ax-trust','ax-open'].includes(value.vendorPolicyPhase) &&
               (value.vendorPolicyErrorCode === null || Number.isSafeInteger(value.vendorPolicyErrorCode)) &&
               Array.isArray(value.vendorPolicyControls) && value.vendorPolicyControls.length <= 8 && value.vendorPolicyControls.every((row: Record<string, unknown>) =>
                 row && Object.keys(row).sort().join(',') === 'label,role,value' && Object.values(row).every(v => typeof v === 'string' && v.length <= 120 && !/[\x00-\x1f]/.test(v)))) {
