@@ -864,6 +864,9 @@ def resolve_managed_capture_prompts(include_native_codex=False, native_only=Fals
         names.append("Codex Computer Use")
     customer_owner = Path.home() / 'Library/Application Support/Aglit Customer Guest/profile/native-local-owner.json'
     if customer_owner.exists() or customer_owner.is_symlink():
+        # A native Codex request can also start its responsible customer Node's
+        # first capture. Resolve those exact prompts in the same owned watch.
+        names = list(dict.fromkeys([*names, 'Aglit Screen Capture Helper', 'node']))
         return resolve_customer_native_prompts(names, probe_only)
     prompts = [f'“{name}” is requesting to bypass the system private window picker and directly access your screen and audio.'
                for name in names]
