@@ -23,7 +23,7 @@ function createPhoneController(binding, { bridgeToken = '', signal, assertCurren
     return result;
   };
   const capture = async () => {
-    const bytes = Buffer.from((await bridge('/screenshot', {})).pngBase64 || '', 'base64');
+    const bytes = Buffer.from((await bridge('/screenshot', { allowWda: false, systemUi: false })).pngBase64 || '', 'base64');
     if (bytes.length < 24 || bytes.length > 24 * 1024 * 1024 ||
         !bytes.subarray(0, 8).equals(Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]))) {
       throw Error('Phone did not return a PNG screenshot');

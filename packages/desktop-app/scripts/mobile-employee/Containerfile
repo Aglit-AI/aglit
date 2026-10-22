@@ -1,8 +1,0 @@
-FROM docker.io/library/node:24.14.0-bookworm-slim
-ARG CODEX_VERSION=0.153.4
-RUN npm install --global --ignore-scripts @openai/codex@${CODEX_VERSION} && npm cache clean --force
-WORKDIR /opt/mobile-employee
-COPY contract.cjs computer.cjs computer-schema.generated.json control-schema.generated.json model-operation.generated.json runtime.cjs ./
-USER node
-ENV HOME=/state CODEX_HOME=/state/codex
-ENTRYPOINT ["node", "/opt/mobile-employee/runtime.cjs"]
