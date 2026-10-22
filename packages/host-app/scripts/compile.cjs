@@ -72,7 +72,7 @@ function compilationDiagnostic(error){
   const guard=detail.map(frame=>/compile\.cjs:(\d+):\d+\)/.exec(frame)).find(Boolean);
   return {reason,source:sourceName(item?.location?.file),line:number(item?.location?.line),column:number(item?.location?.column),dependency,compilerGuardLine:guard?number(Number(guard[1])):null};
  }):[];
- const guardReason=['external-runtime','runtime-source','input-changed'].includes(error?.guardReason)?error.guardReason:null;
+ const guardReason=['external-runtime','runtime-source','input-changed','public-ui-origin'].includes(error?.guardReason)?error.guardReason:null;
  const guardDependency=typeof error?.guardDependency==='string'&&error.guardDependency.length<=200&&/^(?:node:)?(?:@[A-Za-z0-9_-]+\/)?[A-Za-z0-9_.-]+(?:\/[A-Za-z0-9_.-]+)*$/.test(error.guardDependency)&&!error.guardDependency.split('/').includes('..')?error.guardDependency:null;
  const compilerGuard=frames.map(frame=>/compile\.cjs:(\d+):\d+\)/.exec(frame)).find(Boolean);
  return {kind:'aglit-host-compile-failure-v1',stage:compileStage,guardReason,guardSource:sourceName(error?.guardSource),guardDependency,compilerGuardLine:compilerGuard?number(Number(compilerGuard[1])):null,errorClass:['ENOENT','EACCES','EPERM','ENOTDIR'].includes(error?.code)?error.code:Array.isArray(error?.errors)?'bundle':'guard',queueGuardLine,bundle};
@@ -148,9 +148,9 @@ async function build(output){
   }
   for(const name of ['packages/host-app/scripts/compile.cjs','packages/host-app/scripts/build.cjs','scripts/deploy/customer-controller-package.cjs','scripts/deploy/host-release-privacy.cjs','scripts/deploy/release-timings.cjs','scripts/deploy/customer-controller-package.schema.json','pnpm-lock.yaml','packages/host-app/package.json','packages/host-setup-shared/package.json',...(windows?['scripts/deploy/package-release-inputs.cjs','scripts/deploy/customer-controller-windows-custody.cjs','scripts/deploy/customer-controller-windows-custody.schema.json']:[])])inputs.set(name,hash(execFileSync('git',['-C',repo,'show',source+':'+name],{stdio:['ignore','pipe','ignore'],maxBuffer:33554432})));
   const consoleSource=snapshots.get(path.join(repo,'packages/host-setup-shared/src/contracts/customer-host-console.ts'))?.bytes.toString('utf8');
-  const publicOrigin=/export const CUSTOMER_HOST_CONSOLE_ORIGIN = '(https:\/\/[a-z0-9.-]+)' as const;/.exec(consoleSource??'')?.[1];
+  const publicOrigin=/export const CUSTOMER_HOST_PUBLIC_CONSOLE_ORIGIN = '(https:\/\/[a-z0-9.-]+)' as const;/.exec(consoleSource??'')?.[1];
   const setupPath=/export const CUSTOMER_HOST_SETUP_PATH = '(\/[a-z0-9/-]+)' as const;/.exec(consoleSource??'')?.[1];
-  if(!publicOrigin||!setupPath)throw Error('Frozen public host UI origin required');
+  if(!publicOrigin||!setupPath)throw compiledInputError('public-ui-origin','packages/host-setup-shared/src/contracts/customer-host-console.ts');
  compileStage='browser-styles';
   const styleName='packages/host-app/src/setup.css',stylePath=path.join(repo,styleName),styleFd=fs.openSync(stylePath,fs.constants.O_RDONLY|fs.constants.O_NOFOLLOW);
   try{
