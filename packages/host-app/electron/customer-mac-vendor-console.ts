@@ -23,8 +23,8 @@ const renderer = String.raw`
 'use strict';
 const bridge=window.aglitVendorConsole,canvas=document.getElementById('screen'),status=document.getElementById('status');
 const context=canvas.getContext('2d',{alpha:false}),held=new Map();let width=0,height=0,mouse={x:0,y:0,mask:0},moving=false,available=false;
-const send=value=>bridge.input(value).catch(()=>{available=false;status.textContent='Console disconnected. Close this window and open the mini computer again.';});
-bridge.onStatus(value=>{available=value==='connected';status.textContent=available?'Control the mini computer to finish setup. Closing this window keeps it running.':'Console disconnected. Close this window and open the mini computer again.';});
+const send=value=>bridge.input(value).catch(()=>{available=false;status.parentElement.hidden=false;status.textContent='Console disconnected. Close this window and open the mini computer again.';});
+bridge.onStatus(value=>{available=value==='connected';status.parentElement.hidden=available;status.textContent=available?'':'Console disconnected. Close this window and open the mini computer again.';});
 bridge.onFrame(frame=>{
  try{
   if(canvas.width!==frame.width||canvas.height!==frame.height){canvas.width=frame.width;canvas.height=frame.height;}
@@ -52,7 +52,7 @@ void send({kind:'ready'});
 function documentBytes(nonce: string): string {
   return '<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Your mini computer</title><style nonce="'+nonce+'">'+
     'html,body{margin:0;height:100%;background:#17191d;color:#f3f4f6;font:14px system-ui}body{display:flex;flex-direction:column}header{padding:12px 16px;background:#24272d}#status{margin:0}main{flex:1;min-height:0;display:flex;align-items:center;justify-content:center;overflow:auto}canvas{display:block;max-width:100%;max-height:100%;object-fit:contain;outline:none;touch-action:none}canvas:focus-visible{outline:2px solid #91baff;outline-offset:-2px}'+
-    '</style></head><body><header><p id="status" role="status">Connecting to your mini computer…</p></header><main><canvas id="screen" width="1" height="1" tabindex="0" aria-label="Mini computer screen. Click to control it with your keyboard and mouse."></canvas></main><script nonce="'+nonce+'">'+renderer+'</script></body></html>';
+    '</style></head><body><header><p id="status" role="status">Connecting to your mini computer…</p></header><main><canvas id="screen" width="1" height="1" tabindex="0" aria-label="Mini computer screen"></canvas></main><script nonce="'+nonce+'">'+renderer+'</script></body></html>';
 }
 
 /** Only the held VM's console is closed here. The VM and its launch job are never stopped. */
