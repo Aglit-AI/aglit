@@ -14,10 +14,10 @@ import Security
 import ImageIO
 import os.log
 
-private let logger = OSLog(subsystem: "ai.aglit.mobile.NotificationService", category: "RichNotification")
+private let logger = OSLog(subsystem: "ai.aglit.mobile.NotificationServiceV2", category: "RichNotification")
 
 // MARK: - Constants
-private let keychainAccessGroupSuffix = "group.ai.aglit.mobile"
+private let keychainAccessGroupSuffix = "group.ai.aglit.mobile.shared"
 private let encryptionKeyKeychainKey = "ai.aglit.mobile.encryptionPrivateKey"
 
 // MARK: - Notification Image Format
@@ -70,7 +70,7 @@ class NotificationService: UNNotificationServiceExtension {
         // Persist only a bounded outcome code and time for diagnosis on the
         // recipient phone. Never persist notification text or ciphertext here.
         os_log("Notification outcome: %{public}@", log: logger, type: .info, stage)
-        guard let defaults = UserDefaults(suiteName: "group.ai.aglit.mobile") else { return }
+        guard let defaults = UserDefaults(suiteName: "group.ai.aglit.mobile.shared") else { return }
         var entries = defaults.stringArray(forKey: "notification-service-stages-v1") ?? []
         entries.append("\(Int64(Date().timeIntervalSince1970 * 1000)):\(stage)")
         defaults.set(Array(entries.suffix(64)), forKey: "notification-service-stages-v1")
@@ -276,7 +276,7 @@ class NotificationService: UNNotificationServiceExtension {
 
     private func notificationTrustIsEnabled() -> Bool {
         guard let container = FileManager.default.containerURL(
-            forSecurityApplicationGroupIdentifier: "group.ai.aglit.mobile"),
+            forSecurityApplicationGroupIdentifier: "group.ai.aglit.mobile.shared"),
               let state = try? Data(contentsOf: container.appendingPathComponent("notification-trust-state-v1"))
         else { return false }
         return state == Data([0])

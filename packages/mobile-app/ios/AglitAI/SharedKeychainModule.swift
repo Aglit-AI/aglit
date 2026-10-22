@@ -16,7 +16,7 @@ import UserNotifications
 @objc(SharedKeychainModule)
 class SharedKeychainModule: NSObject {
 
-    private static let keychainAccessGroupSuffix = "group.ai.aglit.mobile"
+    private static let keychainAccessGroupSuffix = "group.ai.aglit.mobile.shared"
     private static let encryptionKeyService = "ai.aglit.mobile.encryptionPrivateKey"
 
     private static func resolveKeychainAccessGroup() -> String {
@@ -130,7 +130,7 @@ class SharedKeychainModule: NSObject {
     @objc
     func readNotificationServiceStages(_ resolver: @escaping RCTPromiseResolveBlock,
                                        rejecter: @escaping RCTPromiseRejectBlock) {
-        guard let defaults = UserDefaults(suiteName: "group.ai.aglit.mobile") else {
+        guard let defaults = UserDefaults(suiteName: "group.ai.aglit.mobile.shared") else {
             resolver([]); return
         }
         defaults.synchronize()
@@ -142,7 +142,7 @@ class SharedKeychainModule: NSObject {
     @objc
     func acknowledgeNotificationServiceStages(_ stages: NSArray, resolver: @escaping RCTPromiseResolveBlock,
                                               rejecter: @escaping RCTPromiseRejectBlock) {
-        guard let defaults = UserDefaults(suiteName: "group.ai.aglit.mobile"),
+        guard let defaults = UserDefaults(suiteName: "group.ai.aglit.mobile.shared"),
               let received = stages as? [String], !received.isEmpty else {
             resolver(false); return
         }
@@ -167,7 +167,7 @@ class SharedKeychainModule: NSObject {
 
     private static func notificationDenyMarker(_ denied: Bool) -> Bool {
         guard let container = FileManager.default.containerURL(
-            forSecurityApplicationGroupIdentifier: "group.ai.aglit.mobile") else { return false }
+            forSecurityApplicationGroupIdentifier: "group.ai.aglit.mobile.shared") else { return false }
         let marker = container.appendingPathComponent("notification-trust-state-v1")
         let state = Data([denied ? 1 : 0])
         do {
@@ -180,7 +180,7 @@ class SharedKeychainModule: NSObject {
 
     fileprivate static func notificationTrustIsEnabled() -> Bool {
         guard let container = FileManager.default.containerURL(
-            forSecurityApplicationGroupIdentifier: "group.ai.aglit.mobile"),
+            forSecurityApplicationGroupIdentifier: "group.ai.aglit.mobile.shared"),
               let state = try? Data(contentsOf: container.appendingPathComponent("notification-trust-state-v1"))
         else { return false }
         return state == Data([0])
@@ -417,7 +417,7 @@ class SharedKeychainModule: NSObject {
 }
 
 private let logger = OSLog(subsystem: "ai.aglit.mobile", category: "NotificationVerification")
-private let keychainAccessGroupSuffix = "group.ai.aglit.mobile"
+private let keychainAccessGroupSuffix = "group.ai.aglit.mobile.shared"
 private let encryptionKeyKeychainKey = "ai.aglit.mobile.encryptionPrivateKey"
 private final class NativeNotificationVerifier {
     func verifiedPayload(_ encrypted: [String: Any], recordReplay: Bool = false) -> [String: Any]? {
