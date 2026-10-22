@@ -1,0 +1,57 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "aglit-interrupted-windows-package-build-inspection-v1",
+  "$defs": {
+    "request": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind", "configPath", "configSha256", "taskActionSha256", "stateSha256", "operationId", "operationSha256", "receiptSha256", "runtimeSid", "hostname", "hardwareUuid", "sourceRoot", "sourceCommit", "targetId", "runId", "attemptId", "completedAt", "exitCode", "nextSource"],
+      "properties": {
+        "kind": {"const": "aglit-interrupted-windows-package-build-inspection-request-v1"},
+        "configPath": {"type": "string", "pattern": "^[A-Za-z]:\\\\[^\\u0000-\\u001f\\u007f]{1,4093}$"},
+        "configSha256": {"type": "string", "pattern": "^[a-f0-9]{64}$"},
+        "taskActionSha256": {"type": "string", "pattern": "^[a-f0-9]{64}$"},
+        "stateSha256": {"type": "string", "pattern": "^[a-f0-9]{64}$"},
+        "operationId": {"type": "string", "pattern": "^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$"},
+        "operationSha256": {"type": "string", "pattern": "^[a-f0-9]{64}$"},
+        "receiptSha256": {"type": "string", "pattern": "^[a-f0-9]{64}$"},
+        "runtimeSid": {"type": "string", "pattern": "^S-1-5-21-(?:[0-9]+-){3}[0-9]+$"},
+        "hostname": {"type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9-]{0,62}$"},
+        "hardwareUuid": {"type": "string", "pattern": "^[A-F0-9]{8}-(?:[A-F0-9]{4}-){3}[A-F0-9]{12}$"},
+        "sourceRoot": {"type": "string", "pattern": "^[A-Za-z]:\\\\[^\\u0000-\\u001f\\u007f]{1,4093}$"},
+        "sourceCommit": {"type": "string", "pattern": "^[a-f0-9]{40}$"},
+        "targetId": {"const": "desktop-app-win"},
+        "runId": {"type": "string", "pattern": "^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$"},
+        "attemptId": {"type": "string", "pattern": "^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$"},
+        "completedAt": {"type": "string", "pattern": "^\\d{4}-\\d\\d-\\d\\dT[0-9:.]+Z$"},
+        "exitCode": {"type": "integer", "minimum": 1, "maximum": 4294967295},
+        "nextSource": {"type": "string", "pattern": "^[a-f0-9]{40}$"}
+      }
+    },
+    "nativeResult": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind", "nativePid", "checkedAt", "ready", "blocker", "ownedProcesses", "unknownSidRows", "provenExitedRows", "directories", "files", "ownedJunctions", "historicalDescendantClosureVerified", "sourceFileHandleClosureVerified", "dataMappingClosureVerified", "globalProcessCompletenessClaimed", "stateMutationPerformed", "publicationAuthority", "applySupported"],
+      "properties": {
+        "kind": {"const": "aglit-interrupted-windows-package-build-current-quiescence-v1"},
+        "nativePid": {"type": "integer", "minimum": 2},
+        "checkedAt": {"type": "string", "pattern": "^\\d{4}-\\d\\d-\\d\\dT[0-9:.]+Z$"},
+        "ready": {"type": "boolean"},
+        "blocker": {"enum": [null, "original-identity-unavailable", "source-custody-unavailable", "input-changed", "known-occurrence-live-or-unavailable", "process-census-unavailable", "owned-process-unavailable", "owned-argv-unavailable", "original-session-owner-unavailable", "root-reference-active", "directory-or-output-in-use", "reparse-projection-unavailable", "inventory-budget", "queue-lease-unavailable"]},
+        "ownedProcesses": {"type": "integer", "minimum": 0, "maximum": 4096},
+        "unknownSidRows": {"type": "integer", "minimum": 0, "maximum": 4096},
+        "provenExitedRows": {"type": "integer", "minimum": 0, "maximum": 4096},
+        "directories": {"type": "integer", "minimum": 0, "maximum": 65536},
+        "files": {"type": "integer", "minimum": 0, "maximum": 262144},
+        "ownedJunctions": {"type": "integer", "minimum": 0, "maximum": 65536},
+        "historicalDescendantClosureVerified": {"const": false},
+        "sourceFileHandleClosureVerified": {"const": false},
+        "dataMappingClosureVerified": {"const": false},
+        "globalProcessCompletenessClaimed": {"const": false},
+        "stateMutationPerformed": {"const": false},
+        "publicationAuthority": {"const": false},
+        "applySupported": {"const": false}
+      }
+    }
+  }
+}
