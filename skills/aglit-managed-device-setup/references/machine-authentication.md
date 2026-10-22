@@ -8,14 +8,14 @@ Use `scripts/deploy/managed-device-account-secrets.mjs` for the exact assigned
 device's account payload and `managed-device-identity-secrets.mjs` for identity
 recovery. Never output payloads, keys or passwords. Review local account selection
 and upload the corrected scoped payload before deployment can restore an obsolete
-cloud version. Preserve unrelated accounts and browser/CLI sessions.
+backup version. Preserve unrelated accounts and browser/CLI sessions.
 
-These helpers use `managed-device-gcloud-auth.mjs` and the configured machine
-identity. Metadata lives in `~/.aglit-ai/managed-device-gcp/config.json`; key
-material lives in the `ai.aglit.managed-device.gcp` Keychain service. The helper
-uses a private pipe, owner-only temporary files and an isolated gcloud
-configuration, then removes them. Missing or failed machine authentication must
-not fall back to a personal account.
+These helpers use the current deployer's OS credential store, service
+`ai.aglit.deployer-secrets.v1`, scoped to the exact project and secret name.
+See [provisioning instructions](../../../scripts/deploy/deployer-keychain.md).
+Provision only the assigned device entries on authorized deployer accounts.
+Missing or locked credentials must fail without falling back to personal Google
+login, changing IAM or copying another employee's identity.
 
 ## SecurityAgent during app updates
 
@@ -42,19 +42,16 @@ grant unrelated requests. Afterward rerun the failed scoped operation and verify
 its result; dismissing a prompt does not prove recovery. Record the observed
 dialog and operation result in the app-update task so compliance is inspectable.
 
-The machine credential reader allows five minutes for the native unlock. A
-two-minute reader expired while deferred desktop controls were still completing
-on a saturated guest. Keep that deadline bounded and inspect late tool results
-before repeating typing or clicks. System dialogs can require the desktop input
-surface: inspect the exact dialog, use its observed screen coordinates, and
-verify the masked field and **Allow** outcome. Rerun the scoped secret check;
-closing an expired prompt does not establish successful authentication.
+The OS credential reader has a bounded one-minute native operation deadline.
+Inspect the exact Keychain prompt and pending command before repeating any
+input. Closing an expired prompt does not establish successful credential
+access; rerun the exact scoped check afterward. Windows deployer credentials
+require the provisioned user's interactive session; a network-only SSH logon
+can lack a Credential Manager logon session. Keep the original user and host.
 
-The configured IAM scope is authoritative. Google login does not confer secret
-access. Missing containers or devices outside the machine scope require authorized
-administrator provisioning; do not broaden IAM or borrow another device identity.
-Use `setup-managed-device-gcp-auth.mjs` only for explicitly authorized machine
-setup/recovery. Never copy personal refresh tokens to employees.
+The existing device assignment is authoritative. A secret name is a lookup key,
+not an access grant. Missing entries require authorized provisioning of that exact
+device's backup on its assigned deployer. Never copy personal refresh tokens.
 
 Verify the exact scoped secret operation, the runtime development-account lookup
 and a real authenticated development operation. Record results and blockers in

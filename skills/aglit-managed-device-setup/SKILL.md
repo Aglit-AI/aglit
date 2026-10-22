@@ -18,7 +18,7 @@ accounts. Keep Squad credentials off Demo devices and Demo credentials off Squad
 2. Use `p1_passwords` with website `google` and username
    `allen@aglit.ai` on that device. Never print the password.
    Recover the matching Google login/consent flow while preserving other sessions.
-3. For missing credentials or Secret Manager failures, use the existing scoped
+3. For missing credentials or OS credential-store failures, use the existing scoped
    account-secret helper and [machine authentication](references/machine-authentication.md).
    Verify the runtime installed the selected account and can actually log in.
 4. Install only selected [development settings](../aglit-development-validation/references/development-configuration.md).

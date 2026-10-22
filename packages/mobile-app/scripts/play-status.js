@@ -85,7 +85,7 @@ async function getGooglePlayAccessToken(serviceAccount) {
   const tokenPayload = await tokenResponse.json();
   if (!tokenResponse.ok) {
     throw new Error(
-      `Google OAuth token request failed (${tokenResponse.status}): ${JSON.stringify(tokenPayload)}`
+      `Google OAuth token request failed (${tokenResponse.status}); response contents withheld.`
     );
   }
 
@@ -115,56 +115,6 @@ async function googlePlayRequest(url, token, options = {}) {
   }
 
   return payload;
-}
-
-function run(command, options = {}) {
-  try {
-    return require('child_process').execSync(command, {
-      stdio: options.silent ? 'pipe' : 'inherit',
-      encoding: 'utf8',
-      env: process.env,
-    });
-  } catch {
-    return null;
-  }
-}
-
-function quoteShellArg(value) {
-  const stringValue = String(value ?? '');
-  if (process.platform === 'win32') {
-    return `"${stringValue.replace(/"/g, '""')}"`;
-  }
-  return `'${stringValue.replace(/'/g, `'\"'\"'`)}'`;
-}
-
-function getGcloudAccessToken(scope) {
-  const scopeArg = scope ? ` --scopes=${quoteShellArg(scope)}` : '';
-  const token = run(`gcloud auth print-access-token${scopeArg}`, { silent: true });
-  if (!token) return null;
-  const trimmed = token.trim();
-  return trimmed.length > 0 ? trimmed : null;
-}
-
-function resolveServiceAccountKeyPath() {
-  const fromEnvPath = process.env.GOOGLE_PLAY_SERVICE_ACCOUNT_KEY_PATH;
-  if (fromEnvPath) {
-    const keyPath = path.isAbsolute(fromEnvPath)
-      ? fromEnvPath
-      : path.resolve(operatorRoots.operatorPackageRoot, fromEnvPath);
-    if (fs.existsSync(keyPath) && fs.statSync(keyPath).size > 0) return keyPath;
-  }
-
-  const fromEnvJson = process.env.GOOGLE_PLAY_SERVICE_ACCOUNT_KEY_JSON;
-  if (fromEnvJson && fromEnvJson.trim().startsWith('{')) {
-    const tmpPath = path.join(
-      require('os').tmpdir(),
-      `aglit-google-play-key-status-${Date.now()}.json`
-    );
-    fs.writeFileSync(tmpPath, fromEnvJson, { encoding: 'utf8', mode: 0o600 });
-    return tmpPath;
-  }
-
-  return null;
 }
 
 function parseArgs() {
@@ -203,36 +153,15 @@ async function main() {
     process.exit(1);
   }
 
-  let accessToken = process.env.GOOGLE_PLAY_ACCESS_TOKEN || null;
-  let operatorAccount;
-  if(operatorRoots.bound){
-    const configuredPath=process.env.GOOGLE_PLAY_SERVICE_ACCOUNT_KEY_PATH;
-    const inline=process.env.GOOGLE_PLAY_SERVICE_ACCOUNT_KEY_JSON;
-    if(configuredPath)operatorAccount=JSON.parse(readOperatorFile(path.isAbsolute(configuredPath)?configuredPath:path.resolve(operatorRoots.operatorPackageRoot,configuredPath),{bound:true,optional:false,maximumBytes:1048576}).toString('utf8'));
-    else if(inline){if(Buffer.byteLength(inline)>1048576)throw Error('Bounded Google Play account required');operatorAccount=JSON.parse(inline);}
-  }
-  const keyPath = operatorRoots.bound ? null : resolveServiceAccountKeyPath();
-  if (keyPath || operatorAccount) {
-    const serviceAccount = operatorAccount || JSON.parse(fs.readFileSync(keyPath, 'utf8'));
-    if (!serviceAccount.client_email || !serviceAccount.private_key) {
-      error('Service account JSON missing client_email or private_key.');
-      process.exit(1);
-    }
-    accessToken = await getGooglePlayAccessToken(serviceAccount);
-  }
-
+  let accessToken = process.env.GOOGLE_PLAY_ACCESS_TOKEN;
   if (!accessToken) {
-    accessToken = getGcloudAccessToken('https://www.googleapis.com/auth/androidpublisher');
-    if (accessToken) {
-      log('Using gcloud access token.');
-    }
-  }
-
-  if (!accessToken) {
-    error(
-      'No Google Play auth available. Set GOOGLE_PLAY_SERVICE_ACCOUNT_KEY_PATH, GOOGLE_PLAY_SERVICE_ACCOUNT_KEY_JSON, GOOGLE_PLAY_ACCESS_TOKEN, or configure gcloud access.'
-    );
-    process.exit(1);
+    const {resolveGooglePlayAccount} = require('../../../scripts/dev/google-service-account.cjs');
+    const account = resolveGooglePlayAccount({
+      root: operatorRoots.operatorPackageRoot,
+      preset: 'development',
+      readFile: file => readOperatorFile(file, {bound: operatorRoots.bound, optional: false, maximumBytes: 1048576}),
+    });
+    accessToken = await getGooglePlayAccessToken(account);
   }
 
   const { track, json } = parseArgs();
