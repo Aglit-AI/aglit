@@ -183,7 +183,7 @@ async function build() {
       fs.rmSync(tempOutDir, { recursive: true, force: true });
     }
     const mainBuild = await esbuild.build({
-      loader: { '.py': 'text' },
+      loader: { '.py': 'text', '.sh': 'text' },
       metafile: true,
       entryPoints,
       // Managed deltas ship the complete current SDK outside the baseline ASAR.
