@@ -1000,11 +1000,20 @@ def watch_native_capture_prompts(tcc_db, max_wait_seconds):
     def stop(signum, frame):
         raise WatchStopped("cancelled" if signum == signal.SIGTERM else "timed_out")
 
+    finish_requested = False
+    def finish(signum, frame):
+        nonlocal finish_requested
+        finish_requested = True
+
     old_term = signal.signal(signal.SIGTERM, stop)
     old_alarm = signal.signal(signal.SIGALRM, stop)
+    old_finish = signal.signal(signal.SIGUSR1, finish)
     signal.setitimer(signal.ITIMER_REAL, max_wait_seconds)
     status = {"success": False, "mode": "watch-native-capture-prompts", "allowedCaptureDialogs": 0}
     try:
+        # Parent sends normal completion only after this handler is installed.
+        # SIGUSR1 drains the current exact consent cycle; cancellation stays immediate.
+        print(json.dumps({"kind": "aglit-native-capture-watch-ready-v1"}), file=sys.stderr, flush=True)
         status["success"] = True
         while True:
             # Ordinary video frames should never repeatedly hash the app bundle.
@@ -1014,6 +1023,9 @@ def watch_native_capture_prompts(tcc_db, max_wait_seconds):
                 verify_native_capture_consent_identity(tcc_db)
                 result = resolve_managed_capture_prompts(include_native_codex=True, native_only=True)
                 status["allowedCaptureDialogs"] += result["allowedCaptureDialogs"]
+            if finish_requested:
+                status["status"] = "completed"
+                return status
             time.sleep(0.5)
     except WatchStopped as exc:
         status["status"] = str(exc)
@@ -1021,6 +1033,7 @@ def watch_native_capture_prompts(tcc_db, max_wait_seconds):
         signal.setitimer(signal.ITIMER_REAL, 0)
         signal.signal(signal.SIGTERM, old_term)
         signal.signal(signal.SIGALRM, old_alarm)
+        signal.signal(signal.SIGUSR1, old_finish)
     return status
 
 
