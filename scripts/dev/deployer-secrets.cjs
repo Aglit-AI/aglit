@@ -14,7 +14,7 @@ function operation(action, name, {project = DEFAULT_PROJECT, value} = {}) {
   try { response = JSON.parse(result.stdout); } catch { /* Native failure details may contain credentials. */ }
   if (result.error || result.status !== 0 || response?.ok !== true) {
     const missing = response?.code === 'NOT_FOUND';
-    const error = Error(missing ? `Deployer credential ${project}/${name} is missing from ${SERVICE}; provision this device's OS Keychain before deployment.` : 'Deployer OS Keychain is unavailable, locked, or invalid; credential contents withheld. No Google or personal-login fallback was attempted.');
+    const error = Error(missing ? `Deployer credential ${project}/${name} is missing from ${SERVICE}; provision this device's OS Keychain before deployment.` : 'Deployer OS Keychain is unavailable, locked, or invalid; credential contents withheld. Use the provisioned user\'s GUI deployer session; direct SSH may lack native credential access. No Google or personal-login fallback was attempted.');
     error.code = missing ? 'DEPLOYER_SECRET_NOT_FOUND' : 'DEPLOYER_KEYCHAIN_FAILED';
     throw error;
   }

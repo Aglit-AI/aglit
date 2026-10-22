@@ -45,9 +45,11 @@ dialog and operation result in the app-update task so compliance is inspectable.
 The OS credential reader has a bounded one-minute native operation deadline.
 Inspect the exact Keychain prompt and pending command before repeating any
 input. Closing an expired prompt does not establish successful credential
-access; rerun the exact scoped check afterward. Windows deployer credentials
-require the provisioned user's interactive session; a network-only SSH logon
-can lack a Credential Manager logon session. Keep the original user and host.
+access; rerun the exact scoped check afterward. Credential-consuming deployer jobs must run in the provisioned user's existing
+GUI session. macOS direct SSH can return interaction-not-allowed (-25308) even
+after GUI provisioning; Windows network-only SSH can lack a Credential Manager
+logon session (1312). Verify the actual runner, keep the original user/host, and
+preserve Keychain ACLs. A successful GUI import does not establish SSH access.
 
 The existing device assignment is authoritative. A secret name is a lookup key,
 not an access grant. Missing entries require authorized provisioning of that exact

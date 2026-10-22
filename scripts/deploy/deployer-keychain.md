@@ -38,12 +38,17 @@ sync state or an explicit conflict decision. Use the existing selected-env comma
 for worktrees needing only a few settings. The importer rejects symlinks, files
 over 1 MiB, and Unix files readable by other users. Windows input files must be
 protected by their existing user ACL; the importer does not change file ACLs.
-Windows Credential Manager requires the provisioned user's interactive logon
-session. Network-only SSH logons can return error 1312 (no credential logon
-session); use the existing interactive deployer runner rather than copying keys
-to a different account or adding a fallback. Verify native read/write on the actual runner before rollout. The bridge was
-checked with the public Windows signing CSR in the existing Shiki interactive
-session; this does not establish production credential provisioning.
+Credential-consuming jobs must use the provisioned OS user's existing GUI
+session. On the MacBook Pro deployer, writing and reading all ten core bundles
+succeeded through the GUI session, while direct SSH reads failed even after that
+provisioning. Native macOS calls returned interaction-not-allowed (-25308). On
+Windows, network-only SSH logons returned error 1312 (no credential logon
+session), while the existing Shiki interactive session successfully stored/read
+the public signing CSR. Use the existing authorized interactive deployer runner;
+do not copy keys to another account, alter Keychain ACLs, unlock unrelated
+keychains, or add a personal-login fallback. Verify access in the actual runner
+before deployment; successful GUI provisioning does not prove SSH access.
+
 
 The Aglit Labs Apple Passwords group is a portable manual backup, separate from
 these programmatic entries. To restore a multipart backup, join its Password
