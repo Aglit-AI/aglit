@@ -1,10 +1,12 @@
-// The container's advertised tool and the host's admission share one schema.
+// Emit the computer tool profile and the separate private host-control contract.
 const fs = require('node:fs');
 const path = require('node:path');
 const root = path.resolve(__dirname, '../..');
-const source = path.join(root, 'packages/types/schema/mobile-employee-desktop.schema.json');
-const target = path.join(root, 'packages/desktop-app/scripts/mobile-employee/desktop-schema.generated.json');
+const source = path.join(root, 'packages/types/schema/mobile-employee-control.schema.json');
+const target = path.join(root, 'packages/desktop-app/scripts/mobile-employee/control-schema.generated.json');
 fs.writeFileSync(target, JSON.stringify(JSON.parse(fs.readFileSync(source, 'utf8')), null, 2) + '\n');
+const computerSource = path.join(root, 'packages/types/schema/mobile-employee-computer.schema.json');
+fs.writeFileSync(path.join(path.dirname(target), 'computer-schema.generated.json'), fs.readFileSync(computerSource));
 const api = JSON.parse(fs.readFileSync(path.join(root, 'packages/types/schema/mobile-employee.openapi.json'), 'utf8'));
 const [route, methods] = Object.entries(api.paths)[0];
 const operation = methods.post;

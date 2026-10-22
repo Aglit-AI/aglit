@@ -1,0 +1,11 @@
+{
+  "$schema":"https://json-schema.org/draft/2020-12/schema",
+  "title":"Mobile employee p1_codex_computer",
+  "description":"Mobile profile of p1_codex_computer. Uses the current execute/code/title and capture/target_variable contract. Execute JavaScript in a persistent isolated container context. On first use call only cua.getState() or cua.getApp('iPhone') and read the returned API documentation. Only the assigned iPhone is available. Use capture for final proof. Host filesystem, shell, browser and device selection are unavailable. Streaming and focus are unsupported in this minimal profile.",
+  "type":"object",
+  "oneOf":[
+    {"type":"object","additionalProperties":false,"properties":{"action":{"const":"execute"},"code":{"type":"string","minLength":1,"maxLength":32000},"title":{"type":"string","minLength":1,"maxLength":160},"x_aglit_ai_risk_score":{"type":"integer","minimum":0,"maximum":100}},"required":["action","code","title"]},
+    {"type":"object","additionalProperties":false,"properties":{"action":{"const":"capture"},"target_variable":{"type":"string","minLength":1,"maxLength":80,"pattern":"^[a-zA-Z_$][a-zA-Z0-9_$]{0,79}$"},"x_aglit_ai_risk_score":{"type":"integer","minimum":0,"maximum":100}},"required":["action","target_variable"]},
+    {"type":"object","additionalProperties":false,"properties":{"action":{"const":"close"},"x_aglit_ai_risk_score":{"type":"integer","minimum":0,"maximum":100}},"required":["action"]}
+  ]
+}

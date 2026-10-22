@@ -1,6 +1,6 @@
 'use strict';
 
-const schema = require('./desktop-schema.generated.json');
+const schema = require('./control-schema.generated.json');
 
 // Deliberately limited to the closed, flat action schemas above. This is also
 // enforced on the host, where a compromised worker cannot bypass admission.
@@ -42,4 +42,19 @@ function readFrames(stream, receive, fail) {
   });
 }
 
-module.exports = { schema, validateControl, readFrames, MAX_FRAME_BYTES };
+const computerSchema = require('./computer-schema.generated.json');
+function validateComputer(input) {
+  if (!input || typeof input !== 'object' || Array.isArray(input)) throw Error('Expected a computer tool input');
+  const rule = computerSchema.oneOf.find(entry => entry.properties.action.const === input.action);
+  if (!rule || rule.required.some(key => !Object.hasOwn(input, key)) ||
+      Object.keys(input).some(key => !Object.hasOwn(rule.properties, key))) throw Error('Unsupported computer action or unknown input');
+  for (const [key, value] of Object.entries(input)) {
+    const property = rule.properties[key];
+    if ((property.type === 'string' && (typeof value !== 'string' || value.length < (property.minLength ?? 0) || value.length > (property.maxLength ?? 32000) || (property.pattern && !new RegExp(property.pattern).test(value)))) ||
+        (property.type === 'integer' && (!Number.isInteger(value) || value < property.minimum || value > property.maximum))) throw Error('Invalid computer input: ' + key);
+  }
+  if (input.action === 'execute' && (!input.code.trim() || !input.title.trim())) throw Error('Code and title must not be blank');
+  return input;
+}
+
+module.exports = { computerSchema, validateComputer, schema, validateControl, readFrames, MAX_FRAME_BYTES };

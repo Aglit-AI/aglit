@@ -4,8 +4,9 @@
 const fs = require('node:fs');
 const http = require('node:http');
 const { spawn } = require('node:child_process');
-const { randomUUID } = require('node:crypto');
-const { schema, validateControl, readFrames } = require('./contract.cjs');
+const { randomUUID, createHash } = require('node:crypto');
+const { computerSchema: schema, readFrames } = require('./contract.cjs');
+const { createComputer } = require('./computer.cjs');
 const modelOperation = require('./model-operation.generated.json');
 
 const send = message => process.stdout.write(JSON.stringify(message) + '\n');
@@ -39,10 +40,7 @@ function rpc(method, params) {
     child.stdin.write(JSON.stringify({ id, method, params }) + '\n');
   });
 }
-async function desktop(args) {
-  validateControl(args);
-  return relay('desktop', args);
-}
+const computer = createComputer(args => relay('phone_control', args));
 async function start(config) {
   initialized = true;
   fs.mkdirSync('/state/codex', { recursive: true, mode: 0o700 });
@@ -103,11 +101,11 @@ async function start(config) {
       if (message.error) pending.reject(Error('Codex rejected ' + message.error.code));
       else pending.resolve(message.result);
     } else if (message.method && message.id !== undefined) {
-      if (message.method !== 'item/tool/call' || message.params?.tool !== 'p1_desktop') {
-        child.stdin.write(JSON.stringify({ id: message.id, error: { code: -32601, message: 'Only p1_desktop phone controls are available' } }) + '\n');
+      if (message.method !== 'item/tool/call' || message.params?.tool !== 'p1_codex_computer') {
+        child.stdin.write(JSON.stringify({ id: message.id, error: { code: -32601, message: 'Only p1_codex_computer phone controls are available' } }) + '\n');
         return;
       }
-      desktop(message.params.arguments).then(result => {
+      computer(message.params.arguments).then(result => {
         const { image, ...metadata } = result;
         child.stdin.write(JSON.stringify({ id: message.id, result: { success: true, contentItems: [
           { type: 'inputText', text: JSON.stringify(metadata) },
@@ -128,15 +126,22 @@ async function start(config) {
   const options = {
     cwd: '/state', approvalPolicy: 'never', sandbox: 'read-only',
     ...(config.model ? { model: config.model } : {}),
-    developerInstructions: `You are ${config.employee_id}, assigned exclusively to one physical ${config.platform} phone. Use p1_desktop for all interaction. View before input and inspect the returned screenshot to verify outcomes. Coordinates are screenshot pixels. Do not retry uncertain mutations; view first. You have no host files, host shell, browser, app installation, or device-switching capability.`,
-    dynamicTools: [{ type: 'function', name: 'p1_desktop', description: schema.description, inputSchema: schema }],
+    developerInstructions: `You are ${config.employee_id}, assigned exclusively to one physical ${config.platform} phone. Use p1_codex_computer for all interaction. Initialize cua.getApp with iPhone in execute, read its returned API documentation, and use capture for proof. JavaScript runs only in the isolated container. Do not retry uncertain mutations; view first. You have no host files, host shell, browser, app installation, or device-switching capability.`,
+    dynamicTools: [{ type: 'function', name: 'p1_codex_computer', description: schema.description, inputSchema: schema }],
   };
   const saved = '/state/thread.json';
-  const thread = fs.existsSync(saved)
-    ? await rpc('thread/resume', { ...options, threadId: JSON.parse(fs.readFileSync(saved, 'utf8')).thread_id })
+  const previous = fs.existsSync(saved) ? JSON.parse(fs.readFileSync(saved, 'utf8')) : null;
+  const toolContract = createHash('sha256').update(JSON.stringify(schema)).digest('hex');
+  // Codex persists dynamic tools at thread/start; resume cannot replace them.
+  // Preserve older threads, but never resume an obsolete advertised contract.
+  const thread = previous?.tool_contract === toolContract
+    ? await rpc('thread/resume', { ...options, threadId: previous.thread_id })
     : await rpc('thread/start', options);
   threadId = thread.thread.id;
-  fs.writeFileSync(saved, JSON.stringify({ thread_id: threadId }), { mode: 0o600 });
+  const predecessor = previous?.thread_id !== threadId ? previous?.thread_id : previous?.previous_thread_id;
+  fs.writeFileSync(saved, JSON.stringify({ thread_id: threadId, tool_contract: toolContract,
+    ...(predecessor ? { previous_thread_id: predecessor } : {}),
+  }), { mode: 0o600 });
   send({ kind: 'ready', ...identity, thread_id: threadId });
 }
 
@@ -160,7 +165,7 @@ readFrames(process.stdin, message => {
     const response = models.get(message.id); models.delete(message.id); response?.end();
   } else if (message.kind === 'control') {
     if (active) { send({ kind: 'control_result', id: message.id, error: 'Employee is busy' }); return; }
-    desktop(message.arguments).then(result => send({ kind: 'control_result', id: message.id, result }),
+    computer(message.arguments).then(result => send({ kind: 'control_result', id: message.id, result }),
       error => send({ kind: 'control_result', id: message.id, error: error.message }));
   } else if (message.kind === 'prompt') {
     if (!threadId || active || typeof message.text !== 'string' || message.text.length > 32000) {

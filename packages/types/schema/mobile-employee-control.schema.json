@@ -1,6 +1,6 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "title": "Mobile employee p1_desktop",
+  "title": "Private low-level mobile control",
   "description": "Controls only this employee's bound physical phone. View before input; coordinates are pixels in the most recent screenshot. No host, file, command, device-selector, install or URL inputs are accepted.",
   "type": "object",
   "oneOf": [

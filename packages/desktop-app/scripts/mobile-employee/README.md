@@ -3,8 +3,9 @@
 One isolated, persistent employee per physical phone. This is an opt-in local
 development entry point; it does not enroll employees, alter the production
 roster, change an existing employee's device assignment, or deploy anything.
-The existing desktop tool retirement remains unchanged. This runtime alone
-advertises `p1_desktop` with the mobile schema.
+This runtime advertises only `p1_codex_computer`, with the current `execute`
+(`code`, `title`), `capture` (`target_variable`), and `close` action shapes. The
+mobile profile exposes only the assigned iPhone through its returned cua API.
 
 ```mermaid
 flowchart LR
@@ -69,26 +70,41 @@ For a direct control diagnostic that needs no model account:
 ```sh
 node packages/desktop-app/scripts/mobile-employee/launch.cjs \
   --config /absolute/path/to/private-iphone-binding.json \
-  --control-only --control '{"action":"view"}'
+  --control-only --control '{"action":"execute","code":"globalThis.phone = await cua.getApp(\"iPhone\");","title":"View iPhone"}'
 ```
 
 Without `--prompt` or `--control`, stdin accepts JSON lines containing either
 `{"kind":"prompt","text":"..."}` or
-`{"kind":"control","arguments":{"action":"view"}}`.
+`{"kind":"control","arguments":{"action":"execute","code":"globalThis.phone = await cua.getApp(\"iPhone\");","title":"View iPhone"}}`.
 Wait for `ready` before sending a command, and for completion before the next.
 Closing stdin or interrupting the launcher stops its owned container. One-shot
 runs stop automatically. The named volume preserves thread history for the next
 invocation with that exact binding; no other phone can open it through the worker.
+When the advertised tool contract changes, a fresh thread is started because
+Codex restores dynamic tool definitions from stored thread metadata on resume.
+The predecessor thread ID and its stored history are preserved; subsequent runs
+with the same contract resume the new thread normally.
 
 ## Control contract and isolation
 
-The schema in `packages/types/schema/mobile-employee-desktop.schema.json` is
-canonical. Run the generator after changing it; the generated copy supplies both
-the model's tool definition and host admission. It supports `view`, `screenshot`,
-`click`, `drag`, `scroll`, `type`, and a small hardware/navigation `key` enum.
-Coordinates refer to the last screenshot's pixels. Input requires a prior view;
-a dimension change requires another view. Actions return a fresh screenshot when
-available. iPhone has no universal Back key; use a visible back control.
+The mobile computer profile is defined in
+`packages/types/schema/mobile-employee-computer.schema.json`. Initialize with
+`execute` and code `globalThis.phone = await cua.getApp('iPhone');`, then read the
+returned API documentation. Store persistent targets on `globalThis`; later
+executions can call `await phone.click({x: 100, y: 200});` and the other documented
+phone methods. `capture` with `target_variable: "phone"` returns original proof.
+`close` clears JavaScript bindings without closing phone apps. The minimal mobile
+profile rejects unsupported streaming/focus operations and low-level action names
+at the public tool boundary.
+
+The private host protocol uses
+`packages/types/schema/mobile-employee-control.schema.json` for view, click,
+drag, scroll, type and supported keys. It is not a separate advertised tool.
+Run the generator after changing either schema. JavaScript executes inside the
+networkless container; no JavaScript is forwarded to the host. Every resulting
+low-level request still passes host validation. Coordinates refer to the last
+screenshot's pixels; input requires a prior view. iPhone has no universal Back
+key; use a visible back control.
 
 The worker runs as a nonroot user with a read-only image, all capabilities
 dropped, no-new-privileges, process/memory/CPU limits, private IPC, and

@@ -7,7 +7,7 @@ const path = require('node:path');
 const { spawn, execFile } = require('node:child_process');
 const { promisify } = require('node:util');
 const { createHash, randomUUID } = require('node:crypto');
-const { readFrames, validateControl } = require('./contract.cjs');
+const { readFrames, validateControl, validateComputer } = require('./contract.cjs');
 const { createPhoneController } = require('./phone.cjs');
 const modelOperation = require('./model-operation.generated.json');
 
@@ -119,7 +119,7 @@ async function run(options) {
       // Advertise only the mobile control capability, even if a future Codex
       // release enables additional built-in tools inside the container.
       payload.tools = (Array.isArray(payload.tools) ? payload.tools : []).filter(tool =>
-        tool.type === 'function' && tool.name === 'p1_desktop');
+        tool.type === 'function' && tool.name === 'p1_codex_computer');
       const response = await fetch(modelOperation.upstream, {
         method: modelOperation.method, redirect: 'error', signal: abort.signal,
         headers: { 'content-type': 'application/json', accept: 'text/event-stream',
@@ -156,12 +156,12 @@ async function run(options) {
     if (finishing) return;
     if (++ingressFrames > 8192) { finish(true); return; }
     if (!message || typeof message !== 'object' || Array.isArray(message)) { finish(true); return; }
-    if (['desktop', 'model', 'model_cancel'].includes(message.kind)) {
+    if (['phone_control', 'model', 'model_cancel'].includes(message.kind)) {
       const allowed = message.kind === 'model_cancel' ? ['kind', 'id'] : ['kind', 'id', 'payload'];
       if (Object.keys(message).some(key => !allowed.includes(key)) ||
           typeof message.id !== 'string' || !/^[a-f0-9-]{36}$/.test(message.id)) { finish(true); return; }
     }
-    if (message.kind === 'desktop') {
+    if (message.kind === 'phone_control') {
       if (phoneBusy || seen.has(message.id) || seen.size >= 4096) {
         output({ kind: 'audit', receipt_id: message.id, action: 'unsupported', status: 'rejected' });
         outgoing({ kind: 'result', id: message.id, error: 'Phone busy, duplicate request or session limit reached' }); return;
@@ -206,7 +206,7 @@ async function run(options) {
   if (!options.prompt && !options.control) {
     readFrames(process.stdin, message => {
       if (message.kind === 'control' && Object.keys(message).every(key => ['kind', 'arguments'].includes(key))) {
-        validateControl(message.arguments);
+        validateComputer(message.arguments);
         outgoing({ ...message, id: randomUUID() });
       } else if (message.kind === 'prompt' && typeof message.text === 'string' && message.text.length <= 32000 &&
                  Object.keys(message).every(key => ['kind', 'text'].includes(key))) outgoing(message);
@@ -237,7 +237,7 @@ if (require.main === module) {
     if (!options.config || (options.prompt && options.control) || (options.control_only && options.prompt)) {
       throw Error('Use --config <private-json> [--prompt <text> | --control <json> [--control-only]]');
     }
-    if (options.control) validateControl(JSON.parse(options.control));
+    if (options.control) validateComputer(JSON.parse(options.control));
     run(options).then(code => { process.exitCode = code; }, () => {
       process.stderr.write('Mobile employee could not start. Check the private binding, container engine and locally built image.\n');
       process.exitCode = 1;
