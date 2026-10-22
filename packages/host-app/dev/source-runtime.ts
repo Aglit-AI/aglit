@@ -1,3 +1,5 @@
+import { startHostSourceServices } from './host-source-services';
+import path from 'node:path';
 import { shellQuote } from '../electron/customer-mac-guest-provisioning';
 import { captureDevelopmentSource, captureDevelopmentNativeResources } from './source-packet.cjs';
 
@@ -11,6 +13,7 @@ process.stdin.on('end',()=>{let incoming;try{
  const owner=JSON.parse(fs.readFileSync(ownerFile,'utf8'));
  if(owner.kind!=='customer-local-guest-owner-v1'||owner.guestUid!==uid||['installationId','hostBinding','vmId','enrollmentRevision'].some(k=>owner[k]!==data.owner[k]))throw Error();
  const manifest=data.manifest;
+ if(typeof data.compiledRuntime!=='string'||!/^packages\/desktop-app\/dist-dev-electron\/host-builds\/[a-f0-9]{64}$/.test(data.compiledRuntime))throw Error('Original host-compiled runtime required');
  if(manifest.kind!=='aglit-local-development-source-v1'||!Array.isArray(manifest.files)||manifest.files.length<1||manifest.files.length>10000||!/^[a-f0-9]{40}$/.test(manifest.baseCommit))throw Error();
  const files=manifest.files.map(row=>{if(typeof row.path!=='string'||row.path.startsWith('/')||row.path.split('/').some(p=>!p||p==='..'||p==='.git'||p==='.env'||p==='node_modules')||
   !Number.isSafeInteger(row.bytes)||row.bytes<0||row.bytes>128*1024**2||!/^[a-f0-9]{64}$/.test(row.sha256))throw Error();return row.path;});
@@ -62,6 +65,7 @@ process.stdin.on('end',async()=>{let phase='source';try{
  if(!/^VirtualMac/.test(cp.execFileSync('/usr/sbin/sysctl',['-n','hw.model'],{encoding:'utf8'}))||owner.kind!=='customer-local-guest-owner-v1'||owner.guestUid!==uid||
    ['installationId','hostBinding','vmId','enrollmentRevision'].some(k=>owner[k]!==data[k])||data.provider!=='codex')throw Error();
  const source=path.join(root,'sources',owner.vmId,'workspace'),manifest=privateJson(path.join(source,'aglit-development-source.json'));
+ if(typeof data.compiledRuntime!=='string'||!/^packages\/desktop-app\/dist-dev-electron\/host-builds\/[a-f0-9]{64}$/.test(data.compiledRuntime))throw Error('Original host-compiled runtime required');
  if(manifest.kind!=='aglit-local-development-source-v1'||!/^[a-f0-9]{40}$/.test(manifest.baseCommit)||!fs.existsSync(path.join(source,'packages/sdk/package.json')))throw Error();
  const runtime=path.join(root,'runtime'),node=path.join(runtime,'node-v25.6.0-darwin-arm64/bin/node'),tools=path.join(runtime,'pnpm-12.6.0'),pnpm=path.join(tools,'pnpm');
  const crypto=require('crypto');
@@ -76,6 +80,7 @@ process.stdin.on('end',async()=>{let phase='source';try{
  if(crypto.createHash('sha256').update(fs.readFileSync(pnpm)).digest('hex')!=='3a4b2674fc12ff655113b32ea58ef25d83fff48fc9bb217789a50de316a822d4')throw Error();
  for(const name of ['user.npmrc','global.npmrc']){const file=path.join(tools,name);if(!fs.existsSync(file))fs.writeFileSync(file,'',{flag:'wx',mode:384});else if(fs.readFileSync(file).length)throw Error();}
  const env={HOME:home,USER:os.userInfo().username,LOGNAME:os.userInfo().username,PATH:path.dirname(node)+':'+tools+':/usr/bin:/bin:/usr/sbin:/sbin',
+  AGLIT_DEV_PREBUILT_ENTRY:path.join(source,data.compiledRuntime,'desktop-app/electron/main.js'),AGLIT_DEV_AUTO_RESTART:'0',
   NODE_ENV:'development',AGLIT_LOCAL_GUEST:'1',CI:'1',CSC_NAME:'-',MCP_MODE:'false',AGLIT_DEV_USER_DATA_PATH:profile,AGLIT_DEV_ELECTRON_USER_DATA_PATH:profile,
   AGLIT_DEV_SERVER_PORT:'49117',AGLIT_DEV_REMOTE_ACCESS_SERVER_PORT:'49118',AGLIT_DEV_REMOTE_CHAT_PORT:'49119',AGLIT_DEV_REMOTE_WEBHOOK_PORT:'49120',AGLIT_DEV_ELECTRON_BRIDGE_PORT:'49121',
   AGLIT_API_SDK_USE_XPC:'0',AGLIT_DISABLE_AUTO_UPDATER:'1',AGLIT_AUTO_INSTALL_UPDATES:'0',
@@ -88,36 +93,20 @@ process.stdin.on('end',async()=>{let phase='source';try{
  const run=(exe,args,cwd)=>{const fd=fs.openSync(log,'a',384);try{const r=cp.spawnSync(exe,args,{cwd,env,stdio:['ignore',fd,fd]});if(r.status!==0)throw Error('Development source command failed')}finally{fs.closeSync(fd)}};
  const packageDir=path.join(source,'packages/desktop-app');
  const loaded=cp.spawnSync('/bin/launchctl',['print','gui/'+uid+'/'+job],{stdio:'ignore'}).status===0;
+ if(loaded){const old=JSON.parse(cp.execFileSync('/usr/bin/plutil',['-convert','json','-o','-',plist],{encoding:'utf8'}));
+  if(old.EnvironmentVariables?.AGLIT_DEV_PREBUILT_ENTRY!==env.AGLIT_DEV_PREBUILT_ENTRY)throw Error('Stop and reopen development before selecting another host-compiled runtime');
+ }
  if(!loaded){
   notify('dependencies');
   run(pnpm,['install','--filter','@aglit-ai/desktop-app...','--frozen-lockfile','--ignore-scripts','--package-import-method=clone'],source);
   run(node,['-e','require(require.resolve("electron/install"))'],packageDir);
-  notify('build');run(pnpm,['run','build:deps:raw'],packageDir);
  }
- // The hidden native WebRTC renderer consumes the same source Vite surface as
- // ordinary local development; an API-only guest cannot publish an RTC answer.
- const rendererJob=job+'.renderer',rendererPlist=path.join(stage,'renderer.plist');
- const vite=path.join(path.dirname(require.resolve('vite/package.json',{paths:[packageDir]})),'bin/vite.js');
- const rendererSpec={Label:rendererJob,ProgramArguments:[node,vite,'--host','127.0.0.1','--port','5174','--strictPort'],WorkingDirectory:packageDir,EnvironmentVariables:env,
-  RunAtLoad:true,KeepAlive:false,ProcessType:'Background',Nice:19,StandardOutPath:path.join(stage,'renderer.stdout'),StandardErrorPath:path.join(stage,'renderer.stderr')};
- if(fs.existsSync(rendererPlist)){
-  const old=JSON.parse(cp.execFileSync('/usr/bin/plutil',['-convert','json','-o','-',rendererPlist],{encoding:'utf8'}));
-  if(canonical(old)!==canonical(rendererSpec))throw Error('Original source renderer launcher preserved');
- }else{
-  const json=rendererPlist+'.json';fs.writeFileSync(json,JSON.stringify(rendererSpec),{flag:'wx',mode:384});
-  cp.execFileSync('/usr/bin/plutil',['-convert','xml1','-o',rendererPlist,json]);fs.chmodSync(rendererPlist,384);fs.unlinkSync(json);
- }
- if(cp.spawnSync('/bin/launchctl',['print','gui/'+uid+'/'+rendererJob],{stdio:'ignore'}).status!==0)
-  cp.execFileSync('/bin/launchctl',['bootstrap','gui/'+uid,rendererPlist]);
+ const rendererJob=job+'.renderer';
+ if(cp.spawnSync('/bin/launchctl',['print','gui/'+uid+'/'+rendererJob],{stdio:'ignore'}).status===0)throw Error('Stop and reopen the development VM before adopting physical-host UI');
  notify('start');
  for(;;){
-  const status=cp.spawnSync('/bin/launchctl',['print','gui/'+uid+'/'+rendererJob],{encoding:'utf8'});
-  if(status.status!==0||/last exit code = [1-9][0-9]*/.test(status.stdout))throw Error('Development source renderer exited');
-  try{
-   const response=await fetch('http://127.0.0.1:5174/?aglitRemoteDesktopHost=1',{signal:AbortSignal.timeout(3000),redirect:'error'});
-   if(response.ok&&response.headers.get('content-type')?.includes('text/html')){
-    const html=await response.text();if(html.length<1048576&&html.includes('/src/main.tsx'))break;
-   }
+  try{const response=await fetch('http://127.0.0.1:5174/?aglitRemoteDesktopHost=1',{signal:AbortSignal.timeout(3000),redirect:'error'});
+   if(response.ok&&(await response.text()).includes('/src/main.tsx'))break;
   }catch{}
   await new Promise(resolve=>setTimeout(resolve,1000));
  }
@@ -131,7 +120,7 @@ process.stdin.on('end',async()=>{let phase='source';try{
  if(!loaded){
   const spec={Label:job,ProgramArguments:[node,path.join(packageDir,'scripts/run-dev-electron.js')],WorkingDirectory:packageDir,EnvironmentVariables:env,
    RunAtLoad:true,KeepAlive:false,ProcessType:'Background',Nice:19,StandardOutPath:path.join(stage,'runtime.stdout'),StandardErrorPath:path.join(stage,'runtime.stderr')};
-  if(fs.existsSync(plist)){const old=JSON.parse(cp.execFileSync('/usr/bin/plutil',['-convert','json','-o','-',plist],{encoding:'utf8'}));if(canonical(old)!==canonical(spec)){const corrected={...old,EnvironmentVariables:{...old.EnvironmentVariables,MCP_MODE:'false'}};if(old.EnvironmentVariables?.MCP_MODE!=='true'||canonical(corrected)!==canonical(spec))throw Error('Original source launcher preserved');const update=plist+'.'+crypto.randomUUID()+'.json';fs.writeFileSync(update,JSON.stringify(spec),{flag:'wx',mode:384});const next=update+'.plist';cp.execFileSync('/usr/bin/plutil',['-convert','xml1','-o',next,update]);fs.chmodSync(next,384);fs.renameSync(next,plist);fs.unlinkSync(update)}}
+  if(fs.existsSync(plist)){const old=JSON.parse(cp.execFileSync('/usr/bin/plutil',['-convert','json','-o','-',plist],{encoding:'utf8'}));if(canonical(old)!==canonical(spec)){const corrected={...old,EnvironmentVariables:{...old.EnvironmentVariables,MCP_MODE:'false',AGLIT_DEV_PREBUILT_ENTRY:env.AGLIT_DEV_PREBUILT_ENTRY,AGLIT_DEV_AUTO_RESTART:'0'}};if(loaded||canonical(corrected)!==canonical(spec))throw Error('Original source launcher preserved');const update=plist+'.'+crypto.randomUUID()+'.json';fs.writeFileSync(update,JSON.stringify(spec),{flag:'wx',mode:384});const next=update+'.plist';cp.execFileSync('/usr/bin/plutil',['-convert','xml1','-o',next,update]);fs.chmodSync(next,384);fs.renameSync(next,plist);fs.unlinkSync(update)}}
   else{const json=plist+'.json';fs.writeFileSync(json,JSON.stringify(spec),{flag:'wx',mode:384});cp.execFileSync('/usr/bin/plutil',['-convert','xml1','-o',plist,json]);fs.chmodSync(plist,384);fs.unlinkSync(json)}
   cp.execFileSync('/bin/launchctl',['bootstrap','gui/'+uid,plist]);
  }
@@ -147,15 +136,20 @@ process.stdin.on('end',async()=>{let phase='source';try{
 
 export async function startDevelopmentSourceRuntime(deps: {
   rpc(command: string, input?: Buffer): Promise<string>; node: string;
+  ssh: readonly string[]; destination:string; signal:AbortSignal; assertLive():Promise<void>;
   owner: { installationId: string; hostBinding: string }; vmId: string; revision: string; accountId: string; model: string;
 }) {
-  const packet=captureDevelopmentSource();
+  const packet=await captureDevelopmentSource();
   const nativeResources=await captureDevelopmentNativeResources();
   if(await deps.rpc(deps.node+' -e '+shellQuote(stageSource),Buffer.from(JSON.stringify({
     ...packet,nativeResources,owner:{...deps.owner,vmId:deps.vmId,enrollmentRevision:deps.revision},
   })))!=='staged')throw Error('Development guest source preparation failed');
+  const services=await startHostSourceServices({root:path.resolve(__dirname,'../../..'),ssh:deps.ssh,destination:deps.destination,signal:deps.signal,assertLive:deps.assertLive});
+  try {
   const result=JSON.parse(await deps.rpc(deps.node+' -e '+shellQuote(startSource),Buffer.from(JSON.stringify({
-    ...deps.owner,vmId:deps.vmId,enrollmentRevision:deps.revision,accountId:deps.accountId,provider:'codex',model:deps.model,
+    ...deps.owner,vmId:deps.vmId,enrollmentRevision:deps.revision,accountId:deps.accountId,provider:'codex',model:deps.model,compiledRuntime:packet.compiledRuntime,
   }))));
   if(result.state!=='ready'||result.vmId!==deps.vmId||!/^[a-f0-9]{40}$/.test(result.source))throw Error('Actual development guest runtime unavailable');
+  return services;
+  }catch(error){await services.close();throw error;}
 }
