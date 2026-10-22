@@ -129,6 +129,12 @@ if os.environ.get("AGLIT_CHROME_NATIVE_CODEX_ONLY") == "1":
             temporary.write(plistlib.dumps(payload, sort_keys=True))
             temporary.flush()
             verify_policy_path(policy_path)
+            current = {}
+            if os.path.exists(policy_path):
+                with open(policy_path, "rb") as handle:
+                    current = plistlib.load(handle)
+            if current != before:
+                raise RuntimeError("Concurrent managed Chrome policy change is preserved")
             subprocess.run(["sudo", "-n", "install", "-d", "-m", "755", os.path.dirname(policy_path)], check=True)
             subprocess.run(["sudo", "-n", "install", "-o", "root", "-g", "wheel", "-m", "644",
                             temporary.name, policy_path], check=True)
@@ -141,9 +147,15 @@ if os.environ.get("AGLIT_CHROME_NATIVE_CODEX_ONLY") == "1":
         for key in ("ExtensionInstallForcelist", "ExtensionSettings"):
             expected_setting = {"state": "always", "value": payload[key]}
             if domain.get(key) != expected_setting:
+                concurrent = subprocess.run(["/usr/bin/dscl", ".", "-mcxexport", user_record, "com.google.Chrome"],
+                                            capture_output=True, check=True)
+                observed = plistlib.loads(concurrent.stdout) if concurrent.stdout.strip() else {}
+                if observed.get("com.google.Chrome", {}) != domain:
+                    raise RuntimeError("Concurrent native Chrome management change is preserved")
                 subprocess.run(["sudo", "-n", "/usr/bin/dscl", ".", "-mcxset", user_record,
                                 "com.google.Chrome", key, "always", plistlib.dumps(payload[key]).decode()],
                                capture_output=True, check=True)
+                domain = {**domain, key: expected_setting}
                 changed = True
         reread = subprocess.run(["/usr/bin/dscl", ".", "-mcxexport", user_record, "com.google.Chrome"],
                                 capture_output=True, check=True)
