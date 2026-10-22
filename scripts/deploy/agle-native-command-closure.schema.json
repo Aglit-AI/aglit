@@ -19,7 +19,7 @@
     "originalArchiveSha256": {"type": "string", "pattern": "^[a-f0-9]{64}$"},
     "configSha256": {"type": "string", "pattern": "^[a-f0-9]{64}$"},
     "guestCensusSha256": {"type": "string", "pattern": "^[a-f0-9]{64}$"},
-    "guestBootSeconds": {"enum": [1792654511, 1792657421]},
+    "guestBootSeconds": {"enum": [1792654511, 1792668933]},
     "hostMonitorCensusSha256": {"type": "string", "pattern": "^[a-f0-9]{64}$"},
     "inspectedAt": {"type": "string", "format": "date-time"},
     "toolSourceSha256": {"type": "string", "pattern": "^[a-f0-9]{64}$"}
