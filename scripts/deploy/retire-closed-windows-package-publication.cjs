@@ -24,7 +24,9 @@ function admitRecord(r,id){
  keys(r.owner,['pid','parentPid','uid','birth']);need(Number.isSafeInteger(r.owner.pid)&&r.owner.pid>1&&Number.isSafeInteger(r.owner.parentPid)&&r.owner.parentPid>1&&r.owner.uid===null&&r.owner.birth===null);
  for(const file of [r.sourceRoot,r.workspace,r.output,r.originalDirectory])canonical(file);
  need(r.workspace===path.join(r.sourceRoot,'release','github-stage-'+id)&&r.output===path.join(r.workspace,'artifacts')&&r.output!==r.originalDirectory);
- need(path.basename(r.originalDirectory)==='artifacts'&&path.dirname(path.dirname(r.originalDirectory))===path.join(r.sourceRoot,'release')&&/^github-build-[a-f0-9-]{36}$/.test(path.basename(path.dirname(r.originalDirectory))));
+ // The original producer permits a separate original build and tooling root.
+ // This path is read-only; only the exact stage under sourceRoot is disposed.
+ need(path.basename(r.originalDirectory)==='artifacts'&&path.basename(path.dirname(path.dirname(r.originalDirectory)))==='release'&&/^github-build-[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/.test(path.basename(path.dirname(r.originalDirectory))));
  const identity=v=>Array.isArray(v)&&v.length===6&&v.every(x=>typeof x==='string'&&/^-?[0-9]{1,30}$/.test(x));
  need(identity(r.sourceIdentity));for(const key of ['workspaceIdentity','outputIdentity'])if(Object.hasOwn(r,key))need(identity(r[key]));
  const names=assetNames(r.releaseVersion,'win',r.packageName);
@@ -81,8 +83,9 @@ async function retire(options){
  const configSnapshot=files.read(options.configPath);need(configSnapshot?.sha256===options.configSha256);const config=JSON.parse(configSnapshot.bytes);
  need(config.stateDirectory===path.join(path.dirname(options.configPath),'state')&&Array.isArray(config.targets)&&config.targets.length>=1&&config.targets.length<=6);files.directory(config.stateDirectory,true);
  const lock=path.join(config.stateDirectory,'runner-lock.sqlite'),s=fs.lstatSync(lock);need(s.isFile()&&!s.isSymbolicLink()&&s.nlink===1&&s.size===0&&fs.realpathSync(lock)===lock,'windows-closed-copy-original-queue-required');
+ const queueStamp=value=>[value.dev,value.ino,value.birthtimeMs,value.mode,value.nlink,value.size].join(':');const queueBefore=queueStamp(s);
  const {DatabaseSync}=require('node:sqlite');const db=new DatabaseSync(lock);let acquired=false;
- try{db.exec('PRAGMA busy_timeout=0; BEGIN EXCLUSIVE');acquired=true;files.unchanged(options.configPath,configSnapshot);const result=await perform(options.stageId,options.operationSha256,options.apply,false,options.expectedHost);files.unchanged(options.configPath,configSnapshot);return {...result,originalQueueExclusive:true};}
+ try{db.exec('PRAGMA busy_timeout=0; BEGIN EXCLUSIVE');acquired=true;need(queueStamp(fs.lstatSync(lock))===queueBefore,'windows-closed-copy-original-queue-changed');files.unchanged(options.configPath,configSnapshot);const result=await perform(options.stageId,options.operationSha256,options.apply,false,options.expectedHost);need(queueStamp(fs.lstatSync(lock))===queueBefore,'windows-closed-copy-original-queue-changed');files.unchanged(options.configPath,configSnapshot);return {...result,originalQueueExclusive:true};}
  finally{if(acquired)db.exec('ROLLBACK');db.close();}
 }
 async function fresh(token,record,expectedOperation){const expectedHost=require('./package-publication-windows-retirement.cjs').consumeFailure(token,record,expectedOperation);return perform(record.id,expectedOperation.sha256,true,true,expectedHost);}

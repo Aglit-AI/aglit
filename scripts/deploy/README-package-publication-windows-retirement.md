@@ -77,7 +77,8 @@ entry acquires that config's real SQLite exclusive queue lease and the global
 stage admission mutex before reading the selected operation. A busy lease denies
 the operation. Host/SID inputs constrain the actual native identity and grant no
 access. Every original build asset is retained and fully compared with its
-copied payload. Existing captured native identities remain binding; missing old
+copied payload. A separately recorded original build root is supported without
+changing the stage deletion root. Existing captured native identities remain binding; missing old
 process birth evidence never becomes a historical closure claim.
 
 The separate policy accepts only complete three-file unsealed or five-file
