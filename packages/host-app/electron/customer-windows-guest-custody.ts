@@ -192,9 +192,15 @@ export class CustomerWindowsGuestCustody {
       if (process.env[name]) env[name] = process.env[name];
     env.PATH = path.win32.dirname(executable) + ';' + path.win32.join(process.env.SystemRoot!, 'System32');
     env.VBOX_USER_HOME = path.win32.join(this.root, 'engine');
+    signal?.throwIfAborted();
     return new Promise((resolve, reject) => {
-      const child=execFile(executable, args, { timeout: timeout ?? undefined, maxBuffer: 65536, windowsHide: true, env, signal }, (error, stdout) => error
-        ? reject(new Error('Mini computer operation failed; existing machines preserved')) : resolve(String(stdout).trim()));
+      let failed=false,output='';
+      const child=execFile(executable, args, { timeout: timeout ?? undefined, maxBuffer: 65536, windowsHide: true, env, signal }, (error, stdout) => {
+        failed ||= Boolean(error);output=String(stdout).trim();
+      });
+      child.once('error',()=>{failed=true;});
+      // AbortError may precede process exit; join close before another native operation starts.
+      child.once('close',code=>{if(failed||code!==0||signal?.aborted)reject(new Error('Mini computer operation failed; existing machines preserved'));else resolve(output);});
       child.stdin?.on('error',()=>{});child.stdin?.end(input);
     });
   }

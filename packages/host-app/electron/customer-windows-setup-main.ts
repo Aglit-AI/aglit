@@ -36,6 +36,7 @@ export function mountCustomerWindowsFirstPartySetup(deps: {
   let validationVmId: string | undefined;
   let validationEpoch = 0;
   let signIn:AbortController|undefined,activation:AbortController|undefined;
+  let signInClosed:Promise<void>|undefined,activationClosed:Promise<void>|undefined;
   const assertRuntime = () => {
     if (closed || process.platform !== 'win32' || !isCustomerHostRuntime()) throw new Error('Installed Windows customer setup required');
   };
@@ -200,12 +201,13 @@ export function mountCustomerWindowsFirstPartySetup(deps: {
     if(fields.action==='connect-provider'){
       if(signIn)throw Error('Codex sign-in already pending');
       const controller=new AbortController();signIn=controller;
+      let resolveClosed!:()=>void;signInClosed=new Promise<void>(resolve=>{resolveClosed=resolve;});
       const abort=()=>controller.abort();window.webContents.once('destroyed',abort);
       try{
         const connection=await setup.getConnection(),id=connection.enrollment.guestHardwareId;
         await accounts.signInCodex(id,controller.signal,async()=>{assertWindow();await setup.assertEnrolledVm(id);});
         detectedAccounts=await setup.detectAccounts();assertWindow();return{success:true};
-      }finally{window.webContents.removeListener('destroyed',abort);if(signIn===controller)signIn=undefined;}
+      }finally{window.webContents.removeListener('destroyed',abort);if(signIn===controller){signIn=undefined;signInClosed=undefined;}resolveClosed();}
     }
     if (fields.action === 'detect-accounts') { detectedAccounts = await setup.detectAccounts(); assertWindow(); return { success: true }; }
     if (fields.action === 'open-devices') return openCustomerDeviceConsole(assertWindow);
@@ -218,8 +220,10 @@ export function mountCustomerWindowsFirstPartySetup(deps: {
     if (fields.action === 'activate-vm') {
       await choices.readReady();
       validationEpoch++; nativeValidation = undefined; validationVmId = undefined;
+      const window=assertWindow();
       const controller=new AbortController(),abort=()=>{controller.abort();setup.cancel();};activation=controller;
-      const window=assertWindow();window.webContents.once('destroyed',abort);
+      let resolveClosed!:()=>void;activationClosed=new Promise<void>(resolve=>{resolveClosed=resolve;});
+      window.webContents.once('destroyed',abort);
       let result:Awaited<ReturnType<typeof setup.activateVm>>;
       try{
         const connection=await setup.getConnection(),computerId=connection.enrollment.guestHardwareId;
@@ -229,13 +233,14 @@ export function mountCustomerWindowsFirstPartySetup(deps: {
           signInCodex:async(id,signal)=>{await assertComputer(id);await accounts.signInCodex(id,signal,()=>assertComputer(id));detectedAccounts=await setup.detectAccounts();},
           bootstrapComputer:async id=>{await assertComputer(id);return setup.activateVm();},
         },computerId,controller.signal);
-      }finally{window.webContents.removeListener('destroyed',abort);if(activation===controller)activation=undefined;}
-      const state=await setup.getState();assertWindow();
-      if(deps.onGuestReady&&['installed','ready'].includes(state.vm.configuration?.state??''))await deps.onGuestReady(await(await setup.getConnection()).openProductUi());
-      return result;
+        const state=await setup.getState();assertWindow();controller.signal.throwIfAborted();
+        if(deps.onGuestReady&&['installed','ready'].includes(state.vm.configuration?.state??''))await deps.onGuestReady(await(await setup.getConnection()).openProductUi());
+        return result;
+      }finally{window.webContents.removeListener('destroyed',abort);if(activation===controller){activation=undefined;activationClosed=undefined;}resolveClosed();}
     }
     if (fields.action === 'stop-vm') {
-      signIn?.abort();activation?.abort();await setup.cancelAndWait();
+      const continuations=[signInClosed,activationClosed];
+      signIn?.abort();activation?.abort();await setup.cancelAndWait();await Promise.all(continuations);
       validationEpoch++; nativeValidation = undefined; validationVmId = undefined;
       const state = await setup.getState();
       if (state.vm.state === 'enrolled' && ['installed', 'ready'].includes(state.vm.configuration?.state ?? ''))
