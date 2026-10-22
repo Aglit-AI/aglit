@@ -24,7 +24,7 @@ Use this skill for Windows managed-device work. Dedicated company Windows hosts/
 
 Pipeline standard archive Build requires a native Windows x64 runner. Its default
 path requests signing with `--sign` and `AGLIT_FORCE_WIN_SIGN=1`, using the builder's
-existing GCP KMS certificate configuration or local certificate-store identity.
+existing local certificate-store identity.
 Native admission must accept the resulting Authenticode signature before retaining
 the release. Missing signing credentials remain a build/admission blocker. Only an
 explicitly authorized runner policy `allowUnsignedWindows: true` selects the
