@@ -763,6 +763,10 @@ for path in (root, directory):
     info = path.lstat()
     if not stat.S_ISDIR(info.st_mode) or info.st_uid != 0 or info.st_mode & 0o022:
         raise RuntimeError('Unsafe managed native consent directory: ' + str(path))
+    # A private SSH umask can turn the requested 0755 into 0700. The runtime
+    # needs traversal to this public, root-owned helper; retain existing read
+    # restrictions and never grant group/other write access.
+    os.chmod(path, stat.S_IMODE(info.st_mode) | 0o111)
 target = directory / 'native-capture-consent.py'
 if target.exists() or target.is_symlink():
     info = target.lstat()
