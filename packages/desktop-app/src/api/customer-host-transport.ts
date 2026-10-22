@@ -1,4 +1,4 @@
-import {matchRoute,RUNTIME_API_ROUTE_DEFS} from '@aglit-ai/types';
+import {matchRoute,RUNTIME_API_ROUTE_DEFS,privateAssetRequest} from '@aglit-ai/types';
 import type {CustomerHostChatReadScope,CustomerHostChatReadReceipt} from '../../../host-setup-shared/src/contracts/customer-host-sdk';
 
 import type {CustomerHostRequest as NativeRequest,CustomerHostResponse as NativeResponse,CustomerHostStreamEvent as StreamEvent,CustomerHostVoiceQuery,CustomerHostVoiceEvent,CustomerHostVoiceFrame,CustomerHostConnectionState} from '../../../host-setup-shared/src/contracts/customer-host-sdk';
@@ -47,9 +47,12 @@ export async function readCustomerHostConnectionState():Promise<CustomerHostConn
 export async function enterCustomerHostGuestView():Promise<boolean>{return await readCustomerHostConnectionState()==='ready';}
 export function leaveCustomerHostGuestView(){setLocalView(false);}
 function operation(method:string,path:string,body:unknown):NativeRequest {
+ ({method,path,body}=privateAssetRequest(method.toUpperCase(),path,body));
  const target=new URL(path,'http://native-guest.invalid');
  if(!path.startsWith('/')||target.origin!=='http://native-guest.invalid'||target.hash||path.length>32768)throw Error('Scoped native runtime operation required');
- const pathname=target.pathname.startsWith('/api/')?target.pathname.slice(4):target.pathname;
+ // Shared media resolves references against the remote shell's API prefix. Native
+ // requests still dispatch the canonical schema operation through the original guest.
+ const pathname=target.pathname.replace(/^\/(?:remote-access\/)?api\//,'/');
  const matched=matchRoute(method.toUpperCase(),pathname);
  if(!matched||!(RUNTIME_API_ROUTE_DEFS[matched.operationId].localSdkAlternative===true||RUNTIME_API_ROUTE_DEFS[matched.operationId].security.includes('localSdk')))throw Error('Native SDK operation unavailable');
  // The employee selector uses a presentation-only ID for this original guest.
