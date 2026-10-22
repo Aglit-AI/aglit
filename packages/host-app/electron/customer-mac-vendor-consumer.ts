@@ -395,7 +395,7 @@ export class CustomerMacVendorConsumer {
             if(image.status!==0||birth.status!==0||image.stdout.toString('utf8').trim()!==record.tart||birth.stdout.toString('ascii').trim()!==occurrence.birth)throw Error('Original suspension process occurrence changed');
             await new Promise(resolve=>setTimeout(resolve,250));continue;
           }
-          const held=await this.command('/usr/sbin/lsof',['-t','--',path.join(this.vmDirectory(record),'disk.img'),path.join(this.vmDirectory(record),'config.json')],undefined,{allowFailure:true});
+          const held=await this.command('/usr/sbin/lsof',['-t','--',path.join(this.vmDirectory(record),'disk.img'),path.join(this.vmDirectory(record),'config.json'),path.join(this.vmDirectory(record),'nvram.bin'),path.join(this.vmDirectory(record),'state.vzvmsave')],undefined,{allowFailure:true});
           if(held.status===1&&!held.stdout.length)break;
           if(held.status!==0)throw Error('Mini computer disk ownership is unavailable');
         }
