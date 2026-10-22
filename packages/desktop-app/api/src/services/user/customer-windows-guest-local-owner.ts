@@ -8,8 +8,8 @@ const uuid=/^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}
 const nativeOwnerScript=String.raw`
 $ErrorActionPreference='Stop'
 $sid=[Security.Principal.WindowsIdentity]::GetCurrent().User.Value
-$home=[Environment]::GetFolderPath('LocalApplicationData')
-$parent=Join-Path $home 'Aglit Customer Guest'
+$guestLocalAppData=[Environment]::GetFolderPath('LocalApplicationData')
+$parent=Join-Path $guestLocalAppData 'Aglit Customer Guest'
 $profile=Join-Path $parent 'profile'
 $file=Join-Path $profile 'native-local-owner.json'
 if(!(Test-Path -LiteralPath $file)){[Console]::Write('null');exit 0}
