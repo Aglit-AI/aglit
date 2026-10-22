@@ -4,7 +4,7 @@ import { RuntimeApiEndpoint } from '@aglit-ai/types';
 import { getRuntimeAPI } from '../../api/runtime-api';
 
 type Inventory = { devices: RegisteredDeviceDescriptor[]; available: RegisteredDeviceDescriptor[] };
-const buttonClass = 'rounded-xl border border-slate-700 px-3 py-2 text-xs text-slate-200 disabled:opacity-50';
+const buttonClass = 'rounded-xl border border-neutral-200 bg-white px-3 py-2 text-xs text-neutral-800 disabled:opacity-50';
 
 export function AgentDevicesSettings({ agentId }: { agentId: string }) {
   const [inventory, setInventory] = useState<Inventory>();
@@ -37,21 +37,21 @@ export function AgentDevicesSettings({ agentId }: { agentId: string }) {
       setError(failure instanceof Error ? failure.message : 'Unable to attach this phone.');
     } finally { setBusy(false); }
   };
-  return <div className="space-y-5 text-xs text-slate-200">
+  return <div className="space-y-4 rounded-2xl border border-neutral-200 bg-white p-4 text-xs text-neutral-800 sm:p-5">
     <div>
-      <h3 className="font-semibold text-slate-100">Devices</h3>
-      <p className="mt-2 text-slate-400">Add a phone connected to this employee’s computer. The employee keeps its existing mini computer and accounts.</p>
+      <h3 className="font-semibold text-neutral-950">Phones</h3>
+      <p className="mt-2 text-neutral-500">Add an iPhone connected to this employee’s computer.</p>
     </div>
-    {error && <p role="alert" className="text-amber-300">{error}</p>}
-    {inventory && <ul className="divide-y divide-slate-800 rounded-xl border border-slate-800 px-3">
-      {inventory.devices.map(device => <li key={device.deviceId} className="flex items-center justify-between gap-3 py-3">
-        <span>{device.displayName}</span><span className="text-slate-400">{device.kind === 'laptop' ? 'Primary computer' : device.availability === 'online' ? 'Connected' : device.availability === 'offline' ? 'Disconnected' : 'Attached'}</span>
+    {error && <p role="alert" className="text-amber-800">{error}</p>}
+    {inventory?.devices.some(device => device.kind === 'phone') && <ul className="divide-y divide-neutral-100 rounded-xl border border-neutral-200 px-3">
+      {inventory.devices.filter(device => device.kind === 'phone').map(device => <li key={device.deviceId} className="flex items-center justify-between gap-3 py-3">
+        <span>{device.displayName}</span><span className="text-neutral-500">{device.availability === 'online' ? 'Connected' : device.availability === 'offline' ? 'Disconnected' : 'Attached'}</span>
       </li>)}
     </ul>}
     <div className="space-y-3">
-      <label className="block text-slate-300">Connected iPhone
+      <label className="block text-neutral-600">Connected iPhone
         <select value={selected} onChange={event => setSelected(event.target.value)} disabled={busy || !inventory?.available.length}
-          className="mt-2 block w-full rounded-xl border border-slate-700 bg-slate-950 px-3 py-2">
+          className="mt-2 block w-full rounded-xl border border-neutral-200 bg-white px-3 py-2 text-neutral-900">
           {!inventory?.available.length && <option value="">{busy ? 'Finding connected phones…' : 'No unattached iPhone connected'}</option>}
           {inventory?.available.map(device => <option key={device.deviceId} value={device.deviceId}>{device.displayName}</option>)}
         </select>

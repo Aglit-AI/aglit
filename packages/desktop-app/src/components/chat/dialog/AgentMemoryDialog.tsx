@@ -34,6 +34,7 @@ import { useRemoteWorkspaceSelection } from '../../../hooks/useRemoteWorkspaceSe
 import { useRemoteBootstrapStore } from '../../../stores/remoteBootstrapStore';
 import { Dialog } from '../../Dialog';
 import { TeamAccessSettings } from '../../settings/TeamAccessSettings';
+import { AgentDevicesSettings } from '../../settings/AgentDevicesSettings';
 import type { RemoteHeaderDeviceOption } from '../../aglit/RemoteDeviceSelector';
 import { SessionSecurityTab } from './SessionSecurityTab';
 import { useSessionProfiles } from './useSessionProfiles';
@@ -2138,6 +2139,7 @@ const AgentMemoryDialogContent = memo(function AgentMemoryDialogContent({
           Open Agent Settings from the device dropdown to see this agent&apos;s assigned equipment.
         </div>
       )}
+      <AgentDevicesSettings key={agentId} agentId={agentId} />
     </div>
   );
 

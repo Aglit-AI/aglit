@@ -36,7 +36,6 @@ import { requireTouchId, shouldRequireTouchId } from '../../utils/touchId';
 import { useRemoteWorkspaceSelection } from '../../hooks/useRemoteWorkspaceSelection';
 import { useRemoteBootstrapStore } from '../../stores/remoteBootstrapStore';
 import { AgentAnywhereAccessSettings } from '../settings/AgentAnywhereAccessSettings';
-import { AgentDevicesSettings } from '../settings/AgentDevicesSettings';
 import { TeamAccessSettings } from '../settings/TeamAccessSettings';
 import { Dialog } from '../Dialog';
 import { AgentMemoryDialog } from '../chat/dialog/AgentMemoryDialog';
@@ -49,7 +48,7 @@ import {
 
 export type HomeAgentSettingsDialogKey = 'details' | 'security' | 'intelligence' | null;
 
-type HomeAgentDetailsItemKey = 'name' | 'description' | 'instructions' | 'startDirectory' | 'devices';
+type HomeAgentDetailsItemKey = 'name' | 'description' | 'instructions' | 'startDirectory';
 type HomeAgentSecurityItemKey = 'websites' | 'folders' | 'terminal' | 'apps' | 'people';
 type HomeAgentIntelligenceItemKey = 'models' | 'voice' | 'memories' | 'instructions' | 'risk';
 
@@ -132,7 +131,6 @@ const primaryButtonClassName =
   'inline-flex items-center justify-center gap-2 rounded-xl border border-sky-300/30 bg-gradient-to-r from-sky-400 via-blue-400 to-cyan-300 px-3 py-2 text-[12px] font-semibold text-slate-950 shadow-[0_16px_30px_-20px_rgba(125,211,252,0.85)] transition hover:from-sky-300 hover:via-blue-300 hover:to-cyan-200 disabled:cursor-not-allowed disabled:opacity-50';
 
 const detailsItems: SettingsSectionShellItem[] = [
-  { id: 'devices', label: 'Devices', description: 'Attach a connected phone.', Icon: Monitor },
   {
     id: 'name',
     label: 'Name',
@@ -1039,7 +1037,6 @@ export function HomeAgentSettingsDialogs({
     />
   );
   const detailsContent = (() => {
-    if (activeDetailsItem === 'devices') return <AgentDevicesSettings key={agent.id} agentId={agent.id} />;
     if (activeDetailsItem === 'name') {
       return (
         <div className="space-y-5">
@@ -1526,7 +1523,7 @@ export function HomeAgentSettingsDialogs({
           items={detailsItems}
           onItemSelect={itemId => setActiveDetailsItem(itemId as HomeAgentDetailsItemKey)}
           onClose={onClose}
-          footer={activeDetailsItem === 'devices' ? <HomeDialogActions onClose={onClose} /> : detailsFooter}
+          footer={detailsFooter}
         >
           {detailsContent}
         </SettingsSectionShell>
