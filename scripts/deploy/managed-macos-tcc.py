@@ -687,6 +687,174 @@ def dismiss_stale_permission_dialogs(ignore_pids=None, settle_seconds=2.0, term_
     }
 
 
+def resolve_customer_native_prompts(names, probe_only=False):
+    """Use existing AX consent to resolve only enrolled native startup prompts."""
+    import ctypes
+    if os.getuid() != 501 or not run(['/usr/sbin/sysctl', '-n', 'hw.model']).stdout.strip().startswith('VirtualMac'):
+        raise RuntimeError('Original customer desktop VM required')
+    owner_file = Path.home() / 'Library/Application Support/Aglit Customer Guest/profile/native-local-owner.json'
+    info = owner_file.lstat()
+    if (not stat.S_ISREG(info.st_mode) or info.st_uid != 501 or info.st_mode & 0o077 or
+            info.st_nlink != 1 or not 0 < info.st_size <= 4096 or owner_file.resolve() != owner_file):
+        raise RuntimeError('Private customer prompt enrollment required')
+    owner_bytes = owner_file.read_bytes()
+    def validate_admission():
+        checked_owner, checked_bytes, app, capture_requirement = customer_guest_capture_scope()
+        if checked_owner != owner_file or checked_bytes != owner_bytes:
+            raise RuntimeError('Customer prompt enrollment changed')
+        verify_permissions(Path.home() / 'Library/Application Support/com.apple.TCC/TCC.db',
+                           [('kTCCServiceScreenCapture', HELPER_BUNDLE_ID, capture_requirement)])
+        if app.is_dir():
+            run(['/usr/bin/codesign', '--verify', '--deep', '--strict', '-R',
+                 '=identifier "ai.aglit.desktop" and anchor apple generic and certificate leaf[subject.OU] = "8DVJD3J343"', str(app)], timeout=None)
+            node = app / 'Contents/Resources/app.asar.unpacked/dist-electron/runtime/node'
+            if node.resolve() != node or node.stat().st_uid != 501 or node.stat().st_mode & 0o022:
+                raise RuntimeError('Original installed customer launcher required')
+            run(['/usr/bin/codesign', '--verify', '--strict', '-R',
+                 '=anchor apple generic and certificate leaf[subject.OU] = "8DVJD3J343"', str(node)])
+        else:
+            node, _ = customer_development_launcher()
+        customer_bootstrap_launcher_ancestor(node)
+        if 'Codex Computer Use' in names:
+            verify_native_capture_consent_identity(Path.home() / 'Library/Application Support/com.apple.TCC/TCC.db')
+    admitted = False
+    core = ctypes.CDLL('/System/Library/Frameworks/CoreFoundation.framework/CoreFoundation')
+    ax = ctypes.CDLL('/System/Library/Frameworks/ApplicationServices.framework/ApplicationServices')
+    ax.AXIsProcessTrusted.restype = ctypes.c_bool
+    if not ax.AXIsProcessTrusted():
+        raise RuntimeError('Existing customer native Accessibility consent required')
+    core.CFStringCreateWithCString.argtypes = [ctypes.c_void_p, ctypes.c_char_p, ctypes.c_uint32]
+    core.CFStringCreateWithCString.restype = ctypes.c_void_p
+    core.CFRelease.argtypes = [ctypes.c_void_p]
+    core.CFRetain.argtypes = [ctypes.c_void_p]; core.CFRetain.restype = ctypes.c_void_p
+    core.CFGetTypeID.argtypes = [ctypes.c_void_p]; core.CFGetTypeID.restype = ctypes.c_ulong
+    core.CFStringGetTypeID.restype = ctypes.c_ulong; core.CFArrayGetTypeID.restype = ctypes.c_ulong
+    core.CFStringGetCString.argtypes = [ctypes.c_void_p, ctypes.c_void_p, ctypes.c_long, ctypes.c_uint32]
+    core.CFStringGetCString.restype = ctypes.c_bool
+    core.CFArrayGetCount.argtypes = [ctypes.c_void_p]; core.CFArrayGetCount.restype = ctypes.c_long
+    core.CFArrayGetValueAtIndex.argtypes = [ctypes.c_void_p, ctypes.c_long]
+    core.CFArrayGetValueAtIndex.restype = ctypes.c_void_p
+    ax.AXUIElementCreateApplication.argtypes = [ctypes.c_int32]; ax.AXUIElementCreateApplication.restype = ctypes.c_void_p
+    ax.AXUIElementCopyAttributeValue.argtypes = [ctypes.c_void_p, ctypes.c_void_p, ctypes.POINTER(ctypes.c_void_p)]
+    ax.AXUIElementCopyAttributeValue.restype = ctypes.c_int32
+    ax.AXUIElementCopyActionNames.argtypes = [ctypes.c_void_p, ctypes.POINTER(ctypes.c_void_p)]
+    ax.AXUIElementCopyActionNames.restype = ctypes.c_int32
+    ax.AXUIElementPerformAction.argtypes = [ctypes.c_void_p, ctypes.c_void_p]; ax.AXUIElementPerformAction.restype = ctypes.c_int32
+    ax.AXUIElementSetMessagingTimeout.argtypes = [ctypes.c_void_p, ctypes.c_float]
+    attributes = {name: core.CFStringCreateWithCString(None, name.encode(), 0x08000100)
+                  for name in ('AXRole', 'AXSubrole', 'AXTitle', 'AXDescription', 'AXValue', 'AXChildren', 'AXWindows')}
+    def copy(element, name):
+        value = ctypes.c_void_p()
+        return value.value if ax.AXUIElementCopyAttributeValue(element, attributes[name], ctypes.byref(value)) == 0 else None
+    def string(value):
+        buffer = ctypes.create_string_buffer(1024)
+        return (buffer.value.decode() if core.CFGetTypeID(value) == core.CFStringGetTypeID() and
+                core.CFStringGetCString(value, buffer, len(buffer), 0x08000100) else '')
+    def text(element, name):
+        if name == 'AXValue' and text(element, 'AXSubrole') == 'AXSecureTextField':
+            return ''
+        value = copy(element, name)
+        if not value:
+            return ''
+        try:
+            return string(value)
+        finally:
+            core.CFRelease(value)
+    capture_prompts = {f'“{name}” is requesting to bypass the system private window picker and directly access your screen and audio.' for name in names}
+    network_prompt = 'Allow “node” to find devices on local networks?'
+    center = Path('/System/Library/CoreServices/UserNotificationCenter.app')
+    allowed = 0
+    try:
+        for _ in range(16):
+            observed = subprocess.run(['/usr/bin/pgrep', '-u', '501', '-x', 'UserNotificationCenter'], capture_output=True, text=True)
+            if observed.returncode == 1:
+                break
+            if observed.returncode or len(observed.stdout.split()) != 1:
+                raise RuntimeError('Original customer notification process required')
+            pid = int(observed.stdout.strip())
+            native = ctypes.CDLL('/usr/lib/libproc.dylib')
+            native.proc_pidpath.argtypes = [ctypes.c_int32, ctypes.c_void_p, ctypes.c_uint32]; native.proc_pidpath.restype = ctypes.c_int32
+            image = ctypes.create_string_buffer(4096)
+            if native.proc_pidpath(pid, image, len(image)) <= 0 or os.fsdecode(image.value) != str(center / 'Contents/MacOS/UserNotificationCenter'):
+                raise RuntimeError('Original Apple notification image required')
+            run(['/usr/bin/codesign', '--verify', '--strict', '-R', '=identifier "com.apple.UserNotificationCenter" and anchor apple', str(center)])
+            application = ax.AXUIElementCreateApplication(pid)
+            if not application:
+                raise RuntimeError('Native customer notification unavailable')
+            ax.AXUIElementSetMessagingTimeout(application, 1.0)
+            windows = copy(application, 'AXWindows')
+            matches = []
+            held = []
+            try:
+                if windows and core.CFGetTypeID(windows) == core.CFArrayGetTypeID():
+                    for index in range(min(8, core.CFArrayGetCount(windows))):
+                        window = core.CFArrayGetValueAtIndex(windows, index)
+                        pending = [(core.CFRetain(window), 0)]; texts = set(); buttons = []; visited = 0
+                        try:
+                            while pending and visited < 250:
+                                element, depth = pending.pop(0); visited += 1; held.append(element)
+                                role = text(element, 'AXRole')
+                                if text(element, 'AXSubrole') == 'AXSecureTextField':
+                                    continue
+                                values = {text(element, field) for field in ('AXTitle', 'AXDescription', 'AXValue')}
+                                if role == 'AXStaticText':
+                                    texts |= values
+                                if role == 'AXButton' and 'Allow' in values:
+                                    buttons.append(element)
+                                children = copy(element, 'AXChildren') if depth < 12 else None
+                                if children:
+                                    try:
+                                        if core.CFGetTypeID(children) == core.CFArrayGetTypeID():
+                                            pending += [(core.CFRetain(core.CFArrayGetValueAtIndex(children, child)), depth + 1)
+                                                        for child in range(min(40, core.CFArrayGetCount(children)))]
+                                    finally:
+                                        core.CFRelease(children)
+                            if (texts & capture_prompts or network_prompt in texts) and len(buttons) == 1:
+                                matches.append(buttons[0])
+                        finally:
+                            for element, _ in pending:
+                                core.CFRelease(element)
+                if not matches:
+                    break
+                if probe_only:
+                    return {'pendingCaptureDialogs': 1}
+                if not admitted:
+                    validate_admission()
+                    admitted = True
+                if owner_file.read_bytes() != owner_bytes:
+                    raise RuntimeError('Customer prompt enrollment changed')
+                button = matches[0]
+                actions = ctypes.c_void_p()
+                if ax.AXUIElementCopyActionNames(button, ctypes.byref(actions)) or not actions.value:
+                    raise RuntimeError('Observed native consent action required')
+                try:
+                    if (core.CFGetTypeID(actions) != core.CFArrayGetTypeID() or 'AXPress' not in
+                            [string(core.CFArrayGetValueAtIndex(actions, i)) for i in range(min(16, core.CFArrayGetCount(actions)))]):
+                        raise RuntimeError('Observed native consent action required')
+                finally:
+                    core.CFRelease(actions)
+                action = core.CFStringCreateWithCString(None, b'AXPress', 0x08000100)
+                try:
+                    if ax.AXUIElementPerformAction(button, action):
+                        raise RuntimeError('Native customer consent outcome uncertain')
+                finally:
+                    core.CFRelease(action)
+                allowed += 1
+            finally:
+                for element in held:
+                    core.CFRelease(element)
+                if windows:
+                    core.CFRelease(windows)
+                core.CFRelease(application)
+            time.sleep(0.2)
+    finally:
+        for value in attributes.values():
+            core.CFRelease(value)
+    if owner_file.read_bytes() != owner_bytes:
+        raise RuntimeError('Customer prompt enrollment changed')
+    return {'pendingCaptureDialogs' if probe_only else 'allowedCaptureDialogs': 0 if probe_only else allowed}
+
+
 def resolve_managed_capture_prompts(include_native_codex=False, native_only=False, probe_only=False, customer_capture=False):
     """Resolve exact verified capture consent windows; never kill UNC."""
     names = [] if native_only else ["Aglit AI"]
@@ -694,6 +862,9 @@ def resolve_managed_capture_prompts(include_native_codex=False, native_only=Fals
         names += ["Aglit Screen Capture Helper", "node"]
     if include_native_codex:
         names.append("Codex Computer Use")
+    customer_owner = Path.home() / 'Library/Application Support/Aglit Customer Guest/profile/native-local-owner.json'
+    if customer_owner.exists() or customer_owner.is_symlink():
+        return resolve_customer_native_prompts(names, probe_only)
     prompts = [f'“{name}” is requesting to bypass the system private window picker and directly access your screen and audio.'
                for name in names]
     predicate = " or ".join("dialogText contains " + json.dumps(prompt, ensure_ascii=False) for prompt in prompts)
