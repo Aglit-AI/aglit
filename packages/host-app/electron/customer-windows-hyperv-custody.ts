@@ -57,7 +57,7 @@ export class CustomerWindowsHyperVCustody {
  private async scripts(){
   const sources={'hyperv.ps1':customerWindowsHyperVProgram,'hyperv-ui.ps1':customerWindowsHyperVUiProgram,'hyperv-ui-remote.ps1':customerWindowsHyperVUiRemoteProgram,'guest-ui.ps1':customerWindowsGuestUiProgram.replaceAll('$input','$scopeInputStream'),'complete-new-windows-guest-boot.ps1':completeGuestBootScript,'repair-new-windows-virtual-disk-boot.ps1':repairBootScript,'provision-windows-virtual-disk.ps1':provisionScript};
   const sha=createHash('sha256').update(JSON.stringify(sources)).digest('hex');
-  const folder=path.win32.join(this.root,'scripts-'+sha);
+  const folder=path.win32.join(this.root,'scripts-'+sha.slice(0,16));
   await ensureCustomerWindowsPrivateDirectory(folder);
   for(const [name,source] of Object.entries(sources)){
    const file=path.win32.join(folder,name),bytes=Buffer.from('\ufeff'+source);
@@ -83,7 +83,7 @@ export class CustomerWindowsHyperVCustody {
   });
   signal?.throwIfAborted();return result;
  }
- async canResumeCreation(){const record=await this.record();if(!record)return false;if(record.phase==='setup')return true;if(record.phase!=='creating'||record.hypervId!==null)return false;const folder=path.win32.join(this.root,'machines',record.installationId);await ensureCustomerWindowsPrivateDirectory(folder);return (await fs.promises.readdir(folder)).length===0;}
+ async canResumeCreation(){const record=await this.record();if(!record)return false;if(record.phase==='setup')return true;if(record.phase!=='creating'||record.hypervId!==null)return false;const folder=path.win32.join(this.root,'machines',record.installationId);await ensureCustomerWindowsPrivateDirectory(folder);const entries=await fs.promises.readdir(folder);if(!entries.length)return true;if(entries.length!==1||entries[0]!=='aglit-'+record.vmId)return false;const leaf=path.win32.join(folder,entries[0]);const st=await fs.promises.lstat(leaf);return st.isDirectory()&&!st.isSymbolicLink()&&(await fs.promises.readdir(leaf)).length===0;}
  async create(resources?: ComputerSetupResources):Promise<CustomerWindowsGuestRecord|null>{
   if(this.busy)throw Error('Mini computer setup is already active');this.busy=true;
   try{
@@ -106,7 +106,7 @@ export class CustomerWindowsHyperVCustody {
    const copied=createHash('sha256');for await(const bytes of fs.createReadStream(target,{highWaterMark:4*1024**2}))copied.update(bytes);if(copied.digest('hex')!==record.imageSha256)throw Error('Copied Windows image changed');
    const machine=path.win32.join(this.root,'machines',record.installationId);
    await ensureCustomerWindowsPrivateDirectory(machine,!existing);
-   if((await fs.promises.readdir(machine)).length!==0)throw Error('Interrupted native creation needs recovery; existing files preserved');
+   if((await fs.promises.readdir(machine)).length!==0&&!await this.canResumeCreation())throw Error('Interrupted native creation needs recovery; existing files preserved');
    const allocation=await admitComputerSetupResources(this.deps.profile,resources);
    const created=JSON.parse(await this.execute('create',record,allocation,120000));
    if(created.cpuCount!==allocation.cpuCount||created.memoryMiB!==allocation.memoryMiB||created.diskGB!==allocation.diskGB)throw Error('Native VM resource allocation changed');

@@ -29,12 +29,15 @@ $build=Get-Content -LiteralPath (Join-Path $resources 'app.asar.unpacked\dist-el
 if($r.baseline.kind -cnotin @(${development?"'aglit-development-windows-guest-v1'":"'aglit-customer-windows-native-baseline-v1','aglit-customer-windows-native-archive-v2'"}) -or $r.baseline.launcher -cne 'Aglit AI.exe' -or $r.baseline.fastGitUpdates -isnot [bool] -or $r.baseline.fastGitUpdates -or $build.gitCommit -cne $r.sourceCommit -or $build.version -cne $r.version -or $build.dirty -isnot [bool] -or $build.dirty -or $build.fingerprint -cne $r.baseline.baselineFingerprint -or ($r.baseline.kind -ceq 'aglit-customer-windows-native-baseline-v1' -and ($build.runtimeReleaseKeyId -cne $r.baseline.runtimeReleaseKeyId -or $build.runtimeReleaseFeedUrl -cne $r.baseline.runtimeReleaseFeedUrl))){throw 'Actual separately admitted native baseline required'}
 $expected=@($r.files)
 if($expected.Count -lt 3 -or $expected.Count -gt 20000){throw 'Shared application manifest unavailable'}
-foreach($item in $expected){
+$applicationHash=[Security.Cryptography.SHA256]::Create()
+try{foreach($item in $expected){
  if($item.name -match '^([A-Za-z]:|\\|/)' -or $item.name -match '(^|[/\\])\.\.([/\\]|$)' -or $item.sha256 -notmatch '^[a-f0-9]{64}$'){throw 'Application manifest scope changed'}
  $file=Join-Path $application $item.name
- $st=Get-Item -LiteralPath $file -Force
- if($st.PSIsContainer -or ($st.Attributes -band [IO.FileAttributes]::ReparsePoint) -or (Get-FileHash -LiteralPath $file -Algorithm SHA256).Hash.ToLowerInvariant() -ne $item.sha256){throw 'Shared application payload changed'}
-}
+ $attributes=[IO.File]::GetAttributes($file)
+ if($attributes -band ([IO.FileAttributes]::Directory -bor [IO.FileAttributes]::ReparsePoint)){throw 'Shared application payload changed'}
+ $stream=[IO.File]::Open($file,[IO.FileMode]::Open,[IO.FileAccess]::Read,[IO.FileShare]::Read)
+ try{$digest=([BitConverter]::ToString($applicationHash.ComputeHash($stream))).Replace('-','').ToLowerInvariant();if($digest -cne $item.sha256){throw 'Shared application payload changed'}}finally{$stream.Dispose()}
+}}finally{$applicationHash.Dispose()}
 $chrome=Join-Path ([Environment]::GetFolderPath('ProgramFiles')) 'Google\Chrome\Application\chrome.exe'
 $chromeInstalled=$false
 if(!(Test-Path -LiteralPath $chrome)){
@@ -180,15 +183,33 @@ if($vendorTask){if(!(OwnsGuestInteractiveTask $vendorTask) -or $vendorTask.Princ
 }
 Start-ScheduledTask -TaskName $vendorTaskName
 # Only this exact new guest gets startup composition; no host policies or Screen Sharing.
-$launcher=Join-Path $parent 'start-local-guest.cmd'
+$legacyLauncher=Join-Path $parent 'start-local-guest.cmd'
+$launcher=Join-Path $parent 'start-local-guest-v2.cmd'
 # The separately admitted Desktop baseline may require the explicit supervisor entry.
-$lines=@('@echo off','set "AGLIT_LOCAL_GUEST=1"','set "AGLIT_USER_DATA_PATH='+$profile+'"','set "AGLIT_ELECTRON_USER_DATA_PATH='+$profile+'"','set "AGLIT_SDK_IPC_DIR='+$profile+'\ipc"','set "AGLIT_SDK_IPC_CONFIG_PATH='+$profile+'\ipc\sdk-ipc.json"','set "AGLIT_API_SDK_IPC_CONFIG_PATH='+$profile+'\ipc\sdk-ipc.json"','start "" "'+$exe+'" --aglit-runtime-supervisor')
+$legacyLines=@('@echo off','set "AGLIT_LOCAL_GUEST=1"','set "AGLIT_USER_DATA_PATH='+$profile+'"','set "AGLIT_ELECTRON_USER_DATA_PATH='+$profile+'"','set "AGLIT_SDK_IPC_DIR='+$profile+'\ipc"','set "AGLIT_SDK_IPC_CONFIG_PATH='+$profile+'\ipc\sdk-ipc.json"','set "AGLIT_API_SDK_IPC_CONFIG_PATH='+$profile+'\ipc\sdk-ipc.json"','start "" "'+$exe+'" --aglit-runtime-supervisor')
+$lines=@('@echo off','set "AGLIT_LOCAL_GUEST=1"',('set "AGLIT_USER_DATA_PATH='+$profile+'"'),('set "AGLIT_ELECTRON_USER_DATA_PATH='+$profile+'"'),('set "AGLIT_SDK_IPC_DIR='+$profile+'\ipc"'),('set "AGLIT_SDK_IPC_CONFIG_PATH='+$profile+'\ipc\sdk-ipc.json"'),('set "AGLIT_API_SDK_IPC_CONFIG_PATH='+$profile+'\ipc\sdk-ipc.json"'),('start "" "'+$exe+'" --aglit-runtime-supervisor'))
+if(Test-Path -LiteralPath $legacyLauncher){
+ $legacy=Get-Item -LiteralPath $legacyLauncher -Force
+ if($legacy.PSIsContainer -or ($legacy.Attributes -band [IO.FileAttributes]::ReparsePoint) -or $legacy.Length -gt 16384 -or (([IO.File]::ReadAllLines($legacyLauncher))-join '\n') -cne ($legacyLines-join '\n')){throw 'Original legacy launcher preserved'}
+}
 if(Test-Path -LiteralPath $launcher){
  $item=Get-Item -LiteralPath $launcher -Force
  if(($item.Attributes -band [IO.FileAttributes]::ReparsePoint)-or $item.Length -gt 16384 -or (([IO.File]::ReadAllLines($launcher))-join '\n') -ne ($lines-join '\n')){throw 'Existing launcher preserved'}
-}else{[IO.File]::WriteAllLines($launcher,$lines,[Text.Encoding]::ASCII)}
+}else{
+ [IO.File]::WriteAllLines($launcher,$lines,[Text.Encoding]::ASCII)
+ $a=New-Object Security.AccessControl.FileSecurity;$a.SetOwner($sid);$a.SetAccessRuleProtection($true,$false)
+ foreach($who in @($sid,[Security.Principal.SecurityIdentifier]::new('S-1-5-18'))){$a.AddAccessRule([Security.AccessControl.FileSystemAccessRule]::new($who,'FullControl','Allow'))};Set-Acl -LiteralPath $launcher -AclObject $a
+}
+[AglitPrivateGuestFile]::Verify($launcher,$sid.Value,$false)
 $startup=[Environment]::GetFolderPath('Startup')
 $link=Join-Path $startup 'Aglit Mini Computer.lnk'
+if(Test-Path -LiteralPath $link){
+ $linkItem=Get-Item -LiteralPath $link -Force
+ if($linkItem.PSIsContainer -or ($linkItem.Attributes -band [IO.FileAttributes]::ReparsePoint)){throw 'Original startup shortcut preserved'}
+ $shell=New-Object -ComObject WScript.Shell;$priorShortcut=$shell.CreateShortcut($link)
+ if($priorShortcut.TargetPath -ine (Join-Path $env:SystemRoot 'System32\cmd.exe') -or $priorShortcut.WorkingDirectory -ine $parent -or $priorShortcut.Arguments -cnotin @(('/d /c "'+$legacyLauncher+'"'),('/d /c "'+$launcher+'"'))){throw 'Original startup shortcut preserved'}
+ if($priorShortcut.Arguments -ceq ('/d /c "'+$legacyLauncher+'"')){Move-Item -LiteralPath $link -Destination ($link+'.pre-v2-'+[guid]::NewGuid().ToString()) -ErrorAction Stop}
+}
 if(!(Test-Path -LiteralPath $link)){
  $shell=New-Object -ComObject WScript.Shell;$shortcut=$shell.CreateShortcut($link);$shortcut.TargetPath=Join-Path $env:SystemRoot 'System32\cmd.exe';$shortcut.Arguments='/d /c "'+$launcher+'"';$shortcut.WorkingDirectory=$parent;$shortcut.Save()
 }
@@ -203,11 +224,12 @@ if($existing.Count -eq 0){
  # Guestcontrol runs as an elevated noninteractive service token. The app must
  # start in this account's real logged-in desktop, with its normal user token.
  $taskName='Aglit Mini Computer '+$r.owner.installationId
- $legacyArgument='/d /c "'+$launcher+'"'
+ $legacyArgument='/d /c "'+$legacyLauncher+'"'
+ $legacyDiagnosticArgument='/d /c ""'+$legacyLauncher+'" 1>>"'+$startupLog+'" 2>&1"'
  $argument='/d /c ""'+$launcher+'" 1>>"'+$startupLog+'" 2>&1"'
  $task=Get-ScheduledTask -TaskName $taskName -ErrorAction SilentlyContinue
  if($task){
-  if(!(OwnsGuestInteractiveTask $task) -or $task.Principal.LogonType -ne 'Interactive' -or $task.Principal.RunLevel -ne 'Limited' -or @($task.Actions).Count -ne 1 -or $task.Actions[0].Execute -ne (Join-Path $env:SystemRoot 'System32\cmd.exe') -or ($task.Actions[0].Arguments -cne $argument -and $task.Actions[0].Arguments -cne $legacyArgument) -or $task.Actions[0].WorkingDirectory -cne $parent){throw 'Existing desktop task preserved'}
+  if(!(OwnsGuestInteractiveTask $task) -or $task.Principal.LogonType -ne 'Interactive' -or $task.Principal.RunLevel -ne 'Limited' -or @($task.Actions).Count -ne 1 -or $task.Actions[0].Execute -ne (Join-Path $env:SystemRoot 'System32\cmd.exe') -or ($task.Actions[0].Arguments -cne $argument -and $task.Actions[0].Arguments -cne $legacyArgument -and $task.Actions[0].Arguments -cne $legacyDiagnosticArgument) -or $task.Actions[0].WorkingDirectory -cne $parent){throw 'Existing desktop task preserved'}
   if($task.Actions[0].Arguments -cne $argument){$action=New-ScheduledTaskAction -Execute (Join-Path $env:SystemRoot 'System32\cmd.exe') -Argument $argument -WorkingDirectory $parent;Set-ScheduledTask -TaskName $taskName -Action $action|Out-Null}
  }else{
   $action=New-ScheduledTaskAction -Execute (Join-Path $env:SystemRoot 'System32\cmd.exe') -Argument $argument -WorkingDirectory $parent

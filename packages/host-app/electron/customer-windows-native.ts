@@ -1,3 +1,4 @@
+import os from 'node:os';
 import { execFile, spawn } from 'node:child_process';
 import path from 'node:path';
 
@@ -43,7 +44,7 @@ export function customerWindowsPowerShell(): string {
 /** PowerShell 7's inherited module paths are incompatible with the fixed native
  * Windows PowerShell runtime. Let that runtime select its own default modules. */
 export function customerWindowsPowerShellEnvironment(): NodeJS.ProcessEnv {
-  const env = { ...process.env };
+  const env = { ...process.env, COMPUTERNAME: os.hostname(), windir: process.env.SystemRoot!, SystemDrive: path.win32.parse(process.env.SystemRoot!).root.slice(0,-1), ComSpec: path.win32.join(process.env.SystemRoot!, 'System32', 'cmd.exe'), PATHEXT: process.env.PATHEXT || '.COM;.EXE;.BAT;.CMD' };
   for (const key of Object.keys(env)) if (key.toLowerCase() === 'psmodulepath') delete env[key];
   return env;
 }

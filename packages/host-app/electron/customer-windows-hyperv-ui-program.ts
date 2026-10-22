@@ -1,3 +1,4 @@
+import { customerWindowsHyperVConfigurationLayout } from './customer-windows-hyperv-layout';
 import {windowsDirectRemoteProgram,windowsDirectPipeline} from './customer-windows-direct-stream';
 export const customerWindowsHyperVUiRemoteProgram=windowsDirectRemoteProgram(String.raw`$info=[Diagnostics.ProcessStartInfo]::new();$info.FileName=Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
    if([IO.Path]::GetDirectoryName($scope.guestUiFile) -ine $env:TEMP -or [IO.Path]::GetFileName($scope.guestUiFile) -cnotmatch '^aglit-ui-[a-f0-9-]{36}\.ps1$'){throw 'Original temporary guest UI file required'}
@@ -27,10 +28,11 @@ $sha=[Security.Cryptography.SHA256]::Create();try{$hostBinding='customer-windows
 if($owner.hostBinding -cne $hostBinding){throw 'Original physical Hyper-V host required'}
 $folder=Join-Path (Join-Path $r.root 'machines') $owner.installationId
 $disk=Join-Path $folder 'system.vhdx';$image=Join-Path $r.root 'installation.iso'
+${customerWindowsHyperVConfigurationLayout}
 function Result($value){[Console]::Write(($value|ConvertTo-Json -Compress -Depth 8))}
 if($owner.phase -cne 'setup' -or $owner.hypervId -cnotmatch $v4){throw 'Completed native Hyper-V creation required'}
 $vm=Get-VM -Id ([guid]$owner.hypervId)
-if($vm.Name -cne ('aglit-'+$owner.vmId) -or $vm.Generation -ne 2 -or ![IO.Path]::GetFullPath($vm.ConfigurationLocation).StartsWith($folder+'\',[StringComparison]::OrdinalIgnoreCase) -and [IO.Path]::GetFullPath($vm.ConfigurationLocation) -ine $folder){throw 'Original private Hyper-V VM required'}
+if($vm.Name -cne ('aglit-'+$owner.vmId) -or $vm.Generation -ne 2 -or !(TestOriginalConfigurationLocation $vm.ConfigurationLocation)){throw 'Original private Hyper-V VM required'}
 $drives=@(Get-VMHardDiskDrive -VM $vm)
 if($drives.Count -ne 1 -or [IO.Path]::GetFullPath($drives[0].Path) -ine $disk){throw 'Original Hyper-V disk required'}
 

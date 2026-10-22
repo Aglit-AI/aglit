@@ -48,7 +48,10 @@ $hardware=(Get-CimInstance Win32_ComputerSystemProduct).UUID.ToLowerInvariant()
 $sid=[Security.Principal.WindowsIdentity]::GetCurrent().User.Value
 if(!($computer.Model -ceq 'VirtualBox' -or ($computer.Model -ceq 'Virtual Machine' -and $computer.Manufacturer -ceq 'Microsoft Corporation')) -or $hardware -ne $r.hardwareId -or $sid -notmatch '^S-1-5-21-(\d+-){3}\d+$'){throw 'Original native Windows VM required'}
 $os=Get-CimInstance Win32_OperatingSystem;$tpm=Get-CimInstance -Namespace root/cimv2/security/microsofttpm -ClassName Win32_Tpm
-if($os.ProductType -ne 1 -or [int]$os.BuildNumber -lt 22000 -or !$tpm -or $tpm.SpecVersion -notmatch '^2\.0' -or !(Confirm-SecureBootUEFI)){throw 'Supported Windows 11 TPM and Secure Boot required'}
+if($os.ProductType -ne 1 -or [int]$os.BuildNumber -lt 22000){throw 'Supported Windows 11 guest required'}
+if(!$tpm){throw 'Guest TPM provider is not ready'}
+if($tpm.SpecVersion -notmatch '^2\.0'){throw 'Guest TPM 2.0 required'}
+if(!(Confirm-SecureBootUEFI)){throw 'Guest Secure Boot required'}
 [pscustomobject]@{guestSid=$sid;guestHardwareId=$hardware;localAppData=[Environment]::GetFolderPath('LocalApplicationData');home=[Environment]::GetFolderPath('UserProfile')}|ConvertTo-Json -Compress
 `;
 const guestOwnerWriter=String.raw`

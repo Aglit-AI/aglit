@@ -59,5 +59,5 @@ const resolve=name=>require.resolve(name,{paths:[root,tooling]});
  for(const key of Object.keys(env))if(key.startsWith('AGLIT_')||['NODE_OPTIONS','NODE_EXTRA_CA_CERTS','ELECTRON_OVERRIDE_DIST_PATH'].includes(key))delete env[key];
  const child=spawn(electron,[path.join(output,'main.cjs'),...(inspectSetup?['--remote-debugging-port=0','--remote-debugging-address=127.0.0.1']:[]),'--resources',resources,...(fresh?[]:['--managed']),...(miniComputer?[miniComputer]:[]),...(newComputer?['--new-mini-computer']:[]),...(background?['--background','--duration-ms',String(duration)]:[]),...(capture?['--capture-setup']:[]),...(showHost?['--show-host']:[]),...(setupArgument?[setupArgument]:[]),...(accountCopyArgument?[accountCopyArgument]:[])],{stdio:['inherit','inherit','inherit','ipc'],env,windowsHide:background});
  for(const signal of ['SIGINT','SIGTERM'])process.once(signal,()=>{if(child.connected)child.send({kind:'aglit-host-development-quit-v1'},()=>{});});
- child.once('exit',code=>{process.exitCode=code??1;});
+ child.once('exit',code=>{esbuild.stop();process.exitCode=code??1;});
 })().catch(error=>{console.error(error.message);process.exitCode=1;});

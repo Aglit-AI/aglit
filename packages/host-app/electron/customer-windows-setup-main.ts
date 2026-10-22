@@ -210,7 +210,10 @@ export function mountCustomerWindowsFirstPartySetup(deps: {
       const draft = saved?.draft ?? null;
       const epoch = validationEpoch;
       if (validationVmId && state.vm.vmId !== validationVmId) { nativeValidation = undefined; validationVmId = undefined; }
-      if (state.vm.state === 'enrolled' && state.vm.vmId && (state.vm.configuration?.agentId || validationVmId === state.vm.vmId)) {
+      // Browser proof starts from an active conversation in the product UI.
+      // Poll only an explicitly started challenge; an installed checkpoint is
+      // not proof and must not trigger repeated guest SDK sessions before UI opens.
+      if (state.vm.state === 'enrolled' && state.vm.vmId && validationVmId === state.vm.vmId) {
         try { await readValidation('status', state.vm.vmId); }
         catch { if(epoch===validationEpoch){nativeValidation = { state: 'revoked', reason: 'owner-or-invocation-changed' }; validationVmId = state.vm.vmId;} }
         state = await setup.getState();

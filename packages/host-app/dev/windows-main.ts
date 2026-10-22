@@ -3,6 +3,8 @@ import { app, BrowserWindow, dialog, Menu, safeStorage } from 'electron';
 import { randomUUID } from 'node:crypto';
 import { backgroundDevelopment, boundBackgroundDevelopment, inspectDevelopmentPlatformAdapter } from './background';
 import fs from 'node:fs';
+import {hostDevelopmentRoot} from './profile';
+import {isPrivateCustomerProfile} from '../electron/customer-host-package';
 import path from 'node:path';
 import http from 'node:http';
 import { configureWindowsDevelopment, isCustomerHostRuntime } from './windows-runtime';
@@ -21,7 +23,10 @@ async function start() {
   console.log('Host development: admitting private profile');
   const selected = await configureWindowsDevelopment();
   console.log('Host development: profile admitted');
-  if (!app.requestSingleInstanceLock()) { app.exit(0); return; }
+  if (!app.requestSingleInstanceLock()) {
+    fs.writeFileSync(path.join(selected.profile,'development-instance-held-'+Date.now()+'.json'),JSON.stringify({kind:'host-development-instance-held-v1',pid:process.pid}),{flag:'wx',mode:0o600});
+    app.exit(0); return;
+  }
   const assertOwner = () => { if (!isCustomerHostRuntime()) throw Error('Original Windows development owner required'); };
   const at = process.argv.indexOf('--resources'), resources = process.argv[at + 1];
   if (at < 0 || !resources || !path.isAbsolute(resources)) throw Error('Native development resources required');
@@ -112,6 +117,8 @@ async function start() {
 }
 void start().catch(error => {
   const known = ['Original private development profile required','Fixed development verifier source required','Native development verifier required','Live native development profile verification failed','Native Windows verification failed', 'Native Windows verification unavailable', 'Native Windows runtime required', 'Canonical private Windows directory required', 'Private custody directory required', 'Original private Host profile required', 'Original Windows development owner required'];
-  console.error(JSON.stringify({ kind: 'host-development-startup-failure', category: known.includes(error?.message) ? error.message : 'native-startup-unavailable', nativeCode: ['ENOENT','EPERM','EACCES','EINVAL'].includes(error?.code) ? error.code : null }));
+  const failure = { kind: 'host-development-startup-failure', category: known.includes(error?.message) ? error.message : 'native-startup-unavailable', nativeCode: ['ENOENT','EPERM','EACCES','EINVAL'].includes(error?.code) ? error.code : null };
+  console.error(JSON.stringify(failure));
+  try { const root=hostDevelopmentRoot(); if(isPrivateCustomerProfile(root))fs.writeFileSync(path.join(root,'development-startup-failure-'+Date.now()+'.json'),JSON.stringify(failure),{flag:'wx',mode:0o600}); } catch { /* Preserve native admission failure. */ }
   if (!backgroundDevelopment) dialog.showErrorBox('Local development unavailable', 'Windows Host development could not start. Existing mini computers are preserved.'); app.exit(1);
 });

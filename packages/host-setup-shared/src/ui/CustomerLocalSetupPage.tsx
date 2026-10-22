@@ -88,7 +88,7 @@ export function CustomerLocalSetupPage({ embedded = false }: { embedded?: boolea
   const vendorSetup = state?.platform.os === 'mac' && state.vm.setupMethod === 'vendor';
   const factoryPending = factorySetup && state?.vm.state === 'setup' &&
     ['preparing', 'account-enrolled'].includes(state.vm.factoryCheckpoint ?? '');
-  const progressing = Boolean(pending || stopping || state?.vm.state === 'creating' || factoryPending ||
+  const progressing = Boolean(pending || stopping || state?.vm.state === 'creating' && !state.vm.creationRetryAvailable || factoryPending ||
     ['starting', 'recovering'].includes(state?.vm.runtime?.state ?? '') ||
     ['installed', 'bootstrapping', 'waiting-for-login'].includes(state?.vm.configuration?.state ?? ''));
   useEffect(() => {
@@ -168,7 +168,9 @@ export function CustomerLocalSetupPage({ embedded = false }: { embedded?: boolea
   const steps = ['Set up your mini computer', 'Name your AI', 'Getting your mini computer ready'];
   const descriptions = ['Give your AI its own mini computer, separate from your personal apps and files.', 'Choose a name for your AI.', ''];
   const centeredProgress=!embedded&&(progressing||step===2&&!error)&&(step===0||step===2);
-  const progressLabel=stopping?'Stopping setup…':state?.vm.phase||pending||'Preparing your mini computer…';
+  const nativePhase=state?.vm.phase;
+  const readablePhase=nativePhase==='windows-installation-stopped'?(pending?'Preparing Windows…':'Windows setup is paused.'):nativePhase==='installing-windows'?'Installing Windows…':nativePhase;
+  const progressLabel=stopping?'Stopping setup…':readablePhase||pending||'Preparing your mini computer…';
   return (
     <main className={embedded ? "text-neutral-950" : "flex min-h-screen items-center justify-center bg-white px-6 py-16 text-neutral-950"}>
       <div className={embedded ? "space-y-4" : "w-full max-w-md space-y-6 text-center"}>
@@ -198,8 +200,8 @@ export function CustomerLocalSetupPage({ embedded = false }: { embedded?: boolea
         {state?.platform.supported && state.platform.os === 'windows' && state.vm.state === 'new' && <div className="space-y-3">
           <p className="text-sm leading-6 text-[#475467]">We’ll download Windows from Microsoft and prepare your mini computer. Each one needs a valid Windows license.</p>
         </div>}
-        {(state?.vm.state === 'new' || vendorSetup && state?.vm.state === 'setup') && <div className="space-y-3">
-          {state?.resourceOffer && creationAllocation && state.vm.state === 'new' && <ComputerSetupAdvancedSettings offer={state.resourceOffer} value={creationAllocation} disabled={busy} onChange={setCreationResources} />}
+        {(state?.vm.state === 'new' || state?.vm.creationRetryAvailable || vendorSetup && state?.vm.state === 'setup') && <div className="space-y-3">
+          {state?.resourceOffer && creationAllocation && (state.vm.state === 'new' || state.vm.creationRetryAvailable) && <ComputerSetupAdvancedSettings offer={state.resourceOffer} value={creationAllocation} disabled={busy} onChange={setCreationResources} />}
           <div className="space-y-4 border-y border-[#e4e7ec] py-5 text-sm text-[#475467]">
             <p className="font-medium text-[#182230]">Software license terms</p>
             <ul className="list-disc space-y-1 pl-5">{terms.documents.map(document => <li key={document.id}>
@@ -213,7 +215,7 @@ export function CustomerLocalSetupPage({ embedded = false }: { embedded?: boolea
           <button className={`${primaryButton} w-full`}
             disabled={!allocationValid || !termsAccepted || !bridge || busy || !state?.platform.supported || (state.platform.os === 'windows' && (state.platform.preparation !== 'ready' || state.engine !== 'ready'))}
             onClick={() => bridge && void run('Preparing your mini computer…', () => bridge.createVm(creationInput('automatic')))}>
-            {vendorSetup && state?.vm.state === 'setup' ? 'Retry setup' : 'Set up mini computer'}</button>
+            {state?.vm.creationRetryAvailable || vendorSetup && state?.vm.state === 'setup' ? 'Retry setup' : 'Set up mini computer'}</button>
           {state?.platform.os === 'windows' && <details className="space-y-3 pt-1 text-sm text-[#667085]">
             <summary className="cursor-pointer rounded-sm py-2 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2">Use a Windows download you already have</summary>
             <p>If Microsoft asks you to download in your browser, choose that ISO file here.</p>
@@ -229,7 +231,7 @@ export function CustomerLocalSetupPage({ embedded = false }: { embedded?: boolea
           })}>Use downloaded mini computer</button>
           {downloadedFactorySelected && <p role="status">Your download is verified. Choose Set up mini computer to continue.</p>}
         </div>}
-        {state?.vm.state === 'creating' && !centeredProgress && <p role="status">{state.vm.phase || 'Preparing your mini computer…'}
+        {state?.vm.state === 'creating' && !state.vm.creationRetryAvailable && !centeredProgress && <p role="status">{state.vm.phase || 'Preparing your mini computer…'}
           {typeof state.vm.downloadedBytes === 'number' ? ` · ${Math.max(0, Math.floor(state.vm.downloadedBytes / 1024 / 1024))} MB downloaded` : ''}</p>}
         {state?.vm.state === 'setup' && factorySetup && <div className="space-y-3">
           {state.vm.factoryCheckpoint === 'interrupted' ? <p role="alert">Setup stopped before it could finish. Your mini computer has been preserved.</p>

@@ -1,5 +1,5 @@
 [CmdletBinding()]
-param([Parameter(Mandatory=$true)][guid]$VmId,[Parameter(Mandatory=$true)][string]$ExpectedName,[Parameter(Mandatory=$true)][string]$VhdPath,[Parameter(Mandatory=$true)][string]$WindowsImage,[Parameter(Mandatory=$true)][string]$AnswerImage,[Parameter(Mandatory=$true)][ValidatePattern('^[a-f0-9-]{36}$')][string]$Nonce,[Parameter(Mandatory=$true)][ValidateRange(3,4)][int]$WindowsPartition,[Parameter(Mandatory=$true)][string]$WindowsSha256,[Parameter(Mandatory=$true)][string]$AnswerSha256)
+param([ValidateRange(64000000000,70368744177664)][int64]$ExpectedDiskBytes=137438953472,[Parameter(Mandatory=$true)][guid]$VmId,[Parameter(Mandatory=$true)][string]$ExpectedName,[Parameter(Mandatory=$true)][string]$VhdPath,[Parameter(Mandatory=$true)][string]$WindowsImage,[Parameter(Mandatory=$true)][string]$AnswerImage,[Parameter(Mandatory=$true)][ValidatePattern('^[a-f0-9-]{36}$')][string]$Nonce,[Parameter(Mandatory=$true)][ValidateRange(3,4)][int]$WindowsPartition,[Parameter(Mandatory=$true)][string]$WindowsSha256,[Parameter(Mandatory=$true)][string]$AnswerSha256)
 $ErrorActionPreference='Stop';$ProgressPreference='SilentlyContinue'
 if(@($args).Count){throw 'Closed guest boot preparation required'}
 $vm=Get-VM -Id $VmId;$folder=Split-Path -Parent $VhdPath
@@ -8,7 +8,7 @@ if($vm.State -ne 'Off' -or $vm.Name -cne $ExpectedName -or $vm.Generation -ne 2 
 if((Get-FileHash -LiteralPath $WindowsImage -Algorithm SHA256).Hash -ine $WindowsSha256 -or (Get-FileHash -LiteralPath $AnswerImage -Algorithm SHA256).Hash -ine $AnswerSha256 -or (Get-Item -LiteralPath $AnswerImage).Length -gt 1MB){throw 'Verified Windows installer and fixed answer media required'}
 function ReadGuestRoot{
  $disk=Mount-VHD -Path $VhdPath -ReadOnly -NoDriveLetter -Passthru|Get-Disk
- if($disk.IsBoot -or $disk.IsSystem -or $disk.Size -ne 128GB){throw 'Original virtual Windows disk required'}
+ if($disk.IsBoot -or $disk.IsSystem -or $disk.Size -ne $ExpectedDiskBytes){throw 'Original virtual Windows disk required'}
  $partition=Get-Partition -DiskNumber $disk.Number -PartitionNumber $WindowsPartition
  if($partition.GptType -ine '{ebd0a0a2-b9e5-4433-87c0-68b6b72699c7}'){throw 'Original virtual Windows partition required'}
  $volume=$partition|Get-Volume
@@ -44,8 +44,16 @@ try{
  for($i=0;$i -lt 30;$i++){
   Start-Sleep -Milliseconds 500
   if((Get-VM -Id $VmId).State -eq 'Off'){break}
-  $key=Invoke-CimMethod -InputObject $keyboard[0] -MethodName TypeKey -Arguments @{keyCode=[uint32]32}
-  $lastKeyCode=[uint32]$key.ReturnValue
+  try{
+   $keyboard=@(Get-CimInstance -Namespace root/virtualization/v2 -ClassName Msvm_Keyboard -Filter ("SystemName='"+$VmId.ToString()+"'"))
+   if($keyboard.Count -ne 1){continue}
+   $key=Invoke-CimMethod -InputObject $keyboard[0] -MethodName TypeKey -Arguments @{keyCode=[uint32]32}
+   $lastKeyCode=[uint32]$key.ReturnValue
+  }catch [Microsoft.Management.Infrastructure.CimException]{
+   # The keyboard provider can disappear briefly during firmware-to-WinPE handoff.
+   if($_.Exception.HResult -ne -2147217406){throw}
+   continue
+  }
   if($lastKeyCode -eq 0){$keyWorked=$true}
  }
  [IO.File]::WriteAllText($stateFile,(@{hypervId=$VmId.ToString();nonce=$Nonce;state='waiting-for-windows-installer';keyWorked=$keyWorked;keyReturnValue=$lastKeyCode}|ConvertTo-Json -Compress))

@@ -16,7 +16,7 @@ import type { CustomerNativeVmControls } from './customer-host-vm-control';
 export interface CustomerWindowsSetupState {
   platform: CustomerHostPlatform;
   engine: 'missing' | 'ready' | 'verification-unavailable';
-  vm: {state:'new'|'creating'|'setup'|'enrolled';vmId?:string;phase?:string;downloadedBytes?:number;guestPower?:'running'|'stopped';selectionLocked:boolean;runtime?:{state:'stopped'|'starting'|'ready'|'error';error?:string};configuration?:{state:'installed'|'bootstrapping'|'waiting-for-codex-installation'|'ready'|'error';agentId?:string}};
+  vm: {state:'new'|'creating'|'setup'|'enrolled';creationRetryAvailable?:boolean;vmId?:string;phase?:string;downloadedBytes?:number;guestPower?:'running'|'stopped';selectionLocked:boolean;runtime?:{state:'stopped'|'starting'|'ready'|'error';error?:string};configuration?:{state:'installed'|'bootstrapping'|'waiting-for-codex-installation'|'ready'|'error';agentId?:string}};
   configurationAvailable:boolean;
   providerChoicesEditable:boolean;
 }
@@ -81,7 +81,7 @@ export function createCustomerWindowsSetup(deps:CustomerWindowsSetupDependencies
     let settle!: () => void;
     operationSettled = new Promise<void>(resolve => { settle = resolve; });
     try { await live(); return await action(current.signal); }
-    finally { if (operation === current) operation = undefined; settle(); }
+    finally { if (operation === current) { operation = undefined; activationPhase=undefined; } settle(); }
   };
   const configured = async () => {
     const checkpoint = await runtime.activationCheckpoint();
@@ -162,7 +162,8 @@ export function createCustomerWindowsSetup(deps:CustomerWindowsSetupDependencies
       const guestState=saved.state==='setup' ? await runtime.state() : 'unprepared';
       if(guestState==='enrolled')configuration=await runtime.activationCheckpoint()??configuration;
       const selectionLocked=!!configuration&&!(configuration.state==='installed'&&!configuration.agentId);
-      const vm:CustomerWindowsSetupState['vm']={state:guestState==='enrolled'?'enrolled':saved.state,vmId:saved.vmId,selectionLocked,
+      const creationRetryAvailable=saved.state==='creating'&&!operation&&await custody.canResumeCreation();
+      const vm:CustomerWindowsSetupState['vm']={creationRetryAvailable,state:guestState==='enrolled'?'enrolled':saved.state,vmId:saved.vmId,selectionLocked,
         ...(downloadingWindows ? {state:'creating' as const,phase:'Downloading and verifying Windows…',downloadedBytes} : {}),
         ...(guestState==='installing-windows'?{phase:'runtime' in saved&&saved.runtime==='stopped'?'windows-installation-stopped':'installing-windows'}:{}),
         ...('runtime' in saved&&(saved.runtime==='running'||saved.runtime==='stopped')?{guestPower:saved.runtime,runtime:{state:saved.runtime==='stopped'?'stopped' as const:configuration?.state==='installed'||configuration?.state==='ready'?'ready' as const:operation?'starting' as const:configuration?.state==='error'?'error' as const:'stopped' as const}}:{}),...(configuration?{configuration}: {}),...(operation&&activationPhase?{phase:activationPhase}:{})};
@@ -208,8 +209,8 @@ export function createCustomerWindowsSetup(deps:CustomerWindowsSetupDependencies
     createVm:(media: 'automatic' | 'downloaded' = 'automatic', resources?: ComputerSetupResources) => exclusive(async signal => {
       if (media !== 'automatic' && media !== 'downloaded') throw Error('Unknown Windows installer source');
       if (!customerWindowsProSupported(await live())) throw new Error('Windows 11 Pro is required for mini computer setup');
-      const progress=(message:string)=>{if(process.env.NODE_ENV==='development')console.log('Host computer setup: '+message);};
-      progress('checking original computer');
+      const progress=reportActivation;
+      progress('Checking your computer…');
       imageSource = media;
       if(await engineState()!=='ready')throw new Error('Install the verified mini computer engine first');
       downloadingWindows = media === 'automatic'; downloadedBytes = 0;
@@ -224,11 +225,11 @@ export function createCustomerWindowsSetup(deps:CustomerWindowsSetupDependencies
       finally { downloadingWindows = false; }
       if(!created)return null;
       await deps.assertConsent('install-windows-in-mini-computer',created.vmId);
-      progress('preparing Windows');
+      progress('Preparing Windows…');
       const guestState=await runtime.state(),prepared=await custody.hasPreparedInstallation();
       if(guestState==='unprepared'){if(prepared)throw Error('Original installation credentials required');await runtime.prepare(signal);}
       else if(!prepared)await runtime.resumeUnattendedPreparation(signal);
-      progress('starting Hyper-V computer');await custody.open(deps.backgroundVm?'headless':'separate');
+      progress('Starting your mini computer…');await custody.open(deps.backgroundVm?'headless':'separate');
       // The create action owns installation through real guest integration and
       // enrollment. The renderer shows progress and can cancel this operation;
       // users do not need to guess when Windows is ready and click Connect.
@@ -291,8 +292,8 @@ export function createCustomerWindowsSetup(deps:CustomerWindowsSetupDependencies
         await new Promise(resolve=>setTimeout(resolve,1000));}
     }),
     openVm:() => exclusive(async signal => {
-      if(!await custody.hasPreparedInstallation())await runtime.resumeUnattendedPreparation(signal);
-      await custody.open(deps.backgroundVm?'headless':'separate');
+      if(!await custody.hasPreparedInstallation()){reportActivation('Preparing Windows…');await runtime.resumeUnattendedPreparation(signal);}
+      reportActivation('Starting your mini computer…');await custody.open(deps.backgroundVm?'headless':'separate');
       await runtime.waitForEnrollment(signal);
     }),
     stopVm:() => exclusive(async () => custody.stop()),

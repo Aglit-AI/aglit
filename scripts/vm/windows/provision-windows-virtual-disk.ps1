@@ -9,6 +9,7 @@ param(
   [Parameter(Mandatory = $true,ParameterSetName='Guest')][ValidatePattern('^[A-Za-z][A-Za-z0-9-]{0,14}$')][string]$GuestComputerName,
   [Parameter(Mandatory = $true,ParameterSetName='Guest')][pscredential]$GuestCredential,
   [Parameter(Mandatory = $true,ParameterSetName='Base')][switch]$GeneralizedBase,
+  [Parameter(ParameterSetName='Guest')][switch]$ResumeEmptyPartition,
   [switch]$DeferBootFiles
 )
 
@@ -22,7 +23,7 @@ if ($env:COMPUTERNAME -ine $ExpectedHostName -or $computer.Model -ne $ExpectedHo
 }
 if (@($args).Count) { throw 'Unknown Windows image provisioning arguments' }
 $vhd = Get-VHD -Path $VhdPath
-if ($vhd.Attached -or $vhd.VhdType -ne 'Dynamic' -or $vhd.FileSize -gt 10MB -or $vhd.ParentPath) {
+if ($vhd.Attached -or $vhd.VhdType -ne 'Dynamic' -or (!$ResumeEmptyPartition -and $vhd.FileSize -gt 10MB) -or $vhd.ParentPath) {
   throw 'Only a new empty dynamic virtual disk may be provisioned'
 }
 if ((Get-FileHash -LiteralPath $IsoPath -Algorithm SHA256).Hash -ine $IsoSha256) { throw 'OS media hash mismatch' }
@@ -45,6 +46,21 @@ try {
   $mounted = Mount-VHD -Path $VhdPath -Passthru
   $diskMounted = $true
   $disk = $mounted | Get-Disk
+  if($ResumeEmptyPartition){
+    if($disk.IsBoot -or $disk.IsSystem -or $disk.PartitionStyle -ne 'GPT' -or $disk.Size -ne $vhd.Size){throw 'Original empty virtual GPT disk required'}
+    $parts=@(Get-Partition -DiskNumber $disk.Number)
+    $efi=@($parts|Where-Object {$_.GptType -ieq '{c12a7328-f81f-11d2-ba4b-00a0c93ec93b}'})
+    $windows=@($parts|Where-Object {$_.GptType -ieq '{ebd0a0a2-b9e5-4433-87c0-68b6b72699c7}'})
+    $msr=@($parts|Where-Object {$_.GptType -ieq '{e3c9e316-0b5c-4db8-817d-f92df00215ae}'})
+    if($parts.Count -ne 3 -or $efi.Count -ne 1 -or $efi[0].Size -ne 260MB -or $windows.Count -ne 1 -or $msr.Count -ne 1 -or $windows[0].PartitionNumber -notin @(3,4)){throw 'Original empty customer partition layout required'}
+    $volume=$windows[0]|Get-Volume
+    if($volume.FileSystem -cne 'NTFS' -or !$volume.Path){throw 'Original empty Windows volume required'}
+    $contents=@(Get-ChildItem -LiteralPath $volume.Path -Force)
+    foreach($entry in $contents){if(!$entry.PSIsContainer -or ($entry.Attributes -band [IO.FileAttributes]::ReparsePoint) -or $entry.Name -cnotin @('System Volume Information','$RECYCLE.BIN')){throw 'Populated virtual disk preserved'}}
+    if($efi[0].DriveLetter -cne 'S'){$efi[0]|Set-Partition -NewDriveLetter S}
+    if($windows[0].DriveLetter -cne 'W'){$windows[0]|Set-Partition -NewDriveLetter W}
+    if((Get-Volume -DriveLetter S).FileSystem -cne 'FAT32'){throw 'Original EFI filesystem required'}
+  }else{
   if ($disk.PartitionStyle -ne 'RAW' -or $disk.IsBoot -or $disk.IsSystem -or $disk.Size -ne $vhd.Size) {
     throw 'Virtual disk is not empty; original partitions preserved'
   }
@@ -56,8 +72,18 @@ try {
   elseif($reserved.Count -ne 1 -or $reserved[0].Offset -ne 17408 -or $reserved[0].Size -ne (16MB-17408)){throw 'Unexpected automatic reserved partition; preserve the new virtual disk'}
   $windows = New-Partition -DiskNumber $disk.Number -UseMaximumSize -DriveLetter W
   $windows | Format-Volume -FileSystem NTFS -NewFileSystemLabel 'Windows' -Confirm:$false | Out-Null
-  & dism.exe /Apply-Image ("/ImageFile:$image") ("/Index:$ImageIndex") /ApplyDir:W:\ /CheckIntegrity /Verify
-  if ($LASTEXITCODE -ne 0) { throw "OS image application failed: $LASTEXITCODE" }
+  }
+  $apply=[Diagnostics.ProcessStartInfo]::new();$apply.FileName=Join-Path $env:SystemRoot 'System32\dism.exe'
+  $apply.Arguments='/Apply-Image /ImageFile:"'+$image+'" /Index:'+$ImageIndex+' /ApplyDir:W:\ /CheckIntegrity /Verify'
+  $apply.UseShellExecute=$false;$apply.CreateNoWindow=$true;$apply.RedirectStandardOutput=$true;$apply.RedirectStandardError=$true
+  $applyProcess=[Diagnostics.Process]::new();$applyProcess.StartInfo=$apply
+  try {
+    if(!$applyProcess.Start()){throw 'Windows image application could not start'}
+    $applyOutput=$applyProcess.StandardOutput.ReadToEndAsync();$applyError=$applyProcess.StandardError.ReadToEndAsync()
+    if(!$applyProcess.WaitForExit(1200000)){$applyProcess.Kill();$applyProcess.WaitForExit();throw 'Windows image application timed out'}
+    $applyText=$applyOutput.GetAwaiter().GetResult()+$applyError.GetAwaiter().GetResult()
+    if($applyProcess.ExitCode -ne 0){throw ('OS image application failed: '+$applyProcess.ExitCode+' '+$applyText.Substring([Math]::Max(0,$applyText.Length-2000)))}
+  } finally {$applyProcess.Dispose()}
 
   # The password exists only in the authorized guest's answer file. Remove the
   # cached answer file through PowerShell Direct after first boot/account setup.

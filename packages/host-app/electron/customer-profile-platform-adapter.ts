@@ -2,7 +2,7 @@ import {app} from 'electron';
 import path from 'node:path';
 import {customerHostEnvironments} from '../../host-setup-shared/src/contracts/customer-host-environment';
 import type { CustomerLocalSetupState } from '../../host-setup-shared/src/contracts/customer-local-setup-contract';
-import { CUSTOMER_HOST_PLATFORM_CONTRACT_VERSION, finishCustomerHostComputerSetup,
+import { CUSTOMER_HOST_PLATFORM_CONTRACT_VERSION, finishCustomerHostComputerSetup, canOpenCustomerHostProduct,
   type CustomerHostPlatformAdapter, type CustomerHostComputer } from '../../host-setup-shared/src/contracts/customer-host-platform-adapter';
 import type { CustomerNativeVmControls } from './customer-host-vm-control';
 import { customerMiniComputerRoot, customerSelectedMiniComputer } from './customer-mini-computers';
@@ -93,8 +93,7 @@ export function customerProfilePlatformAdapter(deps: {
     }),
     selectComputer: (id, signal) => run(id, signal, async () => {
       const setup = await read();
-      if (setup.vm.configuration?.state !== 'ready' || setup.vm.runtime?.state !== 'ready' ||
-          setup.vm.nativeValidation?.state !== 'validated') throw Error('Original native setup is not ready');
+      if (!canOpenCustomerHostProduct(setup)) throw Error('Original configured native guest required');
       signal.throwIfAborted();
       await deps.select(signal);
     }),

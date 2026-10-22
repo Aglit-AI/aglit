@@ -1,3 +1,4 @@
+import { customerWindowsHyperVConfigurationLayout } from './customer-windows-hyperv-layout';
 export const customerWindowsHyperVProgram=String.raw`$ErrorActionPreference='Stop';$ProgressPreference='SilentlyContinue'
 $r=[Console]::In.ReadToEnd()|ConvertFrom-Json
 function Closed($value,$keys){if(!$value -or (@($value.PSObject.Properties.Name|Sort-Object)-join ',') -cne (($keys.Split(',')|Sort-Object)-join ',')){throw 'Closed native Hyper-V operation required'}}
@@ -20,6 +21,7 @@ $sha=[Security.Cryptography.SHA256]::Create();try{$hostBinding='customer-windows
 if($owner.hostBinding -cne $hostBinding){throw 'Original physical Hyper-V host required'}
 $folder=Join-Path (Join-Path $r.root 'machines') $owner.installationId
 $disk=Join-Path $folder 'system.vhdx';$image=Join-Path $r.root 'installation.iso'
+${customerWindowsHyperVConfigurationLayout}
 function Result($value){[Console]::Write(($value|ConvertTo-Json -Compress -Depth 8))}
 if($r.action -ceq 'create'){
  Closed $r.options 'cpuCount,diskGB,memoryMiB'
@@ -27,10 +29,19 @@ if($r.action -ceq 'create'){
  foreach($key in @('cpuCount','memoryMiB','diskGB')){if($r.options.$key -isnot [int] -and $r.options.$key -isnot [long]){throw 'Integer native resource allocation required'}}
  if($r.options.cpuCount -gt [Math]::Max(2,[Math]::Min(64,$hostCpu-1)) -or $r.options.memoryMiB -gt [Math]::Min(131072,[Math]::Floor($hostMemory/1MB)-2048) -or $r.options.diskGB -lt 64 -or $r.options.diskGB -gt 65536){throw 'Available physical host resources required'}
  if($owner.phase -cne 'creating' -or $null -ne $owner.hypervId -or $r.options.cpuCount -lt 2 -or $r.options.cpuCount -gt 64 -or $r.options.memoryMiB -lt 4096 -or $r.options.memoryMiB -gt 131072 -or (Test-Path -LiteralPath $disk)){throw 'New bounded Hyper-V computer required'}
- if(@(Get-ChildItem -LiteralPath $folder -Force).Count -ne 0 -or @(Get-VM | Where-Object {$_.Name -ceq ('aglit-'+$owner.vmId) -or $_.ConfigurationLocation -ieq $folder -or $_.ConfigurationLocation.StartsWith($folder+'\',[StringComparison]::OrdinalIgnoreCase)}).Count -ne 0){throw 'Interrupted creation contains native resources; preserve for recovery'}
+ if(@(Get-VM | Where-Object {$_.Name -ceq ('aglit-'+$owner.vmId) -or $_.ConfigurationLocation -ieq $folder -or $_.ConfigurationLocation.StartsWith($folder+'\',[StringComparison]::OrdinalIgnoreCase) -or $_.ConfigurationLocation.StartsWith($configurationFolder+'\',[StringComparison]::OrdinalIgnoreCase)}).Count -ne 0){throw 'Interrupted creation contains native resources; preserve for recovery'}
+ $entries=@(Get-ChildItem -LiteralPath $folder -Force)
+ if($entries.Count){
+  if($entries.Count -ne 1 -or !$entries[0].PSIsContainer -or $entries[0].Name -cne ('aglit-'+$owner.vmId) -or ($entries[0].Attributes -band [IO.FileAttributes]::ReparsePoint) -or @(Get-ChildItem -LiteralPath $entries[0].FullName -Force).Count){throw 'Existing native creation files preserved'}
+  $retained=Join-Path (Split-Path -Parent $folder) ($owner.installationId+'.empty-failed-'+[guid]::NewGuid().ToString())
+  if(![IO.Path]::GetFullPath($retained).StartsWith((Split-Path -Parent $folder)+'\',[StringComparison]::OrdinalIgnoreCase)){throw 'Original recovery directory required'}
+  Move-Item -LiteralPath $entries[0].FullName -Destination $retained -ErrorAction Stop
+ }
  $switch=@(Get-VMSwitch -Name 'Default Switch');if($switch.Count -ne 1){throw 'Windows Default Switch required'}
  $diskBytes=[int64]([Math]::Ceiling([double]$r.options.diskGB*1000000000/1MB)*1MB)
- $vm=New-VM -Name ('aglit-'+$owner.vmId) -Generation 2 -MemoryStartupBytes ([int64]$r.options.memoryMiB*1MB) -NewVHDPath $disk -NewVHDSizeBytes $diskBytes -Path $folder -SwitchName $switch[0].Name
+ InitializePrivateConfigurationDirectory $configurationRoot;InitializePrivateConfigurationDirectory $configurationFolder
+ if(@(Get-ChildItem -LiteralPath $configurationFolder -Force).Count){throw 'Existing native configuration preserved'}
+ $vm=New-VM -Name ('aglit-'+$owner.vmId) -Generation 2 -MemoryStartupBytes ([int64]$r.options.memoryMiB*1MB) -NewVHDPath $disk -NewVHDSizeBytes $diskBytes -Path $configurationFolder -SwitchName $switch[0].Name
  $creation=[ordered]@{hypervId=$vm.Id.ToString();name=$vm.Name;installationId=$owner.installationId}
  [IO.File]::WriteAllText((Join-Path $folder 'native-creation.json'),($creation|ConvertTo-Json -Compress))
  Set-VM -VM $vm -AutomaticCheckpointsEnabled $false -AutomaticStartAction Nothing -AutomaticStopAction Save
@@ -50,7 +61,7 @@ if($r.action -ceq 'create'){
 }
 if($owner.phase -cne 'setup' -or $owner.hypervId -cnotmatch $v4){throw 'Completed native Hyper-V creation required'}
 $vm=Get-VM -Id ([guid]$owner.hypervId)
-if($vm.Name -cne ('aglit-'+$owner.vmId) -or $vm.Generation -ne 2 -or ![IO.Path]::GetFullPath($vm.ConfigurationLocation).StartsWith($folder+'\',[StringComparison]::OrdinalIgnoreCase) -and [IO.Path]::GetFullPath($vm.ConfigurationLocation) -ine $folder){throw 'Original private Hyper-V VM required'}
+if($vm.Name -cne ('aglit-'+$owner.vmId) -or $vm.Generation -ne 2 -or !(TestOriginalConfigurationLocation $vm.ConfigurationLocation)){throw 'Original private Hyper-V VM required'}
 $drives=@(Get-VMHardDiskDrive -VM $vm)
 if($drives.Count -ne 1 -or [IO.Path]::GetFullPath($drives[0].Path) -ine $disk){throw 'Original Hyper-V disk required'}
 if($r.action -ceq 'inspect'){
@@ -71,19 +82,22 @@ if($r.action -ceq 'prepare'){
  if($r.options.retry -isnot [bool] -or $vm.State -ne 'Off' -or $r.options.user -cnotin @('aglit','admin') -or [IO.Path]::GetDirectoryName($r.options.passwordFile) -ine $r.root -or [IO.Path]::GetFileName($r.options.passwordFile) -cnotmatch '^guest-password-[a-f0-9-]{36}\.tmp$'){throw 'New owned Hyper-V preparation required'}
  $password=(Get-Content -LiteralPath $r.options.passwordFile -Raw).TrimEnd([char]13,[char]10)
  $credential=New-Object Management.Automation.PSCredential($r.options.user,(ConvertTo-SecureString $password -AsPlainText -Force))
- if(!$r.options.retry){
-  $program=Join-Path $PSScriptRoot 'provision-windows-virtual-disk.ps1'
+ $program=Join-Path $PSScriptRoot 'provision-windows-virtual-disk.ps1'
+ if($r.options.retry){
+  try{& (Join-Path $PSScriptRoot 'repair-new-windows-virtual-disk-boot.ps1') -ExpectedHostName $computer.Name -ExpectedHostModel $computer.Model -VhdPath $disk -ExpectedDiskBytes (Get-VHD -Path $disk).Size -InspectOnly|Out-Null}
+  catch{& $program -ExpectedHostName $computer.Name -ExpectedHostModel $computer.Model -VhdPath $disk -IsoPath $image -IsoSha256 $owner.imageSha256 -ImageIndex 1 -GuestComputerName ('aglit-'+$owner.vmId.Substring(0,8)) -GuestCredential $credential -DeferBootFiles -ResumeEmptyPartition|Out-Null}
+ }else{
   & $program -ExpectedHostName $computer.Name -ExpectedHostModel $computer.Model -VhdPath $disk -IsoPath $image -IsoSha256 $owner.imageSha256 -ImageIndex 1 -GuestComputerName ('aglit-'+$owner.vmId.Substring(0,8)) -GuestCredential $credential -DeferBootFiles|Out-Null
  }
  $credential=$null;$password=$null
- $layout=& (Join-Path $PSScriptRoot 'repair-new-windows-virtual-disk-boot.ps1') -ExpectedHostName $computer.Name -ExpectedHostModel $computer.Model -VhdPath $disk -InspectOnly
+ $layout=& (Join-Path $PSScriptRoot 'repair-new-windows-virtual-disk-boot.ps1') -ExpectedHostName $computer.Name -ExpectedHostModel $computer.Model -VhdPath $disk -ExpectedDiskBytes (Get-VHD -Path $disk).Size -InspectOnly
  Result $layout;exit
 }
 if($r.action -ceq 'prepare-pe'){
  Closed $r.options 'answerSha256,nonce,windowsPartition'
  if($vm.State -ne 'Off' -or $r.options.nonce -cnotmatch $v4 -or $r.options.answerSha256 -cnotmatch '^[a-f0-9]{64}$' -or $r.options.windowsPartition -notin @(3,4) -or (Test-Path -LiteralPath (Join-Path $folder 'native-preparation.json'))){throw 'New owned Windows installer boot required'}
  $answerImage=Join-Path $folder ('boot-repair-'+$r.options.nonce+'.iso')
- & (Join-Path $PSScriptRoot 'complete-new-windows-guest-boot.ps1') -VmId $vm.Id -ExpectedName $vm.Name -VhdPath $disk -WindowsImage $image -AnswerImage $answerImage -Nonce $r.options.nonce -WindowsPartition $r.options.windowsPartition -WindowsSha256 $owner.imageSha256 -AnswerSha256 $r.options.answerSha256|Out-Null
+ & (Join-Path $PSScriptRoot 'complete-new-windows-guest-boot.ps1') -VmId $vm.Id -ExpectedName $vm.Name -VhdPath $disk -ExpectedDiskBytes (Get-VHD -Path $disk).Size -WindowsImage $image -AnswerImage $answerImage -Nonce $r.options.nonce -WindowsPartition $r.options.windowsPartition -WindowsSha256 $owner.imageSha256 -AnswerSha256 $r.options.answerSha256|Out-Null
  [IO.File]::WriteAllText((Join-Path $folder 'native-preparation.json'),(@{hypervId=$owner.hypervId;vmId=$owner.vmId;state='prepared'}|ConvertTo-Json -Compress))
  Result @{prepared=$true};exit
 }
@@ -134,9 +148,18 @@ try{
    $service=@(Get-VMIntegrationService -VM $vm|Where-Object {([string]$_.Id) -ceq ([string]$components[0].DeviceID) -or (![string]::IsNullOrWhiteSpace($components[0].ElementName) -and $_.Name -ceq $components[0].ElementName)})
    if($service.Count -ne 1){throw 'Original guest file service unavailable'}
    if(!$service[0].Enabled){Enable-VMIntegrationService -VMIntegrationService $service[0]}
+   # Host integration and the guest service must both be ready.
+   Invoke-Command -Session $session -ScriptBlock {
+    $service=Get-Service -Name vmicguestinterface -ErrorAction Stop
+    if($service.Status -ne 'Running'){
+     if((Get-CimInstance Win32_Service -Filter "Name='vmicguestinterface'").StartMode -eq 'Disabled'){Set-Service -Name vmicguestinterface -StartupType Manual}
+     Start-Service -Name vmicguestinterface -ErrorAction Stop
+     $service.WaitForStatus('Running',[TimeSpan]::FromSeconds(10))
+    }
+   }
    Copy-VMFile -VM $vm -SourcePath $r.options.source -DestinationPath $r.options.destination -FileSource Host -ErrorAction Stop
    $copied=Invoke-Command -Session $session -ScriptBlock $verifyCopiedBaseline -ArgumentList $r.options.destination,$expectedLength,$expectedSha
-  }catch{[Console]::Error.WriteLine('NativeBaselineCopyFallback='+$_.Exception.GetType().Name+':'+$_.Exception.HResult);$copied=$false}
+  }catch{[Console]::Error.WriteLine('NativeBaselineCopyFallback='+$_.Exception.GetType().Name+':'+$_.Exception.HResult);$errorId=[string]$_.FullyQualifiedErrorId;if($errorId -cmatch '^[A-Za-z0-9_.,:-]{1,180}$'){[Console]::Error.WriteLine('NativeBaselineCopyErrorId='+$errorId)};$copied=$false}
   if(!$copied){
    $transport='powershell-direct'
    Invoke-Command -Session $session -ScriptBlock {

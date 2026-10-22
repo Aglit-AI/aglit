@@ -20,7 +20,7 @@ export function customerMiniComputerLauncher(deps: {
       NODE_ENV: app.isPackaged ? 'production' : 'development',
       PATH: process.platform === 'win32' ? path.win32.join(process.env.SystemRoot!, 'System32') : '/usr/bin:/bin:/usr/sbin:/sbin',
     };
-    for (const name of ['HOME', 'USER', 'LOGNAME', 'TMPDIR', 'SystemRoot', 'USERPROFILE', 'APPDATA', 'LOCALAPPDATA', 'ProgramData', 'TEMP', 'TMP'])
+    for (const name of ['HOME', 'USER', 'LOGNAME', 'TMPDIR', 'SystemRoot', 'COMPUTERNAME', 'ComSpec', 'PATHEXT', 'SystemDrive', 'windir', 'ProgramFiles', 'ProgramFiles(x86)', 'ProgramW6432', 'CommonProgramFiles', 'OS', 'USERPROFILE', 'APPDATA', 'LOCALAPPDATA', 'ProgramData', 'TEMP', 'TMP'])
       if (process.env[name] !== undefined) env[name] = process.env[name];
     const args = [...(deps.developmentArgs ?? []), ...(profile.id ? [customerMiniComputerSchema.flag + profile.id] : [])];
     // A warm generation belongs to its original profile. Start other profiles

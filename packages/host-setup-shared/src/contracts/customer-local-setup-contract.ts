@@ -134,6 +134,7 @@ export interface CustomerLocalSetupState {
   signedInAccount?: { email: string };
   vm: {
     state: 'new' | 'creating' | 'setup' | 'enrolled';
+    creationRetryAvailable?: boolean;
     vmId?: string;
     phase?: string;
     downloadedBytes?: number;

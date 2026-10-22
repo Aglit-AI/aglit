@@ -1,10 +1,10 @@
 [CmdletBinding()]
-param([Parameter(Mandatory=$true)][string]$ExpectedHostName,[Parameter(Mandatory=$true)][string]$ExpectedHostModel,[Parameter(Mandatory=$true)][string]$VhdPath,[switch]$InspectOnly)
+param([ValidateRange(64000000000,70368744177664)][int64]$ExpectedDiskBytes=137438953472,[Parameter(Mandatory=$true)][string]$ExpectedHostName,[Parameter(Mandatory=$true)][string]$ExpectedHostModel,[Parameter(Mandatory=$true)][string]$VhdPath,[switch]$InspectOnly)
 $ErrorActionPreference='Stop';$ProgressPreference='SilentlyContinue'
 $hostComputer=Get-CimInstance Win32_ComputerSystem
 if($hostComputer.Name -ine $ExpectedHostName -or $hostComputer.Model -cne $ExpectedHostModel -or @($args).Count){throw 'Original physical host required'}
 $vhd=Get-VHD -Path $VhdPath
-if($vhd.Attached -or $vhd.VhdType -ne 'Dynamic' -or $vhd.ParentPath -or $vhd.Size -ne 128GB){throw 'Original detached customer virtual disk required'}
+if($vhd.Attached -or $vhd.VhdType -ne 'Dynamic' -or $vhd.ParentPath -or $vhd.Size -ne $ExpectedDiskBytes){throw 'Original detached customer virtual disk required'}
 foreach($letter in @('S','W')){if(Get-Volume -DriveLetter $letter -ErrorAction SilentlyContinue){throw 'Reserved temporary volume is already in use'}}
 $mounted=$false
 try{
