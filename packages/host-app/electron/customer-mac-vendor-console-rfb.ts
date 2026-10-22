@@ -9,7 +9,7 @@ class RfbReader {
   private chunks: Buffer[] = [];
   private bytes = 0;
   private failed = false;
-  private pending?: { size: number; resolve(value: Buffer): void; reject(error: Error): void; timer: ReturnType<typeof setTimeout> };
+  private pending?: { size: number; resolve(value: Buffer): void; reject(error: Error): void; timer?: ReturnType<typeof setTimeout> };
   constructor(private socket: Socket) {
     socket.on('data', (chunk: Buffer) => {
       if (this.failed) { chunk.fill(0); return; }
@@ -32,11 +32,13 @@ class RfbReader {
     if (!pending || this.bytes < pending.size) return;
     this.pending = undefined; clearTimeout(pending.timer); pending.resolve(this.take(pending.size));
   }
-  read(size: number): Promise<Buffer> {
-    if (this.failed || this.pending || !Number.isSafeInteger(size) || size < 0 || size > MAX_BYTES) return Promise.reject(unavailable());
+  read(size: number, allowIdle = false): Promise<Buffer> {
+    if (this.failed || this.pending || (allowIdle && size !== 1) || !Number.isSafeInteger(size) || size < 0 || size > MAX_BYTES) return Promise.reject(unavailable());
     if (this.bytes >= size) return Promise.resolve(this.take(size));
     return new Promise((resolve, reject) => {
-      this.pending = { size, resolve, reject, timer: setTimeout(() => this.close(), 15000) };
+      // A static screen may legitimately have no next update. Only its first
+      // message byte may idle; headers and pixel payloads retain their deadline.
+      this.pending = { size, resolve, reject, ...(!allowIdle ? { timer: setTimeout(() => this.close(), 15000) } : {}) };
     });
   }
   close() {
@@ -145,7 +147,7 @@ export class VendorConsoleRfb {
     const request = Buffer.alloc(10); request[0] = 3; request.writeUInt16BE(this.width, 6); request.writeUInt16BE(this.height, 8); await this.write(request);
     let consumed = 0;
     for (let message = 0; message < 32; message++) {
-      const type = (await this.reader.read(1))[0];
+      const type = (await this.reader.read(1, true))[0];
       if (type === 2) continue; // Bell has no payload.
       if (type === 3) {
         const header = await this.reader.read(7), size = header.readUInt32BE(3);

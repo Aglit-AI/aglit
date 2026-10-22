@@ -728,6 +728,9 @@
                         type: boolean
                       voiceBasedApprovalsEnabled:
                         type: boolean
+                      preferredUIMode:
+                        type: string
+                        enum: [text, voice]
                       createdAt:
                         type: string
                       updatedAt:
@@ -801,6 +804,9 @@
                         type: boolean
                       voiceBasedApprovalsEnabled:
                         type: boolean
+                      preferredUIMode:
+                        type: string
+                        enum: [text, voice]
                       updatedAt:
                         type: string
                       publicUrl:

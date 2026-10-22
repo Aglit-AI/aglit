@@ -1,5 +1,7 @@
 import React from 'react';
 
+import { isCustomerHostGuestView } from '../api/customer-host-transport';
+
 import {
   type AglitWorkspace,
   isDefaultWorkspace,
@@ -35,7 +37,7 @@ export function useRemoteWorkspaceSelection() {
     headerDeviceId: remoteHeaderSelectedDeviceId,
     scopeDeviceId: remoteScopeDeviceId,
   });
-  const isRemoteScopedPage = Boolean(
+  const isRemoteScopedPage = !isCustomerHostGuestView() && Boolean(
     forcedReferenceId || remoteScopeDeviceId?.trim() || routeDeviceId?.trim()
   );
   const workspaceState = useWorkspace({ forcedReferenceId });

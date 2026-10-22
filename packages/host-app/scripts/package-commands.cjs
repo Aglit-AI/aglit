@@ -84,7 +84,7 @@ async function closeNativeBuildInputs(admission,operation){
 async function main(){
  const args=process.argv.slice(2).filter(arg=>arg!=='--');
  if(args.length===1&&args[0]==='--help'){
-  console.log('build: native customer release using existing baseline/factory/restore/signing inputs; deploy: publish that exact build to the public GitHub release repository. CD uses the shared monotonic release version. Optional --channel canary|stable (default stable), Required stages deploy:canary, deploy:verify-canary, deploy, deploy:verify-production use the same saved build; verify stages require actual cohort/runtime/tool proof. Optional --windows-signing-policy signed|unsigned-user-accepted.');
+  console.log('build: native customer release using existing baseline/factory/restore inputs (unsigned Windows, signed Mac); deploy: publish that exact build to the public GitHub release repository. CD uses the shared monotonic release version. Optional --channel canary|stable (default stable), Required stages deploy:canary, deploy:verify-canary, deploy, deploy:verify-production use the same saved build; verify stages require actual cohort/runtime/tool proof. Optional --windows-signing-policy signed|unsigned-user-accepted; Windows defaults to unsigned-user-accepted.');
   return;
  }
  const options={};
@@ -97,7 +97,7 @@ async function main(){
  const verificationChannel=args[0]==='verify-canary'?'canary':args[0]==='verify-production'?'stable':null;
  const channel=options['--channel']??verificationChannel??'stable';
  if(!['canary','stable'].includes(channel)||verificationChannel&&channel!==verificationChannel)throw Error('Use the required canary or stable verification channel.');
- let policy=options['--windows-signing-policy']??process.env.AGLIT_GITHUB_WINDOWS_SIGNING_POLICY??'signed';
+ let policy=options['--windows-signing-policy']??process.env.AGLIT_GITHUB_WINDOWS_SIGNING_POLICY??(platform==='win'?'unsigned-user-accepted':'signed');
  if(!['signed','unsigned-user-accepted','unsigned-build-only'].includes(policy)||platform!=='win'&&policy!=='signed')throw Error('Explicit Windows signing policy required');
  const source=git('rev-parse','HEAD');
  if(args[0]==='build'){

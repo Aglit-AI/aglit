@@ -4,13 +4,13 @@ import { CustomerVmControls } from './CustomerVmControls';
 import { CustomerVmResourceSettings } from './CustomerVmResourceSettings';
 import { useEffect, useRef, useState } from 'react';
 import { PROVIDER_MODELS, getDefaultModel } from '@aglit-ai/types';
-import { customerLocalProviders, customerMacLocalProviders, type CustomerLocalProvider } from '../contracts/customer-local-setup-contract';
+import { customerDefaultEmployeeName, customerLocalProviders, customerMacLocalProviders, type CustomerLocalProvider } from '../contracts/customer-local-setup-contract';
 import { getCustomerLocalSetupBridge, type CustomerLocalDraft, type CustomerLocalSetupState } from './customerSetupBridge';
 import { customerSetupFailureMessage } from './customerSetupFailureMessage';
 import { customerOAuthUnsupportedProviders, type CustomerOAuthAccountView, type CustomerOAuthProvider } from '../contracts/customer-oauth-account';
 
 const providerLabels: Record<CustomerLocalProvider, string> = { codex: 'ChatGPT / Codex', grok: 'Grok', muse: 'Muse', antigravity: 'Antigravity', claude: 'Claude' };
-const initialDraft: CustomerLocalDraft = { employeeName: 'Lucas', providers: [],
+const initialDraft: CustomerLocalDraft = { employeeName: customerDefaultEmployeeName, providers: [],
   primaryProvider: null, model: null, systemPrompt: '' };
 const buttonLayout = 'rounded-lg border border-neutral-200 px-4 py-2 text-sm font-medium disabled:opacity-50';
 const button = `${buttonLayout} bg-white text-neutral-950 hover:bg-neutral-50`;
@@ -41,6 +41,7 @@ export function CustomerLocalSetupPage({ embedded = false, accountsOnly = false 
   const actionCancelled = useRef(false);
   const automaticPreparation = useRef(false);
   const automaticActivation = useRef(false);
+  const automaticEnrollment = useRef(false);
   useEffect(() => setSelectedStep(embedded ? 1 : null), [state?.vm.state, embedded]);
 
   async function readState(shouldApply = () => live.current) {
@@ -149,6 +150,14 @@ export function CustomerLocalSetupPage({ embedded = false, accountsOnly = false 
     void run('Preparing your mini computer…', () => bridge.createVm());
   }, [embedded, initializing, bridge, state]);
 
+  useEffect(() => {
+    if (embedded || initializing || !bridge || automaticEnrollment.current || pending || stopping || error ||
+        actionBusy.current || actionCancelled.current || !state?.platform.supported || state.platform.os !== 'windows' ||
+        state.vm.state !== 'setup' || state.vm.phase !== 'installing-windows') return;
+    automaticEnrollment.current = true;
+    void run('Preparing your mini computer…', () => bridge.enrollWindowsVm());
+  }, [embedded, initializing, bridge, pending, stopping, error, state]);
+
   const busy = Boolean(pending || stopping || initializing || state?.vm.configuration?.state === 'bootstrapping' ||
     ['starting', 'recovering'].includes(state?.vm.runtime?.state ?? ''));
   const waitingForWindowsCodex = state?.platform.os === 'windows' && state.vm.configuration?.state === 'waiting-for-codex-installation';
@@ -204,7 +213,21 @@ export function CustomerLocalSetupPage({ embedded = false, accountsOnly = false 
   const steps = ['Set up your mini computer', 'Name your AI', 'Choose an AI provider', 'Getting your mini computer ready'];
   const descriptions = ['Give your AI its own mini computer, separate from your personal apps and files.', 'Choose a name for your AI.', 'Connect an account and choose a model.', ''];
   const centeredProgress=!embedded&&(progressing||step===3&&!error)&&(step===0||step===3);
-  const progressLabel=stopping?'Stopping setup…':state?.vm.phase||pending||'Preparing your mini computer…';
+  const progressLabel=stopping?'Stopping setup…':state?.vm.phase==='installing-windows'?'Installing Windows…':state?.vm.phase||pending||'Preparing your mini computer…';
+  // Active setup owns this view. Legacy recovery instructions remain available
+  // only when work settles, including an idle login requirement or actual error.
+  const loadingOnly = !embedded && !error && state?.vm.configuration?.state !== 'error' &&
+    state?.vm.runtime?.state !== 'error' && (busy || state?.vm.state === 'creating' || factoryPending ||
+    state?.vm.configuration?.state === 'installed');
+  if (loadingOnly) return <main className="flex min-h-screen items-center justify-center bg-white px-6 py-16 text-neutral-950">
+    <div className="w-full max-w-md space-y-6 text-center">
+      <CustomerProgressRing />
+      <h1 className="text-2xl font-semibold">{step === 0 ? 'Setting up your mini computer' : 'Getting your mini computer ready'}</h1>
+      <p role="status" className="text-sm leading-6 text-neutral-500">{progressLabel}</p>
+      <button className={button} disabled={!bridge || stopping || initializing && !state}
+        onClick={() => void stop()}>{stopping ? 'Stopping…' : 'Cancel setup'}</button>
+    </div>
+  </main>;
   return (
     <main className={embedded ? "text-neutral-950" : "flex min-h-screen items-center justify-center bg-white px-6 py-16 text-neutral-950"}>
       <div className={embedded ? "space-y-4" : "w-full max-w-md space-y-6 text-center"}>
@@ -284,8 +307,7 @@ export function CustomerLocalSetupPage({ embedded = false, accountsOnly = false 
               onClick={() => bridge && void run('Preparing your mini computer…', () => bridge.activateVm())}>Try again</button>}
           {(busy || state.vm.runtime?.state !== 'stopped') && <button className={button} disabled={stopping}
             onClick={() => void stop()}>{stopping ? 'Stopping…' : 'Cancel setup'}</button>}
-        {state?.vm.configuration?.state === 'waiting-for-login' && <p role="status">Finish signing in to your AI provider inside your mini computer.</p>}
-        {state?.vm.configuration?.state === 'ready' && <p role="status">Your AI settings are saved. Open your mini computer to get started.</p>}
+        {state?.vm.configuration?.state === 'waiting-for-login' && <p role="status">Sign in with ChatGPT to continue setup.</p>}
         {!busy && !error && (state?.vm.configuration?.state === 'error' || state?.vm.runtime?.state === 'error') && <p role="alert">
           {state.vm.runtime?.state === 'stopped' ? 'Setup couldn’t finish. Try again.' : 'Setup couldn’t finish. Stop setup, then try again.'}</p>}
       </section>}

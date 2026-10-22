@@ -1,5 +1,11 @@
 /** Fixed public presentation origin. Native authority remains main-side. */
-export const CUSTOMER_HOST_CONSOLE_ORIGIN = 'https://console.aglit.ai' as const;
+declare const __AGLIT_SOURCE_HOST_UI__: boolean;
+/** Source-bound public release origin, also consumed by the native compiler. */
+export const CUSTOMER_HOST_PUBLIC_CONSOLE_ORIGIN = 'https://console.aglit.ai' as const;
+export const CUSTOMER_HOST_CONSOLE_ORIGIN = typeof __AGLIT_SOURCE_HOST_UI__ !== 'undefined' && __AGLIT_SOURCE_HOST_UI__
+  ? 'https://console.aglit.app' as const : CUSTOMER_HOST_PUBLIC_CONSOLE_ORIGIN;
+/** Main-only source-development transport; renderer requests receive no credential. */
+export const CUSTOMER_HOST_SOURCE_UI_PREFIX = '/__aglit_development_ui';
 export const CUSTOMER_HOST_SETUP_PATH = '/setup/local-employee' as const;
 export const CUSTOMER_HOST_CONSOLE_SETUP = CUSTOMER_HOST_CONSOLE_ORIGIN + CUSTOMER_HOST_SETUP_PATH;
 export function isCustomerHostSetupEntry(value: string, localEntry: string): boolean {

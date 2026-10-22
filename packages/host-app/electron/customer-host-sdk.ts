@@ -167,6 +167,7 @@ export function mountCustomerHostSdk(deps:{profile:string;window:()=>BrowserWind
     if(streaming&&prepared.operation.method!=='GET' && !(prepared.operation.method==='POST' &&
       ['providerStreamPublic','streamTerminalSessionPublicPost'].includes((action.request as CustomerHostRequest).operationId)))throw new Error('Declared native event stream required');
     if(streaming && (action.request as CustomerHostRequest).operationId==='streamTerminalSessionPublicPost' && prepared.body!==undefined)throw new Error('Empty terminal stream body required');
+    const nativeVideo=streaming && (action.request as CustomerHostRequest).operationId==='getRegisteredDeviceWebRtcVideo';
     return await new Promise((resolve,reject)=>{
       let settled=false,failed=false,total=0,delivery=Promise.resolve();const chunks:Buffer[]=[];
       const send=(value:CustomerHostStreamEvent)=>{if(event.senderFrame===event.sender.mainFrame&&!event.sender.isDestroyed()&&event.senderFrame&&new URL(event.senderFrame.url).origin===CUSTOMER_HOST_CONSOLE_ORIGIN)event.sender.send(events,{id,...value});};
@@ -175,7 +176,9 @@ export function mountCustomerHostSdk(deps:{profile:string;window:()=>BrowserWind
       const request=http.request(prepared.target,{...(diagnosticTransport?{agent:diagnosticTransport.agent}:{}),method:prepared.operation.method,headers:{'x-aglit-local-guest-token':prepared.connection.token,...(prepared.body!==undefined?{'content-type':'application/json','content-length':Buffer.byteLength(prepared.body)}:{}),...(streaming?{accept:'text/event-stream'}:{})}},response=>{
         observation?.mark('http-headers','none',{status:response.statusCode});
         void checkSender().then(()=>{
-          if(streaming&&!String(response.headers['content-type']??'').toLowerCase().startsWith('text/event-stream'))throw new Error('Native event stream required');
+          if(streaming && !(nativeVideo
+            ? String(response.headers['content-type']??'').toLowerCase()==='application/octet-stream'
+            : String(response.headers['content-type']??'').toLowerCase().startsWith('text/event-stream')))throw new Error('Declared native stream content required');
           if(streaming){send({type:'open',status:response.statusCode??502,headers:visibleHeaders(response.headers)});settled=true;resolve(undefined);}
           response.on('data',(chunk:Buffer)=>{
             total+=chunk.length;

@@ -1,3 +1,4 @@
+import { bootstrapCustomerHostComputer } from '../../host-setup-shared/src/contracts/customer-host-platform-adapter';
 import { customerVmResourceLimits, parseCustomerVmResources } from '../../host-setup-shared/src/contracts/customer-vm-resources';
 import type { CustomerNativeVmControls } from './customer-host-vm-control';
 import os from 'node:os';
@@ -113,7 +114,17 @@ export function mountCustomerSetup(deps: {
       await checkSelectedAccounts(owner, setup, signal, assertLive);
       const window = deps.window();
       if (!window || window.isDestroyed()) throw new Error('Open local setup to finish installation');
-      if (setup?.providers.length) {
+      if (!setup.primaryProvider || !setup.model) throw new Error('Save your AI choices before finishing setup');
+      const savedSetup = JSON.stringify(setup);
+      const assertSavedSetup = async () => {
+        await assertLive();
+        if (signal.aborted || window.isDestroyed()) throw new Error('Mini computer setup cancelled');
+        if (JSON.stringify(await configuration.readReady()) !== savedSetup) throw new Error('Saved mini computer choices changed');
+        await assertLive();
+      };
+      await assertSavedSetup();
+      let copiedAccountId = await codexCopy.readyAccountId(owner, enrollment.options.vmId);
+      if (!copiedAccountId || setup.providers.some(provider => provider !== 'codex')) {
         const decision = await dialog.showMessageBox(window, { type: 'question',
           title: 'Connect model accounts', message: 'Use your selected model accounts in this mini computer?',
           detail: `For first setup, copy ${setup.providers.join(', ')} to ${enrollment.options.vmId}. Aglit sends the selected protected accounts over this mini computer’s verified private connection. Accounts already copied into it keep their original login and normal token refresh.`,
@@ -127,6 +138,7 @@ export function mountCustomerSetup(deps: {
         const codex = selected.find(account => account.provider === 'codex');
         // Retain an uncertain attempt before any guest credential write. Neither
         // cancellation nor a later host sign-in may overwrite that guest account.
+        await assertSavedSetup();
         if (codex) await codexCopy.record(owner, enrollment.options.vmId, codex.accountId, 'copying');
         await assertLive();
         await copyCustomerGuestAccounts({ principal: owner, options: enrollment.options,
@@ -134,31 +146,30 @@ export function mountCustomerSetup(deps: {
           credential: (accountId, provider) => deps.accounts.credential(owner.installationId, accountId, provider), assertLive, signal });
         await assertLive();
         if (codex) await codexCopy.record(owner, enrollment.options.vmId, codex.accountId, 'ready');
+        if (codex) copiedAccountId = codex.accountId;
       }
       const native = await bootstrapCustomerGuestNative({ enrollment,
         privateIp: destination.slice(destination.indexOf('@') + 1), assertLive, signal,
         progress: phase => { bootstrapPhase = phase === 'computer-tools' ? 'Connecting computer tools…' : phase === 'microphone' ? 'Preparing audio…' : 'Preparing your apps…'; },
-        assertConsent: async () => {
-          const decision = await dialog.showMessageBox(window, { type: 'question', title: 'Set up your mini computer',
-            message: 'Install the apps and microphone support inside your mini computer?',
-            detail: 'Aglit downloads verified Google Chrome, OpenAI apps and the BlackHole 2ch microphone cable into your mini computer. BlackHole may ask for administrator approval and a restart inside it. Browser extension and computer-access permissions are also granted inside your mini computer. Your physical computer stays unchanged.',
-            buttons: ['Cancel', 'Install apps'], defaultId: 0, cancelId: 0, noLink: true });
-          await assertLive(); if (decision.response !== 1 || signal.aborted) throw new Error('App setup cancelled');
-        } });
-      await assertLive();
+        // The saved first-party setup chooses this fixed guest bootstrap. Genuine
+        // OS permission dialogs and all installer/native receipt checks remain.
+        assertConsent: assertSavedSetup });
+      await assertSavedSetup();
+      if (await codexCopy.readyAccountId(owner, enrollment.options.vmId) !== copiedAccountId) throw new Error('Original Codex account copy changed');
       bootstrapPhase = 'Connecting your AI…';
       if (signal.aborted) throw new Error('Native setup cancelled');
       if (native.guidedSteps.length > 10 || native.guidedSteps.some(step => typeof step !== 'string' || !step.trim() || step.length > 1000))
         throw new Error('Native setup guidance unavailable');
       nativeGuidance.set(enrollment.options.vmId, Object.freeze([...native.guidedSteps]));
-      if (!setup.primaryProvider || !setup.model) throw new Error('Connect a model account and choose a model before finishing setup');
-      const selected = deps.accounts.list(owner.installationId).find(account => account.provider === setup.primaryProvider);
-      if (!selected) throw new Error('Selected AI account unavailable');
-      const browserAccount = setup.providers.includes('codex')
-        ? deps.accounts.list(owner.installationId).find(account => account.provider === 'codex') : undefined;
+      // A ready guest keeps its original account, including normal token refresh.
+      // The native model selector verifies the guest receipt and private login;
+      // host vault contents never replace them during reconnect.
+      const selectedAccountId = setup.primaryProvider === 'codex' ? copiedAccountId :
+        deps.accounts.list(owner.installationId).find(account => account.provider === setup.primaryProvider)?.id;
+      if (!selectedAccountId) throw new Error('Selected AI account unavailable');
       const transport = await deps.guestModels({ enrollment, sshArgs, destination, signal, assertLive,
-        assertOwner: () => assertScope(owner), provider: setup.primaryProvider, selectedAccountId: selected.id,
-        browserAccountId: browserAccount?.id, employeeName: setup.employeeName, systemPrompt: setup.systemPrompt, model: setup.model });
+        assertOwner: () => assertScope(owner), provider: setup.primaryProvider, selectedAccountId,
+        ...(setup.providers.includes('codex') && copiedAccountId ? {browserAccountId: copiedAccountId} : {}), employeeName: setup.employeeName, systemPrompt: setup.systemPrompt, model: setup.model });
       const validation = { enrollment,observation:async(since:number,producerSourceCommit:string,viewer?:object)=>readCustomerMacDownloadObservation({sshArgs,destination,signal,assertLive},
         {owner:{kind:'customer-local-guest-owner-v1',installationId:owner.installationId,hostBinding:owner.hostBinding,vmId:enrollment.options.vmId,enrollmentRevision:enrollment.revision},provider:setup.primaryProvider,model:setup.model,employeeName:setup.employeeName,systemPrompt:setup.systemPrompt,baseline:{sourceCommit:installedCustomerGuestBaseline().sourceCommit,fingerprint:installedCustomerGuestBaseline().baselineFingerprint},producerSourceCommit,since,...(viewer?{viewer}:{})}),
         request: (action: 'start' | 'status') => requestCustomerGuestNativeValidation({
@@ -411,8 +422,37 @@ export function mountCustomerSetup(deps: {
       // Reject an incomplete legacy draft before starting the VM or installing apps.
       await configuration.readReady();
       vmOperationPending = true;
-      try { return await deps.startGuest(await custody.options()); }
-      finally { vmOperationPending = false; }
+      const controller = new AbortController(); active.add(controller);
+      const abort = () => controller.abort(); window.webContents.once('destroyed', abort);
+      try {
+        const current = await custody.current();
+        if (!current.vmId) throw Error('Original native computer required');
+        const assertComputer = async (id: string) => {
+          await assertOwner(); controller.signal.throwIfAborted();
+          if ((await custody.current()).vmId !== id) throw Error('Original mini computer changed');
+          controller.signal.throwIfAborted();
+        };
+        return await bootstrapCustomerHostComputer({
+          hasCodexLogin: async id => {
+            await assertComputer(id);
+            if (await codexCopy.state(scope, id) === 'ready' ||
+                deps.accounts.listExisting(scope.installationId).some(account => account.provider === 'codex')) return true;
+            const detected = await detectCustomerAccounts({ principal: scope, assertLive: assertScope, signal: controller.signal });
+            await assertComputer(id);
+            return detected.some(account => account.provider === 'codex' && account.status === 'available');
+          },
+          signInCodex: async (id, signal) => {
+            const assertBeforeCopy = async () => {
+              await assertComputer(id);
+              if (await codexCopy.state(scope, id) !== 'not-copied') throw Error('The mini computer keeps its existing Codex login');
+              controller.signal.throwIfAborted();
+            };
+            await assertBeforeCopy();
+            await deps.accounts.signInCodex(scope, signal, async owner => { await assertScope(owner); await assertBeforeCopy(); });
+          },
+          bootstrapComputer: async (id, signal) => { await assertComputer(id); const options = await custody.options(); signal.throwIfAborted(); return deps.startGuest(options); },
+        }, current.vmId, controller.signal);
+      } finally { window.webContents.removeListener('destroyed', abort); active.delete(controller); vmOperationPending = false; }
     }
     if (fields.action === 'stop-vm') {
       for (const controller of active) controller.abort();

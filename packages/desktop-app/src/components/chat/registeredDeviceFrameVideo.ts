@@ -1,6 +1,6 @@
 import { RuntimeApiEndpoint, createRuntimeApiClient } from '@aglit-ai/types';
 
-import { getRuntimeAPI } from '../../api/runtime-api';
+import { registeredDeviceRuntime } from './registeredDeviceRuntime';
 
 import type { RegisteredDeviceCaptureTarget } from './registeredDeviceWebRtcCapture';
 
@@ -51,7 +51,7 @@ const fetchRegisteredFrame = async (
       registeredDeviceId: target.registeredDeviceId,
     }
   );
-  const response = await getRuntimeAPI().fetchRaw(prepared.method, prepared.path, prepared.body, {
+  const response = await registeredDeviceRuntime().fetchRaw(prepared.method, prepared.path, prepared.body, {
     sessionId: target.chatSessionId,
     signal,
     cache: 'no-store',

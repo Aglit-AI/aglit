@@ -96,3 +96,21 @@ at the attention boundary and the same native current-use checks. The successful
 published-token path is unchanged. New Windows allocation refuses any remaining
 non-cleaned physical stage, including count-retained records, under the existing
 global admission mutex. Capacity policies cannot authorize a second copy.
+
+An absent registered namespace has a separate, nondeleting entry,
+`reconcileMissing(options)`, with the same exact original-config, operation and
+host bindings as `retire`. It acquires the original SQLite exclusive lease and
+global admission mutex, holds the nearest existing canonical ancestors, and
+requires the recorded source, workspace, output and original-build paths all
+absent. Access failures, links, present paths, active/unknown recorded owners or
+changed records deny reconciliation. It never searches or deletes objects
+elsewhere on the volume.
+
+The exact old operation and a new reconciliation receipt remain in the capsule.
+Only their complete, hash-bound join permits the distinct
+`reservation-reconciled` accounting state. The receipt records zero bytes
+unlinked; original objects, global object absence, historical closure and public
+publication remain unverified. Every later Windows census rechecks the exact
+registered paths natively, and reappearance blocks allocation. Partial metadata
+writes retain the charge and are not replayed automatically. This releases a
+stale managed reservation, not physical disk space or an original-build claim.

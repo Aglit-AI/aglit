@@ -1,8 +1,9 @@
-import { useEffect } from 'react';
+import { useEffect, useState } from 'react';
 import { CustomerLocalSetupPage } from './CustomerLocalSetupPage';
 
 /** Local VM setup mounts without a backend account or host chat/control runtime. */
-export function CustomerSetupEntry({embedded=false,accountsOnly=false}:{embedded?:boolean;accountsOnly?:boolean}={}) {
+export function CustomerSetupEntry({embedded=false,accountsOnly=false,automaticStart=true}:{embedded?:boolean;accountsOnly?:boolean;automaticStart?:boolean}={}) {
+  const [paused, setPaused] = useState(!automaticStart);
   useEffect(() => {
     // This entry does not mount App, which normally owns the desktop splash.
     // Local setup is ready without authentication or guest capabilities.
@@ -22,5 +23,10 @@ export function CustomerSetupEntry({embedded=false,accountsOnly=false}:{embedded
     return () => window.clearTimeout(timer);
   }, []);
 
+  if (paused) return <main className="flex min-h-screen items-center justify-center bg-white p-6 text-center text-neutral-950"><div className="space-y-4">
+    <h1 className="text-2xl font-semibold">Development mini computer</h1>
+    <p className="text-sm text-neutral-500">Automatic startup is paused.</p>
+    <button type="button" className="rounded-lg bg-neutral-950 px-4 py-2 text-sm font-medium text-white" onClick={() => setPaused(false)}>Start mini computer</button>
+  </div></main>;
   return <div className={embedded ? "mx-auto min-h-screen max-w-xl bg-white px-6 py-12" : "min-h-screen bg-white"}><CustomerLocalSetupPage embedded={embedded} accountsOnly={accountsOnly} /></div>;
 }

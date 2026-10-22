@@ -1,6 +1,6 @@
 import { PROVIDER_MODELS, getDefaultModel } from '@aglit-ai/types';
 import type { FileStorageManager } from '../../host-setup-shared/src/contracts/customer-host-record-storage';
-import { customerLocalProviders, customerMacLocalProviders, type CustomerLocalDraft, type CustomerLocalProvider } from '../../host-setup-shared/src/contracts/customer-local-setup-contract';
+import { customerDefaultEmployeeName, customerLocalProviders, customerMacLocalProviders, type CustomerLocalDraft, type CustomerLocalProvider } from '../../host-setup-shared/src/contracts/customer-local-setup-contract';
 import { parseCustomerLocalOsPrincipal, sameLocalOsIdentity, type CustomerLocalOsPrincipal } from './customer-local-os-owner';
 
 const namespace = 'customer-local-os-setup-v1';
@@ -9,10 +9,10 @@ const fields = 'employeeName,model,primaryProvider,providers,systemPrompt';
 
 /** Strict native input; there are no account claims, host paths or remote settings. */
 export function parseCustomerLocalDraft(input: unknown, options: { allowIncomplete?: boolean } = {}): CustomerLocalDraft {
-  if (!input || typeof input !== 'object' || Array.isArray(input) || Object.keys(input).sort().join(',') !== fields)
+  if (!input || typeof input !== 'object' || Array.isArray(input) || Object.keys(input).filter(key => key !== 'employeeName').sort().join(',') !== 'model,primaryProvider,providers,systemPrompt')
     throw new Error('Invalid local VM configuration');
   const value = input as CustomerLocalDraft;
-  if (typeof value.employeeName !== 'string' || !value.employeeName.trim() || value.employeeName.length > 100 ||
+  if ((value.employeeName !== undefined && (typeof value.employeeName !== 'string' || value.employeeName.length > 100)) ||
       typeof value.systemPrompt !== 'string' || value.systemPrompt.length > 16000 ||
       !Array.isArray(value.providers) || value.providers.length > customerMacLocalProviders.length || new Set(value.providers).size !== value.providers.length ||
       value.providers.some(provider => !customerMacLocalProviders.includes(provider)))
@@ -24,7 +24,7 @@ export function parseCustomerLocalDraft(input: unknown, options: { allowIncomple
       (value.primaryProvider === 'codex' && !PROVIDER_MODELS.codex.some(model => model.id === value.model))) {
     throw new Error('Choose an available model');
   }
-  return { employeeName: value.employeeName.trim(), providers: [...value.providers] as CustomerLocalProvider[],
+  return { employeeName: value.employeeName?.trim() || customerDefaultEmployeeName, providers: [...value.providers] as CustomerLocalProvider[],
     primaryProvider: value.primaryProvider, model: value.model, systemPrompt: value.systemPrompt.trim() };
 }
 

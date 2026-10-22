@@ -54,6 +54,7 @@ const WINDOWS_DEPLOY_INPUTS=Object.freeze([
  'scripts/deploy/managed-host-installer-manifest.schema.json',
  'scripts/deploy/managed-host-windows-installer-manifest.schema.json',
  'scripts/deploy/managed-macos-tcc.py',
+ 'scripts/deploy/managed-macos-customer-vendor-policy.py',
  'scripts/deploy/managed-windows-full-bundle.cjs',
  'scripts/deploy/native-package-manager.cjs',
  'scripts/deploy/native_elicitation_contract.py',
@@ -284,10 +285,9 @@ function releaseInputs(packageName,platform,readManifest){
    // Public fleet exclusions derive from this registry; full setup copies this signer.
    paths.add('packages/pipeline-app/data/managed-device-registry.json');
    paths.add('scripts/tools/aglit-codex-signed-proxy.js');
-   // Windows checks the mirrored vendor contracts and may use the existing GCP signer.
+   // Windows checks the mirrored vendor contracts.
    paths.add('scripts/vm/mac/customer-vendor-bootstrap.schema.json');
    paths.add('scripts/vm/mac/customer-vendor-consumer.schema.json');
-   paths.add('packages/desktop-app/scripts/gcp-sign-windows.js');
    // Exact physical Pipeline inputs bundled/pinned by host-app/scripts/compile.cjs.
    // Other Pipeline UI/controller source does not enter the Windows Host artifact.
    for(const relative of [

@@ -1,5 +1,6 @@
 import {customerWindowsConfiguredAgentIdPattern} from './customer-windows-configured-agent';
 /** Native setup contract. These fields never authenticate a backend account. */
+export const customerDefaultEmployeeName = 'Lucas';
 export const customerLocalProviders = ['codex'] as const;
 export const customerMacLocalProviders = ['codex', 'grok', 'muse', 'antigravity', 'claude'] as const;
 export type CustomerLocalProvider = typeof customerMacLocalProviders[number];
@@ -13,9 +14,9 @@ export type CustomerLocalProviderConnection = { provider: typeof customerLocalPr
 
 export const customerLocalDraftSchema = {
   type: 'object', additionalProperties: false,
-  required: ['employeeName', 'providers', 'primaryProvider', 'model', 'systemPrompt'],
+  required: ['providers', 'primaryProvider', 'model', 'systemPrompt'],
   properties: {
-    employeeName: { type: 'string', minLength: 1, maxLength: 100 },
+    employeeName: { type: 'string', maxLength: 100, default: customerDefaultEmployeeName },
     providers: { type: 'array', minItems: 1, maxItems: customerMacLocalProviders.length, uniqueItems: true, items: { enum: customerMacLocalProviders } },
     primaryProvider: { enum: customerMacLocalProviders },
     model: { type: 'string', minLength: 1, maxLength: 128 },
@@ -136,6 +137,7 @@ export interface CustomerLocalSetupState {
     state: 'new' | 'creating' | 'setup' | 'enrolled';
     vmId?: string;
     phase?: string;
+    pauseReason?: 'host-memory';
     downloadedBytes?: number;
     renewalRequired?: boolean;
     /** Native progress only. Enrollment does not grant runtime or GUI readiness. */

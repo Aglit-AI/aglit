@@ -23,8 +23,8 @@ const renderer = String.raw`
 'use strict';
 const bridge=window.aglitVendorConsole,canvas=document.getElementById('screen'),status=document.getElementById('status');
 const context=canvas.getContext('2d',{alpha:false}),held=new Map();let width=0,height=0,mouse={x:0,y:0,mask:0},moving=false,available=false;
-const send=value=>bridge.input(value).catch(()=>{available=false;status.textContent='Console disconnected. Close this window and open the mini computer again.';});
-bridge.onStatus(value=>{available=value==='connected';status.textContent=available?'Control the mini computer to finish setup. Closing this window keeps it running.':'Console disconnected. Close this window and open the mini computer again.';});
+const send=value=>bridge.input(value).catch(()=>{available=false;status.parentElement.hidden=false;status.textContent='Console disconnected. Close this window and open the mini computer again.';});
+bridge.onStatus(value=>{available=value==='connected';status.parentElement.hidden=available;status.textContent=available?'':'Console disconnected. Close this window and open the mini computer again.';});
 bridge.onFrame(frame=>{
  try{
   if(canvas.width!==frame.width||canvas.height!==frame.height){canvas.width=frame.width;canvas.height=frame.height;}
@@ -52,7 +52,7 @@ void send({kind:'ready'});
 function documentBytes(nonce: string): string {
   return '<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Your mini computer</title><style nonce="'+nonce+'">'+
     'html,body{margin:0;height:100%;background:#17191d;color:#f3f4f6;font:14px system-ui}body{display:flex;flex-direction:column}header{padding:12px 16px;background:#24272d}#status{margin:0}main{flex:1;min-height:0;display:flex;align-items:center;justify-content:center;overflow:auto}canvas{display:block;max-width:100%;max-height:100%;object-fit:contain;outline:none;touch-action:none}canvas:focus-visible{outline:2px solid #91baff;outline-offset:-2px}'+
-    '</style></head><body><header><p id="status" role="status">Connecting to your mini computer…</p></header><main><canvas id="screen" width="1" height="1" tabindex="0" aria-label="Mini computer screen. Click to control it with your keyboard and mouse."></canvas></main><script nonce="'+nonce+'">'+renderer+'</script></body></html>';
+    '</style></head><body><header><p id="status" role="status">Connecting to your mini computer…</p></header><main><canvas id="screen" width="1" height="1" tabindex="0" aria-label="Mini computer screen"></canvas></main><script nonce="'+nonce+'">'+renderer+'</script></body></html>';
 }
 
 /** Only the held VM's console is closed here. The VM and its launch job are never stopped. */
@@ -68,6 +68,13 @@ export async function openCustomerVendorConsole(options: CustomerVendorConsoleOp
     phase = value;
     if (!app.isPackaged && process.env.NODE_ENV === 'development')
       console.info(JSON.stringify({kind:'aglit-development-console-progress-v1',phase:value}));
+  };
+  const diagnostic = (event: 'window-created' | 'document-loaded' | 'window-shown' | 'window-focused' | 'failed' | 'open-failed',
+    subphase?: 'rfb' | 'owner' | 'ack' | 'input' | 'renderer') => {
+    if (!app.isPackaged && process.env.NODE_ENV === 'development')
+      console.info(JSON.stringify({kind:'aglit-development-console-state-v1',event,...(subphase?{subphase}:{}),
+        destroyed:!window||window.isDestroyed(),visible:Boolean(window&&!window.isDestroyed()&&window.isVisible()),
+        focused:Boolean(window&&!window.isDestroyed()&&window.isFocused())}));
   };
   let resolveClosed!: () => void;
   const closed = new Promise<void>(resolve => { resolveClosed = resolve; });
@@ -101,34 +108,42 @@ export async function openCustomerVendorConsole(options: CustomerVendorConsoleOp
     active = false; resolveClosed();
   };
   const stop = () => { status('closed'); if (window && !window.isDestroyed()) window.destroy(); cleanup(); };
-  const fail = () => { trace('failed-'+phase); status('unavailable'); if (window && !window.isDestroyed()) window.destroy(); cleanup(); };
+  const fail = (subphase: 'rfb' | 'owner' | 'ack' | 'input' | 'renderer') => { diagnostic('failed',subphase); trace('failed-'+phase); status('unavailable'); if (window && !window.isDestroyed()) window.destroy(); cleanup(); };
   const owned = (event: IpcMainInvokeEvent) => {
     if (cleaned || !window || window.isDestroyed() || event.sender !== window.webContents ||
       event.senderFrame !== window.webContents.mainFrame || event.senderFrame.url !== url) throw unavailable();
   };
   const pump = async () => {
+    let operation: 'rfb' | 'owner' | 'ack' = 'rfb';
     try {
-      let incomplete = 0;
+      let incomplete = 0, checkingOwner = false;
       while (!cleaned && rfb) {
-        phase = 'frame-read';
-        const pixels = await rfb.frame();
+        // Keep native ownership live even when the guest has no screen update.
+        const ownerTimer = setInterval(() => {
+          if (checkingOwner || cleaned) return;
+          checkingOwner = true;
+          void assertLive().catch(() => { if (!cleaned) fail('owner'); }).finally(() => { checkingOwner = false; });
+        }, 1000);
+        operation = 'rfb';
+        let pixels: Buffer | undefined;
+        try { pixels = await rfb.frame(); } finally { clearInterval(ownerTimer); }
         if (!pixels) {
           if (++incomplete > 4) throw unavailable();
           await bounded(new Promise<void>(resolve => setTimeout(resolve, 400)), 1000); continue;
         }
         incomplete = 0;
-        phase = 'frame-authority';
+        operation = 'owner';
         await assertLive(); if (!window || window.isDestroyed() || ++sequence > 2147483647) throw unavailable();
         const acknowledged = new Promise<void>((resolve, reject) => {
           ack = { sequence, resolve, reject, timer: setTimeout(() => { ack = undefined; reject(unavailable()); }, 10000) };
         });
         window.webContents.send(vendorConsoleChannels.frame, { width: rfb.width, height: rfb.height, sequence, rgba: new Uint8Array(pixels) });
-        phase = 'frame-ack';
+        operation = 'ack';
         await acknowledged;
         if (sequence === 1) trace('first-frame');
         await bounded(new Promise<void>(resolve => setTimeout(resolve, 400)), 1000);
       }
-    } catch { if (!cleaned) fail(); }
+    } catch { if (!cleaned) fail(operation); }
   };
   options.signal.addEventListener('abort', stop, { once: true });
   try {
@@ -145,12 +160,13 @@ export async function openCustomerVendorConsole(options: CustomerVendorConsoleOp
       ...(options.parent ? { parent: options.parent } : {}), autoHideMenuBar: true,
       webPreferences: { session: privateSession, preload: path.join(__dirname, 'setup-preload.cjs'), sandbox: true,
         contextIsolation: true, nodeIntegration: false, devTools: false, webSecurity: true, spellcheck: false, navigateOnDragDrop: false } });
+    diagnostic('window-created');
     window.setMenu(null); window.webContents.setIgnoreMenuShortcuts(true);
     window.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
     window.webContents.on('will-navigate', event => event.preventDefault());
     window.webContents.on('will-redirect', event => event.preventDefault());
     window.webContents.on('will-attach-webview', event => event.preventDefault());
-    window.webContents.on('render-process-gone', fail);
+    window.webContents.on('render-process-gone', () => fail('renderer'));
     window.on('closed', cleanup);
     ipcMain.handle(vendorConsoleChannels.input, async (event, value: unknown) => {
       try {
@@ -171,7 +187,7 @@ export async function openCustomerVendorConsole(options: CustomerVendorConsoleOp
         });
         inputTail = queued.catch(() => {}).finally(() => { pendingInputs--; });
         await queued;
-      } catch { if (!cleaned && window && !window.isDestroyed() && event.sender === window.webContents) { phase = 'input'; fail(); } throw unavailable(); }
+      } catch { if (!cleaned && window && !window.isDestroyed() && event.sender === window.webContents) fail('input'); throw unavailable(); }
     });
     ownsHandler = true;
     trace('endpoint');
@@ -185,7 +201,8 @@ export async function openCustomerVendorConsole(options: CustomerVendorConsoleOp
     await assertLive();
     trace('document');
     await bounded(window.loadURL(url), 15000); if (cleaned || window.isDestroyed()) throw unavailable();
-    window.show(); window.focus();
+    diagnostic('document-loaded');
+    window.show(); diagnostic('window-shown'); window.focus(); diagnostic('window-focused');
     return { closed, async close() { stop(); await closed; }, focus() { if (!cleaned && window && !window.isDestroyed()) { window.show(); window.focus(); } } };
-  } catch { trace('failed-'+phase); stop(); throw unavailable(); }
+  } catch { diagnostic('open-failed'); trace('failed-'+phase); stop(); throw unavailable(); }
 }

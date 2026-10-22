@@ -143,7 +143,7 @@ A successful source check or draft upload alone is not a completed release.
 Native builds save `timings.jsonl` and `timing-summary.json` in their ignored
 `release/github-build-*` workspace. Records contain stage names, durations and
 outcomes, with no identity, path, command or credential fields. Timers surround the
-actual Mac app signer, native provenance signing, Windows KMS SignTool calls, host
+actual Mac app signer, native provenance signing, Windows certificate-store SignTool calls, host
 app notarization, DMG creation/signing/notarization, ZIP creation, inspection and
 uploads. Desktop notarization is recorded as explicitly skipped, not measured.
 Apple submission/wait/stapling time is notarization time, not signing time.

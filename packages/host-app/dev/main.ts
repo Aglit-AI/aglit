@@ -1,3 +1,4 @@
+import {assertDevelopmentVendorBootstrapSource} from './vendor-bootstrap-source';
 // Development-only entry. Runs the production vendor VM engine with its own
 // native owner and persistent private profile. Managed attachment is explicit.
 import {app,BrowserWindow,ipcMain,dialog,Menu,net as electronNet} from 'electron';
@@ -19,15 +20,15 @@ import {mountCustomerHostSdk,type CustomerHostProductConnection} from '../electr
 import {developmentGuestRuntime} from './guest-runtime';
 import {prepareDevelopmentGuestPrerequisites} from './guest-prerequisites';
 import {createManagedViewerRecovery} from '../electron/customer-managed-viewer-recovery';
-import {CUSTOMER_HOST_CONSOLE_ORIGIN} from '../../host-setup-shared/src/contracts/customer-host-console';
 import {parseCustomerOAuthAccountRequest,customerOAuthProviders,type CustomerOAuthAccountView} from '../../host-setup-shared/src/contracts/customer-oauth-account';
+import {CUSTOMER_HOST_CONSOLE_ORIGIN,CUSTOMER_HOST_SOURCE_UI_PREFIX} from '../../host-setup-shared/src/contracts/customer-host-console';
 
 if(app.isPackaged||process.env.NODE_ENV!=='development'||process.platform!=='darwin')throw Error('Unpackaged local development only');
 const fresh=!process.argv.includes('--managed');
-const profileAt=process.argv.indexOf('--profile-id'),profileId=profileAt<0?'':process.argv[profileAt+1];
-if(profileAt>=0&&!/^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/.test(profileId??''))throw Error('Development profile UUID required');
+const profileAt=process.argv.indexOf('--profile-id'),profileId=profileAt<0?undefined:process.argv[profileAt+1];
+if(profileAt>=0&&(!fresh||!profileId||! /^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/.test(profileId)))throw Error('Separate development profile required');
 const accountsOnly=process.argv.includes('--accounts-only');
-const profile=path.join(app.getPath('appData'),(fresh?'Aglit Host Development':'Aglit Host Development Managed')+(profileId?' '+profileId:''));
+const profile=path.join(app.getPath('appData'),fresh?'Aglit Host Development'+(profileId?' '+profileId:''):'Aglit Host Development Managed');
 fs.mkdirSync(profile,{recursive:true,mode:0o700});
 app.setPath('userData',profile);
 const assertDevelopment=()=>{
@@ -84,7 +85,7 @@ const controller=new LocalMacGuestController(status=>{
 const publish=(active:Awaited<ReturnType<LocalMacGuestController['start']>>)=>{
  product={url:active.url,token:active.token,isLive:()=>controller.getStatus().state==='ready',onInvalidated:listener=>{invalidations.add(listener);return()=>{invalidations.delete(listener);};}};
 };
-const page='<!doctype html><html><head><meta charset="utf-8"><title>Aglit Host Development</title><link rel="stylesheet" href="/setup.css"><script defer src="/setup.js"></script></head><body><div style="position:fixed;right:16px;top:12px;font:12px system-ui;color:#737373">Development</div><div id="root"'+(accountsOnly?' data-account-settings="true"':'')+'></div></body></html>';
+const page='<!doctype html><html><head><meta charset="utf-8"><title>Aglit Host Development</title><link rel="stylesheet" href="/setup.css"><script defer src="/setup.js"></script></head><body><div style="position:fixed;left:16px;top:12px;font:12px system-ui;color:#737373">Local Dev</div><div id="root"'+(accountsOnly?' data-account-settings="true"':'')+(process.argv.includes('--paused')?' data-vm-start-paused="true"':'')+'></div></body></html>';
 let url='';
 const server=http.createServer((request,response)=>{
  const asset=request.method==='GET'&&new Map([['/setup.js',['setup.js','application/javascript']],['/setup.css',['setup.css','text/css']]]).get(request.url??'');
@@ -114,7 +115,7 @@ ipcMain.handle('customer-first-party-setup',async(event,request)=>{
    const decision=await dialog.showMessageBox(window,{type:'question',message:'Sign in to Codex for this development VM?',detail:'The existing official Codex login flow stores a separate encrypted development copy. Existing guest logins stay unchanged.',buttons:['Cancel','Sign in'],cancelId:0,defaultId:0});
    if(decision.response!==1)throw Error('Sign-in cancelled');await accounts.signInCodex(await owner(),cancellation.signal,assertOwner);detectedAccounts=[{provider:'codex',status:'available',source:'protected-local-login'}];return{success:true};
   }
-  if(action==='create-vm')return await consumer.create();
+  if(action==='create-vm'){assertDevelopmentVendorBootstrapSource(resources);return await consumer.create();}
   if(action==='check-native-setup'){await guestRuntime!.validate();return{success:true};}
   if(action==='open-devices'){if(!product?.isLive?.())throw Error('Finish connecting the development mini computer first');await window.loadURL(CUSTOMER_HOST_CONSOLE_ORIGIN+'/');return{opened:true};}
   const record=await consumer.current();
@@ -135,10 +136,29 @@ void app.whenReady().then(async()=>{
  const cpuAt=process.argv.indexOf('--existing-vm-cpus');
  if(cpuAt>=0){if(!fresh||!/^\d{1,2}$/.test(process.argv[cpuAt+1]??''))throw Error('Isolated development CPU count required');await consumer.setCpuCount(Number(process.argv[cpuAt+1]));}
  assertDevelopment();await new Promise<void>(resolve=>server.listen(0,'127.0.0.1',resolve));const address=server.address();if(!address||typeof address==='string')throw Error('Development UI unavailable');url=`http://127.0.0.1:${address.port}/setup/local-employee`;
- window=new BrowserWindow({width:1000,height:800,title:fresh?'Aglit Host Development':'Aglit Host Development — existing mini computer',webPreferences:{preload:path.join(__dirname,'setup-preload.cjs'),contextIsolation:true,nodeIntegration:false,sandbox:true}});
- window.webContents.on('console-message',details=>{if(details.level==='error')console.error('Development renderer:',details.message);});
+ window=new BrowserWindow({width:1000,height:800,show:true,title:fresh?'Aglit Host Development':'Aglit Host Development — existing mini computer',webPreferences:{additionalArguments:['--aglit-host-environment=development'],preload:path.join(__dirname,'setup-preload.cjs'),contextIsolation:true,nodeIntegration:false,sandbox:true}});
  if(!managed)Menu.setApplicationMenu(Menu.buildFromTemplate([{role:'appMenu'},{role:'fileMenu'},{role:'editMenu'},
   {label:'View',submenu:[{label:'Open mini computer',click:()=>void consumer.openSetup().catch(()=>dialog.showErrorBox('Mini computer unavailable','The original mini computer could not be opened.'))},{type:'separator'},{role:'reload'},{role:'toggleDevTools'},{role:'togglefullscreen'}]},{role:'windowMenu'}]));
+ if(fresh && !accountsOnly && CUSTOMER_HOST_CONSOLE_ORIGIN==='https://console.aglit.app'){
+  window.webContents.session.protocol.handle('https',async request=>{
+   const requested=new URL(request.url);
+   if(requested.origin!==CUSTOMER_HOST_CONSOLE_ORIGIN)return electronNet.fetch(request,{bypassCustomProtocolHandlers:true});
+   assertDevelopment();const connection=product;
+   if(!connection?.isLive?.()||!['GET','HEAD'].includes(request.method))return new Response('Original source guest required',{status:503});
+   const document=request.headers.get('accept')?.includes('text/html');
+   const staticPrefixes=['/@vite/','/@fs/','/@id/','/src/','/shared/','/api/src/','/node_modules/','/.cache/','/assets/','/images/','/icons/','/fonts/','/locales/'];
+   if(!document&&!staticPrefixes.some(prefix=>requested.pathname.startsWith(prefix))&&!['/@react-refresh','/favicon.ico','/favicon.png','/logo-icon.png'].includes(requested.pathname))
+    return new Response('Use the native SDK for runtime operations',{status:403});
+   if(requested.pathname==='/assets/read')return new Response('Use the native SDK for private assets',{status:403});
+   const route=document?'/index.html'+requested.search:requested.pathname+requested.search;
+   const response=await electronNet.fetch(new URL(CUSTOMER_HOST_SOURCE_UI_PREFIX+route,connection.url).href,
+    {method:request.method,headers:{'x-aglit-local-guest-token':connection.token,accept:request.headers.get('accept')??'*/*'},redirect:'manual'});
+   assertDevelopment();
+   if(product!==connection||!connection.isLive?.())return new Response('Original source guest changed',{status:503});
+   if(document&&response.ok){const html=await response.clone().text();if(html.length>1048576||!html.includes('/src/main.tsx'))throw Error('Source renderer entry required');console.log(JSON.stringify({kind:'aglit-source-host-ui-v1',origin:CUSTOMER_HOST_CONSOLE_ORIGIN,entry:'/src/main.tsx'}));}
+   return response;
+  });
+ }
  window.webContents.setWindowOpenHandler(()=>({action:'deny'}));window.webContents.on('will-navigate',(event,target)=>{if(target!==url&&new URL(target).origin!==CUSTOMER_HOST_CONSOLE_ORIGIN)event.preventDefault();});
  if(managed){
   managedRecovery=createManagedViewerRecovery({blocked:()=>quitting,assertOwner:async()=>assertDevelopment(),detach:async()=>{product=undefined;await controller.detachManagedForUpdate();},
@@ -148,15 +168,6 @@ void app.whenReady().then(async()=>{
    currentConnection:()=>product??null,connection:async()=>product?.isLive?.()?product:null,
    state:()=>product?.isLive?.()?'ready':managed?'unavailable':'setup',recover:async()=>{managedRecovery?.retry();},
    ...(managed?{identity:async(connection:object)=>{assertDevelopment();if(connection!==product||!product.isLive?.())throw Error('Original managed connection required');return managed.auditBinding();}}:{})});
- if (!managed && !accountsOnly) window.webContents.session.protocol.handle('https', async request => {
-  if (new URL(request.url).origin !== CUSTOMER_HOST_CONSOLE_ORIGIN)
-   return electronNet.fetch(request, { bypassCustomProtocolHandlers: true });
-  try {
-   assertDevelopment();
-   if (!product?.isLive?.()) return new Response(null, { status: 503 });
-   return await guestRuntime!.fetchRenderer(request);
-  } catch { return new Response('Development renderer unavailable', { status: 503 }); }
- });
   window.webContents.session.webRequest.onBeforeSendHeaders((details,callback)=>{
    const headers={...details.requestHeaders};delete headers['x-aglit-local-guest-token'];
    let allowed=false;try{allowed=Boolean(product&&new URL(details.url).origin===new URL(product.url).origin);}catch{}
@@ -164,4 +175,7 @@ void app.whenReady().then(async()=>{
   });
  if(managed){await window.loadURL(CUSTOMER_HOST_CONSOLE_ORIGIN+'/');void managedRecovery!.connect();}else await window.loadURL(url);
 });
+const showDevelopmentWindow=()=>{if(window&&!window.isDestroyed()){if(window.isMinimized())window.restore();window.show();window.focus();}};
+app.on('activate',showDevelopmentWindow);
+app.on('second-instance',showDevelopmentWindow);
 app.on('window-all-closed',()=>app.quit());

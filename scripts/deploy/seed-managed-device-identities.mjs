@@ -57,7 +57,7 @@ if (!Array.isArray(registry)) {
 
 // Rotation is a coordinated trust cutover: the gateway embeds registry public keys.
 // Stage first when a gateway/runtime cutover is not yet authorized. This mode never
-// changes active local keys, the registry, Secret Manager latest, or a running guest.
+// changes active local keys, the registry, the deployer Keychain, or a running guest.
 if (stageRotation) {
   if (!rotate || selectedDeviceIds.size !== 1 || selectedTags.size ||
       hasFlag('--upload-secrets') || restoreSecrets) {

@@ -1,3 +1,4 @@
+import { customerPhoneScope } from '../services/devices/customer-phone-scope';
 import { isOwnedToolResult } from './canonical-tool-result-read-scope';
 import { assertManagedCustomToolScope } from './managed-custom-tool-scope';
 import { bindCustomerGuestConsoleReceipt } from '../services/sdk/customer-guest-console-principal';
@@ -28,6 +29,8 @@ import { RUNTIME_API_ROUTE_DEFS, TOOL_SCHEMAS, parseSessionAssetReference, type 
 // Routing values only locate records after the private SDK and OS enrollment checks.
 const operations = new Set([
   'getAgentModelCatalog', 'updateAgentModelSelection',
+  'getAgentDevices','attachAgentDevice','listEmployeeStreamDevices',
+  'getUserSettings','updateUserSettings',
   'approveToolPublic','rejectToolPublic','getSessionQueue','executeAgentTool','startRemoteCamera','uploadRemoteCameraFrame','stopRemoteCamera','listChats','activeChatsStream','providerStreamPublic','getSessionLiveStreams','listAgents','getAgent','initSession','getAgentChatConfig','getChat','stopChat',
   'updateAgentMode','updateVoiceMode','getPendingMessage','queuePendingMessage',
   'sessionEventsStream',
@@ -40,6 +43,7 @@ const operations = new Set([
   'getAgentSessionAsset','getSessionAsset','readSessionAsset',
 ]);
 const nativeDesktopRtcOperations = new Set([
+  'getRegisteredDeviceWebRtcVideo','getRegisteredDeviceWebRtcFrame',
   'setRemoteDesktopWebRtcOffer','setRemoteDesktopWebRtcAnswer','addRemoteDesktopWebRtcIceCandidate',
   'getRemoteDesktopWebRtcEvents','getRemoteDesktopWebRtcSession','deleteRemoteDesktopWebRtcSession',
   'submitRemoteDesktopWebRtcInput',
@@ -99,6 +103,24 @@ export async function admitCustomerGuestConsole(req:Request,res:Response,operati
   if(local && (!owner || !matchesCustomerGuestLocalConfigurationReceipt(configuration,owner)))throw Error('Configured guest owner required');
   if(!local && !managed)throw Error('Key-bound managed guest required');
   const receipt=local?configuration as {agentId:string}:managed!;
+  const phones = local ? await customerPhoneScope(storage, receipt.agentId) : null;
+  const registeredDeviceAllowed = (id: unknown) => id === deviceId || typeof id === 'string' &&
+    !!phones?.assignments[0].additionalDeviceIds.includes(id);
+  const inventoryPartition = managed?.workspaceId ?? phones?.scope.workspaceId;
+  if (local && req.body?.deviceId === `agent:${receipt.agentId}`) req.body.deviceId = deviceId;
+  if(operationId==='getUserSettings'||operationId==='updateUserSettings'){
+    if(Object.keys(params).length||Object.keys(req.query).length)throw Error('Closed native settings scope required');
+    if(operationId==='getUserSettings'){
+      if(req.body!==undefined&&(!req.body||typeof req.body!=='object'||Array.isArray(req.body)||Object.keys(req.body).length))throw Error('Closed native settings input required');
+    }else{
+      const schema=RUNTIME_API_ROUTE_DEFS.updateUserSettings.requestBodySchema;
+      const field=(schema?.properties as Record<string,{type?:string;enum?:unknown[]}>|undefined)?.preferredUIMode;
+      if(!schema||schema.additionalProperties!==false||!field||field.type!=='string'||!Array.isArray(field.enum)||
+         !req.body||typeof req.body!=='object'||Array.isArray(req.body)||Object.keys(req.body).sort().join(',')!=='preferredUIMode'||
+         typeof req.body.preferredUIMode!=='string'||!field.enum.includes(req.body.preferredUIMode))throw Error('Closed native settings input required');
+    }
+  }
+
   const desktopSessionId=nativeDesktopSessionId(deviceId,receipt.agentId);
   const nativeConnect=operationId==='connectRemoteDesktopWebRtcHost';
   // Desktop-only presentations have no persisted chat. Derive their exact
@@ -106,7 +128,7 @@ export async function admitCustomerGuestConsole(req:Request,res:Response,operati
   const desktopPresentationIds=new Set([desktopSessionId,...[
     ['stream-only',deviceId],['stream-only',deviceId,receipt.agentId],['stream-only','device',receipt.agentId],
   ].map(parts=>parts.join('-').replace(/[^a-zA-Z0-9_-]+/g,'-').replace(/-+/g,'-').slice(0,180))]);
-  const nativeDesktopPresentation=['startDesktopLiveStream','stopDesktopLiveStream','getSessionLiveStreams','getLiveStreamState'].includes(operationId)&&
+  const nativeDesktopPresentation=['listEmployeeStreamDevices','startDesktopLiveStream','stopDesktopLiveStream','getSessionLiveStreams','getLiveStreamState'].includes(operationId)&&
     desktopPresentationIds.has(params.sessionId);
 
   const snapshot=JSON.stringify(local?configuration:managed);
@@ -174,16 +196,16 @@ export async function admitCustomerGuestConsole(req:Request,res:Response,operati
       const target=req.body.target as Record<string,unknown>;
       sources.push(target);
       if(target.chatSessionId!==undefined && target.chatSessionId!==params.sessionId)throw Error('Original stream chat required');
-      if(target.registeredDeviceId!==undefined && target.registeredDeviceId!==deviceId)throw Error('Original guest stream required');
+      if(target.registeredDeviceId!==undefined && !registeredDeviceAllowed(target.registeredDeviceId))throw Error('Original guest stream required');
     }
   }
   for(const source of sources){
     if(source.agentId!==undefined && source.agentId!==receipt.agentId)throw Error('Guest agent scope denied');
     if(source.deviceId!==undefined && source.deviceId!==getLocalSessionDeviceId())throw Error('Guest device scope denied');
-    if(source.workspaceId!==undefined && (!managed || source.workspaceId!==managed.workspaceId))throw Error('Guest workspace scope denied');
+    if(source.workspaceId!==undefined && source.workspaceId!==inventoryPartition)throw Error('Guest workspace scope denied');
     if(['ownerId','local_installation_id'].some(key=>source[key]!==undefined))throw Error('Guest owner scope cannot be selected');
     if(source.chatSessionId!==undefined && source.chatSessionId!==params.sessionId)throw Error('Original chat selector required');
-    if(source.registeredDeviceId!==undefined && source.registeredDeviceId!==deviceId)throw Error('Original guest device required');
+    if(source.registeredDeviceId!==undefined && !registeredDeviceAllowed(source.registeredDeviceId))throw Error('Original guest device required');
     if(source.primaryLaptopDeviceId!==undefined && source.primaryLaptopDeviceId!==deviceId)throw Error('Original guest host required');
     for(const key of ['sessionId','forkSessionId','targetSessionId'])if(source[key]!==undefined){
       if(typeof source[key]!=='string'||!/^[A-Za-z0-9][A-Za-z0-9_-]{0,255}$/.test(source[key] as string))throw Error('Stored guest chat required');
@@ -218,17 +240,20 @@ export async function admitCustomerGuestConsole(req:Request,res:Response,operati
         payload.jsonrpc!=='2.0'||typeof payload.id!=='string'||payload.id.length>256||payload.method!=='tools/call'||
         !payload.params||Object.keys(payload.params).some(key=>!['name','arguments'].includes(key))||
         typeof payload.params.name!=='string'||payload.params.name.length>256||
-        (!managed&&!['p1_task','p1_chat','p1_approvals','p1_system','p1_codex_browser','p1_codex_computer'].includes(payload.params.name))||
+        (!managed&&!['p1_task','p1_chat','p1_todo','p1_approvals','p1_system','p1_codex_browser','p1_codex_computer'].includes(payload.params.name))||
         !payload.params.arguments||typeof payload.params.arguments!=='object'||Array.isArray(payload.params.arguments))throw Error('Closed native product tool input required');
     if(managed&&!Object.prototype.hasOwnProperty.call(TOOL_SCHEMAS,payload.params.name))
       managedCustomTool={id:payload.params.name,args:payload.params.arguments};
     const toolAction=payload.params.arguments.action;
     const nativeCustomerControl=!managed && (
-      ['p1_codex_browser','p1_codex_computer'].includes(payload.params.name) ||
-      payload.params.name==='p1_system'&&['wait','view_tool_result'].includes(toolAction));
+      ['p1_codex_browser','p1_codex_computer','p1_todo'].includes(payload.params.name) ||
+      payload.params.name==='p1_system'&&['speak','wait','view_tool_result'].includes(toolAction));
     if(nativeCustomerControl){
       if(params.agentId!==receipt.agentId||!validateGeneratedToolInput(payload.params.name,payload.params.arguments).ok)
         throw Error('Original configured native tool required');
+      if(payload.params.name==='p1_todo'&&!['add','view','mark_done'].includes(toolAction))throw Error('Canonical native session todo action required');
+      if(payload.params.name==='p1_system'&&toolAction==='speak'&&
+         Object.keys(payload.params.arguments).some(key=>!['action','text','proof'].includes(key)))throw Error('Closed native acknowledgement required');
       const sessionId=payload.context?.sessionId;
       if(typeof sessionId!=='string'||payload.context?.agentId!==receipt.agentId||
          payload._meta?.sessionId!==sessionId||payload._meta?.conversationSessionId!==sessionId||
@@ -250,6 +275,15 @@ export async function admitCustomerGuestConsole(req:Request,res:Response,operati
           throw Error('Original native Codex invocation changed');
       };
       await assertNativeCustomerControl();
+      if(payload.params.name==='p1_todo'&&toolAction==='mark_done'){
+        const proof=payload.params.arguments.proof;
+        // Completion may reference this chat's assets or an owned source execution,
+        // never turn a caller-selected raw filesystem path into public evidence.
+        if(proof?.filePath!==undefined)throw Error('Scoped native completion evidence required');
+        const prefix='/session-assets/'+encodeURIComponent(receipt.agentId)+'/'+encodeURIComponent(sessionId)+'/';
+        for(const key of ['assetUri','thumbnailAssetUri'])if(proof?.[key]!==undefined&&
+          (typeof proof[key]!=='string'||!proof[key].startsWith(prefix)))throw Error('Scoped native completion evidence required');
+      }
     }
 
     if(!managed&&!nativeCustomerControl&&payload.params.name==='p1_system' &&
@@ -257,7 +291,7 @@ export async function admitCustomerGuestConsole(req:Request,res:Response,operati
       throw Error('Canonical original host VM action required');
     const scopedResultRead=!!(managed||nativeCustomerControl)&&payload.params.name==='p1_system'&&
       (toolAction==='view_tool_result'||toolAction==='wait');
-    const scopedCompletionProof=!!managed&&payload.params.name==='p1_todo'&&toolAction==='mark_done';
+    const scopedCompletionProof=!!(managed||nativeCustomerControl)&&payload.params.name==='p1_todo'&&toolAction==='mark_done';
     if(scopedResultRead&&!validateGeneratedToolInput(payload.params.name,payload.params.arguments).ok)throw Error('Canonical tool result input required');
     if(scopedCompletionProof&&!validateGeneratedToolInput(payload.params.name,payload.params.arguments).ok)throw Error('Canonical tool result input required');
     aideEvidenceRead=!!managed&&payload.params.name==='p1_task';
@@ -301,7 +335,7 @@ export async function admitCustomerGuestConsole(req:Request,res:Response,operati
       for(const [key,item]of Object.entries(value)){
         if(['agentId','agent_id','target_agent_id'].includes(key)&&item!==receipt.agentId)throw Error('Original tool agent required');
         if(['workspaceId','workspace_id'].includes(key)&&item!==managed?.workspaceId)throw Error('Original tool workspace required');
-        if(['deviceId','device_id','registeredDeviceId'].includes(key)&&item!==deviceId)throw Error('Original tool device required');
+        if(['deviceId','device_id','registeredDeviceId'].includes(key)&&!registeredDeviceAllowed(item))throw Error('Original tool device required');
         if(['sessionId','session_id','conversationSessionId'].includes(key)&&item!==undefined){
           if(transportContext&&item==='hidden')continue;
           if(typeof item!=='string'||!/^[A-Za-z0-9][A-Za-z0-9_-]{0,255}$/.test(item))throw Error('Stored tool chat required');if(!managedDeviceMetrics&&(!delegatedTeamSnapshot||transportContext))sessions.add(item);
@@ -340,6 +374,7 @@ export async function admitCustomerGuestConsole(req:Request,res:Response,operati
   const isDecisionRequest=operationId==='approveToolPublic'||operationId==='rejectToolPublic';
   const check=async()=>{
     await assertNativeCustomerControl?.();
+    await phones?.scope.assertCurrent();
     if(!hasValidLocalSdkHttpAuthorization(req.headers)||getLocalSessionDeviceId()!==deviceId)throw Error('Guest SDK custody changed');
     if(fs.realpathSync(storage.userDataPath)!==storageRoot||harnessPaths.some(binding=>!binding.allowed.includes(fs.realpathSync(binding.value))))throw Error('Harness session path custody changed');
     if(delegatedTeamSnapshot&&(!managed||JSON.stringify(await getManagedWorkspaceDeviceAssignments(storage,managed.workspaceId,deviceId))!==delegatedTeamSnapshot))throw Error('Authenticated teammate scope changed');
@@ -436,9 +471,9 @@ export async function admitCustomerGuestConsole(req:Request,res:Response,operati
       if(typeof selectedRtcId!=='string'||!params.sessionId)throw Error('Original signaling session required');
       const rtc=selectedRtc;
       if(!rtc || rtc.chatSessionId!==params.sessionId || rtc.agentId!==receipt.agentId ||
-          rtc.target?.registeredDeviceId && rtc.target.registeredDeviceId!==deviceId ||
+          rtc.target?.registeredDeviceId && !registeredDeviceAllowed(rtc.target.registeredDeviceId) ||
           rtc.target?.primaryLaptopDeviceId && rtc.target.primaryLaptopDeviceId!==deviceId ||
-          rtc.target?.workspaceId && rtc.target.workspaceId!==managed?.workspaceId)throw Error('Stored signaling scope denied');
+          rtc.target?.workspaceId && rtc.target.workspaceId!==inventoryPartition)throw Error('Stored signaling scope denied');
       const target=req.body?.target;
       if(target && (target.streamId!==rtc.streamId || target.streamType!==rtc.target?.streamType ||
           target.registeredDeviceId!==rtc.target?.registeredDeviceId))throw Error('Original stream tuple required');

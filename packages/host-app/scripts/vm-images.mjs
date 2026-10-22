@@ -2,6 +2,7 @@
 
 import { execFileSync, spawn, spawnSync } from 'node:child_process';
 import crypto from 'node:crypto';
+import keychain from '../../../scripts/dev/deployer-secrets.cjs';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -160,47 +161,7 @@ const resolveCloudflareToken = () => {
     process.env.AGLIT_CLOUDFLARE_TOKEN_SECRET_PROJECT?.trim() ||
     process.env.GCP_PROJECT_ID?.trim() ||
     DEFAULT_TOKEN_SECRET_PROJECT;
-  try {
-    return execFileSync(
-      process.env.GCLOUD_BIN?.trim() || 'gcloud',
-      [
-        'secrets',
-        'versions',
-        'access',
-        'latest',
-        `--secret=${secretName}`,
-        `--project=${projectId}`,
-      ],
-      {
-        encoding: 'utf8',
-        stdio: ['ignore', 'pipe', 'pipe'],
-        env: {
-          ...process.env,
-          CLOUDSDK_CORE_DISABLE_PROMPTS: '1',
-        },
-      }
-    ).trim();
-  } catch (gcloudError) {
-    try {
-      const raw = execFileSync(
-        'corepack',
-        ['pnpm', 'exec', 'wrangler', 'auth', 'token', '--json'],
-        {
-          cwd: packageRoot,
-          encoding: 'utf8',
-          stdio: ['ignore', 'pipe', 'pipe'],
-          env: process.env,
-        }
-      );
-      const token = normalizeString(JSON.parse(raw).token);
-      if (token) {
-        return token;
-      }
-    } catch {
-      // Preserve the original gcloud error when neither credential source works.
-    }
-    throw gcloudError;
-  }
+  return keychain.readSecretText(secretName, { project: projectId }).trim();
 };
 
 const ensureBucket = manifest => {

@@ -176,7 +176,7 @@ export function persistRecentChatFilters(scope: string | null, filters: RecentCh
   try {
     if (scope && typeof window !== 'undefined')
       window.localStorage.setItem(storageKey(scope), JSON.stringify(filters));
-    if (typeof window !== 'undefined') window.dispatchEvent(new Event('aglit:recent-chat-filters'));
+    if (scope && typeof window !== 'undefined') window.dispatchEvent(new Event('aglit:recent-chat-filters'));
   } catch {
     /* best effort */
   }

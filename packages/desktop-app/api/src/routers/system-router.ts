@@ -1471,6 +1471,7 @@ export function createSystemRouter(
               biometricToolApprovalEnabled,
               speakReasoningEnabled,
               voiceBasedApprovalsEnabled,
+              preferredUIMode: systemSettings.preferredUIMode === 'voice' ? 'voice' : 'text',
               createdAt: user.createdAt,
               updatedAt: user.updatedAt,
             },
@@ -1481,6 +1482,7 @@ export function createSystemRouter(
             success: true,
             settings: {
               requireTwoFactor: twoFactorRequired,
+              providerSettings,
               remoteAccessDeviceId: systemSettings.remoteAccessDeviceId,
               remoteAccessDeviceName: systemSettings.remoteAccessDeviceName,
               developerModeEnabled,
@@ -1497,6 +1499,7 @@ export function createSystemRouter(
               biometricToolApprovalEnabled,
               speakReasoningEnabled,
               voiceBasedApprovalsEnabled,
+              preferredUIMode: systemSettings.preferredUIMode === 'voice' ? 'voice' : 'text',
             },
           } as any);
         }
@@ -1514,6 +1517,7 @@ export function createSystemRouter(
     async (req, res) => {
       try {
         const {
+          preferredUIMode,
           enableAnywhereAccess,
           remoteAccessDeviceId,
           remoteAccessDeviceName,
@@ -1534,6 +1538,9 @@ export function createSystemRouter(
           providerSettings,
         } = req.body as DeveloperAwareUserSettingsRequest;
 
+        if (preferredUIMode !== undefined && preferredUIMode !== 'text' && preferredUIMode !== 'voice') {
+          return res.status(400).json({ success: false, error: 'preferredUIMode must be text or voice' });
+        }
         if (enableAnywhereAccess !== undefined && typeof enableAnywhereAccess !== 'boolean') {
           return res.status(400).json({
             success: false,
@@ -1629,6 +1636,7 @@ export function createSystemRouter(
         }
 
         const settingsUpdate: Partial<SystemSettings> = {};
+        if (preferredUIMode === 'text' || preferredUIMode === 'voice') settingsUpdate.preferredUIMode = preferredUIMode;
         if (normalizedProviderSettings) {
           settingsUpdate.providerSettings = normalizedProviderSettings;
         }
@@ -1735,6 +1743,7 @@ export function createSystemRouter(
             biometricToolApprovalEnabled: systemSettings.biometricToolApprovalEnabled === true,
             speakReasoningEnabled: systemSettings.speakReasoningEnabled === true,
             voiceBasedApprovalsEnabled: systemSettings.voiceBasedApprovalsEnabled === true,
+            preferredUIMode: systemSettings.preferredUIMode === 'voice' ? 'voice' : 'text',
             enableAnywhereAccess: finalRemoteAccessSetting,
             remoteAccessDeviceId: systemSettings.remoteAccessDeviceId,
             remoteAccessDeviceName: systemSettings.remoteAccessDeviceName,

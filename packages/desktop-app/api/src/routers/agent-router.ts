@@ -1,5 +1,6 @@
 import { customerGuestConsoleReceipt } from '../middleware/customer-guest-console-authorization';
 import { readCustomerModelCatalog } from '../services/provider/customer-model-catalog';
+import { createAgentDeviceSettingsHandlers } from './agent-device-settings-handlers';
 import * as crypto from 'crypto';
 import { promises as fs } from 'fs';
 import * as fsSync from 'fs';
@@ -487,7 +488,10 @@ export function createAgentRouter(deps: AgentRouterDependencies, config: BaseRou
     { path: '/:agentId/latest/tools/execute', method: 'POST', handler: executeLatestToolHandler },
   ];
 
+  const deviceSettings = createAgentDeviceSettingsHandlers(() => storageManager);
   const metadataRoutes: RouteDefinition[] = [
+    { path: '/:agentId/devices', method: 'GET', handler: deviceSettings.get },
+    { path: '/:agentId/devices', method: 'POST', handler: deviceSettings.attach },
     { path: '/', method: 'GET', handler: listAgentMetadataHandler },
     { path: '/:agentId', method: 'GET', handler: getAgentMetadataHandler },
     { path: '/:agentId/model-catalog', method: 'GET', handler: async (req, res) => {

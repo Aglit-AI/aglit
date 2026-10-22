@@ -3195,6 +3195,9 @@ components:
       type: object
       additionalProperties: true
       properties:
+        preferredUIMode:
+          type: string
+          enum: [text, voice]
         theme:
           type: string
         defaultModel:

@@ -82,12 +82,13 @@ function pendingWindows(root, names, deadline, exclusiveCopy) {
     return contents;
   }
   const operations = read(capsules.map(row => path.join(row.file, 'operation.json')), 'publication-stage-unknown-custody');
-  let count = 0, bytes = 0, physical = 0; const cleaned = [], retained = [];
+  let count = 0, bytes = 0, physical = 0; const cleaned = [], retained = [], reconciled = [];
   const retention = require('./windows-inactive-publication-retention.cjs');
   for (const [index, original] of operations.entries()) {
     budget(); const capsule = capsules[index], r = JSON.parse(original);
-    need(r.kind === 'aglit-package-publication-stage-v1' && r.version === 1 && r.id === capsule.id && Number.isSafeInteger(r.reservedBytes) && r.reservedBytes > 0 && r.reservedBytes <= 3 * LIMIT.asset + 65536 && ['preparing', 'staging', 'sealed', 'publication-pending', 'published', 'cleanup-deferred', 'cleaned', 'attention'].includes(r.state), 'publication-stage-unknown-custody');
-    if (r.state !== 'cleaned') {
+    need(r.kind === 'aglit-package-publication-stage-v1' && r.version === 1 && r.id === capsule.id && Number.isSafeInteger(r.reservedBytes) && r.reservedBytes > 0 && r.reservedBytes <= 3 * LIMIT.asset + 65536 && ['preparing', 'staging', 'sealed', 'publication-pending', 'published', 'cleanup-deferred', 'cleaned', 'attention', 'reservation-reconciled'].includes(r.state), 'publication-stage-unknown-custody');
+    if(r.state==='reservation-reconciled')reconciled.push({...capsule,original});
+    else if (r.state !== 'cleaned') {
       // Retention never frees byte reservations or grants continuation authority.
       count++; physical++; bytes += r.reservedBytes;
       const proof = path.join(capsule.file, retention.LEAF);
@@ -104,6 +105,10 @@ function pendingWindows(root, names, deadline, exclusiveCopy) {
   for (const [index, completed] of completions.entries()) {
     budget(); need(cleaned[index].completionSha256 && files.hash(completed) === cleaned[index].completionSha256, 'publication-stage-completion-unavailable');
     const receipt = JSON.parse(completed); need(receipt.kind === 'aglit-package-publication-stage-complete-v1' && receipt.id === cleaned[index].id, 'publication-stage-completion-unavailable');
+  }
+  for(const row of reconciled){
+    budget();const [before,receipt]=read(['operation-before-reconciliation.json','reconciliation.json'].map(leaf=>path.join(row.file,leaf)),'publication-stage-reconciliation-unavailable');
+    require('./retire-closed-windows-package-publication.cjs').verifyReconciliation(before,row.original,receipt,row.id);budget();
   }
   need(same(directoryIdentity(stat(root)), rootIdentity) && same(fs.readdirSync(root).filter(name => name !== '.admission-lock').sort(), names.slice().sort()), 'publication-stage-census-changed');
   for (const row of capsules) { files.canonical(row.file); need(same(directoryIdentity(stat(row.file)), row.identity), 'publication-stage-census-changed'); }
