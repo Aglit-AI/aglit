@@ -2,8 +2,7 @@
 
 const schema = require('./control-schema.generated.json');
 
-// Deliberately limited to the closed, flat action schemas above. This is also
-// enforced on the host, where a compromised worker cannot bypass admission.
+// Deliberately limited to the closed, flat phone action schemas.
 function validateControl(input) {
   if (!input || typeof input !== 'object' || Array.isArray(input)) throw Error('Expected a control object');
   const variant = schema.oneOf.find(entry => {
@@ -26,22 +25,6 @@ function validateControl(input) {
   return input;
 }
 
-const MAX_FRAME_BYTES = 48 * 1024 * 1024;
-function readFrames(stream, receive, fail) {
-  let buffer = '';
-  stream.setEncoding('utf8');
-  stream.on('data', chunk => {
-    buffer += chunk;
-    if (Buffer.byteLength(buffer) > MAX_FRAME_BYTES) { fail(Error('Relay frame too large')); return; }
-    let newline;
-    while ((newline = buffer.indexOf('\n')) !== -1) {
-      const line = buffer.slice(0, newline); buffer = buffer.slice(newline + 1);
-      if (!line.trim()) continue;
-      try { receive(JSON.parse(line)); } catch { fail(Error('Invalid relay frame')); return; }
-    }
-  });
-}
-
 const computerSchema = require('./computer-schema.generated.json');
 function validateComputer(input) {
   if (!input || typeof input !== 'object' || Array.isArray(input)) throw Error('Expected a computer tool input');
@@ -57,4 +40,4 @@ function validateComputer(input) {
   return input;
 }
 
-module.exports = { computerSchema, validateComputer, schema, validateControl, readFrames, MAX_FRAME_BYTES };
+module.exports = { computerSchema, validateComputer, schema, validateControl };

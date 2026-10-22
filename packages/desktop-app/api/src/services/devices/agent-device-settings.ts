@@ -22,7 +22,7 @@ export type DeviceSettingsScope = RegisteredDeviceScope & { assertCurrent(): Pro
 export class DeviceSettingsError extends Error {
   constructor(message: string, readonly status: 400 | 409 | 503) { super(message); }
 }
-const canonicalUdid = (id: string) => id.replaceAll('-', '').toLowerCase();
+const canonicalUdid = (id: string) => id.replace(/-/g, '').toLowerCase();
 let mutation: Promise<unknown> = Promise.resolve();
 
 async function read(storage: FileStorageManager, workspaceId: string): Promise<Attachment[]> {
