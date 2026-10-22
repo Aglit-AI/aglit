@@ -435,7 +435,7 @@ async function startController() {
     managedRecovery?.cancel();
     managedWindowsRecovery?.cancel();
     await downloadObserver.preflightCleanup();
-    await stopOriginal();
+    await stopOriginal('user-stop');
     await computers?.dispose();
     ipcMain.removeHandler('customer-first-party-setup');
     ipcMain.removeHandler('customer-host-computers-v1');

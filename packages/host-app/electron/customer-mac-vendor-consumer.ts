@@ -47,6 +47,7 @@ export class CustomerMacVendorConsumer {
   private readonly launches = new Map<string,{pid:number;birth:string}>();
   private readonly pendingLaunches = new Set<string>();
   private readonly launchCommands = new Map<string,Promise<unknown>>();
+  private readonly shutdowns = new Map<string,Promise<void>>();
   private busy = false;
   private cancelling = false;
   private closed = false;
@@ -400,6 +401,7 @@ socket.once('error',error=>{if(error.code!=='ECONNREFUSED'){done(2);return}try{i
     await this.scope(record);
   }
   private async launch(record: VendorRecord) {
+    if(this.shutdowns.has(record.restoreId))throw Error('Wait for the original mini computer shutdown');
     if (await this.runningPid(record)) return;
     await this.assertMemoryCapacity(record);
     this.launches.delete(record.restoreId);
@@ -408,6 +410,7 @@ socket.once('error',error=>{if(error.code!=='ECONNREFUSED'){done(2);return}try{i
     if (rows.length !== 1 || rows[0].Running !== false) throw Error('Original mini computer has another owner');
     await this.removeStaleControlSocket(record);
     const loaded = await this.command('/bin/launchctl', ['print',this.domain(record)], undefined, {allowFailure:true});
+    if(this.shutdowns.has(record.restoreId))throw Error('Wait for the original mini computer shutdown');
     this.pendingLaunches.add(record.restoreId);
     const start=loaded.status===0?this.command('/bin/launchctl',['kickstart',this.domain(record)]):
       this.command('/bin/launchctl',['bootstrap',`gui/${record.owner.uid}`,this.plist(record)]);
@@ -727,6 +730,64 @@ socket.once('error',error=>{if(error.code!=='ECONNREFUSED'){done(2);return}try{i
       void handle.closed.then(()=>{if(this.console===handle)this.console=undefined;});
       return{vmId:record.vmId};
     } finally { this.consoleOpening=false; }
+  }
+  /** Normal shutdown uses only the enrolled pinned guest. Forced pre-bootstrap
+   * cleanup remains separate; an unavailable guest is never powered off here. */
+  async shutdownOriginal(record: VendorRecord): Promise<void> {
+    const existing=this.shutdowns.get(record.restoreId);if(existing)return existing;
+    const operation=this.shutdownEnrolledOriginal(record);this.shutdowns.set(record.restoreId,operation);
+    try{await operation;}finally{if(this.shutdowns.get(record.restoreId)===operation)this.shutdowns.delete(record.restoreId);}
+  }
+  private async shutdownEnrolledOriginal(record: VendorRecord): Promise<void> {
+    await this.launchCommands.get(record.restoreId);
+    const original=this.launches.get(record.restoreId);
+    if(!original){if(this.pendingLaunches.has(record.restoreId))throw Error('Original enrolled VM shutdown occurrence unavailable');return;}
+    if(record.state!=='enrolled'||!record.bootstrapReceipt)throw Error('Finish original enrollment before normal shutdown');
+    const owner=await this.deps.owner();await this.scope(record,owner);
+    if(!isDeepStrictEqual(await this.current(),record))throw Error('Original mini computer enrollment changed');
+    const pid=await this.runningPid(record);
+    if(pid){
+      await this.assertLive(record,owner);
+      const address=await this.privateAddress(record,this.signal),options=this.options(record);
+      const ssh=[...customerGuestSshOptions(options),'admin@'+address];
+      const receipt=await this.command('/usr/bin/ssh',[...ssh,'/usr/bin/sudo -n /bin/cat '+shellQuote(customerVendorMarkerPath)],undefined,{timeout:null});
+      try{const value=parseFactoryJson(receipt.stdout.toString('utf8'));validateCustomerMacFactorySourceValue(value,bootstrapSchema.$defs.receipt);
+        if(!isDeepStrictEqual(value,record.bootstrapReceipt))throw Error('Original shutdown peer receipt changed');
+      }finally{receipt.stdout.fill(0);}
+      await this.assertLive(record,owner);
+      if(await this.runningPid(record)!==original.pid)throw Error('Original shutdown process changed');
+      this.deps.progress({vmId:record.vmId,phase:'Shutting down your mini computer…'});
+      const requested=await this.command('/usr/bin/ssh',[...ssh,
+        "printf 'aglit-original-guest-shutdown-request-v1\\n'; exec /usr/bin/sudo -n /sbin/shutdown -h now"],undefined,{timeout:null,allowFailure:true});
+      try{if(![0,255].includes(requested.status)||!requested.stdout.toString('ascii').startsWith('aglit-original-guest-shutdown-request-v1\n'))
+        throw Error('Original guest shutdown was not accepted; mini computer preserved');
+      }finally{requested.stdout.fill(0);}
+    }
+    // Wait for the actual OS shutdown and original Tart worker to close. Never
+    // turn a slow guest/app termination into launchd bootout or a forced kill.
+    for(;;){
+      await this.scope(record,owner);await this.configuration(record);
+      if(vendorDigest(await this.bytes(this.plist(record),16384))!==record.plistSha256)throw Error('Original shutdown launcher changed');
+      const job=await this.command('/bin/launchctl',['print',this.domain(record)],undefined,{allowFailure:true});
+      let running=false,reportedPid=false;
+      if(job.status===0){
+        const text=job.stdout.toString('utf8');if(!text.includes('path = '+this.plist(record)))throw Error('Original shutdown job changed');
+        const pids=[...text.matchAll(/^\s*pid = ([1-9][0-9]*)\s*$/gm)];
+        if(pids.length>1||pids.length===1&&Number(pids[0][1])!==original.pid)throw Error('Original shutdown occurrence changed');
+        reportedPid=pids.length===1;
+      }
+      const image=await this.command('/bin/ps',['-p',String(original.pid),'-o','comm='],undefined,{allowFailure:true});
+      const birth=await this.command('/bin/ps',['-p',String(original.pid),'-o','lstart='],undefined,{allowFailure:true});
+      if(image.status===0||birth.status===0){if(image.status!==0||birth.status!==0||image.stdout.toString('utf8').trim()!==record.tart||birth.stdout.toString('ascii').trim()!==original.birth)throw Error('Original shutdown process occurrence changed');running=true;}
+      const handles=await this.command('/usr/sbin/lsof',['-t','--',path.join(this.vmDirectory(record),'config.json'),path.join(this.vmDirectory(record),'disk.img')],undefined,{allowFailure:true});
+      if(![0,1].includes(handles.status))throw Error('Original shutdown disk custody unavailable');
+      if(!running&&!reportedPid&&handles.status===1&&!handles.stdout.length){
+        if(job.status===0){const unloaded=await this.command('/bin/launchctl',['bootout',this.domain(record)],undefined,{allowFailure:true});
+          if(unloaded.status!==0)throw Error('Stopped original VM job could not unload');}
+        this.launches.delete(record.restoreId);this.pendingLaunches.delete(record.restoreId);return;
+      }
+      await new Promise(resolve=>setTimeout(resolve,250));
+    }
   }
   async stopOriginal(record: VendorRecord) {
     await this.launchCommands.get(record.restoreId)?.catch(()=>undefined);
