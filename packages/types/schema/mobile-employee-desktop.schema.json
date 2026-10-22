@@ -1,0 +1,14 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Mobile employee p1_desktop",
+  "description": "Controls only this employee's bound physical phone. View before input; coordinates are pixels in the most recent screenshot. No host, file, command, device-selector, install or URL inputs are accepted.",
+  "type": "object",
+  "oneOf": [
+    {"type":"object","properties":{"action":{"enum":["view","screenshot"]}},"required":["action"],"additionalProperties":false},
+    {"type":"object","properties":{"action":{"const":"click"},"x":{"type":"integer","minimum":0,"maximum":16383},"y":{"type":"integer","minimum":0,"maximum":16383}},"required":["action","x","y"],"additionalProperties":false},
+    {"type":"object","properties":{"action":{"const":"drag"},"start_x":{"type":"integer","minimum":0,"maximum":16383},"start_y":{"type":"integer","minimum":0,"maximum":16383},"end_x":{"type":"integer","minimum":0,"maximum":16383},"end_y":{"type":"integer","minimum":0,"maximum":16383},"duration_ms":{"type":"integer","minimum":100,"maximum":2000}},"required":["action","start_x","start_y","end_x","end_y"],"additionalProperties":false},
+    {"type":"object","properties":{"action":{"const":"scroll"},"direction":{"enum":["up","down","left","right"]}},"required":["action","direction"],"additionalProperties":false},
+    {"type":"object","properties":{"action":{"const":"type"},"text":{"type":"string","minLength":1,"maxLength":2000}},"required":["action","text"],"additionalProperties":false},
+    {"type":"object","properties":{"action":{"const":"key"},"key":{"enum":["Home","Enter","Backspace","VolumeUp","VolumeDown"]}},"required":["action","key"],"additionalProperties":false}
+  ]
+}
