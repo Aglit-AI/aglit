@@ -694,8 +694,16 @@ def inspect_standard_policy_controls(core, policy_ready, expected):
     return controls, needs_auth, pane_ready, selected
 
 
-def restore_identified_developers(expected):
+def restore_identified_developers(expected, native_baseline=None):
     global PHASE, POLICY_LAYOUT
+    PHASE = 'ax-context'
+    source = Path(__file__).with_name('managed-permissions.py')
+    specification = importlib.util.spec_from_file_location('customer_managed_permissions', source)
+    permissions = importlib.util.module_from_spec(specification)
+    specification.loader.exec_module(permissions)
+    if native_baseline is not None:
+        PHASE = 'ax-runtime'
+        permissions.customer_packaged_launcher(native_baseline)
     PHASE = 'native-read'
     security = ctypes.CDLL('/System/Library/Frameworks/Security.framework/Security')
     core = ctypes.CDLL('/System/Library/Frameworks/CoreFoundation.framework/CoreFoundation')
@@ -733,16 +741,12 @@ def restore_identified_developers(expected):
     changed = not (control('ui-get-devid', True) and control('ui-get-notarized', True))
     if changed:
         PHASE = 'ax-context'
-        source = Path(__file__).with_name('managed-permissions.py')
-        specification = importlib.util.spec_from_file_location('customer_managed_permissions', source)
-        permissions = importlib.util.module_from_spec(specification)
-        specification.loader.exec_module(permissions)
         lifecycle = None
         def mark_phase(value):
             global PHASE
             PHASE = value
         try:
-            with permissions.customer_vendor_policy_accessibility(lambda: customer_owner(expected), mark_phase) as lifecycle:
+            with permissions.customer_vendor_policy_accessibility(lambda: customer_owner(expected), mark_phase, native_baseline) as lifecycle:
                 PHASE = 'ax-layout'
                 POLICY_LAYOUT, needs_auth, pane_ready, selected = inspect_standard_policy_controls(core, lambda: all(control(name, True) for name in ('ui-status', 'ui-get-devid', 'ui-get-notarized')), expected)
                 PHASE = 'ax-needs-auth' if needs_auth else 'ax-layout' if pane_ready else 'ax-pane-pending'
@@ -767,6 +771,10 @@ def main():
     global PHASE, NATIVE_ERROR_CODE, POLICY_LAYOUT
     request = sys.stdin.buffer.read(4097)
     expected = json.loads(request)
+    baseline_supplied = isinstance(expected, dict) and 'nativeBaseline' in expected
+    native_baseline = expected.pop('nativeBaseline') if baseline_supplied else None
+    if baseline_supplied and not isinstance(native_baseline, dict):
+        raise RuntimeError('Closed packaged guest baseline required')
     if (len(request) > 4096 or not isinstance(expected, dict) or
             set(expected) != {'kind', 'installationId', 'hostBinding', 'vmId', 'enrollmentRevision'} or
             any(not isinstance(value, str) or not 0 < len(value) <= 256 for value in expected.values())):
@@ -774,7 +782,7 @@ def main():
     PHASE = 'enrollment'
     before = customer_owner(expected)
     if sys.argv[1:] == ['--root'] and os.getuid() == os.geteuid() == 0:
-        result = restore_identified_developers(expected)
+        result = restore_identified_developers(expected, native_baseline)
         if customer_owner(expected) != before:
             raise RuntimeError('Customer enrollment changed')
         print(json.dumps(result))

@@ -6,6 +6,8 @@ import json
 import hashlib
 import os
 import plistlib
+import pwd
+import re
 import signal
 import stat
 import sqlite3
@@ -897,22 +899,23 @@ def ensure_guest_keepawake():
     return {"success": True, "mode": "guest-keepawake-only", "installed": installed}
 
 
-def customer_guest_capture_scope():
+def customer_guest_capture_scope(home=None, uid=None):
     """The native enrollment, fixed paths and publisher signatures own this scope."""
     if not run(["/usr/sbin/sysctl", "-n", "hw.model"]).stdout.strip().startswith("VirtualMac"):
         raise RuntimeError("Customer permission bootstrap requires the original VM")
-    profile = Path.home() / "Library/Application Support/Aglit Customer Guest/profile"
+    home, uid = home or Path.home(), os.getuid() if uid is None else uid
+    profile = home / "Library/Application Support/Aglit Customer Guest/profile"
     owner_file = profile / "native-local-owner.json"
     for item in (profile, owner_file):
         info = item.lstat()
-        if (stat.S_ISLNK(info.st_mode) or info.st_uid != os.getuid()
+        if (stat.S_ISLNK(info.st_mode) or info.st_uid != uid
                 or info.st_mode & 0o077 or item.resolve() != item):
             raise RuntimeError("Private native customer enrollment required")
     owner_bytes = owner_file.read_bytes()
     if len(owner_bytes) > 4096 or owner_file.stat().st_nlink != 1:
         raise RuntimeError("Bounded original customer enrollment required")
     owner = json.loads(owner_bytes)
-    if (owner.get("kind") != "customer-local-guest-owner-v1" or owner.get("guestUid") != os.getuid()
+    if (owner.get("kind") != "customer-local-guest-owner-v1" or owner.get("guestUid") != uid
             or not isinstance(owner.get("vmId"), str) or not owner["vmId"].startswith("aglit-")
             or any(c not in "aglit-0123456789abcdef" for c in owner["vmId"])):
         raise RuntimeError("Original customer VM enrollment required")
@@ -920,7 +923,7 @@ def customer_guest_capture_scope():
     if app.is_dir():
         helper = app / "Contents/Resources/app.asar.unpacked/dist-electron/desktop-app/bin/screen-capture-helper.app"
     else:
-        helper = (Path.home() / "Library/Application Support/Aglit Host Development/sources"
+        helper = (home / "Library/Application Support/Aglit Host Development/sources"
                   / owner["vmId"] / "workspace/packages/desktop-app/dist-dev-electron/desktop-app/bin/screen-capture-helper.app")
     if helper.resolve() != helper:
         raise RuntimeError("Canonical customer capture helper required")
@@ -971,6 +974,117 @@ def bootstrap_customer_guest_permissions():
                       "nativeHelperRefresh": helper_refresh}))
 
 
+def customer_bootstrap_launcher_ancestor(node):
+    import ctypes
+    process = ctypes.CDLL('/usr/lib/libproc.dylib')
+    process.proc_pidpath.argtypes = [ctypes.c_int32, ctypes.c_void_p, ctypes.c_uint32]
+    process.proc_pidpath.restype = ctypes.c_int32
+    ancestor, seen = os.getpid(), set()
+    for _ in range(16):
+        if ancestor in seen:
+            break
+        seen.add(ancestor)
+        image = ctypes.create_string_buffer(4096)
+        if process.proc_pidpath(ancestor, image, len(image)) <= 0:
+            break
+        fields = subprocess.check_output(['/bin/ps', '-p', str(ancestor), '-o', 'ppid=,uid='], text=True).split()
+        if len(fields) != 2:
+            break
+        parent, uid = map(int, fields)
+        if os.fsdecode(image.value) == str(node):
+            if uid == 501:
+                return
+            break
+        if parent <= 1 or parent == ancestor:
+            break
+        ancestor = parent
+    raise RuntimeError('Original customer bootstrap launcher ancestry required')
+
+
+def customer_packaged_bootstrap_baseline(value):
+    keys = {'sourceCommit', 'version', 'publisherTeamId', 'bundleId', 'baselineFingerprint'}
+    if not isinstance(value, dict):
+        raise RuntimeError('Closed packaged guest baseline required')
+    legacy = 'runtimeReleaseKeyId' in value
+    if legacy:
+        keys |= {'runtimeReleaseKeyId', 'runtimeReleaseFeedUrl'}
+    if (set(value) != keys or any(not isinstance(item, str) or not 0 < len(item) <= 512 for item in value.values()) or
+            value['publisherTeamId'] != '8DVJD3J343' or value['bundleId'] != APP_BUNDLE_ID or
+            not re.fullmatch(r'[a-f0-9]{40}', value['sourceCommit']) or
+            not re.fullmatch(r'[a-f0-9]{64}', value['baselineFingerprint']) or
+            not re.fullmatch(r'[0-9]+\.[0-9]+\.[0-9]+', value['version']) or
+            legacy and (not re.fullmatch(r'[a-f0-9]{64}', value['runtimeReleaseKeyId']) or
+                        not re.fullmatch(r'https://github\.com/[A-Za-z0-9_-]+/[A-Za-z0-9_.-]+\.git#runtime-production/darwin/arm64/[A-Za-z0-9_-]+', value['runtimeReleaseFeedUrl']))):
+        raise RuntimeError('Closed packaged guest baseline required')
+    return value
+
+
+def customer_packaged_launcher(baseline):
+    """Admit only the sealed installed baseline's exact native bootstrap Node."""
+    baseline = customer_packaged_bootstrap_baseline(baseline)
+    account = pwd.getpwuid(501)
+    if account.pw_name != 'admin' or account.pw_dir != '/Users/admin':
+        raise RuntimeError('Original customer account required')
+    owner_file, owner_bytes, app, _ = customer_guest_capture_scope(Path(account.pw_dir), 501)
+    if not app.is_dir() or app.resolve() != app:
+        raise RuntimeError('Canonical installed customer app required')
+    requirement = '=identifier "' + APP_BUNDLE_ID + '" and anchor apple generic and certificate leaf[subject.OU] = "8DVJD3J343"'
+    native = app / 'Contents/Resources/app.asar.unpacked/dist-electron'
+    node, info_file = native / 'runtime/node', native / 'desktop-app/build-info.json'
+    info_path = app / 'Contents/Info.plist'
+    files = (node, info_file, info_path, app / 'Contents/_CodeSignature/CodeResources')
+    stamps = {}
+    stamp = lambda item: (item.st_dev, item.st_ino, item.st_uid, item.st_mode, item.st_nlink,
+                          item.st_size, item.st_mtime_ns, item.st_ctime_ns)
+    from contextlib import ExitStack
+    with ExitStack() as held:
+        descriptors = {}
+        for file in files:
+            for directory in (file.parent, *file.parent.parents):
+                if directory == app.parent:
+                    break
+                item = directory.lstat()
+                if (not stat.S_ISDIR(item.st_mode) or item.st_uid != 501 or item.st_mode & 0o022 or
+                        directory.resolve() != directory):
+                    raise RuntimeError('Original installed customer app tree required')
+            item = file.lstat()
+            if (not stat.S_ISREG(item.st_mode) or item.st_uid != 501 or item.st_nlink != 1 or
+                    item.st_mode & 0o022 or file.resolve() != file or not 0 < item.st_size <= 134217728):
+                raise RuntimeError('Original installed customer runtime required')
+            fd = os.open(file, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+            held.callback(os.close, fd)
+            if stamp(os.fstat(fd)) != stamp(item):
+                raise RuntimeError('Installed customer file changed')
+            descriptors[file] = fd
+            stamps[file] = stamp(item)
+        if not node.stat().st_mode & 0o111:
+            raise RuntimeError('Executable installed customer runtime required')
+        run(['/usr/bin/codesign', '--verify', '--deep', '--strict', '--all-architectures', '-R', requirement, str(app)], timeout=None)
+        signing_details(app, APP_BUNDLE_ID, '8DVJD3J343')
+        def read(file):
+            if file.stat().st_size > 16777216:
+                raise RuntimeError('Bounded installed customer metadata required')
+            return os.read(descriptors[file], 16777217)
+        info = plistlib.loads(read(info_path))
+        if info.get('CFBundleIdentifier') != APP_BUNDLE_ID or info.get('CFBundleShortVersionString') != baseline['version']:
+            raise RuntimeError('Installed customer version differs from baseline')
+        build = json.loads(read(info_file))
+        expected = {'gitCommit': baseline['sourceCommit'], 'fingerprint': baseline['baselineFingerprint']}
+        expected.update({key: baseline[key] for key in ('runtimeReleaseKeyId', 'runtimeReleaseFeedUrl') if key in baseline})
+        if build.get('dirty') is not False or any(build.get(key) != value for key, value in expected.items()):
+            raise RuntimeError('Installed customer source differs from baseline')
+        run(['/usr/bin/codesign', '--verify', '--strict', '-R', '=anchor apple generic and certificate leaf[subject.OU] = "8DVJD3J343"', str(node)])
+        details = run(['/usr/bin/codesign', '-dr', '-', str(node)])
+        designated = next(line.split('designated => ', 1)[1] for line in (details.stdout + details.stderr).splitlines() if 'designated => ' in line)
+        with tempfile.NamedTemporaryFile() as blob:
+            run(['/usr/bin/csreq', '-r=' + designated, '-b', blob.name])
+            csreq = Path(blob.name).read_bytes()
+        if not csreq or owner_file.read_bytes() != owner_bytes or any(stamp(file.lstat()) != value or stamp(os.fstat(descriptors[file])) != value for file, value in stamps.items()):
+            raise RuntimeError('Installed customer bootstrap admission changed')
+        customer_bootstrap_launcher_ancestor(node)
+        return node, csreq
+
+
 def customer_development_launcher(home=None):
     node = (home or Path.home()) / "Library/Application Support/Aglit Host Development/runtime/node-v25.6.0-darwin-arm64/bin/node"
     info = node.lstat()
@@ -988,7 +1102,7 @@ def customer_development_launcher(home=None):
 
 
 @contextmanager
-def customer_vendor_policy_accessibility(assert_owner, progress=lambda phase: None):
+def customer_vendor_policy_accessibility(assert_owner, progress=lambda phase: None, native_baseline=None):
     """Temporary, exact-launcher AX permission for the enrolled VM installer.
 
     Uses the same managed TCC grant shape as SYSTEM_GRANT_WRITER. The previous
@@ -1016,25 +1130,9 @@ def customer_vendor_policy_accessibility(assert_owner, progress=lambda phase: No
     progress('ax-signature')
     run(['/usr/bin/codesign', '--verify', '--strict', '-R', '=anchor apple', str(executable)])
     progress('ax-responsibility')
-    node, csreq = customer_development_launcher(Path('/Users/admin'))
-    ancestor = os.getpid()
-    matched = False
-    for _ in range(16):
-        process_path = ctypes.create_string_buffer(4096)
-        if process.proc_pidpath(ancestor, process_path, len(process_path)) <= 0:
-            break
-        fields = subprocess.check_output(['/bin/ps', '-p', str(ancestor), '-o', 'ppid=,uid='], text=True).split()
-        if len(fields) != 2:
-            break
-        parent, uid = map(int, fields)
-        if os.fsdecode(process_path.value) == str(node):
-            matched = uid == 501
-            break
-        if parent <= 1 or parent == ancestor:
-            break
-        ancestor = parent
-    if not matched:
-        raise RuntimeError('Original pinned customer bootstrap responsibility required')
+    node, csreq = (customer_packaged_launcher(native_baseline) if native_baseline is not None
+                   else customer_development_launcher(Path('/Users/admin')))
+    customer_bootstrap_launcher_ancestor(node)
     database = '/Library/Application Support/com.apple.TCC/TCC.db'
     key = ('kTCCServiceAccessibility', str(node), 1)
     progress('ax-db-read')
