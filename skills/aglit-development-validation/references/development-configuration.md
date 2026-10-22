@@ -6,7 +6,7 @@ recovery. Authentication alone does not grant access to development secrets.
 
 Development credentials are provisioned from Agle to engineering VMs during
 setup/deployment. Employees use that local dev-only copy; they do not need
-Secret Manager access. If the copy is missing or incomplete, ask Agle to copy
+deployer Keychain access. If the copy is missing or incomplete, ask Agle to copy
 the required development settings to the registered employee machine through
 the authorized provisioning path. Production credentials remain on Agle.
 
@@ -27,7 +27,7 @@ unrelated settings and rejects missing/empty inputs, symlinks and concurrent cha
 
 Team development settings are backed by `aglit-env-development`; restoring that
 source is Agle's provisioning responsibility using its configured authorized
-access, not a reason to grant employees cloud secret access.
+access, not a reason to grant employees deployer credential access.
 
 Use local KV
 development when production-backed configuration is unavailable. Production

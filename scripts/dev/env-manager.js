@@ -2,28 +2,26 @@
 /**
  * Environment Manager Script
  *
- * Manages environment files and Google Cloud Secret Manager integration.
+ * Manages environment files and the deployer OS Keychain integration.
  *
  * Usage:
  *   node scripts/dev/env-manager.js load [dev|prod]     - Load .env files from shared + environment
- *   node scripts/dev/env-manager.js upload [dev|prod]   - Upload secrets to Google Cloud Secret Manager
- *   node scripts/dev/env-manager.js download [dev|prod] - Download secrets from Google Cloud Secret Manager
- *   node scripts/dev/env-manager.js check [dev|prod]    - Check local env vs Google Cloud secrets
+ *   node scripts/dev/env-manager.js upload [dev|prod]   - Upload secrets to the deployer OS Keychain
+ *   node scripts/dev/env-manager.js download [dev|prod] - Download secrets from the deployer OS Keychain
+ *   node scripts/dev/env-manager.js check [dev|prod]    - Check local env vs OS Keychain entries
  *   node scripts/dev/env-manager.js sync-wrangler       - Sync secrets to Cloudflare Workers via wrangler
  *   node scripts/dev/env-manager.js stripe-listen       - Start Stripe webhook forwarding for local dev
  *
  * Prerequisites:
- *   - Google Cloud SDK: brew install google-cloud-sdk
- *   - Authenticate: gcloud auth login
- *   - Set project: gcloud config set project YOUR_PROJECT_ID
+ *   - Provision this deployer’s OS Keychain with scripts/dev/deployer-secrets.cjs.
+ *   - Python 3 is required for the native credential-store bridge.
  *   - Stripe CLI (for webhook forwarding): brew install stripe/stripe-cli/stripe
  */
 
 const fs = require('fs');
-const os = require('os');
 const path = require('path');
 const { createHash } = require('crypto');
-const { execSync, spawn, spawnSync } = require('child_process');
+const { spawn, spawnSync } = require('child_process');
 const { parseSelectedDownloadArgs, writeSelectedEnvFile, parseSelectedInstallArgs, installSelectedEnvFile } = require('./selected-env-download');
 
 const ROOT_DIR = path.resolve(__dirname, '..', '..');
@@ -31,59 +29,11 @@ const ENV_SHARED = path.join(ROOT_DIR, '.env.shared');
 const ENV_DEV = path.join(ROOT_DIR, '.env.development');
 const ENV_PROD = path.join(ROOT_DIR, '.env.production');
 
-// Google Cloud Secret Manager config
+// Retain the existing project as the local credential namespace.
 const GCP_PROJECT_ID = process.env.GCP_PROJECT_ID || 'peak-tide-473203-f4';
+const keychain = require('./deployer-secrets.cjs');
+const secretOptions = { project: GCP_PROJECT_ID };
 
-// gcloud binary path (check multiple locations)
-function findGcloudBin() {
-  const locations = [];
-
-  // Common Windows install location (Cloud SDK).
-  if (process.platform === 'win32') {
-    const localAppData =
-      process.env.LOCALAPPDATA || path.join(os.homedir(), 'AppData', 'Local');
-    locations.push(
-      path.join(
-        localAppData,
-        'Google',
-        'Cloud SDK',
-        'google-cloud-sdk',
-        'bin',
-        'gcloud.cmd'
-      )
-    );
-  }
-
-  locations.push(
-    path.join(os.homedir(), 'google-cloud-sdk/bin/gcloud'),
-    '/opt/homebrew/share/google-cloud-sdk/bin/gcloud',
-    '/usr/local/google-cloud-sdk/bin/gcloud',
-  );
-
-  for (const loc of locations) {
-    if (fs.existsSync(loc)) return loc;
-  }
-  return 'gcloud'; // fallback to PATH
-}
-function quoteShellBin(bin) {
-  if (!bin || typeof bin !== 'string') return bin;
-  const trimmed = bin.trim();
-  if (!trimmed) return trimmed;
-  if (!trimmed.includes(' ')) return trimmed;
-  if (trimmed.startsWith('"') && trimmed.endsWith('"')) return trimmed;
-  return `"${trimmed}"`;
-}
-
-const GCLOUD_BIN_RAW = findGcloudBin();
-// This script uses execSync with command strings; Windows paths often contain spaces.
-const GCLOUD_BIN = quoteShellBin(GCLOUD_BIN_RAW);
-// CLOUDSDK_PYTHON is useful on macOS when gcloud is installed via Homebrew, but
-// it breaks the Windows gcloud wrapper (which will try to execute that path).
-const GCLOUD_ENV = { ...process.env };
-const HOMEBREW_GCLOUD_PYTHON = '/opt/homebrew/opt/python@3.10/libexec/bin/python3';
-if (process.platform === 'darwin' && fs.existsSync(HOMEBREW_GCLOUD_PYTHON)) {
-  GCLOUD_ENV.CLOUDSDK_PYTHON = HOMEBREW_GCLOUD_PYTHON;
-}
 const SECRET_NAME_DEV = 'aglit-env-development';
 const SECRET_NAME_PROD = 'aglit-env-production';
 const SECRET_NAME_SHARED = process.env.GCP_SHARED_SECRET_NAME || 'aglit-env-shared';
@@ -97,7 +47,7 @@ const MOBILE_ENV_LOCAL_SECRET_NAME_DEV =
 const MOBILE_ENV_LOCAL_SECRET_NAME_PROD =
   process.env.MOBILE_ENV_LOCAL_SECRET_NAME_PROD || 'aglit-mobile-env-local-production';
 
-// Android upload keystore (binary). Kept out of rsync and git; fetch from Secret Manager when needed.
+// Android upload keystore (binary). Kept out of rsync and git; fetch from OS Keychain when needed.
 const ANDROID_RELEASE_KEYSTORE_PATH = path.join(
   ROOT_DIR,
   'packages',
@@ -109,7 +59,7 @@ const ANDROID_RELEASE_KEYSTORE_PATH = path.join(
 const ANDROID_KEYSTORE_SECRET_NAME =
   process.env.ANDROID_KEYSTORE_SECRET_NAME || 'aglit-android-upload-keystore';
 
-// Optional: store Google Play service account JSON as its own Secret Manager secret.
+// Optional: store Google Play service account JSON as its own OS Keychain secret.
 // This avoids embedding large/binary-ish JSON into the env bundle secret.
 const GOOGLE_PLAY_KEY_SECRET_NAME_DEV =
   process.env.GOOGLE_PLAY_KEY_SECRET_NAME_DEV || 'aglit-google-play-service-account-key-development';
@@ -215,49 +165,22 @@ function resolveGooglePlayServiceAccountKeyPath({ envFileEnv }) {
   return null;
 }
 
-function uploadFileToGcpSecret({ filePath, secretName, label }) {
+function uploadFileToKeychain({ filePath, secretName, label }) {
   if (!fs.existsSync(filePath)) {
     throw new Error(`File not found: ${filePath}`);
   }
 
-  console.log(`☁️  Uploading ${label} to Google Cloud Secret Manager...`);
+  console.log(`☁️  Uploading ${label} to the deployer OS Keychain...`);
   console.log(`   Project: ${GCP_PROJECT_ID}`);
   console.log(`   Secret: ${secretName}`);
   console.log(`   File: ${filePath}`);
 
-  ensureSecretExists(secretName);
-  execSync(
-    `${GCLOUD_BIN} secrets versions add ${secretName} --project=${GCP_PROJECT_ID} --data-file="${filePath}"`,
-    { stdio: 'inherit', env: GCLOUD_ENV }
-  );
+  keychain.writeSecret(secretName, fs.readFileSync(filePath), secretOptions);
   console.log(`✅ Uploaded ${label} to ${secretName}`);
 }
 
-function ensureSecretExists(secretName) {
-  try {
-    execSync(`${GCLOUD_BIN} secrets describe ${secretName} --project=${GCP_PROJECT_ID}`, {
-      stdio: 'pipe',
-      env: GCLOUD_ENV,
-    });
-  } catch {
-    console.log(`   Creating new secret...`);
-    execSync(
-      `${GCLOUD_BIN} secrets create ${secretName} --project=${GCP_PROJECT_ID} --replication-policy=automatic`,
-      { stdio: 'inherit', env: GCLOUD_ENV }
-    );
-  }
-}
-
 function secretExists(secretName) {
-  try {
-    execSync(`${GCLOUD_BIN} secrets describe ${secretName} --project=${GCP_PROJECT_ID}`, {
-      stdio: 'ignore',
-      env: GCLOUD_ENV,
-    });
-    return true;
-  } catch {
-    return false;
-  }
+  return keychain.hasSecret(secretName, secretOptions);
 }
 
 function shouldSyncShared() {
@@ -342,15 +265,7 @@ function listEnvDiffKeys(localEnv, remoteEnv) {
 }
 
 function getLatestSecretCreateTime(secretName) {
-  try {
-    const out = execSync(
-      `${GCLOUD_BIN} secrets versions list ${secretName} --project=${GCP_PROJECT_ID} --limit=1 --sort-by=~createTime --format="value(createTime)"`,
-      { encoding: 'utf8', env: GCLOUD_ENV }
-    ).trim();
-    return out || null;
-  } catch {
-    return null;
-  }
+  return keychain.describeSecret(secretName, secretOptions).updatedAt;
 }
 
 function hashBuffer(buffer) {
@@ -360,11 +275,11 @@ function hashBuffer(buffer) {
 function promptBinaryConflictSync({ filePath, label, secretName }) {
   console.log(`\n❌ ${label} conflict detected.`);
   console.log(`   Local file: ${filePath}`);
-  console.log(`   Remote secret: ${secretName}`);
+  console.log(`   Keychain entry: ${secretName}`);
   console.log('\nChoose how to resolve:');
-  console.log('  [R] Replace local file with GCP (download)');
+  console.log('  [R] Replace local file with Keychain (download)');
   console.log('  [K] Keep local file (do nothing)');
-  console.log('  [U] Upload local file to GCP (creates a new secret version)');
+  console.log('  [U] Upload local file to Keychain (replaces the stored entry)');
   console.log('  [Q] Quit with error');
   process.stdout.write('Selection (R/K/U/Q): ');
   const buf = Buffer.alloc(256);
@@ -378,14 +293,14 @@ function promptBinaryConflictSync({ filePath, label, secretName }) {
   return choice || 'Q';
 }
 
-function downloadBinaryFileFromGcp({
+function downloadBinaryFileFromKeychain({
   filePath,
   secretName,
   label,
   allowMissing = false,
   mode = 0o600,
 }) {
-  console.log(`☁️  Downloading ${label} from Google Cloud Secret Manager...`);
+  console.log(`☁️  Downloading ${label} from the deployer OS Keychain...`);
   console.log(`   Project: ${GCP_PROJECT_ID}`);
   console.log(`   Secret: ${secretName}`);
 
@@ -398,72 +313,7 @@ function downloadBinaryFileFromGcp({
       throw new Error(`Secret not found: ${secretName}`);
     }
 
-    // IMPORTANT: Do not stream binary secrets over stdout.
-    // On Windows, gcloud/Python can crash on console encoding when emitting arbitrary bytes.
-    // Use --out-file and then read the file as bytes.
-    const tmpOut = path.join(
-      os.tmpdir(),
-      `gcp-secret-${secretName.replace(/[^a-z0-9._-]+/gi, '-')}-${Date.now()}.bin`
-    );
-
-    const gcloudArgs = [
-      'secrets',
-      'versions',
-      'access',
-      'latest',
-      `--secret=${secretName}`,
-      `--project=${GCP_PROJECT_ID}`,
-      `--out-file=${tmpOut}`,
-    ];
-
-    let result;
-    if (process.platform === 'win32') {
-      // Running the Cloud SDK .cmd wrapper via cmd.exe is surprisingly brittle when the SDK
-      // lives under "Cloud SDK" (spaces). PowerShell can execute the SDK's gcloud.ps1
-      // wrapper reliably and we can still capture stdout/stderr.
-      const gcloudPs1 = GCLOUD_BIN_RAW.endsWith('.cmd')
-        ? GCLOUD_BIN_RAW.replace(/\.cmd$/i, '.ps1')
-        : GCLOUD_BIN_RAW;
-      const psArgs = [
-        '-NoProfile',
-        '-ExecutionPolicy',
-        'Bypass',
-        '-File',
-        gcloudPs1,
-        ...gcloudArgs,
-      ];
-      result = spawnSync('powershell.exe', psArgs, {
-        env: GCLOUD_ENV,
-        stdio: ['ignore', 'pipe', 'pipe'],
-        windowsHide: true,
-        shell: false,
-      });
-    } else {
-      result = spawnSync(GCLOUD_BIN_RAW, gcloudArgs, {
-        env: GCLOUD_ENV,
-        stdio: ['ignore', 'pipe', 'pipe'],
-        windowsHide: true,
-        shell: false,
-      });
-    }
-    if (result.error) {
-      throw new Error(
-        `gcloud spawn failed: ${result.error?.message || String(result.error)}`
-      );
-    }
-    if (result.status !== 0) {
-      const stderr = (result.stderr || Buffer.from('')).toString('utf8').trim();
-      const signal = result.signal ? ` signal=${result.signal}` : '';
-      throw new Error(
-        `gcloud failed (exit ${String(result.status)}${signal}): ${stderr || '(no stderr)'}`
-      );
-    }
-    const remoteBytes = fs.readFileSync(tmpOut);
-    try {
-      fs.unlinkSync(tmpOut);
-    } catch {
-      // ignore
-    }
+    const remoteBytes = keychain.readSecret(secretName, secretOptions);
     const remoteHash = hashBuffer(remoteBytes);
 
     const localExists = fs.existsSync(filePath);
@@ -484,9 +334,7 @@ function downloadBinaryFileFromGcp({
     const syncState = readSyncState(filePath);
     const hasSyncState = Boolean(syncState && syncState.remoteHash && syncState.localHash);
 
-    const localMtimeMs = localExists ? fs.statSync(filePath).mtimeMs : null;
     const remoteCreateTime = getLatestSecretCreateTime(secretName);
-    const remoteCreateMs = remoteCreateTime ? Date.parse(remoteCreateTime) : null;
 
     const isTtyInteractive = Boolean(process.stdin.isTTY && process.stdout.isTTY);
 
@@ -501,8 +349,6 @@ function downloadBinaryFileFromGcp({
       } else {
         canOverwrite = false;
       }
-    } else if (remoteCreateMs && localMtimeMs) {
-      canOverwrite = remoteCreateMs > localMtimeMs;
     }
 
     if (process.env.AGLIT_ENV_DOWNLOAD_FORCE === '1') {
@@ -511,10 +357,10 @@ function downloadBinaryFileFromGcp({
 
     if (!canOverwrite) {
       const messageLines = [
-        `❌ Refusing to overwrite ${filePath} because it differs from GCP and appears locally modified.`,
+        `❌ Refusing to overwrite ${filePath} because it differs from OS Keychain and appears locally modified.`,
         `   Resolve by choosing one:`,
         `   1) Keep local: do nothing`,
-        `   2) Upload local to GCP: AGLIT_ENV_UPLOAD_ANDROID_KEYSTORE=1 node scripts/dev/env-manager.js upload ${label === 'production' ? 'prod' : 'dev'}`,
+        `   2) Upload local to OS Keychain: AGLIT_ENV_UPLOAD_ANDROID_KEYSTORE=1 node scripts/dev/env-manager.js upload ${label === 'production' ? 'prod' : 'dev'}`,
         `   3) Force download (overwrite local): AGLIT_ENV_DOWNLOAD_FORCE=1 node scripts/dev/env-manager.js download ${label === 'production' ? 'prod' : 'dev'}`,
       ];
 
@@ -523,7 +369,7 @@ function downloadBinaryFileFromGcp({
         if (choice === 'R') {
           canOverwrite = true;
         } else if (choice === 'U') {
-          uploadFileToGcpSecret({ filePath, secretName, label });
+          uploadFileToKeychain({ filePath, secretName, label });
           return;
         } else if (choice === 'K') {
           console.log('✅ Kept local file; no changes made.');
@@ -576,14 +422,14 @@ function promptDownloadConflictSync({ envFile, label, secretName, diff }) {
 
   console.log(`\n❌ ${label} env conflict detected.`);
   console.log(`   Local file: ${envFile}`);
-  console.log(`   Remote secret: ${secretName}`);
+  console.log(`   Keychain entry: ${secretName}`);
   console.log(`   - Missing locally: ${summarize(diff.missingLocal)}`);
-  console.log(`   - Missing in GCP: ${summarize(diff.missingRemote)}`);
+  console.log(`   - Missing in OS Keychain: ${summarize(diff.missingRemote)}`);
   console.log(`   - Mismatched: ${summarize(diff.mismatched)}`);
   console.log('\nChoose how to resolve:');
-  console.log('  [R] Replace local file with GCP (download)');
+  console.log('  [R] Replace local file with Keychain (download)');
   console.log('  [K] Keep local file (do nothing)');
-  console.log('  [U] Upload local file to GCP (creates a new secret version)');
+  console.log('  [U] Upload local file to Keychain (replaces the stored entry)');
   console.log('  [Q] Quit with error');
   process.stdout.write('Selection (R/K/U/Q): ');
   const buf = Buffer.alloc(256);
@@ -597,7 +443,7 @@ function promptDownloadConflictSync({ envFile, label, secretName, diff }) {
   return choice || 'Q';
 }
 
-function uploadEnvFileToGcp({ envFile, secretName, label, allowEmpty = false }) {
+function uploadEnvFileToKeychain({ envFile, secretName, label, allowEmpty = false }) {
   const secrets = parseEnvFile(envFile);
   if (Object.keys(secrets).length === 0) {
     const message = `No secrets found in ${envFile}`;
@@ -609,44 +455,22 @@ function uploadEnvFileToGcp({ envFile, secretName, label, allowEmpty = false }) 
     process.exit(1);
   }
 
-  console.log(`☁️  Uploading ${label} secrets to Google Cloud Secret Manager...`);
+  console.log(`☁️  Uploading ${label} secrets to the deployer OS Keychain...`);
   console.log(`   Project: ${GCP_PROJECT_ID}`);
   console.log(`   Secret: ${secretName}`);
 
-  const secretData = JSON.stringify(secrets, null, 2);
-  ensureSecretExists(secretName);
-
-  const safeLabel = String(label || 'env')
-    .replace(/[^a-z0-9._-]+/gi, '-') // keep filename-friendly chars only
-    .replace(/-+/g, '-')
-    .replace(/^-|-$/g, '')
-    .slice(0, 64);
-  const tempFile = path.join(os.tmpdir(), `secret-${safeLabel}-${Date.now()}.json`);
-  fs.writeFileSync(tempFile, secretData);
-  try {
-    execSync(
-      `${GCLOUD_BIN} secrets versions add ${secretName} --project=${GCP_PROJECT_ID} --data-file="${tempFile}"`,
-      { stdio: 'inherit', env: GCLOUD_ENV }
-    );
-  } finally {
-    fs.unlinkSync(tempFile);
-  }
+  keychain.writeSecret(secretName, JSON.stringify(secrets, null, 2), secretOptions);
 
   console.log(`✅ Uploaded ${Object.keys(secrets).length} secrets to ${secretName}`);
 }
 
-function downloadEnvFileFromGcp({ envFile, secretName, label, allowMissing = false, selectedDownload }) {
-  console.log(`☁️  Downloading ${label} secrets from Google Cloud Secret Manager...`);
+function downloadEnvFileFromKeychain({ envFile, secretName, label, allowMissing = false, selectedDownload }) {
+  console.log(`☁️  Downloading ${label} secrets from the deployer OS Keychain...`);
   console.log(`   Project: ${GCP_PROJECT_ID}`);
   console.log(`   Secret: ${secretName}`);
 
   try {
-    const secretData = execSync(
-      `${GCLOUD_BIN} secrets versions access latest --secret=${secretName} --project=${GCP_PROJECT_ID}`,
-      { encoding: 'utf8', env: GCLOUD_ENV }
-    );
-
-    const remoteSecrets = JSON.parse(secretData);
+    const remoteSecrets = keychain.readSecretJson(secretName, secretOptions);
     if (selectedDownload) {
       writeSelectedEnvFile(selectedDownload, remoteSecrets);
       console.log(`✅ Downloaded ${selectedDownload.selectedKeys.length} selected settings to ${selectedDownload.outputPath}`);
@@ -672,14 +496,13 @@ function downloadEnvFileFromGcp({ envFile, secretName, label, allowMissing = fal
     const hasSyncState = Boolean(syncState && syncState.remoteHash && syncState.localHash);
 
     const localExists = fs.existsSync(envFile);
-    const localMtimeMs = localExists ? fs.statSync(envFile).mtimeMs : null;
     const remoteCreateTime = getLatestSecretCreateTime(secretName);
-    const remoteCreateMs = remoteCreateTime ? Date.parse(remoteCreateTime) : null;
 
     const diff = listEnvDiffKeys(localSecrets, remoteSecrets);
 
     // Safety policy:
-    // - Never overwrite if local file appears to have been edited since last sync (or is newer than remote).
+    // - Never use import time as evidence that an existing local file is obsolete.
+    // - Require a matching sync state or an explicit conflict decision.
     // - On conflict, prompt in TTY; otherwise exit with instructions.
     const isTtyInteractive = Boolean(process.stdin.isTTY && process.stdout.isTTY);
 
@@ -700,10 +523,6 @@ function downloadEnvFileFromGcp({ envFile, secretName, label, allowMissing = fal
         // Local changed (with or without remote change) => conflict.
         canOverwrite = false;
       }
-    } else if (remoteCreateMs && localMtimeMs) {
-      // Heuristic when no prior sync state exists.
-      // Only overwrite if remote secret version is newer than local file modification time.
-      canOverwrite = remoteCreateMs > localMtimeMs;
     }
 
     if (process.env.AGLIT_ENV_DOWNLOAD_FORCE === '1') {
@@ -712,14 +531,14 @@ function downloadEnvFileFromGcp({ envFile, secretName, label, allowMissing = fal
 
     if (!canOverwrite) {
       const messageLines = [
-        `❌ Refusing to overwrite ${envFile} because it differs from GCP and appears locally modified.`,
+        `❌ Refusing to overwrite ${envFile} because it differs from OS Keychain and appears locally modified.`,
         `   This avoids losing local changes during dev startup.`,
         `   - Missing locally: ${diff.missingLocal.join(', ') || '(none)'}`,
-        `   - Missing in GCP: ${diff.missingRemote.join(', ') || '(none)'}`,
+        `   - Missing in OS Keychain: ${diff.missingRemote.join(', ') || '(none)'}`,
         `   - Mismatched: ${diff.mismatched.join(', ') || '(none)'}`,
         `   Resolve by choosing one:`,
         `   1) Keep local: do nothing (recommended if you just rotated locally)`,
-        `   2) Upload local to GCP: node scripts/dev/env-manager.js upload ${label === 'production' ? 'prod' : 'dev'}`,
+        `   2) Upload local to OS Keychain: node scripts/dev/env-manager.js upload ${label === 'production' ? 'prod' : 'dev'}`,
         `   3) Force download (overwrite local): AGLIT_ENV_DOWNLOAD_FORCE=1 node scripts/dev/env-manager.js download ${label === 'production' ? 'prod' : 'dev'}`,
       ];
 
@@ -728,7 +547,7 @@ function downloadEnvFileFromGcp({ envFile, secretName, label, allowMissing = fal
         if (choice === 'R') {
           canOverwrite = true;
         } else if (choice === 'U') {
-          uploadEnvFileToGcp({ envFile, secretName, label });
+          uploadEnvFileToKeychain({ envFile, secretName, label });
           return;
         } else if (choice === 'K') {
           console.log('✅ Kept local file; no changes made.');
@@ -748,7 +567,7 @@ function downloadEnvFileFromGcp({ envFile, secretName, label, allowMissing = fal
     const header = `# ==============================================================================
 # ${label} Environment Variables
 # ------------------------------------------------------------------------------
-# Downloaded from Google Cloud Secret Manager: ${secretName}
+# Downloaded from the deployer OS Keychain: ${secretName}
 # Last updated: ${new Date().toISOString()}
 # ==============================================================================`;
 
@@ -780,17 +599,9 @@ function downloadEnvFileFromGcp({ envFile, secretName, label, allowMissing = fal
 
 function checkEnvFileSync({ envFile, secretName, label, allowMissing = false, downloadHint }) {
   try {
-    execSync(`${GCLOUD_BIN} secrets describe ${secretName} --project=${GCP_PROJECT_ID}`, {
-      stdio: 'ignore',
-      env: GCLOUD_ENV,
-    });
+    keychain.describeSecret(secretName, secretOptions);
 
-    const secretData = execSync(
-      `${GCLOUD_BIN} secrets versions access latest --secret=${secretName} --project=${GCP_PROJECT_ID}`,
-      { encoding: 'utf8', env: GCLOUD_ENV }
-    );
-
-    const remoteEnv = JSON.parse(secretData);
+    const remoteEnv = keychain.readSecretJson(secretName, secretOptions);
     const localEnv = parseEnvFile(envFile);
 
     const allKeys = new Set([...Object.keys(remoteEnv), ...Object.keys(localEnv)]);
@@ -816,16 +627,16 @@ function checkEnvFileSync({ envFile, secretName, label, allowMissing = false, do
     }
 
     if (!missingLocal.length && !missingRemote.length && !mismatched.length) {
-      console.log(`✅ ${label} env matches Google Cloud secrets`);
+      console.log(`✅ ${label} env matches OS Keychain entries`);
       return;
     }
 
-    console.warn(`⚠️  ${label} env differs from Google Cloud secrets:`);
+    console.warn(`⚠️  ${label} env differs from OS Keychain entries:`);
     if (missingLocal.length) {
       console.warn(`   - Missing locally: ${missingLocal.join(', ')}`);
     }
     if (missingRemote.length) {
-      console.warn(`   - Missing in GCP: ${missingRemote.join(', ')}`);
+      console.warn(`   - Missing in OS Keychain: ${missingRemote.join(', ')}`);
     }
     if (mismatched.length) {
       console.warn(`   - Mismatched values: ${mismatched.join(', ')}`);
@@ -879,16 +690,16 @@ function loadEnv(environment) {
 }
 
 /**
- * Upload secrets to Google Cloud Secret Manager
+ * Upload secrets to the deployer OS Keychain
  */
-function uploadToGcp(environment) {
+function uploadToKeychain(environment) {
   const secretName = environment === 'prod' ? SECRET_NAME_PROD : SECRET_NAME_DEV;
   const envFile = environment === 'prod' ? ENV_PROD : ENV_DEV;
   const mobileLocalSecretName =
     environment === 'prod' ? MOBILE_ENV_LOCAL_SECRET_NAME_PROD : MOBILE_ENV_LOCAL_SECRET_NAME_DEV;
 
   if (shouldSyncShared()) {
-    uploadEnvFileToGcp({
+    uploadEnvFileToKeychain({
       envFile: ENV_SHARED,
       secretName: SECRET_NAME_SHARED,
       label: 'shared',
@@ -896,7 +707,7 @@ function uploadToGcp(environment) {
     });
   }
 
-  uploadEnvFileToGcp({ envFile, secretName, label: environment });
+  uploadEnvFileToKeychain({ envFile, secretName, label: environment });
 
   // Optionally upload packages/mobile-app/.env.local (contains Android keystore creds, etc.)
   // Upload is intentionally opt-in to avoid accidentally overwriting mobile secrets.
@@ -905,7 +716,7 @@ function uploadToGcp(environment) {
     const mobileSecretMissing = !secretExists(mobileLocalSecretName);
     if (shouldUploadMobileLocal() || mobileSecretMissing) {
       if (fs.existsSync(MOBILE_ENV_LOCAL)) {
-        uploadEnvFileToGcp({
+        uploadEnvFileToKeychain({
           envFile: MOBILE_ENV_LOCAL,
           secretName: mobileLocalSecretName,
           label: `${environment} mobile .env.local`,
@@ -925,7 +736,7 @@ function uploadToGcp(environment) {
     const keystoreSecretMissing = !secretExists(ANDROID_KEYSTORE_SECRET_NAME);
     if (shouldUploadAndroidKeystore() || keystoreSecretMissing) {
       if (fs.existsSync(ANDROID_RELEASE_KEYSTORE_PATH)) {
-        uploadFileToGcpSecret({
+        uploadFileToKeychain({
           filePath: ANDROID_RELEASE_KEYSTORE_PATH,
           secretName: ANDROID_KEYSTORE_SECRET_NAME,
           label: 'Android upload keystore',
@@ -955,7 +766,7 @@ function uploadToGcp(environment) {
 
     const playSecretName =
       environment === 'prod' ? GOOGLE_PLAY_KEY_SECRET_NAME_PROD : GOOGLE_PLAY_KEY_SECRET_NAME_DEV;
-    uploadFileToGcpSecret({
+    uploadFileToKeychain({
       filePath: keyPath,
       secretName: playSecretName,
       label: `${environment} Google Play service account key`,
@@ -968,19 +779,19 @@ function uploadToGcp(environment) {
 }
 
 /**
- * Download secrets from Google Cloud Secret Manager
+ * Download secrets from the deployer OS Keychain
  */
-function downloadFromGcp(environment, selectedDownload) {
+function downloadFromKeychain(environment, selectedDownload) {
   const secretName = environment === 'prod' ? SECRET_NAME_PROD : SECRET_NAME_DEV;
   const envFile = environment === 'prod' ? ENV_PROD : ENV_DEV;
   if (selectedDownload) {
-    return downloadEnvFileFromGcp({ envFile, secretName, label: environment, selectedDownload });
+    return downloadEnvFileFromKeychain({ envFile, secretName, label: environment, selectedDownload });
   }
   const mobileLocalSecretName =
     environment === 'prod' ? MOBILE_ENV_LOCAL_SECRET_NAME_PROD : MOBILE_ENV_LOCAL_SECRET_NAME_DEV;
 
   if (shouldSyncShared()) {
-    downloadEnvFileFromGcp({
+    downloadEnvFileFromKeychain({
       envFile: ENV_SHARED,
       secretName: SECRET_NAME_SHARED,
       label: 'shared',
@@ -988,10 +799,10 @@ function downloadFromGcp(environment, selectedDownload) {
     });
   }
 
-  downloadEnvFileFromGcp({ envFile, secretName, label: environment });
+  downloadEnvFileFromKeychain({ envFile, secretName, label: environment });
 
   if (shouldDownloadMobileLocal()) {
-    downloadEnvFileFromGcp({
+    downloadEnvFileFromKeychain({
       envFile: MOBILE_ENV_LOCAL,
       secretName: mobileLocalSecretName,
       label: `${environment} mobile .env.local`,
@@ -1000,7 +811,7 @@ function downloadFromGcp(environment, selectedDownload) {
   }
 
   if (shouldDownloadAndroidKeystore()) {
-    downloadBinaryFileFromGcp({
+    downloadBinaryFileFromKeychain({
       filePath: ANDROID_RELEASE_KEYSTORE_PATH,
       secretName: ANDROID_KEYSTORE_SECRET_NAME,
       label: 'Android upload keystore',
@@ -1010,35 +821,17 @@ function downloadFromGcp(environment, selectedDownload) {
 }
 
 /**
- * Check local env file against Google Cloud Secret Manager
+ * Check local env file against the deployer OS Keychain
  */
 function checkEnvSync(environment) {
   const secretName = environment === 'prod' ? SECRET_NAME_PROD : SECRET_NAME_DEV;
   const envFile = environment === 'prod' ? ENV_PROD : ENV_DEV;
 
-  console.log(`🔍 Checking ${environment} env sync with Google Cloud Secret Manager...`);
+  console.log(`🔍 Checking ${environment} env sync with the deployer OS Keychain...`);
   console.log(`   Project: ${GCP_PROJECT_ID}`);
   console.log(`   Secret: ${secretName}`);
 
   try {
-    execSync(`${GCLOUD_BIN} --version`, { stdio: 'ignore', env: GCLOUD_ENV });
-  } catch {
-    console.warn('⚠️  gcloud CLI not found; install Google Cloud SDK to enable env sync checks.');
-    console.warn('   brew install google-cloud-sdk');
-    return;
-  }
-
-  try {
-    const activeAccount = execSync(
-      `${GCLOUD_BIN} auth list --filter=status:ACTIVE --format="value(account)"`,
-      { encoding: 'utf8', env: GCLOUD_ENV }
-    ).trim();
-
-    if (!activeAccount) {
-      console.warn('⚠️  No active gcloud account found. Run: gcloud auth login');
-      return;
-    }
-
     if (shouldSyncShared()) {
       checkEnvFileSync({
         envFile: ENV_SHARED,
@@ -1177,13 +970,13 @@ Usage:
 
 Commands:
   load <dev|prod>       Load and display merged environment variables
-  upload <dev|prod>     Upload secrets to Google Cloud Secret Manager
-  download <dev|prod>   Download secrets from Google Cloud Secret Manager
+  upload <dev|prod>     Upload secrets to the deployer OS Keychain
+  download <dev|prod>   Download secrets from the deployer OS Keychain
   export-selected <dev|prod> --keys KEY[,KEY] --output NEW_FILE
                        Export only selected existing local settings to a private dotenv file
   install-selected <dev|prod> --keys KEY[,KEY] --input FILE
                        Merge selected dotenv settings, preserving unrelated local settings
-  check <dev|prod>      Check local env vs Google Cloud secrets
+  check <dev|prod>      Check local env vs OS Keychain entries
   sync-wrangler <dev|prod>  Sync secrets to Cloudflare Workers
   stripe-listen         Start Stripe webhook forwarding for local dev
 
@@ -1197,9 +990,8 @@ Examples:
   node scripts/dev/env-manager.js stripe-listen
 
 Prerequisites:
-  - Google Cloud SDK: brew install google-cloud-sdk
-  - Authenticate: gcloud auth login
-  - Set project: gcloud config set project ${GCP_PROJECT_ID}
+  - Python 3 and a provisioned local OS Keychain
+  - Import entries with scripts/dev/deployer-secrets.cjs import <name> --file <private-file>
   - Stripe CLI: brew install stripe/stripe-cli/stripe
 
 Notes:
@@ -1237,7 +1029,7 @@ switch (command) {
       console.error('❌ Please specify environment: dev or prod');
       process.exit(1);
     }
-    uploadToGcp(environment);
+    uploadToKeychain(environment);
     break;
 
   case 'download':
@@ -1246,7 +1038,7 @@ switch (command) {
       process.exit(1);
     }
     try {
-      downloadFromGcp(environment, parseSelectedDownloadArgs(process.argv.slice(4)));
+      downloadFromKeychain(environment, parseSelectedDownloadArgs(process.argv.slice(4)));
     } catch (error) {
       console.error(`❌ ${error.message}`);
       process.exit(1);
