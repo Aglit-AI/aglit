@@ -32,6 +32,8 @@ async function buildHostSource(root,sourceId,signal){
   const pnpmStat=fs.lstatSync(pnpm);if(!pnpmStat.isFile()||pnpmStat.isSymbolicLink()||pnpmStat.uid!==process.getuid()||pnpmStat.nlink!==1||(pnpmStat.mode&0o022))throw Error('Private reviewed package manager required');
   if(digest(fs.readFileSync(pnpm))!=='3a4b2674fc12ff655113b32ea58ef25d83fff48fc9bb217789a50de316a822d4')throw Error('Reviewed development pnpm required');
   const env={...process.env,ELECTRON_RUN_AS_NODE:'1',NODE_ENV:'development',AGLIT_LOCAL_GUEST:'1',AGLIT_API_SDK_USE_XPC:'0',CSC_NAME:'-',
+   // Match run-dev-electron: ordinary dev bundles transpile; strict checking is explicit.
+   AGLIT_SKIP_ELECTRON_TYPE_CHECK:process.env.AGLIT_DEV_STRICT_ELECTRON_TSC==='1'?'0':'1',
    AGLIT_ELECTRON_DIST_DIR:output,PATH:path.dirname(pnpm)+path.delimiter+(process.env.PATH||'/usr/bin:/bin'),npm_config_manage_package_manager_versions:'false'};
   const fd=fs.openSync(path.join(root,'packages/host-app/.dev/host-source-build.log'),'a',0o600);
   const run=(exe,args,cwd=packageDir)=>new Promise((resolve,reject)=>{
