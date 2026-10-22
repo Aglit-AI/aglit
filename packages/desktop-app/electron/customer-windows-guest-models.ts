@@ -12,7 +12,7 @@ import {createCustomerWindowsGeminiInference} from './customer-windows-gemini-in
 import {createCustomerNativeBrowserAuthority} from './customer-native-browser-authority';
 import {CustomerWindowsInferenceCustody} from './customer-windows-inference-custody';
 import {readCustomerWindowsGuestLocalOwner} from '../api/src/services/user/customer-windows-guest-local-owner';
-import type {CustomerWindowsProtectedStorage} from './customer-windows-guest-runtime';
+import type {CustomerWindowsProtectedStorage} from './customer-windows-inference-custody';
 
 export type CustomerWindowsModelSelection={kind:'customer-windows-model-selection-v1';installationId:string;vmId:string;guestSid:string;enrollmentRevision:string;provider:'codex'|'grok'|'gemini'|'claude';accountId:string;model:string;browserAccountId?:string};
 /** Verified updateable guest worker only; the original installed supervisor owns

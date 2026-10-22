@@ -70,3 +70,18 @@ if(@(Get-ChildItem -LiteralPath $application -Force|Select-Object -First 1).Coun
 if(Test-Path -LiteralPath $record){if(Test-Path -LiteralPath $oldRecord){throw 'Original development receipt preserved'};[IO.File]::Move($record,$oldRecord)}
 [Console]::Write('refreshed')
 `;
+
+export const customerWindowsDevelopmentStartupObservation=customerWindowsPrivateFilePrelude+owner+String.raw`
+if((@($r.PSObject.Properties.Name|Sort-Object)-join ',') -cne 'owner'){throw 'Closed development startup observation required'}
+$tasks=@();foreach($name in @(('Aglit Mini Computer '+$marker.installationId),('Aglit Browser App '+$marker.installationId))){$t=Get-ScheduledTask -TaskName $name -ErrorAction SilentlyContinue;if($t){$info=$t|Get-ScheduledTaskInfo;$tasks+=@{name=$name;result=$info.LastTaskResult;lastRun=$info.LastRunTime.ToUniversalTime().ToString('o');state=[string]$t.State;principal=[string]$t.Principal.UserId;runLevel=[string]$t.Principal.RunLevel;logon=[string]$t.Principal.LogonType}}}
+$application=Join-Path $parent 'application';$processes=@(Get-CimInstance Win32_Process -Filter "Name='Aglit AI.exe'"|Where-Object {$_.ExecutablePath -and $_.ExecutablePath.StartsWith($application+'\',[StringComparison]::OrdinalIgnoreCase)}|ForEach-Object {@{pid=$_.ProcessId;parent=$_.ParentProcessId;session=$_.SessionId;created=$_.CreationDate.ToUniversalTime().ToString('o')}})
+$logs=@();foreach($file in @((Join-Path $profile 'desktop-startup.log'),(Join-Path $profile 'logs\main.log'),(Join-Path ([Environment]::GetFolderPath('ApplicationData')) 'Aglit AI\bootstrap.log'),(Join-Path ([IO.Path]::GetTempPath()) 'aglit-early-main-error.log'))){
+ if(!(Test-Path -LiteralPath $file)){continue};$st=Get-Item -LiteralPath $file -Force;$acl=Get-Acl -LiteralPath $file;if($st.PSIsContainer -or ($st.Attributes -band [IO.FileAttributes]::ReparsePoint) -or $acl.GetOwner([Security.Principal.SecurityIdentifier]).Value -cne $sid.Value){continue}
+ $access=$true;foreach($rule in $acl.GetAccessRules($true,$true,[Security.Principal.SecurityIdentifier])){if($rule.AccessControlType -ne 'Allow' -or $rule.IdentityReference.Value -notin @($sid.Value,'S-1-5-18','S-1-5-32-544')){$access=$false}};if(!$access){continue}
+ $stream=[IO.File]::Open($file,[IO.FileMode]::Open,[IO.FileAccess]::Read,[IO.FileShare]::ReadWrite);try{$length=[int][Math]::Min(32768,$stream.Length);[void]$stream.Seek(-$length,[IO.SeekOrigin]::End);$bytes=New-Object byte[] $length;$read=$stream.Read($bytes,0,$length);$text=[Text.Encoding]::UTF8.GetString($bytes,0,$read)}finally{$stream.Dispose()}
+ $lines=@($text -split '[\r\n]+'|Where-Object {$_ -match '(?i)error|exception|failed|fatal|require_error|require failed'}|Select-Object -Last 24)
+ $safe=($lines -join "\n") -replace '(?i)Bearer\s+\S+','Bearer [redacted]' -replace '(?i)(access_token|refresh_token|id_token|password|authorization|api[_-]?key)\s*[:=]\s*[^ ,;]+','$1=[redacted]' -replace '\beyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\b','[redacted-token]' -replace '\bsk-[A-Za-z0-9_-]{12,}\b','[redacted-key]'
+ $logs+=@{leaf=[IO.Path]::GetFileName($file);modified=$st.LastWriteTimeUtc.ToString('o');errors=$safe.Substring(0,[Math]::Min(8192,$safe.Length))}
+}
+@{kind='aglit-development-windows-startup-v1';guestHardwareId=$marker.guestHardwareId;guestSid=$sid.Value;sdkFilePresent=(Test-Path -LiteralPath (Join-Path $profile 'ipc\sdk-ipc.json'));tasks=$tasks;processes=$processes;logs=$logs}|ConvertTo-Json -Compress -Depth 6
+`;

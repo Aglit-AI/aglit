@@ -3,13 +3,13 @@ import path from 'node:path';
 import {execFileSync} from 'node:child_process';
 import {randomUUID,generateKeyPairSync,createPrivateKey,createPublicKey,sign} from 'node:crypto';
 import {readCustomerWindowsGuestLocalOwner,type CustomerWindowsGuestLocalOwner} from '../api/src/services/user/customer-windows-guest-local-owner';
-import type {CustomerWindowsProtectedStorage} from './customer-windows-guest-runtime';
+export interface CustomerWindowsProtectedStorage {isEncryptionAvailable():boolean;encryptString(value:string):Buffer;decryptString(value:Buffer):string}
 
 const privateProof=String.raw`
 $ErrorActionPreference='Stop'
 $r=[Console]::In.ReadToEnd()|ConvertFrom-Json
 $sid=[Security.Principal.WindowsIdentity]::GetCurrent().User
-if((Get-CimInstance Win32_ComputerSystem).Model -ne 'VirtualBox' -or (Get-CimInstance Win32_ComputerSystemProduct).UUID.ToLowerInvariant() -ne $r.owner.guestHardwareId -or $sid.Value -ne $r.owner.guestSid){throw 'Native Windows guest required'}
+if(!((Get-CimInstance Win32_ComputerSystem).Model -ceq 'VirtualBox' -or ((Get-CimInstance Win32_ComputerSystem).Model -ceq 'Virtual Machine' -and (Get-CimInstance Win32_ComputerSystem).Manufacturer -ceq 'Microsoft Corporation')) -or (Get-CimInstance Win32_ComputerSystemProduct).UUID.ToLowerInvariant() -ne $r.owner.guestHardwareId -or $sid.Value -ne $r.owner.guestSid){throw 'Native Windows guest required'}
 $profile=Join-Path ([Environment]::GetFolderPath('LocalApplicationData')) 'Aglit Customer Guest\profile'
 if($profile -ine $r.profile){throw 'Exact native guest profile required'}
 $item=Get-Item -LiteralPath $r.file -Force

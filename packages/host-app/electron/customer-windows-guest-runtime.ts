@@ -1,4 +1,4 @@
-import {customerWindowsDevelopmentCopyIdentity,customerWindowsDevelopmentSoftwareRefresh} from './customer-windows-development-software';
+import {customerWindowsDevelopmentCopyIdentity,customerWindowsDevelopmentSoftwareRefresh,customerWindowsDevelopmentStartupObservation} from './customer-windows-development-software';
 import {parseCustomerWindowsDevelopmentGuestBaseline,type CustomerWindowsDevelopmentGuestBaseline} from '../../host-setup-shared/src/contracts/customer-windows-guest-baseline-contract';
 import { windowsRecordStorage, type CustomerWindowsStorage } from './customer-windows-record-storage';
 import {parseCustomerWindowsPublicReleaseToolsProof,type CustomerPublicReleaseCheck} from '../../host-setup-shared/src/contracts/customer-public-release-check';
@@ -606,7 +606,10 @@ try{if(!$child.Start()){throw 'Original native observation child required'};$chi
    copyProviderAccounts:(references:readonly CustomerWindowsAccountReference[],credential:(reference:CustomerWindowsAccountReference)=>Promise<Buffer>,signal:AbortSignal)=>this.copyProviderAccounts(references,credential,signal),
    invokeLocalSdk:async(operation:'/customer-guest/configuration'|'/customer-guest/session-authority',body:object,signal?:AbortSignal)=>{
     if(!['/customer-guest/configuration','/customer-guest/session-authority'].includes(operation)||!body||Array.isArray(body))throw new Error('Fixed native SDK operation required');
-    await this.assertEnrolledVm(v.vmId);const output=await this.run(localSdkScript,{owner:enrollment,path:operation,body},signal,95000);const result=JSON.parse(output);
+    await this.assertEnrolledVm(v.vmId);let output:string;try{output=await this.run(localSdkScript,{owner:enrollment,path:operation,body},signal,95000);}catch(error){
+     if(this.deps.developmentApplication&&process.env.NODE_ENV==='development'&&!require('electron').app.isPackaged&&!signal?.aborted){try{const diagnostic=await this.run(customerWindowsDevelopmentStartupObservation,{owner:enrollment},signal,45000);if(Buffer.byteLength(diagnostic)>65536)throw Error('Bounded startup observation required');const value=JSON.parse(diagnostic);if(value.kind!=='aglit-development-windows-startup-v1'||value.guestHardwareId!==enrollment.guestHardwareId||value.guestSid!==enrollment.guestSid)throw Error('Original startup observation required');const paths=await this.location();await fs.promises.writeFile(path.win32.join(paths.root,'development-desktop-startup-'+Date.now()+'.json'),diagnostic,{flag:'wx',mode:0o600});console.log('Development guest startup observation saved');}catch{console.warn('Development guest startup observation unavailable');}}
+     throw error;
+    }const result=JSON.parse(output);
     if(!result||typeof result!=='object'||Array.isArray(result)||result.local_installation_id!==enrollment.installationId)throw new Error('Native guest SDK ownership changed');
     await this.assertEnrolledVm(v.vmId);return result as Record<string,unknown>;
    },

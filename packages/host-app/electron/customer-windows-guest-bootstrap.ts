@@ -192,15 +192,23 @@ $link=Join-Path $startup 'Aglit Mini Computer.lnk'
 if(!(Test-Path -LiteralPath $link)){
  $shell=New-Object -ComObject WScript.Shell;$shortcut=$shell.CreateShortcut($link);$shortcut.TargetPath=Join-Path $env:SystemRoot 'System32\cmd.exe';$shortcut.Arguments='/d /c "'+$launcher+'"';$shortcut.WorkingDirectory=$parent;$shortcut.Save()
 }
+$startupLog=Join-Path $profile 'desktop-startup.log'
+if(!(Test-Path -LiteralPath $startupLog)){
+ [IO.File]::WriteAllBytes($startupLog,[byte[]]@());$logAcl=New-Object Security.AccessControl.FileSecurity;$logAcl.SetOwner($sid);$logAcl.SetAccessRuleProtection($true,$false)
+ foreach($who in @($sid,[Security.Principal.SecurityIdentifier]::new('S-1-5-18'))){$logAcl.AddAccessRule([Security.AccessControl.FileSystemAccessRule]::new($who,'FullControl','Allow'))};Set-Acl -LiteralPath $startupLog -AclObject $logAcl
+}
+[AglitPrivateGuestFile]::Verify($startupLog,$sid.Value,$false)
 $existing=@(Get-CimInstance Win32_Process -Filter "Name='Aglit AI.exe'"|Where-Object {$_.ExecutablePath -eq $exe})
 if($existing.Count -eq 0){
  # Guestcontrol runs as an elevated noninteractive service token. The app must
  # start in this account's real logged-in desktop, with its normal user token.
  $taskName='Aglit Mini Computer '+$r.owner.installationId
- $argument='/d /c "'+$launcher+'"'
+ $legacyArgument='/d /c "'+$launcher+'"'
+ $argument='/d /c ""'+$launcher+'" 1>>"'+$startupLog+'" 2>&1"'
  $task=Get-ScheduledTask -TaskName $taskName -ErrorAction SilentlyContinue
  if($task){
-  if(!(OwnsGuestInteractiveTask $task) -or $task.Principal.LogonType -ne 'Interactive' -or $task.Principal.RunLevel -ne 'Limited' -or @($task.Actions).Count -ne 1 -or $task.Actions[0].Execute -ne (Join-Path $env:SystemRoot 'System32\cmd.exe') -or $task.Actions[0].Arguments -ne $argument){throw 'Existing desktop task preserved'}
+  if(!(OwnsGuestInteractiveTask $task) -or $task.Principal.LogonType -ne 'Interactive' -or $task.Principal.RunLevel -ne 'Limited' -or @($task.Actions).Count -ne 1 -or $task.Actions[0].Execute -ne (Join-Path $env:SystemRoot 'System32\cmd.exe') -or ($task.Actions[0].Arguments -cne $argument -and $task.Actions[0].Arguments -cne $legacyArgument) -or $task.Actions[0].WorkingDirectory -cne $parent){throw 'Existing desktop task preserved'}
+  if($task.Actions[0].Arguments -cne $argument){$action=New-ScheduledTaskAction -Execute (Join-Path $env:SystemRoot 'System32\cmd.exe') -Argument $argument -WorkingDirectory $parent;Set-ScheduledTask -TaskName $taskName -Action $action|Out-Null}
  }else{
   $action=New-ScheduledTaskAction -Execute (Join-Path $env:SystemRoot 'System32\cmd.exe') -Argument $argument -WorkingDirectory $parent
   $principal=New-ScheduledTaskPrincipal -UserId $sid.Value -LogonType Interactive -RunLevel Limited

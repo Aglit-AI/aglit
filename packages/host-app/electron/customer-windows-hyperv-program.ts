@@ -121,17 +121,18 @@ try{
    if($st.PSIsContainer -or ($st.Attributes -band [IO.FileAttributes]::ReparsePoint) -or $st.Length -ne $length){return $false}
    return (Get-FileHash -LiteralPath $destination -Algorithm SHA256).Hash -ceq $sha
   }
-  $copied=$false
+  $copied=$false;$transport='hyper-v-file-service'
   try{
    $components=@(Get-CimInstance -Namespace root/virtualization/v2 -ClassName Msvm_GuestServiceInterfaceComponent -Filter ("SystemName='"+$vm.Id.ToString()+"'"))
    if($components.Count -ne 1){throw 'Original guest file service unavailable'}
-   $service=@(Get-VMIntegrationService -VM $vm|Where-Object {$_.Id -ceq $components[0].DeviceID})
+   $service=@(Get-VMIntegrationService -VM $vm|Where-Object {([string]$_.Id) -ceq ([string]$components[0].DeviceID) -or (![string]::IsNullOrWhiteSpace($components[0].ElementName) -and $_.Name -ceq $components[0].ElementName)})
    if($service.Count -ne 1){throw 'Original guest file service unavailable'}
    if(!$service[0].Enabled){Enable-VMIntegrationService -VMIntegrationService $service[0]}
    Copy-VMFile -VM $vm -SourcePath $r.options.source -DestinationPath $r.options.destination -FileSource Host -ErrorAction Stop
    $copied=Invoke-Command -Session $session -ScriptBlock $verifyCopiedBaseline -ArgumentList $r.options.destination,$expectedLength,$expectedSha
-  }catch{$copied=$false}
+  }catch{[Console]::Error.WriteLine('NativeBaselineCopyFallback='+$_.Exception.GetType().Name+':'+$_.Exception.HResult);$copied=$false}
   if(!$copied){
+   $transport='powershell-direct'
    Invoke-Command -Session $session -ScriptBlock {
     param($destination)
     if(!(Test-Path -LiteralPath $destination)){return}
@@ -158,6 +159,7 @@ try{
    Set-Acl -LiteralPath $destination -AclObject $acl
    if((Get-Acl -LiteralPath $destination).GetOwner([Security.Principal.SecurityIdentifier]).Value -cne $sid.Value){throw 'Copied guest baseline ownership required'}
   } -ArgumentList $r.options.destination
+  [Console]::Error.WriteLine('NativeBaselineTransfer='+$transport)
   [Console]::Write('copied')
  }else{
   Closed $r.options.scope 'guestHardwareId,guestSid'
