@@ -14,6 +14,7 @@ import subprocess
 import sys
 
 PHASE = 'preflight'
+NATIVE_ERROR_CODE = None
 PHASES = {'preflight', 'enrollment', 'sudo', 'native-read', 'native-set', 'readback'}
 
 
@@ -66,16 +67,21 @@ def restore_identified_developers():
     core.CFBooleanGetValue.argtypes = [ctypes.c_void_p]
     core.CFBooleanGetValue.restype = ctypes.c_bool
     core.CFRelease.argtypes = [ctypes.c_void_p]
+    core.CFErrorGetCode.argtypes = [ctypes.c_void_p]
+    core.CFErrorGetCode.restype = ctypes.c_long
     security.SecAssessmentControl.argtypes = [ctypes.c_void_p, ctypes.c_void_p, ctypes.POINTER(ctypes.c_void_p)]
     security.SecAssessmentControl.restype = ctypes.c_bool
 
     def control(name, readback=False):
+        global NATIVE_ERROR_CODE
         operation = core.CFStringCreateWithCString(None, name.encode('ascii'), 0x08000100)
         if not operation:
             raise RuntimeError('Native policy control unavailable')
         result, error = ctypes.c_void_p(), ctypes.c_void_p()
         try:
             ok = security.SecAssessmentControl(operation, ctypes.byref(result) if readback else None, ctypes.byref(error))
+            if error.value:
+                NATIVE_ERROR_CODE = core.CFErrorGetCode(error)
             if not ok or error.value or (readback and not result.value):
                 raise RuntimeError('Native policy control failed')
             return core.CFBooleanGetValue(result) if readback else True
@@ -99,7 +105,7 @@ def restore_identified_developers():
 
 
 def main():
-    global PHASE
+    global PHASE, NATIVE_ERROR_CODE
     request = sys.stdin.buffer.read(4097)
     expected = json.loads(request)
     if (len(request) > 4096 or not isinstance(expected, dict) or
@@ -124,10 +130,13 @@ def main():
             for line in completed.stderr[:4096].splitlines():
                 try:
                     failure = json.loads(line)
-                    if (set(failure) == {'kind', 'phase'} and
+                    if (set(failure) == {'kind', 'phase', 'nativeErrorCode'} and
                             failure['kind'] == 'aglit-customer-vendor-policy-failed-v1' and
-                            failure['phase'] in PHASES):
+                            failure['phase'] in PHASES and
+                            (failure['nativeErrorCode'] is None or
+                             type(failure['nativeErrorCode']) is int and abs(failure['nativeErrorCode']) < 2 ** 53)):
                         PHASE = failure['phase']
+                        NATIVE_ERROR_CODE = failure['nativeErrorCode']
                 except (ValueError, TypeError):
                     pass
             raise RuntimeError('Native policy bootstrap failed')
@@ -143,5 +152,6 @@ if __name__ == '__main__':
     try:
         main()
     except Exception:
-        print(json.dumps({'kind': 'aglit-customer-vendor-policy-failed-v1', 'phase': PHASE}), file=sys.stderr)
+        print(json.dumps({'kind': 'aglit-customer-vendor-policy-failed-v1', 'phase': PHASE,
+                          'nativeErrorCode': NATIVE_ERROR_CODE}), file=sys.stderr)
         sys.exit(1)
