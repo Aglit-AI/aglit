@@ -1,11 +1,11 @@
 /** Reviewed official Mac distribution. A mutable vendor URL never grants admission. */
 export const customerMacCodexRelease = {
- version: '26.1016.51333',
+ version: '26.1016.62342',
  url: 'https://persistent.oaistatic.com/codex-app-prod/Codex.dmg',
- sha256: 'bf48237a783feb93e880db86d8da98d6a2e03f3291936742ebbf86242df95a94',
- plugin: '26.1016.51333',
+ sha256: '11f4f73404d0b0794d7e813c54c9adf7ef1e6f7ae99f4527cb267e2da81ccfb5',
+ plugin: '26.1016.62342',
  browser: '3b3fdb19a1f4642898e2bf974f8ff98767d453fd4500cf2e89415720b1e36ad4',
- host: '96a24a8b0bea4c149104775b2a6c23b3b89224b249d22ee8b1fbfe8350dc9557',
+ host: 'c9f0e286e04890d6c0fed4a0e5623e4f37b9cba8e774c39963d0d49c20f8bcf8',
  installManifest: 'f46dba950bc8f0fe6502d49914370e37b359829a0933343050a2da7d22e03fab',
  browserClient: '21de226fd4b51f20100a8aa86df0c383c2befc3031f818faabd54d2458fc8965',
 } as const;
@@ -38,6 +38,7 @@ function prepareCustomerNativePublicAssets(input) {
   {'26.1007.30912':{plugin:'26.1007.30912',browser:'8c83e93bdca10cdffa9f7af80db7775ddf1d993186dbf4b8b3d32d11e9bd9666',host:'13336650cc08004a974a4478ea90897f16ae19ff9053e2939b06d9b6e7c93772'},
    '26.1007.71326':{plugin:'26.1007.71326',browser:'be80dd92f34c1c912f2061bcedbc366fd422190f80077e90a7b63c873f6ff3f3',host:'cc43d9b512e43965eb70e8cdcf304b48b4c413516e9fc176c3e3f8de22bf827c'},
    '26.1013.40934':{plugin:'26.1013.40934',browser:'44594ea0a8238c09dfb46e28acdd610e5053a05011047e1c78fb98f210195a4e',host:'2296f0eb19652d45cebe67cf26e454eef52031a40b9ed2d21184c761f67f05cd',installManifest:'b606b106974face8c96208a2fecee1d507527dcc3ea81f2a341b6e2acbd829ce',browserClient:'78f5a38ab02f23b68e4650e3bfe9ec2f269c5e004f30a1f59eee927a221a2e2f'},
+   '26.1016.51333':{plugin:'26.1016.51333',browser:'3b3fdb19a1f4642898e2bf974f8ff98767d453fd4500cf2e89415720b1e36ad4',host:'96a24a8b0bea4c149104775b2a6c23b3b89224b249d22ee8b1fbfe8350dc9557',installManifest:'f46dba950bc8f0fe6502d49914370e37b359829a0933343050a2da7d22e03fab',browserClient:'21de226fd4b51f20100a8aa86df0c383c2befc3031f818faabd54d2458fc8965'},
    [currentMacRelease.version]:currentMacRelease};
  const reviewed=versions[native.version];if(!reviewed)fail();
  const verifyVendor=()=>{if(windows){const current=JSON.parse(powershell("$ErrorActionPreference='Stop';$p=@(Get-AppxPackage -Name 'OpenAI.Codex');if($p.Count -ne 1 -or $p[0].Status -ne 'Ok' -or $p[0].SignatureKind -ne 'Store' -or $p[0].Publisher -cne 'CN=50BDFD77-8903-4850-9FFE-6E8522F64D5B'){throw 'Verified Store app required'};[pscustomobject]@{resources=(Join-Path $p[0].InstallLocation 'app\\resources');version=$p[0].Version.ToString()}|ConvertTo-Json -Compress",{}));if(!same(current.resources,resources)||current.version!==native.version)fail();}
