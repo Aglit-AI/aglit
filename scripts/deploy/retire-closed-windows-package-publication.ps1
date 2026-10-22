@@ -33,7 +33,7 @@ function Missing-Paths($paths){
   $parent=[IO.Path]::GetDirectoryName($p)
   while(Absent $parent){$parent=[IO.Path]::GetDirectoryName($parent);Need (![string]::IsNullOrEmpty($parent))}
   Need ($parent-ine[IO.Path]::GetPathRoot($parent))
-  if(!$seen.ContainsKey($parent)){Parents $parent;$h=Hold $parent $true $false $false;$seen[$parent]=$true;$ancestors+=@([ordered]@{path=$parent;identity=$h.Identity;securitySha256=$h.SecuritySha256})}
+  if(!$seen.ContainsKey($parent)){Parents $parent;$h=Hold $parent $true $false $false;Need ($h.Volume-ceq$toolRoot.Volume);$seen[$parent]=$true;$ancestors+=@([ordered]@{path=$parent;identity=$h.Identity;securitySha256=$h.SecuritySha256})}
  }
  foreach($p in $paths){Need (Absent $p)};Current
  return ,$ancestors
