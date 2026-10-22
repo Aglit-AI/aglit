@@ -7,6 +7,8 @@ setup. This never creates app exceptions or changes assessment requirements.
 import ctypes
 import importlib.util
 import time
+import plistlib
+from contextlib import contextmanager
 import json
 import os
 from pathlib import Path
@@ -18,7 +20,7 @@ import sys
 PHASE = 'preflight'
 NATIVE_ERROR_CODE = None
 POLICY_LAYOUT = []
-PHASES = {'preflight', 'enrollment', 'sudo', 'native-read', 'native-authorize', 'native-set', 'readback', 'ax-permission', 'ax-layout', 'ax-needs-auth', 'ax-restore', 'ax-context', 'ax-runtime', 'ax-image', 'ax-signature', 'ax-responsibility', 'ax-db-read', 'ax-db-write', 'ax-grant-check', 'ax-trust', 'ax-open', 'ax-pane-pending', 'ax-scroll', 'ax-select', 'ax-action-uncertain', 'ax-selection-pending'}
+PHASES = {'preflight', 'enrollment', 'sudo', 'native-read', 'native-authorize', 'native-set', 'readback', 'ax-permission', 'ax-layout', 'ax-needs-auth', 'ax-restore', 'ax-context', 'ax-runtime', 'ax-image', 'ax-signature', 'ax-responsibility', 'ax-db-read', 'ax-db-write', 'ax-grant-check', 'ax-trust', 'ax-open', 'ax-pane-pending', 'ax-scroll', 'ax-select', 'ax-action-uncertain', 'ax-selection-pending', 'ax-auth-observe', 'ax-auth-credential', 'ax-auth-submit'}
 
 
 def customer_owner(expected):
@@ -67,7 +69,122 @@ def valid_policy_layout(controls):
             for value in row.values()) for row in controls))
 
 
-def inspect_standard_policy_controls(core, policy_ready):
+@contextmanager
+def verified_customer_password(core, expected):
+    """Reuse the enrolled guest's rotated auto-login credential in root memory."""
+    global PHASE, NATIVE_ERROR_CODE
+    PHASE = 'ax-auth-credential'
+    if os.getuid() != 0 or os.geteuid() != 0 or os.stat('/dev/console').st_uid != 501:
+        raise RuntimeError('Original customer GUI account required')
+    owner = customer_owner(expected)
+    def read_owned(path, uid, maximum, private=False, metadata_only=False):
+        file = Path(path)
+        if file.resolve() != file:
+            raise RuntimeError('Original credential path required')
+        fd = os.open(file, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+        try:
+            before = os.fstat(fd)
+            if (not stat.S_ISREG(before.st_mode) or before.st_uid != uid or before.st_nlink != 1 or
+                    before.st_mode & (0o077 if private else 0o022) or not 0 < before.st_size <= maximum):
+                raise RuntimeError('Protected original credential required')
+            if metadata_only:
+                return None
+            data = bytearray(before.st_size)
+            if os.readv(fd, [data]) != before.st_size:
+                raise RuntimeError('Original credential changed')
+            after, named = os.fstat(fd), file.lstat()
+            stamp = lambda item: (item.st_dev, item.st_ino, item.st_uid, item.st_gid, item.st_mode,
+                                  item.st_nlink, item.st_size, item.st_mtime_ns, item.st_ctime_ns)
+            if stamp(after) != stamp(before) or stamp(named) != stamp(before):
+                raise RuntimeError('Original credential changed')
+            return data
+        finally:
+            os.close(fd)
+    login = read_owned('/Library/Preferences/com.apple.loginwindow.plist', 0, 16384)
+    if plistlib.loads(login).get('autoLoginUser') != 'admin':
+        raise RuntimeError('Original automatic login required')
+    encoded = read_owned('/private/etc/kcpassword', 0, 1024, private=True)
+    decoded = bytearray(len(encoded))
+    secret = node = record = keychain = None
+    references = []
+    try:
+        if len(encoded) % 12:
+            raise RuntimeError('Original automatic login format required')
+        mask = bytes.fromhex('7d895223d2bcddeaa3b91f')
+        for index, value in enumerate(encoded):
+            decoded[index] = value ^ mask[index % len(mask)]
+        length = decoded.index(0)
+        allowed = b'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_-'
+        if length != 43 or any(decoded[index] not in allowed for index in range(length)):
+            raise RuntimeError('Existing rotated customer credential required')
+        core.CFStringCreateWithBytesNoCopy.argtypes = [ctypes.c_void_p, ctypes.c_void_p, ctypes.c_long,
+                                                     ctypes.c_uint32, ctypes.c_bool, ctypes.c_void_p]
+        core.CFStringCreateWithBytesNoCopy.restype = ctypes.c_void_p
+        buffer = (ctypes.c_ubyte * len(decoded)).from_buffer(decoded)
+        secret = core.CFStringCreateWithBytesNoCopy(None, buffer, length, 0x0600, False,
+                                                  ctypes.c_void_p.in_dll(core, 'kCFAllocatorNull'))
+        if not secret:
+            raise RuntimeError('Native customer credential unavailable')
+        directory = ctypes.CDLL('/System/Library/Frameworks/OpenDirectory.framework/OpenDirectory')
+        directory.ODNodeCreateWithNodeType.argtypes = [ctypes.c_void_p, ctypes.c_void_p, ctypes.c_uint32, ctypes.POINTER(ctypes.c_void_p)]
+        directory.ODNodeCreateWithNodeType.restype = ctypes.c_void_p
+        directory.ODNodeCopyRecord.argtypes = [ctypes.c_void_p, ctypes.c_void_p, ctypes.c_void_p, ctypes.c_void_p, ctypes.POINTER(ctypes.c_void_p)]
+        directory.ODNodeCopyRecord.restype = ctypes.c_void_p
+        directory.ODRecordVerifyPassword.argtypes = [ctypes.c_void_p, ctypes.c_void_p, ctypes.POINTER(ctypes.c_void_p)]
+        directory.ODRecordVerifyPassword.restype = ctypes.c_bool
+        directory.ODRecordAuthenticationAllowed.argtypes = [ctypes.c_void_p, ctypes.POINTER(ctypes.c_void_p)]
+        directory.ODRecordAuthenticationAllowed.restype = ctypes.c_bool
+        def checked(call):
+            global NATIVE_ERROR_CODE
+            error = ctypes.c_void_p()
+            result = call(ctypes.byref(error))
+            try:
+                if error.value:
+                    NATIVE_ERROR_CODE = core.CFErrorGetCode(error)
+                if not result or error.value:
+                    raise RuntimeError('Existing customer account verification failed')
+                return result
+            finally:
+                if error.value:
+                    core.CFRelease(error)
+        session = ctypes.c_void_p.in_dll(directory, 'kODSessionDefault')
+        node = checked(lambda error: directory.ODNodeCreateWithNodeType(None, session, 0x2200, error))
+        admin = core.CFStringCreateWithCString(None, b'admin', 0x08000100)
+        references.append(admin)
+        users = ctypes.c_void_p.in_dll(directory, 'kODRecordTypeUsers')
+        record = checked(lambda error: directory.ODNodeCopyRecord(node, users, admin, None, error))
+        checked(lambda error: directory.ODRecordVerifyPassword(record, secret, error))
+        checked(lambda error: directory.ODRecordAuthenticationAllowed(record, error))
+        # Verify the existing keychain with the same credential; never lock,
+        # reset, rotate it or alter its access controls.
+        read_owned('/Users/admin/Library/Keychains/login.keychain-db', 501, 64 * 1024 * 1024, private=True, metadata_only=True)
+        security = ctypes.CDLL('/System/Library/Frameworks/Security.framework/Security')
+        security.SecKeychainOpen.argtypes = [ctypes.c_char_p, ctypes.POINTER(ctypes.c_void_p)]
+        security.SecKeychainOpen.restype = ctypes.c_int32
+        security.SecKeychainUnlock.argtypes = [ctypes.c_void_p, ctypes.c_uint32, ctypes.c_void_p, ctypes.c_bool]
+        security.SecKeychainUnlock.restype = ctypes.c_int32
+        security.SecKeychainSetUserInteractionAllowed.argtypes = [ctypes.c_bool]
+        if security.SecKeychainSetUserInteractionAllowed(False):
+            raise RuntimeError('Noninteractive keychain verification required')
+        keychain = ctypes.c_void_p()
+        if (security.SecKeychainOpen(b'/Users/admin/Library/Keychains/login.keychain-db', ctypes.byref(keychain)) or
+                security.SecKeychainUnlock(keychain, length, buffer, True)):
+            raise RuntimeError('Existing customer keychain verification failed')
+        if customer_owner(expected) != owner:
+            raise RuntimeError('Customer enrollment changed')
+        yield secret
+    finally:
+        if keychain and keychain.value:
+            core.CFRelease(keychain)
+        for reference in (record, node, *references, secret):
+            if reference:
+                core.CFRelease(reference)
+        for data in (encoded, decoded):
+            for index in range(len(data)):
+                data[index] = 0
+
+
+def inspect_standard_policy_controls(core, policy_ready, expected):
     """Read only public policy control metadata; never dump account/sidebar data."""
     global PHASE
     PHASE = 'ax-trust'
@@ -106,6 +223,8 @@ def inspect_standard_policy_controls(core, policy_ready):
     ax.AXUIElementCreateApplication.restype = ctypes.c_void_p
     ax.AXUIElementCopyAttributeValue.argtypes = [ctypes.c_void_p, ctypes.c_void_p, ctypes.POINTER(ctypes.c_void_p)]
     ax.AXUIElementCopyAttributeValue.restype = ctypes.c_int32
+    ax.AXUIElementSetAttributeValue.argtypes = [ctypes.c_void_p, ctypes.c_void_p, ctypes.c_void_p]
+    ax.AXUIElementSetAttributeValue.restype = ctypes.c_int32
     ax.AXUIElementPerformAction.argtypes = [ctypes.c_void_p, ctypes.c_void_p]
     ax.AXUIElementPerformAction.restype = ctypes.c_int32
     ax.AXUIElementCopyActionNames.argtypes = [ctypes.c_void_p, ctypes.POINTER(ctypes.c_void_p)]
@@ -126,7 +245,7 @@ def inspect_standard_policy_controls(core, policy_ready):
     core.CFHash.argtypes = [ctypes.c_void_p]
     core.CFHash.restype = ctypes.c_ulong
     attributes = {}
-    for name in ('AXRole', 'AXTitle', 'AXDescription', 'AXValue', 'AXChildren', 'AXWindows', 'AXIdentifier', 'AXOrientation'):
+    for name in ('AXRole', 'AXTitle', 'AXDescription', 'AXValue', 'AXChildren', 'AXWindows', 'AXIdentifier', 'AXOrientation', 'AXSubrole', 'AXSheets'):
         attributes[name] = core.CFStringCreateWithCString(None, name.encode(), 0x08000100)
 
     def copy(element, name):
@@ -140,7 +259,20 @@ def inspect_standard_policy_controls(core, policy_ready):
             return buffer.value.decode('utf-8')[:120].replace('\n', ' ').replace('\r', ' ')
         return ''
 
+    def is_secure(element):
+        for attribute in ('AXRole', 'AXSubrole'):
+            value = copy(element, attribute)
+            if value:
+                try:
+                    if string_value(value) == 'AXSecureTextField':
+                        return True
+                finally:
+                    core.CFRelease(value)
+        return False
+
     def text(element, name):
+        if name == 'AXValue' and is_secure(element):
+            return ''
         value = copy(element, name)
         if not value:
             return ''
@@ -213,65 +345,144 @@ def inspect_standard_policy_controls(core, policy_ready):
             for element in found:
                 core.CFRelease(element)
 
+    auth_submitted = False
     def authentication_controls():
-        # Only the already-verified Settings process and Apple's exact signed
-        # SecurityAgent may own an authentication sheet for this operation.
+        nonlocal auth_submitted
+        global PHASE
+        PHASE = 'ax-auth-observe'
         owners = [pid]
-        result = subprocess.run(['/usr/bin/pgrep', '-u', '501', '-x', 'SecurityAgent'], capture_output=True, text=True)
+        result = subprocess.run(['/usr/bin/pgrep', '-x', 'SecurityAgent'], capture_output=True, text=True)
         if result.returncode == 0 and len(result.stdout.split()) == 1:
             agent = '/System/Library/CoreServices/SecurityAgent.app'
             subprocess.run(['/usr/bin/codesign', '--verify', '--strict', '-R',
                             '=identifier "com.apple.SecurityAgent" and anchor apple', agent], capture_output=True, check=True)
             agent_pid = int(result.stdout.strip())
             verify_ui_process(agent_pid, agent + '/Contents/MacOS/SecurityAgent')
+            agent_uid = int(subprocess.check_output(['/bin/ps', '-p', str(agent_pid), '-o', 'uid='], text=True).strip())
+            allowed_uids = {0, 501}
+            try:
+                allowed_uids.add(pwd.getpwnam('_securityagent').pw_uid)
+            except KeyError:
+                pass
+            if agent_uid not in allowed_uids:
+                raise RuntimeError('Original Apple authentication owner required')
             owners.append(agent_pid)
-        output, secure = [], False
+        origins = {'Privacy & Security is trying to modify your system settings.',
+                   'System Settings is trying to modify your system settings.'}
         for owner_pid in owners:
             target = ax.AXUIElementCreateApplication(owner_pid)
-            pending = []
+            containers, pending, retained = [], [], []
             try:
                 windows = copy(target, 'AXWindows')
-                if windows:
-                    try:
-                        if core.CFGetTypeID(windows) == core.CFArrayGetTypeID():
-                            for index in range(min(core.CFArrayGetCount(windows), 4)):
-                                pending.append((core.CFRetain(core.CFArrayGetValueAtIndex(windows, index)), 0))
-                    finally:
-                        core.CFRelease(windows)
-                inspected = 0
-                while pending and inspected < 120:
+                sheets = copy(target, 'AXSheets')
+                for collection, direct in ((sheets, True), (windows, False)):
+                    if collection:
+                        try:
+                            if core.CFGetTypeID(collection) == core.CFArrayGetTypeID():
+                                for index in range(min(core.CFArrayGetCount(collection), 4)):
+                                    item = core.CFRetain(core.CFArrayGetValueAtIndex(collection, index))
+                                    retained.append(item)
+                                    if direct or owner_pid != pid:
+                                        containers.append(item)
+                                    else:
+                                        pending.append((item, 0))
+                        finally:
+                            core.CFRelease(collection)
+                # Find sheets before walking the large privacy pane. AXSheets
+                # is authoritative; AXSheet/AXDialog fallback is window-local.
+                seen = set()
+                while pending and len(seen) < 80:
                     element, depth = pending.pop(0)
-                    inspected += 1
-                    try:
+                    identity = core.CFHash(element)
+                    if identity in seen:
+                        continue
+                    seen.add(identity)
+                    role, subrole = text(element, 'AXRole'), text(element, 'AXSubrole')
+                    if role in ('AXSheet', 'AXDialog') or subrole in ('AXDialog', 'AXSystemDialog'):
+                        containers.append(element)
+                        continue
+                    nested = copy(element, 'AXSheets')
+                    children = copy(element, 'AXChildren') if depth < 5 and role not in ('AXScrollArea', 'AXOutline') else None
+                    for collection, direct in ((nested, True), (children, False)):
+                        if collection:
+                            try:
+                                if core.CFGetTypeID(collection) == core.CFArrayGetTypeID():
+                                    for index in range(min(core.CFArrayGetCount(collection), 40)):
+                                        item = core.CFRetain(core.CFArrayGetValueAtIndex(collection, index))
+                                        retained.append(item)
+                                        (containers if direct else pending).append(item if direct else (item, depth + 1))
+                            finally:
+                                core.CFRelease(collection)
+                container_ids = set()
+                for container in containers:
+                    identity = core.CFHash(container)
+                    if identity in container_ids:
+                        continue
+                    container_ids.add(identity)
+                    fields, buttons, output = [], [], []
+                    origin, account_matches = False, True
+                    scan = [(container, 0)]
+                    seen = set()
+                    while scan and len(seen) < 120:
+                        element, depth = scan.pop(0)
+                        identity = core.CFHash(element)
+                        if identity in seen:
+                            continue
+                        seen.add(identity)
                         role = text(element, 'AXRole')
-                        if role == 'AXSecureTextField':
-                            secure = True
-                            row = {'role': role, 'label': 'System Settings' if owner_pid == pid else 'SecurityAgent', 'value': ''}
-                            if row not in output:
-                                output.insert(0, row)
-                            continue  # Never read password or account fields.
+                        if is_secure(element):
+                            fields.append(element)
+                            output.insert(0, {'role': role, 'label': 'AXSecureTextField', 'value': ''})
+                            continue
+                        if role == 'AXTextField':
+                            account = text(element, 'AXValue').strip()
+                            account_matches = account_matches and (not account or account in
+                                ('admin', pwd.getpwnam('admin').pw_gecos))
+                        if role in ('AXStaticText', 'AXWindow', 'AXSheet'):
+                            for attribute in ('AXTitle', 'AXDescription', 'AXValue'):
+                                phrase = text(element, attribute)
+                                if phrase in origins:
+                                    origin = True
+                                    output.append({'role': role, 'label': phrase, 'value': ''})
                         if role == 'AXButton':
                             title = text(element, 'AXTitle')
-                            if title in ('OK', 'Cancel', 'Unlock', 'Allow', 'Use Password', 'Enter Password'):
-                                row = {'role': role, 'label': title, 'value': ''}
-                                if row not in output:
-                                    output.append(row)
+                            if title in ('OK', 'Unlock', 'Allow', 'Modify Settings') and 'AXPress' in action_names(element):
+                                buttons.append(element)
+                            if title in ('OK', 'Cancel', 'Unlock', 'Allow', 'Modify Settings', 'Use Password', 'Enter Password'):
+                                output.append({'role': role, 'label': title, 'value': ''})
                         children = copy(element, 'AXChildren') if depth < 10 else None
                         if children:
                             try:
                                 if core.CFGetTypeID(children) == core.CFArrayGetTypeID():
                                     for index in range(min(core.CFArrayGetCount(children), 40)):
-                                        pending.append((core.CFRetain(core.CFArrayGetValueAtIndex(children, index)), depth + 1))
+                                        item = core.CFRetain(core.CFArrayGetValueAtIndex(children, index))
+                                        retained.append(item)
+                                        scan.append((item, depth + 1))
                             finally:
                                 core.CFRelease(children)
-                    finally:
-                        core.CFRelease(element)
+                    if fields:
+                        if origin and account_matches and len(fields) == 1 and len(buttons) == 1 and not auth_submitted:
+                            # The original credential stays on this guest; no
+                            # host transport, command line, new file or log.
+                            auth_submitted = True
+                            with verified_customer_password(core, expected) as secret:
+                                PHASE = 'ax-auth-submit'
+                                if ax.AXUIElementSetAttributeValue(fields[0], attributes['AXValue'], secret):
+                                    PHASE = 'ax-action-uncertain'
+                                    raise RuntimeError('Native authentication field outcome uncertain')
+                                perform(buttons[0], 'AXPress')
+                            for _ in range(8):
+                                if policy_ready():
+                                    return []
+                                time.sleep(0.15)
+                            return []  # Reinspect the actual sheet; never retype.
+                        return output[:8]
             finally:
-                for element, _ in pending:
+                for element in retained:
                     core.CFRelease(element)
                 if target:
                     core.CFRelease(target)
-        return output[:8] if secure else []
+        return []
 
     def choose_policy(record, wanted):
         global PHASE
@@ -365,8 +576,8 @@ def inspect_standard_policy_controls(core, policy_ready):
                         continue
                     seen.add(identity)
                     role = text(element, 'AXRole')
-                    needs_auth = needs_auth or role == 'AXSecureTextField'
-                    if role in ('AXSecureTextField', 'AXMenuBar', 'AXMenuBarItem'):
+                    needs_auth = needs_auth or is_secure(element)
+                    if is_secure(element) or role in ('AXMenuBar', 'AXMenuBarItem'):
                         continue
                     title, description, value = (text(element, name) for name in ('AXTitle', 'AXDescription', 'AXValue'))
                     if ancestry == content_path or ancestry.startswith(content_path + '/'):
@@ -405,7 +616,18 @@ def inspect_standard_policy_controls(core, policy_ready):
             for element, _, _ in queue:
                 core.CFRelease(element)
             queue.clear()
-            if needs_auth or selected:
+            if needs_auth:
+                authentication = authentication_controls()
+                if authentication:
+                    controls = authentication
+                    break
+                needs_auth = False
+                if policy_ready():
+                    selected = True
+                    break
+                time.sleep(0.2)
+                continue
+            if selected:
                 break
             labels = [record for record in records if any(normalized(record[field]) == 'allow applications from'
                       for field in ('title', 'description', 'value'))]
@@ -511,7 +733,7 @@ def restore_identified_developers(expected):
         try:
             with permissions.customer_vendor_policy_accessibility(lambda: customer_owner(expected), mark_phase) as lifecycle:
                 PHASE = 'ax-layout'
-                POLICY_LAYOUT, needs_auth, pane_ready, selected = inspect_standard_policy_controls(core, lambda: all(control(name, True) for name in ('ui-status', 'ui-get-devid', 'ui-get-notarized')))
+                POLICY_LAYOUT, needs_auth, pane_ready, selected = inspect_standard_policy_controls(core, lambda: all(control(name, True) for name in ('ui-status', 'ui-get-devid', 'ui-get-notarized')), expected)
                 PHASE = 'ax-needs-auth' if needs_auth else 'ax-layout' if pane_ready else 'ax-pane-pending'
         finally:
             if lifecycle is not None and not lifecycle['restored']:
