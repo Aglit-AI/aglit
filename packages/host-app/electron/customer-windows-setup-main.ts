@@ -40,7 +40,7 @@ export function mountCustomerWindowsFirstPartySetup(deps: {
   window(): BrowserWindow | null;
   origin: string;
   active?:()=>boolean;
-  onGuestReady?:(connection:CustomerHostProductConnection)=>Promise<void>;
+  onGuestReady?:(connection:CustomerHostProductConnection,reconnecting?:true)=>Promise<void>;
   onGuestDisconnected?:()=>Promise<void>;
 }) {
   if ((deps.backgroundVm || deps.developmentWindowsIso || deps.developmentApplication || deps.developmentImportConsent) && app.isPackaged) throw Error('Background development mode requires an unpackaged Host');
@@ -91,7 +91,7 @@ export function mountCustomerWindowsFirstPartySetup(deps: {
     ...(deps.backgroundVm ? { backgroundVm: true as const } : {}),
     profile: app.getPath('userData'), assertRuntime, protectedStorage: localStorage, accounts,
     assertControlActive: () => { assertRuntime(); if (deps.active?.() === false) throw Error('Original Host VM control is inactive'); },
-    connectGuest: async connection => { assertRuntime(); await deps.onGuestReady?.(await connection.openProductUi()); },
+    connectGuest: async connection => { assertRuntime(); await deps.onGuestReady?.(await connection.openProductUi(),true); },
     disconnectGuest: async () => { assertRuntime(); await deps.onGuestDisconnected?.(); },
     prepareGuest: async (connection, signal) => {
       const draft = await choices.readReady();

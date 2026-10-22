@@ -125,7 +125,10 @@ async function start() {
       },
     }:{}),
     ...(operation?.media === 'downloaded' ? { developmentWindowsIso: path.join(resources, 'Windows11-26H2-English-x64.iso') } : {}),
-    onGuestReady: async connection => { assertOwner(); product = await setup.refreshDevelopmentProductUi(connection);
+    onGuestReady: async (connection,reconnecting) => { assertOwner();
+      // Native VM controls already hold the setup transaction. A reconnect uses
+      // the installed Desktop; development updates belong to normal setup entry.
+      product = reconnecting ? connection : await setup.refreshDevelopmentProductUi(connection);
       await window.loadURL(CUSTOMER_HOST_CONSOLE_ORIGIN + '/'); },
     onGuestDisconnected: async () => { product = undefined; },
   });
