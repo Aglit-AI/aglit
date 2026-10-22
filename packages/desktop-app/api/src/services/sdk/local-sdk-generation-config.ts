@@ -153,7 +153,10 @@ export const publishLocalSdkConfigForGeneration = (
   }
   const now = new Date().toISOString();
   const appBundlePath = process.platform === 'darwin' ? resolveMacAppBundlePath(appPath) : appPath;
-  const helperPath = process.platform === 'darwin'
+  const developmentHttpOnly = options.developmentEntryPath !== undefined &&
+    process.env.NODE_ENV === 'development' && process.env.AGLIT_LOCAL_GUEST === '1' &&
+    process.env.AGLIT_API_SDK_USE_XPC === '0' && !isXpcOnly();
+  const helperPath = process.platform === 'darwin' && !developmentHttpOnly
     ? options.developmentEntryPath !== undefined
       ? resolveDevelopmentSdkHelper(options.developmentEntryPath)
       : ['app.asar.unpacked', 'app'].map(resources => path.join(
@@ -161,7 +164,7 @@ export const publishLocalSdkConfigForGeneration = (
           'desktop-app', 'bin', 'sdk-xpc-client'
         )).find(candidate => fs.existsSync(candidate))
     : undefined;
-  if (process.platform === 'darwin' && !helperPath) {
+  if (process.platform === 'darwin' && !developmentHttpOnly && !helperPath) {
     throw new Error('Generation SDK helper is missing from the selected app');
   }
   const xpcOnly = isXpcOnly();

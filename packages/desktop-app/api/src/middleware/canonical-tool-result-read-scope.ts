@@ -11,7 +11,7 @@ export function isOwnedToolResult(input: {
   agentId: string;
   sessionId: string;
   deviceId: string;
-  workspaceId: string;
+  workspaceId?: string;
   toolExecutionId: string;
   requireUniqueMatch?: boolean;
 }): boolean {

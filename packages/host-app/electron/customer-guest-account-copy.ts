@@ -10,7 +10,7 @@ import { guestProgram } from './customer-guest-configuration';
 export type CustomerGuestAccountReceipt = { provider: CustomerLocalProvider; accountId: string; state: 'ready' };
 
 /** Fixed vendor homes only. No caller-supplied guest paths, commands or credential destinations. */
-const copyProgram = `
+export const customerGuestAccountCopyProgram = `
 const fs=require('fs'),os=require('os'),path=require('path'),crypto=require('crypto'),cp=require('child_process');
 let input=Buffer.alloc(0);process.stdin.on('data',b=>{if(input.length+b.length>4194304)process.exit(1);const next=Buffer.concat([input,b]);input.fill(0);input=next});
 process.stdin.on('end',()=>{try{
@@ -98,10 +98,9 @@ export async function copyCustomerGuestAccounts(deps: {
     await live();
     const result = await new Promise<string>((resolve, reject) => {
       const child = spawn('/usr/bin/ssh', ['-F', '/dev/null', ...customerGuestSshOptions(deps.options),
-        `${deps.options.sshUser}@${deps.guestIp}`, guestProgram(copyProgram)], { stdio: ['pipe', 'pipe', 'ignore'] });
+        `${deps.options.sshUser}@${deps.guestIp}`, guestProgram(customerGuestAccountCopyProgram)], { stdio: ['pipe', 'pipe', 'ignore'] });
       let output = ''; let failed = false; let kill: ReturnType<typeof setTimeout> | undefined;
       const abort = () => { failed = true; child.kill('SIGTERM'); kill ??= setTimeout(() => child.kill('SIGKILL'), 2000); };
-      const deadline = setTimeout(abort, 12000);
       deps.signal.addEventListener('abort', abort, { once: true });
       if (deps.signal.aborted) abort();
       let checking = false;
@@ -112,7 +111,7 @@ export async function copyCustomerGuestAccounts(deps: {
       child.stdout.on('data', b => { output += b.toString(); if (output.length > 4096) abort(); });
       child.stdin.on('error', abort); child.on('error', abort);
       child.once('close', code => {
-        clearTimeout(deadline); clearInterval(ownership); if (kill) clearTimeout(kill);
+        clearInterval(ownership); if (kill) clearTimeout(kill);
         deps.signal.removeEventListener('abort', abort);
         failed || code !== 0 ? reject(new Error('Owned VM account copy unavailable')) : resolve(output);
       });

@@ -5,6 +5,18 @@ This is the native implementation boundary, in addition to the existing shared
 setup UI, renderer bridge and `CustomerNativeVmControls`. The contract and shared
 continuation are available before either platform's migration is complete.
 
+The current native entrypoints are `customer-setup-main.ts` (Mac),
+`customer-windows-setup-main.ts` (Windows), and `dev/main.ts` (source development)
+under `packages/host-app`. Their remaining direct setup calls still need to be
+routed through the adapter; the contract is not proof of a completed migration.
+Implement `bootstrapComputer` by calling the existing platform bootstrap, not by
+reimplementing its installers: `electron/customer-guest-native-bootstrap.ts` on
+Mac and `electron/customer-windows-guest-bootstrap.ts` on Windows. Both reuse
+`packages/host-setup-shared/src/contracts/customer-native-public-assets.ts` for
+reviewed public Codex/browser resources. Mac capture permissions reuse the scoped
+customer mode in `scripts/deploy/managed-macos-tcc.py`. Keep Windows permission
+and native process custody in its existing Windows implementation.
+
 Contract version 2 requires an explicit `environment` on both the native adapter
 and every computer: `development`, `canary`, or `production`. Shared continuation
 rejects computers from another environment before credentials or bootstrap.

@@ -11,6 +11,12 @@ export function customerSetupFailureMessage(failure: unknown): string {
   if (matches(windowsDownload)) return windowsDownload;
   const terms = 'Current computer setup license acceptance required';
   if (matches(terms) || matches('Accept the computer setup license terms first')) return 'Review and accept the software license terms for this mini computer, then try again.';
+  const memory = 'Not enough memory to start this mini computer. Shut down or reduce another mini computer first.';
+  if (matches(memory)) return memory;
+  if (matches('Unable to check mini computer memory use') ||
+      matches('Unable to check a running mini computer’s memory use'))
+    return 'Couldn’t check available memory. Try again after other mini computers finish starting.';
+
   const codex = 'Install the official Codex app in Applications before signing in';
   if (matches(codex)) return codex;
   return 'Setup couldn’t finish. Try again.';

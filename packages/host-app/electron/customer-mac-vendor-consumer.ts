@@ -114,7 +114,7 @@ export class CustomerMacVendorConsumer {
       throw Error('Original signed VM engine changed');
   }
   private async command(executable: string, args: readonly string[], record?: VendorRecord,
-    options: {input?: Buffer; timeout?: number; maximum?: number; allowFailure?: boolean; cleanup?: boolean; socketRecovery?: true} = {}): Promise<{status: number; stdout: Buffer}> {
+    options: {input?: Buffer; timeout?: number | null; maximum?: number; allowFailure?: boolean; cleanup?: boolean; socketRecovery?: true} = {}): Promise<{status: number; stdout: Buffer}> {
     if (this.signal.aborted && !options.cleanup) throw Error('Mini computer setup cancelled');
     return new Promise((resolve, reject) => {
       // Tart 2.32.1 percent-encodes spaces in its chdir attempt. Start exec in
@@ -126,7 +126,7 @@ export class CustomerMacVendorConsumer {
       this.children.add(child); let output = Buffer.alloc(0); let diagnostics = Buffer.alloc(0); let failed = false; let kill: ReturnType<typeof setTimeout> | undefined;
       const stop = () => { failed = true; if (child.exitCode === null && child.signalCode === null) child.kill('SIGTERM');
         kill ??= setTimeout(() => { if (child.exitCode === null && child.signalCode === null) child.kill('SIGKILL'); }, 1500); };
-      const timer = setTimeout(stop, options.timeout ?? 30000);
+      const timer = options.timeout === null ? undefined : setTimeout(stop, options.timeout ?? 30000);
       if(!options.cleanup)this.signal.addEventListener('abort', stop, {once: true});
       child.on('error', () => { failed = true; }); child.stdin.on('error', () => { failed = true; });
       child.stderr.on('data', (chunk: Buffer) => {if(diagnostics.length+chunk.length<=16384)diagnostics=Buffer.concat([diagnostics,chunk]);chunk.fill(0);});
@@ -218,7 +218,7 @@ export class CustomerMacVendorConsumer {
       if(checking)return;checking=true;
       void this.rawCapacity(this.directory(record)).catch(error=>{capacityFailure=error;for(const child of this.children)if(child.spawnfile===record.tart&&child.spawnargs[1]==='pull')child.kill('SIGTERM');}).finally(()=>{checking=false;});
     },2000);
-    try{await this.command(record.tart,['pull',customerMacVendorReference],record,{timeout:7200000,maximum:4*1024**2});if(capacityFailure)throw capacityFailure;}
+    try{await this.command(record.tart,['pull',customerMacVendorReference],record,{timeout:null,maximum:4*1024**2});if(capacityFailure)throw capacityFailure;}
     catch(error){if(capacityFailure)throw capacityFailure;if(this.signal.aborted)throw error;throw Error('The macOS download was interrupted. Retry setup to resume.');}
     finally{clearInterval(watch);}
   }
@@ -279,8 +279,28 @@ socket.once('error',error=>{if(error.code!=='ECONNREFUSED'){done(2);return}try{i
     await this.command(process.execPath,['-e',source],record,{timeout:5000,maximum:4096,socketRecovery:true});
     await this.scope(record);await this.configuration(record);
   }
+  private async availableMemory() {
+    const output = (await this.command('/usr/bin/memory_pressure', ['-Q'])).stdout.toString('utf8');
+    const values = [...output.matchAll(/^System-wide memory free percentage: (\d+)%$/gm)];
+    if (values.length !== 1 || Number(values[0][1]) > 100) throw Error('Unable to check mini computer memory use');
+    return os.totalmem() * Number(values[0][1]) / 100;
+  }
+  private memoryReserve() {
+    return Math.max(2 * 1024 ** 3, Math.min(4 * 1024 ** 3, os.totalmem() * 0.125));
+  }
+  async hasMemoryHeadroom() {
+    return await this.availableMemory() >= this.memoryReserve();
+  }
+  private async assertMemoryCapacity(record: VendorRecord) {
+    const requested = (await this.configuration(record)).value.memorySize as number;
+    if (!Number.isSafeInteger(requested) || requested < 1 ||
+        await this.availableMemory() < requested + this.memoryReserve())
+      throw Error('Not enough memory to start this mini computer. Shut down or reduce another mini computer first.');
+    await this.scope(record);
+  }
   private async launch(record: VendorRecord) {
     if (await this.runningPid(record)) return;
+    await this.assertMemoryCapacity(record);
     this.launches.delete(record.restoreId);
     const metadata = JSON.parse((await this.command(record.tart,['list','--source','local','--format','json'],record)).stdout.toString('utf8'));
     const rows = metadata.filter((x: {Name?: unknown}) => x.Name === record.vmId);
@@ -298,7 +318,7 @@ socket.once('error',error=>{if(error.code!=='ECONNREFUSED'){done(2);return}try{i
     }
     throw Error('The mini computer could not start');
   }
-  private async exec(record: VendorRecord, args: string[], input?: Buffer, timeout = 180000) {
+  private async exec(record: VendorRecord, args: string[], input?: Buffer, timeout: number | null = null) {
     await this.scope(record);
     if (!await this.runningPid(record)) throw Error('The original mini computer is stopped');
     const result = await this.command(record.tart,['exec',...(input?['-i']:[]),record.vmId,...args],record,{input,timeout});
@@ -350,7 +370,7 @@ socket.once('error',error=>{if(error.code!=='ECONNREFUSED'){done(2);return}try{i
       const cache=path.join(this.home(record),'cache','OCIs','ghcr.io','cirruslabs','macos-tahoe-base','sha256:'+customerMacVendorImage.digest);
       admitCustomerVendorManifest(await this.bytes(path.join(cache,'manifest.json'),65536,false));
       await this.scope(record); await this.capacity(this.root,customerMacVendorImage.compressedBytes);
-      await this.command(tart,['clone',customerMacVendorReference,vmId],record,{timeout:300000,maximum:1048576});
+      await this.command(tart,['clone',customerMacVendorReference,vmId],record,{timeout:null,maximum:1048576});
       for(const leaf of ['config.json','disk.img','nvram.bin'])await fs.promises.chmod(path.join(this.vmDirectory(record),leaf),0o600);
       const initial=await this.configuration(record), minimumCpu=Number(initial.value.cpuCountMin), minimumMemory=Number(initial.value.memorySizeMin);
       await this.command(tart,['set',vmId,'--random-mac','--random-serial','--cpu',String(Math.max(4,minimumCpu)),
@@ -429,10 +449,9 @@ socket.once('error',error=>{if(error.code!=='ECONNREFUSED'){done(2);return}try{i
       // Tart may close an early RPC without output while the guest starts.
       // Admit the actual serial, not merely a zero client exit. Reuse its
       // connection retry budget rather than repeatedly killing short probes.
-      const deadline=Date.now()+180000;
-      while(Date.now()<deadline){
+      while(!this.signal.aborted){
         try{
-          identity=(await this.exec(record,['/usr/sbin/ioreg','-rd1','-c','IOPlatformExpertDevice'],undefined,Math.max(1,deadline-Date.now()))).toString('utf8');
+          identity=(await this.exec(record,['/usr/sbin/ioreg','-rd1','-c','IOPlatformExpertDevice'],undefined,null)).toString('utf8');
           if(/"IOPlatformSerialNumber"\s*=\s*"([A-Za-z0-9]{8,32})"/.test(identity))break;
         }catch{if(this.signal.aborted)throw Error('Setup cancelled');}
         if(!await this.runningPid(record))throw Error('The mini computer stopped during startup; retry its preserved setup');
@@ -483,7 +502,9 @@ socket.once('error',error=>{if(error.code!=='ECONNREFUSED'){done(2);return}try{i
   async privateAddress(record: VendorRecord, signal: AbortSignal): Promise<string> {
     if(signal.aborted)throw Error('Mini computer connection cancelled');await this.scope(record);
     if(!await this.runningPid(record))throw Error('The original mini computer is stopped');
-    const address=(await this.command(record.tart,['ip',record.vmId],record)).stdout.toString('ascii').trim();
+    const result=await this.command(record.tart,['ip',record.vmId],record,{allowFailure:true});
+    const address=result.stdout.toString('ascii').trim();result.stdout.fill(0);
+    if(result.status!==0)throw Error('Private mini computer address unavailable');
     if(isIP(address)!==4||(!address.startsWith('192.168.')&&!address.startsWith('10.')))throw Error('Private mini computer address unavailable');
     return address;
   }
@@ -504,14 +525,25 @@ socket.once('error',error=>{if(error.code!=='ECONNREFUSED'){done(2);return}try{i
   async activate(session: CustomerLocalOsPrincipal):Promise<VendorRecord> {
     const record=await this.current();if(!record||record.state!=='enrolled')throw Error('Finish local mini computer setup');
     await this.scope(record,session);await this.launch(record);await this.assertLive(record,session);
-    const options=this.options(record),deadline=Date.now()+180000;let b:Buffer|undefined;
+    const options=this.options(record);let b:Buffer|undefined;
     // A live Tart process precedes the guest's network and SSH service. Wait on
     // the real pinned peer and native receipt, rather than failing a cold start.
-    while(Date.now()<deadline){
-      const ip=await this.privateAddress(record,this.signal);
-      const result=await this.command('/usr/bin/ssh',[...customerGuestSshOptions(options),`admin@${ip}`,
+    while(!this.signal.aborted){
+      let ip:string;
+      try{ip=await this.privateAddress(record,this.signal);}
+      catch(error){
+        if(!(error instanceof Error)||error.message!=='Private mini computer address unavailable')throw error;
+        await new Promise(resolve=>setTimeout(resolve,1000));continue;
+      }
+      let result: {status:number;stdout:Buffer};
+      try{result=await this.command('/usr/bin/ssh',[...customerGuestSshOptions(options),`admin@${ip}`,
         `/usr/bin/sudo -n /bin/cat ${shellQuote(customerVendorMarkerPath)}`],undefined,
-        {allowFailure:true,timeout:Math.min(10000,Math.max(1,deadline-Date.now()))});
+        {allowFailure:true,timeout:null});}
+      catch(error){
+        const cause=error instanceof Error?error.cause as {command?:string;transportFailed?:boolean}:undefined;
+        if(this.signal.aborted||cause?.command!=='ssh'||cause.transportFailed!==true)throw error;
+        await new Promise(resolve=>setTimeout(resolve,1000));continue;
+      }
       if(result.status===0){b=result.stdout;break;}
       result.stdout.fill(0);
       if(result.status!==255)throw Error('Original mini computer receipt unavailable');
@@ -551,7 +583,11 @@ socket.once('error',error=>{if(error.code!=='ECONNREFUSED'){done(2);return}try{i
       if(!Number.isInteger(port)||port<1024||port>65535)throw Error('Original mini computer display endpoint required');
       const pid=await this.runningPid(record);
       const listeners=pid?await this.socketNames(pid,port,'LISTEN'):[];
-      if(!pid||listeners.length!==1||listeners[0]!=='127.0.0.1:'+port)throw Error('Original loopback mini computer display required');
+      // Tart's native VNC listener reports a wildcard bind. The client still
+      // connects only to 127.0.0.1; assertConnected proves both socket endpoints
+      // belong to this exact admitted Tart process and the native Host process.
+      if(!pid||listeners.length!==1||!['127.0.0.1:'+port,'*:'+port].includes(listeners[0]))
+        throw Error('Original loopback mini computer display required');
       password=Buffer.from(secret);await this.assertLive(record,session);
       const endpoint={host:'127.0.0.1' as const,port,password};password=undefined;return endpoint;
     } finally { password?.fill(0);output.fill(0); }
@@ -562,7 +598,12 @@ socket.once('error',error=>{if(error.code!=='ECONNREFUSED'){done(2);return}try{i
     this.consoleOpening=true;
     try {
       const owner=await this.deps.owner();if(signal?.aborted)throw Error('Mini computer display cancelled');
-      const record=await this.activate(owner);
+      // The native console is also needed while the guest's SSH service starts.
+      // Keep the same original enrollment, keys, configuration and live Tart
+      // custody checks; runtime activation still verifies its guest receipt.
+      const record=await this.current();
+      if(!record||record.state!=='enrolled')throw Error('Finish local mini computer setup');
+      await this.scope(record,owner);await this.launch(record);
       await this.assertLive(record,owner);
       if(this.console){this.console.focus();return{vmId:record.vmId};}
       const live=async()=>{if(signal?.aborted)throw Error('Mini computer display cancelled');await this.assertLive(record,owner);};

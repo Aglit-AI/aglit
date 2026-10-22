@@ -9,6 +9,7 @@ import { recordComputerSetupTerms } from '../electron/customer-computer-setup-te
 import { customerMiniComputerArgument } from '../../host-setup-shared/src/contracts/customer-mini-computers';
 import { customerMiniComputers } from '../electron/customer-mini-computers';
 import { customerMiniComputerMenu } from '../electron/customer-mini-computer-menu';
+
 import fs from 'node:fs';
 import path from 'node:path';
 import http from 'node:http';
@@ -25,6 +26,7 @@ import {ManagedMacGuestAuthority} from '../electron/customer-managed-mac-adoptio
 import {LocalMacGuestController} from '../electron/local-mac-guest';
 import {mountCustomerHostSdk,type CustomerHostProductConnection} from '../electron/customer-host-sdk';
 import {developmentGuestRuntime} from './guest-runtime';
+import {prepareDevelopmentGuestPrerequisites} from './guest-prerequisites';
 import {createManagedViewerRecovery} from '../electron/customer-managed-viewer-recovery';
 import {CUSTOMER_HOST_CONSOLE_ORIGIN} from '../../host-setup-shared/src/contracts/customer-host-console';
 
@@ -80,7 +82,18 @@ const consumer=new CustomerMacVendorConsumer({profile,resources,signal:cancellat
   return verify(path.join(bundle,'Contents/MacOS/tart'),bundle,[customerVendorTartRelease.version]);
  },progress:value=>{phase=value.phase;console.log(JSON.stringify({development:true,...value}));}});
 let window:BrowserWindow|undefined,busy=false,quitting=false;
-const guestRuntime=managed?undefined:developmentGuestRuntime({profile,resources,consumer,owner,configuration,accounts,signal:cancellation.signal,assertDevelopment,window:()=>window!});
+let checkingMemory=false,lowMemorySamples=0;
+// Source development shares the physical Mac with existing managed guests.
+// Normal app shutdown stops only this profile's original isolated test VM.
+const memoryWatch=fresh?setInterval(()=>{
+ if(checkingMemory||quitting)return;checkingMemory=true;
+ void consumer.hasMemoryHeadroom().then(available=>{
+  lowMemorySamples=available?0:lowMemorySamples+1;
+  if(lowMemorySamples>=2){console.warn('Stopping the isolated development VM to preserve host memory. Existing managed VMs remain running.');app.quit();}
+ }).catch(()=>console.warn('Development host memory check unavailable.')).finally(()=>{checkingMemory=false;});
+},5000):undefined;
+memoryWatch?.unref();
+const guestRuntime=managed?undefined:developmentGuestRuntime({profile,resources,consumer,owner,configuration,signal:cancellation.signal,assertDevelopment});
 const controller=new LocalMacGuestController(status=>{
  for(const listener of invalidations)listener();
  if(managed&&(status.state==='error'||status.state==='recovering'))managedRecovery?.invalidate();
@@ -123,7 +136,8 @@ const invokeNative=async(action:string,input?:any):Promise<any>=>{
   const record=await consumer.current();
   if(!record)throw Error('Create the development VM first');
   if(action==='open-vm-setup')return await consumer.openSetup();
-  if(action==='activate-native'){await configuration.readReady();await consumer.activate(await owner());const active=await controller.start(consumer.options(record));publish(active);return{started:record.vmId};}
+  if(action==='activate-native'){phase='Starting your mini computer…';await configuration.readReady();if(!guestRuntime!.hasPrerequisites())guestRuntime!.setPrerequisites(await prepareDevelopmentGuestPrerequisites({consumer,storage,owner,accounts,signal:cancellation.signal,assertDevelopment,progress:value=>{phase=value;console.log(JSON.stringify({development:true,phase:value}));}}));const active=await controller.start(consumer.options(record));publish(active);return{started:record.vmId};}
+
   if(action==='start-vm'||action==='restart-vm'){if(action==='restart-vm')await consumer.stopOriginal(record);await consumer.activate(await owner());return{started:record.vmId};}
   if(action==='stop-native'){await controller.stop();await consumer.stopOriginal(record);return{stopped:record.vmId};}
   if(action==='read-resources')return await consumer.readResources();
@@ -159,13 +173,15 @@ ipcMain.handle('customer-first-party-setup',async(event,request)=>{
  return result;
 });
 app.on('before-quit',event=>{
- if(quitting)return;event.preventDefault();quitting=true;creationController?.abort();continuation?.abort();platformSetup.adapter.dispose();
+ if(quitting)return;event.preventDefault();quitting=true;clearInterval(memoryWatch);creationController?.abort();continuation?.abort();platformSetup.adapter.dispose();
+
  void(async()=>{try{nativeSdk?.dispose();if(managed)await managedRecovery?.stop();else{await controller.stop();await guestRuntime?.dispose();const record=await consumer.current();if(record?.plistSha256){await consumer.readResources();await consumer.stopOriginal(record);}}await consumer.dispose();}catch(error){console.error('Development shutdown could not finish:',error instanceof Error?error.message:'Cleanup unavailable');}finally{accounts.dispose();server.close();cancellation.abort();app.quit();}})();
 });
 void app.whenReady().then(async()=>{
  assertDevelopment();await new Promise<void>(resolve=>server.listen(0,'127.0.0.1',resolve));const address=server.address();if(!address||typeof address==='string')throw Error('Development UI unavailable');url=`http://127.0.0.1:${address.port}/setup/local-employee`;
- window=new BrowserWindow({width:1000,height:800,show:!backgroundDevelopment,title:fresh?'Aglit Host Development':'Aglit Host Development — existing mini computer',webPreferences:{preload:path.join(__dirname,'preload.cjs'),contextIsolation:true,nodeIntegration:false,sandbox:true}});
+ window=new BrowserWindow({width:1000,height:800,show:!backgroundDevelopment,title:fresh?'Aglit Host Development':'Aglit Host Development — existing mini computer',webPreferences:{preload:path.join(__dirname,'setup-preload.cjs'),contextIsolation:true,nodeIntegration:false,sandbox:true}});
  if(fresh)Menu.setApplicationMenu(Menu.buildFromTemplate([{label:'Mini computers',submenu:customerMiniComputerMenu({root,current:miniComputer,assertOwner:assertDevelopment,developmentArgs:[path.join(__dirname,'main.cjs'),'--resources',resources]})},{role:'editMenu'},{role:'windowMenu'}]));
+
  window.webContents.setWindowOpenHandler(()=>({action:'deny'}));window.webContents.on('will-navigate',(event,target)=>{if(target!==url&&new URL(target).origin!==CUSTOMER_HOST_CONSOLE_ORIGIN)event.preventDefault();});
  if(managed){
   managedRecovery=createManagedViewerRecovery({blocked:()=>quitting,assertOwner:async()=>assertDevelopment(),detach:async()=>{product=undefined;await controller.detachManagedForUpdate();},
