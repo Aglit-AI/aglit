@@ -18,7 +18,11 @@ function heldFile(file,expected){
  try{const opened=fs.fstatSync(fd,{bigint:true});need(['dev','ino','size','nlink'].every(k=>opened[k]===named[k]),'interrupted-windows-build-input-changed');const pathStamp=stamp(named),fdStamp=stamp(opened);
   const unchanged=()=>{need(!closed&&stamp(fs.fstatSync(fd,{bigint:true}))===fdStamp&&stamp(fs.lstatSync(file,{bigint:true}))===pathStamp,'interrupted-windows-build-input-changed');};
   const bounded=Buffer.alloc(Number(named.size)+1);let size=0;while(size<bounded.length){const n=fs.readSync(fd,bounded,size,bounded.length-size,size);if(!n)break;size+=n;}need(size===Number(named.size),'interrupted-windows-build-input-changed');const bytes=bounded.subarray(0,size);need(!expected||hash(bytes)===expected,'interrupted-windows-build-input-changed');unchanged();
-  return {bytes,unchanged,close(){if(!closed){closed=true;fs.closeSync(fd);}}};
+  return {bytes,unchanged,verifyBytes(){
+    unchanged();const current=Buffer.alloc(bytes.length+1);let read=0;
+    while(read<current.length){const count=fs.readSync(fd,current,read,current.length-read,read);if(!count)break;read+=count;}
+    need(read===bytes.length&&hash(current.subarray(0,read))===hash(bytes),'interrupted-windows-build-input-changed');unchanged();
+  },close(){if(!closed){closed=true;fs.closeSync(fd);}}};
  }catch(e){fs.closeSync(fd);throw e;}
 }
 function shape(v,rule){
@@ -91,13 +95,15 @@ async function inspect(requestFile, expectedRequestSha256, mode = 'inspect') {
   need(/^[a-f0-9]{40}$/.test(revision) && !git(ROOT, ['status', '--porcelain', '--untracked-files=normal']).length, 'interrupted-windows-build-source-unavailable');
   const held = [];
   let lease;
-  function hold(file, expected) {
+  function hold(file, expected, gitMetadata = false) {
     const value = heldFile(file, expected);
-    held.push({file, value});
+    held.push({file, value, gitMetadata});
     return value.bytes;
   }
   function unchanged(applied = false) {
-    for (const item of held) if (!applied || ![request.configPath, stateFile].includes(item.file)) item.value.unchanged();
+    for (const item of held) if (!applied || ![request.configPath, stateFile].includes(item.file)) {
+      if (item.gitMetadata) item.value.verifyBytes(); else item.value.unchanged();
+    }
   }
   const stateRoot = path.join(path.dirname(request.configPath), 'state');
   const stateFile = path.join(stateRoot, request.targetId + '.json');
@@ -145,8 +151,7 @@ async function inspect(requestFile, expectedRequestSha256, mode = 'inspect') {
       'interrupted-windows-build-original-source-changed');
     const fresh = freshSource(request);
     for (const file of fresh.files) {
-      const captured = hold(file);
-      inputFiles.push({role: 'fresh-git', path: file, sha256: hash(captured)});
+      hold(file, undefined, true); // Public Git metadata may be cloud-backed; retain same-fd bytes and exact Git joins.
     }
     const next = nextMetadata(config, request);
     const archiveRoot = path.join(stateRoot, 'recovery', 'interrupted-builds', expectedRequestSha256);
@@ -175,7 +180,7 @@ async function inspect(requestFile, expectedRequestSha256, mode = 'inspect') {
     const outputType = require('./customer-controller-windows-custody.cjs').windowsPrivateOutputTypeSource();
     const outputStart = outputType.indexOf('public static class AglitControllerBuildCustody');
     need(outputStart > 0, 'interrupted-windows-build-source-unavailable');
-    const nativeRequest = {mode, request, sourceFiles, inputFiles, archiveRoot, freshGitDirectory: fresh.admin,
+    const nativeRequest = {mode, request, sourceFiles, inputFiles, archiveRoot,
       typeSource: Buffer.from(typeSource.replace('(directory?0x20080u:', '(directory?0x20081u:') + '\n' + outputType.slice(outputStart)).toString('base64'),
       newConfig: next.config.toString('base64'), newState: next.state.toString('base64'), intent: intent.toString('base64'),
       requesterPid: process.pid, node: process.execPath};

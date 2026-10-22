@@ -6,7 +6,7 @@ foreach($name in @('Microsoft.PowerShell.Utility','Microsoft.PowerShell.Manageme
 $r=[Console]::In.ReadToEnd()|ConvertFrom-Json
 function Need($v){if(!$v){throw 'Unavailable'}}
 function Closed($v,[string[]]$keys){Need ($null-ne$v-and((@($v.PSObject.Properties.Name|Sort-Object)-join',')-ceq(@($keys|Sort-Object)-join',')))}
-Closed $r @('mode','request','sourceFiles','inputFiles','archiveRoot','freshGitDirectory','typeSource','newConfig','newState','intent','requesterPid','node')
+Closed $r @('mode','request','sourceFiles','inputFiles','archiveRoot','typeSource','newConfig','newState','intent','requesterPid','node')
 Need ($r.mode-cin@('inspect','apply'))
 $metadataSource=@'
 public sealed class AglitInterruptedEmptyLease : IDisposable {
@@ -54,9 +54,9 @@ $newConfig=[Convert]::FromBase64String($r.newConfig)
 $newState=[Convert]::FromBase64String($r.newState)
 $intent=[Convert]::FromBase64String($r.intent)
 Need ($newConfig.Length-gt0-and$newConfig.Length-le65536-and$newState.Length-gt0-and$newState.Length-le65536-and$intent.Length-gt0-and$intent.Length-le65536)
-$result=[ordered]@{kind='aglit-interrupted-windows-new-source-native-v1';nativePid=$PID;checkedAt='';ready=$false;blocker=$null;applied=$false;archiveRoot=$null;newConfigSha256=[AglitPublicationRetirement]::Hash($newConfig);newStateSha256=[AglitPublicationRetirement]::Hash($newState);handoffSha256=$null;oldOutcome='interrupted-unsettled';oldFailureCommandClosed=$false;historicalDescendantClosureVerified=$false;oldSourceMutationPerformed=$false;publicationAuthority=$false;taskEnablePerformed=$false}
+$result=[ordered]@{kind='aglit-interrupted-windows-new-source-native-v1';nativePid=$PID;custodyRole=$null;custodyIndex=$null;custodyStep=$null;custodyParentDepth=$null;nativeErrorClass=$null;nativeErrorCode=$null;checkedAt='';ready=$false;blocker=$null;applied=$false;archiveRoot=$null;newConfigSha256=[AglitPublicationRetirement]::Hash($newConfig);newStateSha256=[AglitPublicationRetirement]::Hash($newState);handoffSha256=$null;oldOutcome='interrupted-unsettled';oldFailureCommandClosed=$false;historicalDescendantClosureVerified=$false;oldSourceMutationPerformed=$false;publicationAuthority=$false;taskEnablePerformed=$false}
 function Hold([string]$file,[bool]$directory,[bool]$private){$h=[AglitPublicationRetirement+Held]::new($file,$sid,$directory,$false,$private);$held.Add($h);return $h}
-function Parents([string]$file,[bool]$private){$parent=[IO.Path]::GetDirectoryName($file);$first=$true;while($parent-and$parent-ine[IO.Path]::GetPathRoot($parent)){$null=Hold $parent $true ($private-and$first);$first=$false;$parent=[IO.Path]::GetDirectoryName($parent)}}
+function Parents([string]$file,[bool]$private){$parent=[IO.Path]::GetDirectoryName($file);$first=$true;$depth=0;while($parent-and$parent-ine[IO.Path]::GetPathRoot($parent)){$result.custodyStep='parent';$result.custodyParentDepth=$depth;$null=Hold $parent $true ($private-and$first);$first=$false;$depth++;$parent=[IO.Path]::GetDirectoryName($parent)}}
 function Recheck{foreach($h in $held){$h.Current()};foreach($h in $metadata.Values){$h.Current()}}
 function Fresh{[AglitInterruptedMetadata]::Absent((Join-Path $r.request.nextSourceRoot '.deploy-state\desktop-app-package.json'))}
 function WriteNew([string]$file,[byte[]]$bytes){
@@ -92,19 +92,22 @@ try{
  Need ((Get-CimInstance Win32_ComputerSystemProduct -OperationTimeoutSec 5).UUID.ToUpperInvariant()-ceq$r.request.hardwareUuid)
  TaskBinding
  $phase='source-custody-unavailable'
- foreach($q in $r.sourceFiles){Closed $q @('path','sha256');Parents $q.path $false;$h=Hold $q.path $false $false;Need ($h.Digest((Get-Item -LiteralPath $q.path).Length)-ceq$q.sha256)}
+  $index=0
+ foreach($q in $r.sourceFiles){Closed $q @('path','sha256');$result.custodyRole='source';$result.custodyIndex=$index;Parents $q.path $false;$result.custodyStep='file';$result.custodyParentDepth=$null;$h=Hold $q.path $false $false;$result.custodyStep='digest';Need ($h.Digest((Get-Item -LiteralPath $q.path).Length)-ceq$q.sha256);$index++}
+ $index=0
  foreach($q in $r.inputFiles){
-  Closed $q @('role','path','sha256');Parents $q.path ($q.role-cne'fresh-git')
+  Closed $q @('role','path','sha256');$result.custodyRole=$q.role;$result.custodyIndex=$index;Parents $q.path $true;$result.custodyStep='file';$result.custodyParentDepth=$null
   if($r.mode-ceq'apply'-and$q.role-cin@('config','state')){$metadata[$q.role]=[AglitInterruptedMetadata]::new($q.path,$sid,$q.sha256)}
-  else{$h=Hold $q.path $false ($q.role-cne'fresh-git');Need ($h.Digest((Get-Item -LiteralPath $q.path).Length)-ceq$q.sha256)}
+  else{$h=Hold $q.path $false $true;$result.custodyStep='digest';Need ($h.Digest((Get-Item -LiteralPath $q.path).Length)-ceq$q.sha256)}
+  $index++
  }
+ $result.custodyRole=$null;$result.custodyIndex=$null;$result.custodyStep=$null;$result.custodyParentDepth=$null
  $phase='queue-lease-unavailable'
  $stateRoot=Join-Path ([IO.Path]::GetDirectoryName($r.request.configPath)) 'state'
  $held.Add([AglitInterruptedEmptyLease]::new((Join-Path $stateRoot 'runner-lock.sqlite'),$sid))
  $phase='fresh-source-unavailable'
  Parents $r.request.nextSourceRoot $false
  $null=Hold $r.request.nextSourceRoot $true $false
- $null=Hold $r.freshGitDirectory $true $false
  Fresh
  $phase='input-changed'
  Recheck;TaskBinding
@@ -132,7 +135,7 @@ try{
   $result.applied=$true
  }
  $result.ready=$true
-}catch{$result.blocker=$phase}finally{
+}catch{$result.blocker=$phase;$errorValue=$_.Exception;while($errorValue.InnerException){$errorValue=$errorValue.InnerException};$errorName=$errorValue.GetType().Name;$result.nativeErrorClass=if($errorName-cin@('InvalidOperationException','Win32Exception','UnauthorizedAccessException','IOException','RuntimeException')){$errorName}else{'Other'};if($errorValue-is[ComponentModel.Win32Exception]){$result.nativeErrorCode=$errorValue.NativeErrorCode}}finally{
  foreach($h in $metadata.Values){$h.Dispose()}
  for($i=$held.Count-1;$i-ge0;$i--){$held[$i].Dispose()}
 }

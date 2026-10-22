@@ -13,7 +13,12 @@ descendant source. The existing native input must first pass normal `admit` at
 the new source. A separately authorized protected standing publication policy
 must already bind the new root and exact input; no old receipt or build seal is
 copied. All later normal build, inspection, signing-policy, source, permission,
-verification, and publication gates remain authoritative.
+verification, and publication gates remain authoritative. Public Git administration files may use
+Windows cloud placeholders: they retain bounded same-fd/hash/stamp checks and
+exact Git HEAD, branch, ancestry, common-repository, origin and clean-source
+checks before and after inspection. Native reparse denial continues to protect
+private inputs and the fresh source root; it is not applied to public Git-admin
+ancestors.
 
 Run `--inspect <private-request> --request-sha256 <sha256>` first. After reviewing
 that exact plan, `--apply` uses the same arguments under the original exclusive

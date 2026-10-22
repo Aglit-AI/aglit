@@ -138,7 +138,13 @@
         "historicalDescendantClosureVerified",
         "oldSourceMutationPerformed",
         "publicationAuthority",
-        "taskEnablePerformed"
+        "taskEnablePerformed",
+        "custodyRole",
+        "custodyIndex",
+        "custodyStep",
+        "custodyParentDepth",
+        "nativeErrorClass",
+        "nativeErrorCode"
       ],
       "properties": {
         "kind": {
@@ -206,6 +212,62 @@
         },
         "taskEnablePerformed": {
           "const": false
+        },
+        "custodyRole": {
+          "enum": [
+            null,
+            "source",
+            "request",
+            "config",
+            "state",
+            "operation",
+            "receipt",
+            "native-input",
+            "new-policy"
+          ]
+        },
+        "custodyIndex": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 0,
+          "maximum": 255
+        },
+        "custodyStep": {
+          "enum": [
+            null,
+            "parent",
+            "file",
+            "digest"
+          ]
+        },
+        "custodyParentDepth": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 0,
+          "maximum": 127
+        },
+        "nativeErrorClass": {
+          "enum": [
+            null,
+            "InvalidOperationException",
+            "Win32Exception",
+            "UnauthorizedAccessException",
+            "IOException",
+            "RuntimeException",
+            "Other"
+          ]
+        },
+        "nativeErrorCode": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 0,
+          "maximum": 65535
         }
       }
     }
