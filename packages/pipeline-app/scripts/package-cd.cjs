@@ -689,6 +689,7 @@ async function runPass(config,targets,options,stopped,onSource,packageSourceComm
               if(!successor)continue;
             }
           }
+          currentContext=freshBuild.originalQueueContext(currentContext);
           if (currentContext.record) {
             if (!freshBuild.continuesQueue(currentContext.record)) continue;
             if(currentContext.record.status==='completed' && currentContext.record.signature!==releaseSignature(config,originalTarget)) {
