@@ -90,7 +90,7 @@ const controller=new LocalMacGuestController(status=>{
 const publish=(active:Awaited<ReturnType<LocalMacGuestController['start']>>)=>{
  product={url:active.url,token:active.token,isLive:()=>controller.getStatus().state==='ready',onInvalidated:listener=>{invalidations.add(listener);return()=>{invalidations.delete(listener);};}};
 };
-const page='<!doctype html><html><head><meta charset="utf-8"><title>Aglit Host Development</title><link rel="stylesheet" href="/setup.css"><script defer src="/setup.js"></script></head><body><div style="position:fixed;right:16px;top:12px;font:12px system-ui;color:#737373">Development</div><div id="root"></div></body></html>';
+const page='<!doctype html><html><head><meta charset="utf-8"><title>Aglit Host Development</title><link rel="stylesheet" href="/setup.css"><script defer src="/setup.js"></script></head><body><div style="position:fixed;right:16px;top:12px;font:12px system-ui;color:#737373">Development</div><div id="root"'+(process.argv.includes('--paused')?' data-vm-start-paused="true"':'')+'></div></body></html>';
 let url='';
 const server=http.createServer((request,response)=>{
  const asset=request.method==='GET'&&new Map([['/setup.js',['setup.js','application/javascript']],['/setup.css',['setup.css','text/css']]]).get(request.url??'');
