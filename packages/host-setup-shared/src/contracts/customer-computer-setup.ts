@@ -1,3 +1,4 @@
+import { parseComputerSetupResources, type ComputerSetupResources } from './customer-computer-resources';
 /** Shared, versioned first-party setup contract. No renderer-supplied URL/path. */
 export const computerSetupTerms = {
   windows: { version: 'windows11-26h2-hyperv-v1', documents: [
@@ -9,14 +10,14 @@ export const computerSetupTerms = {
   ] },
 } as const;
 export type ComputerSetupPlatform = keyof typeof computerSetupTerms;
-export type ComputerSetupInput = { accepted: true; termsVersion: string; media: 'automatic' | 'downloaded' };
+export type ComputerSetupInput = { accepted: true; termsVersion: string; media: 'automatic' | 'downloaded'; resources?: ComputerSetupResources };
 export function parseComputerSetupInput(value: unknown, os: ComputerSetupPlatform): ComputerSetupInput {
   if (!value || typeof value !== 'object' || Array.isArray(value)) throw Error('Accept the computer setup license terms first');
   const v = value as Record<string, unknown>;
-  if (Object.keys(v).sort().join(',') !== 'accepted,media,termsVersion' || v.accepted !== true ||
+  if (!['accepted,media,termsVersion', 'accepted,media,resources,termsVersion'].includes(Object.keys(v).sort().join(',')) || v.accepted !== true ||
       v.termsVersion !== computerSetupTerms[os].version || !['automatic', 'downloaded'].includes(v.media as string) ||
       (os === 'mac' && v.media !== 'automatic')) throw Error('Current computer setup license acceptance required');
-  return { accepted: true, termsVersion: v.termsVersion as string, media: v.media as ComputerSetupInput['media'] };
+  return { accepted: true, termsVersion: v.termsVersion as string, media: v.media as ComputerSetupInput['media'], ...(Object.hasOwn(v, 'resources') ? { resources: parseComputerSetupResources(v.resources) } : {}) };
 }
 export function computerSetupTermUrl(input: unknown, os: ComputerSetupPlatform): string {
   if (!input || typeof input !== 'object' || Array.isArray(input) || Object.keys(input).join(',') !== 'term') throw Error('One setup license document required');

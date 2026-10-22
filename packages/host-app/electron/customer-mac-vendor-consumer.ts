@@ -1,3 +1,5 @@
+import { admitComputerSetupResources } from './customer-computer-resources';
+import type { ComputerSetupResources } from '../../host-setup-shared/src/contracts/customer-computer-resources';
 import fs from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
@@ -324,7 +326,7 @@ socket.once('error',error=>{if(error.code!=='ECONNREFUSED'){done(2);return}try{i
     const result = await this.command(record.tart,['exec',...(input?['-i']:[]),record.vmId,...args],record,{input,timeout});
     await this.scope(record); return result.stdout;
   }
-  async create(): Promise<{vmId:string;restoreId:string}> {
+  async create(resources?: ComputerSetupResources): Promise<{vmId:string;restoreId:string}> {
     if (this.busy||this.cancelling) throw Error('Continue your existing mini computer setup');
     if(this.closed||this.deps.signal.aborted)throw Error('Mini computer setup is closed');
     if(this.cancellation.signal.aborted){
@@ -373,10 +375,14 @@ socket.once('error',error=>{if(error.code!=='ECONNREFUSED'){done(2);return}try{i
       await this.command(tart,['clone',customerMacVendorReference,vmId],record,{timeout:null,maximum:1048576});
       for(const leaf of ['config.json','disk.img','nvram.bin'])await fs.promises.chmod(path.join(this.vmDirectory(record),leaf),0o600);
       const initial=await this.configuration(record), minimumCpu=Number(initial.value.cpuCountMin), minimumMemory=Number(initial.value.memorySizeMin);
-      await this.command(tart,['set',vmId,'--random-mac','--random-serial','--cpu',String(Math.max(4,minimumCpu)),
-        '--memory',String(Math.max(4096,Math.ceil(minimumMemory/1048576)))],record);
+      const allocation=await admitComputerSetupResources(this.deps.profile,resources);
+      if(allocation.cpuCount<minimumCpu||allocation.memoryMiB*1048576<minimumMemory||allocation.diskGB*1000000000<customerMacVendorImage.diskBytes)throw Error('The macOS image needs more resources');
+      await this.command(tart,['set',vmId,'--random-mac','--random-serial','--cpu',String(allocation.cpuCount),
+        '--memory',String(allocation.memoryMiB),'--disk-size',String(allocation.diskGB)],record);
       await fs.promises.chmod(path.join(this.vmDirectory(record),'config.json'),0o600);
       const configured=await this.configuration(record);
+      const allocatedDisk=await fs.promises.lstat(path.join(this.vmDirectory(record),'disk.img'));
+      if(configured.value.cpuCount!==allocation.cpuCount||configured.value.memorySize!==allocation.memoryMiB*1048576||!allocatedDisk.isFile()||allocatedDisk.isSymbolicLink()||allocatedDisk.nlink!==1||allocatedDisk.size!==allocation.diskGB*1000000000)throw Error('Native Mac resource allocation did not match');
       if(initial.value.ecid===configured.value.ecid||initial.value.macAddress===configured.value.macAddress)throw Error('Fresh mini computer identity required');
       record.configurationSha256=vendorDigest(configured.bytes); record.state='bootstrapping';
       const publicDirectory=path.join(this.directory(record),'bootstrap');await this.privateDirectory(publicDirectory);

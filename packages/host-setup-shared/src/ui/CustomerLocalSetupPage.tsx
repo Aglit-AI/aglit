@@ -1,3 +1,5 @@
+import { ComputerSetupAdvancedSettings } from './ComputerSetupAdvancedSettings';
+import { parseComputerSetupResources, type ComputerSetupResources } from '../contracts/customer-computer-resources';
 import { CustomerProgressRing } from './CustomerProgressRing';
 import { CustomerVmControls } from './CustomerVmControls';
 import { CustomerVmResourceSettings } from './CustomerVmResourceSettings';
@@ -29,13 +31,16 @@ export function CustomerLocalSetupPage({ embedded = false }: { embedded?: boolea
   const [loadAttempt, setLoadAttempt] = useState(0);
   const [downloadedFactorySelected, setDownloadedFactorySelected] = useState(false);
   const [termsAccepted, setTermsAccepted] = useState(false);
+  const [creationResources, setCreationResources] = useState<ComputerSetupResources | null>(null);
+  const creationAllocation = creationResources ?? state?.resourceOffer?.defaults;
+  const allocationValid = (() => { try { if(creationAllocation) parseComputerSetupResources(creationAllocation,state?.resourceOffer); return true; } catch { return false; } })();
+  const creationInput = (media: 'automatic' | 'downloaded') => ({ accepted: true as const, termsVersion: terms.version, media, ...(creationAllocation ? { resources: creationAllocation } : {}) });
   const terms = state?.platform.os === 'windows' ? computerSetupTerms.windows : computerSetupTerms.mac;
   useEffect(() => setTermsAccepted(false), [state?.platform.os]);
   const live = useRef(true);
   const actionBusy = useRef(false);
   const stopBusy = useRef(false);
   const actionCancelled = useRef(false);
-  const automaticPreparation = useRef(false);
   const automaticActivation = useRef(false);
   useEffect(() => setSelectedStep(embedded ? 1 : null), [state?.vm.state, embedded]);
 
@@ -132,12 +137,6 @@ export function CustomerLocalSetupPage({ embedded = false }: { embedded?: boolea
     }
   }
 
-  useEffect(() => {
-    if (!termsAccepted || embedded || initializing || !bridge || automaticPreparation.current || !state?.platform.supported ||
-        state.platform.os !== 'mac' || state.vm.setupMethod !== 'vendor' || state.vm.state !== 'new') return;
-    automaticPreparation.current = true;
-    void run('Preparing your mini computer…', () => bridge.createVm({accepted:true,termsVersion:terms.version,media:'automatic'}));
-  }, [embedded, initializing, bridge, state, termsAccepted, terms.version]);
 
   const busy = Boolean(pending || stopping || initializing || state?.vm.configuration?.state === 'bootstrapping' ||
     ['starting', 'recovering'].includes(state?.vm.runtime?.state ?? ''));
@@ -200,6 +199,7 @@ export function CustomerLocalSetupPage({ embedded = false }: { embedded?: boolea
           <p className="text-sm leading-6 text-[#475467]">We’ll download Windows from Microsoft and prepare your mini computer. Each one needs a valid Windows license.</p>
         </div>}
         {(state?.vm.state === 'new' || vendorSetup && state?.vm.state === 'setup') && <div className="space-y-3">
+          {state?.resourceOffer && creationAllocation && state.vm.state === 'new' && <ComputerSetupAdvancedSettings offer={state.resourceOffer} value={creationAllocation} disabled={busy} onChange={setCreationResources} />}
           <div className="space-y-4 border-y border-[#e4e7ec] py-5 text-sm text-[#475467]">
             <p className="font-medium text-[#182230]">Software license terms</p>
             <ul className="list-disc space-y-1 pl-5">{terms.documents.map(document => <li key={document.id}>
@@ -211,14 +211,14 @@ export function CustomerLocalSetupPage({ embedded = false }: { embedded?: boolea
               <span>I accept these software license terms for this mini computer.</span></label>
           </div>
           <button className={`${primaryButton} w-full`}
-            disabled={!termsAccepted || !bridge || busy || !state?.platform.supported || (state.platform.os === 'windows' && (state.platform.preparation !== 'ready' || state.engine !== 'ready'))}
-            onClick={() => bridge && void run('Preparing your mini computer…', () => bridge.createVm({ accepted: true, termsVersion: terms.version, media: 'automatic' }))}>
+            disabled={!allocationValid || !termsAccepted || !bridge || busy || !state?.platform.supported || (state.platform.os === 'windows' && (state.platform.preparation !== 'ready' || state.engine !== 'ready'))}
+            onClick={() => bridge && void run('Preparing your mini computer…', () => bridge.createVm(creationInput('automatic')))}>
             {vendorSetup && state?.vm.state === 'setup' ? 'Retry setup' : 'Set up mini computer'}</button>
           {state?.platform.os === 'windows' && <details className="space-y-3 pt-1 text-sm text-[#667085]">
             <summary className="cursor-pointer rounded-sm py-2 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2">Use a Windows download you already have</summary>
             <p>If Microsoft asks you to download in your browser, choose that ISO file here.</p>
             <button className={button} disabled={busy || !bridge} onClick={() => bridge && void run('Opening Microsoft’s Windows download…', () => bridge.openWindowsDownload())}>Open Microsoft download</button>{' '}
-            <button className={button} disabled={busy || !termsAccepted || !bridge || !state.platform.supported || state.engine !== 'ready' || state.platform.preparation !== 'ready'} onClick={() => bridge && void run('Checking your Windows download…', () => bridge.createVm({ accepted: true, termsVersion: terms.version, media: 'downloaded' }))}>Use downloaded Windows</button>
+            <button className={button} disabled={!allocationValid || busy || !termsAccepted || !bridge || !state.platform.supported || state.engine !== 'ready' || state.platform.preparation !== 'ready'} onClick={() => bridge && void run('Checking your Windows download…', () => bridge.createVm(creationInput('downloaded')))}>Use downloaded Windows</button>
           </details>}
         </div>}
 

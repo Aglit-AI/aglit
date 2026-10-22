@@ -1,3 +1,4 @@
+import type { ComputerSetupResourceOffer } from './customer-computer-resources';
 import {customerWindowsConfiguredAgentIdPattern} from './customer-windows-configured-agent';
 /** Native setup contract. These fields never authenticate a backend account. */
 export const customerLocalProviders = ['codex'] as const;
@@ -119,6 +120,7 @@ export function parseCustomerWindowsApplicationBootstrap(value: unknown, sourceC
 }
 export interface CustomerLocalSetupState {
   localSetupAvailable: true;
+  resourceOffer?: ComputerSetupResourceOffer;
   configurationAvailable: boolean;
   /** A historical draft is displayed as Codex recovery choices until explicitly saved. */
   requiresConfigurationSave?: boolean;

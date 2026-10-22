@@ -22,11 +22,15 @@ $folder=Join-Path (Join-Path $r.root 'machines') $owner.installationId
 $disk=Join-Path $folder 'system.vhdx';$image=Join-Path $r.root 'installation.iso'
 function Result($value){[Console]::Write(($value|ConvertTo-Json -Compress -Depth 8))}
 if($r.action -ceq 'create'){
- Closed $r.options 'cpuCount,memoryMiB'
- if($owner.phase -cne 'creating' -or $null -ne $owner.hypervId -or $r.options.cpuCount -lt 2 -or $r.options.cpuCount -gt 8 -or $r.options.memoryMiB -lt 4096 -or $r.options.memoryMiB -gt 16384 -or (Test-Path -LiteralPath $disk)){throw 'New bounded Hyper-V computer required'}
+ Closed $r.options 'cpuCount,diskGB,memoryMiB'
+ $hostCpu=[Environment]::ProcessorCount;$hostMemory=(Get-CimInstance Win32_ComputerSystem).TotalPhysicalMemory
+ foreach($key in @('cpuCount','memoryMiB','diskGB')){if($r.options.$key -isnot [int] -and $r.options.$key -isnot [long]){throw 'Integer native resource allocation required'}}
+ if($r.options.cpuCount -gt [Math]::Max(2,[Math]::Min(64,$hostCpu-1)) -or $r.options.memoryMiB -gt [Math]::Min(131072,[Math]::Floor($hostMemory/1MB)-2048) -or $r.options.diskGB -lt 64 -or $r.options.diskGB -gt 65536){throw 'Available physical host resources required'}
+ if($owner.phase -cne 'creating' -or $null -ne $owner.hypervId -or $r.options.cpuCount -lt 2 -or $r.options.cpuCount -gt 64 -or $r.options.memoryMiB -lt 4096 -or $r.options.memoryMiB -gt 131072 -or (Test-Path -LiteralPath $disk)){throw 'New bounded Hyper-V computer required'}
  if(@(Get-ChildItem -LiteralPath $folder -Force).Count -ne 0 -or @(Get-VM | Where-Object {$_.Name -ceq ('aglit-'+$owner.vmId) -or $_.ConfigurationLocation -ieq $folder -or $_.ConfigurationLocation.StartsWith($folder+'\',[StringComparison]::OrdinalIgnoreCase)}).Count -ne 0){throw 'Interrupted creation contains native resources; preserve for recovery'}
  $switch=@(Get-VMSwitch -Name 'Default Switch');if($switch.Count -ne 1){throw 'Windows Default Switch required'}
- $vm=New-VM -Name ('aglit-'+$owner.vmId) -Generation 2 -MemoryStartupBytes ([int64]$r.options.memoryMiB*1MB) -NewVHDPath $disk -NewVHDSizeBytes 128GB -Path $folder -SwitchName $switch[0].Name
+ $diskBytes=[int64]([Math]::Ceiling([double]$r.options.diskGB*1000000000/1MB)*1MB)
+ $vm=New-VM -Name ('aglit-'+$owner.vmId) -Generation 2 -MemoryStartupBytes ([int64]$r.options.memoryMiB*1MB) -NewVHDPath $disk -NewVHDSizeBytes $diskBytes -Path $folder -SwitchName $switch[0].Name
  $creation=[ordered]@{hypervId=$vm.Id.ToString();name=$vm.Name;installationId=$owner.installationId}
  [IO.File]::WriteAllText((Join-Path $folder 'native-creation.json'),($creation|ConvertTo-Json -Compress))
  Set-VM -VM $vm -AutomaticCheckpointsEnabled $false -AutomaticStartAction Nothing -AutomaticStopAction Save
@@ -40,7 +44,9 @@ if($r.action -ceq 'create'){
  $hardware=$settings[0].BIOSGUID.Trim('{}').ToLowerInvariant()
  if($hardware -cnotmatch $v4){throw 'Actual Hyper-V hardware UUID required'}
  if($hardware -cne $owner.vmId){Rename-VM -VM $vm -NewName ('aglit-'+$hardware)}
- Result @{hypervId=$vm.Id.ToString();vmId=$hardware};exit
+ $actualCpu=Get-VMProcessor -VM $vm;$actualMemory=Get-VMMemory -VM $vm;$actualDisk=Get-VHD -Path $disk
+ if($actualCpu.Count -ne $r.options.cpuCount -or $actualMemory.Startup -ne ([int64]$r.options.memoryMiB*1MB) -or $actualDisk.Size -ne $diskBytes){throw 'Native computer allocation did not match'}
+ Result @{hypervId=$vm.Id.ToString();vmId=$hardware;cpuCount=[int]$actualCpu.Count;memoryMiB=[int]($actualMemory.Startup/1MB);diskGB=[int]$r.options.diskGB};exit
 }
 if($owner.phase -cne 'setup' -or $owner.hypervId -cnotmatch $v4){throw 'Completed native Hyper-V creation required'}
 $vm=Get-VM -Id ([guid]$owner.hypervId)

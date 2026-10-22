@@ -1,3 +1,4 @@
+import type { ComputerSetupResources } from '../../host-setup-shared/src/contracts/customer-computer-resources';
 import path from 'node:path';
 import { acquireCustomerWindowsIso } from './customer-windows-iso';
 import { customerWindowsHostPlatform, type CustomerHostPlatform } from './customer-host-platform';
@@ -204,7 +205,7 @@ export function createCustomerWindowsSetup(deps:CustomerWindowsSetupDependencies
     }),
     openWindowsDownload: async () => { await live(); await deps.openExternal(CUSTOMER_WINDOWS_DOWNLOAD_URL); },
     canResumeCreation:()=>custody.canResumeCreation(),
-    createVm:(media: 'automatic' | 'downloaded' = 'automatic') => exclusive(async signal => {
+    createVm:(media: 'automatic' | 'downloaded' = 'automatic', resources?: ComputerSetupResources) => exclusive(async signal => {
       if (media !== 'automatic' && media !== 'downloaded') throw Error('Unknown Windows installer source');
       if (!customerWindowsProSupported(await live())) throw new Error('Windows 11 Pro is required for mini computer setup');
       const progress=(message:string)=>{if(process.env.NODE_ENV==='development')console.log('Host computer setup: '+message);};
@@ -218,7 +219,7 @@ export function createCustomerWindowsSetup(deps:CustomerWindowsSetupDependencies
         if(saved.state==='setup'){
           if(!await custody.canResumeCreation())throw Error('Existing mini computer preserved');
           await deps.assertConsent('create-mini-computer',saved.vmId);created={vmId:saved.vmId};
-        }else created=await custody.create();
+        }else created=await custody.create(resources);
       }
       finally { downloadingWindows = false; }
       if(!created)return null;

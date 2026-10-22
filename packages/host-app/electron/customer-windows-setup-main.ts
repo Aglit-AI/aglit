@@ -1,3 +1,4 @@
+import { admitComputerSetupResources, readComputerSetupResources } from './customer-computer-resources';
 import {customerMiniComputerLauncher} from './customer-mini-computer-menu';
 import {customerMiniComputerRoot,customerSelectedMiniComputer} from './customer-mini-computers';
 import {parseCustomerHostComputersRequest} from '../../host-setup-shared/src/contracts/customer-host-computers';
@@ -189,7 +190,7 @@ export function mountCustomerWindowsFirstPartySetup(deps: {
   const invokeNative = async (fields: { action: string; input?: unknown }) => {
     const window = assertWindow();
     if (fields.action === 'save') parseCustomerLocalDraft(fields.input);
-    if (fields.action === 'create-vm') parseComputerSetupInput(fields.input, 'windows');
+    if (fields.action === 'create-vm') { const input=parseComputerSetupInput(fields.input, 'windows'); await admitComputerSetupResources(app.getPath('userData'),input.resources); }
     if (fields.action === 'open-setup-terms') { const url = computerSetupTermUrl(fields.input, 'windows'); assertWindow(); await shell.openExternal(url); return { opened: true }; }
     if (fields.action === 'save-resources') parseCustomerVmResources(fields.input, customerVmResourceLimits(os.cpus().length, os.totalmem()));
     if (fields.action === 'read-resources') { const state = await setup.readResources(); assertWindow(); return state; }
@@ -217,7 +218,7 @@ export function mountCustomerWindowsFirstPartySetup(deps: {
       assertWindow();
       assertWindow();
       const visibleValidation = epoch === validationEpoch && validationVmId === state.vm.vmId ? nativeValidation : undefined;
-      return { ...state, localSetupAvailable: true, requiresConfigurationSave: saved?.requiresSave ?? false, detectedAccounts, draft,
+      return { ...state, localSetupAvailable: true, resourceOffer: await readComputerSetupResources(app.getPath('userData')), requiresConfigurationSave: saved?.requiresSave ?? false, detectedAccounts, draft,
         vm: { ...state.vm, ...(visibleValidation ? { nativeValidation: visibleValidation } : {}) } };
       })().finally(()=>{stateReading=undefined;});
       return stateReading;
@@ -263,7 +264,7 @@ export function mountCustomerWindowsFirstPartySetup(deps: {
       if (creatingWithConsent) throw Error('Mini computer setup is already active');
       validationEpoch++; nativeValidation = undefined; validationVmId = undefined;
       creatingWithConsent = {};
-      try { return await setup.createVm(accepted.media); }
+      try { return await setup.createVm(accepted.media,accepted.resources); }
       finally { creatingWithConsent = undefined; }
     }
     if (fields.action === 'open-vm-setup') return setup.openVm();

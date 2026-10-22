@@ -38,6 +38,6 @@ export function windowsProfileAcl(profile:string,created:boolean):boolean{
  try{
   const st=fs.lstatSync(helper.file);
   if(!st.isFile()||st.isSymbolicLink()||st.nlink!==1||fs.realpathSync(helper.file).toLowerCase()!==helper.file.toLowerCase()||hash(fs.readFileSync(helper.file))!==helper.sha256)return false;
-  return execFileSync(helper.file,[profile],{encoding:'utf8',timeout:3000,maxBuffer:1024,windowsHide:true,env:customerWindowsPowerShellEnvironment(),stdio:['ignore','pipe','ignore']}).trim()==='private';
+  return execFileSync(helper.file,[profile],{encoding:'utf8',timeout:10000,maxBuffer:1024,windowsHide:true,env:customerWindowsPowerShellEnvironment(),stdio:['ignore','pipe','ignore']}).trim()==='private';
  }catch{return false;}
 }

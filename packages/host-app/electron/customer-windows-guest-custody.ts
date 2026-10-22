@@ -1,3 +1,4 @@
+import type { ComputerSetupResources } from '../../host-setup-shared/src/contracts/customer-computer-resources';
 import {runCustomerWindowsVerification,ensureCustomerWindowsPrivateDirectory} from './customer-windows-private-custody';
 import { customerVmResourceLimits, parseCustomerVmResources, type CustomerVmResourceState } from '../../host-setup-shared/src/contracts/customer-vm-resources';
 import {customerWindowsDefaultGuestCredential,type CustomerWindowsGuestUser} from './customer-windows-guest-credential-policy';
@@ -385,7 +386,7 @@ export class CustomerWindowsGuestCustody {
       throw new Error('VM state unavailable');
     return state;
   }
-  async create(): Promise<CustomerWindowsGuestRecord | null> {
+  async create(_resources?: ComputerSetupResources): Promise<CustomerWindowsGuestRecord | null> {
     if (this.busy) throw new Error('Mini computer setup is already active');
     this.busy = true;
     try {

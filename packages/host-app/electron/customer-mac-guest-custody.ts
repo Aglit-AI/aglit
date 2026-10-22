@@ -1,3 +1,4 @@
+import type { ComputerSetupResources } from '../../host-setup-shared/src/contracts/customer-computer-resources';
 import {readFactoryHostGuestState,readVendorHostGuestState,readReopenedVendorHostGuestState,factoryEnrollmentDigest,type FactoryHostGuestState} from './customer-mac-host-update-guest';
 import {observeVendorGuestPresence} from './customer-vendor-guest-reopen';
 import {generationHash,generationProcess,generationRead,currentGeneration} from './customer-host-generation-native';
@@ -339,7 +340,7 @@ export class CustomerMacGuestCustody implements NativeCustomerGuestCustody {
       }
     }
   }
-  async create(): Promise<{ vmId: string; restoreId: string }> {
+  async create(resources?: ComputerSetupResources): Promise<{ vmId: string; restoreId: string }> {
     await this.owner();
     if (await this.deps.storage.get<unknown>('customer-native-guest-enrollments', 'current'))
       throw new Error('Your existing account-bound VM has been preserved; continue its original setup before creating another mini computer');
@@ -352,8 +353,9 @@ export class CustomerMacGuestCustody implements NativeCustomerGuestCustody {
       await this.verifyPublisher(true);
       if(this.vendor){
         if(await this.factory.current())throw new Error('Your existing mini computer is preserved; continue its original setup');
-        const created=await this.vendor.create();await this.ensureVendorEnrollment();return created;
+        const created=await this.vendor.create(resources);await this.ensureVendorEnrollment();return created;
       }
+      if(resources)throw Error('Advanced creation settings require the current macOS installer');
       const created = await this.factory.create();
       if (!await this.ensureFactoryEnrollment()) throw new Error('Original factory desktop requires native runtime handoff');
       return created;

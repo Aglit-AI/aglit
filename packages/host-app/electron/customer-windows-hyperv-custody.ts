@@ -1,3 +1,5 @@
+import { admitComputerSetupResources } from './customer-computer-resources';
+import type { ComputerSetupResources } from '../../host-setup-shared/src/contracts/customer-computer-resources';
 import {windowsBootRepairIso} from './customer-windows-boot-media';
 import completeGuestBootScript from '../../../scripts/vm/windows/complete-new-windows-guest-boot.ps1';
 import {customerWindowsGuestUiProgram} from './customer-windows-guest-ui-program';
@@ -82,7 +84,7 @@ export class CustomerWindowsHyperVCustody {
   signal?.throwIfAborted();return result;
  }
  async canResumeCreation(){const record=await this.record();if(!record)return false;if(record.phase==='setup')return true;if(record.phase!=='creating'||record.hypervId!==null)return false;const folder=path.win32.join(this.root,'machines',record.installationId);await ensureCustomerWindowsPrivateDirectory(folder);return (await fs.promises.readdir(folder)).length===0;}
- async create():Promise<CustomerWindowsGuestRecord|null>{
+ async create(resources?: ComputerSetupResources):Promise<CustomerWindowsGuestRecord|null>{
   if(this.busy)throw Error('Mini computer setup is already active');this.busy=true;
   try{
    const facts=await this.native();const existing=await this.record();
@@ -105,7 +107,9 @@ export class CustomerWindowsHyperVCustody {
    const machine=path.win32.join(this.root,'machines',record.installationId);
    await ensureCustomerWindowsPrivateDirectory(machine,!existing);
    if((await fs.promises.readdir(machine)).length!==0)throw Error('Interrupted native creation needs recovery; existing files preserved');
-   const created=JSON.parse(await this.execute('create',record,{cpuCount:Math.min(4,os.cpus().length),memoryMiB:os.freemem()>=12*1024**3?8192:4096},120000));
+   const allocation=await admitComputerSetupResources(this.deps.profile,resources);
+   const created=JSON.parse(await this.execute('create',record,allocation,120000));
+   if(created.cpuCount!==allocation.cpuCount||created.memoryMiB!==allocation.memoryMiB||created.diskGB!==allocation.diskGB)throw Error('Native VM resource allocation changed');
    if(!uuid.test(created.hypervId)||!uuid.test(created.vmId))throw Error('Actual Hyper-V creation identity required');
    record.hypervId=created.hypervId;record.vmId=created.vmId;record.phase='setup';await this.write(record);
    return Object.freeze({...record});

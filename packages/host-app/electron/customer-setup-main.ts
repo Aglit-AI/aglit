@@ -1,3 +1,4 @@
+import { admitComputerSetupResources, readComputerSetupResources } from './customer-computer-resources';
 import { customerProfilePlatformAdapter } from './customer-profile-platform-adapter';
 import { customerVmResourceLimits, parseCustomerVmResources } from '../../host-setup-shared/src/contracts/customer-vm-resources';
 import type { CustomerNativeVmControls } from './customer-host-vm-control';
@@ -243,7 +244,7 @@ export function mountCustomerSetup(deps: {
         ...(bootstrapPhase && deps.status().state === 'starting' ? { phase: bootstrapPhase } : {}),
         ...(current.vmId && nativeGuidance.has(current.vmId) ? { guidedSteps: nativeGuidance.get(current.vmId) } : {}),
         ...(validation?.status ? { nativeValidation: validation.status } : {}) };
-      return { localSetupAvailable: true, configurationAvailable: true, requiresConfigurationSave: saved?.requiresSave ?? false,
+      return { localSetupAvailable: true, configurationAvailable: true, ...(vm.setupMethod==='vendor'?{resourceOffer: await readComputerSetupResources(app.getPath('userData'))}:{}), requiresConfigurationSave: saved?.requiresSave ?? false,
         detectedAccounts, draft, vm, platform };
     }
     if (fields.action === 'detect-accounts') {
@@ -322,9 +323,9 @@ export function mountCustomerSetup(deps: {
       const platform = await inspectCustomerHostPlatform();
       if (!platform.supported || platform.os !== 'mac') throw new Error('Mini computer setup is unavailable on this system');
       await assertOwner();
-      recordComputerSetupTerms(app.getPath('userData'), fields.input, 'mac', assertRuntime);
+      const accepted=recordComputerSetupTerms(app.getPath('userData'), fields.input, 'mac', assertRuntime);
       vmOperationPending = true;
-      try { const result = await custody.create(); await assertOwner(); return result; }
+      try { const result = await custody.create(accepted.resources); await assertOwner(); return result; }
       finally { vmOperationPending = false; }
     }
     if (fields.action === 'vm-instructions') return custody.setupInstructions();
@@ -434,7 +435,7 @@ export function mountCustomerSetup(deps: {
         (!['save', 'save-resources', 'enroll-vm', 'connect-provider', 'create-vm', 'open-setup-terms'].includes(fields.action as string) && fields.input !== undefined))
       throw new Error('Invalid customer setup request');
     if (fields.action === 'save') parseCustomerLocalDraft(fields.input);
-    if (fields.action === 'create-vm') parseComputerSetupInput(fields.input, 'mac');
+    if (fields.action === 'create-vm') { const input=parseComputerSetupInput(fields.input, 'mac'); await admitComputerSetupResources(app.getPath('userData'),input.resources); }
     if (fields.action === 'open-setup-terms') { const url = computerSetupTermUrl(fields.input, 'mac'); assertRuntime(); await shell.openExternal(url); return { opened: true }; }
     if (fields.action === 'connect-provider' && (!fields.input || typeof fields.input !== 'object' || Array.isArray(fields.input) ||
         Object.keys(fields.input).sort().join(',') !== customerLocalProviderConnectionSchema.required.join(',') ||
