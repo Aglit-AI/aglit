@@ -6,6 +6,7 @@ import path from 'path';
 
 import { BaseRouter } from '../../utils/base-router';
 import { PathManager } from '../../utils/path-manager';
+import { resolveLocalSdkUnixEndpoint } from './local-sdk-endpoint';
 export { publishLocalSdkConfigForGeneration } from './local-sdk-generation-config';
 
 type IpcTransport = 'pipe' | 'unix' | 'xpc';
@@ -116,7 +117,7 @@ const resolveEndpoint = (
   if (process.platform === 'win32') {
     return { transport: 'pipe', endpoint: resolvePipeName(`${ipcDir}-${endpointName}`) };
   }
-  return { transport: 'unix', endpoint: path.join(ipcDir, `${endpointName}.sock`) };
+  return { transport: 'unix', endpoint: resolveLocalSdkUnixEndpoint(ipcDir, endpointName) };
 };
 
 const resolveConflictRecoveryEndpoint = (
@@ -131,7 +132,7 @@ const resolveConflictRecoveryEndpoint = (
       .slice(0, 16);
     return { transport: 'pipe', endpoint: `\\\\.\\pipe\\aglit-ai-sdk-${hash}` };
   }
-  return { transport: 'unix', endpoint: path.join(ipcDir, `sdk-${suffix}.sock`) };
+  return { transport: 'unix', endpoint: resolveLocalSdkUnixEndpoint(ipcDir, `sdk-${suffix}`) };
 };
 
 const shouldRotateTokenOnStart = (): boolean => {

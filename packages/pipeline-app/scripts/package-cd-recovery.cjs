@@ -21,6 +21,28 @@ const recoveryStatus = (request, status, reason, completedAt) => parsePackageCdR
   ...(reason ? { reason } : {}), ...(completedAt ? { completedAt } : {}),
 });
 
+/** Read committed history without creating a journal, taking a queue lease or
+ * attaching an earlier retry to the current release occurrence. */
+function readRecordedRecovery(stateDirectory, targetId) {
+  const canonical = value => process.platform === 'win32' ? value.toLowerCase() : value;
+  const directory = fs.lstatSync(stateDirectory);
+  if (!directory.isDirectory() || directory.isSymbolicLink() || canonical(fs.realpathSync(stateDirectory)) !== canonical(path.resolve(stateDirectory)) ||
+      process.platform !== 'win32' && (directory.uid !== process.getuid() || directory.mode & 0o077)) throw Error('Private recovery state required');
+  const file = path.join(stateDirectory, 'recovery.sqlite');
+  let info;
+  try { info = fs.lstatSync(file); } catch (error) { if (error.code === 'ENOENT') return undefined; throw error; }
+  if (!info.isFile() || info.isSymbolicLink() || info.nlink !== 1 || canonical(fs.realpathSync(file)) !== canonical(file) ||
+      process.platform !== 'win32' && (info.uid !== process.getuid() || info.mode & 0o077)) throw Error('Private recovery journal required');
+  const database = new DatabaseSync(file, {readOnly:true});
+  try {
+    const record = database.prepare('SELECT * FROM requests WHERE target_id = ? ORDER BY rowid DESC LIMIT 1').get(targetId);
+    if (!record) return undefined;
+    const request = storedRequest(record);
+    if (!request || request.targetId !== targetId || request.requestId !== record.request_id) throw Error('Original recovery record differs');
+    return recoveryStatus(request, record.status, record.reason, record.completed_at);
+  } finally { database.close(); }
+}
+
 /** Called only by the existing native runner while it holds its queue lock.
  * This separate database commits before release admission: the runner's lock
  * database intentionally keeps an uncommitted exclusive transaction open. */
@@ -166,4 +188,4 @@ async function consumeRecovery({ request, target, state, signature, sourceCommit
   return { retried: true, hold: failure === 'interrupted', failed: outcome === 'blocked' && failure !== 'source-changed' };
 }
 
-module.exports = { createRecoveryJournal, reconcileRecovery, consumeRecovery, storedRequest };
+module.exports = { createRecoveryJournal, readRecordedRecovery, reconcileRecovery, consumeRecovery, storedRequest };

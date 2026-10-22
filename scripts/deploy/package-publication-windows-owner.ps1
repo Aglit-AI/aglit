@@ -45,7 +45,11 @@ public sealed class AglitPublicationJob : IDisposable {
   $start.RedirectStandardInput=$true;$start.RedirectStandardOutput=$true;$start.RedirectStandardError=$true
   $child=New-Object Diagnostics.Process;$child.StartInfo=$start;$job=New-Object AglitPublicationJob
   if(!$child.Start()){throw 'start'};$started=$true;$job.Assign($child);$assigned=$true
-  $birth=$child.StartTime.ToUniversalTime().ToString('o');$childId=$child.Id
+  # Match the CIM creation-time observer used by publication ancestry checks.
+  # Process.StartTime retains 100ns ticks that CIM cannot represent.
+  $childNative=Get-CimInstance Win32_Process -Filter ('ProcessId='+$child.Id)
+  if(!$childNative-or$childNative.ParentProcessId-ne$PID-or$childNative.ExecutablePath-ine$r.node){throw 'child'}
+  $birth=$childNative.CreationDate.ToUniversalTime().ToString('o');$childId=$child.Id
   $out=[AglitPublicationJob]::Drain($child.StandardOutput.BaseStream);$err=[AglitPublicationJob]::Drain($child.StandardError.BaseStream)
   $intent=@{kind='aglit-native-package-publication-child-v1';ownerPid=$r.ownerPid;nativeOwnerPid=$PID;nativeOwnerBirth=$self.CreationDate.ToUniversalTime().ToString('o');writerPid=$childId;writerBirth=$birth;platform='win32';group=$null}
   $intentBytes=[Text.UTF8Encoding]::new($false).GetBytes(($intent|ConvertTo-Json -Compress)+"`n")

@@ -33,6 +33,8 @@ function createControllerParentRetention(){
 }
 function controllerParentRetainsGeneration(pid){
  let identity;try{identity=nativeProcessIdentity(pid);}catch{return true;}
+ // Missing native birth is unknown custody, not a hashable record identity.
+ if(typeof identity.birth!=='string'||!identity.birth)return true;
  const file=filename(identity);
  let value;try{value=read(file);}catch(error){if(error.code==='ENOENT')return false;return true;}
  if(value.version!==1||value.parent?.pid!==identity.pid||value.parent?.birth!==identity.birth)return true;

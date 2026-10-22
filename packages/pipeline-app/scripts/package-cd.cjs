@@ -13,7 +13,7 @@ const { nativePackageManager } = require('../../../scripts/deploy/native-package
 const storage = require('./package-cd-storage.cjs');
 const {executionRecorder}=require('./package-cd-executions.cjs');
 const {pipelineRunKey,pipelineRunIndexKey,pipelineCurrentKey,pipelineLogKey,parsePipelineRunIndex,parsePipelineCurrent}=require('../src/package-cd-report.cjs');
-const { createRecoveryJournal, reconcileRecovery, consumeRecovery, storedRequest } = require('./package-cd-recovery.cjs');
+const { createRecoveryJournal, readRecordedRecovery, reconcileRecovery, consumeRecovery, storedRequest } = require('./package-cd-recovery.cjs');
 const freshBuild = require('./package-cd-build-current.cjs');
 const { retryAdmission } = require('./package-cd-retry-admission.cjs');
 const {automaticRetryDecision}=require('./package-cd-automatic-retry.cjs');
@@ -252,6 +252,7 @@ async function writeReport(config) {
   try {
     const mobileReaderReady=deployedReaderIncludes(config,'74fb272023a5ae725dc2b93a8664474c7bdab38b');
     const mobileCandidateReaderReady=deployedReaderIncludes(config,'63b15a29d39f19c0d88d247f8fda3543ce72c804');
+    const recordedRecoveryReaderReady=deployedReaderIncludes(config,'ff76c1c7f6d925e5c4c1bb678808a5a0749ebb72');
     const mobileStores=await storeObservations(config,deployedReaderIncludes(config,'3078e71a437607bb3e1e29c74316ba0ad58b8629'));
     const targets = await Promise.all(config.targets.filter(target => !target.platform || target.platform === process.platform).map(async target => {
       let current = targetContext(config,target), file = current.stateFile;
@@ -278,6 +279,10 @@ async function writeReport(config) {
       // Capability belongs to this runner version, not an in-flight intent read.
       value.recoverySupported = true; value.recoveryVersion = 2;
       if (state.recovery !== undefined) value.recovery = state.recovery;
+      if (recordedRecoveryReaderReady) {
+        try { const recorded=readRecordedRecovery(config.stateDirectory,target.id); if(recorded)value.recordedRecovery=recorded; }
+        catch { console.error('Package retry history unavailable; original retry guards remain in force.'); }
+      }
       if(mobileReaderReady) {
         const capability=reportingMobileReleaseCapability(current.target,state.sha,state);
         if(capability)value.mobileRelease={...capability,...(candidate?.sourceCommit===state.sha?{candidate}:{})};

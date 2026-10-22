@@ -1,5 +1,6 @@
 import path from 'node:path';
 import os from 'node:os';
+import { PathManager } from '../../utils/path-manager';
 import type { createDevicePipelineService } from '@aglit-ai/pipeline-app/device-service';
 import { createLegacyPipelineCustody, isOriginalRepository, originalControllerSourceDirectory, requiresPrivateSourceParent } from '@aglit-ai/pipeline-app/legacy-custody';
 import { getLocalSessionDeviceId } from '../chat/session-config-utils';
@@ -194,6 +195,7 @@ export function getDevicePipelineRuntime(): Service {
   const onError = () => console.warn('[Pipelines] Durable controller is waiting; existing work is preserved.');
   controller = createControllerSupervisor({
     stateRoot,
+    workerExecPath: PathManager.getNodeExecutablePath(),
     selectionFile: path.join(stateRoot, 'controller-selection.json'),
     holdGenerationFiles: holdControllerGenerationFiles,
     onError,

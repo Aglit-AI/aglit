@@ -106,3 +106,22 @@ stale or unrelated proofs grant no exemption; unknown operation custody still
 fails closed. The eight-active-operation, 16 GiB, disk-reserve and per-asset caps
 are unchanged. No completion, `cleaned` state, publication input or release
 authority is created, and original publication/owner/retirement guards remain.
+
+A separate frozen policy admits the sealed Windows Desktop failure from source
+`2db2e7998be2055040c9897169f465597605d232`. It requires that source's exact
+fifteen tooling leaves, original owner-module digest, five sealed output tuples
+and the single failed owner command row. The original owner must be natively
+closed. This source requires its original live stage owner for continuation;
+the later export-order correction does not authorize resuming an old stage.
+
+The retained workspace must contain only `artifacts` and the exact private
+`publication-input.json`. Any verification, authority, writer or continuation
+file rejects this class. The input's closed receipt must derive both sealed
+metadata files and match all three original asset tuples. The read-only inspector
+retains and rechecks its input, all original/copy assets and both metadata files
+through native observation or append. Its distinct count-only proof additionally
+binds the publication-input hash and native identities/hashes of those metadata
+files. It neither asserts the failed child's historical closure nor treats the
+retained receipt as publication or installation authority. All earlier caps,
+charged bytes, preservation requirements and false reference/remote/authority
+claims remain unchanged; the original C87 preseal class is unchanged.
