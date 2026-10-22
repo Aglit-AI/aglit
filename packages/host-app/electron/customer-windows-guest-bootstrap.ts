@@ -237,7 +237,10 @@ foreach($name in @('kind','installationId','hostBinding','vmId','guestSid','gues
 # Only this exact new guest gets startup composition; no host policies or Screen Sharing.
 $legacyLauncher=Join-Path $parent 'start-local-guest.cmd'
 $previousLauncher=Join-Path $parent 'start-local-guest-v2.cmd'
-$launcher=Join-Path $parent 'start-local-guest-v3.cmd'
+$diagnosticLauncher=Join-Path $parent 'start-local-guest-v3.cmd'
+$captureLauncher=Join-Path $parent 'start-local-guest-v4.cmd'
+$composedLauncher=Join-Path $parent 'start-local-guest-v5.cmd'
+$launcher=Join-Path $parent 'start-local-guest-v6.cmd'
 # The separately admitted Desktop baseline may require the explicit supervisor entry.
 $legacyLines=@('@echo off','set "AGLIT_LOCAL_GUEST=1"','set "AGLIT_USER_DATA_PATH='+$profile+'"','set "AGLIT_ELECTRON_USER_DATA_PATH='+$profile+'"','set "AGLIT_SDK_IPC_DIR='+$profile+'\ipc"','set "AGLIT_SDK_IPC_CONFIG_PATH='+$profile+'\ipc\sdk-ipc.json"','set "AGLIT_API_SDK_IPC_CONFIG_PATH='+$profile+'\ipc\sdk-ipc.json"','start "" "'+$exe+'" --aglit-runtime-supervisor')
 $lines=@('@echo off','set "AGLIT_LOCAL_GUEST=1"',('set "AGLIT_USER_DATA_PATH='+$profile+'"'),('set "AGLIT_ELECTRON_USER_DATA_PATH='+$profile+'"'),('set "AGLIT_SDK_IPC_DIR='+$profile+'\ipc"'),('set "AGLIT_SDK_IPC_CONFIG_PATH='+$profile+'\ipc\sdk-ipc.json"'),('set "AGLIT_API_SDK_IPC_CONFIG_PATH='+$profile+'\ipc\sdk-ipc.json"'),('start "" "'+$exe+'" --aglit-runtime-supervisor'))
@@ -245,6 +248,19 @@ $previousLines=$lines
 # Match managed Windows startup: invoke Electron directly so its real process
 # lifetime and native errors stay attached to the scheduled task's log handles.
 $lines=@($previousLines|Select-Object -SkipLast 1)+@('set "ELECTRON_ENABLE_LOGGING=1"','set "ELECTRON_ENABLE_STACK_DUMPING=1"','set "AGLIT_DISABLE_BACKGROUND_THROTTLING=1"',('"'+$exe+'" --aglit-runtime-supervisor --enable-logging'))
+$diagnosticLines=$lines
+# Hyper-V's basic display has no reliable DXGI duplication surface. Chromium's
+# supported DirectXCapturer feature switch selects its built-in GDI capturer.
+$lines=@($diagnosticLines|Select-Object -SkipLast 1)+@('"'+$exe+'" --aglit-runtime-supervisor --enable-logging --disable-features=DirectXCapturer')
+$captureLines=$lines
+# Pass the complete background/capture switch set together. The environment
+# escape hatch otherwise replaces Chromium's existing disabled-feature list.
+$lines=@($diagnosticLines|Select-Object -SkipLast 1|Where-Object {$_ -cne 'set "AGLIT_DISABLE_BACKGROUND_THROTTLING=1"'})+@('set "AGLIT_DISABLE_BACKGROUND_THROTTLING="','"'+$exe+'" --aglit-runtime-supervisor --enable-logging --disable-renderer-backgrounding --disable-backgrounding-occluded-windows --disable-features=CalculateNativeWinOcclusion,DirectXCapturer')
+$composedLines=$lines
+$lines=@($diagnosticLines|Select-Object -SkipLast 1|Where-Object {$_ -cne 'set "AGLIT_DISABLE_BACKGROUND_THROTTLING=1"'})+@('set "AGLIT_DISABLE_BACKGROUND_THROTTLING="',('"'+$exe+'" --aglit-runtime-supervisor --enable-logging --disable-renderer-backgrounding --disable-backgrounding-occluded-windows --disable-features=CalculateNativeWinOcclusion,DirectXCapturer'))
+if(Test-Path -LiteralPath $composedLauncher){[AglitPrivateGuestFile]::Verify($composedLauncher,$sid.Value,$false);if(((Get-Content -LiteralPath $composedLauncher)-join '\n') -cne ($composedLines-join '\n')){throw 'Original composed launcher preserved'}}
+if(Test-Path -LiteralPath $captureLauncher){[AglitPrivateGuestFile]::Verify($captureLauncher,$sid.Value,$false);if(((Get-Content -LiteralPath $captureLauncher)-join '\n') -cne ($captureLines-join '\n')){throw 'Original capture launcher preserved'}}
+if(Test-Path -LiteralPath $diagnosticLauncher){[AglitPrivateGuestFile]::Verify($diagnosticLauncher,$sid.Value,$false);if(((Get-Content -LiteralPath $diagnosticLauncher)-join '\n') -cne ($diagnosticLines-join '\n')){throw 'Original diagnostic launcher preserved'}}
 if(Test-Path -LiteralPath $previousLauncher){[AglitPrivateGuestFile]::Verify($previousLauncher,$sid.Value,$false);if(((Get-Content -LiteralPath $previousLauncher)-join '\n') -cne ($previousLines-join '\n')){throw 'Original previous launcher preserved'}}
 if(Test-Path -LiteralPath $legacyLauncher){
  $legacy=Get-Item -LiteralPath $legacyLauncher -Force
@@ -265,8 +281,8 @@ if(Test-Path -LiteralPath $link){
  $linkItem=Get-Item -LiteralPath $link -Force
  if($linkItem.PSIsContainer -or ($linkItem.Attributes -band [IO.FileAttributes]::ReparsePoint)){throw 'Original startup shortcut preserved'}
  $shell=New-Object -ComObject WScript.Shell;$priorShortcut=$shell.CreateShortcut($link)
- if($priorShortcut.TargetPath -ine (Join-Path $env:SystemRoot 'System32\cmd.exe') -or $priorShortcut.WorkingDirectory -ine $parent -or $priorShortcut.Arguments -cnotin @(('/d /c "'+$legacyLauncher+'"'),('/d /c "'+$previousLauncher+'"'),('/d /c "'+$launcher+'"'))){throw 'Original startup shortcut preserved'}
- if($priorShortcut.Arguments -cne ('/d /c "'+$launcher+'"')){Move-Item -LiteralPath $link -Destination ($link+'.pre-v3-'+[guid]::NewGuid().ToString()) -ErrorAction Stop}
+ if($priorShortcut.TargetPath -ine (Join-Path $env:SystemRoot 'System32\cmd.exe') -or $priorShortcut.WorkingDirectory -ine $parent -or $priorShortcut.Arguments -cnotin @(('/d /c "'+$legacyLauncher+'"'),('/d /c "'+$previousLauncher+'"'),('/d /c "'+$diagnosticLauncher+'"'),('/d /c "'+$captureLauncher+'"'),('/d /c "'+$composedLauncher+'"'),('/d /c "'+$launcher+'"'))){throw 'Original startup shortcut preserved'}
+ if($priorShortcut.Arguments -cne ('/d /c "'+$launcher+'"')){Move-Item -LiteralPath $link -Destination ($link+'.pre-v6-'+[guid]::NewGuid().ToString()) -ErrorAction Stop}
 }
 if(!(Test-Path -LiteralPath $link)){
  $shell=New-Object -ComObject WScript.Shell;$shortcut=$shell.CreateShortcut($link);$shortcut.TargetPath=Join-Path $env:SystemRoot 'System32\cmd.exe';$shortcut.Arguments='/d /c "'+$launcher+'"';$shortcut.WorkingDirectory=$parent;$shortcut.Save()
@@ -285,10 +301,13 @@ if($existing.Count -eq 0){
  $legacyArgument='/d /c "'+$legacyLauncher+'"'
  $legacyDiagnosticArgument='/d /c ""'+$legacyLauncher+'" 1>>"'+$startupLog+'" 2>&1"'
  $previousArgument='/d /c ""'+$previousLauncher+'" 1>>"'+$startupLog+'" 2>&1"'
+ $diagnosticArgument='/d /c ""'+$diagnosticLauncher+'" 1>>"'+$startupLog+'" 2>&1"'
+ $captureArgument='/d /c ""'+$captureLauncher+'" 1>>"'+$startupLog+'" 2>&1"'
+ $composedArgument='/d /c ""'+$composedLauncher+'" 1>>"'+$startupLog+'" 2>&1"'
  $argument='/d /c ""'+$launcher+'" 1>>"'+$startupLog+'" 2>&1"'
  $task=Get-ScheduledTask -TaskName $taskName -ErrorAction SilentlyContinue
  if($task){
-  if(!(OwnsGuestInteractiveTask $task) -or $task.Principal.LogonType -ne 'Interactive' -or $task.Principal.RunLevel -ne 'Limited' -or @($task.Actions).Count -ne 1 -or $task.Actions[0].Execute -ne (Join-Path $env:SystemRoot 'System32\cmd.exe') -or $task.Actions[0].Arguments -cnotin @($argument,$previousArgument,$legacyArgument,$legacyDiagnosticArgument) -or $task.Actions[0].WorkingDirectory -cne $parent){throw 'Existing desktop task preserved'}
+  if(!(OwnsGuestInteractiveTask $task) -or $task.Principal.LogonType -ne 'Interactive' -or $task.Principal.RunLevel -ne 'Limited' -or @($task.Actions).Count -ne 1 -or $task.Actions[0].Execute -ne (Join-Path $env:SystemRoot 'System32\cmd.exe') -or $task.Actions[0].Arguments -cnotin @($argument,$composedArgument,$captureArgument,$diagnosticArgument,$previousArgument,$legacyArgument,$legacyDiagnosticArgument) -or $task.Actions[0].WorkingDirectory -cne $parent){throw 'Existing desktop task preserved'}
   if($task.Actions[0].Arguments -cne $argument){$action=New-ScheduledTaskAction -Execute (Join-Path $env:SystemRoot 'System32\cmd.exe') -Argument $argument -WorkingDirectory $parent;Set-ScheduledTask -TaskName $taskName -Action $action|Out-Null}
  }else{
   $action=New-ScheduledTaskAction -Execute (Join-Path $env:SystemRoot 'System32\cmd.exe') -Argument $argument -WorkingDirectory $parent

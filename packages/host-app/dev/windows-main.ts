@@ -2,6 +2,7 @@ import {createCustomerWindowsRecordStorage} from '../electron/customer-windows-r
 import {CUSTOMER_HOST_WINDOW_CSS,customerHostWindowOptions} from '../electron/customer-host-window';
 import {mountWindowsDevelopmentConsole} from './windows-console-ui';
 import {developmentWindowsApplication} from './windows-local-application';
+import {retireWindowsDevelopmentPackaging} from './windows-packaging-retirement';
 import { app, BrowserWindow, dialog, Menu, safeStorage } from 'electron';
 import { randomUUID } from 'node:crypto';
 import { backgroundDevelopment, boundBackgroundDevelopment, inspectDevelopmentPlatformAdapter } from './background';
@@ -31,12 +32,16 @@ async function start() {
   if(!app.isPackaged&&process.argv.includes('--diagnose-startup-admission')&&process.argv.includes('--background')){app.exit(0);return;}
   const assertOwner = () => { if (!isCustomerHostRuntime()) throw Error('Original Windows development owner required'); };
   const commandFile=path.join(selected.profile,'development-command.json');
-  let command:'inspect-runtime'|'restart-host'|undefined;
+  let command:'inspect-runtime'|'restart-host'|'retire-development-packaging'|undefined;
+  let retirement:{sourceCommit:string;artifact:string;apply:boolean}|undefined;
   if(backgroundDevelopment&&fs.existsSync(commandFile)){
     const st=fs.lstatSync(commandFile);
-    if(!st.isFile()||st.isSymbolicLink()||st.nlink!==1||st.size>128||fs.realpathSync(commandFile).toLowerCase()!==commandFile.toLowerCase())throw Error('Original development command required');
+    if(!st.isFile()||st.isSymbolicLink()||st.nlink!==1||st.size>256||fs.realpathSync(commandFile).toLowerCase()!==commandFile.toLowerCase())throw Error('Original development command required');
     const value=JSON.parse(fs.readFileSync(commandFile,'utf8'));
-    if(!value||Object.keys(value).join(',')!=='action'||!['inspect-runtime','restart-host'].includes(value.action))throw Error('Closed development command required');
+    if(value?.action==='retire-development-packaging'){
+      if(Object.keys(value).sort().join(',')!=='action,apply,artifact,sourceCommit'||typeof value.apply!=='boolean'||typeof value.sourceCommit!=='string'||!/^[a-f0-9]{40}$/.test(value.sourceCommit)||typeof value.artifact!=='string'||!/^guest-native-(custody|verifier)-[0-9]{13}$/.test(value.artifact))throw Error('Closed development package retirement required');
+      retirement={sourceCommit:value.sourceCommit,artifact:value.artifact,apply:value.apply};
+    }else if(!value||Object.keys(value).join(',')!=='action'||!['inspect-runtime','restart-host'].includes(value.action))throw Error('Closed development command required');
     command=value.action;fs.unlinkSync(commandFile);
   }
   let acquired=app.requestSingleInstanceLock();
@@ -48,7 +53,12 @@ async function start() {
   }
   if(!acquired){
     fs.writeFileSync(path.join(selected.profile,'development-instance-held-'+Date.now()+'.json'),JSON.stringify({kind:'host-development-instance-held-v1',pid:process.pid}),{flag:'wx',mode:0o600});
-    if(command==='inspect-runtime'){
+    if(command==='retire-development-packaging'&&retirement){
+      await app.whenReady();
+      let result:object;
+      try{result=retireWindowsDevelopmentPackaging(retirement,assertOwner);}catch(error){result={kind:'aglit-development-package-retirement-v1',unavailable:true,reason:error instanceof Error?error.message.slice(0,512):'native-retirement-unavailable'};}
+      fs.writeFileSync(path.join(selected.profile,'development-package-retirement-'+Date.now()+'.json'),JSON.stringify(result),{flag:'wx',mode:0o600});
+    }else if(command==='inspect-runtime'){
       await app.whenReady();
       const inspection=createCustomerWindowsSetup({profile:selected.profile,protectedStorage:createCustomerWindowsRecordStorage({profile:selected.profile,assertRuntime:assertOwner,encryption:safeStorage}),
         developmentApplication:developmentWindowsApplication(assertOwner),assertRuntime:assertOwner,

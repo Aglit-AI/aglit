@@ -10,8 +10,9 @@ $ErrorActionPreference='Stop'
 [Console]::InputEncoding=[Text.UTF8Encoding]::new($false,$true);[Console]::OutputEncoding=[Text.UTF8Encoding]::new($false)
 $script:hardware=$null
 function ProvePrivatePath($r){
-if(!$r -or (@($r.PSObject.Properties.Name|Sort-Object)-join ',') -cne 'action,created,directory,file,owner,profile' -or $r.action -cnotin @('prove','home') -or $r.created -isnot [bool] -or $r.directory -isnot [bool]){throw 'Closed native private path proof required'}
+if(!$r -or (@($r.PSObject.Properties.Name|Sort-Object)-join ',') -cne 'action,created,directory,file,owner,profile' -or $r.action -cnotin @('prove','home','sqlite') -or $r.created -isnot [bool] -or $r.directory -isnot [bool]){throw 'Closed native private path proof required'}
 if($r.action -ceq 'home' -and ($r.file -cne $r.profile -or !$r.directory -or $r.created)){throw 'Fixed native user home proof required'}
+if($r.action -ceq 'sqlite' -and ($r.directory -or $r.created -or [IO.Path]::GetDirectoryName($r.file) -ine $r.profile -or [IO.Path]::GetFileName($r.file) -cnotin @('storage-v2.sqlite','storage-v2.sqlite-wal','storage-v2.sqlite-shm'))){throw 'Fixed native SQLite file required'}
 $sid=[Security.Principal.WindowsIdentity]::GetCurrent().User
 if(!$script:hardware){$computer=Get-CimInstance Win32_ComputerSystem -OperationTimeoutSec 3;if($computer.Model -cne 'VirtualBox' -and !($computer.Model -ceq 'Virtual Machine' -and $computer.Manufacturer -ceq 'Microsoft Corporation')){throw 'Native Windows guest required'};$script:hardware=(Get-CimInstance Win32_ComputerSystemProduct -OperationTimeoutSec 3).UUID.ToLowerInvariant()}
 if($script:hardware -cne $r.owner.guestHardwareId -or $sid.Value -cne $r.owner.guestSid){throw 'Native Windows guest required'}
@@ -28,7 +29,7 @@ if($r.created){
  Set-Acl -LiteralPath $r.file -AclObject $acl
 }
 $acl=Get-Acl -LiteralPath $r.file
-if($acl.GetOwner([Security.Principal.SecurityIdentifier]).Value -ne $sid.Value -or !$acl.AreAccessRulesProtected){throw 'Private native guest path required'}
+if($acl.GetOwner([Security.Principal.SecurityIdentifier]).Value -ne $sid.Value -or (!$acl.AreAccessRulesProtected -and $r.action -cne 'sqlite')){throw 'Private native guest path required'}
 foreach($rule in $acl.GetAccessRules($true,$true,[Security.Principal.SecurityIdentifier])){if($rule.AccessControlType -ne 'Allow' -or $rule.IdentityReference.Value -notin @($sid.Value,'S-1-5-18')){throw 'Private native guest path required'}}
 if($r.action -ceq 'home'){return [Environment]::GetFolderPath('UserProfile')}
 return 'private'
@@ -48,13 +49,17 @@ export class CustomerWindowsInferenceCustody {
   const current=readCustomerWindowsGuestLocalOwner();
   if(!current||JSON.stringify(current)!==JSON.stringify(this.owner))throw new Error('Original Windows guest model owner required');
  }
- prove(file:string,directory:boolean,created=false):void{
+ prove(file:string,directory:boolean,created=false,database=false):void{
   this.assertOwner();
+  if(database&&(directory||created||path.win32.dirname(file).toLowerCase()!==this.profile.toLowerCase()||!['storage-v2.sqlite','storage-v2.sqlite-wal','storage-v2.sqlite-shm'].includes(path.win32.basename(file))))throw Error('Fixed native SQLite file required');
   if(process.platform!=='win32'||process.env.AGLIT_LOCAL_GUEST!=='1'||!path.win32.isAbsolute(file)||/[\r\n]/.test(file))throw new Error('Private Windows guest model path required');
   const st=fs.lstatSync(file);
   if(st.isSymbolicLink()||(directory?!st.isDirectory():!st.isFile()||st.nlink!==1)||fs.realpathSync(file).toLowerCase()!==file.toLowerCase())throw new Error('Canonical Windows guest model path required');
   const systemRoot=process.env.SystemRoot;if(!systemRoot||!/^[A-Za-z]:\\[^\r\n]+$/.test(systemRoot))throw new Error('Native Windows system required');
-  try{const result=privateVerifier.read(JSON.stringify({action:'prove',profile:this.profile,owner:this.owner,file,directory,created})) as {value?:unknown};if(!result||Object.keys(result).join(',')!=='value'||result.value!=='private')throw Error();}catch{throw new Error('Private native Windows model ownership unavailable');}
+  // SQLite creates WAL/SHM with inherited Windows ACLs. Their effective rules
+  // must still allow only this native owner and SYSTEM; the independently
+  // reverified profile remains protected. Credentials retain explicit ACLs.
+  try{const result=privateVerifier.read(JSON.stringify({action:database?'sqlite':'prove',profile:this.profile,owner:this.owner,file,directory,created})) as {value?:unknown};if(!result||Object.keys(result).join(',')!=='value'||result.value!=='private')throw Error();}catch{throw new Error('Private native Windows model ownership unavailable');}
  }
  directory(parent:string,name:string):string{
   this.assertOwner();if(!/^[A-Za-z0-9._-]{1,96}$/.test(name)||name==='.'||name==='..'||!this.within(parent))throw new Error('Scoped native model directory required');

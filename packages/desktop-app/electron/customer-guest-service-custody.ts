@@ -27,7 +27,7 @@ export function customerGuestServiceCustody(signal: AbortSignal) {
     if (path.dirname(file) !== profile) throw new Error('Fixed broker leaf required');
     const st = fs.lstatSync(file);
     if (!st.isFile() || st.isSymbolicLink() || st.nlink !== 1 || fs.realpathSync(file).toLowerCase() !== file.toLowerCase()) throw new Error('Original broker leaf required');
-    if (windows) windows.prove(file, false);
+    if (windows) windows.prove(file, false, false, !privateMode);
     else if (st.uid !== owner.guestUid || (privateMode ? (st.mode & 0o777) !== 0o600 : Boolean(st.mode & 0o022))) throw new Error('Private native broker leaf required');
     return st;
   };

@@ -30,8 +30,8 @@ class GuestChannels {
   private pending = '';
   private ended = false;
   private readonly progress={hostOpens:0,hostBytes:0,guestOpens:0,guestBytes:0,invalidFrames:0,closed:false,httpFailures:0,lastHttpFailure:null as string|null};
-  recordHttpFailure(error:NodeJS.ErrnoException){const code=error.code??'';this.progress.httpFailures++;this.progress.lastHttpFailure=['ECONNREFUSED','ECONNRESET','EPIPE','ETIMEDOUT','HPE_INVALID_HEADER_TOKEN','HPE_INVALID_CONSTANT','HPE_INVALID_EOF_STATE','ERR_STREAM_PREMATURE_CLOSE'].includes(code)?code:'other';this.report();}
-  private report(){try{this.observe?.({...this.progress});}catch{/* Passive diagnosis cannot authorize or interrupt a channel. */}}
+  recordHttpFailure(error:NodeJS.ErrnoException){const code=error.code??'';this.progress.httpFailures++;this.progress.lastHttpFailure=/^[A-Z][A-Z0-9_]{1,64}$/.test(code)?code:'unclassified';this.report();}
+  private report(){try{this.observe?.({...this.progress,activeChannels:this.channels.size});}catch{/* Passive diagnosis cannot authorize or interrupt a channel. */}}
   constructor(private readonly lease: CustomerWindowsGuestUiLease, private readonly failed:()=>void,private readonly observe?:(value:object)=>void) {
     lease.output.setEncoding('utf8');
     lease.output.on('data', (chunk:string) => {
@@ -78,7 +78,7 @@ class GuestChannels {
     else stream.emit('connect');
   }
   connect():Duplex {
-    if(this.ended||this.channels.size>=32)throw new Error('Guest view transport unavailable');
+    if(this.ended||this.channels.size>=32)throw Object.assign(new Error('Guest view transport unavailable'),{code:this.ended?'AGLIT_GUEST_VIEW_DETACHED':'AGLIT_GUEST_CHANNEL_LIMIT'});
     const channel=randomUUID(),self=this;
     const stream=new Duplex({allowHalfOpen:true,readableHighWaterMark:65536,writableHighWaterMark:65536,
       read(){self.send({kind:'resume',channel});},
@@ -206,7 +206,10 @@ export async function openCustomerWindowsGuestUi(lease:CustomerWindowsGuestUiLea
     try {
       if(!await authorize(req.headers)){res.writeHead(401);res.end();return;}
       const upstream=request({host:'127.0.0.1',port:49117,path:req.url,method:req.method,
-        headers:guestHeaders(req.method??'GET',req.url??'/',req.headers),
+        // Browser keep-alive belongs to the Host connection. Each native HTTP
+        // channel owns one request; retaining guest keep-alive exhausts the
+        // bounded multiplexor and prevents subsequent chat/stream requests.
+        headers:{...guestHeaders(req.method??'GET',req.url??'/',req.headers),connection:'close'},
         createConnection:()=>channels.connect() as Socket},response=>{
           res.writeHead(response.statusCode??502,response.headers);response.pipe(res);
         });
