@@ -360,7 +360,7 @@ if (workerData.readOnly === true) {
       if (operation === 'get-readonly' || operation === 'entries-readonly') {
         const selector = operation === 'get-readonly' ? message.key : message.prefix;
         const allowed = new Set(['id', 'operation', 'namespace', 'legacyPath', operation === 'get-readonly' ? 'key' : 'prefix']);
-        if (!['workspaces', 'oauth'].includes(namespace) || Object.keys(message).some(key => !allowed.has(key)) ||
+        if (!['workspaces', 'oauth', 'employee-phone-attachments'].includes(namespace) || Object.keys(message).some(key => !allowed.has(key)) ||
             typeof selector !== 'string' || !selector || selector.length > 1024 ||
             (operation === 'entries-readonly' && (namespace !== 'workspaces' || selector !== 'reference:')))
           throw new Error('Invalid read-only capacity configuration query');
@@ -1959,7 +1959,7 @@ function execute(message) {
   if (operation === 'get-readonly' || operation === 'entries-readonly') {
     const selector = operation === 'get-readonly' ? message.key : message.prefix;
     const allowed = new Set(['id', 'operation', 'namespace', 'legacyPath', operation === 'get-readonly' ? 'key' : 'prefix']);
-    if (!['workspaces', 'oauth'].includes(namespace) || Object.keys(message).some(key => !allowed.has(key)) ||
+    if (!['workspaces', 'oauth', 'employee-phone-attachments'].includes(namespace) || Object.keys(message).some(key => !allowed.has(key)) ||
         typeof selector !== 'string' || !selector || selector.length > 1024 ||
         (operation === 'entries-readonly' && (namespace !== 'workspaces' || selector !== 'reference:')))
       throw new Error('Invalid read-only capacity configuration query');

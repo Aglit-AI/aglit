@@ -27,6 +27,7 @@ import { RUNTIME_API_ROUTE_DEFS, TOOL_SCHEMAS, parseSessionAssetReference, type 
 // These operations are explicitly declared localSdk in runtime-api.openapi.yaml.
 // Routing values only locate records after the private SDK and OS enrollment checks.
 const operations = new Set([
+  'getAgentDevices','attachAgentDevice',
   'approveToolPublic','rejectToolPublic','getSessionQueue','executeAgentTool','startRemoteCamera','uploadRemoteCameraFrame','stopRemoteCamera','listChats','activeChatsStream','providerStreamPublic','getSessionLiveStreams','listAgents','getAgent','initSession','getAgentChatConfig','getChat','stopChat',
   'updateAgentMode','updateVoiceMode','getPendingMessage','queuePendingMessage',
   'sessionEventsStream',
@@ -98,6 +99,8 @@ export async function admitCustomerGuestConsole(req:Request,res:Response,operati
   if(local && (!owner || !matchesCustomerGuestLocalConfigurationReceipt(configuration,owner)))throw Error('Configured guest owner required');
   if(!local && !managed)throw Error('Key-bound managed guest required');
   const receipt=local?configuration as {agentId:string}:managed!;
+  if (['getAgentDevices','attachAgentDevice'].includes(operationId) && !managed)
+    throw Error('Key-bound managed guest required');
   const desktopSessionId=nativeDesktopSessionId(deviceId,receipt.agentId);
   const nativeConnect=operationId==='connectRemoteDesktopWebRtcHost';
   // Desktop-only presentations have no persisted chat. Derive their exact

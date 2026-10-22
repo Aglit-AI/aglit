@@ -1962,7 +1962,8 @@ paths:
       summary: List assigned and connected phones on the employee's original host
       description: Requires the authenticated device owner; native identifiers and transport configuration are never returned.
       x-remote-access: true
-      security: [{oauth: []}]
+      x-aglit-local-sdk-alternative: true
+      security: [{oauth: []}, {localSdk: []}]
       parameters:
         - {name: agentId, in: path, required: true, schema: {type: string, minLength: 1}}
       responses:
@@ -1979,7 +1980,8 @@ paths:
       summary: Attach a connected iPhone to the employee's existing computer
       description: Revalidates the phone on its original host. Never moves an existing assignment or accepts transport configuration from the caller.
       x-remote-access: true
-      security: [{oauth: []}]
+      x-aglit-local-sdk-alternative: true
+      security: [{oauth: []}, {localSdk: []}]
       parameters:
         - {name: agentId, in: path, required: true, schema: {type: string, minLength: 1}}
       requestBody:

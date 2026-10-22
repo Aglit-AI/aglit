@@ -9,7 +9,7 @@ try {
 } catch {
   // Not running in Electron context (standalone API mode)
 }
-import { REMOTE_ACCESS_CORS_ALLOWED_HEADERS_VALUE } from '@aglit-ai/types';
+import { REMOTE_ACCESS_CORS_ALLOWED_HEADERS_VALUE, matchRoute } from '@aglit-ai/types';
 import { container } from 'tsyringe';
 
 import { csrfMiddleware } from '../middleware/csrf-middleware';
@@ -420,6 +420,12 @@ export class BaseRouter {
       queryParams
     );
     const mockRes = BaseRouter.createStaticMockResponse(undefined, route.streaming || false);
+
+    const operation = options?.isIpc ? matchRoute(request.method, resolvedPath)?.operationId : undefined;
+    if (operation === 'getAgentDevices' || operation === 'attachAgentDevice') {
+      const { admitNativeAgentDeviceSettings } = await import('../routers/agent-device-settings-handlers');
+      await admitNativeAgentDeviceSettings(mockReq);
+    }
 
     // Execute handler
     await route.handler(mockReq, mockRes as any);

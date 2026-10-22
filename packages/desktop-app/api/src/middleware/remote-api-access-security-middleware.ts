@@ -1,4 +1,5 @@
 import { getAuthenticatedRemoteChannel } from './remote-channel-principal';
+import { customerGuestConsoleReceipt } from '../services/sdk/customer-guest-console-principal';
 import { admitRemoteTerminalOperation, getTerminalOperation } from './terminal-operation-admission';
 import { authenticateManagedDeviceChannel, requireAuthenticatedRemoteChannel } from './remote-channel-admission';
 import { assertCanonicalChatScope } from './canonical-chat-scope';
@@ -2193,7 +2194,7 @@ export function createRemoteAccessSecurityMiddleware(mode: RemoteAccessSecurityM
         } catch {
           /* Missing owner identity is deny-by-default for legacy chats. */
         }
-        if (/^\/agents\/[^/]+\/devices\/?$/.test(normalizedSecurityPath)) {
+        if (/^\/agents\/[^/]+\/devices\/?$/.test(normalizedSecurityPath) && !customerGuestConsoleReceipt(req)) {
           const actorEmail = req.remoteUser?.email?.trim().toLowerCase();
           const originalDeviceId = getLocalSessionDeviceId();
           const employee = await resolveKeyBoundEmployeeScope(attentionStorage, originalDeviceId);
