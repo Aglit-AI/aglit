@@ -3,6 +3,7 @@
 const fs = require('fs');
 const path = require('path');
 const { resolveElectronDistDir } = require('./utils/electron-dist-paths');
+const { assertWindowsReleaseInputCoverage } = require('./utils/desktop-managed-data.cjs');
 
 const packageDir = path.resolve(__dirname, '..');
 const projectRoot = path.resolve(__dirname, '..', '..', '..');
@@ -144,6 +145,11 @@ function copyDirectory(source, target) {
 }
 
 function main() {
+  assertWindowsReleaseInputCoverage(packageDir, [
+    ...filesToCopy.map(row => row.source),
+    ...runtimeHelperFiles.map(row => row.source),
+    ...directoriesToCopy.map(row => row.source),
+  ]);
   ensureDir(runtimeScriptsDir);
 
   for (const { source, target } of filesToCopy) {
