@@ -373,8 +373,14 @@ socket.once('error',error=>{if(error.code!=='ECONNREFUSED'){done(2);return}try{i
     const churnMilliseconds = this.memoryChurnSince === undefined ? 0 : sample.at - this.memoryChurnSince;
     // Boot can briefly page in an existing guest's working set. Low headroom
     // still fails immediately; rate-based stopping requires sustained churn.
-    if (churnMilliseconds >= 30000) return 0;
-    return os.totalmem() * Number(values[0][1]) / 100;
+    const available = os.totalmem() * Number(values[0][1]) / 100;
+    if (churnMilliseconds >= 30000 || available < this.memoryReserve()) {
+      console.warn(JSON.stringify({kind:'aglit-customer-memory-pressure-v1',
+        reason:churnMilliseconds >= 30000 ? 'sustained-churn' : 'low-headroom',
+        availableBytes:available,reserveBytes:this.memoryReserve(),
+        compressionBytesPerSecond:Math.round(compressing),swapBytesPerSecond:Math.round(swapping),churnMilliseconds}));
+    }
+    return churnMilliseconds >= 30000 ? 0 : available;
   }
   private memoryReserve() {
     return Math.max(2 * 1024 ** 3, Math.min(4 * 1024 ** 3, os.totalmem() * 0.125));

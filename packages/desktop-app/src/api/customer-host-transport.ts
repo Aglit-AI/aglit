@@ -1,4 +1,4 @@
-import {matchRoute,RUNTIME_API_ROUTE_DEFS} from '@aglit-ai/types';
+import {matchRoute,RUNTIME_API_ROUTE_DEFS,privateAssetRequest} from '@aglit-ai/types';
 import type {CustomerHostChatReadScope,CustomerHostChatReadReceipt} from '../../../host-setup-shared/src/contracts/customer-host-sdk';
 
 import type {CustomerHostRequest as NativeRequest,CustomerHostResponse as NativeResponse,CustomerHostStreamEvent as StreamEvent,CustomerHostVoiceQuery,CustomerHostVoiceEvent,CustomerHostVoiceFrame,CustomerHostConnectionState} from '../../../host-setup-shared/src/contracts/customer-host-sdk';
@@ -47,6 +47,7 @@ export async function readCustomerHostConnectionState():Promise<CustomerHostConn
 export async function enterCustomerHostGuestView():Promise<boolean>{return await readCustomerHostConnectionState()==='ready';}
 export function leaveCustomerHostGuestView(){setLocalView(false);}
 function operation(method:string,path:string,body:unknown):NativeRequest {
+ ({method,path,body}=privateAssetRequest(method.toUpperCase(),path,body));
  const target=new URL(path,'http://native-guest.invalid');
  if(!path.startsWith('/')||target.origin!=='http://native-guest.invalid'||target.hash||path.length>32768)throw Error('Scoped native runtime operation required');
  const pathname=target.pathname.startsWith('/api/')?target.pathname.slice(4):target.pathname;

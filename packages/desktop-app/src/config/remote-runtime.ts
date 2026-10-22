@@ -1,3 +1,4 @@
+import { isCustomerHostGuestView } from '../api/customer-host-transport';
 import { isVanityWorkspaceHostname } from '@aglit-ai/types';
 
 import { isRemoteAccessPagePath, REMOTE_API_PREFIX, resolveRemoteRuntimeApiBaseUrl } from './api';
@@ -148,6 +149,7 @@ const isRemoteRuntimeRoute = (): boolean => {
 export const isRemoteRuntimeScoped = (
   runtime: RemoteRuntimeState = getRemoteRuntime()
 ): boolean => {
+  if (isCustomerHostGuestView()) return false;
   if (!runtime.enabled) {
     return false;
   }
@@ -160,6 +162,8 @@ export const isRemoteRuntimeScoped = (
 };
 
 export const getRemoteRuntime = (): RemoteRuntimeState => {
+  // An enrolled native guest uses its SDK lease, independently of the page's hosted origin.
+  if (isCustomerHostGuestView()) return { enabled: false, pageBasePath: null, apiBasePath: null, authReady: false };
   const remoteScopeState = useRemoteScopeStore.getState();
   const apiBasePath =
     normalizeText(remoteScopeState.apiBasePath) ?? inferRemoteApiBasePathFromLocation();

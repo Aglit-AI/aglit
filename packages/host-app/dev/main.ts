@@ -1,6 +1,6 @@
 // Development-only entry. Runs the production vendor VM engine with its own
 // native owner and persistent private profile. Managed attachment is explicit.
-import {app,BrowserWindow,ipcMain,dialog,Menu} from 'electron';
+import {app,BrowserWindow,ipcMain,dialog,Menu,net as electronNet} from 'electron';
 import fs from 'node:fs';
 import path from 'node:path';
 import http from 'node:http';
@@ -19,7 +19,7 @@ import {mountCustomerHostSdk,type CustomerHostProductConnection} from '../electr
 import {developmentGuestRuntime} from './guest-runtime';
 import {prepareDevelopmentGuestPrerequisites} from './guest-prerequisites';
 import {createManagedViewerRecovery} from '../electron/customer-managed-viewer-recovery';
-import {CUSTOMER_HOST_CONSOLE_ORIGIN} from '../../host-setup-shared/src/contracts/customer-host-console';
+import {CUSTOMER_HOST_CONSOLE_ORIGIN,CUSTOMER_HOST_SOURCE_UI_PREFIX} from '../../host-setup-shared/src/contracts/customer-host-console';
 
 if(app.isPackaged||process.env.NODE_ENV!=='development'||process.platform!=='darwin')throw Error('Unpackaged local development only');
 const fresh=!process.argv.includes('--managed');
@@ -141,6 +141,26 @@ void app.whenReady().then(async()=>{
  window=new BrowserWindow({width:1000,height:800,title:fresh?'Aglit Host Development':'Aglit Host Development — existing mini computer',webPreferences:{preload:path.join(__dirname,'setup-preload.cjs'),contextIsolation:true,nodeIntegration:false,sandbox:true}});
  if(!managed)Menu.setApplicationMenu(Menu.buildFromTemplate([{role:'appMenu'},{role:'fileMenu'},{role:'editMenu'},
   {label:'View',submenu:[{label:'Open mini computer',click:()=>void consumer.openSetup().catch(()=>dialog.showErrorBox('Mini computer unavailable','The original mini computer could not be opened.'))},{type:'separator'},{role:'reload'},{role:'togglefullscreen'}]},{role:'windowMenu'}]));
+ if(fresh && CUSTOMER_HOST_CONSOLE_ORIGIN==='https://console.aglit.app'){
+  window.webContents.session.protocol.handle('https',async request=>{
+   const requested=new URL(request.url);
+   if(requested.origin!==CUSTOMER_HOST_CONSOLE_ORIGIN)return electronNet.fetch(request,{bypassCustomProtocolHandlers:true});
+   assertDevelopment();const connection=product;
+   if(!connection?.isLive?.()||!['GET','HEAD'].includes(request.method))return new Response('Original source guest required',{status:503});
+   const document=request.headers.get('accept')?.includes('text/html');
+   const staticPrefixes=['/@vite/','/@fs/','/@id/','/src/','/node_modules/','/.cache/','/assets/','/images/','/icons/','/fonts/','/locales/'];
+   if(!document&&!staticPrefixes.some(prefix=>requested.pathname.startsWith(prefix))&&requested.pathname!=='/favicon.ico')
+    return new Response('Use the native SDK for runtime operations',{status:403});
+   if(requested.pathname==='/assets/read')return new Response('Use the native SDK for private assets',{status:403});
+   const route=document?'/index.html'+requested.search:requested.pathname+requested.search;
+   const response=await electronNet.fetch(new URL(CUSTOMER_HOST_SOURCE_UI_PREFIX+route,connection.url).href,
+    {method:request.method,headers:{'x-aglit-local-guest-token':connection.token,accept:request.headers.get('accept')??'*/*'},redirect:'manual'});
+   assertDevelopment();
+   if(product!==connection||!connection.isLive?.())return new Response('Original source guest changed',{status:503});
+   if(document&&response.ok){const html=await response.clone().text();if(html.length>1048576||!html.includes('/src/main.tsx'))throw Error('Source renderer entry required');console.log(JSON.stringify({kind:'aglit-source-host-ui-v1',origin:CUSTOMER_HOST_CONSOLE_ORIGIN,entry:'/src/main.tsx'}));}
+   return response;
+  });
+ }
  window.webContents.setWindowOpenHandler(()=>({action:'deny'}));window.webContents.on('will-navigate',(event,target)=>{if(target!==url&&new URL(target).origin!==CUSTOMER_HOST_CONSOLE_ORIGIN)event.preventDefault();});
  if(managed){
   managedRecovery=createManagedViewerRecovery({blocked:()=>quitting,assertOwner:async()=>assertDevelopment(),detach:async()=>{product=undefined;await controller.detachManagedForUpdate();},
