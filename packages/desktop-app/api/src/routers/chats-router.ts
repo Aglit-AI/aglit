@@ -1645,10 +1645,14 @@ export function createChatsRouter(deps: ChatsRouterDependencies = {}, config?: B
       const offsetParam = req.query.offset;
       const parsedOffset = typeof offsetParam === 'string' ? parseInt(offsetParam, 10) : NaN;
       const offset = Number.isFinite(parsedOffset) && parsedOffset > 0 ? parsedOffset : 0;
-      const agentId =
+      const localScope = customerGuestConsoleReceipt(req);
+      await localScope?.assertCurrent();
+      // An omitted UI filter still selects only the independently enrolled guest.
+      // Explicit foreign filters are rejected by native admission before this handler.
+      const agentId = localScope?.agentId ?? (
         typeof req.query.agentId === 'string' && req.query.agentId.trim().length > 0
           ? req.query.agentId.trim()
-          : undefined;
+          : undefined);
       const includeHidden = req.query.includeHidden === 'true';
       const remoteAuthUserEmail =
         typeof req.query.remoteAuthUserEmail === 'string' &&
@@ -1697,7 +1701,6 @@ export function createChatsRouter(deps: ChatsRouterDependencies = {}, config?: B
         activeSessionMap
       );
 
-      const localScope=customerGuestConsoleReceipt(req);
       await localScope?.assertCurrent();
       res.json({
         success: true,

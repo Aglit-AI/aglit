@@ -19,6 +19,8 @@ using System.Diagnostics;
 using System.Runtime.InteropServices;
 using System.Threading;
 using System.Threading.Tasks;
+using System.Text;
+using System.Text.RegularExpressions;
 using Microsoft.Win32.SafeHandles;
 public sealed class AglitPublicationJob : IDisposable {
  [StructLayout(LayoutKind.Sequential)] struct Limits {public long ProcessTime,JobTime;public uint Flags;public UIntPtr MinWorkingSet,MaxWorkingSet;public uint ActiveLimit;public UIntPtr Affinity;public uint Priority,Scheduling;}
@@ -35,6 +37,28 @@ public sealed class AglitPublicationJob : IDisposable {
  public void Assign(Process child){if(!AssignProcessToJobObject(handle,child.Handle))throw new InvalidOperationException("assign");}
  public void Settle(bool terminate){if(terminate&&!TerminateJobObject(handle,1))throw new InvalidOperationException("terminate");Stopwatch timer=Stopwatch.StartNew();for(;;){Accounting data;if(!QueryInformationJobObject(handle,1,out data,(uint)Marshal.SizeOf(typeof(Accounting)),IntPtr.Zero))throw new InvalidOperationException("observe");if(data.ActiveProcesses==0)return;if(terminate&&timer.ElapsedMilliseconds>=10000)throw new InvalidOperationException("held");Thread.Sleep(50);}}
  public static async Task<long> Drain(Stream stream){byte[] buffer=new byte[4096];long bytes=0;for(;;){int count=await stream.ReadAsync(buffer,0,buffer.Length).ConfigureAwait(false);if(count==0)return bytes;bytes=Math.Min(131073,bytes+count);Array.Clear(buffer,0,count);}}
+ public sealed class Diagnostic {public long Bytes;public string Category;}
+ public static async Task<Diagnostic> DrainDiagnostic(Stream stream){
+  byte[] buffer=new byte[4096],captured=new byte[131072];long bytes=0;int length=0;
+  try {
+   for(;;){
+    int count=await stream.ReadAsync(buffer,0,buffer.Length).ConfigureAwait(false);
+    if(count==0)break;
+    bytes=Math.Min(131073,bytes+count);
+    if(bytes<=131072){Buffer.BlockCopy(buffer,0,captured,length,count);length+=count;}
+    Array.Clear(buffer,0,count);
+   }
+   Diagnostic result=new Diagnostic();result.Bytes=bytes;
+   if(bytes<=131072){
+    try {
+     string text=new UTF8Encoding(false,true).GetString(captured,0,length);
+     MatchCollection lines=Regex.Matches(text,@"^Release check: ([^\r\n]*)\r?$",RegexOptions.Multiline);
+     if(lines.Count==1&&Regex.IsMatch(lines[0].Groups[1].Value,@"\A(?:(?:native|package)-publication-[a-z-]{1,44}|release-source-superseded)\z"))result.Category=lines[0].Groups[1].Value;
+    }catch(DecoderFallbackException){}
+   }
+   return result;
+  }finally{Array.Clear(buffer,0,buffer.Length);Array.Clear(captured,0,captured.Length);}
+ }
  public void Dispose(){if(handle!=null){handle.Dispose();handle=null;}}
 }
 '@
@@ -50,7 +74,7 @@ public sealed class AglitPublicationJob : IDisposable {
   $childNative=Get-CimInstance Win32_Process -Filter ('ProcessId='+$child.Id)
   if(!$childNative-or$childNative.ParentProcessId-ne$PID-or$childNative.ExecutablePath-ine$r.node){throw 'child'}
   $birth=$childNative.CreationDate.ToUniversalTime().ToString('o');$childId=$child.Id
-  $out=[AglitPublicationJob]::Drain($child.StandardOutput.BaseStream);$err=[AglitPublicationJob]::Drain($child.StandardError.BaseStream)
+  $out=[AglitPublicationJob]::Drain($child.StandardOutput.BaseStream);$err=[AglitPublicationJob]::DrainDiagnostic($child.StandardError.BaseStream)
   $intent=@{kind='aglit-native-package-publication-child-v1';ownerPid=$r.ownerPid;nativeOwnerPid=$PID;nativeOwnerBirth=$self.CreationDate.ToUniversalTime().ToString('o');writerPid=$childId;writerBirth=$birth;platform='win32';group=$null}
   $intentBytes=[Text.UTF8Encoding]::new($false).GetBytes(($intent|ConvertTo-Json -Compress)+"`n")
   $intentName=if($r.mode-ceq'verify'){'publication-verification-child.json'}else{'publication-child.json'}
@@ -61,7 +85,9 @@ public sealed class AglitPublicationJob : IDisposable {
   # The source-owned writer has bounded commands; keep its job through natural closure.
   $child.WaitForExit();$job.Settle($false);$settled=$true
   if(!$out.Wait(5000)-or!$err.Wait(5000)){throw 'streams'}
-  $code=$child.ExitCode;if($out.GetAwaiter().GetResult()-gt131072-or$err.GetAwaiter().GetResult()-gt131072){$code=1}
+  $outputBytes=$out.GetAwaiter().GetResult();$diagnostic=$err.GetAwaiter().GetResult()
+  $code=$child.ExitCode;if($outputBytes-gt131072-or$diagnostic.Bytes-gt131072){$code=1}
+  if($code-ne0-and$outputBytes-le131072-and$diagnostic.Category){[Console]::Error.Write('Release check: '+$diagnostic.Category+"`n")}
   [Console]::Write((@{kind='aglit-package-publication-windows-child-v1';writerPid=$childId;writerBirth=$birth;exitCode=$code;nativeOwnerClosed=$true}|ConvertTo-Json -Compress));exit $code
 } catch { [Console]::Error.WriteLine('package-publication-windows-child-held');exit 1 }
 finally {

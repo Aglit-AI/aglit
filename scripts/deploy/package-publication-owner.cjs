@@ -110,7 +110,8 @@ function sourceFiles(input){
  need(input.sourceRoot===ROOT);const env={...process.env,GIT_OPTIONAL_LOCKS:'0',GIT_NO_LAZY_FETCH:'1',GIT_NO_REPLACE_OBJECTS:'1',GIT_TERMINAL_PROMPT:'0'};
  const git=args=>execFileSync('git',['--no-optional-locks','-C',ROOT,...args],{env,timeout:15000,maxBuffer:1048576,stdio:['ignore','pipe','ignore']});
  const revision=git(['rev-parse','HEAD']).toString('utf8').trim();need(/^[a-f0-9]{40}$/.test(revision));
- const names=['package-publication-owner.cjs','package-publication-owner.schema.json','package-publication-windows-owner.ps1','github-package-release.cjs'];
+ const names=['package-publication-owner.cjs','package-publication-owner.schema.json','package-publication-windows-owner.ps1','github-package-release.cjs'].concat(process.platform==='win32'?['package-release-inputs.cjs']:[]);
+ if(process.platform==='win32')require('./package-release-inputs.cjs').assertWindowsToolInputCoverage(names.map(name=>'scripts/deploy/'+name));
  const originals=names.map(name=>{const file=path.join(__dirname,name),bytes=fs.readFileSync(file);need(bytes.equals(git(['show',revision+':scripts/deploy/'+name])));return{file,bytes};});
  return()=>{need(git(['rev-parse','HEAD']).toString('utf8').trim()===revision);for(const row of originals)need(fs.readFileSync(row.file).equals(row.bytes));};
 }
@@ -126,7 +127,7 @@ function nativePublicationFailure(stderr){
  // The frozen local publisher reports fixed guard categories. Keep only one
  // bounded publication category; discard all raw tool output and paths.
  if(typeof stderr!=='string'||Buffer.byteLength(stderr)>131072)return null;
- const reasons=[...stderr.matchAll(/^Release check: ((?:native|package)-publication-[a-z-]{1,44})$/gm)].map(row=>row[1]);
+ const reasons=[...stderr.matchAll(/^Release check: ((?:native|package)-publication-[a-z-]{1,44}|release-source-superseded)$/gm)].map(row=>row[1]);
  return reasons.length===1?reasons[0]:null;
 }
 async function nativeChild(mode,inputFile,authorityFile){

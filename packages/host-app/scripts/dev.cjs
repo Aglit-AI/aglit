@@ -3,7 +3,7 @@
 const fs=require('node:fs'),path=require('node:path'),{spawn}=require('node:child_process');
 const root=path.resolve(__dirname,'..'),output=path.join(root,'.dev');
 if(!['darwin','win32'].includes(process.platform))throw Error('Native Mac or Windows development required');
-let resources=path.join(output,'resources'),fresh=true;
+let resources=path.join(output,'resources'),fresh=true,existingVmCpus;
 const args=process.argv.slice(2);
 const compileAt=args.indexOf('--compile-only');let compileOnly=compileAt>=0;
 if(compileOnly)args.splice(compileAt,1);
@@ -28,7 +28,8 @@ if(accountCopyAt>=0){accountCopyArgument=args.splice(accountCopyAt,1)[0];if(proc
 const newAt=args.indexOf('--new-mini-computer'),newComputer=newAt>=0;
 if(newComputer){args.splice(newAt,1);if(process.platform!=='win32'||!background)throw Error('New Windows test computers require background development');}
 let miniComputer;
-for(let i=0;i<args.length;i++){if(args[i]==='--build-only'){compileOnly=true;continue;}if(args[i]==='--fresh'){fresh=true;continue;}if(args[i]==='--managed'){fresh=false;continue;}if(args[i]==='--resources'&&path.isAbsolute(args[i+1]??'')){resources=args[++i];continue;}if(args[i].startsWith('--aglit-mini-computer=')&&!miniComputer&&/^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/.test(args[i].slice(22))){miniComputer=args[i];continue;}throw Error('Usage: dev [--managed] [--resources absolute-helper-directory] [--aglit-mini-computer=owned-uuid]');}
+for(let i=0;i<args.length;i++){if(args[i]==='--build-only'){compileOnly=true;continue;}if(args[i]==='--fresh'){fresh=true;continue;}if(args[i]==='--managed'){fresh=false;continue;}if(args[i]==='--existing-vm-cpus'&&/^[1-9][0-9]?$/.test(args[i+1]??'')){existingVmCpus=args[++i];continue;}if(args[i]==='--resources'&&path.isAbsolute(args[i+1]??'')){resources=args[++i];continue;}if(args[i].startsWith('--aglit-mini-computer=')&&!miniComputer&&/^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/.test(args[i].slice(22))){miniComputer=args[i];continue;}throw Error('Usage: dev [--managed] [--resources absolute-helper-directory] [--aglit-mini-computer=owned-uuid]');}
+if(existingVmCpus&&(!fresh||process.platform!=='darwin'))throw Error('CPU editing applies only to the isolated Mac development VM');
 if(newComputer&&miniComputer)throw Error('Choose a new computer or an existing profile');
 if(process.platform==='win32'&&!fresh)throw Error('Windows development never adopts a managed employee');
 if(background&&!fresh)throw Error('Background development never opens a managed employee');
@@ -57,7 +58,7 @@ const resolve=name=>require.resolve(name,{paths:[root,tooling]});
  const electron=require(resolve('electron'));
  const env={...process.env,NODE_ENV:'development'};delete env.ELECTRON_RUN_AS_NODE;
  for(const key of Object.keys(env))if(key.startsWith('AGLIT_')||['NODE_OPTIONS','NODE_EXTRA_CA_CERTS','ELECTRON_OVERRIDE_DIST_PATH'].includes(key))delete env[key];
- const child=spawn(electron,[path.join(output,'main.cjs'),...(inspectSetup?['--remote-debugging-port=0','--remote-debugging-address=127.0.0.1']:[]),'--resources',resources,...(fresh?[]:['--managed']),...(miniComputer?[miniComputer]:[]),...(newComputer?['--new-mini-computer']:[]),...(background?['--background','--duration-ms',String(duration)]:[]),...(capture?['--capture-setup']:[]),...(showHost?['--show-host']:[]),...(setupArgument?[setupArgument]:[]),...(accountCopyArgument?[accountCopyArgument]:[])],{stdio:['inherit','inherit','inherit','ipc'],env,windowsHide:background});
+ const child=spawn(electron,[path.join(output,'main.cjs'),...(inspectSetup?['--remote-debugging-port=0','--remote-debugging-address=127.0.0.1']:[]),'--resources',resources,...(fresh?[]:['--managed']),...(existingVmCpus?['--existing-vm-cpus',existingVmCpus]:[]),...(miniComputer?[miniComputer]:[]),...(newComputer?['--new-mini-computer']:[]),...(background?['--background','--duration-ms',String(duration)]:[]),...(capture?['--capture-setup']:[]),...(showHost?['--show-host']:[]),...(setupArgument?[setupArgument]:[]),...(accountCopyArgument?[accountCopyArgument]:[])],{stdio:['inherit','inherit','inherit','ipc'],env,windowsHide:background});
  for(const signal of ['SIGINT','SIGTERM'])process.once(signal,()=>{if(child.connected)child.send({kind:'aglit-host-development-quit-v1'},()=>{});});
  child.once('exit',code=>{esbuild.stop();process.exitCode=code??1;});
 })().catch(error=>{console.error(error.message);process.exitCode=1;});

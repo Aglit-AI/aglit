@@ -30,6 +30,7 @@ export interface VendorRecord {
 }
 export interface CustomerMacVendorDependencies {
   storage: Pick<FileStorageManager, 'get' | 'put'>; profile: string; resources: string; signal: AbortSignal;
+  developmentCpuChanges?: boolean;
   owner(): Promise<Readonly<CustomerLocalOsPrincipal>>; assertPublisher(): Promise<void>;
   tart(vmId: string, live: () => Promise<void>, signal: AbortSignal, existing?: Pick<VendorRecord, 'tart' | 'tartSha256'>): Promise<string>;
   progress(value: {vmId: string; phase: string; downloadedBytes?: number}): void;
@@ -52,6 +53,9 @@ export class CustomerMacVendorConsumer {
   private cancelling = false;
   private closed = false;
   private consoleOpening = false;
+  private memorySample?: { at: number; compressed: number; swapped: number };
+  private memoryChurnSince?: number;
+  private cpuChange?: Promise<VendorRecord>;
   private console?: Awaited<ReturnType<typeof openCustomerVendorConsole>>;
   constructor(private readonly deps: CustomerMacVendorDependencies) {
     this.root = path.join(deps.profile, 'customer-mac-vendor-v1');
@@ -175,7 +179,73 @@ export class CustomerMacVendorConsumer {
       validateCustomerMacFactorySourceValue(v.bootstrapReceipt,bootstrapSchema.$defs.receipt); this.provenance(v);
       if(!v.identitySha256||!v.knownHostsSha256||!v.plistSha256)throw Error('Original mini computer enrollment incomplete');
     }
-    return v;
+    return await this.recoverCpuChange(v);
+  }
+  /** Resume only an original, stopped VM's native CPU edit. The intent bridges
+   * config and controller-record writes without replacing enrollment proofs. */
+  private async recoverCpuChange(record: VendorRecord): Promise<VendorRecord> {
+    if (this.cpuChange) return this.cpuChange;
+    const operation = async () => {
+      const intent = await this.deps.storage.get<{ kind: string; vmId: string; recordSha256: string; before: string; cpuCount: number }>(namespace, 'cpu-change');
+      if (!intent) return record;
+      if (!this.deps.developmentCpuChanges || process.env.NODE_ENV !== 'development') throw Error('Isolated source development required');
+      if (Object.keys(intent).sort().join(',') !== 'before,cpuCount,kind,recordSha256,vmId' ||
+          intent.kind !== 'customer-vendor-cpu-change-v1' || intent.vmId !== record.vmId || record.state !== 'enrolled' ||
+          typeof intent.before !== 'string' || intent.before.length > 90000 || !Number.isSafeInteger(intent.cpuCount))
+        throw Error('Original mini computer CPU change required');
+      const before = Buffer.from(intent.before, 'base64'), originalHash = vendorDigest(before);
+      const original = JSON.parse(before.toString('utf8'));
+      const expected = { ...original, cpuCount: intent.cpuCount };
+      if (vendorDigest(JSON.stringify({ ...record, configurationSha256: originalHash })) !== intent.recordSha256)
+        throw Error('Original mini computer CPU binding changed');
+      parseCustomerVmResources({ cpuCount: intent.cpuCount, memoryMiB: original.memorySize / 1048576,
+        display: original.display ?? null }, { ...customerVmResourceLimits(os.cpus().length, os.totalmem()),
+        cpuMin: original.cpuCountMin, memoryMinMiB: original.memorySizeMin / 1048576 });
+      await this.scope(record);
+      if (await this.runningPid(record)) throw Error('Shut down this mini computer before changing its CPU');
+      const rows = JSON.parse((await this.command(record.tart, ['list', '--source', 'local', '--format', 'json'], record)).stdout.toString('utf8'));
+      if (rows.filter((v: { Name?: string; Running?: boolean }) => v.Name === record.vmId && v.Running === false).length !== 1)
+        throw Error('Original stopped mini computer required');
+      const file = path.join(this.vmDirectory(record), 'config.json');
+      let actual = await this.bytes(file, 65536);
+      if (vendorDigest(actual) === originalHash) {
+        await this.command(record.tart, ['set', record.vmId, '--cpu', String(intent.cpuCount)], record);
+        actual = await this.bytes(file, 65536);
+      }
+      const configured = JSON.parse(actual.toString('utf8'));
+      // Older Tart omits its false displayRefit field during serialization.
+      if (original.displayRefit === false && configured.displayRefit === undefined) configured.displayRefit = false;
+      if (!isDeepStrictEqual(configured, expected)) throw Error('Mini computer configuration changed during CPU edit');
+      await this.scope(record);
+      if (await this.runningPid(record)) throw Error('Mini computer started during CPU edit');
+      const nextHash = vendorDigest(actual);
+      if (![originalHash, nextHash].includes(record.configurationSha256 ?? '') || !actual.equals(await this.bytes(file, 65536)))
+        throw Error('Concurrent mini computer edit preserved');
+      record.configurationSha256 = nextHash;
+      await this.save(record);
+      await this.deps.storage.put(namespace, 'cpu-change', null);
+      return record;
+    };
+    const pending = operation(); this.cpuChange = pending;
+    try { return await pending; } finally { if (this.cpuChange === pending) this.cpuChange = undefined; }
+  }
+  /** Native-only stopped-VM operation; never accepts an identity, path or hash. */
+  async setCpuCount(cpuCount: number): Promise<void> {
+    if (!this.deps.developmentCpuChanges || process.env.NODE_ENV !== 'development') throw Error('Isolated source development required');
+    if (this.busy) throw Error('Mini computer setup is busy');
+    this.busy = true;
+    try {
+      const record = await this.current();
+      if (!record || record.state !== 'enrolled') throw Error('Original enrolled mini computer required');
+      const state = await this.readResources();
+      parseCustomerVmResources({ ...state.values, cpuCount }, state.limits);
+      if (!state.stopped) throw Error('Shut down this mini computer before changing its CPU');
+      if (state.values.cpuCount === cpuCount) return;
+      const before = await this.configuration(record);
+      await this.deps.storage.put(namespace, 'cpu-change', { kind: 'customer-vendor-cpu-change-v1', vmId: record.vmId,
+        recordSha256: vendorDigest(JSON.stringify(record)), before: before.bytes.toString('base64'), cpuCount });
+      await this.recoverCpuChange(record);
+    } finally { this.busy = false; }
   }
   private async resources() {
     await this.deps.assertPublisher();
@@ -285,6 +355,27 @@ socket.once('error',error=>{if(error.code!=='ECONNREFUSED'){done(2);return}try{i
     const output = (await this.command('/usr/bin/memory_pressure', ['-Q'])).stdout.toString('utf8');
     const values = [...output.matchAll(/^System-wide memory free percentage: (\d+)%$/gm)];
     if (values.length !== 1 || Number(values[0][1]) > 100) throw Error('Unable to check mini computer memory use');
+    const statistics = (await this.command('/usr/bin/vm_stat', [])).stdout.toString('utf8');
+    const pageSize = /^Mach Virtual Memory Statistics: \(page size of (\d+) bytes\)/m.exec(statistics);
+    const compressed = /^Compressions:\s+(\d+)\./m.exec(statistics);
+    const swapins = /^Swapins:\s+(\d+)\./m.exec(statistics);
+    const swapouts = /^Swapouts:\s+(\d+)\./m.exec(statistics);
+    if (!pageSize || !compressed || !swapins || !swapouts) throw Error('Unable to check mini computer memory compression');
+    const size = Number(pageSize[1]), previous = this.memorySample;
+    const sample = { at: performance.now(), compressed: Number(compressed[1]) * size,
+      swapped: (Number(swapins[1]) + Number(swapouts[1])) * size };
+    this.memorySample = sample;
+    const seconds = previous ? (sample.at - previous.at) / 1000 : 0;
+    // Free percentage alone admitted this VM during >1 GB/s compression and
+    // heavy swapping. Measure current churn; old swap occupancy is not pressure.
+    const compressing = previous && seconds >= 1 && seconds <= 30 ? (sample.compressed - previous.compressed) / seconds : 0;
+    const swapping = previous && seconds >= 1 && seconds <= 30 ? (sample.swapped - previous.swapped) / seconds : 0;
+    const churning = compressing > 256 * 1024 ** 2 && swapping > 8 * 1024 ** 2;
+    this.memoryChurnSince = churning ? this.memoryChurnSince ?? sample.at : undefined;
+    const churnMilliseconds = this.memoryChurnSince === undefined ? 0 : sample.at - this.memoryChurnSince;
+    // Boot can briefly page in an existing guest's working set. Low headroom
+    // still fails immediately; rate-based stopping requires sustained churn.
+    if (churnMilliseconds >= 30000) return 0;
     return os.totalmem() * Number(values[0][1]) / 100;
   }
   private memoryReserve() {
@@ -293,11 +384,15 @@ socket.once('error',error=>{if(error.code!=='ECONNREFUSED'){done(2);return}try{i
   async hasMemoryHeadroom() {
     return await this.availableMemory() >= this.memoryReserve();
   }
+  hasOwnedVmProcess() { return this.launches.size > 0 || this.pendingLaunches.size > 0; }
   private async assertMemoryCapacity(record: VendorRecord) {
     const requested = (await this.configuration(record)).value.memorySize as number;
-    if (!Number.isSafeInteger(requested) || requested < 1 ||
-        await this.availableMemory() < requested + this.memoryReserve())
+    if (!Number.isSafeInteger(requested) || requested < 1) throw Error('Invalid mini computer memory allocation');
+    const available = await this.availableMemory(), reserve = this.memoryReserve();
+    if (available < requested + reserve) {
+      console.warn(JSON.stringify({kind:'aglit-customer-memory-admission-v1',requestedBytes:requested,reserveBytes:reserve,availableBytes:available}));
       throw Error('Not enough memory to start this mini computer. Shut down or reduce another mini computer first.');
+    }
     await this.scope(record);
   }
   private async launch(record: VendorRecord) {

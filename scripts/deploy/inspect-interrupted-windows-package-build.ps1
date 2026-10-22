@@ -74,12 +74,28 @@ function TaskBinding{
  $service=New-Object -ComObject 'Schedule.Service';$service.Connect();$task=$service.GetFolder('\').GetTask('Aglit-Package-CD');Need (!$task.Enabled-and$task.GetInstances(0).Count-eq0-and$task.Definition.Actions.Count-eq1)
  $principal=$task.Definition.Principal;Need ([int]$principal.LogonType-eq3-and[int]$principal.RunLevel-eq0)
  $user=[string]$principal.UserId;if($user.StartsWith('S-')){$principalSid=$user}else{$principalSid=([Security.Principal.NTAccount]::new($user)).Translate([Security.Principal.SecurityIdentifier]).Value};Need ($principalSid-ceq$sid)
- $a=$task.Definition.Actions.Item(1);Need ([int]$a.Type-eq0-and$a.Path-ieq'C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe')
+  $a=$task.Definition.Actions.Item(1);Need ([int]$a.Type-eq0)
  $action=[ordered]@{type=0;execute=[string]$a.Path;arguments=[string]$a.Arguments;workingDirectory=[string]$a.WorkingDirectory};$actionText=$action|ConvertTo-Json -Compress;Need ([AglitPublicationRetirement]::Hash([Text.Encoding]::UTF8.GetBytes($actionText))-ceq$r.request.taskActionSha256)
- Need ([string]$a.Arguments-cmatch'^-NoLogo -NoProfile -NonInteractive -EncodedCommand ([A-Za-z0-9+/]+=*)$');$script=[Text.Encoding]::Unicode.GetString([Convert]::FromBase64String($Matches[1]));Need ($script-cmatch"\A\`$data = \[Text.Encoding\]::UTF8.GetString\(\[Convert\]::FromBase64String\('([A-Za-z0-9+/]+=*)'\)\) \| ConvertFrom-Json")
+  if($r.request.kind-ceq'aglit-interrupted-windows-package-build-running-attempt-request-v1'){
+   $base=[IO.Path]::GetDirectoryName($r.request.configPath);$launcher=Join-Path $base 'no-console-launcher.py';$dataFile=Join-Path $base 'no-console-launch.json'
+   Need ($a.Path-ieq'C:\Python314\pythonw.exe'-and$a.Arguments-ceq('"'+$launcher+'"')-and$a.WorkingDirectory-ieq$base)
+   foreach($binding in @(@('task-launcher',$launcher,$r.request.taskLauncherSha256),@('task-data',$dataFile,$r.request.taskDataSha256))){
+    $q=@($r.inputFiles|Where-Object role -CEQ $binding[0]);Need ($q.Count-eq1);Closed $q[0] @('role','path','sha256');Need ($q[0].path-ceq$binding[1]-and$q[0].sha256-ceq$binding[2])
+    Parents $q[0].path $true;$h=Hold $q[0].path $false $true;Need ($h.Digest((Get-Item -LiteralPath $q[0].path).Length)-ceq$binding[2])
+   }
+   $dataBytes=[IO.File]::ReadAllBytes($dataFile);Need ([AglitPublicationRetirement]::Hash($dataBytes)-ceq$r.request.taskDataSha256)
+   $launch=[Text.UTF8Encoding]::new($false,$true).GetString($dataBytes)|ConvertFrom-Json;Closed $launch @('kind','powershell','arguments','cwd')
+   Need ($launch.kind-ceq'aglit-local-package-cd-no-console-v1'-and$launch.powershell-ceq'C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe'-and$launch.arguments-is[array]-and$launch.arguments.Count-eq7)
+   $flags=@('-NoLogo','-NoProfile','-NonInteractive','-WindowStyle','Hidden','-EncodedCommand');for($i=0;$i-lt$flags.Count;$i++){Need ($launch.arguments[$i]-is[string]-and$launch.arguments[$i]-ceq$flags[$i])}
+   Need ($launch.arguments[6]-is[string]-and$launch.arguments[6]-cmatch'^[A-Za-z0-9+/]+=*$');$script=[Text.Encoding]::Unicode.GetString([Convert]::FromBase64String($launch.arguments[6]))
+  }else{
+   Need ($a.Path-ieq'C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe'-and[string]$a.Arguments-cmatch'^-NoLogo -NoProfile -NonInteractive -EncodedCommand ([A-Za-z0-9+/]+=*)$');$script=[Text.Encoding]::Unicode.GetString([Convert]::FromBase64String($Matches[1]))
+  }
+  Need ($script-cmatch"\A\`$data = \[Text.Encoding\]::UTF8.GetString\(\[Convert\]::FromBase64String\('([A-Za-z0-9+/]+=*)'\)\) \| ConvertFrom-Json")
  $encoded=$Matches[1];$data=[Text.UTF8Encoding]::new($false,$true).GetString([Convert]::FromBase64String($encoded))|ConvertFrom-Json;Closed $data @('config','cwd','log','node','path','runner')
  $expected='$data = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('''+$encoded+''')) | ConvertFrom-Json'+"`n"+'$env:PATH = $data.path'+"`n"+'Set-Location -LiteralPath $data.cwd'+"`n"+'& $data.node $data.runner --config $data.config *>> $data.log'+"`n"+'exit $LASTEXITCODE'+"`n"
  Need ($script-ceq$expected-and$data.config-ceq$r.request.configPath-and$data.node-ieq$r.node-and$data.runner-ieq(Join-Path $data.cwd 'packages\pipeline-app\scripts\package-cd.cjs'))
+  if($r.request.kind-ceq'aglit-interrupted-windows-package-build-running-attempt-request-v1'){Need ($launch.cwd-ceq$data.cwd);Recheck}
 }
 
 try{

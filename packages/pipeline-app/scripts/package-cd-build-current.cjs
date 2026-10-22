@@ -79,6 +79,15 @@ function privateStateBytes(file) {
   } finally {fs.closeSync(fd);}
 }
 const originalBytes = (config,target) => privateStateBytes(originalFile(config,target));
+const retainedVolumes=new Map();
+function retainedVolume(file,device){
+  if(retainedVolumes.has(device))return retainedVolumes.get(device);
+  const value=JSON.parse(execFileSync('/usr/bin/python3',['-I','-B',path.resolve(__dirname,'../../../scripts/deploy/pipeline-output-volume.py'),file],{
+    encoding:'utf8',timeout:10000,maxBuffer:4096,stdio:['ignore','pipe','pipe'],
+  }));
+  if(value.version!==1||typeof value.volumeUuid!=='string'||!/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/.test(value.volumeUuid))throw Error('Stable retained input volume required');
+  retainedVolumes.set(device,value.volumeUuid);return value.volumeUuid;
+}
 
 // A warm capture may advance after its first execution. Only the original
 // closed-command archive can bind that later HEAD as the previous donor.
@@ -114,10 +123,14 @@ function retainedFiles(target) {
     if(!before.isFile()||before.isSymbolicLink()||before.nlink!==1||before.uid!==process.getuid()||before.mode&0o022||before.size>1048576||fs.realpathSync(file)!==file)throw Error('Retained receipt custody unavailable');
     const fd=fs.openSync(file,fs.constants.O_RDONLY|(fs.constants.O_NOFOLLOW||0));
     try {
-      const held=fs.fstatSync(fd),bytes=Buffer.alloc(before.size+1),length=fs.readSync(fd,bytes,0,bytes.length,0),after=fs.lstatSync(file),last=fs.fstatSync(fd);
+      const held=fs.fstatSync(fd),bytes=Buffer.alloc(before.size+1),length=fs.readSync(fd,bytes,0,bytes.length,0);
+      // st_dev is a same-read race check, not a durable macOS volume identity:
+      // the kernel can renumber it when this same VM boots after resizing.
+      const volume=process.platform==='darwin'?retainedVolume(file,held.dev):undefined;
+      const after=fs.lstatSync(file),last=fs.fstatSync(fd);
       const keys=['dev','ino','size','mode','uid','nlink','mtimeMs','ctimeMs'];
       if(length!==before.size||keys.some(key=>before[key]!==held[key]||held[key]!==after[key]||held[key]!==last[key]))throw Error('Retained receipt changed');
-      return {name,sha256:digest(bytes.subarray(0,length)),...Object.fromEntries(keys.map(key=>[key,held[key]]))};
+      return {name,sha256:digest(bytes.subarray(0,length)),...Object.fromEntries(keys.map(key=>key==='dev'&&volume?['volumeUuid',volume]:[key,held[key]]))};
     } finally {fs.closeSync(fd);}
   }));
 }
@@ -163,7 +176,11 @@ function createBuildJournal(stateDirectory, readOnly = false) {
       const selected=record(targetId);
       if(!selected || selected.request_id!==requestId || selected.status!=='preparing')throw Error('Original preparing generated-input owner required');
       const preparation=database.prepare("SELECT record_bytes FROM attempt_events WHERE target_id=? AND kind='closed-preparation-successor' ORDER BY sequence DESC LIMIT 1").get(targetId);
-      if(preparation&&JSON.parse(preparation.record_bytes).successorRequestId===requestId)return undefined;
+      if(preparation){const saved=JSON.parse(preparation.record_bytes);if(saved.successorRequestId===requestId){
+        if(!['new-source-after-unstarted-preparation-v1','new-source-after-closed-source-preparation-v2'].includes(saved.kind))throw Error('Unknown preparation successor preserved');
+        if(saved.kind==='new-source-after-closed-source-preparation-v2')validatePreparationCapture(saved.sourceCapture,saved.record,stateDirectory);
+        return undefined;
+      }}
       const row=database.prepare("SELECT record_bytes FROM attempt_events WHERE target_id=? AND kind='closed-command-successor' ORDER BY sequence DESC LIMIT 1").get(targetId);
       if(!row)return undefined;
       const event=JSON.parse(row.record_bytes);
@@ -244,12 +261,13 @@ function createBuildJournal(stateDirectory, readOnly = false) {
         return record(request.targetId);
       });
     },
-    preparationSuccessor(previous,request,signature,proof,assertUnchanged) {
+    preparationSuccessor(previous,request,signature,proof,assertUnchanged,sourceCapture) {
       return transaction(()=>{
         if(JSON.stringify(record(request.targetId))!==JSON.stringify(previous)||previous.status!=='blocked'||previous.reason!=='preparation-failed')throw Error('Original preparation changed');
+        if(sourceCapture)validatePreparationCapture(sourceCapture,previous,stateDirectory);
         assertUnchanged();
         const operatorRequest=this.operatorRequest(request.targetId);
-        database.prepare('INSERT INTO attempt_events (target_id,occurred_at,kind,record_bytes) VALUES (?,?,?,?)').run(request.targetId,new Date().toISOString(),'closed-preparation-successor',JSON.stringify({kind:'new-source-after-unstarted-preparation-v1',record:previous,operatorRequest,nativeClosure:proof,successorRequestId:request.requestId}));
+        database.prepare('INSERT INTO attempt_events (target_id,occurred_at,kind,record_bytes) VALUES (?,?,?,?)').run(request.targetId,new Date().toISOString(),'closed-preparation-successor',JSON.stringify({kind:sourceCapture?'new-source-after-closed-source-preparation-v2':'new-source-after-unstarted-preparation-v1',record:previous,operatorRequest,nativeClosure:proof,...(sourceCapture?{sourceCapture}:{}),successorRequestId:request.requestId}));
         database.prepare("UPDATE attempts SET request_id=?,request_bytes=?,signature=?,status='preparing',reason=NULL WHERE target_id=?").run(request.requestId,JSON.stringify(request),signature,request.targetId);
         database.prepare('INSERT INTO execution_generations VALUES (?, ?, NULL)').run(request.requestId,request.targetId);
       });
@@ -368,6 +386,7 @@ async function prepareClaimedBuild({config,target,request,journal,bytes,files,ob
     if (current?.request_id!==request.requestId || current.status!=='preparing') throw Error('Original preparing generation required');
     assertAdmission?.();
   };
+  let preparationStep='admission';
   try {
     assertClaim();
     const repository = durableRepository(target);
@@ -375,7 +394,9 @@ async function prepareClaimedBuild({config,target,request,journal,bytes,files,ob
     const capacity=storage.configuration(target.directory,config.stateDirectory);
     const executionSource=sourceCommit||observed.sourceCommit;
     if(!/^[a-f0-9]{40}$/.test(executionSource))throw Error('Complete integrated package source required');
+    preparationStep='source-fetch';
     await storage.run('git',['fetch','--no-tags','--no-auto-maintenance','--no-recurse-submodules','--no-write-fetch-head','origin',request.buildSourceCommit,observed.sourceCommit,executionSource],{cwd:repository.directory,stdio:'ignore',shell:false,env:{...process.env,GIT_TERMINAL_PROMPT:'0'}},capacity,assertClaim);
+    preparationStep='source-ancestry';
     for (const [ancestor,descendant] of [[request.sourceCommit,request.buildSourceCommit],[request.buildSourceCommit,executionSource],[executionSource,observed.sourceCommit],...(predecessorSource?[[predecessorSource,executionSource]]:[])]) {
       try { git(repository.directory,['merge-base','--is-ancestor',ancestor,descendant]); }
       catch { throw Object.assign(Error('Source integration changed'),{buildReason:'source-changed'}); }
@@ -384,28 +405,43 @@ async function prepareClaimedBuild({config,target,request,journal,bytes,files,ob
     assertClaim();
     assertPreparedSource?.(repository.directory,executionSource);
     journal.selectSource(target.id,executionSource,request.requestId);
+    preparationStep='attempt-allocation';
     for (const parent of [path.dirname(path.dirname(attempt.root)),path.dirname(attempt.root),attempt.root]) {
       if (!fs.existsSync(parent)) fs.mkdirSync(parent,{mode:0o700}); privateDirectory(parent);
     }
     const helper = path.resolve(__dirname,'../../../scripts/dev/create-task-worktree.py');
     const args = [helper,attempt.directory,'--repo',repository.directory,'--branch','codex/package-cd-'+target.id+'-'+request.requestId,'--base',executionSource];
+    preparationStep='selected-inputs';
     for (const include of includes(repository.directory,executionSource,target)) args.push('--include',include);
+    preparationStep='generated-input-admission';
     const donor=previousGeneratedInputCapture(config,target,request,journal,repository);
     if(donor)args.push('--generated-input-donor-root',donor.root,'--generated-input-donor-source',donor.sourceCommit,'--generated-input-donor-record',donor.recordSha256);
     const reuseFile=path.join(attempt.root,'generated-input-reuse.json');
-    args.push('--generated-input-reuse-result',reuseFile);
+    args.push('--generated-input-reuse-result',reuseFile,'--diagnostics-file',path.join(attempt.root,'preparation-failure.json'));
+    preparationStep='source-materialization';
     await storage.run('/usr/bin/python3',args,{cwd:repository.directory,stdio:'ignore',shell:false},capacity,assertClaim);
+    preparationStep='generated-input-verification';
     assertClaim();
     if(donor){
       const fresh=journal.generatedInputPredecessor(target.id,request.requestId);
       if(fresh?.eventSha256!==donor.eventSha256||(fresh?.sourceProofSha256??null)!==(donor.sourceProofSha256??null))throw Error('Original previous capture journal or archive changed');
     }
     generatedInputReuseResult(reuseFile,attempt.directory,executionSource,donor);
+    preparationStep='final-source-admission';
     if (git(attempt.directory,['rev-parse','HEAD']) !== executionSource || digest(originalBytes(config,target)) !== digest(bytes) || retainedFiles(target) !== files || git(target.directory,['rev-parse','HEAD']) !== request.sourceCommit || readState().sha !== request.sourceCommit) throw Error('Original occurrence changed during source preparation');
     writeExclusive(attempt.stateFile,{});
     journal.finish(target.id,'active',undefined,request.requestId);
   } catch (error) {
     journal.finish(target.id,'blocked',error.nativeClosureUnconfirmed ? 'interrupted' : error.buildReason === 'source-changed' ? 'source-changed' : 'preparation-failed',request.requestId);
+    console.error(`${target.id}: Source preparation failed at ${preparationStep}; retained attempt ${request.requestId}`);
+    // Fixed typed fields identify pre-materialization failures without exposing
+    // Git output, command arguments, credentials or arbitrary exception text.
+    console.error(JSON.stringify({kind:'package-cd-source-preparation-failure-v1',targetId:target.id,requestId:request.requestId,step:preparationStep,
+      capacityReason:['configuration','inventory','low-space','guest-reserve','stale-frame','future-frame','malformed-frame','disk-identity','trust-pin','ssh-error','ssh-exit','ssh-stderr','route-unavailable'].includes(error.capacityReason)?error.capacityReason:null,
+      exitCode:Number.isSafeInteger(error.packageCommandExitCode)?error.packageCommandExitCode:null,
+      commandStarted:typeof error.packageCommandStarted==='boolean'?error.packageCommandStarted:null,
+      commandClosed:typeof error.packageCommandClosed==='boolean'?error.packageCommandClosed:null,
+      nativeClosureUnconfirmed:error.nativeClosureUnconfirmed===true}));
     if(error.nativeClosureUnconfirmed)throw error;
   }
 }
@@ -495,19 +531,66 @@ async function admitLatestCommandSuccessor({config,target,journal,signature,reco
     readState:()=>JSON.parse(originalBytes(config,target)),predecessorSource:failure.sourceCommit,assertAdmission:assertUnchanged});
   return {fresh:true};
 }
-// A closed source-preparation failure with no checkout never ran a package
-// command. A distinct source can proceed while preserving the entire old intent.
+// This private journal contract grants neither execution nor source disposal.
+const preparationCaptureFields=['kind','targetId','requestId','sourceCommit','directory','branch','common','gitFileSha256','identitySha256','controls'];
+function validatePreparationCapture(value,record,stateDirectory) {
+  const sha=value=>typeof value==='string'&&/^[a-f0-9]{64}$/.test(value);
+  if(!value||Object.keys(value).sort().join(',')!==preparationCaptureFields.slice().sort().join(',')||value.kind!=='retained-failed-source-preparation-v1'||
+      value.targetId!==record.target_id||value.requestId!==record.request_id||value.sourceCommit!==record.execution_source||!sha(value.identitySha256)||
+      !Array.isArray(value.controls)||value.controls.length>2||new Set(value.controls.map(v=>v?.name)).size!==value.controls.length||
+      value.controls.some(v=>!v||Object.keys(v).sort().join(',')!=='name,sha256'||!['preparation-failure.json','generated-input-reuse.json'].includes(v.name)||!sha(v.sha256)))throw Error('Exact retained preparation capture required');
+  if(value.directory===null){if(value.branch!==null||value.common!==null||value.gitFileSha256!==null||value.controls.some(v=>v.name!=='preparation-failure.json'))throw Error('Uncreated preparation capture changed');}
+  else if(value.directory!==path.join(stateDirectory,'build-attempts',record.target_id,record.request_id,'source')||typeof value.common!=='string'||!path.isAbsolute(value.common)||
+      value.branch!=='codex/package-cd-'+record.target_id+'-'+record.request_id||!sha(value.gitFileSha256))throw Error('Original partial checkout binding required');
+}
+/** Read-only snapshot, not native closure proof. The actual package lease owner
+ * must still qualify the closed predecessor and the retained operator grant. */
+function snapshotPreparationSource(config,target,current) {
+  const attempt=paths(config,target,current.request);
+  // Object fetch precedes attempt allocation. A closed failure there has no
+  // capture to preserve; still require the original private target parent.
+  privateDirectory(path.dirname(attempt.root));
+  try{fs.lstatSync(attempt.root);}catch(error){if(error.code==='ENOENT')return undefined;throw error;}
+  privateDirectory(attempt.root);
+  const names=fs.readdirSync(attempt.root).sort();
+  if(!names.length)return undefined;
+  if(names.some(name=>!['source','preparation-failure.json','generated-input-reuse.json'].includes(name)))throw Error('Unknown preparation inputs preserved');
+  const identity=s=>['dev','ino','uid','mode','nlink','size','birthtimeNs','mtimeNs','ctimeNs'].map(k=>String(s[k]));
+  const stamps=[identity(fs.lstatSync(attempt.root,{bigint:true}))];
+  const read=file=>{
+    const before=fs.lstatSync(file,{bigint:true});
+    if(!before.isFile()||before.isSymbolicLink()||before.nlink!==1n||before.uid!==BigInt(process.getuid())||(before.mode&0o022n)||before.size>1048576n||fs.realpathSync(file)!==file)throw Error('Original preparation control required');
+    const fd=fs.openSync(file,fs.constants.O_RDONLY|fs.constants.O_NOFOLLOW);
+    try{const bytes=Buffer.alloc(Number(before.size)+1),count=fs.readSync(fd,bytes,0,bytes.length,0);
+      if(BigInt(count)!==before.size||JSON.stringify(identity(before))!==JSON.stringify(identity(fs.fstatSync(fd,{bigint:true})))||JSON.stringify(identity(before))!==JSON.stringify(identity(fs.lstatSync(file,{bigint:true}))))throw Error('Preparation control changed');
+      stamps.push(identity(before));return digest(bytes.subarray(0,count));
+    }finally{fs.closeSync(fd);}
+  };
+  const controls=names.filter(name=>name!=='source').map(name=>({name,sha256:read(path.join(attempt.root,name))}));
+  let directory=null,branch=null,common=null,gitFileSha256=null;
+  if(names.includes('source')){
+    ownedRepository(attempt.directory);directory=attempt.directory;
+    stamps.push(identity(fs.lstatSync(directory,{bigint:true})));gitFileSha256=read(path.join(directory,'.git'));
+    common=path.join(durableRepository(target).directory,'.git');
+    branch=git(directory,['symbolic-ref','--short','HEAD']);
+    if(git(directory,['rev-parse','--show-toplevel'])!==directory||git(directory,['rev-parse','--path-format=absolute','--git-common-dir'])!==common||
+        git(directory,['rev-parse','HEAD'])!==current.executionSource||branch!=='codex/package-cd-'+target.id+'-'+current.request.requestId)throw Error('Partial preparation source changed');
+  }
+  const capture={kind:'retained-failed-source-preparation-v1',targetId:target.id,requestId:current.request.requestId,sourceCommit:current.executionSource,directory,branch,common,gitFileSha256,identitySha256:digest(Buffer.from(JSON.stringify(stamps))),controls};
+  validatePreparationCapture(capture,current.record,config.stateDirectory);return capture;
+}
+// A closed source-preparation failure never admitted a package command. Keep
+// its partial capture intact and allocate a separate source for a new commit.
 async function admitLatestPreparationSuccessor({config,target,journal,signature,recoveryJournal,packageSourceCommit,publish,assertClosedPreparationPredecessor,shouldStop}) {
   if(process.platform!=='darwin'||config.branch!=='master'||!/^[a-f0-9]{40}$/.test(packageSourceCommit||'')||shouldStop?.())return false;
   const current=context(config,target,journal),record=current.record;
   if(record?.status!=='blocked'||record.reason!=='preparation-failed'||current.executionSource===packageSourceCommit)return false;
   if(typeof assertClosedPreparationPredecessor!=='function'||signature!==record.signature||signature!==planSignature(config,target))return false;
-  const attempt=paths(config,target,current.request);
+  const sourceCapture=snapshotPreparationSource(config,target,current);
   const unchanged=()=>{
     if(shouldStop?.()||recoveryJournal.unresolved(target.id)||recoveryJournal.deferred(target.id))throw Error('Original preparation recovery remains unresolved');
-    privateDirectory(attempt.root);
-    if(fs.readdirSync(attempt.root).length!==0||digest(originalBytes(config,target))!==record.original_digest||retainedFiles(target)!==record.retained_files||git(target.directory,['rev-parse','HEAD'])!==current.request.sourceCommit)
-      throw Error('Unstarted preparation or retained source changed');
+    if(JSON.stringify(snapshotPreparationSource(config,target,current))!==JSON.stringify(sourceCapture)||digest(originalBytes(config,target))!==record.original_digest||retainedFiles(target)!==record.retained_files||git(target.directory,['rev-parse','HEAD'])!==current.request.sourceCommit)
+      throw Error('Closed preparation or retained source changed');
   };
   unchanged();
   const observed=await observeIntegratedMaster(config,target);
@@ -517,7 +600,7 @@ async function admitLatestPreparationSuccessor({config,target,journal,signature,
   const proof=await assertClosedPreparationPredecessor(current.executionSource,target.id,current.request.requestedAt);
   storage.assertCapacity(storage.configuration(target.directory,config.stateDirectory));
   unchanged();
-  journal.preparationSuccessor(record,request,signature,proof,unchanged);
+  journal.preparationSuccessor(record,request,signature,proof,unchanged,sourceCapture);
   await publish();
   await prepareClaimedBuild({config,target,request,journal,bytes:original,files:record.retained_files,observed,sourceCommit:packageSourceCommit,
     readState:()=>JSON.parse(originalBytes(config,target)),predecessorSource:current.executionSource});
@@ -657,4 +740,4 @@ function supersedeBuild(config,target,journal,signature) {
   // A crash before this transaction is reconciled from those same fixed bytes.
   journal.supersede(target.id,current.request.requestId);
 }
-module.exports={supported,observeMaster,createBuildJournal,context,admitBuild,admitLatestCommandSuccessor,admitLatestPreparationSuccessor,reconcileBuild,assertActive,continuesQueue,supersedeBuild,adoptCompletedStagePlan};
+module.exports={supported,observeMaster,createBuildJournal,context,admitBuild,admitLatestCommandSuccessor,admitLatestPreparationSuccessor,snapshotPreparationSource,reconcileBuild,assertActive,continuesQueue,supersedeBuild,adoptCompletedStagePlan,retainedFiles};

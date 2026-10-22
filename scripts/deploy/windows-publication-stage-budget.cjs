@@ -28,16 +28,16 @@ function admit(sourceRoot) {
   files.canonical(file);
   let before;
   try { before = fs.lstatSync(file, { bigint: true }); } catch (error) { if (error.code !== 'ENOENT') throw error; }
-  let original, fd, stateStamp, closed = false;
+  let original, policy, fd, stateStamp, closed = false;
   const rootStamp = directoryStamp(fs.lstatSync(sourceRoot, { bigint: true }));
   try {
     if (before) {
       need(before.isFile() && !before.isSymbolicLink() && before.nlink === 1n && before.size > 0n && before.size <= 8192n);
       files.directory(stateDirectory, true); stateStamp = directoryStamp(fs.lstatSync(stateDirectory, { bigint: true }));
-      original = files.read(file); need(original); parse(original.bytes, sourceRoot);
+      original = files.read(file); need(original); policy = parse(original.bytes, sourceRoot);
       fd = fs.openSync(file, fs.constants.O_RDONLY | (fs.constants.O_NOFOLLOW || 0));
     }
-    const limits = original ? Object.freeze({ pending: schema.properties.maxPending.const, pendingBytes: schema.properties.maxPendingBytes.const }) : DEFAULT;
+    const limits = original ? Object.freeze({ pending: policy.maxPending, pendingBytes: schema.properties.maxPendingBytes.const }) : DEFAULT;
     const evidence = original ? Object.freeze({ policySha256: original.sha256, maxPending: limits.pending, maxPendingBytes: limits.pendingBytes }) : null;
     const verify = () => {
       need(!closed); files.directory(sourceRoot);

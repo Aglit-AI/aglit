@@ -20,6 +20,16 @@ Fresh checks with an aging receive timestamp instead show missing delivery.
 These values alone cannot distinguish a paused remote
 sampler from a transport stall, or prove the cause of memory pressure.
 
+Sampling and frame validation run in a private worker thread, independently of
+the runner's synchronous Git, signature and custody operations. Its self-contained
+source also runs in the bundled public Desktop. The worker holds the same pinned
+SSH connection and validates the original nonce, disk identity and private host
+key file. Caller configuration binding is still checked in the caller. Readiness
+requires a real streamed frame; closing waits for both SSH closure and worker
+exit. A worker error or missing closure fails closed. Timing diagnostics now
+describe the monitor thread; a blocked caller cannot turn fresh buffered samples
+into a false stale-frame failure.
+
 Sampling remains once per second, with the same five-second stale limit,
 two-second future limit, original-host/disk/key binding and disk reserve. An
 unavailable observation remains a stop; telemetry never authorizes a retry or

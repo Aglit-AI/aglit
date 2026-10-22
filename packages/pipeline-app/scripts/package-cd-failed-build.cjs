@@ -5,6 +5,7 @@ const {execFileSync}=require('node:child_process');
 const files=require('../../../scripts/deploy/package-receipt-files.cjs');
 const {canonicalPackageOwner}=require('./package-cd-dispatcher.cjs');
 const {parsePackageCdRecoveryStatus}=require('../src/package-cd-report.cjs');
+const {readNativeCommandClosure}=require('./package-cd-native-command-closure.cjs');
 
 const commit=/^[a-f0-9]{40}$/;
 const uuid=/^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/;
@@ -105,9 +106,10 @@ async function preserveClosedCommandFailure({config,target,stateFile,nextSource,
   const stageIndex=previousTarget.stages.indexOf(state.stage);
   const completed=state.stage==='build'?[]:stageIndex>=0?previousTarget.stages.slice(0,stageIndex):undefined;
   const historicalHost=process.platform==='darwin'&&target.package==='packages/host-app'&&state.failureCommandClosed===false;
+  const reconciledNativeClosure=readNativeCommandClosure(config,target,state,original);
   if (!['build-failed','attention','waiting'].includes(state.phase) || !completed ||
       JSON.stringify(state.completedStages)!==JSON.stringify(completed) || typeof state.error!=='string' || !state.error ||
-      state.failureCommandClosed!==true&&!historicalHost || state.nativeClosureUnconfirmed===true || state.id!==target.id || state.package!==target.package ||
+      state.failureCommandClosed!==true&&!historicalHost&&!reconciledNativeClosure || state.nativeClosureUnconfirmed===true || state.id!==target.id || state.package!==target.package ||
       !commit.test(state.sha||'') || state.sha===nextSource || !instant(state.startedAt) || !instant(state.failedAt) ||
       Date.parse(state.startedAt)>Date.parse(state.failedAt) || state.capacityBeforeFetch===true ||
       state.legacyPublicationSettlement!==undefined || state.legacyStageMigrationRequired===true || !recoveryClosed(state,assertRecoveryClosed)) return false;
@@ -132,19 +134,71 @@ async function preserveClosedCommandFailure({config,target,stateFile,nextSource,
         !/^[a-f0-9]{64}$/.test(previous.closed_predecessors.sha256||'') || !instant(previous.created_at) || !instant(previous.finished_at) ||
         Date.parse(previous.created_at)>Date.parse(state.failedAt) || Date.parse(state.failedAt)>Date.parse(previous.finished_at)) throw Error('Exact failed command closure required');
     originalPredecessor=previous;
+    reconciledNativeClosure?.(previous);
     return {kind:'package-dispatch-closed-v1',id:previous.id,owner,targetId:target.id,sourceCommit:admittedSource,packageSourceCommit:previous.source_commit,
       sourceEvidence:previous.target_source_evidence,sourceObservedAt:previous.target_source_observed_at,createdAt:previous.created_at,finishedAt:previous.finished_at,
       worker:{pid:previous.worker_pid,birth:previous.worker_birth,exitCode:previous.exit_code},closedPredecessors:previous.closed_predecessors};
   }
   function sourceUnchanged(inspectSource=true) {
-    if (inspectSource && (!samePath(git(target.directory,['rev-parse','--show-toplevel']),target.directory) || git(target.directory,['rev-parse','HEAD'])!==state.sha ||
+    if (inspectSource && (!samePath(git(target.directory,['rev-parse','--show-toplevel']),target.directory) || git(target.directory,['rev-parse','HEAD'])!==preparedSourceCommit ||
         git(target.directory,['status','--porcelain','--untracked-files=normal']))) throw Error('Closed failed command source changed');
     files.unchanged(stateFile,original);
+    for(const row of sourceCustodyFiles)files.unchanged(row.file,row.original);
   }
   const predecessor=nativeClosure();
   const preparationProof=()=>historicalHost?require('./package-cd-host-prepackage-failure.cjs').admitHostPrePackageFailure({config,target:previousTarget,state,predecessor:originalPredecessor}):null;
   const prePackageFailure=preparationProof();
   if(historicalHost&&!prePackageFailure)return false;
+  let preparedSourceCommit=state.sha,sourceCustody;
+  const sourceCustodyFiles=[];
+  const receiptValue=(stateSha256,candidate,custody,prepared)=>({kind:custody?'aglit-closed-windows-integrated-command-successor-v1':prePackageFailure?'aglit-closed-host-prepackage-successor-v1':'aglit-closed-command-successor-v1',targetId:target.id,package:target.package,sourceCommit:state.sha,
+    stage:state.stage,failedAt:state.failedAt,previousSignature:state.signature,signature,stateFile,stateSha256,nextSource:candidate,integration:'requires-normal-exact-fetch-and-fast-forward',predecessor,...(prePackageFailure?{prePackageFailure}:{}),...(custody?{preparedSourceCommit:prepared,sourceCustody:custody}:{})});
+  // A closed serial tick can FF and then fail before saving the new occurrence.
+  // Only its existing private pre-FF admission can witness that later HEAD.
+  if(process.platform==='win32'&&samePath(stateFile,path.join(config.stateDirectory,target.id+'.json'))&&git(target.directory,['rev-parse','HEAD'])!==state.sha){
+    const integrated=git(target.directory,['rev-parse','HEAD']),parent=path.join(config.stateDirectory,'recovery','closed-commands',target.id);
+    const sameFailure=archived=>{
+      const keys=value=>Object.keys(value).filter(key=>key!=='gateObservations').sort();
+      return JSON.stringify(keys(archived))===JSON.stringify(keys(state))&&keys(state).every(key=>JSON.stringify(archived[key])===JSON.stringify(state[key]));
+    };
+    const readPair=(archiveFile,admissionFile,otherOccurrence=false)=>{
+      if(path.dirname(archiveFile)!==path.dirname(admissionFile)||path.basename(archiveFile)!=='failed-state.json'||path.dirname(path.dirname(archiveFile))!==parent)throw Error('Original integrated source archive path changed');
+      const archived=files.read(archiveFile),admitted=files.read(admissionFile);if(!archived||!admitted)throw Error('Original integrated source archive missing');
+      const saved=JSON.parse(archived.bytes),record=JSON.parse(admitted.bytes),fingerprint=files.hash(Buffer.from(JSON.stringify([target.id,state.sha,state.stage,state.failedAt,archived.sha256,signature])));
+      if(otherOccurrence&&typeof saved.id==='string'&&/^[a-z0-9][a-z0-9-]{0,63}$/.test(saved.id)&&commit.test(saved.sha||'')&&typeof saved.stage==='string'&&instant(saved.failedAt)&&['id','sha','stage','failedAt'].some(key=>saved[key]!==state[key]))return undefined;
+      if(!sameFailure(saved)||path.basename(path.dirname(archiveFile))!==fingerprint||!commit.test(record.nextSource||'')||path.basename(admissionFile)!==record.nextSource+'.'+admitted.sha256+'.json')throw Error('Original integrated source archive changed');
+      return{archiveFile,admissionFile,archived,admitted,record};
+    };
+    files.directory(parent,true);
+    const directories=fs.readdirSync(parent);if(directories.length>256)throw Error('Bounded closed-command archive lookup required');
+    for(const name of directories.sort()){
+      if(!/^[a-f0-9]{64}$/.test(name))throw Error('Unknown closed-command archive directory');
+      const directory=path.join(parent,name);files.directory(directory,true);
+      const names=fs.readdirSync(directory);if(names.length>256)throw Error('Bounded closed-command admission lookup required');
+      for(const leaf of names.filter(name=>name.startsWith(integrated+'.')&&/^[a-f0-9]{40}\.[a-f0-9]{64}\.json$/.test(name)).sort()){
+        const pair=readPair(path.join(directory,'failed-state.json'),path.join(directory,leaf),true);if(!pair)continue;
+        let witness=pair;
+        if(pair.record.kind==='aglit-closed-windows-integrated-command-successor-v1'){
+          const proof=pair.record.sourceCustody;
+          if(!proof||Object.keys(proof).sort().join(',')!=='admissionFile,admissionSha256,archiveFile,archiveSha256,integratedSource'||!commit.test(proof.integratedSource||'')||!commit.test(pair.record.preparedSourceCommit||''))throw Error('Original integrated source witness invalid');
+          witness=readPair(proof.archiveFile,proof.admissionFile);
+          if(witness.archived.sha256!==proof.archiveSha256||witness.admitted.sha256!==proof.admissionSha256||witness.record.nextSource!==proof.integratedSource)throw Error('Original integrated source witness changed');
+          git(target.directory,['merge-base','--is-ancestor',proof.integratedSource,pair.record.preparedSourceCommit]);
+          git(target.directory,['merge-base','--is-ancestor',pair.record.preparedSourceCommit,integrated]);
+          if(!pair.admitted.bytes.equals(Buffer.from(JSON.stringify(receiptValue(pair.archived.sha256,integrated,proof,pair.record.preparedSourceCommit))+'\n')))throw Error('Original integrated source admission changed');
+        }
+        if(!witness.admitted.bytes.equals(Buffer.from(JSON.stringify(receiptValue(witness.archived.sha256,witness.record.nextSource))+'\n')))throw Error('Original pre-FF source admission changed');
+        git(target.directory,['merge-base','--is-ancestor',state.sha,witness.record.nextSource]);
+        git(target.directory,['merge-base','--is-ancestor',witness.record.nextSource,integrated]);
+        git(target.directory,['merge-base','--is-ancestor',integrated,nextSource]);
+        sourceCustody={archiveFile:witness.archiveFile,archiveSha256:witness.archived.sha256,admissionFile:witness.admissionFile,admissionSha256:witness.admitted.sha256,integratedSource:witness.record.nextSource};
+        for(const value of new Set([pair,witness]))sourceCustodyFiles.push({file:value.archiveFile,original:value.archived},{file:value.admissionFile,original:value.admitted});
+        preparedSourceCommit=integrated;break;
+      }
+      if(sourceCustody)break;
+    }
+    if(!sourceCustody)throw Error('Original pre-FF source custody unavailable');
+  }
   sourceUnchanged();
   const fingerprint=files.hash(Buffer.from(JSON.stringify([target.id,state.sha,state.stage,state.failedAt,original.sha256,signature])));
   const root=path.join(config.stateDirectory,'recovery','closed-commands',target.id,fingerprint);
@@ -159,8 +213,7 @@ async function preserveClosedCommandFailure({config,target,stateFile,nextSource,
   }
   // Different newer candidates retain separate admissions of the SAME exact
   // archived failure. Stable predecessor fields permit byte-identical restarts.
-  const receipt=Buffer.from(JSON.stringify({kind:prePackageFailure?'aglit-closed-host-prepackage-successor-v1':'aglit-closed-command-successor-v1',targetId:target.id,package:target.package,sourceCommit:state.sha,
-    stage:state.stage,failedAt:state.failedAt,previousSignature:state.signature,signature,stateFile,stateSha256:original.sha256,nextSource,integration:'requires-normal-exact-fetch-and-fast-forward',predecessor,...(prePackageFailure?{prePackageFailure}:{})})+'\n');
+  const receipt=Buffer.from(JSON.stringify(receiptValue(original.sha256,nextSource,sourceCustody,preparedSourceCommit))+'\n');
   if (receipt.length>65536) throw Error('Bounded closed command archive required');
   const stateArchive=path.join(root,'failed-state.json'),admissionArchive=path.join(root,nextSource+'.'+files.hash(receipt)+'.json');
   let archivedState,archivedAdmission;
@@ -180,6 +233,6 @@ async function preserveClosedCommandFailure({config,target,stateFile,nextSource,
   assertUnchanged();
   files.unchanged(stateArchive,archivedState);files.unchanged(admissionArchive,archivedAdmission);
   return {nextSource,stateFile,stateSha256:original.sha256,signature,previousSignature:state.signature,sourceCommit:state.sha,stage:state.stage,failedAt:state.failedAt,
-    archiveFile:stateArchive,archiveSha256:archivedState.sha256,admissionFile:admissionArchive,admissionSha256:archivedAdmission.sha256,nativeClosure:predecessor,assertUnchanged};
+    archiveFile:stateArchive,archiveSha256:archivedState.sha256,admissionFile:admissionArchive,admissionSha256:archivedAdmission.sha256,nativeClosure:predecessor,...(sourceCustody?{preparedSourceCommit,sourceCustody}:{}),assertUnchanged};
 }
 module.exports={preserveClosedCommandFailure,targetForSignature};

@@ -30,6 +30,13 @@ VMs remain in their original environment; never relabel them to test a release.
 Native profile selection and local guest-development startup must implement this
 contract; the contract alone does not establish that either runtime works.
 
+For an existing stopped source-development VM, `node packages/host-app/scripts/dev.cjs
+--existing-vm-cpus 2` applies the supported CPU count through its native consumer
+before opening setup. The change retains enrollment and uses a recoverable
+intent across configuration and record writes. This flag rejects managed mode;
+installed Mac resource editing remains unavailable until its runtime provenance
+can be renewed through the platform adapter.
+
 The shared New Hire action branches by application surface. Desktop creates a
 local computer through its native bridge. Web submits a cloud-device request
 through the existing public hire-request email endpoint. A desktop failure must

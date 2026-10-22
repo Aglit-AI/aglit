@@ -31,12 +31,17 @@ Windows additionally supports one explicit native-owner capacity policy at the
 fixed source-root path `.deploy-state/windows-publication-stage-budget.json`.
 Without it, the eight-operation and 16 GiB defaults remain unchanged. A private
 policy conforming to `windows-publication-stage-budget.schema.json` can select
-only ten pending operations and 24 GiB (25,769,803,776 bytes), bound to that exact
+only ten, twelve or fourteen pending operations and 24 GiB (25,769,803,776 bytes), bound to that exact
 source root and Windows. Unknown fields, duplicates, invalid limits, nonprivate
 files or parents, changed policy bytes and newly present policies fail closed.
 The publisher holds and rechecks the policy during reservation and records its
 digest and effective limits in each new opted-in capsule's `stageBudget` field;
 the helper and schema join its immutable Windows tooling roster.
+
+The twelve- and fourteen-operation options each require their own explicit owner
+capacity decision. Existing ten- and twelve-operation policies retain their count;
+adopting this source does not create or update a policy. All three choices retain
+the same 24 GiB byte budget.
 
 This is a separately approved capacity decision, not automatic activation or a
 publication approval. No policy is created by the producer. All retained

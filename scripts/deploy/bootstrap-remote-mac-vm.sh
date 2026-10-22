@@ -1041,10 +1041,17 @@ fi
     print(f'  disabled unused Wi-Fi daemon for {vm_name}')
 
 def bootstrap_guest_policy(vm_name):
+    with open(tcc_setup_script_path, 'rb') as handle:
+        keepawake_source = base64.b64encode(handle.read()).decode('ascii')
+    keepawake_program = ('import base64,sys; sys.argv=["managed-macos-tcc.py","--guest-keepawake-only"]; '
+                         'exec(compile(base64.b64decode(' + repr(keepawake_source) + '),"<managed-macos-tcc>","exec"))')
+    tart_shell(vm_name, '/usr/bin/python3 -c ' + shlex.quote(keepawake_program), timeout=60)
     tart_shell(
         vm_name,
         '''
 set -e
+uid="$(id -u)"
+mkdir -p "$HOME/Library/Logs/Aglit AI"
 container_ref="$(diskutil info / 2>/dev/null | awk -F: '/APFS Container Reference/ {gsub(/^[ \t]+/, "", $2); print $2; exit}')"
 if [ -n "$container_ref" ]; then
   sudo diskutil apfs resizeContainer "$container_ref" 0 >/dev/null 2>&1 || true
@@ -1073,32 +1080,6 @@ sudo tee /Library/LaunchDaemons/ai.aglit.sysctl.plist >/dev/null <<'PLIST'
 PLIST
 sudo launchctl bootout system/ai.aglit.sysctl >/dev/null 2>&1 || true
 sudo launchctl bootstrap system /Library/LaunchDaemons/ai.aglit.sysctl.plist >/dev/null 2>&1 || sudo launchctl load -w /Library/LaunchDaemons/ai.aglit.sysctl.plist >/dev/null 2>&1 || true
-label="ai.aglit.desktop.keepawake"
-plist="$HOME/Library/LaunchAgents/$label.plist"
-mkdir -p "$(dirname "$plist")" "$HOME/Library/Logs/Aglit AI"
-cat > "$plist" <<'PLIST'
-<?xml version="1.0" encoding="UTF-8"?>
-<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
-<plist version="1.0">
-<dict>
-  <key>Label</key><string>ai.aglit.desktop.keepawake</string>
-  <key>ProgramArguments</key>
-  <array>
-    <string>/usr/bin/caffeinate</string>
-    <string>-dimsu</string>
-  </array>
-  <key>RunAtLoad</key><true/>
-  <key>KeepAlive</key><true/>
-  <key>StandardOutPath</key><string>/tmp/aglit-keepawake.out.log</string>
-  <key>StandardErrorPath</key><string>/tmp/aglit-keepawake.err.log</string>
-</dict>
-</plist>
-PLIST
-uid="$(id -u)"
-launchctl bootout "gui/$uid/$label" >/dev/null 2>&1 || true
-launchctl enable "gui/$uid/$label" >/dev/null 2>&1 || true
-launchctl bootstrap "gui/$uid" "$plist" || launchctl load -w "$plist" || true
-launchctl kickstart -k "gui/$uid/$label" >/dev/null 2>&1 || true
 /usr/bin/python3 <<'TART_TCC_PY'
 import sqlite3
 import subprocess

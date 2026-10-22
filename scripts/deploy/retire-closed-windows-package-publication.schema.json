@@ -1,0 +1,43 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Closed original Windows staging-copy retirement",
+  "$defs": {
+    "options": {
+      "type": "object", "additionalProperties": false,
+      "required": ["stageId", "operationSha256", "configPath", "configSha256", "expectedHost", "apply"],
+      "properties": {
+        "stageId": {"type": "string", "pattern": "^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$"},
+        "operationSha256": {"type": "string", "pattern": "^[a-f0-9]{64}$"},
+        "configPath": {"type": "string", "minLength": 4, "maxLength": 4096},
+        "configSha256": {"type": "string", "pattern": "^[a-f0-9]{64}$"},
+        "expectedHost": {"$ref": "#/$defs/host"},
+        "apply": {"type": "boolean"}
+      }
+    },
+    "operation": {
+      "required": ["kind", "version", "id", "packageName", "platform", "releaseVersion", "requestedSource", "sourceRoot", "sourceRevision", "sourceIdentity", "tooling", "device", "owner", "originalDirectory", "originalAssets", "workspace", "output", "reservedBytes", "state", "createdAt", "nativeChildren", "nativeDescendantClosureVerified"],
+      "optional": ["workspaceIdentity", "outputIdentity", "windowsRetirement", "assets", "outputFiles", "cleanupReason", "stageBudget"],
+      "states": ["preparing", "staging", "sealed", "publication-pending", "attention", "cleanup-deferred"]
+    },
+    "host": {
+      "type": "object", "additionalProperties": false, "required": ["sid", "hardwareUuid"],
+      "properties": {
+        "sid": {"type": "string", "pattern": "^S-1-5-21-[0-9]+-[0-9]+-[0-9]+-[0-9]+$", "maxLength": 184},
+        "hardwareUuid": {"type": "string", "pattern": "^[A-Fa-f0-9]{8}-(?:[A-Fa-f0-9]{4}-){3}[A-Fa-f0-9]{12}$"}
+      }
+    },
+    "asset": {
+      "type": "object", "additionalProperties": false, "required": ["name", "size", "sha256"],
+      "properties": {
+        "name": {"type": "string", "minLength": 1, "maxLength": 200},
+        "size": {"type": "integer", "minimum": 1, "maximum": 2147483648},
+        "sha256": {"type": "string", "pattern": "^[a-f0-9]{64}$"}
+      }
+    },
+    "native": {
+      "keys": ["mode", "stageId", "operation", "operationSha256", "toolingRoot", "sourceFiles", "typeSource", "requesterPid", "node", "expectedHost"],
+      "modes": ["inspect", "apply", "fresh"],
+      "policy": "closed-original-windows-copy-v1"
+    }
+  }
+}

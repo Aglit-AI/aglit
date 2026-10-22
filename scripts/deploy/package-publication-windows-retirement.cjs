@@ -101,4 +101,14 @@ function complete(token,record,expectedOperation,published){
  need(result.removed===true&&HEX.test(result.completionSha256));const saved=files.read(path.join(p.capsule,'completion.json'));need(saved?.sha256===result.completionSha256);
  return Object.freeze({disposition:'removed',reason:'published-owned-windows-stage-closed',completionSha256:result.completionSha256});
 }
-module.exports={preflight,readonlyPreflight,capture,complete};
+async function completeFailure(token,record,expectedOperation){
+ return require('./retire-closed-windows-package-publication.cjs').fresh(token,record,expectedOperation);
+}
+function consumeFailure(token,record,expectedOperation){
+ const s=tokenState(token);need(s.stage?.id===record.id&&s.stage.binding===JSON.stringify(record.windowsRetirement));matches(record,s);
+ need(record.state==='attention');const p=stagePaths(record,s.stage.evidence);files.unchanged(p.evidence,expectedOperation);need(same(JSON.parse(expectedOperation.bytes),record));
+ // A failed attempt consumes the same live token; native current-use and kernel
+ // disposition checks remain mandatory even when no child row was recorded.
+ s.used=true;return {sid:s.profile.ownerSid,hardwareUuid:s.profile.hardwareUuid};
+}
+module.exports={preflight,readonlyPreflight,capture,complete,completeFailure,consumeFailure};

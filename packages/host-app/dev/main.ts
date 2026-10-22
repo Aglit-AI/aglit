@@ -55,7 +55,7 @@ const managed=fresh?undefined:ManagedMacGuestAuthority.open(assertDevelopment);
 let product:CustomerHostProductConnection|undefined,nativeSdk:ReturnType<typeof mountCustomerHostSdk>|undefined;
 const invalidations=new Set<()=>void>();
 let managedRecovery:ReturnType<typeof createManagedViewerRecovery<Awaited<ReturnType<LocalMacGuestController['start']>>>>|undefined;
-const consumer=new CustomerMacVendorConsumer({profile,resources,signal:cancellation.signal,
+const consumer=new CustomerMacVendorConsumer({profile,resources,signal:cancellation.signal,developmentCpuChanges:fresh,
  storage,owner,
  assertPublisher:async()=>assertDevelopment(),
  tart:async(vmId,live,signal,existing)=>{
@@ -86,7 +86,8 @@ let checkingMemory=false,lowMemorySamples=0;
 // Source development shares the physical Mac with existing managed guests.
 // Normal app shutdown stops only this profile's original isolated test VM.
 const memoryWatch=fresh?setInterval(()=>{
- if(checkingMemory||quitting)return;checkingMemory=true;
+ if(checkingMemory||quitting)return;
+ if(!consumer.hasOwnedVmProcess()){lowMemorySamples=0;return;}checkingMemory=true;
  void consumer.hasMemoryHeadroom().then(available=>{
   lowMemorySamples=available?0:lowMemorySamples+1;
   if(lowMemorySamples>=2){console.warn('Stopping the isolated development VM to preserve host memory. Existing managed VMs remain running.');app.quit();}
@@ -178,6 +179,8 @@ app.on('before-quit',event=>{
  void(async()=>{try{nativeSdk?.dispose();if(managed)await managedRecovery?.stop();else{await controller.stop();await guestRuntime?.dispose();const record=await consumer.current();if(record?.plistSha256){await consumer.readResources();await consumer.stopOriginal(record);}}await consumer.dispose();}catch(error){console.error('Development shutdown could not finish:',error instanceof Error?error.message:'Cleanup unavailable');}finally{accounts.dispose();server.close();cancellation.abort();app.quit();}})();
 });
 void app.whenReady().then(async()=>{
+ const cpuAt=process.argv.indexOf('--existing-vm-cpus');
+ if(cpuAt>=0){if(!fresh||!/^\d{1,2}$/.test(process.argv[cpuAt+1]??''))throw Error('Isolated development CPU count required');await consumer.setCpuCount(Number(process.argv[cpuAt+1]));}
  assertDevelopment();await new Promise<void>(resolve=>server.listen(0,'127.0.0.1',resolve));const address=server.address();if(!address||typeof address==='string')throw Error('Development UI unavailable');url=`http://127.0.0.1:${address.port}/setup/local-employee`;
  window=new BrowserWindow({width:1000,height:800,show:!backgroundDevelopment,title:fresh?'Aglit Host Development':'Aglit Host Development — existing mini computer',webPreferences:{preload:path.join(__dirname,'setup-preload.cjs'),contextIsolation:true,nodeIntegration:false,sandbox:true}});
  if(fresh)Menu.setApplicationMenu(Menu.buildFromTemplate([{label:'Mini computers',submenu:customerMiniComputerMenu({root,current:miniComputer,assertOwner:assertDevelopment,developmentArgs:[path.join(__dirname,'main.cjs'),'--resources',resources]})},{role:'editMenu'},{role:'windowMenu'}]));

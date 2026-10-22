@@ -122,7 +122,7 @@ export async function bootstrapCustomerGuestNative(deps: {
   if (deps.signal.aborted) throw new Error('Guest native installation cancelled');
   const node = '"$HOME/Library/Application Support/Aglit Customer Guest/Aglit AI.app/Contents/Resources/app.asar.unpacked/dist-electron/runtime/node"';
   const output = await new Promise<string>((resolve, reject) => {
-    const child = spawn('/usr/bin/ssh', [...customerGuestSshOptions(options),
+    const child = spawn('/usr/bin/ssh', [...customerGuestSshOptions(options, 'bootstrap'),
       `${options.sshUser}@${deps.privateIp}`, node + ' -e ' + shellQuote(customerGuestNativeBootstrapProgram)],
       { stdio: ['pipe', 'pipe', 'pipe'], signal: deps.signal });
     let output = ''; let exceeded = false;

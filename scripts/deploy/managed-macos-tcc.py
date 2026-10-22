@@ -431,7 +431,8 @@ def refresh_native_codex_helpers(grant_epoch):
     """
     bundles = [Path.home() / ".codex/computer-use/Codex Computer Use.app"]
     bundles.extend(app / "Contents/Resources/cua_node/lib/node_modules/@oai/sky/Codex Computer Use.app"
-                   for app in (Path("/Applications/ChatGPT.app"), Path("/Applications/Codex.app")))
+                   for app in (Path("/Applications/ChatGPT.app"), Path("/Applications/Codex.app"),
+                               Path.home() / "Applications/ChatGPT.app", Path.home() / "Applications/Codex.app"))
     executables = set()
     for bundle in bundles:
         if not bundle.is_dir():
@@ -763,6 +764,10 @@ for path in (root, directory):
     info = path.lstat()
     if not stat.S_ISDIR(info.st_mode) or info.st_uid != 0 or info.st_mode & 0o022:
         raise RuntimeError('Unsafe managed native consent directory: ' + str(path))
+    # A private SSH umask can turn the requested 0755 into 0700. The runtime
+    # needs traversal to this public, root-owned helper; retain existing read
+    # restrictions and never grant group/other write access.
+    os.chmod(path, stat.S_IMODE(info.st_mode) | 0o111)
 target = directory / 'native-capture-consent.py'
 if target.exists() or target.is_symlink():
     info = target.lstat()
@@ -842,6 +847,55 @@ def watch_native_capture_prompts(tcc_db, max_wait_seconds):
     return status
 
 
+def ensure_guest_keepawake():
+    """Same login agent as managed VM bootstrap; never changes lock policy."""
+    if os.getuid() != 501 or not run(["/usr/sbin/sysctl", "-n", "hw.model"]).stdout.strip().startswith("VirtualMac"):
+        raise RuntimeError("Original VM desktop user required for keep-awake setup")
+    directory = Path.home() / "Library/LaunchAgents"
+    for candidate in (Path.home(), directory.parent):
+        info = candidate.lstat()
+        if (not stat.S_ISDIR(info.st_mode) or stat.S_ISLNK(info.st_mode) or info.st_uid != os.getuid()
+                or info.st_mode & 0o022 or candidate.resolve() != candidate):
+            raise RuntimeError("Original guest login-agent directory required")
+    directory.mkdir(mode=0o700, exist_ok=True)
+    for candidate in (directory,):
+        info = candidate.lstat()
+        if (not stat.S_ISDIR(info.st_mode) or stat.S_ISLNK(info.st_mode) or info.st_uid != os.getuid()
+                or info.st_mode & 0o022 or candidate.resolve() != candidate):
+            raise RuntimeError("Original guest login-agent directory required")
+    label = "ai.aglit.desktop.keepawake"
+    target = directory / (label + ".plist")
+    expected = {"Label": label, "ProgramArguments": ["/usr/bin/caffeinate", "-dimsu"],
+                "RunAtLoad": True, "KeepAlive": True,
+                "StandardOutPath": "/tmp/aglit-keepawake.out.log", "StandardErrorPath": "/tmp/aglit-keepawake.err.log"}
+    installed = False
+    if target.exists() or target.is_symlink():
+        info = target.lstat()
+        if (not stat.S_ISREG(info.st_mode) or stat.S_ISLNK(info.st_mode) or info.st_uid != os.getuid()
+                or info.st_nlink != 1 or info.st_mode & 0o022 or info.st_size > 16384
+                or plistlib.loads(target.read_bytes()) != expected):
+            raise RuntimeError("Existing guest keep-awake definition is preserved")
+    else:
+        fd = os.open(target, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
+        with os.fdopen(fd, "wb") as handle:
+            handle.write(plistlib.dumps(expected)); handle.flush(); os.fsync(handle.fileno())
+        installed = True
+    domain = "gui/" + str(os.getuid()) + "/" + label
+    observed = subprocess.run(["/bin/launchctl", "print", domain], capture_output=True, text=True, timeout=10)
+    if observed.returncode != 0:
+        if observed.returncode != 113:
+            raise RuntimeError("Guest keep-awake registration is unavailable")
+        run(["/bin/launchctl", "bootstrap", "gui/" + str(os.getuid()), str(target)])
+        observed = run(["/bin/launchctl", "print", domain])
+    lines = [line.strip() for line in observed.stdout.splitlines()]
+    arguments = lines[lines.index("arguments = {") + 1:] if "arguments = {" in lines else []
+    arguments = arguments[:arguments.index("}")] if "}" in arguments else []
+    if ("path = " + str(target) not in lines or "program = /usr/bin/caffeinate" not in lines
+            or arguments != expected["ProgramArguments"]):
+        raise RuntimeError("Original guest keep-awake job required")
+    return {"success": True, "mode": "guest-keepawake-only", "installed": installed}
+
+
 def customer_guest_capture_scope():
     """The native enrollment, fixed paths and publisher signatures own this scope."""
     if not run(["/usr/sbin/sysctl", "-n", "hw.model"]).stdout.strip().startswith("VirtualMac"):
@@ -876,6 +930,7 @@ def customer_guest_capture_scope():
 
 def bootstrap_customer_guest_permissions():
     owner_file, owner_bytes, app, requirement = customer_guest_capture_scope()
+    ensure_guest_keepawake()
     # Same guest power policy as bootstrap-remote-mac-vm.sh. Never apply it to
     # the physical Host or weaken password/remote-login policy.
     run(["sudo", "-n", "/usr/bin/pmset", "-a", "sleep", "0", "disksleep", "0", "displaysleep", "0",
@@ -915,17 +970,21 @@ def bootstrap_customer_guest_permissions():
                        capture_output=True, check=False, timeout=10)
         reload_user_tccd()
     verify_permissions(user_db, capture)
+    native_grant_epoch = max(latest_native_grant_epoch(user_db, capture), system.get("nativeGrantEpoch", 0))
+    helper_refresh = refresh_native_codex_helpers(native_grant_epoch)
     source = base64.b64encode(Path(__file__).read_bytes()).decode("ascii")
     installed = install_native_capture_consent_helper(source)
     if owner_file.read_bytes() != owner_bytes:
         raise RuntimeError("Customer enrollment changed during permission bootstrap")
     print(json.dumps({"success": True, "mode": "customer-guest-bootstrap",
-                      "captureHelper": True, "nativeCodex": True, "nativeConsentHelper": installed}))
+                      "captureHelper": True, "nativeCodex": True, "nativeConsentHelper": installed,
+                      "nativeHelperRefresh": helper_refresh}))
 
 
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--customer-guest-bootstrap", action="store_true")
+    parser.add_argument("--guest-keepawake-only", action="store_true")
     parser.add_argument("--resolve-customer-capture-prompts-only", action="store_true")
     parser.add_argument("--app", default="/Applications/Aglit AI.app")
     parser.add_argument(
@@ -961,6 +1020,11 @@ def main():
     parser.add_argument("--install-native-consent-helper-source",
                         help="Admin bootstrap only: install this base64-encoded shared helper at the fixed root-owned runtime path after granting native permissions.")
     args = parser.parse_args()
+    if args.guest_keepawake_only:
+        if len(sys.argv) != 2:
+            parser.error("guest keep-awake setup requires its own mode")
+        print(json.dumps(ensure_guest_keepawake()))
+        return
     if args.resolve_customer_capture_prompts_only:
         if len(sys.argv) != 2:
             parser.error("customer capture consent requires its own mode")

@@ -72,6 +72,15 @@ The pinned osx-sign 1.3.3 path drops array ignores; compose fixed helper paths a
 inherited ignores into one function, retaining empty/null no-ignore behavior.
 
 
+For an empty, authorized QA VM, trace the applicable maintained admission rule
+before adding a boot blocker. Private-evidence and credential DACL rules do not
+automatically apply to its VHD or a public ISO. Observe and preserve native engine
+ACLs, pin exact VM, disk and media identities, and record unresolved SIDs without
+making a friendly name a new boot requirement. Keep evidence and credentials
+private under their existing guards. Prove configuration readback, boot, guest
+prerequisites and actual install, uninstall and reinstall outcomes separately;
+one phase does not qualify the next.
+
 For a fresh Windows VM, verify a guest reboot after interactive startup: inherited unattended AutoLogonCount can leave a healthy app at sign-in on its next boot. Use the existing credential through LSA, verify readback without printing it, remove the one-shot count and plaintext Winlogon value, and require Limited interactive app/signer startup plus live input after reconnect. Persistent login changes need explicit authorization.
 
 Use the app-equivalent Node HTTP client for the signed model preflight. A PowerShell Invoke-WebRequest 502 with signed_proxy_failed/fetch failed can differ from a passing Node request; compare bounded public transport checks before restarting a healthy signer. Never infer model readiness from its listening port.
