@@ -91,6 +91,7 @@ export async function openCustomerWindowsGuestUiLease(deps:{
         try {
           if(at>16384)throw Error();
           const v=JSON.parse(pending.subarray(0,at).toString('utf8'));
+          if(['aglit-windows-guest-ui-failure-v1','aglit-windows-direct-failure-v1'].includes(v?.kind)&&(['guard,kind,line,nativeClass','guard,kind,line,nativeClass,resource'].includes(Object.keys(v).sort().join(',')))&&(!('resource' in v)||Number.isInteger(v.resource)&&v.resource>=0&&v.resource<=10)&&Number.isInteger(v.guard)&&v.guard>=-1&&v.guard<128&&Number.isInteger(v.line)&&v.line>0&&/^[A-Za-z]+Exception$/.test(v.nativeClass)){finish(new Error((v.kind==='aglit-windows-direct-failure-v1'?'Native UI stream failed ':'Guest UI initialization failed ')+v.nativeClass+':'+v.line+':guard'+v.guard+('resource' in v?':resource'+v.resource:'')));return;}
           if(!v||typeof v!=='object'||Array.isArray(v)||Object.keys(v).sort().join(',')!=='enrollmentRevision,installationId,kind,sdkToken'||
             v.kind!=='aglit-windows-guest-ui-ready-v1'||v.installationId!==deps.owner.installationId||v.enrollmentRevision!==deps.owner.enrollmentRevision||
             typeof v.sdkToken!=='string'||! /^[A-Za-z0-9._~-]{16,8190}$/.test(v.sdkToken))throw Error();

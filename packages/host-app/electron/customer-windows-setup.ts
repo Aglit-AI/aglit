@@ -153,6 +153,7 @@ export function createCustomerWindowsSetup(deps:CustomerWindowsSetupDependencies
   })().finally(() => { stopping = undefined; });
   return {
     vmControls,
+    progress: () => activationPhase,
     async getState():Promise<CustomerWindowsSetupState> {
       const facts = await live();
       const platform = customerWindowsHostPlatform(facts);
@@ -161,6 +162,9 @@ export function createCustomerWindowsSetup(deps:CustomerWindowsSetupDependencies
       const saved=admitted ? await custody.inspect() : await custody.savedState();
       const guestState=saved.state==='setup' ? await runtime.state() : 'unprepared';
       if(guestState==='enrolled')configuration=await runtime.activationCheckpoint()??configuration;
+      // A retained checkpoint describes the interrupted attempt, not a live worker.
+      // Offer recovery after Host restart instead of showing an endless busy state.
+      if(configuration?.state==='bootstrapping'&&!operation)configuration={state:'error'};
       const selectionLocked=!!configuration&&!(configuration.state==='installed'&&!configuration.agentId);
       const creationRetryAvailable=saved.state==='creating'&&!operation&&await custody.canResumeCreation();
       const vm:CustomerWindowsSetupState['vm']={creationRetryAvailable,state:guestState==='enrolled'?'enrolled':saved.state,vmId:saved.vmId,selectionLocked,

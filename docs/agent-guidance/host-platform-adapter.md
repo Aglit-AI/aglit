@@ -68,8 +68,9 @@ Expose narrow validated IPC operations to the fixed first-party main frame;
 never serialize the adapter, private paths, command runners or credentials into
 the public UI. Use the existing local setup state and VM-control capabilities;
 do not invent a second readiness flag. Script completion is insufficient:
-the shared continuation opens product UI only when the existing setup,
-runtime and native-validation states all confirm readiness.
+the shared continuation opens the configured, running guest's product UI so its
+active conversation can perform native onboarding. This does not promote the
+installed checkpoint to ready: readiness still requires actual native validation.
 
 The contract tests exercise shared sequencing and refusal behavior in process.
 They do not establish Mac/Windows installation, OAuth, inference, computer tools,
@@ -89,7 +90,9 @@ versioned installer terms and uses the adapter's guarded create operation.
 An existing configured application checkpoint named `installed` is presented
 as `ready` to the shared continuation only while its original runtime is ready
 and its existing native validation is validated. That derivation is not saved
-as another readiness flag. Product selection independently rechecks all three.
+as another readiness flag. Opening the configured product for onboarding retains
+its native enrollment, private SDK lease and running-guest checks. A revoked
+validation cannot open this continuation.
 Windows observes its original enrolled guest's Codex login without returning
 credentials, and preserves vendor-refreshed tokens when continuing setup.
 
@@ -120,3 +123,26 @@ ownership, private transfer, extraction, dependency installation and bootstrap
 checks still apply. Packaged Hosts reject this development option. The local
 format has no public URL or publication/signing acceptance, and a prepared
 archive does not prove guest enrollment, model/browser readiness or e2e success.
+
+The shared setup shows detected AI accounts before Continue. That action saves
+the selected account and name, installs dependencies, and opens the product;
+there is no separate post-install Open AI step. Existing copied accounts remain
+bound to their original guest, including during read-only account review.
+
+For Windows PowerShell Direct streaming, consume the automatic `$input`
+enumerator inside the remote process block; `$_` is empty for Invoke-Command
+input. Unwrap output with
+`$out.PSObject.BaseObject`. Windows PowerShell unwraps collection entries into
+strings, so `$out.BaseObject` produces empty frames. Drain buffered output even
+when EndInvoke fails, and preserve only closed error class/line/guard metadata;
+never log private SDK grants or raw native exception messages. Verify the actual
+Host UI handshake after changing this path.
+
+`PSDataCollection.Count` retains consumed input and is a lifetime count, not
+a pending queue depth. Do not gate additional input on a small retained count;
+use bounded lifetime/byte budgets. Also flush each chunk copied into
+`Process.StandardInput.BaseStream`: Windows PowerShell uses a buffered file
+stream there, and an unflushed small HTTP request can remain unread until more
+traffic fills the buffer. The native input pump must flush without waiting for
+end-of-input. A ready SDK handshake alone does not verify either direction of
+the transport; check an ordinary actual Desktop request after the handshake.

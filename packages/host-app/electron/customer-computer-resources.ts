@@ -14,7 +14,7 @@ export async function readComputerSetupResources(profile: string): Promise<Compu
   };
   const defaults = {
     cpuCount: Math.min(maximum.cpuCount, Math.max(2, Math.floor(os.cpus().length / 4))),
-    memoryMiB: Math.min(maximum.memoryMiB, Math.max(4096, Math.floor(os.totalmem() / 1048576 / 4 / 256) * 256)),
+    memoryMiB: Math.min(maximum.memoryMiB, Math.max(4096, Math.floor(os.freemem() / 1048576 / 4 / 256) * 256)),
     diskGB: Math.min(maximum.diskGB, Math.max(64, Math.floor(freeGB / 4))),
   };
   return { defaults, minimum, maximum };

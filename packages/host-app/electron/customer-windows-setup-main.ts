@@ -187,6 +187,7 @@ export function mountCustomerWindowsFirstPartySetup(deps: {
   let creationInput: unknown;
   let creationResult: unknown;
   let stateReading:Promise<unknown>|undefined;
+  let visibleState:Record<string,unknown>&{vm:Awaited<ReturnType<typeof setup.getState>>['vm']}|undefined;
   const invokeNative = async (fields: { action: string; input?: unknown }) => {
     const window = assertWindow();
     if (fields.action === 'save') parseCustomerLocalDraft(fields.input);
@@ -202,9 +203,13 @@ export function mountCustomerWindowsFirstPartySetup(deps: {
     }
     if (fields.action === 'save-resources') { const state = await setup.saveResources(fields.input); assertWindow(); return state; }
     if (fields.action === 'stop-for-resources') { const state = await setup.stopForResources(deps.onGuestDisconnected); assertWindow(); return state; }
-    if (fields.action === 'state') {
-      if(stateReading)return stateReading;
-      stateReading=(async()=>{
+    if (fields.action === 'state' || fields.action === 'state-native') {
+      // Progress is a read-only snapshot while this Host owns an action. Do not
+      // compete with its native transaction by reopening all native state on each poll.
+      // Every mutating action still independently proves its live native owner.
+      if(fields.action==='state'&&continuation&&visibleState)return {...visibleState,vm:{...visibleState.vm,...(setup.progress()?{phase:setup.progress()}:{}),nativeValidation:undefined}};
+      if(fields.action==='state'&&stateReading)return stateReading;
+      const reading=(async()=>{
       let state = await setup.getState();
       const saved = await choices.readStatus();
       const draft = saved?.draft ?? null;
@@ -221,10 +226,12 @@ export function mountCustomerWindowsFirstPartySetup(deps: {
       assertWindow();
       assertWindow();
       const visibleValidation = epoch === validationEpoch && validationVmId === state.vm.vmId ? nativeValidation : undefined;
-      return { ...state, localSetupAvailable: true, resourceOffer: await readComputerSetupResources(app.getPath('userData')), requiresConfigurationSave: saved?.requiresSave ?? false, detectedAccounts, draft,
+      visibleState = { ...state, localSetupAvailable: true, resourceOffer: await readComputerSetupResources(app.getPath('userData')), requiresConfigurationSave: saved?.requiresSave ?? false, detectedAccounts, draft,
         vm: { ...state.vm, ...(visibleValidation ? { nativeValidation: visibleValidation } : {}) } };
-      })().finally(()=>{stateReading=undefined;});
-      return stateReading;
+      return visibleState;
+      })();
+      if(fields.action==='state'){stateReading=reading.finally(()=>{stateReading=undefined;});return stateReading;}
+      return reading;
     }
     if (fields.action === 'save') {
       const next = parseCustomerLocalDraft(fields.input);
@@ -236,7 +243,9 @@ export function mountCustomerWindowsFirstPartySetup(deps: {
       assertWindow();
       if (current.vm.state !== 'enrolled' || !current.vm.vmId) throw new Error('Start your AI inside the connected mini computer first');
       await readValidation('start', current.vm.vmId);
-      if (!continuation) await platformSetup.finish(new AbortController().signal);
+      // An active product conversation owns its native browser challenge.
+      // Do not reload that product page and discard the conversation here.
+      if (!continuation && assertWindow().webContents.getURL() === entry) await platformSetup.finish(new AbortController().signal);
       return { success: true };
     }
     if(fields.action==='connect-provider'){
@@ -277,6 +286,10 @@ export function mountCustomerWindowsFirstPartySetup(deps: {
       const controller = new AbortController(); continuation = controller;
       const abort = () => controller.abort(); window.webContents.once('destroyed', abort);
       try { await choices.readReady();await setup.openVm();return await platformSetup.finish(controller.signal); }
+      catch(error){
+        if(deps.developmentApplication&&!app.isPackaged){try{assertRuntime();const detail=error instanceof Error&&/^(Native UI stream failed|Guest UI initialization failed) [A-Za-z]+Exception:[0-9]+:guard-?[0-9]+(?::resource[0-9]+)?$/.test(error.message)?error.message:'native-activation-unavailable';fs.writeFileSync(path.join(app.getPath('userData'),'development-activation-failure-'+Date.now()+'.json'),JSON.stringify({kind:'aglit-development-activation-failure-v1',detail}),{flag:'wx',mode:0o600});}catch{}}
+        throw error;
+      }
       finally { window.webContents.removeListener('destroyed', abort); if (continuation === controller) continuation = undefined; }
     }
     if (fields.action === 'activate-native') {
@@ -293,7 +306,8 @@ export function mountCustomerWindowsFirstPartySetup(deps: {
   };
   const platformSetup = customerProfilePlatformAdapter({
     profile: app.getPath('userData'), platform: 'windows', assertOwner: () => { assertWindow(); }, controls: setup.vmControls,
-    invoke: (action, input) => invokeNative({ action, input }),
+    // Native setup decisions always obtain fresh state; renderer progress may use a snapshot.
+    invoke: (action, input) => invokeNative({ action: action==='state'?'state-native':action, input }),
     canResumeCreation:()=>setup.canResumeCreation(),
     // This process owns a profile allocated by the native collection menu.
     create: async () => {

@@ -7,7 +7,7 @@ process.stdin.on('end',()=>{try{const result=prepareCustomerNativePublicAssets(J
 if(windowsPublicAssetsProgram.includes("\n'@"))throw Error('Fixed native assets source delimiter required');
 const windowsPublicAssetsSha256=createHash('sha256').update(windowsPublicAssetsProgram).digest('hex');
 /** Fixed guest-only programs. Inputs arrive through private guestcontrol stdin. */
-function windowsSharedAppBootstrapProgram(development:boolean):string { return String.raw`
+function windowsSharedAppBootstrapProgram(development:boolean):string { return customerWindowsPrivateFilePrelude+String.raw`
 $ErrorActionPreference='Stop';$ProgressPreference='SilentlyContinue'
 $r=[Console]::In.ReadToEnd()|ConvertFrom-Json
 $sid=[Security.Principal.WindowsIdentity]::GetCurrent().User
@@ -60,7 +60,11 @@ $vendor=@(Get-AppxPackage -Name 'OpenAI.Codex' -ErrorAction SilentlyContinue)
 if($vendor.Count -eq 0){
  $package=Join-Path $parent ('codex-'+[guid]::NewGuid().ToString()+'.msix')
  try{
-  Invoke-WebRequest -UseBasicParsing -Uri '${customerWindowsCodexRelease.url}' -OutFile $package -MaximumRedirection 0 -TimeoutSec 240
+  $cachedPackage=Join-Path $parent 'native-baseline-${customerWindowsCodexRelease.sha256}.zip'
+  if(Test-Path -LiteralPath $cachedPackage){
+   [AglitPrivateGuestFile]::Verify($cachedPackage,$sid.Value,$false)
+   [IO.File]::Copy($cachedPackage,$package,$false)
+  }else{Invoke-WebRequest -UseBasicParsing -Uri '${customerWindowsCodexRelease.url}' -OutFile $package -MaximumRedirection 0 -TimeoutSec 240}
   $st=Get-Item -LiteralPath $package -Force
   if(($st.Attributes -band [IO.FileAttributes]::ReparsePoint) -or $st.Length -ne ${customerWindowsCodexRelease.bytes}){throw 'Reviewed official Codex package required'}
   # Hold exact reviewed bytes against replacement/writes through OS registration.

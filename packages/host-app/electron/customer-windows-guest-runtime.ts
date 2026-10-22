@@ -6,6 +6,8 @@ import {windowsReleaseGuestProgram,WINDOWS_RELEASE_GUEST_NATIVE} from './custome
 import {managedWindowsReleaseGuestProgram} from './customer-windows-managed-release-guest';
 import {parseManagedPublicReleaseToolsInput,completeManagedPublicReleaseToolsProof,managedPublicReleaseToolsProgram,type ManagedPublicReleaseToolsInput,type ManagedPublicReleaseToolsProof} from '../../host-setup-shared/src/contracts/managed-public-release-tools.cjs';
 import fs from 'node:fs';
+import {customerWindowsCodexCache} from './customer-windows-codex-cache';
+import {customerWindowsCodexRelease} from '../../host-setup-shared/src/contracts/customer-native-public-assets';
 import {customerWindowsDefaultGuestCredential,validCustomerWindowsGuestCredential,validCustomerWindowsChosenPassword,type CustomerWindowsGuestUser} from './customer-windows-guest-credential-policy';
 import {customerWindowsGuestProgram} from './customer-windows-guest-program';
 import {installedCustomerWindowsGuestBaseline,customerWindowsInstallNativeBaseline,customerWindowsInstallDevelopmentBaseline,customerWindowsGuestArchivePath} from './customer-windows-guest-baseline-install';
@@ -192,7 +194,7 @@ $response=$request.GetResponse();try{
 `;
 
 /** Private guestcontrol authority; the factory exposes no password or arbitrary command IPC. */
-export type CustomerWindowsDevelopmentApplication=(()=>Readonly<{baseline:CustomerWindowsDevelopmentGuestBaseline;archivePath:string}>)&{baselineForSource?:(sourceCommit:string)=>CustomerWindowsDevelopmentGuestBaseline|undefined};
+export type CustomerWindowsDevelopmentApplication=(()=>Readonly<{baseline:CustomerWindowsDevelopmentGuestBaseline;archivePath:string}>)&{baselineForSource?:(sourceCommit:string)=>CustomerWindowsDevelopmentGuestBaseline|undefined;codexPackagePath?:()=>string|undefined};
 export class CustomerWindowsGuestRuntime {
  private readonly storage: ReturnType<typeof windowsRecordStorage>;
  constructor(private readonly deps:{custody:CustomerWindowsCustody;storage:CustomerWindowsStorage;assertRuntime():void;developmentApplication?:CustomerWindowsDevelopmentApplication}){this.storage=windowsRecordStorage(deps.storage);}
@@ -444,8 +446,27 @@ export class CustomerWindowsGuestRuntime {
   if(JSON.stringify(this.applicationSource().baseline)!==JSON.stringify(baseline))throw new Error('Installed Windows baseline pins changed');
   await this.assertEnrolledVm(v.vmId);return {vmId:v.vmId,owner:v.enrollment,baseline,sourceCommit,version,files};
  }
+ private async stageCachedCodexPackage(signal:AbortSignal){
+  const source=this.deps.developmentApplication?.codexPackagePath?.();if(!source)return;
+  const v=await this.load();if(!v?.enrollment||v.state!=='enrolled')throw Error('Original enrolled vendor cache guest required');
+  const inspect=async(phase:'probe'|'seal')=>{
+   const result=JSON.parse(await this.run(customerWindowsCodexCache,{owner:v.enrollment,phase},signal,120000));
+   const leaf='native-baseline-'+customerWindowsCodexRelease.sha256+'.zip';
+   if(!result||Object.keys(result).sort().join(',')!=='path,state'||!['installed','missing','present'].includes(result.state)||typeof result.path!=='string'||!path.win32.isAbsolute(result.path)||!result.path.endsWith('\\Aglit Customer Guest\\'+leaf))throw Error('Fixed native vendor cache required');
+   return result as {state:'installed'|'missing'|'present';path:string};
+  };
+  const target=await inspect('probe');if(target.state!=='missing')return;
+  const st=await fs.promises.lstat(source);
+  if(!path.win32.isAbsolute(source)||!st.isFile()||st.isSymbolicLink()||st.nlink!==1||st.size!==customerWindowsCodexRelease.bytes||(await fs.promises.realpath(source)).toLowerCase()!==source.toLowerCase())throw Error('Pinned local vendor package required');
+  const hash=createHash('sha256');for await(const bytes of fs.createReadStream(source))hash.update(bytes);
+  if(hash.digest('hex')!==customerWindowsCodexRelease.sha256)throw Error('Reviewed local vendor package required');
+  signal.throwIfAborted();
+  await this.password(v,file=>this.deps.custody.guestControl(['copyto','--username',v.user,'--passwordfile',file,'--no-replace',source,target.path],undefined,15*60*1000,signal));
+  if((await inspect('seal')).state!=='present')throw Error('Actual copied vendor cache required');
+ }
  async installSharedApplication(signal:AbortSignal):Promise<CustomerWindowsApplicationBootstrap>{
   const {vmId,owner,baseline,sourceCommit,version,files}=await this.stageSharedApplication(signal);
+  await this.stageCachedCodexPackage(signal);
   const receipt=parseCustomerWindowsApplicationBootstrap(JSON.parse(await this.run(baseline.kind==='aglit-development-windows-guest-v1'?customerWindowsDevelopmentAppBootstrap():customerWindowsSharedAppBootstrap,{owner,sourceCommit,version,files,baseline},signal,8*60*1000)),sourceCommit,version);
   await this.assertEnrolledVm(vmId);return receipt;
  }
@@ -603,7 +624,10 @@ try{if(!$child.Start()){throw 'Original native observation child required'};$chi
      // processes for assets/streams; teardown and expiry revoke this lease.
      assertLive:async()=>{this.deps.assertRuntime();},
     }));
-    return openCustomerWindowsGuestUi(lease);
+    let observer:((value:object)=>void)|undefined,diagnostic:number|undefined;
+    if(this.deps.developmentApplication&&process.env.NODE_ENV==='development'){try{const paths=await this.location();diagnostic=fs.openSync(path.win32.join(paths.root,'development-ui-transport-'+Date.now()+'.json'),fs.constants.O_WRONLY|fs.constants.O_CREAT|fs.constants.O_EXCL,0o600);let last=0;observer=value=>{if(diagnostic===undefined||Date.now()-last<500)return;last=Date.now();try{fs.ftruncateSync(diagnostic,0);fs.writeSync(diagnostic,JSON.stringify({kind:'aglit-development-ui-transport-v1',...value}),0,'utf8');}catch{}};}catch{}}
+    const closeDiagnostic=()=>{if(diagnostic!==undefined){try{fs.closeSync(diagnostic);}catch{}diagnostic=undefined;}};
+    try{const connection=await openCustomerWindowsGuestUi(lease,observer);connection.onInvalidated(closeDiagnostic);return connection;}catch(error){closeDiagnostic();throw error;}
    },
    configureModelWorker:(selection:{provider:'codex'|'grok'|'gemini'|'claude';accountId:string;model:string;browserAccountId?:string},signal:AbortSignal)=>this.configureModelWorker(selection,signal),
    copyProviderAccounts:(references:readonly CustomerWindowsAccountReference[],credential:(reference:CustomerWindowsAccountReference)=>Promise<Buffer>,signal:AbortSignal)=>this.copyProviderAccounts(references,credential,signal),

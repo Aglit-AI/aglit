@@ -29,7 +29,9 @@ class GuestChannels {
   private readonly channels = new Map<string, Duplex>();
   private pending = '';
   private ended = false;
-  constructor(private readonly lease: CustomerWindowsGuestUiLease, private readonly failed:()=>void) {
+  private readonly progress={hostOpens:0,hostBytes:0,guestOpens:0,guestBytes:0,invalidFrames:0,closed:false};
+  private report(){try{this.observe?.({...this.progress});}catch{/* Passive diagnosis cannot authorize or interrupt a channel. */}}
+  constructor(private readonly lease: CustomerWindowsGuestUiLease, private readonly failed:()=>void,private readonly observe?:(value:object)=>void) {
     lease.output.setEncoding('utf8');
     lease.output.on('data', (chunk:string) => {
       try {
@@ -41,7 +43,7 @@ class GuestChannels {
           this.receive(JSON.parse(line));
         }
         if(this.pending.length>65536)throw Error();
-      } catch { this.destroy();this.failed(); }
+      } catch { this.progress.invalidFrames++;this.report();this.destroy();this.failed(); }
     });
     lease.output.once('end',()=>{this.destroy();this.failed();});
     lease.output.once('error',()=>{this.destroy();this.failed();});
@@ -49,6 +51,7 @@ class GuestChannels {
   }
   private send(frame:Frame,done?:(error?:Error|null)=>void):void {
     if(this.ended){done?.(new Error('Guest view detached'));return;}
+    if(frame.kind==='open')this.progress.hostOpens++;if(frame.kind==='data')this.progress.hostBytes+=frame.data.length;this.report();
     const bytes=Buffer.from(JSON.stringify(frame)+'\n');
     if(this.lease.input.writableLength+bytes.length>8*1024*1024){this.destroy();this.failed();done?.(new Error('Guest view transport saturated'));return;}
     this.lease.input.write(bytes,()=>{bytes.fill(0);done?.();});
@@ -57,6 +60,7 @@ class GuestChannels {
     const v=value as Frame;
     if(!v||typeof v!=='object'||Array.isArray(v)||!channelPattern.test(v.channel)||!['opened','data','end','close'].includes(v.kind)||
       Object.keys(v).sort().join(',')!==(v.kind==='data'?'channel,data,kind':'channel,kind'))throw Error();
+    if(v.kind==='opened')this.progress.guestOpens++;if(v.kind==='data')this.progress.guestBytes+=v.data.length;this.report();
     const stream=this.channels.get(v.channel);if(!stream)return;
     if(v.kind==='data') {
       if(typeof v.data!=='string'||v.data.length>43692||! /^[A-Za-z0-9+/]+={0,2}$/.test(v.data))throw Error();
@@ -85,10 +89,10 @@ class GuestChannels {
     Object.assign(stream,{setNoDelay:()=>stream,setKeepAlive:()=>stream,setTimeout:()=>stream,ref:()=>stream,unref:()=>stream});
     stream.on('error',()=>{});this.channels.set(channel,stream);this.send({kind:'open',channel});return stream;
   }
-  destroy():void {if(this.ended)return;this.ended=true;for(const s of this.channels.values())s.destroy();this.channels.clear();this.pending='';}
+  destroy():void {if(this.ended)return;this.ended=true;this.progress.closed=true;this.report();for(const s of this.channels.values())s.destroy();this.channels.clear();this.pending='';}
 }
 
-export async function openCustomerWindowsGuestUi(lease:CustomerWindowsGuestUiLease):Promise<{
+export async function openCustomerWindowsGuestUi(lease:CustomerWindowsGuestUiLease,observe?:(value:object)=>void):Promise<{
   url:string;token:string;detach():Promise<void>;isLive():boolean;onInvalidated(listener:()=>void):()=>void;
   requestNativePipelineExchange:NonNullable<CustomerHostProductConnection['requestNativePipelineExchange']>;
 }> {
@@ -115,7 +119,7 @@ export async function openCustomerWindowsGuestUi(lease:CustomerWindowsGuestUiLea
     await renewing;lease.sdkToken.fill(0);
     await lease.close();
   })();
-  const channels=new GuestChannels(lease,()=>{void detach().catch(()=>{});});
+  const channels=new GuestChannels(lease,()=>{void detach().catch(()=>{});},observe);
   const armExpiry=()=>{clearTimeout(expiry);expiry=setTimeout(()=>{void detach().catch(()=>{});},Math.max(0,expiresAt-Date.now()));expiry.unref();};
   armExpiry();
   if(lease.renewSdkToken){

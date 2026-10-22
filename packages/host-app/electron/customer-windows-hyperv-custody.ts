@@ -153,7 +153,12 @@ export class CustomerWindowsHyperVCustody {
  async openUiRelay(user:CustomerWindowsGuestUser,passwordFile:string){
   const record=await this.record();if(!record)throw Error('Original enrolled Hyper-V computer required');
   const scripts=await this.scripts();
-  const child=spawn(customerWindowsPowerShell(),['-NoLogo','-NoProfile','-NonInteractive','-WindowStyle','Hidden','-File',path.win32.join(scripts,'hyperv-ui.ps1')],{windowsHide:true,env:customerWindowsPowerShellEnvironment(),stdio:['pipe','pipe','ignore']});
+  const startedAt=Date.now();let diagnostic='';
+  const child=spawn(customerWindowsPowerShell(),['-NoLogo','-NoProfile','-NonInteractive','-WindowStyle','Hidden','-File',path.win32.join(scripts,'hyperv-ui.ps1')],{windowsHide:true,env:customerWindowsPowerShellEnvironment(),stdio:['pipe','pipe','pipe']});
+  child.stderr.on('data',chunk=>{const text=chunk.toString();if(diagnostic.length<8192)diagnostic+=text;
+   if(process.env.NODE_ENV==='development'){const progress=[...text.matchAll(/NativeStreamProgress=([0-9]+):([0-9]+):([0-9]+)/g)].at(-1);if(progress)fs.writeFileSync(path.win32.join(this.root,'development-native-stream-progress.json'),JSON.stringify({received:Number(progress[1]),forwarded:Number(progress[2]),returned:Number(progress[3])}),{mode:0o600});}
+  });
+  child.once('close',code=>{if(process.env.NODE_ENV!=='development')return;const stages=[...diagnostic.matchAll(/HyperVUiStage=([a-z-]+)/g)].map(match=>match[1]);const failure=/HyperVUiFailure=([A-Za-z]+Exception):([0-9]+):(-?[0-9]+)/.exec(diagnostic);fs.writeFileSync(path.win32.join(this.root,'development-hyperv-ui-'+Date.now()+'.json'),JSON.stringify({kind:'aglit-development-hyperv-ui-v1',elapsedMs:Date.now()-startedAt,exitCode:code,stages,failure:failure?{nativeClass:failure[1],line:Number(failure[2]),nativeCode:Number(failure[3])}:null}),{flag:'wx',mode:0o600});});
   const packet=Buffer.from(JSON.stringify({action:'ui',root:this.root,record,options:{user,passwordFile}})+'\n');child.stdin.on('error',()=>{});child.stdin.write(packet,()=>packet.fill(0));
   return child;
  }
@@ -163,7 +168,9 @@ export class CustomerWindowsHyperVCustody {
    if(process.env.NODE_ENV==='development'){
     const index=Number(error instanceof Error?error.message.match(/:guard(-?[0-9]+)/)?.[1]:NaN);
     const guards=[...source.matchAll(/throw '([A-Za-z0-9 .;:_/-]{1,160})'/g)].map(match=>match[1]);
-    console.error(JSON.stringify({kind:'guest-program-failure',sourceSha256:createHash('sha256').update(source).digest('hex'),guard:Number.isInteger(index)&&index>=0?guards[index]??null:null}));
+    const detail={kind:'guest-program-failure',sourceSha256:createHash('sha256').update(source).digest('hex'),native:error instanceof Error?error.message.match(/([A-Za-z]+Exception:[0-9]+:guard-?[0-9]+)/)?.[1]??null:null,guard:Number.isInteger(index)&&index>=0?guards[index]??null:null};
+    fs.writeFileSync(path.win32.join(this.root,'development-guest-program-failure-'+Date.now()+'.json'),JSON.stringify(detail),{flag:'wx',mode:0o600});
+    console.error(JSON.stringify(detail));
    }throw error;
   }
  }

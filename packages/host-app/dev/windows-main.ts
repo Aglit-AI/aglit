@@ -19,10 +19,12 @@ import { windowsDevelopmentOperation, runWindowsDevelopmentOperation } from './w
 process.env.NODE_ENV = 'development';
 
 async function start() {
+  if(!app.isPackaged&&process.argv.includes('--diagnose-startup-module')&&process.argv.includes('--background')){console.log(JSON.stringify({kind:'aglit-development-module-ready-v1'}));app.exit(0);return;}
   const operation = windowsDevelopmentOperation(process.argv);
   console.log('Host development: admitting private profile');
   const selected = await configureWindowsDevelopment();
   console.log('Host development: profile admitted');
+  if(!app.isPackaged&&process.argv.includes('--diagnose-startup-admission')&&process.argv.includes('--background')){app.exit(0);return;}
   if (!app.requestSingleInstanceLock()) {
     fs.writeFileSync(path.join(selected.profile,'development-instance-held-'+Date.now()+'.json'),JSON.stringify({kind:'host-development-instance-held-v1',pid:process.pid}),{flag:'wx',mode:0o600});
     app.exit(0); return;

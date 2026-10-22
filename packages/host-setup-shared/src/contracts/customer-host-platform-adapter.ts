@@ -80,7 +80,7 @@ export async function finishCustomerHostComputerSetup(adapter: CustomerHostPlatf
   signal.throwIfAborted();
   let setup = await adapter.getSetupState(computerId, signal);
   signal.throwIfAborted();
-  if (!ready(setup)) {
+  if (!ready(setup) && !canOpenCustomerHostProduct(setup)) {
     const signedIn = await adapter.hasCodexLogin(computerId, signal);
     signal.throwIfAborted();
     if (!signedIn) {

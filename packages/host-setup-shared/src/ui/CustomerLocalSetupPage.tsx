@@ -67,6 +67,8 @@ export function CustomerLocalSetupPage({ embedded = false }: { embedded?: boolea
       }
       if (cancelled) return;
       if (current.draft) setDraft(current.draft);
+      // A configured computer keeps its guest account; host detection is for new setup.
+      if(current.vm.selectionLocked && current.vm.configuration?.agentId)return;
       if (current.vm.configuration?.state === 'bootstrapping' ||
           ['starting', 'recovering'].includes(current.vm.runtime?.state ?? '')) return;
       await bridge.detectAccounts();
@@ -124,7 +126,7 @@ export function CustomerLocalSetupPage({ embedded = false }: { embedded?: boolea
   }
   async function stop() {
     if (!bridge || stopBusy.current) return;
-    stopBusy.current = true; actionCancelled.current = actionBusy.current;
+    stopBusy.current = true; actionCancelled.current = true;
     setStopping(true); setError(null);
     try { await bridge.stopVm(); }
     catch { if (live.current) setError('Your mini computer could not stop. Reopen setup and try again.'); }
@@ -161,12 +163,12 @@ export function CustomerLocalSetupPage({ embedded = false }: { embedded?: boolea
   useEffect(() => {
     if (embedded || initializing || !bridge || step !== 2 || busy || error ||
         !draftComplete || requiresConfigurationSave || automaticActivation.current ||
-        actionBusy.current || actionCancelled.current || state?.vm.runtime?.state === 'ready') return;
+        actionBusy.current || actionCancelled.current || state?.vm.configuration?.state === 'ready' && state.vm.nativeValidation?.state === 'validated') return;
     automaticActivation.current = true;
     void run('Preparing your mini computer…', () => bridge.activateVm());
   }, [embedded, initializing, bridge, step, busy, error, draftComplete, requiresConfigurationSave, state]);
-  const steps = ['Set up your mini computer', 'Name your AI', 'Getting your mini computer ready'];
-  const descriptions = ['Give your AI its own mini computer, separate from your personal apps and files.', 'Choose a name for your AI.', ''];
+  const steps = ['Set up your mini computer', 'Connect your AI', 'Getting your mini computer ready'];
+  const descriptions = ['Give your AI its own mini computer, separate from your personal apps and files.', 'Choose an account found on this computer, then name your AI.', ''];
   const centeredProgress=!embedded&&(progressing||step===2&&!error)&&(step===0||step===2);
   const nativePhase=state?.vm.phase;
   const readablePhase=nativePhase==='windows-installation-stopped'?(pending?'Preparing Windows…':'Windows setup is paused.'):nativePhase==='installing-windows'?'Installing Windows…':nativePhase;
@@ -175,7 +177,7 @@ export function CustomerLocalSetupPage({ embedded = false }: { embedded?: boolea
     <main className={embedded ? "text-neutral-950" : "flex min-h-screen items-center justify-center bg-white px-6 py-16 text-neutral-950"}>
       <div className={embedded ? "space-y-4" : "w-full max-w-md space-y-6 text-center"}>
       {!embedded && <header className="space-y-4 text-center">
-        {(progressing || initializing || centeredProgress) && <CustomerProgressRing />}
+        {(initializing || centeredProgress || busy || progressing && step !== 1) && <CustomerProgressRing />}
         <h1 className="text-2xl font-semibold">{centeredProgress?(step===0?'Setting up your mini computer':'Getting your mini computer ready'):steps[step]}</h1>
         <p role={centeredProgress?'status':undefined} className="text-sm leading-6 text-neutral-500">{centeredProgress?progressLabel:descriptions[step]}</p>
 
@@ -266,6 +268,7 @@ export function CustomerLocalSetupPage({ embedded = false }: { embedded?: boolea
       {state?.vm.state === 'enrolled' && <section hidden={step !== 2} className="space-y-4" aria-label="Preparing your mini computer">
           {embedded && progressing && <div className="space-y-3 text-center"><CustomerProgressRing /><p role="status" className="text-sm text-neutral-500">{progressLabel}</p></div>}
           {waitingForWindowsCodex && <p role="status">Preparing your mini computer…</p>}
+          {!busy && <button className={button} onClick={() => setSelectedStep(1)}>Review AI account</button>}
           {(!draftComplete || requiresConfigurationSave) && <p role="alert">Review and save your Codex choices in the previous step before finishing setup.</p>}
           {!busy && (error || waitingForWindowsCodex || state.vm.configuration?.state === 'error' || state.vm.runtime?.state === 'error') &&
             <button className={primaryButton} disabled={!draftComplete || requiresConfigurationSave || state.vm.runtime?.state === 'ready'}
@@ -277,8 +280,8 @@ export function CustomerLocalSetupPage({ embedded = false }: { embedded?: boolea
         {!busy && !error && (state?.vm.configuration?.state === 'error' || state?.vm.runtime?.state === 'error') && <p role="alert">
           {state.vm.runtime?.state === 'stopped' ? 'Setup couldn’t finish. Try again.' : 'Setup couldn’t finish. Stop setup, then try again.'}</p>}
       </section>}
-      <section hidden={step !== 1} className="space-y-4 text-left" aria-label="Name your AI">
-        <h2 className={embedded ? "text-lg font-semibold" : "sr-only"}>Name your AI</h2>
+      <section hidden={step !== 1} className="space-y-4 text-left" aria-label="Connect your AI">
+        <h2 className={embedded ? "text-lg font-semibold" : "sr-only"}>Connect your AI</h2>
         {requiresConfigurationSave && <p role="status" className="text-sm text-neutral-600">Review your Codex account and model, then choose Continue to update your saved setup.</p>}
         {codexDetection?.status !== 'available' && <div className="space-y-2 text-sm text-neutral-600" role="status">
           <p>{codexDetection?.status === 'unavailable' ? 'Aglit couldn’t use the default Codex login on this computer.' : 'No Codex login was detected on this computer.'}</p>
@@ -299,7 +302,7 @@ export function CustomerLocalSetupPage({ embedded = false }: { embedded?: boolea
         <fieldset disabled={!editable} className="space-y-4">
           {providers.map(provider => {
             const detected = state?.detectedAccounts.find(account => account.provider === provider.id);
-            return <label key={provider.id} className="flex items-center gap-3 text-sm">
+            return <label key={provider.id} className="flex items-center gap-3 rounded-xl border border-neutral-200 px-4 py-3 text-sm">
               <input type="checkbox" checked={draft.providers.includes(provider.id)} disabled={!aiChoicesEditable || (!draft.providers.includes(provider.id) && detected?.status !== 'available')}
                 onChange={event => setDraft(current => {
                   const selected = event.target.checked ? [...current.providers, provider.id] : current.providers.filter(id => id !== provider.id);
@@ -307,7 +310,8 @@ export function CustomerLocalSetupPage({ embedded = false }: { embedded?: boolea
                   return { ...current, providers: selected, primaryProvider,
                     model: primaryProvider === current.primaryProvider ? current.model : primaryProvider ? getDefaultModel(primaryProvider)?.id ?? null : null };
                 })} />
-              {detected?.status === 'available' ? 'Use your existing Codex login' : detected?.status === 'unavailable' ? 'Codex login unavailable' : 'Sign in to Codex to continue'}
+              <span className="space-y-1"><span className="block font-medium">{provider.label}</span>
+                <span className="block text-xs text-neutral-500">{detected?.status === 'available' ? 'Login found on this computer' : detected?.status === 'unavailable' ? 'Login unavailable' : 'Sign in to continue'}</span></span>
             </label>;
           })}
           <label className="block text-sm">Name your AI<input className="mt-1 block w-full rounded-lg border border-neutral-200 px-3 py-2"
@@ -330,7 +334,7 @@ export function CustomerLocalSetupPage({ embedded = false }: { embedded?: boolea
           })}>Continue</button></div>
         </fieldset>
         {state?.vm.selectionLocked && <p className="text-xs text-neutral-600">Your Codex account and model are saved. Stop setup to edit the name or instructions.</p>}
-        {state && !editable && !busy && <p className="text-xs text-neutral-600">Stop setup before changing your Codex account.</p>}
+        {state && !editable && !busy && !state.vm.selectionLocked && <p className="text-xs text-neutral-600">Stop setup before changing your Codex account.</p>}
       </section>
       {step === 1 && !busy && <button type="button" className="text-sm text-neutral-500 hover:text-neutral-950" disabled={busy} onClick={() => setSelectedStep(step - 1)}>Back</button>}
       {pending && !stopping && !centeredProgress && <p role="status">{pending}</p>}

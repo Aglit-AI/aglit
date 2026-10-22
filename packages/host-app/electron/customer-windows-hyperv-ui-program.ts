@@ -1,7 +1,9 @@
 import { customerWindowsHyperVConfigurationLayout } from './customer-windows-hyperv-layout';
 import {windowsDirectRemoteProgram,windowsDirectPipeline} from './customer-windows-direct-stream';
 export const customerWindowsHyperVUiRemoteProgram=windowsDirectRemoteProgram(String.raw`$info=[Diagnostics.ProcessStartInfo]::new();$info.FileName=Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
-   if([IO.Path]::GetDirectoryName($scope.guestUiFile) -ine $env:TEMP -or [IO.Path]::GetFileName($scope.guestUiFile) -cnotmatch '^aglit-ui-[a-f0-9-]{36}\.ps1$'){throw 'Original temporary guest UI file required'}
+   if($scope.guestUiFile -isnot [string]){throw 'Native temporary guest UI path must be a string'}
+   if([IO.Path]::GetDirectoryName([IO.Path]::GetFullPath($scope.guestUiFile)).TrimEnd([char]92) -ine [IO.Path]::GetFullPath($env:TEMP).TrimEnd([char]92)){throw 'Original temporary guest UI directory required'}
+   if([IO.Path]::GetFileName($scope.guestUiFile) -cnotmatch '^aglit-ui-[a-f0-9-]{36}\.ps1$'){throw 'Original temporary guest UI filename required'}
    $info.Arguments='-NoLogo -NoProfile -NonInteractive -ExecutionPolicy RemoteSigned -File "'+$scope.guestUiFile+'"'
    $info.UseShellExecute=$false;$info.CreateNoWindow=$true;$info.RedirectStandardInput=$true;$info.RedirectStandardOutput=$true;$info.RedirectStandardError=$true`);
 const admission=String.raw`$ErrorActionPreference='Stop';$ProgressPreference='SilentlyContinue'
@@ -41,22 +43,30 @@ if($vm.State -ne 'Running' -or $r.options.user -cnotin @('aglit','admin') -or [I
 $password=(Get-Content -LiteralPath $r.options.passwordFile -Raw).TrimEnd([char]13,[char]10)
 $secret=ConvertTo-SecureString $password -AsPlainText -Force;$password=$null
 $credential=New-Object Management.Automation.PSCredential($r.options.user,$secret)
+[Console]::Error.WriteLine('HyperVUiStage=starting-session')
 $session=New-PSSession -VMId $vm.Id -Credential $credential -ErrorAction Stop
+[Console]::Error.WriteLine('HyperVUiStage=session-ready')
 $credential=$null;$secret.Dispose();$secret=$null
-$guestUiFile=Invoke-Command -Session $session -ScriptBlock {
+$guestUiReceipt=Invoke-Command -Session $session -ScriptBlock {
  param($source)
  $file=Join-Path $env:TEMP ('aglit-ui-'+[guid]::NewGuid().ToString()+'.ps1')
  $stream=[IO.File]::Open($file,[IO.FileMode]::CreateNew,[IO.FileAccess]::Write,[IO.FileShare]::Read)
  try{$bytes=[Text.UTF8Encoding]::new($false).GetBytes($source);$stream.Write($bytes,0,$bytes.Length)}finally{$stream.Dispose()}
- $file
+ @{path=$file}|ConvertTo-Json -Compress
 } -ArgumentList ([IO.File]::ReadAllText((Join-Path $PSScriptRoot 'guest-ui.ps1')))
+if(@($guestUiReceipt).Count -ne 1){throw 'One original guest UI receipt required'}
+$guestUiPath=$guestUiReceipt|ConvertFrom-Json
+Closed $guestUiPath 'path'
+if($guestUiPath.path -isnot [string]){throw 'Native original guest UI path required'}
+$guestUiFile=[string]$guestUiPath.path
+[Console]::Error.WriteLine('HyperVUiStage=guest-file-ready')
 `;
-const scope=String.raw` $proof=$reader.ReadLine();if(!$proof -or $proof.Length -gt 16384){throw 'Bounded original guest UI proof required'};$scope=@{proof=($proof|ConvertFrom-Json);guestUiFile=$guestUiFile}|ConvertTo-Json -Compress -Depth 8`;
+const scope=String.raw` $proof=$reader.ReadLine();if(!$proof -or $proof.Length -gt 16384){throw 'Bounded original guest UI proof required'};$scope=@{proof=($proof|ConvertFrom-Json);guestUiFile=$guestUiFile}|ConvertTo-Json -Compress -Depth 8;[Console]::Error.WriteLine('HyperVUiStage=private-proof-ready')`;
 export const customerWindowsHyperVUiProgram=String.raw`
 $session=$null;$ps=$null;$credential=$null;$secret=$null
 try{
 ${admission}
 ${windowsDirectPipeline(customerWindowsHyperVUiRemoteProgram,scope,'hyperv-ui-remote.ps1')}
-}catch{[Console]::Error.WriteLine('Original Hyper-V guest UI transport unavailable');exit 1}
+}catch{[Console]::Error.WriteLine(('HyperVUiFailure='+$_.Exception.GetType().Name+':'+$_.InvocationInfo.ScriptLineNumber+':'+$_.Exception.HResult));exit 1}
 finally{if($secret){$secret.Dispose()};$credential=$null;if($ps){$ps.Dispose()};if($session -and $guestUiFile){Invoke-Command -Session $session -ScriptBlock {param($file)Remove-Item -LiteralPath $file} -ArgumentList $guestUiFile -ErrorAction SilentlyContinue};if($session){Remove-PSSession -Session $session -ErrorAction SilentlyContinue}}
 `;

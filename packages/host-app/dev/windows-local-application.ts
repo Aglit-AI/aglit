@@ -4,6 +4,7 @@ import path from 'node:path';
 import {hostDevelopmentRoot} from './profile';
 import {isPrivateCustomerProfile} from '../electron/customer-host-package';
 import {parseCustomerWindowsDevelopmentGuestBaseline} from '../../host-setup-shared/src/contracts/customer-windows-guest-baseline-contract';
+import {customerWindowsCodexRelease} from '../../host-setup-shared/src/contracts/customer-native-public-assets';
 import type {CustomerWindowsDevelopmentApplication} from '../electron/customer-windows-guest-runtime';
 
 /** Content-addressed private development software. Existing guests keep their identity. */
@@ -30,5 +31,7 @@ export function developmentWindowsApplication(assertOwner:()=>void):CustomerWind
   const selected=readJson(pointer,1024);if(!selected||Object.keys(selected).sort().join(',')!=='kind,sourceCommit'||selected.kind!=='aglit-local-development-build-v1'||!/^[a-f0-9]{40}$/.test(selected.sourceCommit))throw Error('Closed development build selection required');
   const value=at(path.join(root,'builds',selected.sourceCommit));if(value.baseline.sourceCommit!==selected.sourceCommit)throw Error('Original development build required');return value;
  }) as CustomerWindowsDevelopmentApplication;
- current.baselineForSource=forSource;return current;
+ current.baselineForSource=forSource;
+ current.codexPackagePath=()=>{live();const file=path.resolve(hostDevelopmentRoot(),'..','resources','codex-'+customerWindowsCodexRelease.sha256+'.msix');return fs.existsSync(file)?file:undefined;};
+ return current;
 }
