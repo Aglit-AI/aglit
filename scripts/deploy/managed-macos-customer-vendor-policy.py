@@ -5,6 +5,8 @@ documented silent configuration setter. Missing APIs, native errors or failed re
 setup. This never creates app exceptions or changes assessment requirements.
 """
 import ctypes
+import importlib.util
+import time
 import json
 import os
 from pathlib import Path
@@ -15,7 +17,8 @@ import sys
 
 PHASE = 'preflight'
 NATIVE_ERROR_CODE = None
-PHASES = {'preflight', 'enrollment', 'sudo', 'native-read', 'native-authorize', 'native-set', 'readback'}
+POLICY_LAYOUT = []
+PHASES = {'preflight', 'enrollment', 'sudo', 'native-read', 'native-authorize', 'native-set', 'readback', 'ax-permission', 'ax-layout', 'ax-needs-auth', 'ax-restore'}
 
 
 def customer_owner(expected):
@@ -57,105 +60,127 @@ def customer_owner(expected):
     return raw
 
 
-def enable_standard_developer_policy(security, core):
-    """Use the existing root authorization right, without interactive fallback.
-
-    Context keys/signature follow Apple's SecAssessment.cpp in
-    apple-oss-distributions/Security/OSX/libsecurity_codesigning/lib; these are exactly
-    the three standard authority labels used by its ui-enable-devid control.
-    """
-    global PHASE, NATIVE_ERROR_CODE
-    PHASE = 'native-authorize'
-    if os.getuid() != 0 or os.geteuid() != 0:
-        raise RuntimeError('Root customer bootstrap required')
-
-    class Item(ctypes.Structure):
-        _fields_ = [('name', ctypes.c_char_p), ('length', ctypes.c_size_t),
-                    ('value', ctypes.c_void_p), ('flags', ctypes.c_uint32)]
-
-    class Rights(ctypes.Structure):
-        _fields_ = [('count', ctypes.c_uint32), ('items', ctypes.POINTER(Item))]
-
-    security.AuthorizationCreate.argtypes = [ctypes.c_void_p, ctypes.c_void_p, ctypes.c_uint32, ctypes.POINTER(ctypes.c_void_p)]
-    security.AuthorizationCreate.restype = ctypes.c_int32
-    security.AuthorizationCopyRights.argtypes = [ctypes.c_void_p, ctypes.POINTER(Rights), ctypes.c_void_p, ctypes.c_uint32, ctypes.c_void_p]
-    security.AuthorizationCopyRights.restype = ctypes.c_int32
-    security.AuthorizationMakeExternalForm.argtypes = [ctypes.c_void_p, ctypes.c_void_p]
-    security.AuthorizationMakeExternalForm.restype = ctypes.c_int32
-    security.AuthorizationFree.argtypes = [ctypes.c_void_p, ctypes.c_uint32]
-    security.AuthorizationFree.restype = ctypes.c_int32
-    security.SecAssessmentCopyUpdate.argtypes = [ctypes.c_void_p, ctypes.c_uint64, ctypes.c_void_p, ctypes.POINTER(ctypes.c_void_p)]
-    security.SecAssessmentCopyUpdate.restype = ctypes.c_void_p
-    core.CFDataCreateMutable.argtypes = [ctypes.c_void_p, ctypes.c_long]
-    core.CFDataCreateMutable.restype = ctypes.c_void_p
-    core.CFDataAppendBytes.argtypes = [ctypes.c_void_p, ctypes.c_void_p, ctypes.c_long]
-    core.CFDataGetMutableBytePtr.argtypes = [ctypes.c_void_p]
-    core.CFDataGetMutableBytePtr.restype = ctypes.c_void_p
-    core.CFDictionaryCreate.argtypes = [ctypes.c_void_p, ctypes.c_void_p, ctypes.c_void_p, ctypes.c_long, ctypes.c_void_p, ctypes.c_void_p]
-    core.CFDictionaryCreate.restype = ctypes.c_void_p
-    authorization, external = ctypes.c_void_p(), (ctypes.c_ubyte * 32)()
-    data = None
-    strings = []
-
-    def authorized(status):
-        global NATIVE_ERROR_CODE
-        if status:
-            NATIVE_ERROR_CODE = status
-            raise RuntimeError('Native policy authorization failed')
-
-    def string(value):
-        result = core.CFStringCreateWithCString(None, value.encode('ascii'), 0x08000100)
-        if not result:
-            raise RuntimeError('Native policy context unavailable')
-        strings.append(result)
-        return result
-
-    try:
-        authorized(security.AuthorizationCreate(None, None, 0, ctypes.byref(authorization)))
-        item = Item(b'com.apple.security.assessment.update', 0, None, 0)
-        rights = Rights(1, ctypes.pointer(item))
-        # ExtendRights only. InteractionAllowed is deliberately absent.
-        authorized(security.AuthorizationCopyRights(authorization, ctypes.byref(rights), None, 2, None))
-        authorized(security.AuthorizationMakeExternalForm(authorization, external))
-        data = core.CFDataCreateMutable(None, 32)
-        if not data:
-            raise RuntimeError('Native policy authorization unavailable')
-        core.CFDataAppendBytes(data, external, 32)
-        ctypes.memset(external, 0, 32)
-        keys = (ctypes.c_void_p * 3)(string('update'), string('update:label'), string('update:authorization'))
-        operation = string('update:enable')
-        PHASE = 'native-set'
-        for label in ('Developer ID', 'Notarized Developer ID', 'Testflight'):
-            values = (ctypes.c_void_p * 3)(operation, string(label), data)
-            context = core.CFDictionaryCreate(None, keys, values, 3, None, None)
-            if not context:
-                raise RuntimeError('Native policy context unavailable')
-            error, result = ctypes.c_void_p(), None
-            try:
-                result = security.SecAssessmentCopyUpdate(None, 0, context, ctypes.byref(error))
-                if error.value:
-                    NATIVE_ERROR_CODE = core.CFErrorGetCode(error)
-                if not result or error.value:
-                    raise RuntimeError('Authorized native policy update failed')
-            finally:
-                if result:
-                    core.CFRelease(result)
-                if error.value:
-                    core.CFRelease(error)
-                core.CFRelease(context)
-    finally:
-        ctypes.memset(external, 0, 32)
-        if data:
-            ctypes.memset(core.CFDataGetMutableBytePtr(data), 0, 32)
-            core.CFRelease(data)
-        for value in reversed(strings):
-            core.CFRelease(value)
-        if authorization.value:
-            security.AuthorizationFree(authorization, 0)
+def valid_policy_layout(controls):
+    return (isinstance(controls, list) and len(controls) <= 8 and all(
+        isinstance(row, dict) and set(row) == {'role', 'label', 'value'} and all(
+            isinstance(value, str) and len(value) <= 120 and not any(ord(c) < 32 for c in value)
+            for value in row.values()) for row in controls))
 
 
-def restore_identified_developers():
+def inspect_standard_policy_controls(core):
+    """Read only public policy control metadata; never dump account/sidebar data."""
     global PHASE
+    PHASE = 'ax-permission'
+    ax = ctypes.CDLL('/System/Library/Frameworks/ApplicationServices.framework/ApplicationServices')
+    ax.AXIsProcessTrusted.restype = ctypes.c_bool
+    if not ax.AXIsProcessTrusted():
+        raise RuntimeError('Customer policy Accessibility permission unavailable')
+    PHASE = 'ax-layout'
+    app = '/System/Applications/System Settings.app'
+    subprocess.run(['/usr/bin/codesign', '--verify', '--strict', '-R',
+                    '=identifier "com.apple.systempreferences" and anchor apple', app],
+                   capture_output=True, check=True)
+    subprocess.run(['/usr/bin/sudo', '-n', '-u', 'admin', '/usr/bin/open',
+                    'x-apple.systempreferences:com.apple.settings.PrivacySecurity.extension'],
+                   capture_output=True, check=True)
+    pid = None
+    for _ in range(25):
+        result = subprocess.run(['/usr/bin/pgrep', '-u', '501', '-x', 'System Settings'], capture_output=True, text=True)
+        if result.returncode == 0 and len(result.stdout.split()) == 1:
+            pid = int(result.stdout.strip())
+            break
+        time.sleep(0.2)
+    if pid is None:
+        raise RuntimeError('Customer policy Settings unavailable')
+    ax.AXUIElementCreateApplication.argtypes = [ctypes.c_int32]
+    ax.AXUIElementCreateApplication.restype = ctypes.c_void_p
+    ax.AXUIElementCopyAttributeValue.argtypes = [ctypes.c_void_p, ctypes.c_void_p, ctypes.POINTER(ctypes.c_void_p)]
+    ax.AXUIElementCopyAttributeValue.restype = ctypes.c_int32
+    ax.AXUIElementSetMessagingTimeout.argtypes = [ctypes.c_void_p, ctypes.c_float]
+    core.CFGetTypeID.argtypes = [ctypes.c_void_p]
+    core.CFGetTypeID.restype = ctypes.c_ulong
+    core.CFStringGetTypeID.restype = ctypes.c_ulong
+    core.CFArrayGetTypeID.restype = ctypes.c_ulong
+    core.CFStringGetCString.argtypes = [ctypes.c_void_p, ctypes.c_void_p, ctypes.c_long, ctypes.c_uint32]
+    core.CFStringGetCString.restype = ctypes.c_bool
+    core.CFArrayGetCount.argtypes = [ctypes.c_void_p]
+    core.CFArrayGetCount.restype = ctypes.c_long
+    core.CFArrayGetValueAtIndex.argtypes = [ctypes.c_void_p, ctypes.c_long]
+    core.CFArrayGetValueAtIndex.restype = ctypes.c_void_p
+    core.CFRetain.argtypes = [ctypes.c_void_p]
+    core.CFRetain.restype = ctypes.c_void_p
+    core.CFHash.argtypes = [ctypes.c_void_p]
+    core.CFHash.restype = ctypes.c_ulong
+    attributes = {}
+    for name in ('AXRole', 'AXTitle', 'AXDescription', 'AXValue', 'AXChildren'):
+        attributes[name] = core.CFStringCreateWithCString(None, name.encode(), 0x08000100)
+
+    def copy(element, name):
+        value = ctypes.c_void_p()
+        return value.value if ax.AXUIElementCopyAttributeValue(element, attributes[name], ctypes.byref(value)) == 0 else None
+
+    def text(element, name):
+        value = copy(element, name)
+        if not value:
+            return ''
+        try:
+            buffer = ctypes.create_string_buffer(512)
+            if (core.CFGetTypeID(value) == core.CFStringGetTypeID() and
+                    core.CFStringGetCString(value, buffer, len(buffer), 0x08000100)):
+                return buffer.value.decode('utf-8')[:120].replace('\n', ' ').replace('\r', ' ')
+            return ''
+        finally:
+            core.CFRelease(value)
+
+    phrases = ('allow apps', 'allow applications', 'app store', 'identified developer', 'known developer')
+    controls, needs_auth, seen, queue = [], False, set(), []
+    application = ax.AXUIElementCreateApplication(pid)
+    if not application:
+        raise RuntimeError('Customer Settings AX unavailable')
+    ax.AXUIElementSetMessagingTimeout(application, 1.0)
+    queue.append((application, 0))
+    diagnostic_deadline = time.monotonic() + 20
+    try:
+        while queue and len(seen) < 400 and time.monotonic() < diagnostic_deadline:
+            element, depth = queue.pop(0)
+            try:
+                identity = core.CFHash(element)
+                if identity in seen:
+                    continue
+                seen.add(identity)
+                role = text(element, 'AXRole')
+                needs_auth = needs_auth or role == 'AXSecureTextField'
+                if role == 'AXSecureTextField':
+                    continue  # Never read an authentication field's contents.
+                title, description, value = (text(element, name) for name in ('AXTitle', 'AXDescription', 'AXValue'))
+                label = next((v for v in (title, description) if any(p in v.lower() for p in phrases)), '')
+                value = value if any(p in value.lower() for p in phrases) else ''
+                if (role in ('AXPopUpButton', 'AXRadioButton', 'AXStaticText', 'AXMenuItem') and
+                        (label or value) and len(controls) < 8):
+                    controls.append({'role': role, 'label': label, 'value': value})
+                children = copy(element, 'AXChildren') if depth < 18 else None
+                if children:
+                    try:
+                        if core.CFGetTypeID(children) == core.CFArrayGetTypeID():
+                            for index in range(min(core.CFArrayGetCount(children), 100)):
+                                if len(queue) < 400:
+                                    queue.append((core.CFRetain(core.CFArrayGetValueAtIndex(children, index)), depth + 1))
+                    finally:
+                        core.CFRelease(children)
+            finally:
+                core.CFRelease(element)
+    finally:
+        for element, _ in queue:
+            core.CFRelease(element)
+        for attribute in attributes.values():
+            core.CFRelease(attribute)
+    if not valid_policy_layout(controls):
+        raise RuntimeError('Closed customer policy layout required')
+    return controls, needs_auth
+
+
+def restore_identified_developers(expected):
+    global PHASE, POLICY_LAYOUT
     PHASE = 'native-read'
     security = ctypes.CDLL('/System/Library/Frameworks/Security.framework/Security')
     core = ctypes.CDLL('/System/Library/Frameworks/CoreFoundation.framework/CoreFoundation')
@@ -192,7 +217,23 @@ def restore_identified_developers():
         raise RuntimeError('Gatekeeper assessments must remain enabled')
     changed = not (control('ui-get-devid', True) and control('ui-get-notarized', True))
     if changed:
-        enable_standard_developer_policy(security, core)
+        PHASE = 'ax-permission'
+        source = Path(__file__).with_name('managed-permissions.py')
+        specification = importlib.util.spec_from_file_location('customer_managed_permissions', source)
+        permissions = importlib.util.module_from_spec(specification)
+        specification.loader.exec_module(permissions)
+        lifecycle = None
+        try:
+            with permissions.customer_vendor_policy_accessibility(lambda: customer_owner(expected)) as lifecycle:
+                PHASE = 'ax-layout'
+                POLICY_LAYOUT, needs_auth = inspect_standard_policy_controls(core)
+                PHASE = 'ax-needs-auth' if needs_auth else 'ax-layout'
+        finally:
+            if lifecycle is not None and not lifecycle['restored']:
+                PHASE = 'ax-restore'
+        # Do not select a control until this real product path has observed its
+        # supported native role/label/value. No coordinate or blind key input.
+        raise RuntimeError('Observed customer policy layout requires review')
     PHASE = 'readback'
     if not all(control(name, True) for name in ('ui-status', 'ui-get-devid', 'ui-get-notarized')):
         raise RuntimeError('Native policy readback failed')
@@ -201,7 +242,7 @@ def restore_identified_developers():
 
 
 def main():
-    global PHASE, NATIVE_ERROR_CODE
+    global PHASE, NATIVE_ERROR_CODE, POLICY_LAYOUT
     request = sys.stdin.buffer.read(4097)
     expected = json.loads(request)
     if (len(request) > 4096 or not isinstance(expected, dict) or
@@ -211,14 +252,13 @@ def main():
     PHASE = 'enrollment'
     before = customer_owner(expected)
     if sys.argv[1:] == ['--root'] and os.getuid() == os.geteuid() == 0:
-        result = restore_identified_developers()
+        result = restore_identified_developers(expected)
         if customer_owner(expected) != before:
             raise RuntimeError('Customer enrollment changed')
         print(json.dumps(result))
     elif not sys.argv[1:] and os.getuid() == os.geteuid() == 501:
-        source = Path(__file__).read_text()
         PHASE = 'sudo'
-        completed = subprocess.run(['/usr/bin/sudo', '-n', '/usr/bin/python3', '-I', '-c', source, '--root'],
+        completed = subprocess.run(['/usr/bin/sudo', '-n', '/bin/launchctl', 'asuser', '501', '/usr/bin/python3', '-I', str(Path(__file__).resolve()), '--root'],
                                    input=request, capture_output=True)
         if completed.returncode:
             # Forward only the child's closed stage; native errors and owner
@@ -226,13 +266,15 @@ def main():
             for line in completed.stderr[:4096].splitlines():
                 try:
                     failure = json.loads(line)
-                    if (set(failure) == {'kind', 'phase', 'nativeErrorCode'} and
+                    if (set(failure) == {'kind', 'phase', 'nativeErrorCode', 'controls'} and
                             failure['kind'] == 'aglit-customer-vendor-policy-failed-v1' and
                             failure['phase'] in PHASES and
                             (failure['nativeErrorCode'] is None or
-                             type(failure['nativeErrorCode']) is int and abs(failure['nativeErrorCode']) < 2 ** 53)):
+                             type(failure['nativeErrorCode']) is int and abs(failure['nativeErrorCode']) < 2 ** 53) and
+                            valid_policy_layout(failure['controls'])):
                         PHASE = failure['phase']
                         NATIVE_ERROR_CODE = failure['nativeErrorCode']
+                        POLICY_LAYOUT = failure['controls']
                 except (ValueError, TypeError):
                     pass
             raise RuntimeError('Native policy bootstrap failed')
@@ -249,5 +291,5 @@ if __name__ == '__main__':
         main()
     except Exception:
         print(json.dumps({'kind': 'aglit-customer-vendor-policy-failed-v1', 'phase': PHASE,
-                          'nativeErrorCode': NATIVE_ERROR_CODE}), file=sys.stderr)
+                          'nativeErrorCode': NATIVE_ERROR_CODE, 'controls': POLICY_LAYOUT}), file=sys.stderr)
         sys.exit(1)

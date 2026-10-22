@@ -82,14 +82,16 @@ export async function prepareDevelopmentGuestPrerequisites(deps: {
         for (const line of diagnostics.split('\n')) try { const value = JSON.parse(line);
           if (Object.keys(value).sort().join(',') === 'kind,phase' && value.kind === 'aglit-development-source-failed-v1' &&
               ['source', 'dependencies', 'build', 'start'].includes(value.phase)) phase = value.phase;
-          if (Object.keys(value).sort().join(',') === 'command,kind,nativeCode,phase,reason,status,timedOut,vendorPolicyErrorCode,vendorPolicyPhase' && value.kind === 'aglit-guest-prerequisite-failed-v1' &&
+          if (Object.keys(value).sort().join(',') === 'command,kind,nativeCode,phase,reason,status,timedOut,vendorPolicyControls,vendorPolicyErrorCode,vendorPolicyPhase' && value.kind === 'aglit-guest-prerequisite-failed-v1' &&
               ['admission','vendor-policy','chrome','codex','computer-tools','microphone'].includes(value.phase) &&
               [null,'curl','hdiutil','codesign','spctl','ditto','xattr','PlistBuddy','sysctl','uname','sh','open','python3'].includes(value.command) &&
               (value.status === null || Number.isSafeInteger(value.status)) && typeof value.timedOut === 'boolean' &&
               [null,'Vendor download changed','Invalid vendor version','Vendor destination appeared during installation','Reviewed official vendor installer required'].includes(value.reason) &&
               [null,'ENOENT','EEXIST','EACCES','ENOSPC'].includes(value.nativeCode) &&
-              [null,'preflight','enrollment','sudo','native-read','native-authorize','native-set','readback'].includes(value.vendorPolicyPhase) &&
-              (value.vendorPolicyErrorCode === null || Number.isSafeInteger(value.vendorPolicyErrorCode))) {
+              [null,'preflight','enrollment','sudo','native-read','native-authorize','native-set','readback','ax-permission','ax-layout','ax-needs-auth','ax-restore'].includes(value.vendorPolicyPhase) &&
+              (value.vendorPolicyErrorCode === null || Number.isSafeInteger(value.vendorPolicyErrorCode)) &&
+              Array.isArray(value.vendorPolicyControls) && value.vendorPolicyControls.length <= 8 && value.vendorPolicyControls.every((row: Record<string, unknown>) =>
+                row && Object.keys(row).sort().join(',') === 'label,role,value' && Object.values(row).every(v => typeof v === 'string' && v.length <= 120 && !/[\x00-\x1f]/.test(v)))) {
             phase = value.phase; nativeFailure = value;
           }
         } catch { /* Only a closed public phase can leave the guest. */ }

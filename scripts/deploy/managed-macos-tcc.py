@@ -13,6 +13,7 @@ import subprocess
 import sys
 import tempfile
 import time
+from contextlib import contextmanager
 from pathlib import Path
 
 
@@ -979,6 +980,91 @@ def bootstrap_customer_guest_permissions():
     print(json.dumps({"success": True, "mode": "customer-guest-bootstrap",
                       "captureHelper": True, "nativeCodex": True, "nativeConsentHelper": installed,
                       "nativeHelperRefresh": helper_refresh}))
+
+
+@contextmanager
+def customer_vendor_policy_accessibility(assert_owner):
+    """Temporary, exact-launcher AX permission for the enrolled VM installer.
+
+    Uses the same managed TCC grant shape as SYSTEM_GRANT_WRITER. The previous
+    row remains in memory and is restored only while our exact row still owns
+    the slot. No policy database, AppleEvents or unrelated client is changed.
+    """
+    if (os.getuid() != 0 or os.geteuid() != 0 or
+            run(['/usr/sbin/sysctl', '-n', 'hw.model']).stdout.strip() != 'VirtualMac2,1'):
+        raise RuntimeError('Root customer VM bootstrap required')
+    owner = assert_owner()
+    import ctypes
+    process = ctypes.CDLL('/usr/lib/libproc.dylib')
+    process.proc_pidpath.argtypes = [ctypes.c_int32, ctypes.c_void_p, ctypes.c_uint32]
+    process.proc_pidpath.restype = ctypes.c_int32
+    executable_path = ctypes.create_string_buffer(4096)
+    if process.proc_pidpath(os.getpid(), executable_path, len(executable_path)) <= 0:
+        raise RuntimeError('Original Python process image required')
+    executable = Path(os.fsdecode(executable_path.value)).resolve(strict=True)
+    metadata = executable.lstat()
+    if (not stat.S_ISREG(metadata.st_mode) or metadata.st_uid != 0 or
+            metadata.st_mode & 0o022 or not str(executable).startswith(('/usr/', '/Library/Developer/CommandLineTools/'))):
+        raise RuntimeError('Original Apple Python launcher required')
+    run(['/usr/bin/codesign', '--verify', '--strict', '-R', '=anchor apple', str(executable)])
+    details = run(['/usr/bin/codesign', '-dr', '-', str(executable)])
+    requirement = next(line.split('designated => ', 1)[1] for line in
+                       (details.stdout + details.stderr).splitlines() if 'designated => ' in line)
+    with tempfile.NamedTemporaryFile() as blob:
+        run(['/usr/bin/csreq', '-r=' + requirement, '-b', blob.name])
+        csreq = Path(blob.name).read_bytes()
+    database = '/Library/Application Support/com.apple.TCC/TCC.db'
+    key = ('kTCCServiceAccessibility', str(executable), 1)
+    query = "select * from access where service=? and client=? and client_type=? and indirect_object_identifier='UNUSED'"
+    connection = sqlite3.connect(database, timeout=10)
+    before = installed = None
+    changed = False
+    lifecycle = {'restored': False}
+    handlers = {}
+    def interrupted(signum, frame):
+        raise RuntimeError('Customer policy Accessibility operation interrupted')
+    try:
+        for signum in (signal.SIGHUP, signal.SIGTERM, signal.SIGINT):
+            handlers[signum] = signal.signal(signum, interrupted)
+        columns = [row[1] for row in connection.execute('pragma table_info(access)')]
+        connection.execute('begin immediate')
+        before = connection.execute(query, key).fetchone()
+        if before is not None and (before[columns.index('auth_value')] == 2 and
+                                   bytes(before[columns.index('csreq')] or b'') == csreq):
+            connection.commit()
+        else:
+            now = int(time.time())
+            connection.execute("delete from access where service=? and client=? and client_type=? and indirect_object_identifier='UNUSED'", key)
+            connection.execute("insert into access (service, client, client_type, auth_value, auth_reason, auth_version, csreq, policy_id, indirect_object_identifier_type, indirect_object_identifier, indirect_object_code_identity, flags, last_modified, boot_uuid, last_reminded) values (?, ?, ?, 2, 3, 1, ?, NULL, 0, 'UNUSED', NULL, 0, ?, 'UNUSED', ?)", (*key, csreq, now, now))
+            installed = connection.execute(query, key).fetchone()
+            connection.commit()
+            changed = True
+            subprocess.run(['/usr/bin/pkill', '-TERM', '-x', 'tccd'], capture_output=True, check=False)
+        if assert_owner() != owner:
+            raise RuntimeError('Customer enrollment changed')
+        yield lifecycle
+    finally:
+        try:
+            if connection.in_transaction:
+                connection.rollback()
+            if changed:
+                connection.execute('begin immediate')
+                if connection.execute(query, key).fetchone() != installed:
+                    raise RuntimeError('Temporary customer AX grant changed; concurrent edit preserved')
+                connection.execute("delete from access where service=? and client=? and client_type=? and indirect_object_identifier='UNUSED'", key)
+                if before is not None:
+                    # Names originate only from SQLite's own schema, never input.
+                    quoted = ','.join('"' + name.replace('"', '""') + '"' for name in columns)
+                    connection.execute('insert into access (' + quoted + ') values (' + ','.join('?' for _ in columns) + ')', before)
+                if connection.execute(query, key).fetchone() != before:
+                    raise RuntimeError('Temporary customer AX grant restoration failed')
+                connection.commit()
+                subprocess.run(['/usr/bin/pkill', '-TERM', '-x', 'tccd'], capture_output=True, check=False)
+            lifecycle['restored'] = True
+        finally:
+            connection.close()
+            for signum, handler in handlers.items():
+                signal.signal(signum, handler)
 
 
 def main():
