@@ -6,14 +6,13 @@ import { customerMiniComputerSchema } from '../../host-setup-shared/src/contract
 import { customerMiniComputers, type CustomerMiniComputerProfile } from './customer-mini-computers';
 
 /** Native menu only: there is no renderer-selected path, account or VM name. */
-export function customerMiniComputerMenu(deps: {
+export function customerMiniComputerLauncher(deps: {
   root: string; current?: string; assertOwner(): void;
   /** Fixed development entry/resources supplied by the development main only. */
   developmentArgs?: readonly string[];
 }) {
   if (Boolean(deps.developmentArgs) === app.isPackaged) throw Error('Original Host launch mode required');
   const collection = customerMiniComputers(deps.root, deps.assertOwner);
-  const menu = new Menu();
   const open = async (profile: CustomerMiniComputerProfile) => {
     deps.assertOwner();
     if (profile.id) collection.read(profile.id);
@@ -42,6 +41,12 @@ export function customerMiniComputerMenu(deps: {
       child.once('spawn', () => { child.unref(); resolve(); });
     });
   };
+  return {collection,open};
+}
+
+export function customerMiniComputerMenu(deps:Parameters<typeof customerMiniComputerLauncher>[0]){
+  const {collection,open}=customerMiniComputerLauncher(deps);
+  const menu=new Menu();
   const failed = () => dialog.showErrorBox('Mini computer unavailable', 'The mini computer could not be opened. Existing computers and their setup data are preserved.');
   const slots: MenuItem[] = [];
   for (let number = 1; number <= customerMiniComputerSchema.maximum; number++) {

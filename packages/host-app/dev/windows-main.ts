@@ -64,7 +64,8 @@ async function start() {
         !isCustomerConsoleSignInNavigation(window.webContents.getURL(), target)) event.preventDefault(); }
     catch { event.preventDefault(); }
   });
-  const setup = mountCustomerWindowsFirstPartySetup({developmentApplication:developmentWindowsApplication(assertOwner), window: () => window, origin,
+  const developmentArgs=[path.join(__dirname,'main.cjs'),'--resources',resources,...(backgroundDevelopment?['--background','--duration-ms','3600000']:[]),...(process.argv.includes('--show-host')?['--show-host']:[]),...(process.argv.includes('--remote-debugging-port=0')?['--remote-debugging-port=0','--remote-debugging-address=127.0.0.1']:[])];
+  const setup = mountCustomerWindowsFirstPartySetup({developmentArgs,developmentApplication:developmentWindowsApplication(assertOwner), window: () => window, origin,
     ...(backgroundDevelopment ? { backgroundVm: true as const } : {}),
     ...(backgroundDevelopment && process.argv.some(value=>value.startsWith('--allow-test-account-copy=')) ? {
       developmentImportConsent:async(providers:readonly string[],vmId:string)=>{
@@ -86,11 +87,11 @@ async function start() {
   });
   Menu.setApplicationMenu(Menu.buildFromTemplate([
     { label: 'Mini computers', submenu: customerMiniComputerMenu({ ...selected, current: selected.id, assertOwner,
-      developmentArgs: [path.join(__dirname, 'main.cjs'), '--resources', resources, ...(backgroundDevelopment ? ['--background','--duration-ms','3600000'] : [])] }) },
+      developmentArgs }) },
     { label: 'Mini computer', submenu: [{ label: 'Setup and settings', click: () => { void window.loadURL(entry); } }, { role: 'quit' }] },
     { role: 'editMenu' }, { role: 'windowMenu' },
   ]));
-  app.on('second-instance', (_event, argv) => { if (argv.includes('--background')) return; window.show(); window.focus(); });
+  app.on('second-instance', (_event, argv) => { if (argv.includes('--background')&&!argv.includes('--show-host')) return; window.show(); window.focus(); });
   let quitting = false, closing = false;
   app.on('before-quit', event => {
     if (quitting) return;

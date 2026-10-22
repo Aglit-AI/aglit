@@ -15,7 +15,7 @@ $file=Join-Path $profile 'native-local-owner.json'
 if(!(Test-Path -LiteralPath $file)){[Console]::Write('null');exit 0}
 $computer=Get-CimInstance Win32_ComputerSystem
 $hardware=(Get-CimInstance Win32_ComputerSystemProduct).UUID.ToLowerInvariant()
-if($computer.Model -ne 'VirtualBox'){throw 'Local Windows guest required'}
+if($computer.Model -cne 'VirtualBox' -and !($computer.Model -ceq 'Virtual Machine' -and $computer.Manufacturer -ceq 'Microsoft Corporation')){throw 'Local Windows guest required'}
 foreach($p in @($parent,$profile,$file)){
  $item=Get-Item -LiteralPath $p -Force
  if($item.Attributes -band [IO.FileAttributes]::ReparsePoint){throw 'Canonical native guest profile required'}

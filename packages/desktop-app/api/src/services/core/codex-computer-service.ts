@@ -34,7 +34,7 @@ async function usesVmNativePermissionPolicy(): Promise<boolean> {
       ? { command: path.win32.join(process.env.SystemRoot || 'C:\\Windows',
           'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe'),
           args: ['-NoProfile', '-NonInteractive', '-Command',
-            "$ErrorActionPreference='Stop'; (Get-CimInstance Win32_ComputerSystem).Model"] }
+            "$ErrorActionPreference='Stop';$c=Get-CimInstance Win32_ComputerSystem;if($c.Model -ceq 'VirtualBox'){'VirtualBox'}elseif($c.Model -ceq 'Virtual Machine' -and $c.Manufacturer -ceq 'Microsoft Corporation'){'Hyper-V'}"] }
       : undefined;
   if (!probe) return false;
   return new Promise(resolve => {
@@ -44,7 +44,7 @@ async function usesVmNativePermissionPolicy(): Promise<boolean> {
       // Same kernel/model proofs as the existing native customer guest composition.
       const model = stdout.trim();
       resolve(process.platform === 'darwin'
-        ? /^VirtualMac[0-9,]+$/.test(model) : model === 'VirtualBox');
+        ? /^VirtualMac[0-9,]+$/.test(model) : model === 'VirtualBox' || model === 'Hyper-V');
     });
   });
 }

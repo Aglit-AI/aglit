@@ -1,3 +1,7 @@
+import {customerMiniComputerLauncher} from './customer-mini-computer-menu';
+import {customerMiniComputerRoot,customerSelectedMiniComputer} from './customer-mini-computers';
+import {parseCustomerHostComputersRequest} from '../../host-setup-shared/src/contracts/customer-host-computers';
+import {CUSTOMER_HOST_CONSOLE_ORIGIN} from '../../host-setup-shared/src/contracts/customer-host-console';
 import type {CustomerWindowsDevelopmentApplication} from './customer-windows-guest-runtime';
 import { customerProfilePlatformAdapter } from './customer-profile-platform-adapter';
 import type {CustomerPublicReleaseCheck} from '../../host-setup-shared/src/contracts/customer-public-release-check';
@@ -28,6 +32,7 @@ const actions = ['open-setup-terms', 'read-vm-control', 'start-vm', 'restart-vm'
 /** OS-owned Windows setup, exposed only to the app's fixed first-party main frame. */
 export function mountCustomerWindowsFirstPartySetup(deps: {
   backgroundVm?: true;
+  developmentArgs?:readonly string[];
   developmentImportConsent?:(providers:readonly string[],vmId:string)=>Promise<void>;
   developmentWindowsIso?: string;
   developmentApplication?:CustomerWindowsDevelopmentApplication;
@@ -310,6 +315,32 @@ export function mountCustomerWindowsFirstPartySetup(deps: {
       throw new Error('Invalid Windows setup request');
     return invokeNative(fields as { action: string; input?: unknown });
   });
+  // Use the shared renderer contract and the same native collection/launcher as
+  // the menu. Every profile keeps its own process, enrollment and guest login.
+  const computerLauncher=app.isPackaged||deps.developmentArgs?customerMiniComputerLauncher({root:customerMiniComputerRoot(app.getPath('userData')),assertOwner:assertRuntime,developmentArgs:deps.developmentArgs}):undefined;
+  if(computerLauncher)ipcMain.handle('customer-host-computers-v1',async(event,input:unknown)=>{
+    const window=deps.window();
+    const allowed=()=>{try{return !!window&&!window.isDestroyed()&&event.sender===window.webContents&&event.senderFrame===window.webContents.mainFrame&&
+      (event.senderFrame.url===entry||new URL(event.senderFrame.url).origin===CUSTOMER_HOST_CONSOLE_ORIGIN);}catch{return false;}};
+    if(!allowed()||deps.active?.()===false)throw Error('Original Host window required');
+    const request=parseCustomerHostComputersRequest(input);assertRuntime();
+    const selected=customerSelectedMiniComputer(app.getPath('userData'),assertRuntime),selectedId=selected.id??'original';
+    if(request.action==='list'){
+      const [draft,controls]=await Promise.all([choices.read(),setup.vmControls.state()]);assertRuntime();if(!allowed())throw Error('Original Host window changed');
+      return computerLauncher.collection.list().map(profile=>({id:profile.id??'original',name:profile.profile===selected.profile?draft?.employeeName??('Mini computer '+profile.number):'Mini computer '+profile.number,selected:profile.profile===selected.profile,
+        controls:profile.profile===selected.profile?controls:{state:'unavailable' as const,canStart:false,canStop:false,canRestart:false}}));
+    }
+    if(request.action==='create'){
+      if(continuation||creationController||creatingWithConsent)throw Error('Finish the current setup operation first');
+      const profile=await computerLauncher.collection.create();assertRuntime();if(!allowed())throw Error('Original Host window changed');await computerLauncher.open(profile);return;
+    }
+    if(request.action==='select'){
+      const profile=computerLauncher.collection.list().find(profile=>(profile.id??'original')===request.computerId);
+      if(!profile)throw Error('Original native computer required');await computerLauncher.open(profile);return;
+    }
+    if(request.action==='shutdown'&&request.computerId===selectedId){await setup.cancelAndStop();return;}
+    throw Error('Open the selected mini computer to control it');
+  });
   const readDownloadObservation = async (since:number,producerSourceCommit:string,viewer?:object) => {
       assertRuntime();const draft=await choices.read(),state=await setup.getState(),connection=await setup.getConnection();
       if(!draft?.primaryProvider||!draft.model||state.vm.runtime?.state!=='ready'||!state.vm.configuration?.agentId)throw Error('Actual configured Windows guest required');
@@ -323,7 +354,7 @@ export function mountCustomerWindowsFirstPartySetup(deps: {
     const {rootDirectory}=require('../../host-setup-shared/src/native/customer-download-maintenance.cjs');
     if(fs.existsSync(path.join(rootDirectory(),'active.json')))throw new Error('Original native qualification still owns this host');
   };
-  const dispose = () => { creationController?.abort(); continuation?.abort(); platformSetup.adapter.dispose(); closed = true; setup.cancel(); ipcMain.removeHandler('customer-first-party-setup'); };
+  const dispose = () => { creationController?.abort(); continuation?.abort(); platformSetup.adapter.dispose(); closed = true; setup.cancel(); ipcMain.removeHandler('customer-first-party-setup');if(computerLauncher)ipcMain.removeHandler('customer-host-computers-v1'); };
   app.once('will-quit', dispose);
   return { platform: 'windows' as const, platformAdapter: platformSetup.adapter, vmControls: setup.vmControls, dispose, stopOriginalVm: () => setup.cancelAndStop(),
     verifyPublicRelease:async(data:{selector:CustomerPublicReleaseCheck;requestId:string;buildFingerprint?:string;observe?:true})=>{

@@ -91,9 +91,66 @@ try{
  $observed=Invoke-Command -Session $session -ScriptBlock { @{model=(Get-CimInstance Win32_ComputerSystem).Model;manufacturer=(Get-CimInstance Win32_ComputerSystem).Manufacturer;hardware=(Get-CimInstance Win32_ComputerSystemProduct).UUID.ToLowerInvariant()} }
  if($observed.model -cne 'Virtual Machine' -or $observed.manufacturer -cne 'Microsoft Corporation' -or $observed.hardware -cne $owner.vmId){throw 'Actual original Hyper-V guest required'}
  if($r.action -ceq 'copy'){
-  $exists=Invoke-Command -Session $session -ScriptBlock {param($path)Test-Path -LiteralPath $path} -ArgumentList $r.options.destination
-  if($exists){throw 'Existing guest destination preserved'}
-  Copy-Item -LiteralPath $r.options.source -Destination $r.options.destination -ToSession $session
+  Invoke-Command -Session $session -ScriptBlock {
+   param($destination)
+   $sid=[Security.Principal.WindowsIdentity]::GetCurrent().User
+   $root=Join-Path ([Environment]::GetFolderPath('LocalApplicationData')) 'Aglit Customer Guest'
+   $leaf=[IO.Path]::GetFileName($destination)
+   if([IO.Path]::GetDirectoryName($destination) -cne $root -or $leaf -cnotmatch '^native-baseline-[a-f0-9]{64}\.zip$'){throw 'Original guest baseline destination required'}
+   $parent=Get-Item -LiteralPath $root -Force;$parentAcl=Get-Acl -LiteralPath $root
+   if(!$parent.PSIsContainer -or ($parent.Attributes -band [IO.FileAttributes]::ReparsePoint) -or !$parentAcl.AreAccessRulesProtected -or $parentAcl.GetOwner([Security.Principal.SecurityIdentifier]).Value -cne $sid.Value){throw 'Original private guest baseline directory required'}
+   foreach($rule in $parentAcl.GetAccessRules($true,$true,[Security.Principal.SecurityIdentifier])){if($rule.AccessControlType -ne 'Allow' -or $rule.IdentityReference.Value -notin @($sid.Value,'S-1-5-18')){throw 'Private guest baseline access required'}}
+   if(Test-Path -LiteralPath $destination){throw 'Existing guest destination preserved'}
+  } -ArgumentList $r.options.destination
+  # Reuse the managed Windows transport order: guest-file service, verify,
+  # then PowerShell Direct. Retain a failed transfer instead of overwriting it.
+  $sourceItem=Get-Item -LiteralPath $r.options.source -Force
+  if($sourceItem.PSIsContainer -or ($sourceItem.Attributes -band [IO.FileAttributes]::ReparsePoint)){throw 'Original host baseline file required'}
+  $expectedLength=[long]$sourceItem.Length;$expectedSha=(Get-FileHash -LiteralPath $r.options.source -Algorithm SHA256).Hash
+  $verifyCopiedBaseline= {
+   param($destination,$length,$sha)
+   if(!(Test-Path -LiteralPath $destination)){return $false}
+   $st=Get-Item -LiteralPath $destination -Force
+   if($st.PSIsContainer -or ($st.Attributes -band [IO.FileAttributes]::ReparsePoint) -or $st.Length -ne $length){return $false}
+   return (Get-FileHash -LiteralPath $destination -Algorithm SHA256).Hash -ceq $sha
+  }
+  $copied=$false
+  try{
+   $components=@(Get-CimInstance -Namespace root/virtualization/v2 -ClassName Msvm_GuestServiceInterfaceComponent -Filter ("SystemName='"+$vm.Id.ToString()+"'"))
+   if($components.Count -ne 1){throw 'Original guest file service unavailable'}
+   $service=@(Get-VMIntegrationService -VM $vm|Where-Object {$_.Id -ceq $components[0].DeviceID})
+   if($service.Count -ne 1){throw 'Original guest file service unavailable'}
+   if(!$service[0].Enabled){Enable-VMIntegrationService -VMIntegrationService $service[0]}
+   Copy-VMFile -VM $vm -SourcePath $r.options.source -DestinationPath $r.options.destination -FileSource Host -ErrorAction Stop
+   $copied=Invoke-Command -Session $session -ScriptBlock $verifyCopiedBaseline -ArgumentList $r.options.destination,$expectedLength,$expectedSha
+  }catch{$copied=$false}
+  if(!$copied){
+   Invoke-Command -Session $session -ScriptBlock {
+    param($destination)
+    if(!(Test-Path -LiteralPath $destination)){return}
+    $st=Get-Item -LiteralPath $destination -Force;$sid=[Security.Principal.WindowsIdentity]::GetCurrent().User.Value;$acl=Get-Acl -LiteralPath $destination
+    if($st.PSIsContainer -or ($st.Attributes -band [IO.FileAttributes]::ReparsePoint) -or $acl.GetOwner([Security.Principal.SecurityIdentifier]).Value -notin @($sid,'S-1-5-18','S-1-5-32-544')){throw 'Uncertain guest transfer preserved'}
+    foreach($rule in $acl.GetAccessRules($true,$true,[Security.Principal.SecurityIdentifier])){if($rule.AccessControlType -ne 'Allow' -or $rule.IdentityReference.Value -notin @($sid,'S-1-5-18')){throw 'Uncertain guest transfer preserved'}}
+    Move-Item -LiteralPath $destination -Destination ($destination+'.interrupted-'+[guid]::NewGuid().ToString()) -ErrorAction Stop
+   } -ArgumentList $r.options.destination
+   Copy-Item -LiteralPath $r.options.source -Destination $r.options.destination -ToSession $session
+   if(!(Invoke-Command -Session $session -ScriptBlock $verifyCopiedBaseline -ArgumentList $r.options.destination,$expectedLength,$expectedSha)){throw 'Copied guest baseline bytes differ'}
+  }
+  Invoke-Command -Session $session -ScriptBlock {
+   param($destination)
+   $sid=[Security.Principal.WindowsIdentity]::GetCurrent().User
+   $root=Join-Path ([Environment]::GetFolderPath('LocalApplicationData')) 'Aglit Customer Guest'
+   $leaf=[IO.Path]::GetFileName($destination)
+   if([IO.Path]::GetDirectoryName($destination) -cne $root -or $leaf -cnotmatch '^native-baseline-[a-f0-9]{64}\.zip$'){throw 'Original guest baseline destination required'}
+   $parent=Get-Item -LiteralPath $root -Force;$parentAcl=Get-Acl -LiteralPath $root
+   if(!$parent.PSIsContainer -or ($parent.Attributes -band [IO.FileAttributes]::ReparsePoint) -or !$parentAcl.AreAccessRulesProtected -or $parentAcl.GetOwner([Security.Principal.SecurityIdentifier]).Value -cne $sid.Value){throw 'Original private guest baseline directory required'}
+   foreach($rule in $parentAcl.GetAccessRules($true,$true,[Security.Principal.SecurityIdentifier])){if($rule.AccessControlType -ne 'Allow' -or $rule.IdentityReference.Value -notin @($sid.Value,'S-1-5-18')){throw 'Private guest baseline access required'}}
+   $st=Get-Item -LiteralPath $destination -Force;if($st.PSIsContainer -or ($st.Attributes -band [IO.FileAttributes]::ReparsePoint)){throw 'Original copied baseline file required'}
+   $acl=New-Object Security.AccessControl.FileSecurity;$acl.SetOwner($sid);$acl.SetAccessRuleProtection($true,$false)
+   foreach($who in @($sid,[Security.Principal.SecurityIdentifier]::new('S-1-5-18'))){$acl.AddAccessRule([Security.AccessControl.FileSystemAccessRule]::new($who,'FullControl','Allow'))}
+   Set-Acl -LiteralPath $destination -AclObject $acl
+   if((Get-Acl -LiteralPath $destination).GetOwner([Security.Principal.SecurityIdentifier]).Value -cne $sid.Value){throw 'Copied guest baseline ownership required'}
+  } -ArgumentList $r.options.destination
   [Console]::Write('copied')
  }else{
   Closed $r.options.scope 'guestHardwareId,guestSid'
@@ -108,7 +165,7 @@ try{
    $child=$null
    try{
     $stream=[IO.File]::Open($file,[IO.FileMode]::CreateNew,[IO.FileAccess]::Write,[IO.FileShare]::Read)
-    try{$encoding=[Text.UTF8Encoding]::new($true);$preamble=$encoding.GetPreamble();$stream.Write($preamble,0,$preamble.Length);$prefix='[Console]::InputEncoding=[Text.UTF8Encoding]::new($false,$true);[Console]::OutputEncoding=[Text.UTF8Encoding]::new($false)'+[Environment]::NewLine;$suffix=[Environment]::NewLine+'}catch{[Console]::Error.Write("GuestFailure:"+$_.Exception.GetType().Name+":"+$_.InvocationInfo.ScriptLineNumber);exit 1}';$bytes=$encoding.GetBytes($prefix+'try {'+[Environment]::NewLine+$source+$suffix);$stream.Write($bytes,0,$bytes.Length)}finally{$stream.Dispose()}
+    try{$encoding=[Text.UTF8Encoding]::new($true);$preamble=$encoding.GetPreamble();$stream.Write($preamble,0,$preamble.Length);$known=@([regex]::Matches($source,"throw '([A-Za-z0-9 .;:_/-]{1,160})'")|ForEach-Object{"'"+$_.Groups[1].Value+"'"});$prefix='[Console]::InputEncoding=[Text.UTF8Encoding]::new($false,$true);[Console]::OutputEncoding=[Text.UTF8Encoding]::new($false);$knownFailures=@('+($known -join ',')+')'+[Environment]::NewLine;$suffix=[Environment]::NewLine+'}catch{[Console]::Error.Write("GuestFailure:"+$_.Exception.GetType().Name+":"+$_.InvocationInfo.ScriptLineNumber+":guard"+[Array]::IndexOf($knownFailures,[string]$_.Exception.Message));exit 1}';$bytes=$encoding.GetBytes($prefix+'try {'+[Environment]::NewLine+$source+$suffix);$stream.Write($bytes,0,$bytes.Length)}finally{$stream.Dispose()}
     $start=New-Object Diagnostics.ProcessStartInfo
     $start.FileName=Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
     $start.Arguments='-NoLogo -NoProfile -NonInteractive -ExecutionPolicy RemoteSigned -File "'+$file+'"'
@@ -118,7 +175,7 @@ try{
     $out=$child.StandardOutput.ReadToEndAsync();$err=$child.StandardError.ReadToEndAsync()
     $child.StandardInput.Write(($data|ConvertTo-Json -Compress -Depth 32));$child.StandardInput.Close()
     if(!$child.WaitForExit($timeoutMs)){$child.Kill();throw 'Owned guest program observation expired'}
-    if($child.ExitCode -ne 0){$failure=$err.GetAwaiter().GetResult();if($failure -match 'PSSecurityException|running scripts is disabled'){throw 'Guest local script policy denied'};if($failure -match 'GuestFailure:([A-Za-z]+Exception):([0-9]+)'){throw ('Owned guest program failed '+$Matches[1]+':'+$Matches[2])};throw 'Owned guest program failed'}
+    if($child.ExitCode -ne 0){$failure=$err.GetAwaiter().GetResult();if($failure -match 'PSSecurityException|running scripts is disabled'){throw 'Guest local script policy denied'};if($failure -match 'GuestFailure:([A-Za-z]+Exception):([0-9]+):guard(-?[0-9]+)'){throw ('Owned guest program failed '+$Matches[1]+':'+$Matches[2]+':guard'+$Matches[3])};throw 'Owned guest program failed'}
     AssertGuest
     $out.GetAwaiter().GetResult()
    }finally{if($child){if(!$child.HasExited){$child.Kill()};$child.Dispose()};if(Test-Path -LiteralPath $file){Remove-Item -LiteralPath $file}}

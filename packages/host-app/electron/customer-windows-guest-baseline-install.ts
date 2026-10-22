@@ -89,15 +89,15 @@ try{
  if($zip.Entries.Count -gt 40000){throw 'Bounded archive entry closure required'}
  $seen=New-Object 'Collections.Generic.HashSet[string]' ([StringComparer]::OrdinalIgnoreCase)
  $seenDirectories=New-Object 'Collections.Generic.HashSet[string]' ([StringComparer]::OrdinalIgnoreCase)
- foreach($entry in $zip.Entries){$name=$entry.FullName;if($name.EndsWith('/')){$name=$name.TrimEnd('/');Relative $name;if(!$directories.Contains($name) -or !$seenDirectories.Add($name) -or $entry.Length -ne 0){throw 'Unexpected archive directory'};continue};Relative $name
+ foreach($entry in $zip.Entries){$name=$entry.FullName.Replace('\','/');if($name.EndsWith('/')){$name=$name.TrimEnd('/');Relative $name;if(!$directories.Contains($name) -or !$seenDirectories.Add($name) -or $entry.Length -ne 0){throw 'Unexpected archive directory'};continue};Relative $name
   if(!$expected.ContainsKey($name) -or !$seen.Add($name) -or $entry.Length -ne $expected[$name].bytes -or (($entry.ExternalAttributes -shr 16) -band 0xF000) -eq 0xA000 -or ($entry.ExternalAttributes -band 0x400)){throw 'Unexpected archive native file'}
  }
  if($seen.Count -ne $expected.Count){throw 'Incomplete baseline archive'}
- foreach($entry in $zip.Entries){if($entry.FullName.EndsWith('/')){continue};$name=$entry.FullName;$target=Join-Path $application ($name.Replace('/','\'))
+ foreach($entry in $zip.Entries){$name=$entry.FullName.Replace('\','/');if($name.EndsWith('/')){continue};$target=Join-Path $application ($name.Replace('/','\'))
   if(Test-Path -LiteralPath $target){$st=Get-Item -LiteralPath $target -Force;if($st.PSIsContainer -or ($st.Attributes -band [IO.FileAttributes]::ReparsePoint) -or $st.Length -ne $entry.Length -or (Get-FileHash -LiteralPath $target -Algorithm SHA256).Hash.ToLowerInvariant() -cne $expected[$name].sha256){throw 'Existing baseline software preserved'};continue}
   $at=$application;$parts=$name.Split('/');for($i=0;$i -lt $parts.Length-1;$i++){$at=Join-Path $at $parts[$i];if(!(Test-Path -LiteralPath $at)){[void][IO.Directory]::CreateDirectory($at)};$st=Get-Item -LiteralPath $at -Force;if(!$st.PSIsContainer -or ($st.Attributes -band [IO.FileAttributes]::ReparsePoint)){throw 'Original baseline directory required'}}
   $source=$entry.Open();$dest=[IO.File]::Open($target,[IO.FileMode]::CreateNew,[IO.FileAccess]::Write,[IO.FileShare]::None)
-  try{$buffer=New-Object byte[] 65536;$written=0L;while(($count=$source.Read($buffer,0,$buffer.Length)) -gt 0){$written+=$count;if($written -gt $expected[$name].bytes){throw 'Native archive file expansion exceeded'};$dest.Write($buffer,0,$count)};if($written -ne $expected[$name].bytes){throw 'Actual extracted file size differs'};$dest.Flush($true)}finally{$dest.Dispose();$source.Dispose()}
+  try{$buffer=New-Object byte[] 65536;$written=0L;while(($count=$source.Read($buffer,0,$buffer.Length)) -gt 0){$written+=$count;if($written -gt $expected[$name].bytes){throw 'Native archive file expansion exceeded'};$dest.Write($buffer,0,$count)};if($written -ne $expected[$name].bytes){throw 'Actual extracted file size differs'};$dest.Flush()}finally{$dest.Dispose();$source.Dispose()}
   if((Get-FileHash -LiteralPath $target -Algorithm SHA256).Hash.ToLowerInvariant() -cne $expected[$name].sha256){throw 'Extracted native baseline bytes differ'}
  }
 }finally{$zip.Dispose();$zipFile.Dispose()}

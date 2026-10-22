@@ -76,7 +76,7 @@ export class CustomerWindowsHyperVCustody {
    child.stdout.on('data',chunk=>{bytes+=chunk.length;if(bytes>8*1024**2){failed=true;child.kill();}else output+=chunk.toString();});
    let diagnostic='';child.stderr.on('data',chunk=>{if(diagnostic.length<16384)diagnostic+=chunk.toString();});child.stdin.on('error',()=>{});
    child.once('error',()=>{clearTimeout(timer);reject(Error('Native Hyper-V operation unavailable'));});
-   child.once('close',code=>{clearTimeout(timer);if(code!==0&&process.env.NODE_ENV==='development')fs.writeFileSync(path.win32.join(this.root,'development-hyperv-'+action+'-'+Date.now()+'.log'),diagnostic,{flag:'wx',mode:0o600});code===0&&!failed?resolve(output.trim()):reject(Error(diagnostic.includes('Guest local script policy denied')?'Guest local script policy denied':diagnostic.includes('Owned guest program failed')?('Guest provisioning program failed '+(diagnostic.match(/Owned guest program failed ([A-Za-z]+Exception:[0-9]+)/)?.[1]??'')):'Mini computer operation failed; existing machines preserved'));});
+   child.once('close',code=>{clearTimeout(timer);if(code!==0&&process.env.NODE_ENV==='development')fs.writeFileSync(path.win32.join(this.root,'development-hyperv-'+action+'-'+Date.now()+'.log'),diagnostic,{flag:'wx',mode:0o600});code===0&&!failed?resolve(output.trim()):reject(Error(diagnostic.includes('Guest local script policy denied')?'Guest local script policy denied':diagnostic.includes('Owned guest program failed')?('Guest provisioning program failed '+(diagnostic.match(/Owned guest program failed ([A-Za-z]+Exception:[0-9]+:guard-?[0-9]+)/)?.[1]??'')):'Mini computer operation failed; existing machines preserved'));});
    child.stdin.end(JSON.stringify({action,root:this.root,record,options}));
   });
   signal?.throwIfAborted();return result;
@@ -155,7 +155,13 @@ export class CustomerWindowsHyperVCustody {
  }
  async runGuestProgram(user:CustomerWindowsGuestUser,passwordFile:string,source:string,data:object,scope:{guestHardwareId:string;guestSid:string|null},timeout:number,signal?:AbortSignal){
   const record=await this.record();if(!record||scope.guestHardwareId!==record.vmId||source.length<1||source.length>131072||JSON.stringify(data).length>4*1024**2)throw Error('Bounded original guest operation required');
-  return this.execute('run',record,{user,passwordFile,source,data,scope,timeoutMs:Math.min(timeout,1500000)},timeout+5000,signal);
+  try{return await this.execute('run',record,{user,passwordFile,source,data,scope,timeoutMs:Math.min(timeout,1500000)},timeout+5000,signal);}catch(error){
+   if(process.env.NODE_ENV==='development'){
+    const index=Number(error instanceof Error?error.message.match(/:guard(-?[0-9]+)/)?.[1]:NaN);
+    const guards=[...source.matchAll(/throw '([A-Za-z0-9 .;:_/-]{1,160})'/g)].map(match=>match[1]);
+    console.error(JSON.stringify({kind:'guest-program-failure',sourceSha256:createHash('sha256').update(source).digest('hex'),guard:Number.isInteger(index)&&index>=0?guards[index]??null:null}));
+   }throw error;
+  }
  }
  async guestControl(args:readonly string[],input?:Buffer,timeout=30000,signal?:AbortSignal):Promise<string>{
   const record=await this.record();if(!record)throw Error('Owned Hyper-V guest required');

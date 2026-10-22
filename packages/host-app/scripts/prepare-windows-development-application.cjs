@@ -30,8 +30,9 @@ async function main(){
  const codex=files.filter(f=>/^resources\/app\.asar\.unpacked\/node_modules\/@openai\/codex(?:-win32-x64)?\/(?:[A-Za-z0-9._-]+\/)*codex\.exe$/.test(f.path));need(codex.length===1);
  const draft={kind:'aglit-development-windows-guest-v1',platform:'win32',arch:'x64',sourceCommit:source,version:info.version,baselineFingerprint:info.fingerprint,bytes:65536,sha256:'0'.repeat(64),launcher:'Aglit AI.exe',supervisor:'resources/app.asar.unpacked/dist-electron/desktop-app/electron/runtime-supervisor.js',codexBinary:codex[0].path,codexSha256:codex[0].sha256,fastGitUpdates:false,files};
  phase='contract';contract.parseCustomerWindowsDevelopmentGuestBaseline(draft);
- const output=path.join(host,'.dev/profiles/development-application-v1');
- await contract.ensureCustomerWindowsPrivateDirectory(output,true);
+ const catalog=path.join(host,'.dev/profiles/development-application-v1');await contract.ensureCustomerWindowsPrivateDirectory(catalog);
+ const builds=path.join(catalog,'builds');await contract.ensureCustomerWindowsPrivateDirectory(builds);
+ const output=path.join(builds,source);await contract.ensureCustomerWindowsPrivateDirectory(output,true);
  phase='archive';
  const archive=path.join(output,'application.zip');
  const ps=path.join(process.env.SystemRoot,'System32/WindowsPowerShell/v1.0/powershell.exe');
@@ -43,6 +44,8 @@ async function main(){
  const archivePin=await hash(archive),baseline=contract.parseCustomerWindowsDevelopmentGuestBaseline({...draft,bytes:archivePin.bytes,sha256:archivePin.sha256});
  need(!cp.execFileSync('git',['status','--porcelain'],{cwd:root,encoding:'utf8',windowsHide:true}).trim());
  fs.writeFileSync(path.join(output,'baseline.json'),JSON.stringify(baseline),{flag:'wx',mode:0o600});
+ const pointer=path.join(catalog,'current.json');if(fs.existsSync(pointer)){const st=fs.lstatSync(pointer);need(st.isFile()&&!st.isSymbolicLink()&&st.nlink===1&&st.size<1024);const old=JSON.parse(fs.readFileSync(pointer,'utf8'));need(Object.keys(old).sort().join(',')==='kind,sourceCommit'&&old.kind==='aglit-local-development-build-v1'&&/^[a-f0-9]{40}$/.test(old.sourceCommit));}
+ const pending=pointer+'.'+crypto.randomUUID();fs.writeFileSync(pending,JSON.stringify({kind:'aglit-local-development-build-v1',sourceCommit:source}),{flag:'wx',mode:0o600});fs.renameSync(pending,pointer);
  console.log(JSON.stringify({kind:'aglit-local-development-application-prepared-v1',sourceCommit:source,files:files.length,bytes:archivePin.bytes,guestReadiness:'unverified'}));
 }
 main().catch(()=>{console.error('Local development application preparation failed at '+phase+'; existing output preserved');process.exitCode=1});

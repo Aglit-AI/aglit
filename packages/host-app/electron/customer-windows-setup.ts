@@ -45,6 +45,8 @@ export function createCustomerWindowsSetup(deps:CustomerWindowsSetupDependencies
   let operation:AbortController|undefined;
   let operationSettled: Promise<void> = Promise.resolve();
   let downloadingWindows = false, downloadedBytes = 0;
+  let activationPhase:string|undefined;
+  const reportActivation=(phase:string)=>{activationPhase=phase;if(deps.developmentApplication)console.log('Host computer setup: '+phase);};
   let nativeVmControl = false;
   const live = async () => {
     deps.assertRuntime();
@@ -162,7 +164,7 @@ export function createCustomerWindowsSetup(deps:CustomerWindowsSetupDependencies
       const vm:CustomerWindowsSetupState['vm']={state:guestState==='enrolled'?'enrolled':saved.state,vmId:saved.vmId,selectionLocked,
         ...(downloadingWindows ? {state:'creating' as const,phase:'Downloading and verifying Windows…',downloadedBytes} : {}),
         ...(guestState==='installing-windows'?{phase:'runtime' in saved&&saved.runtime==='stopped'?'windows-installation-stopped':'installing-windows'}:{}),
-        ...('runtime' in saved&&(saved.runtime==='running'||saved.runtime==='stopped')?{guestPower:saved.runtime,runtime:{state:saved.runtime==='stopped'?'stopped' as const:configuration?.state==='installed'||configuration?.state==='ready'?'ready' as const:'starting' as const}}:{}),...(configuration?{configuration}: {})};
+        ...('runtime' in saved&&(saved.runtime==='running'||saved.runtime==='stopped')?{guestPower:saved.runtime,runtime:{state:saved.runtime==='stopped'?'stopped' as const:configuration?.state==='installed'||configuration?.state==='ready'?'ready' as const:operation?'starting' as const:configuration?.state==='error'?'error' as const:'stopped' as const}}:{}),...(configuration?{configuration}: {}),...(operation&&activationPhase?{phase:activationPhase}:{})};
       return {platform,engine,vm,configurationAvailable:typeof deps.configureGuest==='function',providerChoicesEditable:!operation&&(!configuration||(configuration.state==='installed'&&!configuration.agentId))};
     },
     saveChoices:(next:CustomerLocalDraft,current:CustomerLocalDraft|null,save:()=>Promise<unknown>,recoveryRequired=false) => exclusive(async () => {
@@ -245,16 +247,16 @@ export function createCustomerWindowsSetup(deps:CustomerWindowsSetupDependencies
     readNativeReadiness:(action:'start'|'status') => exclusive(signal => runtime.readNativeReadiness(action,signal)),
     activateVm:() => exclusive(async signal => {
       if(!deps.configureGuest)throw new Error('Native guest configuration unavailable');
-      try{const enrolled=await custody.savedState();await deps.assertConsent('bootstrap-mini-computer',enrolled.vmId);await runtime.configureSignIn(async () => ({mode:'automatic'}),signal);await runtime.ensureFirstDesktopSession(signal);const connection=await runtime.getConnection();await runtime.recordActivation('bootstrapping');configuration={state:'bootstrapping'};await deps.prepareGuest?.(connection,signal);const bootstrap=await runtime.installSharedApplication(signal);
+      try{const enrolled=await custody.savedState();await deps.assertConsent('bootstrap-mini-computer',enrolled.vmId);reportActivation('Preparing automatic Windows sign-in…');await runtime.configureSignIn(async () => ({mode:'automatic'}),signal);reportActivation('Checking the Windows desktop session…');await runtime.ensureFirstDesktopSession(signal);const connection=await runtime.getConnection();await runtime.recordActivation('bootstrapping');configuration={state:'bootstrapping'};reportActivation('Preparing your selected Codex account…');await deps.prepareGuest?.(connection,signal);reportActivation('Installing Aglit, Codex and Chrome…');const bootstrap=await runtime.installSharedApplication(signal);
         if(bootstrap.state==='waiting-for-codex-installation'){
           await runtime.recordActivation('waiting-for-codex-installation');configuration={state:'waiting-for-codex-installation'};
           return {state:'waiting-for-codex-installation' as const};
         }
-        const result=await deps.configureGuest(connection,signal);
+        reportActivation('Connecting your AI and browser…');const result=await deps.configureGuest(connection,signal);
         if(result.agentId!==undefined&&(!isCustomerWindowsConfiguredAgentId(result.agentId)||
           result.agentId===customerWindowsPreservedRootAgentId&&result.preservedRoot!==true))throw new Error('Native configured agent unavailable');
         await runtime.recordActivation('installed',result.agentId);configuration={state:'installed',agentId:result.agentId};return result;
-      }catch{if(configuration?.state==='bootstrapping'){await runtime.recordActivation('error').catch(()=>{});configuration={state:'error'};}throw new Error('Mini computer setup could not finish; open it and retry');}
+      }catch{if(configuration?.state==='bootstrapping'){await runtime.recordActivation('error').catch(()=>{});configuration={state:'error'};}throw new Error('Mini computer setup could not finish; open it and retry');}finally{activationPhase=undefined;}
     }),
     // Main-only reservation. It cannot prepare an unfinished setup or password change.
     inspectCurrentCustomerUpdate:() => exclusive(async () => {

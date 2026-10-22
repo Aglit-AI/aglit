@@ -29,7 +29,7 @@ export async function runWindowsDevelopmentOperation(window: BrowserWindow, prof
   record('creating');
   try {
     const state=await window.webContents.executeJavaScript('window.electronAPI.customerSetup.getState()');
-    if(state?.vm?.state==='enrolled'){await window.webContents.executeJavaScript('window.electronAPI.customerSetup.openVmSetup()');record('existing-enrolled',{vmId:state.vm.vmId});return;}
+    if(state?.vm?.state==='enrolled'){record('existing-enrolled',{vmId:state.vm.vmId});return;}
     const result = await window.webContents.executeJavaScript('window.electronAPI.customerSetup.createVm(' + JSON.stringify(input) + ')');
     record('created', { vmId: result?.vmId });
   } catch (error) {

@@ -6,20 +6,29 @@ import {isPrivateCustomerProfile} from '../electron/customer-host-package';
 import {parseCustomerWindowsDevelopmentGuestBaseline} from '../../host-setup-shared/src/contracts/customer-windows-guest-baseline-contract';
 import type {CustomerWindowsDevelopmentApplication} from '../electron/customer-windows-guest-runtime';
 
-/** Fixed private development software cache. No caller chooses an archive or a release URL. */
+/** Content-addressed private development software. Existing guests keep their identity. */
 export function developmentWindowsApplication(assertOwner:()=>void):CustomerWindowsDevelopmentApplication|undefined {
  const root=path.join(hostDevelopmentRoot(),'development-application-v1');
  if(!fs.existsSync(root))return;
- return ()=>{
-  assertOwner();
-  if(app.isPackaged||process.env.NODE_ENV!=='development'||!isPrivateCustomerProfile(root))throw Error('Original private development application required');
-  const file=path.join(root,'baseline.json'),fd=fs.openSync(file,fs.constants.O_RDONLY|fs.constants.O_NOFOLLOW);
+ const live=()=>{assertOwner();if(app.isPackaged||process.env.NODE_ENV!=='development'||!isPrivateCustomerProfile(root))throw Error('Original private development application required');};
+ const readJson=(file:string,limit:number)=>{
+  const fd=fs.openSync(file,fs.constants.O_RDONLY|fs.constants.O_NOFOLLOW);
   const stamp=(s:fs.Stats)=>[s.dev,s.ino,s.nlink,s.size,s.mtimeMs,s.ctimeMs].join(':');
-  try {const before=fs.fstatSync(fd);
-   if(!before.isFile()||before.nlink!==1||before.size<1||before.size>3*1024**2||fs.realpathSync(file)!==file||fs.lstatSync(file).isSymbolicLink())throw Error('Immutable development descriptor required');
-   const baseline=parseCustomerWindowsDevelopmentGuestBaseline(JSON.parse(fs.readFileSync(fd,'utf8')));
-   if(stamp(before)!==stamp(fs.fstatSync(fd))||stamp(before)!==stamp(fs.lstatSync(file)))throw Error('Development descriptor changed');
-   return Object.freeze({baseline,archivePath:path.join(root,'application.zip')});
+  try{const before=fs.fstatSync(fd);if(!before.isFile()||before.nlink!==1||before.size<1||before.size>limit||fs.realpathSync(file)!==file||fs.lstatSync(file).isSymbolicLink())throw Error('Immutable development descriptor required');
+   const value=JSON.parse(fs.readFileSync(fd,'utf8'));if(stamp(before)!==stamp(fs.fstatSync(fd))||stamp(before)!==stamp(fs.lstatSync(file)))throw Error('Development descriptor changed');return value;
   }finally{fs.closeSync(fd);}
  };
+ const at=(directory:string)=>{live();if(!isPrivateCustomerProfile(directory))throw Error('Private development build required');return Object.freeze({baseline:parseCustomerWindowsDevelopmentGuestBaseline(readJson(path.join(directory,'baseline.json'),3*1024**2)),archivePath:path.join(directory,'application.zip')});};
+ const forSource=(source:string)=>{
+  live();if(!/^[a-f0-9]{40}$/.test(source))throw Error('Closed development source required');
+  if(fs.existsSync(path.join(root,'baseline.json'))){const legacy=at(root);if(legacy.baseline.sourceCommit===source)return legacy.baseline;}
+  const directory=path.join(root,'builds',source);if(!fs.existsSync(directory))return;
+  const value=at(directory);if(value.baseline.sourceCommit!==source)throw Error('Original development source required');return value.baseline;
+ };
+ const current=(()=>{
+  live();const pointer=path.join(root,'current.json');if(!fs.existsSync(pointer))return at(root);
+  const selected=readJson(pointer,1024);if(!selected||Object.keys(selected).sort().join(',')!=='kind,sourceCommit'||selected.kind!=='aglit-local-development-build-v1'||!/^[a-f0-9]{40}$/.test(selected.sourceCommit))throw Error('Closed development build selection required');
+  const value=at(path.join(root,'builds',selected.sourceCommit));if(value.baseline.sourceCommit!==selected.sourceCommit)throw Error('Original development build required');return value;
+ }) as CustomerWindowsDevelopmentApplication;
+ current.baselineForSource=forSource;return current;
 }

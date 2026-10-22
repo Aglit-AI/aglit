@@ -1,9 +1,11 @@
+import {createHash} from 'node:crypto';
 import {customerWindowsPrivateFilePrelude} from './customer-windows-private-file';
 import {customerNativePublicAssetsSource,customerWindowsCodexRelease} from '../../host-setup-shared/src/contracts/customer-native-public-assets';
 const windowsPublicAssetsProgram=customerNativePublicAssetsSource+String.raw`
 let input='';process.stdin.on('data',b=>{input+=b;if(input.length>16384)process.exit(1)});
 process.stdin.on('end',()=>{try{const result=prepareCustomerNativePublicAssets(JSON.parse(input));if(result.prepared!==true||result.credentialFilesCreated!==false||result.nativeRuntimeHandoff!=='unverified')throw Error();process.stdout.write('prepared');}catch{process.exitCode=1}});`;
-const windowsPublicAssetsCode=Buffer.from(windowsPublicAssetsProgram,'utf8').toString('base64');
+if(windowsPublicAssetsProgram.includes("\n'@"))throw Error('Fixed native assets source delimiter required');
+const windowsPublicAssetsSha256=createHash('sha256').update(windowsPublicAssetsProgram).digest('hex');
 /** Fixed guest-only programs. Inputs arrive through private guestcontrol stdin. */
 function windowsSharedAppBootstrapProgram(development:boolean):string { return String.raw`
 $ErrorActionPreference='Stop';$ProgressPreference='SilentlyContinue'
@@ -92,9 +94,26 @@ $nativeNode=Join-Path $vendorResources 'cua_node\bin\node.exe'
 $nodeItem=Get-Item -LiteralPath $nativeNode -Force
 if($nodeItem.PSIsContainer -or ($nodeItem.Attributes -band [IO.FileAttributes]::ReparsePoint)){throw 'Actual signed native runtime required'}
 $nativeInput=[pscustomobject]@{profile=$profile;resources=$vendorResources;vendorVersion=$vendorPackage.Version.ToString()}|ConvertTo-Json -Compress
-$nativeCode='${windowsPublicAssetsCode}'
+${customerWindowsPrivateFilePrelude}
+$nativeFile=Join-Path $profile 'prepare-native-assets-${windowsPublicAssetsSha256}.cjs'
+$nativeText=@'
+${windowsPublicAssetsProgram}
+'@
+$nativeBytes=[Text.Encoding]::UTF8.GetBytes($nativeText)
+if(Test-Path -LiteralPath $nativeFile){
+ [AglitPrivateGuestFile]::Verify($nativeFile,$sid.Value,$true)
+ if([Convert]::ToBase64String([IO.File]::ReadAllBytes($nativeFile)) -cne [Convert]::ToBase64String($nativeBytes)){throw 'Original native assets worker preserved'}
+}else{
+ $stream=[IO.File]::Open($nativeFile,[IO.FileMode]::CreateNew,[IO.FileAccess]::Write,[IO.FileShare]::Read)
+ try{$stream.Write($nativeBytes,0,$nativeBytes.Length)}finally{$stream.Dispose()}
+ $acl=New-Object Security.AccessControl.FileSecurity;$acl.SetOwner($sid);$acl.SetAccessRuleProtection($true,$false)
+ foreach($who in @($sid,[Security.Principal.SecurityIdentifier]::new('S-1-5-18'))){$acl.AddAccessRule([Security.AccessControl.FileSystemAccessRule]::new($who,'FullControl','Allow'))}
+ Set-Acl -LiteralPath $nativeFile -AclObject $acl
+ [AglitPrivateGuestFile]::Verify($nativeFile,$sid.Value,$false)
+}
+$nativeScriptStream=[IO.File]::Open($nativeFile,[IO.FileMode]::Open,[IO.FileAccess]::Read,[IO.FileShare]::Read)
 $nativeStart=New-Object Diagnostics.ProcessStartInfo
-$nativeStart.FileName=$nativeNode;$nativeStart.Arguments='-e "eval(Buffer.from('''+$nativeCode+''',''base64'').toString(''utf8''))"'
+$nativeStart.FileName=$nativeNode;$nativeStart.Arguments='"'+$nativeFile+'"'
 $nativeStart.UseShellExecute=$false;$nativeStart.CreateNoWindow=$true;$nativeStart.RedirectStandardInput=$true;$nativeStart.RedirectStandardOutput=$true;$nativeStart.RedirectStandardError=$true
 $nativeStart.EnvironmentVariables.Clear()
 foreach($name in @('SystemRoot','USERPROFILE','HOME')){$nativeStart.EnvironmentVariables[$name]=if($name -eq 'SystemRoot'){$env:SystemRoot}else{[Environment]::GetFolderPath('UserProfile')}}
@@ -137,7 +156,7 @@ try{
  $null=$err.GetAwaiter().GetResult()
  $nativeJob.Settle($false);$nativeSettled=$true
 }finally{
- try{if($nativeAssigned -and !$nativeSettled){$nativeJob.Settle($true)}elseif($nativeStarted -and !$nativeAssigned){if(!$nativeProcess.HasExited){$nativeProcess.Kill()};if(!$nativeProcess.WaitForExit(5000)){throw 'Owned native asset worker remains active'}}}finally{$nativeJob.Dispose();$nativeProcess.Dispose()}
+ try{if($nativeAssigned -and !$nativeSettled){$nativeJob.Settle($true)}elseif($nativeStarted -and !$nativeAssigned){if(!$nativeProcess.HasExited){$nativeProcess.Kill()};if(!$nativeProcess.WaitForExit(5000)){throw 'Owned native asset worker remains active'}}}finally{$nativeJob.Dispose();$nativeProcess.Dispose();$nativeScriptStream.Dispose()}
 }
 $current=Get-Content -LiteralPath (Join-Path $profile 'native-local-owner.json') -Raw|ConvertFrom-Json
 foreach($name in @('kind','installationId','hostBinding','vmId','guestSid','guestHardwareId','enrollmentRevision')){if($current.$name -ne $r.owner.$name){throw 'Guest enrollment changed'}}
