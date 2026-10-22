@@ -1,3 +1,4 @@
+import { isCustomerHostGuestView } from './api/customer-host-transport';
 import {customerHostBridge} from './api/customer-host-transport';
 import { useRemoteConnectionFailureNotice } from './hooks/useRemoteConnectionFailureNotice';
 import { nativeComputerUi } from './utils/native-control-ui';
@@ -283,6 +284,7 @@ const isRemoteScopedRouteLocation = (): boolean => {
 };
 
 export default function App(props: AppProps = {}) {
+  if (isCustomerHostGuestView()) return <AppShell {...props} remoteScoped={false} />;
   // Hosted entry pages share employee authentication and never bootstrap a local desktop.
   const isHostedBrowser =
     !isElectronDesktopContext() &&

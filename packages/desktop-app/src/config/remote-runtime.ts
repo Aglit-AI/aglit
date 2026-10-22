@@ -162,8 +162,6 @@ export const isRemoteRuntimeScoped = (
 };
 
 export const getRemoteRuntime = (): RemoteRuntimeState => {
-  // An enrolled native guest uses its SDK lease, independently of the page's hosted origin.
-  if (isCustomerHostGuestView()) return { enabled: false, pageBasePath: null, apiBasePath: null, authReady: false };
   const remoteScopeState = useRemoteScopeStore.getState();
   const apiBasePath =
     normalizeText(remoteScopeState.apiBasePath) ?? inferRemoteApiBasePathFromLocation();

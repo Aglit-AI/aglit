@@ -140,7 +140,7 @@ void app.whenReady().then(async()=>{
  assertDevelopment();await new Promise<void>(resolve=>server.listen(0,'127.0.0.1',resolve));const address=server.address();if(!address||typeof address==='string')throw Error('Development UI unavailable');url=`http://127.0.0.1:${address.port}/setup/local-employee`;
  window=new BrowserWindow({width:1000,height:800,title:fresh?'Aglit Host Development':'Aglit Host Development — existing mini computer',webPreferences:{preload:path.join(__dirname,'setup-preload.cjs'),contextIsolation:true,nodeIntegration:false,sandbox:true}});
  if(!managed)Menu.setApplicationMenu(Menu.buildFromTemplate([{role:'appMenu'},{role:'fileMenu'},{role:'editMenu'},
-  {label:'View',submenu:[{label:'Open mini computer',click:()=>void consumer.openSetup().catch(()=>dialog.showErrorBox('Mini computer unavailable','The original mini computer could not be opened.'))},{type:'separator'},{role:'reload'},{role:'togglefullscreen'}]},{role:'windowMenu'}]));
+  {label:'View',submenu:[{label:'Open mini computer',click:()=>void consumer.openSetup().catch(()=>dialog.showErrorBox('Mini computer unavailable','The original mini computer could not be opened.'))},{type:'separator'},{role:'reload'},{role:'toggleDevTools'},{role:'togglefullscreen'}]},{role:'windowMenu'}]));
  if(fresh && CUSTOMER_HOST_CONSOLE_ORIGIN==='https://console.aglit.app'){
   window.webContents.session.protocol.handle('https',async request=>{
    const requested=new URL(request.url);
@@ -148,8 +148,8 @@ void app.whenReady().then(async()=>{
    assertDevelopment();const connection=product;
    if(!connection?.isLive?.()||!['GET','HEAD'].includes(request.method))return new Response('Original source guest required',{status:503});
    const document=request.headers.get('accept')?.includes('text/html');
-   const staticPrefixes=['/@vite/','/@fs/','/@id/','/src/','/node_modules/','/.cache/','/assets/','/images/','/icons/','/fonts/','/locales/'];
-   if(!document&&!staticPrefixes.some(prefix=>requested.pathname.startsWith(prefix))&&requested.pathname!=='/favicon.ico')
+   const staticPrefixes=['/@vite/','/@fs/','/@id/','/src/','/shared/','/api/src/','/node_modules/','/.cache/','/assets/','/images/','/icons/','/fonts/','/locales/'];
+   if(!document&&!staticPrefixes.some(prefix=>requested.pathname.startsWith(prefix))&&!['/@react-refresh','/favicon.ico','/favicon.png','/logo-icon.png'].includes(requested.pathname))
     return new Response('Use the native SDK for runtime operations',{status:403});
    if(requested.pathname==='/assets/read')return new Response('Use the native SDK for private assets',{status:403});
    const route=document?'/index.html'+requested.search:requested.pathname+requested.search;
