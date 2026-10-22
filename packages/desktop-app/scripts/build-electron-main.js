@@ -3,7 +3,7 @@
 const esbuild = require('esbuild');
 const path = require('path');
 const fs = require('fs');
-const { desktopManagedDataPlugin, assertNoPrivateManagedData } = require('./utils/desktop-managed-data.cjs');
+const { desktopManagedDataPlugin, assertNoPrivateManagedData, assertWindowsReleaseInputCoverage } = require('./utils/desktop-managed-data.cjs');
 const { geminiWorkerCompatibilityPlugin } = require('./utils/gemini-worker-compat.cjs');
 const { execSync, execFileSync } = require('child_process');
 const { resolveElectronDistDir } = require('./utils/electron-dist-paths');
@@ -103,6 +103,11 @@ const externalModules = [
 ];
 
 function stageMainRuntimeResources(outputDir) {
+  assertWindowsReleaseInputCoverage(packageDir, [
+    ...rootSkillRuntimeResources.map(relative => path.resolve(packageDir, '../root-workspace', relative)),
+    path.resolve(packageDir, '../../scripts/deploy/original-launch-context.py'),
+    ...['create-task-worktree.py', 'task-worktree-profile.json'].map(name => path.resolve(packageDir, '../../scripts/dev', name)),
+  ]);
   // root-workspace is inlined by esbuild, so its __dirname becomes the directory
   // containing main.js. Keep all published instruction resources there.
   for (const relativePath of rootSkillRuntimeResources) {

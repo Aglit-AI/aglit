@@ -110,5 +110,13 @@ does not exempt it: Mac-named schemas/helpers actually loaded by Windows remain
 inputs. This changes source relevance only; existing artifact, custody, signing,
 authorization and publication admission remain required.
 
+The Windows Desktop compiler checks its actual authored metafile inputs against
+this scope; its generated private-Pipeline modules bind the public generator,
+without reading private JSON. Fixed runtime-resource copy lists and the Host
+compiler/copied-resource lists are checked at their build boundaries. Windows
+publication staging, owner and inspector rosters capture this classifier and
+reject uncovered tool entries. Add a genuine new input to the positive scope
+before building; these checks never authorize an artifact or publication.
+
 The producer normalizes unrecognized operation labels to `unknown`. Existing saved
 diagnostics and logs remain unchanged; reporting does not reinterpret or rewrite them.
