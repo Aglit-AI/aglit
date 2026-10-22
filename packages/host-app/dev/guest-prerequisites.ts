@@ -81,7 +81,7 @@ export async function prepareDevelopmentGuestPrerequisites(deps: {
         let phase: string | undefined, nativeFailure: object | undefined;
         for (const line of diagnostics.split('\n')) try { const value = JSON.parse(line);
           if (Object.keys(value).sort().join(',') === 'kind,phase' && value.kind === 'aglit-development-source-failed-v1' &&
-              ['source', 'dependencies', 'build', 'start'].includes(value.phase)) phase = value.phase;
+              ['source', 'dependencies', 'build', 'start', 'stage-input', 'stage-owner', 'stage-manifest', 'stage-directory', 'stage-archive', 'stage-list', 'stage-unpack', 'stage-payload', 'stage-worker', 'stage-workspace', 'stage-fleet', 'stage-native', 'stage-signature', 'stage-permissions'].includes(value.phase)) phase = value.phase;
           if (Object.keys(value).sort().join(',') === 'command,kind,nativeCode,phase,reason,status,timedOut,vendorPolicyControls,vendorPolicyErrorCode,vendorPolicyPhase' && value.kind === 'aglit-guest-prerequisite-failed-v1' &&
               ['admission','vendor-policy','chrome','codex','computer-tools','microphone'].includes(value.phase) &&
               [null,'curl','hdiutil','codesign','spctl','ditto','xattr','PlistBuddy','sysctl','uname','sh','open','python3'].includes(value.command) &&

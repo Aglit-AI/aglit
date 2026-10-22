@@ -6,13 +6,13 @@ import { captureDevelopmentSource, captureDevelopmentNativeResources } from './s
 const stageSource = String.raw`
 const fs=require('fs'),os=require('os'),path=require('path'),cp=require('child_process'),crypto=require('crypto');
 let input='';process.stdin.on('data',b=>{input+=b;if(input.length>64*1024**2)process.exit(1)});
-process.stdin.on('end',()=>{let incoming;try{
+process.stdin.on('end',()=>{let incoming,phase='stage-input';try{
  const data=JSON.parse(input),home=os.homedir(),uid=process.getuid(),profile=path.join(home,'Library/Application Support/Aglit Customer Guest/profile');
- const ownerFile=path.join(profile,'native-local-owner.json'),st=fs.lstatSync(ownerFile);
+ phase='stage-owner';const ownerFile=path.join(profile,'native-local-owner.json'),st=fs.lstatSync(ownerFile);
  if(!st.isFile()||st.isSymbolicLink()||st.uid!==uid||(st.mode&63)||st.nlink!==1||st.size>4096)throw Error();
  const owner=JSON.parse(fs.readFileSync(ownerFile,'utf8'));
  if(owner.kind!=='customer-local-guest-owner-v1'||owner.guestUid!==uid||['installationId','hostBinding','vmId','enrollmentRevision'].some(k=>owner[k]!==data.owner[k]))throw Error();
- const manifest=data.manifest;
+ phase='stage-manifest';const manifest=data.manifest;
  if(typeof data.compiledRuntime!=='string'||!/^packages\/desktop-app\/dist-dev-electron\/host-builds\/[a-f0-9]{64}$/.test(data.compiledRuntime))throw Error('Original host-compiled runtime required');
  if(manifest.kind!=='aglit-local-development-transfer-v1'||!Array.isArray(manifest.files)||manifest.files.length<1||manifest.files.length>10000||!/^[a-f0-9]{40}$/.test(manifest.baseCommit))throw Error();
  const files=manifest.files.map(row=>{if(typeof row.path!=='string'||row.path.startsWith('/')||row.path.split('/').some(p=>!p||p==='..'||p==='.git'||p==='.env'||p==='node_modules')||
@@ -22,24 +22,24 @@ process.stdin.on('end',()=>{let incoming;try{
  if(!sourceManifest||Object.keys(sourceManifest).sort().join(',')!=='baseCommit,files,kind'||sourceManifest.kind!=='aglit-local-development-source-v1'||sourceManifest.baseCommit!==manifest.baseCommit||!Array.isArray(sourceManifest.files)||sourceManifest.files.length<1||sourceManifest.files.length>10000)throw Error('Source-only development manifest required');
  const sourcePaths=new Set();
  for(const row of sourceManifest.files){
-  if(!row||Object.keys(row).sort().join(',')!=='bytes,path,sha256'||typeof row.path!=='string'||row.path.split('/').some(part=>/^(?:dist(?:-.*)?|node_modules|\.cache)$/.test(part))||sourcePaths.has(row.path))throw Error('Source-only development inputs required');
+  if(!row||Object.keys(row).sort().join(',')!=='bytes,path,sha256'||typeof row.path!=='string'||row.path.split('/').slice(0,-1).some(part=>/^(?:dist(?:-.*)?|node_modules|\.cache)$/.test(part))||sourcePaths.has(row.path))throw Error('Source-only development inputs required');
   const transferred=manifest.files.find(entry=>entry.path===row.path);
   if(!transferred||transferred.bytes!==row.bytes||transferred.sha256!==row.sha256)throw Error('Original development source transfer required');sourcePaths.add(row.path);
  }
  if(typeof data.compiledRuntime!=='string'||!/^packages\/desktop-app\/dist-dev-electron\/host-builds\/[a-f0-9]{64}$/.test(data.compiledRuntime))throw Error('Original host-compiled runtime required');
 
- let root=path.join(home,'Library/Application Support/Aglit Host Development');
+ phase='stage-directory';let root=path.join(home,'Library/Application Support/Aglit Host Development');
  const directory=p=>{if(!fs.existsSync(p))fs.mkdirSync(p,{mode:448});const st=fs.lstatSync(p);if(!st.isDirectory()||st.isSymbolicLink()||st.uid!==uid||(st.mode&18)||fs.realpathSync(p)!==p)throw Error();};
  directory(root);root=path.join(root,'sources');directory(root);root=path.join(root,owner.vmId);directory(root);
  incoming=fs.mkdtempSync(path.join(root,'.incoming-'));fs.chmodSync(incoming,448);
- const archive=Buffer.from(data.archive,'base64');if(data.archiveFormat!=='tar.xz'||!archive.subarray(0,6).equals(Buffer.from('fd377a585a00','hex'))||archive.length>48*1024**2||crypto.createHash('sha256').update(archive).digest('hex')!==data.archiveSha256)throw Error();
+ phase='stage-archive';const archive=Buffer.from(data.archive,'base64');if(data.archiveFormat!=='tar.xz'||!archive.subarray(0,6).equals(Buffer.from('fd377a585a00','hex'))||archive.length>48*1024**2||crypto.createHash('sha256').update(archive).digest('hex')!==data.archiveSha256)throw Error();
  const tar=path.join(incoming,'source.tar.xz');fs.writeFileSync(tar,archive,{flag:'wx',mode:384});
- const listed=cp.execFileSync('/usr/bin/tar',['-tf',tar],{encoding:'utf8',maxBuffer:4*1024**2}).trim().split('\n').sort();
+ phase='stage-list';const listed=cp.execFileSync('/usr/bin/tar',['-tf',tar],{encoding:'utf8',maxBuffer:4*1024**2}).trim().split('\n').sort();
  if(JSON.stringify(listed)!==JSON.stringify(files.slice().sort()))throw Error();
- const unpacked=path.join(incoming,'unpacked');directory(unpacked);cp.execFileSync('/usr/bin/tar',['-xf',tar,'-C',unpacked,'--no-same-owner','--no-same-permissions']);
- for(const row of manifest.files){const file=path.join(unpacked,row.path),st=fs.lstatSync(file);if(!st.isFile()||st.isSymbolicLink()||st.uid!==uid||st.nlink!==1||st.size!==row.bytes||crypto.createHash('sha256').update(fs.readFileSync(file)).digest('hex')!==row.sha256)throw Error();}
+ phase='stage-unpack';const unpacked=path.join(incoming,'unpacked');directory(unpacked);cp.execFileSync('/usr/bin/tar',['-xf',tar,'-C',unpacked,'--no-same-owner','--no-same-permissions']);
+ phase='stage-payload';for(const row of manifest.files){const file=path.join(unpacked,row.path),st=fs.lstatSync(file);if(!st.isFile()||st.isSymbolicLink()||st.uid!==uid||st.nlink!==1||st.size!==row.bytes||crypto.createHash('sha256').update(fs.readFileSync(file)).digest('hex')!==row.sha256)throw Error();}
  if(JSON.stringify(JSON.parse(fs.readFileSync(path.join(unpacked,data.compiledRuntime,'source-manifest.json'),'utf8')))!==JSON.stringify(sourceManifest))throw Error('Compiled source manifest differs');
- const sourceHash=crypto.createHash('sha256');
+ phase='stage-worker';const sourceHash=crypto.createHash('sha256');
  for(const row of sourceManifest.files){sourceHash.update(row.path+'\0');sourceHash.update(fs.readFileSync(path.join(unpacked,row.path)));}
  const worker=JSON.parse(fs.readFileSync(path.join(unpacked,data.compiledRuntime,'desktop-app/customer-development-worker.json'),'utf8'));
  if(Object.keys(worker).sort().join(',')!=='files,kind,source,sourceSha256'||worker.kind!=='aglit-development-customer-worker-v1'||worker.source!==sourceManifest.baseCommit||worker.sourceSha256!==sourceHash.digest('hex')||!Array.isArray(worker.files)||worker.files.length!==2)throw Error('Original source-bound worker receipt required');
@@ -50,17 +50,17 @@ process.stdin.on('end',()=>{let incoming;try{
   if(bytes.length!==row.bytes||crypto.createHash('sha256').update(bytes).digest('hex')!==row.sha256)throw Error('Compiled worker changed');
  }
 
- const workspace=path.join(root,'workspace');directory(workspace);
+ phase='stage-workspace';const workspace=path.join(root,'workspace');directory(workspace);
  const write=(file,bytes)=>{let dir=workspace;for(const segment of path.relative(workspace,path.dirname(file)).split('/').filter(Boolean)){dir=path.join(dir,segment);directory(dir)}
   if(fs.existsSync(file)){const st=fs.lstatSync(file);if(!st.isFile()||st.isSymbolicLink()||st.uid!==uid||st.nlink!==1)throw Error();if(fs.readFileSync(file).equals(bytes))return;}
   const temp=file+'.'+crypto.randomUUID();fs.writeFileSync(temp,bytes,{flag:'wx',mode:384});fs.renameSync(temp,file);};
  for(const row of manifest.files)write(path.join(workspace,row.path),fs.readFileSync(path.join(unpacked,row.path)));
- if(data.fleet?.kind!=='aglit-fleet-public-key-exclusions-v1'||!Array.isArray(data.fleet.publicKeys)||data.fleet.publicKeys.length<1||data.fleet.publicKeys.length>100)throw Error();
+ phase='stage-fleet';if(data.fleet?.kind!=='aglit-fleet-public-key-exclusions-v1'||!Array.isArray(data.fleet.publicKeys)||data.fleet.publicKeys.length<1||data.fleet.publicKeys.length>100)throw Error();
  for(const key of data.fleet.publicKeys)if(typeof key!=='string'||key.includes('PRIVATE KEY')||crypto.createPublicKey(key).asymmetricKeyType!=='rsa')throw Error();
  write(path.join(workspace,'aglit-development-source.json'),Buffer.from(JSON.stringify(sourceManifest)));
  write(path.join(workspace,'aglit-development-transfer.json'),Buffer.from(JSON.stringify(manifest)));
  write(path.join(workspace,'aglit-development-fleet-exclusions.json'),Buffer.from(JSON.stringify(data.fleet)));
- const nativeNames=['screen-capture-helper','screen-capture-helper.app/Contents/Info.plist','screen-capture-helper.app/Contents/_CodeSignature/CodeResources','screen-capture-helper.app/Contents/MacOS/screen-capture-helper'];
+ phase='stage-native';const nativeNames=['screen-capture-helper','screen-capture-helper.app/Contents/Info.plist','screen-capture-helper.app/Contents/_CodeSignature/CodeResources','screen-capture-helper.app/Contents/MacOS/screen-capture-helper'];
  if(!Array.isArray(data.nativeResources)||data.nativeResources.length!==nativeNames.length)throw Error('Development capture resources required');
  for(const [i,row] of data.nativeResources.entries()){
   if(row.name!==nativeNames[i]||typeof row.bytes!=='string'||row.bytes.length>24*1024**2)throw Error('Closed development capture resource required');
@@ -69,10 +69,10 @@ process.stdin.on('end',()=>{let incoming;try{
   write(file,bytes);fs.chmodSync(file,row.name.endsWith('.plist')||row.name.endsWith('/CodeResources')?384:448);
  }
  const helper=path.join(workspace,'packages/desktop-app/dist-dev-electron/desktop-app/bin/screen-capture-helper.app');
- cp.execFileSync('/usr/bin/codesign',['--verify','--strict','-R','=identifier \"ai.aglit.desktop.screen-capture-helper\" and anchor apple generic and certificate leaf[subject.OU] = \"8DVJD3J343\"',helper]);
- cp.execFileSync('/usr/bin/python3',[path.join(workspace,'scripts/deploy/managed-macos-tcc.py'),'--customer-guest-bootstrap'],{stdio:['ignore','ignore','pipe']});
+ phase='stage-signature';cp.execFileSync('/usr/bin/codesign',['--verify','--strict','-R','=identifier \"ai.aglit.desktop.screen-capture-helper\" and anchor apple generic and certificate leaf[subject.OU] = \"8DVJD3J343\"',helper]);
+ phase='stage-permissions';cp.execFileSync('/usr/bin/python3',[path.join(workspace,'scripts/deploy/managed-macos-tcc.py'),'--customer-guest-bootstrap'],{stdio:['ignore','ignore','pipe']});
  process.stdout.write('staged');
-}catch{process.exitCode=1}finally{if(incoming)fs.rmSync(incoming,{recursive:true,force:true})}});
+}catch{process.stderr.write(JSON.stringify({kind:'aglit-development-source-failed-v1',phase})+'\n');process.exitCode=1}finally{if(incoming)fs.rmSync(incoming,{recursive:true,force:true})}});
 `;
 
 /** Development starts the repository's real watcher/supervisor in the enrolled
