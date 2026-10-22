@@ -224,6 +224,7 @@ export async function admitCustomerGuestConsole(req:Request,res:Response,operati
   let delegatedTeamSnapshot:string|null=null;
   let managedDeviceMetrics=false;
   let assertNativeCustomerControl:(()=>Promise<void>)|undefined;
+  let assertOwnedTodoCancellation:(()=>Promise<void>)|undefined;
   if(params.toolExecutionId)approvals.add(params.toolExecutionId);
   if(operationId==='executeAgentTool'){
     const payload=req.body;
@@ -236,7 +237,34 @@ export async function admitCustomerGuestConsole(req:Request,res:Response,operati
     if(managed&&!Object.prototype.hasOwnProperty.call(TOOL_SCHEMAS,payload.params.name))
       managedCustomTool={id:payload.params.name,args:payload.params.arguments};
     const toolAction=payload.params.arguments.action;
-    const nativeCustomerControl=!managed && (
+    // The local SDK + current native owner receipt authorize the product UI to
+    // cancel one existing todo in its own persisted chat. Audit hints such as
+    // source/userInitiated never establish that authority. MCP calls retain the
+    // original live provider-process requirement, including cancellations.
+    const args=payload.params.arguments;
+    const ownerTodoCancellation=!managed&&payload.params.name==='p1_todo'&&
+      payload._meta?.source==='user'&&toolAction==='mark_done'&&
+      args.cancelledType==='other'&&args.cancelledReason==='Cancelled by user'&&
+      Object.keys(args).every(key=>['action','todoId','cancelledType','cancelledReason',
+        'x_aglit_ai_tool_reason','x_aglit_ai_risk_score','__userInitiated'].includes(key));
+    if(ownerTodoCancellation){
+      const sessionId=payload.context?.sessionId;
+      if(params.agentId!==receipt.agentId||payload.context?.agentId!==receipt.agentId||
+         typeof sessionId!=='string'||!/^[A-Za-z0-9][A-Za-z0-9_-]{0,255}$/.test(sessionId)||
+         payload._meta?.sessionId!==sessionId||payload._meta?.conversationSessionId!==sessionId||
+         payload.profiles!==undefined||!validateGeneratedToolInput('p1_todo',args).ok)
+        throw Error('Canonical owned todo cancellation required');
+      const todoId=args.todoId;
+      const {SessionTodoService}=await import('../services/chat/session-todo-service');
+      assertOwnedTodoCancellation=async()=>{
+        assertCanonicalChatScope({userDataPath:storageRoot,sessionId,authorizedAgentId:receipt.agentId,
+          requirePersistedScope:true,authorizedDeviceId:deviceId});
+        const todo=await container.resolve(SessionTodoService).getItem(receipt.agentId,sessionId,todoId);
+        if(!todo||todo.id!==todoId||todo.type==='message')throw Error('Original owned todo required');
+      };
+      await assertOwnedTodoCancellation();
+    }
+    const nativeCustomerControl=!managed&&!ownerTodoCancellation && (
       ['p1_codex_browser','p1_codex_computer','p1_todo'].includes(payload.params.name) ||
       payload.params.name==='p1_system'&&['speak','wait','view_tool_result'].includes(toolAction));
     if(nativeCustomerControl){
@@ -365,6 +393,7 @@ export async function admitCustomerGuestConsole(req:Request,res:Response,operati
   const isDecisionRequest=operationId==='approveToolPublic'||operationId==='rejectToolPublic';
   const check=async()=>{
     await assertNativeCustomerControl?.();
+    await assertOwnedTodoCancellation?.();
     if(!hasValidLocalSdkHttpAuthorization(req.headers)||getLocalSessionDeviceId()!==deviceId)throw Error('Guest SDK custody changed');
     if(fs.realpathSync(storage.userDataPath)!==storageRoot||harnessPaths.some(binding=>!binding.allowed.includes(fs.realpathSync(binding.value))))throw Error('Harness session path custody changed');
     if(delegatedTeamSnapshot&&(!managed||JSON.stringify(await getManagedWorkspaceDeviceAssignments(storage,managed.workspaceId,deviceId))!==delegatedTeamSnapshot))throw Error('Authenticated teammate scope changed');
