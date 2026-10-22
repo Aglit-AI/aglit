@@ -97,6 +97,8 @@ def inspect_standard_policy_controls(core):
     ax.AXUIElementCreateApplication.restype = ctypes.c_void_p
     ax.AXUIElementCopyAttributeValue.argtypes = [ctypes.c_void_p, ctypes.c_void_p, ctypes.POINTER(ctypes.c_void_p)]
     ax.AXUIElementCopyAttributeValue.restype = ctypes.c_int32
+    ax.AXUIElementCopyActionNames.argtypes = [ctypes.c_void_p, ctypes.POINTER(ctypes.c_void_p)]
+    ax.AXUIElementCopyActionNames.restype = ctypes.c_int32
     ax.AXUIElementSetMessagingTimeout.argtypes = [ctypes.c_void_p, ctypes.c_float]
     core.CFGetTypeID.argtypes = [ctypes.c_void_p]
     core.CFGetTypeID.restype = ctypes.c_ulong
@@ -113,23 +115,39 @@ def inspect_standard_policy_controls(core):
     core.CFHash.argtypes = [ctypes.c_void_p]
     core.CFHash.restype = ctypes.c_ulong
     attributes = {}
-    for name in ('AXRole', 'AXTitle', 'AXDescription', 'AXValue', 'AXChildren', 'AXWindows'):
+    for name in ('AXRole', 'AXTitle', 'AXDescription', 'AXValue', 'AXChildren', 'AXWindows', 'AXIdentifier', 'AXOrientation'):
         attributes[name] = core.CFStringCreateWithCString(None, name.encode(), 0x08000100)
 
     def copy(element, name):
         value = ctypes.c_void_p()
         return value.value if ax.AXUIElementCopyAttributeValue(element, attributes[name], ctypes.byref(value)) == 0 else None
 
+    def string_value(value):
+        buffer = ctypes.create_string_buffer(512)
+        if (core.CFGetTypeID(value) == core.CFStringGetTypeID() and
+                core.CFStringGetCString(value, buffer, len(buffer), 0x08000100)):
+            return buffer.value.decode('utf-8')[:120].replace('\n', ' ').replace('\r', ' ')
+        return ''
+
     def text(element, name):
         value = copy(element, name)
         if not value:
             return ''
         try:
-            buffer = ctypes.create_string_buffer(512)
-            if (core.CFGetTypeID(value) == core.CFStringGetTypeID() and
-                    core.CFStringGetCString(value, buffer, len(buffer), 0x08000100)):
-                return buffer.value.decode('utf-8')[:120].replace('\n', ' ').replace('\r', ' ')
+            return string_value(value)
+        finally:
+            core.CFRelease(value)
+
+    def scroll_actions(element):
+        value = ctypes.c_void_p()
+        if ax.AXUIElementCopyActionNames(element, ctypes.byref(value)) or not value.value:
             return ''
+        try:
+            if core.CFGetTypeID(value) != core.CFArrayGetTypeID():
+                return ''
+            actions = [string_value(core.CFArrayGetValueAtIndex(value, index))
+                       for index in range(min(core.CFArrayGetCount(value), 8))]
+            return ','.join(action for action in actions if action.startswith('AX') and action[2:].isalpha())[:80]
         finally:
             core.CFRelease(value)
 
@@ -151,11 +169,11 @@ def inspect_standard_policy_controls(core):
                 try:
                     if core.CFGetTypeID(windows) == core.CFArrayGetTypeID():
                         for index in range(min(core.CFArrayGetCount(windows), 4)):
-                            queue.append((core.CFRetain(core.CFArrayGetValueAtIndex(windows, index)), 0))
+                            queue.append((core.CFRetain(core.CFArrayGetValueAtIndex(windows, index)), 0, 'window[' + str(index) + ']'))
                 finally:
                     core.CFRelease(windows)
             while queue and len(seen) < 400 and time.monotonic() < diagnostic_deadline:
-                element, depth = queue.pop(0)
+                element, depth, ancestry = queue.pop(0)
                 try:
                     identity = core.CFHash(element)
                     if identity in seen:
@@ -170,8 +188,17 @@ def inspect_standard_policy_controls(core):
                     value = value if any(p in value.lower() for p in phrases) else ''
                     pane_ready = pane_ready or (role in ('AXWindow', 'AXStaticText') and
                         any('privacy & security' in v.lower() for v in (label, value)))
+                    if role in ('AXScrollArea', 'AXScrollBar'):
+                        # Export only native action names and role/index ancestry,
+                        # never sidebar items or account/profile text.
+                        identifier = text(element, 'AXIdentifier')
+                        public_identifier = identifier if identifier.startswith(('com.apple.settings.', 'PrivacySecurity')) else ''
+                        label = (public_identifier + ' ' + ancestry).strip()[-120:]
+                        orientation = text(element, 'AXOrientation')
+                        orientation = orientation if orientation in ('AXVerticalOrientation', 'AXHorizontalOrientation') else ''
+                        value = (scroll_actions(element) + ' ' + orientation).strip()[:120]
                     row = {'role': role, 'label': label, 'value': value}
-                    if (role in ('AXWindow', 'AXPopUpButton', 'AXRadioButton', 'AXStaticText', 'AXButton', 'AXCheckBox', 'AXScrollArea') and
+                    if (role in ('AXWindow', 'AXPopUpButton', 'AXRadioButton', 'AXStaticText', 'AXButton', 'AXCheckBox', 'AXScrollArea', 'AXScrollBar') and
                             (label or value) and row not in controls and len(controls) < 8):
                         controls.append(row)
                     children = copy(element, 'AXChildren') if depth < 18 else None
@@ -180,12 +207,12 @@ def inspect_standard_policy_controls(core):
                             if core.CFGetTypeID(children) == core.CFArrayGetTypeID():
                                 for index in range(min(core.CFArrayGetCount(children), 100)):
                                     if len(queue) < 400:
-                                        queue.append((core.CFRetain(core.CFArrayGetValueAtIndex(children, index)), depth + 1))
+                                        queue.append((core.CFRetain(core.CFArrayGetValueAtIndex(children, index)), depth + 1, (ancestry + '/' + role + '[' + str(index) + ']')[-120:]))
                         finally:
                             core.CFRelease(children)
                 finally:
                     core.CFRelease(element)
-            for element, _ in queue:
+            for element, _, _ in queue:
                 core.CFRelease(element)
             queue.clear()
             if needs_auth or (pane_ready and any(row['role'] in ('AXPopUpButton', 'AXRadioButton') and
@@ -194,7 +221,7 @@ def inspect_standard_policy_controls(core):
             time.sleep(0.5)
     finally:
         core.CFRelease(application)
-        for element, _ in queue:
+        for element, _, _ in queue:
             core.CFRelease(element)
         for attribute in attributes.values():
             core.CFRelease(attribute)
