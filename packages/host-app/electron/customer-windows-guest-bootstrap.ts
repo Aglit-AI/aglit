@@ -5,7 +5,7 @@ let input='';process.stdin.on('data',b=>{input+=b;if(input.length>16384)process.
 process.stdin.on('end',()=>{try{const result=prepareCustomerNativePublicAssets(JSON.parse(input));if(result.prepared!==true||result.credentialFilesCreated!==false||result.nativeRuntimeHandoff!=='unverified')throw Error();process.stdout.write('prepared');}catch{process.exitCode=1}});`;
 const windowsPublicAssetsCode=Buffer.from(windowsPublicAssetsProgram,'utf8').toString('base64');
 /** Fixed guest-only programs. Inputs arrive through private guestcontrol stdin. */
-export const customerWindowsSharedAppBootstrap=String.raw`
+function windowsSharedAppBootstrapProgram(development:boolean):string { return String.raw`
 $ErrorActionPreference='Stop';$ProgressPreference='SilentlyContinue'
 $r=[Console]::In.ReadToEnd()|ConvertFrom-Json
 $sid=[Security.Principal.WindowsIdentity]::GetCurrent().User
@@ -24,7 +24,7 @@ foreach($p in @($parent,$profile,$application)){
 $exe=Join-Path $application 'Aglit AI.exe';$resources=Join-Path $application 'resources'
 # The guest is the separate immutable Electron baseline, never the thin host.
 $build=Get-Content -LiteralPath (Join-Path $resources 'app.asar.unpacked\dist-electron\desktop-app\build-info.json') -Raw|ConvertFrom-Json
-if($r.baseline.kind -cnotin @('aglit-customer-windows-native-baseline-v1','aglit-customer-windows-native-archive-v2') -or $r.baseline.launcher -cne 'Aglit AI.exe' -or $r.baseline.fastGitUpdates -isnot [bool] -or $r.baseline.fastGitUpdates -or $build.gitCommit -cne $r.sourceCommit -or $build.version -cne $r.version -or $build.dirty -isnot [bool] -or $build.dirty -or $build.fingerprint -cne $r.baseline.baselineFingerprint -or ($r.baseline.kind -ceq 'aglit-customer-windows-native-baseline-v1' -and ($build.runtimeReleaseKeyId -cne $r.baseline.runtimeReleaseKeyId -or $build.runtimeReleaseFeedUrl -cne $r.baseline.runtimeReleaseFeedUrl))){throw 'Actual separately admitted native baseline required'}
+if($r.baseline.kind -cnotin @(${development?"'aglit-development-windows-guest-v1'":"'aglit-customer-windows-native-baseline-v1','aglit-customer-windows-native-archive-v2'"}) -or $r.baseline.launcher -cne 'Aglit AI.exe' -or $r.baseline.fastGitUpdates -isnot [bool] -or $r.baseline.fastGitUpdates -or $build.gitCommit -cne $r.sourceCommit -or $build.version -cne $r.version -or $build.dirty -isnot [bool] -or $build.dirty -or $build.fingerprint -cne $r.baseline.baselineFingerprint -or ($r.baseline.kind -ceq 'aglit-customer-windows-native-baseline-v1' -and ($build.runtimeReleaseKeyId -cne $r.baseline.runtimeReleaseKeyId -or $build.runtimeReleaseFeedUrl -cne $r.baseline.runtimeReleaseFeedUrl))){throw 'Actual separately admitted native baseline required'}
 $expected=@($r.files)
 if($expected.Count -lt 3 -or $expected.Count -gt 20000){throw 'Shared application manifest unavailable'}
 foreach($item in $expected){
@@ -183,7 +183,10 @@ if($existing.Count -eq 0){
  Start-ScheduledTask -TaskName $taskName
 }
 [pscustomobject]@{state='installed';sourceCommit=$r.sourceCommit;version=$r.version;chromeVersion=(Get-Item -LiteralPath $chrome).VersionInfo.ProductVersion;chromeInstalledByBootstrap=$chromeInstalled;vendorAppVersion=$vendorPackage.Version.ToString();vendorAppSignatureKind='Store';nativeRuntimeHandoff='unverified'}|ConvertTo-Json -Compress
-`;
+`; }
+export const customerWindowsSharedAppBootstrap=windowsSharedAppBootstrapProgram(false);
+export const customerWindowsDevelopmentAppBootstrap=()=>windowsSharedAppBootstrapProgram(true);
+
 
 /** Read-only login observation. Never returns a token or adopts a foreign login. */
 export const customerWindowsCodexLoginState=customerWindowsPrivateFilePrelude+String.raw`

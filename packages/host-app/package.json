@@ -12,6 +12,7 @@
     ]
   },
   "scripts": {
+    "prepare:windows-application": "node scripts/prepare-windows-development-application.cjs",
     "dev": "node scripts/dev.cjs",
     "build": "node scripts/package-commands.cjs build",
     "package:mac": "electron-builder --publish never --config electron-builder.customer.config.cjs --mac --arm64",

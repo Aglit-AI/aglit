@@ -1,3 +1,4 @@
+import type {CustomerWindowsDevelopmentApplication} from './customer-windows-guest-runtime';
 import { customerProfilePlatformAdapter } from './customer-profile-platform-adapter';
 import type {CustomerPublicReleaseCheck} from '../../host-setup-shared/src/contracts/customer-public-release-check';
 import { parseComputerSetupInput, computerSetupTermUrl } from '../../host-setup-shared/src/contracts/customer-computer-setup';
@@ -28,13 +29,14 @@ const actions = ['open-setup-terms', 'read-vm-control', 'start-vm', 'restart-vm'
 export function mountCustomerWindowsFirstPartySetup(deps: {
   backgroundVm?: true;
   developmentWindowsIso?: string;
+  developmentApplication?:CustomerWindowsDevelopmentApplication;
   window(): BrowserWindow | null;
   origin: string;
   active?:()=>boolean;
   onGuestReady?:(connection:CustomerHostProductConnection)=>Promise<void>;
   onGuestDisconnected?:()=>Promise<void>;
 }) {
-  if ((deps.backgroundVm || deps.developmentWindowsIso) && app.isPackaged) throw Error('Background development mode requires an unpackaged Host');
+  if ((deps.backgroundVm || deps.developmentWindowsIso || deps.developmentApplication) && app.isPackaged) throw Error('Background development mode requires an unpackaged Host');
   const entry = new URL('/setup/local-employee', deps.origin).href;
   let closed = false;
   let detectedAccounts: Awaited<ReturnType<ReturnType<typeof createCustomerWindowsSetup>['detectAccounts']>> = [];
@@ -68,6 +70,7 @@ export function mountCustomerWindowsFirstPartySetup(deps: {
     },
   });
   setup = createCustomerWindowsSetup({
+    developmentApplication:deps.developmentApplication,
     ...(deps.backgroundVm ? { backgroundVm: true as const } : {}),
     profile: app.getPath('userData'), assertRuntime, protectedStorage: localStorage, accounts,
     assertControlActive: () => { assertRuntime(); if (deps.active?.() === false) throw Error('Original Host VM control is inactive'); },
@@ -283,7 +286,7 @@ export function mountCustomerWindowsFirstPartySetup(deps: {
       if(!draft?.primaryProvider||!draft.model||state.vm.runtime?.state!=='ready'||!state.vm.configuration?.agentId)throw Error('Actual configured Windows guest required');
       const result=await connection.readDownloadObservation({provider:draft.primaryProvider,model:draft.model,employeeName:draft.employeeName,systemPrompt:draft.systemPrompt,producerSourceCommit,since,...(viewer?{viewer}:{})});
       if(result.runtime.agentId!==state.vm.configuration.agentId||acceptanceContract.canonical(draft)!==acceptanceContract.canonical(await choices.read()))throw Error('Original Windows configuration changed');
-      const baseline=installedCustomerWindowsGuestBaseline();
+      const baseline=deps.developmentApplication?.().baseline??installedCustomerWindowsGuestBaseline();
       return{configuration:{draftSha256:acceptanceContract.hash(acceptanceContract.canonical(draft)),nameSha256:acceptanceContract.hash(draft.employeeName),instructionsSha256:acceptanceContract.hash(draft.systemPrompt),provider:draft.primaryProvider,model:draft.model},
         guest:{vmId:connection.enrollment.vmId,enrollmentSha256:acceptanceContract.hash(acceptanceContract.canonical(connection.enrollment)),guestOwnerSha256:result.ownerSha256,guestIdentitySha256:result.guestIdentitySha256,providerIdentitySha256:result.providerIdentitySha256,guestSourceCommit:baseline.sourceCommit,guestFingerprint:baseline.baselineFingerprint,modelSelectionSha256:result.selectionSha256,providerAccountSha256:result.accountSha256,configurationSha256:result.configurationSha256,factoryArchiveSha256:null,factoryCheckpointSha256:null},runtime:{...result.runtime,hostReadStartedAt:result.hostReadStartedAt,hostReadCompletedAt:result.hostReadCompletedAt,guestReadStartedAt:result.guestReadStartedAt,guestReadCompletedAt:result.guestReadCompletedAt},...(result.input?{input:{...result.input,hostReadStartedAt:result.hostReadStartedAt,hostReadCompletedAt:result.hostReadCompletedAt,guestReadStartedAt:result.guestReadStartedAt,guestReadCompletedAt:result.guestReadCompletedAt}}:{})};
       };

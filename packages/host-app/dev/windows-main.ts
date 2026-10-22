@@ -1,3 +1,4 @@
+import {developmentWindowsApplication} from './windows-local-application';
 import { app, BrowserWindow, dialog, Menu, safeStorage } from 'electron';
 import { randomUUID } from 'node:crypto';
 import { backgroundDevelopment, boundBackgroundDevelopment, inspectDevelopmentPlatformAdapter } from './background';
@@ -63,7 +64,7 @@ async function start() {
         !isCustomerConsoleSignInNavigation(window.webContents.getURL(), target)) event.preventDefault(); }
     catch { event.preventDefault(); }
   });
-  const setup = mountCustomerWindowsFirstPartySetup({ window: () => window, origin,
+  const setup = mountCustomerWindowsFirstPartySetup({developmentApplication:developmentWindowsApplication(assertOwner), window: () => window, origin,
     ...(backgroundDevelopment ? { backgroundVm: true as const } : {}),
     ...(operation?.media === 'downloaded' ? { developmentWindowsIso: path.join(resources, 'Windows11-26H2-English-x64.iso') } : {}),
     onGuestReady: async connection => { assertOwner(); product = connection; await window.loadURL(CUSTOMER_HOST_CONSOLE_ORIGIN + '/'); },

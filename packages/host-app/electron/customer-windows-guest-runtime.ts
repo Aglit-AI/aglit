@@ -1,3 +1,4 @@
+import {parseCustomerWindowsDevelopmentGuestBaseline,type CustomerWindowsDevelopmentGuestBaseline} from '../../host-setup-shared/src/contracts/customer-windows-guest-baseline-contract';
 import { windowsRecordStorage, type CustomerWindowsStorage } from './customer-windows-record-storage';
 import {parseCustomerWindowsPublicReleaseToolsProof,type CustomerPublicReleaseCheck} from '../../host-setup-shared/src/contracts/customer-public-release-check';
 import {windowsReleaseGuestProgram,WINDOWS_RELEASE_GUEST_NATIVE} from './customer-windows-release-guest';
@@ -6,12 +7,12 @@ import {parseManagedPublicReleaseToolsInput,completeManagedPublicReleaseToolsPro
 import fs from 'node:fs';
 import {customerWindowsDefaultGuestCredential,validCustomerWindowsGuestCredential,validCustomerWindowsChosenPassword,type CustomerWindowsGuestUser} from './customer-windows-guest-credential-policy';
 import {customerWindowsGuestProgram} from './customer-windows-guest-program';
-import {installedCustomerWindowsGuestBaseline,customerWindowsInstallNativeBaseline,customerWindowsGuestArchivePath} from './customer-windows-guest-baseline-install';
+import {installedCustomerWindowsGuestBaseline,customerWindowsInstallNativeBaseline,customerWindowsInstallDevelopmentBaseline,customerWindowsGuestArchivePath} from './customer-windows-guest-baseline-install';
 import {customerWindowsGuestSignIn,type CustomerWindowsGuestSignInChoice} from './customer-windows-guest-sign-in';
 import path from 'node:path';
 import {randomUUID,createHash} from 'node:crypto';
 import type {CustomerWindowsGuestLocalOwner} from '../../host-setup-shared/src/contracts/customer-windows-guest-local-owner';
-import {customerWindowsCodexLoginState,customerWindowsSharedAppBootstrap,customerWindowsProviderCopy,customerWindowsApplicationCopyPlan} from './customer-windows-guest-bootstrap';
+import {customerWindowsCodexLoginState,customerWindowsSharedAppBootstrap,customerWindowsDevelopmentAppBootstrap,customerWindowsProviderCopy,customerWindowsApplicationCopyPlan} from './customer-windows-guest-bootstrap';
 import type {CustomerWindowsAccountReference} from './customer-windows-accounts';
 import {CustomerWindowsGuestCustody,runCustomerWindowsVerification} from './customer-windows-guest-custody';
 import {readCustomerWindowsNativeReadiness} from './customer-windows-readiness';
@@ -141,9 +142,10 @@ $response=$request.GetResponse();try{
 `;
 
 /** Private guestcontrol authority; the factory exposes no password or arbitrary command IPC. */
+export type CustomerWindowsDevelopmentApplication=()=>Readonly<{baseline:CustomerWindowsDevelopmentGuestBaseline;archivePath:string}>;
 export class CustomerWindowsGuestRuntime {
  private readonly storage: ReturnType<typeof windowsRecordStorage>;
- constructor(private readonly deps:{custody:CustomerWindowsGuestCustody;storage:CustomerWindowsStorage;assertRuntime():void}){this.storage=windowsRecordStorage(deps.storage);}
+ constructor(private readonly deps:{custody:CustomerWindowsGuestCustody;storage:CustomerWindowsStorage;assertRuntime():void;developmentApplication?:CustomerWindowsDevelopmentApplication}){this.storage=windowsRecordStorage(deps.storage);}
  private async location(){this.deps.assertRuntime();if(!this.storage.isAvailable())throw new Error('Windows protected guest storage unavailable');return this.deps.custody.ownedPaths();}
  private async load():Promise<SecretRecord|null>{
   const paths=await this.location();const file=path.win32.join(paths.root,'guest-provisioning.dpapi');
@@ -314,9 +316,20 @@ export class CustomerWindowsGuestRuntime {
   }finally{if(choice?.mode==='password')choice.password.fill(0);}
  }
  /** Copy the exact immutable baseline without creating a launcher or starting an app. */
+ private applicationSource(){
+  this.deps.assertRuntime();
+  if(this.deps.developmentApplication){
+   // Native developer composition only; no renderer input or packaged opt-in.
+   if(process.env.NODE_ENV!=='development'||require('electron').app.isPackaged)throw Error('Unpackaged development application required');
+   const local=this.deps.developmentApplication();
+   if(!path.win32.isAbsolute(local.archivePath))throw Error('Absolute local development archive required');
+   return {baseline:parseCustomerWindowsDevelopmentGuestBaseline(local.baseline),archivePath:local.archivePath};
+  }
+  return {baseline:installedCustomerWindowsGuestBaseline(),archivePath:customerWindowsGuestArchivePath()};
+ }
  private async stageSharedApplication(signal:AbortSignal){
   const v=await this.load();if(!v?.enrollment||v.state!=='enrolled')throw new Error('Enrolled native Windows guest required');await this.assertEnrolledVm(v.vmId);
-  const baseline=installedCustomerWindowsGuestBaseline();
+  const source=this.applicationSource(),baseline=source.baseline;
   const files=baseline.files.map(row=>({name:row.path.replace(/\//g,'\\'),sha256:row.sha256})).sort((a,b)=>a.name<b.name?-1:a.name>b.name?1:0);
   const prepare=String.raw`$ErrorActionPreference='Stop';$r=[Console]::In.ReadToEnd()|ConvertFrom-Json;$sid=[Security.Principal.WindowsIdentity]::GetCurrent().User;if((Get-CimInstance Win32_ComputerSystem).Model -ne 'VirtualBox' -or (Get-CimInstance Win32_ComputerSystemProduct).UUID.ToLowerInvariant() -ne $r.guestHardwareId -or $sid.Value -ne $r.guestSid){throw 'Native VM required'};$p=Join-Path ([Environment]::GetFolderPath('LocalApplicationData')) 'Aglit Customer Guest\application';if(!(Test-Path -LiteralPath $p)){New-Item -ItemType Directory -Path $p|Out-Null;$acl=New-Object Security.AccessControl.DirectorySecurity;$acl.SetOwner($sid);$acl.SetAccessRuleProtection($true,$false);foreach($who in @($sid,(New-Object Security.Principal.SecurityIdentifier('S-1-5-18')))){$acl.AddAccessRule((New-Object Security.AccessControl.FileSystemAccessRule($who,'FullControl','ContainerInherit,ObjectInherit','None','Allow')))};Set-Acl -LiteralPath $p -AclObject $acl};$st=Get-Item -LiteralPath $p -Force;$acl=Get-Acl -LiteralPath $p;if(!$st.PSIsContainer -or ($st.Attributes -band [IO.FileAttributes]::ReparsePoint)-or $acl.GetOwner([Security.Principal.SecurityIdentifier]).Value -ne $sid.Value -or !$acl.AreAccessRulesProtected){throw 'Existing application preserved'};foreach($rule in $acl.GetAccessRules($true,$true,[Security.Principal.SecurityIdentifier])){if($rule.AccessControlType -ne 'Allow' -or $rule.IdentityReference.Value -notin @($sid.Value,'S-1-5-18')){throw 'Existing application preserved'}};[Console]::Write($p)`;
   const target=await this.run(prepare,v.enrollment,signal);
@@ -326,7 +339,7 @@ export class CustomerWindowsGuestRuntime {
   if(!plan||Object.keys(plan).sort().join(',')!=='fresh,missing'||typeof plan.fresh!=='boolean'||!Array.isArray(plan.missing)||plan.missing.length>files.length||plan.missing.some((name:unknown)=>typeof name!=='string'||!files.some(item=>item.name===name)))throw new Error('Exact native baseline resume proof unavailable');
   // A private qualification/customer build may carry the immutable guest archive.
   // No repository token or host account material is required inside the guest.
-  const bundled=customerWindowsGuestArchivePath();
+  const bundled=source.archivePath;
   let archivePath:string|undefined;
   let bundledStat:fs.Stats|undefined;
   try{bundledStat=await fs.promises.lstat(bundled);}catch(error){if((error as NodeJS.ErrnoException).code!=='ENOENT')throw error;}
@@ -344,13 +357,13 @@ export class CustomerWindowsGuestRuntime {
    // The guest independently verifies the exact descriptor digest after copy.
    if(stamp(await fs.promises.lstat(bundled))!==original)throw new Error('Bundled Windows archive changed during transfer');
   }
-  if(await this.run(customerWindowsInstallNativeBaseline,{owner:v.enrollment,baseline,...(archivePath?{archivePath}:{})},signal,25*60*1000)!=='installed')throw new Error('Actual immutable Windows guest baseline unavailable');
-  if(JSON.stringify(installedCustomerWindowsGuestBaseline())!==JSON.stringify(baseline))throw new Error('Installed Windows baseline pins changed');
+  if(await this.run(baseline.kind==='aglit-development-windows-guest-v1'?customerWindowsInstallDevelopmentBaseline():customerWindowsInstallNativeBaseline,{owner:v.enrollment,baseline,...(archivePath?{archivePath}:{})},signal,25*60*1000)!=='installed')throw new Error('Actual immutable Windows guest baseline unavailable');
+  if(JSON.stringify(this.applicationSource().baseline)!==JSON.stringify(baseline))throw new Error('Installed Windows baseline pins changed');
   await this.assertEnrolledVm(v.vmId);return {vmId:v.vmId,owner:v.enrollment,baseline,sourceCommit,version,files};
  }
  async installSharedApplication(signal:AbortSignal):Promise<CustomerWindowsApplicationBootstrap>{
   const {vmId,owner,baseline,sourceCommit,version,files}=await this.stageSharedApplication(signal);
-  const receipt=parseCustomerWindowsApplicationBootstrap(JSON.parse(await this.run(customerWindowsSharedAppBootstrap,{owner,sourceCommit,version,files,baseline},signal,8*60*1000)),sourceCommit,version);
+  const receipt=parseCustomerWindowsApplicationBootstrap(JSON.parse(await this.run(baseline.kind==='aglit-development-windows-guest-v1'?customerWindowsDevelopmentAppBootstrap():customerWindowsSharedAppBootstrap,{owner,sourceCommit,version,files,baseline},signal,8*60*1000)),sourceCommit,version);
   await this.assertEnrolledVm(vmId);return receipt;
  }
  /** Managed employee composition stages the ordinary native baseline only. It

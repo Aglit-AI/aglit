@@ -4,7 +4,7 @@ import { execFile } from 'node:child_process';
 import { inspectCustomerHostPlatform, type CustomerHostPlatform } from './customer-host-platform';
 import { CustomerWindowsGuestCustody, runCustomerWindowsVerification } from './customer-windows-guest-custody';
 import { readCustomerWindowsNativeFacts, openCustomerWindowsFeatures } from './customer-windows-native';
-import {CustomerWindowsGuestRuntime} from './customer-windows-guest-runtime';
+import {CustomerWindowsGuestRuntime,type CustomerWindowsDevelopmentApplication} from './customer-windows-guest-runtime';
 import type {CustomerWindowsStorage} from './customer-windows-record-storage';
 import {createCustomerWindowsAccounts} from './customer-windows-accounts';
 import { acquireCustomerWindowsEngine, CUSTOMER_WINDOWS_DOWNLOAD_URL, CUSTOMER_WINDOWS_ISO_SHA256, CUSTOMER_VBOX_WINDOWS } from './customer-windows-acquisition';
@@ -23,6 +23,7 @@ export interface CustomerWindowsSetupState {
 export interface CustomerWindowsSetupDependencies {
   /** Native caller only; development can boot without a foreground VBox window. */
   backgroundVm?: true;
+  developmentApplication?:CustomerWindowsDevelopmentApplication;
   profile: string;
   protectedStorage:CustomerWindowsStorage;
   prepareGuest?:(connection:Awaited<ReturnType<CustomerWindowsGuestRuntime['getConnection']>>,signal:AbortSignal)=>Promise<void>;
@@ -77,7 +78,7 @@ export function createCustomerWindowsSetup(deps:CustomerWindowsSetupDependencies
       });
       return file ? {path:file,sha256:CUSTOMER_WINDOWS_ISO_SHA256} : null;
     }});
-  const runtime=new CustomerWindowsGuestRuntime({custody,storage:deps.protectedStorage,assertRuntime:() => {deps.assertRuntime();if(nativeVmControl)deps.assertControlActive?.();if(operation?.signal.aborted)throw new Error('Mini computer setup cancelled');}});
+  const runtime=new CustomerWindowsGuestRuntime({developmentApplication:deps.developmentApplication,custody,storage:deps.protectedStorage,assertRuntime:() => {deps.assertRuntime();if(nativeVmControl)deps.assertControlActive?.();if(operation?.signal.aborted)throw new Error('Mini computer setup cancelled');}});
   let configuration:CustomerWindowsSetupState['vm']['configuration'];
   const engineState = async ():Promise<CustomerWindowsSetupState['engine']> => {
     try {

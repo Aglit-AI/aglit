@@ -66,3 +66,19 @@ enrollment through the same bounded runtime continuation used for recovery.
 Native custody failures remain terminal. The shared page retains Cancel while
 that operation is pending and distinguishes a stopped installer from a running
 installation. Existing setup checkpoints remain resumable.
+
+## Windows local application development
+
+The unpackaged Host can consume a distinct private development archive. Build the
+ordinary local Desktop from a clean task checkout, with signing and publication
+disabled. Then run `pnpm --dir packages/host-app run prepare:windows-application
+--app <absolute task-local Desktop .cache output>/win-unpacked`. The producer
+requires the actual clean source/build identity and bounded native file closure,
+then seals the archive in `.dev/profiles/development-application-v1`. Existing
+caches and failed attempts are preserved.
+
+The normal Host `pnpm run dev` entry loads that fixed cache. The same native VM
+ownership, private transfer, extraction, dependency installation and bootstrap
+checks still apply. Packaged Hosts reject this development option. The local
+format has no public URL or publication/signing acceptance, and a prepared
+archive does not prove guest enrollment, model/browser readiness or e2e success.

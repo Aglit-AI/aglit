@@ -26,19 +26,21 @@ export function customerWindowsGuestArchivePath():string {
 }
 
 /** Guest-only immutable archive acquisition. No host software or account is copied. */
-export const customerWindowsInstallNativeBaseline=String.raw`
+function windowsInstallBaselineProgram(development:boolean):string { return String.raw`
 $ErrorActionPreference='Stop';$ProgressPreference='SilentlyContinue'
 $r=[Console]::In.ReadToEnd()|ConvertFrom-Json
 if((@($r.PSObject.Properties.Name|Sort-Object)-join ',') -cnotin @('baseline,owner','archivePath,baseline,owner')){throw 'Closed native baseline request required'}
 $b=$r.baseline
-$baselineKeys=if($b.kind -ceq 'aglit-customer-windows-native-archive-v2'){'arch,baselineFingerprint,bytes,codexBinary,codexSha256,fastGitUpdates,files,kind,launcher,platform,sha256,signingPolicy,sourceCommit,supervisor,url,version'}else{'arch,baselineFingerprint,bytes,codexBinary,codexSha256,fastGitUpdates,files,gitBinary,gitSha256,kind,launcher,platform,runtimeReleaseFeedUrl,runtimeReleaseKeyId,runtimeReleasePublicKey,sha256,signingPolicy,sourceCommit,supervisor,url,version'}
-if((@($b.PSObject.Properties.Name|Sort-Object)-join ',') -cne $baselineKeys -or $b.kind -cnotin @('aglit-customer-windows-native-baseline-v1','aglit-customer-windows-native-archive-v2') -or $b.platform -cne 'win32' -or $b.arch -cne 'x64' -or $b.signingPolicy -cne 'unsigned-user-accepted' -or $b.fastGitUpdates -isnot [bool] -or $b.fastGitUpdates){throw 'Closed native baseline required'}
-if($b.bytes -lt 65536 -or $b.bytes -gt 8GB -or $b.sha256 -cnotmatch '^[a-f0-9]{64}$' -or $b.sourceCommit -cnotmatch '^[a-f0-9]{40}$' -or $b.version -notmatch '^\d+\.\d+\.\d+$' -or $b.url -cnotmatch '^https://github\.com/[A-Za-z0-9_-]+/[A-Za-z0-9_.-]+/releases/download/[A-Za-z0-9._-]+/[A-Za-z0-9._-]+\.zip$' -or $b.launcher -cne 'Aglit AI.exe' -or $b.supervisor -cne 'resources/app.asar.unpacked/dist-electron/desktop-app/electron/runtime-supervisor.js'){throw 'Pinned public Windows native baseline required'}
+$development=${development?'$true':'$false'}
+if($development -and !$r.archivePath){throw 'Transferred local development archive required'}
+$baselineKeys=if($development){'arch,baselineFingerprint,bytes,codexBinary,codexSha256,fastGitUpdates,files,kind,launcher,platform,sha256,sourceCommit,supervisor,version'}elseif($b.kind -ceq 'aglit-customer-windows-native-archive-v2'){'arch,baselineFingerprint,bytes,codexBinary,codexSha256,fastGitUpdates,files,kind,launcher,platform,sha256,signingPolicy,sourceCommit,supervisor,url,version'}else{'arch,baselineFingerprint,bytes,codexBinary,codexSha256,fastGitUpdates,files,gitBinary,gitSha256,kind,launcher,platform,runtimeReleaseFeedUrl,runtimeReleaseKeyId,runtimeReleasePublicKey,sha256,signingPolicy,sourceCommit,supervisor,url,version'}
+if((@($b.PSObject.Properties.Name|Sort-Object)-join ',') -cne $baselineKeys -or $(if($development){$b.kind -cne 'aglit-development-windows-guest-v1'}else{$b.kind -cnotin @('aglit-customer-windows-native-baseline-v1','aglit-customer-windows-native-archive-v2')}) -or $b.platform -cne 'win32' -or $b.arch -cne 'x64' -or (!$development -and $b.signingPolicy -cne 'unsigned-user-accepted') -or $b.fastGitUpdates -isnot [bool] -or $b.fastGitUpdates){throw 'Closed native baseline required'}
+if($b.bytes -lt 65536 -or $b.bytes -gt 8GB -or $b.sha256 -cnotmatch '^[a-f0-9]{64}$' -or $b.sourceCommit -cnotmatch '^[a-f0-9]{40}$' -or $b.version -notmatch '^\d+\.\d+\.\d+$' -or (!$development -and $b.url -cnotmatch '^https://github\.com/[A-Za-z0-9_-]+/[A-Za-z0-9_.-]+/releases/download/[A-Za-z0-9._-]+/[A-Za-z0-9._-]+\.zip$') -or $b.launcher -cne 'Aglit AI.exe' -or $b.supervisor -cne 'resources/app.asar.unpacked/dist-electron/desktop-app/electron/runtime-supervisor.js'){throw 'Pinned public Windows native baseline required'}
 function Relative($name){if($name -isnot [string] -or $name.Length -gt 512 -or !$name -or $name -match '[\\:\x00-\x1f\x7f<>"|?*]'){throw 'Canonical archive leaf required'};foreach($part in $name.Split('/')){if(!$part -or $part -in @('.','..') -or $part -match '[. ]$' -or $part -match '^(con|prn|aux|nul|com[1-9]|lpt[1-9])(\.|$)'){throw 'Canonical archive component required'}}}
 $expected=New-Object 'Collections.Generic.Dictionary[string,object]' ([StringComparer]::OrdinalIgnoreCase)
 $directories=New-Object 'Collections.Generic.HashSet[string]' ([StringComparer]::OrdinalIgnoreCase)
 $total=0L
-$emptyPaths=@(${windowsBaselineEmptyFilePaths.map(file=>"'"+file+"'").join(',')})
+$emptyPaths=@(${[...windowsBaselineEmptyFilePaths,...(development?['resources/workspaces/.keep']:[])].map(file=>"'"+file+"'").join(',')})
 foreach($row in @($b.files)){
  if((@($row.PSObject.Properties.Name|Sort-Object)-join ',') -cne 'bytes,path,sha256'){throw 'Closed archive file pin required'};Relative $row.path
  if($expected.ContainsKey($row.path) -or $row.sha256 -cnotmatch '^[a-f0-9]{64}$' -or $row.bytes -lt 0 -or $row.bytes -gt 8GB -or $row.bytes -eq 0 -and ($row.path -cnotin $emptyPaths -or $row.sha256 -cne 'e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855')){throw 'Actual native file pins required'}
@@ -101,4 +103,7 @@ try{
 }finally{$zip.Dispose();$zipFile.Dispose()}
 # Retain the exact archive and partials on failure; no broad cleanup or readiness claim.
 [Console]::Write('installed')
-`;
+`; }
+export const customerWindowsInstallNativeBaseline=windowsInstallBaselineProgram(false);
+/** Called only by the explicitly unpackaged development composition. */
+export const customerWindowsInstallDevelopmentBaseline=()=>windowsInstallBaselineProgram(true);
