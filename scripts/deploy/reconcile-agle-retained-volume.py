@@ -13,6 +13,8 @@ import json
 import os
 from pathlib import Path
 import re
+import sqlite3
+import stat
 import time
 
 HERE = Path(__file__).resolve().parent
@@ -32,6 +34,24 @@ VOLUME = '66eb31c4-197c-43a2-b833-c52052884e9c'
 HARDWARE = '189CC2C9-A6A2-5CFA-9C9F-BE253C611F74'
 NODE = '/Users/admin/.hermes/node/bin/node'
 ROOT = HERE.parents[1]
+
+
+def lock_runner():
+    # The original coordinator creates this empty OS lock with mode 0644.
+    # It contains no records; do not chmod it or relax private journal custody.
+    file = STATE + '/runner-lock.sqlite'
+    before = os.lstat(file)
+    need(stat.S_ISREG(before.st_mode) and before.st_uid == 501 and before.st_nlink == 1
+         and stat.S_IMODE(before.st_mode) == 0o644 and before.st_size == 0
+         and os.path.realpath(file) == file, 'Original empty runner lock required')
+    connection = sqlite3.connect('file:' + file + '?mode=rw', uri=True, timeout=0)
+    try:
+        connection.execute('BEGIN EXCLUSIVE')
+        need(common.stamp(before) == common.stamp(os.lstat(file)), 'Original runner lock changed')
+        return connection
+    except Exception:
+        connection.close()
+        raise
 
 
 def reviewed():
@@ -111,7 +131,7 @@ def main():
     held = []
     database = None
     try:
-        held.append(common.locked_database(STATE + '/runner-lock.sqlite', 'BEGIN EXCLUSIVE'))
+        held.append(lock_runner())
         for owner in common.OWNERS:
             held.append(common.locked_database(DISPATCH + '/' + owner + '-lease.sqlite', 'BEGIN EXCLUSIVE'))
         dispatch = common.locked_database(DISPATCH + '/journal.sqlite', 'BEGIN EXCLUSIVE')
