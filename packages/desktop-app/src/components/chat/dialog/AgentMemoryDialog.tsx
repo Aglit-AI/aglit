@@ -34,6 +34,7 @@ import { useRemoteWorkspaceSelection } from '../../../hooks/useRemoteWorkspaceSe
 import { useRemoteBootstrapStore } from '../../../stores/remoteBootstrapStore';
 import { Dialog } from '../../Dialog';
 import { TeamAccessSettings } from '../../settings/TeamAccessSettings';
+import { AgentDevicesSettings } from '../../settings/AgentDevicesSettings';
 import type { RemoteHeaderDeviceOption } from '../../aglit/RemoteDeviceSelector';
 import { SessionSecurityTab } from './SessionSecurityTab';
 import { useSessionProfiles } from './useSessionProfiles';
@@ -612,6 +613,7 @@ const AgentMemoryDialogContent = memo(function AgentMemoryDialogContent({
     };
 
     const fetchSttCorrections = async () => {
+      if (isCustomerHostGuestView()) return;
       try {
         const response = await fetch(
           `${getApiUrl()}/system/voice/stt/corrections?agentId=${encodeURIComponent(agentId)}`
@@ -2139,6 +2141,7 @@ const AgentMemoryDialogContent = memo(function AgentMemoryDialogContent({
           Open Agent Settings from the device dropdown to see this agent&apos;s assigned equipment.
         </div>
       )}
+      <AgentDevicesSettings key={agentId} agentId={agentId} />
     </div>
   );
 
@@ -2674,7 +2677,7 @@ const AgentMemoryDialogContent = memo(function AgentMemoryDialogContent({
           )}
 
           <div className="max-h-[calc(100dvh-12rem)] overflow-y-auto overscroll-contain pr-1 sm:max-h-[520px]">
-            {activeTab === 'virtual-machine' && localVmSettingsAvailable ? <CustomerLocalSetupPage embedded /> : settingsReady ? (
+            {activeTab === 'virtual-machine' && localVmSettingsAvailable ? <CustomerLocalSetupPage embedded /> : activeTab === 'equipment' && isCustomerHostGuestView() ? renderEquipmentTab() : settingsReady ? (
               <>
             {activeTab === 'overview' && renderOverviewTab()}
             {activeTab === 'memory' && renderLearningsTab()}

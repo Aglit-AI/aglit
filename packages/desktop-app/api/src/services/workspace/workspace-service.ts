@@ -2969,10 +2969,12 @@ export async function getManagedWorkspaceDeviceAssignments(
     throw new Error('Every workspace employee requires a primary laptop assignment');
   }
   validateEmployeeManagement(deviceAssignments);
+  const { extendAttachedDeviceAssignments } = await import('../devices/agent-device-settings');
+  const extendedAssignments = await extendAttachedDeviceAssignments(storageManager, workspaceId, deviceAssignments);
   return teamDeviceId === undefined
-    ? deviceAssignments
+    ? extendedAssignments
     : selectEmployeeTeamAssignments(
-        deviceAssignments,
+        extendedAssignments,
         context.manifest.resources.employeeTeams ?? [],
         teamDeviceId
       );

@@ -1,5 +1,5 @@
 import { RuntimeApiEndpoint, createRuntimeApiClient } from '@aglit-ai/types';
-import { getRuntimeAPI } from '../../api/runtime-api';
+import { registeredDeviceRuntime } from './registeredDeviceRuntime';
 import { createRegisteredFrameVideo } from './registeredDeviceFrameVideo';
 import { createRegisteredNativeVideo } from './registeredDeviceNativeVideo';
 
@@ -54,7 +54,7 @@ export async function createRegisteredDeviceWebRtcCapture(target: RegisteredDevi
   const nativeCapture = (async () => {
     const startupTimer = setTimeout(() => nativeController.abort(), 30_000);
     try {
-      const response = await getRuntimeAPI().fetchRaw(
+      const response = await registeredDeviceRuntime().fetchRaw(
         prepared.method,
         prepared.path,
         prepared.body,

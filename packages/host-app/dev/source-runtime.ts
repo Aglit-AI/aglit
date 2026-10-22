@@ -102,10 +102,12 @@ process.stdin.on('end',async()=>{let phase='source';try{
  }
  if(crypto.createHash('sha256').update(fs.readFileSync(pnpm)).digest('hex')!=='3a4b2674fc12ff655113b32ea58ef25d83fff48fc9bb217789a50de316a822d4')throw Error();
  for(const name of ['user.npmrc','global.npmrc']){const file=path.join(tools,name);if(!fs.existsSync(file))fs.writeFileSync(file,'',{flag:'wx',mode:384});else if(fs.readFileSync(file).length)throw Error();}
+ if(data.phoneBridgeOrigin!==undefined){const u=new URL(data.phoneBridgeOrigin);if(!['http:','https:'].includes(u.protocol)||u.username||u.password||u.pathname!=='/'||u.search||u.hash)throw Error('Invalid native phone bridge');}
  const env={HOME:home,USER:os.userInfo().username,LOGNAME:os.userInfo().username,PATH:path.dirname(node)+':'+tools+':/usr/bin:/bin:/usr/sbin:/sbin',
   AGLIT_DEV_PREBUILT_ENTRY:path.join(source,data.compiledRuntime,'desktop-app/electron/main.js'),AGLIT_DEV_AUTO_RESTART:'0',
   NODE_ENV:'development',AGLIT_LOCAL_GUEST:'1',CI:'1',CSC_NAME:'-',MCP_MODE:'false',AGLIT_DEV_USER_DATA_PATH:profile,AGLIT_DEV_ELECTRON_USER_DATA_PATH:profile,
   AGLIT_DEV_SERVER_PORT:'49117',AGLIT_DEV_REMOTE_ACCESS_SERVER_PORT:'49118',AGLIT_DEV_REMOTE_CHAT_PORT:'49119',AGLIT_DEV_REMOTE_WEBHOOK_PORT:'49120',AGLIT_DEV_ELECTRON_BRIDGE_PORT:'49121',
+  ...(data.phoneBridgeOrigin?{AGLIT_HOST_IOS_DEVICE_BRIDGE_URL:data.phoneBridgeOrigin}:{}),
   AGLIT_API_SDK_USE_XPC:'0',AGLIT_DISABLE_AUTO_UPDATER:'1',AGLIT_AUTO_INSTALL_UPDATES:'0',
   NPM_CONFIG_USERCONFIG:path.join(tools,'user.npmrc'),NPM_CONFIG_GLOBALCONFIG:path.join(tools,'global.npmrc'),npm_config_manage_package_manager_versions:'false',
   XDG_CONFIG_HOME:path.join(tools,'config'),XDG_CACHE_HOME:path.join(tools,'cache'),XDG_DATA_HOME:path.join(tools,'data'),XDG_STATE_HOME:path.join(tools,'state')};
@@ -143,7 +145,7 @@ process.stdin.on('end',async()=>{let phase='source';try{
  if(!loaded){
   const spec={Label:job,ProgramArguments:[node,path.join(packageDir,'scripts/run-dev-electron.js')],WorkingDirectory:packageDir,EnvironmentVariables:env,
    RunAtLoad:true,KeepAlive:false,ProcessType:'Background',Nice:19,StandardOutPath:path.join(stage,'runtime.stdout'),StandardErrorPath:path.join(stage,'runtime.stderr')};
-  if(fs.existsSync(plist)){const old=JSON.parse(cp.execFileSync('/usr/bin/plutil',['-convert','json','-o','-',plist],{encoding:'utf8'}));if(canonical(old)!==canonical(spec)){const corrected={...old,EnvironmentVariables:{...old.EnvironmentVariables,MCP_MODE:'false',AGLIT_DEV_PREBUILT_ENTRY:env.AGLIT_DEV_PREBUILT_ENTRY,AGLIT_DEV_AUTO_RESTART:'0'}};if(loaded||canonical(corrected)!==canonical(spec))throw Error('Original source launcher preserved');const update=plist+'.'+crypto.randomUUID()+'.json';fs.writeFileSync(update,JSON.stringify(spec),{flag:'wx',mode:384});const next=update+'.plist';cp.execFileSync('/usr/bin/plutil',['-convert','xml1','-o',next,update]);fs.chmodSync(next,384);fs.renameSync(next,plist);fs.unlinkSync(update)}}
+  if(fs.existsSync(plist)){const old=JSON.parse(cp.execFileSync('/usr/bin/plutil',['-convert','json','-o','-',plist],{encoding:'utf8'}));if(canonical(old)!==canonical(spec)){const corrected={...old,EnvironmentVariables:{...old.EnvironmentVariables,MCP_MODE:'false',AGLIT_DEV_PREBUILT_ENTRY:env.AGLIT_DEV_PREBUILT_ENTRY,AGLIT_DEV_AUTO_RESTART:'0',...(data.phoneBridgeOrigin?{AGLIT_HOST_IOS_DEVICE_BRIDGE_URL:data.phoneBridgeOrigin}:{})}};if(loaded||canonical(corrected)!==canonical(spec))throw Error('Original source launcher preserved');const update=plist+'.'+crypto.randomUUID()+'.json';fs.writeFileSync(update,JSON.stringify(spec),{flag:'wx',mode:384});const next=update+'.plist';cp.execFileSync('/usr/bin/plutil',['-convert','xml1','-o',next,update]);fs.chmodSync(next,384);fs.renameSync(next,plist);fs.unlinkSync(update)}}
   else{const json=plist+'.json';fs.writeFileSync(json,JSON.stringify(spec),{flag:'wx',mode:384});cp.execFileSync('/usr/bin/plutil',['-convert','xml1','-o',plist,json]);fs.chmodSync(plist,384);fs.unlinkSync(json)}
   cp.execFileSync('/bin/launchctl',['bootstrap','gui/'+uid,plist]);
  }
@@ -193,6 +195,7 @@ export async function startDevelopmentSourceRuntime(deps: {
   try {
   const result=JSON.parse(await deps.rpc(deps.node+' -e '+shellQuote(startSource),Buffer.from(JSON.stringify({
     ...deps.owner,vmId:deps.vmId,enrollmentRevision:deps.revision,accountId:deps.accountId,provider:'codex',model:deps.model,compiledRuntime:packet.compiledRuntime,
+    ...(process.env.AGLIT_HOST_IOS_DEVICE_BRIDGE_URL ? {phoneBridgeOrigin:process.env.AGLIT_HOST_IOS_DEVICE_BRIDGE_URL}:{}),
   }))));
   if(result.state!=='ready'||result.vmId!==deps.vmId||!/^[a-f0-9]{40}$/.test(result.source))throw Error('Actual development guest runtime unavailable');
   return services;

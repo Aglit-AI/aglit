@@ -1,3 +1,4 @@
+import { customerPhoneScope } from '../services/devices/customer-phone-scope';
 import { customerGuestConsoleReceipt } from '../middleware/customer-guest-console-authorization';
 import { isAuthenticatedLocalSdkRequest } from '../services/sdk/local-sdk-authorization';
 import { resolveInitSessionAgentId } from '../services/chat/session-init-agent-resolver';
@@ -2277,10 +2278,18 @@ export function createChatsRouter(deps: ChatsRouterDependencies = {}, config?: B
 
   const listEmployeeStreamDevicesHandler = async (req: Request, res: Response) => {
     const agentId = typeof req.query.agentId === 'string' ? req.query.agentId.trim() : '';
-    const primaryLaptopDeviceId =
-      typeof req.query.deviceId === 'string' ? req.query.deviceId.trim() : '';
+    const primaryLaptopDeviceId = customerGuestConsoleReceipt(req)?.deviceId ?? (
+      typeof req.query.deviceId === 'string' ? req.query.deviceId.trim() : '');
     if (!agentId || !primaryLaptopDeviceId) {
       return res.status(400).json({ error: 'Explicit agentId and deviceId are required' });
+    }
+    const native = customerGuestConsoleReceipt(req);
+    if (native && !native.workspaceId) {
+      await native.assertCurrent();
+      const local = await customerPhoneScope(storageManager, agentId);
+      if (!local || primaryLaptopDeviceId !== native.deviceId)
+        return res.status(403).json({ error: 'Original native employee required' });
+      return res.json({ ...resolveEmployeeDeviceInventory(local.registry, local.assignments, local.scope), participants: [] });
     }
     const registeredLaptop = managedDeviceRegistrations.devices.find(
       candidate => candidate.descriptor.deviceId === primaryLaptopDeviceId

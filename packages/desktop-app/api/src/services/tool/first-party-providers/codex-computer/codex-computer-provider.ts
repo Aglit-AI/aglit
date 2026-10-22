@@ -6,6 +6,7 @@ import { AgentManagementService } from '../../../agent/agent-management-service'
 import { BrowserProfileService } from '../../../profile/browser-profile-service';
 import { DesktopAppProfileService } from '../../../profile/desktop-app-profile-service';
 import { CodexComputerService } from '../../../core/codex-computer-service';
+import { MobileComputerService } from '../../../core/mobile-computer-service';
 import { CodexBrowserService } from '../../../core/browser/codex-browser-service';
 import { getCodexNativeControlService, nativeControlContext } from '../../../provider/adapters/codex-native-control-mirror';
 import { PathManager } from '../../../../utils/path-manager';
@@ -22,6 +23,7 @@ export async function disposeAllCodexComputerProviders(): Promise<void> {
 export class CodexComputerProvider implements FirstPartyToolProvider {
   name = 'codex-computer'; requiresAuth = false;
   private service = new CodexComputerService();
+  private mobileService = new MobileComputerService(context => this.authorize('p1_codex_computer', context));
   private browserService = new CodexBrowserService();
   private knownStreams = new Map<string, Set<string>>();
   private scopes = new Set<string>();
@@ -34,7 +36,7 @@ export class CodexComputerProvider implements FirstPartyToolProvider {
         const [name, agentId, sessionId] = key.split('/');
         await this.executeTool(name, { action: 'close' }, { agentId, sessionId } as ToolExecutionContext);
       }));
-    } finally { activeProviders.delete(this); }
+    } finally { this.mobileService.dispose(); activeProviders.delete(this); }
   }
   getTools(): ProviderTool[] {
     return ['p1_codex_computer', 'p1_codex_browser'].flatMap(id => {
@@ -84,6 +86,7 @@ export class CodexComputerProvider implements FirstPartyToolProvider {
         : args.action === 'focus' ? ['action', 'stream_id', 'x_aglit_ai_tool_reason']
         : ['action', 'x_aglit_ai_tool_reason'];
       const approvalMetadata = ['x_aglit_ai_risk_score', 'x_aglit_ai_approval_request', 'x_aglit_ai_tool_approval_image'];
+      if (name === 'p1_codex_computer' && ['execute', 'capture', 'close', 'stop_stream'].includes(args.action)) allowed.push('device_id');
       if (!['execute', 'capture', 'focus', 'start_stream', 'stop_stream', 'close'].includes(args.action) || Object.keys(args).some(key => !allowed.includes(key) && !approvalMetadata.includes(key)) ||
         (args.x_aglit_ai_risk_score !== undefined && (!Number.isInteger(args.x_aglit_ai_risk_score) ||
           args.x_aglit_ai_risk_score < 0 || args.x_aglit_ai_risk_score > 100))) {
@@ -93,6 +96,8 @@ export class CodexComputerProvider implements FirstPartyToolProvider {
         args.code.length > 32000 || typeof args.title !== 'string' || !args.title.trim() || args.title.length > 160)) {
         throw new Error('Native execution requires bounded code and a title.');
       }
+      if (args.device_id !== undefined) return await this.mobileService.execute(args, context);
+      if (name === 'p1_codex_computer' && args.action === 'close') this.mobileService.closeSession(context.agentId, context.sessionId);
       const service = name === 'p1_codex_browser' ? this.browserService : this.service;
       const key = `${name}/${context.agentId}/${context.sessionId}`;
       const scoped = nativeControlContext({ agentId: context.agentId, sessionId: context.sessionId,
