@@ -135,6 +135,7 @@ export interface CustomerLocalSetupState {
     state: 'new' | 'creating' | 'setup' | 'enrolled';
     vmId?: string;
     phase?: string;
+    pauseReason?: 'host-memory';
     downloadedBytes?: number;
     renewalRequired?: boolean;
     /** Native progress only. Enrollment does not grant runtime or GUI readiness. */

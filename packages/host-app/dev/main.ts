@@ -70,15 +70,21 @@ const consumer=new CustomerMacVendorConsumer({profile,resources,signal:cancellat
   return verify(path.join(bundle,'Contents/MacOS/tart'),bundle,[customerVendorTartRelease.version]);
  },progress:value=>{phase=value.phase;console.log(JSON.stringify({development:true,...value}));}});
 let window:BrowserWindow|undefined,busy=false,quitting=false;
-let checkingMemory=false,lowMemorySamples=0;
+let checkingMemory=false,lowMemorySamples=0,memoryPaused=false;
 // Source development shares the physical Mac with existing managed guests.
 // Normal app shutdown stops only this profile's original isolated test VM.
 const memoryWatch=fresh?setInterval(()=>{
  if(checkingMemory||quitting)return;
- if(!consumer.hasOwnedVmProcess()){lowMemorySamples=0;return;}checkingMemory=true;
+ if(memoryPaused||!consumer.hasOwnedVmProcess()){lowMemorySamples=0;return;}checkingMemory=true;
  void consumer.hasMemoryHeadroom().then(available=>{
   lowMemorySamples=available?0:lowMemorySamples+1;
-  if(lowMemorySamples>=2){console.warn('Stopping the isolated development VM to preserve host memory. Existing managed VMs remain running.');app.quit();}
+  if(lowMemorySamples>=2){
+   memoryPaused=true;phase='Mini computer paused to keep your Mac responsive.';
+   console.warn('Pausing the isolated development VM to preserve host memory. Existing managed VMs remain running.');
+   void(async()=>{await controller.stop();const record=await consumer.current();if(record)await consumer.stopOriginal(record);
+    if(window&&!window.isDestroyed()){await window.loadURL(url);window.show();}
+   })().catch(()=>console.warn('Development VM pause could not finish.'));
+  }
  }).catch(()=>console.warn('Development host memory check unavailable.')).finally(()=>{checkingMemory=false;});
 },5000):undefined;
 memoryWatch?.unref();
@@ -105,7 +111,7 @@ ipcMain.handle('customer-first-party-setup',async(event,request)=>{
  if(managed)throw Error('The original managed VM is already enrolled; its existing work is preserved');
  if(!['state','detect-accounts','save','connect-provider','create-vm','open-vm-setup','vm-instructions','enroll-vm','activate-vm','stop-vm','open-devices','check-native-setup','read-vm-control','start-vm','restart-vm','read-resources','save-resources'].includes(action))throw Error('Unknown development action');
  assertDevelopment();
- if(action==='state'){const record=await consumer.current(),native=await guestRuntime!.state();return{localSetupAvailable:true,configurationAvailable:true,platform:await inspectCustomerHostPlatform(),detectedAccounts,draft:await configuration.read(),vm:{state:busy&&record?.state!=='enrolled'?'creating':!record?'new':record.state==='enrolled'?'enrolled':'setup',setupMethod:'vendor',...(record?{vmId:record.vmId}:{}),...(record?.state==='interrupted'&&!busy?{phase:'Setup was interrupted. Your mini computer is preserved.'}:phase?{phase}:{}),...native,runtime:controller.getStatus()}};}
+ if(action==='state'){const record=await consumer.current(),native=await guestRuntime!.state();return{localSetupAvailable:true,configurationAvailable:true,platform:await inspectCustomerHostPlatform(),detectedAccounts,draft:await configuration.read(),vm:{state:busy&&record?.state!=='enrolled'?'creating':!record?'new':record.state==='enrolled'?'enrolled':'setup',setupMethod:'vendor',...(record?{vmId:record.vmId}:{}),...(record?.state==='interrupted'&&!busy?{phase:'Setup was interrupted. Your mini computer is preserved.'}:phase?{phase}:{}),...native,...(memoryPaused?{pauseReason:'host-memory'}:{}),runtime:controller.getStatus()}};}
  if(action==='read-vm-control')return await control();
  if(action==='stop-vm'&&busy){let stopped=await consumer.cancelOwnedSetup();if(!stopped){await controller.stop();const record=await consumer.current();if(record?.state==='enrolled'){await consumer.stopOriginal(record);stopped=true;}}if(stopped)phase='Setup stopped. Your mini computer is preserved.';return{stopped};}
  if(busy)throw Error('Finish the current setup operation first');busy=true;
@@ -123,7 +129,7 @@ ipcMain.handle('customer-first-party-setup',async(event,request)=>{
   const record=await consumer.current();
   if(!record)throw Error('Create the development VM first');
   if(action==='open-vm-setup')return await consumer.openSetup();
-  if(action==='activate-vm'){phase='Starting your mini computer…';await configuration.readReady();if(!guestRuntime!.hasPrerequisites())guestRuntime!.setPrerequisites(await prepareDevelopmentGuestPrerequisites({consumer,storage,owner,accounts,signal:cancellation.signal,assertDevelopment,progress:value=>{phase=value;console.log(JSON.stringify({development:true,phase:value}));}}));const active=await controller.start(consumer.options(record));publish(active);await window.loadURL(CUSTOMER_HOST_CONSOLE_ORIGIN+'/');return{started:record.vmId};}
+  if(action==='activate-vm'){memoryPaused=false;lowMemorySamples=0;phase='Starting your mini computer…';await configuration.readReady();if(!guestRuntime!.hasPrerequisites())guestRuntime!.setPrerequisites(await prepareDevelopmentGuestPrerequisites({consumer,storage,owner,accounts,signal:cancellation.signal,assertDevelopment,progress:value=>{phase=value;console.log(JSON.stringify({development:true,phase:value}));}}));const active=await controller.start(consumer.options(record));publish(active);await window.loadURL(CUSTOMER_HOST_CONSOLE_ORIGIN+'/');return{started:record.vmId};}
   if(action==='start-vm'||action==='restart-vm'){if(action==='restart-vm')await consumer.stopOriginal(record);await consumer.activate(await owner());return{started:record.vmId};}
   if(action==='stop-vm'){await controller.stop();await consumer.stopOriginal(record);return{stopped:record.vmId};}
   if(action==='read-resources')return await consumer.readResources();

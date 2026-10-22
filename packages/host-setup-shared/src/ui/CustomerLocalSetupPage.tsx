@@ -156,7 +156,7 @@ export function CustomerLocalSetupPage({ embedded = false }: { embedded?: boolea
   const step = selectedStep !== null && selectedStep <= lastAvailableStep
     ? selectedStep : currentStep;
   useEffect(() => {
-    if (embedded || initializing || !bridge || step !== 2 || busy || error ||
+    if (embedded || initializing || !bridge || state?.vm.pauseReason || step !== 2 || busy || error ||
         !draftComplete || requiresConfigurationSave || automaticActivation.current ||
         actionBusy.current || actionCancelled.current || state?.vm.runtime?.state === 'ready') return;
     automaticActivation.current = true;
@@ -166,6 +166,12 @@ export function CustomerLocalSetupPage({ embedded = false }: { embedded?: boolea
   const descriptions = ['Give your AI its own mini computer, separate from your personal apps and files.', 'Choose a name for your AI.', ''];
   const centeredProgress=!embedded&&(progressing||step===2&&!error)&&(step===0||step===2);
   const progressLabel=stopping?'Stopping setup…':state?.vm.phase||pending||'Preparing your mini computer…';
+  if (!embedded && state?.vm.pauseReason === 'host-memory') return <main className="flex min-h-screen items-center justify-center bg-white p-6 text-center text-neutral-950"><div className="space-y-4">
+    <h1 className="text-2xl font-semibold">Mini computer paused</h1>
+    <p className="text-sm text-neutral-500">Free some memory on your Mac to continue.</p>
+    <button type="button" className={primaryButton} disabled={busy || !bridge} onClick={() => bridge && void run('Starting your mini computer…', () => bridge.activateVm())}>Resume</button>
+    {error && <p role="alert" className="text-sm text-red-700">{error}</p>}
+  </div></main>;
   return (
     <main className={embedded ? "text-neutral-950" : "flex min-h-screen items-center justify-center bg-white px-6 py-16 text-neutral-950"}>
       <div className={embedded ? "space-y-4" : "w-full max-w-md space-y-6 text-center"}>
