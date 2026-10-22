@@ -9,7 +9,7 @@ async function control(input) {
   let cleanupFiles;
   if(input.action==='maintenance'){
     const bundle=input.maintenanceBundle;
-    const names=['SKILL.md','prune-dev-generations.js','inspect-dev-generation-windows.ps1','remove-managed-windows-staging.ps1','remove-managed-windows-deployments.ps1','inspect-managed-windows-deployment.ps1'];
+    const names=['SKILL.md','references/allocation.md','references/build-admission.md','references/dependency-retention.md','references/dependency-sharing.md','references/desktop-maintenance.md','references/diagnostics.md','references/generations.md','references/mobile-outputs.md','references/model-packages.md','references/native-copying.md','references/pipeline-storage.md','references/scheduling.md','references/tooling-lifecycle.md','references/tracked-media.md','references/windows-cleanup.md','references/worktrees.md','prune-dev-generations.js','inspect-dev-generation-windows.ps1','remove-managed-windows-staging.ps1','remove-managed-windows-deployments.ps1','inspect-managed-windows-deployment.ps1'];
     if(!bundle||typeof bundle!=='object'||Array.isArray(bundle)||Object.keys(bundle).some(k=>!['revision','files'].includes(k))||!/^[a-f0-9]{40}$/.test(bundle.revision)||!Array.isArray(bundle.files)||bundle.files.length!==names.length)throw Error('Invalid cleanup tools bundle');
     cleanupFiles=bundle.files.map(file=>{
       if(!file||typeof file!=='object'||Object.keys(file).some(k=>!['name','sha256','base64'].includes(k))||!names.includes(file.name)||!/^[a-f0-9]{64}$/.test(file.sha256)||typeof file.base64!=='string'||file.base64.length>1000000||!/^[A-Za-z0-9+/]*={0,2}$/.test(file.base64))throw Error('Invalid cleanup tools file');
@@ -206,7 +206,7 @@ async function control(input) {
     const root=path.join(userData,'pipeline-maintenance');fs.mkdirSync(root,{recursive:true,mode:0o700});
     if(fs.lstatSync(root).isSymbolicLink())throw Error('Maintenance journal must not be a symlink');
     const toolsParent=path.join(root,'tools'),toolsRoot=path.join(toolsParent,input.maintenanceBundle.revision);
-    for(const folder of [toolsParent,toolsRoot]){
+    for(const folder of [toolsParent,toolsRoot,path.join(toolsRoot,'references')]){
       if(fs.existsSync(folder)&&(!fs.lstatSync(folder).isDirectory()||fs.lstatSync(folder).isSymbolicLink()))throw Error('Unsafe cleanup tools directory');
       if(!fs.existsSync(folder))fs.mkdirSync(folder,{mode:0o700});
     }
@@ -218,7 +218,7 @@ async function control(input) {
         const fd=fs.openSync(target,'wx',0o600);try{fs.writeSync(fd,file.bytes);fs.fsyncSync(fd);}finally{fs.closeSync(fd);}
       }
     }
-    const cleanupGuidance='Read the canonical code-owned skill directly at '+path.join(toolsRoot,'SKILL.md')+'. Reviewed native collectors are adjacent; pass the verified owning generation root explicitly. Source revision: '+input.maintenanceBundle.revision+'. Use the installed code-owned system prompt and authoritative tool schemas. No repository clone or local catalog search is required.';
+    const cleanupGuidance='Read the canonical code-owned skill directly at '+path.join(toolsRoot,'SKILL.md')+'. Read only the relevant linked reference under its references directory. Reviewed native collectors are adjacent; pass the verified owning generation root explicitly. Source revision: '+input.maintenanceBundle.revision+'. Use the installed code-owned system prompt and authoritative tool schemas. No repository clone or local catalog search is required.';
     const journal=path.join(root,input.jobId+'.json');
     if(fs.existsSync(journal)){
       const prior=JSON.parse(fs.readFileSync(journal,'utf8'));
