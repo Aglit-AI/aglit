@@ -54,6 +54,23 @@ export function mountCustomerHostSdk(deps:{profile:string;window:()=>BrowserWind
   ipcMain.on('customer-host-chat-read:supported',supportsChatRead);
   const pending=new Set<http.ClientRequest>();
   const admissions=new Set<symbol>();
+  // Startup fanout must wait for a short HTTP slot instead of dropping controls.
+  // Keep at most 16 active requests and 32 queued; SSE retains its own limit of eight.
+  let activeRequests=0;
+  const requestWaiters=new Set<{resolve(release:()=>void):void;reject(error:Error):void}>();
+  const requestRelease=()=>{
+    let released=false;
+    return()=>{
+      if(released)return;released=true;activeRequests--;
+      const next=requestWaiters.values().next().value;
+      if(next){requestWaiters.delete(next);activeRequests++;next.resolve(requestRelease());}
+    };
+  };
+  const acquireRequest=():Promise<()=>void>=>{
+    if(activeRequests<16){activeRequests++;return Promise.resolve(requestRelease());}
+    if(requestWaiters.size>=32)return Promise.reject(Error('Native product requests busy'));
+    return new Promise((resolve,reject)=>requestWaiters.add({resolve,reject}));
+  };
   type SocketEpoch={id:string;socket:Socket;connected:boolean;closed:boolean};
   type DiagnosticTransport={connection:CustomerHostProductConnection;agent:http.Agent;epochs:Map<Socket,SocketEpoch>};
   const transports=new WeakMap<object,DiagnosticTransport>(),ownedTransports=new Set<DiagnosticTransport>();
@@ -125,9 +142,14 @@ export function mountCustomerHostSdk(deps:{profile:string;window:()=>BrowserWind
     observation?.mark('admission-check');
     if(streaming&&(typeof action.id!=='string'||!/^[a-zA-Z0-9-]{16,64}$/.test(action.id)||streams.has(action.id)||streams.size>=8))throw new Error('Bounded native stream required');
     if(transportMaintenance)throw Error('Original host control reconnect in progress');
-    if(pending.size>=16)throw new Error('Native product requests busy');
     const admission=Symbol();admissions.add(admission);observation?.mark('admitted');
+    const originalConnection=deps.currentConnection();
+    let releaseRequest:(()=>void)|undefined;
     observation?.mark('prepare');try{
+    if(!streaming){
+      releaseRequest=await acquireRequest();await checkSender();
+      if(deps.currentConnection()!==originalConnection)throw Error('Original native connection changed while queued');
+    }
     const prepared=await prepare(event,action.request),id=action.id as string;observation?.mark('prepared');
     const protectedChat=(action.request as CustomerHostRequest).chatRead===true;
     if(protectedChat&&streaming)throw Error('Protected native getChat cannot stream');
@@ -140,12 +162,12 @@ export function mountCustomerHostSdk(deps:{profile:string;window:()=>BrowserWind
     const previous=diagnostic?.reconnect&&diagnosticTransport?await reconnect(diagnosticTransport):undefined;
 
     if(auditTicket){try{await assertSender(event);if(await deps.connection()!==prepared.connection)throw Error('Original native connection changed');await assertSender(event);}catch(error){transportMaintenance=false;throw error;}}
-    if(pending.size>=16||streaming&&(streams.has(id)||streams.size>=8)){transportMaintenance=false;throw new Error('Native product transport busy');}
+    if(streaming&&(streams.has(id)||streams.size>=8)){transportMaintenance=false;throw new Error('Native product transport busy');}
     if(auditTicket)diagnosticInFlight++;
     if(streaming&&prepared.operation.method!=='GET' && !(prepared.operation.method==='POST' &&
       ['providerStreamPublic','streamTerminalSessionPublicPost'].includes((action.request as CustomerHostRequest).operationId)))throw new Error('Declared native event stream required');
     if(streaming && (action.request as CustomerHostRequest).operationId==='streamTerminalSessionPublicPost' && prepared.body!==undefined)throw new Error('Empty terminal stream body required');
-    return new Promise((resolve,reject)=>{
+    return await new Promise((resolve,reject)=>{
       let settled=false,failed=false,total=0,delivery=Promise.resolve();const chunks:Buffer[]=[];
       const send=(value:CustomerHostStreamEvent)=>{if(event.senderFrame===event.sender.mainFrame&&!event.sender.isDestroyed()&&event.senderFrame&&new URL(event.senderFrame.url).origin===CUSTOMER_HOST_CONSOLE_ORIGIN)event.sender.send(events,{id,...value});};
       const fail=(reason:'request-error'|'response-error'|'request-timeout'|'response-limit'|'post-response-failed'='post-response-failed')=>{if(failed)return;observation?.mark('failed',reason,{bodyBytes:total});failed=true;pending.delete(request);request.destroy();if(streaming){send({type:'error'});stop(id);}else for(const chunk of chunks)chunk.fill(0);if(!settled){settled=true;reject(new Error('Native product request unavailable'));}};
@@ -185,10 +207,10 @@ export function mountCustomerHostSdk(deps:{profile:string;window:()=>BrowserWind
       if(streaming){const timer=setInterval(()=>{void assertSender(event).then(()=>deps.connection()).then(connection=>{if(connection?.url!==prepared.connection.url||connection.token!==prepared.connection.token)throw new Error();}).catch(()=>{send({type:'error'});stop(id);});},5000);streams.set(id,{request,frame:event.senderFrame!,timer});}
       if(prepared.body!==undefined)request.write(prepared.body);request.end();
     }).finally(()=>{observation?.finish();if(auditTicket)diagnosticInFlight--;if(previous)transportMaintenance=false;});
-    }catch(error){observation?.mark('failed','admission-failed');observation?.finish();if((action.request as CustomerHostRequest)?.chatRead)chatOwner.invalidate();throw error;}finally{admissions.delete(admission);}
+    }catch(error){observation?.mark('failed','admission-failed');observation?.finish();if((action.request as CustomerHostRequest)?.chatRead)chatOwner.invalidate();throw error;}finally{releaseRequest?.();admissions.delete(admission);}
     }catch(error){observation?.mark('failed','admission-failed');observation?.finish();throw error;}
   });
-  const revoke=()=>{chatOwner.invalidate();chatConnection=null;voice.revoke();voiceOwner=undefined;for(const id of streams.keys())stop(id);for(const request of pending)request.destroy();pending.clear();for(const value of ownedTransports)value.agent.destroy();};
+  const revoke=()=>{for(const waiter of requestWaiters)waiter.reject(Error('Native connection invalidated while queued'));requestWaiters.clear();chatOwner.invalidate();chatConnection=null;voice.revoke();voiceOwner=undefined;for(const id of streams.keys())stop(id);for(const request of pending)request.destroy();pending.clear();for(const value of ownedTransports)value.agent.destroy();};
   deps.window().webContents.on('did-start-navigation',(_event,_url,_inPlace,isMainFrame)=>{if(isMainFrame)revoke();});
   const updateBusy=()=>closed||updateReserved||pending.size>0||streams.size>0||admissions.size>0||diagnosticInFlight>0||transportMaintenance||voice.busy();
   const reserveUpdate=()=>{if(updateBusy())throw Error('Original native work remains busy');updateReserved=true;return()=>{updateReserved=false;};};
