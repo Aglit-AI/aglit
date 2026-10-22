@@ -4006,9 +4006,11 @@ paths:
         returned.
       tags: [Session]
       x-remote-access: true
+      x-aglit-local-sdk-alternative: true
       security:
         - oauth: []
         - apiKey: []
+        - localSdk: []
       parameters:
         - name: sessionId
           in: path

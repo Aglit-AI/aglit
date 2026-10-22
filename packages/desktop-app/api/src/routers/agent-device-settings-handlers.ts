@@ -8,6 +8,7 @@ import { container } from 'tsyringe';
 import { SystemSettingsService } from '../services/system-settings-service';
 import { FileStorageManager as StorageManager } from '../services/core/file-storage-manager';
 import { resolveKeyBoundEmployeeScope } from '../services/devices/employee-device-scope';
+import { customerPhoneScope } from '../services/devices/customer-phone-scope';
 import { getLocalSessionDeviceId } from '../services/chat/session-config-utils';
 
 type DeviceSettingsScope = NonNullable<RemoteAccessRequest['authorizedDeviceSettingsScope']>;
@@ -32,12 +33,16 @@ export async function admitNativeAgentDeviceSettings(req: Parameters<RequestHand
   }));
 }
 
-function deviceSettingsScope(req: Parameters<RequestHandler>[0]) {
+async function deviceSettingsScope(req: Parameters<RequestHandler>[0]) {
   const remote = (req as RemoteAccessRequest).authorizedDeviceSettingsScope;
   if (remote) return remote;
   const ipc = nativeScopes.get(req);
   if (ipc) return ipc;
   const native = customerGuestConsoleReceipt(req);
+  if (native && !native.workspaceId) {
+    await native.assertCurrent();
+    return (await customerPhoneScope(container.resolve<StorageManager>('StorageManager'), native.agentId))?.scope;
+  }
   if (!native?.workspaceId) return undefined;
   return { workspaceId: native.workspaceId, agentId: native.agentId,
     primaryLaptopDeviceId: native.deviceId, assertCurrent: native.assertCurrent };
@@ -49,25 +54,27 @@ export function createAgentDeviceSettingsHandlers(storage: () => FileStorageMana
 } {
   return {
     get: async (req, res) => {
-      const scope = deviceSettingsScope(req);
+      const scope = await deviceSettingsScope(req);
       if (!scope || scope.agentId !== req.params.agentId) {
         res.status(403).json({ error: 'Authenticated device owner required' }); return;
       }
       try {
         const manager = storage();
-        const assignments = await getManagedWorkspaceDeviceAssignments(manager, scope.workspaceId);
-        res.json(await getAgentDeviceSettings(manager, scope, assignments));
+        const local = await customerPhoneScope(manager, scope.agentId);
+        const assignments = local?.assignments ?? await getManagedWorkspaceDeviceAssignments(manager, scope.workspaceId);
+        res.json(await getAgentDeviceSettings(manager, scope, assignments, local?.registry));
       } catch (error) { res.status(503).json({ error: error instanceof Error ? error.message : 'Phone bridge unavailable' }); }
     },
     attach: async (req, res) => {
-      const scope = deviceSettingsScope(req);
+      const scope = await deviceSettingsScope(req);
       if (!scope || scope.agentId !== req.params.agentId) {
         res.status(403).json({ error: 'Authenticated device owner required' }); return;
       }
       try {
         const manager = storage();
+        const local = await customerPhoneScope(manager, scope.agentId);
         res.json(await attachAgentDevice(manager, scope,
-          () => getManagedWorkspaceDeviceAssignments(manager, scope.workspaceId), req.body));
+          local?.loadAssignments ?? (() => getManagedWorkspaceDeviceAssignments(manager, scope.workspaceId)), req.body, local?.registry));
       } catch (error) { res.status(error instanceof DeviceSettingsError ? error.status : 503)
         .json({ error: error instanceof Error ? error.message : 'Phone attachment failed' }); }
     },

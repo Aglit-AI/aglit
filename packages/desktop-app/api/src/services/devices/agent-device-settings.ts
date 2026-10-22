@@ -37,11 +37,11 @@ async function read(storage: FileStorageManager, workspaceId: string): Promise<A
  * Stored additions can extend an employee's peripherals, never replace its laptop or roster.
  */
 export async function extendAttachedDeviceAssignments(storage: FileStorageManager, workspaceId: string,
-  assignments: readonly EmployeeDeviceAssignment[]): Promise<EmployeeDeviceAssignment[]> {
+  assignments: readonly EmployeeDeviceAssignment[], registry: RegisteredDeviceCatalog = catalog): Promise<EmployeeDeviceAssignment[]> {
   workspaceId = workspaceId.replace(/^aglref_/i, '');
   const phones = await read(storage, workspaceId);
   if (!phones.length) return assignments.map(entry => ({ ...entry, additionalDeviceIds: [...entry.additionalDeviceIds] }));
-  const current = normalizeRegisteredDeviceCatalog(catalog);
+  const current = normalizeRegisteredDeviceCatalog(registry);
   const merged = assignments.map(entry => ({ ...entry, additionalDeviceIds: [...entry.additionalDeviceIds] }));
   for (const phone of phones) {
     const employee = merged.find(entry => entry.employeeId === phone.employeeId && entry.agentId === phone.agentId &&
@@ -63,16 +63,16 @@ export async function extendAttachedDeviceAssignments(storage: FileStorageManage
   const validated = normalizeRegisteredDeviceCatalog(current);
   validateEmployeeDeviceRegistrations(validated.devices.filter(entry => entry.workspaceIds.includes(workspaceId))
     .map(entry => entry.descriptor), merged, merged.map(entry => entry.employeeId));
-  for (const entry of validated.devices) if (!catalog.devices.some(old => old.descriptor.deviceId === entry.descriptor.deviceId))
-    catalog.devices.push(entry);
-  for (const entry of validated.runtimeRegistrations) if (!catalog.runtimeRegistrations.some(old => old.deviceId === entry.deviceId))
-    catalog.runtimeRegistrations.push(entry);
+  for (const entry of validated.devices) if (!registry.devices.some(old => old.descriptor.deviceId === entry.descriptor.deviceId))
+    registry.devices.push(entry);
+  for (const entry of validated.runtimeRegistrations) if (!registry.runtimeRegistrations.some(old => old.deviceId === entry.deviceId))
+    registry.runtimeRegistrations.push(entry);
   return merged;
 }
 
-async function discover(scope: DeviceSettingsScope): Promise<Attachment[]> {
+async function discover(scope: DeviceSettingsScope, registry: RegisteredDeviceCatalog = catalog): Promise<Attachment[]> {
   await scope.assertCurrent();
-  const registered = normalizeRegisteredDeviceCatalog(catalog);
+  const registered = normalizeRegisteredDeviceCatalog(registry);
   const bridges = [...new Set(registered.runtimeRegistrations.flatMap(entry =>
     entry.connection.transport === 'ios_bridge' && entry.connection.hostDeviceId === scope.primaryLaptopDeviceId
       ? [entry.connection.bridgeUrl.replace(/\/$/, '')] : []))];
@@ -115,9 +115,9 @@ async function discover(scope: DeviceSettingsScope): Promise<Attachment[]> {
 }
 
 export async function getAgentDeviceSettings(storage: FileStorageManager, scope: DeviceSettingsScope,
-  assignments: readonly EmployeeDeviceAssignment[]) {
-  const connected = await discover(scope);
-  const inventory = resolveEmployeeDeviceInventory(catalog, assignments, scope);
+  assignments: readonly EmployeeDeviceAssignment[], registry: RegisteredDeviceCatalog = catalog) {
+  const connected = await discover(scope, registry);
+  const inventory = resolveEmployeeDeviceInventory(registry, assignments, scope);
   const online = new Set(connected.map(entry => entry.device.deviceId));
   return {
     devices: inventory.devices.map(device => device.platform === 'ios'
@@ -128,15 +128,15 @@ export async function getAgentDeviceSettings(storage: FileStorageManager, scope:
 }
 
 export function attachAgentDevice(storage: FileStorageManager, scope: DeviceSettingsScope,
-  loadAssignments: () => Promise<EmployeeDeviceAssignment[]>, input: unknown) {
+  loadAssignments: () => Promise<EmployeeDeviceAssignment[]>, input: unknown, registry: RegisteredDeviceCatalog = catalog) {
   if (!input || typeof input !== 'object' || Array.isArray(input) || Object.keys(input).join(',') !== 'device_id' ||
       typeof (input as {device_id?: unknown}).device_id !== 'string' ||
       !/^[A-Za-z0-9._:-]{1,128}$/.test((input as {device_id: string}).device_id)) throw new DeviceSettingsError('Invalid device attachment input', 400);
   const deviceId = (input as {device_id: string}).device_id;
   const operation = mutation.catch(() => {}).then(async () => {
     const assignments = await loadAssignments();
-    const inventory = resolveEmployeeDeviceInventory(catalog, assignments, scope);
-    const phone = (await discover(scope)).find(entry => entry.device.deviceId === deviceId);
+    const inventory = resolveEmployeeDeviceInventory(registry, assignments, scope);
+    const phone = (await discover(scope, registry)).find(entry => entry.device.deviceId === deviceId);
     if (!phone) throw new DeviceSettingsError('Reconnect this iPhone to the employee’s original host.', 409);
     if (assignments.some(entry => entry.employeeId !== inventory.assignment.employeeId && entry.additionalDeviceIds.includes(deviceId)))
       throw new DeviceSettingsError('This phone is already assigned to another employee.', 409);
@@ -148,7 +148,7 @@ export function attachAgentDevice(storage: FileStorageManager, scope: DeviceSett
         phones: [...phones, { ...phone, employeeId: inventory.assignment.employeeId }] });
     }
     const updated = await loadAssignments();
-    return getAgentDeviceSettings(storage, scope, updated);
+    return getAgentDeviceSettings(storage, scope, updated, registry);
   });
   mutation = operation;
   return operation;

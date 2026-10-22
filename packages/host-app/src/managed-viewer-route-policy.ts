@@ -2,13 +2,33 @@
 // Packaging must verify every authoritative input SHA below before compiling.
 export const MANAGED_VIEWER_POLICY_INPUT_SHA256 = {
   "packages/types/schema/api.openapi.yaml": "cd805500b74c44028ecd1f0903e9a2ba52fb790aea56721ef7f1e2a6dd320736",
-  "packages/types/schema/runtime-api.openapi.yaml": "6cf86b803c0bdb11bd250a37c47bdb3204e304bf75faf522adefe7aeb0bc4e3f",
-  "packages/types/schema/remote-api.openapi.yaml": "30d146090d4aad704647757c8abd4b82dfc38de9ff85ca9233d0a8204073d0d1",
+  "packages/types/schema/runtime-api.openapi.yaml": "6566270cbf97d7096dd07ae4abbada7522a5ece5d00b049cd684ebdbfc3861c1",
+  "packages/types/schema/remote-api.openapi.yaml": "05d7a11562d49dec6235947eb4dc08c7f48b1025baaaddb1e54e64b9bb7d7d27",
   "scripts/sync/sync-runtime-api.js": "0cb5668aa1bf30989ff8c318f9ab2c58c34ef3fac30668f01d53d803e6055067",
   "scripts/sync/boolean-schema-type.js": "f43974b52d1808f50f437dbd032373775a995450867d7d875778684334d0791d",
   "scripts/sync/write-file-if-changed.js": "db31eb1df974425970e21a7ceec3ae21e2ad948d558dcccff5ed515104f9c430"
 } as const;
 const routes = [
+  {
+    "operationId": "getAgentDevices",
+    "method": "GET",
+    "expressPath": "/agents/:agentId/devices",
+    "params": [
+      "agentId"
+    ],
+    "nativeMainOnly": false,
+    "sdkSecured": true
+  },
+  {
+    "operationId": "attachAgentDevice",
+    "method": "POST",
+    "expressPath": "/agents/:agentId/devices",
+    "params": [
+      "agentId"
+    ],
+    "nativeMainOnly": false,
+    "sdkSecured": true
+  },
   {
     "operationId": "exchangeCustomerHostPipelines",
     "method": "POST",
@@ -539,7 +559,7 @@ const routes = [
       "sessionId"
     ],
     "nativeMainOnly": false,
-    "sdkSecured": false
+    "sdkSecured": true
   },
   {
     "operationId": "startDesktopLiveStream",

@@ -1,3 +1,4 @@
+import { customerPhoneScope } from './customer-phone-scope';
 import { randomUUID } from 'node:crypto';
 import { container } from 'tsyringe';
 import { managedRuntimeCatalog as registry } from '../core/managed-runtime-data';
@@ -57,12 +58,14 @@ export async function dispatchRegisteredDeviceInput(
       : message.type === 'key' || message.type === 'gesture'
         ? 'hardware_buttons'
         : 'pointer_input';
-  const assignments = await getManagedWorkspaceDeviceAssignments(
-    container.resolve(FileStorageManager),
-    workspaceId
-  );
+  const local = await customerPhoneScope(container.resolve(FileStorageManager), agentId);
+  if (local && (local.scope.workspaceId !== workspaceId || local.scope.primaryLaptopDeviceId !== primaryLaptopDeviceId))
+    throw Error('Original phone enrollment required');
+  const catalog = local?.registry ?? registry;
+  const assignments = local?.assignments ?? await getManagedWorkspaceDeviceAssignments(
+    container.resolve(FileStorageManager), workspaceId);
   const connection = resolveAssignedDeviceConnection(
-    registry,
+    catalog,
     assignments,
     {
       agentId,
@@ -75,7 +78,7 @@ export async function dispatchRegisteredDeviceInput(
   );
   if (connection.transport === 'desktop') return false;
   resolveAssignedDeviceConnection(
-    registry,
+    catalog,
     assignments,
     {
       agentId,

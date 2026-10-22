@@ -435,7 +435,7 @@ socket.once('error',error=>{if(error.code!=='ECONNREFUSED'){done(2);return}try{i
     let record=await this.current();
     const resume=Boolean(record&&['interrupted','bootstrapping'].includes(record.state)&&record.configurationSha256&&record.plistSha256&&!record.bootstrapReceipt&&!record.identitySha256&&!record.knownHostsSha256);
     if(record&&!resume){
-      if(record.state!=='interrupted'||record.configurationSha256||record.bootstrapReceipt||record.identitySha256||record.knownHostsSha256||record.plistSha256||record.bootstrapStarted)
+      if(!['interrupted','downloading'].includes(record.state)||record.configurationSha256||record.bootstrapReceipt||record.identitySha256||record.knownHostsSha256||record.plistSha256||record.bootstrapStarted)
         throw Error('Your existing mini computer is preserved; continue its original setup');
       try{await fs.promises.lstat(this.vmDirectory(record));throw Error('Your existing mini computer is preserved; continue its original setup');}
       catch(error){if((error as NodeJS.ErrnoException).code!=='ENOENT')throw error;}

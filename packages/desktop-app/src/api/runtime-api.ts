@@ -2737,8 +2737,9 @@ const makeRawRequest = async (
   throwIfRequestAborted(options?.signal);
   if(context==='desktop'&&isCustomerHostGuestView()) {
     const terminalPost=method.toUpperCase()==='POST' && matchPrivateTerminalRoute('POST',new URL(path,'http://native-guest.invalid').pathname)?.operationId==='streamTerminalSessionPublicPost';
+    const nativeVideo=matchRoute(method.toUpperCase(),new URL(path,'http://native-guest.invalid').pathname)?.operationId==='getRegisteredDeviceWebRtcVideo';
     if(terminalPost && body!==undefined && body!==null)throw Error('Empty terminal stream body required');
-    return customerHostResponse(method,path,terminalPost?undefined:body,{signal:options?.signal,stream:terminalPost||Object.entries(options?.headers??{}).some(([key,value])=>key.toLowerCase()==='accept'&&String(value).includes('text/event-stream'))});
+    return customerHostResponse(method,path,terminalPost?undefined:body,{signal:options?.signal,stream:nativeVideo||terminalPost||Object.entries(options?.headers??{}).some(([key,value])=>key.toLowerCase()==='accept'&&String(value).includes('text/event-stream'))});
   }
   if (context === 'desktop' && ((method === 'POST' && /^\/terminal\/sessions\/[^/]+\/stream(?:\?|$)/.test(path)) || (method === 'GET' && /^\/(?:system\/)?setup\/terminal\/[^/]+\/stream(?:\?|$)/.test(path)))) {
     if (body !== undefined && body !== null && (typeof body !== 'object' || Array.isArray(body) || Object.keys(body).length !== 0)) throw new Error('Terminal stream body must be empty');

@@ -10,6 +10,7 @@ import { FileStorageManager } from './file-storage-manager';
 import { managedRuntimeCatalog } from './managed-runtime-data';
 import { PathManager } from '../../utils/path-manager';
 import { getLocalSessionDeviceId } from '../chat/session-config-utils';
+import { customerPhoneScope } from '../devices/customer-phone-scope';
 import { resolveKeyBoundEmployeeScope } from '../devices/employee-device-scope';
 import { resolveAssignedDeviceConnection } from '../devices/registered-device-service';
 import { getManagedWorkspaceDeviceAssignments } from '../workspace/workspace-service';
@@ -42,17 +43,19 @@ export class MobileComputerService {
     await this.authorize(context);
     const storage = container.resolve(FileStorageManager);
     const primaryLaptopDeviceId = getLocalSessionDeviceId();
-    const employee = await resolveKeyBoundEmployeeScope(storage, primaryLaptopDeviceId);
+    const local = await customerPhoneScope(storage, context.agentId!);
+    const employee = local ? { agentId: local.scope.agentId, workspaceId: local.scope.workspaceId } : await resolveKeyBoundEmployeeScope(storage, primaryLaptopDeviceId);
     if (!employee || employee.agentId !== context.agentId) throw Error('The original employee VM is required for phone control.');
-    const assignments = await getManagedWorkspaceDeviceAssignments(storage, employee.workspaceId);
+    const assignments = local?.assignments ?? await getManagedWorkspaceDeviceAssignments(storage, employee.workspaceId);
+    const registry = local?.registry ?? managedRuntimeCatalog;
     const scope = { workspaceId: employee.workspaceId, agentId: employee.agentId, primaryLaptopDeviceId };
-    const connection = resolveAssignedDeviceConnection(managedRuntimeCatalog, assignments, scope,
+    const connection = resolveAssignedDeviceConnection(registry, assignments, scope,
       deviceId, 'screen_view', primaryLaptopDeviceId);
     const action = input?.action;
     const capability = action === 'type' || action === 'key' && ['Enter', 'Backspace'].includes(String(input?.key))
       ? 'text_input' : action === 'key' ? 'hardware_buttons' :
       ['click', 'scroll', 'drag'].includes(String(action)) ? 'pointer_input' : undefined;
-    if (capability) resolveAssignedDeviceConnection(managedRuntimeCatalog, assignments, scope,
+    if (capability) resolveAssignedDeviceConnection(registry, assignments, scope,
       deviceId, capability, primaryLaptopDeviceId);
     if (connection.transport !== 'ios_bridge') throw Error('Select an attached iPhone.');
     return connection;
