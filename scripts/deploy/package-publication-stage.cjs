@@ -20,7 +20,7 @@ function capture(program, args, maximum = 8 * 1024 ** 2, timeout = 10000) {
 }
 function freeBytes(root) { const s = fs.statfsSync(root, { bigint: true }); return s.bavail * s.bsize; }
 function revision(root) { const value = capture('git', ['-C', root, 'rev-parse', 'HEAD'], 4096).trim(); need(/^[a-f0-9]{40}$/.test(value), 'publication-source-unavailable'); return value; }
-function tooling() { return Object.fromEntries(['package-publication-stage.cjs', 'clone-package-publication-asset.py', 'github-package-release.cjs', 'pipeline-output-volume.py', 'package-receipt-files.cjs', 'package-publication-owner.cjs', 'package-publication-owner.schema.json', 'package-publication-windows-owner.ps1', 'package-native-publication.schema.json', 'package-publication-windows-retirement.cjs', 'package-publication-windows-retirement.schema.json', 'package-publication-windows-retirement.ps1', 'README-package-publication-windows-retirement.md'].concat(process.platform === 'win32' ? ['windows-inactive-publication-retention.cjs', 'windows-inactive-publication-retention.schema.json'] : []).map(name => [name, files.hash(fs.readFileSync(path.join(__dirname, name)))])); }
+function tooling() { return Object.fromEntries(['package-publication-stage.cjs', 'clone-package-publication-asset.py', 'github-package-release.cjs', 'pipeline-output-volume.py', 'package-receipt-files.cjs', 'package-publication-owner.cjs', 'package-publication-owner.schema.json', 'package-publication-windows-owner.ps1', 'package-native-publication.schema.json', 'package-publication-windows-retirement.cjs', 'package-publication-windows-retirement.schema.json', 'package-publication-windows-retirement.ps1', 'README-package-publication-windows-retirement.md'].concat(process.platform === 'win32' ? ['windows-inactive-publication-retention.cjs', 'windows-inactive-publication-retention.schema.json', 'windows-publication-stage-budget.cjs', 'windows-publication-stage-budget.schema.json'] : []).map(name => [name, files.hash(fs.readFileSync(path.join(__dirname, name)))])); }
 function processRows() {
   const rows = new Map();
   for (const line of capture('/bin/ps', ['-axo', 'pid=,ppid=,pgid=,uid=,lstart=,command=']).split('\n').filter(Boolean)) {
@@ -134,8 +134,9 @@ async function prepareOriginal({ sourceRoot, directory, packageName, platform, v
   const windowsRetirement = process.platform === 'win32' ? require('./package-publication-windows-retirement.cjs') : null;
   const retirementToken = windowsRetirement?.preflight({ sourceRoot, directory, packageName, platform, version, source });
   if (windowsRetirement) need(retirementToken && typeof retirementToken === 'object' && !Array.isArray(retirementToken) && typeof retirementToken.then !== 'function', 'publication-windows-retirement-preflight');
-  const inputs = await files.holdAssets(directory, names, LIMIT.asset); let unlock;
+  const inputs = await files.holdAssets(directory, names, LIMIT.asset); let unlock, stageBudget;
   try {
+    if (process.platform === 'win32') stageBudget = require('./windows-publication-stage-budget.cjs').admit(sourceRoot);
     const reservedBytes = inputs.assets.reduce((n, row) => n + row.size, 65536);
     const artifacts = path.join(home, '.aglit-ai', 'release-artifacts'); files.canonical(artifacts); fs.mkdirSync(artifacts, { recursive: true, mode: 0o700 }); files.directory(artifacts);
     const root = path.join(artifacts, '.package-publication-staging'); await files.privateDirectory(root);
@@ -143,14 +144,17 @@ async function prepareOriginal({ sourceRoot, directory, packageName, platform, v
     const lockFile = path.join(lock, 'owner.json'); files.exclusive(lockFile, json({ kind: 'aglit-publication-admission-v1', pid: process.pid })); const lockOriginal = files.read(lockFile), lockIdentity = directoryIdentity(stat(lock));
     unlock = () => { files.unchanged(lockFile, lockOriginal); need(same(directoryIdentity(stat(lock)), lockIdentity) && fs.readdirSync(lock).join(',') === 'owner.json', 'publication-stage-lock-changed'); fs.unlinkSync(lockFile); fs.rmdirSync(lock); files.syncDirectory(root); };
     const usage = pending(root);
-    need(usage.count < LIMIT.pending && usage.bytes + reservedBytes <= LIMIT.pendingBytes, 'publication-stage-pending-capacity');
+    if (stageBudget) stageBudget.assertCapacity(usage, reservedBytes);
+    else need(usage.count < LIMIT.pending && usage.bytes + reservedBytes <= LIMIT.pendingBytes, 'publication-stage-pending-capacity');
     const release = path.join(sourceRoot, 'release'); files.canonical(release); fs.mkdirSync(release, { recursive: true, mode: 0o700 }); files.directory(release);
     need(freeBytes(release) >= BigInt(LIMIT.reserve + reservedBytes), 'publication-stage-disk-capacity');
+    stageBudget?.verify();
     const id = crypto.randomUUID(), capsule = path.join(root, id), workspace = path.join(release, 'github-stage-' + id), output = path.join(workspace, 'artifacts');
     files.exclusiveDirectory(capsule);
     const nativeDevice = process.platform === 'darwin' ? device(release) : null;
     const owner = process.platform === 'darwin' ? processRows().get(process.pid) : { pid: process.pid, parent: process.ppid, uid: null, birth: null };
     let record = { kind: 'aglit-package-publication-stage-v1', version: 1, id, packageName, platform, releaseVersion: version, requestedSource: source, sourceRoot, sourceRevision: revision(sourceRoot), sourceIdentity: directoryIdentity(stat(sourceRoot)), tooling: tooling(), device: nativeDevice, owner: { pid: owner.pid, parentPid: owner.parent, uid: owner.uid, birth: owner.birth }, originalDirectory: directory, originalAssets: inputs.assets, workspace, output, reservedBytes, state: 'preparing', createdAt: new Date().toISOString(), nativeChildren: [], nativeDescendantClosureVerified: false };
+    if (stageBudget?.evidence) record.stageBudget = stageBudget.evidence;
     const evidence = path.join(capsule, 'operation.json'); files.exclusive(evidence, json(record)); let expected = files.read(evidence), cleanupEligible = true;
     function update(fields) { const next = { ...record, ...fields }; files.replace(evidence, json(next), expected); record = next; expected = files.read(evidence); }
     function run(program, args, options) {
@@ -174,7 +178,7 @@ async function prepareOriginal({ sourceRoot, directory, packageName, platform, v
       need(binding && typeof binding === 'object' && !Array.isArray(binding) && typeof binding.then !== 'function', 'publication-windows-retirement-capture');
       update({ windowsRetirement: binding });
     }
-    unlock(); unlock = null;
+    stageBudget?.verify(); unlock(); unlock = null;
     for (const name of names) {
       inputs.assertUnchanged();
       if (process.platform === 'darwin') {
@@ -284,7 +288,7 @@ async function prepareOriginal({ sourceRoot, directory, packageName, platform, v
       },
     };
     return handle;
-  } finally { inputs.close(); if (unlock) unlock(); }
+  } finally { try { inputs.close(); } finally { try { stageBudget?.close(); } finally { if (unlock) unlock(); } } }
 }
 async function prepare(options) {
   if (process.platform === 'darwin' && typeof options?.directory === 'string' && path.isAbsolute(options.directory) && fs.existsSync(path.join(path.dirname(options.directory), 'allocation-owner.json'))) {
