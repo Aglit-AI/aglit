@@ -79,6 +79,15 @@ function privateStateBytes(file) {
   } finally {fs.closeSync(fd);}
 }
 const originalBytes = (config,target) => privateStateBytes(originalFile(config,target));
+const retainedVolumes=new Map();
+function retainedVolume(file,device){
+  if(retainedVolumes.has(device))return retainedVolumes.get(device);
+  const value=JSON.parse(execFileSync('/usr/bin/python3',['-I','-B',path.resolve(__dirname,'../../../scripts/deploy/pipeline-output-volume.py'),file],{
+    encoding:'utf8',timeout:10000,maxBuffer:4096,stdio:['ignore','pipe','pipe'],
+  }));
+  if(value.version!==1||typeof value.volumeUuid!=='string'||!/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/.test(value.volumeUuid))throw Error('Stable retained input volume required');
+  retainedVolumes.set(device,value.volumeUuid);return value.volumeUuid;
+}
 
 // A warm capture may advance after its first execution. Only the original
 // closed-command archive can bind that later HEAD as the previous donor.
@@ -114,10 +123,14 @@ function retainedFiles(target) {
     if(!before.isFile()||before.isSymbolicLink()||before.nlink!==1||before.uid!==process.getuid()||before.mode&0o022||before.size>1048576||fs.realpathSync(file)!==file)throw Error('Retained receipt custody unavailable');
     const fd=fs.openSync(file,fs.constants.O_RDONLY|(fs.constants.O_NOFOLLOW||0));
     try {
-      const held=fs.fstatSync(fd),bytes=Buffer.alloc(before.size+1),length=fs.readSync(fd,bytes,0,bytes.length,0),after=fs.lstatSync(file),last=fs.fstatSync(fd);
+      const held=fs.fstatSync(fd),bytes=Buffer.alloc(before.size+1),length=fs.readSync(fd,bytes,0,bytes.length,0);
+      // st_dev is a same-read race check, not a durable macOS volume identity:
+      // the kernel can renumber it when this same VM boots after resizing.
+      const volume=process.platform==='darwin'?retainedVolume(file,held.dev):undefined;
+      const after=fs.lstatSync(file),last=fs.fstatSync(fd);
       const keys=['dev','ino','size','mode','uid','nlink','mtimeMs','ctimeMs'];
       if(length!==before.size||keys.some(key=>before[key]!==held[key]||held[key]!==after[key]||held[key]!==last[key]))throw Error('Retained receipt changed');
-      return {name,sha256:digest(bytes.subarray(0,length)),...Object.fromEntries(keys.map(key=>[key,held[key]]))};
+      return {name,sha256:digest(bytes.subarray(0,length)),...Object.fromEntries(keys.map(key=>key==='dev'&&volume?['volumeUuid',volume]:[key,held[key]]))};
     } finally {fs.closeSync(fd);}
   }));
 }
@@ -657,4 +670,4 @@ function supersedeBuild(config,target,journal,signature) {
   // A crash before this transaction is reconciled from those same fixed bytes.
   journal.supersede(target.id,current.request.requestId);
 }
-module.exports={supported,observeMaster,createBuildJournal,context,admitBuild,admitLatestCommandSuccessor,admitLatestPreparationSuccessor,reconcileBuild,assertActive,continuesQueue,supersedeBuild,adoptCompletedStagePlan};
+module.exports={supported,observeMaster,createBuildJournal,context,admitBuild,admitLatestCommandSuccessor,admitLatestPreparationSuccessor,reconcileBuild,assertActive,continuesQueue,supersedeBuild,adoptCompletedStagePlan,retainedFiles};
