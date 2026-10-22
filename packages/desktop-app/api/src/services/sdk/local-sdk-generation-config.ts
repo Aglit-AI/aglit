@@ -2,6 +2,7 @@ import crypto from 'crypto';
 import fs from 'fs';
 import path from 'path';
 import net from 'net';
+import { resolveLocalSdkUnixEndpoint } from './local-sdk-endpoint';
 
 type IpcTransport = 'pipe' | 'unix' | 'xpc';
 
@@ -145,7 +146,7 @@ export const publishLocalSdkConfigForGeneration = (
   const endpoint =
     transport === 'pipe'
       ? resolvePipeName(`${ipcDir}-${endpointName}`)
-      : path.join(ipcDir, `${endpointName}.sock`);
+      : resolveLocalSdkUnixEndpoint(ipcDir, endpointName);
   if (options.requireExistingCredentials && transport === 'unix' &&
       (!fs.existsSync(endpoint) || !fs.statSync(endpoint).isSocket())) {
     throw new Error('Active generation SDK socket is unavailable');
@@ -221,7 +222,7 @@ export async function reconcileLocalSdkConfigForGeneration(
   }
   const endpointName = `sdk-${generationId.trim().replace(/[^A-Za-z0-9._-]+/g, '-').slice(0, 96)}`;
   const endpoint = process.platform === 'win32'
-    ? resolvePipeName(`${ipcDir}-${endpointName}`) : path.join(ipcDir, `${endpointName}.sock`);
+    ? resolvePipeName(`${ipcDir}-${endpointName}`) : resolveLocalSdkUnixEndpoint(ipcDir, endpointName);
   const accepted = await new Promise<boolean>(resolve => {
     const socket = net.createConnection(endpoint);
     let settled = false;

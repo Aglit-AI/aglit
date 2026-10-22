@@ -51,5 +51,76 @@
     "historicalDescendantClosureVerified": {"const": false},
     "currentReferenceClosureVerified": {"const": false},
     "remoteOutcome": {"const": "not-asserted"}
+  },
+  "$defs": {
+    "sealedFailedOwner": {
+      "description": "Closed selector/extra fields merged with the unchanged top-level receipt contract by the pure validator.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "policy",
+        "sourceRevision",
+        "sealed"
+      ],
+      "properties": {
+        "policy": {
+          "const": "canonical-sealed-failed-owner-no-continuation-2db-v1"
+        },
+        "sourceRevision": {
+          "const": "2db2e7998be2055040c9897169f465597605d232"
+        },
+        "sealed": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "publicationInputSha256",
+            "metadata"
+          ],
+          "properties": {
+            "publicationInputSha256": {
+              "type": "string",
+              "pattern": "^[a-f0-9]{64}$"
+            },
+            "metadata": {
+              "type": "array",
+              "minItems": 2,
+              "maxItems": 2,
+              "items": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "name",
+                  "size",
+                  "sha256",
+                  "identity"
+                ],
+                "properties": {
+                  "name": {
+                    "type": "string",
+                    "enum": [
+                      "latest.yml",
+                      "github-release-win.json"
+                    ]
+                  },
+                  "size": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 65536
+                  },
+                  "sha256": {
+                    "type": "string",
+                    "pattern": "^[a-f0-9]{64}$"
+                  },
+                  "identity": {
+                    "type": "string",
+                    "pattern": "^[a-f0-9]{8}:[0-9]{1,20}:[0-9]{1,19}$"
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    }
   }
 }

@@ -78,7 +78,6 @@ import type { AuthenticatedEmployeeRequest } from './employee-task-delegation-au
 import {
   AUTH_PROXY_RETRY_DELAYS_MS,
   REMOTE_ACCESS_REQUEST_HEADER,
-  REMOTE_PROXY_IDEMPOTENT_RETRY_DELAYS_MS,
   delay,
   fetchAuthProxyRequest,
   shouldRetryAuthProxyFailure,
@@ -6248,25 +6247,18 @@ const handleChatRequest = async (c: HonoRequestContext) => {
         }
       };
 
-      // Most signed requests carry a nonce and are not safe to replay blindly.
-      // Idempotent requests are the exception: if the transport drops before we get a response,
-      // a single retry is worth it to keep remote chat/session streams from freezing on local
-      // dev loopback flakiness.
+      // A signed nonce is single-use even for GET. Only the endpoint client can
+      // retry with a fresh proof; preserve the original authenticated response.
       const hasSignedNonce = Boolean(
         c.req.header('x-aglit-request-nonce') || c.req.query('_nonce')
       );
       const isIdempotentMethod = method === 'GET' || method === 'HEAD' || method === 'OPTIONS';
-      const allowSignedTransportRetry = hasSignedNonce && isIdempotentMethod;
 
       const isEventStreamRequest = (c.req.header('accept') ?? '')
         .toLowerCase()
         .includes('text/event-stream');
 
-      const retryDelays = localDevRemoteProxyBaseUrl
-        ? []
-        : allowSignedTransportRetry
-          ? REMOTE_PROXY_IDEMPOTENT_RETRY_DELAYS_MS
-          : [0];
+      const retryDelays = localDevRemoteProxyBaseUrl || hasSignedNonce ? [] : [0];
       let response: Response | null = null;
       let lastFetchError: unknown = null;
       for (let attempt = 0; attempt <= retryDelays.length; attempt += 1) {
@@ -6283,7 +6275,7 @@ const handleChatRequest = async (c: HonoRequestContext) => {
           ) {
             throw error;
           }
-          if (hasSignedNonce && !allowSignedTransportRetry) {
+          if (hasSignedNonce) {
             console.warn(
               '[RemoteChatProxy] Upstream fetch failed for signed request, not retrying',
               error
@@ -6294,9 +6286,7 @@ const handleChatRequest = async (c: HonoRequestContext) => {
             break;
           }
           console.warn(
-            allowSignedTransportRetry
-              ? '[RemoteChatProxy] Upstream fetch failed for signed idempotent request, retrying'
-              : '[RemoteChatProxy] Upstream fetch failed, retrying',
+            '[RemoteChatProxy] Upstream fetch failed, retrying',
             { attempt: attempt + 1, maxAttempts: retryDelays.length + 1, error }
           );
           continue;
@@ -6315,7 +6305,7 @@ const handleChatRequest = async (c: HonoRequestContext) => {
             return workspaceTunnelFallback;
           }
         }
-        if (hasSignedNonce && !allowSignedTransportRetry) {
+        if (hasSignedNonce) {
           console.warn(
             '[RemoteChatProxy] Upstream returned',
             response.status,
@@ -6360,9 +6350,7 @@ const handleChatRequest = async (c: HonoRequestContext) => {
           break;
         } else {
           console.warn(
-            allowSignedTransportRetry
-              ? '[RemoteChatProxy] Upstream returned retryable status for signed idempotent request, retrying'
-              : '[RemoteChatProxy] Upstream returned retryable status, retrying',
+            '[RemoteChatProxy] Upstream returned retryable status, retrying',
             { status: response.status, attempt: attempt + 1, maxAttempts: retryDelays.length + 1 }
           );
           await response.body?.cancel();

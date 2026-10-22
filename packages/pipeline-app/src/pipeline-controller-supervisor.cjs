@@ -7,7 +7,8 @@ const {verifyManifest}=require('./pipeline-controller-manifest.cjs');
 const {createControllerParentRetention}=require('./pipeline-controller-custody.cjs');
 const {createControllerSelection}=require('./pipeline-controller-selection.cjs');
 const {methods,callbacks,randomUUID}=require('./pipeline-controller-protocol.cjs');
-function createControllerSupervisor({stateRoot,selectionFile,options={},holdGenerationFiles,onError=()=>{}}){
+function createControllerSupervisor({stateRoot,selectionFile,workerExecPath=process.execPath,options={},holdGenerationFiles,onError=()=>{}}){
+ if(!path.isAbsolute(workerExecPath)||process.versions.electron&&workerExecPath===process.execPath)throw Error('Packaged pipeline controller requires its bundled Node executable');
  stateRoot=path.resolve(stateRoot);selectionFile=path.resolve(selectionFile);
  const retention=createControllerParentRetention();
  const bridge=createControllerParentBridge({...options,stateRoot});
@@ -24,7 +25,10 @@ function createControllerSupervisor({stateRoot,selectionFile,options={},holdGene
   if(!verified.entry.endsWith('.js')&&!verified.entry.endsWith('.cjs')){await custody?.close();throw Object.assign(Error('Compiled standalone controller worker required'),{controllerCandidateClosed:true});}
   try{await retention.retain();retainedOwners=true;}catch(cause){await custody?.close();throw Object.assign(Error('Controller parent retention could not be committed'),{controllerCandidateClosed:true,cause});}
   const channel=randomUUID();let child;
-  try{child=fork(verified.entry,[],{execPath:process.execPath,execArgv:[],env:{...process.env,ELECTRON_RUN_AS_NODE:'1',AGLIT_PIPELINE_CONTROLLER_CHANNEL:channel},stdio:['ignore','ignore','ignore','ipc'],serialization:'json',cwd:verified.root});}
+  // Electron app roots belong to the generation watchdog. Run this verified
+  // service child with the native parent's admitted Node runtime instead.
+  const workerEnv={...process.env,AGLIT_PIPELINE_CONTROLLER_CHANNEL:channel};delete workerEnv.ELECTRON_RUN_AS_NODE;
+  try{child=fork(verified.entry,[],{execPath:workerExecPath,execArgv:[],env:workerEnv,stdio:['ignore','ignore','ignore','ipc'],serialization:'json',cwd:verified.root});}
   catch(cause){await custody?.close();if(!handoff){await retention.close();retainedOwners=false;}throw Object.assign(Error('Controller candidate process was not created'),{controllerCandidateClosed:true,cause});}
   let exited=false;const exit=new Promise(resolve=>child.once('close',(code,signal)=>{exited=true;resolve({code,signal});}));
   resident={child,exit,hasExited:()=>exited};

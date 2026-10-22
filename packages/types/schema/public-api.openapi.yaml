@@ -5763,6 +5763,9 @@ components:
         recoverySupported: { const: true }
         recoveryVersion: { type: integer, const: 2, description: Attempt-bound retry with native closure and publication reconciliation. }
         recovery: { $ref: '#/components/schemas/PipelinePackageCdRecoveryState' }
+        recordedRecovery:
+          description: Latest outcome read from this target's original native retry journal. It remains separate from the current occurrence and never proves closure of another request.
+          $ref: '#/components/schemas/PipelinePackageCdRecoveryState'
         blocker: { $ref: '#/components/schemas/PipelinePackageCdBlocker' }
         mobileRelease: { $ref: '#/components/schemas/PipelinePackageCdMobileRelease' }
         buildCurrentSource:

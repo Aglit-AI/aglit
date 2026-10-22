@@ -28,7 +28,17 @@
       }
     }},
     "operationNames": {"type": "array", "minItems": 1, "maxItems": 2, "items": {"enum": ["operation.json", "inactive-retained.json"]}},
-    "workspaceNames": {"type": "array", "minItems": 1, "maxItems": 1, "items": {"const": "artifacts"}},
+    "workspaceNames": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 2,
+      "items": {
+        "enum": [
+          "artifacts",
+          "publication-input.json"
+        ]
+      }
+    },
     "observation": {"type": "object", "additionalProperties": false,
       "required": ["scope", "sidIdentifiedRows", "unknownSidRows", "argvUnavailable", "matchingReferences", "historicalDescendantClosureVerified", "allProcessReferencesExcluded"],
       "properties": {
@@ -48,6 +58,57 @@
       "properties": {
         "file": {"type": "string", "minLength": 4, "maxLength": 4096},
         "sha256": {"type": "string", "pattern": "^[a-f0-9]{64}$"}
+      }
+    },
+    "sealed": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "publicationInputSha256",
+        "metadata"
+      ],
+      "properties": {
+        "publicationInputSha256": {
+          "type": "string",
+          "pattern": "^[a-f0-9]{64}$"
+        },
+        "metadata": {
+          "type": "array",
+          "minItems": 2,
+          "maxItems": 2,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "name",
+              "size",
+              "sha256",
+              "identity"
+            ],
+            "properties": {
+              "name": {
+                "type": "string",
+                "enum": [
+                  "latest.yml",
+                  "github-release-win.json"
+                ]
+              },
+              "size": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 65536
+              },
+              "sha256": {
+                "type": "string",
+                "pattern": "^[a-f0-9]{64}$"
+              },
+              "identity": {
+                "type": "string",
+                "pattern": "^[a-f0-9]{8}:[0-9]{1,20}:[0-9]{1,19}$"
+              }
+            }
+          }
+        }
       }
     }
   }
