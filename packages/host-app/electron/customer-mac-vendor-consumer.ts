@@ -390,6 +390,11 @@ export class CustomerMacVendorConsumer {
       const capacity=await fs.promises.statfs(this.vmDirectory(record)),configuration=await this.configuration(record);
       if(capacity.bavail*capacity.bsize<configuration.value.memorySize+2*1024**3)throw Error('More storage is needed to save the mini computer');
       this.deps.progress({vmId:record.vmId,phase:'Saving your mini computer…'});
+      // Tart consumes the prior snapshot on resume. Retire its receipt only
+      // after proving this original running occurrence has no saved state, so
+      // an interrupted new save recovers from its own durable intent.
+      if(await this.savedState(record)||await this.runningPid(record)!==pid)throw Error('Original running mini computer changed before suspension');
+      await this.deps.storage.put(namespace,'saved-state',null);
       await this.deps.storage.put(namespace,'pending-suspension',{kind:'customer-vendor-pending-suspension-v1',recordSha256:vendorDigest(JSON.stringify(record)),pid,birth:occurrence.birth});
       await this.command(record.tart,['suspend',record.vmId],record);
       await this.finishSuspension(record,pid,occurrence.birth);
