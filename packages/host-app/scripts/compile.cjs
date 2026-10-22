@@ -53,6 +53,7 @@ function managedViewerPolicyInputs(source){
 let compileStage='arguments';
 function compiledInputError(reason,source,dependency){const error=Error('Thin controller compiled input denied');error.guardReason=reason;error.guardSource=source;error.guardDependency=dependency;return error;}
 function compilationDiagnostic(error){
+ for(let depth=0;depth<4&&error?.cause instanceof Error;depth++)error=error.cause;
  const frames=typeof error?.stack==='string'?error.stack.split('\n').slice(1,12):[];
  let queueGuardLine=null;
  for(const frame of frames){const found=/\bat (?:Object\.)?admitCanonicalQueues \([^\r\n]*build-supervision\.cjs:(\d+):\d+\)/.exec(frame);if(found){const line=Number(found[1]);if(Number.isSafeInteger(line)&&line>0&&line<10000)queueGuardLine=line;break;}}
@@ -72,10 +73,13 @@ function compilationDiagnostic(error){
   const guard=detail.map(frame=>/compile\.cjs:(\d+):\d+\)/.exec(frame)).find(Boolean);
   return {reason,source:sourceName(item?.location?.file),line:number(item?.location?.line),column:number(item?.location?.column),dependency,compilerGuardLine:guard?number(Number(guard[1])):null};
  }):[];
+ const privacyReasons=['email-address','private-key','access-token','credential-url','private-workspace-resource','private-network','developer-profile'];
+ const privacyReason=error?.code==='AGLIT_HOST_RELEASE_PRIVACY'?privacyReasons.find(reason=>error.message==='Host release privacy check rejected: '+reason)??null:null;
+ const outputLabel=['package.json','controller/main.cjs','controller/setup-preload.cjs','controller/factory-admission.cjs','controller/baseline-admission.cjs','renderer/index.html','renderer/setup.js','renderer/setup.css'].includes(error?.outputLabel)?error.outputLabel:null;
  const guardReason=['external-runtime','runtime-source','input-changed','public-ui-origin'].includes(error?.guardReason)?error.guardReason:null;
  const guardDependency=typeof error?.guardDependency==='string'&&error.guardDependency.length<=200&&/^(?:node:)?(?:@[A-Za-z0-9_-]+\/)?[A-Za-z0-9_.-]+(?:\/[A-Za-z0-9_.-]+)*$/.test(error.guardDependency)&&!error.guardDependency.split('/').includes('..')?error.guardDependency:null;
  const compilerGuard=frames.map(frame=>/compile\.cjs:(\d+):\d+\)/.exec(frame)).find(Boolean);
- return {kind:'aglit-host-compile-failure-v1',stage:compileStage,guardReason,guardSource:sourceName(error?.guardSource),guardDependency,compilerGuardLine:compilerGuard?number(Number(compilerGuard[1])):null,errorClass:['ENOENT','EACCES','EPERM','ENOTDIR'].includes(error?.code)?error.code:Array.isArray(error?.errors)?'bundle':'guard',queueGuardLine,bundle};
+ return {kind:'aglit-host-compile-failure-v1',stage:compileStage,guardReason,privacyReason,outputLabel,guardSource:sourceName(error?.guardSource),guardDependency,compilerGuardLine:compilerGuard?number(Number(compilerGuard[1])):null,errorClass:['ENOENT','EACCES','EPERM','ENOTDIR','EEXIST','AGLIT_HOST_RELEASE_PRIVACY'].includes(error?.code)?error.code:Array.isArray(error?.errors)?'bundle':'guard',queueGuardLine,bundle};
 }
 async function build(output){
  compileStage='arguments';
@@ -171,7 +175,7 @@ async function build(output){
   if(windows)assertReleaseInputCoverage(releaseInputs('host-app','win',relative=>JSON.parse(fs.readFileSync(path.join(repo,relative),'utf8'))),[...inputs.keys()].filter(name=>!name.split('/').includes('node_modules')));
   if(windows)windows.createPrivateWindowsDirectory(output);else fs.mkdirSync(output,{mode:0o700});created=true;const app=path.join(output,'app');
   if(windows){for(const directory of [app,path.join(app,'controller'),path.join(app,'renderer')])windows.createPrivateWindowsDirectory(directory);}else fs.mkdirSync(app,{mode:0o700});
-  for(const result of results)for(const file of result.outputFiles){assertPublicHostBytes(Buffer.from(file.contents));if(windows)windows.admitWindowsDirectory(path.dirname(file.path),true);else fs.mkdirSync(path.dirname(file.path),{recursive:true,mode:0o700});fs.writeFileSync(file.path,file.contents,{flag:'wx',mode:0o400});}
+  for(const result of results)for(const file of result.outputFiles){try{assertPublicHostBytes(Buffer.from(file.contents));if(windows)windows.admitWindowsDirectory(path.dirname(file.path),true);else fs.mkdirSync(path.dirname(file.path),{recursive:true,mode:0o700});fs.writeFileSync(file.path,file.contents,{flag:'wx',mode:0o400});}catch(error){error.outputLabel=path.relative(app,file.path).split(path.sep).join('/');throw error;}}
   fs.mkdirSync(path.join(app,'renderer'),{recursive:true,mode:0o700});
   fs.writeFileSync(path.join(app,'renderer/setup.css'),css,{flag:'wx',mode:0o400});
   fs.writeFileSync(path.join(app,'renderer/index.html'),html,{flag:'wx',mode:0o400});
@@ -182,6 +186,6 @@ async function build(output){
   const manifest=parse({kind:'aglit-customer-controller-build-v1',sourceCommit:source,version,files:paths.map(name=>{const bytes=fs.readFileSync(path.join(app,name));assertPublicHostBytes(bytes);return{path:name,bytes:bytes.length,sha256:hash(bytes)};}),sourceInputs:[...inputs].sort((a,b)=>a[0].localeCompare(b[0])).map(([path,sha256])=>({path,sha256}))});
   fs.writeFileSync(path.join(output,'customer-controller-build.json'),JSON.stringify(manifest,null,2)+'\n',{flag:'wx',mode:0o400});
   return {manifest:path.join(output,'customer-controller-build.json'),sourceCommit:source,files:manifest.files.length,bytes:manifest.files.reduce((n,r)=>n+r.bytes,0),signed:false};
- }catch(error){if(created)throw Error('Controller build did not finish; exact task output retained for inspection');throw error;}finally{try{await Promise.allSettled(snapshotLoads.values());if(compilerCustody)await compilerCustody.close();}finally{for(const snapshot of snapshots.values())fs.closeSync(snapshot.fd);esbuild.stop();}}
+ }catch(error){if(created)throw new Error('Controller build did not finish; exact task output retained for inspection',{cause:error});throw error;}finally{try{await Promise.allSettled(snapshotLoads.values());if(compilerCustody)await compilerCustody.close();}finally{for(const snapshot of snapshots.values())fs.closeSync(snapshot.fd);esbuild.stop();}}
 }
 module.exports={build,sourceAllowed,physicalSourceAllowed,browserSourceAllowed,managedViewerPolicyInputs};if(require.main===module)void measure('compile',()=>build(process.argv[2])).then(value=>console.log(JSON.stringify(value))).catch(error=>{console.error(JSON.stringify(compilationDiagnostic(error)));console.error('Thin controller compilation denied');process.exitCode=1;});
