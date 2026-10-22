@@ -18,20 +18,16 @@ if(unsignedManagedPolicy!==undefined&&!['0','1'].includes(unsignedManagedPolicy)
 const allowUnsignedManaged=unsignedManagedPolicy==='1';
 if(signed&&allowUnsignedManaged)throw Error('Signed Windows release cannot select unsigned policy');
 const publisher=signed?parseWindowsPublisher({subject:process.env.AGLIT_CUSTOMER_WINDOWS_PUBLISHER_SUBJECT,certificateThumbprint:process.env.AGLIT_CUSTOMER_WINDOWS_CERTIFICATE_THUMBPRINT}):undefined;
-const signingNames=['CSC_LINK','WIN_CSC_LINK','CSC_KEY_PASSWORD','WIN_CSC_KEY_PASSWORD','GCP_KMS_KEY_URI','GCP_SIGNING_CERT_PATH','WIN_CERT_SUBJECT','WIN_CERT_SHA1','WIN_CERTIFICATE_SUBJECT','WIN_CERTIFICATE_SHA1','AGLIT_WIN_CERT_SUBJECT','AGLIT_WIN_CERT_SHA1'];
+const signingNames=['CSC_LINK','WIN_CSC_LINK','CSC_KEY_PASSWORD','WIN_CSC_KEY_PASSWORD','WIN_CERT_SUBJECT','WIN_CERT_SHA1','WIN_CERTIFICATE_SUBJECT','WIN_CERTIFICATE_SHA1','AGLIT_WIN_CERT_SUBJECT','AGLIT_WIN_CERT_SHA1'];
 if(['AGLIT_MANAGED_PLAIN_FILES','AGLIT_DESKTOP_DIST_SOURCE'].some(name=>Boolean(process.env[name])))throw Error('Isolated Windows controller packaging required');
 if(!signed&&(process.env.CSC_IDENTITY_AUTO_DISCOVERY!=='false'||signingNames.some(name=>Boolean(process.env[name]))||process.env.AGLIT_CUSTOMER_WINDOWS_PUBLISHER_SUBJECT||process.env.AGLIT_CUSTOMER_WINDOWS_CERTIFICATE_THUMBPRINT))throw Error('Explicit isolated unsigned Windows controller build required');
 let signedAppExecutable;
 let signtoolOptions={signingHashAlgorithms:['sha256']};
 if(signed){
  if(process.env.AGLIT_FORCE_WIN_SIGN!=='1'||['CSC_LINK','WIN_CSC_LINK','CSC_KEY_PASSWORD','WIN_CSC_KEY_PASSWORD'].some(name=>Boolean(process.env[name])))throw Error('Existing native Windows signer required');
- const kms=process.env.GCP_KMS_KEY_URI,certificate=process.env.GCP_SIGNING_CERT_PATH;
- if(kms||certificate){if(!kms||!certificate)throw Error('Complete existing GCP signer required');signtoolOptions.sign=path.join(repo,'packages/desktop-app/scripts/gcp-sign-windows.js');}
- else{
-  const thumb=process.env.WIN_CERT_SHA1||process.env.WIN_CERTIFICATE_SHA1||process.env.AGLIT_WIN_CERT_SHA1;
-  if(typeof thumb!=='string'||thumb.toUpperCase()!==publisher.certificateThumbprint)throw Error('Existing certificate-store signer must match the reviewed publisher pin');
-  signtoolOptions.certificateSha1=publisher.certificateThumbprint;
- }
+ const thumb=process.env.WIN_CERT_SHA1||process.env.WIN_CERTIFICATE_SHA1||process.env.AGLIT_WIN_CERT_SHA1;
+ if(typeof thumb!=='string'||thumb.toUpperCase()!==publisher.certificateThumbprint)throw Error('Existing certificate-store signer must match the reviewed publisher pin');
+ signtoolOptions.certificateSha1=publisher.certificateThumbprint;
 }
 const input=name=>{const value=process.env[name];if(typeof value!=='string'||!path.isAbsolute(value)||path.resolve(value).toLowerCase()!==value.toLowerCase())throw Error('Absolute reviewed Windows controller input required: '+name);return value;};
 const entryPath=input('AGLIT_CUSTOMER_ENTRY_MANIFEST'),entryBytes=read(entryPath,16384),entryValue=JSON.parse(entryBytes),managed=Object.hasOwn(entryValue,'buildFlavor'),entry=validate(managed?require('../../scripts/deploy/managed-controller-entry.schema.json'):entrySchema,entryValue);

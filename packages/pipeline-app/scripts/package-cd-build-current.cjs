@@ -231,6 +231,15 @@ function createBuildJournal(stateDirectory, readOnly = false) {
         return record(request.targetId);
       });
     },
+    rejectStale(request, signature, bytes, files) {
+      // A rebuilt device has no retained failure for an old operator intent.
+      // Record its rejection atomically without inventing an earlier failure.
+      return transaction(()=>{
+        database.prepare('INSERT INTO attempts VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)').run(request.targetId,request.requestId,JSON.stringify(request),signature,digest(bytes),files,'null','blocked','stale-state');
+        database.prepare('INSERT INTO execution_generations VALUES (?, ?, NULL)').run(request.requestId,request.targetId);
+        return record(request.targetId);
+      });
+    },
     prepareAgain(request, signature, bytes, files, failure) {
       const previous=get.get(request.targetId);
       if (!previous || previous.request_id!==request.requestId || previous.status!=='blocked' || previous.reason!=='native-work-active') throw Error('Original queued build unavailable');
@@ -308,11 +317,19 @@ function context(config, target, journal) {
   const request = parsePackageCdBuildRequest(record.request_bytes);
   if (!request || request.targetId !== target.id) throw Error('Original new-build binding unavailable');
   const attempt = paths(config,target,request);
+  const failure=JSON.parse(record.retained_failure);
+  const retainedFailure=failure===null && record.status==='blocked' && record.reason==='stale-state' ? undefined : parseRetainedFailure(failure);
   return {target:continuesQueue(record) ? {...target,directory:attempt.directory,...(target.package === 'packages/public-api' ? {buildScript:'build'} : {})} : target,
     stateFile:continuesQueue(record) ? attempt.stateFile : originalFile(config,target), record, request,
-    buildCurrent:{...status(record),sourceCommit:record.execution_source || request.buildSourceCommit}, retainedFailure:parseRetainedFailure(JSON.parse(record.retained_failure)),
+    buildCurrent:{...status(record),sourceCommit:record.execution_source || request.buildSourceCommit}, retainedFailure,
     executionSource:record.execution_source || request.buildSourceCommit};
 
+}
+function originalQueueContext(current) {
+  // Rejection of an old operator intent does not own a rebuilt device's
+  // original checkout. Keep its durable report, but let ordinary gated work run.
+  if (current.record?.status==='blocked' && current.record.reason==='stale-state') return {...current,record:undefined};
+  return current;
 }
 function writeExclusive(file, value) {
   const fd = fs.openSync(file,'wx',0o600);
@@ -369,6 +386,12 @@ async function admitBuild({config,target,request,journal,signature,recoveryJourn
   // this worker's older immutable source selection.
   if (!reason && sourceCommit && sourceCommit !== observed.sourceCommit) return;
   if (!reason && git(target.directory,['rev-parse','HEAD']) !== request.sourceCommit) reason='source-changed';
+  if (reason==='stale-state' && !['attention','build-failed'].includes(state.phase)) {
+    if (requeue) journal.finish(target.id,'blocked',reason);
+    else journal.rejectStale(request,signature,bytes,retainedFiles(target));
+    await publish();
+    return;
+  }
   const retained = parseRetainedFailure({sourceCommit:request.sourceCommit,stage:request.stage,failedAt:request.failedAt,phase:state.phase,completedStages:state.completedStages || []});
   const files=retainedFiles(target);
   if (requeue) journal.prepareAgain(request,signature,bytes,files,retained);
@@ -740,4 +763,4 @@ function supersedeBuild(config,target,journal,signature) {
   // A crash before this transaction is reconciled from those same fixed bytes.
   journal.supersede(target.id,current.request.requestId);
 }
-module.exports={supported,observeMaster,createBuildJournal,context,admitBuild,admitLatestCommandSuccessor,admitLatestPreparationSuccessor,snapshotPreparationSource,reconcileBuild,assertActive,continuesQueue,supersedeBuild,adoptCompletedStagePlan,retainedFiles};
+module.exports={originalQueueContext,supported,observeMaster,createBuildJournal,context,admitBuild,admitLatestCommandSuccessor,admitLatestPreparationSuccessor,snapshotPreparationSource,reconcileBuild,assertActive,continuesQueue,supersedeBuild,adoptCompletedStagePlan,retainedFiles};
