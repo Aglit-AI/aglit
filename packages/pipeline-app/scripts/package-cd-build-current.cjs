@@ -328,7 +328,7 @@ function context(config, target, journal) {
 function originalQueueContext(current) {
   // Rejection of an old operator intent does not own a rebuilt device's
   // original checkout. Keep its durable report, but let ordinary gated work run.
-  if (current.record?.status==='blocked' && current.record.reason==='stale-state' && current.record.retained_failure==='null' && current.retainedFailure===undefined) return {...current,record:undefined};
+  if (current.record?.status==='blocked' && current.record.reason==='stale-state') return {...current,record:undefined};
   return current;
 }
 function writeExclusive(file, value) {
