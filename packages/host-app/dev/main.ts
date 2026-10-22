@@ -1,3 +1,4 @@
+import {assertDevelopmentVendorBootstrapSource} from './vendor-bootstrap-source';
 // Development-only entry. Runs the production vendor VM engine with its own
 // native owner and persistent private profile. Managed attachment is explicit.
 import {app,BrowserWindow,ipcMain,dialog,Menu,net as electronNet} from 'electron';
@@ -23,7 +24,9 @@ import {CUSTOMER_HOST_CONSOLE_ORIGIN,CUSTOMER_HOST_SOURCE_UI_PREFIX} from '../..
 
 if(app.isPackaged||process.env.NODE_ENV!=='development'||process.platform!=='darwin')throw Error('Unpackaged local development only');
 const fresh=!process.argv.includes('--managed');
-const profile=path.join(app.getPath('appData'),fresh?'Aglit Host Development':'Aglit Host Development Managed');
+const profileAt=process.argv.indexOf('--profile-id'),profileId=profileAt<0?undefined:process.argv[profileAt+1];
+if(profileAt>=0&&(!fresh||!profileId||! /^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/.test(profileId)))throw Error('Separate development profile required');
+const profile=path.join(app.getPath('appData'),fresh?'Aglit Host Development'+(profileId?' '+profileId:''):'Aglit Host Development Managed');
 fs.mkdirSync(profile,{recursive:true,mode:0o700});
 app.setPath('userData',profile);
 const assertDevelopment=()=>{
@@ -99,7 +102,7 @@ const controller=new LocalMacGuestController(status=>{
 const publish=(active:Awaited<ReturnType<LocalMacGuestController['start']>>)=>{
  product={url:active.url,token:active.token,isLive:()=>controller.getStatus().state==='ready',onInvalidated:listener=>{invalidations.add(listener);return()=>{invalidations.delete(listener);};}};
 };
-const page='<!doctype html><html><head><meta charset="utf-8"><title>Aglit Host Development</title><link rel="stylesheet" href="/setup.css"><script defer src="/setup.js"></script></head><body><div style="position:fixed;right:16px;top:12px;font:12px system-ui;color:#737373">Development</div><div id="root"'+(process.argv.includes('--paused')?' data-vm-start-paused="true"':'')+'></div></body></html>';
+const page='<!doctype html><html><head><meta charset="utf-8"><title>Aglit Host Development</title><link rel="stylesheet" href="/setup.css"><script defer src="/setup.js"></script></head><body><div style="position:fixed;left:16px;top:12px;font:12px system-ui;color:#737373">Local Dev</div><div id="root"'+(process.argv.includes('--paused')?' data-vm-start-paused="true"':'')+'></div></body></html>';
 let url='';
 const server=http.createServer((request,response)=>{
  const asset=request.method==='GET'&&new Map([['/setup.js',['setup.js','application/javascript']],['/setup.css',['setup.css','text/css']]]).get(request.url??'');
@@ -126,7 +129,7 @@ ipcMain.handle('customer-first-party-setup',async(event,request)=>{
    const decision=await dialog.showMessageBox(window,{type:'question',message:'Sign in to Codex for this development VM?',detail:'The existing official Codex login flow stores a separate encrypted development copy. Existing guest logins stay unchanged.',buttons:['Cancel','Sign in'],cancelId:0,defaultId:0});
    if(decision.response!==1)throw Error('Sign-in cancelled');await accounts.signInCodex(await owner(),cancellation.signal,assertOwner);detectedAccounts=[{provider:'codex',status:'available',source:'protected-local-login'}];return{success:true};
   }
-  if(action==='create-vm')return await consumer.create();
+  if(action==='create-vm'){assertDevelopmentVendorBootstrapSource(resources);return await consumer.create();}
   if(action==='check-native-setup'){await guestRuntime!.validate();return{success:true};}
   if(action==='open-devices'){if(!product?.isLive?.())throw Error('Finish connecting the development mini computer first');await window.loadURL(CUSTOMER_HOST_CONSOLE_ORIGIN+'/');return{opened:true};}
   const record=await consumer.current();
