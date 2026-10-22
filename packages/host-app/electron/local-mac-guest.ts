@@ -431,7 +431,7 @@ export class LocalMacGuestController {
         throw new Error('Authenticated guest SSH connection failed');
       if (fs.existsSync(socketPath)) {
         try {
-          await new Promise<void>((resolve, reject) => {
+          const ready = await new Promise<boolean>((resolve, reject) => {
             const request = http.get({ socketPath, path: '/health', timeout: 2000 }, response => {
               const chunks: Buffer[] = []; let bytes = 0;
               response.on('data', chunk => {
@@ -441,19 +441,23 @@ export class LocalMacGuestController {
               });
               response.on('error', reject);
               response.on('end', () => {
-                let health: { localGuestSafe?: boolean; status?: string } = {};
+                let health: { localGuestSafe?: boolean; status?: string; server?: string; runtimeReady?: boolean } = {};
                 try {
                   health = JSON.parse(Buffer.concat(chunks).toString('utf8'));
                 } catch {}
-                response.statusCode === 200 && (managed ? health.status === 'ok' : health.localGuestSafe === true)
-                  ? resolve()
-                  : reject(new Error(managed&&response.statusCode===503?'Guest API did not become healthy':'Guest is not an isolated, remote-disabled local guest'));
+                if (response.statusCode === 200 && (managed ? health.status === 'ok' : health.localGuestSafe === true)) resolve(true);
+                else if (!managed && [200, 503].includes(response.statusCode ?? 0) &&
+                  health.server === 'deploy-supervisor' && health.status === 'starting' && health.runtimeReady === false) {
+                  // A starting supervisor has not established isolation yet. Keep
+                  // checking original native custody; do not expose the viewer.
+                  resolve(false);
+                } else reject(new Error(managed&&response.statusCode===503?'Guest API did not become healthy':'Guest is not an isolated, remote-disabled local guest'));
               });
             });
             request.on('error', reject);
             request.on('timeout', () => request.destroy(new Error('Guest health timed out')));
           });
-          break;
+          if (ready) break;
         } catch (error) {
           if (
             error instanceof Error &&
