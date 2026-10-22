@@ -752,7 +752,7 @@ socket.once('error',error=>{if(error.code!=='ECONNREFUSED'){done(2);return}try{i
       const ssh=[...customerGuestSshOptions(options),'admin@'+address];
       const receipt=await this.command('/usr/bin/ssh',[...ssh,'/usr/bin/sudo -n /bin/cat '+shellQuote(customerVendorMarkerPath)],undefined,{timeout:null});
       try{const value=parseFactoryJson(receipt.stdout.toString('utf8'));validateCustomerMacFactorySourceValue(value,bootstrapSchema.$defs.receipt);
-        if(!isDeepStrictEqual(value,record.bootstrapReceipt))throw Error('Original shutdown peer receipt changed');
+        if(!isDeepStrictEqual(value,parseFactoryJson(JSON.stringify(record.bootstrapReceipt))))throw Error('Original shutdown peer receipt changed');
       }finally{receipt.stdout.fill(0);}
       await this.assertLive(record,owner);
       if(await this.runningPid(record)!==original.pid)throw Error('Original shutdown process changed');
