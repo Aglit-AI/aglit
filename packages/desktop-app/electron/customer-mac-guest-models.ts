@@ -64,9 +64,9 @@ export async function createCustomerMacGuestModelWorker(deps: {
   const lifetime = new AbortController(); let closed = false, closing: Promise<void> | undefined;
   const live = async () => { if (closed || deps.signal.aborted) throw new Error('Original guest worker revoked'); await assertOwner(); if (JSON.stringify(json(selectionFile)) !== pinnedSelection) throw new Error('Selected guest account changed'); };
   await live();
-  const account = (provider: 'codex' | 'grok' | 'gemini', accountId: string) => {
+  const account = (provider: 'codex' | 'grok' | 'gemini' | 'muse' | 'antigravity' | 'claude', accountId: string) => {
     const ledger = path.join(expected, 'provider-account-copies', provider + '.json');
-    const file = path.join(home, '.' + provider, provider === 'gemini' ? 'oauth_creds.json' : 'auth.json');
+    const file = path.join(home, '.' + provider, provider === 'claude' ? '.credentials.json' : provider === 'gemini' ? 'oauth_creds.json' : 'auth.json');
     const receipt = json(ledger);
     if (!receipt || Object.keys(receipt).sort().join(',') !== 'accountId,hostBinding,installationId,provider,sha,state,version,vmId' ||
         receipt.version !== 1 || receipt.state !== 'ready' || receipt.provider !== provider || receipt.accountId !== accountId ||
@@ -84,7 +84,12 @@ export async function createCustomerMacGuestModelWorker(deps: {
     return { credential, rotate(bytes: Buffer) { const current = json(ledger); credential().fill(0); replace(file, bytes);
       const next = Buffer.from(JSON.stringify({ ...current, sha: createHash('sha256').update(bytes).digest('hex') })); try { replace(ledger, next); } finally { next.fill(0); } } };
   };
-  const selected = selection.provider === 'claude' ? undefined : account(selection.provider, selection.accountId);
+  let selected: ReturnType<typeof account> | undefined = account(selection.provider, selection.accountId);
+  if (selection.provider === 'claude') {
+    const bytes = selected.credential();
+    try { if (JSON.parse(bytes.toString('utf8')).kind !== 'aglit-oauth-library-credential-v1') selected = undefined; }
+    finally { bytes.fill(0); }
+  }
   const browserAccount = selection.browserAccountId ? account('codex', selection.browserAccountId) : undefined;
   const authorize = async (sessionId: string) => {
     await live(); if (closed || !/^[A-Za-z0-9._-]{1,128}$/.test(sessionId)) throw new Error('Guest session denied');
@@ -119,7 +124,12 @@ export async function createCustomerMacGuestModelWorker(deps: {
     }
     if (!inference) { res.writeHead(403); res.end(); return; }
     if (req.method === 'GET' && ['/v1/models', '/backend-api/codex/models'].includes(req.url ?? '')) {
-      res.writeHead(200, { 'content-type': 'application/json' }); res.end(JSON.stringify({ object: 'list', data: [{ id: selection.model, object: 'model' }] })); return;
+      const models = 'models' in inference ? await inference.models() : [{ id: selection.model, name: selection.model }];
+      await live();
+      res.writeHead(200, { 'content-type': 'application/json', 'cache-control': 'no-store' });
+      res.end(JSON.stringify({ object: 'list', default_model: models.some(model => model.id === selection.model) ? selection.model : null,
+        data: models.map(model => ({ id: model.id, name: model.name,
+        object: 'model', owned_by: selection.provider })) })); return;
     }
     if (req.method === 'POST' && req.url === '/backend-api/codex/preflight') { res.writeHead(204); res.end(); return; }
     const requestPath = ['/v1/responses', '/backend-api/codex/responses'].includes(req.url ?? '') ? '/v1/responses' : req.url === '/v1/chat/completions' ? '/v1/chat/completions' : null;

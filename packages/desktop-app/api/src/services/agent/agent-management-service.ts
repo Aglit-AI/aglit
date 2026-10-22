@@ -1,4 +1,5 @@
 import { customerGuestConsoleReceipt } from '../sdk/customer-guest-console-principal';
+import { assertCustomerModelSelection } from '../provider/customer-model-catalog';
 import { resolveCanonicalRootAgent } from './canonical-root-agent';
 import { resolveSessionToolSnapshot } from '../chat/managed-session-tools';
 import { isAuthenticatedLocalSdkRequest } from '../sdk/local-sdk-authorization';
@@ -3531,6 +3532,8 @@ export class AgentManagementService {
   }
 
   async createAgent(agentConfig: Omit<AgentConfig, 'id'> & { id?: string }, options?: { ignoreCodeManagedRootName?: boolean }): Promise<AgentConfig> {
+    if (agentConfig.providerSettings?.chatProvider !== undefined || agentConfig.providerSettings?.chatModel !== undefined)
+      await assertCustomerModelSelection(agentConfig.providerSettings?.chatProvider, agentConfig.providerSettings?.chatModel);
     if (agentConfig.id === ROOT_AGENT_ID) {
       throw new Error('The root agent is code-managed; use its supported settings update instead.');
     }
@@ -3612,6 +3615,10 @@ export class AgentManagementService {
     if (!existingAgent) {
       throw new Error(`Agent not found: ${agentId}`);
     }
+
+    if (updates.providerSettings?.chatProvider !== undefined || updates.providerSettings?.chatModel !== undefined)
+      await assertCustomerModelSelection(updates.providerSettings?.chatProvider ?? existingAgent.providerSettings?.chatProvider,
+        updates.providerSettings?.chatModel ?? existingAgent.providerSettings?.chatModel);
 
     // Prevent editing of default agents, except for remote access configuration
     const allowedDefaultOverrideFields = [

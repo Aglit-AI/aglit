@@ -24,6 +24,7 @@ import https from 'node:https';
 import { delimiter as pathDelimiter, dirname, join } from 'node:path';
 import { fileURLToPath, URL } from 'node:url';
 import { homedir } from 'node:os';
+import type { OAuthProxyProvider, startOAuthProxyLibrary } from './oauth-proxy-library.js';
 import {
   buildNativeBrowserDispatch, isNativeBrowserNamespace, NATIVE_BROWSER_IDENTITY_PATH,
   NATIVE_BROWSER_SIGNATURE_VERSION, NATIVE_BROWSER_SITE_STATUS_PATH,
@@ -92,6 +93,12 @@ type ServiceConfig = GlmFallbackConfig & {
   resolveLocalSessionGrant?: (grantId: string) => LocalModelSessionGrant | null;
   localAccountScoped?: boolean;
   localCodexModels?: string[];
+  /** Native-only capability, bound to one protected owner/account. Never loaded
+   * from environment, JSON configuration, request headers or a public catalog. */
+  localOAuthAccount?: {
+    ownerId: string; accountId: string; provider: OAuthProxyProvider;
+    library: Pick<Awaited<ReturnType<typeof startOAuthProxyLibrary>>, 'dispatch'>;
+  };
   grokApiBaseUrl?: string;
   grokHome?: string;
   grokHomes?: string[];
@@ -5667,11 +5674,42 @@ const handleProxyRequest = async (
       !Number.isFinite(grant.expiresAt) ||
       grant.expiresAt <= now ||
       grant.expiresAt > now + 5 * 60_000 ||
-      !['codex', 'grok'].includes(grant.provider) ||
+      !['codex', 'grok', 'muse', 'antigravity', 'claude'].includes(grant.provider) ||
       runtimeState.localDispatchNonces.has(`${grantId}:${nonce}`)
     ) {
       json(res, 403, { error: 'Local model grant is unavailable.' });
       return;
+    }
+    if (config.localOAuthAccount) {
+      const account = config.localOAuthAccount;
+      if (config.allowUnsignedRequests || singleHeader(req.headers, 'x-aglit-signature-version') !== 'v3' ||
+          account.ownerId !== authenticatedUserId || account.accountId !== grant.accountId ||
+          account.provider !== grant.provider || req.method !== 'POST' ||
+          !['/v1/responses', '/backend-api/codex/responses'].includes(requestPathname)) {
+        json(res, 403, { error: 'Local OAuth account scope unavailable.' }); return;
+      }
+      for (const [key, expiry] of runtimeState.localDispatchNonces) {
+        if (expiry <= now) runtimeState.localDispatchNonces.delete(key);
+      }
+      runtimeState.localDispatchNonces.set(`${grantId}:${nonce}`, grant.expiresAt);
+      const controller = new AbortController(), abort = () => controller.abort();
+      res.once('close', abort);
+      let dispatched: Awaited<ReturnType<typeof account.library.dispatch>> | undefined;
+      try {
+        dispatched = await account.library.dispatch(body, controller.signal);
+        attemptMetrics.upstreamAttempts += 1;
+        attemptMetrics.routedModel = requestedModel;
+        await pipeUpstreamResponse(req, res, dispatched.response, responseMetrics, {
+          rewriteFunctionCallsToCustomTools: true,
+        });
+      } catch {
+        if (!res.headersSent && !res.destroyed) json(res, 503, { error: 'Local OAuth model is unavailable.' });
+        else if (!res.destroyed) res.destroy();
+      } finally { res.off('close', abort); await dispatched?.release().catch(() => undefined); }
+      return;
+    }
+    if (!['codex', 'grok'].includes(grant.provider)) {
+      json(res, 403, { error: 'Local OAuth account is not connected.' }); return;
     }
     const scopedConfig =
       !config.allowUnsignedRequests &&

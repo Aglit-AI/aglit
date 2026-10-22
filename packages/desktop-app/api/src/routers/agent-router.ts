@@ -1,4 +1,5 @@
 import { customerGuestConsoleReceipt } from '../middleware/customer-guest-console-authorization';
+import { readCustomerModelCatalog } from '../services/provider/customer-model-catalog';
 import { createAgentDeviceSettingsHandlers } from './agent-device-settings-handlers';
 import * as crypto from 'crypto';
 import { promises as fs } from 'fs';
@@ -493,6 +494,42 @@ export function createAgentRouter(deps: AgentRouterDependencies, config: BaseRou
     { path: '/:agentId/devices', method: 'POST', handler: deviceSettings.attach },
     { path: '/', method: 'GET', handler: listAgentMetadataHandler },
     { path: '/:agentId', method: 'GET', handler: getAgentMetadataHandler },
+    { path: '/:agentId/model-catalog', method: 'GET', handler: async (req, res) => {
+      if (Object.keys(req.query).length || (req.body && Object.keys(req.body).length))
+        return res.status(400).json({ error: 'Unknown model catalog input' });
+      try {
+        await customerGuestConsoleReceipt(req)?.assertCurrent();
+        const agent = await agentManagementService.getAgent(req.params.agentId, { skipProviderHydration: true });
+        if (!agent) return res.status(404).json({ error: 'Agent unavailable' });
+        const catalog = await readCustomerModelCatalog();
+        await customerGuestConsoleReceipt(req)?.assertCurrent();
+        res.setHeader('cache-control', 'no-store');
+        return res.json({ success: true, catalog, settings: { provider: agent.providerSettings?.chatProvider ?? null, model: agent.providerSettings?.chatModel ?? null } });
+      } catch { return res.status(503).json({ error: 'Connected account model catalog unavailable' }); }
+    } },
+    { path: '/:agentId/model-catalog', method: 'PUT', handler: async (req, res) => {
+      if (Object.keys(req.query).length || !req.body || Array.isArray(req.body) ||
+          Object.keys(req.body).sort().join(',') !== 'model,provider' || req.body.provider !== 'codex' ||
+          typeof req.body.model !== 'string' || !/^[A-Za-z0-9][A-Za-z0-9._:/-]{0,127}$/.test(req.body.model))
+        return res.status(400).json({ error: 'Invalid model selection' });
+      const scope = customerGuestConsoleReceipt(req);
+      if (!scope || scope.agentId !== req.params.agentId) return res.status(403).json({ error: 'Configured native agent required' });
+      try {
+        await scope.assertCurrent();
+        const catalog = await readCustomerModelCatalog();
+        if (!catalog?.models.some(model => model.id === req.body.model))
+          return res.status(400).json({ error: 'Selected account model unavailable' });
+        const agent = await agentManagementService.getAgent(scope.agentId, { skipProviderHydration: true });
+        await scope.assertCurrent();
+        if (!agent) return res.status(403).json({ error: 'Configured native agent required' });
+        await agentManagementService.updateAgent(scope.agentId, {
+          providerSettings: { ...agent.providerSettings, chatProvider: 'codex', chatModel: req.body.model },
+        });
+        await scope.assertCurrent();
+        res.setHeader('cache-control', 'no-store');
+        return res.json({ success: true });
+      } catch { return res.status(503).json({ error: 'Connected account model selection unavailable' }); }
+    } },
   ];
 
   // Memory endpoints - available via both IPC and REST

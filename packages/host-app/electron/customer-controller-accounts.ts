@@ -1,16 +1,18 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import { app, safeStorage } from 'electron';
+import { app, dialog, safeStorage, shell } from 'electron';
 import { PROVIDER_MODELS } from '@aglit-ai/types';
 import { LocalAccountVault, type LocalAccountProvider } from '../../host-setup-shared/src/native/local-account-vault';
 import { LocalAccountKeyStore } from './local-account-key-store';
 import { importExistingCustomerCodex, loginCustomerCodex } from './customer-codex-login';
 import { resolveCustomerCodexLoginCommand } from './customer-codex-command';
 import type { CustomerLocalOsPrincipal } from './customer-local-os-owner';
-import { customerLocalProviders, type CustomerLocalProvider } from '../../host-setup-shared/src/contracts/customer-local-setup-contract';
+import { customerMacLocalProviders, type CustomerLocalProvider } from '../../host-setup-shared/src/contracts/customer-local-setup-contract';
+import { customerOAuthAccount } from './customer-oauth-account';
+import type { CustomerOAuthProvider } from '../../host-setup-shared/src/contracts/customer-oauth-account';
 
-/** Local OS-owned import only. No OAuth router, account claim or host model process. */
-export function mountCustomerControllerAccounts(assertRuntime: () => void) {
+/** Account access is bound to the original local OS principal. */
+export function mountCustomerControllerAccounts(assertRuntime: () => void, options: { oauthLibraryPath?: string } = {}) {
   let vault: LocalAccountVault | undefined, key: Buffer | undefined, closed = false, pending = false;
   const ensure = () => {
     assertRuntime();
@@ -34,6 +36,36 @@ export function mountCustomerControllerAccounts(assertRuntime: () => void) {
     listExisting: (ownerId: string) => fs.existsSync(path.join(app.getPath('userData'), 'protected-local-accounts'))
       ? ensure().list(ownerId) : [],
     credential: (ownerId: string, accountId: string, provider: LocalAccountProvider = 'codex') => ensure().credential(ownerId, accountId, provider),
+    async oauthAccount(principal: CustomerLocalOsPrincipal, provider: CustomerOAuthProvider,
+      mode: 'connect' | 'refresh', signal: AbortSignal,
+      assertScope: (owner: CustomerLocalOsPrincipal) => Promise<unknown>) {
+      const owner = Object.freeze({ ...principal });
+      const live = async () => {
+        assertRuntime();
+        if (closed || signal.aborted || owner.kind !== 'customer-local-os-v1' || owner.uid !== process.getuid?.())
+          throw new Error('Provider connection cancelled');
+        await assertScope(owner);
+      };
+      await live();
+      if (pending) throw new Error('Another provider connection is in progress');
+      pending = true;
+      try {
+        return await customerOAuthAccount({ provider, mode, ownerId: owner.installationId, vault: ensure(), signal,
+          executable: options.oauthLibraryPath ?? path.join(process.resourcesPath, 'cli-proxy-api', 'cli-proxy-api'),
+          profileRoot: path.join(app.getPath('userData'), 'protected-local-accounts', 'oauth-profiles'),
+          assertOwner: live,
+          async openOAuthUrl(url, userCode) {
+            if (userCode) {
+              const choice = await dialog.showMessageBox({ type: 'info', title: 'Connect model provider',
+                message: `Enter this code on the provider sign-in page: ${userCode}`,
+                buttons: ['Continue', 'Cancel'], cancelId: 1 });
+              if (choice.response !== 0) throw new Error('Provider sign-in cancelled');
+            }
+            await live(); await shell.openExternal(url);
+          },
+        });
+      } finally { pending = false; }
+    },
     async enrollLocalProvider(principal: CustomerLocalOsPrincipal, provider: CustomerLocalProvider, signal: AbortSignal,
       assertScope: (owner: CustomerLocalOsPrincipal) => Promise<unknown>) {
       const owner = Object.freeze({ ...principal });
@@ -43,9 +75,10 @@ export function mountCustomerControllerAccounts(assertRuntime: () => void) {
         await assertScope(owner);
       };
       await live();
-      if (!customerLocalProviders.includes(provider) || pending) throw new Error('Account import unavailable');
+      if (!customerMacLocalProviders.includes(provider) || pending) throw new Error('Account import unavailable');
       const accounts = ensure(), previous = accounts.list(owner.installationId).find(v => v.provider === provider);
       if (previous) { await live(); return previous; }
+      if (provider !== 'codex') throw new Error('Connect the provider with OAuth before continuing');
       pending = true; let credential: Buffer | undefined;
       try {
         const input = { home: app.getPath('home'), assertOwner: live, signal };

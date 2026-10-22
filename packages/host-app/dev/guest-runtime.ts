@@ -35,13 +35,13 @@ export function developmentGuestRuntime(deps:{profile:string;resources:string;co
     const rpc=(command:string,input?:Buffer)=>current.rpc(command,input,signal);
     try{
      const draft=await deps.configuration.readReady(),owner=await deps.owner();
-     if(draft.primaryProvider!=='codex'||!draft.model)throw Error('Connect Codex before finishing setup');
+     if(!draft.primaryProvider||draft.primaryProvider!==current.provider||!draft.model)throw Error('Connect the selected development account before finishing setup');
      await hostServices?.close();hostServices=undefined;
      hostServices=await startDevelopmentSourceRuntime({rpc,node:current.node,ssh:current.ssh,destination:current.destination,signal,assertLive:live,owner:{installationId:owner.installationId,hostBinding:owner.hostBinding},
-      vmId:current.record.vmId,revision:current.revision,accountId:current.accountId,model:draft.model});
+      vmId:current.record.vmId,revision:current.revision,provider:current.provider,browserAccountId:current.browserAccountId,accountId:current.accountId,model:draft.model});
      const selected=await configureCustomerGuest({rpc:(source,data)=>rpc(current.node+' -e '+shellQuote(source),Buffer.from(JSON.stringify(data))),
       signal,isClosed:()=>closed,assertLive:live,assertOwner:deps.owner,ownerId:owner.installationId,localInstallationId:owner.installationId,
-      employeeName:draft.employeeName,systemPrompt:draft.systemPrompt,provider:'codex',model:draft.model});
+      employeeName:draft.employeeName,systemPrompt:draft.systemPrompt,provider:current.provider,model:draft.model});
      configuration={state:'installed',agentId:selected.agentId};connection={rpc,node:current.node,installationId:owner.installationId};
     }catch(error){configuration={state:'error'};throw error;}
    },async close(){closed=true;connection=undefined;await hostServices?.close();hostServices=undefined;},

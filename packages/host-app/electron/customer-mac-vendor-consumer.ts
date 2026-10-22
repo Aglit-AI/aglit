@@ -51,8 +51,6 @@ export class CustomerMacVendorConsumer {
   private cancelling = false;
   private closed = false;
   private consoleOpening = false;
-  private memorySample?: { at: number; compressed: number; swapped: number };
-  private memoryChurnSince?: number;
   private cpuChange?: Promise<VendorRecord>;
   private console?: Awaited<ReturnType<typeof openCustomerVendorConsole>>;
   constructor(private readonly deps: CustomerMacVendorDependencies) {
@@ -349,59 +347,19 @@ socket.once('error',error=>{if(error.code!=='ECONNREFUSED'){done(2);return}try{i
     await this.command(process.execPath,['-e',source],record,{timeout:5000,maximum:4096,socketRecovery:true});
     await this.scope(record);await this.configuration(record);
   }
-  private async availableMemory() {
-    const output = (await this.command('/usr/bin/memory_pressure', ['-Q'])).stdout.toString('utf8');
-    const values = [...output.matchAll(/^System-wide memory free percentage: (\d+)%$/gm)];
-    if (values.length !== 1 || Number(values[0][1]) > 100) throw Error('Unable to check mini computer memory use');
-    const statistics = (await this.command('/usr/bin/vm_stat', [])).stdout.toString('utf8');
-    const pageSize = /^Mach Virtual Memory Statistics: \(page size of (\d+) bytes\)/m.exec(statistics);
-    const compressed = /^Compressions:\s+(\d+)\./m.exec(statistics);
-    const swapins = /^Swapins:\s+(\d+)\./m.exec(statistics);
-    const swapouts = /^Swapouts:\s+(\d+)\./m.exec(statistics);
-    if (!pageSize || !compressed || !swapins || !swapouts) throw Error('Unable to check mini computer memory compression');
-    const size = Number(pageSize[1]), previous = this.memorySample;
-    const sample = { at: performance.now(), compressed: Number(compressed[1]) * size,
-      swapped: (Number(swapins[1]) + Number(swapouts[1])) * size };
-    this.memorySample = sample;
-    const seconds = previous ? (sample.at - previous.at) / 1000 : 0;
-    // Free percentage alone admitted this VM during >1 GB/s compression and
-    // heavy swapping. Measure current churn; old swap occupancy is not pressure.
-    const compressing = previous && seconds >= 1 && seconds <= 30 ? (sample.compressed - previous.compressed) / seconds : 0;
-    const swapping = previous && seconds >= 1 && seconds <= 30 ? (sample.swapped - previous.swapped) / seconds : 0;
-    const churning = compressing > 256 * 1024 ** 2 && swapping > 8 * 1024 ** 2;
-    this.memoryChurnSince = churning ? this.memoryChurnSince ?? sample.at : undefined;
-    const churnMilliseconds = this.memoryChurnSince === undefined ? 0 : sample.at - this.memoryChurnSince;
-    // Boot can briefly page in an existing guest's working set. Low headroom
-    // still fails immediately; rate-based stopping requires sustained churn.
-    const available = os.totalmem() * Number(values[0][1]) / 100;
-    if (churnMilliseconds >= 30000 || available < this.memoryReserve()) {
-      console.warn(JSON.stringify({kind:'aglit-customer-memory-pressure-v1',
-        reason:churnMilliseconds >= 30000 ? 'sustained-churn' : 'low-headroom',
-        availableBytes:available,reserveBytes:this.memoryReserve(),
-        compressionBytesPerSecond:Math.round(compressing),swapBytesPerSecond:Math.round(swapping),churnMilliseconds}));
-    }
-    return churnMilliseconds >= 30000 ? 0 : available;
-  }
-  private memoryReserve() {
-    return Math.max(2 * 1024 ** 3, Math.min(4 * 1024 ** 3, os.totalmem() * 0.125));
-  }
-  async hasMemoryHeadroom() {
-    return await this.availableMemory() >= this.memoryReserve();
-  }
-  hasOwnedVmProcess() { return this.launches.size > 0 || this.pendingLaunches.size > 0; }
-  private async assertMemoryCapacity(record: VendorRecord) {
-    const requested = (await this.configuration(record)).value.memorySize as number;
-    if (!Number.isSafeInteger(requested) || requested < 1) throw Error('Invalid mini computer memory allocation');
-    const available = await this.availableMemory(), reserve = this.memoryReserve();
-    if (available < requested + reserve) {
-      console.warn(JSON.stringify({kind:'aglit-customer-memory-admission-v1',requestedBytes:requested,reserveBytes:reserve,availableBytes:available}));
-      throw Error('Not enough memory to start this mini computer. Shut down or reduce another mini computer first.');
-    }
+  private async startupStopped(record: VendorRecord): Promise<never> {
     await this.scope(record);
+    let diagnostics: Buffer | undefined;
+    try {
+      diagnostics = await this.bytes(path.join(this.directory(record), 'vm.stderr'), 1048576, false);
+      if (diagnostics.includes('The number of VMs exceeds the system limit'))
+        throw Error('macOS cannot start another mini computer while its virtual machine limit is reached. Shut down another mini computer, then retry.');
+    } finally { diagnostics?.fill(0); }
+    throw Error('The mini computer stopped during startup; retry its preserved setup');
   }
   private async launch(record: VendorRecord) {
     if (await this.runningPid(record)) return;
-    await this.assertMemoryCapacity(record);
+    await this.scope(record);
     this.launches.delete(record.restoreId);
     const metadata = JSON.parse((await this.command(record.tart,['list','--source','local','--format','json'],record)).stdout.toString('utf8'));
     const rows = metadata.filter((x: {Name?: unknown}) => x.Name === record.vmId);
@@ -417,7 +375,7 @@ socket.once('error',error=>{if(error.code!=='ECONNREFUSED'){done(2);return}try{i
       await this.scope(record); if (await this.runningPid(record,true)) return;
       await new Promise(resolve=>setTimeout(resolve,500));
     }
-    throw Error('The mini computer could not start');
+    await this.startupStopped(record);
   }
   private async exec(record: VendorRecord, args: string[], input?: Buffer, timeout: number | null = null) {
     await this.scope(record);
@@ -435,7 +393,9 @@ socket.once('error',error=>{if(error.code!=='ECONNREFUSED'){done(2);return}try{i
     let record=await this.current();
     const resume=Boolean(record&&['interrupted','bootstrapping'].includes(record.state)&&record.configurationSha256&&record.plistSha256&&!record.bootstrapReceipt&&!record.identitySha256&&!record.knownHostsSha256);
     if(record&&!resume){
-      if(record.state!=='interrupted'||record.configurationSha256||record.bootstrapReceipt||record.identitySha256||record.knownHostsSha256||record.plistSha256||record.bootstrapStarted)
+      // Cancellation revokes scope before the failure handler can persist
+      // "interrupted". Resume that original download only while no VM exists.
+      if(!['interrupted','downloading'].includes(record.state)||record.configurationSha256||record.bootstrapReceipt||record.identitySha256||record.knownHostsSha256||record.plistSha256||record.bootstrapStarted)
         throw Error('Your existing mini computer is preserved; continue its original setup');
       try{await fs.promises.lstat(this.vmDirectory(record));throw Error('Your existing mini computer is preserved; continue its original setup');}
       catch(error){if((error as NodeJS.ErrnoException).code!=='ENOENT')throw error;}
@@ -554,10 +514,10 @@ socket.once('error',error=>{if(error.code!=='ECONNREFUSED'){done(2);return}try{i
       // connection retry budget rather than repeatedly killing short probes.
       while(!this.signal.aborted){
         try{
-          identity=(await this.exec(record,['/usr/sbin/ioreg','-rd1','-c','IOPlatformExpertDevice'],undefined,null)).toString('utf8');
+          identity=(await this.exec(record,['/usr/sbin/ioreg','-rd1','-c','IOPlatformExpertDevice'],undefined,15000)).toString('utf8');
           if(/"IOPlatformSerialNumber"\s*=\s*"([A-Za-z0-9]{8,32})"/.test(identity))break;
         }catch{if(this.signal.aborted)throw Error('Setup cancelled');}
-        if(!await this.runningPid(record))throw Error('The mini computer stopped during startup; retry its preserved setup');
+        if(!await this.runningPid(record))await this.startupStopped(record);
         await new Promise(resolve=>setTimeout(resolve,1000));
       }
       const serial=/"IOPlatformSerialNumber"\s*=\s*"([A-Za-z0-9]{8,32})"/.exec(identity)?.[1];
@@ -593,7 +553,7 @@ socket.once('error',error=>{if(error.code!=='ECONNREFUSED'){done(2);return}try{i
       record.bootstrapReceipt=receipt;record.identitySha256=vendorDigest(await this.bytes(path.join(this.directory(record),'identity'),16384));
       record.knownHostsSha256=vendorDigest(await this.bytes(path.join(this.directory(record),'known_hosts'),16384));
       record.state='enrolled';await this.save(record);await this.assertLive(record,owner);
-      this.deps.progress({vmId,phase:'Your mini computer is ready for Codex setup'});return{vmId,restoreId};
+      this.deps.progress({vmId,phase:'Your mini computer is ready for AI setup'});return{vmId,restoreId};
   }
   options(record: VendorRecord): LocalMacGuestOptions {
     return{vmId:record.vmId,sshUser:'admin',sshIdentityFile:path.join(this.directory(record),'identity'),sshKnownHostsFile:path.join(this.directory(record),'known_hosts'),guestApiPort:49117};

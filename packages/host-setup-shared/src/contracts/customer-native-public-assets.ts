@@ -9,6 +9,7 @@ export const customerMacCodexRelease = {
  host: 'c9f0e286e04890d6c0fed4a0e5623e4f37b9cba8e774c39963d0d49c20f8bcf8',
  installManifest: 'f46dba950bc8f0fe6502d49914370e37b359829a0933343050a2da7d22e03fab',
  browserClient: '21de226fd4b51f20100a8aa86df0c383c2befc3031f818faabd54d2458fc8965',
+ browserService: '4cc91e314d2fcb9ed954436be8467f1ddc9b73a69f5d7001e83ccd283625188d',
 } as const;
 
 /** Fixed public-resource program, executed only after enrolled guest/vendor admission.
@@ -70,7 +71,8 @@ function prepareCustomerNativePublicAssets(input) {
  for(const file of [node,repl,entry,cli])inspect(file,false,false);inspect(sky,!windows,false);
  if(digest(bytes(path.join(modules,'@oai/browser-desktop/scripts/browser-service.mjs')))!==reviewed.browser)fail();
  const hostRelative=windows?'extension-host/windows/x64/extension-host.exe':'extension-host/macos/arm64/ChatGPT for Chrome';
- const expected={'scripts/installManifest.mjs':reviewed.installManifest||'ad99f90b9a50203fe656413546f2050982ab88215b0227ebe53120f1d99d03b6','scripts/browser-client.mjs':reviewed.browserClient||'ce253a7fdaaac7f1845283be71a57510feda7422e7e7b2194a72eb2b2ba1522e',[hostRelative]:reviewed.host};
+ const expected={'scripts/installManifest.mjs':reviewed.installManifest||'ad99f90b9a50203fe656413546f2050982ab88215b0227ebe53120f1d99d03b6','scripts/browser-client.mjs':reviewed.browserClient||'ce253a7fdaaac7f1845283be71a57510feda7422e7e7b2194a72eb2b2ba1522e',[hostRelative]:reviewed.host,
+  ...(reviewed.browserService?{'scripts/browser-service.mjs':reviewed.browserService}:{})};
  for(const [relative,hash] of Object.entries(expected))if(digest(bytes(path.join(chrome,relative)))!==hash)fail();
  if(!windows)run('/usr/bin/codesign',['--verify','--strict','-R','=identifier "extension-host" and anchor apple generic and certificate leaf[subject.OU] = "2DC432GLL2"',path.join(chrome,hostRelative)]);
  // Inventory only the admitted signed public plugin subtree, never the provider home.
@@ -135,6 +137,62 @@ function prepareCustomerNativePublicAssets(input) {
     }finally{if(fs.existsSync(staged))fs.unlinkSync(staged);}
    }
   }else write(manifestPath,target,false);
+ }
+ // The reviewed 62342 Mac native host uses the official v2 discovery registry,
+ // not the legacy sibling config alone. Other admitted versions retain their
+ // reviewed contract; in particular no Windows v2 path is inferred here.
+ if(!windows&&native.version===currentMacRelease.version){
+  // Official app .vite/build/src-CsH31EEu.js, SHA-256
+  // 6a266611954c6f0c72aca09bb13c0c793959a69e8d6330778a7cdef21835a1db:
+  // xU/FU/TU/BU/zU write these fields, locations and null-delimited IDs.
+  const nativeHostName=manifest.name,extensionIds=manifest.allowed_origins.map(origin=>origin.slice('chrome-extension://'.length,-1));
+  const paths={browserClientPath:hostConfig.browserClientPath,browserServicePath:path.join(hostRoot,'scripts/browser-service.mjs'),
+   codexCliPath:cli,codexHome:root,extensionHostPath:host,nodePath:node,nodeModuleDirs:[modules],nodeReplPath:repl,resourcesPath:resources};
+  for(const [key,value]of Object.entries(paths)){if(key==='nodeModuleDirs'){if(value.length!==1)fail();inspect(value[0],true,false);}
+   else{if(typeof value!=='string'||!path.isAbsolute(value))fail();inspect(value,key==='codexHome'||key==='resourcesPath',key==='codexHome'||value.startsWith(hostRoot+path.sep));}}
+  const identity=values=>{const hash=crypto.createHash('sha256');for(const value of values){hash.update(value);hash.update('\0');}return hash.digest('hex').slice(0,32);};
+  const resource={schemaVersion:2,appServerProtocolVersion:2,appVersion:reviewed.plugin,channel:'prod',cliVersion:reviewed.plugin,
+   entryId:'codex-runtime-'+identity([nativeHostName,...extensionIds,'prod',reviewed.plugin,host,cli,root,resources]),
+   extensionBuildChannels:['prod'],extensionIds,installId:'codex-install-'+identity([nativeHostName,resources,root]),nativeHostNames:[nativeHostName],
+   nativeHostProtocolVersion:2,nativeHostVersion:reviewed.plugin,paths,proxyHost:'127.0.0.1',proxyPort:0,updatedAt:new Date().toISOString()};
+  // Presence is optional in the vendor schema. A headless installer must not
+  // fabricate a running Codex GUI PID or claim native browser readiness.
+  let global=home;for(const segment of ['Library','Application Support','OpenAI','Codex']){
+   const parent=inspect(global,true,false);if(parent.uid!==uid||(parent.mode&0o022))fail();
+   global=path.join(global,segment);if(!fs.existsSync(global))fs.mkdirSync(global,{mode:0o700});
+   const st=inspect(global,true,false);if(st.uid!==uid||(st.mode&0o022))fail();}
+  const canonical=value=>JSON.stringify(value,(_,item)=>item&&!Array.isArray(item)&&typeof item==='object'?Object.fromEntries(Object.entries(item).sort(([a],[b])=>a.localeCompare(b))):item);
+  const substantive=value=>{const {presence,updatedAt,...rest}=value;return canonical(rest);};
+  const registries=[global,root].map(parent=>{
+   const file=path.join(parent,'chrome-native-hosts-v2.json');let before,info,entries=[];
+   if(fs.existsSync(file)){
+    info=inspect(file,false,false);if(info.uid!==uid||(info.mode&0o022)||info.size>1024*1024)fail();before=bytes(file);
+    const parsed=JSON.parse(before.toString('utf8'));
+    if(!parsed||Object.keys(parsed).sort().join(',')!=='entries,schemaVersion'||parsed.schemaVersion!==2||!Array.isArray(parsed.entries)||parsed.entries.length>128)fail();
+    entries=parsed.entries;if(entries.some(entry=>!entry||typeof entry!=='object'||Array.isArray(entry)))fail();
+   }
+   const matches=entries.filter(entry=>entry.entryId===resource.entryId);
+   if(matches.length>1||(matches.length===1&&substantive(matches[0])!==substantive(resource)))fail();
+   if(matches.length){const entry=matches[0];if(typeof entry.updatedAt!=='string'||!entry.updatedAt.trim())fail();
+    if(entry.presence!==undefined){const presence=entry.presence;
+     if(!presence||typeof presence!=='object'||Array.isArray(presence)||Object.keys(presence).sort().join(',')!=='lastSeenAt,pid,startedAt'||
+       !Number.isSafeInteger(presence.pid)||presence.pid<=0||['lastSeenAt','startedAt'].some(key=>typeof presence[key]!=='string'||!presence[key].trim()))fail();}}
+   else if(entries.length>=128)fail();
+   // Preserve every other installation's entry byte-for-value. Never retire a
+   // running vendor app or select a browser merely because its ID is present.
+   const value=matches.length?before:Buffer.from(JSON.stringify({schemaVersion:2,entries:[...entries,resource]},null,2)+'\n');
+   if(value.length>1024*1024)fail();return{file,before,info,value};
+  });
+  for(const item of registries){
+   if(item.before?.equals(item.value))continue;
+   const temporary=item.file+'.aglit-'+crypto.randomUUID();
+   try{write(temporary,item.value,false);
+    if(item.before){const current=inspect(item.file,false,false);if(current.ino!==item.info.ino||current.dev!==item.info.dev||current.uid!==uid||(current.mode&0o022)||current.mtimeMs!==item.info.mtimeMs||current.ctimeMs!==item.info.ctimeMs||!bytes(item.file).equals(item.before))fail();
+     fs.renameSync(temporary,item.file);
+    }else{fs.linkSync(temporary,item.file);fs.unlinkSync(temporary);}
+    const current=inspect(item.file,false,false);if(current.uid!==uid||(current.mode&0o022)||!bytes(item.file).equals(item.value))fail();
+   }finally{if(fs.existsSync(temporary))fs.unlinkSync(temporary);}
+  }
  }
  protectWindows(Array.from(privatePaths).filter(file=>fs.existsSync(file)));verifyVendor();
  for(const [relative,hash] of Object.entries(expected))if(digest(bytes(path.join(hostRoot,relative)))!==hash)fail();

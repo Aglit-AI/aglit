@@ -545,4 +545,16 @@ if (process.platform === 'darwin' && process.arch === 'arm64' && process.env.AGL
   };
 }
 
+if (process.platform === 'darwin' && process.env.AGLIT_GITHUB_RELEASE === '1' && process.env.AGLIT_GITHUB_RELEASE_PACKAGE === 'desktop-app') {
+  const oauth = require('./scripts/utils/customer-oauth-proxy-resources.cjs').admitOAuthProxyResources(process.env.AGLIT_CUSTOMER_OAUTH_PROXY_DIRECTORY);
+  process.once('exit', oauth.close);
+  config.extraResources = [...(config.extraResources || []), ...oauth.extraResources];
+  const hook = value => typeof value === 'function' ? value : require(path.resolve(__dirname, value));
+  const before = hook(config.beforePack), after = hook(config.afterPack), signed = hook(config.afterSign);
+  const resources = context => path.join(context.appOutDir, context.packager.appInfo.productFilename + '.app', 'Contents/Resources');
+  config.beforePack = async context => { oauth.verifyInputs(); await before(context); oauth.verifyInputs(); };
+  config.afterPack = async context => { oauth.verifyInputs(); await after(context); oauth.verifyCopied(resources(context)); };
+  config.afterSign = async context => { oauth.verifyCopied(resources(context), true); await signed(context); oauth.verifyCopied(resources(context), true); };
+}
+
 module.exports = config;

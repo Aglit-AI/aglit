@@ -107,6 +107,10 @@ async function produce({producer,job,source,workspace,run,authorize,log,allowUns
   await run(process.execPath,['scripts/deploy/with-heavy-deploy-lease.js','--label','pipeline-host-'+job.id,'--wait-ms','7200000','--',process.execPath,'scripts/dev/low-resource-run.js','--',process.execPath,...args],{cwd:source,env});
  };
  await queued(['packages/host-app/scripts/build.cjs',controller]);
+ if(producer.platform==='mac'&&!managed){
+  env.AGLIT_CUSTOMER_OAUTH_PROXY_DIRECTORY=path.join(workspace.root,'oauth-proxy');
+  await queued(['scripts/dev/stage-oauth-proxy.mjs',env.AGLIT_CUSTOMER_OAUTH_PROXY_DIRECTORY]);
+ }
  const compiledAt=Date.now();await admitInputs(producer,{scope:inputScope});
  const own=createRequire(path.join(source,'packages/host-app/package.json'));
  const builder=own.resolve('electron-builder/cli.js');

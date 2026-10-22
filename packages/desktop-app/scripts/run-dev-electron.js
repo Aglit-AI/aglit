@@ -1,5 +1,5 @@
 const { spawnSync } = require('child_process');
-const { randomUUID } = require('crypto');
+const { randomUUID, createHash } = require('crypto');
 const path = require('path');
 const fs = require('fs');
 const dotenv = require('dotenv');
@@ -94,6 +94,33 @@ const ensureBundledNodeRuntime = () => {
   }
 };
 
+const ensureDevelopmentOAuthProxy = resourcesPath => {
+  const source = env.AGLIT_DEV_OAUTH_PROXY_DIRECTORY;
+  if (!source) return;
+  if (env.NODE_ENV !== 'development' || process.platform !== 'darwin' || process.arch !== 'arm64' ||
+      !path.isAbsolute(source) || fs.realpathSync(source) !== source) throw new Error('Native development OAuth resources required');
+  const { oauthProxyLibraryRelease, checkOAuthProxyExecutable } = require('../../host-setup-shared/src/contracts/oauth-proxy-release.cjs');
+  const directory = value => { const stat = fs.lstatSync(value);
+    if (!stat.isDirectory() || stat.isSymbolicLink() || stat.uid !== process.getuid() || (stat.mode & 18) || fs.realpathSync(value) !== value) throw new Error('Owned OAuth resource directory required'); };
+  const read = file => { const descriptor = fs.openSync(file, fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW);
+    try { const before = fs.fstatSync(descriptor); if (!before.isFile() || before.nlink !== 1 || before.uid !== process.getuid() || (before.mode & 18) || before.size < 1 || before.size > 268435456 || fs.realpathSync(file) !== file) throw new Error('Owned OAuth resource file required');
+      const bytes = fs.readFileSync(descriptor), after = fs.fstatSync(descriptor), named = fs.lstatSync(file);
+      if (['dev','ino','size','mtimeMs','ctimeMs','mode'].some(key => before[key] !== after[key] || after[key] !== named[key])) throw new Error('OAuth resource changed');
+      return bytes;
+    } finally { fs.closeSync(descriptor); } };
+  directory(source); directory(resourcesPath);
+  const target = path.join(resourcesPath, 'cli-proxy-api');
+  if (!fs.existsSync(target)) fs.mkdirSync(target, { mode: 448 }); directory(target);
+  for (const name of ['cli-proxy-api', 'LICENSE']) {
+    const bytes = read(path.join(source, name));
+    if (name === 'cli-proxy-api' ? checkOAuthProxyExecutable(bytes, 'darwin-arm64') !== 'vendor' :
+      createHash('sha256').update(bytes).digest('hex') !== oauthProxyLibraryRelease.licenseSha256) throw new Error('Pinned development OAuth resource required');
+    const file = path.join(target, name);
+    if (fs.existsSync(file)) { if (!read(file).equals(bytes)) throw new Error('Existing development OAuth resource preserved'); }
+    else fs.writeFileSync(file, bytes, { flag: 'wx', mode: name === 'LICENSE' ? 420 : 493 });
+  }
+};
+
 if (typeof env.AGLIT_DISABLE_GOOGLE_ANALYTICS === 'undefined') {
   env.AGLIT_DISABLE_GOOGLE_ANALYTICS = '1';
 }
@@ -121,6 +148,7 @@ if (process.platform === 'darwin') {
       env.ELECTRON_OVERRIDE_DIST_PATH = distPath;
       const resourcesPath = path.join(distPath, `${appName}.app`, 'Contents', 'Resources');
       const runtimeRoot = path.join(resourcesPath, 'app.asar.unpacked');
+      ensureDevelopmentOAuthProxy(resourcesPath);
       env.AGLIT_AI_PATH = resourcesPath;
       env.AGLIT_RUNTIME_ROOT = runtimeRoot;
       console.log(`Using dev bundle resources root: ${resourcesPath}`);
@@ -129,7 +157,7 @@ if (process.platform === 'darwin') {
       }
     }
   } catch (error) {
-    if (error.code === 'AGLIT_DEV_DIST_IN_USE') throw error;
+    if (error.code === 'AGLIT_DEV_DIST_IN_USE' || env.AGLIT_DEV_OAUTH_PROXY_DIRECTORY) throw error;
     console.warn(
       '⚠️ Failed to prepare custom Electron dev bundle; continuing with default.',
       error

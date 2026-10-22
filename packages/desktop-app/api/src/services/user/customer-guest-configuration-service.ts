@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { PROVIDER_MODELS } from '@aglit-ai/types';
+import { readCustomerModelCatalog } from '../provider/customer-model-catalog';
 import type { FileStorageManager } from '../core/file-storage-manager';
 import { OAuthStorageHelper, type UnifiedOAuthStorage } from '../core/oauth-storage-schema';
 import { readCustomerHostOwner } from './customer-host-owner';
@@ -46,7 +47,7 @@ export class CustomerGuestConfigurationService {
       ? { local_installation_id: owner.principal.installationId, grantId }
       : { ownerId: owner.principal.ownerId, ownerEmail: owner.principal.ownerEmail, grantId };
   }
-  async configure(input: { grantId: string; employeeName: string; systemPrompt: string; provider: 'codex' | 'grok' | 'gemini' | 'claude'; model: string }) {
+  async configure(input: { grantId: string; employeeName: string; systemPrompt: string; provider: 'codex' | 'grok' | 'gemini' | 'claude' | 'muse' | 'antigravity'; model: string }) {
     const grant = this.grants.get(input.grantId);
     this.grants.delete(input.grantId); // One use, including all failed attempts.
     if (!grant || grant.expiresAt <= Date.now()) throw new LocalHostTargetError(403, 'guest_configuration_grant_unavailable');
@@ -59,7 +60,12 @@ export class CustomerGuestConfigurationService {
           throw new LocalHostTargetError(403, 'guest_configuration_owner_changed');
       };
       await live();
-      if (!['codex', 'grok', 'gemini', 'claude'].includes(input.provider) || !PROVIDER_MODELS[input.provider].some(model => model.id === input.model))
+      const catalog = await readCustomerModelCatalog();
+      const allowed = catalog ? catalog.models.some(model => model.provider === input.provider && model.id === input.model) :
+        (input.provider === 'codex' || input.provider === 'grok' || input.provider === 'gemini' || input.provider === 'claude') &&
+          PROVIDER_MODELS[input.provider].some(model => model.id === input.model);
+      await live();
+      if (!allowed)
         throw new LocalHostTargetError(400, 'invalid_guest_configuration');
       let agentId: string;
       if (grant.owner.kind === 'local-os') {
@@ -102,7 +108,7 @@ export class CustomerGuestConfigurationService {
         await currentRootReceipt();
         const preserved = await this.agents.getAgent(ROOT_AGENT_ID);
         await live();
-        const harness = (provider: unknown) => provider === 'grok' || provider === 'gemini' ? 'codex' : provider;
+        const harness = (provider: unknown) => ['grok', 'gemini', 'muse', 'antigravity'].includes(provider as string) ? 'codex' : provider;
         if (!preserved || input.employeeName !== preserved.name || input.systemPrompt !== '' ||
             harness(preserved.providerSettings?.chatProvider) !== harness(input.provider) ||
             preserved.providerSettings?.chatModel !== input.model)
@@ -115,8 +121,13 @@ export class CustomerGuestConfigurationService {
       }
       const existing = await this.agents.getAgent(agentId, { skipProviderHydration: true });
       await live();
+      // Reconnecting the Host must preserve a model chosen in agent settings.
+      // Retain it only while the same account's fresh catalog still admits it.
+      const selectedModel = existing?.providerSettings?.chatProvider === 'codex' && catalog?.models.some(model =>
+        model.provider === input.provider && model.id === existing.providerSettings?.chatModel)
+        ? existing.providerSettings.chatModel : input.model;
       const configuration = { name: input.employeeName, systemPrompt: input.systemPrompt,
-        providerSettings: { chatProvider: input.provider === 'grok' || input.provider === 'gemini' ? 'codex' : input.provider, chatModel: input.model },
+        providerSettings: { chatProvider: input.provider === 'claude' && !catalog ? 'claude' : 'codex', chatModel: selectedModel },
         remoteMcpEnabled: false, remotePublicChatEnabled: false, enableAutopilotByDefault: false };
       // The code-owned root is an inherited template, not another customer employee.
       const naming = { ignoreCodeManagedRootName: true };

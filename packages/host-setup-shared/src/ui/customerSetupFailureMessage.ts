@@ -14,5 +14,7 @@ export function customerSetupFailureMessage(failure: unknown): string {
     return 'Couldn’t check available memory. Try again after other mini computers finish starting.';
   const codex = 'Install the official Codex app in Applications before signing in';
   if (matches(codex)) return codex;
+  if (matches('Provider sign-in did not complete'))
+    return 'Sign-in didn’t finish. Complete your provider login, then try connecting again.';
   return 'Setup couldn’t finish. Try again.';
 }
