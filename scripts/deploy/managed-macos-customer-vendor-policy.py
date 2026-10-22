@@ -67,7 +67,7 @@ def valid_policy_layout(controls):
             for value in row.values()) for row in controls))
 
 
-def inspect_standard_policy_controls(core):
+def inspect_standard_policy_controls(core, policy_ready):
     """Read only public policy control metadata; never dump account/sidebar data."""
     global PHASE
     PHASE = 'ax-trust'
@@ -92,6 +92,15 @@ def inspect_standard_policy_controls(core):
         time.sleep(0.2)
     if pid is None:
         raise RuntimeError('Customer policy Settings unavailable')
+    def verify_ui_process(owner_pid, executable):
+        process = ctypes.CDLL('/usr/lib/libproc.dylib')
+        process.proc_pidpath.argtypes = [ctypes.c_int32, ctypes.c_void_p, ctypes.c_uint32]
+        process.proc_pidpath.restype = ctypes.c_int32
+        image = ctypes.create_string_buffer(4096)
+        if (process.proc_pidpath(owner_pid, image, len(image)) <= 0 or
+                os.fsdecode(image.value) != executable):
+            raise RuntimeError('Original Apple Settings process required')
+    verify_ui_process(pid, app + '/Contents/MacOS/System Settings')
     PHASE = 'ax-layout'
     ax.AXUIElementCreateApplication.argtypes = [ctypes.c_int32]
     ax.AXUIElementCreateApplication.restype = ctypes.c_void_p
@@ -175,7 +184,7 @@ def inspect_standard_policy_controls(core):
         finally:
             core.CFRelease(name)
 
-    def menu_choice(control):
+    def menu_choice(control, wanted):
         pending = [(core.CFRetain(control), 0)]
         found = []
         try:
@@ -183,7 +192,7 @@ def inspect_standard_policy_controls(core):
                 element, depth = pending.pop(0)
                 try:
                     if text(element, 'AXRole') == 'AXMenuItem' and any(
-                            normalized(text(element, field)) in desired for field in ('AXTitle', 'AXDescription', 'AXValue')):
+                            normalized(text(element, field)) in wanted for field in ('AXTitle', 'AXDescription', 'AXValue')):
                         found.append(core.CFRetain(element))
                     children = copy(element, 'AXChildren') if depth < 7 else None
                     if children:
@@ -204,17 +213,77 @@ def inspect_standard_policy_controls(core):
             for element in found:
                 core.CFRelease(element)
 
-    def choose_identified_developers(record):
+    def authentication_controls():
+        # Only the already-verified Settings process and Apple's exact signed
+        # SecurityAgent may own an authentication sheet for this operation.
+        owners = [pid]
+        result = subprocess.run(['/usr/bin/pgrep', '-u', '501', '-x', 'SecurityAgent'], capture_output=True, text=True)
+        if result.returncode == 0 and len(result.stdout.split()) == 1:
+            agent = '/System/Library/CoreServices/SecurityAgent.app'
+            subprocess.run(['/usr/bin/codesign', '--verify', '--strict', '-R',
+                            '=identifier "com.apple.SecurityAgent" and anchor apple', agent], capture_output=True, check=True)
+            agent_pid = int(result.stdout.strip())
+            verify_ui_process(agent_pid, agent + '/Contents/MacOS/SecurityAgent')
+            owners.append(agent_pid)
+        output, secure = [], False
+        for owner_pid in owners:
+            target = ax.AXUIElementCreateApplication(owner_pid)
+            pending = []
+            try:
+                windows = copy(target, 'AXWindows')
+                if windows:
+                    try:
+                        if core.CFGetTypeID(windows) == core.CFArrayGetTypeID():
+                            for index in range(min(core.CFArrayGetCount(windows), 4)):
+                                pending.append((core.CFRetain(core.CFArrayGetValueAtIndex(windows, index)), 0))
+                    finally:
+                        core.CFRelease(windows)
+                inspected = 0
+                while pending and inspected < 120:
+                    element, depth = pending.pop(0)
+                    inspected += 1
+                    try:
+                        role = text(element, 'AXRole')
+                        if role == 'AXSecureTextField':
+                            secure = True
+                            row = {'role': role, 'label': 'System Settings' if owner_pid == pid else 'SecurityAgent', 'value': ''}
+                            if row not in output:
+                                output.insert(0, row)
+                            continue  # Never read password or account fields.
+                        if role == 'AXButton':
+                            title = text(element, 'AXTitle')
+                            if title in ('OK', 'Cancel', 'Unlock', 'Allow', 'Use Password', 'Enter Password'):
+                                row = {'role': role, 'label': title, 'value': ''}
+                                if row not in output:
+                                    output.append(row)
+                        children = copy(element, 'AXChildren') if depth < 10 else None
+                        if children:
+                            try:
+                                if core.CFGetTypeID(children) == core.CFArrayGetTypeID():
+                                    for index in range(min(core.CFArrayGetCount(children), 40)):
+                                        pending.append((core.CFRetain(core.CFArrayGetValueAtIndex(children, index)), depth + 1))
+                            finally:
+                                core.CFRelease(children)
+                    finally:
+                        core.CFRelease(element)
+            finally:
+                for element, _ in pending:
+                    core.CFRelease(element)
+                if target:
+                    core.CFRelease(target)
+        return output[:8] if secure else []
+
+    def choose_policy(record, wanted):
         global PHASE
         PHASE = 'ax-select'
-        if any(normalized(record[field]) in desired for field in ('title', 'description', 'value')):
-            return True
-        option = menu_choice(record['element'])
+        # A displayed value is not a write receipt. Always invoke the exact
+        # desired menu item once, including when it is already displayed.
+        option = menu_choice(record['element'], wanted)
         if option is None:
             actions = action_names(record['element'])
             perform(record['element'], 'AXShowMenu' if 'AXShowMenu' in actions else 'AXPress')
             for _ in range(10):
-                option = menu_choice(record['element'])
+                option = menu_choice(record['element'], wanted)
                 if option:
                     break
                 time.sleep(0.1)
@@ -225,7 +294,42 @@ def inspect_standard_policy_controls(core):
             perform(option, 'AXPress')
         finally:
             core.CFRelease(option)
-        return True
+
+    def settled_policy():
+        for _ in range(8):
+            if policy_ready():
+                return True, []
+            authentication = authentication_controls()
+            if authentication:
+                return False, authentication
+            time.sleep(0.15)
+        return False, []
+
+    def choose_identified_developers(record):
+        authentication = authentication_controls()
+        if authentication:
+            return authentication
+        choose_policy(record, desired)
+        ready, authentication = settled_policy()
+        if ready or authentication:
+            return authentication
+        if not any(normalized(text(record['element'], field)) in desired
+                   for field in ('AXTitle', 'AXDescription', 'AXValue')):
+            raise RuntimeError('Native policy selector did not settle')
+        # Reconcile this measured vendor inconsistency through one stricter
+        # standard choice, then the desired one. Never select Anywhere or
+        # disable assessment; do not repeat this semantic transition.
+        choose_policy(record, {'app store'})
+        time.sleep(0.2)
+        authentication = authentication_controls()
+        if authentication:
+            return authentication
+        if not any(normalized(text(record['element'], field)) == 'app store'
+                   for field in ('AXTitle', 'AXDescription', 'AXValue')):
+            raise RuntimeError('Stricter native policy selection not observed')
+        choose_policy(record, desired)
+        _, authentication = settled_policy()
+        return authentication
 
     phrases = ('allow apps', 'allow applications', 'app store', 'identified developer', 'known developer', 'privacy & security')
     controls, needs_auth, queue, held = [], False, [], []
@@ -317,7 +421,11 @@ def inspect_standard_policy_controls(core):
             candidates = [record for record in candidates if not any(
                 other['path'].startswith(record['path'] + '/') for other in candidates if other is not record)]
             if pane_ready and len(candidates) == 1:
-                selected = choose_identified_developers(candidates[0])
+                authentication = choose_identified_developers(candidates[0])
+                selected = True
+                if authentication:
+                    controls, needs_auth = authentication, True
+                    break
                 time.sleep(0.3)
                 continue  # Inspect actual authentication state after the action.
             # Associated rows may use AXMenuButton/AXComboBox or other native
@@ -403,7 +511,7 @@ def restore_identified_developers(expected):
         try:
             with permissions.customer_vendor_policy_accessibility(lambda: customer_owner(expected), mark_phase) as lifecycle:
                 PHASE = 'ax-layout'
-                POLICY_LAYOUT, needs_auth, pane_ready, selected = inspect_standard_policy_controls(core)
+                POLICY_LAYOUT, needs_auth, pane_ready, selected = inspect_standard_policy_controls(core, lambda: all(control(name, True) for name in ('ui-status', 'ui-get-devid', 'ui-get-notarized')))
                 PHASE = 'ax-needs-auth' if needs_auth else 'ax-layout' if pane_ready else 'ax-pane-pending'
         finally:
             if lifecycle is not None and not lifecycle['restored']:
