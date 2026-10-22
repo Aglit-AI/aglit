@@ -1,5 +1,5 @@
 import {customerWindowsPrivateFilePrelude} from './customer-windows-private-file';
-import {customerWindowsDevelopmentCopyIdentity,customerWindowsDevelopmentSoftwareRefresh,customerWindowsDevelopmentStartupObservation} from './customer-windows-development-software';
+import {customerWindowsDevelopmentCopyIdentity,customerWindowsDevelopmentSoftwareRefresh,customerWindowsDevelopmentStartupObservation,customerWindowsDevelopmentVendorObservation} from './customer-windows-development-software';
 import {parseCustomerWindowsDevelopmentGuestBaseline,type CustomerWindowsDevelopmentGuestBaseline} from '../../host-setup-shared/src/contracts/customer-windows-guest-baseline-contract';
 import { windowsRecordStorage, type CustomerWindowsStorage } from './customer-windows-record-storage';
 import {parseCustomerWindowsPublicReleaseToolsProof,type CustomerPublicReleaseCheck} from '../../host-setup-shared/src/contracts/customer-public-release-check';
@@ -435,12 +435,26 @@ if(Test-Path -LiteralPath $log){[AglitPrivateGuestFile]::Verify($log,$sid,$false
   }
   return {baseline:installedCustomerWindowsGuestBaseline(),archivePath:customerWindowsGuestArchivePath()};
  }
+ async recordDevelopmentVendorObservation(signal:AbortSignal):Promise<void>{
+  if(!this.deps.developmentApplication||process.env.NODE_ENV!=='development')throw Error('Original development runtime required');
+  const v=await this.load();if(!v?.enrollment)throw Error('Original enrolled guest required');
+  const output=await this.run(customerWindowsDevelopmentVendorObservation,{owner:v.enrollment},signal);
+  const root=(await this.location()).root;await fs.promises.writeFile(path.win32.join(root,'development-vendor-observation-'+Date.now()+'.json'),output,{flag:'wx',mode:0o600});
+ }
  async needsDevelopmentApplicationRefresh(signal:AbortSignal):Promise<boolean>{
   if(!this.deps.developmentApplication||process.env.NODE_ENV!=='development')throw Error('Original development application required');
   const v=await this.load();if(!v?.enrollment||v.state!=='enrolled')throw Error('Original enrolled development guest required');
   await this.assertEnrolledVm(v.vmId);const next=this.applicationSource().baseline;
   const prior=JSON.parse(await this.run(customerWindowsDevelopmentCopyIdentity,{owner:v.enrollment,nextSource:next.sourceCommit},signal));
-  return Boolean(prior&&prior.sourceCommit!==next.sourceCommit);
+  if(prior&&prior.sourceCommit!==next.sourceCommit)return true;
+  // A software copy is not a completed bootstrap. Retry its existing native
+  // transaction after a dependency failure without replacing copied software.
+  const file=path.win32.join((await this.location()).root,'development-application-bootstrap.json');
+  const st=await fs.promises.lstat(file).catch(error=>{if(error.code==='ENOENT')return null;throw error;});if(!st)return true;
+  if(!st.isFile()||st.isSymbolicLink()||st.nlink!==1||st.size>4096)throw Error('Original development bootstrap receipt required');
+  const receipt=JSON.parse(await fs.promises.readFile(file,'utf8'));
+  if(!receipt||Object.keys(receipt).sort().join(',')!=='kind,result,sourceCommit,vmId'||receipt.kind!=='customer-windows-development-bootstrap-v1'||receipt.vmId!==v.vmId||!/^[a-f0-9]{40}$/.test(receipt.sourceCommit))throw Error('Original development bootstrap receipt required');
+  return receipt.sourceCommit!==next.sourceCommit||receipt.result?.state!=='installed';
  }
  private async stageSharedApplication(signal:AbortSignal){
   const v=await this.load();if(!v?.enrollment||v.state!=='enrolled')throw new Error('Enrolled native Windows guest required');await this.assertEnrolledVm(v.vmId);
@@ -509,7 +523,12 @@ if(Test-Path -LiteralPath $log){[AglitPrivateGuestFile]::Verify($log,$sid,$false
   const {vmId,owner,baseline,sourceCommit,version,files}=await this.stageSharedApplication(signal);
   await this.stageCachedCodexPackage(signal);
   const receipt=parseCustomerWindowsApplicationBootstrap(JSON.parse(await this.run(baseline.kind==='aglit-development-windows-guest-v1'?customerWindowsDevelopmentAppBootstrap():customerWindowsSharedAppBootstrap,{owner,sourceCommit,version,files,baseline},signal,8*60*1000)),sourceCommit,version);
-  await this.assertEnrolledVm(vmId);return receipt;
+  await this.assertEnrolledVm(vmId);
+  if(baseline.kind==='aglit-development-windows-guest-v1'&&receipt.state==='installed'){
+   const root=(await this.location()).root,file=path.win32.join(root,'development-application-bootstrap.json'),temporary=path.win32.join(root,randomUUID()+'.tmp');
+   await fs.promises.writeFile(temporary,JSON.stringify({kind:'customer-windows-development-bootstrap-v1',vmId,sourceCommit,result:receipt}),{flag:'wx',mode:0o600});await fs.promises.rename(temporary,file);
+  }
+  return receipt;
  }
  /** Managed employee composition stages the ordinary native baseline only. It
   * never creates customer account copies, configuration grants or checkpoints. */

@@ -17,6 +17,8 @@ export class NativeExecutionAdmission {
   private until = 0;
   private settingsEpoch: number | null = null;
   private signature = '';
+  private lastFailureStage = '';
+  private failureLoggedAt = 0;
   private pending?: Promise<void>;
   private guestSafetyUntil = 0;
   private guestSafetyPending?: Promise<void>;
@@ -185,6 +187,8 @@ export class NativeExecutionAdmission {
   }
 
   private async inspect(): Promise<void> {
+    let stage='settings';
+    try {
     await this.settings.getSettings();
     const beforeSettingsEpoch = this.settings.getExecutionSettingsEpoch();
     if (beforeSettingsEpoch === null || isCustomerVmOnlyHost())
@@ -198,13 +202,16 @@ export class NativeExecutionAdmission {
     const profile = needsNativeProof ? this.profileStamp() : this.storage.userDataPath;
     let signature = profile;
     if (process.env.AGLIT_LOCAL_GUEST === '1') {
+      stage='native-owner';
       const { owner } = this.customerIsolationStamp();
+      stage='configuration-receipt';
       const receipt = await this.storage.get('customer-local-guest-configuration-v1', 'agent');
       // Native Windows verification can outlast the settings cache TTL. Refresh
       // before the final native proof; an unchanged cache expiry is not a policy change.
       await this.settings.getSettings();
-      if (!owner || !matchesCustomerGuestLocalConfigurationReceipt(receipt, owner) ||
-          JSON.stringify(this.customerIsolationStamp().owner) !== JSON.stringify(owner)) throw new NativeExecutionAdmissionError();
+      if (!owner || !matchesCustomerGuestLocalConfigurationReceipt(receipt, owner)) throw new NativeExecutionAdmissionError();
+      stage='final-native-owner';
+      if(JSON.stringify(this.customerIsolationStamp().owner)!==JSON.stringify(owner))throw new NativeExecutionAdmissionError();
       signature += JSON.stringify([owner, receipt]);
     } else if (managedNative) {
       const stamp = this.managedGuestStamp();
@@ -220,6 +227,7 @@ export class NativeExecutionAdmission {
           getLocalSessionDeviceId() !== deviceId) throw new NativeExecutionAdmissionError();
       signature += JSON.stringify([stamp, generation, scope]);
     }
+    stage='final-settings-epoch';
     if ((needsNativeProof ? this.profileStamp() : this.storage.userDataPath) !== profile ||
         this.settings.getExecutionSettingsEpoch() !== beforeSettingsEpoch)
       throw new NativeExecutionAdmissionError();
@@ -227,5 +235,9 @@ export class NativeExecutionAdmission {
     this.signature = signature; this.settingsEpoch = beforeSettingsEpoch;
     this.until = Date.now() + 5000;
     if (changed) { this.epoch++; this.notify(); }
+    }catch(error){
+      if(this.lastFailureStage!==stage||Date.now()-this.failureLoggedAt>30000){this.lastFailureStage=stage;this.failureLoggedAt=Date.now();console.warn('[NativeExecutionAdmission] denied',{stage});}
+      throw error;
+    }
   }
 }

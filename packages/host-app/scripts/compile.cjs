@@ -16,7 +16,7 @@ function own(name){const file=require.resolve(name+'/package.json',{paths:[contr
  if(!version||p.version!==version)throw Error('Exact controller importer dependency required');return require(path.dirname(real));}
 function sourceAllowed(relative){
  if(['scripts/vm/windows/provision-windows-virtual-disk.ps1','scripts/vm/windows/repair-new-windows-virtual-disk-boot.ps1','scripts/vm/windows/complete-new-windows-guest-boot.ps1'].includes(relative))return true;
- if(relative==='scripts/deploy/managed-macos-tcc.py')return true;
+ if(['scripts/deploy/managed-macos-tcc.py','scripts/deploy/windows-native-chrome-extension-settings.ps1','scripts/deploy/windows-native-pipe.cjs'].includes(relative))return true;
 
  // Pure ordered manifest digest shared with the Desktop producer; never its runtime.
  if(relative==='packages/desktop-app/scripts/utils/build-info-fingerprint.js')return true;

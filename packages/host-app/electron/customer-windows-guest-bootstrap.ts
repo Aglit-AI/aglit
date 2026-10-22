@@ -1,9 +1,11 @@
+/// <reference path="./native-assets.d.ts" />
+import windowsNativeChromeSettingsSource from '../../../scripts/deploy/windows-native-chrome-extension-settings.ps1';
 import {createHash} from 'node:crypto';
 import {customerWindowsPrivateFilePrelude} from './customer-windows-private-file';
-import {customerNativePublicAssetsSource,customerWindowsCodexRelease} from '../../host-setup-shared/src/contracts/customer-native-public-assets';
+import {customerNativePublicAssetsSource,customerNativePublicAssetsGuardCount,customerWindowsCodexRelease} from '../../host-setup-shared/src/contracts/customer-native-public-assets';
 const windowsPublicAssetsProgram=customerNativePublicAssetsSource+String.raw`
 let input='';process.stdin.on('data',b=>{input+=b;if(input.length>16384)process.exit(1)});
-process.stdin.on('end',()=>{try{const result=prepareCustomerNativePublicAssets(JSON.parse(input));if(result.prepared!==true||result.credentialFilesCreated!==false||result.nativeRuntimeHandoff!=='unverified')throw Error();process.stdout.write('prepared');}catch{process.exitCode=1}});`;
+process.stdin.on('end',()=>{try{const result=prepareCustomerNativePublicAssets(JSON.parse(input));if(result.prepared!==true||result.credentialFilesCreated!==false||result.nativeRuntimeHandoff!=='unverified')throw Error();process.stdout.write('prepared');}catch{process.stdout.write('failed:'+customerNativePublicAssetsStage+':guard'+customerNativePublicAssetsGuard);process.exitCode=1}});`;
 if(windowsPublicAssetsProgram.includes("\n'@"))throw Error('Fixed native assets source delimiter required');
 const windowsPublicAssetsSha256=createHash('sha256').update(windowsPublicAssetsProgram).digest('hex');
 /** Fixed guest-only programs. Inputs arrive through private guestcontrol stdin. */
@@ -55,7 +57,7 @@ if(!(Test-Path -LiteralPath $chrome)){
 $sig=Get-AuthenticodeSignature -LiteralPath $chrome
 if($sig.Status -ne 'Valid' -or !$sig.SignerCertificate -or $sig.SignerCertificate.Subject -notmatch '(^|,\s*)O=Google LLC(,|$)'){throw 'Verified guest Chrome required'}
 # Fixed reviewed official package, registered for this enrolled guest user only.
-# Existing differing installations are preserved; there is no Store-page fallback.
+# Preserve the registered app. Its critical native assets must still match a reviewed hash set; there is no Store-page fallback.
 $vendor=@(Get-AppxPackage -Name 'OpenAI.Codex' -ErrorAction SilentlyContinue)
 if($vendor.Count -eq 0){
  $package=Join-Path $parent ('codex-'+[guid]::NewGuid().ToString()+'.msix')
@@ -92,9 +94,47 @@ if($vendor.Count -eq 0){
   }finally{$held.Dispose()}
  }finally{if(Test-Path -LiteralPath $package){Remove-Item -LiteralPath $package -Force}}
 }
-if($vendor.Count -ne 1 -or $vendor[0].Status -ne 'Ok' -or $vendor[0].SignatureKind -ne 'Store' -or $vendor[0].Publisher -cne 'CN=50BDFD77-8903-4850-9FFE-6E8522F64D5B' -or $vendor[0].Version.ToString() -cnotin @('26.1007.9446.0','${customerWindowsCodexRelease.version}')){throw 'Reviewed current-user official Codex Store registration required'}
+if($vendor.Count -ne 1 -or $vendor[0].Status -ne 'Ok' -or $vendor[0].SignatureKind -ne 'Store' -or $vendor[0].Publisher -cne 'CN=50BDFD77-8903-4850-9FFE-6E8522F64D5B'){throw 'Reviewed current-user official Codex Store registration required'}
 $vendorPackage=$vendor[0]
 if($vendorPackage.Name -ne 'OpenAI.Codex' -or !$vendorPackage.PackageFamilyName -or !$vendorPackage.InstallLocation){throw 'Actual OpenAI Store package required'}
+
+# The same exact native-extension settings merge used by managed bootstrap.
+$nativeChromePolicyPath='HKLM:\Software\Policies\Google\Chrome';$nativeChromeSettings=@{}
+$nativeChromePrevious=Get-ItemProperty -LiteralPath $nativeChromePolicyPath -Name ExtensionSettings -ErrorAction SilentlyContinue
+if($nativeChromePrevious -and ![string]::IsNullOrWhiteSpace([string]$nativeChromePrevious.ExtensionSettings)){
+ try{$nativeChromeParsed=$nativeChromePrevious.ExtensionSettings|ConvertFrom-Json -ErrorAction Stop;foreach($property in $nativeChromeParsed.PSObject.Properties){$nativeChromeSettings[$property.Name]=$property.Value}}catch{throw 'Existing guest Chrome policy preserved'}
+}
+$nativeChromeSettings=& {
+${windowsNativeChromeSettingsSource}
+} -Settings $nativeChromeSettings
+New-Item -Path $nativeChromePolicyPath -Force|Out-Null
+Set-ItemProperty -LiteralPath $nativeChromePolicyPath -Name ExtensionSettings -Type String -Value ($nativeChromeSettings|ConvertTo-Json -Depth 20 -Compress)
+$vendorManifest=Get-AppxPackageManifest -Package $vendorPackage
+$vendorApps=@($vendorManifest.Package.Applications.Application)
+if(!$vendorApps.Count -or $vendorApps[0].Id -notmatch '^[A-Za-z0-9._-]{1,128}$'){throw 'Actual OpenAI application entry required'}
+$vendorTaskName='Aglit Browser App '+$r.owner.installationId
+$vendorTarget='shell:AppsFolder\'+$vendorPackage.PackageFamilyName+'!'+$vendorApps[0].Id
+# Task Scheduler may return the account name after registration by SID.
+# Resolve that native principal back to the actual current guest SID.
+function OwnsGuestInteractiveTask($task){
+ $account=[string]$task.Principal.UserId
+ try{$taskSid=if($account -match '^S-1-'){New-Object Security.Principal.SecurityIdentifier($account)}else{(New-Object Security.Principal.NTAccount($account)).Translate([Security.Principal.SecurityIdentifier])}}catch{return $false}
+ return $taskSid.Value -ceq $sid.Value
+}
+$vendorTask=Get-ScheduledTask -TaskName $vendorTaskName -ErrorAction SilentlyContinue
+if($vendorTask){if(!(OwnsGuestInteractiveTask $vendorTask) -or $vendorTask.Principal.LogonType -ne 'Interactive' -or $vendorTask.Principal.RunLevel -ne 'Limited' -or @($vendorTask.Actions).Count -ne 1 -or $vendorTask.Actions[0].Execute -ne (Join-Path $env:SystemRoot 'explorer.exe') -or $vendorTask.Actions[0].Arguments -ne $vendorTarget){throw 'Existing native app task preserved'}}else{
+ $action=New-ScheduledTaskAction -Execute (Join-Path $env:SystemRoot 'explorer.exe') -Argument $vendorTarget
+ $principal=New-ScheduledTaskPrincipal -UserId $sid.Value -LogonType Interactive -RunLevel Limited
+ Register-ScheduledTask -TaskName $vendorTaskName -Action $action -Principal $principal|Out-Null
+}
+Start-ScheduledTask -TaskName $vendorTaskName
+$pluginManifest=Join-Path $vendorPackage.InstallLocation 'app\resources\plugins\openai-bundled\plugins\unified-computer-use\.codex-plugin\plugin.json'
+$pluginVersion=[string](Get-Content -LiteralPath $pluginManifest -Raw|ConvertFrom-Json).version
+if($pluginVersion -cnotmatch '^\d+\.\d+\.\d+$'){throw 'Actual native plugin version required'}
+$vendorPipeFile=Join-Path ([Environment]::GetFolderPath('UserProfile')) ('.codex\plugins\cache\openai-bundled\unified-computer-use\'+$pluginVersion+'\.mcp.json')
+$pipeDeadline=[DateTime]::UtcNow.AddSeconds(45)
+while(!(Test-Path -LiteralPath $vendorPipeFile -PathType Leaf)){if([DateTime]::UtcNow -ge $pipeDeadline){throw 'Native app browser transport not provisioned'};Start-Sleep -Milliseconds 500}
+# Launch the admitted native app before preparing its live browser transport.
 # Only public signed vendor resources enter profile/codex-home/.codex.
 $vendorResources=Join-Path $vendorPackage.InstallLocation 'app\resources'
 $nativeNode=Join-Path $vendorResources 'cua_node\bin\node.exe'
@@ -159,7 +199,33 @@ try{
  $out=$nativeProcess.StandardOutput.ReadToEndAsync();$err=$nativeProcess.StandardError.ReadToEndAsync()
  $nativeProcess.StandardInput.Write($nativeInput);$nativeProcess.StandardInput.Close()
  if(!$nativeProcess.WaitForExit(180000)){throw 'Native asset preparation timed out'}
- if($nativeProcess.ExitCode -ne 0 -or $out.GetAwaiter().GetResult() -cne 'prepared'){throw 'Reviewed guest native assets unavailable'}
+ $nativeResult=$out.GetAwaiter().GetResult()
+ if($nativeProcess.ExitCode -ne 0 -or $nativeResult -cne 'prepared'){
+  if($nativeResult -match '^failed:([0-9]+):guard(-?[0-9]+)$'){
+   $nativeResult='failed:'+$Matches[1]
+   switch -Exact ($Matches[2]){
+${Array.from({length:customerNativePublicAssetsGuardCount},(_,id)=>"    '"+id+"'{throw 'Native public asset check "+id+" failed'}").join('\n')}
+   }
+  }
+  switch -Exact ($nativeResult){
+   'failed:0'{throw 'Native public asset guard stage 0 failed'}
+   'failed:1'{throw 'Native public asset guard stage 1 failed'}
+   'failed:2'{throw 'Native public asset guard stage 2 failed'}
+   'failed:3'{throw 'Native public asset guard stage 3 failed'}
+   'failed:4'{throw 'Native public asset guard stage 4 failed'}
+   'failed:5'{throw 'Native public asset guard stage 5 failed'}
+   'failed:6'{throw 'Native public asset guard stage 6 failed'}
+   'failed:7'{throw 'Native public asset guard stage 7 failed'}
+   'failed:8'{throw 'Native public asset guard stage 8 failed'}
+   'failed:9'{throw 'Native public asset guard stage 9 failed'}
+   'failed:10'{throw 'Native public asset guard stage 10 failed'}
+   'failed:11'{throw 'Native public asset guard stage 11 failed'}
+   'failed:12'{throw 'Native public asset guard stage 12 failed'}
+   'failed:13'{throw 'Native public asset guard stage 13 failed'}
+   'failed:14'{throw 'Native public asset guard stage 14 failed'}
+   default{throw 'Reviewed guest native assets unavailable'}
+  }
+ }
  $null=$err.GetAwaiter().GetResult()
  $nativeJob.Settle($false);$nativeSettled=$true
 }finally{
@@ -167,25 +233,7 @@ try{
 }
 $current=Get-Content -LiteralPath (Join-Path $profile 'native-local-owner.json') -Raw|ConvertFrom-Json
 foreach($name in @('kind','installationId','hostBinding','vmId','guestSid','guestHardwareId','enrollmentRevision')){if($current.$name -ne $r.owner.$name){throw 'Guest enrollment changed'}}
-$vendorManifest=Get-AppxPackageManifest -Package $vendorPackage
-$vendorApps=@($vendorManifest.Package.Applications.Application)
-if(!$vendorApps.Count -or $vendorApps[0].Id -notmatch '^[A-Za-z0-9._-]{1,128}$'){throw 'Actual OpenAI application entry required'}
-$vendorTaskName='Aglit Browser App '+$r.owner.installationId
-$vendorTarget='shell:AppsFolder\'+$vendorPackage.PackageFamilyName+'!'+$vendorApps[0].Id
-# Task Scheduler may return the account name after registration by SID.
-# Resolve that native principal back to the actual current guest SID.
-function OwnsGuestInteractiveTask($task){
- $account=[string]$task.Principal.UserId
- try{$taskSid=if($account -match '^S-1-'){New-Object Security.Principal.SecurityIdentifier($account)}else{(New-Object Security.Principal.NTAccount($account)).Translate([Security.Principal.SecurityIdentifier])}}catch{return $false}
- return $taskSid.Value -ceq $sid.Value
-}
-$vendorTask=Get-ScheduledTask -TaskName $vendorTaskName -ErrorAction SilentlyContinue
-if($vendorTask){if(!(OwnsGuestInteractiveTask $vendorTask) -or $vendorTask.Principal.LogonType -ne 'Interactive' -or $vendorTask.Principal.RunLevel -ne 'Limited' -or @($vendorTask.Actions).Count -ne 1 -or $vendorTask.Actions[0].Execute -ne (Join-Path $env:SystemRoot 'explorer.exe') -or $vendorTask.Actions[0].Arguments -ne $vendorTarget){throw 'Existing native app task preserved'}}else{
- $action=New-ScheduledTaskAction -Execute (Join-Path $env:SystemRoot 'explorer.exe') -Argument $vendorTarget
- $principal=New-ScheduledTaskPrincipal -UserId $sid.Value -LogonType Interactive -RunLevel Limited
- Register-ScheduledTask -TaskName $vendorTaskName -Action $action -Principal $principal|Out-Null
-}
-Start-ScheduledTask -TaskName $vendorTaskName
+
 # Only this exact new guest gets startup composition; no host policies or Screen Sharing.
 $legacyLauncher=Join-Path $parent 'start-local-guest.cmd'
 $launcher=Join-Path $parent 'start-local-guest-v2.cmd'

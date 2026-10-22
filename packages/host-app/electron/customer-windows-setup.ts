@@ -248,7 +248,7 @@ export function createCustomerWindowsSetup(deps:CustomerWindowsSetupDependencies
     readDevelopmentRuntimeDiagnostics:() => runtime.readDevelopmentRuntimeDiagnostics(),
     refreshDevelopmentApplication:(detach:()=>Promise<void>) => exclusive(async signal=>{
       if(!await runtime.needsDevelopmentApplicationRefresh(signal))return false;
-      reportActivation('Updating development Desktop…');await detach();
+      reportActivation('Updating development Desktop…');await runtime.recordDevelopmentVendorObservation(signal);await detach();
       await runtime.installSharedApplication(signal);return true;
     }),
     hasCodexLogin:(signal:AbortSignal) => runtime.hasCodexLogin(signal),

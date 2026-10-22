@@ -87,7 +87,6 @@ async function start() {
     }:{}),
     ...(operation?.media === 'downloaded' ? { developmentWindowsIso: path.join(resources, 'Windows11-26H2-English-x64.iso') } : {}),
     onGuestReady: async connection => { assertOwner(); product = await setup.refreshDevelopmentProductUi(connection);
-      void setup.readDevelopmentRuntimeDiagnostics().then(value=>{assertOwner();fs.writeFileSync(path.join(selected.profile,'development-runtime-diagnostic-'+Date.now()+'.json'),JSON.stringify(value),{flag:'wx',mode:0o600});}).catch(()=>{console.error('Development native runtime diagnostic unavailable');});
       await window.loadURL(CUSTOMER_HOST_CONSOLE_ORIGIN + '/'); },
     onGuestDisconnected: async () => { product = undefined; },
   });

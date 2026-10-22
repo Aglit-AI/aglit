@@ -52,6 +52,7 @@ if(!(Test-Path -LiteralPath $preserved)){
   try{
    try{$handle=[Diagnostics.Process]::GetProcessById($process.ProcessId);$null=$handle.Handle}catch [ArgumentException]{continue}
    $current=Get-CimInstance Win32_Process -Filter ('ProcessId='+$process.ProcessId)
+   if($handle.HasExited){continue}
    if(!$current -or $current.CreationDate -ne $process.CreationDate -or $current.ExecutablePath -cne $process.ExecutablePath){throw 'Development application process changed'}
    $owned=Invoke-CimMethod -InputObject $current -MethodName GetOwnerSid;if($owned.ReturnValue -ne 0 -or $owned.Sid -cne $sid.Value){throw 'Foreign application process preserved'}
    $handle.Kill()
@@ -84,4 +85,29 @@ $logs=@();foreach($file in @((Join-Path $profile 'desktop-startup.log'),(Join-Pa
  $logs+=@{leaf=[IO.Path]::GetFileName($file);modified=$st.LastWriteTimeUtc.ToString('o');bytes=$st.Length;errors=$safe.Substring(0,[Math]::Min(8192,$safe.Length))}
 }
 @{kind='aglit-development-windows-startup-v1';guestHardwareId=$marker.guestHardwareId;guestSid=$sid.Value;sdkFilePresent=(Test-Path -LiteralPath (Join-Path $profile 'ipc\sdk-ipc.json'));tasks=$tasks;processes=$processes;logs=$logs}|ConvertTo-Json -Compress -Depth 6
+`;
+
+export const customerWindowsDevelopmentVendorObservation=customerWindowsPrivateFilePrelude+owner+String.raw`
+if((@($r.PSObject.Properties.Name|Sort-Object)-join ',') -cne 'owner'){throw 'Closed development vendor observation required'}
+$packages=@()
+foreach($p in @(Get-AppxPackage -Name 'OpenAI.Codex' -ErrorAction SilentlyContinue)){
+ $item=@{name=$p.Name;version=$p.Version.ToString();status=[string]$p.Status;signatureKind=[string]$p.SignatureKind;publisherMatches=($p.Publisher -ceq 'CN=50BDFD77-8903-4850-9FFE-6E8522F64D5B')}
+ if($p.Status -eq 'Ok' -and $p.SignatureKind -eq 'Store' -and $item.publisherMatches){
+  $resources=Join-Path $p.InstallLocation 'app\resources';$chrome=Join-Path $resources 'plugins\openai-bundled\plugins\chrome';$hashes=@{};$hashFacts=@{}
+  foreach($row in @(@{name='browser';path=(Join-Path $resources 'cua_node\bin\node_modules\@oai\browser-desktop\scripts\browser-service.mjs')},@{name='host';path=(Join-Path $chrome 'extension-host\windows\x64\extension-host.exe')},@{name='installManifest';path=(Join-Path $chrome 'scripts\installManifest.mjs')},@{name='browserClient';path=(Join-Path $chrome 'scripts\browser-client.mjs')})){
+   if(Test-Path -LiteralPath $row.path){$st=Get-Item -LiteralPath $row.path -Force;if(!$st.PSIsContainer -and !($st.Attributes -band [IO.FileAttributes]::ReparsePoint) -and $st.Length -le 16MB){$hashes[$row.name]=(Get-FileHash -LiteralPath $row.path -Algorithm SHA256).Hash.ToLowerInvariant();$hashFacts[$row.name]=@{linkType=[string]$st.LinkType;links=@($st.Target).Count}}}
+  }
+  $plugins=@();foreach($name in @('unified-computer-use','chrome')){$file=Join-Path $resources ('plugins\openai-bundled\plugins\'+$name+'\.codex-plugin\plugin.json');if(Test-Path -LiteralPath $file){$st=Get-Item -LiteralPath $file -Force;if(!$st.PSIsContainer -and !($st.Attributes -band [IO.FileAttributes]::ReparsePoint) -and $st.Length -le 65536){$m=Get-Content -LiteralPath $file -Raw|ConvertFrom-Json;$plugins+=@{name=$m.name;version=$m.version}}}}
+
+  $runtime=@();foreach($relative in @('cua_node\bin\node.exe','cua_node\bin\node_repl.exe','cua_node\bin\node_modules\@oai\cua-repl\bin\cua-repl.mjs','cua_node\bin\node_modules\@oai\sky\bin\windows\codex-computer-use.exe','codex.exe')){
+   $file=Join-Path $resources $relative;if(Test-Path -LiteralPath $file){$st=Get-Item -LiteralPath $file -Force;$runtime+=@{file=$relative;bytes=$st.Length;directory=$st.PSIsContainer;reparse=[bool]($st.Attributes -band [IO.FileAttributes]::ReparsePoint);linkType=[string]$st.LinkType;links=@($st.Target).Count}}else{$runtime+=@{file=$relative;missing=$true}}
+  };$item.runtime=$runtime
+  $directories=@();foreach($relative in @('codex-home','codex-home\.codex','codex-home\.codex\.tmp','codex-home\.codex\.tmp\bundled-marketplaces','codex-home\.codex\plugins','codex-home\.codex\plugins\cache','codex-home\.codex\plugins\cache\openai-bundled','codex-home\.codex\plugins\cache\openai-bundled\unified-computer-use')){
+   $dir=Join-Path $profile $relative;if(Test-Path -LiteralPath $dir){$acl=Get-Acl -LiteralPath $dir;$allowed=$true;foreach($rule in $acl.GetAccessRules($true,$true,[Security.Principal.SecurityIdentifier])){if($rule.AccessControlType -ne 'Allow' -or $rule.IdentityReference.Value -notin @($sid.Value,'S-1-5-18')){$allowed=$false}};$directories+=@{relative=$relative;ownerMatches=($acl.GetOwner([Security.Principal.SecurityIdentifier]).Value -ceq $sid.Value);privateAccess=$allowed;protected=$acl.AreAccessRulesProtected}}else{$directories+=@{relative=$relative;missing=$true}}
+  };$item.directories=$directories
+  $item.hashes=$hashes;$item.hashFacts=$hashFacts;$item.plugins=$plugins
+ }
+ $packages+=$item
+}
+@{kind='aglit-development-vendor-observation-v1';packages=$packages}|ConvertTo-Json -Compress -Depth 6
 `;
