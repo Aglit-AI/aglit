@@ -244,7 +244,7 @@ export async function admitCustomerGuestConsole(req:Request,res:Response,operati
     const args=payload.params.arguments;
     const ownerTodoCancellation=!managed&&payload.params.name==='p1_todo'&&
       payload._meta?.source==='user'&&toolAction==='mark_done'&&
-      args.cancelledType==='other'&&args.cancelledReason==='Cancelled by user'&&
+      args.cancelledType==='no_longer_needed'&&args.cancelledReason==='Cancelled by user'&&
       Object.keys(args).every(key=>['action','todoId','cancelledType','cancelledReason',
         'x_aglit_ai_tool_reason','x_aglit_ai_risk_score','__userInitiated'].includes(key));
     if(ownerTodoCancellation){

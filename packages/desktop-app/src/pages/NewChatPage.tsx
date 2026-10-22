@@ -6677,7 +6677,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
           {
             action: 'mark_done',
             todoId,
-            cancelledType: 'other',
+            cancelledType: 'no_longer_needed',
             cancelledReason: 'Cancelled by user',
           },
           'User cancelled todo item',
