@@ -100,7 +100,7 @@ export class BaseRouter {
             this.applyCorsHeaders(req, res);
             if (!BaseRouter.admitNativeHostControl(req, res)) return;
             if (executionScope === 'employee' && !BaseRouter.isNativeHostControl(method, req.originalUrl || req.path)) await readHttpRouteAdmission(req, res, () =>
-              container.resolve(SystemSettingsService).admitLocalExecution());
+              container.resolve<SystemSettingsService>('SystemSettingsService').admitLocalExecution());
             if (req.aborted || res.destroyed || res.writableEnded) return;
             if (!res.headersSent) {
               this.applyCorsHeaders(req, res);
@@ -168,7 +168,7 @@ export class BaseRouter {
             this.applyCorsHeaders(req, res);
             if (!BaseRouter.admitNativeHostControl(req, res)) return;
             if (executionScope === 'employee' && !BaseRouter.isNativeHostControl(method, req.originalUrl || req.path)) await readHttpRouteAdmission(req, res, () =>
-              container.resolve(SystemSettingsService).admitLocalExecution());
+              container.resolve<SystemSettingsService>('SystemSettingsService').admitLocalExecution());
             if (req.aborted || res.destroyed || res.writableEnded) return;
             await handler(req, res);
           } catch (error) {
@@ -411,7 +411,7 @@ export class BaseRouter {
     const enrichedRequest = options?.isIpc ? { ...request, isIpc: true } : request;
 
     if (route.executionScope !== 'local-control' && !BaseRouter.isNativeHostControl(request.method, resolvedPath)) await readRouteAdmission(() =>
-      container.resolve(SystemSettingsService).admitLocalExecution());
+      container.resolve<SystemSettingsService>('SystemSettingsService').admitLocalExecution());
 
     // Create mock request/response with extracted parameters and query params
     const mockReq = BaseRouter.createStaticMockRequest(

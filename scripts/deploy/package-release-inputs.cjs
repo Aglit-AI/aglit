@@ -54,6 +54,7 @@ const WINDOWS_DEPLOY_INPUTS=Object.freeze([
  'scripts/deploy/managed-host-installer-manifest.schema.json',
  'scripts/deploy/managed-host-windows-installer-manifest.schema.json',
  'scripts/deploy/managed-macos-tcc.py',
+ 'scripts/deploy/managed-macos-customer-vendor-policy.py',
  'scripts/deploy/managed-windows-full-bundle.cjs',
  'scripts/deploy/native-package-manager.cjs',
  'scripts/deploy/native_elicitation_contract.py',

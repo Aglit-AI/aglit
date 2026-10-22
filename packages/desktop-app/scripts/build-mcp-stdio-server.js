@@ -54,7 +54,7 @@ async function copySchemaDirectoryAtomically(srcDir, destDir) {
 async function build() {
   try {
     const result = await esbuild.build({
-      loader: { '.py': 'text' },
+      loader: { '.py': 'text', '.sh': 'text' },
       entryPoints: [srcFile],
       metafile: true,
       bundle: true,

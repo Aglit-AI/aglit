@@ -265,9 +265,9 @@ root.render(
           </RemoteDesktopWebRtcHostProvider>
         </Suspense>
       ) : (window.location.pathname === '/setup/local-employee'||
-        (window.location.origin==='https://console.aglit.ai'&&customerHostBridge()&&
+        (['https://console.aglit.ai','https://console.aglit.app'].includes(window.location.origin)&&customerHostBridge()&&
           !startupSearchParams.has('cloud')&&startupSearchParams.get('login')!=='1'&&
-          !window.location.pathname.startsWith('/employees/')&&!window.location.pathname.startsWith('/remote-access/'))) ? (
+          !window.location.pathname.startsWith('/remote-access/'))) ? (
         <Suspense fallback={<div role="status" className="flex min-h-screen items-center justify-center">Loading setup…</div>}>
           <CustomerHostConsolePage />
         </Suspense>

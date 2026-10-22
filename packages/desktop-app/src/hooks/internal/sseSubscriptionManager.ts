@@ -209,7 +209,7 @@ class SSESubscriptionManager {
   private preferredAgentId: string | null = null;
 
   constructor() {
-    this.isElectron = typeof window !== 'undefined' && Boolean((window as any).electronAPI);
+    this.isElectron = typeof window !== 'undefined' && typeof (window as any).electronAPI?.agentSessions?.streamActiveSessions === 'function';
     // In browser/remote-chat mode, slow down reconnect attempts to avoid request floods when
     // the backend is unreachable (e.g., tunnel down or 401).
     this.MIN_RETRY_DELAY_MS = this.isElectron ? 1000 : 10000;

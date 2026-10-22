@@ -16,6 +16,7 @@ export function developmentGuestRuntime(deps:{profile:string;resources:string;co
  owner:ReturnType<typeof createCustomerLocalOsOwner>;configuration:ReturnType<typeof customerLocalSetupStorage>;
  signal:AbortSignal;assertDevelopment():void}){
  let prepared:Prerequisites|undefined,closed=false;
+ let hostServices:Awaited<ReturnType<typeof startDevelopmentSourceRuntime>>|undefined;
  let selectedActivation:CustomerGuestActivation|undefined;
  let configuration:{state:'bootstrapping'|'installed'|'ready'|'error';agentId?:string}|undefined;
  let validation:CustomerLocalNativeValidation|undefined;
@@ -35,14 +36,15 @@ export function developmentGuestRuntime(deps:{profile:string;resources:string;co
     try{
      const draft=await deps.configuration.readReady(),owner=await deps.owner();
      if(draft.primaryProvider!=='codex'||!draft.model)throw Error('Connect Codex before finishing setup');
-     await startDevelopmentSourceRuntime({rpc,node:current.node,owner:{installationId:owner.installationId,hostBinding:owner.hostBinding},
+     await hostServices?.close();hostServices=undefined;
+     hostServices=await startDevelopmentSourceRuntime({rpc,node:current.node,ssh:current.ssh,destination:current.destination,signal,assertLive:live,owner:{installationId:owner.installationId,hostBinding:owner.hostBinding},
       vmId:current.record.vmId,revision:current.revision,accountId:current.accountId,model:draft.model});
      const selected=await configureCustomerGuest({rpc:(source,data)=>rpc(current.node+' -e '+shellQuote(source),Buffer.from(JSON.stringify(data))),
       signal,isClosed:()=>closed,assertLive:live,assertOwner:deps.owner,ownerId:owner.installationId,localInstallationId:owner.installationId,
       employeeName:draft.employeeName,systemPrompt:draft.systemPrompt,provider:'codex',model:draft.model});
      configuration={state:'installed',agentId:selected.agentId};connection={rpc,node:current.node,installationId:owner.installationId};
     }catch(error){configuration={state:'error'};throw error;}
-   },async close(){closed=true;connection=undefined;},
+   },async close(){closed=true;connection=undefined;await hostServices?.close();hostServices=undefined;},
   };
   selectedActivation=activation;closed=false;return activation;
  }};
@@ -58,5 +60,5 @@ if(!response.ok)throw Error();const output=await response.text();if(Buffer.byteL
  }
  return{authority,setPrerequisites(value:Prerequisites){deps.assertDevelopment();prepared=value;},hasPrerequisites(){return Boolean(prepared);},
   async state(){if(validation?.state==='validating')await check('status');return{configuration,nativeValidation:validation};},
-  async validate(){await check('start');},async dispose(){closed=true;connection=undefined;}};
+  async validate(){await check('start');},async dispose(){closed=true;connection=undefined;await hostServices?.close();hostServices=undefined;}};
 }

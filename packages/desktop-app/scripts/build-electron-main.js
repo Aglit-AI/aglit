@@ -131,11 +131,30 @@ function stageMainRuntimeResources(outputDir) {
   }
 }
 
+// A source-only manifest binds the same compiler inputs on host and guest. The
+// transfer closure separately includes outputs, so worker provenance has no
+// self-reference to the receipt being produced.
+function readDevelopmentSourceManifest() {
+  const sourceRoot=path.resolve(packageDir,'../..');
+  const file=process.env.AGLIT_DEV_SOURCE_MANIFEST||path.join(sourceRoot,'aglit-development-source.json');
+  if(!path.isAbsolute(file))throw Error('Absolute development source manifest required');
+  const stat=fs.lstatSync(file);
+  if(!stat.isFile()||stat.isSymbolicLink()||stat.uid!==process.getuid()||stat.nlink!==1||(stat.mode&0o077)||stat.size<1||stat.size>4*1024**2)throw Error('Private development source manifest required');
+  const source=JSON.parse(fs.readFileSync(file,'utf8'));
+  if(Object.keys(source).sort().join(',')!=='baseCommit,files,kind'||source.kind!=='aglit-local-development-source-v1'||! /^[a-f0-9]{40}$/.test(source.baseCommit)||!Array.isArray(source.files)||source.files.length<1||source.files.length>10000)throw Error('Actual local development source required');
+  const seen=new Set();
+  for(const row of source.files){
+    if(!row||Object.keys(row).sort().join(',')!=='bytes,path,sha256'||typeof row.path!=='string'||row.path.startsWith('/')||row.path.includes('\\')||row.path.split('/').some(part=>!part||part==='..'||part==='.git'||part==='node_modules'||/^\.env(?:\.|$)/.test(part))||seen.has(row.path)||!Number.isSafeInteger(row.bytes)||row.bytes<0||row.bytes>128*1024**2||! /^[a-f0-9]{64}$/.test(row.sha256))throw Error('Public development source files required');
+    seen.add(row.path);
+  }
+  return source;
+}
+
 function stagePipelineControllerManifest(outputDir) {
   const {createManifest}=require(path.resolve(packageDir,'../pipeline-app/src/pipeline-controller-manifest.cjs'));
   const developmentGuest=process.env.NODE_ENV==='development'&&process.env.AGLIT_LOCAL_GUEST==='1';
   const sourceCommit=developmentGuest
-    ? JSON.parse(fs.readFileSync(path.resolve(packageDir,'../../aglit-development-source.json'),'utf8')).baseCommit
+    ? readDevelopmentSourceManifest().baseCommit
     : execFileSync('git',['rev-parse','HEAD'],{cwd:packageDir,encoding:'utf8',timeout:5000}).trim();
   const manifest=createManifest({root:outputDir,sourceCommit,entry:'pipeline-controller-worker.js',files:[
     'pipeline-controller-worker.js','device-pipeline-command.js',
@@ -183,7 +202,7 @@ async function build() {
       fs.rmSync(tempOutDir, { recursive: true, force: true });
     }
     const mainBuild = await esbuild.build({
-      loader: { '.py': 'text' },
+      loader: { '.py': 'text', '.sh': 'text' },
       metafile: true,
       entryPoints,
       // Managed deltas ship the complete current SDK outside the baseline ASAR.
@@ -313,14 +332,16 @@ async function build() {
     if (process.env.NODE_ENV === 'development' && process.env.AGLIT_LOCAL_GUEST === '1') {
       const crypto = require('node:crypto');
       const sourceRoot = path.resolve(packageDir, '../..');
-      const source = JSON.parse(fs.readFileSync(path.join(sourceRoot, 'aglit-development-source.json'), 'utf8'));
+      const source = readDevelopmentSourceManifest();
       if (source.kind !== 'aglit-local-development-source-v1' || !/^[a-f0-9]{40}$/.test(source.baseCommit) ||
           !Array.isArray(source.files) || source.files.length > 10000) throw Error('Actual local development source required');
       const sourceHash = crypto.createHash('sha256');
       for (const row of source.files) {
         if (typeof row.path !== 'string' || row.path.startsWith('/') || row.path.split('/').some(p => !p || p === '..' || p === '.git' || p === '.env'))
           throw Error('Public development source files required');
-        sourceHash.update(row.path + '\0'); sourceHash.update(fs.readFileSync(path.join(sourceRoot, row.path)));
+        const file=path.join(sourceRoot,row.path),stat=fs.lstatSync(file),bytes=fs.readFileSync(file);
+        if(!stat.isFile()||stat.isSymbolicLink()||stat.uid!==process.getuid()||stat.nlink!==1||bytes.length!==row.bytes||crypto.createHash('sha256').update(bytes).digest('hex')!==row.sha256)throw Error('Development source changed during compilation');
+        sourceHash.update(row.path + '\0'); sourceHash.update(bytes);
       }
       const files = ['customer-mac-guest-worker.js', 'customer-gemini-worker.js'].map(name => {
         const bytes = fs.readFileSync(path.join(outDir, name));

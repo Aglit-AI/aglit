@@ -1,3 +1,4 @@
+import { customerHostBridge, isCustomerHostGuestView } from '../../api/customer-host-transport';
 /**
  * Secure media components for loading images and videos with request signing.
  *
@@ -74,7 +75,7 @@ const isDesktopLocalShell = (): boolean => {
   }
   const pathname = window.location?.pathname || '';
   return (
-    Boolean((window as { electronAPI?: unknown }).electronAPI) &&
+    Boolean((window as { electronAPI?: unknown }).electronAPI) && !customerHostBridge() &&
     !pathname.startsWith('/remote-access/') &&
     !pathname.startsWith('/public-') &&
     !isRemoteChatPagePath(pathname) &&
@@ -190,7 +191,7 @@ function getRemoteMediaRouting(): RemoteMediaRouting {
 const isRemoteChatMode = (): boolean => Boolean(getRemoteMediaRouting().pagePrefix);
 
 const isWorkspaceMediaAuthReady = (): boolean =>
-  isRemoteAccessAuthReady() || getRemoteRuntime().authReady;
+  isCustomerHostGuestView() || isRemoteAccessAuthReady() || getRemoteRuntime().authReady;
 
 const isWorkspaceMediaRequestReady = (): boolean =>
   isWorkspaceMediaAuthReady() || Boolean(getPublicChatAuthSessionId());
@@ -584,7 +585,7 @@ const resolveSecureMediaRequestUrl = (
   }
 };
 
-const isElectronEnvironment = typeof window !== 'undefined' && Boolean((window as any).electronAPI);
+const isElectronEnvironment = typeof window !== 'undefined' && Boolean((window as any).electronAPI) && !customerHostBridge();
 
 const getPortForProtocol = (protocol: string, explicitPort?: string): string => {
   if (explicitPort && explicitPort.length > 0) {

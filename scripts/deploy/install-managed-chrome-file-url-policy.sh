@@ -44,42 +44,129 @@ if os.environ.get("AGLIT_CHROME_NATIVE_CODEX_ONLY") == "1":
     extension_id = "hehggadaopoacecdllhhajmbjkdcmajg"
     update_url = "https://clients2.google.com/service/update2/crx"
     policy_user = pwd.getpwuid(os.getuid()).pw_name
-    changed = False
+    if os.getuid() == 0:
+        raise ValueError("Run native Chrome bootstrap as its original login user")
+    expected = {"installation_mode": "force_installed", "update_url": update_url}
+    entry = extension_id + ";" + update_url
+
+    def merge_policy(payload):
+        if not isinstance(payload, dict):
+            raise ValueError("Existing managed Chrome preferences must be an object")
+        settings = payload.get("ExtensionSettings", {})
+        force_list = payload.get("ExtensionInstallForcelist", [])
+        if (not isinstance(settings, dict) or not isinstance(force_list, list)
+                or not all(isinstance(value, str) for value in force_list)):
+            raise ValueError("Existing managed Chrome extension policy has invalid types")
+        record = settings.get(extension_id)
+        wildcard = settings.get("*")
+        if record is None and isinstance(wildcard, dict) and wildcard.get("installation_mode") == "blocked":
+            raise ValueError("Explicit Chrome extension restriction is preserved")
+        if record is not None and (not isinstance(record, dict)
+                or any(record.get(key) != value for key, value in expected.items())):
+            raise ValueError("Existing native Chrome extension policy is preserved")
+        if any(value.split(";", 1)[0] == extension_id and value != entry for value in force_list):
+            raise ValueError("Existing native Chrome extension source is preserved")
+        return {**payload, "ExtensionSettings": {**settings, extension_id: record or expected},
+                "ExtensionInstallForcelist": force_list if entry in force_list else [*force_list, entry]}
+
+    def verify_policy_path(filename):
+        import stat
+        parent = os.path.dirname(filename)
+        for directory in ("/Library", "/Library/Managed Preferences", parent):
+            if os.path.lexists(directory):
+                info = os.lstat(directory)
+                if not stat.S_ISDIR(info.st_mode) or info.st_uid != 0 or info.st_mode & 0o022:
+                    raise ValueError("Original managed Chrome policy directory required")
+        if os.path.lexists(filename):
+            info = os.lstat(filename)
+            if (not stat.S_ISREG(info.st_mode) or info.st_uid != 0 or info.st_nlink != 1
+                    or info.st_mode & 0o022 or info.st_size > 1024 * 1024):
+                raise ValueError("Original managed Chrome policy file required")
+
+    # Validate every existing restriction before the first policy mutation.
+    policies = []
     for policy_path in (
         "/Library/Managed Preferences/com.google.Chrome.plist",
         os.path.join("/Library/Managed Preferences", policy_user, "com.google.Chrome.plist"),
     ):
+        verify_policy_path(policy_path)
         payload = {}
         if os.path.exists(policy_path):
             with open(policy_path, "rb") as handle:
                 payload = plistlib.load(handle)
-        if not isinstance(payload, dict):
-            raise ValueError("Existing managed Chrome preferences must be an object")
-        before = plistlib.dumps(payload, sort_keys=True)
-        settings = payload.setdefault("ExtensionSettings", {})
-        force_list = payload.setdefault("ExtensionInstallForcelist", [])
-        if (not isinstance(settings, dict) or not isinstance(force_list, list)
-                or not all(isinstance(entry, str) for entry in force_list)):
-            raise ValueError("Existing managed Chrome extension policy has invalid types")
-        record = settings.setdefault(extension_id, {})
-        if not isinstance(record, dict):
-            raise ValueError("Existing Codex extension setting must be an object")
-        record.update(installation_mode="force_installed", update_url=update_url)
-        if not any(entry.split(";", 1)[0] == extension_id for entry in force_list):
-            force_list.append(extension_id + ";" + update_url)
-        after = plistlib.dumps(payload, sort_keys=True)
-        if before == after:
+        policies.append((policy_path, payload, merge_policy(payload)))
+
+    # Chrome needs a managed preference source, not merely a plist on disk.
+    # On the original guest use the local user's MCX domain, preserving all
+    # unrelated domains, keys and explicit extension restrictions.
+    vm_model = subprocess.check_output(["/usr/sbin/sysctl", "-n", "hw.model"], text=True).strip()
+    mcx = None
+    user_record = "/Users/" + policy_user
+    if vm_model.startswith("VirtualMac"):
+        exported = subprocess.run(["/usr/bin/dscl", ".", "-mcxexport", user_record, "com.google.Chrome"],
+                                  capture_output=True, check=True)
+        managed = plistlib.loads(exported.stdout) if exported.stdout.strip() else {}
+        if not isinstance(managed, dict) or set(managed) - {"com.google.Chrome"}:
+            raise ValueError("Original native Chrome managed domain required")
+        domain = managed.get("com.google.Chrome", {})
+        if not isinstance(domain, dict):
+            raise ValueError("Existing native Chrome managed domain is preserved")
+        values = {}
+        for key in ("ExtensionInstallForcelist", "ExtensionSettings"):
+            setting = domain.get(key)
+            if setting is not None:
+                if (not isinstance(setting, dict) or set(setting) != {"state", "value"}
+                        or setting["state"] != "always"):
+                    raise ValueError("Existing native Chrome management state is preserved")
+                values[key] = setting["value"]
+        mcx = (domain, merge_policy(values))
+
+    changed = False
+    for policy_path, before, payload in policies:
+        if before == payload:
             continue
         with tempfile.NamedTemporaryFile(prefix="aglit-codex-chrome-", suffix=".plist") as temporary:
-            temporary.write(after)
+            temporary.write(plistlib.dumps(payload, sort_keys=True))
             temporary.flush()
-            subprocess.run(["sudo", "-n", "mkdir", "-p", os.path.dirname(policy_path)], check=True)
+            verify_policy_path(policy_path)
+            current = {}
+            if os.path.exists(policy_path):
+                with open(policy_path, "rb") as handle:
+                    current = plistlib.load(handle)
+            if current != before:
+                raise RuntimeError("Concurrent managed Chrome policy change is preserved")
+            subprocess.run(["sudo", "-n", "install", "-d", "-m", "755", os.path.dirname(policy_path)], check=True)
             subprocess.run(["sudo", "-n", "install", "-o", "root", "-g", "wheel", "-m", "644",
                             temporary.name, policy_path], check=True)
         with open(policy_path, "rb") as handle:
             if plistlib.load(handle) != payload:
                 raise RuntimeError("Native Codex Chrome bootstrap readback failed")
         changed = True
+    if mcx is not None:
+        domain, payload = mcx
+        for key in ("ExtensionInstallForcelist", "ExtensionSettings"):
+            expected_setting = {"state": "always", "value": payload[key]}
+            if domain.get(key) != expected_setting:
+                concurrent = subprocess.run(["/usr/bin/dscl", ".", "-mcxexport", user_record, "com.google.Chrome"],
+                                            capture_output=True, check=True)
+                observed = plistlib.loads(concurrent.stdout) if concurrent.stdout.strip() else {}
+                if observed.get("com.google.Chrome", {}) != domain:
+                    raise RuntimeError("Concurrent native Chrome management change is preserved")
+                subprocess.run(["sudo", "-n", "/usr/bin/dscl", ".", "-mcxset", user_record,
+                                "com.google.Chrome", key, "always", plistlib.dumps(payload[key]).decode()],
+                               capture_output=True, check=True)
+                domain = {**domain, key: expected_setting}
+                changed = True
+        reread = subprocess.run(["/usr/bin/dscl", ".", "-mcxexport", user_record, "com.google.Chrome"],
+                                capture_output=True, check=True)
+        actual = plistlib.loads(reread.stdout).get("com.google.Chrome")
+        expected_domain = {**domain, **{key: {"state": "always", "value": payload[key]}
+                                      for key in ("ExtensionInstallForcelist", "ExtensionSettings")}}
+        if actual != expected_domain:
+            raise RuntimeError("Native Codex Chrome managed-source readback failed")
+        if changed:
+            subprocess.run(["sudo", "-n", "/usr/bin/mcxrefresh", "-n", policy_user],
+                           capture_output=True, check=True)
     if changed and os.environ.get("AGLIT_CHROME_REFRESH_PREFERENCE_CACHE", "1") != "0":
         for command in (["/usr/bin/killall", "-u", policy_user, "cfprefsd"],
                         ["sudo", "-n", "/usr/bin/killall", "-u", "root", "cfprefsd"]):
