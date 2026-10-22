@@ -64,8 +64,15 @@ function freshSource(request) {
   git(directory, ['merge-base', '--is-ancestor', request.sourceCommit, request.nextSource]);
   const reference = git(directory, ['symbolic-ref', 'HEAD']).toString().trim();
   need(reference.startsWith('refs/heads/codex/'), 'interrupted-windows-build-fresh-source-changed');
-  const referenceFile = path.resolve(git(directory, ['rev-parse', '--path-format=absolute', '--git-path', reference]).toString().trim());
+  let referenceFile = path.resolve(git(directory, ['rev-parse', '--path-format=absolute', '--git-path', reference]).toString().trim());
   need(referenceFile.startsWith(common + path.sep), 'interrupted-windows-build-fresh-source-changed');
+  try { fs.lstatSync(referenceFile); }
+  catch (error) {
+    need(error.code === 'ENOENT', 'interrupted-windows-build-fresh-source-changed');
+    referenceFile = path.join(common, 'packed-refs');
+  }
+  need(git(directory, ['show-ref', '--hash', '--verify', reference]).toString().trim() === request.nextSource,
+    'interrupted-windows-build-fresh-source-changed');
   return {admin, files: [path.join(directory, '.git'), path.join(admin, 'HEAD'), path.join(admin, 'gitdir'), path.join(admin, 'commondir'), referenceFile]};
 }
 function nextMetadata(config, request) {
