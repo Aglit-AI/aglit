@@ -4,6 +4,7 @@ const esbuild = require('esbuild');
 const path = require('path');
 const fs = require('fs');
 const { desktopManagedDataPlugin, assertNoPrivateManagedData } = require('./utils/desktop-managed-data.cjs');
+const { geminiWorkerCompatibilityPlugin } = require('./utils/gemini-worker-compat.cjs');
 const { execSync, execFileSync } = require('child_process');
 const { resolveElectronDistDir } = require('./utils/electron-dist-paths');
 const { rootSkillRuntimeResources } = require('./utils/root-skill-runtime-resources.cjs');
@@ -239,23 +240,7 @@ async function build() {
         bundle: true, platform: 'node', target: 'node20', format: 'cjs', outdir: tempOutDir,
         minify: isProd, treeShaking: true, sourcemap: enableSourceMaps, logLevel: 'info',
         loader: { '.wasm': 'binary' },
-        // googleapis-common references the legacy internal gaxios entry. Its
-        // GaxiosError export is available through the installed public entry.
-        alias: { 'gaxios/build/src/common': 'gaxios' },
-        plugins: [desktopManagedDataPlugin(packageDir), {
-          name: 'proper-lockfile-signal-exit-compat',
-          setup(build) {
-            // proper-lockfile calls the v3 export directly; the installed v4
-            // exposes onExit. Scope the bridge to that dependency only.
-            build.onResolve({ filter: /^signal-exit$/ }, args =>
-              /[\\/]proper-lockfile[\\/]lib[\\/]lockfile\.js$/.test(args.importer)
-                ? { path: 'signal-exit-compat', namespace: 'aglit-compat' } : undefined);
-            build.onLoad({ filter: /^signal-exit-compat$/, namespace: 'aglit-compat' }, () => ({
-              contents: "const signalExit = require('signal-exit'); module.exports = typeof signalExit === 'function' ? signalExit : signalExit.onExit;",
-              loader: 'js', resolveDir: packageDir,
-            }));
-          },
-        }],
+        plugins: [desktopManagedDataPlugin(packageDir), geminiWorkerCompatibilityPlugin()],
         define: { 'import.meta.url': '__aglitWorkerImportMetaUrl' },
         banner: { js: "var __aglitWorkerImportMetaUrl = require('node:url').pathToFileURL(__filename).href;" },
         external: ['keytar', '@napi-rs/keyring', '@lydell/node-pty', 'node-pty'],
