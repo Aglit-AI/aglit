@@ -2,7 +2,7 @@
 // Packaging must verify every authoritative input SHA below before compiling.
 export const MANAGED_VIEWER_POLICY_INPUT_SHA256 = {
   "packages/types/schema/api.openapi.yaml": "cd805500b74c44028ecd1f0903e9a2ba52fb790aea56721ef7f1e2a6dd320736",
-  "packages/types/schema/runtime-api.openapi.yaml": "376d50c428f9ae9d0886689186d593e0c2edbb9e10b6a0b97a0db34e9f1d5bf3",
+  "packages/types/schema/runtime-api.openapi.yaml": "6cf86b803c0bdb11bd250a37c47bdb3204e304bf75faf522adefe7aeb0bc4e3f",
   "packages/types/schema/remote-api.openapi.yaml": "30d146090d4aad704647757c8abd4b82dfc38de9ff85ca9233d0a8204073d0d1",
   "scripts/sync/sync-runtime-api.js": "0cb5668aa1bf30989ff8c318f9ab2c58c34ef3fac30668f01d53d803e6055067",
   "scripts/sync/boolean-schema-type.js": "f43974b52d1808f50f437dbd032373775a995450867d7d875778684334d0791d",
@@ -719,7 +719,7 @@ const routes = [
     "expressPath": "/assets/read",
     "params": [],
     "nativeMainOnly": false,
-    "sdkSecured": false
+    "sdkSecured": true
   },
   {
     "operationId": "getLiveStreamState",

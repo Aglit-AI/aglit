@@ -385,9 +385,12 @@ socket.once('error',error=>{if(error.code!=='ECONNREFUSED'){done(2);return}try{i
   hasOwnedVmProcess() { return this.launches.size > 0 || this.pendingLaunches.size > 0; }
   private async assertMemoryCapacity(record: VendorRecord) {
     const requested = (await this.configuration(record)).value.memorySize as number;
-    if (!Number.isSafeInteger(requested) || requested < 1 ||
-        await this.availableMemory() < requested + this.memoryReserve())
+    if (!Number.isSafeInteger(requested) || requested < 1) throw Error('Invalid mini computer memory allocation');
+    const available = await this.availableMemory(), reserve = this.memoryReserve();
+    if (available < requested + reserve) {
+      console.warn(JSON.stringify({kind:'aglit-customer-memory-admission-v1',requestedBytes:requested,reserveBytes:reserve,availableBytes:available}));
       throw Error('Not enough memory to start this mini computer. Shut down or reduce another mini computer first.');
+    }
     await this.scope(record);
   }
   private async launch(record: VendorRecord) {
